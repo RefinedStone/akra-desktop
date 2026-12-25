@@ -23,6 +23,10 @@ const turns = [
   // 멀리 올리면 둘째 턴이 화면에서 빠지게 하는 턴들이다.
   ...Array.from({ length: 8 }, (_, index) => turn(`사이${index}`, paragraphs(20))),
   turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
+  { ...turn("과정", "끝났습니다."), items: [turn("과정", "").items[0],
+    { type: "agentMessage", id: "과정-w", text: "먼저 `접힌()` **작업** 글을 봅니다.", phase: "commentary" },
+    { type: "commandExecution", id: "과정-c", command: "rg x", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x", exitCode: 0, durationMs: 1 },
+    { type: "agentMessage", id: "과정-a", text: "끝났습니다.", phase: "final_answer" }] },
   turn("셋째", `바늘 끝\n\n${paragraphs(30)}\n\n- 먼저 **굵은 글**과 \`code()\` 를\n  [링크](https://example.com) 다음에 둔다.`),
 ];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -81,6 +85,10 @@ try {
   await find.fill("굵은 글과 code() 를 링크 다음에");
   await seen("턴 1/1");
   assert.equal(await page.evaluate(() => [...CSS.highlights.get("akra-find-current")][0].toString().replace(/\s/g, " ")), "굵은 글과 code() 를 링크 다음에");
+  // 접힌 작업 과정에만 있으면 그것을 편다.
+  await find.fill("접힌() 작업 글");
+  await seen("턴 1/1");
+  assert.equal(await page.evaluate(() => [...CSS.highlights.get("akra-find-current")][0].toString()), "접힌() 작업 글");
   await find.fill("바늘");
   assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
   console.log("PASS a phrase over bold text, code, a line break, and a link is found and marked");
