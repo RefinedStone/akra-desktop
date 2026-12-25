@@ -551,6 +551,18 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const [archived, setArchived] = useState<readonly WorkspaceThread[]>([]);
   /** 보관하거나 되돌리는 중이다. */
   const [moving, setMoving] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  /** 보관하거나 되돌린 스레드와, 그 줄이 있던 자리이다. */
+  const moved = useRef<{ id: string; at: number } | null>(null);
+  // 보관한 줄은 사라지고 누른 단추는 꺼져서 포커스가 갈 곳이 없다. 키보드로 이어서 할 수 있게 그 자리의 줄로 옮긴다.
+  useEffect(() => {
+    if (moving > 0 || !moved.current) return;
+    const { id, at } = moved.current;
+    moved.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const left = [...list.current?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? []];
+    (left.find((row) => row.dataset.threadId === id) ?? left[Math.min(Math.max(at, 0), left.length - 1)])?.focus({ preventScroll: true });
+  }, [moving]);
   const { chosen, choose, clear, drop, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState<"project" | "status">("project");
   const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
@@ -577,11 +589,15 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
   const pinnedRows = rows.filter(row => pinned.has(row.thread.id));
   const chosenRows = rows.filter(row => chosen.has(row.thread.id));
+  // "보관한 스레드"나 다른 창에서 되돌린 것은 알리지 않는다.
+  const stillArchived = archived.filter(thread => !rows.some(row => row.thread.id === thread.id));
   const chosenRunning = useDesktopStore((state) => chosenRows.filter(row => archiveBlocked(row.thread.id, state)).length);
   /** 하나씩 보낸다. 실패한 것은 돌려주고 나머지는 계속한다. */
   const move = async (threads: readonly WorkspaceThread[], send: (id: string) => Promise<void>, problem: string) => {
     const left: WorkspaceThread[] = [];
     let cause: unknown;
+    const id = threads[0]?.id;
+    if (id) moved.current = { id, at: [...list.current?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? []].findIndex((row) => row.dataset.threadId === id) };
     setMoving((count) => count + 1);
     for (const thread of threads) await send(thread.id).catch((error: unknown) => { left.push(thread); cause = error; });
     setMoving((count) => count - 1);
@@ -636,7 +652,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <kbd>{MOD_KEY}K</kbd>
         </button>
       </div>
-      <div className="sidebar-scroll" {...(threadActions && phase === "connected" ? listProps : {})} onMouseLeave={() => setFrozen(null)}
+      <div className="sidebar-scroll" ref={list} {...(threadActions && phase === "connected" ? listProps : {})} onMouseLeave={() => setFrozen(null)}
         onMouseEnter={() => setFrozen({ folders: listed.map(folder => folder.cwd), threads: recent.map(row => row.thread.id),
           tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)) })}>
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
@@ -674,13 +690,13 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <button type="button" className="button" disabled={moving > 0 || chosenRunning === chosenRows.length} onClick={() => void archive(chosenRows)} data-testid="chosen-archive">{chosenRows.length - chosenRunning}개 보관</button>
           <button type="button" className="icon-button" title="고르기 취소 (Esc)" onClick={clear}><Icon name="close" size={12} /></button>
         </div>
-      ) : archived.length > 0 && (
+      ) : stillArchived.length > 0 && (
         <div className="archived-notice" role="status" data-testid="archived-notice">
-          <span>{archived.length === 1 ? `‘${archived[0]!.title}’ 을(를)` : `${archived.length}개를`} 보관했습니다.</span>
+          <span>{stillArchived.length === 1 ? `‘${stillArchived[0]!.title}’ 을(를)` : `${stillArchived.length}개를`} 보관했습니다.</span>
           {/* 되돌리지 못한 것은 남겨 다시 누를 수 있게 한다. */}
           <button type="button" className="button" data-testid="archived-undo" disabled={moving > 0}
             // 그동안 다른 스레드를 보관했으면 그 알림을 남긴다.
-            onClick={() => void move(archived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then((left) => setArchived((now) => (now === archived ? left : now)))}>되돌리기</button>
+            onClick={() => void move(stillArchived, threadActions.unarchive, "보관을 되돌리지 못했습니다").then((left) => setArchived((now) => (now === archived ? left : now)))}>되돌리기</button>
           <button type="button" className="icon-button" title="닫기" onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
         </div>
       ))}

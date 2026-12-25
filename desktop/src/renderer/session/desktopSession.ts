@@ -1156,7 +1156,10 @@ export class DesktopSession {
     this.removedThreadIds.add(threadId);
     // Invalidate only the in-flight resume of the removed thread, even if it is
     // unarchived again before the outstanding registration RPC completes.
-    if (this.loading?.threadId === threadId) this.invalidateConversation();
+    const open = this.store.getOpenThreadId() === threadId;
+    if (open || this.loading?.threadId === threadId) this.invalidateConversation();
+    // 서버는 보관한 대화의 구독을 끊는다. 기록을 남기면 되돌린 뒤에도 다시 구독하지 않아 보내기가 실패한다.
+    if (open) this.store.setTranscript(null, "보관했거나 지운 대화입니다. 보관한 대화는 사이드바의 “보관한 스레드”에서 되돌린 뒤 다시 여세요.");
     const claimId = this.uiRegistrationClaims.get(threadId);
     this.uiRegistrationClaims.delete(threadId);
     if (claimId) void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
