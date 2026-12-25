@@ -243,7 +243,7 @@ export function codeCall(item: StepItem): { code: string; title: string | null }
 
 /** 도구가 돌려준 그림의 data URL 이다. */
 export function stepPictures(item: StepItem): string[] {
-  if (item.type !== "mcpToolCall") return [];
+  if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return [];
   return (item.result?.content ?? []).flatMap((part) => {
     const { type, data, mimeType } = (part ?? {}) as { type?: unknown; data?: unknown; mimeType?: unknown };
     return type === "image" && typeof data === "string" && /^image\/(?:png|jpeg|webp|gif)$/.test(String(mimeType)) ? [`data:${String(mimeType)};base64,${data}`] : [];

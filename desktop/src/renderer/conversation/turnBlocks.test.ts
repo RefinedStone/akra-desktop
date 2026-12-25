@@ -75,6 +75,7 @@ describe("tool calls", () => {
   it("takes only pictures that the window can draw", () => {
     const content = [{ type: "text", text: "a" }, { type: "image", data: "AA==", mimeType: "image/png" }, { type: "image", data: "AA==", mimeType: "image/svg+xml" }, null];
     expect(stepPictures(call({ result: { content } }))).toEqual(["data:image/png;base64,AA=="]);
+    expect(stepPictures(call({ akraExecution: "chatgptExecutionUnverified", result: { content } }))).toEqual([]);
     expect(stepPictures(call({}))).toEqual([]);
   });
 });
