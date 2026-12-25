@@ -1602,7 +1602,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
   "이전 턴에서 찾기" reads them page by page until the text is found.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
-  in place. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
+  in place. A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
+  Desktop reads only the request and the answer of each turn, says so above the conversation, and offers "모두 읽기". After
+  repeated closes it stops and shows the reason. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
   "대화의 처음입니다." takes the place of the button.
   Finished turns: when the model marked its answer (`phase: "final_answer"`), Desktop folds the work between the question and
   the answer into one line with the number of commands and failures. A click or a search opens it. It stays open when the turn

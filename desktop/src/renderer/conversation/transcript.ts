@@ -39,6 +39,8 @@ export interface Transcript {
   olderTurnsCursor: string | null;
   /** `thread/tokenUsage/updated` 로 받은 마지막 사용량이다. 스레드를 연 뒤 턴이 없었으면 null 이다. */
   tokenUsage: ThreadTokenUsage | null;
+  /** 기록이 너무 커서 턴마다 부탁과 답만 읽었다. */
+  summaryOnly?: true;
   /** ChatGPT PoC thread 의 도구 실행 위치이다 (plan 38). 다른 thread 에는 없다. */
   execution?: AkraExecution;
 }

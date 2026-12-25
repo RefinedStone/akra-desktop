@@ -480,6 +480,8 @@ interface ConversationViewProps {
   onLoadOlder(): Promise<void>;
   /** 열지 못한 대화를 다시 연다. */
   onReopen(): Promise<void>;
+  /** 요약만 읽은 대화를 모두 읽는다. */
+  onReadWhole(): Promise<void>;
   onDraftTask?(source: TaskDraftSource): void;
   /** 고른 글을 입력창 초안에 인용으로 붙인다 (#2842). 입력창이 없는 대화(원격)에는 주지 않는다. */
   onQuote?(text: string): void;
@@ -508,12 +510,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -559,7 +561,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -772,6 +774,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const goToMatchRef = useRef(goToMatch);
   goToMatchRef.current = goToMatch;
   const [findingOlder, setFindingOlder] = useState(false);
+  const [readingWhole, setReadingWhole] = useState(false);
   const findInOlderRef = useRef(async () => {});
   const hasTurns = turns.length > 0;
   useEffect(() => {
@@ -928,6 +931,15 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
     <>
     {/* 대화 위의 자리이다. 다른 배너처럼 대화 상자 밖에 두어 찾기 막대와 겹치지 않는다. 제품은 비워 둔다 (plan 45). */}
     <Slot name="conversation-top" />
+    {transcript.summaryOnly && (
+      <div className="banner" data-testid="summary-only">
+        <span>기록을 읽다가 접속이 끊겨서, 턴마다 부탁과 답만 읽었습니다. 기록이 너무 큰 대화일 수 있습니다.</span>
+        <button type="button" className="button" title="기록이 너무 크면 다시 끊겼다가 이 화면으로 돌아옵니다." disabled={readingWhole}
+          onClick={() => { setReadingWhole(true); void onReadWhole().finally(() => setReadingWhole(false)); }}>
+          {readingWhole ? "읽는 중…" : "모두 읽기"}
+        </button>
+      </div>
+    )}
     <Slot name="question-nav">
       <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} older={transcript.olderTurnsCursor ? {
         label: loadingOlder ? "불러오는 중…" : olderError ? "이전 질문을 읽지 못함 · 다시 시도" : "이전 질문 더 보기", load: () => void loadOlder(),
