@@ -63,6 +63,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (known && method === "thread/resume") return { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns: [
       { id: "turn-0", status: "completed", error: null, items: [
         { type: "fileChange", id: "f0", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-one\n+two\n" }] },
+        { type: "dynamicToolCall", id: "g0", namespace: null, tool: "Agent", arguments: { description: "Find the callers", prompt: "Read every caller.\n\n- Do not edit files.\n- Report path and line.", subagent_type: "Explore" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "Two callers." }] },
+        { type: "dynamicToolCall", id: "q0", namespace: null, tool: "AskUserQuestion", arguments: { questions: [{ question: "두 호출을 함께 고칠까요?", header: "범위", options: [] }, { question: "언제 배포할까요?", header: "배포", options: [] }] }, status: "completed", success: true,
+          contentItems: [{ type: "inputText", text: 'Your questions have been answered: "두 호출을 함께 고칠까요?"="함께 고친다 (Recommended)", "언제 배포할까요?"="검토가 끝난 뒤, 월요일에". You can now continue with these answers in mind.' }] },
         { type: "agentMessage", id: "a0", text: "Changed a.txt" },
       ] },
     ] } } };
@@ -261,6 +264,17 @@ try {
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
   await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
+  // 터미널에서 고른 답은 접힌 과정 밖에 보인다. 하위 작업에 준 지시는 그 줄을 펼치면 보인다.
+  const decided = await page.getByTestId("claude-asked").innerText();
+  check("the questions of Claude and the chosen answers are in the conversation",
+    ["두 호출을 함께 고칠까요?", "함께 고친다 (Recommended)", "언제 배포할까요?", "검토가 끝난 뒤, 월요일에"].every((text) => decided.includes(text)) && !decided.includes("continue with these"));
+  const task = page.getByTestId("item-tool").filter({ hasText: "Find the callers" });
+  if (!(await task.isVisible())) await page.locator(".activity-summary").filter({ hasText: "하위 작업 1회" }).click();
+  await task.getByRole("button").first().click();
+  check("a sub-task shows what it was told, and its result",
+    (await task.getByTestId("step-request").innerText()).includes("Do not edit files.") && (await task.innerText()).includes("Two callers."));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-asked.png"), animations: "disabled" });
+  await task.getByRole("button").first().click();
   const bar = await page.getByTestId("gateway-info").innerText();
   check("the top bar names the folder, the conversation, and the branch of Claude", ["other-app", "Terminal 0", "claude-work"].every((text) => bar.includes(text)));
   check("a conversation of Claude has no fork button", (await page.getByTestId("thread-fork").count()) === 0);

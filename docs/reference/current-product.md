@@ -839,7 +839,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   folder does not change later. The line above the conversation shows it, and its permission button tells what Claude
   may do without a question.
 - One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
-  Answers stream. Shell commands, file edits, and other tools show as steps of the turn.
+  Answers stream. Shell commands, file edits, and other tools show as steps of the turn. An open step also shows what
+  Claude told a sub-agent, a message, a monitor, or a skill.
+- What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
+  card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
   can write only in the folder and has no network. Where Claude cannot turn on its sandbox (native Windows, checked with
   2.1.358), a turn does not start and the conversation says so.

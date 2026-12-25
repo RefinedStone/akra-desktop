@@ -87,8 +87,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   const unverified = isUnverifiedChatgptTool(step);
   const code = codeCall(step)?.code;
   const pictures = stepPictures(step);
-  const hasRequestArguments = step.type === "mcpToolCall" && step.arguments != null && !code && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
+  const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
   const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -118,6 +118,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
       {expanded && detail.command && <pre className="step-output step-command"><span className="prompt">$</span> {detail.command}</pre>}
+      {expanded && detail.request && <pre className="step-output step-request" data-testid="step-request">{detail.request}</pre>}
       {expanded && detail.output && (detail.command ? <CommandOutput text={detail.output} atEnd={status === "failed" || status === "running"} />
         : <pre className="step-output">{detail.output}</pre>)}
       {expanded && detail.fullCommand && <FullCommand text={detail.fullCommand} className="step-output step-command" />}
@@ -200,7 +201,7 @@ function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next:
   if (a.type === "pictures") {
     return b.type === "pictures" && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
   }
-  if (a.type === "other" || a.type === "ask" || a.type === "view") {
+  if (a.type === "other" || a.type === "ask" || a.type === "asked" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
   }
   return a.type === b.type && a.id === b.id && a.text === b.text
@@ -297,6 +298,18 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
       return <Activity steps={block.steps} turnStatus={turnStatus} />;
     case "ask":
       return <AgentAskCard item={block.item} />;
+    case "asked":
+      return (
+        <section className="agent-ask settled" role="group" aria-label="Claude 가 물음" data-testid="claude-asked">
+          <header className="agent-ask-head">Claude 가 물음</header>
+          {block.questions.map(({ question, answer }) => (
+            <div key={question}>
+              <p className="agent-ask-message">{question}</p>
+              {answer === null ? <p className="muted agent-ask-message">답이 없습니다.</p> : <p className="agent-ask-message"><span className="muted">답</span> <strong>{answer}</strong></p>}
+            </div>
+          ))}
+        </section>
+      );
     case "view":
       return <AgentViewCard item={block.item} />;
     case "pictures":

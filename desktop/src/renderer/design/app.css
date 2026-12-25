@@ -1414,6 +1414,12 @@ a {
   font-size: var(--text-code);
 }
 
+.step-request {
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 긴 명령이 출력을 밀어내지 않는다. */
 .step-command {
   max-height: 110px;
@@ -3511,6 +3517,12 @@ p.fleet-unknown,
   border: 1px dashed var(--accent);
   border-radius: var(--radius-m);
   background: var(--accent-bg);
+}
+
+/* 이미 답한 물음이다. 할 일이 없으므로 눈에 띄지 않게 한다. */
+.agent-ask.settled {
+  border: 1px solid var(--line);
+  background: none;
 }
 
 .agent-ask-head {

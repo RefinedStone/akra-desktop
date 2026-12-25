@@ -12,6 +12,9 @@ import { viewingLabel } from "./viewingLabel";
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "sleep", "subAgentActivity", "functionCallOutput"] as const;
 export type StepItem = Extract<ThreadItem, { type: (typeof STEP_TYPES)[number] }>;
 export type GeneratedImageItem = Extract<ThreadItem, { type: "imageGeneration" }>;
+type ClaudeToolItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
+/** 답이 없으면 아직 답하지 않았거나 답을 거절했다. */
+export type AskedQuestion = { question: string; answer: string | null };
 export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web" | "image" | "wait" | "agent";
 /** `unknown` 은 끝을 받지 못한 실행이다. 완료로 보지 않는다 (#2378). */
 export type StepStatus = "running" | "ok" | "failed" | "interrupted" | "unknown";
@@ -27,6 +30,8 @@ export type TurnBlock =
   | { type: "agent"; id: string; text: string; approvals?: string[]; /** 일하는 동안 쓴 글이다. 답이 아니다. */ commentary?: true }
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
+  /** Claude Code 가 터미널에서 물은 것과 사람이 고른 답이다. 여기서는 답할 수 없다. */
+  | { type: "asked"; id: string; item: ClaudeToolItem; questions: readonly AskedQuestion[] }
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
   | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 이어서 만든 그림이다. 한 줄에 나란히 그린다. */
@@ -140,14 +145,32 @@ export function shownAgentText(text: string): string {
   return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : text;
 }
 
+/** Claude 의 `AskUserQuestion` 이다. 결과는 `"물음"="답", "물음"="답". …` 인 글 하나이다. 답에도 따옴표가 있을 수 있어서 아는 물음으로 나눈다. */
+function askedQuestions(item: ThreadItem): AskedQuestion[] | null {
+  if (item.type !== "dynamicToolCall" || item.namespace || item.tool !== "AskUserQuestion") return null;
+  const asked = (item.arguments as { questions?: unknown } | null)?.questions;
+  const questions = (Array.isArray(asked) ? asked : []).flatMap((each) => typeof each?.question === "string" ? [each.question as string] : []);
+  const result = textParts(item.contentItems ?? []) ?? "";
+  const starts = questions.map((question) => result.indexOf(`"${question}"="`));
+  return questions.length === 0 ? null : questions.map((question, index) => {
+    const start = starts[index]!;
+    const next = starts[index + 1] ?? -1;
+    const end = next < 0 ? result.lastIndexOf('". ') : next - 3;
+    return { question, answer: start < 0 ? null : result.slice(start + question.length + 4, end < start ? undefined : end) };
+  });
+}
+
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   for (const item of items) {
     const last = blocks.at(-1);
+    const questions = askedQuestions(item);
     if (!isUnverifiedChatgptTool(item) && viewFromItem(item)) {
       blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
     } else if (!isUnverifiedChatgptTool(item) && isAskItem(item)) {
       blocks.push({ type: "ask", id: item.id, item });
+    } else if (questions) {
+      blocks.push({ type: "asked", id: item.id, item: item as ClaudeToolItem, questions });
     } else if (isStep(item)) {
       if (last?.type === "activity") {
         last.steps.push(item);
@@ -322,7 +345,7 @@ function textParts(parts: readonly unknown[]): string | null {
 }
 
 /** 펼친 카드에 쓰는 보존된 출력과 오류이다 (#2378). 없으면 null 이다. */
-export function stepDetail(item: StepItem): { command?: string; fullCommand?: string; output: string | null; error: string | null } {
+export function stepDetail(item: StepItem): { command?: string; fullCommand?: string; request?: string; output: string | null; error: string | null } {
   if (item.type === "webSearch") return { output: webSearchLabel(item), error: null };
   if (item.type === "imageView") return { output: item.path, error: null };
   if (item.type === "functionCallOutput") return { output: typeof item.output === "string" ? item.output : textParts(item.output), error: null };
@@ -346,7 +369,12 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
     const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
     return { output, error: item.error?.message ?? null };
   }
-  if (item.type === "dynamicToolCall") return { output: textParts(item.contentItems ?? []), error: null };
+  if (item.type === "dynamicToolCall") {
+    // 하위 작업에 준 지시, 보낸 메시지, 지켜보는 명령, 스킬에 준 말이다. 결과만으로는 무엇을 시켰는지 알 수 없다.
+    const input = (item.arguments ?? {}) as Record<string, unknown>;
+    const request = item.namespace ? undefined : ["prompt", "message", "command", "args"].map((name) => input[name]).find((value) => typeof value === "string" && value.trim() !== "");
+    return { ...(typeof request === "string" && { request }), output: textParts(item.contentItems ?? []), error: null };
+  }
   return { output: null, error: null };
 }
 
