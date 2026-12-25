@@ -153,7 +153,9 @@ export function TerminalView({ bridge, cwd, command, visible, onOpened, onExited
       }
       idRef.current = result.id;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
-      if (command) terminal.input(`${command}\r`);
+      // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
+      if (command && result.cwd === cwd) terminal.input(`${command}\r`);
+      else if (command) terminal.write(`폴더가 없어서 실행하지 않았습니다: ${cwd}\r\n`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).

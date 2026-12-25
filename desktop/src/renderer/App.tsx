@@ -61,7 +61,7 @@ import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, 
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { localThreadCwd, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
+import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
@@ -168,16 +168,21 @@ function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): Deskto
   const working = useConversationStore((state) => isTurnInProgress(state.transcript));
   // 답을 받은 적이 없으면 이어 갈 세션이 없다.
   const answered = useConversationStore((state) => state.transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true);
+  const [asking, setAsking] = useState(false);
   const open = async () => {
     if (!answered) { openTerminal(cwd, "claude"); return; }
-    const id = await session()?.sessionIdOf(threadId!);
+    // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
+    const thread = await session()?.readThread(threadId!);
+    if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return;
+    if (thread?.status?.type === "active") throw new Error("방금 턴이 시작되었습니다. 끝난 뒤에 이어 가세요.");
+    const id = thread?.sessionId;
     // 이 글은 셸에서 실행된다.
     if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
     openTerminal(cwd, `claude --resume ${id}`);
   };
-  return <button type="button" className="chip-button" disabled={!threadId || working} data-testid="claude-terminal"
+  return <button type="button" className="chip-button" disabled={!threadId || working || asking} data-testid="claude-terminal"
     title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}
-    onClick={() => void open().catch((error: unknown) => toast(errorText(error)))}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
+    onClick={() => { setAsking(true); void open().catch((error: unknown) => toast(errorText(error))).finally(() => setAsking(false)); }}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
 }
 
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
@@ -188,6 +193,7 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
       <PopButton testId="claude-policy" title="Claude Code 의 권한" label={<><Icon name="eye" size={12} />{ON_WINDOWS ? "sandbox 필요" : "작업 폴더 쓰기"}<Icon name="chevronDown" size={11} /></>}>
         {() => <>
           <p>파일은 묻지 않고 고칩니다. 명령은 이 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.</p>
+          <p>터미널에서 이어 가면 이 규칙이 아니라 터미널의 Claude Code 설정을 따릅니다. Akra 의 승인 카드도 나오지 않습니다.</p>
           {ON_WINDOWS && <p>Windows 의 Claude Code 가 sandbox 를 켜지 못하면 보낸 글은 실행되지 않습니다. 그때는 터미널에서 이어 가세요.</p>}
         </>}
       </PopButton>

@@ -61,7 +61,9 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     if (!open) return;
     if (request && request !== followed.current) {
       followed.current = request;
-      const there = !request.command && tabs.find((tab) => tab.cwd === request.folder && !tab.exited && !tab.used);
+      // 같은 명령을 실행한 셸이 살아 있으면 그것을 보인다. 두 Claude 가 한 세션에 함께 쓰지 않게 한다.
+      const there = tabs.find((tab) => tab.cwd === request.folder && !tab.exited && (request.command ? tab.command === request.command : !tab.used));
+      if (there && request.command) toast("이 대화를 연 터미널이 이미 있습니다. 거기서 이어 가세요.");
       if (there) setActiveKey(there.key); else addTab(request.folder, request.command);
     } else if (tabs.length === 0) addTab(); // 터미널을 열었는데 탭이 없으면 하나를 만든다.
   }, [open, request]); // 열거나 폴더를 요청할 때만 본다.
