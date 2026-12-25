@@ -9,7 +9,7 @@ S0는 전체 실행기가 아니며 미사용 모델도 아니다. 아래는 저
 | [종료 확인 및 증거 재조회](../../crates/services/src/application/service/goals/verify.rs) | 확인된 종료 또는 완료 보고의 재검증은 위와 같은 통과→완료, 미완료→잔여 횟수 내 이어가기, 실패→허용 시 보완 규칙을 별도로 계산했다. 이 판단만 [단일 순수 함수](../../crates/domain/src/domain/goal_orchestration/policy.rs)로 통합한다. | 이미 종료를 확인한 경우 오래된 페이지 때문에 완료 증거를 버리지 않는다. **미완료 증거 재조회만으로는** 이 예외를 주지 않는다. 페이지 복구·원본 확인·남은 조건의 존재·예산 산정·다음 전송 직전 재검사는 단축하지 않는다. |
 | [관측](../../crates/services/src/application/service/goals/advance.rs) · [회복](../../crates/domain/src/domain/goal/recovery.rs) | 불명 전송·정지·대상 불일치·재연결은 재전송의 근거가 아니다. | S0의 재관측/대기/사람 확인은 상태 변경 명령이 아니다. 서비스가 계정·방·scope·최근 요청·도구 종료를 확인하고 정지 요청과 그 관측을 구별한다. |
 | [전송과 저장](../../crates/services/src/application/service/goals.rs) | S0는 의도·선점만 표현한다. | 실제 단계는 `reserve → save → submit_execution`. 전송 오류는 같은 키의 `Uncertain`을 별도로 저장한다. 이는 중복 저장이 아니라 선점과 불명 결과라는 **서로 다른 전이**다. 다음 tick은 기존 키부터 조회한다. |
-| [S0 포트](../../crates/ports/src/application/port/outbound/goal_orchestration_port.rs) · [서비스 포트](../../crates/ports/src/application/port/outbound/goal_port.rs) | 전자는 계약 시험에 쓰이고 `ExecutionTarget`은 실제 방·목표·의도에서도 사용한다. | 저장소 내 실제 전송·관측은 `GoalExecutorPort`, 증거는 `GoalVerifierPort`, 영속화는 `GoalStorePort`. S0 포트로 이중 실행하지 않는다. 새 포트나 원장을 만들지 않는다. |
+| [서비스 포트](../../crates/ports/src/application/port/outbound/goal_port.rs) | `ExecutionTarget`은 실제 방·목표·의도에서도 사용한다. | 저장소 내 실제 전송·관측은 `GoalExecutorPort`, 증거는 `GoalVerifierPort`, 영속화는 `GoalStorePort`. S0 전용 포트(`goal_orchestration_port.rs`)는 제품이 쓰지 않아 2026-12-25에 지웠다. |
 
 ## 대조 방법
 

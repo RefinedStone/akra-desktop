@@ -1,7 +1,7 @@
 use super::{
     DEFAULT_POOL_SIZE, DEFAULT_PUSH_REMOTE_NAME, MAX_AGENT_BRANCH_SLUG_LEN, ParallelModeService,
-    local_branch_ref, parallel_mode_integration_branch_for_repo, remote_branch_name,
-    remote_tracking_branch_ref,
+    local_branch_ref, remote_branch_name, remote_tracking_branch_ref,
+    try_parallel_mode_integration_branch_for_repo_with_runtime,
 };
 use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
 use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
@@ -2049,8 +2049,11 @@ fn parallel_mode_integration_branch_uses_repo_local_configuration() {
     );
 
     assert_eq!(
-        parallel_mode_integration_branch_for_repo(&test_parallel_runtime(), &repo.workspace_dir())
-            .expect("configured integration branch should be valid"),
+        try_parallel_mode_integration_branch_for_repo_with_runtime(
+            &test_parallel_runtime(),
+            &repo.workspace_dir()
+        )
+        .expect("configured integration branch should be valid"),
         "pre-release"
     );
 }

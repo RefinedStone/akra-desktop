@@ -254,8 +254,6 @@ fn domain_layer_has_no_runtime_ui_or_io_dependencies() {
 
 const GOAL_HEADLESS_PATHS: &[&str] = &[
     "crates/domain/src/domain/goal_orchestration",
-    "crates/ports/src/application/port/outbound/goal_orchestration_port.rs",
-    "crates/services/src/application/service/goal_orchestration.rs",
     "crates/domain/src/domain/goal.rs",
     "crates/domain/src/domain/goal",
     "crates/ports/src/application/port/outbound/goal_port.rs",

@@ -168,13 +168,6 @@ fn pool_baseline_branch_for_repo(runtime: &dyn ParallelModeRuntimePort, repo_roo
     distributor_integration_branch_for_repo(runtime, repo_root)
 }
 
-pub fn parallel_mode_integration_branch_for_repo(
-    runtime: &dyn ParallelModeRuntimePort,
-    repo_root: &str,
-) -> Result<String, String> {
-    try_parallel_mode_integration_branch_for_repo_with_runtime(runtime, repo_root)
-}
-
 pub fn try_parallel_mode_integration_branch_for_repo_with_runtime(
     runtime: &dyn ParallelModeRuntimePort,
     repo_root: &str,

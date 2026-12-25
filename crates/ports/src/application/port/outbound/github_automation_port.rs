@@ -223,6 +223,7 @@ impl GithubAutomationPullRequest {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_merge_gate(
         mut self,
         review_decision: impl Into<String>,
@@ -235,6 +236,7 @@ impl GithubAutomationPullRequest {
         self
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_head_commit_sha(mut self, head_commit_sha: impl Into<String>) -> Self {
         self.head_commit_sha = Some(head_commit_sha.into());
         self

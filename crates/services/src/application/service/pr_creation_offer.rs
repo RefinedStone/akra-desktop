@@ -76,6 +76,7 @@ impl PrCreationOfferService {
     }
 
     /// 시험이 시계를 정한다.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
         self.clock = Arc::new(clock);
         self

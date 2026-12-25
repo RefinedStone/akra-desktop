@@ -519,7 +519,8 @@ impl GithubPostMergeValidationDecision {
             .all(|check| check.status == GithubExpectedCheckStatus::Succeeded)
     }
 
-    pub fn has_policy_blocker(&self) -> bool {
+    #[cfg(test)]
+    fn has_policy_blocker(&self) -> bool {
         self.has_missing_required() || self.has_explicit_policy_blocker()
     }
 
