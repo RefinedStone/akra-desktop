@@ -7,7 +7,7 @@ import { isStorageReference, requestStorageEvidence } from "../storage/storageEv
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { answerFile, AnswerFilesContext } from "./answerFile";
 import { AnswerImage } from "./AnswerImage";
-import { AnswerMedia, isViewable } from "./AnswerMedia";
+import { FileLink } from "./AnswerMedia";
 import remarkGfm from "remark-gfm";
 
 const COPIED_MS = 1500;
@@ -69,11 +69,8 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
   const file = answerFile(href);
   if (!file) return <>{children}</>;
-  const place = file.line ? `${file.path}:${file.line}` : file.path;
-  if (!local) return <span title={place} data-file={file.path}>{children}</span>;
-  if (isViewable(file.path)) return <AnswerMedia folder={local.folder} files={local.files} path={file.path}>{label}</AnswerMedia>;
-  // 모델이 적은 주소를 `href` 에 넣지 않는다. 경로는 `data-file` 이 갖고, 여는 일은 main 이 확인하고 한다.
-  return <a href="#" title={place} data-file={file.path} data-testid="answer-file" onClick={(event) => { event.preventDefault(); local.files.open(local.folder, file); }}>{label}</a>;
+  if (!local) return <span title={file.line ? `${file.path}:${file.line}` : file.path} data-file={file.path}>{children}</span>;
+  return <FileLink folder={local.folder} files={local.files} file={file}>{label}</FileLink>;
 }
 
 /** 이 PC 의 그림은 그리고, 나머지(웹의 그림, 영상, 읽지 못한 그림)는 링크로 둔다. 웹의 그림은 불러오지 않는다. */
