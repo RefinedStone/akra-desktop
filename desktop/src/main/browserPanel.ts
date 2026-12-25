@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { type BrowserWindow, session, type Session, type WebContents, WebContentsView } from "electron";
 
-import { type BrowserBounds, type BrowserState, IPC_CHANNELS } from "../shared/bridge";
+import { type BrowserBounds, type BrowserSettingsChanged, type BrowserState, IPC_CHANNELS } from "../shared/bridge";
 import { normalizeUrl, profilePartition } from "./browserSettings";
 
 interface OwnerView {
@@ -141,6 +141,26 @@ export class BrowserPanelService {
     this.changed(ownerId, change);
     if (!entry.window.isDestroyed()) entry.window.contentView.removeChildView(entry.view);
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+  }
+
+  /**
+   * 프로필의 페이지를 모든 창에서 닫고 `remove` 를 한다. 살아 있는 페이지는 지운 쿠키를 다시 쓴다. `remove` 가 실패해도 화면이
+   * 보기를 다시 열게 알린다.
+   */
+  async removeProfile(profileId: string, remove: () => Promise<unknown>): Promise<void> {
+    const windows = [...this.views.values()].map((entry) => entry.window);
+    try {
+      await Promise.all([...this.views].map(async ([ownerId, { view, profileId: used }]) => {
+        if (used !== profileId || view.webContents.isDestroyed()) return;
+        const gone = new Promise<void>((done) => view.webContents.once("destroyed", () => done()));
+        this.close(ownerId);
+        await gone;
+      }));
+      await remove();
+    } finally {
+      const changed: BrowserSettingsChanged = { settingsChanged: true };
+      for (const window of windows) if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.browserState, changed);
+    }
   }
 
   private create(ownerId: number, window: BrowserWindow, profileId: string): OwnerView {

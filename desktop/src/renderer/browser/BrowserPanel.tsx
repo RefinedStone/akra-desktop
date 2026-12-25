@@ -107,6 +107,13 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
       setProfileId(loaded.profiles[0]?.id ?? "default");
     });
     const unsubscribe = bridge.onState((next) => {
+      if ("settingsChanged" in next) {
+        void bridge.loadSettings().then((loaded) => {
+          setSettings(loaded);
+          setProfileId((current) => loaded.profiles.some((profile) => profile.id === current) ? current : loaded.profiles[0]!.id);
+        });
+        return;
+      }
       setState(next);
       if (next.error) setMessage(`페이지를 열 수 없습니다: ${next.error}`);
     });
@@ -162,12 +169,14 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
     void open(address);
   };
 
-  /** 다른 창이 바꾼 것을 덮지 않게 저장된 것을 다시 읽어 고친다. */
-  const save = async (change: (saved: BrowserSettings) => BrowserSettings) => {
+  /** 다른 창이 바꾼 것을 덮지 않게 저장된 것을 다시 읽어 고친다. 저장하지 못하면 false 이다. */
+  const save = async (change: (saved: BrowserSettings) => BrowserSettings): Promise<boolean> => {
     try {
       setSettings(await bridge.saveSettings(change(await bridge.loadSettings())));
+      return true;
     } catch (error) {
       setMessage(`저장하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   };
   const isHere = (preset: BrowserPreset) => preset.url === pageUrl && preset.profileId === profileId;
@@ -179,20 +188,17 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   };
   const addProfile = async (name: string) => {
     let id = "";
-    await save((saved) => {
-      id = profileIdFromName(name, saved.profiles.map((profile) => profile.id));
-      return { ...saved, profiles: [...saved.profiles, { id, name }] };
+    const saved = await save((before) => {
+      id = profileIdFromName(name, before.profiles.map((profile) => profile.id));
+      return { ...before, profiles: [...before.profiles, { id, name }] };
     });
-    setProfileId(id);
+    if (saved) setProfileId(id);
   };
   const removeProfile = async (id: string) => {
     setRemoving(null);
-    // 열린 페이지가 지운 쿠키를 다시 쓰지 않게 먼저 떠난다.
-    const other = settings?.profiles.find((profile) => profile.id !== id)?.id;
-    if (id === profileId && other) setState(await bridge.show(other, bounds(), null));
-    if (id === profileId && other) setProfileId(other);
+    // main 이 이 프로필의 페이지를 모든 창에서 닫고 알린다. 화면은 그때 다른 프로필로 옮긴다.
     try {
-      setSettings(await bridge.removeProfile(id));
+      await bridge.removeProfile(id);
     } catch (error) {
       setMessage(`지우지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
     }
