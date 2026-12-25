@@ -22,6 +22,8 @@ await mkdir(join(shop, "src"), { recursive: true });
 await writeFile(join(shop, "src/total.ts"), "old\n");
 await writeFile(join(shop, "README.md"), "old\n");
 git(shop, "init", "-q", "-b", "main");
+// 앱이 이 저장소에서 커밋한다. 이 PC 의 전역 hook 과 서명은 쓰지 않는다.
+for (const [key, value] of [["user.name", "Tester"], ["user.email", "fixture@localhost.invalid"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", join(shop, ".git/hooks")]]) git(shop, "config", key, value);
 git(shop, "add", ".");
 git(shop, "commit", "-qm", "first");
 git(shop, "worktree", "add", "-q", "-b", "fix-total", fix);
@@ -103,6 +105,16 @@ try {
   }
   console.log("PASS a file of that worktree is opened and marked there");
 
+  // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 브랜치가 없으면 터미널에서 정리한다.
+  const refresh = async () => { await panel.getByTestId("review-view-menu").click(); await page.getByTestId("review-refresh").click(); };
+  const form = panel.getByTestId("commit-form"), message = form.getByLabel("커밋 메시지");
+  await panel.getByRole("button", { name: "커밋 메시지로 이동" }).click();
+  assert.equal(await message.evaluate((field) => document.activeElement === field), true);
+  git(fix, "checkout", "-q", "--detach");
+  await refresh();
+  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).waitFor();
+  assert.equal(await form.count(), 0, "a commit without a branch is easily lost");
+
   // 대화의 폴더에서 연 터미널이 있어도, 이 폴더의 터미널에서 커밋한다.
   const tab = () => page.locator(".terminal-tab.selected").innerText();
   await page.getByTestId("terminal-toggle").click();
@@ -123,6 +135,9 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix, fix], "a used terminal is not trusted");
   await page.getByTestId("terminal-toggle").click();
   await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+  git(fix, "checkout", "-q", "fix-total");
+  await refresh();
+  await branch("fix-total");
   console.log("PASS the commit button opens a terminal in the folder of the panel");
 
   // 답의 파일은 대화의 작업 폴더에서 열린다.
@@ -149,8 +164,7 @@ try {
   await mkdir(join(shop, "src/cart/ui"), { recursive: true });
   await writeFile(join(shop, "src/cart/cart.ts"), "one\ntwo\nthree\n");
   await writeFile(join(shop, "src/cart/ui/row.ts"), "row\n");
-  await panel.getByTestId("review-view-menu").click();
-  await page.getByTestId("review-refresh").click();
+  await refresh();
   await panel.getByText("검토 0/4", { exact: true }).waitFor();
   const cart = file("src/cart/cart.ts");
   assert.match(await cart.locator("summary").innerText(), /새 파일\s*\+3/);
@@ -168,6 +182,53 @@ try {
   await cart.getByText("스테이지", { exact: true }).waitFor();
   assert.equal(staged(shop), "src/cart/cart.ts\nsrc/cart/ui/row.ts");
   console.log("PASS each file of a new folder is read, marked, and staged");
+
+  // 턴이 끝나 목록을 다시 읽어도 쓰던 메시지와 자리가 남는다.
+  const commit = (name) => form.getByRole("button", { name, exact: true });
+  assert.equal(await commit("스테이지한 2개 커밋").isDisabled(), true, "a commit needs a message");
+  await message.click();
+  await page.keyboard.type("feat: 장바구니");
+  const generation = () => panel.locator("[data-git-path]").first().evaluate((row) => { row.dataset.old = "1"; });
+  await generation();
+  gateway.sendAppServerNotification("turn/started", { threadId: "own", turn: { ...turns.own[0], id: "own-2", items: [], status: "inProgress", completedAt: null, durationMs: null } });
+  await page.locator(".working").waitFor();
+  gateway.sendAppServerNotification("turn/completed", { threadId: "own", turn: { ...turns.own[0], id: "own-2", items: [] } });
+  await page.waitForFunction(() => { const row = document.querySelector("[data-git-path]"); return row && !row.dataset.old; });
+  assert.equal(await message.evaluate((field) => document.activeElement === field), true, "reading the list again keeps the place");
+  await page.keyboard.type(" 화면");
+
+  // hook 이 거절하면 그 말을 보이고 메시지를 남긴다.
+  const hook = join(shop, ".git/hooks/pre-commit");
+  await mkdir(dirname(hook), { recursive: true });
+  await writeFile(hook, "#!/bin/sh\necho 'lint: cart.ts:1 is wrong'\nexit 1\n", { mode: 0o755 });
+  await message.press("Control+Enter");
+  await form.getByRole("alert").getByText("lint: cart.ts:1 is wrong", { exact: true }).waitFor();
+  assert.equal(await message.inputValue(), "feat: 장바구니 화면");
+  if (process.env.COMMIT_SHOT) {
+    await commit("스테이지한 2개 커밋").scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(process.env.COMMIT_SHOT, Buffer.from(shot, "base64"));
+  }
+  await rm(hook);
+  await commit("스테이지한 2개 커밋").click();
+  await page.getByText("커밋했습니다 ·").waitFor();
+  const log = () => git(shop, "log", "-1", "--format=%s", "--name-only").toString().trim().split(/\n+/);
+  assert.deepEqual(log(), ["feat: 장바구니 화면", "src/cart/cart.ts", "src/cart/ui/row.ts"]);
+  console.log("PASS the staged files are committed with the message, and a hook can refuse");
+
+  // 남은 파일을 모두 스테이지했다가 취소할 수 있다.
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 2개" }).click();
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 취소" }).click();
+  await form.getByText("커밋할 파일을 먼저 스테이지하십시오.").waitFor();
+  assert.equal(staged(shop), "");
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 2개" }).click();
+  await message.fill("fix: 합계");
+  await commit("스테이지한 2개 커밋").click();
+  await panel.getByTestId("working-tree-empty").waitFor();
+  assert.deepEqual(log(), ["fix: 합계", "README.md", "src/total.ts"]);
+  assert.equal(await form.count(), 0);
+  console.log("PASS all files are staged, taken back, and committed");
 } finally {
   await app?.close();
   await gateway.close();

@@ -65,6 +65,8 @@ export const IPC_CHANNELS = {
   confirmTaskCriterionWaiver: "akra:confirm-task-criterion-waiver",
   gitBranchSummary: "akra:git-branch-summary",
   gitCommitDiff: "akra:git-commit-diff",
+  gitStageAll: "akra:git-stage-all",
+  gitCommit: "akra:git-commit",
   gitPush: "akra:git-push",
   gitOperator: "akra:git-operator",
   gitCreatePullRequest: "akra:git-create-pull-request",
@@ -369,6 +371,9 @@ export type GitFileAction = "stage" | "unstage" | "discard";
 
 /** `cancelled` 는 사용자가 확인 창에서 취소했다는 뜻이다. */
 export type GitActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
+/** `skipped` 는 스테이지하지 않은 새 폴더이다 (파일이 아주 많거나 다른 저장소이다). */
+export type GitStageAllResult = { ok: true; skipped: string[] } | { ok: false; message: string };
+export type GitCommitResult = { ok: true; shortSha: string } | { ok: false; message: string };
 
 export type GitDiffSource = "head_worktree" | "head_index" | "index_worktree" | "untracked" | "worktree_file";
 
@@ -530,6 +535,10 @@ export interface AkraBridge {
    * git 에서 다시 읽고, 버리기 전에 사용자에게 확인한다.
    */
   gitFileAction(cwd: string, action: GitFileAction, path: string): Promise<GitActionResult>;
+  /** 바뀐 파일을 모두 스테이지한다. `stage` 가 false 이면 모두 취소한다. 작업 파일은 바꾸지 않는다. */
+  gitStageAll(cwd: string, stage: boolean): Promise<GitStageAllResult>;
+  /** 스테이지한 변경을 커밋한다. `staged` 는 화면이 보여 준 경로이다. 지금과 다르면 main 이 거절한다. */
+  gitCommit(cwd: string, message: string, staged: readonly string[]): Promise<GitCommitResult>;
   gitHunks(cwd: string, path: string): Promise<GitHunkDiff>;
   gitHunkAction(cwd: string, action: GitHunkAction, path: string, hunkId: string): Promise<GitActionResult>;
   /** 파일을 편집기(VS Code)로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */

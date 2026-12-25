@@ -528,6 +528,7 @@
 
 .publish-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1-half);
 }
 
@@ -535,7 +536,25 @@
   margin-top: var(--space-2);
 }
 
-.publish-form textarea {
+.commit-form {
+  padding: var(--space-2) var(--space-2-half);
+}
+
+.commit-form p {
+  margin: 0;
+}
+
+/* hook 의 출력은 길 수 있다. 아래의 단추를 밀어내지 않는다. */
+.commit-form pre {
+  max-height: 12em;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.publish-form textarea,
+.commit-form textarea {
   resize: vertical;
 }
 

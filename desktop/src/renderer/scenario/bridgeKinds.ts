@@ -73,6 +73,8 @@ export const BRIDGE_KINDS = {
   confirmTaskCriterionWaiver: "call",
   gitBranchSummary: "call",
   gitCommitDiff: "call",
+  gitStageAll: "call",
+  gitCommit: "call",
   gitPush: "call",
   gitOperator: "call",
   gitCreatePullRequest: "call",

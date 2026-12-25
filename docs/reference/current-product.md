@@ -2009,7 +2009,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   back. The review count always covers every file. The other file actions, the search inside a diff, and the line
   range are in the "⋯" menu of each file (`desktop/src/renderer/conversation/WorkingTreePanel.tsx`,
   `desktop/src/renderer/conversation/WorkingTreeFile.tsx`).
-  Below the files it lists the commits that the branch added after its base
+  Below the files is the commit form (`desktop/src/renderer/conversation/CommitForm.tsx`). Its button names the number of
+  staged files, and one more button stages every change or takes that back; new folders with more than 200 files and
+  nested repositories stay out. Main commits only when the staged paths are still the ones on the screen, runs the hooks of the
+  repository, and shows what a hook said when it refuses (`desktop/src/main/gitCommit.ts`). With a conflict or without a
+  branch the form is hidden and the next step opens a terminal.
+  Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
   the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch

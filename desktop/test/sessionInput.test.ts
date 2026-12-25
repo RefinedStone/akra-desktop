@@ -72,6 +72,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     gitBranchSummary: async () => ({ ok: false as const, message: "" }),
     gitCommitDiff: async () => ({ text: "", truncated: false }),
     gitOperator: async () => { throw new Error("operator Git not expected in session test"); },
+    gitStageAll: async () => ({ ok: true as const, skipped: [] }),
+    gitCommit: async () => ({ ok: true as const, shortSha: "abc1234" }),
     gitPush: async () => ({ ok: true as const, url: null }),
     gitCreatePullRequest: async () => ({ ok: true as const, url: null }),
     gitHunks: async () => ({ hunks: [], message: null }),
