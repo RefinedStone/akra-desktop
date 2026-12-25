@@ -582,11 +582,6 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
       const result = await changeGoal(session, { action: "plan", backendId, threadId, goal: draft.trim(), requestId, auto, ...(verified && { verified }) });
       const accepted = result.find(item => item.id === requestId && item.threadId === threadId);
       if (!accepted) throw new Error("목표 접수를 확인하지 못했습니다. 초안을 유지합니다.");
-      // 이 선택을 모르는 이전 Gateway 는 직접 확인할 기준을 통과 처리한다. 그래서 자동 실행을 끈다.
-      if (verified && !accepted.verified) {
-        await changeGoal(session, { action: "auto", id: accepted.id, revision: accepted.revision, enabled: false });
-        toast("이 Gateway는 직접 확인할 기준을 남기지 못합니다. 자동 실행을 껐습니다.");
-      }
       if (useUiStore.getState().draftTextRevisions[draftKey] === revision) setDraft(draftKey, "");
       if (input.current && useGoalFeed.getState().editing === threadId) revealGoal(accepted);
     } catch (cause) {

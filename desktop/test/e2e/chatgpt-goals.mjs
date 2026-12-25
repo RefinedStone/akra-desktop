@@ -82,7 +82,7 @@ const gatewayOptions = {
   appServer(method, params) {
     if (method === "goal/readiness") return { result: { state: authState }, ...(heldReadiness && { replyAfter: heldReadiness.promise }) };
     if (method === "goal/capabilities") return announcesChanges
-      ? { result: { version: 1, backendId: host, announcesChanges } }
+      ? { result: { version: 1, backendId: host, announcesChanges, verifiedGoals: keepsVerified } }
       : { error: { code: -32601, message: "모의 이전 Gateway" } };
     if (method === "thread/start") {
       starts.push(params);
@@ -668,22 +668,22 @@ try {
   await restored.getByRole("button", { name: "초안 계속", exact: true }).click();
   assert.equal(await restarted.getByTestId("goal-input").inputValue(), "보존할 초안");
   assert.equal(await permission.isVisible(), false);
-  // 이 선택을 모르는 이전 Gateway 에서는 자동 실행을 바로 끈다.
+  // 이 선택을 모르는 이전 Gateway 에는 목표를 만들지 않고 초안을 남긴다.
   for (keepsVerified of [false, true]) {
     await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
     await restarted.getByTestId("goal-auto-input").click();
-    assert.match(await permission.innerText(), /직접 확인 항목을 통과 처리합니다/);
+    if (!keepsVerified) assert.match(await permission.innerText(), /직접 확인 항목을 통과 처리합니다/);
     await permission.getByRole("checkbox", { name: "직접 확인할 기준은 제가 확인합니다" }).check();
     assert.match(await permission.innerText(), /직접 확인할 기준은 통과 처리하지 않고 기다립니다/);
+    const before = writes.length;
     await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
-    await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
-    const sent = writes.at(keepsVerified ? -1 : -2);
-    assert.deepEqual([sent.action, sent.auto, sent.verified], ["plan", true, true]);
     if (keepsVerified) break;
-    assert.deepEqual(writes.at(-1), { action: "auto", id: sent.requestId, revision: 1, enabled: false });
-    change({ phase: "done", revision: 3, index: tasks.length });
-    await restored.getByRole("button", { name: "새 목표", exact: true }).click();
+    await restarted.getByRole("alert").filter({ hasText: "목표를 만들지 않았습니다" }).waitFor();
+    assert.equal(writes.length, before);
+    assert.equal(await restarted.getByTestId("goal-input").inputValue(), "새 목표 자동 실행");
   }
+  await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
+  assert.deepEqual([writes.at(-1).action, writes.at(-1).auto, writes.at(-1).verified], ["plan", true, true]);
   const composer = restarted.getByTestId("composer-input");
   await composer.evaluate(el => {
     const clipboardData = new DataTransfer();

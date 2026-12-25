@@ -538,6 +538,23 @@ describe("goal changes of the Gateway", () => {
     session.stop();
   });
 
+  it("creates a verified goal only on a Gateway that knows the choice", async () => {
+    const { session, sent, reply, openWith } = harness();
+    openWith(transcript("completed"));
+    vi.spyOn(session as unknown as { requireGoalAccess(): void }, "requireGoalAccess").mockReturnValue();
+    const plan = { action: "plan", threadId: "thread", goal: "note", requestId: "one", auto: true, verified: true } as const;
+    const refused = session.goalControl(plan);
+    reply({ version: 1, backendId: "chatgpt-poc", announcesChanges: true });
+    await expect(refused).rejects.toThrow("목표를 만들지 않았습니다");
+    expect(sent.some(message => message.method === "goal/plan")).toBe(false);
+    const accepted = session.goalControl(plan);
+    reply({ version: 1, backendId: "chatgpt-poc", verifiedGoals: true });
+    await vi.waitFor(() => expect(sent.at(-1)).toMatchObject({ method: "goal/plan", params: plan }));
+    reply({ goals: [] });
+    expect(await accepted).toEqual([]);
+    session.stop();
+  });
+
   // An older Desktop has no listener. The notification must not change its conversation.
   it("ignores the notification without a listener", () => {
     const { session, state, receive, openWith } = harness();

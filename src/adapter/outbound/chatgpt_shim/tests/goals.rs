@@ -555,6 +555,7 @@ async fn a_goal_change_of_one_connection_tells_the_others_to_read_again_without_
     let mut desktop = connect(&shim).await;
     let support = answer(&mut desktop, 1, "goal/capabilities", json!({})).await;
     assert_eq!(support["result"]["announcesChanges"], true);
+    assert_eq!(support["result"]["verifiedGoals"], true);
     let thread = start_thread(&mut cli, 1).await;
     let changed = json!({"jsonrpc": "2.0", "method": "goal/changed", "params": {}});
 

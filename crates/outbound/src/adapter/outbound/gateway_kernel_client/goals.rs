@@ -222,6 +222,11 @@ pub async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
         .context("missing goal id")?
         .to_owned();
     if plan {
+        // An older host ignores the field and would pass the person-checked criteria (#3706).
+        ensure!(
+            params["verified"] != true || capabilities["verifiedGoals"] == true,
+            "this Gateway does not support verified goals; nothing was sent"
+        );
         // The host validates and binds its private account in one admission. Two
         // requests would allow the browser and bearer to switch together between them.
         let result = call(socket, 2, "goal/plan", params).await?;
@@ -255,6 +260,37 @@ pub async fn over_socket<S: AsyncRead + AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    #[tokio::test]
+    async fn a_verified_goal_is_never_sent_to_a_host_that_ignores_the_choice() {
+        let (client, server) = tokio::io::duplex(4096);
+        let host = tokio::spawn(async move {
+            let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
+            let asked = socket.next().await.unwrap().unwrap();
+            let asked: Value = serde_json::from_str(asked.to_text().unwrap()).unwrap();
+            assert_eq!(asked["method"], "goal/capabilities");
+            let old = json!({"id": asked["id"],
+                "result": {"version": VERSION, "backendId": "chatgpt-poc", "announcesChanges": true}});
+            socket.send(Message::text(old.to_string())).await.unwrap();
+            socket.next().await.and_then(|frame| frame.ok())
+        });
+        let (mut socket, _) = tokio_tungstenite::client_async("ws://localhost/rpc", client)
+            .await
+            .unwrap();
+        let plan = json!({"action": "plan", "requestId": "one", "threadId": "t", "goal": "note",
+            "auto": true, "verified": true});
+        let refused = over_socket(&mut socket, Request::Control(plan)).await;
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("nothing was sent")
+        );
+        drop(socket);
+        assert!(host.await.unwrap().is_none());
+    }
 
     #[test]
     fn status_refuses_unknown_duplicate_or_malformed_matches_without_echoing_content() {

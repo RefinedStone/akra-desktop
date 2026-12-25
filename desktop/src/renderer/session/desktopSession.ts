@@ -836,6 +836,10 @@ export class DesktopSession {
 
   async goalControl(input: GoalCommand): Promise<Goal[]> {
     this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
+    // 이 선택을 모르는 이전 Gateway 는 직접 확인할 기준을 통과 처리한다. 그래서 목표를 만들기 전에 묻는다 (#3706).
+    if (input.action === "plan" && input.verified && !(await this.goalCapability("verifiedGoals"))) {
+      throw new Error("이 Gateway는 직접 확인할 기준을 남기지 못합니다. 목표를 만들지 않았습니다. Gateway를 업데이트하거나 이 선택을 끄세요.");
+    }
     const reply = input.action === "list"
       ? await this.client.requestBounded<unknown>("goal/control", input, 10_000)
       // Pin the verified Web Host/account at admission, not at the first tick: the
@@ -846,8 +850,12 @@ export class DesktopSession {
 
   /** 목표가 바뀌면 `goal/changed` 를 보내는 Gateway 인가 (#3929). 이전 Gateway 는 이 값이 없거나 요청을 거절한다. */
   async announcesGoalChanges(): Promise<boolean> {
-    return this.client.requestBounded<{ announcesChanges?: unknown } | null>("goal/capabilities", {}, 10_000)
-      .then(reply => reply?.announcesChanges === true, () => false);
+    return this.goalCapability("announcesChanges");
+  }
+
+  private goalCapability(name: "announcesChanges" | "verifiedGoals"): Promise<boolean> {
+    return this.client.requestBounded<Record<string, unknown> | null>("goal/capabilities", {}, 10_000)
+      .then(reply => reply?.[name] === true, () => false);
   }
 
   /** 목표가 바뀌었다는 신호이다. 내용이 없으므로 받은 쪽이 목록을 다시 읽는다. */
