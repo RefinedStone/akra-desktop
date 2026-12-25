@@ -680,7 +680,8 @@ mod tests {
     };
     #[cfg(unix)]
     use super::{
-        codex_socket_argument, stop_stale_upstream, trusted_ps_command, upstream_pid_path,
+        codex_socket_argument, process_serves_socket, stop_stale_upstream, trusted_ps_command,
+        upstream_pid_path,
     };
 
     #[test]
@@ -861,6 +862,19 @@ mod tests {
             .expect("the outer shell prints the fake upstream pid")
     }
 
+    /// 셸이 fork 한 뒤 exec 하기 전에는 옛 명령줄이 보인다.
+    #[cfg(unix)]
+    fn wait_until_serving(pid: libc::pid_t, socket_argument: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !process_serves_socket(pid, socket_argument) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the fake upstream did not start"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[cfg(unix)]
     fn process_is_alive(pid: libc::pid_t) -> bool {
         unsafe { libc::kill(pid, 0) == 0 }
@@ -888,8 +902,7 @@ mod tests {
         let stale =
             spawn_orphan_fake_upstream(&format!("unix://{}", codex_socket_argument(&socket_path)));
         std::fs::write(upstream_pid_path(&socket_path), stale.to_string()).expect("pid file");
-        // 셸이 시작해 명령줄이 보일 때까지 기다린다.
-        std::thread::sleep(Duration::from_millis(200));
+        wait_until_serving(stale, &codex_socket_argument(&socket_path));
 
         let started = std::time::Instant::now();
         stop_stale_upstream(&socket_path);
@@ -909,7 +922,7 @@ mod tests {
         let socket_path = run_dir.join("codex-app-server.sock");
         let other = spawn_orphan_fake_upstream("unix:///somewhere/else.sock");
         std::fs::write(upstream_pid_path(&socket_path), other.to_string()).expect("pid file");
-        std::thread::sleep(Duration::from_millis(200));
+        wait_until_serving(other, "/somewhere/else.sock");
 
         stop_stale_upstream(&socket_path);
 
