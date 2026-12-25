@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesktopStore } from "../session/desktopStore";
-import { localThreadCwd, useShownFolder } from "../session/localConversation";
+import { useShownFolder } from "../session/localConversation";
 import { handOffToNewThread, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "./notionHub";
 import type { DelegationActions } from "./DelegationPanel";
@@ -50,16 +50,15 @@ function savedSource(): WorkSource {
   }
 }
 
-/** 열린 스레드의 폴더부터 사이드바의 작업 폴더까지 `origin` 이 같은 것이다. 없으면 null 이다. */
-function folderForRepository(repository: string): Promise<string | null> {
-  const openCwd = localThreadCwd();
-  const folders = [...(openCwd ? [openCwd] : []), ...useDesktopStore.getState().folders.map((folder) => folder.cwd)];
+/** 누를 때 화면에 있던 폴더(`shown`)부터 사이드바의 작업 폴더까지 `origin` 이 같은 것이다. 없으면 null 이다. */
+function folderForRepository(repository: string, shown: string | null): Promise<string | null> {
+  const folders = [...(shown ? [shown] : []), ...useDesktopStore.getState().folders.map((folder) => folder.cwd)];
   return findFolderForRepository(repository, folders, (folder) => window.akra.github.repository(folder));
 }
 
 /** 새 스레드의 입력창을 채운다 (R11). 그 저장소의 폴더가 없으면 고르지 않고, 보낼 때 폴더 선택 창이 열린다. */
-async function handOffToRepository(repository: string, prompt: (cwd: string | null) => Promise<string>): Promise<void> {
-  const cwd = await folderForRepository(repository);
+async function handOffToRepository(repository: string, shown: string | null, prompt: (cwd: string | null) => Promise<string>): Promise<void> {
+  const cwd = await folderForRepository(repository, shown);
   const text = await prompt(cwd);
   useUiStore.setState({ homeCwd: cwd });
   handOffToNewThread(text);
@@ -99,7 +98,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
     if (press === lastPress.current) open(target);
   };
   const createIssue = (repository: string) => openLatest(async () => {
-    const cwd = await folderForRepository(repository);
+    const cwd = await folderForRepository(repository, workFolder);
     const target = cwd ? issueCreationTarget(cwd, repository) : null;
     if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
     return target;
@@ -117,7 +116,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
       </div>
       {source === "GitHub" && <GitHubPanel github={window.akra.github} currentRepository={currentRepository}
         onCreate={async () => { if (currentRepository) await createIssue(currentRepository); }}
-        onHandOff={(pull) => handOffToRepository(pull.repository, () => window.akra.github.reviewPrompt(pull.url))} />}
+        onHandOff={(pull) => handOffToRepository(pull.repository, workFolder, () => window.akra.github.reviewPrompt(pull.url))} />}
       {source === "Projects" && (
         <GitHubProjectPanel
           github={window.akra.github}
@@ -125,13 +124,13 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
           onCreate={createIssue}
           onHandOff={async (item) => {
             const { url, repository, number } = item;
-            if (url && repository && number !== null) await handOffToRepository(repository, (cwd) => readIssueHandoffPrompt(request, url, repository, number, cwd));
+            if (url && repository && number !== null) await handOffToRepository(repository, workFolder, (cwd) => readIssueHandoffPrompt(request, url, repository, number, cwd));
           }}
           onEdit={async (item) => {
             const { repository, number } = item;
             if (!repository || number === null) return;
             await openLatest(async () => {
-              const cwd = await folderForRepository(repository);
+              const cwd = await folderForRepository(repository, workFolder);
               const target = cwd ? issueDraftTarget(cwd, repository, number) : null;
               if (!target) throw new Error("이 저장소의 작업 폴더가 없습니다. 그 저장소의 폴더를 사이드바에 추가하세요.");
               return target;

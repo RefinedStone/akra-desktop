@@ -24,8 +24,8 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 let thread = null;
 let terminalThreads = null;
 const graphFolders = [];
-/** 저장소 커널에 붙은 폴더와 스킬을 읽은 폴더이다. */
-const asked = { "akra/kernel/attach": [], "skills/list": [] };
+/** 저장소 커널에 붙은 폴더, 스킬을 읽은 폴더, 새 이슈의 폴더이다. */
+const asked = { "akra/kernel/attach": [], "skills/list": [], "akra/issue/create/open": [] };
 const { handlers: graph } = graphFixture();
 const userData = realpathSync(mkdtempSync(join(tmpdir(), "akra-e2e-claude-")));
 // 터미널에서 만든 Claude 대화의 저장소이다. 파일 하나를 바꾸어 두었다.
@@ -329,6 +329,16 @@ try {
   const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
   await resume.waitFor({ timeout: 10_000 });
   check("a new thread starts in the folder of the conversation that was on the screen", (await page.locator(".home-pickers .picker-name").first().innerText()) === "other-app");
+  // 고른 폴더는 사이드바의 Codex 폴더에 없다. 업무 패널은 보이는 저장소의 폴더에서 이슈를 만든다.
+  await app.evaluate(({ ipcMain }, folder) => {
+    for (const channel of ["akra:github-summary", "akra:github-repository"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:github-summary", () => ({ login: "sample", myPullRequests: [], reviewRequests: [] }));
+    ipcMain.handle("akra:github-repository", (_event, cwd) => cwd === folder ? "sample/other-app" : "sample/example-app");
+  }, repository);
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("github-create-issue").click();
+  const issueProblem = await askedLast("akra/issue/create/open");
+  check(`a new issue of the chosen folder starts in that folder ${issueProblem}`, !issueProblem);
   const resumed = (await resume.locator(".recent-title").innerText()).split("\n")[0].trim();
   await resume.getByRole("button").click();
   await page.waitForFunction((title) => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes(title), resumed, { timeout: 10_000 });
