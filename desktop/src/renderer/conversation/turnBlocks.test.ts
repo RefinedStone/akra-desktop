@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, foldsWork, groupWork, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, browserDone, foldsWork, groupWork, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -31,6 +31,20 @@ describe("groupWork", () => {
     expect(activitySummary(activity.steps)).toBe("명령 2개 실행 · 그림 2개 봄");
     expect(stepSummary(activity.steps[1]!)).toBe("a.png");
     expect(pictures.items).toHaveLength(2);
+  });
+
+  it("does not split the work at a wait, a sub-agent, or the end of a browser task", () => {
+    const steps = [run("r1"), { type: "sleep", id: "s", durationMs: 45_000 }, { type: "subAgentActivity", id: "g", kind: "completed", agentPath: "/root/explorer", agentThreadId: "t" },
+      { type: "functionCallOutput", id: "f", name: "lookup", namespace: "docs", output: "found" }, run("r2")] as unknown as ThreadItem[];
+    const browser = { type: "agentMessage", id: "b", phase: "commentary", text: '::browser-complete{title="주문 확인"}' } as unknown as ThreadItem;
+    const blocks = turnBlocks([...steps, browser]);
+    expect(groupWork(blocks).map((block) => block.type)).toEqual(["work"]);
+    expect(blocks.map((block) => block.type)).toEqual(["activity", "other"]);
+    const [activity] = blocks as [Extract<TurnBlock, { type: "activity" }>];
+    expect(activitySummary(activity.steps)).toBe("명령 2개 실행 · 도구 1회 · 하위 작업 1회 · 기다림 1회");
+    expect(activity.steps.map(stepSummary)).toEqual(["ls", "45초", "explorer · 끝남", "docs.lookup", "ls"]);
+    expect(activity.steps.map((step) => stepStatus(step, "completed"))).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+    expect(browserDone("설명 ::browser-complete{title=\"a\"}")).toBeNull();
   });
 });
 
