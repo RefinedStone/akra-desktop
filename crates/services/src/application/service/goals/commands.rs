@@ -336,6 +336,7 @@ pub(super) fn apply(
                 );
             }
             g.active = None;
+            g.process_unconfirmed = false;
             g.opening_room = false;
             g.recovery = None;
             g.change(Cancelled, "사용자 취소", now);

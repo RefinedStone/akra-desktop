@@ -269,6 +269,17 @@ impl GoalService {
             g.recovery = Some(status);
             match sample.state {
                 Outcome::Live => executor.stop(&g.thread_id, &key)?,
+                Outcome::NotSent if g.host_evidence != HostEvidence::Active => {
+                    // The stop came before the send. No tool grant was delivered.
+                    g.execution = None;
+                    g.process_unconfirmed = false;
+                    status.state = RecoveryState::Stopped;
+                    status.next_action = RecoveryAction::None;
+                    status.next_check_at = None;
+                    g.recovery = Some(status);
+                    g.last = g.active.take();
+                    g.change(Phase::Stopped, "전송 전에 중지 · 보낸 요청 없음", now);
+                }
                 state
                     if !g.process_unconfirmed
                         && (state == Outcome::Stopped

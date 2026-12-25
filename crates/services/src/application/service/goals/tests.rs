@@ -1422,6 +1422,65 @@ fn plan40_late_completion_cannot_clear_stop_or_reauthorize_uncertain_work() {
 }
 
 #[test]
+fn a_cancel_after_an_unconfirmed_process_frees_the_slot() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    d.observed = Some(Activity {
+        available: true,
+        running: true,
+        observed_at: 13,
+        marker_observed_at: Some(13),
+        account_match: AccountMatch::Match,
+        room_match: Some(true),
+        ..Default::default()
+    });
+    report(&mut d, "T1", "done", "ready");
+    s.tick(&mut d, 13).unwrap();
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Uncertain);
+    assert!(held.process_unconfirmed && held.active.is_some());
+    s.control(
+        &mut d,
+        &json!({"id":held.id,"revision":held.revision,"action":"cancel","confirmed":true}),
+        14,
+    )
+    .unwrap();
+    let mut cancelled = item(&j);
+    assert_eq!(cancelled.phase, Phase::Cancelled);
+    assert!(!cancelled.process_unconfirmed);
+    assert_eq!(s.turn_blocker(Some("other")).unwrap(), None);
+    // The journal of an older Akra can still have the flag.
+    cancelled.process_unconfirmed = true;
+    assert!(!cancelled.holds_slot());
+}
+
+#[test]
+fn a_stop_before_the_send_ends_the_goal_as_stopped() {
+    for evidence in [HostEvidence::Legacy, HostEvidence::Unknown] {
+        let j = Journal::default();
+        let mut d = Driver {
+            host_evidence: evidence,
+            ..Driver::default()
+        };
+        ready(&j, &mut d);
+        let s = service(&j);
+        s.tick(&mut d, 12).unwrap();
+        assert!(item(&j).execution.is_some());
+        action(&s, &mut d, &j, "stop");
+        d.unsent = true;
+        s.tick(&mut d, 13).unwrap();
+        let g = item(&j);
+        assert_eq!(g.phase, Phase::Stopped, "{evidence:?}");
+        assert!(!g.holds_slot() && g.execution.is_none(), "{evidence:?}");
+        action(&s, &mut d, &j, "cancel");
+        assert_eq!(item(&j).phase, Phase::Cancelled);
+    }
+}
+
+#[test]
 fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
     let j = Journal::default();
     let mut d = Driver::default();
