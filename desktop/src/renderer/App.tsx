@@ -787,7 +787,6 @@ export function App() {
       },
       unarchive: async (threadId) => live().unarchiveThread(threadId),
       listArchived: async (cursor) => live().listArchivedThreads(cursor),
-      openFolder: (path) => window.akra.openFolder(path),
     };
   }, []);
 

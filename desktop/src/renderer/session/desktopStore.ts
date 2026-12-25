@@ -123,6 +123,8 @@ export function remoteHostKey(state: Pick<DesktopState, "gateway">): string {
 
 export interface WorkspaceThread {
   id: string;
+  /** 스레드 id 와 다를 때만 있다. Claude 대화에서는 `claude --resume` 이 받는 id 이다. */
+  sessionId?: string;
   title: string;
   /** 마지막으로 일한 때이다 (Unix 초). 서버의 목록이 주고, 그 뒤에 이 창이 본 턴의 시작과 끝이 새로 쓴다. */
   updatedAt: number;

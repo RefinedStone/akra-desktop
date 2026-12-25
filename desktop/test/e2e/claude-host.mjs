@@ -122,7 +122,7 @@ try {
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
-    ...recordedStart.thread, id: `claude-terminal-${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
+    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `session-${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
   }));
   await section.getByTestId("remote-reload").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
@@ -132,6 +132,29 @@ try {
   await section.getByTestId("remote-show-all").click();
   check("the whole list can be opened", (await section.getByTestId("remote-thread-entry").count()) >= 12);
   await section.getByTestId("remote-show-all").click();
+  // Claude 의 줄에도 오른쪽 클릭 메뉴가 있다. 이름과 보관을 바꾸는 요청은 Claude host 에 없다. 사용자의 클립보드와 폴더 창은 쓰지 않는다.
+  await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => { window.copied.push(text); }; });
+  const claudeRow = (name) => section.getByTestId("remote-thread-entry").filter({ hasText: name });
+  const fromMenu = async (name, item) => { await claudeRow(name).click({ button: "right" }); await page.getByTestId(`thread-menu-${item}`).click(); };
+  await claudeRow("Terminal 3").click({ button: "right" });
+  check("the menu of a Claude conversation has only what works there", JSON.stringify(await page.getByTestId("thread-menu").getByRole("menuitem").allTextContents())
+    === JSON.stringify(["고정", "읽지 않음으로 표시", "폴더 열기", "경로 복사", "ID 복사"]));
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-menu.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
+  check("the tooltip has the whole title and the folder", await claudeRow("Terminal 3").getAttribute("title") === `Terminal 3\n${repository}`);
+  check("Escape gives the focus back to the row", await claudeRow("Terminal 3").evaluate((element) => element === document.activeElement));
+  await fromMenu("Terminal 3", "copy-id");
+  await fromMenu("Terminal 3", "copy-path");
+  check("the copied id is the one that claude --resume takes", JSON.stringify(await page.evaluate(() => window.copied)) === JSON.stringify(["session-3", repository]));
+  await fromMenu("Terminal 3", "unread");
+  await claudeRow("Terminal 3").getByRole("img", { name: "읽지 않음" }).waitFor({ timeout: 10_000 });
+  await fromMenu("Terminal 3", "pin");
+  await claudeRow("Terminal 3").getByTestId("remote-pinned").waitFor({ timeout: 10_000 });
+  const titles = () => section.locator(".thread-title").allTextContents();
+  check("a pinned conversation is first and leaves five others", (await titles())[0] === "Terminal 3" && (await titles()).length === 6);
+  if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-pinned.png"), animations: "disabled" });
+  await fromMenu("Terminal 3", "pin");
+  await section.getByTestId("remote-pinned").waitFor({ state: "detached", timeout: 10_000 });
   await section.getByTestId("remote-new-thread").click();
   const source = page.getByTestId("remote-source");
   await source.waitFor({ timeout: 10_000 });
