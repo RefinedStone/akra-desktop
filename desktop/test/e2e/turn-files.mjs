@@ -1,6 +1,7 @@
 // 화면 시험: 턴의 변경 카드는 한 파일을 한 줄로 보인다. 여러 번 고친 파일도 한 줄이다. 다섯 개보다 많으면 접는다. 작업 폴더 밖의
 // 파일은 그 폴더 아래에 모이고, 편집기에서 열린다. 편집기는 가짜이다. 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -18,6 +19,9 @@ const folder = slashed(join(userData, "shop"));
 const other = slashed(join(userData, "shop-worktrees/fix-total"));
 await mkdir(join(other, "src"), { recursive: true });
 await mkdir(folder);
+const branch = `feat/${"긴브랜치".repeat(10)}`;
+execFileSync("git", ["-C", folder, "init", "-q", "-b", branch], { windowsHide: true });
+execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { windowsHide: true });
 await writeFile(join(other, "src/total.ts"), "");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const update = (path, text = "new") => ({ path, kind: { type: "update", move_path: null }, diff: `@@ -1,2 +1,2 @@\n line\n-old\n+${text}\n` });
@@ -117,6 +121,18 @@ try {
   const extra = await page.getByTestId("conversation").evaluate((element) => [element, ...element.querySelectorAll("*")].filter((each) => /auto|scroll/.test(getComputedStyle(each).overflowX) && each.contains(document.querySelector('[data-turn-id="밖"]'))).map((each) => each.scrollWidth - each.clientWidth));
   assert.ok(extra.every((width) => width <= 0), `the conversation does not scroll sideways: ${extra}`);
   console.log("PASS an opened change in the work keeps its path on one line");
+
+  // 가장 큰 글자와 긴 브랜치에서도 제목이 남고, 위 막대의 단추는 창 안에 있고, 사이드바의 줄은 겹치지 않는다.
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24, reading: 24 } }));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".top-title strong")).fontSize === "24px");
+  const top = await page.locator(".top-title").evaluate((bar) => ({ width: innerWidth, title: bar.querySelector("strong").clientWidth,
+    ends: [...bar.children].map((part) => part.getBoundingClientRect().right), branch: bar.querySelector(".top-branch").textContent }));
+  assert.equal(top.branch, branch);
+  assert.ok(top.title >= 100 && top.ends.every((end) => end <= top.width), JSON.stringify(top));
+  if (!(await page.locator(".sidebar-nav").isVisible())) await page.getByTestId("sidebar-toggle").click();
+  const nav = await page.locator(".nav-item").evaluateAll((all) => all.map((row) => [row.scrollHeight - row.clientHeight, row.getBoundingClientRect().height]));
+  assert.ok(nav.length >= 3 && nav.every(([over]) => over <= 0), JSON.stringify(nav));
+  console.log("PASS the largest text keeps the title, the buttons, and the sidebar rows apart");
 } finally {
   await app?.close();
   await gateway.close();

@@ -33,7 +33,7 @@
 .storage-details { border-top: 1px solid var(--line-strong); padding-top: var(--space-2-half); font-size: var(--text-s); }
 .storage-details-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .storage-details-head h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.storage-actions { display: flex; flex: none; gap: var(--space-1-half); }
+.storage-actions { display: flex; flex-wrap: wrap; gap: var(--space-1-half); }
 .storage-protections { margin: var(--space-2) 0; padding: var(--space-1-half) var(--space-2-half); border-left: 3px solid var(--warn); background: var(--warn-bg); }
 .storage-protections summary { cursor: pointer; }
 .storage-protections > summary { color: var(--warn); }

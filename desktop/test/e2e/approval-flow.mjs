@@ -34,6 +34,17 @@ try {
   check("replayed approval shows in the thread and the sidebar", (await page.getByTestId("approval-badge").count()) === 1);
   check("composer offers interrupt while the turn runs", (await page.getByTestId("composer-interrupt").count()) === 1);
 
+  // 가장 큰 글자와 가장 작은 창에서도 답하는 단추가 모두 창 안에 있다.
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24, reading: 24 } }));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 600));
+  await page.waitForFunction(() => innerWidth <= 800 && getComputedStyle(document.querySelector("[data-testid=approval-accept]")).fontSize !== "13px");
+  const answers = await page.getByTestId("approval").locator(".approval-buttons").evaluate((row) => {
+    const area = row.closest(".approvals");
+    return { extra: area.scrollWidth - area.clientWidth, over: [...row.children].map((button) => Math.round(button.getBoundingClientRect().right - area.getBoundingClientRect().right)) };
+  });
+  check(`every answer button stays in the window (${JSON.stringify(answers)})`, answers.extra <= 0 && answers.over.length >= 3 && answers.over.every((over) => over <= 0));
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13, reading: 15 } }));
+
   const composer = page.getByTestId("composer-input");
   await composer.fill("아직 작성 중");
   await page.getByTestId("approval-accept").focus();

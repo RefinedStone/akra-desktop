@@ -383,11 +383,11 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
             {folderName(cwd)}
           </span>
           <Icon name="chevronRight" size={12} />
-          <strong>{title}</strong>
+          <strong title={title}>{title}</strong>
           {counts?.branch && (
             <span className="chip" title={`작업 폴더의 현재 브랜치: ${counts.branch}`}>
               <Icon name="branch" size={12} />
-              {branchLabel(counts.branch)}
+              <span className="top-branch">{branchLabel(counts.branch)}</span>
             </span>
           )}
           {pullRequest && (

@@ -738,10 +738,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       ))}
       <AccountLimitsLine />
       <footer className="sidebar-footer">
-        <button type="button" className="connection diagnostic-connection" title={["Gateway 연결 상태 · 로컬 연결 진단 저장", versionNote].filter(Boolean).join("\n")} aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
+        <button type="button" className="connection diagnostic-connection" title={["Gateway 연결 상태 · 로컬 연결 진단 저장", codexVersion, versionNote].filter(Boolean).join("\n")} aria-label="연결 진단 저장" data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>
           <span className={`connection-dot connection-${phase}`} />
           <span data-testid="connection-phase">{PHASE_LABEL[phase]}</span>
-          {phase === "connected" && codexVersion && <span data-testid="codex-version"> · {codexVersion}</span>}
+          {phase === "connected" && codexVersion && <span className="codex-version" data-testid="codex-version"> · {codexVersion}</span>}
           {phase === "disconnected" && connection?.retryInMs !== undefined && <span> · {Math.round(connection.retryInMs / 1000)}초 뒤 다시 연결</span>}
         </button>
         <button type="button" className="icon-button" title="단축키" onClick={() => useUiStore.setState({ overlay: "shortcuts" })}>

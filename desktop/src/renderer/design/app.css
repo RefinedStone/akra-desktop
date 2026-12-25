@@ -298,6 +298,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: var(--space-half);
   border-radius: var(--radius-s);
   background: var(--bg-hover);
@@ -408,7 +409,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 30px;
+  min-height: 30px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-s);
   color: var(--text-2);
@@ -684,11 +685,14 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex: 1;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
   color: var(--text-3);
   font-size: var(--text-xs);
 }
 
 .connection-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -751,16 +755,28 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   margin-left: var(--space-1-half);
 }
 
-.top-title .muted {
-  flex: none;
+/* 자리가 모자라면 제목이 열두 글자까지 줄고, 그다음에 폴더와 브랜치가 준다. 뒤의 단추는 창 안에 남는다. */
+.top-title .muted,
+.top-title strong,
+.top-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.top-title > .chip:has(> .top-branch) {
+  min-width: 0;
+}
+
+.top-title > .chip-button {
+  flex: none;
+}
+
 .top-title strong {
-  overflow: hidden;
+  flex-shrink: 1000;
+  min-width: calc-size(max-content, min(size, 12em, 20vw));
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .blueprint-tag {
@@ -1154,7 +1170,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: var(--bg-sunken);
 }
 .settings-nav .palette-input { margin-bottom: var(--space-2); }
-.settings-nav .palette-input input { width: 0; }
 .settings-nav > button {
   display: flex;
   align-items: center;
@@ -1376,6 +1391,8 @@ a {
 
 .step-line {
   display: flex;
+  /* 글자가 아주 크고 칸이 좁으면 끝의 시간이 잘린다. 대화 전체가 옆으로 움직이지는 않는다. */
+  overflow: hidden;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -1764,6 +1781,8 @@ a {
 
 .composer-area .column {
   display: grid;
+  /* 줄이지 못하는 내용이 있어도 입력창과 보내기 단추는 창 안에 남는다. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
@@ -2159,7 +2178,9 @@ a {
 }
 
 .approval-cwd {
+  min-width: 0;
   margin-left: auto;
+  overflow-wrap: anywhere;
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -2194,6 +2215,7 @@ a {
 
 .approval-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-2-half);
 }
@@ -3305,6 +3327,7 @@ p.fleet-unknown,
 }
 
 .palette-input input {
+  min-width: 0;
   flex: 1;
   border: 0;
   outline: 0;
@@ -3442,6 +3465,7 @@ p.fleet-unknown,
 
 .terminal-tab > button:first-child {
   display: inline-flex;
+  min-width: 0;
   white-space: pre;
 }
 
@@ -3454,6 +3478,7 @@ p.fleet-unknown,
 
 .terminal-tab {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-1-half);
   height: 24px;
@@ -3568,6 +3593,7 @@ p.fleet-unknown,
 /* 모델이 그린 view 이다 (plan 36 §5.7, `ui_present`). 묻기 카드와 같은 틀을 쓴다. */
 .agent-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
   gap: var(--space-2);
   margin: var(--space-2) 0;
