@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPictures, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPictures, stepDetail, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -59,6 +59,18 @@ describe("steps of a Claude conversation", () => {
     ]).flatMap((block) => (block.type === "activity" ? block.steps : []));
     expect(steps.map(stepSummary)).toEqual(["Run the unit tests", "src/main.rs", "fn main · work/src", "Find callers", "Skill · review", "TaskStop"]);
     expect(activitySummary(steps)).toBe("파일 1개 읽음 · 검색 1회 · 명령 1개 실행 · 도구 2회 · 하위 작업 1회");
+    expect(steps.slice(1).map((step) => stepDetail(step).request)).toEqual([undefined, undefined, "long text", undefined, undefined]);
+  });
+
+  it("shows what Claude asked and the answers of the person outside the work", () => {
+    const ask = (questions: string[], result?: string) => ({ type: "dynamicToolCall", id: "q", namespace: null, tool: "AskUserQuestion", status: "completed",
+      arguments: { questions: questions.map((question) => ({ question, header: "h", options: [] })) }, contentItems: result === undefined ? null : [{ type: "inputText", text: result }] }) as unknown as ThreadItem;
+    const answers = (item: ThreadItem) => groupWork(turnBlocks([run("r1"), item, run("r2")])).map((block) => block.type === "asked" ? block.questions : block.type);
+    expect(answers(ask(["Which?", "When?"], 'Your questions have been answered: "Which?"="the "old" one, "A"", "When?"="Now. Go". You can now continue.')))
+      .toEqual(["work", [{ question: "Which?", answer: 'the "old" one, "A"' }, { question: "When?", answer: "Now. Go" }], "work"]);
+    expect(answers(ask(["Which?"], "The user doesn't want to proceed."))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
+    expect(answers(ask(["Which?"]))).toEqual(["work", [{ question: "Which?", answer: null }], "work"]);
+    expect(answers(ask([], "text"))).toEqual(["work"]);
   });
 });
 
