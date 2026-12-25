@@ -58,7 +58,7 @@ try {
   assert.equal(await page.getByText("표시 없는 글").count(), 1, "a turn without a marked answer hides nothing");
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor();
-  for (const text of ["문맥을 압축했습니다.", "브라우저 작업을 마쳤습니다 · 주문 확인"]) await page.getByText(text, { exact: true }).waitFor();
+  for (const text of ["문맥 압축", "브라우저 작업을 마쳤습니다 · 주문 확인"]) await page.getByText(text, { exact: true }).waitFor();
   assert.doesNotMatch(await page.getByTestId("conversation").innerText(), /contextCompaction|subAgentActivity|sleep|browser-complete/);
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
