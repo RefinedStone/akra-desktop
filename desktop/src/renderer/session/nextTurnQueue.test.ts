@@ -14,10 +14,10 @@ it("gives back only the text that was not sent", async () => {
   const queue = new NextTurnQueue(send, () => true);
   queue.enqueue(thread, "in doubt", null);
   await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
-  queue.enqueue(thread, "first", null);
+  queue.enqueue(thread, "first", null, undefined, ["data:image/png;base64,aGk="]);
   queue.enqueue("other", "second", "turn");
   queue.setEditing("other", queue.snapshot("other").items[0]!.id, "second, changed");
-  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first" }, { threadId: "other", text: "second, changed" }]);
+  expect(queue.takeQueued()).toEqual([{ threadId: thread, text: "first", images: ["data:image/png;base64,aGk="] }, { threadId: "other", text: "second, changed", images: [] }]);
   expect(queue.takeQueued()).toEqual([]);
   expect(queue.reservationCount()).toBe(0);
   expect(queue.snapshot(thread).items.map((item) => item.text)).toEqual(["in doubt"]);

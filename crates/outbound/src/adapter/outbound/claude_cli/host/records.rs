@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use super::input::{Image, UNREAD_IMAGE, UserInput};
 use super::items::{ItemEvent, ItemReader};
 use super::store::{StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus};
 use super::wire;
@@ -21,7 +22,6 @@ const MAX_LISTED: usize = 100;
 /// 목록은 파일의 앞(작업 폴더, 첫 글)과 뒤(제목)만 읽는다. 앞은 첫 글이 나올 때까지이고, 이만큼 읽어도 없으면 멈춘다.
 const HEAD_BYTES: usize = 1 << 20;
 const TAIL_BYTES: u64 = 64 << 10;
-const MAX_PREVIEW_CHARS: usize = 512;
 const INTERRUPTED: &str = "[Request interrupted by user";
 
 #[derive(Clone)]
@@ -248,7 +248,7 @@ fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> 
                 updated_at,
                 // `--resume` 은 세션을 시작한 폴더에서만 그 세션을 찾는다.
                 cwd: first("cwd")?.to_string(),
-                preview: prompt.text.chars().take(MAX_PREVIEW_CHARS).collect(),
+                preview: prompt.input.preview(),
                 model: None,
             },
             name: title("custom-title", "customTitle").or_else(|| title("ai-title", "aiTitle")),
@@ -276,7 +276,7 @@ fn is_conversation(line: &Value) -> bool {
 }
 
 struct Prompt {
-    text: String,
+    input: UserInput,
     /// `/model` 같은 명령이다. 답이 없으면 턴으로 보이지 않는다.
     command: bool,
 }
@@ -287,17 +287,23 @@ fn prompt(line: &Value) -> Option<Prompt> {
     if line["type"] != "user" || !(origin.is_null() || origin == "human") {
         return None;
     }
+    let mut images = Vec::new();
     let text = match &line["message"]["content"] {
         Value::String(text) => text.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .map(|block| match block["type"].as_str()? {
-                "text" => block["text"].as_str(),
-                "image" => Some("[이미지]"),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?
-            .join("\n\n"),
+        Value::Array(blocks) => {
+            let mut texts = Vec::new();
+            for block in blocks {
+                match block["type"].as_str()? {
+                    "text" => texts.push(block["text"].as_str()?),
+                    "image" => match Image::from_block(block) {
+                        Some(image) => images.push(image),
+                        None => texts.push(UNREAD_IMAGE),
+                    },
+                    _ => return None,
+                }
+            }
+            texts.join("\n\n")
+        }
         _ => return None,
     };
     // Claude 가 명령으로 쓴 기록은 이 태그로 시작한다. 사용자의 글도 태그를 인용할 수 있다.
@@ -306,16 +312,21 @@ fn prompt(line: &Value) -> Option<Prompt> {
     {
         let arguments = tag(&text, "command-args").unwrap_or_default();
         return Some(Prompt {
-            text: format!("{name} {arguments}").trim_end().to_string(),
+            input: UserInput {
+                text: format!("{name} {arguments}").trim_end().to_string(),
+                images,
+            },
             command: true,
         });
     }
     let hidden = ["<local-command-", "<bash-stdout>", INTERRUPTED];
-    if text.trim().is_empty() || hidden.iter().any(|prefix| text.starts_with(prefix)) {
+    if (text.trim().is_empty() && images.is_empty())
+        || hidden.iter().any(|prefix| text.starts_with(prefix))
+    {
         return None;
     }
     Some(Prompt {
-        text,
+        input: UserInput { text, images },
         command: false,
     })
 }
@@ -364,7 +375,7 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
                             completed_at_ms: at,
                             error: None,
                         },
-                        items: vec![wire::user_message(&format!("{id}-prompt"), &prompt.text)],
+                        items: vec![wire::user_message(&format!("{id}-prompt"), &prompt.input)],
                     },
                     items: ItemReader::new(cwd.to_string()),
                     command: prompt.command,
@@ -648,5 +659,17 @@ mod tests {
         ];
         let expected = ["/review 12", "[이미지]\n\nlook", quoted];
         assert_eq!(prompts(&turns(&lines)), expected);
+    }
+
+    #[test]
+    fn a_picture_that_a_person_sent_is_in_the_turn() {
+        let source = json!({ "type": "base64", "media_type": "image/png", "data": "aGk=" });
+        let blocks = json!([
+            { "type": "text", "text": "[Image #1] look" }, { "type": "image", "source": source },
+        ]);
+        let turns = turns(&[user("u1", None, blocks)]);
+        let content = &turns[0].items[0]["content"];
+        assert_eq!(content[0]["text"], "[Image #1] look");
+        assert_eq!(content[1]["url"], "data:image/png;base64,aGk=");
     }
 }

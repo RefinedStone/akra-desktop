@@ -758,7 +758,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {(home || poc) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || readOnly} /></div>}
+            {(home || remoteDraftKey) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || readOnly} /></div>}
             {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
               <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
                 images: attachFiles,

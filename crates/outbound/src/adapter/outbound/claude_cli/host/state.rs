@@ -10,6 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::PendingTurn;
 use super::approvals::{ApprovalInbox, ToolRequest};
+use super::input::{Image, UserInput};
 use super::items::ItemEvent;
 use super::records::{AutomatedTurn, ClaudeRecords, RecordThread};
 use super::store::{
@@ -26,7 +27,6 @@ const INTERNAL_ERROR: i64 = -32603;
 pub(super) const MAX_MESSAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_BYTES: usize = 64 << 20;
 const MAX_PAGE_ENTRIES: usize = 100;
-const MAX_PREVIEW_CHARS: usize = 512;
 const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
 const CLOSING: &str = "Gateway 가 종료하는 중입니다.";
 
@@ -373,7 +373,7 @@ impl HostState {
             return Err(invalid(CLOSING));
         }
         refuse_settings(params)?;
-        let prompt = text_input(&params["input"])?;
+        let prompt = user_input(&params["input"])?;
         let id = thread_id(params)?;
         let mut thread = match self.store.thread(id) {
             Some(thread) => thread.record.clone(),
@@ -406,7 +406,7 @@ impl HostState {
         }
         thread.updated_at = now_millis() / 1000;
         if thread.preview.is_empty() {
-            thread.preview = prompt.chars().take(MAX_PREVIEW_CHARS).collect();
+            thread.preview = prompt.preview();
         }
         let turn = TurnRecord {
             id: new_uuid(),
@@ -812,17 +812,27 @@ fn refuse_settings(params: &Value) -> RequestResult<()> {
 }
 
 /// 글만 받는다. 다른 입력은 버리지 않고 거절한다.
-fn text_input(input: &Value) -> RequestResult<String> {
-    let texts: Option<Vec<&str>> = input.as_array().and_then(|entries| {
-        entries
-            .iter()
-            .map(|entry| entry["text"].as_str().filter(|_| entry["type"] == "text"))
-            .collect()
-    });
-    texts
-        .map(|texts| texts.join("\n\n"))
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(|| invalid("Claude 대화에는 글만 보낼 수 있습니다."))
+fn user_input(input: &Value) -> RequestResult<UserInput> {
+    let refused = || invalid("Claude 대화에는 글과 PNG, JPEG, WebP, GIF 그림만 보낼 수 있습니다.");
+    let (mut texts, mut images) = (Vec::new(), Vec::new());
+    for entry in input.as_array().ok_or_else(refused)? {
+        let field = |name: &str| entry[name].as_str().ok_or_else(refused);
+        match field("type")? {
+            "text" => texts.push(field("text")?),
+            "image" => images.push(Image::from_data_url(field("url")?).ok_or_else(refused)?),
+            _ => return Err(refused()),
+        }
+    }
+    let text = texts.join("\n\n");
+    let text = if text.trim().is_empty() {
+        String::new()
+    } else {
+        text
+    };
+    if text.is_empty() && images.is_empty() {
+        return Err(refused());
+    }
+    Ok(UserInput { text, images })
 }
 
 fn ended(mut turn: TurnRecord, status: TurnStatus, error: Option<String>) -> TurnRecord {

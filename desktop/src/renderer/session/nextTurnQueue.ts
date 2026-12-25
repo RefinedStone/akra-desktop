@@ -158,11 +158,11 @@ export class NextTurnQueue {
   }
 
   /** 보내지 않은 글을 목록에서 꺼낸다. 이 창이 그 host 에 더 보내지 못할 때 초안으로 돌려놓는다. */
-  takeQueued(): { threadId: string; text: string }[] {
+  takeQueued(): { threadId: string; text: string; images: readonly string[] }[] {
     return [...this.states].flatMap(([threadId, state]) => {
       const queued = state.items.filter((item) => item.state === "queued" && !item.attachment);
       if (queued.length > 0) this.set(threadId, { ...state, items: state.items.filter((item) => !queued.includes(item)) });
-      return queued.map((item) => ({ threadId, text: item.editing || item.text }));
+      return queued.map((item) => ({ threadId, text: item.editing || item.text, images: item.images }));
     });
   }
 

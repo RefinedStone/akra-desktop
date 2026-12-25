@@ -884,8 +884,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - Claude cannot take more text while it works. The send button and Enter then add the text to the list for the next turn
   above the input, as with Codex. Each entry can be changed, moved, and deleted. The first entry goes as a new turn when
   the turn completes; a failed or stopped turn pauses the list. The list is only in the memory of the window, and
-  closing the window asks first. If you turn Claude off, text that was not sent goes back to the draft. An image stays
-  in the draft, because Claude conversations take only text.
+  closing the window asks first. If you turn Claude off, text and images that were not sent go back
+  to the draft.
+- PNG, JPEG, WebP, and GIF images go to Claude with the text (paste, drop, or the image button; at most 4). Images that a
+  person sent from a terminal are also on the screen. The host keeps the images of its own turns in its store.
 - The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS
   notification tells of an approval, a failure, and the end of a turn; a click opens the conversation. A working
   Claude turn also keeps the computer awake when that setting is on.
@@ -895,7 +897,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   read the command. A read, a search, and a sub-task show the file, the pattern, or the description, not only the tool
   name. An image file that Claude read is a viewed image, and the opened row shows it from the disk. A read that failed
   keeps its error. An approval card always shows the command.
-- Not available: model choice, images, steering, forks, the Akra review of the PR, and the cleanup offer after a merge.
+- Not available: model choice, steering, forks, the Akra review of the PR, and the cleanup offer after a merge.
 - Tests use a fake `claude`, as above.
 
 ## Gateway Daemon

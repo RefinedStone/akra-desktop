@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use super::PendingTurn;
 use super::approvals::ToolRequest;
+use super::input::UserInput;
 use super::store::{StoredThread, StoredTurn, TurnStatus};
 
 const MODEL_PROVIDER: &str = "anthropic";
@@ -82,10 +83,16 @@ pub(super) fn thread_session(stored: &StoredThread, include_turns: bool) -> Valu
     })
 }
 
-pub(super) fn user_message(id: &str, text: &str) -> Value {
+pub(super) fn user_message(id: &str, input: &UserInput) -> Value {
+    let text = (!input.text.is_empty())
+        .then(|| json!({ "type": "text", "text": input.text, "text_elements": [] }));
+    let images = input
+        .images
+        .iter()
+        .map(|image| json!({ "type": "image", "url": image.url() }));
     json!({
         "type": "userMessage", "id": id,
-        "content": [{ "type": "text", "text": text, "text_elements": [] }],
+        "content": text.into_iter().chain(images).collect::<Vec<_>>(),
     })
 }
 
