@@ -47,7 +47,8 @@ function Options({ label, options, selected, current, mark, disabled, onPick }: 
 
 interface NextTurnProps { controller: NextTurnSettingsController; threadId: string; disabled: boolean }
 
-export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps) {
+/** ChatGPT 대화에는 승인과 sandbox 정책이 없다. 그때 `policy` 는 거짓이다. */
+export function NextTurnChips({ controller, threadId, disabled, policy }: NextTurnProps & { policy: boolean }) {
   const catalog = useSyncExternalStore(controller.subscribe, controller.catalogSnapshot);
   const state = useSyncExternalStore(controller.subscribe, () => controller.snapshot(threadId));
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +84,8 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
     {catalog.error && <p role="status">목록을 확인하지 못했습니다: {catalog.error} {fresh ? "기본값으로" : "지금 설정으로"} 계속 보낼 수 있습니다.</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <p className="muted">{fresh ? "이 스레드의 첫 메시지부터 적용되어 이후 턴에도 이어집니다. 다음 새 스레드는 다시 기본값으로 시작합니다."
-      : "다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다."}</p>
+      : policy ? "다음 새 턴부터 적용되어 이후 턴에도 이어집니다. 진행 중인 턴에 추가 지시를 보내도 대기 설정은 유지됩니다."
+        : "다음 메시지부터 적용되어 이후에도 이어집니다."}</p>
     <div className="pop-actions">
       <button type="button" className="subtle-button" disabled={!changed} onClick={() => run(() => controller.reset(threadId))}>{fresh ? "기본값으로" : "지금 설정으로"} 되돌리기</button>
       <button type="button" className="subtle-button" disabled={disabled || catalog.phase === "loading"} onClick={() => void controller.refresh()}>목록 새로 고침</button>
@@ -114,7 +116,7 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-policy" title={`${turn} 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
+      {policy && <PopButton testId="next-turn-policy" title={`${turn} 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
         {() => <>
           <p className="muted" data-testid="next-turn-policy-current">{fresh
             ? currentPolicy.approvalPolicy === null && currentPolicy.sandbox === null ? "기본값: Codex 가 폴더의 신뢰 설정에 따라 정합니다."
@@ -128,7 +130,7 @@ export function NextTurnChips({ controller, threadId, disabled }: NextTurnProps)
             onPick={(value) => run(() => controller.setPolicy(threadId, "approvalPolicy", value === currentApproval ? null : value))} />
           {notes}
         </>}
-      </PopButton>
+      </PopButton>}
     </span>
   );
 }
