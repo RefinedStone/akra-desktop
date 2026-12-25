@@ -54,7 +54,7 @@ try {
   const pickFolder = async (cwd) => {
     const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
     await picker.locator(":scope > button").click();
-    await picker.getByRole("option", { name: cwd, exact: true }).click();
+    await picker.getByRole("option").filter({ hasText: cwd }).click();
   };
 
   // 폴더를 고르지 않고 넓은 권한을 골랐다. 보내면 폴더부터 고르고, 그 폴더의 기본값으로 확인한다.

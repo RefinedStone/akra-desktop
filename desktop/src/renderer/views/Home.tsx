@@ -20,6 +20,9 @@ import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
 const CHOOSE_FOLDER = "폴더 고르기…";
 const RECENT_COUNT = 5;
+/** 폴더의 이름이 먼저 보인다. 자리가 없으면 뒤의 경로만 줄인다. */
+const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
+  : <><span>{folderName(option)}</span><span className="picker-path">{option}</span></>;
 
 type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], isCurrent: () => boolean) => Promise<boolean>;
 type WorkspaceStart = {
@@ -157,7 +160,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
         <h1>무엇을 할까요?</h1>
         <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
         <div className="home-pickers">
-          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} />
+          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} />
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">기존 폴더</option>
             <option value="isolated">격리 공간</option>
