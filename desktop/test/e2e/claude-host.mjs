@@ -83,6 +83,12 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  check("a hidden window cannot show notifications of the system", (await page.evaluate(() => Notification.permission)) === "denied");
+  await page.evaluate(() => {
+    window.notices = [];
+    window.Notification = class { static permission = "granted"; constructor(title, { body }) { this.text = [title, body]; window.notices.push(this); } close() {} };
+    window.focus = () => undefined;
+  });
   await page.getByTestId("thread-entry").first().click({ timeout: 15_000 });
   check("Claude is not shown before the user allows it", (await page.getByTestId("remote-host").count()) === 0);
 
@@ -260,6 +266,34 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await tree.locator('[data-git-path="a.txt"]').waitFor({ state: "detached", timeout: 10_000 });
   check("a Codex conversation shows its own folder again", !(await page.getByTestId("gateway-info").innerText()).includes("other-app"));
+
+  // Claude 가 뒤에서 일한다. 사이드바와 알림이 Codex 대화와 같이 말한다.
+  const background = "claude-terminal-0";
+  const entry = section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" });
+  const mark = (label) => entry.getByRole("img", { name: label, exact: true }).waitFor({ timeout: 10_000 });
+  const setStatus = (type) => gateway.sendAppServerNotification("thread/status/changed", { threadId: background, status: type === "active" ? { type, activeFlags: [] } : { type } }, HOST);
+  const notices = async (count) => {
+    await page.waitForFunction((least) => window.notices.length >= least, count);
+    return page.evaluate(() => window.notices.map(({ text }) => text.join(": ")));
+  };
+  await app.evaluate(({ ipcMain }) => { globalThis.working = []; ipcMain.on("akra:report-working", (_event, ...report) => { globalThis.working.push(report); }); });
+  await page.evaluate(() => { window.notices.length = 0; });
+  setStatus("active");
+  await mark("진행 중");
+  check("the app knows that Claude works", (await app.evaluate(() => globalThis.working.at(-1)))?.[0] === true);
+  gateway.sendServerRequest(HOST, { id: "claude-approval-2", method: "item/commandExecution/requestApproval", params: { ...approval, threadId: background, turnId: "turn-10", itemId: "c9" } });
+  await mark("승인 대기");
+  check("a waiting approval of Claude is announced", (await notices(1)).at(-1) === "Terminal 0: 승인을 기다립니다.");
+  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: background, requestId: "claude-approval-2" }, HOST);
+  await mark("진행 중");
+  setStatus("idle");
+  await mark("읽지 않음");
+  check("the end of a turn of Claude is announced", (await notices(2)).at(-1) === "Terminal 0: 턴이 끝났습니다.");
+  check("the app knows that nothing works", (await app.evaluate(() => globalThis.working.at(-1)))?.[0] === false);
+  await page.evaluate(() => window.notices.at(-1).onclick());
+  await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
+  await entry.getByRole("img", { name: "읽지 않음" }).waitFor({ state: "detached", timeout: 10_000 });
+  check("a click on the notice opens the conversation and reads it", true);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

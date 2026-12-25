@@ -879,6 +879,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   of Codex or Claude in the same worktree blocks the Git operations of the graph.
 - Selected text of an answer, selected terminal output, selected lines of the change panel ("초안에 넣기"), and the
   prompt of a stopped turn go into the draft. Nothing is sent.
+- The sidebar marks a Claude conversation like a Codex one: working, waiting for an approval, failed, not read. An OS
+  notification tells of an approval, a failure, and the end of a turn; a click opens the conversation. A working
+  Claude turn also keeps the computer awake when that setting is on.
 - Not available: model choice, images, steering, forks, the Akra review of the PR, and the cleanup offer after a merge. The Akra and issue panels stay with the last Codex conversation.
 - Tests use a fake `claude`, as above.
 
