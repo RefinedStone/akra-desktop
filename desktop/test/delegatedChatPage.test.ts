@@ -252,12 +252,16 @@ test("a replaced page port and a view in manual use are not prepared", async () 
   contents.enableDeviceEmulation.mockClear();
   debug.sendCommand.mockClear();
   await expect(old.focus()).rejects.toThrow("chat_manual_action");
-  // The person takes the view while the attach of a new focus is still pending.
-  debug.detach();
-  debug.sendCommand.mockImplementationOnce(async () => { window.isManual = true; return {}; });
-  await expect(page.focus()).rejects.toThrow("chat_manual_action");
-  expect(contents.enableDeviceEmulation).toHaveBeenCalledTimes(1);
-  expect(debug.sendCommand).toHaveBeenCalledTimes(1);
+  // A newer page, or a person, takes the view while the attach of a new focus is still pending.
+  let current = page;
+  for (const take of [() => { current = createDelegatedChatPage(window as never); }, () => { window.isManual = true; }]) {
+    debug.detach();
+    debug.sendCommand.mockClear();
+    debug.sendCommand.mockImplementationOnce(async () => { take(); return {}; });
+    await expect(current.focus()).rejects.toThrow("chat_manual_action");
+    expect(debug.sendCommand).toHaveBeenCalledTimes(1);
+  }
+  expect(contents.enableDeviceEmulation).not.toHaveBeenCalled();
 });
 
 test("an approval click in a new Web Host has a prepared view, without a send before it", async () => {
