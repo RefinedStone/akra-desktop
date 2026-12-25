@@ -2,6 +2,8 @@ use super::*;
 use serde::Deserialize;
 use std::collections::HashSet;
 
+const UNREADABLE: &str = "계획 형식 또는 실행 권한을 확인하세요.";
+
 pub(super) fn prompt(goal: &str, auto: bool, verified: bool, can_limit_changes: bool) -> String {
     let person = if verified {
         "사람만 확인할 수 있는 기준은 자동으로 통과하지 않으며 그 단계에서 사용자를 기다린다. 파일로 확인할 수 있는 결과는 file: 또는 contains: 기준으로 쓴다. "
@@ -201,6 +203,23 @@ pub(super) fn prepare_stage(goal: &mut Goal) -> Result<()> {
 
 pub(super) fn review(g: &mut Goal, answer: &str, now: i64) {
     let tasks = serde_json::from_str::<Vec<Task>>(strip_fence(answer));
+    let refusal = match &tasks {
+        Ok(tasks) => validate_review_plan(tasks, 0).map_err(|error| error.to_string()),
+        Err(_) => Err(UNREADABLE.to_owned()),
+    };
+    if g.auto
+        && g.plan_refusal.is_none()
+        && let Err(reason) = refusal
+    {
+        g.change_with_event(
+            Phase::Queued,
+            &format!("계획을 승인할 수 없음 · 다시 작성 1회 요청 · {reason}"),
+            now,
+            EventKind::Followup,
+        );
+        g.plan_refusal = Some(reason);
+        return;
+    }
     match tasks {
         Ok(tasks) => match validate_review_plan(&tasks, 0) {
             Ok(()) => {
@@ -228,7 +247,7 @@ pub(super) fn review(g: &mut Goal, answer: &str, now: i64) {
                 }
             }
         },
-        Err(_) => invalid_draft(g, answer, "계획 형식 또는 실행 권한을 확인하세요.", now),
+        Err(_) => invalid_draft(g, answer, UNREADABLE, now),
     }
 }
 
@@ -242,8 +261,8 @@ fn invalid_draft(goal: &mut Goal, answer: &str, reason: &str, now: i64) {
 }
 
 pub(super) fn edit(goal: &mut Goal, p: &Value, now: i64) -> Result<()> {
-    let tasks: Vec<Task> = serde_json::from_value(p["tasks"].clone())
-        .map_err(|_| anyhow!("계획 형식 또는 실행 권한을 확인하세요."))?;
+    let tasks: Vec<Task> =
+        serde_json::from_value(p["tasks"].clone()).map_err(|_| anyhow!(UNREADABLE))?;
     validate_review_plan(&tasks, goal.index)?;
     let verified = goal
         .tasks

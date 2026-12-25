@@ -3,12 +3,13 @@ use crate::domain::delegation::{AccountMatch, Delivery};
 
 pub(super) fn instruction(g: &Goal, can_limit_changes: bool) -> Result<String> {
     if !g.approved {
-        return Ok(super::plan::prompt(
-            &g.goal,
-            g.auto,
-            g.verified,
-            can_limit_changes,
-        ));
+        let mut text = super::plan::prompt(&g.goal, g.auto, g.verified, can_limit_changes);
+        if let Some(reason) = &g.plan_refusal {
+            text.push_str(&format!(
+                "\n직전 계획은 승인할 수 없었다. 이유: {reason} 이 문제를 고쳐 계획 전체를 JSON 배열로 다시 쓴다. 목표의 범위와 권한은 늘리지 않는다. 확인할 수 없는 완료 기준은 확인할 수 있는 결과로 나눈다."
+            ));
+        }
+        return Ok(text);
     }
     let task = g
         .tasks

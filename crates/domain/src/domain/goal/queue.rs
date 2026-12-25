@@ -203,6 +203,9 @@ pub struct Goal {
     pub target: Option<crate::domain::goal_orchestration::model::ExecutionTarget>,
     #[serde(default)]
     pub plan_version: u64,
+    /// Why the first plan of an automatic goal was refused. It is asked for once more, then a person decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_refusal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_before_edit: Option<Vec<Task>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -442,6 +445,7 @@ impl Goal {
             scope: r.cwd,
             target: r.target,
             plan_version: 0,
+            plan_refusal: None,
             plan_before_edit: None,
             plan_change_reason: None,
             stop_requested: false,

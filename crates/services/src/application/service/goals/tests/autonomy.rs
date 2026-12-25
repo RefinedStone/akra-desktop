@@ -386,6 +386,37 @@ fn coordinated_block(j: &Journal, d: &mut Driver, question: &str) -> GoalService
 }
 
 #[test]
+fn an_automatic_goal_asks_once_for_a_new_plan_and_then_a_person_reviews() {
+    let mut cycle = proposed_tasks();
+    cycle[0]["dependsOn"] = json!(["T3"]);
+    for (second, phase) in [
+        (cycle.to_string(), Phase::Review),
+        (proposed_tasks().to_string(), Phase::Queued),
+    ] {
+        let j = Journal::default();
+        let mut d = Driver::default();
+        let s = service(&j);
+        let plan =
+            json!({"action":"plan","threadId":"t","requestId":"one","goal":"test","auto":true});
+        s.control(&mut d, &plan, 1).unwrap();
+        s.tick(&mut d, 2).unwrap();
+        d.answer = Some(cycle.to_string());
+        s.tick(&mut d, 3).unwrap();
+        assert_eq!((item(&j).phase, item(&j).approved), (Phase::Queued, false));
+        s.tick(&mut d, 4).unwrap();
+        assert_eq!(d.sends.len(), 2);
+        assert!(!d.sends[0].1.contains("직전 계획"));
+        assert!(d.sends[1].1.contains("선행 작업은 앞에 있는"));
+        d.answer = Some(second);
+        s.tick(&mut d, 5).unwrap();
+        assert_eq!(item(&j).phase, phase);
+        assert_eq!(item(&j).approved, phase == Phase::Queued);
+        s.tick(&mut d, 6).unwrap();
+        assert_eq!(d.sends.len(), 2 + usize::from(phase == Phase::Queued));
+    }
+}
+
+#[test]
 fn a_coordinator_request_counts_in_the_budget_and_is_not_sent_without_one() {
     for (last_request, until, asked) in [(9, 100, true), (1, 100, false), (9, 13, false)] {
         let j = Journal::default();
