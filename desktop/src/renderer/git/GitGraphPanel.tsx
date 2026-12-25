@@ -12,7 +12,8 @@ import { useViewingLocation } from "../conversation/viewingLocation";
 import { DiffFileList, DiffStyleToggle } from "../conversation/DiffView";
 import { usePendingReference } from "../session/akraReferences";
 import { toast } from "../session/uiStore";
-import { useDesktopStore } from "../session/desktopStore";
+import { CLAUDE_HOST } from "../session/desktopSession";
+import { type DesktopState, remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { fullTime, headName, shortSha, threadIdsInWorktreeOf, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
 import { CommitActionsView, OperationLogView, useGitOperationLog } from "./GitOperationViews";
@@ -173,15 +174,18 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   const repositoryCwd = state.phase === "loaded" && state.repository ? cwd : null;
   const log = useGitOperationLog(request, repositoryCwd, graph.refresh);
   // 턴이 도는 동안 에이전트가 작업 트리의 파일을 쓴다. 그 사이에 reset 이나 체크아웃을 하면 에이전트의 일이 섞인다.
-  // Gateway 는 Desktop 의 턴을 알지 못한다. 그래서 화면이 막는다 (plan 27 §9.3): 열린 스레드의 턴과, 같은 작업
-  // 트리에 폴더가 있는 다른 스레드의 턴이다.
+  // Gateway 는 Desktop 의 턴을 알지 못한다. 그래서 화면이 막는다 (plan 27 §9.3): 이 폴더에서 열린 스레드의 턴과, 같은
+  // 작업 트리에 폴더가 있는 다른 스레드의 턴이다. Codex 와 Claude 를 모두 본다.
   const worktrees = state.phase === "loaded" ? state.worktrees : null;
-  const turnRunning = useDesktopStore((store) => {
-    if (isTurnInProgress(store.transcript)) return true;
+  const runsHere = (store: DesktopState) => {
+    if (isTurnInProgress(store.transcript) && store.transcript?.cwd === cwd) return true;
     if (!cwd || !worktrees) return false;
     const neighbours = threadIdsInWorktreeOf(cwd, worktrees, store.folders);
     return store.activeThreadIds.some((id) => neighbours.includes(id));
-  });
+  };
+  const codexRunning = useDesktopStore(runsHere);
+  const claudeRunning = remoteHostStore(CLAUDE_HOST)(runsHere);
+  const turnRunning = codexRunning || claudeRunning;
   const busyReason = turnRunning ? "이 작업 트리에서 턴이 실행 중입니다. 턴이 끝난 뒤에 실행하십시오." : null;
   const current = state.phase === "loaded" ? headName(state.refs, state.head) : null;
   const unfinished = state.phase === "loaded" ? unfinishedWork(graph.progress, state.refs, state.head) : [];

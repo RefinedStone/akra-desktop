@@ -23,7 +23,7 @@ interface TerminalTab {
 
 /** `onQuote` 는 고른 출력을 열린 대화의 초안에 넣는다. 넣을 대화가 없으면 없다. */
 export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQuote?(text: string): void }) {
-  const threadCwd = useShownFolder((state) => state.transcript?.cwd ?? null);
+  const threadCwd = useShownFolder();
   const open = useUiStore((state) => state.terminalOpen);
   useReturnFocus(open);
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
