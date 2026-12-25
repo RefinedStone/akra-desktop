@@ -1213,9 +1213,9 @@ mod tests;
 #[cfg(all(test, unix))]
 mod timeout_policy_tests {
     use super::{GithubReviewPollerAdapter, VALIDATION_HTTP_STATUS_MARKER};
+    use crate::test_utils::write_executable_script;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     /// 시간 초과를 보지 않는 시험의 대기 한도이다. 전체 시험을 병렬로 돌리면 가짜 curl 시작이 1초를 넘을 수 있다.
@@ -1498,17 +1498,5 @@ printf '{{"ok":true}}'
             .expect("clock should be after unix epoch")
             .as_nanos();
         std::env::temp_dir().join(format!("{prefix}-{unique_suffix}"))
-    }
-
-    fn write_executable_script(root: &Path, name: &str, body: &str) -> PathBuf {
-        let script_path = root.join(name);
-        fs::write(&script_path, body).expect("script fixture should be written");
-        let mut permissions = fs::metadata(&script_path)
-            .expect("script metadata should be readable")
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&script_path, permissions)
-            .expect("script fixture should be executable");
-        script_path
     }
 }

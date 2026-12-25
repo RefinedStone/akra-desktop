@@ -1,5 +1,4 @@
 //! 실제 `claude` 를 부르지 않는다. 문서의 메시지 형식을 내보내는 셸 스크립트로 시험한다.
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::thread;
 
@@ -56,20 +55,18 @@ impl Fixture {
     /// `body` 앞에서 인자와 stdin 을 파일로 남기고 `$session` 을 정한다.
     pub(super) fn new(body: &str) -> Self {
         let root = TestDirectory(std::env::temp_dir().join(format!("akra-claude-{}", new_uuid())));
-        let bin = root.0.join("claude");
         let log = root.0.display();
         std::fs::create_dir_all(root.0.join("work")).unwrap();
-        std::fs::write(
-            &bin,
-            format!(
+        let bin = crate::test_utils::write_executable_script(
+            &root.0,
+            "claude",
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}/args'\ncat > '{log}/stdin'\n\
                  session=\nprevious=\nfor arg in \"$@\"; do\n\
                  case \"$previous\" in --session-id|--resume) session=$arg ;; esac\n\
                  previous=$arg\ndone\n{body}\n"
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let mut adapter = ClaudeCliWorkerAdapter::new(full_access(), WorkerStopSignal::default());
         adapter.executable = Some(bin);
         Self { root, adapter }

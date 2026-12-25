@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
@@ -28,13 +27,11 @@ fn fixture_adapter(script: &str) -> (FixtureDir, CloudChatsRestAdapter) {
     fs::create_dir(&root).expect("fixture directory");
     let fixture = FixtureDir(root);
     let auth_path = fixture.0.join("auth.json");
-    let curl = fixture.0.join("curl");
-    fs::write(
-        &curl,
-        script.replace("$DIR", &fixture.0.display().to_string()),
-    )
-    .expect("write curl fixture");
-    fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).expect("make fixture executable");
+    let curl = crate::test_utils::write_executable_script(
+        &fixture.0,
+        "curl",
+        &script.replace("$DIR", &fixture.0.display().to_string()),
+    );
     fs::write(
         &auth_path,
         format!(r#"{{"tokens":{{"access_token":"{SECRET_TOKEN}","account_id":"account-a"}}}}"#),

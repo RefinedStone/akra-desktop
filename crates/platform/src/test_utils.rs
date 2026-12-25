@@ -1,4 +1,6 @@
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
@@ -57,6 +59,37 @@ pub fn platform_safe_temp_dir() -> PathBuf {
     }
     #[cfg(not(target_os = "macos"))]
     temp_dir
+}
+
+/// 시험이 실행할 스크립트를 만든다. 이 프로세스가 직접 쓰면, 그 사이 다른 시험 스레드가 fork 한 자식이 쓰기 fd 를 잠깐
+/// 물려받아 스크립트의 실행이 ETXTBSY 로 실패한다. 그래서 파일은 자식 프로세스가 쓴다.
+#[cfg(unix)]
+pub fn write_executable_script(folder: &Path, name: &str, body: &str) -> PathBuf {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = folder.join(name);
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "exec /bin/cat > \"$1\"", "sh"])
+        .arg(&path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("the script writer should start");
+    writer
+        .stdin
+        .take()
+        .expect("the script writer should have an input")
+        .write_all(body.as_bytes())
+        .expect("the script should be sent");
+    assert!(
+        writer
+            .wait()
+            .expect("the script writer should end")
+            .success()
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+        .expect("the script should be executable");
+    path
 }
 
 /// 단위 시험의 사용자 자원 위치이다. 실제 Akra 홈, Codex 홈, Gateway 대신 임시 값을 정한다 (plan 50 §6.1).
