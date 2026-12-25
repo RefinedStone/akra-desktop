@@ -271,6 +271,8 @@ async fn verify_idle_teardown() {
     let workspace = repository.workspace();
     let profile = format!("{:064x}", rand::random::<u128>());
     let lock = acquire_instance_lock(&folder.path).unwrap();
+    // A child that forks while the gateway stops keeps this open file until it runs exec.
+    let _forked = lock.try_clone().unwrap();
     let listener = GatewayListener::bind(&folder.path, &profile).unwrap();
     let kernels = Arc::new(RepositoryKernelRegistry::default());
     let (client, _) = kernels.attach(&workspace).unwrap();
