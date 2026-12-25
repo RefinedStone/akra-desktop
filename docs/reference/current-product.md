@@ -2008,7 +2008,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   range are in the "⋯" menu of each file (`desktop/src/renderer/conversation/WorkingTreePanel.tsx`,
   `desktop/src/renderer/conversation/WorkingTreeFile.tsx`).
   Below the files it lists the commits that the branch added after its base
-  (the PR's base branch, else the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the
+  (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
+  the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
