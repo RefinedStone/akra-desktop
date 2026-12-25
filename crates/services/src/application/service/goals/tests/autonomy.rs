@@ -136,10 +136,15 @@ fn a_verified_goal_never_passes_a_criterion_that_only_a_person_can_check() {
 
 #[test]
 fn a_verified_goal_keeps_the_approved_order_and_ignores_a_proposed_next_step() {
-    let mut tasks = proposed_tasks();
-    tasks[1]["dependsOn"] = json!([]);
-    tasks[2]["dependsOn"] = json!([]);
-    for (status, blocked_next) in [("done", "T2"), ("blocked", "T2")] {
+    for (status, second_needs, proposed_next, next) in [
+        ("done", json!([]), "T3", "T2"),
+        ("blocked", json!([]), "T3", "T2"),
+        // T2 needs the blocked step, so the kernel takes the next independent one.
+        ("blocked", json!(["T1"]), "T2", "T3"),
+    ] {
+        let mut tasks = proposed_tasks();
+        tasks[1]["dependsOn"] = second_needs;
+        tasks[2]["dependsOn"] = json!([]);
         let j = Journal::default();
         let mut d = Driver::default();
         start_verified(&j, &mut d, &tasks);
@@ -152,7 +157,8 @@ fn a_verified_goal_keeps_the_approved_order_and_ignores_a_proposed_next_step() {
             &mut d,
             "T1",
             status,
-            r#"{"question":"Which target?","blockScope":"task","nextTaskId":"T3"}"#,
+            &json!({"question":"Which target?","blockScope":"task","nextTaskId":proposed_next})
+                .to_string(),
         );
         service(&j).tick(&mut d, 6).unwrap();
         if status == "done" {
@@ -163,7 +169,7 @@ fn a_verified_goal_keeps_the_approved_order_and_ignores_a_proposed_next_step() {
         }
         let g = item(&j);
         assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
-        assert_eq!(g.tasks[g.index].id, blocked_next);
+        assert_eq!(g.tasks[g.index].id, next);
         assert_eq!(g.deferred.is_some(), status == "blocked");
     }
 }

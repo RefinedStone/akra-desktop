@@ -30,7 +30,7 @@ Gateway 시작 시 `AKRA_CHATGPT_SHIM=1` 또는 `$AKRA_HOME/chatgpt-shim/enabled
    `requestId`는 목표 ID가 된다(영숫자, `-`, `_`로 1~64자). `auto: true`는 유효한 계획의 자동 승인까지 허용한다.
    `verified: true`는 자동 실행이 사람 전용 완료 기준을 통과 처리하지 못하게 한다. 그 단계는 `confirm`을 기다린다.
    다음 단계도 커널이 승인된 순서와 선행 관계로만 고른다. 만들 때만 정하며, 기존 목표는 이 방식으로 바뀌지 않는다.
-   받은 목표에 `verified: true`가 없으면 Gateway가 이 필드를 모르는 이전 버전이다. `auto`를 끈다.
+   `goal/capabilities`에 `verifiedGoals: true`가 없는 이전 Gateway에는 요청을 보내지 않고 거절한다.
 
 ```json
 {"action":"plan","threadId":"<threadId>","requestId":"example-goal-01","goal":"변경 전후를 비교한다","auto":false}

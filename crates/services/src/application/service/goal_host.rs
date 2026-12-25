@@ -126,7 +126,8 @@ impl GoalHostPort for GoalHost {
                 "goal/capabilities" => {
                     let backend = self.execution.executor(None).goal_backend().id;
                     Ok(
-                        json!({ "version": VERSION, "backendId": backend, "announcesChanges": true }),
+                        json!({ "version": VERSION, "backendId": backend, "announcesChanges": true,
+                            "verifiedGoals": true }),
                     )
                 }
                 "goal/readiness" => self.admit(&params).await,
