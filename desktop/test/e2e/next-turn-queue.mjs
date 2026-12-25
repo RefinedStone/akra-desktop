@@ -12,10 +12,12 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 const PICTURE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const requests = [];
+let refuse = false;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.APPROVAL_TURN_RECORDING], {
   appServer(method, params) {
     if (method.startsWith("turn/")) requests.push({ method, params });
-    if (method === "turn/start") return { result: { turn: { id: "queued-turn", status: "inProgress", items: [], error: null } } };
+    if (method === "turn/start" && refuse) return { error: { code: -32000, message: "Synthetic refusal" } };
+    if (method === "turn/start") return { result: { turn: { id: `queued-turn-${requests.length}`, status: "inProgress", items: [], error: null } } };
     return undefined;
   },
 });
@@ -98,7 +100,8 @@ try {
     || requests[0].params.input[1]?.url !== `data:image/png;base64,${PICTURE}`) {
     throw new Error("queued input did not dispatch once as a new turn: " + JSON.stringify(requests));
   }
-  gateway.sendAppServerNotification("turn/completed", { threadId: requests[0].params.threadId, turn: { id: "queued-turn", status: "completed", items: [], error: null, startedAt: 1, completedAt: 2, durationMs: 1000 } });
+  const complete = (id) => gateway.sendAppServerNotification("turn/completed", { threadId: requests[0].params.threadId, turn: { id, status: "completed", items: [], error: null, startedAt: 1, completedAt: 2, durationMs: 1000 } });
+  complete("queued-turn-1");
   await page.getByTestId("composer-send").filter({ hasText: "지금 보내기" }).waitFor();
   await page.getByTestId("composer-input").fill("할 일이 없을 때");
   if (await page.getByTestId("composer-queue").count() !== 0) throw new Error("an idle thread has one way to send");
@@ -106,6 +109,21 @@ try {
   for (let wait = 0; wait < 50 && requests.length < 2; wait += 1) await page.waitForTimeout(100);
   await page.waitForTimeout(300);
   if (requests.length !== 2 || requests[1].method !== "turn/start" || requests[1].params.input[0].text !== "할 일이 없을 때") throw new Error("Ctrl+Enter on an idle thread sends: " + JSON.stringify(requests));
+  // 이미지만 있는 초안도 단추로 예약한다. 보내지 못했으면 입력창으로 되찾는다.
+  gateway.sendAppServerNotification("turn/started", { threadId: requests[0].params.threadId, turn: { id: "queued-turn-2", status: "inProgress", items: [], error: null, startedAt: 3, completedAt: null, durationMs: null } });
+  await page.getByTestId("composer-queue").waitFor();
+  await page.getByTestId("image-picker").setInputFiles({ name: "b.png", mimeType: "image/png", buffer: Buffer.from(PICTURE, "base64") });
+  await page.getByTestId("attachment-remove").waitFor();
+  await page.getByTestId("composer-queue").click();
+  await queued.getByText("이미지 1개", { exact: true }).waitFor();
+  refuse = true;
+  complete("queued-turn-2");
+  await queued.getByText("결과 불명", { exact: true }).waitFor();
+  if (await page.getByTestId("attachment-remove").count() !== 0) throw new Error("the draft is empty before the rewrite");
+  await queued.getByRole("button", { name: "입력 다시 쓰기" }).click();
+  await queued.waitFor({ state: "detached" });
+  if (await page.getByTestId("attachment-remove").count() !== 1 || requests.length !== 3) throw new Error("the image of a refused reservation comes back, and is not sent again");
+  console.log("PASS a reservation that was not sent goes back to the draft with its image");
   console.log("PASS reservation/edit/delete waits for completion and starts exactly one synthetic turn");
 } finally {
   await app.evaluate(({ dialog }) => {
