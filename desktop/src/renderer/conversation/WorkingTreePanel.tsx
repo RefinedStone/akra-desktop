@@ -12,7 +12,7 @@ import { MenuItem, PopMenu } from "../design/PopMenu";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { isRemoteExecution } from "../session/akraExecution";
 import { useDesktopStore } from "../session/desktopStore";
-import { toast, toggleTerminal, useUiStore } from "../session/uiStore";
+import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
@@ -319,7 +319,6 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const [collapses, setCollapses] = useState(0);
   const [busy, setBusy] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const terminalOpen = useUiStore(state => state.terminalOpen);
   const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
@@ -345,8 +344,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
       onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>안 본 파일 열기</button>;
-  } else if (next?.id === "commit" && !terminalOpen && cwd === own) {
-    nextAction = <button type="button" className="button" onClick={toggleTerminal}>커밋할 터미널 열기</button>;
+  } else if (next?.id === "commit") {
+    nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>커밋할 터미널 열기</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
