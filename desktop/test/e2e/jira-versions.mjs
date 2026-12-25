@@ -34,6 +34,7 @@ const resource = {
 const changed = { [threadId]: [] };
 const profileId = "a".repeat(64);
 const requests = [], events = new EventEmitter();
+let twoIssues = false, heldTarget;
 let state = { profileId, provider: "jira", revision: 0, status: "disconnected", activeConnection: null, operation: null,
   capabilities: { nativeInput: true, legacyImport: true, keyring: true } };
 let gateway;
@@ -57,13 +58,16 @@ gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_
       return { result: structuredClone(state.operation) };
     }
     if (method === "akra/providers/jira/draftTarget") {
-      assert.equal(params.key,"ABC-123"); assert.deepEqual(params.connection, state.activeConnection.reference);
-      return {result:{connection:params.connection,cloudId:"11111111-2222-3333-4444-555555555555",projectId:"10001",issueId:"10002"}};
+      assert.ok(["ABC-123","ABC-124"].includes(params.key)); assert.deepEqual(params.connection, state.activeConnection.reference);
+      const result = {connection:params.connection,cloudId:"11111111-2222-3333-4444-555555555555",projectId:"10001",issueId:params.key==="ABC-123"?"10002":"10003"};
+      if (twoIssues && params.key==="ABC-123") return new Promise(resolve => { heldTarget = () => resolve({result}); });
+      return {result};
     }
-    if (method === "akra/providers/jira/summary") return { result: { siteUrl: "https://sample.atlassian.net", issues: [{
-      key: "ABC-123", summary: "Fixture Jira issue", url: resource.url, status: "In Progress", statusCategory: "indeterminate",
-      issueType: "Task", priority: null, updatedAt: "2026-11-17T00:00:00Z",
-    }] } };
+    if (method === "akra/providers/jira/summary") return { result: { siteUrl: "https://sample.atlassian.net",
+      issues: (twoIssues ? ["ABC-123", "ABC-124"] : ["ABC-123"]).map(key => ({
+        key, summary: "Fixture Jira issue", url: "https://sample.atlassian.net/browse/" + key, status: "In Progress", statusCategory: "indeterminate",
+        issueType: "Task", priority: null, updatedAt: "2026-11-17T00:00:00Z",
+      })) } };
     if (method === "akra/providers/jira/issuePrompt") return { result: { text: "ABC-123\n" + resource.url + "\nSynthetic draft only." } };
     return { error: { code: -32601, message: "fixture unsupported" } };
   },
@@ -139,6 +143,27 @@ try {
   await draft.getByTestId("issue-draft-close").click();
   await draft.waitFor({state:"detached"});
   console.log("PASS selected Jira work item opened a revision-bound draft and reread an unknown outcome with no retry");
+
+  // 먼저 누른 이슈의 답이 늦게 와도, 나중에 누른 이슈에서 쓰던 글을 바꾸지 않는다.
+  twoIssues = true;
+  await page.getByTestId("jira-refresh").click();
+  await page.getByTestId("jira-issue").nth(1).waitFor();
+  const openDraft = page.getByRole("button",{name:"마스킹 초안 열기"});
+  await openDraft.nth(0).click();
+  await openDraft.nth(1).click();
+  await draft.getByRole("heading",{name:"이슈 고치기 ABC-124"}).waitFor();
+  await draft.getByTestId("issue-draft-title").fill("Typed for ABC-124");
+  await page.evaluate(() => { window.lateTarget = new Promise(done => window.akra.onMessage(text => {
+    if (text.includes('"issueId":"10002"')) setTimeout(done, 200);
+  })); });
+  heldTarget();
+  await page.evaluate(() => window.lateTarget);
+  assert.equal(await draft.getByRole("heading",{name:"이슈 고치기 ABC-124"}).count(), 1, "a late answer does not replace the open editor");
+  assert.equal(await draft.getByTestId("issue-draft-title").inputValue(), "Typed for ABC-124");
+  await draft.getByTestId("issue-draft-close").click();
+  await page.getByTestId("confirm").getByRole("button",{name:"닫기"}).click();
+  await draft.waitFor({state:"detached"});
+  console.log("PASS a late Jira draft target does not replace the editor that opened after it");
   assert.equal(gateway.receivedMethods.some(method => method.startsWith("akra/resourceVersion/")), false);
   assert.equal(await app.evaluate(() => globalThis.jiraOwnerFixture.httpCalls), 0);
   assert.equal(await page.evaluate(() => typeof window.akra.jira), "undefined");
