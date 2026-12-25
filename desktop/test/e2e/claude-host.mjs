@@ -25,6 +25,7 @@ let thread = null;
 let terminalThreads = null;
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
 let session = "";
+let readStatus = "idle";
 const graphFolders = [];
 /** 저장소 커널에 붙은 폴더, 스킬을 읽은 폴더, 새 이슈의 폴더이다. */
 const asked = { "akra/kernel/attach": [], "skills/list": [], "akra/issue/create/open": [] };
@@ -62,7 +63,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         { type: "agentMessage", id: "a0", text: "Changed a.txt" },
       ] },
     ] } } };
-    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session } } };
+    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, status: { type: readStatus, activeFlags: [] } } } };
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
@@ -224,7 +225,7 @@ try {
   await app.evaluate(({ ipcMain }) => {
     globalThis.terminals = [];
     ipcMain.removeHandler("akra:terminal-open");
-    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: globalThis.terminals.length, cwd, shell: "fixture" }; });
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => { globalThis.terminals.push(cwd); return { ok: true, id: globalThis.terminals.length, cwd: globalThis.home ?? cwd, shell: "fixture" }; });
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
     globalThis.typed = [];
     ipcMain.on("akra:terminal-write", (_event, id, text) => globalThis.typed.push(`${id} ${text}`));
@@ -305,14 +306,31 @@ try {
   gateway.sendAppServerNotification("turn/completed", { ...working, turn: { ...working.turn, status: "completed" } }, HOST);
   session = "x; calc";
   await page.locator('[data-testid="claude-terminal"]:enabled').click();
-  await page.getByText("이 대화의 Claude 세션을 찾지 못했습니다.").waitFor({ timeout: 10_000 });
+  await page.getByText("이 대화의 Claude 세션을 찾지 못했습니다.").first().waitFor({ timeout: 10_000 });
   session = "0f4b7a52-1111-4222-8333-944455556666";
+  readStatus = "active";
+  await terminal.click();
+  await page.getByText("방금 턴이 시작되었습니다.").first().waitFor({ timeout: 10_000 });
+  readStatus = "idle";
+  check("a turn that starts meanwhile keeps the terminal closed", (await app.evaluate(() => globalThis.terminals.length)) === 2);
   await terminal.click();
   for (let tries = 0; (await app.evaluate(() => globalThis.typed.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
   check("a conversation goes on in a new terminal of its folder", JSON.stringify(await app.evaluate(() => [globalThis.typed, globalThis.terminals]))
     === JSON.stringify([[`3 claude --resume ${session}\r`], [repository, repository, repository]]));
   check("beside an open panel the notice is still one line and its button holds its words", (await banner.boundingBox()).height < 50
     && await terminal.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await terminal.click();
+  await page.getByText("이 대화를 연 터미널이 이미 있습니다").first().waitFor({ timeout: 10_000 });
+  check("a second click shows the terminal that is already there", (await app.evaluate(() => globalThis.terminals.length)) === 3);
+  // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 Claude 를 실행하지 않는다.
+  await app.evaluate(() => { globalThis.home = "/home/tester"; });
+  session = "1f4b7a52-1111-4222-8333-944455556666";
+  await terminal.click();
+  await page.waitForFunction(() => {
+    const buffer = [...document.querySelectorAll('[data-testid="terminal-view"]')].at(-1)?.akraTerminal?.buffer.active;
+    return Array.from({ length: 3 }, (_, line) => buffer?.getLine(line)?.translateToString(true) ?? "").join("").includes("실행하지 않았습니다");
+  }, null, { timeout: 10_000 });
+  check("a shell in another folder does not run Claude", (await app.evaluate(() => globalThis.typed.length)) === 1);
   await page.getByTestId("terminal-toggle").click();
 
   await clickTool(page, "review-toggle");
