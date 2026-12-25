@@ -14,7 +14,7 @@
 | Architecture | Cargo integration 중 tests/architecture_boundaries.rs, tests/kernel_headless_boundaries.rs 및 tests/cli_terminal_entry.rs | 소스 경계와 CLI 실행 검사 유지 |
 | Doctest | cargo test --locked의 문서 시험 단계 | nextest 도입 시 cargo test --locked --doc 별도 실행 |
 | Windows native | scripts/check_windows_portable.sh | Windows target, all-features, 계약 필터 30개, native ACL/프로세스/Vault/증거 저장 |
-| macOS native | workflow의 portable_native | macOS target, all-features, 계약 필터 12개 |
+| macOS native | workflow의 portable_native. Windows처럼 `remaining`과 `verification` 두 조각으로 실행 | macOS target, all-features, 계약 필터 12개 |
 | Native confirmation helper | Linux rust_tests와 macOS portable_native의 scripts/check_native_confirmation_process.mjs | 각 경로에서 built akra-gateway와 정확히 1개 ignored helper 시험; Linux default, macOS all-features 및 native target |
 | 일반 ignored/manual | 소스의 #[ignore] | 일반 목록·샤드에서 --ignored 또는 --include-ignored 일괄 활성화 금지; 위 필수 helper는 별도 명시 경로 유지 |
 | 전체 로컬 POSIX gate | scripts/check_native_pr.sh | Cargo, clippy, Node, architecture 경로 유지 |

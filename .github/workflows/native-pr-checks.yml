@@ -603,15 +603,16 @@ jobs:
     needs: scope
     if: needs.scope.outputs.portable == 'true' && needs.scope.outputs.impact-mode != 'selective'
     runs-on: ${{ matrix.runner }}
-    # Keep trusted pushes unsplit so only a complete Windows job can save its cache.
     timeout-minutes: ${{ matrix.target == 'x86_64-pc-windows-msvc' && 90 || 60 }}
     strategy:
       fail-fast: false
+      # This workflow never saves a cache, so each target can run in two shards. Prerelease Cache Warm stays unsplit.
       matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'pull_request'
-            && '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"remaining"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64-verification","shard":"verification"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]'
-            || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","label":"windows-x86_64","shard":"full"},{"runner":"macos-15","target":"aarch64-apple-darwin","label":"macos-aarch64"}]') }}
+        include:
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x86_64, shard: remaining }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, label: windows-x86_64-verification, shard: verification }
+          - { runner: macos-15, target: aarch64-apple-darwin, label: macos-aarch64, shard: remaining }
+          - { runner: macos-15, target: aarch64-apple-darwin, label: macos-aarch64-verification, shard: verification }
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -691,7 +692,7 @@ jobs:
         run: node scripts/ci-performance.mjs run windows-portable -- bash scripts/check_windows_portable.sh --shard "$AKRA_WINDOWS_PORTABLE_SHARD"
 
       - name: Check native target
-        if: matrix.target != 'x86_64-pc-windows-msvc'
+        if: matrix.target != 'x86_64-pc-windows-msvc' && matrix.shard == 'remaining'
         shell: bash
         run: node scripts/ci-performance.mjs run native-check -- cargo check --workspace --locked --all-features --lib --bins --timings --target "${{ matrix.target }}"
 
@@ -701,10 +702,11 @@ jobs:
         env:
           AKRA_CI_TARGET: ${{ matrix.target }}
           AKRA_CI_FEATURES: all
+          AKRA_PORTABLE_SHARD: ${{ matrix.shard }}
         run: |
           node scripts/ci-performance.mjs run native-contracts -- \
             node scripts/run_native_rust_contracts.mjs --include-members --all-features \
-            --target "${{ matrix.target }}" --timings -- \
+            --target "${{ matrix.target }}" --timings --portable-shard "$AKRA_PORTABLE_SHARD" -- \
             'adapter::outbound::issue_code_validator::' \
             'process_liveness::tests::' \
             'trusted_executable::tests::native_' \
@@ -810,7 +812,7 @@ jobs:
             'application::service::parallel_mode::tests::automatic_verification::'
 
       - name: Test the built macOS confirmation process
-        if: matrix.target != 'x86_64-pc-windows-msvc'
+        if: matrix.target != 'x86_64-pc-windows-msvc' && matrix.shard == 'remaining'
         env:
           CARGO_BUILD_TARGET: ${{ matrix.target }}
         run: node scripts/ci-performance.mjs run native-confirmation -- node scripts/check_native_confirmation_process.mjs --all-features --target "${{ matrix.target }}" --timings
