@@ -108,11 +108,21 @@ async function readUsualBase(repository: string, run: GhRunner): Promise<string 
   return usual;
 }
 
+type GitLine = (...args: string[]) => Promise<string | null>;
+
+/** `origin/<이름>` 이 push 할 곳의 같은 이름 브랜치인지 본다. push 주소가 다르거나 이름을 바꿔 가져오는 저장소에서는 아니다. */
+export async function tracksPushTarget(git: GitLine): Promise<boolean> {
+  const url = await git("remote", "get-url", "origin");
+  if (url === null || url !== (await git("remote", "get-url", "--push", "--all", "origin"))) return false;
+  const branches = ((await git("config", "--get-all", "remote.origin.fetch")) ?? "").split(/\r?\n/).filter((refspec) => /^\+?refs\/heads\//.test(refspec));
+  return branches.length > 0 && branches.every((refspec) => /^\+?refs\/heads\/([^:]+):refs\/remotes\/origin\/\1$/.test(refspec));
+}
+
 /** 이보다 오래된 브랜치 기록은 보지 않는다. 명령행의 길이에도 한도가 있다. */
 const REFLOG_LIMIT = 200;
 
 /** 원격 브랜치에만 있는 커밋을 센다. 이 브랜치의 기록에 있던 커밋은 사용자가 다시 쓴 것이다. 합치면 버린 커밋이 돌아온다. */
-async function readRemoteAhead(branch: string, head: string, git: (...args: string[]) => Promise<string | null>): Promise<RemoteAhead | null> {
+async function readRemoteAhead(branch: string, head: string, git: GitLine): Promise<RemoteAhead | null> {
   const tip = await git("rev-parse", `refs/remotes/origin/${branch}`);
   if (!tip) return null;
   const count = async (...known: string[]) => Number(await git("rev-list", "--count", tip, "--not", ...known));
@@ -154,8 +164,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? runGit(cwd, ["rev-list", "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${remoteBranch}..${headOid}`], LOG_OUTPUT_LIMIT, options)
     : Promise.resolve(null);
   const upstream = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
-  const originUrl = await git("remote", "get-url", "origin");
-  const repository = parseGitHubRemote(originUrl ?? "");
+  const repository = parseGitHubRemote((await git("remote", "get-url", "origin")) ?? "");
 
   // gh 는 느릴 수 있다. PR 과 관계없는 git 읽기와 함께 실행한다.
   const pullRequestRead =
@@ -178,9 +187,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
   const unfetched = pullRequest?.state === "OPEN" && pullRequest.headOid !== undefined && !(await existing(pullRequest.headOid));
-  // 다른 주소로 push 하는 저장소에서는 가져온 브랜치가 push 할 곳의 상태가 아니다.
-  const sameTarget = originUrl !== null && (await git("remote", "get-url", "--push", "--all", "origin")) === originUrl;
-  const remoteAhead: RemoteAhead | null = !sameTarget ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
+  const remoteAhead: RemoteAhead | null = !(await tracksPushTarget(git)) ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
 
   const usual = !localOnly && repository && branch && !pullRequest && !pullRequestError && !createdFrom
     ? await readUsualBase(repository, run).catch(() => null) : null;

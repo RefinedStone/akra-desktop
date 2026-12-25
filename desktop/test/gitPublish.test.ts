@@ -171,6 +171,12 @@ describe("push and create a PR", () => {
     gitIn(mine, "remote", "set-url", "--push", "origin", remote);
     expect(await ahead()).toBeUndefined();
     gitIn(mine, "config", "--unset", "remote.origin.pushurl");
+    // 이름을 바꿔 가져오면 `origin/feat/x` 는 다른 브랜치이다. 한 브랜치만 가져오거나 PR 도 가져오는 설정은 괜찮다.
+    for (const [refspec, seen] of [["+refs/heads/other:refs/remotes/origin/feat/x", false], ["+refs/heads/feat/x:refs/remotes/origin/feat/x", true]] as const) {
+      gitIn(mine, "config", "--replace-all", "remote.origin.fetch", refspec);
+      gitIn(mine, "config", "--add", "remote.origin.fetch", "+refs/pull/*/head:refs/remotes/origin/pr/*");
+      expect((await ahead()) !== undefined, refspec).toBe(seen);
+    }
 
     // GitHub 의 PR 만 새 커밋을 안다.
     gitIn(mine, "remote", "set-url", "origin", "https://github.com/sample/widgets.git");
