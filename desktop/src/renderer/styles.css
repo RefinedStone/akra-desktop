@@ -428,7 +428,8 @@
   flex: 1;
   min-height: 0;
   padding: 0 0 var(--space-1) var(--space-2);
-  background: #1e1e1e;
+  /* xterm 의 바탕과 같다. */
+  background: #000;
 }
 
 .terminal-view {
