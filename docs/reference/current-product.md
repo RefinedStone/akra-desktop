@@ -1808,7 +1808,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   under the pointer. The sidebar and the top bar change only from the settings dialog. The factors are saved
   with the main window's size and position in `userData/window-state.json` (`zooms`); an old single `zoom`
   moves to the body views once. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title
-  bar. A right-click menu gives the edit commands, spelling suggestions, and "링크 복사" in the app window and
+  bar. A right-click menu gives the edit commands, spelling suggestions, "링크 복사", and "이미지 복사" in the app window and
   the browser panel. Each window keeps a navigation history of views and opened threads (top-bar buttons,
   `Cmd/Ctrl` `[` `]`, mouse back and forward buttons; a deleted thread is skipped). `Cmd/Ctrl+F` finds text
   in the user and agent messages of the open thread, turn by turn. Messages and code blocks have copy buttons.

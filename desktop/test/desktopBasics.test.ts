@@ -112,6 +112,7 @@ describe("context menu", () => {
     isEditable: false,
     selectionText: "",
     linkURL: "",
+    hasImageContents: false,
     misspelledWord: "",
     dictionarySuggestions: [],
     editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true },
@@ -130,6 +131,7 @@ describe("context menu", () => {
     expect(names({ isEditable: true, misspelledWord: "teh", dictionarySuggestions: ["the", "ten"] }).slice(0, 4)).toEqual(["suggestion", "suggestion", "learn", "separator"]);
     expect(names({ linkURL: "https://example.com" })).toEqual(["copyLink"]);
     expect(names({ linkURL: "https://example.com", selectionText: "글" })).toEqual(["copyLink", "separator", "copy"]);
+    expect(names({ hasImageContents: true })).toEqual(["copyImage"]);
     const cut = contextMenuItems(target({ isEditable: true })).find((item) => item.kind === "edit" && item.role === "cut");
     expect(cut).toMatchObject({ enabled: false });
   });

@@ -305,6 +305,8 @@ function installContextMenu(contents: WebContents): void {
           return { label: "사전에 추가", click: () => contents.session.addWordToSpellCheckerDictionary(item.word) };
         case "copyLink":
           return { label: "링크 복사", click: () => clipboard.writeText(item.url) };
+        case "copyImage":
+          return { label: "이미지 복사", click: () => contents.copyImageAt(params.x, params.y) };
         case "edit":
           return { role: item.role, label: item.label, enabled: item.enabled };
       }

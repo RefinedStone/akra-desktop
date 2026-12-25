@@ -7,6 +7,7 @@ export type ContextItem =
   | { kind: "suggestion"; word: string }
   | { kind: "learn"; word: string }
   | { kind: "copyLink"; url: string }
+  | { kind: "copyImage" }
   | { kind: "edit"; role: EditRole; label: string; enabled: boolean }
   | { kind: "separator" };
 
@@ -14,6 +15,8 @@ export interface ContextTarget {
   isEditable: boolean;
   selectionText: string;
   linkURL: string;
+  /** 다 읽은 그림 위에서 눌렀다. */
+  hasImageContents: boolean;
   misspelledWord: string;
   dictionarySuggestions: readonly string[];
   editFlags: { canCut: boolean; canCopy: boolean; canPaste: boolean; canSelectAll: boolean };
@@ -39,6 +42,7 @@ export function contextMenuItems(target: ContextTarget): ContextItem[] {
   if (target.linkURL) {
     items.push({ kind: "copyLink", url: target.linkURL }, { kind: "separator" });
   }
+  if (target.hasImageContents) items.push({ kind: "copyImage" }, { kind: "separator" });
   const flags = target.editFlags;
   if (target.isEditable) {
     items.push(
