@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, browserDone, foldsWork, groupWork, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -39,12 +39,14 @@ describe("groupWork", () => {
     const browser = { type: "agentMessage", id: "b", phase: "commentary", text: '::browser-complete{title="주문 확인"}' } as unknown as ThreadItem;
     const blocks = turnBlocks([...steps, browser]);
     expect(groupWork(blocks).map((block) => block.type)).toEqual(["work"]);
-    expect(blocks.map((block) => block.type)).toEqual(["activity", "other"]);
+    expect(blocks.map((block) => block.type)).toEqual(["activity", "agent"]);
+    expect(blocks[1]).toMatchObject({ text: "브라우저 작업을 마쳤습니다 · 주문 확인" });
     const [activity] = blocks as [Extract<TurnBlock, { type: "activity" }>];
     expect(activitySummary(activity.steps)).toBe("명령 2개 실행 · 도구 1회 · 하위 작업 1회 · 기다림 1회");
     expect(activity.steps.map(stepSummary)).toEqual(["ls", "45초", "explorer · 끝남", "docs.lookup", "ls"]);
     expect(activity.steps.map((step) => stepStatus(step, "completed"))).toEqual(["ok", "ok", "ok", "ok", "ok"]);
-    expect(browserDone("설명 ::browser-complete{title=\"a\"}")).toBeNull();
+    const inside = '설명 ::browser-complete{title="a"}';
+    expect(shownAgentText(inside)).toBe(inside);
   });
 });
 

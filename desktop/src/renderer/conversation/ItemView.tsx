@@ -3,7 +3,6 @@
 import { memo } from "react";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { browserDone } from "./turnBlocks";
 
 function statusOf(item: ThreadItem): string | null {
   const status = (item as { status?: unknown }).status;
@@ -16,7 +15,6 @@ function noteOf(item: ThreadItem): string | null {
     case "enteredReviewMode": return "리뷰를 시작했습니다.";
     case "exitedReviewMode": return "리뷰를 마쳤습니다.";
     case "hookPrompt": return "훅이 모델에게 글을 보냈습니다.";
-    case "agentMessage": return ["브라우저 작업을 마쳤습니다", browserDone(item.text)].filter(Boolean).join(" · ");
     default: return null;
   }
 }
