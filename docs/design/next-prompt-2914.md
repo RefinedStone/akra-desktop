@@ -24,4 +24,4 @@ Claude host의 대화는 Claude Code가 만든 제안만 쓴다. host가 `claude
 
 Gateway 내부에서만 priorUserMessages를 구성한다. 외부 RPC에 새 필드를 허용하지 않는다. 예측 응답을 내보내기 전에도 현재 관측된 turn/user/final과 이전 문맥 invalidation 상태를 재검사한다. 이 관측 revision은 provider의 원자적 history revision이 아니며 실제 작업 상태/CI 근거·이전 assistant 답변의 검증 및 장기 문맥 요약은 별도이다. 연결 종료·구독 해제 시 plaintext를 보존하지 않는다. 입력 자체가 이미 기존 Gateway 원본 대화 기록 정책의 대상일 수 있으나 새 보조 문맥/결과는 별도 로그나 파일에 쓰지 않는다.
 
-문맥 무효화는 Gateway 연결 단위로 관리한다. 추적 후 유실된 root는 차단 tombstone을 유지하며, 프레임/추적 한도 초과 시 같은 연결의 다음 입력 제안을 차단한다. 이름 변경은 문맥을 지우지 않는다. rollback/compaction/settings/goal 등 문맥 변경 및 이전 턴 변경은 Gateway가 원문 없이 무효화 알림을 보내 Renderer의 표시·대기 후보를 즉시 폐기한다. 결과 게시 시 수락 당시 턴 generation과 문맥 상태도 다시 검사한다.
+문맥 무효화는 Gateway 연결 단위로 관리한다. 추적 후 유실된 root는 차단 tombstone을 유지하며, 읽지 못한 프레임이나 추적 한도 초과가 있으면 같은 연결의 다음 입력 제안을 차단한다. 큰 프레임도 읽을 수 있으면 차단하지 않는다: 보관하는 글에는 각각 한도가 있다. 이름 변경은 문맥을 지우지 않는다. rollback/compaction/settings/goal 등 문맥 변경 및 이전 턴 변경은 Gateway가 원문 없이 무효화 알림을 보내 Renderer의 표시·대기 후보를 즉시 폐기한다. 결과 게시 시 수락 당시 턴 generation과 문맥 상태도 다시 검사한다.
