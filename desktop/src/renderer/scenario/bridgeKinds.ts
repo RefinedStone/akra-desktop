@@ -59,6 +59,7 @@ export const BRIDGE_KINDS = {
   gitHunks: "call",
   gitHunkAction: "call",
   gitOpenFile: "call",
+  openAnswerFile: "call",
   openIssueAutomationPolicyFile: "call",
   confirmIssueDecision: "call",
   confirmIssueAutomationMode: "call",

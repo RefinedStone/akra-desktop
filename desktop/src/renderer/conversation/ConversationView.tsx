@@ -15,6 +15,8 @@ import { ConversationStoreContext, useConversationStore } from "../session/deskt
 import { useSettings } from "../session/settingsStore";
 import { openPanel, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
+import { type AnswerFile, OpenAnswerFileContext } from "./answerFile";
+import { isRemoteExecution } from "../session/akraExecution";
 import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
@@ -483,6 +485,8 @@ interface ConversationViewProps {
   onFork?(from?: ForkFrom): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
+  /** 답의 링크가 가리키는 파일을 연다. 파일이 이 PC 에 없는 대화(원격)에는 주지 않는다. */
+  onOpenFile?(folder: string, file: AnswerFile): void;
 }
 /** 대화를 열지 못했다. 다른 스레드에 갔다 오지 않고 여기서 다시 연다. */
 function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<void> }) {
@@ -500,12 +504,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, onOpenFile }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} onOpenFile={onOpenFile} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -551,7 +555,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQuote, onDraft, onFork, onAnswer, onOpenFile }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -563,6 +567,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
   const transcript = useConversationStore((state) => state.transcript);
   const transcriptError = useConversationStore((state) => state.transcriptError);
   const steers = useConversationStore((state) => state.steers);
+  const localFolder = useConversationStore((state) => isRemoteExecution(state.transcript?.execution) ? null : state.transcript?.cwd ?? null);
+  const openFile = useMemo(() => onOpenFile && localFolder ? (file: AnswerFile) => onOpenFile(localFolder, file) : null, [onOpenFile, localFolder]);
   const scrollRef = useRef<HTMLElement>(null);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate
@@ -1003,6 +1009,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
           <FindNeedleContext.Provider value={findOpen ? query.trim().toLowerCase() : ""}>
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
+          <OpenAnswerFileContext.Provider value={openFile}>
           <div className="turn-list" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -1014,6 +1021,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onDraftTask, onQu
               ) : null;
             })}
           </div>
+          </OpenAnswerFileContext.Provider>
           </AgentAnswerContext.Provider>
           </FollowBottomContext.Provider>
           </FindNeedleContext.Provider>

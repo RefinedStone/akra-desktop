@@ -1170,6 +1170,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   wider than the default asks before the thread is made, and asks again after a change of folder.
   A table that is wider than the conversation scrolls in its own box. Korean cells break between words, and a long path
   breaks anywhere, so neither moves the conversation sideways.
+  A file link in an answer opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
+  installed. Folders, programs, and office files are only shown in the file manager. A network path is refused, and a
+  missing file gives the reason. A conversation whose files are on another computer shows the name without a link.
   A prompt that is longer than its field shows its lines and characters, and "크게 보기" enlarges the field to 60% of
   the window height. An empty prompt is small again.
   Another file or folder, an SVG for example, that is dropped or pasted puts its path in the text at the caret: a path inside the working
