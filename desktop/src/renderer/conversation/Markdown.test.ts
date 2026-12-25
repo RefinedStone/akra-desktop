@@ -2,9 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { OpenAnswerFileContext } from "./answerFile";
+import { AnswerFilesContext } from "./answerFile";
 import { Markdown } from "./Markdown";
 
+const LOCAL = { folder: "C:/work", files: { open: () => undefined, readImage: async () => "" } };
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 
 describe("Markdown", () => {
@@ -25,8 +26,17 @@ describe("Markdown", () => {
   it("renders a file link as a link only where the file can be opened", () => {
     const link = createElement(Markdown, { text: "[app.ts](/C:/work/app.ts:12) [run](javascript:alert(1)) [mail](mailto:a@example.com)" });
     expect(renderToStaticMarkup(link)).toBe('<div class="markdown"><p><span title="C:/work/app.ts:12" data-file="C:/work/app.ts">app.ts</span> run mail</p></div>');
-    const local = renderToStaticMarkup(createElement(OpenAnswerFileContext.Provider, { value: () => undefined }, link));
+    const local = renderToStaticMarkup(createElement(AnswerFilesContext.Provider, { value: LOCAL }, link));
     expect(local).toContain('<a href="#" title="C:/work/app.ts:12" data-file="C:/work/app.ts"');
+  });
+
+  it("draws only images of this computer, and never loads a web image", () => {
+    const local = (text: string) => renderToStaticMarkup(createElement(AnswerFilesContext.Provider, { value: LOCAL }, createElement(Markdown, { text })));
+    expect(local("![결과](C:/work/a.png)")).toContain("picture-loading");
+    expect(local("![영상](C:/work/a.mp4)")).toContain('data-file="C:/work/a.mp4"');
+    expect(local("![웹](https://example.com/a.png)")).toBe('<div class="markdown"><p><a href="https://example.com/a.png" target="_blank" rel="noreferrer">웹</a></p></div>');
+    expect(local("[![배지](https://example.com/b.png)](https://example.com)").match(/<a /g)).toHaveLength(1);
+    expect(render("![](C:/work/%ED%95%9C%EA%B8%80.png)")).toBe('<div class="markdown"><p><span title="C:/work/한글.png">한글.png</span></p></div>');
   });
 
   it("does not render raw HTML from the model", () => {

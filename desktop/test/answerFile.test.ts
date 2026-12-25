@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { resolveAnswerFile } from "../src/main/answerFile";
+import { readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
 beforeAll(async () => {
@@ -15,10 +15,19 @@ afterAll(() => rm(folder, { recursive: true, force: true }));
 
 it("opens text in the editor and only shows folders and programs", async () => {
   const target = join(folder, "src", "app.ts");
-  expect(await resolveAnswerFile(folder, "src/app.ts", 12)).toEqual({ target, editor: true, line: 12 });
-  expect(await resolveAnswerFile("", target, -1)).toEqual({ target, editor: true, line: undefined });
+  expect(await resolveAnswerFile(folder, "src/app.ts", 12)).toEqual({ target, size: 0, editor: true, line: 12 });
+  expect(await resolveAnswerFile("", target, -1)).toMatchObject({ target, editor: true, line: undefined });
   expect((await resolveAnswerFile(folder, "src", null)).editor).toBe(false);
   expect((await resolveAnswerFile(folder, "setup.exe", null)).editor).toBe(false);
+});
+
+it("reads an image by its content, not by its name", async () => {
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  await writeFile(join(folder, "real.jpg"), png);
+  await writeFile(join(folder, "text.png"), "secret");
+  await mkdir(join(folder, "folder.png"));
+  expect(await readAnswerImage(folder, "real.jpg")).toBe(`data:image/png;base64,${png.toString("base64")}`);
+  for (const path of ["text.png", "folder.png", "src/app.ts", "none.png", "//server/share/a.png"]) await expect(readAnswerImage(folder, path), path).rejects.toThrow();
 });
 
 it("refuses a missing file, a network path, and a relative path without a folder", async () => {

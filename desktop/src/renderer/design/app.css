@@ -892,25 +892,59 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   white-space: pre-wrap;
 }
 
-.sent-image {
+.picture {
   padding: 0;
   margin-bottom: var(--space-1-half);
   line-height: 0;
   cursor: zoom-in;
 }
 
-.sent-image.large {
-  cursor: zoom-out;
-}
-
-.sent-image img {
+.picture img {
   max-width: 100%;
-  max-height: 160px;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
   border-radius: var(--radius-s);
 }
 
-.sent-image.large img {
+.sent-attachments .picture img {
+  max-height: 160px;
+}
+
+.picture-view {
+  max-width: none;
   max-height: none;
+  width: fit-content;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-l);
+  color: var(--text);
+  background: var(--bg-elevated);
+}
+
+.picture-view::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+
+.picture-view > img {
+  display: block;
+  margin: 0 auto;
+  max-width: 94vw;
+  max-height: calc(94vh - 72px);
+  cursor: zoom-out;
+}
+
+.picture-view > footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.picture-view > footer > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-message {

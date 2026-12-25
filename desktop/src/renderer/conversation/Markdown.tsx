@@ -5,7 +5,8 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import type { AkraReference } from "../../shared/akraReference";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
-import { answerFile, OpenAnswerFileContext } from "./answerFile";
+import { answerFile, AnswerFilesContext } from "./answerFile";
+import { AnswerImage } from "./AnswerImage";
 import remarkGfm from "remark-gfm";
 
 const COPIED_MS = 1500;
@@ -48,7 +49,9 @@ const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
  * 보통 글이다. 파일은 편집기에서 열고, 웹 주소는 새 창으로 연다. 열 수 없는 주소는 링크로 보이지 않는다.
  */
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
-  const openFile = useContext(OpenAnswerFileContext);
+  const local = useContext(AnswerFilesContext);
+  // 링크 안의 그림은 대체 글로 둔다. 누르면 링크를 연다.
+  const label = <AnswerFilesContext.Provider value={null}>{children}</AnswerFilesContext.Provider>;
   const internal = href?.startsWith("akra:") ?? false;
   if (isStorageReference(href)) {
     return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>;
@@ -62,18 +65,30 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
     );
   }
   if (internal) return <>{children}</>;
-  if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+  if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
   const file = answerFile(href);
   if (!file) return <>{children}</>;
   const place = file.line ? `${file.path}:${file.line}` : file.path;
-  if (!openFile) return <span title={place} data-file={file.path}>{children}</span>;
+  if (!local) return <span title={place} data-file={file.path}>{children}</span>;
   // 모델이 적은 주소를 `href` 에 넣지 않는다. 경로는 `data-file` 이 갖고, 여는 일은 main 이 확인하고 한다.
-  return <a href="#" title={place} data-file={file.path} data-testid="answer-file" onClick={(event) => { event.preventDefault(); openFile(file); }}>{children}</a>;
+  return <a href="#" title={place} data-file={file.path} data-testid="answer-file" onClick={(event) => { event.preventDefault(); local.files.open(local.folder, file); }}>{label}</a>;
+}
+
+/** 이 PC 의 그림은 그리고, 나머지(웹의 그림, 영상, 읽지 못한 그림)는 링크로 둔다. 웹의 그림은 불러오지 않는다. */
+function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | undefined }) {
+  const local = useContext(AnswerFilesContext);
+  const path = answerFile(src)?.path;
+  const name = alt || (path ?? src)?.split(/[\\/]/).at(-1) || "그림";
+  if (!local) return <span title={path ?? src}>{name}</span>;
+  const link = <Link href={src ?? ""}>{name}</Link>;
+  if (!path || !/\.(png|jpe?g|gif|webp)$/i.test(path)) return link;
+  return <AnswerImage folder={local.folder} files={local.files} path={path} alt={name}>{link}</AnswerImage>;
 }
 
 const COMPONENTS: Components = {
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
   // 넓은 표는 대화를 밀지 않고 자기 칸 안에서 옆으로 스크롤한다.
   table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
 };
@@ -97,7 +112,7 @@ export const Markdown = memo(function Markdown({ text, images = true, internalLi
   const components = images ? COMPONENTS : internalLinks ? NO_IMAGE_COMPONENTS : NO_IMAGE_NO_INTERNAL_COMPONENTS;
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || (key === "href" && answerFile(url)) ? url : defaultUrlTransform(url)}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components} urlTransform={(url, key) => url.startsWith("akra:") || isStorageReference(url) || ((key === "href" || key === "src") && answerFile(url)) ? url : defaultUrlTransform(url)}>
         {text}
       </ReactMarkdown>
     </div>

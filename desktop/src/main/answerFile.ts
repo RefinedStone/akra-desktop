@@ -1,14 +1,18 @@
-// 답의 링크로 연 파일이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글과 그림은 편집기에서 열고,
+// 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서 열고,
 // 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
 import { requireDirectory } from "./gitStatus";
 
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|gz|tar|exe|msi|dll|lnk|mp[34]|mov|wav)$/i;
+const IMAGE_LIMIT_BYTES = 20_000_000;
 
 export interface AnswerFileTarget {
   target: string;
+  /** 보통 파일의 크기이다. 폴더와 장치는 null 이다. */
+  size: number | null;
   editor: boolean;
   line: number | undefined;
 }
@@ -23,7 +27,27 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   if (!info) throw new Error("이 PC 에 없는 파일입니다.");
   return {
     target,
-    editor: info.isFile() && !NOT_FOR_EDITOR.test(target),
+    size: info.isFile() ? info.size : null,
+    editor: info.isFile() && !IMAGE_NAME.test(target) && !NOT_FOR_EDITOR.test(target),
     line: typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined,
   };
+}
+
+/** 그림의 형식이다. 이름이 아니라 첫 바이트를 본다. */
+function imageType(bytes: Buffer): string | null {
+  if (bytes.subarray(0, 4).toString("latin1") === "\x89PNG") return "image/png";
+  if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
+  if (bytes.subarray(0, 4).toString("latin1") === "GIF8") return "image/gif";
+  return bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
+}
+
+/** 답의 그림을 `data:` 주소로 준다. 화면은 이 PC 의 파일을 직접 읽지 못한다 (CSP). */
+export async function readAnswerImage(folder: unknown, path: unknown): Promise<string> {
+  if (typeof path !== "string" || !IMAGE_NAME.test(path)) throw new Error("그림이 아닙니다.");
+  const { target, size } = await resolveAnswerFile(folder, path, null);
+  if (size === null || size > IMAGE_LIMIT_BYTES) throw new Error("그림 파일이 아니거나 너무 큽니다.");
+  const bytes = await readFile(target);
+  const type = imageType(bytes);
+  if (!type) throw new Error("그림이 아닙니다.");
+  return `data:${type};base64,${bytes.toString("base64")}`;
 }
