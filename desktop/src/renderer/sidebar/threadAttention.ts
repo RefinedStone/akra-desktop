@@ -1,4 +1,5 @@
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
+import { withoutSetup } from "../conversation/commandText";
 import { allThreads, threadMark, type ListedThread, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
 import type { WorkspaceFolder } from "../session/desktopStore";
 
@@ -45,7 +46,7 @@ export function attentionThreads(
     const reason = reasons.get(thread.id);
     const fallback = FALLBACK[mark];
     if (approval) {
-      const detail = approval.command ?? approval.reason;
+      const detail = approval.command ? withoutSetup(approval.command) : approval.reason;
       if (detail) {
         const label = approval.kind === "userInput" || approval.kind === "elicitation" ? "답변 필요" : "승인 필요";
         return { thread, mark, group: "mine", reason: label + " · " + detail };

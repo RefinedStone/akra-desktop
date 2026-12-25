@@ -5,6 +5,7 @@ import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
+import { commandScript, withoutSetup } from "./commandText";
 import { parseFileMessage } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
 
@@ -261,7 +262,8 @@ export function stepLabel(item: StepItem): string {
   if (item.type === "functionCallOutput") return [item.namespace, item.name].filter(Boolean).join(".");
   if (item.type === "webSearch") return webSearchLabel(item);
   if (item.type === "imageView") return fileName(item.path);
-  if (item.type === "fileChange") return item.changes.map((change) => change.path).join(", ");
+  // 이름은 경로의 끝에 있다. 긴 절대 경로는 이름이 잘린다. 같은 이름이 많아서 폴더 하나를 붙인다.
+  if (item.type === "fileChange") return item.changes.map((change) => change.path.split(/[\\/]/).slice(-2).join("/")).join(", ");
   if (item.type === "mcpToolCall") return toolLabel(item);
   if (item.type === "dynamicToolCall") return [item.namespace, item.tool].filter(Boolean).join(".");
   if (item.type === "collabAgentToolCall") return item.tool;
@@ -269,7 +271,7 @@ export function stepLabel(item: StepItem): string {
   const kind = stepKind(item);
   if (kind === "read" && action?.type === "read") return action.name;
   if (kind === "search" && action?.type === "search") return [action.query, action.path].filter(Boolean).join(" · ") || item.command;
-  return item.command;
+  return withoutSetup(commandScript(item.command, item.commandActions));
 }
 
 const SUMMARY_LIMIT = 120;
@@ -306,7 +308,7 @@ export function stepDetail(item: StepItem): { output: string | null; error: stri
   if (item.type === "imageView") return { output: item.path, error: null };
   if (item.type === "functionCallOutput") return { output: typeof item.output === "string" ? item.output : textParts(item.output), error: null };
   if (item.type === "commandExecution") {
-    const output = [`$ ${item.command}`, item.aggregatedOutput].filter(Boolean).join("\n");
+    const output = [`$ ${commandScript(item.command, item.commandActions)}`, item.aggregatedOutput].filter(Boolean).join("\n");
     return { output, error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
   }
   if (item.type === "mcpToolCall") {
