@@ -30,6 +30,16 @@ fn resolve_required_process_start_identity(probe: Result<Option<String>>) -> Res
     probe?.context("the operating system did not provide a process birth identity")
 }
 
+/// A process can exit before its `/proc` record is opened (`ENOENT`) or before it is read (`ESRCH`).
+#[cfg(target_os = "linux")]
+fn record_unless_exited(read: std::io::Result<String>) -> std::io::Result<Option<String>> {
+    match read {
+        Ok(record) => Ok(Some(record)),
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn parse_linux_proc_starttime(stat: &str) -> Result<u64> {
     use anyhow::{Context, anyhow};
@@ -73,14 +83,10 @@ mod platform {
         #[cfg(target_os = "linux")]
         {
             let path = format!("/proc/{pid}/stat");
-            let stat = match std::fs::read_to_string(&path) {
-                Ok(stat) => stat,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                // The process exited after its stat record was opened.
-                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
-                Err(error) => {
-                    return Err(error).with_context(|| format!("failed to read {path}"));
-                }
+            let Some(stat) = super::record_unless_exited(std::fs::read_to_string(&path))
+                .with_context(|| format!("failed to read {path}"))?
+            else {
+                return Ok(None);
             };
             let starttime = super::parse_linux_proc_starttime(&stat)?;
             let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -249,6 +255,35 @@ mod tests {
         let failed = resolve_required_process_start_identity(Err(anyhow!("probe failed")))
             .expect_err("failed birth identity probe must reject a new durable owner");
         assert!(failed.to_string().contains("probe failed"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_exits_while_its_record_is_read_is_gone_and_not_an_error() {
+        use std::io::{Error, Read};
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("start a process to end");
+        let path = format!("/proc/{}/stat", child.id());
+        let mut opened = std::fs::File::open(&path).expect("open the record of a live process");
+        child.kill().expect("end the process");
+        child.wait().expect("reap the process");
+
+        let mut record = String::new();
+        let read = opened.read_to_string(&mut record).map(|_| record);
+        assert_eq!(
+            read.as_ref().expect_err("no record is left").raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        assert_eq!(super::record_unless_exited(read).unwrap(), None);
+        assert_eq!(
+            super::record_unless_exited(std::fs::read_to_string(&path)).unwrap(),
+            None
+        );
+        let denied = super::record_unless_exited(Err(Error::from_raw_os_error(libc::EACCES)));
+        assert_eq!(denied.unwrap_err().raw_os_error(), Some(libc::EACCES));
     }
 
     #[cfg(target_os = "linux")]
