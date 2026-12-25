@@ -26,6 +26,7 @@ git(shop, "add", ".");
 git(shop, "commit", "-qm", "first");
 git(shop, "worktree", "add", "-q", "-b", "fix-total", fix);
 await writeFile(join(shop, "README.md"), "new\n");
+await writeFile(join(shop, "src/total.ts"), "shop\n");
 await writeFile(join(fix, "src/total.ts"), "new\nmore\n");
 const threads = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const listed = (id, name) => ({ ...threads, id, name, cwd: shop, turns: [] });
@@ -76,6 +77,14 @@ try {
   assert.match(await page.getByTestId("review-toggle").innerText(), /fix-total\s*\+2 −1/);
   console.log("PASS the change card opens the worktree that the conversation changed");
 
+  // 고른 저장소에만 스테이지한다. 두 저장소에 같은 이름의 바뀐 파일이 있다.
+  const staged = (cwd) => git(cwd, "diff", "--cached", "--name-only").toString().trim();
+  await file("src/total.ts").getByTestId("git-file-menu").click();
+  await page.getByTestId("git-stage").click();
+  for (let i = 0; i < 100 && staged(fix) === ""; i += 1) await page.waitForTimeout(50);
+  assert.deepEqual([staged(fix), staged(shop)], ["src/total.ts", ""]);
+  console.log("PASS a file is staged only in the chosen repository");
+
   // 이 폴더의 파일을 연다. 대화의 폴더로 돌아가지 않는다.
   await panel.getByRole("button", { name: "안 본 파일 열기" }).click();
   await file("src/total.ts").locator("details[open]").waitFor();
@@ -109,7 +118,7 @@ try {
   await card.getByRole("button", { name: "변경 패널에서 README.md 열기" }).click();
   await branch("main");
   await file("README.md").locator("details[open]").waitFor();
-  await panel.getByText("검토 0/1", { exact: true }).waitFor();
+  await panel.getByText("검토 0/2", { exact: true }).waitFor();
   assert.deepEqual(await folders(), ["shop*", "fix-total"]);
   await panel.getByTestId("review-folder").filter({ hasText: "fix-total" }).click();
   await branch("fix-total");

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,6 +13,9 @@ it("finds the repository or worktree of each file, and nothing outside this comp
     await mkdir(join(folder, "app/src"));
     await mkdir(join(folder, "app-fix"));
     await writeFile(join(folder, "app-fix/.git"), "gitdir: ../app/.git/worktrees/app-fix\n");
+    // 다른 저장소의 하위 폴더로 가는 링크이다. 파일은 그 저장소에 있다.
+    await symlink(join(folder, "app/src"), join(folder, "app-fix/linked"), "junction");
+    expect(await gitRoots([join(folder, "app-fix/linked/a.ts"), join(folder, "app-fix/linked/gone/a.ts")])).toEqual([join(folder, "app"), join(folder, "app")]);
     const roots = await gitRoots([
       join(folder, "app/src/a.ts"), join(folder, "app/.git"), join(folder, "app-fix/gone/b.ts"), "src/a.ts", "\\\\server\\share\\a.ts", "//server/share/a.ts",
     ]);
