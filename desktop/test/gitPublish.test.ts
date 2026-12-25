@@ -115,8 +115,12 @@ describe("push and create a PR", () => {
     };
     const ahead = async (pulls = "[]") => {
       const summary = await readBranchSummary(mine, true, async () => pulls);
-      return summary.ok ? summary.remoteAhead : summary;
+      if (!summary.ok) throw new Error(summary.message);
+      return summary.remoteAhead;
     };
+    const commits = (count: number, dropped = 0) => ({ kind: "commits", tip: tip(), count, dropped });
+    const tip = () => gitIn(mine, "rev-parse", "origin/feat/x").trim();
+    const receive = async (change = {}) => fastForward(mine, { branch: "feat/x", headOid: gitIn(mine, "rev-parse", "HEAD").trim(), tip: tip(), ...change });
     gitIn(base, "init", "-q", "--bare", "-b", "main", source);
     git("push", "-q", source, "HEAD:refs/heads/feat/x");
     gitIn(base, "clone", "-q", "-b", "feat/x", source, other);
@@ -128,11 +132,14 @@ describe("push and create a PR", () => {
     save(other, "shared.txt", "two");
     gitIn(other, "push", "-q");
     await fetchOrigin(mine);
-    expect(await ahead()).toEqual({ kind: "new", count: 2 });
+    expect(await ahead()).toEqual(commits(2));
+    // 화면이 본 브랜치나 커밋이 아니면 받지 않는다.
+    for (const change of [{ branch: "main" }, { headOid: tip() }, { tip: "origin/feat/x" }]) expect(await receive(change)).toMatchObject({ ok: false });
+    expect(await ahead()).toEqual(commits(2));
     write(mine, "shared.txt", "mine");
-    expect(await fastForward(mine)).toEqual({ ok: false, message: "커밋하지 않은 변경과 겹쳐서 받지 않았습니다: shared.txt" });
+    expect(await receive()).toEqual({ ok: false, message: "커밋하지 않은 변경과 겹쳐서 받지 않았습니다: shared.txt" });
     rmSync(join(mine, "shared.txt"));
-    expect(await fastForward(mine)).toEqual({ ok: true });
+    expect(await receive()).toEqual({ ok: true });
     expect(await ahead()).toBeUndefined();
 
     // 가져온 적이 없는 커밋 때문에 push 가 거절되면, 가져와서 무엇이 앞섰는지 보인다.
@@ -142,21 +149,35 @@ describe("push and create a PR", () => {
     const planned = await planPush(mine);
     if (!planned.ok) throw new Error(planned.message);
     expect(await executePush(planned.plan)).toEqual({ ok: false, message: "origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다." });
-    expect(await ahead()).toEqual({ kind: "new", count: 1 });
-    expect(await fastForward(mine)).toMatchObject({ ok: false });
+    expect(await ahead()).toEqual(commits(1));
+    expect(await receive()).toMatchObject({ ok: false });
 
     // 합쳐서 올린 뒤에 커밋을 다시 쓰면 원격에는 버린 커밋만 남는다.
     gitIn(mine, "rebase", "-q", "origin/feat/x");
     gitIn(mine, "push", "-q");
     save(mine, "mine.txt", "again", "--amend");
-    expect(await ahead()).toEqual({ kind: "rewritten", count: 1 });
+    expect(await ahead()).toEqual(commits(1, 1));
+    // 끝의 커밋을 버리기만 해도 같다. 올릴 것이 없어도 받으면 되살아난다.
+    gitIn(mine, "reset", "-q", "--hard", "origin/feat/x~1");
+    expect(await ahead()).toEqual(commits(1, 1));
+    // 버린 커밋 위에 다른 사람이 새 커밋을 올렸다.
+    gitIn(other, "pull", "-q");
+    save(other, "theirs.txt", "more");
+    gitIn(other, "push", "-q");
+    await fetchOrigin(mine);
+    expect(await ahead()).toEqual(commits(2, 1));
+
+    // push 하는 곳이 다르면 가져온 브랜치와 비교해서 막지 않는다.
+    gitIn(mine, "remote", "set-url", "--push", "origin", remote);
+    expect(await ahead()).toBeUndefined();
+    gitIn(mine, "config", "--unset", "remote.origin.pushurl");
 
     // GitHub 의 PR 만 새 커밋을 안다.
     gitIn(mine, "remote", "set-url", "origin", "https://github.com/sample/widgets.git");
     const pull = (state: string, headRefOid: string) => JSON.stringify([{ number: 1, url: "https://github.com/sample/widgets/pull/1", state, headRefOid }]);
     expect(await ahead(pull("OPEN", "f".repeat(40)))).toEqual({ kind: "unfetched" });
-    expect(await ahead(pull("MERGED", "f".repeat(40)))).toEqual({ kind: "rewritten", count: 1 });
-    expect(await ahead(pull("OPEN", gitIn(mine, "rev-parse", "HEAD").trim()))).toEqual({ kind: "rewritten", count: 1 });
+    expect(await ahead(pull("MERGED", "f".repeat(40)))).toEqual(commits(2, 1));
+    expect(await ahead(pull("OPEN", tip()))).toEqual(commits(2, 1));
   });
 
   it("requires fresh consent if the advertised push destination moved to another ancestor", async () => {

@@ -3,7 +3,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join, resolve } from "node:path";
-import type { GitActionResult, GitPublishResult, PullRequestDraft } from "../shared/bridge";
+import type { FastForwardTarget, GitActionResult, GitPublishResult, PullRequestDraft } from "../shared/bridge";
 import { clearPullRequestCache, parseGitHubRemote } from "./gitBranch";
 import { failureMessage, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, GhTimeoutError, runGh, runGhWrite } from "./githubService";
@@ -65,12 +65,16 @@ export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
 }
 
 /** 이미 가져온 원격 브랜치의 새 커밋을 받는다. 병합 커밋을 만들지 않는다. 갈라졌거나 커밋하지 않은 변경과 겹치면 git 이 거절한다. */
-export async function fastForward(cwdInput: unknown): Promise<GitActionResult> {
+export async function fastForward(cwdInput: unknown, targetInput: unknown): Promise<GitActionResult> {
   const cwd = await requireDirectory(cwdInput);
-  const branch = await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD");
-  if (!branch) return refuse("브랜치가 없습니다.");
+  const { branch, headOid, tip } = (targetInput ?? {}) as Partial<FastForwardTarget>;
+  if (typeof tip !== "string" || !/^[0-9a-f]{40,64}$/.test(tip)) return refuse("받을 커밋이 올바르지 않습니다.");
+  // 에이전트나 터미널이 그 사이에 브랜치를 바꿨을 수 있다. 화면이 센 커밋만 받는다.
+  if ((await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD")) !== branch || (await gitLine(cwd, "rev-parse", "HEAD")) !== headOid) {
+    return refuse("그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
+  }
   // 파일을 쓰므로 LFS 같은 사용자의 설정을 그대로 쓴다. 저절로 stash 하면 충돌이 남을 수 있다.
-  const output = await runGit(cwd, ["merge", "--ff-only", "--no-autostash", "--quiet", `refs/remotes/origin/${branch}`], 1 << 16, {
+  const output = await runGit(cwd, ["merge", "--ff-only", "--no-autostash", "--quiet", tip], 1 << 16, {
     userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH },
   });
   if (output.code === 0 && !output.timedOut) return { ok: true };

@@ -113,13 +113,14 @@ const REFLOG_LIMIT = 200;
 
 /** 원격 브랜치에만 있는 커밋을 센다. 이 브랜치의 기록에 있던 커밋은 사용자가 다시 쓴 것이다. 합치면 버린 커밋이 돌아온다. */
 async function readRemoteAhead(branch: string, head: string, git: (...args: string[]) => Promise<string | null>): Promise<RemoteAhead | null> {
-  const remote = `refs/remotes/origin/${branch}`;
-  const count = async (...known: string[]) => Number(await git("rev-list", "--count", remote, "--not", ...known));
+  const tip = await git("rev-parse", `refs/remotes/origin/${branch}`);
+  if (!tip) return null;
+  const count = async (...known: string[]) => Number(await git("rev-list", "--count", tip, "--not", ...known));
   const missing = await count(head);
   if (!missing) return null;
   const reflog = await git("reflog", "show", "-n", String(REFLOG_LIMIT), "--format=%H", `refs/heads/${branch}`, "--");
   const fresh = await count(head, ...new Set((reflog ?? "").split(/\r?\n/).filter(Boolean)));
-  return fresh ? { kind: "new", count: fresh } : { kind: "rewritten", count: missing };
+  return { kind: "commits", tip, count: missing, dropped: missing - fresh };
 }
 
 /**
@@ -153,7 +154,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? runGit(cwd, ["rev-list", "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${remoteBranch}..${headOid}`], LOG_OUTPUT_LIMIT, options)
     : Promise.resolve(null);
   const upstream = await git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
-  const repository = parseGitHubRemote((await git("remote", "get-url", "origin")) ?? "");
+  const originUrl = await git("remote", "get-url", "origin");
+  const repository = parseGitHubRemote(originUrl ?? "");
 
   // gh 는 느릴 수 있다. PR 과 관계없는 git 읽기와 함께 실행한다.
   const pullRequestRead =
@@ -176,7 +178,9 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
   const unfetched = pullRequest?.state === "OPEN" && pullRequest.headOid !== undefined && !(await existing(pullRequest.headOid));
-  const remoteAhead: RemoteAhead | null = unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
+  // 다른 주소로 push 하는 저장소에서는 가져온 브랜치가 push 할 곳의 상태가 아니다.
+  const sameTarget = originUrl !== null && (await git("remote", "get-url", "--push", "--all", "origin")) === originUrl;
+  const remoteAhead: RemoteAhead | null = !sameTarget ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
 
   const usual = !localOnly && repository && branch && !pullRequest && !pullRequestError && !createdFrom
     ? await readUsualBase(repository, run).catch(() => null) : null;

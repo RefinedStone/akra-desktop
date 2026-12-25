@@ -89,9 +89,22 @@ try {
   git(repository, "push", "-q");
   await save(repository, "mine.txt", "again", "--amend");
   await refreshReview(page);
-  await line.filter({ hasText: "커밋을 다시 써서 origin/feat/x 와 갈라졌습니다." }).waitFor();
+  await line.filter({ hasText: "이 브랜치가 버린 커밋 1개가 origin/feat/x 에 남아 있습니다." }).waitFor();
   assert.equal(await line.getByRole("button").count(), 0, "merging would bring the replaced commit back");
-  console.log("PASS a rewritten branch is told apart from new commits of the remote");
+  // 버리기만 해서 올릴 것이 없어도 받으라고 하지 않는다.
+  git(repository, "reset", "-q", "--hard", "origin/feat/x~1");
+  await refreshReview(page);
+  await push.waitFor({ state: "detached" });
+  await line.filter({ hasText: "이 브랜치가 버린 커밋 1개가" }).waitFor();
+  assert.equal(await line.getByRole("button").count(), 0);
+  git(other, "pull", "-q");
+  await save(other, "theirs.txt", "more");
+  git(other, "push", "-q");
+  git(repository, "fetch", "-q");
+  await refreshReview(page);
+  await line.filter({ hasText: "커밋이 2개 있습니다. 그 가운데 1개는 이 브랜치가 버린 것입니다." }).waitFor();
+  assert.equal(await line.getByRole("button").count(), 0);
+  console.log("PASS commits that this branch dropped are told apart from new commits of the remote");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();
