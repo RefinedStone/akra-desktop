@@ -873,6 +873,12 @@ export function App() {
     },
     [loadThread],
   );
+  /** 이어서 할 대화의 목록은 Codex 와 Claude Code 의 것을 함께 보인다. id 로 어느 쪽인지 안다. */
+  const resumeThread = useCallback((threadId: string) => {
+    const claude = remoteHostStore(CLAUDE_HOST).getState().folders.some((folder) => folder.threads.some((thread) => thread.id === threadId));
+    if (claude) openRemoteThread(CLAUDE_HOST, threadId);
+    else openThread(threadId);
+  }, [openRemoteThread, openThread]);
 
   const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
     if (useUiStore.getState().view === "fleet" && session.current?.answerDashboardApproval(approval, decision)) return;
@@ -1380,7 +1386,7 @@ export function App() {
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             <Slot name="main">
-            {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
+            {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;
@@ -1597,7 +1603,7 @@ export function App() {
       </div>
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
-      {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={openThread}
+      {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={resumeThread}
         panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {

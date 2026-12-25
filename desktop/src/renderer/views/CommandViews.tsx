@@ -7,16 +7,16 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
-import { currentFleet, useFleetItems } from "../kernel/fleetFeed";
+import { currentFleet } from "../kernel/fleetFeed";
 import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
+import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
-import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
+import { useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
-import { useThreadMarks } from "../sidebar/threadMarks";
 import { folderName, inOrder, type ThreadMark } from "../sidebar/threadStatus";
 
 interface PaletteEntry {
@@ -151,19 +151,17 @@ function Snippet({ text, term }: { text: string; term: string }) {
 export function CommandPalette({ onOpenThread, startChat, panels, clientVersion }: {
   clientVersion: string; panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
-  const folders = useDesktopStore((state) => state.folders);
-  const marks = useThreadMarks();
-  const items = useFleetItems();
-  const live = useMemo(() => resumeOrder(attentionThreads(folders, marks, items)), [folders, marks, items]);
+  const live = useResumeThreads();
   // 명령 창이 열려 있는 동안은 순서를 지킨다. 상태가 바뀌어 줄이 움직이면 Enter 가 다른 스레드를 연다.
   const [order] = useState(() => live.map(({ thread }) => thread.id));
-  const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark }) => ({
-    id: thread.id, icon: "message", label: thread.title, hint: folderName(thread.cwd), run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
-    matches: (needle) => needle.split(/\s+/).every((word) => `${thread.title} ${folderName(thread.cwd)}`.toLowerCase().includes(word)),
+  const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark, place }) => ({
+    id: thread.id, icon: "message", label: thread.title, hint: place, run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
+    matches: (needle) => needle.split(/\s+/).every((word) => `${thread.title} ${place}`.toLowerCase().includes(word)),
   })), [live, order, onOpenThread]);
   // 글을 쓰기 전에 보일 스레드이다. 지금 보는 스레드로는 갈 일이 없다. 새 스레드가 생겨도 더하지 않는다. 더하면 명령이 밀린다.
+  const shownStore = useLocalStore();
   const [first] = useState(() => {
-    const here = useUiStore.getState().view === "thread" ? useDesktopStore.getState().openThreadId : null;
+    const here = showsLocalConversation(useUiStore.getState()) ? shownStore.getState().openThreadId : null;
     return order.filter((id) => id !== here).slice(0, PALETTE_THREADS);
   });
   const [query, setQuery] = useState("");

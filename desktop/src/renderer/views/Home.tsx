@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef } from "../git/gitGraph";
-import { useFleetItems } from "../kernel/fleetFeed";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
-import { useThreadMarks } from "../sidebar/threadMarks";
-import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
+import { useResumeThreads } from "../sidebar/resumeThreads";
 import { folderName, isIsolatedSpace, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
@@ -77,9 +75,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const folders = useDesktopStore((state) => state.folders);
-  const marks = useThreadMarks();
-  const items = useFleetItems();
-  const recent = useMemo(() => resumeOrder(attentionThreads(folders, marks, items)).slice(0, RECENT_COUNT), [folders, marks, items]);
+  const recent = useResumeThreads().slice(0, RECENT_COUNT);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd))]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
@@ -186,14 +182,14 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
         </div>
         {recent.length > 0 && <h3>이어서 하기</h3>}
         <ul className="recent" data-testid="resume-threads">
-          {recent.map(({ thread, mark, reason }) => (
+          {recent.map(({ thread, mark, reason, place }) => (
             <li key={thread.id}>
               <button type="button" onClick={() => onOpenThread(thread.id)}>
                 <StatusMark mark={mark} />
                 <span className="recent-title">{thread.title}
                   {reason && <span className="thread-sub thread-reason" title={reason}>{reason}</span>}
                 </span>
-                <span className="muted">{folderName(thread.cwd)}</span>
+                <span className="muted">{place}</span>
                 <span className="muted">{relativeAge(thread.updatedAt, Date.now())}</span>
               </button>
             </li>
