@@ -33,6 +33,7 @@ use crate::domain::goal::{TunnelSignal, observation_is_fresh};
 const CHAT_URL_PREFIX: &str = "https://chatgpt.com/c/";
 /// Attempts at a stop or at the page's result before the turn ends without it.
 const PAGE_ATTEMPTS: u32 = 5;
+const GRANT_RENEWAL_MS: i64 = 10 * 60_000;
 
 /// What the runner talks to. Tests swap the driver, the record reader, and the clock.
 pub struct TurnLinks {
@@ -414,6 +415,11 @@ async fn watch(
         || Ending::Failed("관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인".into());
     let mut shown = None;
     let mut recheck_web_account = turn.resumed;
+    let mut renew_grant_at = if turn.resumed {
+        0
+    } else {
+        wall_ms() + GRANT_RENEWAL_MS
+    };
     let mut result_failures = 0;
     loop {
         tokio::time::sleep(links.poll).await;
@@ -541,6 +547,16 @@ async fn watch(
             Verdict::Wait => {
                 if managed && wall_ms() >= deadline {
                     return timeout_unknown();
+                }
+                if wall_ms() >= renew_grant_at
+                    && !matches!(observation.phase, Phase::Disconnected | Phase::Unreachable)
+                {
+                    let wait = if execution::renew(turn, wall_ms()) {
+                        GRANT_RENEWAL_MS
+                    } else {
+                        60_000
+                    };
+                    renew_grant_at = wall_ms() + wait;
                 }
                 let card = observation.approval.as_ref();
                 if let Some(error) = approval::step(state, links, turn, card, &mut shown).await {
