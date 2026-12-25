@@ -379,7 +379,8 @@ export class DesktopSession {
         if (!this.connected || this.conversationGeneration !== generation || this.loading || this.store.getOpenThreadId() !== threadId) return false;
         const transcript = this.store.getTranscript();
         const turn = transcript?.threadId === threadId ? transcript.turns.find(turn => turn.id === turnId) : undefined;
-        return turn?.status === status && (status !== "completed" || turn.items.some(item => item.type === "contextCompaction"));
+        // 압축 항목은 controller 가 이미 확인했다. 요약으로 읽은 대화에는 그 항목이 없다.
+        return turn?.status === status;
       },
       context: () => {
         const threadId = this.store.getOpenThreadId();

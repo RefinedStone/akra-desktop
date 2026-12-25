@@ -1827,6 +1827,8 @@ describe("manual compaction and session input exclusion", () => {
     const checking = h.session.compaction.refresh("t1");
     h.replyTo("thread/turns/list", { data: [compactTurn], nextCursor: null, backwardsCursor: null });
     await flush();
+    h.replyTo("thread/items/list", { data: compactTurn.items.map((item) => ({ turnId: compactTurn.id, item })), nextCursor: null, backwardsCursor: null });
+    await flush();
     expect(h.session.compaction.isBlocking("t1")).toBe(true);
     h.replyTo("thread/resume", resumed()); await checking;
     expect(h.state.transcript?.turns.at(-1)?.status).toBe("completed");
@@ -1844,6 +1846,8 @@ describe("manual compaction and session input exclusion", () => {
       h.session.compaction.start("t1");
       const checking = h.session.compaction.refresh("t1");
       h.replyTo("thread/turns/list", { data: [compactTurn, { id: "turn-1", status: "completed", items: [] }], nextCursor: null, backwardsCursor: null });
+      await flush();
+      h.replyTo("thread/items/list", { data: compactTurn.items.map((item) => ({ turnId: compactTurn.id, item })), nextCursor: null, backwardsCursor: null });
       await flush();
       const reloadId = [...h.sent].reverse().find(message => message.method === "thread/resume")?.id;
       if (moveAway) {
