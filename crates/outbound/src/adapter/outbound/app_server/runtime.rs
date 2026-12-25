@@ -1,26 +1,22 @@
 /*
  * runtime.rs는 Codex app-server child process를 매 요청마다 새로 띄울지, 짧은 요청끼리 공유할지를
- * 결정하는 운영 layer다. 긴 turn stream은 connection을 독점할 수 있지만 startup checks, recent
+ * 결정하는 운영 layer다. 긴 turn stream은 connection을 독점할 수 있지만 recent
  * sessions, snapshot 같은 짧은 요청은 재사용 connection이 훨씬 빠르다. 그래서 이 모듈은 connection
- * cache, terminal bridge attachment, 사용자에게 보여줄 runtime notice, retry/fallback 정책을 한곳에 둔다.
+ * cache, 사용자에게 보여줄 runtime notice, retry/fallback 정책을 한곳에 둔다.
  */
 use anyhow::{Context, Result};
 
 use super::CodexAppServerAdapter;
 use super::connection::AppServerConnection;
-use super::protocol::{initialize_detail, sort_and_dedup_warnings};
-use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
+use super::protocol::sort_and_dedup_warnings;
 
 #[derive(Default)]
 pub(super) struct SharedAppServerRuntime {
     /*
-     * 이 struct는 단순 connection cache가 아니다. app-server process가 새로 붙으면 UI는 initialize detail과
-     * terminal bridge attachment를 다시 보여줘야 하고, caller는 이전 stream warning과 retry notice도 함께
-     * 받아야 한다. 그래서 process handle과 사용자-facing metadata를 같은 lifetime으로 관리한다.
+     * 이 struct는 단순 connection cache가 아니다. app-server process가 새로 붙으면 caller는 이전 stream
+     * warning과 retry notice도 함께 받아야 한다. 그래서 process handle과 notice를 같이 관리한다.
      */
     connection: Option<AppServerConnection>,
-    initialize_detail: Option<String>,
-    attachment_profile: Option<TerminalBridgeAttachmentProfile>,
     pending_notices: Vec<String>,
 }
 
@@ -29,7 +25,7 @@ impl SharedAppServerRuntime {
         /*
          * ensure_connected는 lazy initialization과 health check를 겸한다. 살아 있는 shared process는 그대로 쓰고,
          * 죽은 process는 reset한 뒤 adapter.open_connection으로 새 child를 띄워 initialize handshake까지 끝낸다.
-         * reconnect notice는 reset 이후에 다시 넣어, process metadata는 지우되 사용자에게 보여줄 이력은 잃지 않는다.
+         * reconnect notice는 reset 이후에 다시 넣어, 사용자에게 보여줄 이력은 잃지 않는다.
          */
         let reconnect_notice = match self.connection.as_mut() {
             Some(connection) => match connection.is_alive() {
@@ -51,27 +47,12 @@ impl SharedAppServerRuntime {
         self.reset();
 
         let mut connection = adapter.open_connection()?;
-        let initialize_response = connection.initialize()?;
-        self.initialize_detail = Some(initialize_detail(&initialize_response));
-        self.attachment_profile = Some(TerminalBridgeAttachmentProfile::codex_app_server_launch());
+        connection.initialize()?;
         self.connection = Some(connection);
         if let Some(notice) = reconnect_notice {
             self.push_notice(notice);
         }
         Ok(())
-    }
-
-    pub(super) fn initialize_detail(&self) -> Result<&str> {
-        // caller가 ensure_connected 순서를 어기면 app-server initialize response 없이 startup UI를 만들 수 없다.
-        self.initialize_detail
-            .as_deref()
-            .context("shared runtime initialize detail was not available")
-    }
-
-    pub(super) fn attachment_profile(&self) -> Result<TerminalBridgeAttachmentProfile> {
-        // attachment profile은 TerminalBridgeAttachmentProfile이 Copy라 caller가 stream event에 바로 실어 보낼 수 있다.
-        self.attachment_profile
-            .context("shared runtime attachment profile was not available")
     }
 
     pub(super) fn connection_mut(&mut self) -> Result<&mut AppServerConnection> {
@@ -82,9 +63,7 @@ impl SharedAppServerRuntime {
     }
 
     pub(super) fn reset(&mut self) {
-        // notice는 reset 뒤 retry 결과와 함께 보여줘야 하므로 process-bound fields만 지운다.
-        self.initialize_detail = None;
-        self.attachment_profile = None;
+        // notice는 reset 뒤 retry 결과와 함께 보여줘야 하므로 connection만 지운다.
         self.connection.take();
     }
 
@@ -105,12 +84,10 @@ impl SharedAppServerRuntime {
 }
 
 pub(super) struct SharedRuntimeOutput<T> {
-    // value는 startup checks, recent sessions, snapshot처럼 caller별로 다른 domain projection이다.
+    // value는 recent sessions, snapshot처럼 caller별로 다른 domain projection이다.
     pub(super) value: T,
     // warnings는 app-server stream warning과 runtime fallback/retry notice를 합친 사용자-facing 진단이다.
     pub(super) warnings: Vec<String>,
-    // attachment_profile은 같은 response에서 terminal bridge가 어떤 process에 붙었는지 알리는 event 재료다.
-    pub(super) attachment_profile: TerminalBridgeAttachmentProfile,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,8 +112,6 @@ pub(super) enum RequestFailureOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SharedRuntimeRequestKind {
-    // StartupChecks는 TUI boot path에서 app-server health와 launch metadata를 확인한다.
-    StartupChecks,
     // RecentSessions는 session list mapping이 필요하지만 긴 turn stream과 독립적으로 요청될 수 있다.
     RecentSessions,
     // SessionRename is a short metadata mutation that can run on an isolated connection while a turn streams.
@@ -149,7 +124,6 @@ impl SharedRuntimeRequestKind {
     fn label(self) -> &'static str {
         // label은 notice와 error context 모두에 쓰이므로 request kind별 문구를 한곳에서 맞춘다.
         match self {
-            Self::StartupChecks => "startup checks request",
             Self::RecentSessions => "recent sessions request",
             Self::SessionRename => "session rename request",
             Self::ConversationSnapshot => "conversation snapshot request",
@@ -212,7 +186,6 @@ mod tests {
         RequestFailureOutcome, RequestRuntimeMode, SharedAppServerRuntime,
         SharedRuntimeRequestKind, request_failure_outcome,
     };
-    use crate::domain::terminal_bridge_attachment::TerminalBridgeAttachmentProfile;
 
     #[test]
     fn reset_preserves_pending_runtime_notices() {
@@ -242,25 +215,6 @@ mod tests {
                 "shared runtime reset".to_string(),
                 "stream warning".to_string(),
             ]
-        );
-    }
-
-    #[test]
-    fn reset_clears_attachment_profile_until_runtime_reconnects() {
-        // reset 후 attachment_profile이 남아 있으면 UI가 죽은 app-server process에 붙은 것처럼 표시할 수 있다.
-        let mut runtime = SharedAppServerRuntime {
-            attachment_profile: Some(TerminalBridgeAttachmentProfile::codex_app_server_launch()),
-            ..SharedAppServerRuntime::default()
-        };
-
-        runtime.reset();
-
-        let error = runtime
-            .attachment_profile()
-            .expect_err("attachment profile should clear on reset");
-        assert_eq!(
-            error.to_string(),
-            "shared runtime attachment profile was not available"
         );
     }
 
@@ -297,8 +251,8 @@ mod tests {
             "recent sessions request used an isolated app-server connection while a turn stream was active"
         );
         assert_eq!(
-            SharedRuntimeRequestKind::StartupChecks.shared_retry_failure_context(),
-            "startup checks request still failed after resetting the shared runtime; open diagnostics and rerun the request"
+            SharedRuntimeRequestKind::SessionRename.shared_retry_failure_context(),
+            "session rename request still failed after resetting the shared runtime; open diagnostics and rerun the request"
         );
         assert_eq!(
             SharedRuntimeRequestKind::ConversationSnapshot.isolated_retry_failure_context(),

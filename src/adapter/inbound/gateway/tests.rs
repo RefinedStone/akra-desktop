@@ -342,7 +342,7 @@ fn arguments_accept_help_and_desktop_browser_bridge() {
     assert!(error.contains("unsupported argument: --port"), "{error}");
 }
 
-/// 실제 저장소 커널(자기 app-server, 시작 점검 없음)에 붙는 접속이다.
+/// 실제 저장소 커널(자기 app-server)에 붙는 접속이다.
 async fn connect_kernel_client(
     kernels: Arc<crate::composition::repository_kernel::RepositoryKernelRegistry>,
 ) -> WebSocketStream<DuplexStream> {

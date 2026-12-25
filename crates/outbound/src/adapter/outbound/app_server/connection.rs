@@ -44,7 +44,7 @@ use super::approval::{
     INTERACTIVE_APPROVAL_METHODS, UNINSPECTABLE_APPROVAL_METHODS, parse_interactive_approval,
 };
 use super::protocol::{
-    AccountReadResponse, ActiveTurnNotificationState, AppServerNotification, InitializeResponse,
+    ActiveTurnNotificationState, AppServerNotification, InitializeResponse,
     LoadedThreadListResponse, ModelListResponse, ThreadListParams, ThreadListResponse,
     ThreadReadResponse, ThreadResumeParams, ThreadResumeResponse, ThreadSetNameParams,
     ThreadSetNameResponse, ThreadStartParams, ThreadStartResponse, TurnInterruptParams,
@@ -517,37 +517,9 @@ impl AppServerConnectionConfig {
     }
 
     #[cfg(test)]
-    pub(super) fn with_test_elevated_environment(mut self) -> Self {
-        self.shell_environment_inherit = ShellEnvironmentInherit::All;
-        self.process_environment_policy = ProcessEnvironmentPolicy::All;
-        self
-    }
-
-    #[cfg(test)]
     pub(super) fn with_test_api_key_auth(mut self) -> Self {
         self.api_key_auth = true;
         self
-    }
-
-    pub(super) fn environment_policy_summary(&self) -> String {
-        format!(
-            "process-env={}, api-key-auth={}, shell-env={}",
-            self.process_environment_policy.label(),
-            if self.api_key_auth {
-                "enabled"
-            } else {
-                "disabled"
-            },
-            self.shell_environment_inherit.label()
-        )
-    }
-
-    pub(super) fn uses_full_process_environment(&self) -> bool {
-        self.process_environment_policy == ProcessEnvironmentPolicy::All
-    }
-
-    pub(super) fn uses_api_key_auth(&self) -> bool {
-        self.api_key_auth
     }
 
     pub(super) fn uses_gateway_relay(&self) -> bool {
@@ -602,15 +574,6 @@ enum ProcessEnvironmentPolicy {
     #[default]
     Scrubbed,
     All,
-}
-
-impl ProcessEnvironmentPolicy {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Scrubbed => "scrubbed",
-            Self::All => "all",
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1693,11 +1656,6 @@ impl AppServerConnection {
             self.diagnostics
                 .record_warning(format!("Akra MCP hub skill was not registered: {error:#}"));
         }
-    }
-
-    pub(super) fn read_account(&mut self) -> Result<AccountReadResponse> {
-        self.ensure_initialized()?;
-        self.send_request("account/read", json!({}))
     }
 
     pub(super) fn read_account_quota(
@@ -4776,7 +4734,7 @@ mod tests {
 
     #[test]
     fn response_timeout_defaults_to_fifteen_seconds() {
-        // Default timeout bounds short app-server calls without making startup checks too eager to fail.
+        // Default timeout bounds short app-server calls without making them too eager to fail.
         assert_eq!(
             AppServerConnectionConfig::default().response_timeout,
             Duration::from_secs(15)
@@ -5664,7 +5622,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
     fn typed_requests_reject_uninitialized_connections_before_writing() {
         let mut harness = TestConnection::new(false);
 
-        assert_not_initialized(harness.connection.read_account());
         assert_not_initialized(harness.connection.list_threads(ThreadListParams::default()));
         assert_not_initialized(harness.connection.set_thread_name(ThreadSetNameParams {
             thread_id: "thread-1".to_string(),
@@ -5733,41 +5690,34 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         harness.send_stdout(json!({
             "id": 1,
             "result": {
-                "account": null,
-                "requiresOpenAIAuth": false
-            }
-        }));
-        harness.send_stdout(json!({
-            "id": 2,
-            "result": {
                 "data": [thread_record_json("thread-listed")],
                 "nextCursor": "cursor-next"
             }
         }));
         harness.send_stdout(json!({
-            "id": 3,
+            "id": 2,
             "result": {
                 "thread": thread_record_json("thread-read")
             }
         }));
         harness.send_stdout(json!({
-            "id": 4,
+            "id": 3,
             "result": {
                 "thread": thread_record_json("thread-started")
             }
         }));
         harness.send_stdout(json!({
-            "id": 5,
+            "id": 4,
             "result": {
                 "thread": thread_record_json("thread-resumed")
             }
         }));
         harness.send_stdout(json!({
-            "id": 6,
+            "id": 5,
             "result": {}
         }));
         harness.send_stdout(json!({
-            "id": 7,
+            "id": 6,
             "result": {
                 "turn": {
                     "id": "turn-started"
@@ -5775,14 +5725,10 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             }
         }));
         harness.send_stdout(json!({
-            "id": 8,
+            "id": 7,
             "result": {}
         }));
 
-        let account = harness
-            .connection
-            .read_account()
-            .expect("account/read should deserialize");
         let threads = harness
             .connection
             .list_threads(ThreadListParams {
@@ -5849,7 +5795,6 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
             })
             .expect("turn/interrupt should deserialize");
 
-        assert!(account.is_authenticated());
         assert_eq!(threads.data[0].id, "thread-listed");
         assert_eq!(threads.next_cursor.as_deref(), Some("cursor-next"));
         assert_eq!(read_thread.thread.id, "thread-read");
@@ -5857,29 +5802,28 @@ for arg; do case "$arg" in shell_environment_policy.set.*) echo "$arg";; esac; d
         assert_eq!(resumed_thread.thread.id, "thread-resumed");
         assert_eq!(started_turn.turn.id, "turn-started");
 
-        let logged = harness.logged_json_lines(8);
-        assert_eq!(logged[0]["method"], "account/read");
-        assert_eq!(logged[1]["method"], "thread/list");
-        assert_eq!(logged[1]["params"]["limit"], 25);
-        assert_eq!(logged[1]["params"]["searchTerm"], "planning");
-        assert_eq!(logged[2]["method"], "thread/read");
-        assert_eq!(logged[2]["params"]["threadId"], "thread-read");
-        assert_eq!(logged[2]["params"]["includeTurns"], true);
-        assert_eq!(logged[3]["method"], "thread/start");
-        assert_eq!(logged[3]["params"]["model"], "gpt-test");
-        assert_eq!(logged[3]["params"]["developerInstructions"], "stay focused");
-        assert_eq!(logged[3]["params"]["serviceName"], "akra-test-worker");
-        assert_eq!(logged[3]["params"]["ephemeral"], true);
-        assert_eq!(logged[4]["method"], "thread/resume");
+        let logged = harness.logged_json_lines(7);
+        assert_eq!(logged[0]["method"], "thread/list");
+        assert_eq!(logged[0]["params"]["limit"], 25);
+        assert_eq!(logged[0]["params"]["searchTerm"], "planning");
+        assert_eq!(logged[1]["method"], "thread/read");
+        assert_eq!(logged[1]["params"]["threadId"], "thread-read");
+        assert_eq!(logged[1]["params"]["includeTurns"], true);
+        assert_eq!(logged[2]["method"], "thread/start");
+        assert_eq!(logged[2]["params"]["model"], "gpt-test");
+        assert_eq!(logged[2]["params"]["developerInstructions"], "stay focused");
+        assert_eq!(logged[2]["params"]["serviceName"], "akra-test-worker");
+        assert_eq!(logged[2]["params"]["ephemeral"], true);
+        assert_eq!(logged[3]["method"], "thread/resume");
+        assert_eq!(logged[3]["params"]["threadId"], "thread-resumed");
+        assert_eq!(logged[4]["method"], "thread/archive");
         assert_eq!(logged[4]["params"]["threadId"], "thread-resumed");
-        assert_eq!(logged[5]["method"], "thread/archive");
-        assert_eq!(logged[5]["params"]["threadId"], "thread-resumed");
-        assert_eq!(logged[6]["method"], "turn/start");
-        assert_eq!(logged[6]["params"]["input"][0]["type"], "skill");
-        assert_eq!(logged[6]["params"]["input"][1]["type"], "text");
-        assert_eq!(logged[6]["params"]["effort"], "medium");
-        assert_eq!(logged[7]["method"], "turn/interrupt");
-        assert_eq!(logged[7]["params"]["turnId"], "turn-started");
+        assert_eq!(logged[5]["method"], "turn/start");
+        assert_eq!(logged[5]["params"]["input"][0]["type"], "skill");
+        assert_eq!(logged[5]["params"]["input"][1]["type"], "text");
+        assert_eq!(logged[5]["params"]["effort"], "medium");
+        assert_eq!(logged[6]["method"], "turn/interrupt");
+        assert_eq!(logged[6]["params"]["turnId"], "turn-started");
     }
 
     #[test]

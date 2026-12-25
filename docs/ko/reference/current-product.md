@@ -96,12 +96,11 @@ ADE와 실행이 필요한 CLI 명령은 현재 프로필의 Gateway를 시작�
 `sandbox=danger-full-access`입니다. Main conversation, 재개 thread, hidden planning worker,
 parallel worker의 thread/turn 경계가 모두 같은 profile을 사용합니다. Repository-local 설정이 Akra의
 process 계약을 몰래 바꾸지 못하도록 project는 app-server 설정에서 계속 untrusted로 표시합니다.
-Diagnostics에는 활성 profile이 항상 보이지만, 의도된 기본값 자체를 degraded warning으로 만들지는
-않습니다.
 
 Codex 탐색은 spawn 전에 absolute launcher, native interpreter, canonical package script를 계속
-고정합니다. Ownership, ACL, repository boundary trust 실패는 기본적으로 startup을 막지 않고
-warning으로 남지만 launcher shape, native format, absolute path, package target 검증은 유지합니다.
+고정합니다. Ownership, ACL, repository boundary trust 실패는 기본적으로 startup을 막지 않으며,
+Akra는 이 실패를 표시하지 않습니다. Launcher shape, native format, absolute path, package target
+검증은 유지합니다.
 Mutation 권한이 있는 principal은 permissive하게 허용된 path를 spawn 전에 교체할 수 있습니다.
 `AKRA_REQUIRE_TRUSTED_CODEX_EXECUTABLE=1`을 설정하면 이 노출을 차단하는 기존 strict fail-closed
 trust boundary를 복원합니다. 값이 없거나 정확히 `0`이면 permissive 기본값을 유지하고, 그 외 값은

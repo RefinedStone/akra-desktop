@@ -227,7 +227,6 @@ async fn next_json(connection: &mut Connection, deadline: Instant) -> Option<Val
 #[ignore = "needs a real codex login (plan 18 K3-5)"]
 fn the_kernel_adapter_talks_to_the_upstream_through_the_proxy() {
     use crate::application::port::outbound::session_catalog_port::SessionCatalogPort;
-    use crate::application::port::outbound::startup_probe_port::StartupProbePort;
     use crate::domain::recent_sessions::SessionCatalogRequest;
 
     let run_dir = std::env::temp_dir().join(format!("akq5-{}", std::process::id()));
@@ -236,7 +235,6 @@ fn the_kernel_adapter_talks_to_the_upstream_through_the_proxy() {
     let adapter = super::super::CodexAppServerAdapter::new("akra-k3-5-probe", "0")
         .through_shared_app_server(upstream.kernel_socket());
 
-    let startup = adapter.load_startup_context();
     let catalog = adapter.load_session_catalog(SessionCatalogRequest {
         limit: 5,
         current_workspace_directory: None,
@@ -245,9 +243,6 @@ fn the_kernel_adapter_talks_to_the_upstream_through_the_proxy() {
     upstream.shutdown();
     let _ = std::fs::remove_dir_all(&run_dir);
 
-    let startup = startup.expect("startup context should load through the proxy");
-    println!("initialize: {}", startup.initialize_detail);
-    println!("account ok: {}", startup.account_ok);
     let catalog = catalog.expect("session catalog should load through the proxy");
     assert!(
         matches!(

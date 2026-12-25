@@ -7,13 +7,12 @@ use super::conversation_turn_reducer::{
 };
 use super::planning_reducer::{ManualPromptCompletionDisposition, PlanningFeatureReducer};
 use super::session_reducer::{SessionCatalogLoadReduction, SessionFeatureReducer};
-use super::startup_reducer::StartupFeatureReducer;
 use super::{
     AppCommand, AppEvent, AppSnapshot, ApprovalDecisionAdmission, ConversationLoadCorrelation,
     CoreEffect, CoreEffectCompletion, CoreInput, PlanningWorkspaceOperationAdmission,
     PlanningWorkspaceResetIntent, SessionCatalogLoadIntent, SessionRenameAcceptedSnapshot,
-    SessionRenameAdmission, StartupCheckCorrelation, StopRequestAdmission, StopRequestAttempt,
-    TurnSteerAdmission, TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
+    SessionRenameAdmission, StopRequestAdmission, StopRequestAttempt, TurnSteerAdmission,
+    TurnStreamEvent, TurnSubmissionAdmission, TurnSubmissionCorrelation,
 };
 #[cfg(test)]
 use super::{
@@ -34,7 +33,6 @@ pub struct CoreDispatchOutcome {
 #[derive(Debug, Clone)]
 pub(in crate::core) struct CoreController {
     state: AppState,
-    startup: StartupFeatureReducer,
     session_feature: SessionFeatureReducer,
     conversation_turn: ConversationTurnFeatureReducer,
     planning: PlanningFeatureReducer,
@@ -51,7 +49,6 @@ impl CoreController {
         conversation_turn.set_turn_concurrency(policy);
         Self {
             state: AppState::new(),
-            startup: StartupFeatureReducer::new(),
             session_feature: SessionFeatureReducer::new(),
             conversation_turn,
             planning: PlanningFeatureReducer::new(),
@@ -267,16 +264,6 @@ impl CoreController {
                 effects: Vec::new(),
                 snapshot: self.shared_snapshot(),
             },
-            CoreInput::Command(AppCommand::RunStartupChecks {
-                workspace_directory,
-            }) => {
-                let correlation = self.startup.begin(workspace_directory);
-                self.state.mark_startup_loading();
-                self.startup_changed_outcome(
-                    correlation.clone(),
-                    vec![CoreEffect::RunStartupChecks { correlation }],
-                )
-            }
             CoreInput::Command(AppCommand::LoadSessionCatalog(intent)) => {
                 self.admit_session_catalog_load(intent)
             }
@@ -542,34 +529,6 @@ impl CoreController {
                     }
                     None => self.unchanged_outcome(),
                 }
-            }
-            CoreInput::EffectCompleted(CoreEffectCompletion::StartupChecksLoaded {
-                correlation,
-                result,
-            }) => {
-                if !self.startup.accept(&correlation) {
-                    return self.unchanged_outcome();
-                }
-                // 시작 점검이 끝나면 core 가 세션 목록 첫 페이지를 이어서 읽는다 (plan 18 K1-3).
-                // 이전에는 TUI 가 Ready 투영을 보고 같은 명령을 다시 보냈다.
-                let session_catalog_intent = match &result {
-                    Ok(ready) if ready.can_continue => {
-                        Some(SessionCatalogLoadIntent::ensure_loaded(
-                            super::SESSION_CATALOG_PAGE_SIZE,
-                            ready.workspace_path.clone(),
-                        ))
-                    }
-                    Ok(_) | Err(_) => None,
-                };
-                self.state.apply_startup_result(result);
-                let mut outcome = self.startup_changed_outcome(correlation, Vec::new());
-                if let Some(intent) = session_catalog_intent {
-                    let catalog = self.admit_session_catalog_load(intent);
-                    outcome.events.extend(catalog.events);
-                    outcome.effects.extend(catalog.effects);
-                    outcome.snapshot = catalog.snapshot;
-                }
-                outcome
             }
             CoreInput::EffectCompleted(CoreEffectCompletion::SessionCatalogLoaded {
                 correlation,
@@ -1771,22 +1730,6 @@ impl CoreController {
         outcome
     }
 
-    fn startup_changed_outcome(
-        &self,
-        correlation: StartupCheckCorrelation,
-        effects: Vec<CoreEffect>,
-    ) -> CoreDispatchOutcome {
-        let snapshot = self.shared_snapshot();
-        CoreDispatchOutcome {
-            events: vec![AppEvent::StartupChanged {
-                correlation,
-                snapshot: snapshot.startup.clone(),
-            }],
-            effects,
-            snapshot,
-        }
-    }
-
     fn session_catalog_changed_outcome(&self, effects: Vec<CoreEffect>) -> CoreDispatchOutcome {
         let snapshot = self.shared_snapshot();
         CoreDispatchOutcome {
@@ -1990,9 +1933,8 @@ mod tests {
         TurnSubmissionRequest,
     };
     use crate::core::app::{
-        PostTurnAuthoritySnapshot, PostTurnRouteResolution, StartupAttachmentSnapshot,
-        StartupDiagnosticSnapshot, StartupReadySnapshot, StartupSnapshot, TurnStreamEvent,
-        TurnStreamSnapshot, TurnStreamTerminalSnapshot, TurnStreamUpdate,
+        PostTurnAuthoritySnapshot, PostTurnRouteResolution, TurnStreamEvent, TurnStreamSnapshot,
+        TurnStreamTerminalSnapshot, TurnStreamUpdate,
     };
     use crate::domain::conversation::{
         ConversationApprovalDecision, ConversationApprovalRequest,
@@ -2038,23 +1980,6 @@ mod tests {
             generation,
             workspace_directory: workspace_directory.to_string(),
         }
-    }
-
-    fn startup_check_correlation(generation: u64) -> StartupCheckCorrelation {
-        StartupCheckCorrelation::new(generation, "/tmp/workspace")
-    }
-
-    fn startup_check_correlation_for(
-        generation: u64,
-        workspace_directory: &str,
-    ) -> StartupCheckCorrelation {
-        StartupCheckCorrelation::new(generation, workspace_directory)
-    }
-
-    fn run_startup_checks_command(workspace_directory: &str) -> CoreInput {
-        CoreInput::Command(AppCommand::RunStartupChecks {
-            workspace_directory: workspace_directory.to_string(),
-        })
     }
 
     fn ensure_session_catalog_command(limit: usize, workspace_directory: &str) -> CoreInput {
@@ -2342,187 +2267,6 @@ mod tests {
                 PlanningWorkspaceOperationAdmission::Started { correlation }
             )] if correlation.generation == 2
         ));
-    }
-
-    #[test]
-    fn run_startup_checks_marks_startup_loading() {
-        let mut controller = CoreController::new();
-
-        let outcome = controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        assert_eq!(outcome.snapshot.revision, 1);
-        assert_eq!(outcome.snapshot.startup, StartupSnapshot::Loading);
-        assert_eq!(
-            outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Loading,
-            }]
-        );
-        assert_eq!(
-            outcome.effects,
-            vec![CoreEffect::RunStartupChecks {
-                correlation: startup_check_correlation(1),
-            }]
-        );
-    }
-
-    #[test]
-    fn startup_completion_marks_startup_ready() {
-        let mut controller = CoreController::new();
-        let ready_snapshot = sample_startup_ready_snapshot();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Ok(Box::new(ready_snapshot.clone())),
-            },
-        ));
-
-        // 시작 점검 Ready 와 세션 목록 로드 시작이 한 번에 반영된다 (plan 18 K1-3).
-        assert_eq!(outcome.snapshot.revision, 3);
-        assert_eq!(
-            outcome.snapshot.startup,
-            StartupSnapshot::Ready(Box::new(ready_snapshot.clone()))
-        );
-        assert_eq!(
-            outcome.events.first(),
-            Some(&AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Ready(Box::new(ready_snapshot)),
-            })
-        );
-        assert!(
-            matches!(
-                outcome.effects.as_slice(),
-                [CoreEffect::LoadSessionCatalog { correlation }]
-                    if correlation.workspace_directory == "/tmp/workspace"
-                        && correlation.limit == super::super::SESSION_CATALOG_PAGE_SIZE
-            ),
-            "core should load the first session page itself: {:?}",
-            outcome.effects
-        );
-    }
-
-    #[test]
-    fn startup_completion_marks_startup_failed() {
-        let mut controller = CoreController::new();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let outcome = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Err("codex missing".to_string()),
-            },
-        ));
-
-        assert_eq!(outcome.snapshot.revision, 2);
-        assert_eq!(
-            outcome.snapshot.startup,
-            StartupSnapshot::Failed {
-                message: "codex missing".to_string()
-            }
-        );
-        assert_eq!(
-            outcome.events,
-            vec![AppEvent::StartupChanged {
-                correlation: startup_check_correlation(1),
-                snapshot: StartupSnapshot::Failed {
-                    message: "codex missing".to_string(),
-                },
-            }]
-        );
-        assert!(outcome.effects.is_empty());
-    }
-
-    #[test]
-    fn startup_completion_only_accepts_latest_generation_in_both_orders() {
-        let mut stale_success = CoreController::new();
-        stale_success.handle_input(run_startup_checks_command("/tmp/workspace"));
-        stale_success.handle_input(run_startup_checks_command("/tmp/workspace"));
-
-        let dropped = stale_success.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        assert!(dropped.events.is_empty());
-        assert_eq!(dropped.snapshot.startup, StartupSnapshot::Loading);
-
-        let accepted = stale_success.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(2),
-                result: Err("latest startup failed".to_string()),
-            },
-        ));
-        assert!(matches!(
-            accepted.snapshot.startup,
-            StartupSnapshot::Failed { ref message } if message == "latest startup failed"
-        ));
-
-        let mut stale_failure = CoreController::new();
-        stale_failure.handle_input(run_startup_checks_command("/tmp/workspace"));
-        stale_failure.handle_input(run_startup_checks_command("/tmp/workspace"));
-        let accepted = stale_failure.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(2),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        let accepted_snapshot = accepted.snapshot.startup.clone();
-        let dropped = stale_failure.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation(1),
-                result: Err("stale startup failed".to_string()),
-            },
-        ));
-        assert!(dropped.events.is_empty());
-        assert_eq!(dropped.snapshot.startup, accepted_snapshot);
-    }
-
-    #[test]
-    fn startup_completion_requires_exact_aba_workspace_correlation_and_is_single_use() {
-        let mut controller = CoreController::new();
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-a"));
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-b"));
-        controller.handle_input(run_startup_checks_command("/tmp/workspace-a"));
-
-        for correlation in [
-            startup_check_correlation_for(1, "/tmp/workspace-a"),
-            startup_check_correlation_for(2, "/tmp/workspace-b"),
-            startup_check_correlation_for(3, "/tmp/workspace-b"),
-        ] {
-            let stale = controller.handle_input(CoreInput::EffectCompleted(
-                CoreEffectCompletion::StartupChecksLoaded {
-                    correlation,
-                    result: Err("stale startup failure".to_string()),
-                },
-            ));
-            assert!(stale.events.is_empty());
-            assert_eq!(stale.snapshot.startup, StartupSnapshot::Loading);
-        }
-
-        let accepted = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation_for(3, "/tmp/workspace-a"),
-                result: Ok(Box::new(sample_startup_ready_snapshot())),
-            },
-        ));
-        assert!(matches!(
-            accepted.snapshot.startup,
-            StartupSnapshot::Ready(_)
-        ));
-
-        let duplicate = controller.handle_input(CoreInput::EffectCompleted(
-            CoreEffectCompletion::StartupChecksLoaded {
-                correlation: startup_check_correlation_for(3, "/tmp/workspace-a"),
-                result: Err("duplicate startup failure".to_string()),
-            },
-        ));
-        assert!(duplicate.events.is_empty());
-        assert_eq!(duplicate.snapshot.startup, accepted.snapshot.startup);
     }
 
     #[test]
@@ -10070,36 +9814,6 @@ mod tests {
             vec![AppEvent::ParallelModeSupervisorSnapshotInvalidated]
         );
         assert!(outcome.effects.is_empty());
-    }
-
-    fn sample_startup_ready_snapshot() -> StartupReadySnapshot {
-        StartupReadySnapshot {
-            cwd: "/tmp/workspace".to_string(),
-            workspace_path: "/tmp/workspace".to_string(),
-            can_continue: true,
-            codex_binary: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "/usr/bin/codex".to_string(),
-            },
-            workspace: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "git repo: /tmp/workspace".to_string(),
-            },
-            app_server_initialize: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "initialized".to_string(),
-            },
-            account: StartupDiagnosticSnapshot {
-                ok: true,
-                detail: "authenticated".to_string(),
-            },
-            attachment: StartupAttachmentSnapshot {
-                mode_label: "provider-launched".to_string(),
-                recovery_anchor_label: "provider-thread-id".to_string(),
-            },
-            warnings: vec!["non fatal".to_string()],
-            schema_snapshot: "embedded schema".to_string(),
-        }
     }
 
     fn sample_conversation_ready_snapshot() -> ConversationReadySnapshot {

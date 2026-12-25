@@ -60,8 +60,6 @@ pub mod repository_extension;
 pub mod review_center;
 // session_summary는 app-server 세션을 목록과 상세 화면에 맞는 요약으로 표현한다.
 pub mod session_summary;
-// startup_diagnostics는 실행 전 점검 결과를 severity와 message가 있는 진단값으로 담는다.
-pub mod startup_diagnostics;
 // terminal_bridge_attachment는 shell/terminal 연결 상태를 UI와 runtime이 공유하는 모델이다.
 pub mod terminal_bridge_attachment;
 // text는 여러 계층에서 재사용하는 문자열 정규화와 표시 규칙을 담는다.

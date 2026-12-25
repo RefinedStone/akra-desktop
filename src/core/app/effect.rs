@@ -2,17 +2,14 @@ use super::{
     ApprovalDecisionCorrelation, ApprovalReviewPersistenceCorrelation, ConversationLoadCorrelation,
     PlanningRuntimeRefreshCorrelation, PlanningWorkspaceOperationCorrelation,
     PostTurnEvaluationCorrelation, SessionCatalogLoadCorrelation, SessionRenameCorrelation,
-    StartupCheckCorrelation, StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation,
-    TurnSubmissionCorrelation, TurnSubmissionRequest,
+    StopRequestAttempt, StopRequestCorrelation, TurnSteerCorrelation, TurnSubmissionCorrelation,
+    TurnSubmissionRequest,
 };
 use crate::domain::conversation::ConversationTurnSteerRequest;
 use crate::domain::planning::{ManualPromptRequest, PostTurnRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEffect {
-    RunStartupChecks {
-        correlation: StartupCheckCorrelation,
-    },
     LoadSessionCatalog {
         correlation: SessionCatalogLoadCorrelation,
     },

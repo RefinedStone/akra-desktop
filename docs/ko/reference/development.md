@@ -74,7 +74,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
-Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. 시작 진단, app-server parsing,
+Unit test는 module 옆에, integration test는 `tests/` 아래에 둡니다. App-server parsing,
 stream reduction, session mapping, planning authority mutation, parallel recovery boundary를 우선합니다.
 
 전체 Rust 시험과 POSIX 검증은 계획기가 지시하거나 사용자가 요청한 경우에 실행합니다.

@@ -56,12 +56,9 @@ pub enum AppCommand {
     /*
      * Noop gives the skeleton a real command path without changing product
      * behavior. Feature slices replace this with domain-specific commands such
-     * as startup/session/conversation orchestration.
+     * as session/conversation orchestration.
      */
     Noop,
-    RunStartupChecks {
-        workspace_directory: String,
-    },
     LoadSessionCatalog(SessionCatalogLoadIntent),
     RenameSession(SessionRenameRequest),
     LoadConversation {

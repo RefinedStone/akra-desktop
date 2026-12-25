@@ -50,34 +50,6 @@ impl Default for AppServerExecutionPolicy {
 }
 
 impl AppServerExecutionPolicy {
-    pub(super) fn summary(&self) -> String {
-        format!(
-            "approval={}, reviewer={}, sandbox={}",
-            approval_policy_label(self.approval_policy),
-            self.approvals_reviewer
-                .map(approvals_reviewer_label)
-                .unwrap_or("none"),
-            sandbox_mode_label(self.sandbox_mode)
-        )
-    }
-
-    pub(super) fn elevated_risk_labels(&self) -> Vec<&'static str> {
-        let mut labels = Vec::new();
-        if self.approval_policy == ApprovalPolicyValue::Never {
-            labels.push("approval=never");
-        }
-        if self.sandbox_mode == SandboxModeValue::DangerFullAccess {
-            labels.push("sandbox=danger-full-access");
-        }
-        if matches!(
-            self.approvals_reviewer,
-            Some(ApprovalsReviewerValue::AutoReview | ApprovalsReviewerValue::GuardianSubagent)
-        ) {
-            labels.push("automatic reviewer may auto-approve");
-        }
-        labels
-    }
-
     /*
      * adapter 생성 시점에 process environment를 읽어 실행 정책 snapshot을 만든다.
      * 이후 같은 adapter instance가 main-session, hidden planning worker, parallel worker에 같은 정책을
@@ -143,30 +115,6 @@ impl AppServerExecutionPolicy {
         }
 
         policy
-    }
-}
-
-fn approval_policy_label(value: ApprovalPolicyValue) -> &'static str {
-    match value {
-        ApprovalPolicyValue::Untrusted => "untrusted",
-        ApprovalPolicyValue::OnRequest => "on-request",
-        ApprovalPolicyValue::Never => "never",
-    }
-}
-
-fn approvals_reviewer_label(value: ApprovalsReviewerValue) -> &'static str {
-    match value {
-        ApprovalsReviewerValue::User => "user",
-        ApprovalsReviewerValue::AutoReview => "auto-review",
-        ApprovalsReviewerValue::GuardianSubagent => "guardian-subagent",
-    }
-}
-
-fn sandbox_mode_label(value: SandboxModeValue) -> &'static str {
-    match value {
-        SandboxModeValue::ReadOnly => "read-only",
-        SandboxModeValue::WorkspaceWrite => "workspace-write",
-        SandboxModeValue::DangerFullAccess => "danger-full-access",
     }
 }
 

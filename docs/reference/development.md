@@ -128,9 +128,9 @@ and `scripts/gh-akra.sh pr create` refuses commits, or a repository identity, on
 domains (`example.*`, `.example`, `.test`). The host-owned parallel worker identity
 (`akra@localhost.invalid`) stays allowed.
 
-Use unit tests beside modules and integration tests under `tests/`. Prioritize startup checks,
-app-server parsing, stream reduction, session mapping, planning authority mutations, and parallel
-recovery boundaries. Primitive-sensitive terminal changes also follow
+Use unit tests beside modules and integration tests under `tests/`. Prioritize app-server parsing,
+stream reduction, session mapping, planning authority mutations, and parallel recovery boundaries.
+Primitive-sensitive terminal changes also follow
 [the validation methodology](../validation/terminal-ui-testing-methodology.md) and attach the
 required real-terminal evidence.
 

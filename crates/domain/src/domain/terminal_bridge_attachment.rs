@@ -20,24 +20,6 @@ pub enum TerminalBridgeAttachmentMode {
     ProxyMediated,
 }
 
-impl TerminalBridgeAttachmentMode {
-    /*
-     * label은 shell chrome, startup overlay, conversation runtime notice가 공유하는 표시
-     * 문자열이다. 문자열을 렌더링 계층마다 직접 만들면 launch/reattach 표기가 어긋날 수
-     * 있으므로, 도메인 값 옆에서 kebab-case copy를 고정한다.
-     */
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ProviderLaunch => "provider-launched",
-            Self::ProviderReattach => "provider-reattach",
-            Self::LocalAttach => "local-attach",
-            Self::ManagedWrapper => "managed-wrapper",
-            Self::RemoteAttach => "remote-attach",
-            Self::ProxyMediated => "proxy-mediated",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /*
  * recovery anchor는 attachment가 끊기거나 화면이 복구될 때 어떤 식별자를 기준으로 같은
@@ -45,7 +27,7 @@ impl TerminalBridgeAttachmentMode {
  * recovery anchor는 "다시 붙을 때 무엇을 붙잡나"를 정의한다.
  *
  * app-server provider 경로는 thread id를 중심으로 복구된다. session handle이나 terminal session
- * 값은 다른 bridge 방식이 들어와도 startup diagnostics와 렌더링 copy가 같은 recovery 슬롯을
+ * 값은 다른 bridge 방식이 들어와도 렌더링 copy가 같은 recovery 슬롯을
  * 계속 쓸 수 있게 남겨 둔 확장점이다.
  */
 pub enum TerminalBridgeRecoveryAnchor {
@@ -55,26 +37,10 @@ pub enum TerminalBridgeRecoveryAnchor {
     TerminalSession,
 }
 
-impl TerminalBridgeRecoveryAnchor {
-    /*
-     * startup 요약과 대화 로그는 recovery anchor를 pass/fail probe가 아니라 선택된 bridge
-     * profile의 속성으로 보여 준다. 이 label이 그 공통 표시 계약이며, UI는 enum variant 이름을
-     * 직접 문자열화하지 않는다.
-     */
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::ProviderThreadId => "provider-thread-id",
-            Self::SessionHandle => "session-handle",
-            Self::TerminalSession => "terminal-session",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /*
  * attachment profile은 runtime adapter에서 관찰한 terminal bridge 상태를 domain 값으로 압축한
- * 결과다. `StartupDiagnostics`, `ConversationStreamEvent::AttachmentObserved`, shell capability
+ * 결과다. `ConversationStreamEvent::AttachmentObserved`, shell capability
  * copy, conversation notice가 모두 이 구조체를 공유한다. 이 구조체가 application 경계의 공통
  * 언어가 되므로 UI 계층은 provider process lifecycle을 직접 알 필요 없이 `mode`와
  * `recovery_anchor`만 렌더링하면 된다.
@@ -104,7 +70,7 @@ impl TerminalBridgeAttachmentProfile {
 
     /*
      * 새 Codex app-server provider를 시작한 경로의 표준 profile이다. runtime adapter가 initialize를
-     * 끝내고 startup diagnostics나 stream event를 만들 때 이 값을 넣으면, TUI는 첫 연결을
+     * 끝내고 stream event를 만들 때 이 값을 넣으면, TUI는 첫 연결을
      * `provider-launched / provider-thread-id`로 일관되게 표시한다.
      */
     pub const fn codex_app_server_launch() -> Self {
@@ -137,7 +103,7 @@ impl TerminalBridgeAttachmentProfile {
 }
 
 impl Default for TerminalBridgeAttachmentProfile {
-    // 테스트 fixture와 startup fallback이 명시 profile을 생략하면 현재 app-server launch 정책을 따른다.
+    // 테스트 fixture가 명시 profile을 생략하면 현재 app-server launch 정책을 따른다.
     fn default() -> Self {
         Self::codex_app_server()
     }
@@ -151,7 +117,7 @@ mod tests {
 
     #[test]
     fn codex_launch_profile_reports_provider_launch_and_thread_id_recovery() {
-        // launch helper는 runtime adapter와 startup probe가 새 provider 시작을 보고할 때의 단일 계약이다.
+        // launch helper는 runtime adapter가 새 provider 시작을 보고할 때의 단일 계약이다.
         assert_eq!(
             TerminalBridgeAttachmentProfile::codex_app_server_launch(),
             TerminalBridgeAttachmentProfile::new(
@@ -182,48 +148,6 @@ mod tests {
         assert_eq!(
             TerminalBridgeAttachmentProfile::default(),
             TerminalBridgeAttachmentProfile::codex_app_server()
-        );
-    }
-
-    #[test]
-    fn attachment_labels_stay_kebab_case() {
-        // label 문자열은 snapshot 성격의 UI copy라서 kebab-case가 깨지면 shell/test fixture가 함께 흔들린다.
-        assert_eq!(
-            TerminalBridgeAttachmentMode::ProviderLaunch.label(),
-            "provider-launched"
-        );
-        assert_eq!(
-            TerminalBridgeAttachmentMode::ProviderReattach.label(),
-            "provider-reattach"
-        );
-        assert_eq!(
-            TerminalBridgeAttachmentMode::LocalAttach.label(),
-            "local-attach"
-        );
-        assert_eq!(
-            TerminalBridgeAttachmentMode::ManagedWrapper.label(),
-            "managed-wrapper"
-        );
-        assert_eq!(
-            TerminalBridgeAttachmentMode::RemoteAttach.label(),
-            "remote-attach"
-        );
-        assert_eq!(
-            TerminalBridgeAttachmentMode::ProxyMediated.label(),
-            "proxy-mediated"
-        );
-        assert_eq!(TerminalBridgeRecoveryAnchor::None.label(), "none");
-        assert_eq!(
-            TerminalBridgeRecoveryAnchor::ProviderThreadId.label(),
-            "provider-thread-id"
-        );
-        assert_eq!(
-            TerminalBridgeRecoveryAnchor::SessionHandle.label(),
-            "session-handle"
-        );
-        assert_eq!(
-            TerminalBridgeRecoveryAnchor::TerminalSession.label(),
-            "terminal-session"
         );
     }
 }

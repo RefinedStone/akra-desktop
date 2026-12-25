@@ -1462,7 +1462,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_production_kernel_runs_without_a_screen() {
-        // The host only ticks: no startup checks run, so no app-server starts.
+        // The host only ticks, so no app-server starts.
         let folder = temp_folder("production");
         let kernel = build_kernel_for_workspace(&folder.path, None).expect("kernel should start");
         let client = kernel.attach().expect("a client attaches");
