@@ -71,6 +71,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
+/** 어느 대화이든 Claude host 가 받은 턴의 수이다. */
+const sentTurns = () => gateway.remoteReceivedMethods.filter((method) => method === "turn/start").length;
 const failures = [];
 const check = (name, ok) => {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}`);
@@ -159,7 +161,7 @@ try {
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-suggestion.png"), animations: "disabled" });
   check("the suggestion waits outside the draft", (await input.inputValue()) === "" && (await input.getAttribute("placeholder")) === "run the tests");
   await input.press("Tab");
-  check("Tab puts the suggestion of Claude in the draft and sends nothing", (await input.inputValue()) === "run the tests" && turnInputs.length === 1
+  check("Tab puts the suggestion of Claude in the draft and sends nothing", (await input.inputValue()) === "run the tests" && sentTurns() === 1
     && ![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some((method) => method.startsWith("akra/auxiliary/")));
   await input.fill("");
   check("there is no model choice that the host would refuse", (await page.getByTestId("next-turn-settings").count()) === 0);
@@ -204,7 +206,7 @@ try {
   // 포커스는 다음 프레임에 온다. 그 전에 글을 고르면 고른 것이 풀린다.
   const inputFocused = () => page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
   await inputFocused();
-  check("chosen lines go into the draft of Claude", (await input.inputValue()) === quoted && turnInputs.length === 1);
+  check("chosen lines go into the draft of Claude", (await input.inputValue()) === quoted && sentTurns() === 1);
   await page.getByText("Changed a.txt").selectText();
   await page.getByText("Changed a.txt").click({ button: "right" });
   await page.getByTestId("conversation-menu-quote").click();
@@ -240,7 +242,7 @@ try {
   await page.getByTestId("git-plan-cancel").click();
   await page.getByRole("button", { name: "이어서 하기" }).click();
   await inputFocused();
-  check("a stopped turn of Claude can go on from the draft", (await input.inputValue()).length > 0 && turnInputs.length === 1);
+  check("a stopped turn of Claude can go on from the draft", (await input.inputValue()).length > 0 && sentTurns() === 1);
   await input.fill("");
 
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 1" }).click();
