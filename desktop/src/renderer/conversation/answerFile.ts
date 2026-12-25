@@ -13,6 +13,8 @@ export interface AnswerFiles {
   /** 문서도 편집기에서 연다. */
   edit(folder: string, path: string): void;
   readImage(folder: string, path: string): Promise<string>;
+  /** 영상과 소리의 주소이다. */
+  mediaUrl(folder: string, path: string): Promise<string>;
   readDocument(folder: string, path: string): Promise<string>;
 }
 

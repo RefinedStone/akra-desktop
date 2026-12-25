@@ -107,6 +107,7 @@ const bridge: AkraBridge = {
   },
   readAnswerImage: (folder, path) => invoke(IPC_CHANNELS.readAnswerImage, folder, path),
   readAnswerDocument: (folder, path) => invoke(IPC_CHANNELS.readAnswerDocument, folder, path),
+  answerMediaUrl: (folder, path) => invoke(IPC_CHANNELS.answerMediaUrl, folder, path),
   openIssueAutomationPolicyFile(request: IssueAutomationPolicyFileRequest): Promise<void> {
     return invoke(IPC_CHANNELS.issueAutomationPolicyOpenFile, request) as Promise<void>;
   },

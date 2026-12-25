@@ -1,0 +1,31 @@
+// 답의 그림, 영상, 소리 링크이다. 누르면 창 크기로 본다. 앱이 읽지 못하는 파일은 다른 파일처럼 연다.
+import { type ReactNode, useState } from "react";
+
+import { isMedia } from "../../shared/answerMedia";
+import { LargeView } from "../design/Picture";
+import type { AnswerFiles } from "./answerFile";
+
+export const isViewable = (path: string): boolean => isMedia(path) || /\.(png|jpe?g|gif|webp)$/i.test(path);
+
+export function AnswerMedia({ folder, files, path, children }: { folder: string; files: AnswerFiles; path: string; children: ReactNode }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const reveal = () => files.open(folder, { path, line: null });
+  const view = () => {
+    setFailed(false);
+    (isMedia(path) ? files.mediaUrl(folder, path) : files.readImage(folder, path)).then(setUrl, reveal);
+  };
+  const name = path.split(/[\\/]/).at(-1)!;
+  return (
+    <>
+      <a href="#" title={path} data-file={path} data-testid="answer-file" onClick={(event) => { event.preventDefault(); view(); }}>{children}</a>
+      {url && (
+        <LargeView alt={name} path={path} onReveal={reveal} onClose={() => setUrl(null)}>
+          {!isMedia(path) ? <img src={url} alt={name} />
+            : failed ? <p role="alert">이 앱에서 재생할 수 없는 파일입니다.</p>
+              : <video src={url} controls controlsList="nodownload" autoPlay aria-label={name} onError={() => setFailed(true)} data-testid="answer-video" />}
+        </LargeView>
+      )}
+    </>
+  );
+}
