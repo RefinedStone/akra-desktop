@@ -17,6 +17,7 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   if (typeof path !== "string" || path === "" || path.includes("\0")) throw new Error("파일 경로가 아닙니다.");
   // 네트워크 경로는 있는지 묻기만 해도 그 서버에 이 PC 의 로그인 정보가 간다.
   if (/^[\\/]{2}/.test(path)) throw new Error("네트워크 폴더의 파일은 열지 않습니다.");
+  // 작업 폴더는 사용자가 연 곳이라 네트워크(WSL 등)여도 된다. 상대 경로는 그 서버를 벗어나지 못한다.
   const target = isAbsolute(path) ? resolve(path) : resolve(await requireDirectory(folder), path);
   const info = await stat(target).catch(() => null);
   if (!info) throw new Error("이 PC 에 없는 파일입니다.");

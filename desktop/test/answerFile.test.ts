@@ -24,6 +24,8 @@ it("opens text in the editor and only shows folders and programs", async () => {
 it("refuses a missing file, a network path, and a relative path without a folder", async () => {
   await expect(resolveAnswerFile(folder, "src/none.ts", null)).rejects.toThrow("없는 파일");
   for (const path of ["//server/share/a.ts", "\\\\server\\share\\a.ts"]) await expect(resolveAnswerFile(folder, path, null)).rejects.toThrow("네트워크");
+  // 상대 경로로는 다른 서버에 닿지 못한다.
+  await expect(resolveAnswerFile(folder, "../../../../../../../../..//server/share/a.ts", null)).rejects.toThrow("없는 파일");
   await expect(resolveAnswerFile(null, "src/app.ts", null)).rejects.toThrow("작업 폴더");
   await expect(resolveAnswerFile(folder, 3, null)).rejects.toThrow("파일 경로");
 });
