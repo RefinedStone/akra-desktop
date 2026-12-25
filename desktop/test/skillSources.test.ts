@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -213,6 +214,20 @@ describe("skill sources", () => {
       ["license: MIT", ""],
     ])("reads the description from the head: %j", (head, description) => {
       expect(skillDescription(`---\nname: sample\n${head}\n---\ndescription: not this\n`)).toBe(description);
+    });
+
+    it("keeps a skill whose SKILL.md cannot be read", () => {
+      const box = sandbox();
+      box.install(box.home, ".claude", "locked", { "SKILL.md": "---\ndescription: x\n---\n" });
+      const read = fs.readFileSync;
+      fs.readFileSync = (() => { throw new Error("EACCES"); }) as typeof read;
+      syncBuiltinESMExports();
+      try {
+        expect(scanClaudeSkills(box.home, null).map(({ name, description }) => ({ name, description }))).toEqual([{ name: "locked", description: "" }]);
+      } finally {
+        fs.readFileSync = read;
+        syncBuiltinESMExports();
+      }
     });
 
     it.each(["folder", "file"])("leaves a skill with a .git %s to git", (kind) => {

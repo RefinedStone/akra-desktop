@@ -54,6 +54,15 @@ export function skillDescription(text: string): string {
   return value.replace(/^[>|][-+\d]*[ \t]*(?=\r?\n)/, "").replace(/\s+/g, " ").trim().replace(/^(["'])(.*)\1$/, "$2");
 }
 
+/** 설명을 읽지 못해도 설치는 목록에 남는다. 읽지 못한 이유는 파일 묶음을 읽을 때 나온다. */
+function readDescription(file: string, size: number): string {
+  try {
+    return size > SKILL_LIMITS.fileBytes ? "" : skillDescription(readFileSync(file, "utf8"));
+  } catch {
+    return "";
+  }
+}
+
 export interface FoundSkill {
   name: string;
   description: string;
@@ -82,7 +91,7 @@ export function scanClaudeSkills(home: string, cwd: string | null): FoundSkill[]
       const installPath = join(root, name);
       try {
         const file = join(installPath, "SKILL.md"), stat = statSync(file);
-        if (stat.isFile()) found.push({ name, description: stat.size > SKILL_LIMITS.fileBytes ? "" : skillDescription(readFileSync(file, "utf8")), installPath, scope });
+        if (stat.isFile()) found.push({ name, description: readDescription(file, stat.size), installPath, scope });
       } catch {
         // 스킬 폴더가 아니다 (파일이거나 SKILL.md 가 없다).
       }
