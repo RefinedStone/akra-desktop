@@ -156,7 +156,8 @@ try {
 
   await open("finished");
   await card.waitFor();
-  await card.getByTestId("async-question-send").click();
+  // 키보드로 칸에 들어가서 아무것도 쓰지 않고 Enter 를 누르면 고른 답이 간다.
+  await card.getByTestId("async-question-text").press("Enter");
   await card.waitFor({ state: "detached" });
   assert.deepEqual(starts.map(({ threadId, input }) => [threadId, input[0].text]), [["finished", reply("late-ask", color.title, color.options[0])]]);
   assert.equal(steers.length, 2);
