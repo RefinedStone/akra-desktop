@@ -646,9 +646,11 @@ export class DesktopSession {
       ...(approval && { proposalId: approval.proposalId }),
     })).turn?.id;
     this.assertWritable("turn/steer");
+    const item = { type: "userMessage" as const, id: crypto.randomUUID(), clientId: null, content: userInput(trimmed, images) };
     const response = await this.client.request<{ turnId: string }>("turn/steer",
-      { threadId, input: userInput(trimmed, images), expectedTurnId }, beforeSend);
+      { threadId, clientUserMessageId: item.id, input: item.content, expectedTurnId }, beforeSend);
     if (beforeSend && response?.turnId !== expectedTurnId) return undefined;
+    this.store.addSteer({ threadId, turnId: expectedTurnId, item });
     this.displayAcceptedTitle(threadId, trimmed);
     return response?.turnId;
   }

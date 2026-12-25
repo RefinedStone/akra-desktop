@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 import { type ConnectionState, isRemoteHostId } from "../../shared/bridge";
 import type { PendingApproval } from "../conversation/approvals";
+import { type Steer, waitingSteers } from "../conversation/steers";
 import type { Transcript } from "../conversation/transcript";
 import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
 import type { CodexVersionCheck } from "./codexVersion";
@@ -232,6 +233,8 @@ export interface DesktopState {
   writerElsewhere: boolean;
   /** 답을 기다리는 승인 요청이다. 모든 스레드의 것을 모으고, 화면은 스레드별로 골라 보여 준다. */
   pendingApprovals: PendingApproval[];
+  /** 이 창이 진행 중인 턴에 보낸 추가 지시이다. 기록에 있는 것은 `waitingSteers` 가 뺀다. */
+  steers: Steer[];
   setConnection(connection: ConnectionState): void;
   clearBlock(): void;
   setSession(session: Pick<DesktopState, "gateway" | "versionCheck" | "folders">): void;
@@ -252,6 +255,8 @@ export interface DesktopState {
   addApproval(approval: PendingApproval): void;
   removeApproval(requestId: PendingApproval["requestId"]): void;
   clearApprovals(): void;
+  addSteer(steer: Steer): void;
+  removeSteer(id: string): void;
   /** 이 창에서 만든 새 스레드를 사이드바의 작업 폴더 맨 앞에 넣는다. */
   addThreadToFolder(cwd: string, thread: WorkspaceThread): void;
   /** 늦게 끝난 전체 목록에서 처음 보는 스레드만 사이드바에 더한다. */
@@ -312,6 +317,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   transcriptError: null,
   writerElsewhere: false,
   pendingApprovals: [],
+  steers: [],
   setConnection: (connection) => set((state) => ({ connection,
     blockedBy: connection.phase === "disconnected" ? connection.cause ?? null : state.blockedBy })),
   setSession: (session) => set({ ...session, sessionError: null }),
@@ -367,6 +373,11 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       pendingApprovals: state.pendingApprovals.filter((pending) => String(pending.requestId) !== String(requestId)),
     })),
   clearApprovals: () => set({ pendingApprovals: [] }),
+  addSteer: (steer) => set((state) => {
+    const waiting = waitingSteers(state.steers, state.transcript);
+    return { steers: [...state.steers.filter((each) => each.threadId !== state.transcript?.threadId || waiting.includes(each)), steer] };
+  }),
+  removeSteer: (id) => set((state) => ({ steers: state.steers.filter(({ item }) => item.id !== id) })),
   addThreadToFolder: (cwd, thread) =>
     set((state) => {
       const existing = state.folders.find((folder) => folder.cwd === cwd);
@@ -439,6 +450,7 @@ export type SessionStore = Pick<
   | "addApproval"
   | "removeApproval"
   | "clearApprovals"
+  | "addSteer"
   | "addThreadToFolder"
   | "mergeFolders"
   | "renameThread"
@@ -476,6 +488,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     addApproval: state.addApproval,
     removeApproval: state.removeApproval,
     clearApprovals: state.clearApprovals,
+    addSteer: state.addSteer,
     addThreadToFolder: state.addThreadToFolder,
     mergeFolders: state.mergeFolders,
     renameThread: state.renameThread,

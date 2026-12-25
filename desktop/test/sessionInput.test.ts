@@ -161,6 +161,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     removeApproval: (requestId) => {
       state.pendingApprovals = (state.pendingApprovals ?? []).filter((item) => String(item.requestId) !== String(requestId));
     },
+    addSteer: () => undefined,
     clearApprovals: () => {
       state.pendingApprovals = [];
     },
