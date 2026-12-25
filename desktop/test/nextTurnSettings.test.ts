@@ -27,6 +27,23 @@ describe("next turn model settings", () => {
     settings.dispose();
   });
 
+  it("steps the effort one level, stops at the ends, and drops the choice at the current value", async () => {
+    const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page([model("model-a", ["low", "medium", "high"]), model("model-b", ["low", "high"])])));
+    settings.connectionChanged(true);
+    settings.observeSnapshot("t", "model-a", "medium");
+    settings.stepEffort("t", 1);
+    expect(settings.prepare("t").params).toEqual({});
+    await settings.refresh();
+    const after = (...steps: Array<1 | -1>) => { for (const step of steps) settings.stepEffort("t", step); return settings.prepare("t").params; };
+    expect(after(1)).toEqual({ effort: "high" });
+    expect(after(1)).toEqual({ effort: "high" });
+    expect(after(-1)).toEqual({});
+    expect(after(-1, -1)).toEqual({ effort: "low" });
+    settings.setModel("t", "model-b");
+    expect(after(1)).toEqual({ model: "model-b", effort: "high" });
+    settings.dispose();
+  });
+
   it("starts a new thread from the Codex defaults and moves the choice to its first turn", async () => {
     const read = vi.fn<(cwd: string | null) => Promise<unknown>>();
     const settings = new NextTurnSettingsController(vi.fn().mockResolvedValue(page([model(), { ...model("model-b"), isDefault: true }])), read);

@@ -12,7 +12,7 @@ import { type ConversationSearch, openConversationSearch } from "../session/conv
 import { groupThreadsByCwd } from "../session/desktopSession";
 import { useDesktopStore } from "../session/desktopStore";
 import { openNewThread } from "../session/newThread";
-import { MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { attentionThreads, resumeOrder } from "../sidebar/threadAttention";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
@@ -265,6 +265,7 @@ const INPUT_KEYS = [
   ["⏎", "보내기 (진행 중이면 추가 지시)"],
   ["⇧⏎", "줄바꿈"],
   [`${MOD_KEY}⏎`, "입력창에서: 진행 중인 턴이 끝나면 보내기"],
+  [EFFORT_KEYS, "입력창에서: 다음 턴의 추론 수준 낮추기 · 높이기"],
   [`${MOD_KEY}⏎`, "승인 카드에서: 허용"],
   [`${MOD_KEY}⌫`, "승인 카드에서: 거부"],
 ] as const;
