@@ -266,6 +266,36 @@ try {
   assert.equal(article.draft, "# 닫은 사이에 바뀐 글");
   await panel.getByRole("button",{name:"취소"}).click();
   await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
+  // 저장의 답이 늦는 동안 패널을 닫고, 다른 창이 바꾼 글에서 같은 글을 다시 쓴다. 늦은 답은 새 초안을 지우지 않는다.
+  const saves = () => requests.filter(request => request.params.action === "save").length;
+  const savesBefore = saves();
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
+  await editor.fill("# 두 번 쓴 글");
+  saveBarrier = new Promise(resolve => { releaseSave = resolve; });
+  await panel.getByRole("button",{name:"저장"}).click();
+  await until(() => saves() > savesBefore, "the late save request");
+  saveBarrier = undefined;
+  await clickTool(page, "tech-blog-toggle");
+  await panel.waitFor({state:"detached"});
+  changeElsewhere({draft:"# 저장 뒤에 다른 창이 바꾼 글"});
+  await clickTool(page, "tech-blog-toggle");
+  await reopen();
+  // 닫기 전에 저장된 글을 다시 읽었으면 초안은 이미 지워졌다.
+  if (await panel.getByTestId("blog-editor").isVisible()) {
+    await panel.getByRole("button",{name:"취소"}).click();
+    await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
+  }
+  await panel.getByRole("button",{name:"직접 고치기"}).click();
+  await editor.fill("# 두 번 쓴 글");
+  releaseSave();
+  // 늦은 답 다음에 온 변경이 보이면 그 답은 이미 처리됐다.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  changeElsewhere({task:"review", stage:"review", state:"running", job:{id:"late",started:Math.floor(Date.now() / 1000)}});
+  await panel.getByText("이 글을 다시 쓰거나 검수하는 중입니다.", {exact: false}).waitFor({timeout: 10_000});
+  assert.equal(await editor.inputValue(), "# 두 번 쓴 글", "the late answer keeps the new draft");
+  changeElsewhere({stage:null, state:"edited", job:null});
+  await panel.getByRole("button",{name:"취소"}).click();
+  await page.getByTestId("confirm").getByRole("button",{name:"버리기"}).click();
   await panel.getByRole("button",{name:"직접 고치기"}).click();
   await editor.fill("# 저장한 글");
   await panel.getByRole("button",{name:"저장"}).click();
