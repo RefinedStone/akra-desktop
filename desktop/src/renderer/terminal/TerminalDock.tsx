@@ -31,6 +31,9 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
   const nextKey = useRef(1);
+  const tabRow = useRef<HTMLElement>(null);
+  // 탭이 두 줄을 넘으면 새 탭이나 고른 탭이 보이지 않을 수 있다.
+  useEffect(() => { if (open) tabRow.current?.querySelector(".selected")?.scrollIntoView({ block: "nearest" }); }, [open, activeKey]);
 
   const addTab = (cwd = threadCwd, command?: string) => {
     const key = nextKey.current++;
@@ -69,17 +72,21 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   return (
     <section className="terminal-dock" hidden={!open} data-zoom-scope="terminal" data-testid="terminal-dock">
       <header>
-        {tabs.map((tab, index) => (
-          <span key={tab.key} className={tab.key === activeKey ? "terminal-tab selected" : "terminal-tab"}>
-            <button type="button" onClick={() => setActiveKey(tab.key)} title={tab.cwd ?? "홈 폴더"} data-testid="terminal-tab">
-              {index + 1}: {tab.title}
-              {tab.exited ? " (끝남)" : ""}
-            </button>
-            <button type="button" className="terminal-close" onClick={() => closeTab(tab.key)} aria-label="터미널 닫기" data-testid="terminal-close">
-              <Icon name="close" size={11} />
-            </button>
-          </span>
-        ))}
+        <nav ref={tabRow} className="terminal-tabs" aria-label="터미널 탭">
+          {tabs.map((tab, index) => {
+            const name = `${index + 1}: ${tab.command ? `${tab.command.split(" ")[0]} · ` : ""}${tab.title}`;
+            return (
+              <span key={tab.key} className={tab.key === activeKey ? "terminal-tab selected" : "terminal-tab"}>
+                <button type="button" onClick={() => setActiveKey(tab.key)} aria-pressed={tab.key === activeKey} title={`${name}\n${tab.cwd ?? "홈 폴더"}`} data-testid="terminal-tab">
+                  <span>{name}</span>{tab.exited ? " (끝남)" : ""}
+                </button>
+                <button type="button" className="terminal-close" onClick={() => closeTab(tab.key)} aria-label={`터미널 ${index + 1} 닫기`} data-testid="terminal-close">
+                  <Icon name="close" size={11} />
+                </button>
+              </span>
+            );
+          })}
+        </nav>
         <button type="button" className="icon-button" onClick={() => addTab()} title="새 터미널" data-testid="terminal-add">
           <Icon name="plus" size={14} />
         </button>
@@ -87,7 +94,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
         {onQuote && selection && (
           <button type="button" className="subtle-button" onClick={quote} data-testid="terminal-quote">고른 출력을 대화에 넣기</button>
         )}
-        <button type="button" className="icon-button" title="터미널 숨기기" onClick={() => useUiStore.setState({ terminalOpen: false })}>
+        <button type="button" className="icon-button" title="터미널 숨기기" onClick={() => useUiStore.setState({ terminalOpen: false })} data-testid="terminal-hide">
           <Icon name="close" size={14} />
         </button>
       </header>
