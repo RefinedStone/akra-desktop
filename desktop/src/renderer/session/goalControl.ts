@@ -179,6 +179,8 @@ export interface Goal extends GoalKey {
   approved?: boolean;
   /** Managed connections require separate tool approval. */
   auto?: boolean;
+  /** 만들 때만 고른다. 자동 실행이 직접 확인할 기준을 통과 처리하지 않는다 (#3706). */
+  verified?: boolean;
   autoHandoff?: boolean;
   handoffUsed?: boolean;
   openingRoom?: boolean;
@@ -228,7 +230,7 @@ export type GoalCommand =
   | (GoalKey & { action: "linkPr"; confirmed: true; link: PullLink })
   | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
-  | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean }
+  | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean; verified?: boolean }
   | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;

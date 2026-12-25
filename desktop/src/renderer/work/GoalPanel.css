@@ -109,6 +109,7 @@
 .confirm-dialog p { color: var(--text-2); }
 .confirm-dialog ul { list-style: disc; padding-inline-start: 1.3em; margin-block: var(--space-3); }
 .confirm-dialog li + li { margin-top: var(--space-1); }
+.confirm-dialog .goal-verified { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
 
 .goal-mode {
   display: inline-flex; align-items: center; gap: var(--space-half); padding: var(--space-half);

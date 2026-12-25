@@ -21,6 +21,7 @@ let listUnavailable = false;
 let lists = 0;
 let heldReadiness = null;
 let editRefused = false;
+let keepsVerified = false;
 const waitingLists = [];
 function holdGoalList() {
   const requested = Promise.withResolvers();
@@ -147,6 +148,7 @@ const gatewayOptions = {
         id: params.requestId, revision: 1, threadId: params.threadId, goal: params.goal, phase: "review", backend: host,
         host: "tunnel-win", reason: "계획 확인", tasks, index: 0, resumes: 0, calls: 0, available: false,
         startedAt: Date.now(), progressAt: Date.now(), events: [{ at: Date.now(), message: "등록" }],
+        ...(params.verified && keepsVerified && { verified: true }),
       }];
     }
     if (params.action === "auto") Object.assign(goals[0], {
@@ -666,12 +668,22 @@ try {
   await restored.getByRole("button", { name: "초안 계속", exact: true }).click();
   assert.equal(await restarted.getByTestId("goal-input").inputValue(), "보존할 초안");
   assert.equal(await permission.isVisible(), false);
-  await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
-  await restarted.getByTestId("goal-auto-input").click();
-  await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
-  await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
-  assert.equal(writes.at(-1).action, "plan");
-  assert.equal(writes.at(-1).auto, true);
+  // 이 선택을 모르는 이전 Gateway 에서는 자동 실행을 바로 끈다.
+  for (keepsVerified of [false, true]) {
+    await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
+    await restarted.getByTestId("goal-auto-input").click();
+    assert.match(await permission.innerText(), /직접 확인 항목을 통과 처리합니다/);
+    await permission.getByRole("checkbox", { name: "직접 확인할 기준은 제가 확인합니다" }).check();
+    assert.match(await permission.innerText(), /직접 확인할 기준은 통과 처리하지 않고 기다립니다/);
+    await permission.getByRole("button", { name: "자동 승인하고 시작" }).click();
+    await restarted.getByTestId("goal-input").waitFor({ state: "detached" });
+    const sent = writes.at(keepsVerified ? -1 : -2);
+    assert.deepEqual([sent.action, sent.auto, sent.verified], ["plan", true, true]);
+    if (keepsVerified) break;
+    assert.deepEqual(writes.at(-1), { action: "auto", id: sent.requestId, revision: 1, enabled: false });
+    change({ phase: "done", revision: 3, index: tasks.length });
+    await restored.getByRole("button", { name: "새 목표", exact: true }).click();
+  }
   const composer = restarted.getByTestId("composer-input");
   await composer.evaluate(el => {
     const clipboardData = new DataTransfer();
