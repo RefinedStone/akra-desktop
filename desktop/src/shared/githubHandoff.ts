@@ -1,6 +1,8 @@
 export interface GitHubHandoffPage<T> {
   readonly items: readonly T[];
   readonly truncated: boolean;
+  /** 해결해서 뺀 리뷰 스레드의 수이다. */
+  readonly resolved?: number;
 }
 
 export interface GitHubFailedCheck {

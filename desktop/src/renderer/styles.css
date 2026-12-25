@@ -957,6 +957,13 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* 긴 리뷰 하나가 다음 의견을 화면 밖으로 밀지 않는다. */
+.handoff-text {
+  max-height: 16lh;
+  margin: var(--space-1) 0 var(--space-1-half);
+  overflow-y: auto;
+}
+
 .work-link:not(:hover) {
   text-decoration: none;
 }

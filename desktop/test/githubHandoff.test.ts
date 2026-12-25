@@ -46,20 +46,25 @@ describe("GitHub delivery handoff", () => {
     expect(wrongJob).toHaveBeenCalledTimes(1);
   });
 
-  it("lists individual submitted reviews and inline comments with PR links", async () => {
-    const summary = { url: pr + "#pullrequestreview-42", author: { login: "octo" }, body: "Review summary" };
-    const inline = { url: pr + "#discussion_r12", body: "x".repeat(2_100) };
+  it("lists the open threads, then what people wrote, with PR links", async () => {
+    const summary = { url: pr + "#pullrequestreview-42", author: { __typename: "User", login: "octo" }, body: "Review summary", createdAt: "2026-01-01T00:00:00Z" };
+    const inline = { url: pr + "#discussion_r12", body: "x".repeat(6_100) };
+    const talk = (id: number, body: string, type = "User") => ({ url: pr + "#issuecomment-" + id, author: { __typename: type, login: "dana" }, body, createdAt: `2026-01-0${id}T00:00:00Z` });
     const run = vi.fn().mockResolvedValue(JSON.stringify({ data: { repository: { pullRequest: {
       headRefOid: head, reviews: { nodes: [summary, { ...summary, url: pr + "#pullrequestreview-24", body: "  " }] },
-      reviewThreads: { nodes: [{ path: "src/app.ts", line: 8, comments: {
-        pageInfo: { hasNextPage: true }, nodes: [inline, { ...inline, url: "https://github.com/other/widgets/pull/42#discussion_r15" }],
-      } }] },
+      comments: { nodes: [talk(2, "<!-- marker -->\n### Deep review"), talk(3, "@codex review"), talk(4, "Quality Gate passed", "Bot")] },
+      reviewThreads: { nodes: [{ path: "src/app.ts", line: 8, isResolved: false, comments: {
+        pageInfo: { hasNextPage: true }, nodes: [inline, { ...inline, url: "https://github.com/other/widgets/pull/42#discussion_r15" },
+          { url: pr + "#discussion_r13", author: { __typename: "Bot", login: "bot" }, body: "<sub>P2</sub> still open" }],
+      } }, { path: "src/done.ts", line: 1, isResolved: true, comments: { nodes: [{ ...inline, url: pr + "#discussion_r14" }] } }] },
     } } } }));
     const result = await readReviewComments(pr, head, run);
     expect(result.truncated).toBe(true);
+    expect(result.resolved).toBe(1);
     expect(result.items).toEqual([
+      { url: inline.url, author: "", location: "src/app.ts:8", text: "x".repeat(6_000) + "…(생략)\n\n답글 · bot\nP2 still open" },
+      { url: pr + "#issuecomment-2", author: "dana", location: null, text: "### Deep review" },
       { url: summary.url, author: "octo", location: null, text: "Review summary" },
-      { url: inline.url, author: "", location: "src/app.ts:8", text: "x".repeat(2_000) + "…(생략)" },
     ]);
   });
 });

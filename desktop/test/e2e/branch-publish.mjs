@@ -1,6 +1,7 @@
 // 게시 화면을 실제 Electron 에서 확인한다. 원격 쓰기는 가짜 IPC 응답으로 막는다.
 import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -91,7 +92,8 @@ try {
       return { items: [
         { url: url + "#discussion_r1", author: "first-reviewer", location: "src/app.ts:8", text: "Leave this one out" },
         { url: url + "#discussion_r2", author: "selected-reviewer", location: "src/app.ts:9", text: "Explain the retry" },
-      ], truncated: false };
+        { url: url + "#issuecomment-3", author: "deep-reviewer", location: null, text: "### Deep review\n\n" + "- **P2** a long point of the review\n".repeat(60) },
+      ], truncated: false, resolved: 2 };
     });
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
@@ -218,6 +220,15 @@ try {
   assert.match(await input.inputValue(), /^Existing draft text\n\n> CI 실패 · Desktop screen tests\n> https:\/\/github\.com/);
   await handoff.getByRole("button", { name: "PR 리뷰 댓글 넘기기" }).click();
   const selectedReview = handoff.getByRole("listitem").filter({ hasText: "selected-reviewer" });
+  await handoff.getByText("해결한 의견 2개는 뺐습니다.").waitFor();
+  const long = handoff.getByRole("listitem").filter({ hasText: "deep-reviewer" });
+  await long.getByRole("heading", { name: "Deep review" }).waitFor();
+  assert.ok(await long.evaluate(item => item.getBoundingClientRect().height < innerHeight), "a long review leaves the others on the screen");
+  if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
+    await page.waitForTimeout(150);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
+  }
   await selectedReview.getByRole("button", { name: "이 댓글을 초안에 추가" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("Explain the retry"));
   const draft = await input.inputValue();

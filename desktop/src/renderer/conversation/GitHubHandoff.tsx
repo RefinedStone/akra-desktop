@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { GitHubFailedCheck, GitHubHandoffBridge, GitHubHandoffPage, GitHubReviewComment } from "../../shared/githubHandoff";
 import { useDesktopStore } from "../session/desktopStore";
 import { setDraft, toast, useUiStore } from "../session/uiStore";
+import { Markdown } from "./Markdown";
 import { appendDraftQuote } from "./quote";
 import { threadDraftKey } from "./threadDraftKey";
 
@@ -101,6 +102,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
           {state.page.items.length === 0 && <p className="muted">
             {state.kind === "checks" ? "읽을 수 있는 GitHub Actions 실패 기록이 없습니다." : "넘길 PR 리뷰 댓글이 없습니다."}
           </p>}
+          {!!state.page.resolved && <p className="muted">해결한 의견 {state.page.resolved}개는 뺐습니다.</p>}
           {state.page.truncated && <p className="muted">목록의 일부입니다. 나머지는 GitHub에서 확인하세요.</p>}
           {state.kind === "checks" && <ul>
             {state.page.items.map(check => <li key={check.id} className="work-item">
@@ -111,7 +113,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
           {state.kind === "reviews" && <ul>
             {state.page.items.map(comment => <li key={comment.url} className="work-item">
               <div>{[comment.author, comment.location].filter(Boolean).join(" · ")}</div>
-              <p>{comment.text}</p>
+              <div className="handoff-text"><Markdown text={comment.text} images={false} internalLinks={false} /></div>
               <button type="button" className="button" onClick={() => insertReview(comment)}>이 댓글을 초안에 추가</button>
             </li>)}
           </ul>}
