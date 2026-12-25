@@ -52,10 +52,14 @@ export function useProviderConnection(bridge: ProviderConnectionBridge) {
       if (!alive.current || sequence !== actionSequence.current) return false;
       loadSequence.current++;
       setState(current); setLoadError(null);
-      const available = await bridge.legacyStatus();
-      if (!alive.current || sequence !== actionSequence.current) return false;
-      setLegacy(available);
-      return true;
+      // The action is done. A failed read after it is a read error, and the next good read clears it.
+      try {
+        const available = await bridge.legacyStatus();
+        if (alive.current && sequence === actionSequence.current) setLegacy(available);
+      } catch (cause) {
+        if (alive.current && sequence === actionSequence.current) setLoadError(message(cause));
+      }
+      return alive.current && sequence === actionSequence.current;
     } catch (cause) {
       if (!alive.current || sequence !== actionSequence.current) return false;
       setError(message(cause));

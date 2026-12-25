@@ -97,7 +97,10 @@ try {
     ipcMain.handle("akra:github-repository", () => null);
     globalThis.linearFixture = { folder: null, folderCalls: 0, opened: [], ipc: [], httpCalls: 0 };
     for (const [channel, handler] of [
-      ["akra:provider-legacy-status", async () => ({ kind: "absent" })],
+      ["akra:provider-legacy-status", async () => {
+        if (globalThis.linearFixture.legacyFails) throw new Error("synthetic legacy read failure");
+        return { kind: "absent" };
+      }],
       ["akra:provider-migrate-legacy", async () => ({ kind: "held", reason: "notFound" })],
       ["akra:provider-prepare-disconnect", async () => ({ kind: "prepared" })],
       ["akra:provider-cleanup-legacy", async request => ({ kind: "committed", operationId: request.operationId, cleanupPending: false })],
@@ -147,8 +150,14 @@ try {
   await capture("disconnected", "linear-connect");
   await page.getByTestId("linear-connect-submit").click();
   await page.getByTestId("linear-error").waitFor();
+  // 연결은 됐고 그 뒤의 읽기만 실패했다. 그 오류는 다음에 읽기가 성공하면 사라진다.
+  await app.evaluate(() => { globalThis.linearFixture.legacyFails = true; });
   await page.getByTestId("linear-connect-submit").click();
   await page.getByTestId("linear-issue").nth(1).waitFor();
+  await page.getByTestId("linear-error").waitFor();
+  await app.evaluate(() => { globalThis.linearFixture.legacyFails = false; });
+  gateway.sendProviderChange({ provider: "linear", profileId, revision: state.revision });
+  await page.getByTestId("linear-error").waitFor({ state: "detached" });
   await assert.rejects(access(join(userData, "linear-token.bin")), { code: "ENOENT" });
   assert.equal(await page.getByTestId("linear-issue").count(), 2);
   // 연결이 끊긴 동안 읽지 못한 오류는, 다시 연결되어 상태를 읽으면 사라진다.
