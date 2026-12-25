@@ -73,6 +73,8 @@ try {
   await pin(other);
   await other.getByText(/^고정 · /).waitFor();
   assert.equal(await selected.getByText(/^고정 · /).count(),0,"a preference belongs to one kernel");
+  // 마우스가 목록 위에 있는 동안에는 줄의 차례가 바뀌지 않는다.
+  await page.mouse.move(0, 0);
   await page.getByTestId("fleet-row").first().and(other).waitFor();
   await page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button",{name:/^first 1/}).click();
   assert.equal(await other.count(),0);

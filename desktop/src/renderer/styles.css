@@ -104,11 +104,12 @@
 }
 
 .akra-reference-link {
+  min-height: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
   padding: 1px var(--space-1-half);
   color: var(--accent);
-  background: var(--accent-bg);
+  background: var(--bg-elevated);
   cursor: pointer;
   font: inherit;
 }

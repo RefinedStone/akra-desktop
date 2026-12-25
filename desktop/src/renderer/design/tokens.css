@@ -45,7 +45,9 @@
   --text-3: #5f636c;
   --accent: #4457e6;
   --accent-text: #ffffff;
-  --accent-bg: rgba(68, 87, 230, 0.1);
+  --accent-bg: rgba(68, 87, 230, 0.08);
+  /* 세그먼트에서 고른 칸이다. 두 테마 모두 홈보다 밝다. */
+  --bg-segment: #ffffff;
   --ok: #146a44;
   --warn: #8a5100;
   --warn-bg: rgba(194, 118, 15, 0.1);
@@ -81,6 +83,7 @@
   --accent: #8794ff;
   --accent-text: #0e0f12;
   --accent-bg: rgba(135, 148, 255, 0.15);
+  --bg-segment: #3a3d44;
   --ok: #53c58f;
   --warn: #f0a84b;
   --warn-bg: rgba(240, 168, 75, 0.12);

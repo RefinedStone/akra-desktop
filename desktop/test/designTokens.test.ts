@@ -69,13 +69,23 @@ describe("design tokens", () => {
         check(text, name, background);
         check(text, `${name} + --bg-active`, over(value("--bg-active"), background));
       }
-      for (const [text, tint] of [["--ok", "--add-bg"], ["--warn", "--warn-bg"], ["--bad", "--bad-bg"]] as const) {
+      for (const [text, tint] of [["--ok", "--add-bg"], ["--warn", "--warn-bg"], ["--bad", "--bad-bg"], ["--accent", "--accent-bg"]] as const) {
         check(text, name, background);
         check(text, `${name} + ${tint}`, over(value(tint), background));
+        if (text === "--accent") continue; // 강조 색 배지는 고른 줄 위에 놓지 않는다.
         // 고른 줄 위의 배지이다.
         check(text, `${name} + --bg-active + ${tint}`, over(value(tint), over(value("--bg-active"), background)));
       }
     }
     expect(low).toEqual([]);
+  });
+
+  it.each(["light", "dark"] as const)("draws the chosen segment lighter than its track in the %s theme", (theme) => {
+    const value = (name: string) => parse(tokens(theme).get(name)!).rgb;
+    for (const surface of ["--bg", "--bg-sidebar", "--bg-elevated"]) {
+      const track = over(tokens(theme).get("--bg-hover")!, value(surface));
+      expect(luminance(value("--bg-segment")), surface).toBeGreaterThan(luminance(track));
+      expect(contrast(value("--bg-segment"), track), surface).toBeGreaterThan(1.09);
+    }
   });
 });
