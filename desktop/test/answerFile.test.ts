@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
+import { leadsToNetwork, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
 beforeAll(async () => {
@@ -28,6 +28,17 @@ it("reads an image by its content, not by its name", async () => {
   await mkdir(join(folder, "folder.png"));
   expect(await readAnswerImage(folder, "real.jpg")).toBe(`data:image/png;base64,${png.toString("base64")}`);
   for (const path of ["text.png", "folder.png", "src/app.ts", "none.png", "//server/share/a.png"]) await expect(readAnswerImage(folder, path), path).rejects.toThrow();
+});
+
+it("finds a link to a network folder without following it", async () => {
+  const work = join(parse(folder).root, "work"), root = parse(folder).root;
+  const links = new Map([[join(work, "logo.png"), "\\\\server\\share\\logo.png"], [join(work, "far"), "near"], [join(work, "near"), "//server/share"],
+    [join(work, "local"), join(root, "pictures")], [join(work, "loop"), "loop"], [work, "\\\\nas\\work"]]);
+  const read = async (path: string) => links.get(path) ?? Promise.reject(new Error("not a link"));
+  for (const path of ["logo.png", "far/a.png", "loop"]) expect(await leadsToNetwork(work, join(work, path), read), path).toBe(true);
+  for (const path of ["a.png", "local/a.png"]) expect(await leadsToNetwork(work, join(work, path), read), path).toBe(false);
+  // 사용자가 연 작업 폴더 자체는 보지 않는다. 밖에서 시작하면 그 링크도 본다.
+  expect(await leadsToNetwork(root, join(work, "a.png"), read)).toBe(true);
 });
 
 it("refuses a missing file, a network path, and a relative path without a folder", async () => {

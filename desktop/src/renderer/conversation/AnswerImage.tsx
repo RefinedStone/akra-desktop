@@ -8,7 +8,7 @@ interface LoadedImage extends PictureSize { url: string }
 
 /** 대화는 보이는 턴만 그린다. 다시 그릴 때 자리가 바로 잡히도록 마지막에 본 그림을 둔다. */
 const loaded = new Map<string, LoadedImage>();
-const LOADED_LIMIT = 30;
+const LOADED_LIMIT_CHARS = 60_000_000;
 
 async function loadImage(key: string, read: () => Promise<string>): Promise<LoadedImage> {
   const url = await read();
@@ -20,7 +20,11 @@ async function loadImage(key: string, read: () => Promise<string>): Promise<Load
   const next = { url, width: image.naturalWidth, height: image.naturalHeight };
   loaded.delete(key);
   loaded.set(key, next);
-  if (loaded.size > LOADED_LIMIT) loaded.delete(loaded.keys().next().value!);
+  let total = 0;
+  for (const [each, { url: kept }] of [...loaded].reverse()) {
+    total += kept.length;
+    if (total > LOADED_LIMIT_CHARS) loaded.delete(each);
+  }
   return next;
 }
 
