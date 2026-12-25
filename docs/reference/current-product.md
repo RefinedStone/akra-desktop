@@ -1168,6 +1168,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is
   wider than the default asks before the thread is made, and asks again after a change of folder.
+  A prompt that is longer than its field shows its lines and characters, and "크게 보기" enlarges the field to 60% of
+  the window height. An empty prompt is small again.
   Another file or folder, an SVG for example, that is dropped or pasted puts its path in the text at the caret: a path inside the working
   folder starts at that folder. Nothing is read or sent. A remote conversation takes images only, because the path
   belongs to this computer. A file dropped on the terminal writes its quoted path and runs nothing.

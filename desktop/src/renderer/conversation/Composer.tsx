@@ -1,7 +1,7 @@
 // 입력창 (P3 §6.2). 위에는 승인 요청과 계획 진행을 붙인다 (R10). Enter 는 보내기, Shift+Enter 는 줄바꿈이다.
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
@@ -194,13 +194,17 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => window.removeEventListener("keydown", onKey);
   }, [disabled]);
 
-  // 내용에 맞춰 입력창 높이를 늘린다.
-  useEffect(() => {
+  // 내용에 맞춰 입력창 높이를 늘린다. 다 보이지 않는 긴 글(붙여넣은 로그, 이슈에서 넘긴 글)은 크게 펼칠 수 있다.
+  const [overflowing, setOverflowing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
     const element = input.current;
     if (!element) return;
     element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
-  }, [draft, editingGoal]);
+    element.style.height = `${expanded ? element.scrollHeight : Math.min(element.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`;
+    setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    if (!draft) setExpanded(false);
+  }, [draft, editingGoal, expanded]);
 
   const run = async (action: () => Promise<void>) => {
     setError(null);
@@ -673,6 +677,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           )}
           <textarea
             ref={input}
+            className={expanded ? "expanded" : undefined}
             value={draft}
             rows={1}
             {...ime.props}
@@ -716,6 +721,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
           />
+          {(overflowing || expanded) && <div className="composer-bar" data-agent-deny>
+            <span className="muted">{draft.split("\n").length}줄 · {draft.length.toLocaleString()}자</span>
+            <button type="button" className="subtle-button" aria-expanded={expanded} data-testid="composer-expand" onClick={() => {
+              setExpanded(!expanded);
+              input.current?.focus();
+            }}>{expanded ? "작게 보기" : "크게 보기"}</button>
+          </div>}
           {promptText && <div className="composer-bar" data-agent-deny>
             <button type="button" className="subtle-button" aria-label="다음 입력 제안 초안에 넣기" data-testid="next-prompt-accept" onClick={acceptPrompt}>제안 사용 · Tab</button>
             <span className="muted" aria-live="polite">{promptText}</span>

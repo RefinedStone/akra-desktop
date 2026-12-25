@@ -105,6 +105,35 @@ try {
   assert.equal(await limits.getByTestId("item-user").count(), 3);
   assert.equal(await limits.getByTestId("message-more").count(), 1, "a message at the limit has nothing to unfold");
   console.log("PASS only a message over a limit folds");
+
+  // 입력창에 붙여넣은 긴 글이다. 크게 펼쳐도 대화와 보내기 단추가 화면에 남는다.
+  const input = page.getByTestId("composer-input");
+  const expand = page.getByTestId("composer-expand");
+  const tall = () => input.evaluate((element) => element.offsetHeight);
+  await input.fill("한 줄\n두 줄");
+  assert.equal(await expand.count(), 0, "a short prompt has nothing to enlarge");
+  await input.fill(`이 기록을 봐 줘\n${log}`);
+  await page.getByText(`301줄 · ${(log.length + 10).toLocaleString()}자`).waitFor();
+  const small = await tall();
+  assert.ok(small <= 220);
+  await expand.click();
+  await page.waitForFunction((before) => document.querySelector("[data-testid=composer-input]").offsetHeight > before * 1.8, small);
+  assert.equal(await expand.getAttribute("aria-expanded"), "true");
+  assert.equal(await input.evaluate((element) => document.activeElement === element), true, "typing goes on in the prompt");
+  assert.equal(await page.evaluate(() => {
+    const send = document.querySelector("[data-testid=composer-send]").getBoundingClientRect(), view = document.querySelector("[data-testid=conversation]").getBoundingClientRect();
+    return send.bottom <= innerHeight && view.height > 60;
+  }), true, "the conversation and the send button stay on the screen");
+  if (process.env.SHOT_EXPANDED) await page.screenshot({ path: process.env.SHOT_EXPANDED, animations: "disabled" });
+  await expand.click();
+  await page.waitForFunction((before) => document.querySelector("[data-testid=composer-input]").offsetHeight === before, small);
+  await expand.click();
+  await input.fill("");
+  await expand.waitFor({ state: "detached" });
+  await input.fill(log);
+  assert.equal(await tall(), small, "the next long prompt starts small");
+  await input.fill("");
+  console.log("PASS a long prompt can be enlarged, and an empty prompt is small again");
 } finally {
   await app?.close();
   await gateway.close();
