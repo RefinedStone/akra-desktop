@@ -110,8 +110,8 @@ export function writtenText(block: Extract<TurnBlock, { type: "user" }>): string
 }
 
 export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" }>): UserAttachment[] {
-  // Codex 앱은 이미지의 경로도 글에 적는다. 같은 파일이 이미지로도 왔으면 한 번만 보인다.
-  const plain = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+  // Codex 앱은 이미지의 경로도 글에 적는다. 같은 파일이 이미지로도 왔으면 한 번만 보인다. 글에는 Windows 경로도 `/` 로 적는다.
+  const plain = (path: string) => path.replaceAll("\\", "/");
   const pictures = item.content.flatMap((input) => input.type === "localImage" ? [plain(input.path)] : []);
   const files = (text: string) => requestFiles(text).filter(({ path }) => !pictures.includes(plain(path))).map(({ name, path }) => ({ label: name, detail: path }));
   return item.content.flatMap((input): UserAttachment[] => {
