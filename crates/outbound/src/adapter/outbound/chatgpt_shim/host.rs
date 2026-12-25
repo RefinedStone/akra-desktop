@@ -683,7 +683,7 @@ impl ChatgptShimState {
             .and_then(|_| {
                 thread.turns.iter().rev().find(|t| {
                     !t.record.id.starts_with("goal-")
-                        || t.record.status != "failed"
+                        || !matches!(t.record.status.as_str(), "failed" | "interrupted")
                         || t.record.send_started
                         || t.items.iter().any(|item| item["type"] == "agentMessage")
                 })

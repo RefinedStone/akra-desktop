@@ -1481,6 +1481,32 @@ fn a_stop_before_the_send_ends_the_goal_as_stopped() {
 }
 
 #[test]
+fn a_stop_before_the_send_waits_for_a_host_that_still_runs() {
+    let j = Journal::default();
+    let mut d = Driver::default();
+    ready(&j, &mut d);
+    let s = service(&j);
+    s.tick(&mut d, 12).unwrap();
+    action(&s, &mut d, &j, "stop");
+    d.unsent = true;
+    d.host_evidence = HostEvidence::Active;
+    for now in [13, 100_000] {
+        service(&j).tick(&mut d, now).unwrap();
+        let g = item(&j);
+        assert_ne!(g.phase, Phase::Stopped);
+        assert!(g.holds_slot() && g.active.is_some() && g.execution.is_some());
+    }
+    d.host_evidence = HostEvidence::Settled;
+    service(&j).tick(&mut d, 200_000).unwrap();
+    let stopped = item(&j);
+    assert_eq!(stopped.phase, Phase::Stopped);
+    assert!(!stopped.holds_slot() && stopped.active.is_none());
+    service(&j).tick(&mut d, 300_000).unwrap();
+    assert_eq!(item(&j), stopped);
+    assert_eq!(d.sends.len(), 2);
+}
+
+#[test]
 fn plan40_unverified_incomplete_cannot_trigger_a_followup() {
     let j = Journal::default();
     let mut d = Driver::default();

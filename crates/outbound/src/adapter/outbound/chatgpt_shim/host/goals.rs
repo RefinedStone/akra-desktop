@@ -918,14 +918,19 @@ fn a_stop_before_the_send_is_not_an_unknown_stop() {
         .ok()
         .unwrap();
     let id = thread["thread"]["id"].as_str().unwrap();
-    for (key, sent, expected) in [
-        ("goal-early", false, Outcome::NotSent),
-        ("goal-late", true, Outcome::StopUnknown),
+    for (key, sent, expected, previous) in [
+        ("goal-early", false, Outcome::NotSent, None),
+        ("goal-late", true, Outcome::StopUnknown, None),
+        ("goal-next", false, Outcome::NotSent, Some("goal-late")),
     ] {
         host.submit(id, key, "step", false).unwrap();
         let pending = host.started.pop().unwrap();
+        // The page has no marker of a turn that was never sent.
+        assert_eq!(pending.previous_goal_turn.as_deref(), previous, "{key}");
         if sent {
             host.mark_send(id, key, true, None).unwrap();
+            let url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+            host.remember_conversation(id, url).unwrap();
         }
         host.stop(id, key).unwrap();
         let ended = "stopped before sending. Nothing was sent.";
