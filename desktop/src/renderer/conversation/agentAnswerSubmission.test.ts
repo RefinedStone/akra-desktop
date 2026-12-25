@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentAnswerMessage } from "../../shared/agentAnswer";
+import { questionReplyMessage } from "../../shared/questionReply";
+import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { submitAgentAnswer } from "./agentAnswerSubmission";
 
 const text = agentAnswerMessage({ kind: "ask", id: "answer-1", values: { choice: "a" } });
@@ -31,6 +33,17 @@ describe("agent answer submission", () => {
     await expect(submitAgentAnswer(ipc, "thread", text, () => true, async () => { throw new Error("not connected"); })).rejects.toThrow();
     expect(ipc.finishReply).toHaveBeenLastCalledWith("token", false);
     await expect(submitAgentAnswer(ipc, "thread", text, () => true, async (beforeSend) => { beforeSend(1); return undefined; })).rejects.toThrow();
+    expect(ipc.finishReply).toHaveBeenLastCalledWith("token", true);
+  });
+
+  it("lets a definitely refused question reply go again, and no uncertain one", async () => {
+    const ipc = bridge();
+    const reply = questionReplyMessage([{ itemId: "call_1", index: 0, question: "q", answer: "a" }]);
+    const fail = (error: Error) => submitAgentAnswer(ipc, "thread", reply, () => true, async (beforeSend) => { beforeSend(1); throw error; });
+    await expect(fail(new JsonRpcError(-32600, "no active turn"))).rejects.toThrow("no active turn");
+    expect(ipc.claimReply).toHaveBeenLastCalledWith("thread", { kind: "question", id: "call_1" });
+    expect(ipc.finishReply).toHaveBeenLastCalledWith("token", false);
+    await expect(fail(new Error("turn/steer: reconnected"))).rejects.toThrow("접수를 확인하지 못했습니다");
     expect(ipc.finishReply).toHaveBeenLastCalledWith("token", true);
   });
 

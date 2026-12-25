@@ -1,9 +1,9 @@
 // 모델이 일을 계속하면서 물은 질문의 카드이다. 뒤의 과정에 밀려 올라가지 않게 입력창 위에 둔다.
 // 승인 카드와 모양이 다르다: 모델의 글이 승인처럼 보이면 안 된다.
-import { type FormEvent, type KeyboardEvent, useId, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useId } from "react";
+import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { confirmAnswer } from "../../shared/agentAnswer";
 import { questionReplyMessage } from "../../shared/questionReply";
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
@@ -14,22 +14,17 @@ import { waitingSteers } from "./steers";
 
 /** `choice` 는 고른 선택지의 자리이고, null 이면 직접 쓴 `text` 이다. */
 interface Answer { choice: number | null; text: string }
-interface Draft { answers: Answer[]; later: boolean; phase: "idle" | "sending" | "sent" }
-/** 다른 대화에 다녀와도 쓰던 답이 남는다. 이 창의 메모리에만 있다. 질문의 id 는 물을 때마다 새 값이다. */
-const drafts = new Map<string, Draft>();
+interface Draft { answers: Answer[]; later: boolean; phase: "idle" | "sending" | "sent"; error: string | null }
+/** 다른 대화에 다녀와도 쓰던 답과 보내기의 결과가 남는다. 이 창의 메모리에만 있다. 질문의 id 는 물을 때마다 새 값이다. */
+const useDrafts = create<Readonly<Record<string, Draft>>>(() => ({}));
 
-function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: string): Promise<string | undefined> | undefined }) {
+function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: string): Promise<void> }) {
   const { questions } = item;
   const name = useId();
   // 모델은 추천하는 답을 맨 앞에 둔다.
-  const [draft, setDraft] = useState<Draft>(() => drafts.get(item.id)
-    ?? { answers: questions.map(({ options }) => ({ choice: options?.length ? 0 : null, text: "" })), later: false, phase: "idle" });
-  const [error, setError] = useState<string | null>(null);
-  const update = (patch: Partial<Draft>) => {
-    const next = { ...(drafts.get(item.id) ?? draft), ...patch };
-    drafts.set(item.id, next);
-    setDraft(next);
-  };
+  const draft: Draft = useDrafts((drafts) => drafts[item.id])
+    ?? { answers: questions.map(({ options }) => ({ choice: options?.length ? 0 : null, text: "" })), later: false, phase: "idle", error: null };
+  const update = (patch: Partial<Draft>) => useDrafts.setState((drafts) => ({ [item.id]: { ...(drafts[item.id] ?? draft), ...patch } }));
   const setAnswer = (index: number, answer: Partial<Answer>) =>
     update({ answers: draft.answers.map((current, at) => at === index ? { ...current, ...answer } : current) });
   const written = questions.map(({ options }, index) => {
@@ -40,11 +35,10 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!ready) return;
-    setError(null);
-    update({ phase: "sending" });
-    confirmAnswer(onAnswer(questionReplyMessage(questions.map(({ title }, index) => ({ itemId: item.id, index, question: title, answer: written[index]! }))))).then(
+    update({ phase: "sending", error: null });
+    onAnswer(questionReplyMessage(questions.map(({ title }, index) => ({ itemId: item.id, index, question: title, answer: written[index]! })))).then(
       () => update({ phase: "sent" }),
-      (failure: unknown) => { update({ phase: "idle" }); setError(failure instanceof Error ? failure.message : String(failure)); },
+      (failure: unknown) => update({ phase: "idle", error: failure instanceof Error ? failure.message : String(failure) }),
     );
   };
   if (draft.phase === "sent") return null;
@@ -82,7 +76,7 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
               </div>
             );
           })}
-          {error && <p className="error" role="alert">{error}</p>}
+          {draft.error && <p className="error" role="alert">{draft.error}</p>}
           <button type="submit" className="button primary" disabled={!ready} data-testid="async-question-send">{draft.phase === "sending" ? "보내는 중…" : "답 보내기"}</button>
         </form>
       )}
@@ -91,7 +85,7 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
 }
 
 /** `onAnswer` 는 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. */
-export function AsyncQuestionCards({ onAnswer }: { onAnswer(text: string): Promise<string | undefined> | undefined }) {
+export function AsyncQuestionCards({ onAnswer }: { onAnswer(text: string): Promise<void> }) {
   const open = useConversationStore(useShallow((state) => {
     const turn = state.transcript?.threadId === state.openThreadId ? state.transcript?.turns.at(-1) : undefined;
     return turn ? openQuestions(turn.items, waitingSteers(state.steers, state.transcript).map(({ item }) => item)) : [];

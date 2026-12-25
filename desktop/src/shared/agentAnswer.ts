@@ -7,8 +7,10 @@
 
 import { parseQuestionReply } from "./questionReply";
 
-export type AgentAnswerTarget = { readonly kind: "ask" | "view"; readonly id: string };
+/** `question` 은 `request_user_input_async` 의 질문이고, id 는 그 `agentMessage` 의 id 이다. */
+export type AgentAnswerTarget = { readonly kind: "ask" | "view" | "question"; readonly id: string };
 export interface AgentAnswer extends AgentAnswerTarget {
+  readonly kind: "ask" | "view";
   readonly values: Readonly<Record<string, unknown>>;
 }
 
@@ -36,6 +38,12 @@ export function parseAgentAnswer(text: string): AgentAnswer | null {
   if (isAgentAnswerId(body.ask_id)) return { kind: "ask", id: body.ask_id, values: body.values };
   if (isAgentAnswerId(body.view_id)) return { kind: "view", id: body.view_id, values: body.values };
   return null;
+}
+
+/** 이 글이 답하는 대상이다. 답이 아닌 글이면 null 이다. */
+export function answerTarget(text: string): AgentAnswerTarget | null {
+  const itemId = parseQuestionReply(text)?.[0]?.itemId;
+  return itemId === undefined ? parseAgentAnswer(text) : { kind: "question", id: itemId };
 }
 
 /** 화면에 보일 답의 글이다. 답이 아닌 글은 그대로 준다. 기록과 모델이 받는 글은 바뀌지 않는다. */

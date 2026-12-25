@@ -1153,6 +1153,13 @@ export function App() {
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
   const mergedPr = cleanupScope && !localReview && !turnInProgress ? mergedThreadPullRequest(tree) : null;
   const cleanupIdentity = mergedPr && JSON.stringify([cleanupScope, mergedPr.url, mergedPr.headOid]);
+  /** 카드의 답을 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. 여러 창에서도 한 번만 간다. */
+  const answerAgent = (text: string) => {
+    const sender = session.current;
+    return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
+      () => !!sender && session.current === sender && useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === openThreadId,
+      (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
+  };
   const archiveMergedThread = async (threadId: string, cwd: string, prUrl: string, headOid?: string) => {
     const nav = useUiStore.getState().navigationRevision;
     const current = session.current;
@@ -1385,12 +1392,7 @@ export function App() {
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={forkFrom}
-                    onAnswer={(text) => {
-                      const sender = session.current;
-                      return submitAgentAnswer(window.akra.agentUi, openThreadId, text,
-                        () => !!sender && session.current === sender && useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === openThreadId,
-                        (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
-                    }} />
+                    onAnswer={answerAgent} />
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
@@ -1405,7 +1407,7 @@ export function App() {
                   <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
                     onReconnect={() => { void session.current?.reopenThread(); }} />
                   <ThreadNotices threadId={openThreadId} />
-                  <AsyncQuestionCards onAnswer={(text) => session.current?.sendMessage(text, [], () => undefined)} />
+                  <AsyncQuestionCards onAnswer={answerAgent} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
                     onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
                 </>} />
