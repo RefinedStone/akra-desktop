@@ -66,6 +66,8 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 const COMPONENTS: Components = {
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  // 넓은 표는 대화를 밀지 않고 자기 칸 안에서 옆으로 스크롤한다.
+  table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,
 };
 
 // 모델이 그린 view 는 이미지를 그리지 않는다: 원격 주소를 읽지 않는다 (plan 36 §5.7). 대체 글만 남긴다.

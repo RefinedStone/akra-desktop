@@ -1171,6 +1171,11 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   pointer-events: none;
 }
 
+/* 긴 경로와 주소가 대화를 옆으로 밀지 않는다. */
+.markdown {
+  overflow-wrap: break-word;
+}
+
 .markdown > :first-child {
   margin-top: 0;
 }
@@ -1182,8 +1187,12 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 .markdown p,
 .markdown ul,
 .markdown ol,
-.markdown table {
+.table-scroll {
   margin: 0 0 var(--space-2-half);
+}
+
+.table-scroll {
+  overflow-x: auto;
 }
 
 .markdown ul,
@@ -1213,6 +1222,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line);
   text-align: left;
+  vertical-align: top;
+  /* 한글도 낱말로 줄을 바꾼다. 글자마다 바꾸면 긴 경로가 있는 표에서 열이 한 글자 폭이 된다. */
+  word-break: keep-all;
+}
+
+/* 긴 경로는 줄을 바꾸되, 읽을 만한 폭은 남긴다. */
+.markdown td:has(> code) {
+  min-width: 14em;
+  overflow-wrap: anywhere;
 }
 
 .markdown th {

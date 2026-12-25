@@ -1,5 +1,5 @@
 // 화면 시험: 붙여넣은 긴 글은 내 메시지에서 접혀 있고, 펴고 접어도 보던 메시지를 잃지 않는다. 찾는 동안에는 편다.
-// 코드 블록의 긴 줄은 줄을 바꿔 읽는다. 턴을 보내지 않는다 (가짜 Gateway).
+// 코드 블록의 긴 줄은 줄을 바꿔 읽고, 넓은 표는 자기 칸 안에서 스크롤한다. 턴을 보내지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -17,13 +17,17 @@ const userData = await mkdtemp(join(tmpdir(), "akra-long-text-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const log = Array.from({ length: 300 }, (_, index) => `ERROR payment.retry attempt=${index} order=${1000 + index}`).join("\n");
 const code = `\`\`\`ts\n${"const answer = await client.request(payload); ".repeat(8)}\n\`\`\``;
+const path = "`crates/services/src/application/service/delegation/coordinator_with_a_long_name.rs`";
+const table = ["| 파일 | 하는 일 | 전 | 후 | 시험 |", "| --- | --- | --- | --- | --- |",
+  `| ${path} | 위임한 작업의 임대를 갱신한다 | 30초마다 갱신한다 | 남은 시간의 절반에서 갱신한다 | \`delegation::lease_renewal_tests\` |`].join("\n");
+const months = [Array.from({ length: 12 }, (_, index) => `2026-${index + 1}`), Array(12).fill("---"), Array(12).fill("12,345,678")].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
 const message = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
 const turn = (id, items) => ({ id, status: "completed", items, error: null, startedAt: 1, completedAt: 2, durationMs: 1_000 });
 const turns = [
   // 20줄과 2,000자는 아직 접지 않는다. 한 줄이어도 2,000자를 넘으면 접는다.
   turn("limits", [message("l1", Array.from({ length: 20 }, () => "줄").join("\n")), message("l2", "가".repeat(2_000)), message("l3", "나".repeat(2_001))]),
   turn("first", [message("u1", "짧은 부탁"), { type: "agentMessage", id: "a1", text: "답\n\n".repeat(30), phase: null }]),
-  turn("second", [message("u2", `이 기록을 봐 줘\n${log}`), { type: "agentMessage", id: "a2", text: `고칠 줄입니다.\n\n${code}`, phase: null }]),
+  turn("second", [message("u2", `이 기록을 봐 줘\n${log}`), { type: "agentMessage", id: "a2", text: `고칠 줄입니다.\n\n${code}\n\n${path} 를 봅니다.\n\n${table}\n\n달마다입니다.\n\n${months}`, phase: null }]),
 ];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
@@ -98,6 +102,22 @@ try {
   await wrap.click();
   assert.equal(await overflows(), true);
   console.log("PASS a wide code line wraps on request");
+
+  // 긴 경로가 있어도 한글 열이 한 글자 폭이 되지 않고, 넓은 표는 대화가 아니라 자기 칸에서 스크롤한다.
+  const tables = page.locator(".table-scroll");
+  assert.ok(await tables.first().locator("tr").last().evaluate((row) => row.offsetHeight) < 120, "a table row stays readable");
+  assert.equal(await tables.last().evaluate((element) => element.scrollWidth > element.clientWidth), true);
+  const sideways = () => page.getByTestId("conversation").evaluate((element) => element.scrollWidth - element.clientWidth);
+  assert.equal(await sideways(), 0);
+  const frame = await app.browserWindow(page);
+  const wide = await frame.evaluate((target) => target.getContentSize());
+  await frame.evaluate((target, height) => target.setContentSize(800, height), wide[1]);
+  await page.waitForFunction(() => innerWidth === 800);
+  await page.waitForTimeout(300);
+  assert.equal(await sideways(), 0, "a long path in a paragraph wraps");
+  await frame.evaluate((target, before) => target.setContentSize(...before), wide);
+  await page.waitForFunction((width) => innerWidth === width, wide[0]);
+  console.log("PASS a wide table scrolls in its own box and stays readable");
 
   await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
   await page.getByTestId("message-more").filter({ hasText: "모두 보기 · 2,001자" }).waitFor();

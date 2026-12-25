@@ -875,12 +875,6 @@
 }
 
 .dot-bubble pre,
-.dot-bubble table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
 .dot-row-me .dot-bubble-column {
   justify-items: end;
 }
