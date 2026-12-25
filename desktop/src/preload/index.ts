@@ -182,6 +182,7 @@ const bridge: AkraBridge = {
     saveSettings(settings: BrowserSettings): Promise<BrowserSettings> {
       return invoke(IPC_CHANNELS.browserSaveSettings, settings) as Promise<BrowserSettings>;
     },
+    removeProfile: (profileId) => invoke(IPC_CHANNELS.browserRemoveProfile, profileId),
   },
   github: {
     summary(): Promise<GitHubSummary> {

@@ -1,7 +1,7 @@
 // 화면 시험 (R3): 브라우저 패널로 로컬 시험 서버를 열고, 프로필마다 쿠키가 따로 있는지 확인한다.
 // 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다 (사용자 앱 데이터에 쓰지 않는다).
 import { clickTool } from "./fixtures/toolMenu.mjs";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -181,29 +181,65 @@ try {
   await chooseMenu("zoom-reset");
   await page.waitForFunction(async () => Object.keys(await window.akra.zoom.get()).length === 0);
 
-  await page.getByTestId("browser-add-profile").click();
-  await page.getByTestId("browser-editing-input").fill("QA");
-  await page.getByTestId("browser-editing-input").press("Enter");
-  await page.waitForFunction(() => document.querySelector('[data-testid="browser-profile"]')?.value === "qa", null, { timeout: 10_000 });
-  await waitForAppliedProfile("qa");
+  const addQa = async () => {
+    await page.getByTestId("browser-menu").click();
+    await page.getByTestId("browser-add-profile").click();
+    await page.getByTestId("browser-profile-name").fill("QA");
+    await page.getByTestId("browser-profile-name").press("Enter");
+    await waitForAppliedProfile("qa");
+  };
+  const useProfile = async (name, id) => {
+    await page.getByTestId("browser-menu").click();
+    await page.getByTestId("browser-menu-profile").filter({ hasText: name }).click();
+    await waitForAppliedProfile(id);
+  };
+  const shoot = async (name) => {
+    if (!process.env.AKRA_QA_SCREENSHOT_DIR) return;
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(join(process.env.AKRA_QA_SCREENSHOT_DIR, name), Buffer.from(png, "base64"));
+  };
+  await shoot("browser-page.png");
+  await addQa();
   await go("/echo");
   check("a new profile has no cookie from the default profile", await titleIs("cookie:"), await slot.getAttribute("title"));
 
-  await page.getByTestId("browser-profile").selectOption("default");
-  await waitForAppliedProfile("default");
+  await useProfile("기본", "default");
   await go("/echo");
   check("switching back finds the default profile's cookie", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
 
-  await page.getByTestId("browser-save-preset").click();
-  await page.getByTestId("browser-editing-input").fill("Echo");
-  await page.getByTestId("browser-editing-input").press("Enter");
-  await page.locator('[data-testid="browser-preset"] option', { hasText: "Echo" }).waitFor({ state: "attached", timeout: 10_000 });
-  await page.getByTestId("browser-profile").selectOption("qa");
-  await waitForAppliedProfile("qa");
-  await page.getByTestId("browser-preset").selectOption("Echo");
-  await page.waitForFunction(() => document.querySelector('[data-testid="browser-profile"]')?.value === "default", null, { timeout: 10_000 });
+  const favorite = page.getByTestId("browser-favorite");
+  const pressed = (on) => page.locator(`[data-testid="browser-favorite"][aria-pressed="${on}"]`).waitFor({ timeout: 10_000 });
+  await favorite.click();
+  await pressed(true);
+  await useProfile("QA", "qa");
+  await go("/set");
+  check("the new profile gets its own login and its name is on the toolbar", await titleIs("set") && (await page.getByTestId("browser-profile").innerText()) === "QA");
+  await page.getByTestId("browser-menu").click();
+  await shoot("browser-menu.png");
+  await page.getByTestId("browser-menu-favorite").click();
   await waitForAppliedProfile("default");
-  check("a preset switches to its profile and opens its address", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+  check("a favorite switches to its profile and opens its address", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+
+  // 지운 프로필의 로그인은 같은 이름으로 다시 만들어도 돌아오지 않는다.
+  await page.getByTestId("browser-menu").click();
+  await page.getByTestId("browser-profile-remove").nth(1).click();
+  await page.getByTestId("browser-profile-remove-confirm").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="browser-menu-profile"]').length === 1, null, { timeout: 10_000 });
+  check("the last profile cannot be removed", (await page.getByTestId("browser-profile-remove").count()) === 0);
+  await page.keyboard.press("Escape");
+  await addQa();
+  await page.getByTestId("browser-start-favorite").waitFor({ timeout: 10_000 });
+  await shoot("browser-start.png");
+  await go("/echo");
+  check("a removed profile leaves no login behind", await titleIs("cookie:"), await slot.getAttribute("title"));
+  check("a page has one line of controls above it", (await page.getByTestId("browser-start").count()) === 0 && (await page.getByTestId("browser-agent-status").count()) === 0);
+  await useProfile("기본", "default");
+  await page.getByTestId("browser-start-favorite").click();
+  await pressed(true);
+  await favorite.click();
+  await pressed(false);
+  check("a favorite can be removed", JSON.parse(readFileSync(join(userData, "browser-settings.json"), "utf8")).presets.length === 0);
 
   await page.getByTestId("browser-address").fill("file:///etc/passwd");
   await page.getByTestId("browser-address").press("Enter");

@@ -79,6 +79,13 @@ export async function loadSettings(path: string): Promise<BrowserSettings> {
   }
 }
 
+/** 프로필과 그 즐겨찾기를 뺀 설정이다. 마지막 프로필과 모르는 프로필은 거절한다. */
+export function withoutProfile(settings: BrowserSettings, profileId: unknown): BrowserSettings {
+  const profiles = settings.profiles.filter((profile) => profile.id !== profileId);
+  if (profiles.length === 0 || profiles.length === settings.profiles.length) throw new Error("이 프로필은 지울 수 없습니다.");
+  return { profiles, presets: settings.presets.filter((preset) => preset.profileId !== profileId) };
+}
+
 /**
  * main 프로세스의 여러 창이 동일한 설정 파일을 저장할 때 쓰는 파일 작업이다.
  * 테스트에서는 지연된 write/rename 으로 실제 교차 호출을 제어한다.

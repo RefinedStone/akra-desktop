@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_SETTINGS, loadSettings, normalizeUrl, profilePartition, saveSettings, validateSettings, type BrowserSettingsWriter } from "../src/main/browserSettings";
+import { DEFAULT_SETTINGS, loadSettings, normalizeUrl, profilePartition, saveSettings, validateSettings, withoutProfile, type BrowserSettingsWriter } from "../src/main/browserSettings";
 import { profileIdFromName } from "../src/renderer/browser/profileId";
 
 describe("browser address", () => {
@@ -26,6 +26,14 @@ describe("browser profiles and presets", () => {
     expect(profilePartition("qa-admin")).toBe("persist:akra-browser-qa-admin");
     expect(() => profilePartition("../escape")).toThrow();
     expect(() => profilePartition("Upper")).toThrow();
+  });
+
+  it("removes a profile with its presets, but never the last or an unknown one", () => {
+    const preset = (profileId: string) => ({ name: profileId, url: "https://example.com/", profileId });
+    const settings = { profiles: [{ id: "default", name: "기본" }, { id: "qa", name: "QA" }], presets: [preset("default"), preset("qa")] };
+    const left = withoutProfile(settings, "qa");
+    expect(left).toEqual({ profiles: [{ id: "default", name: "기본" }], presets: [preset("default")] });
+    for (const id of ["default", "none", undefined]) expect(() => withoutProfile(left, id)).toThrow("지울 수 없습니다");
   });
 
   it("makes profile ids from names without collisions", () => {

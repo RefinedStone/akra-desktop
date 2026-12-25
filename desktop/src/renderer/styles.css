@@ -539,9 +539,71 @@
   font-size: var(--text-s);
 }
 
+.browser-go {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .browser-address {
   flex: 1;
   min-width: 0;
+}
+
+.browser-start {
+  padding: var(--space-2);
+}
+
+.browser-start ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browser-start button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+
+.browser-favorite {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.browser-favorite > .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-menu {
+  width: 340px;
+}
+
+.browser-menu p {
+  max-width: none;
+  margin: 0;
+  border: 0;
+}
+
+.browser-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.browser-menu-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.browser-menu-row > button:not(:first-child) {
+  width: auto;
 }
 
 .browser-message {
