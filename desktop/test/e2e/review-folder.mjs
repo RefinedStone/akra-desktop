@@ -210,6 +210,9 @@ try {
   await commit("실행하는 중…").waitFor();
   assert.equal(await commit("실행하는 중…").isDisabled(), true);
   assert.equal(await message.getAttribute("readonly"), "");
+  await file("README.md").getByTestId("git-file-menu").click();
+  assert.equal(await page.getByTestId("git-stage").isDisabled(), true, "the hook must not see another index");
+  await page.keyboard.press("Escape");
   await writeFile(join(shop, ".git/go"), "");
   await form.getByRole("alert").getByText("lint: cart.ts:1 is wrong", { exact: true }).waitFor();
   assert.equal(await message.inputValue(), "feat: 장바구니 화면");

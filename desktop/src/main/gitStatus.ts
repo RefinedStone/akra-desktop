@@ -265,7 +265,7 @@ async function readStagedId(cwd: string, options?: GitReadOptions): Promise<stri
   const parts = await Promise.all([
     runGit(cwd, ["symbolic-ref", "-q", "HEAD"], 4096, options),
     runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 256, options),
-    runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
+    runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
   ]);
   const staged = parts[2];
   return staged.code === 0 && !staged.truncated ? createHash("sha256").update(JSON.stringify(parts.map((part) => part.stdout))).digest("hex") : undefined;
@@ -283,7 +283,7 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   }
   const parsed = parsePorcelainStatus(status.stdout);
   // 첫 커밋 전에는 HEAD 가 없어서 실패한다. 그때는 줄 수 없이 목록만 보여 준다.
-  const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
+  const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-relative", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
   const counts = numstat.code === 0 ? parseNumstat(numstat.stdout) : new Map();
   const files = parsed.files.map((file) => ({ ...file, ...(counts.get(file.path) ?? {}) }));
   const result = { ok: true, branch: parsed.branch, truncated: status.truncated, stagedId } as const;

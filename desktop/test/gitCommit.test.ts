@@ -70,6 +70,19 @@ describe("stage all and commit", () => {
     expect(await commitStaged(root, "nothing", await shown())).toMatchObject({ ok: false, message: "스테이지한 변경이 없습니다." });
   });
 
+  it("notices what is staged outside the subfolder even when git shows paths relative to it", async () => {
+    git("config", "diff.relative", "true");
+    mkdirSync(join(root, "src"));
+    write("src/b.txt", "b\n");
+    git("add", "src/b.txt");
+    const seen = await readGitStatus(join(root, "src"));
+    write("a.txt", "two\n");
+    git("add", "a.txt");
+    expect(await commitStaged(join(root, "src"), "x", seen.ok && seen.stagedId)).toMatchObject({ ok: false, message: expect.stringContaining("화면과 다릅니다") });
+    const status = await readGitStatus(join(root, "src"));
+    expect(status.ok && status.files.map(({ path, added }) => [path, added])).toEqual([["a.txt", 1], ["src/b.txt", 1]]);
+  });
+
   it("runs the hook of the repository and returns what it said", async () => {
     write(".git/hooks/pre-commit", "#!/bin/sh\necho 'lint: a.txt:1 is wrong'\nexit 1\n");
     chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
