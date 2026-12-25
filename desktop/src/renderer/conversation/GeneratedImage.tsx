@@ -4,6 +4,7 @@ import { useContext, useMemo } from "react";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Picture, type PictureSize } from "../design/Picture";
 import { AnswerFilesContext } from "./answerFile";
+import { AnswerImage } from "./AnswerImage";
 import type { GeneratedImageItem } from "./turnBlocks";
 
 /** PNG 의 머리에 적힌 크기이다. 그리기 전에 자리를 잡는 데 쓴다. */
@@ -26,8 +27,11 @@ export function GeneratedImage({ item, turnStatus }: { item: GeneratedImageItem;
     return <Picture url={image.url} alt="만든 그림" size={image.size} path={path} testId="generated-image"
       onReveal={local && path ? () => local.files.open(local.folder, { path, line: null }) : undefined} />;
   }
+  // 그림 대신 서버의 번호만 있는 아이템이다. 이 PC 에 저장한 파일이 있으면 그것을 그린다.
+  const missing = <p className="muted">그림을 만들었지만 기록에 그림이 없습니다.</p>;
+  if (local && item.savedPath) return <AnswerImage folder={local.folder} files={local.files} path={item.savedPath} alt="만든 그림">{missing}</AnswerImage>;
   if (item.failure?.type === "usageLimitExceeded") return <p className="muted">사용량 한도 때문에 그림을 만들지 못했습니다.</p>;
-  if (item.status === "completed") return <p className="muted">그림을 만들었지만 기록에 그림이 없습니다.</p>;
+  if (item.status === "completed") return missing;
   if (item.status === "failed" || turnStatus !== "inProgress") return <p className="muted">그림을 만들지 못했습니다.</p>;
   return <p className="muted"><span className="spinner" /> 그림을 만드는 중입니다.</p>;
 }

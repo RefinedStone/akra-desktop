@@ -20,7 +20,7 @@ const run = (id) => ({ type: "commandExecution", id, command: "npm test", cwd: "
 const work = (id) => Array.from({ length: 12 }, (_, step) => [say(`${id}-say-${step}`, `${id} 단계 ${step} 을 봅니다.`, "commentary"), run(`${id}-run-${step}`)]).flat();
 const turn = (id, answer) => ({ id, status: answer ? "completed" : "inProgress", error: null, startedAt: 1, completedAt: answer ? 61 : null, durationMs: answer ? 60_000 : null,
   items: [ask(`${id}-ask`, `${id} 부탁`), ...work(id), say(`${id}-say`, `${id} 코드를 찾습니다.`, "commentary"), ...(answer ? [say(`${id}-answer`, answer, "final_answer")] : [])] });
-const ids = ["other", "long", "short", "watched", "hidden", "board"];
+const ids = ["other", "long", "short", "watched", "hidden", "board", "pictures"];
 const threads = Object.fromEntries(ids.map((id) => [id, id === "other" ? [] : [turn(`${id}-1`)]]));
 const listing = ids.map((id, index) => ({ ...listed, id, name: `스레드 ${id}`, updatedAt: 100 - index, status: id === "other" ? { type: "idle" } : { type: "active", activeFlags: [] } }));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -92,6 +92,28 @@ try {
   const again = await place("긴 답의 20번째 설명");
   assert.ok(Math.abs(again.top - read.top) <= 2, `a thread that was read opens at the reading place: ${read.top} ${again.top}`);
   console.log("PASS a read thread keeps the reading place");
+
+  // 그림은 글보다 늦게 온다. 글만으로는 답이 화면에 들어왔지만 그림이 오면 넘친다.
+  await app.evaluate(({ ipcMain, nativeImage }) => {
+    const picture = `data:image/png;base64,${nativeImage.createFromBitmap(Buffer.alloc(320 * 320 * 4, 128), { width: 320, height: 320 }).toPNG().toString("base64")}`;
+    ipcMain.removeHandler("akra:read-answer-image");
+    const ready = new Promise((resolve) => { globalThis.sendPictures = () => resolve(picture); });
+    ipcMain.handle("akra:read-answer-image", () => ready);
+  });
+  await open("pictures");
+  await page.getByText("pictures-1 코드를 찾습니다.").waitFor();
+  await frames(3);
+  await open("other");
+  await page.getByText("아직 메시지가 없습니다.").waitFor();
+  finish("pictures", "그림 셋을 만들었습니다.\n\n![하나](one.png)\n\n![둘](two.png)\n\n![셋](three.png)");
+  await open("pictures");
+  await place("그림 셋을 만들었습니다.");
+  assert.ok(await left() <= 10 && await page.getByTestId("answer-image").count() === 0, "the text alone fits at the bottom");
+  await app.evaluate(() => globalThis.sendPictures());
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="answer-image"]').length === 3);
+  const pictured = await place("그림 셋을 만들었습니다.");
+  assert.ok(pictured.top >= 0 && pictured.top <= 60, `late images do not hide the start of the answer: ${JSON.stringify(pictured)}`);
+  console.log("PASS an answer with late images shows its start");
 
   // 대화를 연 채 다른 앱을 쓰는 사람이다: 끝날 때에는 맨 아래를 따라가고, 알림을 누르면 답의 시작으로 간다.
   await open("watched");
