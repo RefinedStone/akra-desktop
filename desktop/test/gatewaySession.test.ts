@@ -152,7 +152,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
       onState: () => () => undefined,
       loadSettings: async () => ({ profiles: [], presets: [] }),
       saveSettings: async (settings) => settings,
-      removeProfile: async () => ({ profiles: [], presets: [] }),
+      removeProfile: async () => undefined,
     },
     github: {
       summary: async () => ({ login: "", myPullRequests: [], reviewRequests: [] }),

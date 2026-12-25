@@ -20,6 +20,9 @@ const site = createServer((request, response) => {
   if (request.url === "/set") {
     response.writeHead(200, { "content-type": "text/html", "set-cookie": "akra=1; Path=/; Max-Age=3600" });
     response.end(page("set"));
+  } else if (request.url === "/keep") {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end('<!doctype html><title>keep</title><script>setInterval(() => { document.cookie = "akra=again; Max-Age=3600"; }, 20)</script>');
   } else if (request.url === "/zoom") {
     response.writeHead(200, { "content-type": "text/html" });
     response.end('<!doctype html><title>zoom fixture</title><main style="min-height: 300vh">Zoom fixture</main>');
@@ -275,6 +278,59 @@ try {
   await page.getByTestId("palette").waitFor({ state: "detached", timeout: 10_000 });
   check("closing the palette shows the browser view again", await viewBecomes(true), JSON.stringify(await nativeView()));
   check("the browser view keeps its page across the palette", (await nativeView())?.url === before?.url, JSON.stringify({ before, after: await nativeView() }));
+
+  // 다른 창에서 지운 프로필의 페이지가 살아 있으면 지운 쿠키를 다시 쓴다.
+  const secondWindow = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
+  const other = await secondWindow;
+  await other.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await clickTool(other, "browser-toggle");
+  const otherProfile = (id) => other.waitForFunction((expected) => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("data-active-profile") === expected, id, { timeout: 10_000 });
+  await otherProfile("default");
+  await other.getByTestId("browser-menu").click();
+  await other.getByTestId("browser-menu-profile").filter({ hasText: "QA" }).click();
+  await otherProfile("qa");
+  await other.getByTestId("browser-address").fill(`${origin}/keep`);
+  await other.getByTestId("browser-address").press("Enter");
+  await other.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("title") === "keep", null, { timeout: 15_000 });
+  // 정리가 실패하면 프로필은 목록에 남고 다시 지울 수 있다.
+  await app.evaluate(({ session }) => { session.fromPartition("persist:akra-browser-qa").clearData = async () => { throw new Error("쓰는 중입니다."); }; });
+  await page.getByTestId("browser-menu").click();
+  await page.getByTestId("browser-profile-remove").nth(1).click();
+  await page.getByTestId("browser-profile-remove-confirm").click();
+  await page.getByTestId("browser-message").filter({ hasText: "지우지 못했습니다" }).waitFor({ timeout: 10_000 });
+  check("a profile that could not be cleared stays in the list", (await page.getByTestId("browser-menu-profile").count()) === 2);
+  await app.evaluate(({ session }) => { delete session.fromPartition("persist:akra-browser-qa").clearData; });
+  await other.getByTestId("browser-start").waitFor({ timeout: 10_000 });
+  await other.getByTestId("browser-address").fill(`${origin}/keep`);
+  await other.getByTestId("browser-address").press("Enter");
+  await other.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("title") === "keep", null, { timeout: 15_000 });
+  await page.getByTestId("browser-profile-remove").nth(1).click();
+  await page.getByTestId("browser-profile-remove-confirm").click();
+  await otherProfile("default");
+  await page.keyboard.press("Escape");
+  await other.close();
+  await addQa();
+  await go("/echo");
+  check("a page of another window does not bring back the login of a removed profile", await titleIs("cookie:"), await slot.getAttribute("title"));
+
+  await useProfile("기본", "default");
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.saveBrowserSettings = ipcMain._invokeHandlers.get("akra:browser-save-settings");
+    ipcMain.removeHandler("akra:browser-save-settings");
+    ipcMain.handle("akra:browser-save-settings", () => { throw new Error("디스크가 찼습니다."); });
+  });
+  await page.getByTestId("browser-menu").click();
+  await page.getByTestId("browser-add-profile").click();
+  await page.getByTestId("browser-profile-name").fill("Lost");
+  await page.getByTestId("browser-profile-name").press("Enter");
+  await page.getByTestId("browser-message").filter({ hasText: "저장하지 못했습니다" }).waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(200);
+  check("a profile that was not saved is not used", (await slot.getAttribute("data-active-profile")) === "default");
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:browser-save-settings");
+    ipcMain.handle("akra:browser-save-settings", globalThis.saveBrowserSettings);
+  });
 
   const saved = JSON.parse(readFileSync(join(userData, "browser-settings.json"), "utf8"));
   check("profiles are saved in the userData folder", saved.profiles.some((profile) => profile.id === "qa"));
