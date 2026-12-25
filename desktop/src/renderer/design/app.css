@@ -3401,9 +3401,35 @@ p.fleet-unknown,
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: 34px;
-  padding: 0 var(--space-2);
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--line);
+}
+
+.terminal-dock header > button {
+  flex: none;
+}
+
+/* 두 줄까지 보이고, 더 많으면 세로로 스크롤한다. 뒤의 단추는 밀려나지 않는다. */
+.terminal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half) var(--space-1);
+  min-width: 0;
+  max-height: calc(2 * 24px + var(--space-half));
+  overflow-y: auto;
+}
+
+.terminal-tab > button:first-child {
+  display: inline-flex;
+  white-space: pre;
+}
+
+.terminal-tab > button > span {
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .terminal-tab {

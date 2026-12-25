@@ -32,7 +32,7 @@ try {
     globalThis.terminalWrites = [];
     ipcMain.removeHandler("akra:terminal-open");
     let nextId = 1;
-    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: nextId++, cwd: "fixture", shell: "fixture" }));
+    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: nextId++, cwd: globalThis.terminalFolder ?? "fixture", shell: "fixture" }));
     ipcMain.removeAllListeners("akra:terminal-write");
     ipcMain.on("akra:terminal-write", (_event, _id, data) => globalThis.terminalWrites.push(data));
   });
@@ -198,6 +198,26 @@ try {
   await quote.waitFor({ state: "detached" });
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
   console.log("PASS selected terminal output joins the draft of the open conversation");
+
+  // 탭이 많아도 이름은 한 줄이고, 뒤의 단추와 고른 탭은 보이는 자리에 있다.
+  await app.evaluate(() => { globalThis.terminalFolder = "/work/a-worktree-with-a-very-long-name"; });
+  const tabs = page.getByTestId("terminal-tab");
+  while (await tabs.count() < 12) {
+    const count = await tabs.count();
+    await page.getByTestId("terminal-add").click();
+    await tabs.nth(count).filter({ hasText: "a-worktree" }).waitFor();
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-exit", 12, 0));
+  await tabs.last().filter({ hasText: "(끝남)" }).waitFor();
+  const bar = await page.evaluate(() => {
+    const header = document.querySelector(".terminal-dock header"), { left, right, top, bottom } = header.getBoundingClientRect();
+    const inside = (element) => { const box = element.getBoundingClientRect(); return box.left >= left && box.right <= right && box.top >= top && box.bottom <= bottom; };
+    return { tall: [...header.querySelectorAll(".terminal-tab")].filter((tab) => tab.scrollHeight > tab.clientHeight + 1 || tab.clientHeight > 24).length,
+      reachable: ["terminal-add", "terminal-hide"].every((id) => inside(header.querySelector(`[data-testid="${id}"]`))) && inside(header.querySelector(".selected")),
+      height: bottom - top, scrolled: document.scrollingElement.scrollLeft + document.body.scrollLeft };
+  });
+  assert.deepEqual({ ...bar, height: bar.height <= 64 }, { tall: 0, reachable: true, height: true, scrolled: 0 }, JSON.stringify(bar));
+  console.log("PASS twelve terminal tabs stay on one line each and push no button away");
 } finally {
   if (app) await app.close();
   await gateway.close();
