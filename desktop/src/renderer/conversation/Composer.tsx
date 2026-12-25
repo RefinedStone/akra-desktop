@@ -2,6 +2,7 @@
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
@@ -443,8 +444,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     closeMention();
     if (!at || at.start !== mention.at.start) return;
     const next = applyMention(draft, at, caret, path);
-    setDraft(next.text);
-    requestAnimationFrame(() => input.current?.setSelectionRange(next.caret, next.caret));
+    // 다음 프레임까지 미루면 그사이 친 글자가 다른 자리에 들어간다.
+    flushSync(() => setDraft(next.text));
+    input.current?.setSelectionRange(next.caret, next.caret);
   };
 
   // The captured draft revision is compared again at resolution and acceptance.
