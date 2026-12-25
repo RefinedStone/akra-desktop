@@ -1414,6 +1414,16 @@ a {
   font-size: var(--text-code);
 }
 
+/* 긴 명령이 출력을 밀어내지 않는다. */
+.step-command {
+  max-height: 110px;
+  color: var(--text);
+}
+
+.step-command .prompt {
+  color: var(--text-3);
+}
+
 .step-line .badge {
   flex: none;
 }

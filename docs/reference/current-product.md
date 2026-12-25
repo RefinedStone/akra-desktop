@@ -1177,6 +1177,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line
   summary also skips leading setup: output encoding, environment variables, and folder changes. A changed file shows its folder
   and name. An opened command and an approval card show the short command, and "셸까지 전체 명령" opens the whole one.
+  The command and its output are two boxes, so a long command does not push the output out. The output of a failed or running
+  command shows its end and follows new lines until the user scrolls up; the output of a good command shows its start.
 - Desktop composer bar (plan 47): an open local conversation keeps its controls inside the composer. "+" attaches
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
