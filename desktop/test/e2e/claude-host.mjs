@@ -377,6 +377,19 @@ try {
   const queued = page.getByTestId("queued-inputs");
   await queued.getByText("after this turn").waitFor({ timeout: 10_000 });
   check(`Enter keeps the text for the next turn of Claude (${sendLabel})`, sendLabel === "끝나면 보내기" && sentTurns() === sentBefore && (await input.inputValue()) === "");
+  await input.fill("with a picture");
+  await input.evaluate((node, base64) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0))], "a.png", { type: "image/png" }));
+    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+  const picture = page.getByTestId("attachment-remove");
+  await picture.waitFor({ timeout: 10_000 });
+  await input.press("Enter");
+  await page.locator(".composer-area .error").getByText("글만 보낼 수 있습니다").waitFor({ timeout: 10_000 });
+  check("a picture that Claude cannot take stays in the draft", (await input.inputValue()) === "with a picture" && await picture.isVisible() && (await queued.locator("li").count()) === 1);
+  await picture.click();
+  await input.fill("");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await input.fill("one more");
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
