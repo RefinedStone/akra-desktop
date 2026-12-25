@@ -40,6 +40,7 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
+import { changeImages, type ImageAttachment } from "./conversation/imageAttachments";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -1229,17 +1230,18 @@ export function App() {
     );
   };
 
-  const finishNewThread = async (current: DesktopSession, threadId: string, text: string) => {
+  const finishNewThread = async (current: DesktopSession, threadId: string, text: string, images: readonly ImageAttachment[]) => {
     // 답을 기다리는 동안 사용자가 옮겼으면 세션이 새 스레드를 열지 않았다. 그때는 보내기만 한다.
     if (useDesktopStore.getState().openThreadId === threadId) visit({ view: "thread", threadId });
     try {
-      await current.sendFirstMessage(threadId, text);
+      await current.sendFirstMessage(threadId, text, images.map((image) => image.url));
     } catch (error) {
       toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
       // 새 스레드가 지금 열려 있고 그사이 쓴 글이 없을 때만 그 초안에 돌려준다. 아니면 처음 화면의 초안을 남긴다.
       const key = threadDraftKey(threadId);
       if (key === threadId || useUiStore.getState().drafts[key]) return false;
       setDraft(key, text);
+      changeImages(threadId, (written) => [...written, ...images]);
     }
     return true;
   };
@@ -1267,13 +1269,13 @@ export function App() {
     },
     sendMessage: async (text, images, beforeSend, approval) => session.current?.sendMessage(text, images, beforeSend, approval),
     interrupt: async () => session.current?.interrupt(),
-    startThread: async (text) => {
+    startThread: async (text, images) => {
       const current = session.current;
       const cwd = useUiStore.getState().homeCwd ?? (await window.akra.chooseFolder());
       if (!cwd || !current) return false;
       const revision = useUiStore.getState().navigationRevision;
       const stayed = () => useUiStore.getState().navigationRevision === revision;
-      return finishNewThread(current, await current.startThread(cwd, undefined, undefined, stayed), text);
+      return finishNewThread(current, await current.startThread(cwd, undefined, undefined, stayed), text, images);
     },
   };
 
@@ -1291,12 +1293,12 @@ export function App() {
             <Slot name="main">
             {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={openThread}
               onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
-              onStartIsolated={async (cwd, baseCommit, text, isCurrent) => {
+              onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
                 const inScope = () => session.current === active && isCurrent();
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
-                return inScope() && finishNewThread(active, threadId, text);
+                return inScope() && finishNewThread(active, threadId, text, images);
               }} />}
             {view === "fleet" && <Fleet onOpenGoal={goal => {
               revealGoal(goal);

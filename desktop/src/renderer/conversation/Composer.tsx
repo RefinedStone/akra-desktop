@@ -27,7 +27,7 @@ import { isSendKey, recallCursor } from "./composerKeys";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, sameMention } from "./fileMention";
-import { type ImageAttachment, readImage, refuseAttachment, withoutSent } from "./imageAttachments";
+import { attachImages, changeImages, type ImageAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
@@ -37,7 +37,7 @@ import type { NextTurnQueue, QueuedAttachment } from "../session/nextTurnQueue";
 import { QueuedInputs } from "./QueuedInputs";
 import type { NextTurnSettingsController } from "../session/nextTurnSettings";
 import type { ThreadCompactionController } from "../session/threadCompaction";
-import { ComposerAddMenu } from "./ComposerAddMenu";
+import { AddImageButton, ComposerAddMenu } from "./ComposerAddMenu";
 import { FileRangeForm } from "./FileRangeForm";
 import { NextTurnChips, NextTurnNotice } from "./NextTurnChips";
 import { NextTurnSettings } from "./NextTurnSettings";
@@ -71,7 +71,7 @@ export interface ComposerActions {
   /** false 이면 진행 중인 턴에 추가 지시(steer)를 보내지 않는다. 쓰기를 허용한 원격 호스트이다 (plan 37 A2). */
   steer?: boolean;
   /** 새 스레드를 만들고 첫 메시지를 보낸다. 사용자가 폴더 고르기를 취소하면 false 이다. */
-  startThread(text: string, acceptRetry?: () => void): Promise<boolean>;
+  startThread(text: string, images: readonly ImageAttachment[], acceptRetry?: () => void): Promise<boolean>;
 }
 
 const MAX_INPUT_HEIGHT_PX = 220;
@@ -79,6 +79,7 @@ const MAX_INPUT_HEIGHT_PX = 220;
 const MENTION_SEARCH_DELAY_MS = 120;
 const noQueueSubscription = () => () => {};
 const noPrompt = (): PromptSnapshot | null => null;
+const NO_IMAGES: readonly ImageAttachment[] = [];
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
@@ -217,18 +218,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     }
   };
 
-  // 이미지 첨부이다 (#2838). 입력창은 스레드마다 새로 만들므로 첨부는 다른 스레드로 따라가지 않는다.
-  const [attachments, setAttachments] = useState<ImageAttachment[]>(() => {
-    const saved = useGoalFeed.getState().returnImages;
-    return actions.openGoal && saved?.key === draftKey ? saved.images : [];
-  });
-  useEffect(() => {
-    const saved = useGoalFeed.getState().returnImages;
-    if (saved?.key === draftKey && saved.images === attachments) useGoalFeed.setState({ returnImages: null });
-  }, [draftKey, attachments]);
-  // 읽는 중인 파일도 첨부 자리를 차지한다. 읽기가 끝나기 전에 또 붙여도 같은 자리를 두 번 세지 않는다.
-  // shortcut: 읽기가 끝난 뒤 다시 그리기 전의 짧은 틈에 붙이면 MAX_IMAGES 를 하나 넘길 수 있다 (버리지는 않는다). 문제가 되면 reducer 로 옮긴다.
-  const pendingReads = useRef(0);
+  // 이미지 첨부이다 (#2838). 글의 초안 키는 연결을 읽은 뒤에 바뀔 수 있어, 바뀌지 않는 스레드 id 로 둔다.
+  const attachments = useImageDrafts((state) => state.images[legacyKey]) ?? NO_IMAGES;
   const ime = useCompositionCommit();
   const prediction = !home && !remoteDraftKey ? actions.nextPrompt : undefined;
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
@@ -252,26 +243,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   }, [viewing]);
   const attachFiles = (files: readonly File[]) => {
     prediction?.invalidate();
-    for (const file of files) {
-      const refused = refuseAttachment(file, attachments.length + pendingReads.current);
-      if (refused) {
-        setError(refused);
-        continue;
-      }
-      pendingReads.current += 1;
-      readImage(file).then(
-        (image) => setAttachments((current) => [...current, image]),
-        (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
-      ).finally(() => {
-        pendingReads.current -= 1;
-      });
+    if (!legacyKey) {
+      setError("대화를 여는 중입니다. 잠시 후 다시 붙이세요.");
+      return;
     }
+    attachImages(legacyKey, files, setError);
   };
   const attachRef = useRef(attachFiles);
   attachRef.current = attachFiles;
   // 대화 창 어디에 놓아도 이 입력창에 붙는다. 터미널과 오른쪽 패널은 제외한다.
   useEffect(() => {
-    if (home) return;
     const accepts = (event: DragEvent) => event.dataTransfer?.types.includes("Files")
       && !(event.target instanceof Element && event.target.closest(".terminal-body, .right-panel"));
     const over = (event: DragEvent) => {
@@ -294,12 +275,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       window.removeEventListener("dragover", over);
       window.removeEventListener("drop", drop);
     };
-  }, [home, editingGoal]);
+  }, [editingGoal]);
 
   /** 읽는 중인 이미지가 있으면 보내지 않는다. 보내면 그 이미지가 빠지고 다음 초안에 붙는다. */
   const refuseWhileReading = (): boolean => {
-    if (pendingReads.current > 0) setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
-    return pendingReads.current > 0;
+    const reading = (useImageDrafts.getState().reading[legacyKey] ?? 0) > 0;
+    if (reading) setError("이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.");
+    return reading;
   };
   const send = (approval?: TurnContextApproval) => {
     if (refuseWhileReading()) return;
@@ -314,6 +296,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     }
     const accept = () => {
       rememberPrompt(text);
+      changeImages(legacyKey, (current) => withoutSent(current, sent));
       const current = useUiStore.getState();
       // 같은 글로 되돌아온 새 초안도 이전 전송의 응답으로 지우지 않는다.
       if ((current.draftTextRevisions[draftKey] ?? 0) === textRevision
@@ -321,7 +304,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     };
     void run(async () => {
       if (home) {
-        if (await actions.startThread(text, accept)) accept();
+        if (await actions.startThread(text, sent, accept)) accept();
         return;
       } else {
         if (included && target && actions.manifestRequest) {
@@ -337,14 +320,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             throw new AttachmentError("접수한 턴을 확인하지 못했습니다. 초안을 보존했습니다. 대화 기록을 확인하세요.");
           }
           submission.accepted(turn);
-          setAttachments(current => withoutSent(current, sent));
+          changeImages(legacyKey, current => withoutSent(current, sent));
           setViewingOn(false);
           rememberPrompt(text);
           return;
         }
         const turn = await actions.sendMessage(location ? fileMessage(text, [], location) : text, images, undefined, approval);
         if (approval && !turn) throw new Error("접수한 턴을 확인하지 못했습니다. 대화 기록을 확인하세요.");
-        setAttachments((current) => withoutSent(current, sent));
         setViewingOn(false);
       }
       accept();
@@ -459,7 +441,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       && local.openThreadId === source.threadId && local.transcript?.turns.at(-1)?.id === source.turnId
       && local.transcript.turns.at(-1)?.status === "completed" && !local.writerElsewhere && local.pendingApprovals.length === 0
       && context.draftKey === key && !context.disabled && !context.attachments && !context.viewing && !context.visibleSlash && !context.mention
-      && !ime.composing.current && pendingReads.current === 0 && !document.hidden
+      && !ime.composing.current && !useImageDrafts.getState().reading[legacyKey] && !document.hidden
       && (ui.drafts[key] ?? "") === "" && (ui.draftRevisions[key] ?? 0) === at && !ui.fileLists[key]?.length
       && !useComposerRequests.getState().pendingKeys.includes(key) && !actions.queue?.snapshot(source.threadId).items.length
       && (actions.modelSettings?.snapshot(source.threadId) ?? null) === settingsAt
@@ -603,10 +585,6 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         {!editor && blocker && actions.openGoal && (draft.trim() || attachments.length > 0 || rejected) ? <div className="composer-blocked" data-testid="blocked-send">
           <span role="status"><strong title={blocker.goal}>{blocker.goal}</strong> · {blockedSendLabel(blocker)}</span>
           <button type="button" className="button" disabled={sending} onClick={() => {
-            if (refuseWhileReading()) return;
-            if (attachments.length && blocker.threadId !== transcript?.threadId) {
-              useGoalFeed.setState({ returnImages: { key: draftKey, images: attachments } });
-            }
             actions.openGoal?.(blocker);
           }}>해당 작업 열기</button>
         </div> : !editor && checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
@@ -653,7 +631,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                 <li key={image.id} className="attachment">
                   <img src={image.url} alt={image.name} />
                   <button type="button" className="icon-button" title={`${image.name} 빼기`} aria-label={`${image.name} 빼기`}
-                    onClick={() => setAttachments((current) => current.filter((item) => item.id !== image.id))} data-testid="attachment-remove">
+                    onClick={() => changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id))} data-testid="attachment-remove">
                     <Icon name="close" size={12} />
                   </button>
                 </li>
@@ -702,7 +680,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             onBlur={() => { ime.props.onBlur(); closeSlash(); }}
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
-            onPaste={home ? undefined : (event) => {
+            onPaste={(event) => {
               const images = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
               if (images.length === 0) return;
               event.preventDefault();
@@ -720,6 +698,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
+            {home && <AddImageButton images={attachFiles} disabled={sending} />}
             {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
               <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
                 images: attachFiles,

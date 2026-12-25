@@ -1150,6 +1150,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   a file line range, images, or related documents; attached ranges show as cards above the text. The bar shows
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
   compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
+  Images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
+  memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
+  them too, and a refused first message moves the text and the images to the draft of the new thread.
 - Desktop thread notices: one line above the composer says which MCP servers of the thread did not start, and
   shows the `warning` and `model/rerouted` notifications of Codex. The next turn removes the note about a changed model. A click shows the reason that Codex gave. A
   closed notice with the same reason stays closed in every thread and after a restart
