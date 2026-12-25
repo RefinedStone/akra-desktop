@@ -622,6 +622,12 @@ impl GoalService {
             g.change(Phase::Blocked, &reason.to_string(), now);
             return self.save(&mut book);
         }
+        // A coordinator request that was never sent gives its budget back before the check below.
+        if let Ok(room) = executor.room(&g.thread_id)
+            && coordinate::terminal_cursor(executor, g, &room, now)
+        {
+            coordinate::advance_cursor(executor, g, room.last, now);
+        }
         if g.approved && g.budget_spent(now) {
             g.change(
                 Phase::Paused,
@@ -662,7 +668,6 @@ impl GoalService {
                 return self.save(&mut book);
             }
         };
-        coordinate::advance_cursor(executor, g, room.last.clone(), now);
         if g.approved
             && g.execution.as_ref().is_some_and(|intent| {
                 intent.plan_version == g.plan_version

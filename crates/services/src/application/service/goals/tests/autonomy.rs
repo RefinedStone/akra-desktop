@@ -949,6 +949,16 @@ fn a_pending_coordinator_cursor_does_not_starve_an_independent_goal_after_restar
         let j = Journal::default();
         let mut d = Driver::default();
         let s = coordinated_block(&j, &mut d, "Which target?");
+        if end == "never sent" {
+            // The coordinator request takes the last one, and gives it back.
+            let mut book = j.load().unwrap();
+            let g = &mut book.goals[0];
+            g.budget = Some(Budget {
+                last_request: g.sequence + 1,
+                until: 100,
+            });
+            j.save(&mut book).unwrap();
+        }
         s.tick(&mut d, 13).unwrap();
         let stop = json!({"action":"stop","id":"one","revision":item(&j).revision});
         s.control(&mut d, &stop, 14).unwrap();
