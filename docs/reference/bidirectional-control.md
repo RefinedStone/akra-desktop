@@ -248,6 +248,8 @@ CLI 종료 코드 0 은 접수까지만 뜻한다. 실행 완료는 목표 상�
 | --- | --- | --- |
 | 공통 커널 계약 시험 | `gateway/tests/shared_repository_recovery.rs` | 실제 Gateway 세션·저장소 커널·저널. Desktop RPC, CLI·TUI 전송 경로가 같은 영수증, 같은 기록, 같은 `stream` 을 받는다 |
 | 목표 제어 적합성 시험 | `chatgpt_shim/tests/goals.rs` (`two_connections_get_the_same_goal_control_result_and_refusal`) | 두 연결이 같은 목표, 같은 `requestKey` 재생, 같은 거부를 받는다. `advise` 는 어느 연결에서도 거부된다 |
+| 두 클라이언트 동시 사용 시험 | `chatgpt_shim/tests/goals.rs` (`two_clients_share_one_approval_one_answer_and_the_same_failure`) | 옛 계획의 승인, 확인 없는 답변, 키 없는 옛 요청의 재전송을 두 연결이 같은 오류로 거부한다. 동시 답변은 하나만 적용되고 턴도 하나만 생긴다. 실패와 재시도를 두 연결이 같은 목표 ID, 근거, 남은 횟수로 읽는다 |
+| 클라이언트 없음·재시작·실행기 단절 시험 | `chatgpt_shim/tests/goals.rs` (`ade_exit_keeps_the_owner_clock_and_restores_both_turns_without_resending`, `plan40_gateway_restart_observes_the_original_request_before_releasing_the_queue`) | 구독자가 없거나 전송 직후 Gateway 가 끝나도 같은 요청을 다시 보내지 않는다 |
 | 가짜 UI 시험 | `desktop/` 단위·e2e 시험 | 화면이 응답을 옮기는 방식 |
 | 설치본 시험 | 없음 (2026-12-16) | 실행하지 않았다 |
 

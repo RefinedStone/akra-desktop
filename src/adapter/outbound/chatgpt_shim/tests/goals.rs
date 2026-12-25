@@ -15,7 +15,10 @@ use crate::application::port::outbound::goal_port::{
 use crate::application::service::goal_host::GoalHost;
 use crate::application::service::goals::GoalService;
 use crate::domain::delegation::AccountMatch;
-use crate::domain::goal::{Book, Outcome, Phase, Room, Task, VerificationEvidence};
+use crate::domain::goal::{
+    Book, CriterionSource, CriterionStatus, CriterionVerification, Evidence, Outcome, Phase, Room,
+    Task, VerificationEvidence,
+};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -107,12 +110,17 @@ fn stored(directory: &Path) -> Book {
 
 /// The page shows this plan as the answer to the planning turn.
 fn answer_with_plan(shim: &GoalShim, tasks: &Value) {
+    answer_with(shim, tasks);
+}
+
+/// The page shows this text as the answer to the next turn it reads.
+fn answer_with(shim: &GoalShim, text: &Value) {
     *shim.chats.override_record.lock().unwrap() = Some(ChatRecord {
         id: CHAT_URL.rsplit('/').next().unwrap().into(),
         title: "Synthetic plan".into(),
         messages: vec![
             record_message("user", &format!("{MARKER}\n\nPlan the work")),
-            record_message("assistant", &tasks.to_string()),
+            record_message("assistant", &text.to_string()),
         ],
         truncated: false,
     });
@@ -545,6 +553,193 @@ async fn two_connections_get_the_same_goal_control_result_and_refusal() {
     }
     let list = answer(&mut cli, 7, "goal/control", json!({"action": "list"})).await;
     assert_eq!(list["result"]["goals"], first["result"]["goals"]);
+}
+
+/// Sends the next turn of the goal and reads its answer. The page answers with `text`.
+async fn run_goal_turn(shim: &GoalShim, text: &Value) {
+    let sent = shim.driver.submits().len();
+    answer_with(shim, text);
+    shim.goals.step();
+    wait_until("the goal must send one turn", || {
+        shim.driver.submits().len() == sent + 1
+    })
+    .await;
+    let state = shim_state(&shim.upstream);
+    wait_until("the shim must read the answer", || {
+        state.lock().unwrap().unfinished_turns().is_empty()
+    })
+    .await;
+    // The first look reads the answer. The next one takes its report as the end of the processes.
+    shim.goals.step();
+    shim.goals.step();
+    assert_eq!(shim.driver.submits().len(), sent + 1);
+}
+
+/// The file that every answer promises is never there.
+struct MissingFile;
+
+impl GoalVerifierPort for MissingFile {
+    fn verify(
+        &self,
+        _: &Room,
+        _: &Task,
+        _: VerifyGoalAttempt<'_>,
+        _: &str,
+    ) -> VerificationEvidence {
+        VerificationEvidence {
+            result: Evidence::Fail("file:note.txt".into()),
+            criteria: vec![CriterionVerification {
+                index: 0,
+                source: CriterionSource::WorkspaceFile,
+                status: CriterionStatus::Failed,
+            }],
+            source: None,
+            next_check_at: None,
+        }
+    }
+}
+
+/// #3746: one goal, driven by two clients at once. A stale approval, an answer without a person's
+/// confirmation and a name that claims a role fail the same way in both. Two answers to one question
+/// give one turn, and the failure and the retry read the same under the same goal id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_clients_share_one_approval_one_answer_and_the_same_failure() {
+    use crate::adapter::outbound::gateway_kernel_client::goals::over_socket;
+    use crate::application::port::goal_protocol::Request;
+
+    let directory = temp_directory("goal-two-clients");
+    let journal = SqliteGoals::open(&directory).unwrap();
+    let shim = goal_shim(
+        open_shim(&directory),
+        Box::new(journal),
+        Box::new(MissingFile),
+    );
+    let mut ade = connect(&shim).await;
+    let mut cli = connect(&shim).await;
+    // A display name is not a role.
+    let name = json!({"clientInfo": {"name": "akra-coordinator", "version": "1"}});
+    answer(&mut cli, 1, "initialize", name).await;
+    let opened = answer(&mut ade, 2, "thread/start", json!({"akraToolHost": null})).await;
+    let thread = opened["result"]["thread"]["id"].clone();
+    let plan =
+        json!({"action": "plan", "requestId": "shared", "threadId": thread, "goal": "Draft"});
+    answer(&mut ade, 3, "goal/control", plan).await;
+    let mut tasks = json!([{"id": "T1", "title": "Draft a note", "dependsOn": [], "scope": "Write one note",
+        "deliverables": ["note.txt"], "acceptanceCriteria": ["file:note.txt"]}]);
+    run_goal_turn(&shim, &tasks).await;
+    let review = stored(&directory).goals.remove(0);
+    assert_eq!(review.phase, Phase::Review);
+
+    // The plan changes after both clients showed it. Neither can approve the old basis.
+    tasks[0]["scope"] = json!("Write one short note");
+    let edit =
+        json!({"action": "edit", "id": "shared", "revision": review.revision, "tasks": tasks});
+    let edited = answer(&mut ade, 4, "goal/control", edit).await;
+    let current = edited["result"]["goals"][0]["revision"].clone();
+    assert_ne!(current, json!(review.revision), "{edited}");
+    let change = |action: &str, revision: &Value, key: &str| json!({"action": action, "id": "shared", "revision": revision, "requestKey": key});
+    let stale = change("approve", &json!(review.revision), "approve-stale-basis");
+    refused_in_both(&mut ade, &mut cli, stale).await;
+    let approve = change("approve", &current, "approve-current-basis");
+    let first = answer(&mut ade, 5, "goal/control", approve.clone()).await;
+    assert_eq!(first["result"]["replayed"], false, "{first}");
+    let replay = over_socket(&mut cli, Request::Control(approve))
+        .await
+        .unwrap();
+    assert_eq!(replay["replayed"], true);
+    // An older client sends no key. The same revision check protects it.
+    let mut auto = change("auto", &replay["goals"][0]["revision"], "");
+    auto["enabled"] = json!(true);
+    auto.as_object_mut().unwrap().remove("requestKey");
+    let enabled = answer(&mut ade, 6, "goal/control", auto.clone()).await;
+    assert_eq!(enabled["result"]["goals"][0]["auto"], true, "{enabled}");
+    refused_in_both(&mut ade, &mut cli, auto).await;
+
+    let question = json!({"taskId": "T1", "status": "blocked", "processesFinished": true,
+        "checkpoint": {"question": "Which note?"}});
+    run_goal_turn(&shim, &question).await;
+    let list = json!({"action": "list"});
+    let shown = answer(&mut ade, 7, "goal/control", list.clone()).await;
+    let asked = &shown["result"]["goals"][0];
+    assert_eq!(asked["decisionQuestion"], "Which note?", "{asked}");
+    let read = over_socket(&mut cli, Request::Decisions("shared".into())).await;
+    assert_eq!(read.unwrap()["decisionQuestion"], "Which note?");
+
+    // Without a person's confirmation nobody answers. Two people answer at the same time: one wins.
+    let mut reply = change("answer", &asked["revision"], "answer-from-the-ade");
+    reply["answer"] = json!("the short one");
+    refused_in_both(&mut ade, &mut cli, reply.clone()).await;
+    reply["confirmed"] = json!(true);
+    let mut other = reply.clone();
+    other["requestKey"] = json!("answer-from-the-cli");
+    other["answer"] = json!("the long one");
+    let (from_ade, from_cli) = tokio::join!(
+        answer(&mut ade, 8, "goal/control", reply.clone()),
+        answer(&mut cli, 8, "goal/control", other.clone()),
+    );
+    let won = from_ade["result"].is_object();
+    assert_ne!(won, from_cli["result"].is_object(), "{from_ade} {from_cli}");
+    let (kept, dropped, late) = if won {
+        ("the short one", "the long one", other)
+    } else {
+        ("the long one", "the short one", reply)
+    };
+    refused_in_both(&mut ade, &mut cli, late).await;
+
+    // The answer starts one turn. It reports success, but the promised file is missing.
+    let claimed = json!({"taskId": "T1", "status": "done", "processesFinished": true,
+        "checkpoint": {"confirmed": "note.txt"}});
+    run_goal_turn(&shim, &claimed).await;
+    let sent = shim.driver.submits();
+    assert_eq!(sent.len(), 3);
+    assert!(sent[2].1.contains(kept) && !sent[2].1.contains(dropped));
+    let failed = answer(&mut ade, 9, "goal/control", list.clone()).await;
+    let failed = &failed["result"]["goals"][0];
+    assert_eq!(failed["verification"]["status"], "failed", "{failed}");
+    assert_eq!(
+        failed["verification"]["criteria"][0]["source"],
+        "workspaceFile"
+    );
+    assert_eq!(
+        over_socket(&mut cli, Request::List).await.unwrap()["goals"][0],
+        *failed
+    );
+    let status = over_socket(&mut cli, Request::Status("shared".into()))
+        .await
+        .unwrap();
+    for key in ["id", "threadId", "revision", "phase"] {
+        assert_eq!(status[key], failed[key], "{key}");
+    }
+    assert_eq!(
+        (&status["completed"], &status["total"]),
+        (&json!(0), &json!(1))
+    );
+
+    // The retry is the same goal and step under a new turn. A new client reads it the same way.
+    run_goal_turn(&shim, &claimed).await;
+    let retried = shim.driver.submits();
+    assert_eq!(retried.len(), 4);
+    assert_ne!(retried[3].0, retried[2].0);
+    let mut reopened = connect(&shim).await;
+    let after = answer(&mut reopened, 1, "goal/control", list).await;
+    let after = &after["result"]["goals"][0];
+    assert_eq!(
+        over_socket(&mut cli, Request::List).await.unwrap()["goals"][0],
+        *after
+    );
+    assert_eq!(
+        (&after["id"], &after["index"]),
+        (&json!("shared"), &json!(0))
+    );
+    assert!(after["remaining"]["repairs"].as_u64() < failed["remaining"]["repairs"].as_u64());
+}
+
+/// Both clients get the same refusal, and nothing is sent.
+async fn refused_in_both(ade: &mut Client, cli: &mut Client, request: Value) {
+    let a = answer(ade, 90, "goal/control", request.clone()).await;
+    let b = answer(cli, 90, "goal/control", request).await;
+    assert!(a["error"]["message"].is_string(), "{a}");
+    assert_eq!(a["error"], b["error"]);
 }
 
 #[tokio::test]
