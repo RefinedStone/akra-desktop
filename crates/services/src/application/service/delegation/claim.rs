@@ -54,6 +54,12 @@ pub(super) async fn select_and_claim<'a>(
         } else if backend.kind == CODEX
             && route.effect == crate::domain::delegation::Effect::ReadOnly
         {
+            // 이 상태 확인은 Codex 프로세스를 하나 띄운다. 자리가 없으면 확인하지 않고 차례를 기다린다.
+            let name = backend.name.clone();
+            let running = db(store.clone(), move |store| store.running(&name, CODEX)).await?;
+            if running >= backend.max_concurrent {
+                return Ok(None);
+            }
             Some(
                 interactive
                     .context("codex backend unavailable")?

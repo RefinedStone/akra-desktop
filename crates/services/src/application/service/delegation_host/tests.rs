@@ -98,6 +98,9 @@ impl DelegationStorePort for CountedLedger {
     fn take_stop(&self, _: &str) -> Result<bool> {
         unreachable!()
     }
+    fn running(&self, _: &str, _: &str) -> Result<u32> {
+        unimplemented!()
+    }
     fn circuit_until(&self, _: &str) -> Result<Option<i64>> {
         unreachable!()
     }
