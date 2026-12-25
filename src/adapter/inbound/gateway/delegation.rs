@@ -1235,6 +1235,7 @@ mod tests {
     struct FakeDot {
         dispatched: AtomicU64,
         observed: AtomicU64,
+        checked: AtomicU64,
         /// 상태 확인의 문제이다. 없으면 준비되었다.
         health: Option<&'static str>,
         answer: DotAnswer,
@@ -1253,6 +1254,7 @@ mod tests {
             Arc::new(Self {
                 dispatched: AtomicU64::new(0),
                 observed: AtomicU64::new(0),
+                checked: AtomicU64::new(0),
                 health: None,
                 answer: (delivery, phase, reason),
                 observe_answer: Mutex::new((
@@ -1287,6 +1289,7 @@ mod tests {
 
     impl AgentBackendPort for FakeDot {
         fn health(&self) -> BoxFuture<'_, BackendHealth> {
+            self.checked.fetch_add(1, Ordering::SeqCst);
             Box::pin(async {
                 BackendHealth {
                     status: crate::domain::delegation::BackendStatus {
@@ -1456,6 +1459,72 @@ mod tests {
         assert_eq!(blocked.attempts[0].reason, Some(EndReason::NeedsHuman));
         assert_eq!(dot.dispatched.load(Ordering::SeqCst), 1);
         assert_eq!(dot.observed.load(Ordering::SeqCst), 0);
+
+        // 보내지 않은 작업은 자리를 잡지 않는다. 다음 작업이 나간다.
+        store
+            .submit_with_route("dot-next", "text", "test", Ok(dot_route()))
+            .unwrap();
+        service.reconcile(&store).await.unwrap();
+        assert_eq!(dot.dispatched.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_codex_job_waits_for_its_slot_without_a_health_check() {
+        use crate::domain::delegation::{
+            Attempt, Phase,
+            policy::{Backend, Route},
+        };
+
+        let directory = TestDirectory::new();
+        let store = delegation_store(directory.0.clone(), false).unwrap();
+        let route = || Route {
+            backends: vec![Backend {
+                name: CODEX.into(),
+                kind: CODEX.into(),
+                model: None,
+                max_concurrent: 1,
+                max_resumes: None,
+                dot: None,
+            }],
+            ..Route::default()
+        };
+        let submit = |key: &str| {
+            store
+                .submit_with_route(key, "text", "test", Ok(route()))
+                .unwrap()
+        };
+        let first = submit("codex-1");
+        let mut running = first.clone();
+        running.state = State::Running;
+        running.delivery = Delivery::Accepted;
+        running.attempts.push(Attempt {
+            id: first.id.clone(),
+            backend: CODEX.into(),
+            backend_kind: CODEX.into(),
+            model: None,
+            delivery: Delivery::Accepted,
+            phase: Phase::Working,
+            reason: None,
+            retry_at: None,
+            observations: vec![],
+            recovery: None,
+            resumes: None,
+        });
+        assert!(store.update(&first, &mut running, None, false).unwrap());
+        let second = submit("codex-2");
+        let codex = FakeDot::answering(Delivery::Accepted, Phase::Working, None);
+        let service = Service::new(Delegations {
+            codex: codex.clone(),
+            ..Delegations::default()
+        });
+        for _ in 0..3 {
+            service.reconcile(&store).await.unwrap();
+        }
+        assert_eq!(codex.checked.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            store.find(&second.id).unwrap().unwrap().state,
+            State::Queued
+        );
     }
 
     #[tokio::test]
@@ -1716,6 +1785,26 @@ mod tests {
         service.reconcile(&store).await.unwrap();
         assert_eq!(store.find(&job.id).unwrap().unwrap(), waiting);
         assert!(messages.try_recv().is_err());
+
+        // 보내지 않은 작업은 하나뿐인 Chat 자리를 잡지 않는다.
+        store
+            .submit_with_route("next", "fixture", "manual", Ok(Route::default()))
+            .unwrap();
+        let (tick, ()) = tokio::join!(service.reconcile(&store), async {
+            let status = request(&mut messages, "status").await;
+            reply(
+                &driver,
+                &status,
+                json!({ "state": "ready", "accountMatch": "match" }),
+            );
+            let submit = request(&mut messages, "submit").await;
+            reply(
+                &driver,
+                &submit,
+                json!({ "delivery": "sending", "phase": "unknown" }),
+            );
+        });
+        tick.unwrap();
     }
 
     #[tokio::test]

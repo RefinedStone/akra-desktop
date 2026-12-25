@@ -113,6 +113,8 @@ pub trait DelegationStorePort: Send + Sync {
     fn cancel_unsent(&self, id: &str) -> Result<Option<UnsentCancel>>;
     fn take_stop(&self, id: &str) -> Result<bool>;
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>>;
+    /// 이 backend 의 자리를 쓰는 작업 수이다. `update` 가 보내기를 정할 때 세는 것과 같다.
+    fn running(&self, backend: &str, kind: &str) -> Result<u32>;
     /// plan 43 §5.5: dot 시도 하나의 계정 사용량 변화를 적는다. 보여 주기만 한다: 다음 작업을 막지 않는다.
     fn record_dot_usage(&self, id: &str, backend: &str, change: UsageChange, at: i64)
     -> Result<()>;

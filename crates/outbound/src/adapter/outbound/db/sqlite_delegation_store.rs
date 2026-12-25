@@ -542,16 +542,7 @@ impl DelegationStorePort for DelegationStore {
                 .iter()
                 .find(|backend| backend.name == attempt.backend)
                 .map_or(0, |backend| backend.max_concurrent);
-            // dot_room 은 설정 이름이 아니라 종류로 센다: 이름을 바꾸어도 한 dot 이다.
-            let count: u32 = tx.query_row(
-                "SELECT count(*) FROM delegation
-                 WHERE (active = 1 OR stop_pending = 1) AND json_extract(view, '$.state') != 'queued'
-                 AND (json_extract(view, '$.attempts[#-1].backend') = ?1
-                   OR (?2 = 'chatgpt_chat' AND coalesce(json_extract(view, '$.attempts[#-1].backend_kind'), 'chatgpt_chat') = ?2)
-                   OR (?2 = 'dot_room' AND json_extract(view, '$.attempts[#-1].backend_kind') = ?2))",
-                params![attempt.backend, attempt.backend_kind], |row| row.get(0),
-            )?;
-            if count >= limit
+            if running(&tx, &attempt.backend, &attempt.backend_kind)? >= limit
                 || circuit_until(&tx, &attempt.backend)?.is_some_and(|until| now_ms() < until)
             {
                 return Ok(false);
@@ -699,6 +690,10 @@ impl DelegationStorePort for DelegationStore {
         }
         tx.commit()?;
         Ok(taken)
+    }
+
+    fn running(&self, backend: &str, kind: &str) -> Result<u32> {
+        running(&self.open()?, backend, kind)
     }
 
     fn circuit_until(&self, backend: &str) -> Result<Option<i64>> {
@@ -911,6 +906,21 @@ fn reset_failures(db: &Connection, backend: &str) -> Result<()> {
         [backend],
     )?;
     Ok(())
+}
+
+/// 자리를 쓰는 작업 수이다. 보내지 않고 사람을 기다리는 작업은 자리를 쓰지 않는다.
+/// dot_room 은 설정 이름이 아니라 종류로 센다: 이름을 바꾸어도 한 dot 이다.
+fn running(db: &Connection, backend: &str, kind: &str) -> Result<u32> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM delegation
+         WHERE (active = 1 OR stop_pending = 1) AND json_extract(view, '$.state') != 'queued'
+         AND NOT (json_extract(view, '$.state') = 'awaiting_human' AND json_extract(view, '$.delivery') = 'not_sent')
+         AND (json_extract(view, '$.attempts[#-1].backend') = ?1
+           OR (?2 = 'chatgpt_chat' AND coalesce(json_extract(view, '$.attempts[#-1].backend_kind'), 'chatgpt_chat') = ?2)
+           OR (?2 = 'dot_room' AND json_extract(view, '$.attempts[#-1].backend_kind') = ?2))",
+        params![backend, kind],
+        |row| row.get(0),
+    )?)
 }
 
 fn circuit_until(db: &Connection, backend: &str) -> Result<Option<i64>> {
