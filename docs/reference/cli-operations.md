@@ -12,7 +12,7 @@
 | 이슈 운영 | `query issues`, `query issue`, `query issue_automation`; `issue sync_issues`, `issue track_issue`, `issue hold_issue`, `issue release_issue`, `issue steer_issue`, `issue cancel_issue_work` | 기존 자동화와 ADE 문서 편집은 별개다. `issueDraft.ts`와 `issueCreation.ts`의 게시·재확인은 이 명령들로 대체되지 않는다. |
 | GitHub 이슈 초안 검사 | [`inspect issue-preview`](operation-inspections.md#github-초안의-로컬-검사) | ADE의 GitHub 편집 미리 보기와 같은 규칙으로 검사한다. 결과는 상태와 개수뿐이다. 새 이슈 생성 의도·Jira·승인·게시·원문 조회는 제외한다. |
 | PR 운영 | `pull_request decide_pr_creation_offer`, `query pr_review_result --number <n>`; 별도 `akra status --pr <n>` | 등록 제안에 대한 결정·결과 조회다. 임의 PR 작성·승인·머지 권한이 아니다. |
-| 실행 내역과 로그 | `history --after <sequence> [--limit <n>] [--wait]`, `operation <op_id> [--wait]`, `query task_result`, `query task_usage`, `query task_evidence` | 커널 기록·결과와 원문 로그를 구분한다. 저장소와 기록 스트림을 대조하고, [로그 공개 범위](bidirectional-control.md#11-로그-조회-범위-c11-3748-d4-미확정)를 넓히지 않는다. |
+| 실행 내역과 로그 | `history --after <sequence> [--limit <n>] [--wait]`, `operation <op_id> [--wait]`, `query task_result`, `query task_usage`, `query task_evidence` | 커널 기록·결과와 원문 로그를 구분한다. 저장소와 기록 스트림을 대조하고, [로그 공개 범위](bidirectional-control.md#11-로그-조회-범위-c11-3748)를 넓히지 않는다. |
 | Git 작업 영수증 | `inspect git-operations` | [기존 작업 일지의 상태만](operation-inspections.md#git-작업-영수증) 조회한다. 작업 계획·실행·되돌리기 허가는 아니다. |
 | 등록된 Git 작업 트리·충돌 확인 | `workspace worktrees` | ADE의 `GitGraphPort`에서 같은 저장소에 등록된 작업 트리를 읽는다. 진행 중인 작업과 충돌 수는 **선택한 작업 트리**의 값이다. 등록 여부가 Akra 할당·점유·정리 허가를 뜻하지 않는다. |
 | 새 대화용 격리 공간과 복구 목록 | [`workspace prepare`, `workspace get`, `workspace inventory`](conversation-workspace.md) | `isolatedWorkspace.ts`와 `workspaceInventory.ts`의 준비·조회 경로. 워커 풀, 일반 Git 작업의 계획·실행·되돌리기(`gitOperations.ts`)와 별개이며 삭제 권한을 주지 않는다. |
