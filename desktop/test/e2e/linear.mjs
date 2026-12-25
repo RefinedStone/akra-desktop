@@ -46,7 +46,7 @@ gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [
   providerServices(method, params) {
     requests.push({ method, params });
     assert.equal(JSON.stringify(params).includes(canary), false);
-    if (method === "akra/providerCredentials/state") return { result: structuredClone(state) };
+    if (method === "akra/providerCredentials/state") { events.emit("stateRead"); return { result: structuredClone(state) }; }
     if (method === "akra/providerCredentials/connect") {
       assert.deepEqual(Object.keys(params).sort(), ["configuration", "expectedRevision", "operationId", "profileId", "provider"]);
       assert.deepEqual(params.configuration, {});
@@ -151,6 +151,12 @@ try {
   await page.getByTestId("linear-issue").nth(1).waitFor();
   await assert.rejects(access(join(userData, "linear-token.bin")), { code: "ENOENT" });
   assert.equal(await page.getByTestId("linear-issue").count(), 2);
+  // 연결이 끊긴 동안 읽지 못한 오류는, 다시 연결되어 상태를 읽으면 사라진다.
+  const readAgain = once(events, "stateRead", { signal: AbortSignal.timeout(15_000) });
+  gateway.disconnectClients();
+  await readAgain;
+  await page.getByTestId("linear-issue").nth(1).waitFor();
+  assert.equal(await page.getByTestId("linear-error").count(), 0, "the error of the lost connection goes away");
   const summaryCalls = () => requests.filter(request => request.method.endsWith("/summary")).length;
   const beforeFilter = summaryCalls();
   await page.getByTestId("linear-team").selectOption(ids.teamOne);
