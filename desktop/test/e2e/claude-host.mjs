@@ -548,6 +548,13 @@ try {
   const busy = { threadId: background, turn: { id: "turn-30", status: "inProgress", error: null, items: [] } };
   gateway.sendAppServerNotification("turn/started", busy, HOST);
   await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
+  // 턴이 도는 동안에는 저절로 읽지 않는다. 버튼은 읽는다.
+  if (!(await documentPanel.isVisible())) await clickTool(page, "documents-toggle");
+  await documentPanel.getByText("GitHub (2)").waitFor({ timeout: 10_000 });
+  pullRequests = [...pullRequests, "https://github.com/acme/app/pull/9"];
+  await page.getByTestId("documents-refresh").click();
+  await documentPanel.getByText("GitHub (3)").waitFor({ timeout: 10_000 });
+  check("the pull requests are read again during a turn when the user asks", true);
   const sentBefore = sentTurns();
   await input.fill("after this turn");
   const sendLabel = (await page.getByTestId("composer-send").innerText()).trim();
