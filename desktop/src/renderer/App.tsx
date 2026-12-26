@@ -129,6 +129,7 @@ const ANSWER_FILES: AnswerFiles = {
     .catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${path})`)),
   readDocument: (folder, path) => window.akra.readAnswerDocument(folder, path),
   mediaUrl: (folder, path) => window.akra.answerMediaUrl(folder, path),
+  find: (folder, names) => window.akra.findAnswerFiles(folder, names),
   readImage: (folder, path) => window.akra.readAnswerImage(folder, path),
 };
 

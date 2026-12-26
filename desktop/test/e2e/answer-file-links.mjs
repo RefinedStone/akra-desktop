@@ -1,6 +1,7 @@
 // 화면 시험: 답의 파일 링크는 그 파일을 편집기에서 그 줄로 연다. 폴더와 프로그램은 파일 관리자에서 보이기만 하고, 없는 파일은
 // 이유를 알린다. 답이 참고한 기억도 그 줄로 연다. 이 PC 의 그림은 답 안에 그리고, 누르면 크게 본다. 턴을 보내지 않는다 (가짜 Gateway). 편집기와 파일 관리자는 열지 않고 부른 것만 적는다.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -17,13 +18,16 @@ const folder = join(userData, "my app");
 await mkdir(join(folder, "src"), { recursive: true });
 for (const name of ["src/app.ts", "setup.exe"]) await writeFile(join(folder, name), "");
 const target = join(folder, "src", "app.ts").replaceAll("\\", "/");
+execFileSync("git", ["init", "-q"], { cwd: folder });
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const text = `[절대](<${target}:12>) [상대](src/app.ts#L7) [폴더](src/) [프로그램](setup.exe) [없음](src/none.ts) [주소](https://example.com/a)`;
+// Claude 는 파일을 코드로 적는다.
+const written = "`src/app.ts:12` 와 `app.ts` 를 고쳤습니다. `none.ts` 는 없고 `npm run test` 는 명령입니다.\n\n```\nsrc/app.ts\n```";
 const picture = join(folder, "결과.png");
 // 만든 그림은 아이템 안에 있다. 앱을 켠 뒤에 넣는다.
 const made = ["m1", "m2"].map((id) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result: "", savedPath: picture }));
 const turn = { id: "files", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
-  { type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }, { type: "imageView", id: "v", path: picture }, ...made, { type: "agentMessage", id: "a", text, phase: null },
+  { type: "userMessage", id: "u", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }, { type: "imageView", id: "v", path: picture }, ...made, { type: "agentMessage", id: "w", text: written, phase: null }, { type: "agentMessage", id: "a", text, phase: null },
   { type: "agentMessage", id: "b", text: `만든 그림입니다.\n\n![결과](<${picture}>)\n\n![없는 그림](none.png) ![영상](setup.exe)`, phase: null,
     memoryCitation: { threadIds: [], entries: [{ path: "MEMORY.md", lineStart: 12, lineEnd: 14, note: "uses pnpm" }, { path: "rollout_summaries/gone.md", lineStart: 3, lineEnd: 3, note: "" }] } }] };
 const codexHome = join(userData, "codex");
@@ -121,6 +125,11 @@ try {
   await opens("절대", `${editor}:12`);
   await opens("상대", `${editor}:7`);
   await opens("주소", "https://example.com/a");
+  await opens("src/app.ts:12", `${editor}:12`);
+  await opens("app.ts", editor);
+  const codes = page.getByTestId("item-agent").locator("code");
+  assert.deepEqual(await codes.evaluateAll((all) => all.map((code) => [code.textContent.trim(), code.closest("a") !== null])),
+    [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], ["src/app.ts", false]], "only a file that exists is a link");
   console.log("PASS a file link opens the file at its line");
   await opens("폴더", `show ${join(folder, "src")}`);
   await opens("프로그램", `show ${join(folder, "setup.exe")}`);

@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { answerMediaUrl, serveAnswerMedia } from "../src/main/answerMedia";
-import { leadsToNetwork, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
+import { findAnswerFiles, leadsToNetwork, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
 beforeAll(async () => {
@@ -26,6 +27,28 @@ it("opens text in the editor and only shows folders and programs", async () => {
   expect([await opens("report.html"), await opens("report.html", 3)]).toEqual(["browser", "editor"]);
   await mkdir(join(folder, "folder.html"));
   expect(await opens("folder.html")).toBe("file-manager");
+});
+
+it("finds a file by the end of its path only when the repository has one such file", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "akra-answer-find-")));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  try {
+    for (const path of ["app/src/main.ts", "app/src/index.ts", "web/src/index.ts", "app/gone.ts", "app/out/built.ts"]) {
+      await mkdir(join(root, path, ".."), { recursive: true });
+      await writeFile(join(root, path), "");
+    }
+    await writeFile(join(root, ".gitignore"), "out/\n");
+    git("init", "-q");
+    git("add", "app/gone.ts", "app/src/main.ts");
+    await rm(join(root, "app/gone.ts"));
+    const find = (folder: string, ...names: string[]) => findAnswerFiles(folder, names);
+    expect(await find(join(root, "app"), "src/index.ts", "main.ts", "src\\main.ts", "./main.ts")).toEqual(["app/src/index.ts", "app/src/main.ts", "app/src/main.ts", "app/src/main.ts"].map((path) => join(root, path)));
+    expect(await find(root, "index.ts", "web/src/index.ts", "gone.ts", "built.ts", "ain.ts", "app/src", "../main.ts", "/main.ts", "//server/a.ts", "")).toEqual([null, join(root, "web/src/index.ts"), null, null, null, null, null, null, null, null]);
+    expect(await find(join(root, "removed"), "main.ts", join(root, "app/src/main.ts"))).toEqual([null, join(root, "app/src/main.ts")]);
+    for (const names of ["a.ts", [1], Array(201).fill("a.ts")]) await expect(findAnswerFiles(root, names)).rejects.toThrow();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 // Windows 는 심볼릭 링크를 만들 때 권한이 필요하다.

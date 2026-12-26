@@ -63,6 +63,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     readAnswerImage: async () => "",
     readAnswerDocument: async () => "",
     answerMediaUrl: async () => "",
+    findAnswerFiles: async () => [],
     openIssueAutomationPolicyFile: async () => undefined,
     confirmIssueDecision: async () => ({ cancelled: true }),
     confirmIssueAutomationMode: async () => ({ cancelled: true }),

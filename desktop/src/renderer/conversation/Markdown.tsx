@@ -6,6 +6,7 @@ import type { AkraReference } from "../../shared/akraReference";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { answerFile, AnswerFilesContext } from "./answerFile";
+import { AnswerCode } from "./AnswerCode";
 import { AnswerImage } from "./AnswerImage";
 import { FileLink } from "./AnswerMedia";
 import remarkGfm from "remark-gfm";
@@ -32,7 +33,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   };
   return (
     <div className="code-block">
-      <pre ref={code} className={wrap ? "wrapped" : undefined}>{children}</pre>
+      <AnswerFilesContext.Provider value={null}><pre ref={code} className={wrap ? "wrapped" : undefined}>{children}</pre></AnswerFilesContext.Provider>
       <div className="code-tools">
         <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">줄 바꿈</button>
         <button type="button" className="ghost" onClick={copy} data-testid="code-copy">{label}</button>
@@ -87,6 +88,7 @@ function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | 
 const COMPONENTS: Components = {
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  code: ({ children, className }) => className ? <code className={className}>{children}</code> : <AnswerCode>{children}</AnswerCode>,
   img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
   // 넓은 표는 대화를 밀지 않고 자기 칸 안에서 옆으로 스크롤한다.
   table: ({ children }) => <div className="table-scroll"><table>{children}</table></div>,

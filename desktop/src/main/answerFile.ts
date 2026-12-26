@@ -1,10 +1,10 @@
 // 답의 링크로 연 파일과 답의 그림이다. 주소는 모델이 적은 것이므로 아무것도 실행하지 않는다: 글은 편집기에서, HTML 은
 // 브라우저에서 열고, 폴더와 나머지는 파일 관리자에서 보이기만 한다 (macOS 의 앱은 폴더이다).
 import { readFile, readlink, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
 
 import { isMedia } from "../shared/answerMedia";
-import { requireDirectory } from "./gitStatus";
+import { requireDirectory, runGit } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|rar|gz|tar|iso|exe|msi|msix|appx|dll|lnk|dmg|pkg|jar|scpt)$/i;
@@ -16,6 +16,8 @@ const DOCUMENT_NAME = /\.(md|markdown)$/i;
 const DOCUMENT_LIMIT_BYTES = 2_000_000;
 const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
 const LINK_LIMIT = 20;
+const NAME_LIMIT = 200;
+const FILE_LIST_LIMIT_BYTES = 32 << 20;
 
 export interface AnswerFileTarget {
   target: string;
@@ -60,6 +62,31 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   const page = !at && PAGE_NAME.test(target) && PAGE_NAME.test(await realpath(target));
   const opens = !text || (!at && SCRIPT_NAME.test(target)) ? "file-manager" : page ? "browser" : "editor";
   return { target, size: info.isFile() ? info.size : null, opens, line: at };
+}
+
+/**
+ * 답이 코드로 적은 이름의 파일이다 (`App.tsx`, `src/app.ts`). 작업 폴더에서 찾고, 없으면 저장소에서 그렇게 끝나는 파일이
+ * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다.
+ */
+export async function findAnswerFiles(folder: unknown, names: unknown): Promise<(string | null)[]> {
+  if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error("파일 이름의 목록이 아닙니다.");
+  const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : target, () => null);
+  const found = await Promise.all((names as string[]).map((name) => file(folder, name)));
+  if (found.every(Boolean)) return found;
+  const top = await requireDirectory(folder).then((cwd) => runGit(cwd, ["rev-parse", "--show-toplevel"], 4096), () => null);
+  if (top?.code !== 0) return found;
+  const root = resolve(top.stdout.trim());
+  const list = await runGit(root, ["ls-files", "-co", "--exclude-standard", "-z"], FILE_LIST_LIMIT_BYTES);
+  if (list.code !== 0 || list.truncated) return found;
+  const written = (names as string[]).map((name) => name.replaceAll("\\", "/").replace(/^\.\//, ""));
+  const sameName = new Map(written.map((name) => [posix.basename(name), new Set<string>()]));
+  for (const path of list.stdout.split("\0")) sameName.get(path.slice(path.lastIndexOf("/") + 1))?.add(path);
+  return Promise.all(found.map((known, index) => {
+    const name = written[index]!;
+    if (known || name === "" || isAbsolute(name)) return known;
+    const [only, other] = [...sameName.get(posix.basename(name))!].filter((path) => path === name || path.endsWith(`/${name}`));
+    return only && !other ? file(root, only) : null;
+  }));
 }
 
 /** 그림의 형식이다. 이름이 아니라 첫 바이트를 본다. */

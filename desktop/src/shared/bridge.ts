@@ -52,6 +52,7 @@ export const IPC_CHANNELS = {
   gitHunkAction: "akra:git-hunk-action",
   gitOpenFile: "akra:git-open-file",
   openAnswerFile: "akra:open-answer-file",
+  findAnswerFiles: "akra:find-answer-files",
   readAnswerImage: "akra:read-answer-image",
   readAnswerDocument: "akra:read-answer-document",
   answerMediaUrl: "akra:answer-media-url",
@@ -608,6 +609,8 @@ export interface AkraBridge {
   gitOpenFile(cwd: string, path: string): Promise<void>;
   /** 답의 링크가 가리키는 파일을 연다. `folder` 는 대화의 작업 폴더이다. 없는 파일과 네트워크 경로는 거절한다. */
   openAnswerFile(folder: string, path: string, line: number | null): Promise<void>;
+  /** 답이 코드로 적은 이름의 파일이다. 받은 차례대로 절대 경로를 주고, 없거나 여럿이면 null 이다. 한 번에 200개까지이다. */
+  findAnswerFiles(folder: string, names: string[]): Promise<(string | null)[]>;
   /** 답에 있는 이 PC 의 그림(png, jpg, gif, webp)을 `data:` 주소로 읽는다. */
   readAnswerImage(folder: string, path: string): Promise<string>;
   /** 답이 가리키는 마크다운 문서의 글이다. */
