@@ -52,7 +52,7 @@ try {
           issue(3, "sample/lib", "Todo"),
           { kind: "draft", title: "Draft idea", url: null, repository: null, number: null, status: null },
         ],
-        closedCount: 5,
+        closedCount: globalThis.closedItems ?? 5,
         truncated: false,
       };
     });
@@ -152,6 +152,10 @@ try {
   await app.evaluate(() => globalThis.endProject("offline"));
   await panel.getByTestId("github-project-error").filter({ hasText: "아래는 마지막으로 읽은 목록입니다." }).waitFor();
   check("a failed read keeps the last project list", (await items.count()) === 4);
+  await app.evaluate(() => { globalThis.projectHeld = undefined; globalThis.closedItems = 6; });
+  await again.click();
+  await panel.getByText("닫힌 항목 6개").waitFor();
+  check("a good read replaces the list and removes the error", (await panel.getByTestId("github-project-error").count()) === 0);
   const style = await page.addStyleTag({ content: '[data-testid="github-project-panel"] .work-scroll { flex: none; max-height: 120px; }' });
   await panel.locator(".work-scroll").evaluate((box) => new Promise((done) => { box.addEventListener("scroll", () => requestAnimationFrame(done), { once: true }); box.scrollTop = 60; }));
   await hold();
@@ -162,7 +166,6 @@ try {
   check("coming back shows the same list at the same place", (await items.count()) === 4 && (await filter.inputValue()) === "*" && (await panel.locator(".work-scroll").evaluate((box) => box.scrollTop)) === 60);
   await app.evaluate(() => { globalThis.endProject(); globalThis.projectHeld = undefined; });
   await again.waitFor();
-  check("a good read removes the error", (await panel.getByTestId("github-project-error").count()) === 0);
   await style.evaluate((node) => node.remove());
 
   const composer = page.getByTestId("composer-input");
