@@ -72,6 +72,10 @@ describe("chats without a project", () => {
     expect(sections("/home/u/Documents/Codex/2026-12-25/a")).toEqual([["프로젝트 없음", null, 1]]);
   });
 
+  it("stay apart from threads of the folder that holds them", () => {
+    expect(sections("/w/Codex", "/w/Codex/2026-12-25/a", "/w/Codex/2026-12-24/b")).toEqual([["Codex", "/w/Codex", 1], ["프로젝트 없음", null, 2]]);
+  });
+
   it("do not take the folder of a project", () => {
     for (const cwd of ["C:\\w\\Codex", "/w/Codex/app", "/w/notes/2026-12-25/a", "/w/Codex/2026-12-25/a/src"]) expect(sections(cwd)[0]![1]).toBe(cwd);
   });

@@ -70,7 +70,8 @@ export function projectSections(folders: readonly WorkspaceFolder[]): ProjectSec
   const home = (folder: WorkspaceFolder): string => {
     const { cwd } = folder;
     const chats = PROJECTLESS.exec(cwd)?.[1];
-    if (chats) return chats;
+    // 그 위의 폴더에서 직접 연 스레드와 섞이지 않게 경로가 아닌 이름을 쓴다.
+    if (chats) return `projectless:${chats}`;
     const [, project, name] = ISOLATED_SPACE.exec(cwd) ?? [];
     if (!project || !name) return cwd;
     // shortcut: 원격 주소가 없거나 같은 저장소의 폴더가 둘이면 고르지 않고 따로 묶는다. Gateway 가 목록에 저장소 경로를 주면 그것을 쓴다.
