@@ -343,12 +343,12 @@ function mcpContent(result: McpResult | null | undefined): McpContent {
   return content;
 }
 
-/** 도구가 돌려준 그림의 data URL 이다. */
+/** 도구가 돌려준 그림의 data URL 이다. 가운데가 잘린 그림은 그릴 수 없다. */
 export function stepPictures(item: StepItem): string[] {
   if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return [];
   return mcpContent(item.result).parts.flatMap((part) => {
     const { type, data, mimeType } = (part ?? {}) as { type?: unknown; data?: unknown; mimeType?: unknown };
-    return type === "image" && typeof data === "string" && /^image\/(?:png|jpeg|webp|gif)$/.test(String(mimeType)) ? [`data:${String(mimeType)};base64,${data}`] : [];
+    return type === "image" && typeof data === "string" && !CUT.test(data) && /^image\/(?:png|jpeg|webp|gif)$/.test(String(mimeType)) ? [`data:${String(mimeType)};base64,${data}`] : [];
   });
 }
 
@@ -357,7 +357,7 @@ export function stepPage(item: StepItem): { url: string; picture: string } | nul
   if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return null;
   const surface = (mcpContent(item.result).meta as { "codex/toolSurface"?: { screenshot?: { pageUrl?: unknown; url?: unknown } } } | null)?.["codex/toolSurface"];
   const { pageUrl, url } = surface?.screenshot ?? {};
-  return typeof url === "string" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
+  return typeof url === "string" && !CUT.test(url) && /^data:image\/(?:png|jpeg|webp);base64,/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
 }
 
 function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
