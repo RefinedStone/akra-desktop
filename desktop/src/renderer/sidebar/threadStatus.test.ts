@@ -63,6 +63,20 @@ describe("isolated spaces", () => {
   });
 });
 
+describe("chats without a project", () => {
+  const sections = (...cwds: string[]) => projectSections(cwds.map((cwd) => ({ cwd, threads: [] }))).map(({ cwd, startCwd, members }) => [folderName(cwd), startCwd, members.length]);
+
+  it("are one group, because the Codex app makes a folder for each of them", () => {
+    const chats = "C:\\Users\\u\\Documents\\Codex";
+    expect(sections(`${chats}\\2026-12-25\\fix-it`, "C:\\w\\app", `${chats}\\2026-12-24\\what-is`)).toEqual([["프로젝트 없음", null, 2], ["app", "C:\\w\\app", 1]]);
+    expect(sections("/home/u/Documents/Codex/2026-12-25/a")).toEqual([["프로젝트 없음", null, 1]]);
+  });
+
+  it("do not take the folder of a project", () => {
+    for (const cwd of ["C:\\w\\Codex", "/w/Codex/app", "/w/notes/2026-12-25/a", "/w/Codex/2026-12-25/a/src"]) expect(sections(cwd)[0]![1]).toBe(cwd);
+  });
+});
+
 describe("usualBranch", () => {
   const on = (...branches: (string | null)[]) => usualBranch(branches.map((branch) => ({ branch }) as WorkspaceThread));
 

@@ -1745,6 +1745,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
   the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one
+  folder "프로젝트 없음", and the new-thread screen does not offer their folders.
   Archiving many threads: Ctrl (⌘) + click adds a thread to the choice or removes it, Shift + click takes the visible rows between, and
   "여러 개 고르기" in the menu of a thread starts a choice. A line below the list shows how many are chosen and archives them; threads
   with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its
