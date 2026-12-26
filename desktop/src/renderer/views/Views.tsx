@@ -1,5 +1,6 @@
 // 대화 밖의 화면이다 (R10): 새 스레드(홈), 현황판, 검색과 명령, 단축키 목록, 알림.
-import { useUiStore } from "../session/uiStore";
+import { Icon } from "../design/icons";
+import { dismissToast, useUiStore } from "../session/uiStore";
 
 export { Fleet } from "./Fleet";
 export { Home } from "./Home";
@@ -21,7 +22,8 @@ export function Toasts() {
     <div className="toasts" aria-live="polite">
       {toasts.map((item) => (
         <div key={item.id} className="toast">
-          {item.text}
+          <span>{item.text}</span>
+          <button type="button" className="icon-button" title="알림 닫기" onClick={() => dismissToast(item.id)}><Icon name="close" size={12} /></button>
         </div>
       ))}
     </div>

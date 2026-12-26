@@ -74,8 +74,16 @@ try {
   await refreshReview(page);
   await push.waitFor();
   assert.equal(await line.count(), 0);
+  // 다른 창에서 일하는 동안 실패했다. 돌아와서 읽을 때까지 남는다.
+  await page.evaluate(() => { document.hasFocus = () => false; });
   await push.click();
-  await page.getByText("push 실패: origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다.").waitFor();
+  const notice = page.locator(".toast").filter({ hasText: "push 실패: origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다." });
+  await notice.waitFor();
+  await page.waitForTimeout(3_500);
+  assert.equal(await notice.count(), 1, "a failure stays while the user works in another window");
+  await notice.getByRole("button", { name: "알림 닫기" }).click();
+  await notice.waitFor({ state: "detached" });
+  await page.evaluate(() => { delete document.hasFocus; });
   await line.filter({ hasText: "커밋이 1개 있습니다. 합친 뒤에 push 할 수 있습니다." }).waitFor();
   assert.equal(await push.isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "push 버튼으로 이동" }).count(), 0, "the next step does not lead to a button that cannot be used");
