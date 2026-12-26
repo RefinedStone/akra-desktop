@@ -9,22 +9,26 @@ const PASTED = /<pasted_content id="([^"\n]+)">\r?\n?([^]*?)\r?\n?<\/pasted_cont
 const PASTED_CUT = /^\s*<pasted_content id="[^"\n]+">\s*/;
 export const HEARTBEAT_LABEL = "예약 작업이 보낸 글";
 
-/** 붙여넣은 글의 태그만 뺀다. 초안에 다시 넣을 때는 붙여넣은 글도 있어야 한다. */
-export function withoutPasteTags(text: string): string {
-  return text.replace(PASTED, (_, _id, pasted: string) => pasted);
+/** 붙여넣은 글이 있는 메시지를 초안에 다시 넣을 글이다. 붙여넣은 글은 태그만 빼고 그대로 둔다. 붙여넣은 글이 없으면 null 이다. */
+export function pastedDraft(text: string): string | null {
+  const words = text.replace(REQUEST, "");
+  const draft = words.replace(PASTED, (_, _id, pasted: string) => pasted);
+  return draft === words ? null : draft.trim();
 }
 
 /** 사람의 말과 함께 붙여넣은 글이다. 붙여넣은 글뿐이면 그것이 사람의 말이므로 없다. */
 export function pastedTexts(text: string): string[] {
-  return text.replace(PASTED, "").trim() ? [...text.matchAll(PASTED)].map(([, , pasted]) => pasted!) : [];
+  const words = text.replace(REQUEST, "");
+  return words.replace(PASTED, "").trim() ? [...words.matchAll(PASTED)].map(([, , pasted]) => pasted!) : [];
 }
 
 /** 사람이 쓴 말만 준다. 이 모양이 아닌 글은 그대로 준다. */
 export function requestText(text: string): string {
   const scheduled = HEARTBEAT.exec(text)?.[1];
   if (scheduled !== undefined) return `${HEARTBEAT_LABEL}\n${scheduled.trim()}`;
-  if (text.includes("<pasted_content id=")) return text.replace(PASTED, "").replace(PASTED_CUT, "").trim() || withoutPasteTags(text).trim();
-  return text.replace(REQUEST, "");
+  const words = text.replace(REQUEST, "");
+  if (!words.includes("<pasted_content id=")) return words;
+  return words.replace(PASTED, "").replace(PASTED_CUT, "").trim() || (pastedDraft(text) ?? words);
 }
 
 /** 앱이 글 앞에 적은 파일이다. */
