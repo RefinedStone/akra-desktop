@@ -160,3 +160,9 @@ export function approvalKey(requestId: JsonRpcId): string {
 /** 요청의 번호는 app-server 를 다시 켜면 처음부터 센다. 턴의 id 는 다시 쓰이지 않으므로, 앞 턴의 답이 새 물음에 나오지 않는다. */
 export const answerKey = ({ threadId, turnId, itemId, requestId, questions, elicitation }: PendingApproval) =>
   JSON.stringify([threadId, turnId, itemId, requestId, questions, elicitation]);
+
+/**
+ * 답하기 전에 다른 대화를 보러 갈 수 있다. 쓰던 답을 이 창의 메모리에만 둔다. 요청이 끝나거나 연결이 끊기면 지운다:
+ * 턴이 없는 MCP 요청은 app-server 를 다시 켠 뒤의 다른 요청과 열쇠가 같을 수 있다.
+ */
+export const keptAnswers = new Map<string, Readonly<Record<string, unknown>>>();

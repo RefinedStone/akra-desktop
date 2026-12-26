@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AkraBridge, ConnectionState } from "../src/shared/bridge";
 import type { ConfirmIssueAutomationModeRequest } from "../src/shared/issueConfirmation";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { elicitationFields, elicitationResponse, permissionsResponse, toPendingApproval, userInputResponse } from "../src/renderer/conversation/approvals";
+import { answerKey, elicitationFields, elicitationResponse, keptAnswers, permissionsResponse, toPendingApproval, userInputResponse } from "../src/renderer/conversation/approvals";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, groupThreadsByCwd, isAgentThreadSource, type SessionBridge } from "../src/renderer/session/desktopSession";
 import { type DesktopState, mergeWorkspaceFolders, remoteHostKey, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
@@ -918,8 +918,16 @@ describe("server requests other than command and file approvals (#2836)", () => 
     emit({ id: 7, method: "mcpServer/elicitation/request", params: { threadId: "t", turnId: null, serverName: "s", mode: "url", _meta: null, message: "Sign in", url: "https://example.invalid/sign-in", elicitationId: "e" } });
     await waitFor(() => (store.snapshot.pendingApprovals?.length ?? 0) === 1);
     expect(store.snapshot.pendingApprovals![0]!.elicitation).toMatchObject({ url: "https://example.invalid/sign-in", fields: null });
+    // 턴이 없는 요청은 app-server 를 다시 켠 뒤의 다른 요청과 번호와 내용이 같을 수 있다. 쓰던 답을 남기지 않는다.
+    const key = answerKey(store.snapshot.pendingApprovals![0]!);
+    keptAnswers.set(key, { page: "a" }).set("still open", {});
     emit({ method: "serverRequest/resolved", params: { threadId: "t", requestId: 7 } });
     await waitFor(() => (store.snapshot.pendingApprovals?.length ?? 0) === 0);
+    expect([...keptAnswers.keys()]).toEqual(["still open"]);
+    session.stop();
+    expect(keptAnswers.size).toBe(0);
+    session.start();
+    bridge.ready();
 
     emit({ id: 8, method: "item/tool/call", params: { threadId: "t" } });
     await waitFor(() => notices.length === 1);

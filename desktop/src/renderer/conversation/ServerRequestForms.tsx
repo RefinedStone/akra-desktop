@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSystemPath";
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
-import { type ElicitationField, type ElicitationRequest, elicitationResponse, userInputResponse } from "./approvals";
+import { type ElicitationField, type ElicitationRequest, elicitationResponse, keptAnswers, userInputResponse } from "./approvals";
 import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
 
 function permissionPath(path: FileSystemPath): string {
@@ -39,15 +39,14 @@ export function PermissionsDetail({ permissions }: { permissions: RequestPermiss
 const OTHER = "\u0000other";
 
 type Answers<T> = Readonly<Record<string, T>>;
-/** 답을 쓰기 전에 다른 대화를 보러 갈 수 있다. 쓰던 답을 이 창의 메모리에만 두고, 답하면 지운다. 비밀 답은 두지 않는다. */
-const kept = new Map<string, Answers<unknown>>();
 
+/** 화면을 떠났다 와도 쓰던 답이 남는다. 비밀 답은 두지 않는다. */
 function useKeptAnswers<T>(requestKey: string, initial: Answers<T>, secrets: readonly string[] = []) {
-  const [answers, setAnswers] = useState<Answers<T>>(() => ({ ...initial, ...kept.get(requestKey) as Answers<T> | undefined }));
+  const [answers, setAnswers] = useState<Answers<T>>(() => ({ ...initial, ...keptAnswers.get(requestKey) as Answers<T> | undefined }));
   useEffect(() => {
-    kept.set(requestKey, Object.fromEntries(Object.entries(answers).filter(([name]) => !secrets.includes(name))));
+    keptAnswers.set(requestKey, Object.fromEntries(Object.entries(answers).filter(([name]) => !secrets.includes(name))));
   }, [answers]); // 답이 바뀔 때만 둔다.
-  return [answers, setAnswers, () => { kept.delete(requestKey); }] as const;
+  return [answers, setAnswers, () => { keptAnswers.delete(requestKey); }] as const;
 }
 
 function QuestionInput({ question, value, onChange }: {
