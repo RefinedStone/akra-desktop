@@ -158,16 +158,29 @@ impl ClaudeRecords {
 
     /// 이 세션을 연 다른 Claude Code 의 pid 이다. 두 프로세스가 한 세션에 쓰면 기록이 갈라진다.
     pub(super) fn open_elsewhere(&self, session_id: &str) -> Option<u32> {
+        self.open_sessions()
+            .find(|(_, session)| session["sessionId"] == session_id)
+            .map(|(pid, _)| pid)
+    }
+
+    /// 터미널의 Claude Code 가 연 세션이다. `claude -p` 는 뺀다: Akra 의 작업자와 이 host 의 턴도 그렇다.
+    pub(super) fn terminals(&self) -> impl Iterator<Item = Value> + use<> {
+        self.open_sessions()
+            .map(|(_, session)| session)
+            .filter(|session| !session["entrypoint"].as_str().is_some_and(is_automated))
+    }
+
+    /// Claude Code 는 프로세스마다 `sessions/<pid>.json` 을 쓰고, 끝날 때 지운다.
+    fn open_sessions(&self) -> impl Iterator<Item = (u32, Value)> + use<> {
         entries(&self.config_dir.join("sessions"))
             .filter(|path| {
                 path.extension()
                     .is_some_and(|extension| extension == "json")
             })
             .filter_map(|path| serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok())
-            .filter(|session| session["sessionId"] == session_id)
-            .filter_map(|session| u32::try_from(session["pid"].as_u64()?).ok())
+            .filter_map(|session| Some((u32::try_from(session["pid"].as_u64()?).ok()?, session)))
             // shortcut: pid 만 본다. 남은 파일의 pid 를 다른 프로세스가 다시 쓰면 잘못 막는다. 그때는 시작 시각도 비교한다.
-            .find(|pid| crate::process_liveness::process_is_alive(*pid).unwrap_or(false))
+            .filter(|(pid, _)| crate::process_liveness::process_is_alive(*pid).unwrap_or(false))
     }
 }
 

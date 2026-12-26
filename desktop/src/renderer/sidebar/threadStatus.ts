@@ -3,7 +3,7 @@ import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/
 
 export type ThreadMark = "approval" | "question" | "running" | "failed" | "unread" | "idle";
 
-export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & Partial<Pick<DesktopState, "askThreadIds" | "questionIds">>;
+export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & Partial<Pick<DesktopState, "askThreadIds" | "questionIds" | "terminals">>;
 
 /** 모델이 물었고 아직 답하지 않았다. */
 export function asksPerson(threadId: string, source: ThreadMarkSource): boolean {
@@ -15,6 +15,8 @@ export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): T
   if (source.pendingApprovals.some((approval) => approval.threadId === thread.id)) return "approval";
   if (asksPerson(thread.id, source)) return "question";
   if (source.activeThreadIds.includes(thread.id)) return "running";
+  const terminal = source.terminals?.[thread.id];
+  if (terminal && terminal !== "open") return terminal;
   if (thread.failed) return "failed";
   if (source.unreadThreadIds.includes(thread.id)) return "unread";
   return "idle";

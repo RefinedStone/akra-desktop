@@ -64,6 +64,7 @@ import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
+import { type TerminalState, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
@@ -196,8 +197,18 @@ function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): Deskto
       (error: unknown) => { toast(errorText(error)); setAsking(false); }); }}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
 }
 
+const TERMINAL_NOTE: Record<TerminalState, string> = {
+  running: "터미널의 Claude Code 가 이 대화에서 일하고 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
+  approval: "터미널의 Claude Code 가 승인을 기다립니다. 그 터미널에서 답하세요.",
+  question: "터미널의 Claude Code 가 답을 기다립니다. 그 터미널에서 답하세요.",
+  open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
+};
+
+const useOpenTerminal = () => useConversationStore((state) => state.openThreadId ? state.terminals[state.openThreadId] : undefined);
+
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
   const cwd = useConversationStore(openThreadCwd);
+  const terminal = useOpenTerminal();
   if (host === CLAUDE_HOST) return (
     <div className="banner claude-banner" data-testid="remote-banner" data-remote-writes="limited">
       <strong>Claude Code</strong>
@@ -209,7 +220,7 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
         </>}
       </PopButton>
       {cwd && <code title={cwd} data-testid="remote-source">{cwd}</code>}
-      {cwd && <ClaudeTerminalButton cwd={cwd} session={session} />}
+      {cwd && !terminal && <ClaudeTerminalButton cwd={cwd} session={session} />}
     </div>
   );
   if (host === CHATGPT_POC_HOST) return (
@@ -275,7 +286,9 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
   const execution = useConversationStore((state) => state.transcript?.execution);
+  const terminal = useOpenTerminal();
   const approvals = <>
+    {terminal && <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}</p>}
     <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
       onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
     {execution && <p className="muted poc-execution" data-testid="composer-execution">{executionText(execution)}</p>}
@@ -590,6 +603,8 @@ export function App() {
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   const claudeThreads = remoteHostStore(CLAUDE_HOST)((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
+  const claudeConnected = claudeThreads !== null;
+  useEffect(() => claudeConnected ? watchClaudeTerminals(remoteHostStore(CLAUDE_HOST), () => remoteSessions.current.get(CLAUDE_HOST)) : undefined, [claudeConnected]);
   useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []]),
     [activeThreads, claudeThreads]);
   useAttentionSignals();

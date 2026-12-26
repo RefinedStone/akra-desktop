@@ -22,6 +22,8 @@ const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
   idle: { group: "rest", reason: "최근 스레드" },
 };
 
+const IN_TERMINAL: Partial<Record<ThreadMark, string>> = { approval: "터미널에서 승인 대기", question: "터미널에서 답변 대기", running: "터미널에서 작업 중" };
+
 /** 이어서 할 순서이다: 내 차례, 읽을 것, 작업 중, 나머지. 묶음 안에서는 최근 것이 앞이다. */
 export function resumeOrder<Row extends AttentionThread>(rows: readonly Row[]): Row[] {
   return ATTENTION_GROUPS.flatMap((group) => rows.filter((row) => row.group === group.id));
@@ -53,6 +55,7 @@ export function attentionThreads(
       }
     }
     if (reason) return { thread, mark, group: "mine", reason };
+    if (marks.terminals?.[thread.id] === mark) return { thread, mark, ...fallback, reason: IN_TERMINAL[mark]! };
     const recap = mark === "idle" || mark === "unread" ? thread.recap : undefined;
     return { thread, mark, ...fallback, ...(recap ? { reason: recap } : {}) };
   });
