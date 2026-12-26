@@ -23,8 +23,8 @@ export function withoutSetup(script: string): string {
 }
 
 const POWERSHELL_TEXT = /^@(['"])[^\S\n]*\n([\s\S]*?)\n\1@[^\S\n]*\|[^\S\n]*(?:&[^\S\n]*)?([^\n;]+)/;
-const SHELL_TEXT = /^([^\n]*?)<<-?[^\S\n]*(['"]?)\w+\2[^\n]*\n([\s\S]*)/;
-const WRITES_FILE = /^(?:Set-Content|Add-Content|Out-File|Tee-Object|tee|cat)\b|>/i;
+const SHELL_TEXT = /^([^\n]*?)(?<!<)<<(?!<)-?[^\S\n]*(['"]?)\w+\2([^\n]*)\n([\s\S]*)/;
+const WRITES_FILE = /^(?:Set-Content|Add-Content|Out-File|Tee-Object|tee|cat)\b/i;
 // 스크립트의 머리말이다: 가져오기, 경로나 글 하나를 담는 변수.
 const PREAMBLE = /^(?:#!.*|(?:import|from)\s[^;]*(?:;|$)|(?:const|let|var)\s[^;]*\brequire\([^;]*(?:;|$)|["']use strict["'];?|set -\S+(?:;|$)|sys\.(?:path|std\w+)\.[^;]*(?:;|$)|(?:const\s+)?\w+\s*=\s*(?:[\w.]+\(\s*)?r?(?:'[^']*'|"[^"]*")\s*\)?\s*(?:;|$))\s*/;
 const PYTHON_BLOCK = /^(?:def|async def|class)\s/;
@@ -48,19 +48,22 @@ function withoutPreamble(body: string): string {
 /** 글을 넘겨받아 실행하는 명령이다. 앞에는 넘기는 글의 표시만 있어서, 실행하는 것과 글의 첫 할 일을 보인다. */
 function handedText(script: string): string {
   const [, , powershellBody, powershellTarget] = POWERSHELL_TEXT.exec(script) ?? [];
-  const [, shellTarget, , shellBody] = SHELL_TEXT.exec(script) ?? [];
-  const target = (powershellTarget ?? shellTarget)?.trim();
+  // 파일의 이름은 표시의 앞에도 뒤에도 올 수 있다: `cat > a <<EOF`, `cat <<EOF > a`.
+  const [, before, , after = "", shellBody] = SHELL_TEXT.exec(script) ?? [];
+  const target = (powershellTarget ?? (before === undefined ? undefined : `${before.trim()} ${after.trim()}`))?.trim();
   if (!target) return script;
   if (WRITES_FILE.test(target)) return target;
   return `${target.split(/\s+-/)[0] ?? target} · ${withoutPreamble(powershellBody ?? shellBody ?? "")}`;
 }
 
-const WINDOWS_PATH = /(["'])([A-Za-z]:[\\/][^"'\n]*)\1|(?<![A-Za-z])[A-Za-z]:[\\/][^\s"';|,)]+/g;
+// 경로가 시작하는 곳이다. 주소(`https://host/srv`)나 다른 경로의 가운데는 아니다.
+const PATH_START = R`(?<![^\s"'=(<>,;])`;
+const WINDOWS_PATH = new RegExp(R`(["'])([A-Za-z]:[\\/][^"'\n]*)\1|${PATH_START}[A-Za-z]:[\\/][^\s"';|,)]+`, "g");
 
 /** 긴 절대 경로는 줄을 모두 쓴다. 작업 폴더 안이면 그 뒤만, 밖이면 끝의 두 칸만 쓴다. */
 function shortenPaths(text: string, cwd: string): string {
   const base = cwd.replace(/[\\/]+$/, "");
-  if (base.startsWith("/")) return base.length > 1 ? text.replaceAll(`${base}/`, "") : text;
+  if (base.startsWith("/")) return text.replace(new RegExp(`${PATH_START}${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?=[^\\s"'])`, "g"), "");
   return text.replace(WINDOWS_PATH, (whole, quote: string | undefined, quoted: string | undefined) => {
     const path = quoted ?? whole;
     const same = path.toLowerCase().replaceAll("\\", "/").startsWith(`${base.toLowerCase().replaceAll("\\", "/")}/`);
