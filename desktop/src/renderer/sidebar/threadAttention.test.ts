@@ -8,7 +8,7 @@ it("says the recap of Claude where nothing else is to say", () => {
   const marks = { activeThreadIds: [] as string[], unreadThreadIds: [] as string[], pendingApprovals: [], questions: [] };
   const reason = (change: object, source: object = {}) => attentionThreads([{ cwd: "/work", threads: [{ ...thread, ...change }] }] as never, { ...marks, ...source } as never, [])[0]!.reason;
   expect(reason({})).toBe("Two files are done");
-  expect(reason({ recap: undefined })).toBe("최근 스레드");
+  expect(reason({ recap: undefined })).toBe("");
   expect(reason({ failed: true })).toBe("턴 실패");
   expect(reason({}, { activeThreadIds: ["a"] })).toBe("작업 진행 중");
 });
