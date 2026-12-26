@@ -76,11 +76,15 @@ export function parsePullRequest(output: string): GitPullRequest | null {
   };
 }
 
-const pullRequestCache = new Map<string, { at: number; pullRequest: GitPullRequest | null }>();
+const pullRequestCache = new Map<string, { at: number; read: number; pullRequest: GitPullRequest | null }>();
+/** 읽기를 시작한 차례이다. 먼저 시작해서 늦게 끝난 답과, 저장한 것을 지우기 전에 시작한 답은 저장하지 않는다. */
+let pullRequestReads = 0;
+let clearedReads = 0;
 const pullRequestKey = (repository: string, branch: string): string => `${repository}\n${branch}`;
 
 /** 저장한 PR 을 지운다. PR 을 만들거나 바꾼 뒤에 부른다. */
 export function clearPullRequestCache(): void {
+  clearedReads = pullRequestReads;
   pullRequestCache.clear();
 }
 
@@ -94,8 +98,9 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
   if (!fresh && cached && Date.now() - cached.at < PULL_REQUEST_CACHE_MS) {
     return cached.pullRequest;
   }
+  const read = ++pullRequestReads;
   const pullRequest = parsePullRequest(await run(["pr", "list", "--repo", repository, `--head=${branch}`, "--state", "all", "--limit", "5", "--json", PULL_REQUEST_FIELDS]));
-  pullRequestCache.set(key, { at: Date.now(), pullRequest });
+  if (read > Math.max(clearedReads, pullRequestCache.get(key)?.read ?? 0)) pullRequestCache.set(key, { at: Date.now(), read, pullRequest });
   return pullRequest;
 }
 
