@@ -46,6 +46,8 @@ pub(super) struct HostState {
     next_connection: ConnectionId,
     connections: HashMap<ConnectionId, UnboundedSender<String>>,
     subscribers: HashMap<String, HashSet<ConnectionId>>,
+    /// 접속마다 마지막으로 찾은 요청의 id 이다.
+    searches: HashMap<ConnectionId, Value>,
     /// thread id 마다 하나이다. 한 세션에 두 프로세스가 쓰면 Claude 의 기록이 어긋난다.
     running: HashMap<String, RunningTurn>,
     approvals: Vec<PendingApproval>,
@@ -131,6 +133,7 @@ impl HostState {
             next_connection: 0,
             connections: HashMap::new(),
             subscribers: HashMap::new(),
+            searches: HashMap::new(),
             running: HashMap::new(),
             approvals: Vec::new(),
             allowed: HashSet::new(),
@@ -146,6 +149,7 @@ impl HostState {
 
     pub(super) fn disconnect(&mut self, connection: ConnectionId) {
         self.connections.remove(&connection);
+        self.searches.remove(&connection);
         for subscribers in self.subscribers.values_mut() {
             subscribers.remove(&connection);
         }
@@ -175,6 +179,7 @@ impl HostState {
             && let Some(search) = self.search(&message["params"])
         {
             let id = id.clone();
+            self.searches.insert(connection, id.clone());
             return Some(Pending::Search {
                 connection,
                 id,
@@ -216,9 +221,17 @@ impl HostState {
         Search::new(params, recorded.collect())
     }
 
-    pub(super) fn answer(&self, connection: ConnectionId, id: &Value, result: Value) {
-        let response = json!({ "jsonrpc": "2.0", "id": id, "result": result });
-        self.send(connection, response.to_string());
+    /// 같은 접속이 다시 찾거나 끊기면 앞의 검색은 필요 없다.
+    pub(super) fn wants_search(&self, connection: ConnectionId, id: &Value) -> bool {
+        self.searches.get(&connection) == Some(id)
+    }
+
+    pub(super) fn answer_search(&self, connection: ConnectionId, id: &Value, found: Option<Value>) {
+        let response = match found {
+            Some(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+            None => error_response(id, &invalid("replaced by a newer search")),
+        };
+        self.send(connection, response);
     }
 
     fn dispatch(

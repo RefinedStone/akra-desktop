@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { matchRanges } from "../conversation/find";
@@ -106,44 +106,49 @@ const SEARCH_DELAY_MS = 250;
 
 /** 켜 둔 Claude Code 의 대화이다. */
 export interface ClaudeSearch { search(term: string): Promise<ThreadSearchResult[]>; open(threadId: string): void }
-type Hit = ThreadSearchResult & { claude: boolean };
-interface Found { hits: readonly Hit[]; /** 답하지 않은 쪽을 말하는 글이다. */ missed: string | null }
-const NOTHING: Found = { hits: [], missed: null };
+/** `claude` 가 null 이면 Codex 의 대화이다. */
+type Hit = ThreadSearchResult & { claude: ClaudeSearch | null };
+type SearchText = (term: string) => Promise<ThreadSearchResult[]>;
+const NO_HITS: ThreadSearchResult[] = [];
 
-/** 입력을 멈추면 두 앱의 대화 내용에서 찾는다. */
-function useConversationSearch(term: string, clientVersion: string, claude: ClaudeSearch | null): Found & { searching: boolean } {
-  const [answer, setAnswer] = useState<Found & { term: string }>({ term: "", ...NOTHING });
+/** 입력을 멈추면 한쪽에서 찾는다. undefined 는 찾는 중이고 null 은 답하지 않은 것이다. */
+function useSearchAnswer(wanted: string, search: SearchText | undefined): ThreadSearchResult[] | null | undefined {
+  const [answer, setAnswer] = useState<{ wanted: string; search: SearchText; hits: ThreadSearchResult[] | null } | null>(null);
+  useEffect(() => {
+    if (!wanted || !search) return;
+    let current = true;
+    const show = (hits: ThreadSearchResult[] | null) => { if (current) setAnswer({ wanted, search, hits }); };
+    const timer = window.setTimeout(() => { search(wanted).then(show, () => show(null)); }, SEARCH_DELAY_MS);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [wanted, search]);
+  if (!wanted || !search) return NO_HITS;
+  return answer?.wanted === wanted && answer.search === search ? answer.hits : undefined;
+}
+
+/** 두 앱의 대화 내용에서 찾는다. 한쪽이 늦어도 다른 쪽의 결과는 보인다. */
+function useConversationSearch(term: string, clientVersion: string, claude: ClaudeSearch | null) {
   const wanted = term.length >= SEARCH_MIN_LENGTH ? term : "";
   // 처음 찾을 때 접속을 열고, 명령 창을 닫을 때 닫는다.
   const connection = useRef<ConversationSearch | null>(null);
   useEffect(() => () => { connection.current?.close(); connection.current = null; }, []);
-  useEffect(() => {
-    if (!wanted) return;
-    let current = true;
-    const timer = window.setTimeout(() => {
-      connection.current ??= openConversationSearch(window.akra.remote, clientVersion);
-      void Promise.allSettled([connection.current.search(wanted), claude?.search(wanted) ?? []]).then(([codex, others]) => {
-        if (!current) return;
-        const hits = [codex, others].flatMap((side) => side.status === "fulfilled" ? side.value.map((hit) => ({ ...hit, claude: side === others })) : []);
-        const failed = [codex, others].map(({ status }) => status === "rejected");
-        const missed = failed[0] && (failed[1] || !claude) ? "대화 내용은 찾지 못했습니다. 이름과 명령만 찾았습니다."
-          : failed.some(Boolean) ? `${failed[0] ? "Codex" : "Claude Code"} 대화의 내용은 찾지 못했습니다.` : null;
-        setAnswer({ term: wanted, hits: hits.sort((left, right) => right.thread.updatedAt - left.thread.updatedAt), missed });
-      });
-    }, SEARCH_DELAY_MS);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [wanted, clientVersion, claude]);
-  if (!wanted) return { searching: false, ...NOTHING };
-  return answer.term === wanted ? { ...answer, searching: false } : { searching: true, ...NOTHING };
+  const searchCodex = useCallback<SearchText>((text) => (connection.current ??= openConversationSearch(window.akra.remote, clientVersion)).search(text), [clientVersion]);
+  const codex = useSearchAnswer(wanted, searchCodex);
+  const others = useSearchAnswer(wanted, claude?.search);
+  const hits = useMemo(() => [...(codex ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude: null })), ...(others ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude }))]
+    .sort((left, right) => right.thread.updatedAt - left.thread.updatedAt), [codex, others, claude]);
+  /** 답하지 않은 쪽을 말하는 글이다. */
+  const missed = codex === null && (others === null || !claude) ? "대화 내용은 찾지 못했습니다. 이름과 명령만 찾았습니다."
+    : codex === null || others === null ? `${codex === null ? "Codex" : "Claude Code"} 대화의 내용은 찾지 못했습니다.` : null;
+  return { searching: codex === undefined || others === undefined, hits, missed };
 }
 
 /** 대화 내용에서 찾은 스레드 한 줄이다. 누르면 그 대화를 열고 찾은 자리로 간다. */
-function searchEntry({ thread, snippet, claude }: Hit, term: string, onOpenThread: (id: string) => void, openClaude: ((id: string) => void) | undefined): PaletteEntry {
+function searchEntry({ thread, snippet, claude }: Hit, term: string, onOpenThread: (id: string) => void): PaletteEntry {
   const folders = groupThreadsByCwd([thread]);
   return {
     id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), snippet,
     run: () => {
-      if (claude) openClaude?.(thread.id);
+      if (claude) claude.open(thread.id);
       else {
         // 오래된 대화는 사이드바의 목록에 없을 수 있다.
         useDesktopStore.getState().mergeFolders(folders);
@@ -209,9 +214,12 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
   // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
-  const found = useMemo(() => hits.filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread, claude?.open)), [hits, named, term, onOpenThread, claude]);
+  const found = useMemo(() => hits.filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
   const entries = [...named, ...found];
   const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
+  // 늦게 온 쪽의 결과가 위에 들어와도 고른 줄은 그대로이다. 바뀌면 Enter 가 다른 대화를 연다.
+  const firstId = entries[0]?.id ?? null;
+  useEffect(() => { if (chosen === null) setChosen(firstId); }, [chosen, firstId]);
   const close = () => useUiStore.setState({ overlay: null });
   const run = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
