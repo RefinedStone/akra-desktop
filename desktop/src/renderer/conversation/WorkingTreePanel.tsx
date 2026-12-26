@@ -16,13 +16,15 @@ import { showsLocalConversation, useLocalStore } from "../session/localConversat
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
-import { canCommitHere, CommitForm, useCommitRunning } from "./CommitForm";
+import { CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
 import { appendText } from "./quote";
 import type { ThreadVerification } from "./threadVerification";
+import { isConflictStatus } from "../../shared/gitChange";
+import { NewBranch } from "./NewBranch";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
@@ -394,18 +396,21 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const progress = deliveryProgress(tree);
   const next = progress?.next;
   const unreviewed = files?.find(file => !file.directory && !tree.review.reviewed.has(file.path));
-  const focusPublish = (kind: "commit" | "push" | "pr" | "receive") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
+  const focusPublish = (kind: "branch" | "commit" | "push" | "pr" | "receive") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
+  const conflicted = files?.some(file => isConflictStatus(file.status)) ?? false;
   const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   let nextAction = null;
-  if (next?.id === "review" && unreviewed) {
+  if (conflicted) {
+    nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>충돌을 정리할 터미널 열기</button>;
+  } else if (next?.id === "review" && unreviewed) {
     nextAction = <button type="button" className="button"
       onClick={() => openAkraReference({ kind: "review", path: unreviewed.path }, "user", useUiStore.getState().reviewFolder)}>안 본 파일 열기</button>;
+  } else if (next?.id === "branch") {
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("branch")}>새 브랜치 이름으로 이동</button>;
   } else if (next?.id === "commit") {
-    nextAction = result?.ok && canCommitHere(result)
-      ? <button type="button" className="button" disabled={busy} onClick={() => focusPublish("commit")}>커밋 메시지로 이동</button>
-      : <button type="button" className="button" onClick={() => openTerminal(cwd)}>커밋할 터미널 열기</button>;
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("commit")}>커밋 메시지로 이동</button>;
   } else if (next?.id === "push" && progress?.pushAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
@@ -461,6 +466,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       {panel.phase === "loaded" && files && files.length > 0 && (
         <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
+      )}
+      {progress?.needsBranch && !conflicted && tree.branch.phase === "loaded" && tree.branch.summary.ok && (
+        <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={{ busy, setBusy }} onMoved={() => { tree.refresh(); focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />

@@ -17,7 +17,7 @@ const change = (cwd: string, next: Partial<Draft>) => useDrafts.setState((all) =
 export const useCommitRunning = (cwd: string | null): boolean => useDrafts((all) => cwd !== null && all[cwd]?.running === true);
 
 /** 충돌이 남았거나 브랜치가 없으면 터미널에서 먼저 정리해야 한다. */
-export function canCommitHere({ branch, files }: Loaded): boolean {
+function canCommitHere({ branch, files }: Loaded): boolean {
   return branch !== null && !files.some((file) => isConflictStatus(file.status));
 }
 

@@ -540,6 +540,10 @@
   gap: var(--space-1-half);
 }
 
+.publish-buttons input {
+  flex: 1;
+}
+
 .publish-form {
   margin-top: var(--space-2);
 }

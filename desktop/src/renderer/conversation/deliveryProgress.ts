@@ -1,7 +1,8 @@
+import { isConflictStatus } from "../../shared/gitChange";
 import { canCreatePullRequest, canPush } from "./branchPublish";
 import type { WorkingTree } from "./WorkingTreePanel";
 
-const LABELS = { review: "검토", commit: "커밋", push: "push", pr: "PR", checks: "CI", merge: "병합" } as const;
+const LABELS = { review: "검토", branch: "브랜치", commit: "커밋", push: "push", pr: "PR", checks: "CI", merge: "병합" } as const;
 type DeliveryStepId = keyof typeof LABELS;
 type Step = { readonly id: DeliveryStepId; readonly label: string; readonly state: "done" | "active" | "blocked" | "todo" };
 
@@ -17,6 +18,10 @@ export function deliveryProgress(tree: WorkingTree) {
   const merged = currentPr?.state === "MERGED" && sameHead && !dirty && !pushAvailable;
   const pr = currentPr?.state === "OPEN" || merged ? currentPr : null;
   if (!dirty && !summary?.commits.length && !pr) return null;
+  // PR 을 받는 브랜치에서 할 일이 없으면 전달할 것도 없다. 그 브랜치를 다른 곳에 올리는 일은 사용자가 시작한다.
+  if (summary?.landing && !dirty && !pushAvailable) return null;
+  // PR 은 다른 브랜치에서 온다. 커밋하기 전에 옮기면 떠난 브랜치를 고칠 일이 없다.
+  const needsBranch = summary !== null && (summary.branch === null || summary.landing === true);
 
   const count = files.filter(file => !file.directory).length;
   const reviewed = tree.review.reviewed.size;
@@ -29,24 +34,27 @@ export function deliveryProgress(tree: WorkingTree) {
   const receiveFirst = conflict && !sameHead && !!ahead && (ahead.kind === "unfetched" || ahead.dropped === 0);
   const done: Record<DeliveryStepId, boolean> = {
     review: !truncated && reviewed === count,
+    branch: !needsBranch,
     commit: !dirty,
     push: merged || pushed,
     pr: Boolean(pr),
     checks: merged || checks === "SUCCESS",
     merge: merged,
   };
-  const ids = (Object.keys(LABELS) as DeliveryStepId[]).filter(id => id !== "checks" || !(sameHead && pr?.withoutChecks));
+  const ids = (Object.keys(LABELS) as DeliveryStepId[]).filter(id => id === "branch" ? needsBranch : id !== "checks" || !(sameHead && pr?.withoutChecks));
   // 충돌하기 전의 검사는 지금 할 일이 아니다. 충돌을 고치는 중에도 그렇다.
   const failed = !merged && checks === "FAILURE" && !pr?.conflict;
-  const nextId = conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);
+  // 합치다가 멈췄다. 충돌한 파일은 본 것으로 표시할 수 없으므로 검토를 기다리면 끝나지 않는다.
+  const unmerged = files.some(file => isConflictStatus(file.status));
+  const nextId = unmerged ? "commit" : conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);
   const steps = ids.map((id): Step => ({
     id,
     label: id === "review" && count > 0 ? `검토 ${reviewed}/${count}${truncated ? "+" : ""}` :
-      id === "pr" && pr ? `PR #${pr.number}` : id === "checks" && failed ? "CI 실패" : id === "merge" && conflict ? "충돌" : LABELS[id],
-    state: done[id] ? "done" : id !== nextId ? "todo" : conflict || failed ? "blocked" : "active",
+      id === "pr" && pr ? `PR #${pr.number}` : id === "checks" && failed ? "CI 실패" : (id === "merge" && conflict) || (id === "commit" && unmerged) ? "충돌" : LABELS[id],
+    state: done[id] ? "done" : id !== nextId ? "todo" : unmerged || conflict || failed ? "blocked" : "active",
   }));
   return {
-    steps, next: steps.find(step => step.id === nextId), pr, sameHead, receiveFirst, pushAvailable: pushAvailable && !summary?.remoteAhead,
+    steps, next: steps.find(step => step.id === nextId), pr, sameHead, receiveFirst, needsBranch, pushAvailable: pushAvailable && !summary?.remoteAhead,
     prAvailable: Boolean(summary && canCreatePullRequest(summary)),
   };
 }
