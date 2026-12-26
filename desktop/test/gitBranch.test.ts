@@ -140,6 +140,34 @@ describe("branch summary in a real repository", () => {
       pullRequest: { number: 7, checks: "FAILURE" }, pullRequestError: "offline" });
   });
 
+  it("remembers the PR of the read that started last, and nothing that started before the PR changed", async () => {
+    git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
+    const answers: Array<(conclusion: string) => void> = [];
+    const slow: GhRunner = () => new Promise((resolve) => answers.push((conclusion) => resolve(JSON.stringify([
+      { number: 7, url: "https://github.com/sample/widgets/pull/7", state: "OPEN", baseRefName: "main", statusCheckRollup: [{ status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion }] }]))));
+    const started = async (count: number) => { while (answers.length < count) await new Promise((resolve) => setTimeout(resolve, 5)); };
+    const checks = async () => {
+      const summary = await readBranchSummary(root, true, async () => { throw new Error("offline"); });
+      return summary.ok && summary.pullRequest?.checks;
+    };
+    const first = readBranchSummary(root, true, slow);
+    await started(1);
+    const second = readBranchSummary(root, true, slow);
+    await started(2);
+    answers[1]!("SUCCESS");
+    await second;
+    answers[0]!("");
+    await first;
+    expect(await checks()).toBe("SUCCESS");
+
+    const before = readBranchSummary(root, true, slow);
+    await started(3);
+    clearPullRequestCache();
+    answers[2]!("SUCCESS");
+    await before;
+    expect(await checks()).toBeUndefined();
+  });
+
   it("reads local Git history without running gh for a configured GitHub remote", async () => {
     git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
     let calls = 0;
