@@ -78,7 +78,6 @@ try {
   console.log("PASS the start screen reads the folder again after a turn elsewhere in the repository");
   await choose(repository);
   const line = page.getByTestId("remote-fetch");
-  assert.equal(await line.count(), 0, "a conversation in the folder itself has no base branch");
   await page.getByLabel("작업 위치").selectOption("isolated");
   await line.filter({ hasText: "origin 의 브랜치는 8일 전에 가져온 상태입니다." }).waitFor();
 
@@ -120,6 +119,42 @@ try {
   assert.deepEqual(prepared, [second], "the isolated space starts from the commit that was just fetched");
   assert.notEqual(git(repository, "rev-parse", "HEAD"), second, "the local branch does not move");
   console.log("PASS an isolated space starts from the commit that was just fetched");
+
+  // 기존 폴더에서 시작하면 그 폴더의 브랜치에 받기까지 한다.
+  await page.getByRole("button", { name: "새 스레드로 돌아가기" }).click();
+  await page.getByLabel("작업 위치").selectOption("existing");
+  const receive = line.getByRole("button", { name: "최신 커밋 받기" });
+  await state.getByText("main · 원격에 새 커밋 1개", { exact: true }).waitFor();
+  const release = () => app.evaluate(async () => { while (!globalThis.releaseFetch) await new Promise((next) => setTimeout(next, 20)); globalThis.releaseFetch(); globalThis.releaseFetch = null; });
+  const click = async () => { await receive.click(); await release(); };
+  await app.evaluate(() => { globalThis.releaseFetch = null; });
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "listed", status: { type: "active", activeFlags: [] } });
+  await running.waitFor();
+  await click();
+  await line.getByRole("alert").filter({ hasText: "이 폴더에서 턴이 돌고 있습니다." }).waitFor();
+  assert.notEqual(git(repository, "rev-parse", "HEAD"), second, "an agent works in the folder");
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "listed", status: { type: "idle" } });
+  await running.waitFor({ state: "detached" });
+  if (process.env.SHOT) await writeFile(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  await receive.click();
+  await page.getByTestId("composer-send").click();
+  await page.getByText("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.").waitFor();
+  assert(!gateway.receivedMethods.includes("thread/start"));
+  await release();
+  await page.getByText("main 브랜치에 새 커밋 1개를 받았습니다.", { exact: true }).waitFor();
+  await state.getByText("main", { exact: true }).waitFor();
+  assert.equal(git(repository, "rev-parse", "HEAD"), second);
+  assert.equal(await line.getByRole("alert").count(), 0);
+  await click();
+  await page.getByText("main 브랜치는 이미 최신입니다.", { exact: true }).waitFor();
+  git(repository, "commit", "-q", "--allow-empty", "-m", "mine");
+  git(other, "commit", "-q", "--allow-empty", "-m", "third");
+  git(other, "push", "-q", "origin", "main");
+  const mine = git(repository, "rev-parse", "HEAD");
+  await click();
+  await line.getByRole("alert").filter({ hasText: "main 에 이 PC 에만 있는 커밋이 있습니다." }).waitFor();
+  assert.equal(git(repository, "rev-parse", "HEAD"), mine);
+  console.log("PASS a conversation in the folder itself starts from the newest commit");
 } finally {
   await app?.close();
   await gateway.close();
