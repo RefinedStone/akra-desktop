@@ -25,8 +25,8 @@ const MIN_WIDTH = 480;
 const MIN_HEIGHT = 320;
 /** 창의 이만큼이 화면 안에 있어야 사용자가 창을 잡아 옮길 수 있다. */
 const MIN_VISIBLE_PX = 80;
-/** Windows 가 화면 끝에 붙인 창은 보이지 않는 테두리만큼 화면을 넘는다. 이만큼 넘는 창은 옮기지 않는다. */
-const EDGE_PX = 16;
+/** 창의 이만큼이 보이면 옮기지 않는다. Windows 가 화면 끝에 붙인 창은 보이지 않는 테두리만큼 화면을 넘는다. */
+const MOSTLY_VISIBLE = 0.97;
 
 function parseBounds(input: unknown): WindowBounds | null {
   const raw = (input ?? {}) as Record<string, unknown>;
@@ -55,11 +55,9 @@ export function visibleBounds(bounds: WindowBounds | null, workAreas: readonly W
     return width >= MIN_VISIBLE_PX && top;
   });
   if (!visible) return null;
-  const right = bounds.x + bounds.width - EDGE_PX;
-  const bottom = bounds.y + bounds.height - EDGE_PX;
-  // 네 모서리가 모두 화면 안이면 두 화면에 걸친 창도 그대로 둔다.
-  const corners = [bounds.x + EDGE_PX, right].flatMap((x) => [[x, bounds.y], [x, bottom]] as const);
-  if (corners.every(([x, y]) => workAreas.some((area) => overlap({ x, y, width: 1, height: 1 }, area) > 0))) return bounds;
+  // 화면끼리는 겹치지 않으므로 더하면 여러 화면에 걸친 창의 보이는 넓이이다.
+  const shown = workAreas.reduce((sum, area) => sum + overlap(bounds, area), 0);
+  if (shown >= bounds.width * bounds.height * MOSTLY_VISIBLE) return bounds;
   const area = workAreas.reduce((best, next) => (overlap(bounds, next) > overlap(bounds, best) ? next : best));
   const width = Math.min(bounds.width, area.width);
   const height = Math.min(bounds.height, area.height);
