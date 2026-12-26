@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 import { useDesktopStore, type WorkspaceFolder } from "../session/desktopStore";
 import { useGoalFeed } from "../session/goalFeed";
-import { useThreadMarks } from "../sidebar/threadMarks";
+import { currentPcThreads, usePcThreads } from "../sidebar/pcThreads";
 import type { GatewayRequest } from "../work/notionHub";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { isAttentionPreferenceEvent, readAttentionPreference } from "./attentionPreferences";
@@ -151,15 +151,14 @@ export function currentFleet(): { rows: FleetRow[]; complete: boolean } {
   const { reads, reading } = useFleetFeed.getState();
   const repositories = readRepositories(state.kernel.workspace, state.folders, reads);
   return {
-    rows: fleetDemands({ folders: state.folders, marks: state, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
+    rows: fleetDemands({ ...currentPcThreads(), goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
     complete: connected(state) && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
   };
 }
 
 /** 할 일의 줄이다. 배지의 수는 미루지 않은 줄의 수이고, 현황판의 "할 일 N개" 와 같다. */
 export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItems[] } {
-  const folders = useDesktopStore((state) => state.folders);
-  const marks = useThreadMarks();
+  const threads = usePcThreads();
   const goals = useGoalFeed((state) => state.goals);
   const preferences = useFleetFeed((state) => state.preferences);
   const repositories = useRepositories();
@@ -171,7 +170,7 @@ export function useFleetRows(): { rows: FleetRow[]; repositories: RepositoryItem
     const timer = window.setInterval(() => redraw((value) => value + 1), 30_000);
     return () => { window.removeEventListener("storage", changed); window.clearInterval(timer); };
   }, []);
-  const demands = useMemo(() => fleetDemands({ folders, marks, goals: goals ?? [], repositories }), [folders, marks, goals, repositories]);
+  const demands = useMemo(() => fleetDemands({ ...threads, goals: goals ?? [], repositories }), [threads, goals, repositories]);
   const rows = useMemo(() => demands.map(toRow), [demands, preferences, clock]);
   return { rows, repositories };
 }

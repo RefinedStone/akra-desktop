@@ -2014,6 +2014,22 @@ describe("limited writes on a remote host (plan 37 A2)", () => {
     h.session.stop();
   });
 
+  it("answers a request of Claude from the fleet until the person turns writing off", async () => {
+    const h = harness(true);
+    h.session.allowLimitedWrites();
+    h.session.allowClaudeApprovals();
+    h.emitState("connected");
+    h.receive(approval);
+    h.receive({ ...approval, id: "file-1", method: "item/fileChange/requestApproval" });
+    const [command, file] = h.state.pendingApprovals!;
+    expect(h.session.answerDashboardApproval(command!, "accept")).toBe(true);
+    await flush();
+    expect(h.sent.filter((message) => message.id === 31)).toEqual([expect.objectContaining({ result: { decision: "accept" } })]);
+    h.session.updateLimitedWrites(false);
+    expect(h.session.answerDashboardApproval(file!, "accept")).toBe(false);
+    h.session.stop();
+  });
+
   it("offers only the suggestion that the Claude host sends for the latest completed turn (#3392)", async () => {
     const h = harness(true);
     h.session.allowLimitedWrites();

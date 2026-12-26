@@ -1938,7 +1938,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,
   `desktop/src/renderer/session/attention.ts`).
 - Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
-  unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups:
+  unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups. When Claude Code
+  is on, its conversations count too, also those that wait in a terminal; their folder is followed by "Claude". The groups:
   "답을 기다리는 일" (work stands still until an answer), "확인할 결과" (failed or unconfirmed), and "제안". Chips filter the
   whole page by repository. Below it are unread and running threads; other threads stay in the sidebar. Folders that are not
   attached are read through `akra/kernel/fleet_attention` on connection, when fleet opens, every minute while the

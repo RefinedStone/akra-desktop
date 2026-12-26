@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { useFleetItems } from "../kernel/fleetFeed";
 import { CLAUDE_HOST } from "../session/desktopSession";
-import { remoteHostKey, remoteHostStore, useDesktopStore } from "../session/desktopStore";
-import { shownRemoteHosts, useUiStore } from "../session/uiStore";
+import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
+import { useClaudeShown } from "./pcThreads";
 import { attentionThreads, type AttentionThread, resumeOrder } from "./threadAttention";
 import { useThreadMarks } from "./threadMarks";
 import { folderName } from "./threadStatus";
@@ -18,8 +18,7 @@ export function useResumeThreads(): ResumeThread[] {
   const marks = useThreadMarks();
   const claudeMarks = useThreadMarks(claude);
   const items = useFleetItems();
-  const hosts = useDesktopStore(remoteHostKey);
-  const claudeShown = useUiStore((state) => shownRemoteHosts(state.remoteAgents, state.remoteWriteHosts, hosts).includes(CLAUDE_HOST));
+  const claudeShown = useClaudeShown();
   return useMemo(() => {
     const codex = attentionThreads(folders, marks, items).map((row) => ({ ...row, place: folderName(row.thread.cwd) }));
     if (!claudeShown) return resumeOrder(codex);

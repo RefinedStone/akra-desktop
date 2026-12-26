@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { KERNEL_PROTOCOL_VERSION, type AttentionItem } from "../../shared/kernel-protocol/generated";
 import { JsonRpcClient } from "../rpc/jsonRpcClient";
-import { useDesktopStore } from "../session/desktopStore";
+import { CLAUDE_HOST } from "../session/desktopSession";
+import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { currentFleet, FLEET_READ_MS, observeFleet, refreshFleet, useFleetFeed } from "./fleetFeed";
 import { KernelConnection } from "./kernelConnection";
 
-vi.mock("../session/uiStore", () => ({ toast: vi.fn() }));
+const ui = vi.hoisted(() => ({ shown: [] as string[] }));
+vi.mock("../session/uiStore", () => ({ toast: vi.fn(), useUiStore: { getState: () => ({}) }, shownRemoteHosts: () => ui.shown }));
 
 const page = { hidden: false, listeners: new Set<() => void>(), addEventListener: (_: string, run: () => void) => page.listeners.add(run), removeEventListener: (_: string, run: () => void) => page.listeners.delete(run) };
 const item = (id: string) => ({ id, revision: "1", cause: "task_proposed", subject: { kind: "task", id }, summary: id, next: [] }) as unknown as AttentionItem;
@@ -143,6 +145,20 @@ test("화면 밖에서도 모든 저장소의 할 일을 주고, 모두 읽기 �
   refreshFleet();
   await settle();
   expect(now()).toEqual({ items: ["/a", "/b"], complete: true });
+});
+
+test("켠 Claude Code 의 대화도 할 일이고, 끄면 세지 않는다", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const thread = (id: string) => ({ id, title: id, updatedAt: 1, branch: null, failed: false });
+  const approval = { requestId: 1, kind: "command", threadId: "claude-c", turnId: "t", itemId: "i" };
+  useDesktopStore.setState({ folders: [{ cwd: "/a", threads: [thread("codex")] }] as never, questionIds: { codex: ["q"] } });
+  remoteHostStore(CLAUDE_HOST).setState({ folders: [{ cwd: "/a", threads: ["claude-a", "claude-b", "claude-c", "claude-d"].map(thread) }] as never,
+    terminals: { "claude-a": "approval", "claude-b": "running" }, pendingApprovals: [approval] as never });
+  const now = () => currentFleet().rows.flatMap(({ demand }) => demand.kind === "approval" || demand.kind === "question" ? [[demand.kind, demand.thread.id]] : []);
+  expect(now()).toEqual([["question", "codex"]]);
+  ui.shown = [CLAUDE_HOST];
+  expect(now()).toEqual([["approval", "claude-c"], ["question", "codex"], ["question", "claude-a"]]);
+  ui.shown = [];
 });
 
 test("새 폴더만 더 읽고, 연결이 끊기면 늦은 답을 버린다", async () => {

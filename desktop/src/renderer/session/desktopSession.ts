@@ -1220,9 +1220,9 @@ export class DesktopSession {
     this.answerServerRequest(requestId, permissions ? permissionsResponse(permissions, decision) : { decision });
   }
 
-  /** The dashboard can only answer the exact request it displayed on this connection. */
+  /** The dashboard can only answer the exact request it displayed on this connection. A session keeps only requests that it may answer. */
   answerDashboardApproval(approval: PendingApproval, decision: "accept" | "decline"): boolean {
-    if (this.readOnly || !this.connected || !answersWithDecision(approval.kind)
+    if (!this.connected || !answersWithDecision(approval.kind)
       || this.approvalAnswers.get(approvalKey(approval.requestId))?.approval !== approval) return false;
     this.answerApproval(approval.requestId, decision);
     return true;

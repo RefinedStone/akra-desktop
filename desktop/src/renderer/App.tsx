@@ -71,6 +71,7 @@ import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issue
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
+import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -968,15 +969,15 @@ export function App() {
     },
     [loadThread],
   );
-  /** 이어서 할 대화의 목록은 Codex 와 Claude Code 의 것을 함께 보인다. id 로 어느 쪽인지 안다. */
+  /** 이어서 할 대화와 현황판은 Codex 와 Claude Code 의 것을 함께 보인다. */
   const resumeThread = useCallback((threadId: string) => {
-    const claude = remoteHostStore(CLAUDE_HOST).getState().folders.some((folder) => folder.threads.some((thread) => thread.id === threadId));
-    if (claude) openRemoteThread(CLAUDE_HOST, threadId);
+    if (isClaudeThread(threadId)) openRemoteThread(CLAUDE_HOST, threadId);
     else openThread(threadId);
   }, [openRemoteThread, openThread]);
 
   const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
-    if (useUiStore.getState().view === "fleet" && session.current?.answerDashboardApproval(approval, decision)) return;
+    // 요청을 보인 세션만 받는다. 다른 세션은 그 요청을 모른다.
+    if (useUiStore.getState().view === "fleet" && [session.current, remoteSessions.current.get(CLAUDE_HOST)].some((each) => each?.answerDashboardApproval(approval, decision))) return;
     toast("승인 요청이 바뀌었습니다.");
   };
 
@@ -1101,7 +1102,7 @@ export function App() {
     },
     [loadThread, loadRemoteThread],
   );
-  useShortcuts(navigate, openThread);
+  useShortcuts(navigate, resumeThread);
 
   // 턴이 끝나거나 승인 요청이 오면 운영체제 알림을 보인다 (plan 26 A1). 누르면 그 스레드를 연다. 창에 포커스가 있을
   // 때도 알릴지는 알림 설정이 정한다 (`notifyOs`). 알림에는 스레드 이름만 넣는다. 대화의 글은 넣지 않는다.
@@ -1453,7 +1454,7 @@ export function App() {
   };
   const composerActions: ComposerActions = {
     manifestRequest: gatewayRequest,
-    runCommand: (id) => commandHandlers(undefined, openThread)[id]?.(),
+    runCommand: (id) => commandHandlers(undefined, resumeThread)[id]?.(),
     // `@` 파일 언급은 열린 대화의 폴더, 새 스레드 화면이면 고른 폴더에서 찾는다 (#2837).
     searchFiles: async (query) => {
       const cwd = view === "home" ? useUiStore.getState().homeCwd : localThreadCwd();
@@ -1516,7 +1517,7 @@ export function App() {
             {view === "fleet" && <Fleet onOpenGoal={goal => {
               revealGoal(goal);
               openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
-            }} onOpenThread={openThread} workspace={defaultWorkspace}
+            }} onOpenThread={resumeThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure} onRefresh={() => session.current?.refreshAttention()}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;

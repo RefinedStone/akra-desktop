@@ -445,6 +445,20 @@ try {
   await claudeRow("Terminal 2").getByRole("img", { name: "진행 중" }).waitFor({ timeout: 10_000 });
   check("a Claude Code in a terminal shows what it does, and is not opened a second time", (await terminal.count()) === 0);
   if (process.env.SHOT) await shoot("-terminal");
+  // 현황판, 배지, 다음 할 일도 Claude 의 대화를 센다.
+  const badge = Number(await page.getByTestId("fleet-badge").innerText());
+  await page.getByTestId("fleet-open").click();
+  const fleetRow = page.getByTestId("fleet-row").filter({ hasText: "Terminal 0" });
+  await fleetRow.waitFor({ timeout: 10_000 });
+  check("the fleet says that Claude waits in a terminal", /터미널에서 승인 대기 · other-app · Claude/.test(await fleetRow.innerText())
+    && badge === (await page.getByTestId("fleet-row").count()) && (await page.getByTestId("fleet-running").innerText()).includes("Terminal 2"));
+  if (process.env.SHOT) await shoot("-fleet");
+  await page.keyboard.press("ControlOrMeta+y");
+  await terminalNote.waitFor({ timeout: 10_000 });
+  await page.getByTestId("fleet-open").click();
+  await fleetRow.getByRole("button", { name: "대화 열기" }).click();
+  await terminalNote.waitFor({ timeout: 10_000 });
+  check("the next demand and the row open the Claude conversation", true);
   // 터미널에서 이어 간 글이 대화를 다시 열지 않아도 온다. 턴의 상태는 화면에만 있다: 이 창에서 멈출 수 없다.
   const testRun = { type: "commandExecution", id: "tc", command: "npm test", cwd: repository, processId: null, source: "agent", status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
   const typed = { type: "userMessage", id: "tu", content: [{ type: "text", text: "터미널에서 시험을 부탁했다", text_elements: [] }] };
@@ -506,7 +520,12 @@ try {
   gateway.sendServerRequest(HOST, { id: "claude-approval-2", method: "item/commandExecution/requestApproval", params: { ...approval, threadId: background, turnId: "turn-10", itemId: "c9" } });
   await mark("승인 대기");
   check("a waiting approval of Claude is announced", (await notices(1)).at(-1) === "Terminal 0: 승인을 기다립니다.");
-  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: background, requestId: "claude-approval-2" }, HOST);
+  await page.getByTestId("fleet-open").click();
+  const waiting = page.getByTestId("fleet-row").filter({ hasText: "Terminal 0" });
+  await waiting.getByText("curl example.com").waitFor({ timeout: 10_000 });
+  await waiting.getByRole("button", { name: "거부" }).click();
+  await waiting.waitFor({ state: "detached", timeout: 10_000 });
+  check("the fleet answers the request of Claude", JSON.stringify(gateway.serverRequestReplies.at(-1)) === JSON.stringify({ host: HOST, requestId: "claude-approval-2", result: { decision: "decline" } }));
   await mark("진행 중");
   setStatus("systemError");
   await mark("실패");
