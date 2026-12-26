@@ -19,6 +19,7 @@ import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { availablePanels, panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
 import type { AkraReference } from "../shared/akraReference";
+import type { GitPullRequest } from "../shared/bridge";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
 import { type AnswerFile, type AnswerFiles, isDocument } from "./conversation/answerFile";
@@ -41,8 +42,7 @@ import { linkVerificationTask, readVerificationTask, threadVerification, type Th
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
 import { MergedThreadOffer, mergedPullRequest, mergedThreadPullRequest } from "./conversation/MergedThreadOffer";
-import { returnBase, returnedMessage } from "./conversation/returnToBase";
-import { useTurnInWorktree } from "./session/turnInWorktree";
+import { returnToBase, useReturnBase } from "./conversation/returnToBase";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
@@ -1275,7 +1275,11 @@ export function App() {
     !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
     && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
-  const mergedPr = view === "thread" && cleanupScope && !localReview && tree.cwd === tree.own && !turnInProgress ? mergedThreadPullRequest(tree) : null;
+  /** 폴더는 되돌렸고 스레드는 아직 보관하지 못했다. 폴더는 이미 다른 브랜치이므로 병합된 PR 을 기억한다. */
+  const [returned, setReturned] = useState<{ threadId: string; pr: GitPullRequest; text: string } | null>(null);
+  useEffect(() => { if (turnInProgress) setReturned(null); }, [turnInProgress]);
+  const mergedPr = view !== "thread" || !cleanupScope || localReview || tree.cwd !== tree.own || turnInProgress ? null
+    : returned?.threadId === openThreadId ? returned.pr : mergedThreadPullRequest(tree);
   const cleanupIdentity = mergedPr && JSON.stringify([cleanupScope, mergedPr.url, mergedPr.headOid]);
   /** 카드의 답을 입력창과 같은 규칙으로 보낸다: 턴이 도는 중이면 추가 지시가 된다. 여러 창에서도 한 번만 간다. */
   const answerAgent = (text: string) => {
@@ -1284,8 +1288,8 @@ export function App() {
       () => !!sender && session.current === sender && useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === openThreadId,
       (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
   };
-  const turnInFolder = useTurnInWorktree(tree.cwd, tree.cwd ? [{ path: tree.cwd }] : null);
-  const archiveMergedThread = async (threadId: string, cwd: string, prUrl: string, headOid?: string, returnTo?: string) => {
+  const returnTo = useReturnBase(tree);
+  const archiveMergedThread = async (threadId: string, cwd: string, pr: GitPullRequest, base?: typeof returnTo) => {
     const nav = useUiStore.getState().navigationRevision;
     const current = session.current;
     const {connection} = useDesktopStore.getState();
@@ -1298,24 +1302,24 @@ export function App() {
         && !now.pendingApprovals.some(approval => approval.threadId === threadId) && !isTurnInProgress(now.transcript);
     };
     if (!current || !focused()) throw new Error("정리할 스레드를 다시 열어 주세요.");
-    const summary = await window.akra.gitBranchSummary(cwd, true);
-    const latest = mergedPullRequest(summary);
-    if (!focused() || latest?.url !== prUrl || latest.headOid !== headOid) {
-      throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
-    }
     const folder = openThreadFolder();
-    let returned = "";
-    if (returnTo && summary.ok && summary.branch && summary.headOid) {
-      const result = await window.akra.gitReturnToBase(cwd, { from: summary.branch, headOid: summary.headOid, base: returnTo });
-      if (!result.ok) throw new Error(result.message);
-      returned = ` ${returnedMessage(returnTo, result)}`;
-      // 가져오는 동안 새 턴을 시작했을 수 있다.
-      if (useDesktopStore.getState().activeThreadIds.includes(threadId)) throw new Error("새 턴이 시작되어 스레드를 보관하지 않았습니다." + returned);
+    let done = returned?.threadId === threadId ? returned.text : "";
+    if (!done) {
+      const summary = await window.akra.gitBranchSummary(cwd, true);
+      const latest = mergedPullRequest(summary);
+      if (!focused() || !latest || latest.url !== pr.url || latest.headOid !== pr.headOid) {
+        throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
+      }
+      if (base && summary.ok && summary.branch && summary.headOid) {
+        done = ` ${await returnToBase(window.akra, cwd, summary.branch, summary.headOid, base)}`;
+        setReturned({ threadId, pr, text: done });
+        tree.refresh();
+      }
     }
     await current.archiveThread(threadId);
+    setReturned(null);
     if (useUiStore.getState().navigationRevision === nav) openNewThread(folder);
-    toast(`스레드를 보관했습니다.${returned}`);
-    if (returned) tree.refresh();
+    toast(`스레드를 보관했습니다.${done}`);
   };
 
   const [verificationRevision, refreshVerification] = useState(0);
@@ -1539,8 +1543,8 @@ export function App() {
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
-                    number={mergedPr.number} returnTo={turnInFolder ? undefined : returnBase(tree)}
-                    archive={(returnTo) => archiveMergedThread(openThreadId, tree.cwd!, mergedPr.url, mergedPr.headOid, returnTo)} />}
+                    number={mergedPr.number} returnTo={returnTo?.name}
+                    archive={(returning) => archiveMergedThread(openThreadId, tree.cwd!, mergedPr, returning ? returnTo : undefined)} />}
                   <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
                     onReconnect={() => { void session.current?.reopenThread(); }} />
                   <ThreadNotices threadId={openThreadId} />

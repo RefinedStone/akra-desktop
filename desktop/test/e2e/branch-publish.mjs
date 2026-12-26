@@ -15,6 +15,7 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 const listReply = (await readFile(fake.APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const threadId = listReply.result.data[0].id;
 let reviewedHead = "a".repeat(40);
+let archives = 0;
 const endpoint = fake.uniqueTestEndpoint();
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   kernel: { kernel: "fixture-repo", queries: {}, onRequest(method, params) {
@@ -36,7 +37,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       } },
     } } };
   } },
-  appServer(method) { if (method === "thread/archive") return {result:{}}; },
+  // 첫 번째 보관은 실패한다.
+  appServer(method) { if (method === "thread/archive") return ++archives === 1 ? { error: { code: -32000, message: "fixture archive failed" } } : { result: {} }; },
 });
 const userData = await mkdtemp(join(tmpdir(), "akra-publish-ui-"));
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -120,17 +122,19 @@ try {
       const status = fileStatus();
       return heldStatus ? new Promise((done) => heldStatus.push(() => done(status))) : status;
     });
-    const fileStatus = () => ({ ok: true, branch: "feat/example", files: edited ? [{ path: "from-editor.txt", originalPath: null, status: " M", untracked: false, directory: false, added: 1, removed: 0 }] : [], truncated: false });
+    const returned = () => globalThis.handoffFixture.returns.length > 0;
+    const fileStatus = () => ({ ok: true, branch: returned() ? "main" : "feat/example", files: edited ? [{ path: "from-editor.txt", originalPath: null, status: " M", untracked: false, directory: false, added: 1, removed: 0 }] : [], truncated: false });
     ipcMain.handle("akra:git-branch-summary", () => {
       const summary = branchSummary();
       if (!holdSummary) return summary;
       holdSummary = false;
       return new Promise((done) => { finishSummary = () => done(summary); });
     });
-    const branchSummary = () => ({
+    const branchSummary = () => returned() ? { ok: true, branch: "main", remoteBranch: "origin/main", landing: true, headOid: "e".repeat(40), hasUnpushedCommits: false,
+      repository: "sample/widgets", base: "origin/main", truncated: false, commits: [], pullRequest: null, pullRequestError: null } : ({
       ...(offline ? { read: ++offlineReads } : {}), ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
-      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: "main" } : {}), pullRequestError: offline ? "fixture network down" : null,
+      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: process.cwd() } } : {}), pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
@@ -144,10 +148,11 @@ try {
       else if (action !== "list") throw new Error("unexpected operator action " + action);
       return action === "list" ? JSON.stringify({ remote: "origin", url: "https://github.com/sample/widgets", automatic: ["main", "prerelease"], policy }) : "보호 설정을 저장했습니다.";
     });
-    // 첫 번째는 실패한다.
-    ipcMain.removeHandler("akra:git-return-to-base");
-    ipcMain.handle("akra:git-return-to-base", (_event, _cwd, target) => globalThis.handoffFixture.returns.push(target) === 1
-      ? { ok: false, message: "fixture network down" } : { ok: true, updated: true });
+    // 첫 번째 가져오기는 실패한다. 돌아간 뒤에는 폴더가 main 이다.
+    let fetches = 0;
+    for (const channel of ["akra:git-fetch", "akra:git-return-to-base"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:git-fetch", () => ++fetches === 1 ? { ok: false, message: "fixture network down" } : { ok: true });
+    ipcMain.handle("akra:git-return-to-base", (_event, _cwd, target) => { globalThis.handoffFixture.returns.push(target); return { ok: true, updated: true }; });
     ipcMain.handle("akra:git-push", () => {
       if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
       pushed = true;
@@ -430,10 +435,14 @@ try {
   await refreshReview(page);
   await merged.getByLabel("폴더를 최신 main 브랜치로 되돌리기").waitFor();
   await finish.click();
+  // 폴더는 되돌렸다. 보관만 다시 한다.
+  await merged.getByRole("alert").getByText("fixture archive failed").waitFor();
+  await delivery.waitFor({ state: "detached" });
+  await finish.click();
   await page.getByTestId("home").waitFor();
   await page.getByText("스레드를 보관했습니다. 폴더를 최신 main 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
-  assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,1);
-  assert.deepEqual(await app.evaluate(() => globalThis.handoffFixture.returns), Array(2).fill({ from: "feat/example", headOid: "c".repeat(40), base: "main" }));
+  assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,2);
+  assert.deepEqual(await app.evaluate(() => globalThis.handoffFixture.returns), [{ from: "feat/example", headOid: "c".repeat(40), base: "main" }]);
   console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
 } finally {
   await closeApp(app);

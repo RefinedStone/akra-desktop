@@ -121,17 +121,14 @@ export async function moveToNewBranch(cwdInput: unknown, targetInput: unknown): 
   return { ...switched, restored: (await git("update-ref", "-m", `akra: moved to ${name}`, `refs/heads/${from}`, tip, headOid)) !== null };
 }
 
-/** PR 이 병합된 브랜치를 떠나 `origin` 의 새 `base` 로 간다. 병합된 브랜치는 지우지 않는다. */
+/** PR 이 병합된 브랜치를 떠나 이미 가져온 `origin` 의 `base` 로 간다. 병합된 브랜치는 지우지 않는다. */
 export async function returnToBase(cwdInput: unknown, targetInput: unknown): Promise<ReturnToBaseResult> {
   const cwd = await requireDirectory(cwdInput);
   const git = (...args: string[]) => gitLine(cwd, ...args);
   const { from, headOid, base } = (targetInput ?? {}) as Partial<ReturnToBase>;
   if (typeof base !== "string" || (await git("check-ref-format", "--branch", base)) !== base) return refuse("브랜치 이름이 올바르지 않습니다.");
+  // 화면이 가져오기를 기다리는 동안 에이전트나 터미널이 일을 시작했을 수 있다.
   if (!from || !(await isAt(cwd, from, headOid))) return refuse(MOVED);
-  const fetched = await fetchOrigin(cwd);
-  if (!fetched.ok) return fetched;
-  // 가져오는 데 몇 분이 걸릴 수 있다. 그 사이에 에이전트나 터미널이 일을 시작했으면 떠나지 않는다.
-  if (!(await isAt(cwd, from, headOid))) return refuse(MOVED);
   if ((await git("status", "--porcelain", "--untracked-files=no")) !== "") return refuse("커밋하지 않은 변경이 있어서 브랜치를 떠나지 않았습니다.");
   const folder = await branchFolder(cwd, base);
   if (folder) return refuse(`${base} 브랜치는 ${folder} 에서 쓰고 있습니다.`);
@@ -140,8 +137,12 @@ export async function returnToBase(cwdInput: unknown, targetInput: unknown): Pro
   const local = await git("rev-parse", "--verify", "-q", `refs/heads/${base}`);
   // 이 PC 의 `base` 에만 있는 커밋은 버리지 않는다. 그때에는 있는 그대로 간다.
   const updated = local === null || (await git("merge-base", "--is-ancestor", local, tip)) !== null;
-  // 옛 `base` 를 거치지 않고 한 번에 간다. 바뀌지 않은 파일을 다시 쓰지 않는다.
-  const args = local === null ? ["-c", base, "--track", `origin/${base}`] : updated ? ["--no-track", "-C", base, tip] : [base];
+  if (local !== null && updated) {
+    // 가기 전에 앞으로 옮긴다: 옛 `base` 의 파일을 쓰지 않는다. 이 fetch 는 그 사이에 커밋이 생긴 브랜치와 다른 폴더가 쓰는 브랜치를 거절한다.
+    const moved = await runGit(cwd, ["fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-recurse-submodules", "--no-write-fetch-head", ".", `refs/remotes/origin/${base}:refs/heads/${base}`], 4096);
+    if (moved.code !== 0 || moved.timedOut) return refuse(failureMessage(moved, `${base} 브랜치가 그 사이에 바뀌어서 앞으로 옮기지 못했습니다. 다시 하십시오.`));
+  }
+  const args = local === null ? ["-c", base, "--track", `origin/${base}`] : [base];
   const switched = await switchTo(cwd, args, base, updated ? tip : local, { userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH } });
   return switched.ok ? { ...switched, updated } : switched;
 }

@@ -1,0 +1,31 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+describe("a turn in the same worktree", () => {
+  // 화면 저장소는 시작할 때 창의 저장소를 읽는다.
+  beforeAll(() => { vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => undefined }, matchMedia: () => ({ matches: false }) }); });
+  afterAll(() => vi.unstubAllGlobals());
+  const running = async (threadId: string | null) => {
+    const { useDesktopStore } = await import("./desktopStore");
+    const folder = (cwd: string) => ({ cwd, threads: [{ id: cwd }] });
+    useDesktopStore.setState({ folders: ["/repo", "/repo/src", "/repo/docs", "/other"].map(folder) as never, activeThreadIds: threadId ? [threadId] : [] });
+  };
+
+  it("counts the folders above and beside this one, up to the top of the repository", async () => {
+    const { turnInWorktree } = await import("./turnInWorktree");
+    for (const [active, expected] of [["/repo", true], ["/repo/src", true], ["/repo/docs", true], ["/other", false], [null, false]] as const) {
+      await running(active);
+      expect(turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
+    }
+  });
+
+  it("does not leave the branch when a turn started during the fetch", async () => {
+    const { returnToBase } = await import("../conversation/returnToBase");
+    await running(null);
+    const gitReturnToBase = vi.fn(async () => ({ ok: true as const, updated: true }));
+    const go = (gitFetch: () => Promise<{ ok: true }>) => returnToBase({ gitFetch, gitReturnToBase }, "/repo/src", "feat/a", "a", { name: "dev", root: "/repo" });
+    await expect(go(async () => { await running("/repo/docs"); return { ok: true }; })).rejects.toThrow("턴이 시작되어");
+    expect(gitReturnToBase).not.toHaveBeenCalled();
+    await running(null);
+    expect(await go(async () => ({ ok: true }))).toBe("폴더를 최신 dev 브랜치로 되돌렸습니다.");
+  });
+});
