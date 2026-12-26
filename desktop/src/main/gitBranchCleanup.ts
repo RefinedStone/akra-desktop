@@ -18,8 +18,8 @@ const OUTPUT_LIMIT = 16 << 20;
 const GATEWAY_PREFIX = "akra-agent/";
 
 interface LocalBranch { name: string; oid: string; committedAt: number }
-interface BranchPull { number: number; state: string; headRefOid: string; isCrossRepository: boolean }
-interface BranchPulls { pulls: BranchPull[]; isBase: boolean }
+interface BranchPull { number: number; headRefOid: string; isCrossRepository: boolean }
+interface BranchPulls { merged: BranchPull[]; inUse: boolean }
 
 /** 폴더마다 화면에 보인 브랜치와 그때의 커밋이다. 이 짝만 지운다. 창마다 다른 목록을 보고 있을 수 있어서 더하기만 한다. */
 const offered = new Map<string, Set<string>>();
@@ -45,18 +45,18 @@ async function idleBranches(cwd: string): Promise<LocalBranch[]> {
     .map(([name, oid, time]) => ({ name: name!, oid: oid!, committedAt: Number(time) }));
 }
 
-/** 브랜치마다 그 이름으로 올린 PR 과, 다른 PR 의 대상이었는지를 읽는다. 이름으로 물어서 PR 이 많은 저장소에서도 빠지지 않는다. */
+/** 브랜치마다 그 이름으로 합쳐진 PR 과, 연 PR 이 있거나 PR 을 받는지를 읽는다. 이름으로 물어서 PR 이 많은 저장소에서도 빠지지 않는다. */
 async function readPulls(repository: string, names: string[], run: GhRunner): Promise<Map<string, BranchPulls>> {
   const [owner, name] = repository.split("/");
   const chunks = Array.from({ length: Math.ceil(names.length / ASK_AT_ONCE) }, (_, index) => names.slice(index * ASK_AT_ONCE, (index + 1) * ASK_AT_ONCE));
   const answers = await Promise.all(chunks.map(async (chunk) => {
     const query = `query($owner:String!,$name:String!,${chunk.map((_, index) => `$b${index}:String!`).join(",")}){repository(owner:$owner,name:$name){${
-      chunk.map((_, index) => `head${index}:pullRequests(headRefName:$b${index},first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state headRefOid isCrossRepository}} base${index}:pullRequests(baseRefName:$b${index},first:1){totalCount}`).join(" ")}}}`;
+      chunk.map((_, index) => `head${index}:pullRequests(headRefName:$b${index},states:MERGED,first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number headRefOid isCrossRepository}} open${index}:pullRequests(headRefName:$b${index},states:OPEN,first:1){totalCount} base${index}:pullRequests(baseRefName:$b${index},first:1){totalCount}`).join(" ")}}}`;
     const variables = { owner, name, ...Object.fromEntries(chunk.map((branch, index) => [`b${index}`, branch])) };
     const answer = JSON.parse(await run(["api", "graphql", "--input", "-"], JSON.stringify({ query, variables }))) as { data: { repository: Record<string, { nodes: BranchPull[]; totalCount: number }> } };
     return chunk.map((branch, index): [string, BranchPulls] => [branch, {
-      pulls: answer.data.repository[`head${index}`]!.nodes.filter((pull) => !pull.isCrossRepository),
-      isBase: answer.data.repository[`base${index}`]!.totalCount > 0,
+      merged: answer.data.repository[`head${index}`]!.nodes.filter((pull) => !pull.isCrossRepository),
+      inUse: answer.data.repository[`open${index}`]!.totalCount + answer.data.repository[`base${index}`]!.totalCount > 0,
     }]);
   }));
   return new Map(answers.flat());
@@ -101,10 +101,9 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
 
   /** 지워도 되면 그 브랜치를, PR 은 합쳐졌지만 커밋이 다르면 "different" 를 준다. */
   const judge = async ({ name, oid, committedAt }: LocalBranch): Promise<MergedBranch | "different" | null> => {
-    const { pulls: own, isBase } = pulls.get(name) ?? { pulls: [], isBase: false };
+    const { merged: done, inUse } = pulls.get(name) ?? { merged: [], inUse: false };
     // `dev` 처럼 PR 을 받는 브랜치와, 같은 이름으로 연 PR 이 있는 브랜치는 아직 쓰는 것이다.
-    if (isBase || own.some(({ state }) => state === "OPEN")) return null;
-    const done = own.filter(({ state }) => state === "MERGED");
+    if (inUse) return null;
     let pull = done.find(({ headRefOid }) => headRefOid === oid);
     for (const each of done) if (!pull && (await git("merge-base", "--is-ancestor", oid, each.headRefOid)) !== null) pull = each;
     if (pull) return { name, oid, committedAt, number: pull.number };
@@ -141,9 +140,11 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
       else failure = failureMessage(output, "git update-ref 가 실패했습니다.");
     }
   }
-  // 확인하고 지우는 사이에 작업 트리가 꺼낸 브랜치는 같은 커밋에 다시 만든다.
+  // 확인하고 지우는 사이에 작업 트리가 꺼냈거나 rebase 를 시작한 브랜치는 같은 커밋에 다시 만든다. rebase 는 이름을 적은 뒤에
+  // 브랜치를 떠나므로, 작업 트리를 먼저 읽으면 둘 가운데 하나에는 있다.
   const used = new Set((await runGit(cwd, ["worktree", "list", "--porcelain"], OUTPUT_LIMIT)).stdout.split(/\r?\n/));
-  const back = deleted.filter(({ name }) => used.has(`branch refs/heads/${name}`));
+  const away = await awayBranches(cwd);
+  const back = deleted.filter(({ name }) => used.has(`branch refs/heads/${name}`) || away.has(name));
   if (back.length) await change(({ name, oid }) => `create refs/heads/${name}\0${oid}\0`, back);
   deleted = deleted.filter((branch) => !back.includes(branch));
   if (failure && !deleted.length) return { ok: false, message: failure };
