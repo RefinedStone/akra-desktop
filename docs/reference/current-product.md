@@ -942,7 +942,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   Nothing is sent. An isolated space is only for Codex threads, so the button waits for "기존 폴더". The palette and "+" in the
   sidebar start in the folder on the screen.
 - The command palette and the "이어서 하기" list of the new-thread screen show Claude conversations with the Codex ones. The
-  folder name then ends with "· Claude". The palette finds them by title, folder, and the word "claude",
+  folder name then ends with "· Claude". The palette also says how long ago each conversation changed. It finds them by title, folder, and the word "claude",
   and by what the user and Claude said: the host answers `thread/search` from the session files of the listed conversations. It
   does not search commands, their output, or files. The host runs one search at a time; a newer search of the same window
   replaces the older one.

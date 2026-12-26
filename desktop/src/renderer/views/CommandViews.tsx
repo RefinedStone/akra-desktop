@@ -17,13 +17,15 @@ import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, t
 import { StatusMark } from "../sidebar/Sidebar";
 import { useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
-import { folderName, inOrder, type ThreadMark } from "../sidebar/threadStatus";
+import { folderName, inOrder, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
 
 interface PaletteEntry {
   id: string;
   icon: IconName;
   label: string;
   hint: string;
+  /** 스레드가 마지막으로 바뀐 때이다 (초). */
+  updatedAt?: number;
   /** 대화 내용에서 찾은 줄이다. */
   snippet?: string;
   /** 스레드의 상태이다. 할 일이 없는 스레드에는 없다. */
@@ -146,7 +148,7 @@ function useConversationSearch(term: string, clientVersion: string, claude: Clau
 function searchEntry({ thread, snippet, claude }: Hit, term: string, onOpenThread: (id: string) => void): PaletteEntry {
   const folders = groupThreadsByCwd([thread]);
   return {
-    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), snippet,
+    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), updatedAt: thread.updatedAt, snippet,
     run: () => {
       if (claude) claude.open(thread.id);
       else {
@@ -176,7 +178,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   // 명령 창이 열려 있는 동안은 순서를 지킨다. 상태가 바뀌어 줄이 움직이면 Enter 가 다른 스레드를 연다.
   const [order] = useState(() => live.map(({ thread }) => thread.id));
   const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark, place }) => ({
-    id: thread.id, icon: "message", label: thread.title, hint: place, run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
+    id: thread.id, icon: "message", label: thread.title, hint: place, updatedAt: thread.updatedAt, run: () => onOpenThread(thread.id), ...(mark !== "idle" && { mark }),
     matches: (needle) => needle.split(/\s+/).every((word) => `${thread.title} ${place}`.toLowerCase().includes(word)),
   })), [live, order, onOpenThread]);
   // 글을 쓰기 전에 보일 스레드이다. 지금 보는 스레드로는 갈 일이 없다. 새 스레드가 생겨도 더하지 않는다. 더하면 명령이 밀린다.
@@ -268,6 +270,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
                 {entry.mark ? <StatusMark mark={entry.mark} /> : <Icon name={entry.icon} />}
                 {entry.snippet ? <span className="palette-found"><span className="palette-title">{entry.label}</span><Snippet text={entry.snippet} term={term} /></span> : <span>{entry.label}</span>}
                 <span className="palette-hint">{entry.hint}</span>
+                {entry.updatedAt !== undefined && <span className="palette-age">{relativeAge(entry.updatedAt, Date.now())}</span>}
               </button>
             </li>
           ))}

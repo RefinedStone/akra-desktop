@@ -35,7 +35,7 @@ try {
   page.setDefaultTimeout(10_000);
   const palette = page.getByTestId("palette"), input = palette.getByRole("textbox");
   const openPalette = async () => { await page.keyboard.press("ControlOrMeta+k"); await input.waitFor(); };
-  const lines = () => palette.locator("li button > span:not(.palette-hint):not(.status-mark)").allInnerTexts();
+  const lines = () => palette.locator("li button > span:not(.palette-hint, .palette-age, .status-mark)").allInnerTexts();
   const title = page.getByTestId("gateway-info");
   await page.getByTestId("thread-entry").filter({ hasText: "작업 0번" }).click({ timeout: 30_000 });
   await page.getByText("아직 메시지가 없습니다.").waitFor();
@@ -54,6 +54,9 @@ try {
     "threads that wait for the person come first, then the running and the recent ones; the open thread is left out");
   assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), ["스레드", "명령"]);
   assert.equal(await palette.getByRole("img", { name: "승인 대기" }).count(), 1);
+  const line = (name) => palette.locator("li").filter({ hasText: name });
+  assert.equal(await line("작업 3번").locator(".palette-age").innerText(), "3시간", "a thread says when it changed last");
+  assert.equal(await line("새 스레드").locator(".palette-age").count(), 0);
   // 명령 창이 열려 있는 동안 상태가 바뀌어도 고른 줄은 그대로이다.
   status("thread-8", "idle");
   await page.getByTestId("thread-entry").filter({ hasText: "작업 8번" }).getByText("읽지 않음").waitFor();
@@ -77,7 +80,7 @@ try {
   const archive = async (index) => { gateway.sendAppServerNotification("thread/archived", { threadId: `thread-${index}` }); await entry(`작업 ${index}번`).waitFor({ state: "detached" }); };
   for (const index of [1, 2, 3, 4, 5, 6, 10, 11]) await archive(index);
   await openPalette();
-  const selected = () => palette.locator("button.selected > span:not(.palette-hint):not(.status-mark)").innerText();
+  const selected = () => palette.locator("button.selected > span:not(.palette-hint, .palette-age, .status-mark)").innerText();
   assert.equal((await lines()).indexOf("새 스레드"), 3);
   for (let press = 0; press < 3; press += 1) await page.keyboard.press("ArrowDown");
   assert.equal(await selected(), "새 스레드");
