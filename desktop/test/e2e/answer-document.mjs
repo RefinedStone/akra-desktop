@@ -17,7 +17,8 @@ const folder = join(userData, "작업 공간").replaceAll("\\", "/");
 await mkdir(join(folder, "docs"), { recursive: true });
 const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
 await writeFile(join(folder, "docs/report.md"), report("처음"));
-await writeFile(join(folder, "docs/next.md"), "---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n");
+const LINES = Array.from({ length: 300 }, (_, index) => `- ${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`).join("\n");
+await writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turn = (id, status, items) => ({ id, status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
 const turns = [turn("first", "completed", [
@@ -98,7 +99,52 @@ try {
   await doc.getByRole("link", { name: "다음 문서" }).click();
   await doc.getByRole("heading", { name: "다음 문서" }).waitFor();
   assert.equal(await doc.locator("script").count(), 0);
-  assert.equal(await doc.locator("pre").textContent(), "status: draft\n", "the properties of a document are not a heading");
+  assert.equal(await doc.locator("pre").first().textContent(), "status: draft\n", "the properties of a document are not a heading");
+
+  // 문서를 열면 포커스가 문서에 있어서, 찾기도 문서에서 한다.
+  const bar = page.getByTestId("document-find"), field = bar.getByRole("textbox"), count = bar.getByRole("status");
+  assert.equal(await body.evaluate((element) => element === document.activeElement), true, "a document that opens has the focus");
+  await page.keyboard.press("ControlOrMeta+f");
+  await field.fill("화면");
+  assert.equal(await count.innerText(), "1/3");
+  assert.equal(await page.getByTestId("find-bar").count(), 0, "the search of the conversation stays closed");
+  const marked = () => page.evaluate(() => {
+    const [range] = CSS.highlights.get("akra-find-document-current") ?? [];
+    const rect = range?.getBoundingClientRect(), view = document.querySelector(".answer-document-text").getBoundingClientRect();
+    return { line: range?.startContainer.parentElement.closest("li, pre")?.innerText.trim().slice(-20), all: CSS.highlights.get("akra-find-document").size,
+      seen: !!rect && rect.top >= view.top && rect.bottom <= view.bottom && rect.left >= view.left && rect.right <= view.right };
+  });
+  assert.deepEqual(await marked(), { line: "50 번째 줄의 결제 화면", all: 3, seen: true });
+  await field.press("Enter");
+  assert.deepEqual([await count.innerText(), (await marked()).line], ["2/3", "150 번째 줄의 결제 화면"]);
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "document-find.png"), Buffer.from(png, "base64"));
+  }
+  // 다른 글을 찾으면 보던 자리의 뒤에서 시작한다. 굵은 글을 넘어서도 찾고, 코드의 옆에 숨은 글도 보인다.
+  await field.fill("줄의 결제 화면");
+  assert.deepEqual([await count.innerText(), (await marked()).line], ["2/3", "150 번째 줄의 결제 화면"]);
+  await field.fill("끝의 결제");
+  assert.deepEqual([await count.innerText(), (await marked()).seen], ["1/1", true]);
+  await field.press("Shift+Enter");
+  await field.fill("없는 글");
+  assert.equal(await count.innerText(), "없음");
+  await field.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => [CSS.highlights.has("akra-find-document"), document.activeElement.className]), [false, "answer-document-text"]);
+  // 입력창에서는 앞과 같이 대화에서 찾는다.
+  await page.getByTestId("composer-input").click();
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByTestId("find-bar").waitFor();
+  assert.equal(await bar.count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("find-bar").waitFor({ state: "detached" });
+  await doc.getByTestId("answer-document-find").click();
+  await field.fill("다음 문서");
+  assert.equal(await count.innerText(), "1/1");
+  console.log("PASS the search works in the document that the person reads");
+
   await doc.getByTestId("answer-document-close").click();
   await page.getByTestId("documents-panel").waitFor();
   await link("보고서").click();

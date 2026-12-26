@@ -1,9 +1,13 @@
 // 답이 가리키는 이 PC 의 마크다운 문서이다. 문서 패널에 그리므로 읽으면서 다음 말을 쓸 수 있다. 원시 HTML 은 그리지 않는다.
-import { useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
+import { commandForKey } from "../../shared/commands";
 import { Icon } from "../design/icons";
+import { useReturnFocus } from "../design/useReturnFocus";
 import { useConversationStore } from "../session/desktopStore";
+import { MOD_KEY } from "../session/uiStore";
 import { type AnswerFiles, AnswerFilesContext, documentText, folderOf, fullPath } from "./answerFile";
+import { DocumentFind } from "./DocumentFind";
 import { Markdown } from "./Markdown";
 import { turnMoment } from "./transcript";
 
@@ -21,17 +25,36 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
     return () => { current = false; };
   }, [files, folder, path, revision]);
   const full = fullPath(folder, path);
+  const textRef = useRef<HTMLDivElement>(null);
+  // 연 문서에 포커스를 둔다: 글쇠로 내리고, 찾기도 이 문서에서 한다. 글을 쓰는 중이면 그대로 둔다.
+  useReturnFocus(true);
+  useEffect(() => {
+    if (!document.activeElement?.matches("input, textarea")) textRef.current?.focus({ preventScroll: true });
+  }, []);
+  const [finding, setFinding] = useState(false);
+  useReturnFocus(finding, textRef);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const find = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && commandForKey(event.code) === "find";
+    if (!find && !(finding && event.key === "Escape")) return;
+    // 창의 단축키는 대화에서 찾고, Esc 로 대화의 찾기를 닫는다.
+    event.preventDefault();
+    event.stopPropagation();
+    setFinding(find);
+    if (find) event.currentTarget.querySelector<HTMLInputElement>("[data-document-find-input]")?.select();
+  };
   return (
-    <aside className="answer-document" aria-label={`문서 ${full}`} data-testid="answer-document">
+    <aside className="answer-document" aria-label={`문서 ${full}`} data-testid="answer-document" onKeyDown={onKeyDown}>
       <header>
         <button type="button" className="icon-button" title="관련 문서 목록" onClick={onClose} data-testid="answer-document-close"><Icon name="chevronLeft" /></button>
         <strong title={full}>{full.split(/[\\/]/).at(-1)}</strong>
+        <button type="button" className="icon-button" title={`문서에서 찾기 (${MOD_KEY}F)`} aria-pressed={finding} onClick={() => setFinding(!finding)} data-testid="answer-document-find"><Icon name="search" /></button>
         <button type="button" className="ghost" onClick={() => files.edit(folder, path)} data-testid="answer-document-edit">편집기에서 열기</button>
       </header>
+      {finding && <DocumentFind textRef={textRef} text={text} onClose={() => setFinding(false)} />}
       {error && <p className="error" role="alert">{error}</p>}
       {/* 문서 안의 링크와 그림은 문서의 폴더에서 시작한다. */}
       <AnswerFilesContext.Provider value={{ folder: folderOf(full), files, revision, moment: revision }}>
-        <div className="answer-document-text" tabIndex={0}>{text !== null && <Markdown text={text} internalLinks={false} />}</div>
+        <div className="answer-document-text" tabIndex={0} ref={textRef}>{text !== null && <Markdown text={text} internalLinks={false} />}</div>
       </AnswerFilesContext.Provider>
     </aside>
   );
