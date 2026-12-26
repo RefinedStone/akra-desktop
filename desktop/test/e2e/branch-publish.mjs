@@ -364,7 +364,7 @@ try {
   await setChecks(null, true);
   await refreshReview(page);
   await delivery.locator('[aria-current="step"]').getByText("병합", { exact: true }).waitFor();
-  assert.equal(await delivery.getByText("CI", { exact: true }).count(), 0);
+  await delivery.getByText("CI", { exact: true }).waitFor({ state: "detached" });
   await setChecks("FAILURE");
   // 충돌한 PR 은 검사를 시작하지 않는다. 실패한 검사보다 충돌이 먼저이다.
   // 다른 PC 에서 올린 커밋이 있으면 그것부터 받는다. 오래된 커밋 위에서 고치면 안 된다.

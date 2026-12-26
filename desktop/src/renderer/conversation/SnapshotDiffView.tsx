@@ -33,7 +33,9 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   readonly onLineControl?: (control: ReviewLineControl | null) => void;
   readonly tools?: FileDiffTools;
 }) {
-  const [localSelection, setSelection] = useState<DiffSelection | null>(null);
+  const [picked, setSelection] = useState<DiffSelection | null>(null);
+  // 같은 내용을 다시 읽으면 스냅샷만 바뀐다. 고른 줄은 그대로 맞다.
+  const localSelection = useMemo(() => picked && selectionAt(snapshot, { side: picked.side, startLine: picked.startLine, endLine: picked.endLine }), [picked, snapshot]);
   const selection = controlledSelection === undefined ? localSelection : controlledSelection;
   const [side, setSide] = useState<GitDiffSide>(file.kind === "delete" ? "old" : "new");
   const [start, setStart] = useState<number | "">(1);
