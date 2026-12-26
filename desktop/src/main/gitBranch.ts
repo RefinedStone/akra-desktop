@@ -77,6 +77,7 @@ export function parsePullRequest(output: string): GitPullRequest | null {
 }
 
 const pullRequestCache = new Map<string, { at: number; pullRequest: GitPullRequest | null }>();
+const pullRequestKey = (repository: string, branch: string): string => `${repository}\n${branch}`;
 
 /** 저장한 PR 을 지운다. PR 을 만들거나 바꾼 뒤에 부른다. */
 export function clearPullRequestCache(): void {
@@ -88,7 +89,7 @@ export function clearPullRequestCache(): void {
  * 성공한 결과만 잠깐 저장한다. `fresh` 이면 저장한 값을 쓰지 않는다.
  */
 async function readPullRequest(repository: string, branch: string, fresh: boolean, run: GhRunner): Promise<GitPullRequest | null> {
-  const key = `${repository}\n${branch}`;
+  const key = pullRequestKey(repository, branch);
   const cached = pullRequestCache.get(key);
   if (!fresh && cached && Date.now() - cached.at < PULL_REQUEST_CACHE_MS) {
     return cached.pullRequest;
@@ -175,7 +176,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     !localOnly && repository && branch
       ? readPullRequest(repository, branch, fresh === true, run).then(
           (pullRequest) => ({ pullRequest, error: null }),
-          (error: unknown) => ({ pullRequest: null, error: error instanceof Error ? error.message : String(error) }),
+          // 마지막으로 읽은 PR 을 쓴다. 기준 브랜치와 커밋 목록이 그 PR 을 따른다. 화면은 오래된 상태라고 말한다.
+          (error: unknown) => ({ pullRequest: pullRequestCache.get(pullRequestKey(repository, branch))?.pullRequest ?? null, error: error instanceof Error ? error.message : String(error) }),
         )
       : Promise.resolve({ pullRequest: null, error: null });
   // push 하면 upstream 은 자기 원격 브랜치가 된다. 만든 곳은 reflog 에 남는다.

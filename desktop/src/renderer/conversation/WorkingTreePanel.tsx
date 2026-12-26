@@ -137,11 +137,10 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
 
   // 병합, CI, 편집기, 터미널은 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 조용히 다시 읽는다. 파일 목록을 바꾸면 펼친 파일과
   // 보던 자리를 잃으므로, 목록이 달라졌을 때만 바꾼다. 저절로 읽은 것이 실패하면 보이던 것을 그대로 둔다. 턴이 도는 동안은 턴의 끝을 기다린다.
-  const loaded = branch.phase === "loaded" && branch.summary.ok ? branch.summary : null;
-  const pullRequest = loaded?.pullRequest;
+  const pullRequest = branch.phase === "loaded" && branch.summary.ok ? branch.summary.pullRequest : null;
   const files = useMemo(() => panel.phase === "loaded" ? JSON.stringify(panel.result) : null, [panel]);
-  const shown = useRef({ loaded, files });
-  shown.current = { loaded, files };
+  const shownFiles = useRef(files);
+  shownFiles.current = files;
   const turnRunning = lastTurnStatus === "inProgress";
   const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
   useEffect(() => {
@@ -151,16 +150,12 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
       readAt = Date.now();
       const request = requestCounter.current, latest = readBranch();
       git.gitStatus(cwd, false).then((result) => {
-        if (!active || request !== requestCounter.current || !result.ok || JSON.stringify(result) === shown.current.files) return;
+        if (!active || request !== requestCounter.current || !result.ok || JSON.stringify(result) === shownFiles.current) return;
         quietReads.current += 1;
         setPanel({ phase: "loaded", cwd, result });
       }, () => undefined);
       git.gitBranchSummary(cwd, true).then((summary) => {
-        if (!active || !summary.ok) return;
-        const before = shown.current.loaded;
-        const offline = summary.pullRequestError !== null && before?.branch === summary.branch;
-        if (offline && before.headOid === summary.headOid || !latest()) return;
-        setBranch({ phase: "loaded", summary: offline ? { ...summary, pullRequest: before.pullRequest } : summary });
+        if (active && summary.ok && latest()) setBranch({ phase: "loaded", summary });
       }, () => undefined);
     };
     // 방금 읽었으면 남은 시간 뒤에 한 번 읽는다. 버리면 그 사이의 병합을 다음에 돌아올 때까지 모른다.

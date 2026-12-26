@@ -467,6 +467,7 @@ export type GitBranchSummary =
       truncated: boolean;
       pullRequest: GitPullRequest | null;
       /** PR 을 읽지 못한 이유이다 (gh 없음, 로그인 안 함 등). */
+      /** PR 을 읽지 못한 까닭이다. 그때 `pullRequest` 는 마지막으로 읽은 것이다. */
       pullRequestError: string | null;
     }
   | { ok: false; message: string };

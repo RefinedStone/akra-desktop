@@ -122,7 +122,7 @@ try {
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
       repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: offline ? null : created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
+      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     });
     const policy = { reviewed: false, rules: [], disabled_automatic: [] };
@@ -306,22 +306,22 @@ try {
   await setChecks("PENDING");
   await refreshReview(page);
   await pr.getByText("CI 진행 중").waitFor();
-  // 네트워크가 끊긴 동안 저절로 읽은 것이 보이던 PR 을 지우지 않는다.
+  // 네트워크가 끊기면 PR 은 마지막으로 읽은 것이다. 그렇다고 말하고, 저절로 읽는 일은 계속한다.
   await app.evaluate(() => globalThis.handoffFixture.setOffline(true));
   for (let i = 0, reads = 0; reads < 3; i += 1) {
     assert.ok(i < 100, "the panel stopped reading the PR again");
     await page.waitForTimeout(100);
     reads = await app.evaluate(() => globalThis.handoffFixture.setOffline(true));
   }
-  assert.equal(await pr.getByText("CI 진행 중").count(), 1);
+  await page.getByTestId("branch-pr-old").filter({ hasText: "마지막으로 읽은 상태입니다. fixture network down" }).waitFor();
   // 그동안 편집기에서 바꾼 파일은 보인다.
   const editedFile = page.getByTestId("working-tree").getByText("from-editor.txt", { exact: true });
   await app.evaluate(() => globalThis.handoffFixture.setEdited(true));
   await editedFile.waitFor();
-  assert.equal(await pr.getByText("CI 진행 중").count(), 1, "a changed file list must not drop the PR");
   await app.evaluate(() => globalThis.handoffFixture.setEdited(false));
   await editedFile.waitFor({ state: "detached" });
   await app.evaluate(() => globalThis.handoffFixture.setOffline(false));
+  await page.getByTestId("branch-pr-old").waitFor({ state: "detached" });
   await setChecks("SUCCESS");
   await pr.getByText("CI 통과").waitFor();
   // 새로 고침이 늦게 끝나도 창으로 돌아온 뒤에 읽은 것을 덮지 않는다.

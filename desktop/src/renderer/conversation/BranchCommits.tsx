@@ -245,7 +245,10 @@ export function BranchCommits({
         {summary.base && !summary.remoteBranch && summary.branch && summary.pullRequest?.state !== "MERGED" && <span className="muted">원격 브랜치 없음</span>}
       </header>
       {summary.pullRequest ? (
-        <PullRequestLine pullRequest={summary.pullRequest} onOpenUrl={onOpenUrl} />
+        <>
+          <PullRequestLine pullRequest={summary.pullRequest} onOpenUrl={onOpenUrl} />
+          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">PR 을 다시 읽지 못했습니다. 마지막으로 읽은 상태입니다. {summary.pullRequestError}</div>}
+        </>
       ) : (
         <div className="muted diff-hint" data-testid="branch-no-pr">
           {summary.pullRequestError ? `PR 을 읽지 못했습니다. ${summary.pullRequestError}` : summary.repository ? "이 브랜치의 PR 이 없습니다." : "GitHub 저장소가 아니어서 PR 을 찾지 않습니다."}
