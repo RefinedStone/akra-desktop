@@ -1061,7 +1061,7 @@ ipcMain.handle(IPC_CHANNELS.browserAgentResume, (event) => browserAgents.resume(
 ipcMain.handle(IPC_CHANNELS.browserAgentStatus, (event) => browserAgents.status(browserAgentOwner(event)));
 
 ipcMain.handle(IPC_CHANNELS.githubSummary, () => readGitHubSummary());
-ipcMain.handle(IPC_CHANNELS.githubReviewPrompt, (_event, url: unknown) => readReviewPrompt(url));
+ipcMain.handle(IPC_CHANNELS.githubReviewPrompt, (_event, url: unknown, cwd: unknown) => readReviewPrompt(url, cwd));
 ipcMain.handle(IPC_CHANNELS.githubFailedChecks, (event, prUrl: unknown, headOid: unknown) => {
   requireProviderSender(event);
   return readFailedChecks(prUrl, headOid);

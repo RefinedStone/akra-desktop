@@ -1660,7 +1660,7 @@ export function App() {
                 const threadId = await current.startBrowserThread(cwd, window.akra.browser.agent);
                 visit({ view: "thread", threadId });
               }} />}
-              {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} />}
+              {panel === "work" && <WorkTab reviewJobs={delegation} request={gatewayRequest} onHandOff={handOff} onLinearHandOff={handOffLinear} onOpenThread={openThread} />}
               {panel === "docs" && (
                 <ConversationStoreContext.Provider value={shownStore}>
                   {answerDocument

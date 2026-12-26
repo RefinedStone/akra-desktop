@@ -192,6 +192,12 @@ export interface GitHubPullRequest {
   conflict: boolean;
 }
 
+/** 새 스레드의 첫 글과, PR 의 브랜치를 꺼내 둔 작업 폴더이다. 그런 폴더가 없으면 null 이다. */
+export interface PullRequestHandoff {
+  text: string;
+  folder: string | null;
+}
+
 export interface GitHubSummary {
   login: string;
   myPullRequests: GitHubPullRequest[];
@@ -226,7 +232,7 @@ export interface GitHubProject {
 export interface GitHubBridge extends GitHubHandoffBridge {
   summary(): Promise<GitHubSummary>;
   /** PR 의 해결되지 않은 리뷰 코멘트로 만든 첫 메시지이다. */
-  reviewPrompt(url: string): Promise<string>;
+  reviewPrompt(url: string, cwd: string | null): Promise<PullRequestHandoff>;
   /** Project 하나의 항목을 읽는다 (R11). `project` 는 `owner/번호` 또는 Project 주소이다. */
   project(project: string): Promise<GitHubProject>;
   /** 폴더의 `origin` 이 가리키는 GitHub `owner/name` 이다. git 저장소가 아니거나 GitHub 가 아니면 null 이다. */

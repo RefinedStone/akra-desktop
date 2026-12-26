@@ -24,6 +24,7 @@ import {
   type GitFileDiff,
   type GitStatusResult,
   type IssueAutomationPolicyFileRequest,
+  type PullRequestHandoff,
   IPC_CHANNELS,
   type TerminalOpenRequest,
   type TerminalOpenResult,
@@ -196,8 +197,8 @@ const bridge: AkraBridge = {
     summary(): Promise<GitHubSummary> {
       return invoke(IPC_CHANNELS.githubSummary) as Promise<GitHubSummary>;
     },
-    reviewPrompt(url: string): Promise<string> {
-      return invoke(IPC_CHANNELS.githubReviewPrompt, url) as Promise<string>;
+    reviewPrompt(url: string, cwd: string | null): Promise<PullRequestHandoff> {
+      return invoke(IPC_CHANNELS.githubReviewPrompt, url, cwd) as Promise<PullRequestHandoff>;
     },
     failedChecks: (prUrl, headOid) => invoke(IPC_CHANNELS.githubFailedChecks, prUrl, headOid),
     checkExcerpt: (prUrl, headOid, checkId) => invoke(IPC_CHANNELS.githubCheckExcerpt, prUrl, headOid, checkId),

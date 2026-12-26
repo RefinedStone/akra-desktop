@@ -196,6 +196,14 @@ export async function requireDirectory(cwd: unknown): Promise<string> {
   return cwd;
 }
 
+/** 이 저장소의 작업 트리 가운데 `branch` 를 꺼내 둔 폴더이다. git 은 한 브랜치를 한 곳에만 꺼낸다. 없거나 지운 폴더이면 null 이다. */
+export async function branchFolder(cwd: string, branch: string): Promise<string | null> {
+  const output = await runGit(cwd, ["worktree", "list", "--porcelain"], 1 << 20);
+  const entry = output.stdout.split(/\r?\n\r?\n/).map((block) => block.split(/\r?\n/)).find((lines) => lines.includes(`branch refs/heads/${branch}`));
+  const path = entry?.[0]?.startsWith("worktree ") ? resolve(entry[0].slice("worktree ".length)) : null;
+  return path && requireDirectory(path).catch(() => null);
+}
+
 /** A parent segment is dangerous; an ordinary filename such as ..notes is not. */
 export function isOutsideRoot(pathFromRoot: string): boolean {
   return pathFromRoot === ".." || pathFromRoot.startsWith(`..${sep}`) || isAbsolute(pathFromRoot);
