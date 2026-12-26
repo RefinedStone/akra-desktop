@@ -40,6 +40,16 @@ try {
   }
   check("both windows show the replayed approval", true);
 
+  // 작업 표시줄과 창 전환 화면은 창의 제목만 보인다.
+  const titles = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.getTitle()));
+  const [folder, thread] = await first.locator(".top-title").evaluate((bar) => [bar.querySelector(".muted").textContent, bar.querySelector("strong").textContent]);
+  check("the window title names the open conversation and its folder", (await titles()).every((title) => title === `${thread} - ${folder} - Akra ADE`));
+  await second.getByTestId("new-thread").click();
+  await second.waitForFunction(() => document.title === "Akra ADE");
+  check("a window without a conversation has the app name", (await titles()).filter((title) => title === "Akra ADE").length === 1);
+  await second.getByTestId("thread-entry").first().click();
+  await second.getByTestId("approval").waitFor({ timeout: 15_000 });
+
   await first.getByTestId("approval-accept").click();
   await second.getByTestId("approval").waitFor({ state: "detached", timeout: 15_000 });
   check("answering in one window removes the prompt in the other", (await second.getByTestId("approval").count()) === 0);

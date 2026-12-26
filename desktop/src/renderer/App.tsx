@@ -399,6 +399,9 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const canFork = useUiStore((state) => state.view === "thread");
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   const cwd = useStore(openThreadCwd);
+  // 창이 여럿이면 작업 표시줄과 창 전환 화면에서 이 제목으로 구별한다.
+  const windowTitle = [inThread && title, inThread && title && cwd && folderName(cwd), "Akra ADE"].filter(Boolean).join(" - ");
+  useEffect(() => { document.title = windowTitle; }, [windowTitle]);
   const counts = workingTreeCounts(tree);
   /** 새 스레드 화면에서는 고른 폴더의 변경이다. */
   const showsFolder = useUiStore((state) => state.view === "home") || inThread;
