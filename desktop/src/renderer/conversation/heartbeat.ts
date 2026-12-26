@@ -1,8 +1,6 @@
 // Codex 앱이 예약한 때에 스스로 시작하는 턴(heartbeat)이다. 사람의 글이 없고, 부탁과 답이 XML 모양의 글로 온다.
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 
-export const HEARTBEAT_LABEL = "예약된 부탁";
-
 /** 예약할 때 적어 둔 부탁이다. 예약으로 시작한 턴의 첫 아이템이 아니면 null 이다. */
 export function heartbeatRequest(item: ThreadItem): string | null {
   if (item.type !== "functionCallOutput" || item.name !== "automation_run" || typeof item.output !== "string") return null;

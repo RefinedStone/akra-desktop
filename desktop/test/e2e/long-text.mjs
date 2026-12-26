@@ -23,7 +23,9 @@ const table = ["| 파일 | 하는 일 | 전 | 후 | 시험 |", "| --- | --- | --
 const months = [Array.from({ length: 12 }, (_, index) => `2026-${index + 1}`), Array(12).fill("---"), Array(12).fill("12,345,678")].map((cells) => `| ${cells.join(" | ")} |`).join("\n");
 const message = (id, text) => ({ type: "userMessage", id, content: [{ type: "text", text, text_elements: [] }] });
 const turn = (id, items) => ({ id, status: "completed", items, error: null, startedAt: 1, completedAt: 2, durationMs: 1_000 });
+const pasted = `\n\n<pasted_content id="a1">\n${Array.from({ length: 30 }, (_, line) => `기록 ${line + 1}`).join("\n")}\n</pasted_content id="a1">\n\n이 오류를 고쳐 주세요`;
 const turns = [
+  turn("pasted", [message("p1", pasted), { type: "agentMessage", id: "p2", text: "고쳤습니다.", phase: null }]),
   // 20줄과 2,000자는 아직 접지 않는다. 한 줄이어도 2,000자를 넘으면 접는다.
   turn("limits", [message("l1", Array.from({ length: 20 }, () => "줄").join("\n")), message("l2", "가".repeat(2_000)), message("l3", "나".repeat(2_001))]),
   turn("first", [message("u1", "짧은 부탁"), { type: "agentMessage", id: "a1", text: "답\n\n".repeat(30), phase: null }]),
@@ -45,6 +47,24 @@ try {
   page.setDefaultTimeout(10_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
+  const asked = page.getByTestId("item-user").filter({ hasText: "이 오류를 고쳐 주세요" });
+  await page.getByText("고칠 줄입니다.").waitFor();
+  await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
+  await page.waitForTimeout(500);
+  const quote = asked.getByTestId("sent-paste");
+  assert.ok(!(await asked.innerText()).includes("pasted_content"), "the tags of the pasted text are not shown");
+  assert.ok(await quote.locator("p").evaluate((element) => element.offsetHeight) < 100, "a long pasted text shows its first lines");
+  await quote.getByTestId("message-more").filter({ hasText: "모두 보기 · 30줄" }).waitFor();
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(join(process.env.AKRA_QA_SCREENSHOT_DIR, "pasted.png"), Buffer.from(png, "base64"));
+  }
+  await quote.getByTestId("message-more").click();
+  assert.ok(await quote.locator("p").evaluate((element) => element.offsetHeight) > 300);
+  await quote.getByTestId("message-more").click();
+  console.log("PASS a pasted text is a folded quote above the question");
+
   const long = page.getByTestId("item-user").filter({ hasText: "이 기록을 봐 줘" });
   const more = long.getByTestId("message-more");
   await more.filter({ hasText: "모두 보기 · 301줄" }).waitFor();
@@ -121,7 +141,7 @@ try {
 
   await page.getByTestId("conversation").evaluate((element) => { element.scrollTop = 0; });
   await page.getByTestId("message-more").filter({ hasText: "모두 보기 · 2,001자" }).waitFor();
-  const limits = page.locator('.turn-row[data-index="0"]');
+  const limits = page.locator('.turn-row[data-index="1"]');
   assert.equal(await limits.getByTestId("item-user").count(), 3);
   assert.equal(await limits.getByTestId("message-more").count(), 1, "a message at the limit has nothing to unfold");
   console.log("PASS only a message over a limit folds");

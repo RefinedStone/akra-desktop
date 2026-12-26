@@ -1,7 +1,8 @@
 // 대화 안 찾기이다 (plan 26 R1). 긴 대화는 보이는 턴만 그리므로, 화면이 아니라 대화 기록에서 찾는다.
 import { shownBlocks } from "./answerMarkdown";
 import type { TurnView } from "./transcript";
-import { HEARTBEAT_LABEL, heartbeatRequest } from "./heartbeat";
+import { HEARTBEAT_LABEL } from "../../shared/appRequest";
+import { heartbeatRequest } from "./heartbeat";
 import { shownAgentText, userAttachments, userText } from "./turnBlocks";
 
 type Item = TurnView["items"][number];
@@ -26,7 +27,7 @@ function itemText(item: Item, items: readonly Item[]): string {
   const before = known.get(item);
   if (before !== undefined) return before;
   const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text, items))
-    : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])]
+    : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : "pasted" in shown ? [shown.pasted] : [shown.label, shown.note ?? ""])]
       .map((part) => oneLine(part).toLowerCase()).join("\n") : heartbeatText(item);
   known.set(item, text);
   return text;

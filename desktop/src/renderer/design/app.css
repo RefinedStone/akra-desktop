@@ -1033,6 +1033,20 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   mask-image: linear-gradient(#000 70%, transparent);
 }
 
+/* 붙여넣은 글이다. 사람의 말보다 작게 보이고, 길면 앞의 몇 줄만 보인다. */
+.sent-paste {
+  margin: var(--space-1) 0 var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.conversation:not(.finding) .sent-paste .sent-text-short {
+  max-height: calc(4 * 1.55em);
+}
+
 .finding .message-more {
   display: none;
 }
