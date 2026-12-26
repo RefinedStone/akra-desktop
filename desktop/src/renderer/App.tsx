@@ -75,7 +75,8 @@ import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
 import { copyText } from "./conversation/copyText";
-import { conversationTerminals } from "./terminal/conversationTerminals";
+import { rememberPrompt } from "./conversation/promptHistory";
+import { conversationTerminals, forgetEnded } from "./terminal/conversationTerminals";
 import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
@@ -216,6 +217,8 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
     if (!takesWords(await session()?.readLoaded(), threadId)) return toast("터미널의 Claude Code 가 지금 글을 받지 않습니다. 그 터미널의 물음이나 메뉴를 먼저 끝내세요.");
     if (useUiStore.getState().drafts[draftKey] !== draft) return;
     if (conversationTerminals.get(threadId)?.(draft)) {
+      // 터미널이 받았는지는 답이 없다. ↑ 로 되찾을 수 있게 한다.
+      rememberPrompt(draft);
       setDraft(draftKey, "");
       toast("쓰던 글을 터미널에 넣었습니다. 그 터미널에서 Enter 로 보내세요.");
     } else copyText(draft, "쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.");
@@ -1168,7 +1171,8 @@ export function App() {
     });
     const claude = remoteHostStore(CLAUDE_HOST);
     const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);
-    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(claude, openClaude)];
+    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(claude, openClaude),
+      claude.subscribe(({ terminals }, before) => { if (terminals !== before.terminals) forgetEnded(terminals, before.terminals); })];
     if (claudeConnected) stops.push(watchClaudeTerminals(claude, () => remoteSessions.current.get(CLAUDE_HOST),
       (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
     return () => stops.forEach((stop) => stop());

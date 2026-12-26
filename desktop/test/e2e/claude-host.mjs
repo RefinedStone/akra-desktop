@@ -531,6 +531,18 @@ try {
   await hand.waitFor({ state: "detached", timeout: 10_000 });
   check("the draft goes to the input of its own terminal, and nothing sends it", (await lastTyped()) === "3 \u001b[200~first line\rsecond line\u001b[201~"
     && (await input.inputValue()) === "" && await page.getByTestId("terminal-dock").isVisible());
+  await input.press("ArrowUp");
+  check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
+  // Claude 가 그 탭에서 끝났다. 다음에 이 대화를 연 터미널은 앱의 것이 아닐 수 있다.
+  terminals = [];
+  await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
+  inTerminal("idle", null, 2);
+  await hand.waitFor({ timeout: 15_000 });
+  await hand.click();
+  await page.waitForFunction((least) => window.copied.length >= least, copiedBefore + 2, { timeout: 10_000 });
+  check("a terminal that ended gets no words", (await app.evaluate(() => globalThis.typed.filter((text) => text.includes("first line")).length)) === 1
+    && (await input.inputValue()) === "first line\nsecond line");
+  await input.fill("");
   // 터미널에서 되감은 턴은 사라진다.
   terminalTurns = [];
   inTerminal("idle", null, 3);
