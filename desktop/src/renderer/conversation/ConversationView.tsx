@@ -92,7 +92,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const pictures = stepPictures(step);
   const pages = webResults(step);
   const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0 || pages.length > 0);
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || pages.length > 0);
   const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -108,8 +108,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
-        {/* 웹 검색과 본 그림처럼 상태가 없는 아이템에는 성공 표시를 하지 않는다. */}
-        {status === "ok" && "status" in step && <span className="badge badge-ok">성공</span>}
+        {/* 웹 검색과 본 그림처럼 상태가 없는 아이템과 찾은 것이 없는 찾기에는 성공 표시를 하지 않는다. */}
+        {status === "ok" && "status" in step && !detail.note && <span className="badge badge-ok">성공</span>}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
         {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
@@ -119,6 +119,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         {hasDetail && <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
       {expanded && detail.error && <p className="step-error">{detail.error}</p>}
+      {expanded && detail.note && <p className="step-note">{detail.note}</p>}
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}

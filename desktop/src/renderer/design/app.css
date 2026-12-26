@@ -1547,10 +1547,15 @@ a {
   flex: none;
 }
 
-.step-error {
+.step-error,
+.step-note {
   margin: var(--space-half) 0 var(--space-half) 26px;
   color: var(--bad);
   font-size: var(--text-s);
+}
+
+.step-note {
+  color: var(--text-3);
 }
 
 .step-review,

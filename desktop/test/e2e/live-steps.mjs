@@ -92,7 +92,8 @@ try {
   send("completed", command("10"));
   send("started", { type: "reasoning", id: "t2", summary: [], content: [] });
   think("t2", "**Reading the docs**");
-  send("completed", command("11"));
+  // `rg` 는 찾은 것이 없으면 1 로 끝난다. 실패가 아니다.
+  send("completed", { ...command("11", "failed"), command: "rg nothing src", commandActions: [{ type: "unknown", command: "rg nothing src" }], aggregatedOutput: "" });
   await page.getByTestId("item-activity").nth(1).locator(".activity-summary").filter({ hasText: "명령 2개 실행" }).waitFor();
   assert.equal(await thoughts.count(), 1, "the same thought is shown once");
   const long = `${"W".repeat(130)} ${"긴 생각입니다. ".repeat(60)}끝입니다.`;
@@ -106,6 +107,14 @@ try {
     await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "thoughts.png"), Buffer.from(png, "base64"));
   }
   console.log("PASS a thought shows its title, and a long one opens");
+
+  const lookup = page.getByTestId("item-activity").nth(1);
+  assert.equal(await lookup.locator(".step-line").count(), 0, "a search that found nothing is not kept as a failure");
+  assert.equal(await lookup.locator(".badge").count(), 0);
+  await lookup.locator(".activity-summary").click();
+  await lookup.getByRole("button", { name: "rg nothing src" }).click();
+  await lookup.locator(".step-note").filter({ hasText: "종료 코드 1" }).waitFor();
+  console.log("PASS a search that found nothing is not a failure");
 } finally {
   await app?.close();
   await gateway.close();

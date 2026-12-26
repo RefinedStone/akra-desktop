@@ -103,6 +103,10 @@ describe("turnBlocks", () => {
     expect(stepStatus(running, "failed")).toBe("unknown");
     expect(stepStatus(command("c"), "interrupted")).toBe("ok");
     expect(stepStatus(command("c", { status: "failed" }), "interrupted")).toBe("failed");
+    const search = (fields: Record<string, unknown>) => command("c", { status: "failed", exitCode: 1, command: "/bin/zsh -lc 'rg foo'", commandActions: [{ type: "search", command: "rg foo", query: "foo", path: null }], ...fields });
+    expect([stepStatus(search({}), "completed"), stepDetail(search({}))]).toMatchObject(["ok", { error: null, note: expect.stringContaining("종료 코드 1") }]);
+    expect(stepStatus(search({ exitCode: 2 }), "completed")).toBe("failed");
+    expect(stepStatus(search({ aggregatedOutput: "rg: nope: No such file or directory (os error 2)" }), "completed")).toBe("failed");
     expect(stepStatus(item({ type: "collabAgentToolCall", id: "a", tool: "wait", status: "interrupted" }) as StepItem, "completed")).toBe("interrupted");
   });
 

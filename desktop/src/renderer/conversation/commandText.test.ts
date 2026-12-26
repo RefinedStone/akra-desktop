@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { toPendingApproval } from "./approvals";
-import { commandTitle, withoutSetup } from "./commandText";
+import { commandTitle, foundNothing, withoutSetup } from "./commandText";
 import { stepDetail, type StepItem, stepSummary } from "./turnBlocks";
 
 const SHELL = `'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\dependencies\\native\\powershell\\pwsh.exe' -Command `;
@@ -77,9 +77,20 @@ describe("commandTitle", () => {
     expect(title("start file:///C:/work/app/docs/deep/a.html")).toBe("start file:///C:/work/app/docs/deep/a.html");
   });
 
+  it("knows a search that found nothing from a command that failed", () => {
+    for (const script of ["rg -n 'a;b|c' src", "cd x; rg foo | Select-Object -First 80", "git -C 'a b' grep foo", "npm test; & 'C:\\x\\y.exe'\nrg.exe foo src | sort | head -5", "Get-Process akra -ErrorAction SilentlyContinue | Select-Object Id, Path"]) {
+      expect([script, foundNothing(script, "src/failed.ts:3: const error = 1")]).toEqual([script, true]);
+    }
+    for (const script of ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""]) {
+      expect([script, foundNothing(script, "")]).toEqual([script, false]);
+    }
+    for (const output of ["rg: nope: No such file or directory (os error 2)", "rg.exe : regex parse error", "Tests  2 failed | 3 passed", "fatal: not a git repository"]) expect([output, foundNothing("rg foo", output)]).toEqual([output, false]);
+  });
+
   it("reads a very long command quickly", () => {
     const start = performance.now();
     for (const script of ["$a='".repeat(20_000), "function A {".repeat(5_000), "@'\n" + "x = '".repeat(20_000), "a ".repeat(50_000)]) title(script);
+    for (const text of ["rg '".repeat(50_000), "rg a | ".repeat(50_000), "Get-X -EA ".repeat(20_000)]) foundNothing(text, "1 ".repeat(500_000));
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
