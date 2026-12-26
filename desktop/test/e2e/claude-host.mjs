@@ -515,6 +515,13 @@ try {
   const lastTyped = () => app.evaluate(() => globalThis.typed.at(-1));
   await input.fill("first line\nsecond line");
   if (process.env.SHOT) await shoot("-hand");
+  // 안내가 말하는 터미널은 앱의 세 번째 탭이다.
+  await page.getByTestId("terminal-tab").first().click();
+  await page.getByTestId("terminal-hide").click();
+  await page.getByTestId("claude-terminal-show").click();
+  await page.waitForFunction(() => document.activeElement?.closest('[data-testid="terminal-view"]') !== null, null, { timeout: 10_000 });
+  const shownTab = () => page.locator('[data-testid="terminal-tab"][aria-pressed="true"]').innerText();
+  check("the note opens the tab that holds the conversation", (await shownTab()).startsWith("3: claude"));
   terminals = [{ ...terminals[0], status: "waiting", waitingFor: "dialog open" }];
   await hand.click();
   await page.getByText("지금 글을 받지 않습니다").first().waitFor({ timeout: 10_000 });
@@ -533,6 +540,12 @@ try {
     && (await input.inputValue()) === "" && await page.getByTestId("terminal-dock").isVisible());
   await input.press("ArrowUp");
   check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
+  // 일하는 Claude 의 탭은 묻고 닫는다. 쉬는 때에는 묻지 않는다.
+  inTerminal("busy", null, 2);
+  await terminalNote.filter({ hasText: "일하고 있습니다" }).waitFor({ timeout: 15_000 });
+  await page.getByTestId("terminal-close").nth(2).click();
+  await page.getByTestId("confirm").getByRole("button", { name: "취소" }).click();
+  check("a tab whose Claude works stays when the person says no", (await page.getByTestId("terminal-tab").count()) === 3);
   // Claude 가 그 탭에서 끝났다. 다음에 이 대화를 연 터미널은 앱의 것이 아닐 수 있다.
   terminals = [];
   await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
@@ -540,6 +553,7 @@ try {
   await hand.waitFor({ timeout: 15_000 });
   await hand.click();
   await page.waitForFunction((least) => window.copied.length >= least, copiedBefore + 2, { timeout: 10_000 });
+  check("the note names no tab for a terminal that is not of the app", (await page.getByTestId("claude-terminal-show").count()) === 0);
   check("a terminal that ended gets no words", (await app.evaluate(() => globalThis.typed.filter((text) => text.includes("first line")).length)) === 1
     && (await input.inputValue()) === "first line\nsecond line");
   await input.fill("");

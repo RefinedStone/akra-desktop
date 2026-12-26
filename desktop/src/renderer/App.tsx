@@ -216,7 +216,7 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
     // 화면의 상태는 5초까지 늦다. 그사이에 물음이 떴을 수 있다.
     if (!takesWords(await session()?.readLoaded(), threadId)) return toast("터미널의 Claude Code 가 지금 글을 받지 않습니다. 그 터미널의 물음이나 메뉴를 먼저 끝내세요.");
     if (useUiStore.getState().drafts[draftKey] !== draft) return;
-    if (conversationTerminals.get(threadId)?.(draft)) {
+    if (conversationTerminals.get(threadId)?.take(draft)) {
       // 터미널이 받았는지는 답이 없다. ↑ 로 되찾을 수 있게 한다.
       rememberPrompt(draft);
       setDraft(draftKey, "");
@@ -224,7 +224,10 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
     } else copyText(draft, "쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.");
   };
   return <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}
-    {(terminal === "open" || terminal === "running") && draft.trim() && <> <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button></>}
+    {" "}<span className="note-actions">
+      {conversationTerminals.has(threadId) && <button type="button" className="button" onClick={() => conversationTerminals.get(threadId)?.show()} data-testid="claude-terminal-show">터미널 보기</button>}
+      {(terminal === "open" || terminal === "running") && draft.trim() && <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button>}
+    </span>
   </p>;
 }
 

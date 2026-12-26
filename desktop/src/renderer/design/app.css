@@ -1094,6 +1094,12 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   opacity: 1;
 }
 
+/* 안내 글에 이어지는 단추이다. 한 줄에 함께 둔다. */
+.note-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
 /* 대화 안 찾기 */
 .find-bar {
   position: absolute;

@@ -111,15 +111,20 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         terminal.focus();
       });
     };
-    const takeText = (text: string) => {
-      // 묶음 붙여넣기를 켠 프로그램에만 넣는다. 아니면 글의 줄마다 실행된다.
-      if (idRef.current === null || !terminal.modes.bracketedPasteMode) return false;
-      callbacks.current.onShow();
-      terminal.paste(text);
-      terminal.focus();
-      return true;
+    const conversation = {
+      show() {
+        callbacks.current.onShow();
+        terminal.focus();
+      },
+      take(text: string) {
+        // 묶음 붙여넣기를 켠 프로그램에만 넣는다. 아니면 글의 줄마다 실행된다.
+        if (idRef.current === null || !terminal.modes.bracketedPasteMode) return false;
+        terminal.paste(text);
+        this.show();
+        return true;
+      },
     };
-    if (threadId) conversationTerminals.set(threadId, takeText);
+    if (threadId) conversationTerminals.set(threadId, conversation);
     container.addEventListener("dragover", dragOver);
     container.addEventListener("drop", drop);
     try {
@@ -188,7 +193,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
 
     return () => {
       disposed = true;
-      if (threadId && conversationTerminals.get(threadId) === takeText) conversationTerminals.delete(threadId);
+      if (threadId && conversationTerminals.get(threadId) === conversation) conversationTerminals.delete(threadId);
       observer.disconnect();
       unsubscribeSettings();
       unsubscribeZoom();
