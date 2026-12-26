@@ -121,6 +121,9 @@ try {
   const kept = (await place()).top;
   await input.press("PageUp");
   assert.equal((await place()).top, kept, "a long draft keeps its own keys");
+  await input.fill("ㅎ");
+  assert.equal(await input.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", isComposing: true, bubbles: true, cancelable: true }))), true, "a key of the input method stays its own");
+  assert.equal((await place()).top, kept);
   await input.fill("");
   await input.press("PageDown");
   await input.press("PageDown");

@@ -8,6 +8,7 @@ import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
 import { chosenTheme, dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
+import { scrollConversationByKey } from "./pageKeys";
 import { notifyDotReply } from "./notify";
 import { useAppSettings } from "./useAppSettings";
 import { useZoom } from "./useZoom";
@@ -51,6 +52,10 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
     const follow = () => useUiStore.setState({ theme: chosenTheme() });
     window.addEventListener("storage", follow);
     return () => window.removeEventListener("storage", follow);
+  }, []);
+  useEffect(() => {
+    window.addEventListener("keydown", scrollConversationByKey);
+    return () => window.removeEventListener("keydown", scrollConversationByKey);
   }, []);
 
   const dot = useStore((state) => state.dots.find((candidate) => candidate.id === dotId) ?? null);

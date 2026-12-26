@@ -18,6 +18,7 @@ import { StatusMark } from "../sidebar/Sidebar";
 import { useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { folderName, inOrder, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
+import { scrollConversationByKey } from "./pageKeys";
 
 interface PaletteEntry {
   id: string;
@@ -334,6 +335,7 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
     const onKey = (event: KeyboardEvent) => {
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
+      scrollConversationByKey(event);
       if (event.key === "Escape") {
         const { overlay, findOpen } = useUiStore.getState();
         if (overlay !== null || findOpen) event.preventDefault();

@@ -47,8 +47,6 @@ import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEndin
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
-/** 한 번에 넘기는 화면의 비율이다. 읽던 줄이 조금 남는다. */
-const PAGE_KEY_STEP = 0.9;
 const BOTTOM_THRESHOLD_PX = 64;
 /** 답의 시작을 보일 때 그 위에 남기는 높이이다. 작업 과정의 줄이 보인다. */
 const ANSWER_MARGIN_PX = 48;
@@ -781,19 +779,6 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   /** 지금 자리의 표시이다. 턴을 아직 그리지 않았으면 null 이다. */
   const foundRange = useRef<Range | null>(null);
   const reveals = useRef(0);
-  // 보낸 뒤에도 포커스는 입력창에 있다. 거기에서 누른 PageUp 과 PageDown 은 대화를 넘긴다.
-  // 쓰던 글이 입력창 안에서 스크롤되면 그 글을 넘긴다.
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if ((event.key !== "PageUp" && event.key !== "PageDown") || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      const input = event.target, view = scrollRef.current;
-      if (!view || !(input instanceof HTMLTextAreaElement) || !input.closest(".composer") || input.scrollHeight > input.clientHeight + 1) return;
-      event.preventDefault();
-      view.scrollBy({ top: view.clientHeight * (event.key === "PageUp" ? -PAGE_KEY_STEP : PAGE_KEY_STEP) });
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
   /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
