@@ -105,6 +105,26 @@ try {
   await line.filter({ hasText: "커밋이 2개 있습니다. 그 가운데 1개는 이 브랜치가 버린 것입니다." }).waitFor();
   assert.equal(await line.getByRole("button").count(), 0);
   console.log("PASS commits that this branch dropped are told apart from new commits of the remote");
+
+  // 창으로 돌아오면 다시 읽는다. 방금 읽었으면 읽지 않으므로 시계를 앞으로 돌린다.
+  await page.evaluate(() => { const real = Date.now; window.comeBack = () => { const shift = Date.now() - real() + 20_000; Date.now = () => real() + shift; window.dispatchEvent(new Event("focus")); }; });
+  const file = page.getByTestId("working-tree").getByText("note.txt", { exact: true });
+  await writeFile(join(repository, "note.txt"), "note\n");
+  await refreshReview(page);
+  await file.waitFor();
+  const row = await file.elementHandle();
+  await save(other, "theirs.txt", "even more");
+  git(other, "push", "-q");
+  git(repository, "fetch", "-q");
+  await page.evaluate(() => window.comeBack());
+  await line.filter({ hasText: "커밋이 3개 있습니다." }).waitFor();
+  assert.equal(await row.evaluate((element) => element.isConnected), true, "the file list, its open diffs, and its position stay");
+  // 터미널에서 커밋했으면 파일 목록도 틀리다.
+  await save(repository, "note.txt", "from the terminal");
+  await page.evaluate(() => window.comeBack());
+  await page.getByTestId("working-tree-empty").waitFor();
+  await push.waitFor();
+  console.log("PASS coming back to the window shows what happened outside and keeps the file list when it is still right");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();

@@ -35,7 +35,7 @@ export function deliveryProgress(tree: WorkingTree) {
     checks: merged || checks === "SUCCESS",
     merge: merged,
   };
-  const ids = Object.keys(LABELS) as DeliveryStepId[];
+  const ids = (Object.keys(LABELS) as DeliveryStepId[]).filter(id => id !== "checks" || !(sameHead && pr?.withoutChecks));
   // 충돌하기 전의 검사는 지금 할 일이 아니다. 충돌을 고치는 중에도 그렇다.
   const failed = !merged && checks === "FAILURE" && !pr?.conflict;
   const nextId = conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);

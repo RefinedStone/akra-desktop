@@ -55,6 +55,11 @@ export interface WorkingTree {
   refresh(fresh?: boolean): void;
 }
 
+/** CI 가 도는 동안 PR 을 다시 읽는 간격이다. */
+const CHECKS_RECHECK_MS = 60_000;
+/** 창을 자주 오가도 이보다 자주 읽지 않는다. */
+const FOCUS_RECHECK_MS = 15_000;
+
 /** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   // The local store keeps its last transcript while another view owns the screen.
@@ -118,6 +123,34 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
       refresh(cwd, false);
     }
   }, [cwd, localOnly]); // 폴더나 검토의 원격 조회 범위가 바뀌면 읽는다.
+
+  // 병합과 CI 는 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 브랜치와 PR 만 조용히 다시 읽는다. 파일 목록까지 읽으면
+  // 펼친 파일과 보던 자리를 잃으므로, 브랜치의 끝이 바뀌어 목록이 틀려졌을 때만 읽는다. 턴이 도는 동안은 턴의 끝을 기다린다.
+  const loaded = branch.phase === "loaded" && branch.summary.ok ? branch.summary : null;
+  const pullRequest = loaded?.pullRequest;
+  const shownHead = loaded && `${loaded.branch} ${loaded.headOid}`;
+  const turnRunning = lastTurnStatus === "inProgress";
+  const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
+  useEffect(() => {
+    if (!cwd || localOnly || turnRunning) return;
+    let readAt = Date.now(), reading = false, active = true;
+    const recheck = () => {
+      if (reading) return;
+      reading = true;
+      const request = requestCounter.current;
+      readAt = Date.now();
+      // 저절로 읽은 것이다. 네트워크가 끊겨 실패하면 보이던 것을 그대로 둔다.
+      git.gitBranchSummary(cwd, true).then((summary) => {
+        if (!active || request !== requestCounter.current || !summary.ok) return;
+        if (`${summary.branch} ${summary.headOid}` !== shownHead) refresh(cwd, false);
+        else if (!summary.pullRequestError) setBranch({ phase: "loaded", summary });
+      }).catch(() => undefined).finally(() => { reading = false; });
+    };
+    const onFocus = () => { if (Date.now() - readAt >= FOCUS_RECHECK_MS) recheck(); };
+    window.addEventListener("focus", onFocus);
+    const timer = awaitingChecks ? window.setInterval(() => { if (!document.hidden) recheck(); }, CHECKS_RECHECK_MS) : undefined;
+    return () => { active = false; window.removeEventListener("focus", onFocus); window.clearInterval(timer); };
+  }, [cwd, localOnly, turnRunning, shownHead, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다.
   const previousStatus = useRef(lastTurnStatus);
