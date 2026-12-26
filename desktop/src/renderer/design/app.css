@@ -594,6 +594,16 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   max-width: 70%;
 }
 
+/* 짧은 이유는 다 보인다. 그때는 폴더 이름이 줄어든다. */
+.thread-folder:has(+ .thread-reason.whole) {
+  flex: 0 1 auto;
+  max-width: none;
+}
+
+.thread-reason.whole {
+  flex: none;
+}
+
 .thread-folder + .thread-reason::before {
   content: "· ";
 }
