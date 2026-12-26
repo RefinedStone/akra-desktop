@@ -95,10 +95,11 @@ try {
   send("completed", command("11"));
   await page.getByTestId("item-activity").nth(1).locator(".activity-summary").filter({ hasText: "명령 2개 실행" }).waitFor();
   assert.equal(await thoughts.count(), 1, "the same thought is shown once");
-  const long = `${"긴 생각입니다. ".repeat(60)}끝입니다.`;
+  const long = `${"W".repeat(130)} ${"긴 생각입니다. ".repeat(60)}끝입니다.`;
   send("completed", { type: "reasoning", id: "t3", summary: [long], content: [] });
-  await thoughts.nth(1).locator("summary").filter({ hasText: "긴 생각입니다." }).click();
+  await thoughts.nth(1).locator("summary").filter({ hasText: "WWW" }).click();
   await thoughts.nth(1).getByText("끝입니다.").waitFor();
+  assert.ok(await thoughts.nth(1).evaluate((element) => element.scrollWidth <= element.clientWidth), "a long word does not leave the row");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
