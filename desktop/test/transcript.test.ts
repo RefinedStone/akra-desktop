@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { FrameBatcher } from "../src/renderer/conversation/frameBatcher";
-import { applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromThread } from "../src/renderer/conversation/transcript";
+import { appendNewerTurns, applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromThread, turnsWithTerminal } from "../src/renderer/conversation/transcript";
+import type { TerminalState } from "../src/renderer/session/claudeTerminals";
+import type { Turn } from "../src/shared/protocol/generated/v2/Turn";
 import type { ThreadResumeResponse } from "../src/shared/protocol/generated/v2/ThreadResumeResponse";
 import { APPROVAL_TURN_RECORDING, INTERRUPTED_TURN_RECORDING } from "./fake-gateway/fakeGateway";
 
@@ -128,5 +130,32 @@ describe("transcript keeps one entry per stored id (#2378)", () => {
     const initial = transcriptFromThread(resume.thread);
     const again = prependOlderTurns(initial, [...resume.thread.turns].reverse(), null);
     expect(again.turns.map((turn) => turn.id)).toEqual(initial.turns.map((turn) => turn.id));
+  });
+});
+
+describe("a conversation that goes on in a terminal", () => {
+  const turn = (id: string, ...items: object[]) => ({ id, status: "completed", error: null, items }) as unknown as Turn;
+  const said = (text: string, phase: string | null = null) => ({ type: "agentMessage", id: text, text, phase });
+  const conversation = (...turns: Turn[]) => transcriptFromThread({ ...loadConversation(APPROVAL_TURN_RECORDING).resume.thread, turns });
+
+  it("puts the new page behind the turns that are read already", () => {
+    const before = conversation(turn("a", said("1")), turn("b", said("2")));
+    const read = (...page: Turn[]) => appendNewerTurns(before, page)?.turns.map(({ id, items }) => [id, items.length]);
+    expect(read(turn("b", said("2"), said("3")), turn("a", said("1")))).toEqual([["a", 1], ["b", 2]]);
+    expect(read(turn("c", said("4")), turn("b", said("2"), said("3")))).toEqual([["a", 1], ["b", 2], ["c", 1]]);
+    // 되감았거나 새 턴이 많으면 이을 자리를 모른다.
+    expect(read(turn("d"), turn("c"))).toBeUndefined();
+    expect(read(turn("c"), turn("a"))).toBeUndefined();
+    expect(appendNewerTurns(conversation(), [turn("a")])).toBeNull();
+  });
+
+  it("draws the last turn as running until its answer is there", () => {
+    const status = (terminal: TerminalState | undefined, ...items: object[]) => turnsWithTerminal(conversation(turn("a"), turn("b", ...items)).turns, terminal).map((entry) => entry.status);
+    expect(status("running", said("1", "commentary"))).toEqual(["completed", "inProgress"]);
+    expect(status("approval", said("1"))).toEqual(["completed", "inProgress"]);
+    for (const terminal of ["open", undefined] as const) expect(status(terminal, said("1"))).toEqual(["completed", "completed"]);
+    expect(status("running", said("1", "final_answer"))).toEqual(["completed", "completed"]);
+    expect(status("running", said("1", "final_answer"), { type: "akraRecap", id: "r" })).toEqual(["completed", "completed"]);
+    expect(turnsWithTerminal([], "running")).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 // 열린 스레드의 화면용 사본이다. 원본은 app-server 에 있다 (D-05).
 // `thread/resume` 결과로 시작하고, 그 스레드의 `turn/*`, `item/*` 알림을 순서대로 반영한다. 모두 순수 함수이다.
 import { akraExecution, type AkraExecution } from "../session/akraExecution";
+import type { TerminalState } from "../session/claudeTerminals";
 import { threadDisplayTitle } from "../session/threadTitles";
 import type { CodexErrorInfo } from "../../shared/protocol/generated/v2/CodexErrorInfo";
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
@@ -89,6 +90,25 @@ export function prependOlderTurns(transcript: Transcript, newestFirst: readonly 
     .filter((turn) => !known.has(turn.id))
     .map(turnView);
   return { ...transcript, turns: [...older, ...transcript.turns], olderTurnsCursor: nextCursor };
+}
+
+/** 최신순 페이지로 마지막 턴을 바꾸고 새 턴을 뒤에 붙인다. 아는 마지막 턴이 페이지에 없으면 (되감기, 많은 새 턴) null 이다. */
+export function appendNewerTurns(transcript: Transcript, newestFirst: readonly Turn[]): Transcript | null {
+  const last = transcript.turns.at(-1);
+  const at = newestFirst.findIndex((turn) => turn.id === last?.id);
+  if (!last || at < 0) return null;
+  const [same, ...newer] = newestFirst.slice(0, at + 1).reverse().map(turnView);
+  return { ...transcript, turns: [...transcript.turns.slice(0, -1), { ...same!, diff: last.diff, plan: last.plan }, ...newer] };
+}
+
+/** 터미널에서 도는 턴은 기록에 끝난 것으로 있다. 화면에만 도는 것으로 그린다: 이 창의 턴이 아니라서 멈추거나 예약할 수 없다. */
+export function turnsWithTerminal(turns: readonly TurnView[], terminal: TerminalState | undefined): readonly TurnView[] {
+  const last = turns.at(-1);
+  const end = last?.items.at(-1);
+  // 백그라운드 명령만 남은 때에는 답이 이미 끝났다. 요약(`akraRecap`)도 끝난 뒤에만 적는다.
+  const answered = (end?.type === "agentMessage" && end.phase === "final_answer") || (end as { type: string } | undefined)?.type === "akraRecap";
+  if (!terminal || terminal === "open" || last?.status !== "completed" || answered) return turns;
+  return [...turns.slice(0, -1), { ...last, status: "inProgress" }];
 }
 
 function turnView(turn: Turn): TurnView {

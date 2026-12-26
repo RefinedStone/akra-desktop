@@ -39,6 +39,7 @@ import {
   applyNotifications,
   isTurnInProgress,
   notificationThreadId,
+  appendNewerTurns,
   prependOlderTurns,
   transcriptFromThread,
   type Transcript,
@@ -1855,6 +1856,20 @@ export class DesktopSession {
           ? prependOlderTurns(current, page.data, page.nextCursor)
           : current);
     }
+  }
+
+  /** 다른 프로그램이 이어 가는 대화의 새 글을 읽는다. 대화를 다시 열지 않으므로 화면의 자리와 펼친 것이 남는다. */
+  async readNewTurns(): Promise<void> {
+    const transcript = this.store.getTranscript();
+    const generation = this.conversationGeneration;
+    if (!transcript || transcript.summaryOnly || this.loading !== null) return;
+    const { threadId } = transcript;
+    const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 2, sortDirection: "desc", itemsView: "full" });
+    const current = this.store.getTranscript();
+    if (this.conversationGeneration !== generation || current?.threadId !== threadId) return;
+    const next = appendNewerTurns(current, page.data);
+    if (next) this.store.updateTranscript(() => next);
+    else await this.resumeOpenThread();
   }
 
   /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */

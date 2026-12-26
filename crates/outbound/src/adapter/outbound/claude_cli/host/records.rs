@@ -496,10 +496,15 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> TurnsRead {
             put_events(&mut draft.turn, draft.items.read(&line));
         }
     }
+    let last = drafts.len().saturating_sub(1);
     let turns = drafts
         .into_iter()
-        .filter_map(|mut draft| {
-            put_events(&mut draft.turn, draft.items.finish());
+        .enumerate()
+        .filter_map(|(index, mut draft)| {
+            // 마지막 턴은 터미널에서 아직 돌 수 있다. 그 도구는 실패한 것이 아니라 끝을 모르는 것이다.
+            if index != last {
+                put_events(&mut draft.turn, draft.items.finish());
+            }
             if draft.command && draft.turn.items.len() == 1 {
                 return None;
             }
@@ -647,6 +652,19 @@ mod tests {
         write("one", &["first", "one more"]);
         assert!(!Arc::ptr_eq(&one, &records.outline("one").unwrap()));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_tool_of_the_last_turn_can_still_run() {
+        let bash = |id: &str| json!({ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": "ls" } });
+        let read = turns(&[
+            user("u1", None, json!("list")),
+            assistant("a1", "u1", bash("t1")),
+            user("u2", Some("a1"), json!("again")),
+            assistant("a2", "u2", bash("t2")),
+        ]);
+        let status = |turn: usize| read[turn].items[1]["status"].clone();
+        assert_eq!([status(0), status(1)], ["failed", "inProgress"]);
     }
 
     #[test]

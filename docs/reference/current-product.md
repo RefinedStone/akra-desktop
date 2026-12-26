@@ -857,7 +857,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - Desktop reads every 5 seconds which conversations are open in a Claude Code of a terminal, and marks them in the list and in
   "이어서 하기": working, waiting for a permission, or waiting for an answer. An open one says above the input that the terminal has
   it, before the user writes: only the terminal can answer, and Desktop can send only after that Claude Code ends. When a turn in
-  a terminal ends, or a new conversation starts there, Desktop reads the list again.
+  a terminal ends, or a new conversation starts there, Desktop reads the list again. The conversation on the screen follows its
+  terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
+  is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
+  5 seconds.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
@@ -890,7 +893,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   in the same conversation. Completed turns that the user rewound in a terminal are not shown. A turn is refused while
   another Claude Code has the conversation open.
 - Desktop reads the list when it connects. The reload button of the section adds new conversations. An open
-  conversation does not follow a terminal live; open it again to read the new turns.
+  conversation follows a terminal only in steps of 5 seconds, not word by word.
 - A turn goes on when Desktop closes. The Gateway stops running turns when it stops. A turn that a dead Gateway left
   open is `failed` after the restart.
 - Claude can suggest the next input. This is off by default because Claude can send one more request on the account of

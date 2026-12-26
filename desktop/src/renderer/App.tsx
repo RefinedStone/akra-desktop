@@ -64,7 +64,7 @@ import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { type TerminalState, watchClaudeTerminals } from "./session/claudeTerminals";
+import { terminalOfOpenThread, type TerminalState, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
@@ -204,11 +204,9 @@ const TERMINAL_NOTE: Record<TerminalState, string> = {
   open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
 };
 
-const useOpenTerminal = () => useConversationStore((state) => state.openThreadId ? state.terminals[state.openThreadId] : undefined);
-
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
   const cwd = useConversationStore(openThreadCwd);
-  const terminal = useOpenTerminal();
+  const terminal = useConversationStore(terminalOfOpenThread);
   if (host === CLAUDE_HOST) return (
     <div className="banner claude-banner" data-testid="remote-banner" data-remote-writes="limited">
       <strong>Claude Code</strong>
@@ -286,7 +284,7 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
   };
   // 승인 카드는 PoC host 의 ChatGPT 도구 승인뿐이다. 다른 host 의 세션은 승인 요청을 거절하므로 카드가 없다.
   const execution = useConversationStore((state) => state.transcript?.execution);
-  const terminal = useOpenTerminal();
+  const terminal = useConversationStore(terminalOfOpenThread);
   const approvals = <>
     {terminal && <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}</p>}
     <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}

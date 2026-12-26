@@ -1,9 +1,12 @@
 // 터미널의 Claude Code 가 연 대화의 상태이다. Claude host 는 알림을 보내지 않으므로 주기로 읽는다.
 import type { DesktopSession } from "./desktopSession";
-import type { DesktopStore } from "./desktopStore";
+import type { DesktopState, DesktopStore } from "./desktopStore";
 
 /** `open` 은 열려 있지만 하는 일이 없는 것이다. 다른 값은 스레드의 표시와 같은 이름이다. */
 export type TerminalState = "approval" | "question" | "running" | "open";
+
+/** 열린 대화의 상태이다. 터미널에 열려 있지 않으면 없다. */
+export const terminalOfOpenThread = (state: Pick<DesktopState, "openThreadId" | "terminals">): TerminalState | undefined => state.openThreadId ? state.terminals[state.openThreadId] : undefined;
 
 const READ_MS = 5_000;
 
@@ -27,19 +30,24 @@ export function terminalStates(response: unknown): Record<string, TerminalState>
 }
 
 /** 끄는 함수를 돌려준다. */
-export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<DesktopSession, "readLoaded" | "reloadThreads"> | undefined): () => void {
+export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<DesktopSession, "readLoaded" | "readNewTurns" | "reloadThreads"> | undefined): () => void {
   let stopped = false;
   const asked = new Set<string>();
   /** 앞서 읽은 답이다. 5초 안에 끝난 턴은 상태가 같고, 기록이 바뀐 때(`recordedAtMs`)만 다르다. */
-  let before: Record<string, string> = {};
+  let before: Record<string, string> | null = null;
   const read = async () => {
     const response = await session()?.readLoaded();
     if (stopped) return;
     const terminals = terminalsIn(response);
     const now = terminalStates(response);
-    if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
     const said = Object.fromEntries(terminals.map((entry) => [entry.threadId, JSON.stringify(entry)]));
-    const ended = Object.keys(before).some((id) => said[id] !== before[id] && (now[id] ?? "open") === "open");
+    const known = before ?? said;
+    // 글을 먼저 읽는다: 상태가 먼저 바뀌면 앞의 턴이 잠깐 일하는 것으로 보인다.
+    const open = store.getState().openThreadId;
+    if (open && said[open] !== known[open]) await session()?.readNewTurns();
+    if (stopped) return;
+    if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
+    const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
     const started = terminals.filter((entry) => typeof entry.recordedAtMs === "number").map((entry) => entry.threadId).filter((id) => !listed.has(id) && !asked.has(id));
     started.forEach((id) => asked.add(id));
@@ -48,7 +56,13 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     before = said;
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const loop = () => void read().catch(() => { if (!stopped) store.setState({ terminals: {} }); }).finally(() => { if (!stopped) timer = setTimeout(loop, READ_MS); });
+  const loop = () => {
+    const from = performance.now();
+    void read().catch(() => { if (!stopped) store.setState({ terminals: {} }); }).finally(() => {
+      // 기록이 200 MB 인 대화도 있다. host 는 읽는 동안 다른 요청에 답하지 못하므로 읽은 시간의 10배를 쉰다.
+      if (!stopped) timer = setTimeout(loop, Math.max(READ_MS, 10 * (performance.now() - from)));
+    });
+  };
   loop();
   return () => {
     stopped = true;
