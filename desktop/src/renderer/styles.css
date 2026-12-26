@@ -1443,7 +1443,7 @@
 
 /* 찾기에 맞지 않는 줄과 백업에서만 닿는 커밋은 흐리다. 고른 줄은 흐리게 하지 않는다. */
 .git-row-dim:not(.git-row-selected) {
-  opacity: 0.45;
+  opacity: 0.7;
 }
 
 .git-graph-scroll:focus-visible {
@@ -1711,7 +1711,7 @@
 
 .git-ref-synced {
   margin-left: var(--space-1);
-  opacity: 0.7;
+  font-weight: 400;
 }
 
 /* 상태 띠는 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (plan 27 §7.4). 왼쪽 띠와 굵은 글로도 보인다. */

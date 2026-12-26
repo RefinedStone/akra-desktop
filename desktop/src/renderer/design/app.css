@@ -3580,7 +3580,7 @@ p.fleet-unknown,
 }
 
 .palette-snippet mark {
-  color: inherit;
+  color: var(--text);
   background: var(--warn-bg);
 }
 

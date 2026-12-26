@@ -16,7 +16,7 @@
 .task-editor-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-editor-row-meta { display: flex; align-items: center; gap: var(--space-2); color: var(--text-3); font-size: var(--text-s); }
 .task-status { flex: none; padding: 0 var(--space-1-half); border-radius: var(--radius-s); background: var(--bg-active); color: var(--text-2); font-size: var(--text-s); }
-.task-status[data-status="awaiting_user"], .task-status[data-status="proposed"] { background: var(--accent-bg); color: var(--accent); }
+.task-status[data-status="awaiting_user"], .task-status[data-status="proposed"] { background: var(--accent-bg); color: var(--text); }
 .task-status[data-status="blocked"] { background: var(--warn-bg); color: var(--warn); }
 .task-status[data-status="done"] { background: var(--add-bg); color: var(--ok); }
 .task-editor-tabs { display: flex; flex: none; gap: var(--space-1); }
