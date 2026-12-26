@@ -24,6 +24,7 @@ async function receiveFetched(cwd: string): Promise<string | null> {
   const summary = await window.akra.gitBranchSummary(cwd, false, true);
   if (!summary.ok) return summary.message;
   const { branch, headOid, remoteAhead: ahead } = summary;
+  if (!summary.remoteBranch || summary.pushesElsewhere) return "가져오기만 했습니다. 이 브랜치가 최신인지 원격과 비교할 수 없습니다.";
   if (!ahead) { toast(`${branch} 브랜치는 이미 최신입니다.`); return null; }
   if (ahead.kind !== "commits" || !branch || !headOid) return "가져오기만 했습니다. 변경 패널에서 확인하십시오.";
   if (ahead.dropped > 0) return `가져오기만 했습니다. ${branch} 에서 버린 커밋이 원격에 남아 있습니다. 변경 패널에서 확인하십시오.`;

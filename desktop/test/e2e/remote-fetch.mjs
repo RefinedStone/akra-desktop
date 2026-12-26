@@ -153,7 +153,16 @@ try {
   await click();
   await line.getByRole("alert").filter({ hasText: "main 에서 버린 커밋이 원격에 남아 있습니다." }).waitFor();
   assert.equal(git(repository, "rev-parse", "HEAD"), first);
+  // push 하는 곳이 다르면 원격 브랜치와 비교하지 않는다. 뒤에 있어도 최신이라고 말하지 않는다.
+  git(repository, "remote", "set-url", "--push", "origin", join(base, "elsewhere.git"));
+  await click();
+  await line.getByRole("alert").filter({ hasText: "이 브랜치가 최신인지 원격과 비교할 수 없습니다." }).waitFor();
+  assert.equal(git(repository, "rev-parse", "HEAD"), first);
+  git(repository, "remote", "set-url", "--delete", "--push", "origin", "elsewhere");
   git(repository, "merge", "-q", "--ff-only", "origin/main");
+  await line.getByRole("button", { name: "지금 가져오기" }).click();
+  await release();
+  await receive.waitFor();
   git(repository, "commit", "-q", "--allow-empty", "-m", "mine");
   git(other, "commit", "-q", "--allow-empty", "-m", "third");
   git(other, "push", "-q", "origin", "main");
