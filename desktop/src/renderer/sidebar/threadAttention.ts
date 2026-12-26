@@ -53,6 +53,8 @@ export function attentionThreads(
       }
     }
     if (reason) return { thread, mark, group: "mine", reason };
-    return { thread, mark, ...fallback };
+    // `titleAt` 이 있으면 요약을 읽은 뒤에 이 창에서 일이 더 있었다.
+    const recap = (mark === "idle" || mark === "unread") && thread.titleAt === undefined ? thread.recap : undefined;
+    return { thread, mark, ...fallback, ...(recap ? { reason: recap } : {}) };
   });
 }

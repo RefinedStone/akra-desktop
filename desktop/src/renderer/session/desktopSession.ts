@@ -134,6 +134,7 @@ function workspaceThread(thread: Thread, title: string): WorkspaceThread {
     branch: thread.gitInfo?.branch ?? null,
     ...(thread.gitInfo?.originUrl ? { origin: thread.gitInfo.originUrl } : {}),
     failed: thread.status?.type === "systemError",
+    ...((thread as { akraRecap?: string | null }).akraRecap ? { recap: (thread as { akraRecap?: string }).akraRecap! } : {}),
     ...(thread.forkedFromId ? { forkedFromId: thread.forkedFromId } : {}),
     ...(isAgentThreadSource(thread.threadSource) ? { agentThread: true } : {}),
     ...withExecution(thread),

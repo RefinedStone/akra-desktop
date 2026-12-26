@@ -281,6 +281,7 @@ impl HostState {
                 let bare = StoredThread {
                     record: stored.record.clone(),
                     name: None,
+                    recap: None,
                     turns: stored.turns.iter().map(bare_turn).collect(),
                 };
                 Some((id, without_items(&merge(bare, &record))))
@@ -740,6 +741,7 @@ fn without_items(thread: &StoredThread) -> StoredThread {
     StoredThread {
         record: thread.record.clone(),
         name: None,
+        recap: None,
         turns: thread.turns.last().map(bare_turn).into_iter().collect(),
     }
 }
@@ -791,6 +793,7 @@ fn take_own_turns<'a>(
 /// 제목과 첫 글은 Claude 의 기록이 먼저이다. 저장소는 이 host 에서 보낸 첫 글만 안다.
 fn describe(thread: &mut StoredThread, record: &StoredThread) {
     thread.name = record.name.clone();
+    thread.recap = record.recap.clone();
     thread.record.preview = record.record.preview.clone();
     thread.record.updated_at = thread.record.updated_at.max(record.record.updated_at);
 }

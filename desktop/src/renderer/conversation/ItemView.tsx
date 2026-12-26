@@ -30,6 +30,9 @@ export const ItemView = memo(function ItemView({ item }: { item: ThreadItem }) {
       </div>
     );
   }
+  const { type, text } = item as { type: string; text?: string };
+  // Claude Code 가 사용자가 자리를 비운 사이에 쓴 한 줄이다. 터미널에도 답 아래에 보인다.
+  if (type === "akraRecap") return <p className="item item-recap" data-testid="item-recap"><span className="tool-label">요약</span> {text}</p>;
   const note = noteOf(item);
   if (note) return <div className="item item-other muted">{note}</div>;
   const status = statusOf(item);
