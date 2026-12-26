@@ -61,6 +61,9 @@ describe("notices", () => {
     expect(shown()).toEqual(["알림 2", "알림 3", "알림 4", "알림 5", "알림 6"]);
     ui.dismissToast(ui.useUiStore.getState().toasts[0]!.id);
     expect(shown()).toEqual(["알림 3", "알림 4", "알림 5", "알림 6"]);
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(200);
+    expect(vi.getTimerCount()).toBe(4);
   });
 });
 

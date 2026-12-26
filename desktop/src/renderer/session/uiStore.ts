@@ -272,7 +272,8 @@ export function toast(text: string): void {
   // 이 창을 보고 있을 때만 센다. push 는 몇 분이 걸려서, 다른 창에서 일하다가 실패를 놓칠 수 있다.
   const timer = window.setInterval(() => {
     if (document.hasFocus()) left -= TOAST_TICK_MS;
-    if (left > 0) return;
+    // 닫았거나 다섯 개에서 밀려난 알림은 더 세지 않는다.
+    if (left > 0 && useUiStore.getState().toasts.some((item) => item.id === id)) return;
     window.clearInterval(timer);
     dismissToast(id);
   }, TOAST_TICK_MS);
