@@ -100,6 +100,9 @@ try {
   await page.getByTestId("dot-composer-input").press("PageUp");
   await page.getByTestId("composer-input").press("PageUp");
   check("a page key moves the conversation of its own input", (await page.evaluate(() => window.moved.join())) === "dot-chat,conversation");
+  await page.getByTestId("new-thread").first().click();
+  await page.getByTestId("home").getByTestId("composer-input").press("PageUp");
+  check("a page key in the new thread screen leaves the dot chat", (await page.getByTestId("dot-dock").count()) === 1 && (await page.evaluate(() => window.moved.length)) === 2);
   // 다른 대화를 열어도 옆 칸은 남는다. 클라우드 스레드는 읽기 전용이다.
   await page.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
