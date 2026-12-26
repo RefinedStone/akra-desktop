@@ -3591,6 +3591,14 @@ p.fleet-unknown,
   font-size: var(--text-s);
 }
 
+.palette-age {
+  flex: none;
+  min-width: 3.5em;
+  color: var(--text-3);
+  font-size: var(--text-s);
+  text-align: right;
+}
+
 .dialog {
   width: min(420px, 90vw);
 }
