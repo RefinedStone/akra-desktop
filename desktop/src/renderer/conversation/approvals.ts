@@ -156,3 +156,7 @@ export function elicitationResponse(
 export function approvalKey(requestId: JsonRpcId): string {
   return String(requestId);
 }
+
+/** 요청의 번호는 app-server 를 다시 켜면 처음부터 센다. 턴의 id 는 다시 쓰이지 않으므로, 앞 턴의 답이 새 물음에 나오지 않는다. */
+export const answerKey = ({ threadId, turnId, itemId, requestId, questions, elicitation }: PendingApproval) =>
+  JSON.stringify([threadId, turnId, itemId, requestId, questions, elicitation]);

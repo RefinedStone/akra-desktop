@@ -7,7 +7,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useMemo } from "react";
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
 import { MOD_KEY } from "../session/uiStore";
-import { answersWithDecision, APPROVAL_DECISIONS, type ApprovalDecision, type PendingApproval } from "./approvals";
+import { answerKey, answersWithDecision, APPROVAL_DECISIONS, type ApprovalDecision, type PendingApproval } from "./approvals";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { ElicitationForm, PermissionsDetail, UserInputForm } from "./ServerRequestForms";
@@ -70,9 +70,6 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
     {approval.permissions && <PermissionsDetail permissions={approval.permissions} />}
   </>;
 }
-
-/** 요청의 번호는 app-server 를 다시 켜면 처음부터 센다. 내용이 같을 때만 쓰던 답을 다시 보인다. */
-const answerKey = ({ threadId, requestId, questions, elicitation }: PendingApproval) => JSON.stringify([threadId, requestId, questions, elicitation]);
 
 // 버튼을 누른 채로 입력창에 복귀하면 남은 반복 입력이 초안을 보내거나 지울 수 있다.
 function restoreComposer(input: HTMLTextAreaElement, key: string) {
