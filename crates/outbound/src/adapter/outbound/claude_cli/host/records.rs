@@ -156,6 +156,12 @@ impl ClaudeRecords {
         Some((path, stamp))
     }
 
+    /// 기록이 마지막으로 바뀐 때이다. 첫 글을 보내기 전의 세션에는 기록이 없다.
+    pub(super) fn changed_at_ms(&self, session_id: &str) -> Option<i64> {
+        let (_, (modified, _)) = self.locate(session_id)?;
+        Some(chrono::DateTime::<chrono::Utc>::from(modified).timestamp_millis())
+    }
+
     /// 이 세션을 연 다른 Claude Code 의 pid 이다. 두 프로세스가 한 세션에 쓰면 기록이 갈라진다.
     pub(super) fn open_elsewhere(&self, session_id: &str) -> Option<u32> {
         self.open_sessions()

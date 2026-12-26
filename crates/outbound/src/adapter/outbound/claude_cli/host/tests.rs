@@ -1149,9 +1149,15 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
 
     let loaded = request(&mut client, "thread/loaded/list", json!({})).await;
     assert_schema("ThreadLoadedListResponse", &loaded["result"]);
+    let mut terminals = loaded["result"]["akraTerminals"].clone();
+    let recorded_at = terminals[0]["recordedAtMs"].take();
+    assert!(recorded_at.as_i64().is_some_and(|at| at > 0));
     assert_eq!(
-        loaded["result"]["akraTerminals"],
-        json!([{ "threadId": thread_id, "status": "waiting", "waitingFor": "permission prompt" }])
+        terminals,
+        json!([{
+            "threadId": thread_id, "status": "waiting", "waitingFor": "permission prompt",
+            "recordedAtMs": null,
+        }])
     );
     let refused = request(&mut client, "turn/start", text_turn(&thread_id, "hi")).await;
     let message = refused["error"]["message"].as_str().unwrap();

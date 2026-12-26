@@ -267,6 +267,7 @@ impl HostState {
                     "threadId": id,
                     "status": session["status"],
                     "waitingFor": session["waitingFor"],
+                    "recordedAtMs": self.records.changed_at_ms(session_id),
                 }))
             })
             .collect();
