@@ -17,6 +17,7 @@ import { showsLocalConversation, useLocalStore } from "../session/localConversat
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
+import { type ChangedLine, excerpt, useChangeSearch } from "./changeSearch";
 import { CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
@@ -223,6 +224,34 @@ function ViewMenu({ view, onView, loading, onCollapse, onRefresh }: {
   );
 }
 
+/** 화면에 두는 찾은 줄의 수이다. Enter 는 그 뒤의 줄에도 간다. */
+const FOUND_SHOWN = 200;
+
+/** 바뀐 줄에서 찾은 곳이다. 파일을 하나씩 펼치지 않고 어디에 있는지 본다. */
+function FoundLines({ lines, at, query, truncated, error, onPick }: {
+  lines: readonly ChangedLine[]; at: number; query: string; truncated: boolean; error: string | null; onPick(index: number): void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [at]);
+  if (error) return <p className="error diff-hint" role="alert">바뀐 줄에서 찾지 못했습니다. {error}</p>;
+  if (lines.length === 0) return null;
+  return <section className="found-lines" aria-label="바뀐 줄에서 찾은 곳" data-testid="found-lines">
+    <p className="muted" role="status">
+      {at >= 0 && `${at + 1}/`}{lines.length}줄 · 파일 {new Set(lines.map(({ path }) => path)).size}개{truncated && " · 변경이 커서 일부에서만 찾았습니다"}
+    </p>
+    <ul ref={list}>{lines.slice(0, FOUND_SHOWN).map((line, index) => {
+      const { before, hit, after } = excerpt(line.text, query), name = `${line.path.slice(line.path.lastIndexOf("/") + 1)}:${line.line}`;
+      return <li key={`${line.side}:${line.path}:${line.line}`}>
+        <button type="button" className="found-line" title={`${line.path}:${line.line}`} aria-current={index === at || undefined} onClick={() => onPick(index)}>
+          <span className="found-place">{name}</span>
+          <span className={line.side === "old" ? "diff-count-del" : "diff-count-add"} aria-label={line.side === "old" ? "지운 줄" : "더한 줄"}>{line.side === "old" ? "−" : "+"}</span>
+          <code>{before}<mark>{hit}</mark>{after}</code>
+        </button>
+      </li>;
+    })}</ul>
+  </section>;
+}
+
 function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, collapses, onSource, onChanged }: {
   files: GitChangedFile[]; revision: number; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"];
   view: ReviewView; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
@@ -237,21 +266,26 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
     collapsed.current = collapses;
     setOpened(new Set());
   }, [collapses]);
+  const search = useChangeSearch(git, cwd, source, revision, query);
+  const [foundAt, setFoundAt] = useState(-1);
   const [localReads, setLocalReads] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const controls = useRef(new Map<string, ReviewLineControl>());
-  const pendingLine = useRef<{ path: string; line: number } | null>(null);
+  const pendingLine = useRef<Omit<ChangedLine, "text"> & { source: Comparison; /** 찾은 줄이다. 표시만 한다. */ found: boolean } | null>(null);
   const revealLine = useCallback((path: string, control: ReviewLineControl) => {
     const pending = pendingLine.current;
     if (pending?.path !== path) return;
     pendingLine.current = null;
-    if (!control.go("new", pending.line)) toast("변경 후 원문에서 해당 줄을 확인할 수 없습니다.");
+    if (!(pending.found ? control.show(pending.side, pending.line) : control.go(pending.side, pending.line))) toast("변경 후 원문에서 해당 줄을 확인할 수 없습니다.");
   }, []);
   const issued = useRef(new Map<string, { path: string; version: symbol; snapshotId: string | undefined }>());
-  const version = useMemo(() => Symbol(), [cwd, files, query, source, unreadOnly]);
-  const matching = filterChangedFiles(files, query);
+  const version = useMemo(() => Symbol(), [cwd, files, query, source, unreadOnly, search.lines]);
+  const matching = filterChangedFiles(files, query, useMemo(() => new Set(search.lines.map(({ path }) => path)), [search.lines]));
   const visible = unreadOnly ? withoutReviewed(matching, review.reviewed, opened) : matching;
+  // 목록에 파일로 나오지 않는 큰 새 폴더와, 본 파일을 뺀 목록에 없는 파일의 줄은 보이지 않는다.
+  const found = useMemo(() => { const shown = new Set(visible.map(({ path }) => path)); return search.lines.filter(({ path }) => shown.has(path)); },
+    [search.lines, files, unreadOnly, review.reviewed, opened]);
   const navigable = visible.filter((file) => !file.directory);
   const setLineControl = useCallback((path: string, control: ReviewLineControl | null) => {
     if (control) {
@@ -261,7 +295,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   }, [revealLine]);
   useLayoutEffect(() => {
     const pending = pendingLine.current;
-    if (pending && (source !== "head_worktree" || !opened.has(pending.path) || selected !== pending.path)) {
+    if (pending && (source !== pending.source || !opened.has(pending.path) || selected !== pending.path)) {
       pendingLine.current = null;
     }
   }, [opened, selected, source]);
@@ -341,10 +375,19 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
       element?.querySelector("summary")?.focus();
     });
   };
+  const goToFound = (index: number) => {
+    const at = (index + found.length) % found.length, { path, side, line } = found[at]!;
+    setFoundAt(at);
+    pendingLine.current = { path, side, line, source, found: true };
+    setSelected(path);
+    setOpened((previous) => previous.has(path) ? previous : new Set(previous).add(path));
+    const control = controls.current.get(path);
+    if (control) revealLine(path, control);
+  };
   usePendingReference("review", true, ({ path, line }) => {
     pendingLine.current = null;
     if (!files.some((file) => file.path === path && !file.directory)) { toast(`변경 목록에 없는 파일입니다: ${path}`); return; }
-    pendingLine.current = line ? { path, line } : null;
+    pendingLine.current = line ? { path, line, side: "new", source: "head_worktree", found: false } : null;
     setQuery("");
     onSource("head_worktree");
     setSelected(path);
@@ -354,15 +397,20 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
     if (!line || !control) requestAnimationFrame(() => findRow(path)?.scrollIntoView({ block: "start" }));
   });
   return <>
+    <div className={found.length > 0 ? "review-search found" : "review-search"}>
     <div className="review-row">
-      <input aria-label="변경 파일 경로 찾기" placeholder="파일 찾기" title="Enter 다음 파일 · Shift+Enter 이전 파일" value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); }}
+      <input aria-label="변경 파일과 바뀐 줄 찾기" placeholder="파일과 바뀐 줄 찾기" title={found.length > 0 ? "Enter 다음 줄 · Shift+Enter 이전 줄" : "Enter 다음 파일 · Shift+Enter 이전 파일"}
+        value={query} onChange={(event) => { setQuery(event.target.value); setSelected(null); setFoundAt(-1); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-          event.preventDefault(); move(event.shiftKey ? -1 : 1); }} />
+          event.preventDefault();
+          if (found.length > 0) goToFound(event.shiftKey ? Math.max(foundAt, 0) - 1 : foundAt + 1); else move(event.shiftKey ? -1 : 1); }} />
       <button type="button" className={unreadOnly ? "chip-button selected" : "chip-button"} aria-pressed={unreadOnly} data-testid="review-unread-only"
         onClick={() => setUnreadOnly(!unreadOnly)}>{unreadOnly && <Icon name="check" size={11} />}안 본 파일만</button>
     </div>
+    <FoundLines lines={found} at={foundAt} query={query.trim()} truncated={search.truncated} error={search.error} onPick={goToFound} />
+    </div>
     {visible.length === 0 && <p className="muted diff-hint" role="status" data-testid="review-no-match">
-      {matching.length === 0 ? "맞는 파일이 없습니다." : query.trim() ? "맞는 파일은 모두 보았습니다." : "모두 보았습니다."}
+      {search.reading ? "바뀐 줄에서 찾는 중…" : matching.length === 0 ? "맞는 파일이나 바뀐 줄이 없습니다." : query.trim() ? "맞는 파일은 모두 보았습니다." : "모두 보았습니다."}
     </p>}
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.untracked + ":" + file.path} data-git-path={file.path}>

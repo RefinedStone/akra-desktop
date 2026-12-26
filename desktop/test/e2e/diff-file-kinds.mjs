@@ -21,6 +21,10 @@ const moduleSource = await mkdtemp(join(tmpdir(), "akra-diff-kinds-module-"));
 const evidence = resolve(process.env.AKRA_DIFF_EVIDENCE ?? join(desktop, "test-results", "diff-file-kinds"));
 await mkdir(evidence, { recursive: true });
 const run = promisify(execFile);
+const until = async (ready, what) => {
+  for (let tries = 0; tries < 60; tries += 1) { if (await ready()) return; await new Promise((resolve) => setTimeout(resolve, 250)); }
+  assert.fail(what);
+};
 const gitEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_MASTER: "1" };
 const gitIn = async (cwd, ...args) => (await run("git", ["-c", "user.name=Tester", "-c", "user.email=fixture@localhost.invalid",
   "-c", "commit.gpgsign=false", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=always", ...args], { cwd, windowsHide: true, env: gitEnv })).stdout;
@@ -91,8 +95,8 @@ try {
   await fileEntry("keys.ts").waitFor();
 
   // Keyboard only: path search opens the file, summary toggles it, content search and hunk buttons move.
-  await page.getByLabel("변경 파일 경로 찾기").fill("keys");
-  await page.getByLabel("변경 파일 경로 찾기").press("Enter");
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").fill("keys");
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").press("Enter");
   const keys = fileEntry("keys.ts");
   await keys.getByTestId("snapshot-diff").waitFor();
   // Opening the diff and moving focus in requestAnimationFrame complete separately.
@@ -158,7 +162,7 @@ try {
   await captureViewport({ path: join(evidence, "old-side-selection.png"), animations: "disabled", stage: "old-side-selection capture" });
   console.log("STEP selection");
 
-  await page.getByLabel("변경 파일 경로 찾기").fill("");
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").fill("");
   await pickView(page, "review-collapse-all");
   await page.waitForFunction(() => !document.querySelector('[data-testid="git-file"][open]'));
   // A file can be marked while folded. The filter then removes it and moves on to the next file.
@@ -167,15 +171,44 @@ try {
   await fileEntry("keys.ts").getByTestId("git-file-reviewed").click();
   await fileEntry("keys.ts").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.closest("[data-git-path]"));
-  await page.getByLabel("변경 파일 경로 찾기").fill("keys");
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").fill("keys");
   await page.getByText("맞는 파일은 모두 보았습니다.", { exact: true }).waitFor();
-  await page.getByLabel("변경 파일 경로 찾기").fill("no such file");
-  await page.getByText("맞는 파일이 없습니다.", { exact: true }).waitFor();
-  await page.getByLabel("변경 파일 경로 찾기").fill("");
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").fill("no such file");
+  await page.getByText("맞는 파일이나 바뀐 줄이 없습니다.", { exact: true }).waitFor();
+  await page.getByLabel("변경 파일과 바뀐 줄 찾기").fill("");
   await unread.click();
   await fileEntry("keys.ts").getByTestId("git-file-reviewed").click();
   await fileEntry("keys.ts").locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
   console.log("STEP unread filter");
+
+  // 파일을 펼치지 않고 바뀐 줄에서 찾는다. Enter 는 다음 줄로 가고, 글을 쓰던 칸을 떠나지 않는다.
+  const box = page.getByLabel("변경 파일과 바뀐 줄 찾기"), foundLines = page.getByTestId("found-lines");
+  const marked = (path) => page.evaluate((name) => Array.from([...document.querySelectorAll("[data-git-path]")].find((row) => row.dataset.gitPath === name)
+    ?.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-selected-line]") ?? [], (cell) => cell.textContent).join(" "), path);
+  await box.fill("_20");
+  await foundLines.getByText("2줄 · 파일 1개", { exact: true }).waitFor();
+  assert.deepEqual(await foundLines.locator(".found-line").evaluateAll((rows) => rows.map((row) => row.innerText.replace(/\s+/g, " "))),
+    ["keys.ts:20 − const line_20 = 20;", "keys.ts:20 + const NEW_20 = true;"]);
+  assert.deepEqual(await page.locator("[data-git-path]").evaluateAll((rows) => rows.map((row) => row.dataset.gitPath)), ["keys.ts"], "only files with the text stay in the list");
+  await box.press("Enter");
+  await foundLines.getByText("1/2줄 · 파일 1개", { exact: true }).waitFor();
+  await until(async () => (await marked("keys.ts")).includes("line_20"), "the first match is marked");
+  await box.press("Enter");
+  await until(async () => (await marked("keys.ts")).includes("NEW_20"), "the second match is marked");
+  assert.equal(await box.evaluate((input) => document.activeElement === input), true);
+  assert.equal(await page.getByTestId("snapshot-context").count(), 0, "a match is shown, not selected");
+  assert.equal(await box.evaluate((input) => { const { left, top } = input.getBoundingClientRect(); return document.elementFromPoint(left + 4, top + 4) === input; }), true, "the search stays in view");
+  await captureViewport({ path: join(evidence, "found-lines.png"), animations: "disabled", stage: "found lines capture" });
+  await box.fill("fresh 2");
+  await foundLines.getByTitle("new.txt:2").click();
+  await until(async () => (await marked("new.txt")).includes("fresh 2"), "a line of a new file opens that file");
+  await box.fill("big line 29999");
+  await foundLines.getByTitle("big.txt:29999").waitFor();
+  await box.fill("");
+  await foundLines.waitFor({ state: "detached" });
+  await pickView(page, "review-collapse-all");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-file"][open]'));
+  console.log("STEP find in changed lines");
   const opened = async (path, wait) => {
     const entry = fileEntry(path);
     await entry.locator("summary").first().click();

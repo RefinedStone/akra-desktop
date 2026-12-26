@@ -2088,7 +2088,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   and rejects stale hunk IDs; unsupported files retain the whole-file actions (`desktop/src/main/gitHunks.ts`).
   After each action the list, the open files, and the remaining hunks stay in place while the panel reads the new state.
   The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
-  refresh); a comparison other than "모든 변경" stays visible in the head. The path search is always visible.
+  refresh); a comparison other than "모든 변경" stays visible in the head. The search is always visible.
+  It finds file paths and, from two characters, the added and removed lines of the comparison, also those of new files (`desktop/src/main/gitChangedText.ts`, at most 4 MB of changed text and 200 new files;
+  the panel says when it searched only a part). The found lines are listed above the files. A click or Enter opens the file and marks the line; Shift+Enter goes back.
   "봤음" marks a file as reviewed and folds it. "안 본 파일만" (off at first, kept in this app's local storage) removes
   reviewed files from the list; an open file stays until it is folded, and a file that changes after its review comes
   back. The mark belongs to the text that was read (`desktop/src/renderer/conversation/reviewedContent.ts`): a stage, a commit of other files, or a save

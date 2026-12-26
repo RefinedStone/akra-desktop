@@ -7,7 +7,7 @@ import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import type { DiffFile } from "./diff";
 import { Icon } from "../design/icons";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
-import { DiffBody } from "./DiffView";
+import { DiffBody, selectablePatch } from "./DiffView";
 import { CONTEXT_REASON, SnapshotContext } from "./SnapshotContext";
 import { DiffFeedbackAction } from "./DiffFeedbackSelection";
 import "./snapshotDiff.css";
@@ -88,9 +88,21 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
         choose(target);
         return true;
       },
+      show(side, line) {
+        // 줄을 그대로 그린 표시에는 찾아갈 줄 번호가 없다. 그때는 원문으로 보인다.
+        if (selectablePatch(file) === null) {
+          const target = selectionAt(snapshot, { side, startLine: line, endLine: line });
+          if (target) choose(target);
+          return target !== null;
+        }
+        choose(null, false);
+        marked.current = { side: side === "old" ? "deletions" : "additions", start: line, end: line };
+        setMark(marked.current);
+        return true;
+      },
     });
     return () => onLineControl(null);
-  }, [choose, onLineControl, selection, snapshot]);
+  }, [choose, file, onLineControl, selection, snapshot]);
   const visit = (row: DiffCoordinate | undefined) => {
     if (!row) return;
     const preferred = side === "old" ? row.oldLine : row.newLine;
@@ -122,7 +134,15 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   };
   useEffect(() => {
     if (!mark) return;
-    root.current?.querySelector(DIFF_ELEMENT)?.shadowRoot?.querySelector("[data-selected-line]")?.scrollIntoView({ block: "center" });
+    // 막 펼친 파일의 diff 는 몇 프레임 뒤에 그려진다.
+    let tries = 60, frame = 0;
+    const reveal = () => {
+      const line = root.current?.querySelector(DIFF_ELEMENT)?.shadowRoot?.querySelector("[data-selected-line]");
+      if (line) line.scrollIntoView({ block: "center" });
+      else if ((tries -= 1) > 0) frame = requestAnimationFrame(reveal);
+    };
+    reveal();
+    return () => cancelAnimationFrame(frame);
   }, [mark]);
   const fromEngine = useCallback((range: SelectedLineRange | null) => {
     if (range === null) return choose(null, false);

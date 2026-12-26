@@ -3854,3 +3854,68 @@ p.fleet-unknown,
   gap: var(--space-2);
   align-items: center;
 }
+
+/* 찾은 줄로 가도 찾기 칸과 찾은 곳이 보인다. 위의 40px 는 `.review-head` 이다. */
+.review-search.found {
+  position: sticky;
+  z-index: 3;
+  top: 40px;
+  background: var(--bg);
+}
+
+/* 바뀐 줄에서 찾은 곳이다. 파일 목록 위에 있고, 많으면 이 칸 안에서 스크롤한다. */
+.found-lines {
+  border-bottom: 1px solid var(--line);
+}
+
+.found-lines > p {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-s);
+}
+
+.found-lines > ul {
+  max-height: 30vh;
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.found-line {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-half) var(--space-2);
+  font-size: var(--text-s);
+  text-align: left;
+}
+
+.found-line:hover {
+  background: var(--bg-hover);
+}
+
+.found-line[aria-current] {
+  background: var(--bg-active);
+}
+
+.found-line mark {
+  background: var(--warn-bg);
+  color: inherit;
+}
+
+.found-line > .found-place {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.found-line > code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}

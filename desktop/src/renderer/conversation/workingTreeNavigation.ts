@@ -1,8 +1,9 @@
 import type { GitChangedFile } from "../../shared/bridge";
 
-export function filterChangedFiles(files: readonly GitChangedFile[], query: string): GitChangedFile[] {
+/** `found` 는 바뀐 줄에 그 글자가 있는 파일이다. */
+export function filterChangedFiles(files: readonly GitChangedFile[], query: string, found: ReadonlySet<string> = new Set()): GitChangedFile[] {
   const term = query.trim().toLocaleLowerCase();
-  return files.filter((file) => !term || [file.path, file.originalPath ?? ""].some((path) => path.toLocaleLowerCase().includes(term)));
+  return files.filter((file) => !term || found.has(file.path) || [file.path, file.originalPath ?? ""].some((path) => path.toLocaleLowerCase().includes(term)));
 }
 
 
