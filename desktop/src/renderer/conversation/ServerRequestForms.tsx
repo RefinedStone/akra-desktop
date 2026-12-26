@@ -1,6 +1,6 @@
 // 승인 카드 안에 그리는 양식이다 (#2836): 추가 권한 내용, 도구의 사용자 입력, MCP elicitation.
 // 응답은 그 요청의 응답 형식으로 만들어 `onRespond` 로 보낸다.
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSystemPath";
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
@@ -38,13 +38,25 @@ export function PermissionsDetail({ permissions }: { permissions: RequestPermiss
 
 const OTHER = "\u0000other";
 
+type Answers<T> = Readonly<Record<string, T>>;
+/** 답을 쓰기 전에 다른 대화를 보러 갈 수 있다. 쓰던 답을 이 창의 메모리에만 두고, 답하면 지운다. 비밀 답은 두지 않는다. */
+const kept = new Map<string, Answers<unknown>>();
+
+function useKeptAnswers<T>(requestKey: string, initial: Answers<T>, secrets: readonly string[] = []) {
+  const [answers, setAnswers] = useState<Answers<T>>(() => ({ ...initial, ...kept.get(requestKey) as Answers<T> | undefined }));
+  useEffect(() => {
+    kept.set(requestKey, Object.fromEntries(Object.entries(answers).filter(([name]) => !secrets.includes(name))));
+  }, [answers]); // 답이 바뀔 때만 둔다.
+  return [answers, setAnswers, () => { kept.delete(requestKey); }] as const;
+}
+
 function QuestionInput({ question, value, onChange }: {
   question: ToolRequestUserInputQuestion;
   value: string;
   onChange(value: string): void;
 }) {
   const options = question.options ?? [];
-  const [other, setOther] = useState(false);
+  const [other, setOther] = useState(value !== "" && !options.some((option) => option.label === value));
   const textType = question.isSecret ? "password" : "text";
   return (
     <fieldset className="approval-question" data-testid="user-input-question">
@@ -72,14 +84,16 @@ function QuestionInput({ question, value, onChange }: {
   );
 }
 
-export function UserInputForm({ questions, onRespond }: {
+export function UserInputForm({ requestKey, questions, onRespond }: {
+  requestKey: string;
   questions: ToolRequestUserInputQuestion[];
   onRespond(result: unknown): void;
 }) {
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers, forget] = useKeptAnswers<string>(requestKey, {}, questions.filter((question) => question.isSecret).map(({ id }) => id));
+  const respond = (given: Answers<string>) => { forget(); onRespond(userInputResponse(given)); };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    onRespond(userInputResponse(answers));
+    respond(answers);
   };
   return (
     <form className="approval-form" onSubmit={submit} data-testid="user-input-form">
@@ -89,7 +103,7 @@ export function UserInputForm({ questions, onRespond }: {
       ))}
       <div className="approval-buttons">
         <button type="submit" className="button primary" data-testid="user-input-submit">보내기</button>
-        <button type="button" className="button" onClick={() => onRespond(userInputResponse({}))} data-testid="user-input-skip">답하지 않기</button>
+        <button type="button" className="button" onClick={() => respond({})} data-testid="user-input-skip">답하지 않기</button>
       </div>
     </form>
   );
@@ -166,10 +180,10 @@ export function ElicitationFieldList({ fields, values, onChange }: {
   });
 }
 
-export function ElicitationForm({ request, onRespond }: { request: ElicitationRequest; onRespond(result: unknown): void }) {
+export function ElicitationForm({ requestKey, request, onRespond: send }: { requestKey: string; request: ElicitationRequest; onRespond(result: unknown): void }) {
   const fields = request.fields;
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries((fields ?? []).map((field) => [field.name, initialElicitationValue(field)])));
+  const [values, setValues, forget] = useKeptAnswers<unknown>(requestKey, Object.fromEntries((fields ?? []).map((field) => [field.name, initialElicitationValue(field)])));
+  const onRespond = (result: unknown) => { forget(); send(result); };
   const [error, setError] = useState<string | null>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();

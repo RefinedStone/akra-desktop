@@ -71,6 +71,9 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
   </>;
 }
 
+/** 요청의 번호는 app-server 를 다시 켜면 처음부터 센다. 내용이 같을 때만 쓰던 답을 다시 보인다. */
+const answerKey = ({ threadId, requestId, questions, elicitation }: PendingApproval) => JSON.stringify([threadId, requestId, questions, elicitation]);
+
 // 버튼을 누른 채로 입력창에 복귀하면 남은 반복 입력이 초안을 보내거나 지울 수 있다.
 function restoreComposer(input: HTMLTextAreaElement, key: string) {
   const guard = new AbortController();
@@ -135,8 +138,8 @@ export function ApprovalPrompt({
             <ApprovalDetails approval={approval} />
             <span className="approval-more" data-testid="approval-more">아래에 내용이 더 있습니다</span>
           </div> : <ApprovalDetails approval={approval} />}
-          {approval.questions && <UserInputForm questions={approval.questions} onRespond={(result) => onRespond(approval.requestId, result)} />}
-          {approval.elicitation && <ElicitationForm request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
+          {approval.questions && <UserInputForm requestKey={answerKey(approval)} questions={approval.questions} onRespond={(result) => onRespond(approval.requestId, result)} />}
+          {approval.elicitation && <ElicitationForm requestKey={answerKey(approval)} request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {answersWithDecision(approval.kind) && <div className="approval-buttons" data-approval-decisions role="group" tabIndex={-1}
             aria-label={APPROVAL_TITLE[approval.kind]} onKeyDown={event => decide(event, approval)}>
             {APPROVAL_DECISIONS.map((decision) => (

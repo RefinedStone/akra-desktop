@@ -163,6 +163,7 @@ try {
       return { ok: true, url: null };
     });
     ipcMain.handle("akra:git-create-pull-request", (_event, _cwd, draft) => {
+      if (draft.body !== "written before looking elsewhere") throw new Error("the body differs from the form");
       if (draft.title !== "Add example" || draft.base !== "main" || draft.draft !== true) throw new Error("Unexpected PR draft");
       created = true;
       return { ok: true, url: null };
