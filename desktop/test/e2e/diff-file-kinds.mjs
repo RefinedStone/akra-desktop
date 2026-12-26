@@ -293,6 +293,10 @@ try {
   await large.getByText("뒤 · screen.png", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await large.waitFor({ state: "detached" });
+  // 다시 바뀐 그림은 새로 읽는다.
+  await writeFile(join(root, "screen.png"), png(330, 200, [60, 120, 200]));
+  await pickView(page, "review-refresh");
+  await screen.getByText("뒤 · 330×200").waitFor();
   const added = await opened("added.png", entry => entry.getByTestId("changed-pictures").waitFor());
   assert.deepEqual(await added.locator("figcaption").allInnerTexts(), ["새 그림 · 40×30"]);
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());

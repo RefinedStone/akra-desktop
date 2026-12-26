@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 
+import { readGitFileDiff } from "../src/main/gitFileDiff";
 import { readGitPictures } from "../src/main/gitPictures";
+import type { GitDiffSource } from "../src/shared/bridge";
 
 const folders: string[] = [];
 afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); });
@@ -20,13 +22,16 @@ function repository() {
   folders.push(root);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...args], { cwd: root, windowsHide: true });
   git("init", "-q");
-  return { root, git, write: (path: string, bytes: Buffer | string) => writeFileSync(join(root, path), bytes) };
+  const snapshot = async (path: string, source: GitDiffSource = "head_worktree") =>
+    (await readGitFileDiff(root, path, source === "untracked", source)).snapshot!.snapshotId;
+  return { root, git, snapshot, write: (path: string, bytes: Buffer | string) => writeFileSync(join(root, path), bytes),
+    pictures: async (path: string, source?: GitDiffSource) => readGitPictures(root, await snapshot(path, source)) };
 }
 
 it("reads the picture of each side of a comparison", async () => {
-  const { root, git, write } = repository();
+  const { root, git, write, pictures } = repository();
   for (const name of ["shot.png", "gone.png", "old name.png"]) write(name, png(`${name} 1`));
-  write("pointer.png", "version https://git-lfs.github.com/spec/v1\n");
+  write("large.png", "not a picture\0");
   git("add", ".");
   git("commit", "-q", "-m", "first");
   write("shot.png", png("staged"));
@@ -36,20 +41,34 @@ it("reads the picture of each side of a comparison", async () => {
   write("새 이름.png", png("moved"));
   rmSync(join(root, "gone.png"));
   write("fresh.png", png("fresh"));
+  write("large.png", Buffer.concat([png("large"), Buffer.alloc(20_000_000)]));
 
-  expect(await readGitPictures(root, "shot.png", null, "head_worktree")).toEqual({ before: url("shot.png 1"), after: url("now") });
-  expect(await readGitPictures(root, "shot.png", null, "head_index")).toEqual({ before: url("shot.png 1"), after: url("staged") });
-  expect(await readGitPictures(root, "shot.png", null, "index_worktree")).toEqual({ before: url("staged"), after: url("now") });
-  expect(await readGitPictures(root, "gone.png", null, "head_worktree")).toEqual({ before: url("gone.png 1"), after: absent });
-  expect(await readGitPictures(root, "fresh.png", null, "untracked")).toEqual({ before: absent, after: url("fresh") });
-  expect(await readGitPictures(root, "새 이름.png", "old name.png", "head_worktree")).toEqual({ before: url("old name.png 1"), after: url("moved") });
-  expect(await readGitPictures(root, "새 이름.png", "old name.png", "index_worktree")).toEqual({ before: url("old name.png 1"), after: url("moved") });
-  expect(await readGitPictures(root, "pointer.png", null, "head_worktree")).toEqual({ before: unreadable, after: unreadable });
+  expect(await pictures("shot.png")).toEqual({ before: url("shot.png 1"), after: url("now") });
+  expect(await pictures("shot.png", "head_index")).toEqual({ before: url("shot.png 1"), after: url("staged") });
+  expect(await pictures("shot.png", "index_worktree")).toEqual({ before: url("staged"), after: url("now") });
+  expect(await pictures("gone.png")).toEqual({ before: url("gone.png 1"), after: absent });
+  expect(await pictures("fresh.png", "untracked")).toEqual({ before: absent, after: url("fresh") });
+  expect(await pictures("새 이름.png")).toEqual({ before: url("old name.png 1"), after: url("moved") });
+  expect(await pictures("새 이름.png", "index_worktree")).toEqual({ before: url("old name.png 1"), after: url("moved") });
+  expect(await pictures("large.png")).toEqual({ before: unreadable, after: unreadable });
 });
 
-it("refuses a path outside the repository and an unknown comparison", async () => {
-  const { root } = repository();
-  await expect(readGitPictures(root, "../out.png", null, "head_worktree")).rejects.toThrow();
-  await expect(readGitPictures(root, "in.png", "../out.png", "head_worktree")).rejects.toThrow();
-  await expect(readGitPictures(root, "in.png", null, "worktree_file")).rejects.toThrow();
+it("keeps a staged deletion apart from a new picture at the same path", async () => {
+  const { git, write, pictures } = repository();
+  write("shot.png", png("old"));
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  git("rm", "-q", "shot.png");
+  write("shot.png", png("new"));
+  expect(await pictures("shot.png")).toEqual({ before: url("old"), after: absent });
+});
+
+it("refuses a diff that is not the state of now, not known, or of another repository", async () => {
+  const { root, write, snapshot } = repository();
+  write("shot.png", png("one"));
+  const read = await snapshot("shot.png", "untracked");
+  await expect(readGitPictures(repository().root, read)).rejects.toThrow();
+  await expect(readGitPictures(root, "unknown")).rejects.toThrow();
+  write("shot.png", png("another"));
+  await expect(readGitPictures(root, read)).rejects.toThrow("바뀌었습니다");
 });

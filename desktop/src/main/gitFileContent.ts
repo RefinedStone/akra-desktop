@@ -9,7 +9,8 @@ function canonicalFileIsInsideRoot(root: string, target: string): boolean {
   return fromRoot !== "" && fromRoot !== ".." && !fromRoot.startsWith(".." + sep) && !isAbsolute(fromRoot);
 }
 
-export async function readUntrackedFile(root: string, path: string): Promise<GitFileDiff> {
+/** 저장소 안의 보통 파일에서 앞의 `limit` 바이트를 읽는다. */
+export async function readRegularFile(root: string, path: string, limit: number): Promise<Buffer> {
   // A lexical root check is insufficient: a symlink or junction can reach
   // outside the repository, including through an intermediate directory.
   const [canonicalRoot, info, canonicalTarget] = await Promise.all([
@@ -42,14 +43,22 @@ export async function readUntrackedFile(root: string, path: string): Promise<Git
       currentTarget !== canonicalTarget || !canonicalFileIsInsideRoot(canonicalRoot, currentTarget)) {
       throw new Error("파일 경로가 읽기 도중 변경되어 내용을 표시하지 않습니다.");
     }
-    const buffer = Buffer.alloc(FILE_DIFF_LIMIT + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const content = buffer.subarray(0, Math.min(bytesRead, FILE_DIFF_LIMIT));
-    if (content.includes(0)) {
-      return { kind: "binary" };
+    const buffer = Buffer.alloc(Math.min(limit, opened.size + 1));
+    let size = 0;
+    for (let read = 1; read > 0 && size < buffer.length; size += read) {
+      read = (await handle.read(buffer, size, buffer.length - size, size)).bytesRead;
     }
-    return { kind: "content", text: content.toString("utf8"), truncated: bytesRead > FILE_DIFF_LIMIT };
+    return buffer.subarray(0, size);
   } finally {
     await handle.close();
   }
+}
+
+export async function readUntrackedFile(root: string, path: string): Promise<GitFileDiff> {
+  const bytes = await readRegularFile(root, path, FILE_DIFF_LIMIT + 1);
+  const content = bytes.subarray(0, FILE_DIFF_LIMIT);
+  if (content.includes(0)) {
+    return { kind: "binary" };
+  }
+  return { kind: "content", text: content.toString("utf8"), truncated: bytes.length > FILE_DIFF_LIMIT };
 }

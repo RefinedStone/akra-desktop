@@ -138,7 +138,7 @@ const bridge: AkraBridge = {
   gitFetchedAt(cwd) { return invoke(IPC_CHANNELS.gitFetchedAt, cwd); },
   gitFastForward(cwd, target) { return invoke(IPC_CHANNELS.gitFastForward, cwd, target); },
   gitChangedText(cwd, source) { return invoke(IPC_CHANNELS.gitChangedText, cwd, source); },
-  gitPictures(cwd, path, originalPath, source) { return invoke(IPC_CHANNELS.gitPictures, cwd, path, originalPath, source); },
+  gitPictures(cwd, snapshotId) { return invoke(IPC_CHANNELS.gitPictures, cwd, snapshotId); },
   gitNewBranch(cwd, target) { return invoke(IPC_CHANNELS.gitNewBranch, cwd, target); },
   gitReturnToBase(cwd, target) { return invoke(IPC_CHANNELS.gitReturnToBase, cwd, target); },
   gitMergedBranches(cwd) { return invoke(IPC_CHANNELS.gitMergedBranches, cwd); },

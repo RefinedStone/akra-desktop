@@ -13,20 +13,19 @@ async function measured(picture: GitPicture): Promise<Side> {
   return measurePicture(picture.url).then((size) => ({ url: picture.url, size }), () => ({ missing: "unreadable" as const }));
 }
 
-/** 바뀐 그림의 앞과 뒤이다. 크게 보면 ← → 로 같은 자리에서 번갈아 본다. */
-export function ChangedPictures({ git, cwd, path, originalPath, source, revision, children }: {
-  git: Pick<AkraBridge, "gitPictures">; cwd: string; path: string; originalPath: string | null;
-  source: Parameters<AkraBridge["gitPictures"]>[3]; /** 바뀌면 다시 읽는다. */ revision: number;
+/** 바뀐 그림의 앞과 뒤이다. 크게 보면 ← → 로 같은 자리에서 번갈아 본다. diff 마다 새로 만든다. 옛 그림이 새 변경처럼 보이지 않는다. */
+export function ChangedPictures({ git, cwd, path, snapshotId, children }: {
+  git: Pick<AkraBridge, "gitPictures">; cwd: string; path: string; snapshotId: string;
   /** 둘 다 보일 수 없을 때 보일 것이다. */ children: ReactNode;
 }) {
   const [sides, setSides] = useState<{ before: Side; after: Side } | "failed" | null>(null);
   useEffect(() => {
     let live = true;
-    git.gitPictures(cwd, path, originalPath, source)
+    git.gitPictures(cwd, snapshotId)
       .then(async ({ before, after }) => ({ before: await measured(before), after: await measured(after) }))
       .then((next) => { if (live) setSides(next); }, () => { if (live) setSides("failed"); });
     return () => { live = false; };
-  }, [git, cwd, path, originalPath, source, revision]);
+  }, [git, cwd, snapshotId]);
   if (sides === null) return <p className="muted diff-hint">그림을 읽는 중…</p>;
   if (sides === "failed" || ("missing" in sides.before && "missing" in sides.after)) return <>{children}</>;
   const { before, after } = sides, name = path.slice(path.lastIndexOf("/") + 1);

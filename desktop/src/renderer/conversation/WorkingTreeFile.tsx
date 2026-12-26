@@ -98,7 +98,7 @@ const SOURCE_LABELS: Record<GitDiffSource, string> = {
 
 export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
   cwd: string; file: GitChangedFile; /** 목록을 읽은 차례이다. */ revision: number; git: GitAccess; lock: ActionLock; onChanged(): void;
-  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked" | "worktree_file">; wrap: boolean;
+  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
   reviewed?: boolean; onToggleReviewed?(content: string | null, revision: number): void;
 }) {
@@ -202,7 +202,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
               tools={{ stepper, shown: tools, wrap }} />
           : <DiffBody key={file.path} file={shown.diff} />)}
         {shown.snapshot?.contentStatus === "binary" && isPicturePath(file.path)
-          ? <ChangedPictures git={git} cwd={cwd} path={file.path} originalPath={file.originalPath ?? null} source={comparison} revision={shown.revision}>
+          ? <ChangedPictures key={shown.snapshot.snapshotId} git={git} cwd={cwd} path={file.path} snapshotId={shown.snapshot.snapshotId}>
               <div className="muted diff-hint">{shown.note}</div>
             </ChangedPictures>
           : shown.note && <div className="muted diff-hint">{shown.note}</div>}
