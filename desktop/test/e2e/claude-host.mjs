@@ -455,6 +455,26 @@ try {
   await page.evaluate(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60_000; });
   await page.waitForFunction(() => window.notices.some(({ text }) => text.join(": ") === "Terminal 0: 터미널에서 승인을 기다립니다."), null, { timeout: 15_000 });
   check("a terminal that waits for a minute is announced once", (await page.evaluate(() => window.notices.filter(({ text }) => text[1].startsWith("터미널")).length)) === 1);
+  // 상태로 묶으면 두 앱의 대화가 한 목록에 있다. Claude 구역에는 새 대화와 연결 상태만 남는다.
+  const grouped = (name) => page.locator(`[data-attention-group="${name}"]`);
+  await page.getByRole("button", { name: "상태", exact: true }).click();
+  await grouped("mine").getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
+  if (process.env.SHOT) await shoot("-status");
+  check("the state list holds the conversations of both apps",
+    await grouped("mine").getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).getByTestId("thread-reason").evaluate((node) => node.innerText === "터미널에서 승인 대기" && node.scrollWidth <= node.clientWidth)
+    && (await grouped("read").getByTestId("remote-thread-entry").first().innerText()).includes("other-app · Claude")
+    && (await grouped("working").getByTestId("remote-thread-entry").filter({ hasText: "Terminal 2" }).count()) === 1
+    && (await page.locator(".sidebar").getByTestId("thread-entry").count()) === 1);
+  check("the Claude section keeps its line and gives its list away", (await section.getByTestId("remote-thread-entry").count()) === 0
+    && (await section.getByTestId("remote-new-thread").isEnabled()) && (await section.getByTestId("remote-show-all").count()) === 0);
+  await grouped("mine").getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "고정", exact: true }).click();
+  await page.getByTestId("pinned-threads").getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: "프로젝트", exact: true }).click();
+  await claudeRow("Terminal 0").getByTestId("remote-pinned").waitFor({ timeout: 10_000 });
+  check("a pin made in the state list is a pin of the section", (await page.getByTestId("pinned-threads").count()) === 0);
+  await claudeRow("Terminal 0").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "고정 해제", exact: true }).click();
   // 현황판, 배지, 다음 할 일도 Claude 의 대화를 센다.
   const badge = Number(await page.getByTestId("fleet-badge").innerText());
   await page.getByTestId("fleet-open").click();

@@ -128,6 +128,10 @@ try {
   const named = await lines(rest);
   assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
   console.log("PASS the state list is short too");
+  await page.reload();
+  await rest.getByTestId("thread-entry").first().waitFor({ timeout: 20_000 });
+  assert.equal(await page.getByRole("button", { name: "상태", exact: true }).getAttribute("aria-pressed"), "true", "the chosen list stays after a restart of the window");
+  console.log("PASS the chosen list stays");
 } finally {
   await app?.close();
   await gateway.close();
