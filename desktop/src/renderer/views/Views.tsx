@@ -23,7 +23,7 @@ export function Toasts() {
       {toasts.map((item) => (
         <div key={item.id} className="toast">
           <span>{item.text}</span>
-          {item.undo && <button type="button" className="button" data-testid="toast-undo" onClick={() => { dismissToast(item.id); item.undo!(); }}>되돌리기</button>}
+          {item.action && <button type="button" className="button" data-testid="toast-action" onClick={() => { dismissToast(item.id); item.action!.run(); }}>{item.action.label}</button>}
           <button type="button" className="icon-button" title="알림 닫기" onClick={() => dismissToast(item.id)}><Icon name="close" size={12} /></button>
         </div>
       ))}

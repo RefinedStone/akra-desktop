@@ -179,7 +179,7 @@ try {
   await permission.filter({ hasText: "읽기 전용" }).waitFor();
   await page.getByTestId("attachment-remove").click();
   await shows([]);
-  await page.getByTestId("toast-undo").click();
+  await page.getByTestId("toast-action").click();
   await shows(["waits.png"]);
   await page.getByTestId("attachment-remove").click();
   refuseTurn = false;

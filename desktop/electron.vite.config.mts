@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
+// @ts-expect-error -- plain ESM build script without declarations
+import { newFeatures } from "./scripts/new-features.mjs";
 // @ts-expect-error -- plain ESM build preflight without declarations
 import { verifyTunnelCoreDependency } from "./scripts/verify-tunnel-core.mjs";
 
@@ -37,6 +39,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(import.meta.dirname, "src/renderer"),
+    define: { __NEW_FEATURES__: JSON.stringify(newFeatures(import.meta.dirname)) },
     build: {
       rollupOptions: {
         input: {

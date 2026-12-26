@@ -82,6 +82,7 @@ import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
+import { announceNewFeatures, NewFeaturesDialog } from "./views/NewFeaturesDialog";
 import { SettingsDialog } from "./views/SettingsDialog";
 import { useAppSettings } from "./views/useAppSettings";
 import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
@@ -599,6 +600,7 @@ const currentBodyScope = (): ZoomScope => useUiStore.getState().view;
 
 export function App() {
   const session = useRef<DesktopSession | null>(null);
+  useEffect(announceNewFeatures, []);
   const { state: delegationSettings } = useDelegatedChatSettings();
   const delegationEnabled = delegationSettings?.active === true;
   const homeCwd = useUiStore((state) => state.homeCwd);
@@ -1780,6 +1782,7 @@ export function App() {
       {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={resumeThread} claude={claudeSearch}
         panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
+      {overlay === "new-features" && <NewFeaturesDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
         label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",
         connected: chatConnected && goalsEnabled, next: () => startChat(setup),
