@@ -872,7 +872,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   can write only in the folder and has no network. Where Claude cannot turn on its sandbox (native Windows, checked with
   2.1.358), a turn does not start and the conversation says so.
 - "터미널에서 이어 가기" opens a new terminal in the app, in the folder of the conversation, and runs `claude --resume` there.
-  A conversation without an answer has no session yet, so the button runs `claude`. The terminal follows the settings of
+  A conversation without a session file starts with `claude --session-id` and its own id, so what the user does in the terminal comes
+  to the same conversation, and Desktop can go on with it later. The terminal follows the settings of
   Claude Code, not the limits above. It does not open during a turn, when the folder is gone, or when another Claude
   Code has the conversation open.
 - When Claude wants to run a command outside the sandbox or change a protected file, the conversation shows the same

@@ -254,6 +254,8 @@ impl HostState {
                 thread["akraOpenPid"] =
                     json!(self.records.open_elsewhere(&stored.record.session_id));
                 let record = self.records.read(&stored.record.session_id);
+                // 기록이 없는 세션은 `--session-id` 로 시작하고, 있는 세션은 `--resume` 으로만 열린다.
+                thread["akraRecorded"] = json!(record.is_some());
                 thread["akraPullRequests"] =
                     json!(record.map_or_else(Vec::new, |record| record.pull_requests.clone()));
                 Ok(json!({ "thread": thread }).into())
@@ -480,6 +482,10 @@ impl HostState {
         }
         TerminalSettings::choose(&mut thread, params).map_err(invalid)?;
         let settings = self.records.terminal_settings().resolve(&thread);
+        if !thread.session_started {
+            let record = self.records.read(&thread.session_id);
+            thread.session_started = record.is_some_and(|record| used_in_terminal(&record));
+        }
         // 시작하다 멈춘 실행이 그 id 를 이미 썼을 수 있다. `claude` 는 쓴 id 를 새 세션으로 받지 않는다.
         if !thread.session_started {
             thread.session_id = new_uuid();
@@ -858,6 +864,13 @@ fn take_own_turns<'a>(
         !(run.rewound && turn.record.status == TurnStatus::Completed)
     });
     own
+}
+
+/// 사용자가 이 host 의 대화를 터미널에서 시작했거나 이었다.
+fn used_in_terminal(record: &RecordThread) -> bool {
+    let by_host = |id: &str| record.automated_turns.iter().any(|run| run.id == id);
+    let mut turns = record.thread.turns.iter();
+    turns.any(|turn| !by_host(&turn.record.id))
 }
 
 /// 제목과 첫 글은 Claude 의 기록이 먼저이다. 저장소는 이 host 에서 보낸 첫 글만 안다.
