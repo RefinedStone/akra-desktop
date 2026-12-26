@@ -14,10 +14,12 @@ import { folderName } from "../sidebar/threadStatus";
 import { conversationTerminals } from "./conversationTerminals";
 import { TerminalView } from "./TerminalView";
 
-/** 이 탭에서 연 Claude 가 턴의 가운데에 있다. */
-function claudeWorks({ threadId }: TerminalTab): boolean {
-  const state = threadId && conversationTerminals.has(threadId) ? remoteHostStore(CLAUDE_HOST).getState().terminals?.[threadId] : undefined;
-  return state !== undefined && state !== "open";
+/** 이 탭을 닫기 전에 물을 말이다. 이 탭에서 연 Claude 가 쉬는 때에는 묻지 않는다. */
+function closeQuestion({ threadId }: TerminalTab): string | null {
+  if (!threadId || !conversationTerminals.has(threadId)) return null;
+  const { terminals } = remoteHostStore(CLAUDE_HOST).getState();
+  if (!terminals) return "이 터미널의 Claude Code 가 일하는 중인지 확인하지 못했습니다. 닫으면 하던 일이 중단될 수 있습니다.";
+  return (terminals[threadId] ?? "open") === "open" ? null : "이 터미널의 Claude Code 가 일하고 있습니다. 닫으면 지금 하던 일이 중단됩니다.";
 }
 
 interface TerminalTab {
@@ -62,7 +64,8 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
   const latest = useRef(tabs);
   latest.current = tabs;
   const closeTab = async (closing: TerminalTab) => {
-    if (claudeWorks(closing) && !await askConfirm("이 터미널의 Claude Code 가 일하고 있습니다. 닫으면 지금 하던 일이 중단됩니다.", "터미널 닫기")) return;
+    const question = closeQuestion(closing);
+    if (question && !await askConfirm(question, "터미널 닫기")) return;
     // 묻는 동안 다른 탭이 바뀌었을 수 있다.
     const remaining = latest.current.filter((tab) => tab.key !== closing.key);
     setTabs(remaining);
