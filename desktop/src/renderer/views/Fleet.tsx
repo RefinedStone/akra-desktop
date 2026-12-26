@@ -15,6 +15,7 @@ import { PrCreationOfferActions } from "../kernel/PrCreationOfferActions";
 import { useDesktopStore } from "../session/desktopStore";
 import { goalStatus, progress, type Goal } from "../session/goalControl";
 import { useGoalFeed } from "../session/goalFeed";
+import { openNewThread } from "../session/newThread";
 import { toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { isClaudeThread, usePcThreads } from "../sidebar/pcThreads";
@@ -193,8 +194,10 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const follows = (mark: "running" | "unread") => fleetFollows(threads.folders, threads.marks, mark).filter((thread) => repo === null || thread.cwd === repo);
   const known = new Set(repositories.map((each) => each.kernel)).size;
   // 읽지 못했거나 아직 읽지 않은 저장소가 있으면 할 일이 없다고 말하지 않는다.
-  const complete = connected && !threads.claudeUnknown && items !== null && background.every((path) => reads.get(path)) && !reading;
-  const summary = open.length > 0 ? `할 일 ${open.length}개` : complete ? "지금 할 일이 없습니다" : known > 0 ? "확인한 저장소에는 할 일이 없습니다" : "할 일을 아직 모릅니다";
+  const complete = connected && !threads.claudeUnknown && (items !== null || workspace === null) && background.every((path) => reads.get(path)) && !reading;
+  // 처음 쓰는 사람이다. 물을 저장소가 없으므로 커널을 말하지 않는다.
+  const unused = connected && workspace === null && threads.folders.length === 0 && !threads.claudeUnknown;
+  const summary = unused ? "아직 맡긴 일이 없습니다" : open.length > 0 ? `할 일 ${open.length}개` : complete ? "지금 할 일이 없습니다" : known > 0 ? "확인한 저장소에는 할 일이 없습니다" : "할 일을 아직 모릅니다";
 
   return (
     <div className="fleet" data-testid="fleet">
@@ -202,7 +205,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
         <header className="fleet-header">
           <h1>현황판</h1>
           <p data-testid="fleet-total"><strong>{summary}</strong>
-            <span className="muted"> · 저장소 {known}개를 확인했습니다{reading && background.length > 0 ? " · 읽는 중…" : ""}</span></p>
+            <span className="muted">{known > 0 && ` · 저장소 ${known}개를 확인했습니다`}{reading && background.length > 0 && " · 읽는 중…"}</span></p>
           <span className="bar-spacer" />
           <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); refreshFleet(); }}><Icon name="refresh" size={15} /></button>
         </header>
@@ -210,9 +213,13 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
           <button type="button" aria-pressed={repo === null} onClick={() => setPicked(null)}>전체 {open.length}</button>
           {repos.map((path) => <button key={path} type="button" title={path} aria-pressed={repo === path} onClick={() => setPicked(path)}>{folderName(path)} {open.filter((row) => row.demand.workspace === path).length}</button>)}
         </div>}
-        {items === null && <p className="fleet-unknown" role="status" data-testid="fleet-current"><Icon name="alert" size={14} /><span>{
-          kernel.phase === "idle" ? "연결된 저장소 커널이 없습니다." : kernel.phase === "failed" ? "저장소 커널 연결이 끊겼습니다. 현재 항목은 알 수 없습니다."
-            : `${workspace ? folderName(workspace) + " 의 " : ""}확인 항목을 아직 읽지 못했습니다.`}</span></p>}
+        {unused && <div className="fleet-unused" data-testid="fleet-unused">
+          <p>답할 것, 읽을 것, 작업 중인 일이 여기에 모입니다.</p>
+          <button type="button" className="button" onClick={() => openNewThread()}>새 스레드</button>
+        </div>}
+        {items === null && workspace !== null && <p className="fleet-unknown" role="status" data-testid="fleet-current"><Icon name="alert" size={14} /><span>{
+          kernel.phase === "failed" ? "저장소 커널 연결이 끊겼습니다. 현재 항목은 알 수 없습니다."
+            : `${folderName(workspace)} 의 확인 항목을 아직 읽지 못했습니다.`}</span></p>}
         {threads.claudeUnknown && <p className="fleet-unknown" role="status" data-testid="fleet-claude"><Icon name="alert" size={14} /><span>Claude Code 의 할 일을 아직 읽지 못했습니다.</span></p>}
         <Unknown paths={unknown} onWorkspace={connect} />
         {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
