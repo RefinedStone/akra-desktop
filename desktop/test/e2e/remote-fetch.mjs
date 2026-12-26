@@ -147,6 +147,13 @@ try {
   assert.equal(await line.getByRole("alert").count(), 0);
   await click();
   await page.getByText("main 브랜치는 이미 최신입니다.", { exact: true }).waitFor();
+  // 스스로 버린 커밋을 되살리지 않는다.
+  const first = git(repository, "rev-parse", "HEAD~1");
+  git(repository, "reset", "-q", "--hard", first);
+  await click();
+  await line.getByRole("alert").filter({ hasText: "main 에서 버린 커밋이 원격에 남아 있습니다." }).waitFor();
+  assert.equal(git(repository, "rev-parse", "HEAD"), first);
+  git(repository, "merge", "-q", "--ff-only", "origin/main");
   git(repository, "commit", "-q", "--allow-empty", "-m", "mine");
   git(other, "commit", "-q", "--allow-empty", "-m", "third");
   git(other, "push", "-q", "origin", "main");

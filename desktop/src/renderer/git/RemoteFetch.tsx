@@ -26,6 +26,7 @@ async function receiveFetched(cwd: string): Promise<string | null> {
   const { branch, headOid, remoteAhead: ahead } = summary;
   if (!ahead) { toast(`${branch} 브랜치는 이미 최신입니다.`); return null; }
   if (ahead.kind !== "commits" || !branch || !headOid) return "가져오기만 했습니다. 변경 패널에서 확인하십시오.";
+  if (ahead.dropped > 0) return `가져오기만 했습니다. ${branch} 에서 버린 커밋이 원격에 남아 있습니다. 변경 패널에서 확인하십시오.`;
   if (summary.hasUnpushedCommits !== false) return `가져오기만 했습니다. ${branch} 에 이 PC 에만 있는 커밋이 있습니다. 변경 패널에서 합치십시오.`;
   if (turnInWorktree(cwd, [{ path: summary.root ?? cwd }])) return "가져오기만 했습니다. 이 폴더에서 턴이 돌고 있습니다. 턴이 끝난 뒤에 받으십시오.";
   const received = await window.akra.gitFastForward(cwd, { branch, headOid, tip: ahead.tip });
