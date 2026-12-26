@@ -61,10 +61,12 @@ function FolderState({ tree }: { readonly tree: WorkingTree }) {
   </button>;
 }
 
-export function Home({ tree, startChat, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
+export function Home({ tree, startChat, startClaude, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
   /** 고른 폴더의 작업 트리이다. */
   readonly tree: WorkingTree;
   readonly startChat: (mode: "chat" | "goal") => void;
+  /** 쓰던 글을 그 폴더의 새 Claude 대화로 옮긴다. Claude Code 를 켜지 않았으면 없다. */
+  readonly startClaude: ((cwd: string) => Promise<void>) | undefined;
   readonly actions: ComposerActions;
   readonly request: GatewayRequest;
   readonly onLogin: () => void;
@@ -82,6 +84,7 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
   const [baseRead, setBaseRead] = useState(0);
   const [baseChoice, setBaseChoice] = useState<{cwd: string; key: string; name: string} | null>(null);
   const [starting, setStarting] = useState<WorkspaceStart | null>(null);
+  const [startingClaude, setStartingClaude] = useState(false);
   useEffect(() => {
     setBaseResult(null);
     if (!isolated || connection?.phase !== "connected") return;
@@ -107,6 +110,12 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
       return;
     }
     void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
+  };
+  const openClaude = async () => {
+    setStartingClaude(true);
+    const cwd = homeCwd ?? await onChooseFolder();
+    if (cwd) await startClaude?.(cwd);
+    setStartingClaude(false);
   };
   const start: ComposerActions["startThread"] = async (text, images, acceptRetry) => {
     // 권한은 폴더의 기본값과 비교해 확인한다. 폴더가 없으면 폴더부터 고르고, 그 폴더의 기본값을 본 뒤에 보낸다.
@@ -209,7 +218,9 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>
         </p>}
         <Composer key={homeCwd ?? ""} actions={{...actions, startThread: start}} home />
-        <div className="chat-entry" role="group" aria-label="ChatGPT">
+        <div className="chat-entry" role="group" aria-label="다른 앱으로 시작">
+          {startClaude && <button type="button" className="button" disabled={startingClaude || workspaceMode === "isolated"} onClick={() => void openClaude()} data-testid="home-claude"
+            title={workspaceMode === "isolated" ? "격리 공간은 Codex 스레드에만 있습니다. 작업 위치를 기존 폴더로 바꾸세요" : "고른 폴더에서 Claude 대화를 만들고, 쓰던 글을 그 입력창으로 옮깁니다"}><Icon name="message" size={15} />Claude로 대화</button>}
           <button type="button" className="button" onClick={() => startChat("chat")}><Icon name="message" size={15} />ChatGPT로 대화</button>
           <button type="button" className="button" onClick={() => startChat("goal")}><Icon name="stack" size={15} />목표 시작</button>
         </div>

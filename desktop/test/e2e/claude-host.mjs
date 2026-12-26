@@ -771,6 +771,32 @@ try {
   await input.press("Enter");
   await page.locator(".composer-area .error").getByText("1개를 빼세요").waitFor({ timeout: 10_000 });
   check("turning Claude off gives the waiting text and picture back to the draft", (await attached.count()) === 5 && sentTurns() === sentBefore + 2 && (await queued.count()) === 0);
+  // 새 스레드 화면에서 쓰던 글을 Claude 로 보낼 수 있다. 폴더는 그 화면에서 고른 것이다.
+  await page.keyboard.press("ControlOrMeta+n");
+  const homeClaude = page.getByTestId("home-claude");
+  await homeClaude.waitFor({ timeout: 10_000 });
+  const chosenFolder = await page.locator(".home-pickers .picker-path").first().innerText();
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  check("an isolated space is only for Codex", await homeClaude.isDisabled());
+  await page.getByLabel("작업 위치").selectOption("existing");
+  await input.fill("written before the choice");
+  await pastePicture();
+  await attached.waitFor({ timeout: 10_000 });
+  if (process.env.SHOT) await shoot("-start");
+  const startsBefore = starts.length;
+  await homeClaude.click();
+  await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "written before the choice", null, { timeout: 10_000 });
+  check("the draft goes with its picture to a new Claude conversation of the chosen folder", starts.length === startsBefore + 1 && starts.at(-1).cwd === chosenFolder
+    && (await attached.count()) === 1 && sentTurns() === sentBefore + 2);
+  await page.keyboard.press("ControlOrMeta+n");
+  await homeClaude.waitFor({ timeout: 10_000 });
+  check("the new-thread screen is empty again", (await input.inputValue()) === "" && (await attached.count()) === 0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await search.fill("claude로 대화");
+  await palette.locator("li button").filter({ hasText: "Claude로 대화" }).click();
+  await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
+  check("the palette starts a Claude conversation too", starts.length === startsBefore + 2);
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

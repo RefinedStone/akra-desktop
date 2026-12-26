@@ -552,7 +552,7 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
           </button>
         )}
         {onStartThread && (
-          <button type="button" className={poc ? "poc-new" : "icon-button"} title={`${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
+          <button type="button" className={poc ? "poc-new" : "icon-button"} title={claude ? "지금 보는 폴더에서 새 대화 · 다른 폴더는 새 스레드 화면에서 고릅니다" : `${host} 에 새 대화`} aria-label={`${host} 에 새 대화`} disabled={phase !== "connected" || starting || toolHosts.status === "loading"}
             onClick={() => { setStarting(true); void onStartThread(host, toolHosts.toolHost).finally(() => setStarting(false)); }} data-testid="remote-new-thread">
             <Icon name="plus" size={14} />{poc && (starting ? "생성 중" : "새 대화")}
           </button>
