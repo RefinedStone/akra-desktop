@@ -109,6 +109,12 @@ export function isTurnInProgress(transcript: Transcript | null): boolean {
   return transcript?.turns.at(-1)?.status === "inProgress";
 }
 
+/** 턴이 시작하거나 끝나면 바뀐다. 그때 모델이 고친 파일을 다시 읽는다. */
+export function turnMoment(transcript: Transcript | null): string {
+  const last = transcript?.turns.at(-1);
+  return `${last?.id} ${last?.status}`;
+}
+
 /** 마지막 요청이 쓴 토큰을 모델의 컨텍스트 크기로 나눈 값(%)이다. 크기를 모르면 null 이다. */
 export function contextPercent(transcript: Transcript | null): number | null {
   const usage = transcript?.tokenUsage;

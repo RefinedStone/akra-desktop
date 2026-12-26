@@ -17,6 +17,7 @@ const DOCUMENT_LIMIT_BYTES = 2_000_000;
 const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
 const LINK_LIMIT = 20;
 const NAME_LIMIT = 200;
+const SAME_NAME_LIMIT = 20;
 const FILE_LIST_LIMIT_BYTES = 32 << 20;
 
 export interface AnswerFileTarget {
@@ -64,13 +65,16 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
   return { target, size: info.isFile() ? info.size : null, opens, line: at };
 }
 
+/** 여는 쪽은 네트워크의 절대 경로를 거절한다. 작업 폴더가 네트워크(WSL 등)에 있으면 그 폴더에서 시작하는 경로를 준다. */
+export const openablePath = (folder: string, target: string): string => NETWORK_PATH.test(target) ? relative(folder, target) : target;
+
 /**
  * 답이 코드로 적은 이름의 파일이다 (`App.tsx`, `src/app.ts`). 작업 폴더에서 찾고, 없으면 저장소에서 그렇게 끝나는 파일이
  * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다.
  */
 export async function findAnswerFiles(folder: unknown, names: unknown): Promise<(string | null)[]> {
   if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error("파일 이름의 목록이 아닙니다.");
-  const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : target, () => null);
+  const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : openablePath(String(folder), target), () => null);
   const found = await Promise.all((names as string[]).map((name) => file(folder, name)));
   if (found.every(Boolean)) return found;
   const top = await requireDirectory(folder).then((cwd) => runGit(cwd, ["rev-parse", "--show-toplevel"], 4096), () => null);
@@ -81,11 +85,14 @@ export async function findAnswerFiles(folder: unknown, names: unknown): Promise<
   const written = (names as string[]).map((name) => name.replaceAll("\\", "/").replace(/^\.\//, ""));
   const sameName = new Map(written.map((name) => [posix.basename(name), new Set<string>()]));
   for (const path of list.stdout.split("\0")) sameName.get(path.slice(path.lastIndexOf("/") + 1))?.add(path);
-  return Promise.all(found.map((known, index) => {
+  return Promise.all(found.map(async (known, index) => {
     const name = written[index]!;
     if (known || name === "" || isAbsolute(name)) return known;
-    const [only, other] = [...sameName.get(posix.basename(name))!].filter((path) => path === name || path.endsWith(`/${name}`));
-    return only && !other ? file(root, only) : null;
+    const listed = [...sameName.get(posix.basename(name))!].filter((path) => path === name || path.endsWith(`/${name}`));
+    if (listed.length > SAME_NAME_LIMIT) return null;
+    // 옮기거나 지운 파일은 스테이지할 때까지 목록에 남는다.
+    const [only, other] = (await Promise.all(listed.map((path) => file(root, path)))).filter((path) => path !== null);
+    return only && !other ? only : null;
   }));
 }
 

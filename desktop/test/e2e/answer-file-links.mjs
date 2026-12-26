@@ -130,6 +130,13 @@ try {
   const codes = page.getByTestId("item-agent").locator("code");
   assert.deepEqual(await codes.evaluateAll((all) => all.map((code) => [code.textContent.trim(), code.closest("a") !== null])),
     [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], ["src/app.ts", false]], "only a file that exists is a link");
+  // 모델은 만들 파일의 이름을 먼저 적는다. 턴이 끝나면 다시 찾는다.
+  await writeFile(join(folder, "src/none.ts"), "");
+  const next = (status) => ({ threadId: listed.id, turn: { id: "made", status, error: null, startedAt: 3, completedAt: null, durationMs: null, items: [] } });
+  gateway.sendAppServerNotification("turn/started", next("inProgress"));
+  gateway.sendAppServerNotification("turn/completed", next("completed"));
+  await page.getByTestId("item-agent").getByRole("link", { name: "none.ts", exact: true }).waitFor();
+  await rm(join(folder, "src/none.ts"));
   console.log("PASS a file link opens the file at its line");
   await opens("폴더", `show ${join(folder, "src")}`);
   await opens("프로그램", `show ${join(folder, "setup.exe")}`);

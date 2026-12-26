@@ -16,7 +16,7 @@ export interface AnswerFiles {
   /** 영상과 소리의 주소이다. */
   mediaUrl(folder: string, path: string): Promise<string>;
   readDocument(folder: string, path: string): Promise<string>;
-  /** 이름마다 그 파일의 절대 경로이다. 없거나 여럿이면 null 이다. */
+  /** 이름마다 그 파일의 경로이다. 없거나 여럿이면 null 이다. */
   find(folder: string, names: string[]): Promise<(string | null)[]>;
 }
 
@@ -32,7 +32,7 @@ export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
 export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`;
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
-export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown } | null>(null);
+export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown } | null>(null);
 
 /** 링크가 가리키는 파일과 줄이다. 웹 주소, 다른 프로토콜, 네트워크 경로, 글 안의 위치는 null 이다. */
 export function answerFile(href: string | undefined): AnswerFile | null {
@@ -54,16 +54,17 @@ export function writtenFile(code: string): AnswerFile | null {
 }
 
 const FIND_LIMIT = 200;
-/** 없는 파일은 곧 생길 수 있다: 만들겠다고 적은 뒤에 만들고, 마지막 답에 다시 적는다. */
-const MISSING_MS = 5_000;
-const known = new Map<string, Promise<string | null>>();
+const known = new Map<string, { found: Promise<string | null>; moment: unknown }>();
 const waiting = new Map<string, { name: string; done(path: string | null): void }[]>();
 
-/** 한 번에 그린 이름을 모아서 묻는다. 찾은 파일은 기억한다. */
-export function findWrittenFile({ folder, files }: { folder: string; files: Pick<AnswerFiles, "find"> }, name: string): Promise<string | null> {
+/**
+ * 한 번에 그린 이름을 모아서 묻는다. `moment` 가 바뀌면 다시 묻는다: 모델은 만들 파일의 이름을 먼저 적고 만들며, 파일을 옮기기도
+ * 한다.
+ */
+export function findWrittenFile({ folder, files, moment }: { folder: string; files: Pick<AnswerFiles, "find">; moment?: unknown }, name: string): Promise<string | null> {
   const key = `${folder}\0${name}`;
   const before = known.get(key);
-  if (before) return before;
+  if (before && before.moment === moment) return before.found;
   const found = new Promise<string | null>((done) => {
     const asked = waiting.get(folder) ?? [];
     asked.push({ name, done });
@@ -77,7 +78,6 @@ export function findWrittenFile({ folder, files }: { folder: string; files: Pick
       }
     });
   });
-  known.set(key, found);
-  void found.then((path) => { if (path === null) setTimeout(() => known.delete(key), MISSING_MS); });
+  known.set(key, { found, moment });
   return found;
 }

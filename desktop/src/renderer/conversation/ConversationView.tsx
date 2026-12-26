@@ -37,7 +37,7 @@ import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
-import type { TurnView } from "./transcript";
+import { type TurnView, turnMoment } from "./transcript";
 import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
 
@@ -645,7 +645,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const transcriptError = useConversationStore((state) => state.transcriptError);
   const steers = useConversationStore((state) => state.steers);
   const localFolder = useConversationStore((state) => isRemoteExecution(state.transcript?.execution) ? null : state.transcript?.cwd ?? null);
-  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles } : null, [answerFiles, localFolder]);
+  const moment = useConversationStore((state) => turnMoment(state.transcript));
+  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles, moment } : null, [answerFiles, localFolder, moment]);
   const scrollRef = useRef<HTMLElement>(null);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate
