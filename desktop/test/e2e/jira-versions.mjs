@@ -34,7 +34,7 @@ const resource = {
 const changed = { [threadId]: [] };
 const profileId = "a".repeat(64);
 const requests = [], events = new EventEmitter();
-let twoIssues = false, heldTarget;
+let twoIssues = false, heldTarget, heldSummary;
 let state = { profileId, provider: "jira", revision: 0, status: "disconnected", activeConnection: null, operation: null,
   capabilities: { nativeInput: true, legacyImport: true, keyring: true } };
 let gateway;
@@ -63,11 +63,11 @@ gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_
       if (twoIssues && params.key==="ABC-123") return new Promise(resolve => { heldTarget = () => resolve({result}); });
       return {result};
     }
-    if (method === "akra/providers/jira/summary") return { result: { siteUrl: "https://sample.atlassian.net",
+    if (method === "akra/providers/jira/summary") return Promise.resolve(heldSummary).then(() => ({ result: { siteUrl: "https://sample.atlassian.net",
       issues: (twoIssues ? ["ABC-123", "ABC-124"] : ["ABC-123"]).map(key => ({
         key, summary: "Fixture Jira issue", url: "https://sample.atlassian.net/browse/" + key, status: "In Progress", statusCategory: "indeterminate",
         issueType: "Task", priority: null, updatedAt: "2026-11-17T00:00:00Z",
-      })) } };
+      })) } }));
     if (method === "akra/providers/jira/issuePrompt") return { result: { text: "ABC-123\n" + resource.url + "\nSynthetic draft only." } };
     return { error: { code: -32601, message: "fixture unsupported" } };
   },
@@ -143,8 +143,15 @@ try {
   assert.deepEqual(submissions[0].params.target.jira.connection,state.activeConnection.reference);
   assert.ok(draftFixture.requests.some(r=>r.method==="akra/issue/recheck"));
   await draft.getByTestId("issue-draft-done").waitFor();
+  let readSummary;
+  heldSummary = new Promise(resolve => { readSummary = resolve; });
   await draft.getByTestId("issue-draft-close").click();
   await draft.waitFor({state:"detached"});
+  await page.getByTestId("jira-refresh").filter({ hasText: "읽는 중…" }).waitFor();
+  await page.getByTestId("jira-issue").waitFor({ timeout: 5_000 });
+  readSummary(); heldSummary = undefined;
+  await page.getByTestId("jira-refresh").filter({ hasText: "새로 고침" }).waitFor();
+  console.log("PASS closing the draft shows the last list while it is read again");
   console.log("PASS selected Jira work item opened a revision-bound draft and reread an unknown outcome with no retry");
 
   // 먼저 누른 이슈의 답이 늦게 와도, 나중에 누른 이슈에서 쓰던 글을 바꾸지 않는다.

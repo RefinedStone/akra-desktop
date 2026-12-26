@@ -40,7 +40,8 @@ try {
     ] }));
     ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => ({ text: `Prompt for ${url} in ${cwd}\n브랜치: feat/x`, folder: null }));
     const issue = (number, repository, status) => ({ kind: "issue", title: `Issue ${number}`, url: `https://github.com/${repository}/issues/${number}`, repository, number, status });
-    ipcMain.handle("akra:github-project", (_event, project) => {
+    ipcMain.handle("akra:github-project", async (_event, project) => {
+      await globalThis.projectHeld;
       if (project !== "sample/1") throw new Error(`Unexpected project ${project}`);
       return {
         title: "Sample board",
@@ -140,6 +141,29 @@ try {
 
   await filter.selectOption({ label: "전체" });
   check("all shows every item with the draft", (await panel.getByTestId("github-project-item").count()) === 4);
+
+  // 다시 읽는 동안에도, 읽지 못해도, 다른 탭에 다녀와도 목록과 고른 저장소와 보던 자리가 남는다.
+  const hold = () => app.evaluate(() => { globalThis.projectHeld = new Promise((resolve, reject) => { globalThis.endProject = (error) => error ? reject(new Error(error)) : resolve(); }); });
+  const items = panel.getByTestId("github-project-item"), again = panel.getByRole("button", { name: "새로 고침" }), busy = panel.getByRole("button", { name: "읽는 중…" });
+  await hold();
+  await again.click();
+  await busy.waitFor();
+  check("the project list stays while it is read again", (await items.count()) === 4);
+  await app.evaluate(() => globalThis.endProject("offline"));
+  await panel.getByTestId("github-project-error").filter({ hasText: "아래는 마지막으로 읽은 목록입니다." }).waitFor();
+  check("a failed read keeps the last project list", (await items.count()) === 4);
+  const style = await page.addStyleTag({ content: '[data-testid="github-project-panel"] .work-scroll { flex: none; max-height: 120px; }' });
+  await panel.locator(".work-scroll").evaluate((box) => new Promise((done) => { box.addEventListener("scroll", () => requestAnimationFrame(done), { once: true }); box.scrollTop = 60; }));
+  await hold();
+  await page.getByTestId("github-toggle").click();
+  await pulls.first().waitFor();
+  await page.getByTestId("projects-toggle").click();
+  await busy.waitFor();
+  check("coming back shows the same list at the same place", (await items.count()) === 4 && (await filter.inputValue()) === "*" && (await panel.locator(".work-scroll").evaluate((box) => box.scrollTop)) === 60);
+  await app.evaluate(() => { globalThis.endProject(); globalThis.projectHeld = undefined; });
+  await again.waitFor();
+  check("a good read removes the error", (await panel.getByTestId("github-project-error").count()) === 0);
+  await style.evaluate((node) => node.remove());
 
   const composer = page.getByTestId("composer-input");
   const waitForDraft = async (text) => {
