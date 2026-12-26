@@ -60,7 +60,8 @@ async function isAt(cwd: string, branch: unknown, headOid: unknown): Promise<boo
 
 /** `git switch` 로 `branch` 의 `headOid` 에 간다. 옮긴 뒤에 실패한 `post-checkout` hook 의 말은 `warning` 이다. */
 async function switchTo(cwd: string, args: string[], branch: string, headOid: string, options: Parameters<typeof runGit>[3] = {}): Promise<{ ok: true; warning?: string } | { ok: false; message: string }> {
-  const output = await runGit(cwd, ["switch", "--quiet", ...args], 1 << 16, options);
+  // git 은 기본으로 ignore 한 파일을 말없이 덮는다. 이 PC 에만 있는 설정 파일일 수 있다.
+  const output = await runGit(cwd, ["switch", "--quiet", "--no-overwrite-ignore", ...args], 1 << 16, options);
   const failure = output.code !== 0 || output.timedOut ? failureMessage(output, "git switch 가 실패했습니다.") : null;
   // hook 이 실패해도 브랜치는 바뀌어 있고, hook 이 다른 브랜치로 갈 수도 있다. 끝난 코드가 아니라 저장소를 본다.
   if ((await gitLine(cwd, "symbolic-ref", "-q", "HEAD")) !== `refs/heads/${branch}` || (await gitLine(cwd, "rev-parse", "HEAD")) !== headOid) {
@@ -89,7 +90,7 @@ export async function fastForward(cwdInput: unknown, targetInput: unknown): Prom
   // 에이전트나 터미널이 그 사이에 브랜치를 바꿨을 수 있다. 화면이 센 커밋만 받는다.
   if (!(await isAt(cwd, branch, headOid))) return refuse(MOVED);
   // 파일을 쓰므로 LFS 같은 사용자의 설정을 그대로 쓴다. 저절로 stash 하면 충돌이 남을 수 있다.
-  const output = await runGit(cwd, ["merge", "--ff-only", "--no-squash", "--no-autostash", "--quiet", tip], 1 << 16, {
+  const output = await runGit(cwd, ["merge", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", "--quiet", tip], 1 << 16, {
     userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH },
   });
   if (output.code === 0 && !output.timedOut) return { ok: true };
