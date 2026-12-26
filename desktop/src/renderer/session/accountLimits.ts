@@ -90,6 +90,8 @@ const RESET_MARGIN_MS = 2_000;
 /** 초기화 뒤에도 옛 값이 오거나 읽지 못하면 이 간격으로, 이 시간까지만 다시 읽는다. */
 const RESET_RETRY_MS = 60_000;
 const RESET_RETRY_FOR_MS = 600_000;
+/** `setTimeout` 은 시계보다 1 ms 쯤 먼저 울릴 수 있다. 이만큼 남았으면 초기화된 것으로 본다. */
+const TIMER_EARLY_MS = 10;
 /** `setTimeout` 이 받는 가장 긴 시간이다. 넘으면 바로 울린다. */
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
@@ -98,12 +100,12 @@ const resetWaits = (snapshot: RateLimitSnapshot | null, now: number) =>
 
 /** 막 초기화된 창의 옛 값을 아직 가지고 있다. */
 export function limitResetPending(snapshot: RateLimitSnapshot | null, now = Date.now()): boolean {
-  return resetWaits(snapshot, now).some((wait) => wait <= 0 && wait > -RESET_RETRY_FOR_MS);
+  return resetWaits(snapshot, now).some((wait) => wait < TIMER_EARLY_MS && wait > -RESET_RETRY_FOR_MS);
 }
 
 /** 한도를 다시 읽을 때까지의 시간이다. 턴이 없으면 서버가 알리지 않으므로 초기화 때 읽는다. 다시 읽을 까닭이 없으면 null 이다. */
 export function untilLimitReset(snapshot: RateLimitSnapshot | null, now = Date.now()): number | null {
-  const waits = resetWaits(snapshot, now).filter((wait) => wait > 0);
+  const waits = resetWaits(snapshot, now).filter((wait) => wait >= TIMER_EARLY_MS);
   if (limitResetPending(snapshot, now)) waits.push(RESET_RETRY_MS);
   return waits.length > 0 ? Math.min(LONGEST_TIMER_MS, ...waits) : null;
 }
