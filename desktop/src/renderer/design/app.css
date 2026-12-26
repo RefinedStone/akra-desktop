@@ -1393,6 +1393,10 @@ a {
   flex: none;
 }
 
+.reasoning {
+  overflow-wrap: anywhere;
+}
+
 .reasoning summary {
   align-items: baseline;
 }
