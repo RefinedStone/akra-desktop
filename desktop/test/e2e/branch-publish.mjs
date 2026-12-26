@@ -154,8 +154,11 @@ try {
     for (const channel of ["akra:git-fetch", "akra:git-return-to-base"]) ipcMain.removeHandler(channel);
     ipcMain.handle("akra:git-fetch", () => ++fetches === 1 ? { ok: false, message: "fixture network down" } : { ok: true });
     ipcMain.handle("akra:git-return-to-base", (_event, _cwd, target) => { globalThis.handoffFixture.returns.push(target); return { ok: true, updated: true }; });
-    ipcMain.handle("akra:git-push", () => {
-      if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
+    ipcMain.handle("akra:git-push", async () => {
+      if (++pushAttempts === 1) {
+        await new Promise((release) => { globalThis.__releasePush = release; });
+        return { ok: false, message: "fixture push denied" };
+      }
       pushed = true;
       return { ok: true, url: null };
     });
@@ -199,8 +202,18 @@ try {
   await protectedPush.getByRole("button", { name: "이 목록으로 검토 완료" }).waitFor();
   assert.equal(await force.isDisabled(), true, "a list changed elsewhere must be reviewed again");
   console.log("PASS opening the section lists the protected branches, a refusal says what to do, and reopening reads the list again");
+  // push 는 hook 때문에 몇 분 걸릴 수 있다. 패널을 닫았다 열어도 하는 중이라고 말하고 다시 누를 수 없다.
   await page.getByTestId("branch-push").click();
+  const pushing = page.getByTestId("branch-push").filter({ hasText: "push 하는 중…" });
+  await pushing.waitFor();
+  await page.getByTestId("review-toggle").click();
+  await pushing.waitFor({ state: "detached" });
+  await page.getByTestId("review-toggle").click();
+  await pushing.waitFor();
+  assert.equal(await pushing.isDisabled(), true, "a running push cannot be started again");
+  await app.evaluate(() => globalThis.__releasePush());
   await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("branch-push").innerText(), "push");
   await delivery.getByRole("button", { name: "push 버튼으로 이동", exact: true }).waitFor();
   await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
@@ -213,6 +226,13 @@ try {
   assert.equal(await form.getByLabel("제목", { exact: true }).inputValue(), "Add example");
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
+  await form.getByLabel("본문").fill("written before looking elsewhere");
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor({ state: "detached" });
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor();
+  assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere", "the text of the PR stays when the panel closes");
+  assert.equal(await form.getByLabel("초안으로 만들기").isChecked(), true);
   if (process.env.AKRA_QA_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
@@ -441,7 +461,7 @@ try {
   await delivery.waitFor({ state: "detached" });
   await finish.click();
   await page.getByTestId("home").waitFor();
-  await page.getByText("스레드를 보관했습니다. 폴더를 최신 main 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
+  await page.getByText(/^스레드를 보관했습니다\. 폴더를 최신 main 브랜치로 되돌렸습니다\. 남은 .+ 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다\.$/).waitFor();
   // 대화의 폴더는 이 PC 에 없다. 새 스레드는 저장소의 맨 위 폴더에서 시작한다.
   await page.locator(".home-pickers .picker-path").getByText(resolve(desktopDir), { exact: true }).waitFor();
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,2);

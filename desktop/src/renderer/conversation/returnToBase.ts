@@ -20,11 +20,12 @@ export async function returnToBase(git: Pick<AkraBridge, "gitFetch" | "gitReturn
   if (turnInWorktree(cwd, [{ path: base.root }])) throw new Error("이 저장소에서 턴이 시작되어 브랜치를 떠나지 않았습니다. 턴이 끝난 뒤에 다시 하십시오.");
   const result = await git.gitReturnToBase(cwd, { from, headOid, base: base.name });
   if (!result.ok) throw new Error(result.message);
-  return returnedMessage(base.name, result);
+  return returnedMessage(from, base.name, result);
 }
 
-function returnedMessage(base: string, { updated, warning }: Extract<ReturnToBaseResult, { ok: true }>): string {
+function returnedMessage(from: string, base: string, { updated, warning }: Extract<ReturnToBaseResult, { ok: true }>): string {
   const done = updated ? `폴더를 최신 ${base} 브랜치로 되돌렸습니다.`
     : `폴더를 ${base} 브랜치로 되돌렸습니다. 이 PC 에만 있는 커밋이 있어서 원격의 새 커밋은 받지 않았습니다.`;
-  return warning ? `${done} git 의 경고: ${warning}` : done;
+  const left = `${done} 남은 ${from} 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다.`;
+  return warning ? `${left} git 의 경고: ${warning}` : left;
 }

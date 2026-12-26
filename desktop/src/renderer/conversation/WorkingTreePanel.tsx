@@ -2,6 +2,7 @@
 // 읽는다. 목록은 스레드를 열 때와 턴이 끝날 때 읽는다. 위 막대의 변경 줄 수와 오른쪽 `변경` 패널이 함께 쓴다 (R10).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { create } from "zustand";
 
 import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
@@ -374,6 +375,9 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   </>;
 }
 
+/** 폴더마다 지금 하는 일의 이름이다. 짧은 일은 이름이 없어서 빈 글이다. push 하는 동안 다른 탭이나 대화에 다녀와도 남는다. */
+const useActing = create<Readonly<Record<string, string | undefined>>>(() => ({}));
+
 export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification, onVerify }: {
   tree: WorkingTree; git: GitAccess; onOpenUrl(url: string): void; children?: React.ReactNode;
   verification?: ThreadVerification;
@@ -382,8 +386,10 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const { cwd, own, panel } = tree;
   const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
   const [collapses, setCollapses] = useState(0);
-  const [acting, setBusy] = useState(false);
-  const busy = useCommitRunning(cwd) || acting;
+  const running = useActing((all) => all[cwd ?? ""]);
+  const setBusy = (acting: boolean, name = "") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
+  const busy = useCommitRunning(cwd) || running !== undefined;
+  const lock: ActionLock = { busy, running, setBusy };
   const section = useRef<HTMLElement>(null);
   const returnTo = useReturnBase(tree);
   const view = useUiStore(state => state.view);
@@ -411,7 +417,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const goBack = (base: NonNullable<typeof returnTo>, from: string, oid: string) => {
-    setBusy(true);
+    setBusy(true, "돌아가기");
     returnToBase(git, cwd, from, oid, base)
       .then(toast, (error: unknown) => toast(`돌아가기 실패: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => { setBusy(false); tree.refresh(); });
@@ -420,7 +426,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   if (progress && !next && returnTo && summary?.branch && summary.headOid) {
     const { branch, headOid: oid } = summary;
     nextAction = <button type="button" className="button" disabled={busy} title={`origin 에서 새 커밋을 가져온 뒤에 갑니다. ${branch} 브랜치는 남습니다.`}
-      onClick={() => goBack(returnTo, branch, oid)}>최신 {returnTo.name} 브랜치로 돌아가기</button>;
+      onClick={() => goBack(returnTo, branch, oid)}>{running === "돌아가기" ? "돌아가는 중…" : `최신 ${returnTo.name} 브랜치로 돌아가기`}</button>;
   } else if (conflicted) {
     nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>충돌을 정리할 터미널 열기</button>;
   } else if (next?.id === "review" && unreviewed) {
@@ -483,14 +489,14 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       )}
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
       {panel.phase === "loaded" && files && files.length > 0 && (
-        <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
+        <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={lock} review={tree.review}
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
       )}
       {progress?.needsBranch && !conflicted && tree.branch.phase === "loaded" && tree.branch.summary.ok && (
-        <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={{ busy, setBusy }} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
+        <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={lock} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
-      <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
+      <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
       {children}
     </section>
   );

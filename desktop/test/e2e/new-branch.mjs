@@ -122,7 +122,7 @@ try {
   await app.evaluate((_electron, head) => { globalThis.mergedHead = head; }, mine);
   await refreshReview(page);
   await delivery.getByRole("button", { name: "최신 dev 브랜치로 돌아가기", exact: true }).click();
-  await page.getByText("폴더를 최신 dev 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
+  await page.getByText('폴더를 최신 dev 브랜치로 되돌렸습니다. 남은 feat/two 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다.', { exact: true }).waitFor();
   await delivery.waitFor({ state: "detached" });
   assert.deepEqual([branch(), git(repository, "rev-parse", "HEAD")], ["dev", mine]);
   await app.evaluate(() => { globalThis.mergedHead = null; });
