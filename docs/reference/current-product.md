@@ -1550,6 +1550,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   on the "문서" button, and lists them by kind in the "관련 문서" side panel. The panel first lists the files of
   this computer that the answers of the loaded turns link to, the latest first, with the words of the link and the folder;
   the count includes them. A file opens like the link in the answer. A link to a line of code is not in the list.
+  Claude writes file names as code, not as links. A document, picture, video, or sound that an answer names as code is in the
+  list too, by its file name, when Desktop finds one such file in the folder of the conversation or in its repository.
   "앞의 대화에서 파일 더 찾기" reads one more page of older turns.
 - Changed documents: `akra/context/refresh { threadId }` also asks a version provider for the current
   version of each document whose last check is older than 5 minutes (at most 20 documents per call,

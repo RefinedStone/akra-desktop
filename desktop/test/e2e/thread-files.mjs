@@ -98,6 +98,18 @@ try {
   await row("9월 보고서").waitFor();
   assert.deepEqual((await groups())[0].slice(0, 2), ["문서 (3)", "9월 보고서 | 9월/report.md"]);
   console.log("PASS a file of a new answer comes first");
+
+  // Claude 는 만든 문서를 링크가 아니라 코드로 적는다.
+  await mkdir(join(folder, "9월"));
+  await writeFile(join(folder, "9월/summary.md"), "# 9월 요약\n");
+  gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: { ...turn("t5", "", ""), status: "inProgress", items: [] } });
+  await page.getByTestId("composer-interrupt").waitFor();
+  gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("t5", "요약도 쓰세요", "`9월/summary.md` 를 썼습니다. `9월/none.md` 는 쓰지 않았습니다.") });
+  await row("summary.md").waitFor();
+  assert.deepEqual((await groups())[0].slice(0, 3), ["문서 (4)", "summary.md | 9월/summary.md", "9월 보고서 | 9월/report.md"]);
+  await row("summary.md").click();
+  await page.getByTestId("answer-document").getByRole("heading", { name: "9월 요약" }).waitFor();
+  console.log("PASS a document that an answer names as code is in the list, when it is on this PC");
 } finally {
   await app?.close();
   await gateway.close();

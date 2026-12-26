@@ -1,12 +1,13 @@
 import { expect, it } from "vitest";
 
 import type { TurnView } from "../conversation/transcript";
-import { filesByKind, threadFiles } from "./threadFiles";
+import { filesByKind, threadFiles as filesWith, writtenNames } from "./threadFiles";
 
 const turn = (id: string, texts: string[], status: TurnView["status"] = "completed", phase: "commentary" | "final_answer" | null = "final_answer") => ({
   id, status, errorMessage: null, diff: null, plan: null, startedAt: null,
   items: texts.map((text, index) => ({ type: "agentMessage", id: `${id}-${index}`, text, phase, questions: null })),
 }) as unknown as TurnView;
+const threadFiles = (turns: TurnView[], folder: string) => filesWith(turns, folder, new Map());
 const shown = (turns: TurnView[], folder = "C:/work") => threadFiles(turns, folder).map(({ label, place }) => `${label}|${place}`);
 
 it("lists the files of finished answers, the latest first, each once with its last label", () => {
@@ -40,6 +41,18 @@ it("reads a link like the answer on the screen", () => {
 it("leaves out code places, web links, code blocks, progress notes, and the running turn", () => {
   const text = "[app.ts](C:/work/app.ts:12) [웹](https://example.com/a.md) [앱](akra:panel/docs) `[인라인](a.md)`\n\n```md\n[예](b.md)\n```\n";
   expect(shown([turn("1", [text]), turn("2", ["[중간](c.md)"], "completed", "commentary"), turn("3", ["[쓰는 중](d.md)"], "inProgress")])).toEqual([]);
+});
+
+it("lists the documents that Claude named as code, when they are on this PC", () => {
+  const turns = [
+    turn("1", ["`docs/plan.md` 와 `gone.md` 를 썼습니다. `src/app.ts`, `plan.md:12`, `*.md`, `npm run x.md` 는 문서가 아닙니다.\n\n```\nin-block.md\n```"]),
+    turn("2", ["[계획](docs/plan.md) 다음에 `report.html` 을 만들었습니다."]),
+    turn("3", ["`later.md` 를 쓰는 중입니다."], "inProgress"),
+  ];
+  expect(writtenNames(turns)).toEqual(["docs/plan.md", "gone.md", "report.html"]);
+  const found = new Map([["docs/plan.md", "docs/plan.md"], ["report.html", "C:/work/out/report.html"]]);
+  expect(filesWith(turns, "C:/work", found).map(({ label, place }) => `${label}|${place}`)).toEqual(["계획|docs/plan.md", "report.html|out/report.html"]);
+  expect(filesWith(turns, "C:/work", new Map())).toHaveLength(1);
 });
 
 it("groups the files by what a person does with them", () => {
