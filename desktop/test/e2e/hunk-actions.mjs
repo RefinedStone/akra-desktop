@@ -98,6 +98,27 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await diff.getByText("discard this line").first().waitFor();
   await page.getByTestId("git-hunk").getByText("discard this line").first().waitFor();
+  // 새 내용을 읽는 동안에는 앞의 내용이 보인다. 그때 "봤음" 을 눌러도 보지 않은 새 내용은 본 것이 되지 않는다.
+  const mark = entry.getByTestId("git-file-reviewed");
+  await app.evaluate(({ ipcMain }) => {
+    const channel = "akra:git-file-diff", read = ipcMain._invokeHandlers.get(channel);
+    globalThis.diffsHeld = 0;
+    const held = new Promise((done) => { globalThis.finishDiffs = done; });
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (...args) => { globalThis.diffsHeld += 1; await held; return read(...args); });
+  });
+  await writeFile(file, (await readFile(file, "utf8")).replace("discard this line", "discard that line"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  for (let i = 0; i < 100 && await app.evaluate(() => globalThis.diffsHeld) === 0; i += 1) await page.waitForTimeout(50);
+  await diff.getByText("discard this line").first().waitFor();
+  await mark.click();
+  await entry.locator('[data-testid="git-file-reviewed"][aria-pressed="true"]').waitFor();
+  await app.evaluate(() => globalThis.finishDiffs());
+  await entry.locator('[data-testid="git-file-reviewed"][aria-pressed="false"]').waitFor();
+  await entry.locator("summary").first().click();
+  await diff.getByText("discard that line").first().waitFor();
+  await pickFile(page, entry, "git-parts");
+  await page.getByTestId("git-hunk").getByText("discard that line").first().waitFor();
   assert.equal(await page.getByTestId("git-hunk").count(), 1);
   // 클릭 전에 비활성화와 재활성화를 구독한다. 재활성화가 취소 응답의 완료이다.
   const cancellationFinished = page.getByTestId("git-hunk-discard").evaluate((button) => {
@@ -117,7 +138,7 @@ try {
   });
   await page.getByTestId("git-hunk-discard").click();
   await cancellationFinished;
-  assert.ok((await readFile(file, "utf8")).includes("discard this line"));
+  assert.ok((await readFile(file, "utf8")).includes("discard that line"));
   await page.getByTestId("git-hunk-discard").click();
   await page.getByTestId("git-hunks").waitFor({ state: "detached" });
   assert.equal(await git("diff", "--", "example.txt"), "");

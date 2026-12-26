@@ -14,7 +14,7 @@ import { SnapshotDiffView } from "./SnapshotDiffView";
 
 export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
 
-type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; content: string | null; source?: GitDiffSource } | { phase: "failed"; message: string };
+type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; content: string | null; /** 이 내용을 읽은 목록의 차례이다. */ revision: number; source?: GitDiffSource } | { phase: "failed"; message: string };
 
 const STATUS_LABEL: Record<string, string> = { M: "수정", A: "추가", D: "삭제", R: "이동", C: "복사", U: "충돌", "?": "새 파일" };
 
@@ -99,7 +99,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
   cwd: string; file: GitChangedFile; /** 목록을 읽은 차례이다. */ revision: number; git: GitAccess; lock: ActionLock; onChanged(): void;
   open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
-  reviewed?: boolean; onToggleReviewed?(content: string | null): void;
+  reviewed?: boolean; onToggleReviewed?(content: string | null, revision: number): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
   const comparison = file.untracked ? "untracked" : source;
@@ -129,15 +129,15 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
         if (!active) return;
         const content = reviewedContent(diff), { snapshot } = diff;
         setState(previous => previous.phase === "loaded" && previous.source === comparison && content && previous.content === content
-          ? { ...previous, snapshot } : { phase: "loaded", ...fileFromDiff(diff, file.path), snapshot, content, source: comparison });
+          ? { ...previous, snapshot, revision } : { phase: "loaded", ...fileFromDiff(diff, file.path), snapshot, content, revision, source: comparison });
       },
       (error: unknown) => { if (active) setState({ phase: "failed", message: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { active = false; };
   }, [cwd, file.path, file.untracked, file.directory, revision, open, comparison, conflict, git, localOnly]);
 
-  const currentContent = open && state.phase === "loaded" && state.source === comparison &&
-    (comparison === "head_worktree" || comparison === "untracked") ? state.content : null;
+  const current = open && state.phase === "loaded" && state.source === comparison &&
+    (comparison === "head_worktree" || comparison === "untracked") ? state : null;
   const shown = open && state.phase === "loaded" && state.source === comparison ? state : null;
   const shownDiff = shown?.diff ?? null;
   const needsRange = useMemo(() => shownDiff !== null && selectablePatch(shownDiff) === null, [shownDiff]);
@@ -145,9 +145,9 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
   // 전체 변경(HEAD 기준)을 보는 때만 본 것으로 표시한다. 접은 파일은 누를 때 지금 내용의 번호를 읽는다.
   const canMark = !conflict && !file.directory && (comparison === "head_worktree" || comparison === "untracked");
   const toggleReviewed = () => {
-    if (reviewed || currentContent) return onToggleReviewed?.(currentContent);
+    if (reviewed || current?.content) return onToggleReviewed?.(current?.content ?? null, current?.revision ?? revision);
     git.gitFileDiff(cwd, file.path, file.untracked, comparison, true)
-      .then((diff) => onToggleReviewed?.(reviewedContent(diff)), () => onToggleReviewed?.(null));
+      .then((diff) => onToggleReviewed?.(reviewedContent(diff), revision), () => onToggleReviewed?.(null, revision));
   };
   const status = statusLabel(file);
   const summary = (

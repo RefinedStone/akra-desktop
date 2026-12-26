@@ -42,6 +42,9 @@ describe("reviewedContent", () => {
     const seen = await read("new.txt", true);
     git("add", "new.txt");
     expect(await read("new.txt")).toBe(seen);
+    git("config", "core.fileMode", "false");
+    git("update-index", "--chmod=+x", "new.txt");
+    expect(await read("new.txt")).not.toBe(seen);
   });
 
   it("drops the mark when the text, the mode, or the existence changes", async () => {

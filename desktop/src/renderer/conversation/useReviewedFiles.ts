@@ -51,16 +51,17 @@ export function useReviewedFiles(scope: string, status: Status | null, git: Pick
     };
     void reconcile();
     return () => { active = false; };
-  }, [scope, status, git]); // A new status generation revalidates the marks carried from the previous one.
+  }, [scope, status, git, marks]); // Marks of an earlier generation are revalidated, also when one is added while a newer list is on the screen.
 
   // 다시 확인하는 동안에는 표시를 둔다. 지우면 파일 동작마다 "안 본 파일만" 목록과 다음 할 일이 바뀌었다가 돌아온다.
   const reviewed = new Set(status?.files.filter(file => marks.has(file.path)).map(file => file.path));
-  const toggle = (path: string, content: string | null) => {
+  /** `generation` 은 그 내용을 읽은 차례이다. 앞의 차례이면 지금 내용과 다시 비교한다. */
+  const toggle = (path: string, content: string | null, generation: number) => {
     if (status === null) return;
     setWorkspaces(workspaces => {
       const next = new Map(workspaces.get(scope));
       if (next.has(path)) next.delete(path);
-      else if (content) next.set(path, { content, generation: status.generation });
+      else if (content) next.set(path, { content, generation });
       else return workspaces;
       return new Map(workspaces).set(scope, next);
     });
