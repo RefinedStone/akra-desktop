@@ -78,14 +78,14 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
-  /** 브랜치는 저절로도 읽는다. 먼저 시작해서 늦게 끝난 읽기가 나중에 시작한 읽기를 덮지 않게 한다. */
-  const branchReads = useRef({ started: 0, shown: 0 });
+  /** 저절로도 읽는다. 먼저 시작해서 늦게 끝난 읽기가 나중에 시작한 읽기를 덮지 않게 한다. */
+  const reads = useRef({ started: 0, files: 0, branch: 0 });
+  const startRead = (kind: "files" | "branch") => {
+    const read = ++reads.current.started;
+    return () => read >= reads.current[kind] && !!(reads.current[kind] = read);
+  };
   /** 창으로 돌아온 뒤에 아직 읽지 않았다. 먼저 시작한 읽기가 그 사이에 끝나도 읽는다. */
   const returnUnread = useRef(false);
-  const readBranch = () => {
-    const read = ++branchReads.current.started;
-    return () => read >= branchReads.current.shown && !!(branchReads.current.shown = read);
-  };
   const activeFolder = useRef(cwd);
   /** 저절로 읽어서 목록을 바꾼 횟수이다. 이것 때문에 진행 중인 새로 고침의 답을 버리지 않는다. */
   const quietReads = useRef(0);
@@ -99,25 +99,25 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     if (target !== activeFolder.current) return;
     const request = ++requestCounter.current;
     setPanel({ phase: "loading" });
+    const latestFiles = startRead("files"), latestBranch = startRead("branch");
     git.gitStatus(target, localOnly).then(
       (result) => {
-        if (request === requestCounter.current) setPanel({ phase: "loaded", cwd: target, result });
+        if (request === requestCounter.current && latestFiles()) setPanel({ phase: "loaded", cwd: target, result });
       },
       (error: unknown) => {
-        if (request === requestCounter.current) {
+        if (request === requestCounter.current && latestFiles()) {
           setPanel({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
         }
       },
     );
     // PR 을 읽는 gh 는 느릴 수 있다. 그동안 이전 커밋 목록을 그대로 보여 준다.
     setBranch((previous) => (previous.phase === "loaded" ? previous : { phase: "loading" }));
-    const latest = readBranch();
     git.gitBranchSummary(target, fresh, localOnly).then(
       (summary) => {
-        if (request === requestCounter.current && latest()) setBranch({ phase: "loaded", summary });
+        if (request === requestCounter.current && latestBranch()) setBranch({ phase: "loaded", summary });
       },
       (error: unknown) => {
-        if (request === requestCounter.current && latest()) {
+        if (request === requestCounter.current && latestBranch()) {
           setBranch({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
         }
       },
@@ -128,7 +128,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   useLayoutEffect(() => {
     activeFolder.current = cwd;
     requestCounter.current += 1;
-    branchReads.current.shown = ++branchReads.current.started; // 앞의 폴더에서 시작한 읽기를 버린다.
+    reads.current.files = reads.current.branch = ++reads.current.started; // 앞의 폴더에서 시작한 읽기를 버린다.
     setPanel({ phase: "idle" });
     setBranch({ phase: "idle" });
     if (cwd) {
@@ -149,14 +149,16 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     let readAt = Date.now(), returned: number | undefined;
     const recheck = () => {
       readAt = Date.now();
-      const request = requestCounter.current, latest = readBranch();
+      const latestFiles = startRead("files"), latestBranch = startRead("branch");
       git.gitStatus(cwd, false).then((result) => {
-        if (request !== requestCounter.current || !result.ok || JSON.stringify(result) === shownFiles.current) return;
+        const read = JSON.stringify(result);
+        if (!result.ok || !latestFiles() || read === shownFiles.current) return;
+        shownFiles.current = read; // 다시 그리기 전에 다음 답이 올 수 있다.
         quietReads.current += 1;
         setPanel({ phase: "loaded", cwd, result });
       }, () => undefined);
       git.gitBranchSummary(cwd, true).then((summary) => {
-        if (summary.ok && latest()) setBranch({ phase: "loaded", summary });
+        if (summary.ok && latestBranch()) setBranch({ phase: "loaded", summary });
       }, () => undefined);
     };
     // 방금 읽었으면 남은 시간 뒤에 한 번 읽는다. 버리면 그 사이의 병합을 다음에 돌아올 때까지 모른다.

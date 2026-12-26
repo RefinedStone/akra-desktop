@@ -76,7 +76,8 @@ try {
       setEdited(value) { edited = value; },
       holdStatus() { heldStatus = []; },
       heldStatus() { return heldStatus.length; },
-      finishStatus() { const held = heldStatus; heldStatus = null; for (const finish of held) finish(); },
+      /** 마지막에 시작한 것이 먼저 끝난다. 그 목록을 그린 뒤에 나머지가 끝난다. */
+      finishStatus() { const held = heldStatus; heldStatus = null; held.pop()(); setTimeout(() => { for (const finish of held) finish(); }, 1_500); },
       holdNextSummary() { holdSummary = true; },
       summaryHeld() { return !!finishSummary; },
       finishSummary() { finishSummary(); finishSummary = undefined; },
@@ -330,13 +331,18 @@ try {
   await editedFile.waitFor({ state: "detached" });
   await app.evaluate(() => globalThis.handoffFixture.setOffline(false));
   await page.getByTestId("branch-pr-old").waitFor({ state: "detached" });
-  // 파일을 늦게 읽는 사이에 CI 가 끝나서 저절로 읽는 일이 멈춰도, 읽던 파일 목록은 보인다.
-  await app.evaluate(() => { globalThis.handoffFixture.setEdited(true); globalThis.handoffFixture.holdStatus(); });
-  while (!(await app.evaluate(() => globalThis.handoffFixture.heldStatus()))) await page.waitForTimeout(50);
+  // 파일을 늦게 읽는 사이에 CI 가 끝나서 저절로 읽는 일이 멈춰도, 읽던 파일 목록은 보인다. 먼저 시작한 읽기가 나중에 끝난다.
+  const heldStatus = async (count) => { while (await app.evaluate(() => globalThis.handoffFixture.heldStatus()) < count) await page.waitForTimeout(50); };
+  await app.evaluate(() => globalThis.handoffFixture.holdStatus());
+  await heldStatus(1);
+  const before = await app.evaluate(() => { globalThis.handoffFixture.setEdited(true); return globalThis.handoffFixture.heldStatus(); });
+  await heldStatus(before + 1);
   await setChecks("SUCCESS");
   await pr.getByText("CI 통과").waitFor();
   await app.evaluate(() => globalThis.handoffFixture.finishStatus());
   await editedFile.waitFor();
+  await page.waitForTimeout(2_500);
+  assert.equal(await editedFile.count(), 1, "an older file list must not replace a newer one");
   await app.evaluate(() => globalThis.handoffFixture.setEdited(false));
   await refreshReview(page);
   await editedFile.waitFor({ state: "detached" });
