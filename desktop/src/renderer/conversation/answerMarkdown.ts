@@ -2,8 +2,9 @@
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { koreanEmphasis } from "./koreanEmphasis";
 
-export const ANSWER = unified().use(remarkParse).use(remarkGfm);
+export const ANSWER = unified().use(remarkParse).use(remarkGfm).use(koreanEmphasis);
 type Root = ReturnType<typeof ANSWER.parse>;
 export type AnswerNode = Root | Root["children"][number];
 

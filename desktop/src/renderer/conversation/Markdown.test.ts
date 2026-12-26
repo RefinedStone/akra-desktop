@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AnswerFilesContext } from "./answerFile";
+import { shownBlocks } from "./answerMarkdown";
 import { Markdown } from "./Markdown";
 
 const LOCAL = { folder: "C:/work", files: { open: () => undefined, edit: () => undefined, readDocument: async () => "", mediaUrl: async () => "", readImage: async () => "", find: async () => [] } };
@@ -14,6 +15,18 @@ describe("Markdown", () => {
     expect(html).toContain("<code>npm test</code>");
     expect(html).toContain('<code class="language-sh">');
     expect(html).toContain("<table>");
+  });
+
+  it("closes bold text before a Korean particle, and leaves paths and other languages as they were", () => {
+    const bold = (text: string) => render(text).replace('<div class="markdown"><p>', "").replace("</p></div>", "");
+    for (const [text, html] of [
+      ["답은 **“예”**입니다. **값(기본)**을 쓰고 **30%**가 남습니다.", "답은 <strong>“예”</strong>입니다. <strong>값(기본)</strong>을 쓰고 <strong>30%</strong>가 남습니다."],
+      ["**`a.ts`**를 고쳤고 이것은**「끝」**이다", "<strong><code>a.ts</code></strong>를 고쳤고 이것은<strong>「끝」</strong>이다"],
+      ["**하나(1)**와 **둘(2)**, ***셋(3)***은", "<strong>하나(1)</strong>와 <strong>둘(2)</strong>, <em><strong>셋(3)</strong></em>은"],
+    ]) expect(bold(text!)).toBe(html);
+    for (const text of ["src/**와 test/**를 봅니다", "a.*와 b.*를 봅니다", "가 ** 나 ** 다", "값은 **“예입니다", "2 ** 3은 8", 'a **"b"**c']) expect(bold(text)).toBe(text.replaceAll('"', "&quot;"));
+    expect(render("| **값(1)**은 |\n| - |")).toContain("<th><strong>값(1)</strong>은</th>");
+    expect(shownBlocks("답은 **“예”**입니다")).toEqual(["답은 “예”입니다"]);
   });
 
   it("opens links in a new window so the app view never navigates", () => {

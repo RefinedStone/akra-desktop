@@ -9,6 +9,7 @@ import { answerFile, AnswerFilesContext } from "./answerFile";
 import { AnswerCode } from "./AnswerCode";
 import { AnswerImage } from "./AnswerImage";
 import { FileLink } from "./AnswerMedia";
+import { koreanEmphasis } from "./koreanEmphasis";
 import remarkGfm from "remark-gfm";
 
 const COPIED_MS = 1500;
@@ -107,7 +108,7 @@ const NO_INTERNAL_COMPONENTS: Components = {
   img: ({ src, alt }) => src?.startsWith("akra:") || isStorageReference(src) ? <>{alt}</> : <MarkdownImage src={src} alt={alt} />,
 };
 
-const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS = [remarkGfm, koreanEmphasis];
 
 type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
 const BLOCK_PARENTS = new Set(["root", "blockquote", "listItem"]);
@@ -122,7 +123,7 @@ function htmlToText() {
     });
   };
 }
-const TAGLESS_PLUGINS = [remarkGfm, htmlToText];
+const TAGLESS_PLUGINS = [remarkGfm, koreanEmphasis, htmlToText];
 
 /**
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
