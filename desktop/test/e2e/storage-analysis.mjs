@@ -114,7 +114,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (params.action === "share_revoke") { grants = 0; return { result: {} }; }
     if (params.action === "resolve_evidence") {
       enteredResolve?.();
-      if (!job?.result) return { error: { code: -32000, message: "storage_snapshot_unavailable: 분석 결과가 취소되었거나 만료되었습니다." } };
+      if (!job?.result) return { error: { code: -32000, message: "storage_snapshot_unavailable" } };
       if (!grants) return { error: { code: -32000, message: "공유가 해제되었습니다." }, replyAfter: resolveBarrier ?? undefined };
       const targetId = input.reference === assetsReference ? "assets" : "target";
       return { result: { snapshot_id: "scan-1", revision: 1, node_id: targetId, ancestors: [node("root", 12, null)], node: nodes().find(item => item.id === targetId) }, replyAfter: input.reference === reference ? resolveBarrier ?? undefined : undefined };
@@ -338,6 +338,7 @@ try {
     const reads = calls.filter(call => call.action === "resolve_evidence").length;
     await view.getByRole("button", { name: "표에서 보기 · target 75%", exact: true }).click();
     await panel.getByRole("alert").filter({ hasText: "분석 결과가 취소되었거나 만료되었습니다." }).waitFor();
+    assert.doesNotMatch(await panel.getByRole("alert").innerText(), /Error:/, "an error shows its sentence without its name");
     assert.equal(calls.filter(call => call.action === "resolve_evidence").length, reads + 1);
     assert.equal(await panel.getByRole("treegrid").count(), 0);
     assert.equal(scans, 1, "a stale reference without a snapshot only explains the failure");

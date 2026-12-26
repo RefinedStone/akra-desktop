@@ -5,6 +5,7 @@ import { threadDraftKey } from "../conversation/threadDraftKey";
 import { setDraft, toast, useUiStore } from "../session/uiStore";
 import { clearStorageEvidence, useStorageEvidence } from "./storageEvidence";
 import { formatBytes, formatRatio } from "./storageNumbers";
+import { storageErrorText } from "./storageReasons";
 import { completenessLabels, isActiveJob, jobLabels, type SharePreview, type StorageEvidence, type StorageGrant, type StorageHotspot, type StorageNode, type StoragePage } from "./storageTypes";
 import { sameSnapshot, useStorageExplorer } from "./useStorageExplorer";
 import { StorageTree } from "./StorageTree";
@@ -62,7 +63,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     setFiles(null);
     void call<StoragePage>("list_files", { snapshot_id: basis.id, node_id: selected.id, limit: 100, sort: "allocated_desc", name_filter: nameFilter || null, extension_filter: extensionFilter || null, recursive }).then(page => {
       if (sequence === fileSequence.current && model.scope.current === life && sameSnapshot(page, basis)) setFiles(page);
-    }).catch(error => { if (sequence === fileSequence.current && model.scope.current === life) model.setError(String(error)); });
+    }).catch(error => { if (sequence === fileSequence.current && model.scope.current === life) model.setError(storageErrorText(error)); });
     return () => { fileSequence.current++; };
   }, [call, model.snapshot, selected?.id, nameFilter, extensionFilter, recursive]);
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     void call<StoragePage<StorageHotspot>>("find_hotspots", { snapshot_id: basis.id, node_id: basis.root_node_id, limit: 100,
       thresholds: { absolute_bytes: "1073741824", relative_min_bytes: "268435456", parent_percent: 20 } }).then(page => {
       if (sequence === summarySequence.current && model.scope.current === life && sameSnapshot(page, basis)) setSummary(page);
-    }).catch(error => { if (sequence === summarySequence.current && model.scope.current === life) model.setError(String(error)); });
+    }).catch(error => { if (sequence === summarySequence.current && model.scope.current === life) model.setError(storageErrorText(error)); });
     return () => { summarySequence.current++; };
   }, [mode, model.snapshot, call]);
 
@@ -85,7 +86,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     try {
       const page = await call<StoragePage>("list_files", { snapshot_id: basis.id, node_id: id, cursor: current.next_cursor, limit: 100, sort: "allocated_desc", name_filter: nameFilter || null, extension_filter: extensionFilter || null, recursive });
       if (sequence === fileSequence.current && model.scope.current === life && sameSnapshot(page, basis)) setFiles(previous => previous?.next_cursor === current.next_cursor ? { ...page, items: [...current.items, ...page.items.filter(item => !current.items.some(old => old.id === item.id))] } : previous);
-    } catch (error) { if (sequence === fileSequence.current && model.scope.current === life) model.setError(String(error)); }
+    } catch (error) { if (sequence === fileSequence.current && model.scope.current === life) model.setError(storageErrorText(error)); }
   };
   const moreSummary = async () => {
     const basis = model.snapshot, life = model.scope.current, current = summary, sequence = summarySequence.current;
@@ -94,7 +95,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       const page = await call<StoragePage<StorageHotspot>>("find_hotspots", { snapshot_id: basis.id, node_id: basis.root_node_id, cursor: current.next_cursor, limit: 100,
         thresholds: { absolute_bytes: "1073741824", relative_min_bytes: "268435456", parent_percent: 20 } });
       if (sequence === summarySequence.current && model.scope.current === life && sameSnapshot(page, basis)) setSummary(previous => previous?.next_cursor === current.next_cursor ? { ...page, items: [...current.items, ...page.items.filter(item => !current.items.some(old => old.node.id === item.node.id && old.role === item.role))] } : previous);
-    } catch (error) { if (sequence === summarySequence.current && model.scope.current === life) model.setError(String(error)); }
+    } catch (error) { if (sequence === summarySequence.current && model.scope.current === life) model.setError(storageErrorText(error)); }
   };
 
   const applyNavigation = ({ chain, pages }: StorageNavigation) => {
@@ -127,7 +128,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     try {
       const navigation = await prepareStorageNavigation(call, basis, node.id, valid);
       if (navigation && valid()) applyNavigation(navigation);
-    } catch (error) { if (valid()) model.setError(String(error)); }
+    } catch (error) { if (valid()) model.setError(storageErrorText(error)); }
   };
 
   const previewShare = async () => {
@@ -137,7 +138,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     try {
       const value = await call<SharePreview>("share_preview", { snapshot_id: basis.id, node_id: selected.id, thread_id: threadId });
       if (shareLifetime.current === life && value.thread_id === threadId && value.node_id === selected.id && sameSnapshot(value, basis)) setPreview(value);
-    } catch (error) { if (shareLifetime.current === life) model.setError(String(error)); }
+    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
     finally { if (shareLifetime.current === life) setSharing(false); }
   };
   const createShare = async () => {
@@ -157,7 +158,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       setDraft(draftKey, `${existing}${existing ? "\n\n" : ""}${value.prompt}`);
       setGrant(value); setPreview(null);
       toast("선택한 대화의 입력창에 공유 참조를 넣었습니다. 내용을 확인하고 보내세요.");
-    } catch (error) { if (shareLifetime.current === life) model.setError(String(error)); }
+    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
     finally { if (shareLifetime.current === life) setSharing(false); }
   };
   const revokeShare = async () => {
@@ -165,7 +166,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     if (!current) return;
     setSharing(true);
     try { await call("share_revoke", { grant_id: current.id }); if (shareLifetime.current === life) { setGrant(null); toast("이 참조의 새 조회를 막았습니다. 이미 보낸 대화는 유지됩니다."); } }
-    catch (error) { if (shareLifetime.current === life) model.setError(String(error)); }
+    catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
     finally { if (shareLifetime.current === life) setSharing(false); }
   };
 
@@ -192,7 +193,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       if (!valid()) return;
       if (!sameSnapshot(checked, basis) || checked.node_id !== result.node_id) throw new Error("근거의 분석 결과가 바뀌었습니다.");
       applyNavigation(navigation);
-    })().catch(error => { if (valid()) model.setError(String(error)); });
+    })().catch(error => { if (valid()) model.setError(storageErrorText(error)); });
   }, [evidence, model.snapshot, model.loading, call, scopeKey, threadId]);
 
   const reveal = async () => {
@@ -203,7 +204,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       if (shareLifetime.current !== life) return;
       if (result.snapshot_id !== basis.id || result.node_id !== selected.id) throw new Error("탐색기로 열 항목이 현재 선택과 다릅니다.");
       await window.akra.revealStoragePath({ path: result.path, host: "local" });
-    } catch (error) { if (shareLifetime.current === life) model.setError(String(error)); }
+    } catch (error) { if (shareLifetime.current === life) model.setError(storageErrorText(error)); }
   };
 
   return <section className="storage-panel" aria-label="저장 공간 분석기">
@@ -223,7 +224,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       {!model.snapshot && !job && <span className="muted"> 이 PC 의 폴더 크기를 읽기만 합니다. 파일은 바꾸지 않습니다.</span>}
       {model.snapshot && <span className="muted">{model.snapshot.state !== "complete" && ` · ${completenessLabels[model.snapshot.state]}`} · 파일 {model.snapshot.files_scanned.toLocaleString()}개 · 폴더 {model.snapshot.directories_scanned.toLocaleString()}개</span>}
       {!model.snapshot && progress && <span> · 확인한 파일 {progress.files_scanned ?? 0}개 · 폴더 {progress.directories_scanned ?? 0}개</span>}
-      {job?.error && <p>{job.error}</p>}
+      {job?.error && <p>{storageErrorText(job.error)}</p>}
       {job?.state === "interrupted" && <p>이전 분석이 중단됐습니다. 다시 분석을 눌러 새 작업을 시작할 수 있습니다.</p>}
       {isActiveJob(job) && <p className="muted">다른 창도 같은 분석을 봅니다. 패널을 닫아도 분석은 계속되며, 취소하면 모든 창에 적용됩니다.</p>}
       {model.snapshot?.issues.map(issue => <p key={issue.code} className="muted">{issue.message} · {issue.count}개</p>)}

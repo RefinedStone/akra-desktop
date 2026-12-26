@@ -54,6 +54,32 @@ const LABELS: Record<Kind, string> = { check: "지우기 전에 확인할 점", 
 const kindOf = ({ code }: Reason): Kind => REASONS[code]?.kind ?? "check";
 
 /** 이유를 종류로 묶는다. 볼 점이 먼저이다. 빈 묶음은 없다. */
+/** Gateway 는 실패를 코드로만 말한다. 사용자가 만날 수 있는 것의 뜻과 할 일이다. */
+export const STORAGE_ERRORS: Record<string, string> = {
+  storage_snapshot_unavailable: "분석 결과가 취소되었거나 만료되었습니다. 다시 분석하세요.",
+  storage_snapshot_interrupted: "분석이 끝나기 전에 멈췄습니다. 다시 분석하세요.",
+  storage_snapshot_pending: "분석 결과를 아직 쓰고 있습니다. 잠시 뒤에 다시 하세요.",
+  storage_not_found: "이 항목은 지금의 분석 결과에 없습니다.",
+  storage_path_changed: "분석한 뒤에 폴더가 바뀌었습니다. 다시 분석하세요.",
+  storage_volume_changed: "분석하는 동안 디스크가 바뀌었습니다. 다시 분석하세요.",
+  storage_volume_unverified: "이 위치가 어느 디스크에 있는지 확인하지 못했습니다.",
+  storage_volume_not_found: "디스크를 찾지 못했습니다. 연결되어 있는지 확인하세요.",
+  storage_unsupported_os: "이 운영체제에서는 저장 공간을 분석할 수 없습니다.",
+  storage_live_unavailable: "진행 중인 분석을 읽지 못했습니다.",
+  storage_priority_unavailable: "먼저 볼 폴더로 넣지 못했습니다. 분석이 끝났을 수 있습니다.",
+  storage_priority_queue_full: "먼저 볼 폴더가 많이 밀려 있습니다. 잠시 뒤에 다시 하세요.",
+  storage_share_unavailable: "공유가 해제되었거나 만료되었습니다.",
+  storage_share_limit: "공유가 너무 많습니다. 쓰지 않는 공유를 해제하세요.",
+};
+
+/** 화면에 보일 글이다. 오류의 이름은 빼고, 코드에 글이 붙어 있으면 그 글을, 아는 코드이면 뜻을 보인다. 괄호 안의 코드는 문제를 찾을 때 쓴다. */
+export function storageErrorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const [, code, detail] = /^([a-z]+(?:_[a-z]+)+)(?:: ([^]+))?$/.exec(text) ?? [];
+  if (detail) return detail;
+  return code && STORAGE_ERRORS[code] ? `${STORAGE_ERRORS[code]} (${code})` : text;
+}
+
 export function reasonGroups(reasons: readonly Reason[]): { kind: Kind; label: string; reasons: Reason[] }[] {
   return ORDER.map((kind) => ({ kind, label: LABELS[kind], reasons: reasons.filter((reason) => kindOf(reason) === kind) }))
     .filter((group) => group.reasons.length > 0);

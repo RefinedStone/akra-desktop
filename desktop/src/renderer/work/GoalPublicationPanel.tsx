@@ -41,7 +41,7 @@ export function GoalPublicationPanel({ goal, session }: { goal: Goal; session: D
       setPublished(confirmed);
     } catch (cause) {
       setPreview(null);
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
       lock.current = false;
