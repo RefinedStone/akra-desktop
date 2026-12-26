@@ -955,6 +955,22 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
     assert_eq!(threads.len(), 1, "a worker is not a conversation: {list}");
     assert_eq!(threads[0]["id"], thread_id.as_str());
     assert_eq!(threads[0]["name"], "A title");
+    let link = |number: u32| {
+        json!({ "type": "pr-link", "sessionId": SESSION, "prNumber": number,
+            "prUrl": format!("https://github.com/acme/app/pull/{number}"), "prRepository": "acme/app" })
+    };
+    let mut linked = lines.clone();
+    linked.extend([link(7), link(8), link(7)]);
+    host.write_record(SESSION, &linked);
+    let read = request(&mut client, "thread/read", json!({ "threadId": thread_id })).await;
+    assert_schema("ThreadReadResponse", &read["result"]);
+    assert_eq!(
+        read["result"]["thread"]["akraPullRequests"],
+        json!([
+            "https://github.com/acme/app/pull/7",
+            "https://github.com/acme/app/pull/8"
+        ])
+    );
     let mut away = lines.clone();
     away.push(record_line(
         "s1",

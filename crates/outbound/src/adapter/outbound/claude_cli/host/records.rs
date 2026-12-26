@@ -31,6 +31,8 @@ pub(super) struct RecordThread {
     /// `claude -p` 가 시작한 세션이다. Akra 의 작업자와 이 host 의 턴도 그렇다.
     pub automated: bool,
     pub automated_turns: Vec<AutomatedTurn>,
+    /// Claude Code 가 이 대화에 적은 PR 의 주소이다. 처음 적은 순서이다.
+    pub pull_requests: Vec<String>,
 }
 
 /// `claude -p` 가 실행한 턴이다. 이 host 가 실행한 것과 다른 도구가 실행한 것이 있다.
@@ -218,8 +220,10 @@ fn read_head(file: &mut File) -> Option<(Vec<Value>, Prompt)> {
 fn read_record(path: &Path, stamp: Stamp) -> Option<RecordThread> {
     let mut record = read_summary(path, stamp)?;
     let bytes = std::fs::read(path).ok()?;
-    (record.thread.turns, record.automated_turns) =
-        read_turns(&bytes, &record.thread.record.cwd, &record.thread.record.id);
+    let read = read_turns(&bytes, &record.thread.record.cwd, &record.thread.record.id);
+    record.thread.turns = read.turns;
+    record.automated_turns = read.automated;
+    record.pull_requests = read.pull_requests;
     Some(record)
 }
 
@@ -266,6 +270,7 @@ fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> 
         },
         automated: first("entrypoint").is_some_and(is_automated),
         automated_turns: Vec::new(),
+        pull_requests: Vec::new(),
     })
 }
 
@@ -382,12 +387,27 @@ struct Draft {
     recap: Option<Value>,
 }
 
-/// 사용자가 되돌린(rewind) 가지를 뺀 턴과, `claude -p` 가 실행한 모든 턴이다.
-fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec<AutomatedTurn>) {
+struct TurnsRead {
+    /// 사용자가 되돌린(rewind) 가지를 뺀 턴이다.
+    turns: Vec<StoredTurn>,
+    /// `claude -p` 가 실행한 모든 턴이다.
+    automated: Vec<AutomatedTurn>,
+    pull_requests: Vec<String>,
+}
+
+fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> TurnsRead {
     let branch = Branch::read(bytes);
     let mut automated = Vec::new();
+    let mut pull_requests: Vec<String> = Vec::new();
     let mut drafts: Vec<Draft> = Vec::new();
     for line in json_lines::<Value>(bytes) {
+        // Claude Code 는 같은 PR 을 여러 번 적는다.
+        if line["type"] == "pr-link"
+            && let Some(url) = line["prUrl"].as_str()
+            && !pull_requests.iter().any(|known| known == url)
+        {
+            pull_requests.push(url.to_string());
+        }
         let Some(id) = line["uuid"].as_str() else {
             continue;
         };
@@ -474,7 +494,11 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
             Some(draft.turn)
         })
         .collect();
-    (turns, automated)
+    TurnsRead {
+        turns,
+        automated,
+        pull_requests,
+    }
 }
 
 fn is_interruption(line: &Value) -> bool {
@@ -561,7 +585,7 @@ mod tests {
 
     fn turns(lines: &[Value]) -> Vec<StoredTurn> {
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
-        read_turns(text.as_bytes(), "/w", "claude-s").0
+        read_turns(text.as_bytes(), "/w", "claude-s").turns
     }
 
     fn user(id: &str, parent: Option<&str>, content: Value) -> Value {

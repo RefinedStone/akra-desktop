@@ -80,7 +80,7 @@ export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenCha
       )}
       {state.phase === "loaded" && (
         <>
-          {state.documents.length === 0 && <p className="muted work-section">Notion, Jira, GitHub, Linear 문서는 아직 나오지 않았습니다.</p>}
+          {state.documents.length === 0 && <p className="muted work-section">{state.empty ?? "Notion, Jira, GitHub, Linear 문서는 아직 나오지 않았습니다."}</p>}
           {groupByKind(state.documents).map((group) => (
             <section key={group.kind} className="work-section" data-testid="documents-group">
               <h3>
@@ -101,14 +101,14 @@ export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenCha
                     >
                       {document.title}
                     </a>
-                    <div className="work-meta">
+                    {(document.changed || document.source) && <div className="work-meta">
                       {document.changed && (
                         <span className="work-badge work-changed" data-testid="documents-changed" title="이 스레드가 읽은 뒤에 문서가 바뀌었습니다. 문서를 열면 표시가 사라집니다.">
                           바뀜
                         </span>
                       )}
-                      <span className="muted">처음 언급: {sourceLabel(document.source)}</span>
-                    </div>
+                      {document.source && <span className="muted">처음 언급: {sourceLabel(document.source)}</span>}
+                    </div>}
                   </li>
                 ))}
               </ul>

@@ -23,6 +23,7 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 
 let thread = null;
 let terminalThreads = null;
+let pullRequests = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
 let session = "";
 let readStatus = "idle";
@@ -70,7 +71,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         { type: "akraRecap", id: "r0", text: "a.txt 를 고쳤습니다. 다음은 시험입니다." },
       ] },
     ] } } };
-    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, status: { type: readStatus, activeFlags: [] } } } };
+    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
     if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
       id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
@@ -304,6 +305,16 @@ try {
   check("the recap of Claude is under the answer", (await page.getByTestId("item-recap").innerText()) === "요약 a.txt 를 고쳤습니다. 다음은 시험입니다.");
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, animations: "disabled" });
   await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
+  const documentPanel = page.getByTestId("documents-panel");
+  await documentPanel.getByText("적은 PR 이 없습니다").waitFor({ timeout: 10_000 });
+  // 터미널의 Claude 가 그사이 PR 을 만들었다.
+  pullRequests = [7, 8].map((number) => `https://github.com/acme/app/pull/${number}`);
+  await page.getByTestId("documents-refresh").click();
+  await documentPanel.getByText("GitHub (2)").waitFor({ timeout: 10_000 });
+  const pullRequestLinks = documentPanel.getByTestId("documents-item").locator("a");
+  check("the documents panel lists the pull requests of Claude, the latest first", (await pullRequestLinks.allInnerTexts()).join() === "acme/app PR #8,acme/app PR #7"
+    && (await pullRequestLinks.first().getAttribute("href")) === "https://github.com/acme/app/pull/8");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-docs.png"), animations: "disabled" });
   // 터미널에서 고른 답은 접힌 과정 밖에 보인다. 하위 작업에 준 지시는 그 줄을 펼치면 보인다.
   const decided = await page.getByTestId("claude-asked").innerText();
   check("the questions of Claude and the chosen answers are in the conversation",
