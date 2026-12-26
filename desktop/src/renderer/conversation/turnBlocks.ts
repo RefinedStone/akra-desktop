@@ -162,8 +162,14 @@ function askedQuestions(item: ThreadItem): { questions: AskedQuestion[]; unread:
   }) };
 }
 
+/** 생각의 요약이다. Codex 는 거의 제목(`**…**`)만 쓴다. 쓰는 중인 제목은 별표가 덜 닫혀 있다. */
+function thoughtText(summary: readonly string[]): string {
+  return summary.join("\n").split("\n").map((line) => line.trim().replace(/^\*\*([^*]+)\*{0,2}$/, "$1").replace(/^\*+$/, "")).filter(Boolean).join("\n");
+}
+
 export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
+  let thought = "";
   for (const item of items) {
     const last = blocks.at(-1);
     const asked = askedQuestions(item);
@@ -187,8 +193,9 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     } else if (item.type === "agentMessage") {
       blocks.push({ type: "agent", id: item.id, text: shownAgentText(item.text, items), ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
     } else if (item.type === "reasoning") {
-      // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
-      if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
+      // 요약이 없는 생각은 보여 줄 것이 없다. 앞과 같은 생각은 다시 보이지 않는다: 쓰는 중이면 앞의 글과 달라질 때까지 기다린다.
+      const text = thoughtText(item.summary);
+      if (text && !thought.startsWith(text)) blocks.push({ type: "reasoning", id: item.id, text: thought = text });
     } else if (item.type === "imageGeneration") {
       if (last?.type === "pictures") last.items.push(item);
       else blocks.push({ type: "pictures", id: item.id, items: [item] });

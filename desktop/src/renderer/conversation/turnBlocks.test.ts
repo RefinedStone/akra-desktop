@@ -11,6 +11,21 @@ const other = (type: string) => ({ type, id: type }) as unknown as ThreadItem;
 const shown = (items: ThreadItem[]) =>
   groupWork(turnBlocks(items)).map((block) => (block.type === "work" ? block.blocks.map((each) => each.type) : block.id));
 
+describe("thoughts", () => {
+  const think = (id: string, ...summary: string[]) => ({ type: "reasoning", id, summary, content: [] }) as unknown as ThreadItem;
+  const run = (id: string) => ({ type: "commandExecution", id, command: "npm test", commandActions: [], status: "completed" }) as unknown as ThreadItem;
+  const texts = (...items: ThreadItem[]) => turnBlocks(items).map((block) => block.type === "reasoning" ? block.text : block.type === "activity" ? block.steps.length : block.type);
+
+  it("shows the title without its marks, also while it is written", () => {
+    expect(texts(think("a", "**Reading the tests**\n\nFirst the **old** ones.", "**Then the code**"))).toEqual(["Reading the tests\nFirst the **old** ones.\nThen the code"]);
+    expect([["**"], ["**Rea"], ["**Reading*"], ["**Reading**\n\n"], [""], []].map((summary) => texts(think("a", ...summary)))).toEqual([[], ["Rea"], ["Reading"], ["Reading"], [], []]);
+  });
+
+  it("does not repeat the thought before it, and does not split the steps for it", () => {
+    expect(texts(think("a", "**Run tests**"), run("1"), think("b", "**Run**"), run("2"), think("c", "**Run tests**"), run("3"))).toEqual(["Run tests", 3]);
+  });
+});
+
 describe("groupWork", () => {
   it("puts the work before the answer in one group", () => {
     expect(shown([user("ask"), say("c1", "commentary"), run("r1"), run("r2"), other("contextCompaction"), say("c2", "commentary"), say("answer", "final_answer")]))
