@@ -38,7 +38,7 @@ try {
     ipcMain.handle("akra:github-summary", () => ({ login: "fixture", reviewRequests: [], myPullRequests: [
       pull(21, "sample/widgets", "FAILURE", 0), pull(22, "sample/lib", "SUCCESS", 2), pull(23, "sample/widgets", "SUCCESS", 0), pull(24, "sample/widgets", "SUCCESS", 0, 1), pull(25, "sample/widgets", null, 0),
     ] }));
-    ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => ({ text: `Prompt for ${url} in ${cwd}`, folder: null }));
+    ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => ({ text: `Prompt for ${url} in ${cwd}\n브랜치: feat/x`, folder: null }));
     const issue = (number, repository, status) => ({ kind: "issue", title: `Issue ${number}`, url: `https://github.com/${repository}/issues/${number}`, repository, number, status });
     ipcMain.handle("akra:github-project", (_event, project) => {
       if (project !== "sample/1") throw new Error(`Unexpected project ${project}`);
@@ -118,7 +118,7 @@ try {
   check("hand-off of another repository's PR leaves the folder to choose", await waitForDraft("Prompt for https://github.com/sample/lib/pull/22 in null")
     && !(await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
   await pulls.first().getByTestId("github-hand-off").click();
-  check("hand-off of a PR picks the folder of its repository", await waitForDraft("Prompt for https://github.com/sample/widgets/pull/21 in /work/example-app")
+  check("hand-off of a PR picks the folder of its repository", await waitForDraft("Prompt for https://github.com/sample/widgets/pull/21 in /work/example-app\n브랜치: feat/x\n지금 작업 폴더에는 이 브랜치가 없습니다.")
     && (await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
   await page.getByTestId("projects-toggle").click();
   await clickTool(page, "work-toggle");

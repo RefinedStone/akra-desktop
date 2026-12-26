@@ -1,5 +1,5 @@
 // GitHub Project 패널(R11)의 화면 밖 규칙이다: 저장소 필터, Status 묶음, 저장소에 맞는 작업 폴더 찾기.
-import type { GitHubProjectItem } from "../../shared/bridge";
+import type { GitHubProjectItem, PullRequestHandoff } from "../../shared/bridge";
 import { isIsolatedSpace } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "./notionHub";
 
@@ -62,6 +62,19 @@ export async function findFolderForRepository(
     if (sameRepository(found, repository)) return cwd;
   }
   return null;
+}
+
+/**
+ * PR 을 넘겨받는 새 스레드의 폴더와 첫 글이다. PR 의 브랜치를 꺼내 둔 폴더에서 시작한다. `repositoryFolder` 에서 시작하면 거기에 그 브랜치가
+ * 없다고 말한다. 다른 대화의 격리 공간에서는 시작하지 않는다. git 은 한 브랜치를 두 곳에 꺼내지 않으므로 그때는 새 이름으로 꺼내야 한다.
+ */
+export function pullRequestStart({ text, folder }: PullRequestHandoff, repositoryFolder: string | null): { cwd: string | null; text: string } {
+  if (folder && !isIsolatedSpace(folder)) return { cwd: folder, text };
+  if (!repositoryFolder) return { cwd: null, text };
+  const note = folder
+    ? `이 브랜치는 보관했거나 목록에 없는 스레드의 격리 공간(${folder})에 있습니다. 그 폴더와 지금 작업 폴더를 바꾸지 말고, 이 브랜치의 끝에서 새 이름의 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.`
+    : "지금 작업 폴더에는 이 브랜치가 없습니다. 하던 작업을 건드리지 않게 이 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.";
+  return { cwd: repositoryFolder, text: text.replace(/^브랜치: .*$/m, (line) => `${line}\n${note}`) };
 }
 
 function clip(text: string, max: number): string {

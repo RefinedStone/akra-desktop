@@ -170,19 +170,17 @@ describe("branch summary in a real repository", () => {
     expect(await readBranchSummary(root, true, noPullRequest)).toMatchObject({ ok: true, remoteBranch: "origin/from-develop", base: "origin/develop" });
   });
 
-  it("finds the folder of the PR branch, and says so when this folder has another branch", async () => {
+  it("finds the folder that has the branch of the PR", async () => {
     const pull = (change: object): GhRunner => async () => JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/sample/widgets/pull/7", title: "t", headRefName: "feat/x", ...change } } } });
     const read = (cwd: string | null, change = {}) => readReviewPrompt("https://github.com/sample/widgets/pull/7", cwd, pull(change));
-    const away = await read(root);
-    expect(away.folder).toBeNull();
-    expect(away.text).toContain("\n브랜치: feat/x\n이 작업 폴더에는 다른 브랜치가 있습니다.");
+    expect((await read(root)).folder).toBeNull();
     const other = join(base, "other tree");
     git("worktree", "add", "-q", other, "feat/x");
     const found = await read(root);
     expect(found.folder && realpathSync(found.folder)).toBe(realpathSync(other));
     expect(found.text).toContain("\n브랜치: feat/x\n\n");
-    // 포크의 브랜치는 이름만 같다. 폴더를 모르면 브랜치만 말한다.
-    for (const unknown of [await read(root, { isCrossRepository: true }), await read(null)]) expect(unknown).toMatchObject({ folder: null, text: expect.not.stringContaining("다른 브랜치가") });
+    // 포크의 브랜치는 이름만 같다.
+    for (const unknown of [await read(root, { isCrossRepository: true }), await read(null)]) expect(unknown).toEqual({ folder: null, text: found.text });
     rmSync(other, { recursive: true, force: true, maxRetries: 5 });
     expect((await read(root)).folder, "a deleted folder").toBeNull();
     git("worktree", "prune");

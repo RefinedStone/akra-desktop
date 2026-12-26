@@ -14,7 +14,7 @@ import { IssueDraftPanel } from "./IssueDraftPanel";
 import { Slot } from "../slots";
 import { IssueCreationPanel } from "./IssueCreationPanel";
 import { type IssueCreationTarget, issueCreationTarget } from "./issueCreation";
-import { findFolderForRepository, readIssueHandoffPrompt } from "./githubProjects";
+import { findFolderForRepository, pullRequestStart, readIssueHandoffPrompt } from "./githubProjects";
 import { JiraPanel } from "./JiraPanel";
 import { LinearPanel } from "./LinearPanel";
 import { createProviderGateway } from "./providerGateway";
@@ -65,17 +65,18 @@ function folderForRepository(repository: string, shown: string | null): Promise<
  */
 async function handOffPullRequest(pull: GitHubPullRequest, shown: string | null, openThread: (threadId: string) => void): Promise<void> {
   const cwd = await folderForRepository(pull.repository, shown);
-  const { text, folder } = await window.akra.github.reviewPrompt(pull.url, cwd);
-  const isolated = folder !== null && isIsolatedSpace(folder);
-  const thread = isolated && useDesktopStore.getState().folders.find((known) => samePath(known.cwd, folder))?.threads[0];
+  const handoff = await window.akra.github.reviewPrompt(pull.url, cwd);
+  const { folder } = handoff;
+  const thread = folder !== null && isIsolatedSpace(folder) && useDesktopStore.getState().folders.find((known) => samePath(known.cwd, folder))?.threads[0];
   if (thread) {
     openThread(thread.id);
     openReview();
     toast("이 PR 의 브랜치를 쓰는 스레드를 열었습니다.");
     return;
   }
-  useUiStore.setState({ homeCwd: isolated ? cwd : folder ?? cwd });
-  handOffToNewThread(text);
+  const start = pullRequestStart(handoff, cwd);
+  useUiStore.setState({ homeCwd: start.cwd });
+  handOffToNewThread(start.text);
 }
 
 /** 새 스레드의 입력창을 채운다 (R11). 그 저장소의 폴더가 없으면 고르지 않고, 보낼 때 폴더 선택 창이 열린다. */
