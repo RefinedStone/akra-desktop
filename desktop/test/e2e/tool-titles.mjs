@@ -23,8 +23,10 @@ const items = [
   tool("t1", "cua_repl", "js", { title: "주문 화면을 열고 그림으로 확인", code: "await page.goto('/orders');\nawait shot();" }, [text("주문 12개"), { type: "image", data: PIXEL, mimeType: "image/png" }]),
   tool("t2", "codex_apps", "github.fetch_issue", { number: 42 }, [text("이슈의 글")], { appContext: { connectorId: "c", linkId: null, resourceUri: null, appName: "GitHub", actionName: "fetch_issue" } }),
   tool("t3", "docs", "search", {}, []),
+  tool("t4", "codex_apps", "tunnel_win.write_file", { path: "C:\\work\\orders\\src\\pay.ts", content: "secret body" }, []),
   web("w1", "결제 오류 목록", { type: "search", query: "결제 오류 목록", queries: null }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "오류 코드와 뜻" }, { title: "", url: "https://docs.example.org/pay", snippet: "" }]),
   web("w2", "", { type: "other" }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "Total lines: 9" }]),
+  web("w3", "", { type: "openPage", url: "https://www.example.com/errors" }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "Total lines: 9" }]),
   { type: "agentMessage", id: "a1", text: "주문 화면은 정상입니다.", phase: "final_answer", questions: null },
 ];
 const turns = [{ id: "turn", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1000, items }];
@@ -50,7 +52,7 @@ try {
   const steps = page.getByTestId("item-tool");
   if (!(await steps.first().isVisible())) await page.getByTestId("item-activity").getByRole("button").first().click();
   await steps.first().waitFor();
-  assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue", "docs.search", "결제 오류 목록", "결제 오류 안내 · example.com"]);
+  assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue · #42", "docs.search", "tunnel_win.write_file · src/pay.ts", "결제 오류 목록", "결제 오류 안내 · example.com", "결제 오류 안내 · example.com"]);
   console.log("PASS each tool call says what it did");
 
   await steps.nth(0).locator(".step-line").click();
@@ -64,12 +66,14 @@ try {
   assert.equal(await steps.nth(2).locator(".step-line").isDisabled(), true, "nothing to open");
   // 찾은 페이지는 기본 브라우저로 연다.
   await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (url) => { globalThis.opened.push(url); }; });
-  await steps.nth(3).locator(".step-line").click();
-  const pages = steps.nth(3).getByTestId("step-pages").getByRole("listitem");
+  await steps.nth(4).locator(".step-line").click();
+  const pages = steps.nth(4).getByTestId("step-pages").getByRole("listitem");
   assert.deepEqual(await pages.allInnerTexts(), ["결제 오류 안내 · example.com\n\n오류 코드와 뜻", "https://docs.example.org/pay"]);
   await pages.getByRole("link", { name: "결제 오류 안내" }).click();
   for (let tries = 0; (await app.evaluate(() => globalThis.opened.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
   assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://www.example.com/errors"]);
+  await steps.nth(6).locator(".step-line").click();
+  assert.equal((await steps.nth(6).innerText()).split("\n").filter(Boolean).at(-1), "결제 오류 안내 · example.com", "an opened page shows its link and not the words of the tool");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
