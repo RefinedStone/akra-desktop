@@ -52,6 +52,8 @@ try {
     let behind = false;
     let withoutChecks = false;
     let offline = false;
+    let finishSummary;
+    let holdSummary = false;
     let offlineReads = 0;
     let prNumber = 12;
     let prState = "OPEN";
@@ -69,6 +71,9 @@ try {
       finish() { finishRead(); finishRead = undefined; },
       replacePr() { prNumber = 13; head = "c".repeat(40); },
       setConflict(value, onlyRemote = false) { conflict = value; behind = onlyRemote; },
+      holdNextSummary() { holdSummary = true; },
+      summaryHeld() { return !!finishSummary; },
+      finishSummary() { finishSummary(); finishSummary = undefined; },
       setOffline(value) { offline = value; return offlineReads; },
       setChecks(value, none = false) { checks = value; withoutChecks = none; },
       markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
@@ -104,14 +109,20 @@ try {
       ], truncated: false, resolved: 2 };
     });
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
-    ipcMain.handle("akra:git-branch-summary", () => ({
+    ipcMain.handle("akra:git-branch-summary", () => {
+      const summary = branchSummary();
+      if (!holdSummary) return summary;
+      holdSummary = false;
+      return new Promise((done) => { finishSummary = () => done(summary); });
+    });
+    const branchSummary = () => ({
       ...(offline ? { read: ++offlineReads } : {}), ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
       repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       pullRequest: offline ? null : created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
-    }));
+    });
     const policy = { reviewed: false, rules: [], disabled_automatic: [] };
     globalThis.__protection = policy;
     ipcMain.handle("akra:git-operator", (_event, _cwd, action, name) => {
@@ -288,7 +299,8 @@ try {
   if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
   // CI 는 앱 밖에서 끝난다. 기다리는 동안 저절로 다시 읽는다. 시험은 1분을 짧게 줄인다.
   const pr = page.getByTestId("branch-pr"), setChecks = (...state) => app.evaluate((_electron, values) => globalThis.handoffFixture.setChecks(...values), state);
-  await page.evaluate(() => { const real = window.setInterval.bind(window); window.setInterval = (run, wait, ...rest) => real(run, wait === 60_000 ? 100 : wait, ...rest); });
+  await page.evaluate(() => { const real = window.setInterval.bind(window); window.setInterval = (run, wait, ...rest) => real(run, wait === 60_000 ? 100 : wait, ...rest);
+    const timeout = window.setTimeout.bind(window); window.setTimeout = (run, wait, ...rest) => timeout(run, wait > 10_000 && wait <= 15_000 ? 100 : wait, ...rest); });
   await setChecks("PENDING");
   await refreshReview(page);
   await pr.getByText("CI 진행 중").waitFor();
@@ -303,6 +315,19 @@ try {
   await app.evaluate(() => globalThis.handoffFixture.setOffline(false));
   await setChecks("SUCCESS");
   await pr.getByText("CI 통과").waitFor();
+  // 새로 고침이 늦게 끝나도 창으로 돌아온 뒤에 읽은 것을 덮지 않는다.
+  await setChecks("FAILURE");
+  await app.evaluate(() => globalThis.handoffFixture.holdNextSummary());
+  await refreshReview(page);
+  while (!(await app.evaluate(() => globalThis.handoffFixture.summaryHeld()))) await page.waitForTimeout(50);
+  await setChecks("PENDING");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await pr.getByText("CI 진행 중").waitFor();
+  await setChecks("SUCCESS");
+  await pr.getByText("CI 통과").waitFor();
+  await app.evaluate(() => globalThis.handoffFixture.finishSummary());
+  await page.waitForTimeout(300);
+  assert.equal(await pr.getByText("CI 통과").count(), 1, "an older answer must not replace a newer one");
   console.log("PASS the end of the checks shows without a refresh");
   // 검사를 돌리지 않는 저장소에서는 오지 않을 CI 를 기다리게 하지 않는다.
   await setChecks(null, true);
@@ -333,8 +358,8 @@ try {
   assert.equal(await page.getByTestId("branch-pr").getByText("충돌", { exact: true }).count(), 0);
   console.log("PASS a PR in conflict names the conflict before the checks and offers to fix it");
   await app.evaluate(() => globalThis.handoffFixture.markMerged());
-  // GitHub 에서 병합하고 창으로 돌아왔다. 방금 읽었으면 다시 읽지 않으므로 시계를 앞으로 돌린다.
-  await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 20_000; window.dispatchEvent(new Event("focus")); });
+  // GitHub 에서 병합하고 바로 창으로 돌아왔다. 방금 읽었어도 조금 뒤에 다시 읽는다.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await merged.waitFor();
   await delivery.getByText("병합까지 끝났습니다.").waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0, "a merged branch without new commits offers no new PR");

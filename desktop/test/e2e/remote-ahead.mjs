@@ -119,7 +119,10 @@ try {
   await page.evaluate(() => window.comeBack());
   await line.filter({ hasText: "커밋이 3개 있습니다." }).waitFor();
   assert.equal(await row.evaluate((element) => element.isConnected), true, "the file list, its open diffs, and its position stay");
-  // 터미널에서 커밋했으면 파일 목록도 틀리다.
+  // 편집기에서 고쳤거나 터미널에서 커밋했으면 파일 목록도 틀리다.
+  await writeFile(join(repository, "from-editor.txt"), "note\n");
+  await page.evaluate(() => window.comeBack());
+  await page.getByTestId("working-tree").getByText("from-editor.txt", { exact: true }).waitFor();
   await save(repository, "note.txt", "from the terminal");
   await page.evaluate(() => window.comeBack());
   await page.getByTestId("working-tree-empty").waitFor();
