@@ -25,30 +25,44 @@ pub(super) fn hold(g: &mut Goal, reason: &Evidence, now: i64) {
     }
 }
 
-/// Saves the files as they are before the step is sent. Work already in the folder is not the step's work.
+/// Saves the files as they are before the step is sent. Work already in the folder is not the
+/// step's work, and a step that waits in the same folder is not blamed for the work of this one.
 pub(super) fn begin(
     verifier: &dyn GoalVerifierPort,
-    g: &mut Goal,
+    goals: &mut [Goal],
+    index: usize,
     room: &Room,
 ) -> Result<(), Evidence> {
-    let task = &g.tasks[g.index];
+    let g = &goals[index];
+    let (host, scope) = (g.host.clone(), g.scope.clone());
+    let task = g.tasks[g.index].clone();
     let limited = task.limits_changes();
     let started = |changes: &StepChanges| changes.task_id == task.id && changes.is_open();
-    let paused = g
-        .deferred
-        .as_mut()
-        .and_then(|step| step.changes.as_mut())
-        .filter(|changes| changes.is_open());
-    if (!limited || g.changes.as_ref().is_some_and(started)) && paused.is_none() {
+    let starts = limited && !g.changes.as_ref().is_some_and(started);
+    let waiting: Vec<_> = goals
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, g)| {
+            g.host == host && g.scope == scope && !matches!(g.phase, Phase::Done | Phase::Cancelled)
+        })
+        .flat_map(|(at, g)| {
+            let deferred = g.deferred.as_mut().and_then(|step| step.changes.as_mut());
+            let current = g.changes.as_mut().filter(|_| at != index);
+            deferred.into_iter().chain(current)
+        })
+        .filter(|changes| changes.is_open())
+        .collect();
+    if !starts && waiting.is_empty() {
         return Ok(());
     }
     let tree = verifier.workspace_tree(room)?;
-    if let Some(changes) = paused {
+    for changes in waiting {
         changes.close(&tree);
     }
-    if !limited {
+    if !starts {
         return Ok(());
     }
+    let g = &mut goals[index];
     let mut changes = g
         .changes
         .take()
@@ -57,31 +71,38 @@ pub(super) fn begin(
             task_id: task.id.clone(),
             spans: Vec::new(),
         });
-    if !changes.is_open() {
-        changes.spans.push(ChangeSpan {
-            from: tree,
-            attempt: g.sequence + 1,
-            to: None,
-        });
-    }
+    changes.spans.push(ChangeSpan {
+        from: tree,
+        attempt: g.sequence + 1,
+        to: None,
+    });
     g.changes = Some(changes);
     Ok(())
 }
 
 /// True when a repair ended with the same failure and the same files. One more would not differ.
 /// A workspace that cannot be read has no such proof; the repair limit still holds there.
+/// A second check of one attempt keeps the answer of its first check.
 pub(super) fn repeats_failure(
     verifier: &dyn GoalVerifierPort,
     g: &mut Goal,
     room: &Room,
     reason: &str,
 ) -> bool {
-    let failure = verifier.workspace_tree(room).ok().map(|tree| StepFailure {
+    let attempt = g.sequence;
+    let mut failure = verifier.workspace_tree(room).ok().map(|tree| StepFailure {
         task_id: g.tasks[g.index].id.clone(),
         reason: reason.chars().take(2048).collect(),
         tree,
+        attempt,
+        repeated: false,
     });
-    let repeated = g.repairs > 0 && failure.is_some() && g.failure == failure;
+    if let (Some(new), Some(old)) = (&mut failure, &g.failure) {
+        new.repeated = g.repairs > 0
+            && (old.attempt < attempt || old.repeated)
+            && (&old.task_id, &old.reason, &old.tree) == (&new.task_id, &new.reason, &new.tree);
+    }
+    let repeated = failure.as_ref().is_some_and(|failure| failure.repeated);
     g.failure = failure;
     repeated
 }

@@ -768,7 +768,10 @@ impl GoalService {
             g.backend = fallback;
         }
         let planning = !g.approved;
-        if !planning && let Err(reason) = changes::begin(self.verifier.as_ref(), g, &room) {
+        if !planning
+            && let Err(reason) = changes::begin(self.verifier.as_ref(), &mut book.goals, idx, &room)
+        {
+            let g = &mut book.goals[idx];
             let revision = g.revision;
             changes::hold(g, &reason, now);
             if g.revision != revision {
@@ -776,6 +779,7 @@ impl GoalService {
             }
             return Ok(());
         }
+        let g = &mut book.goals[idx];
         // Offer the criterion only where the kernel can check it.
         let can_limit = planning && g.verified && self.verifier.workspace_tree(&room).is_ok();
         let text = advance::instruction(g, can_limit)?;
