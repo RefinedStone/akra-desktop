@@ -96,6 +96,10 @@ try {
   // "세션 한 번 허용": 경고를 확인하면 입력창이 나타난다. 보낸 글은 가짜 Gateway 의 방에 들어간다.
   await page.getByTestId("dot-allow-send").click();
   await page.getByTestId("dot-composer-input").fill("ship it");
+  await page.evaluate(() => { window.moved = []; for (const id of ["dot-chat", "conversation"]) document.querySelector(`[data-testid=${id}]`).scrollBy = () => window.moved.push(id); });
+  await page.getByTestId("dot-composer-input").press("PageUp");
+  await page.getByTestId("composer-input").press("PageUp");
+  check("a page key moves the conversation of its own input", (await page.evaluate(() => window.moved.join())) === "dot-chat,conversation");
   // 다른 대화를 열어도 옆 칸은 남는다. 클라우드 스레드는 읽기 전용이다.
   await page.getByTestId("remote-thread-entry").first().click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
