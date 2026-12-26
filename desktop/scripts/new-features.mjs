@@ -10,7 +10,7 @@ export function newFeatures(cwd) {
       { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 24, stdio: ["ignore", "pipe", "ignore"] });
     return log.split("\n").flatMap((line) => {
       const [id, at, title = ""] = line.split("\t");
-      return FEATURE.test(title) ? [{ id, at, title: title.replace(FEATURE, "").replace(/ \(#\d+\)$/, "") }] : [];
+      return FEATURE.test(title) ? [{ id, at: new Date(at).toISOString(), title: title.replace(FEATURE, "").replace(/ \(#\d+\)$/, "") }] : [];
     }).slice(0, 200);
   } catch {
     return [];
