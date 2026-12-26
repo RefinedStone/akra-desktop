@@ -70,6 +70,7 @@ await rm(join(root, "gone.txt"));
 await writeFile(join(root, "image.bin"), "image\0new");
 await writeFile(join(root, "screen.png"), png(320, 200, [60, 120, 200]));
 await writeFile(join(root, "added.png"), png(40, 30, [60, 160, 80]));
+await writeFile(join(root, "broken.png"), "not\0a picture");
 // Windows checkouts may ignore file modes, so the index carries the mode as well.
 await chmod(join(root, "run.sh"), 0o755); await git("update-index", "--chmod=+x", "run.sh");
 await writeFile(join(root, "big.txt"), Array.from({ length: 30_000 }, (_, index) => `big line ${index + 1} ${"x".repeat(40)}`).join("\n"));
@@ -299,6 +300,7 @@ try {
   await screen.getByText("뒤 · 330×200").waitFor();
   const added = await opened("added.png", entry => entry.getByTestId("changed-pictures").waitFor());
   assert.deepEqual(await added.locator("figcaption").allInnerTexts(), ["새 그림 · 40×30"]);
+  await opened("broken.png", entry => entry.getByText("그림을 읽지 못했습니다.").waitFor());
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
   assert.equal(await fresh.getByLabel("선택 면").inputValue(), "new");
   await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();

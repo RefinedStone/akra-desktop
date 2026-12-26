@@ -6,6 +6,8 @@ import { measurePicture, Picture, type PictureSize } from "../design/Picture";
 /** 앞뒤를 읽어 보일 수 있는 그림이다. SVG 는 글로 비교한다. */
 export const isPicturePath = (path: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(path);
 
+const UNREADABLE = "그림을 읽지 못했습니다. 20 MB 를 넘거나 LFS 로 둔 파일일 수 있습니다.";
+
 type Side = { url: string; size: PictureSize } | Extract<GitPicture, { missing: string }>;
 
 async function measured(picture: GitPicture): Promise<Side> {
@@ -27,9 +29,10 @@ export function ChangedPictures({ path, read, children }: {
     return () => { live = false; };
   }, []);
   if (sides === null) return <p className="muted diff-hint">그림을 읽는 중…</p>;
-  if (sides === "failed" || ("missing" in sides.before && "missing" in sides.after)) return <>{children}</>;
+  if (sides === "failed") return <>{children}</>;
   const { before, after } = sides, name = path.slice(path.lastIndexOf("/") + 1);
   const absent = (side: Side) => "missing" in side && side.missing === "absent";
+  if ("missing" in before && "missing" in after) return absent(before) && absent(after) ? <>{children}</> : <p className="muted diff-hint">{UNREADABLE}</p>;
   const shown = [
     { side: before, label: absent(after) ? "지운 그림" : "앞" },
     { side: after, label: absent(before) ? "새 그림" : "뒤" },
@@ -38,7 +41,7 @@ export function ChangedPictures({ path, read, children }: {
     {shown.map(({ side, label }) => <figure key={label}>
       <figcaption>{label}{"url" in side && <span className="muted"> · {side.size.width}×{side.size.height}</span>}</figcaption>
       {"url" in side ? <Picture url={side.url} size={side.size} alt={`${label} · ${name}`} path={path} testId="changed-picture" />
-        : <p className="muted">그림을 읽지 못했습니다. 20 MB 를 넘거나 LFS 로 둔 파일일 수 있습니다.</p>}
+        : <p className="muted">{UNREADABLE}</p>}
     </figure>)}
   </div>;
 }
