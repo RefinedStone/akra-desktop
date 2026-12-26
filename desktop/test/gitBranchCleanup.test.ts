@@ -126,6 +126,18 @@ describe("merged branches of this computer", () => {
     expect(() => git("config", "branch.feat/rebased.merge")).toThrow();
   });
 
+  it("restores the other branches when one cannot be restored, and says how to do it by hand", async () => {
+    git("branch", "feat/lock-1", "main~1");
+    git("branch", "feat/lock-2", "main~1");
+    const { branches } = await read(), all = listed(branches, "feat/lock-1", "feat/lock-2"), first = all[0]!, lock = join(app, ".git", "refs", "heads", ...`${first.name}.lock`.split("/"));
+    terminal.before.delete = () => { for (const { name } of all) git("worktree", "add", "-q", join(base, name), name); };
+    terminal.before.create = () => writeFileSync(lock, "");
+    const result = await deleteMergedBranches(app, all);
+    rmSync(lock);
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`되돌리십시오:\ngit branch ${first.name} ${first.oid}$`)) });
+    expect(oid(all[1]!.name)).toBe(all[1]!.oid);
+  });
+
   it("deletes only the commits that a window has shown", async () => {
     const [kept] = listed((await read()).branches, "kept-name");
     // 다른 창이 그 사이에 목록을 다시 읽어도 이 창이 본 커밋만 지운다.

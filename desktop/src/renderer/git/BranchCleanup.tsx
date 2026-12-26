@@ -37,9 +37,9 @@ export function BranchCleanup({ cwd, close, onDeleted }: { cwd: string; close():
   const remove = () => {
     setDeleting(true);
     window.akra.gitDeleteBranches(cwd, branches.filter(({ name }) => chosen.has(name))).then((result) => {
+      onDeleted();
       if (!result.ok) return setFailure(result.message);
       toast(`브랜치 ${result.deleted}개를 지웠습니다.${result.kept ? ` ${result.kept}개는 그 사이에 바뀌었거나 쓰는 중이어서 남겼습니다.` : ""}`);
-      onDeleted();
       close();
     }, (error: unknown) => setFailure(text(error))).finally(() => setDeleting(false));
   };

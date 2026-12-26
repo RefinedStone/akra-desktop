@@ -1413,7 +1413,9 @@
 }
 
 .branch-cleanup > p {
+  overflow-wrap: anywhere;
   margin: 0;
+  white-space: pre-line;
   padding: var(--space-3) var(--space-4);
 }
 
