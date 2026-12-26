@@ -49,6 +49,7 @@ try {
     let pushAttempts = 0;
     let checks = null;
     let conflict = false;
+    let behind = false;
     let prNumber = 12;
     let prState = "OPEN";
     let head = "a".repeat(40);
@@ -64,7 +65,7 @@ try {
       ready() { return !!finishRead; },
       finish() { finishRead(); finishRead = undefined; },
       replacePr() { prNumber = 13; head = "c".repeat(40); },
-      setConflict(value) { conflict = value; },
+      setConflict(value, onlyRemote = false) { conflict = value; behind = onlyRemote; },
       markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
     };
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
@@ -100,7 +101,7 @@ try {
     ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => ({
       ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
-      headOid: head, hasUnpushedCommits: !pushed,
+      headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
       repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict }
@@ -281,6 +282,11 @@ try {
   await currentThread.getByRole("img",{name:"읽지 않음",exact:true}).waitFor({state:"detached"});
   if (!(await page.getByTestId("working-tree").isVisible())) await page.getByTestId("review-toggle").click();
   // 충돌한 PR 은 검사를 시작하지 않는다. 실패한 검사보다 충돌이 먼저이다.
+  // 다른 PC 에서 올린 커밋이 있으면 그것부터 받는다. 오래된 커밋 위에서 고치면 안 된다.
+  await app.evaluate(() => globalThis.handoffFixture.setConflict(true, true));
+  await refreshReview(page);
+  await delivery.getByRole("button", { name: "원격 커밋부터 받기" }).click();
+  await page.locator(":focus").getByText("받기", { exact: true }).waitFor();
   await app.evaluate(() => globalThis.handoffFixture.setConflict(true));
   await refreshReview(page);
   await page.getByTestId("branch-pr").getByText("충돌", { exact: true }).waitFor();
@@ -291,6 +297,11 @@ try {
   await delivery.getByRole("button", { name: "충돌 고치기를 초안에 넣기" }).click();
   assert.match((await input.inputValue()).slice(kept.trimEnd().length), /feat\/example 브랜치가 PR #\d+ 의 대상 브랜치 main 와 충돌합니다\./);
   await input.fill(kept);
+  // GitHub 가 충돌이 풀렸다고 답하면 표시도 사라진다.
+  await app.evaluate(() => globalThis.handoffFixture.setConflict(false));
+  await refreshReview(page);
+  await delivery.locator('[aria-current="step"]').getByText("CI 실패", { exact: true }).waitFor();
+  assert.equal(await page.getByTestId("branch-pr").getByText("충돌", { exact: true }).count(), 0);
   console.log("PASS a PR in conflict names the conflict before the checks and offers to fix it");
   await app.evaluate(() => globalThis.handoffFixture.markMerged());
   await refreshReview(page);
