@@ -1378,6 +1378,25 @@ a {
   list-style: none;
 }
 
+.thought {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-half);
+  padding: var(--space-half);
+  color: var(--text-2);
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.thought svg,
+.reasoning summary svg {
+  flex: none;
+}
+
+.reasoning summary {
+  align-items: baseline;
+}
+
 .reasoning summary::-webkit-details-marker {
   display: none;
 }
@@ -1392,6 +1411,7 @@ a {
   padding-left: var(--space-3);
   border-left: 2px solid var(--line);
   color: var(--text-2);
+  white-space: pre-wrap;
 }
 
 /* 접지 않는 과정은 묶지 않은 것과 같게 놓인다. */

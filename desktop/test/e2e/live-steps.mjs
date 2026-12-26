@@ -80,6 +80,31 @@ try {
   await summary.click();
   assert.deepEqual(await rows(), ["check 2"], "a group that the person closed keeps only the failed step");
   console.log("PASS a group that ended shows what failed, and all steps on demand");
+
+  const thoughts = page.getByTestId("item-thought");
+  const think = (id, delta) => gateway.sendAppServerNotification("item/reasoning/summaryTextDelta", { threadId: listed.id, turnId: "turn-1", itemId: id, summaryIndex: 0, delta });
+  send("started", { type: "reasoning", id: "t1", summary: [], content: [] });
+  think("t1", "**Read");
+  await thoughts.filter({ hasText: /Read$/ }).waitFor();
+  think("t1", "ing the docs**");
+  await thoughts.filter({ hasText: /: Reading the docs$/ }).waitFor();
+  send("completed", { type: "reasoning", id: "t1", summary: ["**Reading the docs**"], content: [] });
+  send("completed", command("10"));
+  send("started", { type: "reasoning", id: "t2", summary: [], content: [] });
+  think("t2", "**Reading the docs**");
+  send("completed", command("11"));
+  await page.getByTestId("item-activity").nth(1).locator(".activity-summary").filter({ hasText: "명령 2개 실행" }).waitFor();
+  assert.equal(await thoughts.count(), 1, "the same thought is shown once");
+  const long = `${"긴 생각입니다. ".repeat(60)}끝입니다.`;
+  send("completed", { type: "reasoning", id: "t3", summary: [long], content: [] });
+  await thoughts.nth(1).locator("summary").filter({ hasText: "긴 생각입니다." }).click();
+  await thoughts.nth(1).getByText("끝입니다.").waitFor();
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "thoughts.png"), Buffer.from(png, "base64"));
+  }
+  console.log("PASS a thought shows its title, and a long one opens");
 } finally {
   await app?.close();
   await gateway.close();

@@ -259,6 +259,21 @@ function MessageTools({ block }: { block: Extract<TurnBlock, { type: "user" }> }
   );
 }
 
+const LONG_THOUGHT = 300;
+
+/** 모델이 한 생각의 요약이다. 대부분 한 줄이라서 바로 보인다. 긴 생각은 앞부분만 보이고, 누르면 모두 보인다. */
+function Thought({ text }: { text: string }) {
+  const line = text.replaceAll("\n", " · ");
+  const shown = (words: string) => <><Icon name="sparkle" size={13} /><span><span className="visually-hidden">생각: </span>{words}</span></>;
+  if (line.length <= LONG_THOUGHT) return <p className="thought" data-testid="item-thought">{shown(line)}</p>;
+  return (
+    <details className="reasoning" data-testid="item-thought">
+      <summary>{shown(`${line.slice(0, 120).trimEnd()}…`)}</summary>
+      <p>{text}</p>
+    </details>
+  );
+}
+
 const LONG_LINES = 20;
 const LONG_CHARACTERS = 2_000;
 
@@ -308,15 +323,7 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
         </div>
       );
     case "reasoning":
-      return (
-        <details className="reasoning">
-          <summary>
-            <Icon name="sparkle" size={13} />
-            생각
-          </summary>
-          <p>{block.text}</p>
-        </details>
-      );
+      return <Thought text={block.text} />;
     case "activity":
       return <Activity steps={block.steps} turnStatus={turnStatus} current={current} />;
     case "ask":
