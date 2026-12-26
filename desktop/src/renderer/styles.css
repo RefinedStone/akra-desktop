@@ -977,6 +977,11 @@
   font-size: var(--text-s);
 }
 
+[data-testid="github-repository-group"] > h4 {
+  margin: var(--space-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
 .thread-file {
   display: flex;
   align-items: baseline;

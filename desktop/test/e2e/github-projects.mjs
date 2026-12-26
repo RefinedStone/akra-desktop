@@ -34,9 +34,9 @@ const app = await electron.launch({ executablePath: electronPath, args: [desktop
 try {
   await app.evaluate(({ ipcMain }) => {
     for (const channel of ["akra:github-project", "akra:github-repository", "akra:github-summary", "akra:github-review-prompt"]) ipcMain.removeHandler(channel);
-    const pull = (number, repository, checks, unresolvedThreads, newComments = 0) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: "", author: null, checks, reviewDecision: null, unresolvedThreads, newComments, conflict: number === 25 });
-    ipcMain.handle("akra:github-summary", () => ({ login: "fixture", reviewRequests: [], myPullRequests: [
-      pull(21, "sample/widgets", "FAILURE", 0), pull(22, "sample/lib", "SUCCESS", 2), pull(23, "sample/widgets", "SUCCESS", 0), pull(24, "sample/widgets", "SUCCESS", 0, 1), pull(25, "sample/widgets", null, 0),
+    const pull = (number, repository, checks, unresolvedThreads, newComments = 0) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: new Date(Date.now() - 3.5 * 86_400_000).toISOString(), author: null, checks, reviewDecision: null, unresolvedThreads, newComments, conflict: number === 25 });
+    ipcMain.handle("akra:github-summary", async () => ({ ...(await globalThis.summaryHeld), login: "fixture", reviewRequests: globalThis.reviewRequests ?? [], morePullRequests: 4, myPullRequests: [
+      pull(22, "sample/lib", "SUCCESS", 2), pull(21, "sample/widgets", "FAILURE", 0), pull(23, "sample/widgets", "SUCCESS", 0), pull(24, "sample/widgets", "SUCCESS", 0, 1), pull(25, "sample/widgets", null, 0),
     ] }));
     ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => ({ text: `Prompt for ${url} in ${cwd}\n브랜치: feat/x`, folder: null }));
     const issue = (number, repository, status) => ({ kind: "issue", title: `Issue ${number}`, url: `https://github.com/${repository}/issues/${number}`, repository, number, status });
@@ -70,10 +70,35 @@ try {
   await page.keyboard.press("Enter");
   const pulls = page.getByTestId("github-pull");
   await pulls.first().waitFor({ timeout: 10_000 });
+  const groups = (await page.getByTestId("github-repository-group").allInnerTexts()).map((text) => [text.split("\n")[0], ...text.match(/PR \d+/g)].join(" "));
+  check("PRs are grouped by repository, the open thread's repository first", groups.join("|") === "sample/widgets (4) PR 21 PR 23 PR 24 PR 25|sample/lib (1) PR 22");
+  check("a PR says when it changed last", (await pulls.first().innerText()).includes("#21 · 3일"));
+  check("the list says that it is not complete", (await page.getByTestId("github-panel").innerText()).includes("오래된 PR 4개는 읽지 않았습니다."));
   check("a PR in conflict says so", (await pulls.filter({ hasText: "충돌" }).allInnerTexts()).join().includes("PR 25"));
   check("a PR with failed CI, open reviews, a new comment, or a conflict can be handed off, a clean PR cannot",
-    (await Promise.all([0, 1, 2, 3, 4].map((index) => pulls.nth(index).getByTestId("github-hand-off").count()))).join() === "1,1,0,1,1");
+    (await Promise.all([0, 1, 2, 3, 4].map((index) => pulls.nth(index).getByTestId("github-hand-off").count()))).join() === "1,0,1,1,1");
   check("the new comment is told on its PR", (await page.getByTestId("github-new-comments").allInnerTexts()).join() === "새 댓글 1건");
+  const headings = () => page.getByTestId("github-panel").locator("h3").allInnerTexts();
+  check("my PRs come first when nobody waits for a review", (await headings()).join("|") === "내 PR (5+)|리뷰 요청 (0)");
+  await app.evaluate(() => { globalThis.reviewRequests = [{ number: 31, title: "Asked PR", url: "https://github.com/sample/lib/pull/31", repository: "sample/lib", isDraft: false, updatedAt: "", author: "kim",
+    checks: null, reviewDecision: null, unresolvedThreads: null, newComments: 0, conflict: false }]; });
+  await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
+  await pulls.filter({ hasText: "Asked PR" }).waitFor();
+  check("a review that somebody waits for comes first", (await headings()).join("|") === "리뷰 요청 (1)|내 PR (5+)" && (await pulls.first().innerText()).includes("sample/lib#31 · kim"));
+  // 읽는 데 몇 초가 걸린다. 그동안, 다시 열 때, 읽지 못했을 때 앞의 목록을 둔다.
+  await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("fixture gh failed")); }); });
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("github-panel").waitFor({ state: "detached" });
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("github-panel").getByRole("button", { name: "읽는 중…" }).waitFor();
+  check("the last list stays while the panel reads again", (await pulls.count()) === 6);
+  await app.evaluate(() => globalThis.failSummary());
+  await page.getByTestId("github-error").filter({ hasText: "아래는 마지막으로 읽은 목록입니다." }).waitFor();
+  check("a failed read keeps the last list", (await pulls.count()) === 6);
+  await app.evaluate(() => { globalThis.summaryHeld = undefined; });
+  await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
+  await page.getByTestId("github-error").waitFor({ state: "detached" });
+  check("the next read replaces the list", (await pulls.count()) === 5);
   await page.getByTestId("projects-toggle").click();
   const panel = page.getByTestId("github-project-panel");
   await panel.getByTestId("github-project-form").waitFor({ timeout: 10_000 });
@@ -114,7 +139,7 @@ try {
   check("hand-off does not send the message", !gateway.receivedMethods.includes("turn/start"));
 
   await page.getByTestId("github-toggle").click();
-  await pulls.nth(1).getByTestId("github-hand-off").click();
+  await pulls.nth(4).getByTestId("github-hand-off").click();
   check("hand-off of another repository's PR leaves the folder to choose", await waitForDraft("Prompt for https://github.com/sample/lib/pull/22 in null")
     && !(await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
   await pulls.first().getByTestId("github-hand-off").click();
