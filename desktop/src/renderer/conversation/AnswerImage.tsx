@@ -1,7 +1,7 @@
 // 답에 있는 이 PC 의 그림이다 (`![결과](C:/…/result.png)`). main 이 파일을 확인하고 읽어 준다.
 import { type ReactNode, useEffect, useState } from "react";
 
-import { Picture, type PictureSize } from "../design/Picture";
+import { measurePicture, Picture, type PictureSize } from "../design/Picture";
 import type { AnswerFiles } from "./answerFile";
 
 interface LoadedImage extends PictureSize { url: string }
@@ -14,10 +14,7 @@ async function loadImage(key: string, read: () => Promise<string>): Promise<Load
   const url = await read();
   const known = loaded.get(key);
   if (known?.url === url) return known;
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const next = { url, width: image.naturalWidth, height: image.naturalHeight };
+  const next = { url, ...await measurePicture(url) };
   loaded.delete(key);
   loaded.set(key, next);
   let total = 0;

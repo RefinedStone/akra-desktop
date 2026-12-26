@@ -8,6 +8,13 @@ const THUMBNAIL_HEIGHT_PX = 320;
 
 export interface PictureSize { width: number; height: number }
 
+export async function measurePicture(url: string): Promise<PictureSize> {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return { width: image.naturalWidth, height: image.naturalHeight };
+}
+
 /** 같은 묶음에 그린 그림 가운데의 자리이다. */
 interface Place { at: number; count: number }
 

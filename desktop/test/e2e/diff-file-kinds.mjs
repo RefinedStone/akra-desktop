@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { crc32, deflateSync } from "node:zlib";
 import { _electron as electron } from "playwright-core";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 import { openDiffTools, pickView } from "./fixtures/reviewMenu.mjs";
@@ -32,6 +33,20 @@ const git = (...args) => gitIn(root, ...args);
 const numbered = (name, count, edit = () => null) =>
   Array.from({ length: count }, (_, index) => edit(index + 1) ?? `const ${name}_${index + 1} = ${index + 1};`).join("\n") + "\n";
 
+/** 한 가지 색의 PNG 이다. */
+const png = (width, height, rgb) => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]), size = Buffer.alloc(4), sum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length); sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const header = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0]);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4);
+  const row = Buffer.concat([Buffer.from([0]), ...Array.from({ length: width }, () => Buffer.from(rgb))]);
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
+};
+
 await gitIn(moduleSource, "init", "-q", "-b", "main");
 await writeFile(join(moduleSource, "inner.txt"), "first\n");
 await gitIn(moduleSource, "add", "."); await gitIn(moduleSource, "commit", "-qm", "first");
@@ -40,6 +55,7 @@ await writeFile(join(root, ".git", "info", "exclude"), "recording-*.jsonl\nprofi
 await writeFile(join(root, "keys.ts"), numbered("line", 30));
 await writeFile(join(root, "gone.txt"), numbered("gone", 3));
 await writeFile(join(root, "image.bin"), "image\0old");
+await writeFile(join(root, "screen.png"), png(300, 200, [200, 60, 60]));
 await writeFile(join(root, "run.sh"), "echo run\n");
 await writeFile(join(root, "big.txt"), "small\n");
 await writeFile(join(root, "moved-old.txt"), numbered("moved", 10));
@@ -52,6 +68,8 @@ const moduleNew = (await gitIn(join(root, "module"), "rev-parse", "HEAD")).trim(
 await writeFile(join(root, "keys.ts"), numbered("line", 30, (line) => line === 5 || line === 20 ? `const NEW_${line} = true;` : null));
 await rm(join(root, "gone.txt"));
 await writeFile(join(root, "image.bin"), "image\0new");
+await writeFile(join(root, "screen.png"), png(320, 200, [60, 120, 200]));
+await writeFile(join(root, "added.png"), png(40, 30, [60, 160, 80]));
 // Windows checkouts may ignore file modes, so the index carries the mode as well.
 await chmod(join(root, "run.sh"), 0o755); await git("update-index", "--chmod=+x", "run.sh");
 await writeFile(join(root, "big.txt"), Array.from({ length: 30_000 }, (_, index) => `big line ${index + 1} ${"x".repeat(40)}`).join("\n"));
@@ -262,6 +280,21 @@ try {
   assert.equal(await page.getByTestId("review-toggle").locator(".counts").innerText(), `+${total[0]} −${total[1]}`);
   const big = await note("big.txt", "부분 표시: 앞 1 MB 만 읽었습니다. 그 뒤의 변경은 보이지 않습니다.");
   await big.getByTestId("git-diff-partial").filter({ hasText: "부분 표시" }).waitFor();
+  const screen = await opened("screen.png", entry => entry.getByTestId("changed-pictures").waitFor());
+  assert.deepEqual(await screen.locator("figcaption").allInnerTexts(), ["앞 · 300×200", "뒤 · 320×200"]);
+  const sides = await screen.locator("figure").evaluateAll(all => all.map(each => each.getBoundingClientRect().toJSON()));
+  assert.ok(sides.every(({ width }) => width >= 150) && sides[0].top === sides[1].top, "the two pictures stand side by side: " + JSON.stringify(sides));
+  await screen.scrollIntoViewIfNeeded();
+  await captureViewport({ path: join(evidence, "changed-pictures.png"), animations: "disabled", stage: "changed pictures capture" });
+  await screen.getByTestId("changed-picture").first().click();
+  const large = page.getByTestId("picture-view");
+  await large.getByText("앞 · screen.png", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await large.getByText("뒤 · screen.png", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await large.waitFor({ state: "detached" });
+  const added = await opened("added.png", entry => entry.getByTestId("changed-pictures").waitFor());
+  assert.deepEqual(await added.locator("figcaption").allInnerTexts(), ["새 그림 · 40×30"]);
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
   assert.equal(await fresh.getByLabel("선택 면").inputValue(), "new");
   await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();

@@ -11,7 +11,7 @@ const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|rar|gz|tar|iso|exe|msi|m
 const PAGE_NAME = /\.html?$/i;
 /** 사람이 눌러 실행하라고 준 파일이다. 줄을 가리키면 고칠 글이다. */
 const SCRIPT_NAME = /\.(cmd|bat|command)$/i;
-const IMAGE_LIMIT_BYTES = 20_000_000;
+export const IMAGE_LIMIT_BYTES = 20_000_000;
 const DOCUMENT_NAME = /\.(md|markdown)$/i;
 const DOCUMENT_LIMIT_BYTES = 2_000_000;
 const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
@@ -104,6 +104,12 @@ function imageType(bytes: Buffer): string | null {
   return bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP" ? "image/webp" : null;
 }
 
+/** 그림의 `data:` 주소이다. 그림이 아니면 null 이다. */
+export function imageUrl(bytes: Buffer): string | null {
+  const type = imageType(bytes);
+  return type && `data:${type};base64,${bytes.toString("base64")}`;
+}
+
 /** 답이 가리키는 마크다운 문서의 글이다. */
 export async function readAnswerDocument(folder: unknown, path: unknown): Promise<string> {
   if (typeof path !== "string" || !DOCUMENT_NAME.test(path)) throw new Error("마크다운 문서가 아닙니다.");
@@ -117,8 +123,7 @@ export async function readAnswerImage(folder: unknown, path: unknown): Promise<s
   if (typeof path !== "string" || !IMAGE_NAME.test(path)) throw new Error("그림이 아닙니다.");
   const { target, size } = await resolveAnswerFile(folder, path, null);
   if (size === null || size > IMAGE_LIMIT_BYTES) throw new Error("그림 파일이 아니거나 너무 큽니다.");
-  const bytes = await readFile(target);
-  const type = imageType(bytes);
-  if (!type) throw new Error("그림이 아닙니다.");
-  return `data:${type};base64,${bytes.toString("base64")}`;
+  const url = imageUrl(await readFile(target));
+  if (!url) throw new Error("그림이 아닙니다.");
+  return url;
 }

@@ -2093,6 +2093,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   and discard actions. Discard asks for confirmation and preserves staged content. Main reads the diff again
   and rejects stale hunk IDs; unsupported files retain the whole-file actions (`desktop/src/main/gitHunks.ts`).
   After each action the list, the open files, and the remaining hunks stay in place while the panel reads the new state.
+  A changed PNG, JPEG, GIF, or WebP file of at most 20 MB shows its picture before and after the change side by side, with the sizes
+  (`desktop/src/main/gitPictures.ts`); in the large view the arrow keys switch between the two.
   The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
   refresh); a comparison other than "모든 변경" stays visible in the head. The search is always visible.
   It finds file paths and, from two characters, the added and removed lines of the comparison, also those of new files (`desktop/src/main/gitChangedText.ts`, at most 4 MB of changed text and 200 new files;
