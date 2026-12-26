@@ -58,6 +58,12 @@ async function open() {
     },
   };
 }
+/** 글이 칸보다 넓은 만큼이다. 1px 보다 조금 넓어도 줄임표가 두 글자를 가린다. */
+const cutBy = (element) => {
+  const text = document.createRange();
+  text.selectNodeContents(element);
+  return text.getBoundingClientRect().width - element.getBoundingClientRect().width;
+};
 try {
   let { page, input, picked, newThreadAfter } = await open();
   await picked("폴더 고르기");
@@ -66,6 +72,16 @@ try {
   await newThreadAfter("in-beta");
   await picked(app2);
   console.log("PASS a new thread starts in the folder of the open thread");
+
+  // 제목이 길면 제목만 줄인다.
+  await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
+  const title = page.locator(".top-title");
+  await title.getByText("in-beta", { exact: true }).evaluate((element) => { element.textContent = "긴 제목 ".repeat(40); });
+  assert.ok(await title.locator("strong").evaluate(cutBy) > 100, "the title is longer than its place");
+  assert.equal(Math.max(0, await title.locator(".muted").evaluate(cutBy)), 0, "a long title does not cut the folder name");
+  await title.locator("strong").evaluate((element) => { element.textContent = "in-beta"; });
+  await newThreadAfter("in-beta");
+  await picked(app2);
 
   // 가장 작은 창이다. 긴 경로가 화면을 옆으로 밀지 않고, 이름은 늘 보인다.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 600));
@@ -79,7 +95,7 @@ try {
   assert.equal(await sideways(), 0, "the menu stays inside the screen");
   for (const name of ["alpha", "beta"]) {
     const label = row.getByRole("option").getByText(name, { exact: true });
-    assert.ok(await label.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), "the name is not cut");
+    assert.equal(Math.max(0, await label.evaluate(cutBy)), 0, "the name is not cut");
   }
   const wideName = await row.evaluate((picker) => {
     const home = picker.closest('[data-testid="home"]'), names = [...picker.querySelectorAll(".picker-name")], before = names.map((name) => name.textContent);

@@ -460,11 +460,11 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
               title={[tree.cwd !== tree.own && tree.cwd, nextDelivery ? `다음: ${nextDelivery.label}` : item.label].filter(Boolean).join(" · ")} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
               <Icon name="diff" size={13} />
-              {tree.cwd && tree.cwd !== tree.own && <span className="delivery-chip-label">{folderName(tree.cwd)}</span>}
+              {tree.cwd && tree.cwd !== tree.own && <span className="chip-folder">{folderName(tree.cwd)}</span>}
               {counts && counts.added + counts.removed > 0 && <span className="counts">
                 <span className="count-add">+{counts.added}</span> <span className="count-del">−{counts.removed}</span>
               </span>}
-              {nextDelivery && <span className="delivery-chip-label">다음: {nextDelivery.label}</span>}
+              {nextDelivery && <span>다음: {nextDelivery.label}</span>}
             </button>
           );
         }

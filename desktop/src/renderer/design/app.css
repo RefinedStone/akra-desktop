@@ -251,7 +251,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   color: var(--text);
 }
 
-.delivery-chip-label {
+.chip-folder {
   max-inline-size: 12ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -789,8 +789,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   flex: none;
 }
 
+/* 비율이 작으면 폴더와 브랜치도 0.1px 쯤 줄고, 그만큼으로도 줄임표가 두 글자를 가린다. */
 .top-title strong {
-  flex-shrink: 1000;
+  flex-shrink: 1000000;
   min-width: calc-size(max-content, min(size, 12em, 20vw));
   font-weight: 600;
 }
@@ -2211,7 +2212,7 @@ a {
 }
 
 .chip-label {
-  max-width: 160px;
+  max-width: 14em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2968,9 +2969,9 @@ a {
   text-overflow: ellipsis;
 }
 
-/* 경로가 다 줄어든 뒤에 이름이 줄어든다. */
+/* 경로가 다 줄어든 뒤에 이름이 줄어든다. 비율이 작으면 이름도 0.1px 쯤 줄고 줄임표가 생긴다. */
 .picker-path {
-  flex-shrink: 1000;
+  flex-shrink: 1000000;
   color: var(--text-3);
 }
 
