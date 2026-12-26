@@ -78,6 +78,14 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
+  /** 브랜치는 저절로도 읽는다. 먼저 시작해서 늦게 끝난 읽기가 나중에 시작한 읽기를 덮지 않게 한다. */
+  const branchReads = useRef({ started: 0, shown: 0 });
+  /** 창으로 돌아온 뒤에 아직 읽지 않았다. 먼저 시작한 읽기가 그 사이에 끝나도 읽는다. */
+  const returnUnread = useRef(false);
+  const readBranch = () => {
+    const read = ++branchReads.current.started;
+    return () => read >= branchReads.current.shown && !!(branchReads.current.shown = read);
+  };
   const activeFolder = useRef(cwd);
   const generation = requestCounter.current;
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
@@ -101,12 +109,13 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     );
     // PR 을 읽는 gh 는 느릴 수 있다. 그동안 이전 커밋 목록을 그대로 보여 준다.
     setBranch((previous) => (previous.phase === "loaded" ? previous : { phase: "loading" }));
+    const latest = readBranch();
     git.gitBranchSummary(target, fresh, localOnly).then(
       (summary) => {
-        if (request === requestCounter.current) setBranch({ phase: "loaded", summary });
+        if (request === requestCounter.current && latest()) setBranch({ phase: "loaded", summary });
       },
       (error: unknown) => {
-        if (request === requestCounter.current) {
+        if (request === requestCounter.current && latest()) {
           setBranch({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
         }
       },
@@ -125,32 +134,46 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   }, [cwd, localOnly]); // 폴더나 검토의 원격 조회 범위가 바뀌면 읽는다.
 
   // 병합과 CI 는 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 브랜치와 PR 만 조용히 다시 읽는다. 파일 목록까지 읽으면
-  // 펼친 파일과 보던 자리를 잃으므로, 브랜치의 끝이 바뀌어 목록이 틀려졌을 때만 읽는다. 턴이 도는 동안은 턴의 끝을 기다린다.
+  // 펼친 파일과 보던 자리를 잃으므로, 목록이 틀려졌을 때만 바꾼다. 턴이 도는 동안은 턴의 끝을 기다린다.
   const loaded = branch.phase === "loaded" && branch.summary.ok ? branch.summary : null;
   const pullRequest = loaded?.pullRequest;
   const shownHead = loaded && `${loaded.branch} ${loaded.headOid}`;
+  const shownFiles = useMemo(() => panel.phase === "loaded" ? JSON.stringify(panel.result) : null, [panel]);
   const turnRunning = lastTurnStatus === "inProgress";
   const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
   useEffect(() => {
     if (!cwd || localOnly || turnRunning) return;
-    let readAt = Date.now(), reading = false, active = true;
+    let readAt = Date.now(), active = true, returned: number | undefined;
     const recheck = () => {
-      if (reading) return;
-      reading = true;
-      const request = requestCounter.current;
+      const request = requestCounter.current, latest = readBranch();
       readAt = Date.now();
       // 저절로 읽은 것이다. 네트워크가 끊겨 실패하면 보이던 것을 그대로 둔다.
       git.gitBranchSummary(cwd, true).then((summary) => {
         if (!active || request !== requestCounter.current || !summary.ok) return;
         if (`${summary.branch} ${summary.headOid}` !== shownHead) refresh(cwd, false);
-        else if (!summary.pullRequestError) setBranch({ phase: "loaded", summary });
-      }).catch(() => undefined).finally(() => { reading = false; });
+        else if (!summary.pullRequestError && latest()) setBranch({ phase: "loaded", summary });
+      }).catch(() => undefined);
     };
-    const onFocus = () => { if (Date.now() - readAt >= FOCUS_RECHECK_MS) recheck(); };
+    const readAfterReturn = () => {
+      returned = undefined;
+      returnUnread.current = false;
+      recheck();
+      // 편집기에서 파일을 고치고 돌아왔을 수 있다.
+      const request = requestCounter.current;
+      git.gitStatus(cwd, false).then((result) => {
+        if (active && request === requestCounter.current && result.ok && JSON.stringify(result) !== shownFiles) refresh(cwd, true);
+      }, () => undefined);
+    };
+    // 방금 읽었으면 남은 시간 뒤에 한 번 읽는다. 버리면 그 사이의 병합을 다음에 돌아올 때까지 모른다.
+    const onFocus = () => {
+      returnUnread.current = true;
+      returned ??= window.setTimeout(readAfterReturn, Math.max(0, FOCUS_RECHECK_MS - (Date.now() - readAt)));
+    };
+    if (returnUnread.current) onFocus();
     window.addEventListener("focus", onFocus);
     const timer = awaitingChecks ? window.setInterval(() => { if (!document.hidden) recheck(); }, CHECKS_RECHECK_MS) : undefined;
-    return () => { active = false; window.removeEventListener("focus", onFocus); window.clearInterval(timer); };
-  }, [cwd, localOnly, turnRunning, shownHead, awaitingChecks]);
+    return () => { active = false; window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
+  }, [cwd, localOnly, turnRunning, shownHead, shownFiles, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다.
   const previousStatus = useRef(lastTurnStatus);
