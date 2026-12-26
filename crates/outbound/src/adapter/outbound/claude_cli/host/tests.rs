@@ -966,6 +966,16 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
     let list = request(&mut client, "thread/list", json!({})).await;
     assert_schema("ThreadListResponse", &list["result"]);
     assert_eq!(list["result"]["data"][0]["akraRecap"], "It is built");
+    away.push(record_line(
+        "q1",
+        Some("s1"),
+        "cli",
+        json!({ "type": "attachment", "attachment": {
+            "type": "queued_command", "origin": { "kind": "human" }, "prompt": "one more thing" } }),
+    ));
+    host.write_record(SESSION, &away);
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"][0]["akraRecap"], Value::Null);
     host.write_record(SESSION, &lines);
     let list = request(&mut client, "thread/list", json!({})).await;
     assert_eq!(list["result"]["data"][0]["akraRecap"], Value::Null);
