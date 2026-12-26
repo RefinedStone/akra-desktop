@@ -302,18 +302,19 @@ export function codeCall(item: StepItem): { code: string; title: string | null }
 
 /** Codex 는 큰 결과의 가운데를 이 표시로 바꾸어 남긴다. 그 옆의 이스케이프도 끊어질 수 있다. */
 const CUT = /…\d+ (?:chars|tokens) truncated…/;
-const CUT_NOTE = "… 결과가 커서 여기부터 기록에 남지 않았습니다.";
+const CUT_NOTE = { type: "text", text: "… 결과가 커서 일부가 기록에 남지 않았습니다." };
 
-/** 가운데가 잘려서 읽을 수 없는 JSON 에서 남은 글을 찾는다. 표시 뒤는 대개 그림의 조각이므로 버린다. */
-function cutParts(json: string): { type: "text"; text: string }[] {
-  const parts = [...json.matchAll(/"type":"text","text":"((?:[^"\\]+|\\.)*)"/g)].map(([, body = ""]) => {
-    const [kept = "", rest] = body.split(CUT);
-    const readable = /^(?:[^\\]+|\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))*/.exec(kept)![0];
-    const text = JSON.parse(`"${readable}"`) as string;
-    return { type: "text" as const, text: rest === undefined ? text : `${text}\n${CUT_NOTE}` };
+/** 가운데가 잘려서 읽을 수 없는 JSON 에서 남은 글을 찾는다. 글 안에서 잘렸으면 표시 뒤는 대개 그림의 조각이므로 버린다. */
+function cutParts(json: string): { type: string; text: string }[] {
+  const parts = [...json.matchAll(/"type":"text","text":"([^"\\]*(?:\\.[^"\\]*)*)"/g)].map(([, body = ""]) => {
+    const readable = /^[^\\]*(?:\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])[^\\]*)*/.exec(body.split(CUT)[0]!)![0];
+    return { type: "text", text: JSON.parse(`"${readable}"`) as string };
   });
-  return parts.length > 0 ? parts : [{ type: "text", text: CUT_NOTE }];
+  return [...parts, CUT_NOTE];
 }
+
+/** 화면이 보일 줄 아는 내용이다. 다른 것(`resource_link` 등)이 있으면 풀지 않는다: 원본에서만 볼 수 있다. */
+const isShown = (part: unknown) => ["text", "image"].includes(String((part as { type?: unknown } | null)?.type));
 
 type McpResult = NonNullable<Extract<StepItem, { type: "mcpToolCall" }>["result"]>;
 type McpContent = { parts: readonly unknown[]; meta: unknown };
@@ -330,6 +331,7 @@ function mcpContent(result: McpResult | null | undefined): McpContent {
     if (typeof text !== "string" || !text.startsWith('{"content":[')) return [part];
     try {
       const inner = JSON.parse(text) as { content: unknown[]; _meta?: unknown };
+      if (inner.content.length === 0 || !inner.content.every(isShown)) return [part];
       meta ??= inner._meta;
       return inner.content;
     } catch {
@@ -350,12 +352,12 @@ export function stepPictures(item: StepItem): string[] {
   });
 }
 
-/** 브라우저 도구가 끝난 때의 페이지이다. Codex 가 결과의 `_meta` 에 남긴다. */
+/** 브라우저 도구가 끝난 때의 페이지이다. Codex 가 결과의 `_meta` 에 남긴다. 묶인 결과에서는 그림의 가운데가 잘려 있을 때가 많다. */
 export function stepPage(item: StepItem): { url: string; picture: string } | null {
   if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return null;
   const surface = (mcpContent(item.result).meta as { "codex/toolSurface"?: { screenshot?: { pageUrl?: unknown; url?: unknown } } } | null)?.["codex/toolSurface"];
   const { pageUrl, url } = surface?.screenshot ?? {};
-  return typeof url === "string" && /^data:image\/(?:png|jpeg|webp);base64,/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
+  return typeof url === "string" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
 }
 
 function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
