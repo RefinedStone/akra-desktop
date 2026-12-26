@@ -71,7 +71,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "thread/search") return { result: { data: [{ thread: terminalThreads[0], snippet: "... Changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
-    if (method === "thread/loaded/list" && host === HOST && terminalThreads) return { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
+    if (method === "thread/loaded/list" && host === HOST && terminalThreads) return !terminals ? { error: { code: -32000, message: "fixture" } } : { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
     if (method === "thread/list" && host === HOST && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
     if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
@@ -546,6 +546,13 @@ try {
   await page.getByTestId("terminal-close").nth(2).click();
   await page.getByTestId("confirm").getByRole("button", { name: "취소" }).click();
   check("a tab whose Claude works stays when the person says no", (await page.getByTestId("terminal-tab").count()) === 3);
+  // 상태를 읽지 못하면 쉬는 것으로 보지 않는다.
+  terminals = null;
+  await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
+  await page.getByTestId("terminal-close").nth(2).click();
+  await page.getByTestId("confirm").filter({ hasText: "확인하지 못했습니다" }).getByRole("button", { name: "취소" }).click();
+  inTerminal("idle", null, 2);
+  await terminalNote.filter({ hasText: "열려 있습니다" }).waitFor({ timeout: 15_000 });
   // Claude 가 그 탭에서 끝났다. 다음에 이 대화를 연 터미널은 앱의 것이 아닐 수 있다.
   terminals = [];
   await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
