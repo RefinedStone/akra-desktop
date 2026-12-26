@@ -78,7 +78,7 @@ function CommandOutput({ text, atEnd }: { text: string; atEnd: boolean }) {
 }
 
 /** 보존된 실행 출력과 오류를 보여 준다. */
-const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean }) {
+const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean; onTouch(id: string): void }) {
   const status = stepStatus(step, turnStatus);
   const [open, setOpen] = useState(defaultOpen);
   /** 파일이 이 PC 에 없는 대화는 변경 패널에서 볼 것이 없다. */
@@ -101,6 +101,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       <button type="button" className="step-line" onClick={() => {
         setOpen(!expanded);
         setRevealedRequest(null);
+        onTouch(step.id);
       }} disabled={!hasDetail} aria-expanded={expanded}>
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
@@ -151,25 +152,36 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   );
 });
 
-/** 보통 보기에서의 진행·실패 표시를 유지하고, 자세히 보기에서 결과까지 펼친다. */
-function Activity({ steps, turnStatus }: { steps: StepItem[]; turnStatus: TurnStatus }) {
+const RECENT_STEPS = 3;
+
+/**
+ * 이어진 단계이다. 머리 줄을 누르거나 자세히 보기이면 모두 보인다.
+ * 아니면 실행 중이거나 실패한 단계, 사람이 누른 단계, 그리고 지금 일하는 묶음(`current`)의 최근 단계만 보인다.
+ * 실행 중인 것만 보고 여닫으면 안 된다. 명령은 1초도 안 걸리고 그 사이는 몇 초라서 묶음이 깜빡인다.
+ */
+function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatus: TurnStatus; current: boolean }) {
   const detailed = useSettings(state => state.conversationDetail === "detailed");
   const statuses = steps.map((step) => stepStatus(step, turnStatus));
-  const live = statuses.includes("running");
   const failed = statuses.filter((status) => status === "failed").length;
   const [override, setOverride] = useState<{detailed: boolean; open: boolean} | null>(null);
-  const shown = override?.detailed === detailed ? override.open : detailed || live || failed > 0;
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const touch = useCallback((id: string) => setTouched((ids) => ids.has(id) ? ids : new Set(ids).add(id)), []);
+  const all = override?.detailed === detailed ? override.open : detailed;
+  const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || (current && index >= steps.length - RECENT_STEPS));
   return (
     <div className="activity" data-testid="item-activity">
-      <button type="button" className="activity-summary" onClick={() => setOverride({detailed, open: !shown})} aria-expanded={shown}>
-        <Icon name={shown ? "chevronDown" : "chevronRight"} size={12} />
+      <button type="button" className="activity-summary" onClick={() => {
+        setOverride({detailed, open: !all});
+        setTouched(new Set());
+      }} aria-expanded={all}>
+        <Icon name={all ? "chevronDown" : "chevronRight"} size={12} />
         <span>{activitySummary(steps)}</span>
         {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
       </button>
-      {shown && (
+      {shown.length > 0 && (
         <ul className="steps">
-          {steps.map((step) => (
-            <StepRow key={JSON.stringify([step.id, detailed])} step={step} turnStatus={turnStatus} defaultOpen={detailed} />
+          {shown.map((step) => (
+            <StepRow key={JSON.stringify([step.id, detailed])} step={step} turnStatus={turnStatus} defaultOpen={detailed} onTouch={touch} />
           ))}
         </ul>
       )}
@@ -197,10 +209,14 @@ function sameAttachments(a: readonly UserAttachment[], b: readonly UserAttachmen
   return a.length === b.length && a.every((attachment, index) => shown(attachment) === shown(b[index]!));
 }
 
+/** `current`: 진행 중인 턴의 마지막 덩어리이다. */
+type BlockProps = { block: TurnBlock; turnStatus: TurnStatus; current?: boolean };
+
 /** `turnBlocks` 는 덩어리 객체를 매번 새로 만든다. 그래서 내용(원본 아이템과 글)으로 비교한다. */
-function sameBlock(previous: { block: TurnBlock; turnStatus: TurnStatus }, next: { block: TurnBlock; turnStatus: TurnStatus }): boolean {
+function sameBlock(previous: BlockProps, next: BlockProps): boolean {
   const a = previous.block;
   const b = next.block;
+  if (previous.current !== next.current) return false;
   if (a.type === "activity") {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
@@ -263,7 +279,7 @@ function SentText({ text }: { text: string }) {
   );
 }
 
-const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; turnStatus: TurnStatus }) {
+const Block = memo(function Block({ block, turnStatus, current = false }: BlockProps) {
   switch (block.type) {
     case "user":
       return (
@@ -301,7 +317,7 @@ const Block = memo(function Block({ block, turnStatus }: { block: TurnBlock; tur
         </details>
       );
     case "activity":
-      return <Activity steps={block.steps} turnStatus={turnStatus} />;
+      return <Activity steps={block.steps} turnStatus={turnStatus} current={current} />;
     case "ask":
       return <AgentAskCard item={block.item} />;
     case "asked":
@@ -444,7 +460,9 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
   }, [turn, onEditQuestion]);
   const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
   const fold = foldsWork(turn);
-  const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} />;
+  const last = blocks.at(-1);
+  const current = turn.status !== "inProgress" ? undefined : last?.type === "work" ? last.blocks.at(-1) : last;
+  const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} current={block === current} />;
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
       <EditQuestionContext.Provider value={question}>
