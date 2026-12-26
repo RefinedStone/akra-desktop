@@ -118,6 +118,7 @@ try {
   const view = entry.getByTestId("snapshot-diff");
   // The controls leave the panel to the diff (plan 49): head, delivery, search, one folded file, and this file's head.
   await view.locator("[data-line]").first().waitFor();
+  assert.match(await view.locator("[data-line]").first().evaluate((line) => getComputedStyle(line).fontFamily), /"Malgun Gothic", monospace$/, "the diff draws Hangul with the code font of the app");
   const diffTop = await view.locator(".diff-lines").evaluate(diff => {
     const panel = diff.closest('[data-zoom-scope="panel:review"]');
     return diff.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - diff.closest("[data-git-path]").offsetTop + panel.querySelector(".working-tree-files").offsetTop;
