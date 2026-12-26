@@ -80,17 +80,20 @@ const SEARCH = /^(?:&\s*)?(?:\S*[\\/])?(?:rg|grep|findstr|git(?:\s+-C\s+\S+)?\s+
 const SILENT_LOOKUP = /^(?:Get|Test|Resolve|Select)-\w+\s.*-(?:ErrorAction|EA)\s+(?:SilentlyContinue|Ignore|0)\b/i;
 // 앞의 결과를 줄이거나 다듬기만 하는 PowerShell 명령이다. 셸의 `head` 와 `sort` 는 넣지 않는다: 그 파이프의 종료 코드는 앞의 찾기가 아니라 그 프로그램의 것이다.
 const SHAPES_OUTPUT = /^(?:(?:Select|Sort|Where|Measure|Group)-Object|Format-\w+|Out-(?:String|Host|Null)|select|where|measure|group|\?)(?:[\s{]|$)/i;
-const ERROR_TEXT = /^(?:rg|grep|findstr|git|fatal|error)(?:\.exe)?\s?: |^[a-z]+-[a-z]+\s?: |os error \d|CategoryInfo|not recognized|ERR!|Traceback|\b[1-9]\d* (?:failed|errors?)\b/im;
+const ERROR_TEXT = /^(?:rg|grep|findstr|git|fatal|error)(?:\.exe)?\s?: |^[a-z]+-[a-z]+\s?: |os error \d|No such file or directory|Permission denied|command not found|CategoryInfo|not recognized|ERR!|Traceback|\b[1-9]\d* (?:failed|errors?)\b/im;
 
 /**
  * 종료 코드 1 이 실패가 아니라 "찾은 것이 없다" 인지이다. 마지막 명령이 종료 코드를 정한다. `rg` 는 찾은 것이 없으면 1 로 끝나고,
  * PowerShell 은 찾은 결과를 `Select-Object -First` 로 줄이거나 넘기기로 한 오류(`-ErrorAction SilentlyContinue`)가 있어도 1 로 끝난다.
- * 앞의 프로그램이 실패한 것일 수 있으면 넣지 않는다: 다른 프로그램의 출력을 거르는 찾기(`cargo test | rg …`)와 `&&` 로 다른 명령과 이은 찾기이다.
+ * 다른 것이 실패한 것일 수 있으면 넣지 않는다: 도중에 끝날 수 있는 스크립트(`set -e`, `exit`), 다른 프로그램의 출력을 거르는 찾기(`cargo test | rg …`), `&&` 로 다른 명령과 이은 찾기, 파일로 보내거나 파일에서 읽는 찾기이다.
  */
 export function foundNothing(script: string, output: string): boolean {
-  const last = script.slice(-TITLE_SOURCE).replace(/'[^'\n]*'|"[^"\n]*"/g, '""').split(/;|\n|\|\|/).filter((part) => part.trim()).at(-1) ?? "";
+  const unquoted = script.slice(-TITLE_SOURCE).replace(/'[^'\n]*'|"[^"\n]*"/g, '""');
+  const last = unquoted.split(/;|\n|\|\|/).filter((part) => part.trim()).at(-1) ?? "";
   const [first = "", ...rest] = last.split("|").map((stage) => stage.trim());
-  return !last.includes("&&") && (SEARCH.test(first) || SILENT_LOOKUP.test(first)) && rest.every((stage) => SHAPES_OUTPUT.test(stage)) && !ERROR_TEXT.test(output);
+  const redirected = /[<>]/.test(last.replace(/\d?>(?:&\d|\s*(?:\$null|\/dev\/null)\b)/gi, ""));
+  const canStop = script.length > TITLE_SOURCE || /\b(?:exit|throw|return)\b|\bset\s+-\w*e/.test(unquoted);
+  return !canStop && !redirected && !last.includes("&&") && (SEARCH.test(first) || SILENT_LOOKUP.test(first)) && rest.every((stage) => SHAPES_OUTPUT.test(stage)) && !ERROR_TEXT.test(output);
 }
 
 /** 단계의 줄에 쓰는 명령이다. 같은 머리말로 시작하는 명령을 구분할 수 있게 한다. 전체 명령은 펼치면 보인다. */
