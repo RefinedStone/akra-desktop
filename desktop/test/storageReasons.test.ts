@@ -27,7 +27,7 @@ it("Gateway 가 내는 오류 코드의 뜻을 보인다", () => {
     .concat("crates/services/src/application/service/storage_sharing/mod.rs").map((path) => readFileSync(join(repository, path), "utf8")).join("\n");
   for (const code of Object.keys(STORAGE_ERRORS)) expect(sources, code).toContain(`"${code}"`);
   expect(storageErrorText(new Error("storage_priority_queue_full"))).toBe("먼저 볼 폴더가 많이 밀려 있습니다. 잠시 뒤에 다시 하세요. (storage_priority_queue_full)");
-  expect(storageErrorText(new Error("storage_response_too_large: use a smaller page"))).toBe("use a smaller page");
+  expect(storageErrorText(new Error("storage_response_too_large: use a smaller page"))).toBe("use a smaller page (storage_response_too_large)");
   expect(storageErrorText(new Error("storage_new_code"))).toBe("storage_new_code");
   expect(storageErrorText(new Error("이전 분석 결과입니다."))).toBe("이전 분석 결과입니다.");
 });
