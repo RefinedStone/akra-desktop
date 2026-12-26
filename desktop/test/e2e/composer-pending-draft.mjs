@@ -11,9 +11,10 @@ import { APPROVAL_THREAD_LIST_RECORDING, APPROVAL_TURN_RECORDING, startFakeGatew
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-composer-pending-"));
 let held;
-const sent = [];
+const sent = [], stopped = [];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, APPROVAL_TURN_RECORDING], {
   appServer(method, params) {
+    if (method === "turn/interrupt") { stopped.push(params.turnId); return { result: {} }; }
     if (method !== "turn/steer" && method !== "turn/start") return;
     assert.equal(method, "turn/steer", "the recording has an active turn");
     assert.ok(held, "only an explicit send may reach the fake Gateway");
@@ -84,6 +85,33 @@ try {
     if (elsewhere) await page.keyboard.press("Escape");
     console.log("PASS a late send reply keeps the focus on " + name);
   }
+
+  // Esc 를 두 번 누르면 진행 중인 턴을 멈춘다. 한 번으로는 멈추지 않고, 쓰던 글은 남는다.
+  await input.fill("/th");
+  await page.getByTestId("slash-command-list").waitFor();
+  await input.press("Escape");
+  await page.getByTestId("slash-command-list").waitFor({ state: "detached" });
+  const armed = page.getByTestId("composer-interrupt").getByText("Esc 한 번 더", { exact: true });
+  assert.equal(await armed.count(), 0, "a key that closes the list does not count");
+  await input.press("Escape");
+  await armed.waitFor();
+  await armed.waitFor({ state: "detached", timeout: 5_000 });
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.getByTestId("find-input").press("Escape");
+  await page.getByTestId("find-input").waitFor({ state: "detached" });
+  assert.equal(await armed.count(), 0, "a key that closes the find bar does not count");
+  // 대화의 글을 눌러 입력창을 떠나도 된다.
+  await page.locator(".user-message").last().click();
+  assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "composer-input");
+  await page.keyboard.press("Escape");
+  await armed.waitFor();
+  assert.deepEqual(stopped, [], "a late second key starts again");
+  await page.keyboard.press("Escape");
+  await armed.waitFor({ state: "detached" });
+  await completed.waitFor({ timeout: 5_000 });
+  assert.deepEqual(stopped, [sent[0].expectedTurnId]);
+  assert.equal(await input.inputValue(), "/th", "the draft stays");
+  console.log("PASS two Escape keys stop the running turn");
 } finally {
   held?.reply.resolve();
   if (app) await app.close();

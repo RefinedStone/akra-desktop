@@ -1796,6 +1796,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
   A code block has "줄 바꿈" next to "복사".
+  Two `Esc` keys within three seconds stop the running turn, from the input or from the conversation. After the first one the stop button says "Esc 한 번 더". An `Esc` that closes a list, the
+  find bar, or a dialog does not count.
   While a turn runs, Enter adds the draft to it. "끝나면 보내기" or `Ctrl/⌘+Enter` puts the draft in "다음 턴 예약", which starts
   a new turn when the current one ends. On an idle thread both keys send. A reservation keeps the images of the draft; one whose result is unknown can go back to the draft ("입력 다시 쓰기"). When the server refuses one before it runs, the row stays and the list shows the reason; "예약 계속" sends it again. A draft with a viewing location, or with both images and files, cannot be reserved.
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the

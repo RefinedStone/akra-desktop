@@ -85,6 +85,9 @@ const NO_IMAGES: readonly ImageAttachment[] = [];
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
+/** 두 번째 Esc 를 기다리는 시간이다. */
+const STOP_KEY_MS = 3_000;
+
 function PlanStrip({ steps }: { steps: readonly TurnPlanStep[] }) {
   const [open, setOpen] = useState(false);
   const done = steps.filter((step) => step.status === "completed").length;
@@ -181,6 +184,35 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
     if (free && !active?.closest(".goal-panel")) input.current?.focus();
   }, [transcript?.threadId, home, disabled]);
+
+  // 진행 중인 턴은 Esc 를 두 번 눌러 멈춘다. 메뉴를 닫으려고 누른 한 번으로는 멈추지 않는다.
+  // 어느 턴에서 눌렀는지 적는다. 다른 스레드로 가면 처음부터 센다.
+  const runningTurn = inProgress ? transcript?.turns.at(-1)?.id ?? null : null;
+  const [armedTurn, setArmedTurn] = useState<string | null>(null);
+  const stopArmed = armedTurn !== null && armedTurn === runningTurn;
+  useEffect(() => {
+    if (armedTurn === null) return;
+    const timer = window.setTimeout(() => setArmedTurn(null), STOP_KEY_MS);
+    return () => window.clearTimeout(timer);
+  }, [armedTurn]);
+  const pressStopKey = useRef<() => void>(() => undefined);
+  pressStopKey.current = () => {
+    if (!runningTurn || !connected || sending) return;
+    setArmedTurn(stopArmed ? null : runningTurn);
+    if (stopArmed) void run(actions.interrupt);
+  };
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      // 목록이나 찾기 막대를 닫은 Esc 는 세지 않는다. 한글을 조합하는 중의 Esc 는 입력기의 것이다.
+      if (event.key !== "Escape" || event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      const { overlay, findOpen } = useUiStore.getState();
+      if (overlay !== null || findOpen) return;
+      if (event.target !== input.current && event.target instanceof Element && event.target.closest(TYPING_TARGETS)) return;
+      pressStopKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.
   useEffect(() => {
@@ -788,8 +820,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               {compaction ? <div data-agent-deny style={{ display: "contents" }}><ContextButton key={compaction.threadId} {...compaction} percent={percent} ring={percent === null ? null : <ContextRing percent={percent} />} /></div>
                 : percent !== null && <ContextRing percent={percent} />}
               {inProgress && (
-                <button type="button" className="round-button stop" title="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
-                  <span className="stop-square" />{poc && "중단"}
+                <button type="button" className={stopArmed ? "round-button stop armed" : "round-button stop"} title="중단 (Esc 두 번)" aria-label="중단" onClick={() => void run(actions.interrupt)} disabled={!connected || sending} data-testid="composer-interrupt">
+                  <span className="stop-square" />{stopArmed ? <span role="status">Esc 한 번 더</span> : poc && "중단"}
                 </button>
               )}
               <button type="button" className={sendArmed ? "round-button send agent-armed" : "round-button send"} title={sendTitle} aria-label={sendTitle} onClick={() => sendReserves ? reserve() : send()} disabled={(sendReserves ? blocked : disabled) || hasReservation || (draft.trim().length === 0 && attachments.length === 0 && !files?.some(item => item.included))} data-testid="composer-send"

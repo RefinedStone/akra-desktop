@@ -289,6 +289,7 @@ const INPUT_KEYS = [
   ["⏎", "보내기 (진행 중이면 추가 지시)"],
   ["⇧⏎", "줄바꿈"],
   [`${MOD_KEY}⏎`, "입력창에서: 진행 중인 턴이 끝나면 보내기"],
+  ["Esc Esc", "진행 중인 턴 중단 (입력창이나 대화에서)"],
   [EFFORT_KEYS, "입력창에서: 다음 턴의 추론 수준 낮추기 · 높이기"],
   [`${MOD_KEY}⏎`, "승인 카드에서: 허용"],
   [`${MOD_KEY}⌫`, "승인 카드에서: 거부"],
@@ -333,6 +334,8 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
       if (event.key === "Escape") {
+        const { overlay, findOpen } = useUiStore.getState();
+        if (overlay !== null || findOpen) event.preventDefault();
         useUiStore.setState(({ overlay }) => (overlay === null ? { findOpen: false } : { overlay: null }));
         return;
       }
