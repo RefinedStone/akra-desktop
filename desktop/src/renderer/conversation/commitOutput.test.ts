@@ -15,18 +15,19 @@ describe("turnCommits", () => {
     ]);
   });
 
-  it("keeps only the last form of an amended commit", () => {
+  it("never drops a commit that it cannot place, and counts each commit once", () => {
     const shas = (...items: ThreadItem[]) => turnCommits(items).map((commit) => commit.sha);
     const first = run("git commit -m a", line("aaaaaaa", "a"));
-    expect(shas(first, run("git commit --amend --no-edit", line("bbbbbbb", "a")))).toEqual(["bbbbbbb"]);
-    expect(shas(first, run("git -C ../other commit --amend --no-edit", line("bbbbbbb", "a", "feat/y")))).toEqual(["aaaaaaa", "bbbbbbb"]);
+    expect(shas(first, run("git -C ../other commit --amend --no-edit", line("bbbbbbb", "a")))).toEqual(["aaaaaaa", "bbbbbbb"]);
+    expect(shas(first, run("git commit -m b && git commit --amend --no-edit", line("bbbbbbb", "b") + line("ccccccc", "b")))).toEqual(["aaaaaaa", "bbbbbbb", "ccccccc"]);
+    expect(shas(first, run("git commit -m b | tee commit.log; cat commit.log", line("bbbbbbb", "b").repeat(2)), first)).toEqual(["aaaaaaa", "bbbbbbb"]);
   });
 
   it("ignores text that is not a commit", () => {
-    const items = [run("git log", "[main abc1234] talk about it\nno counts here\n"), run("git commit", null), run("git commit", line("abc1234", "a"), "inProgress"), { type: "agentMessage", id: "m", text: line("abc1234", "a") } as unknown as ThreadItem];
+    const items = [run("cat old.log", line("abc1234", "a")), run("git log", "[main abc1234] talk about it\nno counts here\n"), run("git commit", null), run("git commit", line("abc1234", "a"), "inProgress"), { type: "agentMessage", id: "m", text: line("abc1234", "a") } as unknown as ThreadItem];
     expect(turnCommits(items)).toEqual([]);
     const start = performance.now();
-    turnCommits([run("cat big.log", "[main abc1234] x\n ".repeat(60_000))]);
+    turnCommits([run("git commit", "[main abc1234] x\n ".repeat(60_000))]);
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
