@@ -1276,7 +1276,7 @@ export function App() {
     && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
   /** 폴더는 되돌렸고 스레드는 아직 보관하지 못했다. 폴더는 이미 다른 브랜치이므로 병합된 PR 을 기억한다. */
-  const [returned, setReturned] = useState<{ threadId: string; pr: GitPullRequest; text: string } | null>(null);
+  const [returned, setReturned] = useState<{ threadId: string; pr: GitPullRequest; text: string; root: string } | null>(null);
   useEffect(() => { if (turnInProgress) setReturned(null); }, [turnInProgress]);
   const mergedPr = view !== "thread" || !cleanupScope || localReview || tree.cwd !== tree.own || turnInProgress ? null
     : returned?.threadId === openThreadId ? returned.pr : mergedThreadPullRequest(tree);
@@ -1303,7 +1303,7 @@ export function App() {
     };
     if (!current || !focused()) throw new Error("정리할 스레드를 다시 열어 주세요.");
     const folder = openThreadFolder();
-    let done = returned?.threadId === threadId ? returned.text : "";
+    let done = returned?.threadId === threadId ? returned : null;
     if (!done) {
       const summary = await window.akra.gitBranchSummary(cwd, true);
       const latest = mergedPullRequest(summary);
@@ -1311,15 +1311,17 @@ export function App() {
         throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
       }
       if (base && summary.ok && summary.branch && summary.headOid) {
-        done = ` ${await returnToBase(window.akra, cwd, summary.branch, summary.headOid, base)}`;
-        setReturned({ threadId, pr, text: done });
+        done = { threadId, pr, root: base.root, text: await returnToBase(window.akra, cwd, summary.branch, summary.headOid, base) };
+        setReturned(done);
         tree.refresh();
       }
     }
     await current.archiveThread(threadId);
     setReturned(null);
-    if (useUiStore.getState().navigationRevision === nav) openNewThread(folder);
-    toast(`스레드를 보관했습니다.${done}`);
+    // 대화의 폴더가 기준 브랜치에 없으면 되돌리면서 사라졌다.
+    const next = done && !(folder && await window.akra.folderExists(folder)) ? done.root : folder;
+    if (useUiStore.getState().navigationRevision === nav) openNewThread(next);
+    toast(done ? `스레드를 보관했습니다. ${done.text}` : "스레드를 보관했습니다.");
   };
 
   const [verificationRevision, refreshVerification] = useState(0);

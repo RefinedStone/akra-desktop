@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { refreshReview } from "./fixtures/reviewMenu.mjs";
@@ -45,7 +45,7 @@ const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDD
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir], env });
 try {
-  await app.evaluate(({ ipcMain }) => {
+  await app.evaluate(({ ipcMain }, root) => {
     let pushed = false;
     let created = false;
     let pushAttempts = 0;
@@ -87,6 +87,7 @@ try {
       setChecks(value, none = false) { checks = value; withoutChecks = none; },
       markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
       returns: [],
+      root,
     };
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
       "akra:github-failed-checks", "akra:github-check-excerpt", "akra:github-review-comments"]) ipcMain.removeHandler(channel);
@@ -134,7 +135,7 @@ try {
       repository: "sample/widgets", base: "origin/main", truncated: false, commits: [], pullRequest: null, pullRequestError: null } : ({
       ...(offline ? { read: ++offlineReads } : {}), ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
-      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: process.cwd() } } : {}), pullRequestError: offline ? "fixture network down" : null,
+      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: globalThis.handoffFixture.root } } : {}), pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
@@ -163,7 +164,7 @@ try {
       created = true;
       return { ok: true, url: null };
     });
-  });
+  }, resolve(desktopDir));
   const page = await app.firstWindow();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().click();
@@ -441,6 +442,8 @@ try {
   await finish.click();
   await page.getByTestId("home").waitFor();
   await page.getByText("스레드를 보관했습니다. 폴더를 최신 main 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
+  // 대화의 폴더는 이 PC 에 없다. 새 스레드는 저장소의 맨 위 폴더에서 시작한다.
+  await page.locator(".home-pickers .picker-path").getByText(resolve(desktopDir), { exact: true }).waitFor();
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,2);
   assert.deepEqual(await app.evaluate(() => globalThis.handoffFixture.returns), [{ from: "feat/example", headOid: "c".repeat(40), base: "main" }]);
   console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
