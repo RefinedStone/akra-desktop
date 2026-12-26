@@ -1795,6 +1795,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   Questions in a conversation: with two or more questions, one line above the conversation shows the question of the answer at the
   top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
+  `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
   A code block has "줄 바꿈" next to "복사".
   Two `Esc` keys within three seconds stop the running turn, from the input or from the conversation. After the first one the stop button says "Esc 한 번 더". An `Esc` that closes a list, the
   find bar, or a dialog does not count.

@@ -286,6 +286,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
 /** 명령 표에 없는 입력 규칙이다. 단축키 창에만 보인다. */
 const INPUT_KEYS = [
   ["↑ · ↓", "빈 입력창에서 이전 프롬프트 불러오기"],
+  ["PgUp · PgDn", "입력창에서: 대화를 한 화면씩 넘기기"],
   ["⏎", "보내기 (진행 중이면 추가 지시)"],
   ["⇧⏎", "줄바꿈"],
   [`${MOD_KEY}⏎`, "입력창에서: 진행 중인 턴이 끝나면 보내기"],

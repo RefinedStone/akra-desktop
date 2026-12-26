@@ -106,6 +106,28 @@ try {
   await reads(24);
   console.log("PASS the question of the answer at the end is shown");
 
+  // 입력창을 떠나지 않고 긴 답을 넘긴다. 쓰던 글이 입력창 안에서 스크롤되면 그 글의 키이다.
+  const input = page.getByTestId("composer-input");
+  const place = () => page.getByTestId("conversation").evaluate((view) => ({ top: Math.round(view.scrollTop), end: Math.round(view.scrollHeight - view.clientHeight), page: Math.round(view.clientHeight * 0.9) }));
+  await input.fill("쓰던 글");
+  const bottom = await place();
+  await input.press("PageUp");
+  await input.press("PageUp");
+  const up = await place();
+  assert.ok(Math.abs(up.end - up.top - 2 * bottom.page) <= 4, JSON.stringify({ bottom, up }));
+  await input.press("PageDown");
+  assert.ok(Math.abs((await place()).top - up.top - bottom.page) <= 4);
+  await input.fill(Array.from({ length: 60 }, (_, line) => `줄 ${line}`).join("\n"));
+  const kept = (await place()).top;
+  await input.press("PageUp");
+  assert.equal((await place()).top, kept, "a long draft keeps its own keys");
+  await input.fill("");
+  await input.press("PageDown");
+  await input.press("PageDown");
+  await page.waitForFunction(() => { const view = document.querySelector("[data-testid=conversation]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "composer-input");
+  console.log("PASS the page keys of the input move the conversation");
+
   // 앞의 답을 읽으면 줄이 그 답의 질문으로 바뀐다. 줄을 누르면 그 질문으로 간다.
   await list.click();
   await question(18).click();
