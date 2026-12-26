@@ -222,7 +222,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const unpushed = unpushedResult?.code === 0 && !unpushedResult.timedOut && !unpushedResult.truncated
     ? new Set(unpushedResult.stdout.split(/\r?\n/).filter(Boolean)) : null;
   const remoteHasUnpushed = unpushed === null ? null : unpushed.size > 0;
-  const shared = { ok: true as const, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
+  const shared = { ok: true as const, root, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
     ...(landing ? { landing } : {}), ...(returnTo ? { returnTo } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
   if (!base || !headOid) {
     return { ...shared, base, hasUnpushedCommits: remoteHasUnpushed, commits: [], truncated: false };

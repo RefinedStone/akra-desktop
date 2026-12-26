@@ -6,7 +6,7 @@ import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
 import { addToDraft, focusComposer } from "./addToDraft";
-import { appendCode } from "./quote";
+import { appendCode, quotedPath } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { splitPhysicalLines } from "./physicalLines";
@@ -52,7 +52,7 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   // Claude 대화의 초안은 파일 묶음을 받지 않는다. 위치와 고른 줄을 글로 넣는다.
   if (!threadView) return <button type="button" className="button" disabled={!valid} data-testid="diff-quote" onClick={() => {
     const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
-    addToDraft((draft, text) => appendCode(`${cwd === own ? snapshot.path : `${cwd}/${snapshot.path}`} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
+    addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
   }}>초안에 넣기</button>;
   return <button type="button" className="button" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>;
 }

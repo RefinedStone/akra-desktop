@@ -1,4 +1,5 @@
 // 대화에서 고른 글을 입력창 초안에 붙이는 인용 형식이다 (#2842). 화면 모듈을 가져오지 않는다 (node 시험용).
+import { worktreeOf } from "../git/gitGraph";
 
 /** 고른 글을 Markdown 인용으로 바꾼다. 줄마다 `> ` 를 붙인다. */
 export function quoteText(text: string): string {
@@ -33,4 +34,10 @@ export const appendTerminalOutput = (draft: string, text: string): string => app
 export function appendDraftQuote(draft: string, text: string): string {
   const separator = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
   return draft + separator + quoteText(text) + "\n\n";
+}
+
+/** git 의 경로는 저장소의 맨 위 폴더에서 시작한다. 대화의 폴더 안이면 거기서 시작하는 경로를, 밖이면 전체 경로를 준다. */
+export function quotedPath(own: string | null, root: string, path: string): string {
+  const file = `${root.replaceAll("\\", "/")}/${path}`;
+  return own && worktreeOf(file, [{ path: own }]) ? file.slice(own.replace(/[\\/]+$/, "").length + 1) : file;
 }

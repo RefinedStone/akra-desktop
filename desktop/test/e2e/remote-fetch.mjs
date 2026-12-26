@@ -1,7 +1,7 @@
 // 화면 시험: 격리 공간의 기준을 고르는 곳에서 원격의 새 커밋을 가져온다. git 은 진짜이고 원격은 이 PC 의 임시 저장소이다. 모델은 부르지 않는다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -27,6 +27,8 @@ await utimes(join(repository, ".git", "FETCH_HEAD"), days, days);
 git(other, "commit", "-q", "--allow-empty", "-m", "second");
 git(other, "push", "-q", "origin", "main");
 const second = git(other, "rev-parse", "HEAD");
+const docs = join(repository, "docs");
+await mkdir(docs);
 
 const template = (await readFile(new URL("../fake-gateway/fixtures/thread-start.jsonl", import.meta.url), "utf8"))
   .trim().split(/\r?\n/).map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread).result.thread;
@@ -37,7 +39,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], 
     return { repository: true, head, rows: [], refs: [{ name: "main", kind: "local_branch", target: head, head: true }, { name: "origin/main", kind: "remote_branch", target: remote }] };
   },
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...template, id: "listed", name: "listed", cwd: repository, turns: [] }], nextCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : ["listed", "below"].map((id) => ({ ...template, id, name: id, cwd: id === "below" ? docs : repository, turns: [] })), nextCursor: null } };
     if (method === "akra/conversationWorkspace/get") return { result: null };
     if (method === "akra/conversationWorkspace/prepare") {
       prepared.push(params.baseCommit);
@@ -57,8 +59,24 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").first().waitFor();
   const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
-  await picker.locator(":scope > button").click();
-  await picker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
+  const choose = async (folder) => { await picker.locator(":scope > button").click(); await picker.getByRole("option").filter({ hasText: folder }).filter({ hasNotText: folder === docs ? "폴더 고르기" : docs }).click(); };
+  // 저장소의 하위 폴더에서 시작한다. 저장소의 다른 폴더에서 돌던 턴이 끝나면 상태를 다시 읽는다.
+  await choose(docs);
+  const state = page.getByTestId("home-folder-state");
+  await state.getByText("main", { exact: true }).waitFor();
+  // 저장소의 맨 위는 브랜치와 함께 읽는다.
+  await state.click();
+  await page.getByTestId("branch-commits").waitFor();
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "listed", status: { type: "active", activeFlags: [] } });
+  const running = page.getByTestId("thread-entry").getByRole("img", { name: "진행 중" });
+  await running.waitFor();
+  await writeFile(join(docs, "guide.md"), "one\n");
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "listed", status: { type: "idle" } });
+  await state.getByText("main · 새 파일 1개", { exact: true }).waitFor();
+  await rm(join(docs, "guide.md"));
+  await page.getByTestId("review-toggle").click();
+  console.log("PASS the start screen reads the folder again after a turn elsewhere in the repository");
+  await choose(repository);
   const line = page.getByTestId("remote-fetch");
   assert.equal(await line.count(), 0, "a conversation in the folder itself has no base branch");
   await page.getByLabel("작업 위치").selectOption("isolated");
