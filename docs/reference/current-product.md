@@ -1282,6 +1282,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the conversation sideways. Korean text breaks between words in the whole app; only a word longer than its line is cut.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
   lines. A click opens the file at the line. Codex rewrites `MEMORY.md`, so the lines of an old answer can have moved.
+  A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program
+  and the first line of a script that the command hands over, and shortens long absolute paths. Opened, it shows the whole command.
   A tool step names what it worked on: a file, a pull request number, a command, or a title from the arguments of the call. The other
   arguments stay behind "요청 인자 보기".
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.

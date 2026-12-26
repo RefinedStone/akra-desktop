@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { toPendingApproval } from "./approvals";
-import { withoutSetup } from "./commandText";
+import { commandTitle, withoutSetup } from "./commandText";
 import { stepDetail, type StepItem, stepSummary } from "./turnBlocks";
 
 const SHELL = `'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_26.1218.836.0_x64__abcdefghijklm\\dependencies\\native\\powershell\\pwsh.exe' -Command `;
@@ -40,5 +40,40 @@ describe("command text", () => {
     expect(toPendingApproval(method, { ...params, commandActions: [{ type: "unknown", command: "git push" }] }, 1)).toMatchObject({ command: "git push", fullCommand: params.command });
     expect(toPendingApproval(method, params, 1)).toMatchObject({ command: params.command });
     expect(toPendingApproval(method, { ...params, commandActions: null }, 1)).not.toHaveProperty("fullCommand");
+  });
+});
+
+describe("commandTitle", () => {
+  const title = (script: string, cwd = "C:\\work\\app") => commandTitle(script, cwd);
+
+  it("names the program that runs a script, and the first thing that the script does", () => {
+    expect(title("@'\r\nimport json, os; from pathlib import Path\r\nroot = Path(r'C:\\work\\data')\r\ndef load(p):\r\n    return json.loads(p.read_text())\r\n\r\nrows = load(root / 'a.json')\r\nprint(len(rows))\r\n'@ | python -X utf8 -"))
+      .toBe("python · rows = load(root / 'a.json')");
+    expect(title("cd /srv/app && python3 - <<'EOF'\nimport sys\nprint(sys.argv)\nEOF", "/srv/app")).toBe("python3 · print(sys.argv)");
+    expect(title("@'\nimport json\n'@ | python -")).toBe("python · import json");
+  });
+
+  it("names the file that a text goes to, and not the text", () => {
+    expect(title("@'\n# 비밀 계획\n'@ | Set-Content -Encoding utf8 -LiteralPath 'C:\\work\\app\\docs\\plan.md'")).toBe("Set-Content -Encoding utf8 -LiteralPath 'docs\\plan.md'");
+    expect(title("cat > notes.md <<EOF\nhello\nEOF", "/srv/app")).toBe("cat > notes.md");
+  });
+
+  it("skips names, functions, and settings that come before the work", () => {
+    expect(title("$ErrorActionPreference='Stop'; $w='C:\\work\\long name'\nfunction Invoke-X { param($a) if ($a) { adb $a } }\nInvoke-X devices")).toBe("Invoke-X devices");
+    expect(title("$w='C:\\work'")).toBe("$w='C:\\work'");
+    expect(title("$n = Get-Date; $n")).toBe("$n = Get-Date; $n");
+  });
+
+  it("shortens long absolute paths, and leaves addresses and short paths", () => {
+    expect(title("Get-Content C:\\Work\\App\\src\\a.ts -Tail 5")).toBe("Get-Content src\\a.ts -Tail 5");
+    expect(title("Get-Content 'C:\\Users\\a b\\x\\y\\log.txt'; rg z D:\\q")).toBe("Get-Content '…/y/log.txt'; rg z D:\\q");
+    expect(title("curl https://example.com/a/b/c/d")).toBe("curl https://example.com/a/b/c/d");
+    expect(title("cat /srv/app/src/a.ts /srv/application/b", "/srv/app/")).toBe("cat src/a.ts /srv/application/b");
+  });
+
+  it("reads a very long command quickly", () => {
+    const start = performance.now();
+    for (const script of ["$a='".repeat(20_000), "function A {".repeat(5_000), "@'\n" + "x = '".repeat(20_000), "a ".repeat(50_000)]) title(script);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });

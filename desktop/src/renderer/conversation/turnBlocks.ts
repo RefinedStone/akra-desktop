@@ -5,7 +5,7 @@ import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
-import { commandScript, withoutSetup } from "./commandText";
+import { commandScript, commandTitle } from "./commandText";
 import { parseFileMessage } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
 
@@ -325,7 +325,7 @@ function callTarget(args: unknown, subjects = SUBJECT_NAMES): string {
   // 여러 줄은 제목이 아니라 본문이다.
   const [subject, command, path] = [first(subjects, (value) => !value.includes("\n")), first(COMMAND_NAMES), first(PATH_NAMES)];
   const number = NUMBER_NAMES.map((name) => input[name]).find((value) => typeof value === "number");
-  return [number !== undefined && `#${String(number)}`, subject?.trim(), command && withoutSetup(command).trim(), path && shortPath(path)].filter(Boolean).join(" · ");
+  return [number !== undefined && `#${String(number)}`, subject?.trim(), command && commandTitle(command, ""), path && shortPath(path)].filter(Boolean).join(" · ");
 }
 
 function dynamicToolLabel(item: Extract<StepItem, { type: "dynamicToolCall" }>): string {
@@ -351,7 +351,7 @@ export function stepLabel(item: StepItem): string {
   const kind = stepKind(item);
   if (kind === "read" && action?.type === "read") return action.name;
   if (kind === "search" && action?.type === "search") return [action.query, action.path].filter(Boolean).join(" · ") || item.command;
-  return withoutSetup(commandScript(item.command, item.commandActions));
+  return commandTitle(commandScript(item.command, item.commandActions), item.cwd ?? "");
 }
 
 const SUMMARY_LIMIT = 120;
