@@ -26,6 +26,7 @@ let terminalThreads = null;
 let pullRequests = [];
 /** 터미널의 Claude Code 가 연 대화이다. */
 let terminals = [];
+let codexSearchFails = false;
 /** 그 대화에 터미널에서 더한 턴이다. */
 let terminalTurns = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
@@ -59,7 +60,11 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     graphFolders.push(params.cwd);
     return graph.gitGraph(params);
   },
-  appServer(method, params) {
+  appServer(method, params, _id, host) {
+    // 두 앱이 따로 답한다. Codex 가 답하지 않아도 Claude 에서 찾은 것은 보인다.
+    if (method === "thread/search" && host !== HOST) return codexSearchFails ? { error: { code: -32600, message: "closed" } }
+      : { result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", updatedAt: 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/search") return { result: { data: [{ thread: terminalThreads[0], snippet: "... Changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
     if (method === "thread/loaded/list" && terminalThreads) return { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
@@ -553,6 +558,28 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes("Terminal 6"), null, { timeout: 10_000 });
   check("Enter opens it", true);
+  // 이름이 아니라 대화의 글에서 찾는다.
+  await page.keyboard.press("ControlOrMeta+k");
+  await search.fill("changed a.txt");
+  const said = palette.locator("li button").filter({ has: page.locator("mark") });
+  await said.nth(1).waitFor({ timeout: 10_000 });
+  check("words in the conversations of both apps are found, the newest first",
+    JSON.stringify(await said.locator(".palette-hint").allInnerTexts()) === JSON.stringify(["other-app · Claude", recordedStart.thread.cwd.split(/[\\/]/).at(-1)]));
+  if (process.env.SHOT) await shoot("-search");
+  codexSearchFails = true;
+  await search.fill("changed a.tx");
+  await palette.getByText("Codex 대화의 내용은 찾지 못했습니다.").waitFor({ timeout: 10_000 });
+  check("a side that does not answer is named, and the other side stays", (await said.count()) === 1);
+  await said.click();
+  await page.getByTestId("find-count").filter({ hasText: "턴 1/1" }).waitFor({ timeout: 10_000 });
+  check("a found conversation of Claude opens at the words", (await page.getByTestId("find-input").inputValue()) === "changed a.tx"
+    && (await page.getByTestId("gateway-info").innerText()).includes("Terminal 0"));
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+k");
+  await search.fill("claude terminal 6");
+  await foundEntry.waitFor({ timeout: 10_000 });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="gateway-info"]')?.textContent.includes("Terminal 6"), null, { timeout: 10_000 });
   const askedLast = async (method) => {
     const wanted = JSON.stringify(repository).slice(1, -1);
     for (let tries = 0; !asked[method].at(-1)?.includes(wanted) && tries < 50; tries += 1) await page.waitForTimeout(100);

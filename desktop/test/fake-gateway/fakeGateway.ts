@@ -225,7 +225,7 @@ export async function startFakeGateway(
     /** true 인 동안 Gateway 가 Codex 를 실행하지 못한 것처럼 접속을 1013 으로 닫는다 (plan 57). */
     codexUnavailable?(): boolean;
     /** app-server 요청의 합성 답이다 (예: thread/fork, #2625). undefined 를 돌려주면 다음 규칙(녹화)으로 답한다. */
-    appServer?(method: string, params: Record<string, unknown>, id: number | string):
+    appServer?(method: string, params: Record<string, unknown>, id: number | string, host: string):
       (Pick<JsonRpcEnvelope, "result" | "error"> & { replyAfter?: Promise<void> }) | null | undefined;
     /** 화면의 정확한 대화 이동을 시험하는 읽기 응답이다. 생략하면 기존 녹화를 사용한다. */
     readThread?(params: Record<string, unknown>): unknown;
@@ -519,7 +519,7 @@ export async function startFakeGateway(
         answerMcpHub(options.mcpHub, socket, message);
         return;
       }
-      const appServerReply = message.id != null ? options.appServer?.(message.method, message.params ?? {}, message.id) : undefined;
+      const appServerReply = message.id != null ? options.appServer?.(message.method, message.params ?? {}, message.id, host) : undefined;
       if (appServerReply === null) return; // Explicitly withhold the acknowledgement; undefined falls through to replay.
       if (appServerReply) {
         const { replyAfter, ...body } = appServerReply;

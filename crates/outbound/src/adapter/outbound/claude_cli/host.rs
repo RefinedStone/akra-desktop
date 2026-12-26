@@ -6,6 +6,7 @@ mod approvals;
 mod input;
 mod items;
 mod records;
+mod search;
 mod settings;
 mod state;
 mod store;
@@ -29,6 +30,7 @@ pub use self::approvals::{PERMISSION_COMMAND, ask_permission};
 use self::input::UserInput;
 use self::items::ItemReader;
 use self::records::ClaudeRecords;
+use self::search::Search;
 use self::settings::TurnSettings;
 use self::state::{HostState, MAX_MESSAGE_BYTES};
 use self::store::TurnStatus;
@@ -75,6 +77,16 @@ struct PendingTurn {
     prompt: UserInput,
     settings: TurnSettings,
     stop: Arc<AtomicBool>,
+}
+
+/// 답한 뒤에 상태를 잠그지 않고 할 일이다.
+enum Pending {
+    Turn(PendingTurn),
+    Search {
+        connection: u64,
+        id: serde_json::Value,
+        search: Search,
+    },
 }
 
 impl ClaudeGatewayUpstream {
@@ -185,9 +197,9 @@ async fn serve_connection(stream: tokio::io::DuplexStream, host: Arc<ClaudeHost>
                     let pending = tokio::task::spawn_blocking(move || {
                         handler.state().handle_text(connection, text.as_str())
                     });
-                    if let Ok(Some(turn)) = pending.await {
+                    if let Ok(Some(pending)) = pending.await {
                         let host = host.clone();
-                        std::thread::spawn(move || host.run_turn(&turn));
+                        std::thread::spawn(move || host.run(pending));
                     }
                 }
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -206,6 +218,20 @@ async fn serve_connection(stream: tokio::io::DuplexStream, host: Arc<ClaudeHost>
 impl ClaudeHost {
     fn state(&self) -> MutexGuard<'_, HostState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run(&self, pending: Pending) {
+        match pending {
+            Pending::Turn(turn) => self.run_turn(&turn),
+            Pending::Search {
+                connection,
+                id,
+                search,
+            } => {
+                let found = search.run();
+                self.state().answer(connection, &id, found);
+            }
+        }
     }
 
     fn run_turn(&self, turn: &PendingTurn) {

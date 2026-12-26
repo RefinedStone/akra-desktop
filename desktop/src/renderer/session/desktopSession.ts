@@ -24,6 +24,7 @@ import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
 import type { ThreadResumeResponse } from "../../shared/protocol/generated/v2/ThreadResumeResponse";
+import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import type { ThreadStartResponse } from "../../shared/protocol/generated/v2/ThreadStartResponse";
 import type { TurnStartResponse } from "../../shared/protocol/generated/v2/TurnStartResponse";
 import type { ThreadStatus } from "../../shared/protocol/generated/v2/ThreadStatus";
@@ -1816,6 +1817,12 @@ export class DesktopSession {
   /** 서버가 열고 있는 스레드이다. Claude host 는 터미널에서 연 대화와 그 상태를 함께 준다. */
   readLoaded(): Promise<unknown> {
     return this.client.request("thread/loaded/list", { limit: 50 });
+  }
+
+  /** 대화의 글에서 찾는다. Claude host 만 이 접속에서 답한다. Codex 는 따로 연 접속에서 찾는다 (`conversationSearch.ts`). */
+  async searchThreads(searchTerm: string): Promise<ThreadSearchResult[]> {
+    const answer = await this.client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search", { searchTerm, limit: 20, sortKey: "updated_at" }, 15_000);
+    return answer.data;
   }
 
   /** Read only the failed turn identified by the kernel item, without opening or subscribing to its thread. */
