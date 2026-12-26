@@ -298,20 +298,35 @@ export function stepPictures(item: StepItem): string[] {
 }
 
 function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
-  const app = isUnverifiedChatgptTool(item) ? null : item.appContext;
-  return codeCall(item)?.title ?? (app?.appName ? `${app.appName} · ${app.actionName ?? item.tool}` : `${item.server}.${item.tool}`);
+  // 실행하지 않은 요청이다. 인자는 사람이 펼쳐서 볼 때만 보인다.
+  if (isUnverifiedChatgptTool(item)) return `${item.server}.${item.tool}`;
+  const title = codeCall(item)?.title;
+  if (title) return title;
+  // `codex_apps` 는 연결한 앱을 모두 담는 서버이다. 앱의 이름은 도구의 이름에 있다.
+  const name = item.appContext?.appName ? `${item.appContext.appName} · ${item.appContext.actionName ?? item.tool}` : item.server === "codex_apps" ? item.tool : `${item.server}.${item.tool}`;
+  return [name, callTarget(item.arguments)].filter(Boolean).join(" · ");
 }
 
 /** 이름은 경로의 끝에 있다. 긴 절대 경로는 이름이 잘린다. 같은 이름이 많아서 폴더 하나를 붙인다. */
 const shortPath = (path: string) => path.split(/[\\/]/).slice(-2).join("/");
 
-/** Claude 의 도구는 이름만으로 무엇을 했는지 알 수 없다. 인자에서 대상을 찾아 보인다. */
+const SUBJECT_NAMES = ["pattern", "query", "url", "description", "summary", "skill", "title", "name", "subject", "status"];
+const COMMAND_NAMES = ["cmd", "command"];
+const PATH_NAMES = ["file_path", "path", "sourcePath"];
+const NUMBER_NAMES = ["pr_number", "pull_number", "issue_number", "number"];
+
+/** 도구는 이름만으로 무엇을 했는지 알 수 없다. 인자에서 대상을 찾는다. 도구마다 다르게 부르므로 흔한 이름만 안다. */
+function callTarget(args: unknown): string {
+  const input = (args ?? {}) as Record<string, unknown>;
+  const [subject, command, path] = [SUBJECT_NAMES, COMMAND_NAMES, PATH_NAMES]
+    .map((names) => names.map((name) => input[name]).find((value): value is string => typeof value === "string" && value.trim() !== ""));
+  const number = NUMBER_NAMES.map((name) => input[name]).find((value) => typeof value === "number");
+  return [number !== undefined && `#${String(number)}`, subject?.trim(), command && withoutSetup(command).trim(), path && shortPath(path)].filter(Boolean).join(" · ");
+}
+
 function dynamicToolLabel(item: Extract<StepItem, { type: "dynamicToolCall" }>): string {
-  if (item.namespace) return `${item.namespace}.${item.tool}`;
-  const input = (item.arguments ?? {}) as Record<string, unknown>;
-  const [subject, path] = [["pattern", "query", "url", "description", "summary", "skill"], ["file_path", "path"]]
-    .map((names) => names.map((name) => input[name]).find((value): value is string => typeof value === "string" && value !== ""));
-  const target = [subject, path && shortPath(path)].filter(Boolean).join(" · ");
+  const target = callTarget(item.arguments);
+  if (item.namespace) return [`${item.namespace}.${item.tool}`, target].filter(Boolean).join(" · ");
   return stepKind(item) === "tool" || !target ? [item.tool, target].filter(Boolean).join(" · ") : target;
 }
 

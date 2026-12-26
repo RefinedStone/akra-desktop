@@ -91,10 +91,22 @@ describe("tool calls", () => {
   it("names a call by its title or its app, and keeps the exact name of the others", () => {
     expect(stepLabel(call({ arguments: { title: " 주문 화면 열기 ", code: "open()" } }))).toBe("주문 화면 열기");
     expect(stepLabel(call({ arguments: { title: " ", code: "open()" } }))).toBe("cua_repl.js");
-    expect(stepLabel(call({ server: "tracker", tool: "create_issue", arguments: { title: "새 이슈" } }))).toBe("tracker.create_issue");
+    expect(stepLabel(call({ server: "tracker", tool: "create_issue", arguments: { title: "새 이슈" } }))).toBe("tracker.create_issue · 새 이슈");
     expect(stepLabel(call({ server: "codex_apps", tool: "github.fetch_issue", appContext: { appName: "GitHub", actionName: null } }))).toBe("GitHub · github.fetch_issue");
     expect(stepLabel(call({ appContext: undefined }))).toBe("cua_repl.js");
     expect(stepLabel(call({ akraExecution: "chatgptExecutionUnverified", appContext: { appName: "GitHub", actionName: "a" }, arguments: { title: "x", code: "y" } }))).toBe("cua_repl.js");
+  });
+
+  it("says what a call worked on, and never the whole content", () => {
+    const app = (tool: string, args: unknown) => stepLabel(call({ server: "codex_apps", tool, arguments: args }));
+    expect(app("tunnel_win.write_file", { path: "C:\\work\\src\\a.ts", content: "x", mode: "w" })).toBe("tunnel_win.write_file · src/a.ts");
+    expect(app("tunnel_win.exec_command", { cmd: "$ErrorActionPreference='Stop'; npm test", workdir: "C:\\work" })).toBe("tunnel_win.exec_command · npm test");
+    expect(app("github.merge_pull_request", { repository_full_name: "o/r", pr_number: 12, merge_method: "squash" })).toBe("github.merge_pull_request · #12");
+    expect(app("sound.generate_audio", { seconds: 3, caption: { a: 1 } })).toBe("sound.generate_audio");
+    expect(stepLabel(call({ server: "codex_app", tool: "update_up_next", arguments: { status: "리뷰 답을 기다림", history_summary: "긴 요약" } }))).toBe("codex_app.update_up_next · 리뷰 답을 기다림");
+    expect(stepLabel({ type: "dynamicToolCall", id: "d", namespace: "codex_app", tool: "attach_pull_request", arguments: { url: "https://github.com/o/r/pull/1" }, status: "completed", success: true, contentItems: null, durationMs: null } as unknown as StepItem))
+      .toBe("codex_app.attach_pull_request · https://github.com/o/r/pull/1");
+    for (const args of [null, "text", ["a"], { path: 3 }, { query: " " }]) expect(app("docs.search", args)).toBe("docs.search");
   });
 
   it("takes only pictures that the window can draw", () => {
