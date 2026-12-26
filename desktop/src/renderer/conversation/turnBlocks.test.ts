@@ -146,6 +146,8 @@ describe("tool calls", () => {
     expect(stepPage(step)).toEqual({ url: screenshot.pageUrl, picture: screenshot.url });
     expect(stepPage(call({ result: { content: [{ type: "text", text: "a" }], _meta: meta } }))?.url).toBe(screenshot.pageUrl);
     expect(stepPage(call({ akraExecution: "chatgptExecutionUnverified", result: packed([{ type: "text", text: "a" }]) }))).toBeNull();
+    const broken = call({ result: packed([{ type: "image", data: "AA…9 chars truncated…AA", mimeType: "image/png" }]) });
+    expect([stepPictures(broken), stepPage(broken)?.url]).toEqual([[], screenshot.pageUrl]);
     for (const content of [[], [{ type: "text", text: "a" }, { type: "resource_link", uri: "file:///a" }]]) {
       const raw = packed(content);
       expect(stepDetail(call({ result: raw })).output).toBe(raw.content[0]!.text);
