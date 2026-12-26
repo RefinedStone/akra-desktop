@@ -1,4 +1,4 @@
-// 화면 시험: 턴의 변경 카드는 한 파일을 한 줄로 보인다. 여러 번 고친 파일도 한 줄이다. 다섯 개보다 많으면 접는다. 작업 폴더 밖의
+// 화면 시험: 턴이 만든 커밋은 카드에 보이고, 펼치면 그 커밋의 변경을 읽는다. 턴의 변경 카드는 한 파일을 한 줄로 보인다. 여러 번 고친 파일도 한 줄이다. 다섯 개보다 많으면 접는다. 작업 폴더 밖의
 // 파일은 그 폴더 아래에 모이고, 편집기에서 열린다. 편집기는 가짜이다. 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -23,6 +23,13 @@ const branch = `feat/${"긴브랜치".repeat(10)}`;
 execFileSync("git", ["-C", folder, "init", "-q", "-b", branch], { windowsHide: true });
 execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"], { windowsHide: true });
 await writeFile(join(other, "src/total.ts"), "");
+const commit = async (number) => {
+  await writeFile(join(folder, "total.ts"), `line ${number}\n`);
+  execFileSync("git", ["-C", folder, "add", "total.ts"], { windowsHide: true });
+  return execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", `fix: ${number}번째로 합계를 고친다. ${"긴 제목 ".repeat(number === 1 ? 30 : 0)}`], { windowsHide: true, encoding: "utf8" });
+};
+let commits = "";
+for (let number = 1; number <= 7; number += 1) commits += await commit(number);
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const update = (path, text = "new") => ({ path, kind: { type: "update", move_path: null }, diff: `@@ -1,2 +1,2 @@\n line\n-old\n+${text}\n` });
 const turn = (id, ...edits) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
@@ -31,7 +38,9 @@ const turn = (id, ...edits) => ({ id, status: "completed", error: null, startedA
   { type: "agentMessage", id: `${id}-a`, text: `${id} 를 고쳤습니다.`, phase: "final_answer", questions: null },
 ] });
 const many = Array.from({ length: 6 }, (_, index) => `${folder}/src/file-${index}.ts`);
-const turns = [turn("밖", [`${other}/src/total.ts`, `${other}/docs/total.md`]), turn("안", [...many, `${other}/a.ts`], [many[0]], [many[0]])];
+const ran = (id, aggregatedOutput) => ({ type: "commandExecution", id, command: "git commit -m x", cwd: folder, processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput, exitCode: 0, durationMs: 10 });
+const committed = { ...turn("커밋"), items: [...turn("커밋").items.slice(0, 1), ran("made", commits), ran("elsewhere", "[main 1234567] 다른 저장소의 커밋\n 1 file changed, 1 insertion(+)\n"), ...turn("커밋").items.slice(1)] };
+const turns = [committed, turn("밖", [`${other}/src/total.ts`, `${other}/docs/total.md`]), turn("안", [...many, `${other}/a.ts`], [many[0]], [many[0]])];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
@@ -85,6 +94,25 @@ try {
   assert.equal(await card("밖").getByTestId("diff-file").first().getAttribute("open"), null, "the button does not open the row");
   console.log("PASS files of another folder are listed under it and open in the editor");
 
+  // 명령으로 고친 파일은 변경 카드에 없다. 커밋에서 본다.
+  const made = page.locator('[data-turn-id="커밋"]').getByTestId("turn-commits");
+  const subjects = () => made.getByTestId("branch-commit").evaluateAll((all) => all.map((row) => `${row.querySelector(".commit-subject").textContent.slice(0, 16)}|${row.querySelector(".diff-counts").textContent}`));
+  assert.match(await made.locator("header").innerText(), /^커밋 8개\s*\+8 -6$/);
+  assert.deepEqual(await subjects(), ["fix: 1번째로 합계를 고친|+1 -0", ...[2, 3, 4, 5].map((number) => `fix: ${number}번째로 합계를 고친|+1 -1`)]);
+  await made.getByRole("button", { name: "나머지 3개 커밋 보기" }).click();
+  await made.getByTestId("branch-commit").nth(1).locator("summary").first().click();
+  const change = made.getByTestId("branch-commit").nth(1).getByTestId("diff-file");
+  await change.filter({ hasText: "total.ts" }).waitFor();
+  await made.getByTestId("branch-commit").nth(7).locator("summary").first().click();
+  await made.getByText("이 저장소에 없는 커밋입니다.").waitFor();
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await made.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "turn-commits.png"), Buffer.from(png, "base64"));
+  }
+  console.log("PASS a turn lists its commits, and an opened commit shows its changes");
+
   // 일하는 동안 파일이 늘어도, 펼쳐서 읽는 줄은 접히지 않는다.
   const send = (method, params) => gateway.sendAppServerNotification(method, { threadId: listed.id, ...params });
   const edited = (id, ...paths) => send("item/completed", { turnId: "일", item: { type: "fileChange", id, status: "completed", changes: paths.map((path) => update(path)) } });
@@ -106,6 +134,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 700));
   await page.waitForFunction(() => innerWidth < 800);
   const heights = await card("밖").locator("[data-testid=diff-file] > summary").evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height));
+  heights.push(...await made.locator("[data-testid=branch-commit] > summary").evaluateAll((all) => all.map((row) => row.getBoundingClientRect().height)));
   assert.ok(heights.every((height) => height < 45), `one line for each file: ${heights}`);
   console.log("PASS a narrow window keeps one line for each file");
 

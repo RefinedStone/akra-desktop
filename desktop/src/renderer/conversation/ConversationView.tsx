@@ -32,6 +32,7 @@ import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
+import { TurnCommits } from "./TurnCommits";
 import { findNeedle, findTurns, shownAnswer } from "./find";
 import { findRanges, showSideways } from "./findRanges";
 import { ItemView } from "./ItemView";
@@ -481,6 +482,7 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
           <PlanList steps={turn.plan} />
         </div>
       )}
+      <TurnCommits turn={turn} />
       <TurnChanges turn={turn} />
       <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
