@@ -40,6 +40,8 @@ export class NextTurnQueue {
   private readonly listeners = new Set<() => void>();
   private readonly inFlight = new Map<string, { readonly id: string; readonly controller: AbortController }>();
   private readonly terminals = new Map<string, TerminalStatus>();
+  /** 예약마다의 순서이다. 지운 예약의 순서도 남겨서, 여러 개를 어떤 차례로 되돌려도 처음 순서가 된다. */
+  private readonly order = new Map<string, number>();
   private serial = 0;
   private reservations = 0;
   // Includes paused unsent rows; neither an in-flight send nor an unknown result is unsent.
@@ -76,10 +78,12 @@ export class NextTurnQueue {
     // Without reservations, the stored turn can have ended while disconnected. Only the caller knows the running turn.
     const waiting = (state.items.length ? state.waitingTurnId : null) ?? activeTurnId;
     const completed = waiting && this.terminals.get(this.key(threadId, waiting));
+    const id = String(++this.serial);
+    this.order.set(id, this.serial);
     this.set(threadId, {
       ...state,
       ...(attachment && { attachmentNotice: undefined }),
-      items: [...state.items, { id: String(++this.serial), text: trimmed, images, state: "queued", ...(attachment && { attachment }) }],
+      items: [...state.items, { id, text: trimmed, images, state: "queued", ...(attachment && { attachment }) }],
       waitingTurnId: completed ? null : waiting,
       paused: (state.items.length ? state.paused : null) ?? (completed && completed !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : null),
     });
@@ -115,11 +119,12 @@ export class NextTurnQueue {
   }
 
   /** 지운 예약을 제자리에 돌려놓는다. 그사이에 턴이 끝났으면 바로 보내지 않고 사람이 계속하기를 기다린다. 끝난 연결의 목록이면 false 이다. */
-  restore(threadId: string, item: QueuedInput, index: number): boolean {
+  restore(threadId: string, item: QueuedInput): boolean {
     if (this.disposed) return false;
     const state = this.snapshot(threadId);
     // 보내는 중이거나 결과를 모르는 항목의 앞에는 넣지 않는다.
-    const at = Math.max(index, state.items.findLastIndex(({ state }) => state !== "queued") + 1);
+    const order = this.order.get(item.id)!;
+    const at = state.items.findLastIndex(({ id, state }) => state !== "queued" || this.order.get(id)! < order) + 1;
     this.set(threadId, { ...state, items: state.items.toSpliced(at, 0, item),
       paused: state.paused ?? (state.waitingTurnId ? null : "되돌린 예약입니다. 보내려면 계속하세요.") });
     return true;
@@ -131,7 +136,10 @@ export class NextTurnQueue {
     const index = items.findIndex((item) => item.id === id);
     const other = index + direction;
     if (index < 0 || other < 0 || other >= items.length || items[index]?.state !== "queued" || items[other]?.state !== "queued") return;
-    [items[index], items[other]] = [items[other]!, items[index]!];
+    const [moved, passed] = [items[index]!, items[other]!];
+    [items[index], items[other]] = [passed, moved];
+    const [from, to] = [this.order.get(moved.id)!, this.order.get(passed.id)!];
+    this.order.set(moved.id, to).set(passed.id, from);
     this.set(threadId, { ...state, items });
     void this.drain(threadId);
   }
@@ -185,6 +193,7 @@ export class NextTurnQueue {
     this.states.clear();
     this.reservations = 0;
     this.terminals.clear();
+    this.order.clear();
     this.listeners.clear();
   }
 
