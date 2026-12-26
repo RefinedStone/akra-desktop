@@ -55,7 +55,7 @@ try {
     ipcMain.handle(channel, async (...args) => {
       const summary = await read(...args);
       const merged = globalThis.mergedHead && summary.headOid === globalThis.mergedHead;
-      return { ...summary, repository: "sample/app", ...(summary.branch === "dev" ? { landing: true } : merged ? { returnTo: "dev", hasUnpushedCommits: null,
+      return { ...summary, repository: "sample/app", ...(summary.branch === "dev" ? { landing: true } : merged ? { returnTo: { name: "dev", root: args[1] }, hasUnpushedCommits: null,
         pullRequest: { number: 7, title: "Two", url: "https://github.com/sample/app/pull/7", state: "MERGED", isDraft: false, baseBranch: "dev", headOid: globalThis.mergedHead, checks: "SUCCESS" } } : {}) };
     });
   });

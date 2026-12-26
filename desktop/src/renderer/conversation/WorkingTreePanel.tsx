@@ -25,8 +25,7 @@ import { appendText } from "./quote";
 import type { ThreadVerification } from "./threadVerification";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
-import { returnBase, returnedMessage } from "./returnToBase";
-import { useTurnInWorktree } from "../session/turnInWorktree";
+import { returnToBase, useReturnBase } from "./returnToBase";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
@@ -380,7 +379,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const [acting, setBusy] = useState(false);
   const busy = useCommitRunning(cwd) || acting;
   const section = useRef<HTMLElement>(null);
-  const turnRunning = useTurnInWorktree(cwd, cwd ? [{ path: cwd }] : null);
+  const returnTo = useReturnBase(tree);
   const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
@@ -405,19 +404,17 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const conflicted = files?.some(file => isConflictStatus(file.status)) ?? false;
   const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
-  const returnTo = returnBase(tree);
-  const goBack = (base: string, from: string, oid: string) => {
+  const goBack = (base: NonNullable<typeof returnTo>, from: string, oid: string) => {
     setBusy(true);
-    git.gitReturnToBase(cwd, { from, headOid: oid, base })
-      .then((result) => toast(result.ok ? returnedMessage(base, result) : `돌아가기 실패: ${result.message}`),
-        (error: unknown) => toast(`돌아가기 실패: ${error instanceof Error ? error.message : String(error)}`))
+    returnToBase(git, cwd, from, oid, base)
+      .then(toast, (error: unknown) => toast(`돌아가기 실패: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => { setBusy(false); tree.refresh(); });
   };
   let nextAction = null;
-  if (progress && !next && returnTo && summary?.branch && summary.headOid && !turnRunning) {
+  if (progress && !next && returnTo && summary?.branch && summary.headOid) {
     const { branch, headOid: oid } = summary;
     nextAction = <button type="button" className="button" disabled={busy} title={`origin 에서 새 커밋을 가져온 뒤에 갑니다. ${branch} 브랜치는 남습니다.`}
-      onClick={() => goBack(returnTo, branch, oid)}>최신 {returnTo} 브랜치로 돌아가기</button>;
+      onClick={() => goBack(returnTo, branch, oid)}>최신 {returnTo.name} 브랜치로 돌아가기</button>;
   } else if (conflicted) {
     nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>충돌을 정리할 터미널 열기</button>;
   } else if (next?.id === "review" && unreviewed) {

@@ -129,6 +129,7 @@ describe("leaving a branch", () => {
     run(base, "clone", "-q", "origin.git", "github");
     run(join(base, "github"), "commit", "-q", "--allow-empty", "-m", "squashed");
     run(join(base, "github"), "push", "-q");
+    git("fetch", "-q");
     return { from: "feat/a", headOid: git("rev-parse", "HEAD"), base: "dev" };
   };
   const place = () => [git("symbolic-ref", "--short", "HEAD"), git("log", "-1", "--format=%s")];
@@ -164,17 +165,18 @@ describe("leaving a branch", () => {
     await refused({ headOid: "0".repeat(40) }, "그 사이에 브랜치가 바뀌었습니다.");
     await refused({ base: "-f" }, "브랜치 이름이 올바르지 않습니다.");
     await refused({ base: "gone" }, "origin 에 gone 브랜치가 없습니다.");
-    terminal.before.fetch = () => commit("while-fetching");
-    await refused({}, "그 사이에 브랜치가 바뀌었습니다.");
+    // 기준 브랜치를 앞으로 옮기기 바로 전에 다른 곳에서 커밋이 생겼다. 덮지 않는다.
+    const theirs = git("commit-tree", "-p", "dev", "-m", "theirs", "dev^{tree}"), old = git("rev-parse", "dev");
+    terminal.before.fetch = () => git("update-ref", "refs/heads/dev", theirs);
+    await refused({}, "dev 브랜치가 그 사이에 바뀌어서");
+    expect(git("rev-parse", "dev")).toBe(theirs);
     terminal.before = {};
-    git("reset", "-q", "--hard", target.headOid);
+    git("update-ref", "refs/heads/dev", old);
     write("first", "changed");
     await refused({}, "커밋하지 않은 변경이 있어서");
     git("checkout", "-q", "first");
     git("worktree", "add", "-q", join(base, "space"), "dev");
     await refused({}, "에서 쓰고 있습니다.");
-    git("remote", "set-url", "origin", join(base, "nowhere"));
-    await refused({}, "nowhere");
   });
 
   it("offers the usual base only in the main folder, when no other folder uses it", async () => {
@@ -186,11 +188,13 @@ describe("leaving a branch", () => {
         : [{ number: 1, url: "https://github.com/sample/returning/pull/1", state: "MERGED", baseRefName: "feat/stacked", headRefOid }]));
       return read.ok && read.returnTo;
     };
-    expect(await offered()).toBe("dev");
+    mkdirSync(join(app, "src"));
+    const offer = await offered(join(app, "src"));
+    expect(offer).toEqual({ name: "dev", root: git("rev-parse", "--show-toplevel") });
     expect(await offered(app, "0".repeat(40))).toBeUndefined();
     git("worktree", "add", "-q", "-b", "feat/b", join(base, "space"));
     expect(await offered(join(base, "space"))).toBeUndefined();
-    expect(await offered()).toBe("dev");
+    expect(await offered()).toEqual(offer);
     run(join(base, "space"), "switch", "-q", "dev");
     expect(await offered()).toBeUndefined();
   });

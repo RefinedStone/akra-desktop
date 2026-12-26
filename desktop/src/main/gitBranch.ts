@@ -162,7 +162,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const existing = async (ref: string | null): Promise<string | null> =>
     ref && (await git("rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`)) !== null ? ref : null;
 
-  if ((await git("rev-parse", "--show-toplevel")) === null) {
+  const root = await git("rev-parse", "--show-toplevel");
+  if (root === null) {
     return { ok: false, message: "git 저장소가 아닙니다." };
   }
   const branch = await git("symbolic-ref", "-q", "--short", "HEAD");
@@ -208,7 +209,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   // 원본 폴더만 돌아간다. 격리 공간이 기준 브랜치를 쓰면 원본 폴더가 그 브랜치로 갈 수 없다.
   const left = usual !== null && usual !== branch && pullRequest?.state === "MERGED" && pullRequest.headOid === headOid;
   const folders = left ? (await git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"))?.split(/\r?\n/) : undefined;
-  const returnTo = left && folders?.[0] === folders?.[1] && (await existing(`refs/remotes/origin/${usual}`)) && (await branchFolder(cwd, usual)) === null ? usual : null;
+  const returnTo = left && folders?.[0] === folders?.[1] && (await existing(`refs/remotes/origin/${usual}`)) && (await branchFolder(cwd, usual)) === null ? { name: usual, root } : null;
 
   let base: string | null = null;
   for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom,

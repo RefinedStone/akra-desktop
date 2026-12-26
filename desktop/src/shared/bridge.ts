@@ -487,7 +487,7 @@ export type GitBranchSummary =
       /** 이 저장소의 PR 을 받는 브랜치이다. 일은 새 브랜치에서 한다. */
       landing?: true;
       /** PR 이 병합된 이 브랜치를 떠나 갈 브랜치이다. 원본 폴더에서만, 그 브랜치를 다른 폴더가 쓰지 않을 때 있다. */
-      returnTo?: string;
+      returnTo?: { name: string; /** 저장소의 맨 위 폴더이다. 브랜치를 바꾸면 이 폴더 전체가 바뀐다. */ root: string };
       /** 커밋 목록과 별도로 읽은 브랜치 끝과 미푸시 여부다. */
       headOid?: string;
       hasUnpushedCommits?: boolean | null;
@@ -633,7 +633,7 @@ export interface AkraBridge {
   gitFastForward(cwd: string, target: FastForwardTarget): Promise<GitActionResult>;
   /** 커밋하지 않은 변경과 push 전 커밋을 새 브랜치로 옮긴다. 파일은 바뀌지 않는다. */
   gitNewBranch(cwd: string, target: NewBranch): Promise<NewBranchResult>;
-  /** PR 이 병합된 브랜치를 떠나 `origin` 에서 새로 가져온 기준 브랜치로 간다. 병합된 브랜치는 지우지 않는다. */
+  /** PR 이 병합된 브랜치를 떠나 이미 가져온 `origin` 의 기준 브랜치로 간다. 병합된 브랜치는 지우지 않는다. */
   gitReturnToBase(cwd: string, target: ReturnToBase): Promise<ReturnToBaseResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
