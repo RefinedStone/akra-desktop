@@ -54,7 +54,7 @@ import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBr
 import { commitStaged, stageAll } from "./gitCommit";
 import { executePullRequest, executePush, fastForward, moveToNewBranch, fetchOrigin, planPullRequest, planPush, readFetchedAt, returnToBase } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
-import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
+import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
 import { gitRoots } from "./gitRoots";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
@@ -877,6 +877,7 @@ ipcMain.handle(IPC_CHANNELS.openAnswerFile, async (_event, folder: unknown, path
   else if (file.opens === "browser") await shell.openExternal(pathToFileURL(file.target).href);
   else shell.showItemInFolder(file.target);
 });
+ipcMain.handle(IPC_CHANNELS.findAnswerFiles, (_event, folder: unknown, names: unknown) => findAnswerFiles(folder, names));
 ipcMain.handle(IPC_CHANNELS.readAnswerImage, (_event, folder: unknown, path: unknown) => readAnswerImage(folder, path));
 ipcMain.handle(IPC_CHANNELS.readAnswerDocument, (_event, folder: unknown, path: unknown) => readAnswerDocument(folder, path));
 ipcMain.handle(IPC_CHANNELS.answerMediaUrl, (_event, folder: unknown, path: unknown) => answerMediaUrl(folder, path));

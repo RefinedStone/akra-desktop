@@ -103,6 +103,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     readAnswerImage: async () => "",
     readAnswerDocument: async () => "",
     answerMediaUrl: async () => "",
+    findAnswerFiles: async () => [],
     openIssueAutomationPolicyFile: async () => undefined,
     confirmIssueDecision: async () => ({ cancelled: true }),
     confirmIssueAutomationMode: async () => ({ cancelled: true }),

@@ -16,6 +16,8 @@ export interface AnswerFiles {
   /** 영상과 소리의 주소이다. */
   mediaUrl(folder: string, path: string): Promise<string>;
   readDocument(folder: string, path: string): Promise<string>;
+  /** 이름마다 그 파일의 절대 경로이다. 없거나 여럿이면 null 이다. */
+  find(folder: string, names: string[]): Promise<(string | null)[]>;
 }
 
 /** 사람이 읽을 문서이다. 줄을 가리키는 링크는 고칠 곳이므로 편집기에서 연다. */
@@ -43,4 +45,39 @@ export function answerFile(href: string | undefined): AnswerFile | null {
   if (path === "" || path.startsWith("?") || /^[\\/]{2}/.test(path) || /^[a-z][a-z\d+.-]+:/i.test(path)) return null;
   const line = Number(position?.[1] ?? /^L(\d+)/.exec(fragment)?.[1] ?? 0);
   return { path, line: line > 0 ? line : null };
+}
+
+/** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`. 그런 파일이 있는지는 모른다. */
+export function writtenFile(code: string): AnswerFile | null {
+  const [, path, line] = /^((?:[A-Za-z]:(?=[\\/]))?[^\s:*?"<>|]*\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
+  return !path || /^[\\/]{2}/.test(path) ? null : { path, line: line ? Number(line) : null };
+}
+
+const FIND_LIMIT = 200;
+/** 없는 파일은 곧 생길 수 있다: 만들겠다고 적은 뒤에 만들고, 마지막 답에 다시 적는다. */
+const MISSING_MS = 5_000;
+const known = new Map<string, Promise<string | null>>();
+const waiting = new Map<string, { name: string; done(path: string | null): void }[]>();
+
+/** 한 번에 그린 이름을 모아서 묻는다. 찾은 파일은 기억한다. */
+export function findWrittenFile({ folder, files }: { folder: string; files: Pick<AnswerFiles, "find"> }, name: string): Promise<string | null> {
+  const key = `${folder}\0${name}`;
+  const before = known.get(key);
+  if (before) return before;
+  const found = new Promise<string | null>((done) => {
+    const asked = waiting.get(folder) ?? [];
+    asked.push({ name, done });
+    if (asked.length > 1) return;
+    waiting.set(folder, asked);
+    queueMicrotask(() => {
+      waiting.delete(folder);
+      for (let start = 0; start < asked.length; start += FIND_LIMIT) {
+        const part = asked.slice(start, start + FIND_LIMIT);
+        files.find(folder, part.map((one) => one.name)).then((paths) => part.forEach((one, index) => one.done(paths[index] ?? null)), () => part.forEach((one) => one.done(null)));
+      }
+    });
+  });
+  known.set(key, found);
+  void found.then((path) => { if (path === null) setTimeout(() => known.delete(key), MISSING_MS); });
+  return found;
 }

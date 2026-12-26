@@ -222,7 +222,7 @@ try {
   const items = [
     userMessage,
     { type: "agentMessage", id: "a1", text: "Hello from Claude" },
-    { type: "agentMessage", id: "a2", text: `[report](<${report}>)` },
+    { type: "agentMessage", id: "a2", text: `[report](<${report}>) \`${report}:3\`` },
     { type: "commandExecution", id: "c1", command: "ls -a", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "a.txt", akraTitle: "List the files" },
     { type: "imageView", id: "i1", path: shot, status: "completed" },
     { type: "dynamicToolCall", id: "i2", tool: "Read", arguments: { file_path: "/work/src/gone.png" }, status: "failed", success: false, contentItems: [{ type: "inputText", text: "File does not exist." }] },
@@ -265,7 +265,9 @@ try {
   await input.fill("");
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
 
-  await page.getByTestId("answer-file").click();
+  await page.getByTestId("answer-file").nth(1).waitFor({ timeout: 10_000 });
+  check("a file that Claude writes as code is a link", (await page.getByTestId("answer-file").nth(1).innerText()) === `${report}:3`);
+  await page.getByTestId("answer-file").first().click();
   const doc = page.getByTestId("answer-document");
   await doc.getByText("first result").waitFor({ timeout: 10_000 });
   gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-2", status: "inProgress", error: null, items: [] } }, HOST);

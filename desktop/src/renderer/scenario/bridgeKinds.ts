@@ -61,6 +61,7 @@ export const BRIDGE_KINDS = {
   gitHunkAction: "call",
   gitOpenFile: "call",
   openAnswerFile: "call",
+  findAnswerFiles: "call",
   readAnswerImage: "call",
   readAnswerDocument: "call",
   answerMediaUrl: "call",

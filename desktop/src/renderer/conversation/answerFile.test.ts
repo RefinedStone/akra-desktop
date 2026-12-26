@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
-import { answerFile, documentText, folderOf, fullPath } from "./answerFile";
+import { answerFile, documentText, findWrittenFile, folderOf, fullPath, writtenFile } from "./answerFile";
 
 it("reads the file and the line that an answer links to", () => {
   const file = (href: string) => { const read = answerFile(href); return read && `${read.path}|${read.line}`; };
@@ -16,6 +16,27 @@ it("reads the file and the line that an answer links to", () => {
 it("does not read web addresses, other protocols, and network paths as files", () => {
   for (const href of [undefined, "", "#section", "?q=1", "https://example.com/a.ts", "mailto:a@example.com", "javascript:alert(1)", "vscode://file/a", "file://server/share/a.ts",
     "//server/share/a.ts", "\\\\server\\share\\a.ts", "/%5Cserver/share/a.ts", "%5C%5Cserver%5Cshare"]) expect(answerFile(href), String(href)).toBeNull();
+});
+
+it("reads a file name written as code, and no other code", () => {
+  const file = (code: string) => { const read = writtenFile(code); return read && `${read.path}|${read.line}`; };
+  expect(["App.tsx", "src/app.ts:12", "src\\app.ts:12:3", "C:\\work\\a.rs:3-9", "./.github/ci.yml", "(app)/page.tsx"].map(file))
+    .toEqual(["App.tsx|null", "src/app.ts|12", "src\\app.ts|12", "C:\\work\\a.rs|3", "./.github/ci.yml|null", "(app)/page.tsx|null"]);
+  for (const code of ["npm run test", "src/main/", "Makefile", "1.2.3", "https://example.com/a.ts", "//server/share/a.ts", "\\\\server\\a.ts", "*.ts", "a.ts:0", ""]) expect(writtenFile(code), code).toBeNull();
+});
+
+it("asks for the names of one drawing together, and again for a missing file", async () => {
+  vi.useFakeTimers();
+  const asked: string[][] = [], there = new Set(["a.ts"]);
+  const find = { folder: "/work", files: { find: async (_folder: string, names: string[]) => { asked.push(names); return names.map((name) => there.has(name) ? `/work/${name}` : null); } } };
+  const read = (...names: string[]) => Promise.all(names.map((name) => findWrittenFile(find, name)));
+  expect(await read("a.ts", "b.ts", "a.ts")).toEqual(["/work/a.ts", null, "/work/a.ts"]);
+  there.add("b.ts");
+  expect(await read("a.ts", "b.ts")).toEqual(["/work/a.ts", null]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await read("a.ts", "b.ts")).toEqual(["/work/a.ts", "/work/b.ts"]);
+  expect(asked).toEqual([["a.ts", "b.ts"], ["b.ts"]]);
+  vi.useRealTimers();
 });
 
 it("starts the links of a document from its folder, also at the root", () => {
