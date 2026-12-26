@@ -589,6 +589,26 @@ mod tests {
     }
 
     #[test]
+    fn a_text_before_a_tool_is_work_and_the_last_text_is_the_answer() {
+        let of = |mut line: Value, reason: &str| {
+            line["message"]["stop_reason"] = json!(reason);
+            line
+        };
+        let text = |text: &str| json!({ "type": "text", "text": text });
+        let bash =
+            json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } });
+        let read = turns(&[
+            user("u1", None, json!("list")),
+            of(assistant("a1", "u1", text("looking")), "tool_use"),
+            of(assistant("a2", "a1", bash), "tool_use"),
+            of(assistant("a3", "a2", text("done")), "end_turn"),
+        ]);
+        let items = &read[0].items;
+        assert_eq!(items[1]["phase"], "commentary");
+        assert_eq!(items[3]["phase"], "final_answer");
+    }
+
+    #[test]
     fn a_rewound_branch_is_left_out_and_a_compacted_conversation_is_whole() {
         let lines = [
             user("u1", None, json!("first")),

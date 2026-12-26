@@ -841,6 +841,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - One process runs one turn, as for the workers. The first turn makes the session and each later turn resumes it.
   Answers stream. Shell commands, file edits, and other tools show as steps of the turn. An open step also shows what
   Claude told a sub-agent, a message, a monitor, or a skill.
+- When a turn ends, the steps and the text that Claude wrote before a tool fold into "작업 과정", as for Codex, and the
+  answers stay. "복사" copies only the answers. The host reads which is which from the `stop_reason` of the message; a turn
+  that an older host stored has no such mark and stays open.
 - A right click on a conversation in the sidebar can pin it to the top of the section, mark it as unread, open its folder,
   and copy the folder path or the id that `claude --resume` takes. The Claude host has no request to rename or
   archive a conversation, so those two are not there. Pins stay on this computer.
