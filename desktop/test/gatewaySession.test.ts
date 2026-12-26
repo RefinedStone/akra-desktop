@@ -920,12 +920,16 @@ describe("server requests other than command and file approvals (#2836)", () => 
     expect(store.snapshot.pendingApprovals![0]!.elicitation).toMatchObject({ url: "https://example.invalid/sign-in", fields: null });
     // 턴이 없는 요청은 app-server 를 다시 켠 뒤의 다른 요청과 번호와 내용이 같을 수 있다. 쓰던 답을 남기지 않는다.
     const key = answerKey(store.snapshot.pendingApprovals![0]!);
-    keptAnswers.set(key, { page: "a" }).set("still open", {});
+    keptAnswers.set(key, { page: "a" }).set("another host", {});
     emit({ method: "serverRequest/resolved", params: { threadId: "t", requestId: 7 } });
     await waitFor(() => (store.snapshot.pendingApprovals?.length ?? 0) === 0);
-    expect([...keptAnswers.keys()]).toEqual(["still open"]);
+    expect([...keptAnswers.keys()]).toEqual(["another host"]);
+    emit({ id: 9, method: "mcpServer/elicitation/request", params: { threadId: "t", turnId: null, serverName: "s", mode: "url", _meta: null, message: "Sign in", url: "https://example.invalid/again", elicitationId: "f" } });
+    await waitFor(() => (store.snapshot.pendingApprovals?.length ?? 0) === 1);
+    keptAnswers.set(answerKey(store.snapshot.pendingApprovals![0]!), { page: "b" });
     session.stop();
-    expect(keptAnswers.size).toBe(0);
+    expect([...keptAnswers.keys()]).toEqual(["another host"]);
+    keptAnswers.clear();
     session.start();
     bridge.ready();
 
