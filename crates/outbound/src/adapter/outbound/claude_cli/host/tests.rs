@@ -784,6 +784,53 @@ fn a_denied_or_unanswered_tool_never_looks_successful() {
 }
 
 #[test]
+fn the_text_of_a_message_is_the_answer_unless_the_message_ends_with_a_tool() {
+    let mut reader = ItemReader::new("/w".to_string());
+    let event = |event: Value| json!({ "type": "stream_event", "event": event });
+    let text = |text: &str| json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": text } });
+    let said = |text: &str| json!({ "type": "assistant", "message": { "stop_reason": null, "content": [{ "type": "text", "text": text }] } });
+    let ends =
+        |reason: &str| json!({ "type": "message_delta", "delta": { "stop_reason": reason } });
+    let mut items = Vec::new();
+    // Claude Code 2.1.358 의 순서이다: 글이 끝난 뒤에 메시지가 왜 끝났는지 온다.
+    for line in [
+        event(json!({ "type": "message_start" })),
+        event(text("looking")),
+        said("looking"),
+        event(ends("tool_use")),
+        // 다시 시도한 요청이다. 앞의 글은 끝을 모른다.
+        event(json!({ "type": "message_start" })),
+        event(text("lost")),
+        said("lost"),
+        event(json!({ "type": "message_start" })),
+        event(text("done")),
+        said("done"),
+        event(ends("end_turn")),
+    ] {
+        items.extend(reader.read(&line));
+    }
+    let mut turn: Vec<Value> = Vec::new();
+    for item in items {
+        if let items::ItemEvent::Completed(item) = item {
+            turn.retain(|known| known["id"] != item["id"]);
+            turn.push(item);
+        }
+    }
+    let phases: Vec<_> = turn
+        .iter()
+        .map(|item| (item["text"].as_str().unwrap(), item["phase"].as_str()))
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            ("looking", Some("commentary")),
+            ("lost", None),
+            ("done", Some("final_answer"))
+        ]
+    );
+}
+
+#[test]
 fn a_command_keeps_its_description_and_a_read_picture_is_a_viewed_image() {
     let mut reader = ItemReader::new("/w".to_string());
     let mut started = |id: &str, name: &str, input: Value| {

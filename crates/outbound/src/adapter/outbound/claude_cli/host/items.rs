@@ -19,6 +19,8 @@ pub(super) struct ItemReader {
     cwd: String,
     /// 조각으로 받고 있는 답이다. 블록은 차례로 오므로 하나만 열려 있다.
     open_text: Option<(String, String)>,
+    /// 끝나지 않은 메시지의 글이다. 실행 중에는 메시지가 끝나야 답인지 과정인지 안다.
+    said: Vec<Value>,
     open_tools: HashMap<String, Value>,
     denied: Vec<String>,
 }
@@ -28,6 +30,7 @@ impl ItemReader {
         Self {
             cwd,
             open_text: None,
+            said: Vec::new(),
             open_tools: HashMap::new(),
             denied: Vec::new(),
         }
@@ -41,9 +44,12 @@ impl ItemReader {
         let blocks = || value["message"]["content"].as_array().into_iter().flatten();
         match value["type"].as_str() {
             Some("stream_event") => self.partial(&value["event"]),
-            Some("assistant") => blocks()
-                .flat_map(|block| self.assistant_block(block))
-                .collect(),
+            Some("assistant") => {
+                let phase = answer_phase(&value["message"]["stop_reason"]);
+                blocks()
+                    .flat_map(|block| self.assistant_block(block, phase))
+                    .collect()
+            }
             Some("user") => blocks()
                 .filter_map(|block| self.tool_result(block))
                 .collect(),
@@ -58,7 +64,11 @@ impl ItemReader {
 
     /// 턴이 끝났는데 닫히지 않은 아이템을 닫는다. 결과를 못 받은 도구는 성공으로 보이지 않게 한다.
     pub(super) fn finish(&mut self) -> Vec<ItemEvent> {
-        let mut events: Vec<ItemEvent> = self.close_text(None).into_iter().collect();
+        let mut events: Vec<ItemEvent> = self
+            .close_text(None)
+            .map(ItemEvent::Completed)
+            .into_iter()
+            .collect();
         for (_, mut item) in self.open_tools.drain() {
             item["status"] = json!("failed");
             events.push(ItemEvent::Completed(item));
@@ -82,6 +92,18 @@ impl ItemReader {
     }
 
     fn partial(&mut self, event: &Value) -> Vec<ItemEvent> {
+        if event["type"] == "message_start" {
+            self.said.clear();
+        }
+        if event["type"] == "message_delta"
+            && let Some(phase) = answer_phase(&event["delta"]["stop_reason"])
+        {
+            return self
+                .said
+                .drain(..)
+                .map(|item| ItemEvent::Completed(with_phase(item, Some(phase))))
+                .collect();
+        }
         if event["type"] != "content_block_delta" || event["delta"]["type"] != "text_delta" {
             return Vec::new();
         }
@@ -104,24 +126,33 @@ impl ItemReader {
     }
 
     /// `text` 는 완성된 블록의 글이다. 없으면 지금까지 받은 조각으로 닫는다.
-    fn close_text(&mut self, text: Option<&str>) -> Option<ItemEvent> {
+    fn close_text(&mut self, text: Option<&str>) -> Option<Value> {
         let (id, partial) = self.open_text.take()?;
-        Some(ItemEvent::Completed(agent_message(
-            &id,
-            text.unwrap_or(&partial),
-        )))
+        Some(agent_message(&id, text.unwrap_or(&partial)))
     }
 
-    fn assistant_block(&mut self, block: &Value) -> Vec<ItemEvent> {
+    fn assistant_block(&mut self, block: &Value, phase: Option<&str>) -> Vec<ItemEvent> {
         let whole =
             |item: Value| vec![ItemEvent::Started(item.clone()), ItemEvent::Completed(item)];
         match block["type"].as_str() {
             Some("text") => {
                 let text = block["text"].as_str().unwrap_or_default();
-                match self.close_text(Some(text)) {
-                    Some(event) => vec![event],
-                    None if text.is_empty() => Vec::new(),
-                    None => whole(agent_message(&new_uuid(), text)),
+                let open = self.close_text(Some(text));
+                if open.is_none() && text.is_empty() {
+                    return Vec::new();
+                }
+                let streamed = open.is_some();
+                let item = with_phase(
+                    open.unwrap_or_else(|| agent_message(&new_uuid(), text)),
+                    phase,
+                );
+                if phase.is_none() {
+                    self.said.push(item.clone());
+                }
+                if streamed {
+                    vec![ItemEvent::Completed(item)]
+                } else {
+                    whole(item)
                 }
             }
             Some("thinking") => match block["thinking"].as_str() {
@@ -177,6 +208,21 @@ impl ItemReader {
 
 fn agent_message(id: &str, text: &str) -> Value {
     json!({ "type": "agentMessage", "id": id, "text": text })
+}
+
+/// 메시지가 도구를 부르며 끝났으면 그 글은 과정이고, 아니면 답이다. 화면은 답이 있는 턴의 과정을 접는다.
+fn answer_phase(stop_reason: &Value) -> Option<&'static str> {
+    match stop_reason.as_str()? {
+        "tool_use" | "pause_turn" => Some("commentary"),
+        _ => Some("final_answer"),
+    }
+}
+
+fn with_phase(mut item: Value, phase: Option<&str>) -> Value {
+    if let Some(phase) = phase {
+        item["phase"] = json!(phase);
+    }
+    item
 }
 
 fn tool_item(block: &Value, cwd: &str) -> Value {

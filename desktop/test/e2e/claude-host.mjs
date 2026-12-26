@@ -273,8 +273,17 @@ try {
   gateway.sendAppServerNotification("turn/started", { threadId: thread.id, turn: { id: "turn-2", status: "inProgress", error: null, items: [] } }, HOST);
   await page.getByTestId("composer-interrupt").waitFor({ timeout: 10_000 });
   writeFileSync(report, "second result");
-  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-2", status: "completed", error: null, items: [] } }, HOST);
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: "turn-2", status: "completed", error: null, items: [
+    { type: "agentMessage", id: "w1", text: "Looking at the report", phase: "commentary" },
+    { type: "commandExecution", id: "w2", command: "cat report.md", cwd: thread.cwd, commandActions: [], status: "completed", aggregatedOutput: "", akraTitle: "Read the report" },
+    { type: "agentMessage", id: "w3", text: "The report is new", phase: "final_answer" },
+  ] } }, HOST);
   await doc.getByText("second result").waitFor({ timeout: 10_000 });
+  const answered = page.locator('[data-turn-id="turn-2"]');
+  check("a finished turn of Claude shows the answer and folds the work", (await answered.innerText()).includes("The report is new") && !(await answered.innerText()).includes("Looking at the report"));
+  await answered.getByTestId("turn-work").click();
+  await answered.getByText("Looking at the report").waitFor({ timeout: 10_000 });
+  await answered.getByTestId("turn-work").click();
   check("a document is read again when the turn of Claude ends", true);
   await page.getByTestId("answer-document-close").click();
   check("the documents panel and its button count the files of Claude", await page.getByTestId("thread-file").count() === 1
