@@ -102,6 +102,7 @@ import type { GatewayRequest } from "./work/notionHub";
 
 import { GitGraphPanel } from "./git/GitGraphPanel";
 import { useClaudeDocuments } from "./work/claudeDocuments";
+import { useWrittenDocuments } from "./work/writtenDocuments";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
 import { Slot } from "./slots";
 
@@ -565,7 +566,8 @@ export function App() {
   const shownStore = view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore;
   /** 파일이 이 PC 에 있는 대화이다. */
   const shownFiles = view !== "remote" || remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined;
-  const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd).length : 0);
+  const written = useWrittenDocuments(shownStore, shownFiles);
+  const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd, written).length : 0);
   const overlay = useUiStore((state) => state.overlay);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
@@ -1691,7 +1693,7 @@ export function App() {
                 <ConversationStoreContext.Provider value={shownStore}>
                   {answerDocument
                     ? <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
-                    : <DocumentsPanel state={shownDocuments} files={shownFiles}
+                    : <DocumentsPanel state={shownDocuments} files={shownFiles} written={written}
                       onLoadOlder={async () => (view === "remote" && remoteHost ? remoteSessions.current.get(remoteHost) : session.current)?.loadOlderTurns()}
                       onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}
                 </ConversationStoreContext.Provider>

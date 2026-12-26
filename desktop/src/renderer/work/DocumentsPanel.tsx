@@ -11,13 +11,13 @@ import { filesByKind, threadFiles } from "./threadFiles";
 import { groupByKind, kindLabel, sourceLabel, type ThreadDocument, type ThreadDocumentsState } from "./threadDocuments";
 
 /** 답이 가리킨 파일이다. `files` 가 없으면 파일이 이 PC 에 없는 대화이다. */
-function ThreadFiles({ files, onLoadOlder }: { files: AnswerFiles | undefined; onLoadOlder(): Promise<unknown> }) {
+function ThreadFiles({ files, written, onLoadOlder }: { files: AnswerFiles | undefined; written: ReadonlyMap<string, string>; onLoadOlder(): Promise<unknown> }) {
   const transcript = useConversationStore((state) => state.transcript);
   const [reading, setReading] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const folder = files && transcript && !isRemoteExecution(transcript.execution) ? transcript.cwd : null;
   const turns = transcript?.turns;
-  const groups = useMemo(() => folder !== null && turns ? filesByKind(threadFiles(turns, folder)) : [], [turns, folder]);
+  const groups = useMemo(() => folder !== null && turns ? filesByKind(threadFiles(turns, folder, written)) : [], [turns, folder, written]);
   if (!files || folder === null) return null;
   const readOlder = () => {
     setReading(true);
@@ -51,9 +51,10 @@ function ThreadFiles({ files, onLoadOlder }: { files: AnswerFiles | undefined; o
   );
 }
 
-export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenChanged }: {
+export function DocumentsPanel({ state, files, written, onLoadOlder, onRefresh, onOpenChanged }: {
   state: ThreadDocumentsState;
   files: AnswerFiles | undefined;
+  written: ReadonlyMap<string, string>;
   onLoadOlder(): Promise<unknown>;
   onRefresh(): void;
   onOpenChanged(document: ThreadDocument): void;
@@ -71,7 +72,7 @@ export function DocumentsPanel({ state, files, onLoadOlder, onRefresh, onOpenCha
         </span>
       </div>
       <div className="work-scroll">
-      <ThreadFiles key={threadId} files={files} onLoadOlder={onLoadOlder} />
+      <ThreadFiles key={threadId} files={files} written={written} onLoadOlder={onLoadOlder} />
       {state.phase === "idle" && <p className="muted work-section">{threadId ? "이 대화의 Notion, Jira, GitHub, Linear 문서는 찾지 않습니다." : "스레드를 열면 그 스레드에 나온 문서를 보여 줍니다."}</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="documents-error">
