@@ -110,8 +110,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
         {status === "running" && <span className="spinner" />}
-        {/* 웹 검색과 본 그림처럼 상태가 없는 아이템과 찾은 것이 없는 찾기에는 성공 표시를 하지 않는다. */}
-        {status === "ok" && "status" in step && !detail.note && <span className="badge badge-ok">성공</span>}
+        {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
         {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
