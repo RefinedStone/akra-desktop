@@ -73,12 +73,13 @@ try {
   await picked(app2);
   console.log("PASS a new thread starts in the folder of the open thread");
 
-  // 제목이 길면 제목만 줄인다.
+  // 제목이 길면 제목만 줄인다. 단추는 다음 줄로 가지 않는다.
   await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
   const title = page.locator(".top-title");
   await title.getByText("in-beta", { exact: true }).evaluate((element) => { element.textContent = "긴 제목 ".repeat(40); });
   assert.ok(await title.locator("strong").evaluate(cutBy) > 100, "the title is longer than its place");
   assert.equal(Math.max(0, await title.locator(".muted").evaluate(cutBy)), 0, "a long title does not cut the folder name");
+  assert.ok((await page.locator(".top-bar").boundingBox()).height < 50, "a long title does not push the buttons to a second line");
   await title.locator("strong").evaluate((element) => { element.textContent = "in-beta"; });
   await newThreadAfter("in-beta");
   await picked(app2);

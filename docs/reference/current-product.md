@@ -1346,7 +1346,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   while the current value is "미확인", blocks sending until the user selects "넓은 권한 적용 확인".
 - Desktop panel navigation (plan 48): the right-panel header shows the tabs that fit its width. The selected tab
   is always shown, and "+N" opens the other panels in a searchable menu. The top-bar "도구" menu and the tabs use
-  the same groups and order (`panelDefinitions.ts`). The top bar shows the review button, the pinned tools, and
+  the same groups and order (`panelDefinitions.ts`). The top bar shortens the thread
+  title, the folder, and the branch before its buttons go to a second line. It shows the review button, the pinned tools, and
   the tools with something to report (documents, tech blog). The command palette opens every panel that is
   available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
   "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.

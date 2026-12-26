@@ -364,7 +364,7 @@ function ThreadForkButton({ onFork, testId }: { onFork(): Promise<void>; testId:
   return (
     <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`채팅 브랜치. ${FORK_HINT}`} data-testid={testId}>
       <Icon name="branch" size={12} />
-      {forking ? "분기하는 중…" : "채팅 브랜치"}
+      {forking ? "분기하는 중…" : <span className="bar-label">채팅 브랜치</span>}
     </button>
   );
 }
@@ -499,7 +499,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
       <ToolMenu tools={tools} name="도구" testId="tools-more" className="chip-button" label={<><Icon name="grid" size={14} />도구</>} top={{ visible, pinned }} />
       </Slot>
       <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
-        <Icon name="terminal" size={14} /><span className="terminal-label">터미널</span>
+        <Icon name="terminal" size={14} /><span className="bar-label">터미널</span>
       </button>
     </header>
   );
