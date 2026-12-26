@@ -161,6 +161,20 @@ test("켠 Claude Code 의 대화도 할 일이고, 끄면 세지 않는다", asy
   ui.shown = [];
 });
 
+test("켠 Claude Code 를 읽지 못했으면 할 일이 없다고 하지 않는다", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  stop = observeFleet(request as never);
+  await settle();
+  const claude = remoteHostStore(CLAUDE_HOST);
+  claude.setState({ folders: [], pendingApprovals: [], terminals: null });
+  expect(currentFleet().complete).toBe(true);
+  ui.shown = [CLAUDE_HOST];
+  expect(currentFleet().complete).toBe(false);
+  claude.setState({ terminals: {} });
+  expect(currentFleet().complete).toBe(true);
+  ui.shown = [];
+});
+
 test("새 폴더만 더 읽고, 연결이 끊기면 늦은 답을 버린다", async () => {
   stop = observeFleet(request as never);
   await settle();

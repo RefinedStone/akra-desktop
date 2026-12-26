@@ -193,7 +193,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const follows = (mark: "running" | "unread") => fleetFollows(threads.folders, threads.marks, mark).filter((thread) => repo === null || thread.cwd === repo);
   const known = new Set(repositories.map((each) => each.kernel)).size;
   // 읽지 못했거나 아직 읽지 않은 저장소가 있으면 할 일이 없다고 말하지 않는다.
-  const complete = connected && items !== null && background.every((path) => reads.get(path)) && !reading;
+  const complete = connected && !threads.claudeUnknown && items !== null && background.every((path) => reads.get(path)) && !reading;
   const summary = open.length > 0 ? `할 일 ${open.length}개` : complete ? "지금 할 일이 없습니다" : known > 0 ? "확인한 저장소에는 할 일이 없습니다" : "할 일을 아직 모릅니다";
 
   return (
@@ -213,6 +213,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
         {items === null && <p className="fleet-unknown" role="status" data-testid="fleet-current"><Icon name="alert" size={14} /><span>{
           kernel.phase === "idle" ? "연결된 저장소 커널이 없습니다." : kernel.phase === "failed" ? "저장소 커널 연결이 끊겼습니다. 현재 항목은 알 수 없습니다."
             : `${workspace ? folderName(workspace) + " 의 " : ""}확인 항목을 아직 읽지 못했습니다.`}</span></p>}
+        {threads.claudeUnknown && <p className="fleet-unknown" role="status" data-testid="fleet-claude"><Icon name="alert" size={14} /><span>Claude Code 의 할 일을 아직 읽지 못했습니다.</span></p>}
         <Unknown paths={unknown} onWorkspace={connect} />
         {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
         <div className="fleet-groups" onMouseEnter={() => setFrozen(open.map((row) => row.demand.key))} onMouseLeave={() => setFrozen(null)}>
