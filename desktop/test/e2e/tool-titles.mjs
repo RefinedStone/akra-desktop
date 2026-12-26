@@ -23,6 +23,7 @@ const items = [
   tool("t1", "cua_repl", "js", { title: "주문 화면을 열고 그림으로 확인", code: "await page.goto('/orders');\nawait shot();" }, [text("주문 12개"), { type: "image", data: PIXEL, mimeType: "image/png" }]),
   tool("t2", "codex_apps", "github.fetch_issue", { number: 42 }, [text("이슈의 글")], { appContext: { connectorId: "c", linkId: null, resourceUri: null, appName: "GitHub", actionName: "fetch_issue" } }),
   tool("t3", "docs", "search", {}, []),
+  { type: "commandExecution", id: "c1", command: "pwsh", cwd: "C:\\work\\orders", processId: null, source: "agent", status: "completed", commandActions: [{ type: "unknown", command: "@'\r\nimport json\r\nprint(json.load(open('orders.json')))\r\n'@ | python -X utf8 -" }], aggregatedOutput: "12", exitCode: 0, durationMs: 1200 },
   tool("t4", "codex_apps", "tunnel_win.write_file", { path: "C:\\work\\orders\\src\\pay.ts", content: "secret body" }, []),
   web("w1", "결제 오류 목록", { type: "search", query: "결제 오류 목록", queries: null }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "오류 코드와 뜻" }, { title: "", url: "https://docs.example.org/pay", snippet: "" }]),
   web("w2", "", { type: "other" }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "Total lines: 9" }]),
@@ -53,6 +54,10 @@ try {
   if (!(await steps.first().isVisible())) await page.getByTestId("item-activity").getByRole("button").first().click();
   await steps.first().waitFor();
   assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue · #42", "docs.search", "tunnel_win.write_file · src/pay.ts", "결제 오류 목록", "결제 오류 안내 · example.com", "결제 오류 안내 · example.com"]);
+  assert.equal(await page.getByTestId("item-command").locator(".step-line code").innerText(), "python · print(json.load(open('orders.json')))", "a script says what it does and not how it was handed over");
+  await page.getByTestId("item-command").locator(".step-line").click();
+  await page.getByTestId("item-command").getByText("'@ | python -X utf8 -").waitFor();
+  await page.getByTestId("item-command").locator(".step-line").click();
   console.log("PASS each tool call says what it did");
 
   await steps.nth(0).locator(".step-line").click();
