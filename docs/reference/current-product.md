@@ -857,7 +857,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - Desktop reads every 5 seconds which conversations are open in a Claude Code of a terminal, and marks them in the list and in
   "이어서 하기": working, waiting for a permission, or waiting for an answer. An open one says above the input that the terminal has
   it, before the user writes: only the terminal can answer, and Desktop can send only after that Claude Code ends. When a turn in
-  a terminal ends, or a new conversation starts there, Desktop reads the list again. The conversation on the screen follows its
+  a terminal ends, or a new conversation starts there, Desktop reads the list again. When a terminal waits one minute for a
+  permission, for an answer, or after a turn of at least one minute, an OS notification says so once; a click opens the
+  conversation in Desktop. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
   is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
   5 seconds.

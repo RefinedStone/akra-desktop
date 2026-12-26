@@ -293,6 +293,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       group: "notify",
       label: "운영체제 알림",
       hint: "턴 완료, 실패, 승인 요청, dot 의 답을 알린다",
+      detail: "터미널에서 연 Claude Code 는 1분 동안 답이 없을 때 한 번 알린다.",
       control: <Segmented value={settings.notifications.mode} options={NOTIFICATION_MODES} onChange={(mode) => updateSettings({ notifications: { mode } })} testId="settings-notify-mode" />,
     },
     {

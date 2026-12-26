@@ -29,10 +29,37 @@ export function terminalStates(response: unknown): Record<string, TerminalState>
   return Object.fromEntries(terminalsIn(response).map((entry) => [entry.threadId, terminalState(entry.status, entry.waitingFor)]));
 }
 
+/** 이만큼 답이 없으면 한 번 알린다. 터미널을 보고 있는 사람은 대개 그 전에 답한다. */
+const WAIT_MS = 60_000;
+/** 이보다 짧은 턴의 끝은 알리지 않는다. 사람이 아직 그 터미널에 있다. */
+const LONG_TURN_MS = 60_000;
+
+export type TerminalWait = "approval" | "question" | "finished";
+
+/** 터미널이 사람을 기다린 지 오래된 때를 찾는다. 같은 기다림은 한 번만 준다. 처음 본 때부터 잰다. */
+export function terminalWaits(): (now: Readonly<Record<string, TerminalState>>, at: number) => [threadId: string, wait: TerminalWait][] {
+  const seen = new Map<string, { state: TerminalState; since: number; turnStart: number | null; told: boolean }>();
+  return (now, at) => {
+    for (const id of seen.keys()) if (!now[id]) seen.delete(id);
+    return Object.entries(now).flatMap(([id, state]) => {
+      const last = seen.get(id);
+      const turnStart = state === "open" || (last && last.state !== "open") ? last?.turnStart ?? null : at;
+      const current = last?.state === state ? last : { state, since: at, turnStart, told: false };
+      seen.set(id, current);
+      if (current.told || state === "running" || at - current.since < WAIT_MS) return [];
+      if (state === "open" && (current.turnStart === null || current.since - current.turnStart < LONG_TURN_MS)) return [];
+      current.told = true;
+      return [[id, state === "open" ? "finished" : state] satisfies [string, TerminalWait]];
+    });
+  };
+}
+
 /** 끄는 함수를 돌려준다. */
-export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<DesktopSession, "readLoaded" | "readNewTurns" | "reloadThreads"> | undefined): () => void {
+export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<DesktopSession, "readLoaded" | "readNewTurns" | "reloadThreads"> | undefined,
+  tell: (threadId: string, wait: TerminalWait) => void): () => void {
   let stopped = false;
   const asked = new Set<string>();
+  const waits = terminalWaits();
   /** 앞서 읽은 답이다. 5초 안에 끝난 턴은 상태가 같고, 기록이 바뀐 때(`recordedAtMs`)만 다르다. */
   let before: Record<string, string> | null = null;
   const read = async () => {
@@ -47,6 +74,7 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (open && said[open] !== known[open]) await session()?.readNewTurns();
     if (stopped) return;
     if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
+    for (const [id, wait] of waits(now, performance.now())) tell(id, wait);
     const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
     const started = terminals.filter((entry) => typeof entry.recordedAtMs === "number").map((entry) => entry.threadId).filter((id) => !listed.has(id) && !asked.has(id));
