@@ -98,6 +98,8 @@ describe("branch summary in a real repository", () => {
     expect(diff.text).toContain("+++ b/c.txt");
     expect(diff.text).not.toContain("b.txt");
     await expect(readCommitDiff(root, "HEAD")).rejects.toThrow();
+    expect((await readCommitDiff(root, summary.commits[0]!.sha.slice(0, 7))).text).toBe(diff.text);
+    await expect(readCommitDiff(root, "1234567")).rejects.toThrow("이 저장소에 없는 커밋입니다.");
     await expect(readCommitDiff(root, "--output=x")).rejects.toThrow();
   });
 

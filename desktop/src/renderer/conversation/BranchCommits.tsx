@@ -1,6 +1,6 @@
 // 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 이다 (R10). `변경` 패널의 작업 트리 목록 아래에 있다.
 // 커밋의 변경은 펼칠 때 하나씩 읽는다.
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import type { AkraBridge, GitActionResult, GitBranchSummary, GitChecksState, GitCommit, GitPublishResult, GitPullRequest } from "../../shared/bridge";
 import { Icon } from "../design/icons";
@@ -166,7 +166,8 @@ function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullReque
   );
 }
 
-function CommitRow({ cwd, commit, git }: { cwd: string; commit: GitCommit; git: CommitReader }) {
+/** 커밋 한 줄이다. 펼칠 때 변경을 읽는다. `meta` 는 줄의 끝에 쓰는 글이다. */
+export function CommitRow({ cwd, commit, git, meta }: { cwd: string; commit: Pick<GitCommit, "sha" | "shortSha" | "subject">; git: CommitReader; meta: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<CommitState>({ phase: "loading" });
   const files = useMemo(() => (state.phase === "loaded" ? parseGitDiff(state.text) : []), [state]);
@@ -186,11 +187,8 @@ function CommitRow({ cwd, commit, git }: { cwd: string; commit: GitCommit; git: 
     <details className="diff-file" data-testid="branch-commit" open={open} onToggle={(event) => toggle(event.currentTarget.open)}>
       <summary>
         <code>{commit.shortSha}</code>
-        <span className="commit-subject">{commit.subject}</span>
-        {commit.pushed === false && <span className="badge badge-warn">push 전</span>}
-        <span className="muted commit-meta">
-          {commit.author} · {relativeAge(commit.committedAt, Date.now())}
-        </span>
+        <span className="commit-subject" title={commit.subject}>{commit.subject}</span>
+        {meta}
       </summary>
       {open && state.phase === "loading" && <div className="muted diff-hint">읽는 중…</div>}
       {open && state.phase === "failed" && <div className="error diff-hint">{state.message}</div>}
@@ -259,7 +257,10 @@ export function BranchCommits({
       {summary.commits.length > 0 && (
         <div className="working-tree-files diff-file-list">
           {summary.commits.map((commit) => (
-            <CommitRow key={commit.sha} cwd={cwd} commit={commit} git={git} />
+            <CommitRow key={commit.sha} cwd={cwd} commit={commit} git={git} meta={<>
+              {commit.pushed === false && <span className="badge badge-warn">push 전</span>}
+              <span className="muted commit-meta">{commit.author} · {relativeAge(commit.committedAt, Date.now())}</span>
+            </>} />
           ))}
         </div>
       )}

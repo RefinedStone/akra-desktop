@@ -250,6 +250,7 @@ export async function readCommitDiff(cwdInput: unknown, sha: unknown): Promise<G
   }
   const output = await runGit(cwd, ["show", "--format=", "--first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", `${sha}^{commit}`, "--"], COMMIT_DIFF_LIMIT);
   if (output.code !== 0) {
+    if (/unknown revision|bad revision|bad object/.test(output.stderr)) throw new Error("이 저장소에 없는 커밋입니다. 다른 저장소의 커밋이거나 지운 커밋입니다.");
     throw new Error(failureMessage(output, "git show 가 실패했습니다."));
   }
   return { text: output.stdout, truncated: output.truncated };

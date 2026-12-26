@@ -1282,6 +1282,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the conversation sideways. Korean text breaks between words in the whole app; only a word longer than its line is cut.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
   lines. A click opens the file at the line. Codex rewrites `MEMORY.md`, so the lines of an old answer can have moved.
+  A turn whose commands made commits shows a card with those commits: the short id, the subject, and the line counts from the output of
+  `git commit`. An opened row reads the changes of the commit from the repository of the conversation. The card of changed files knows only
+  the edits that Codex made with its patch tool, and the commits also hold the files that commands changed.
   While a turn runs, its last group of steps shows the last three steps, and it stays open between two steps. A group shows all its
   steps after a click on its line or in the detailed view; until then it shows only steps that run, that failed, or that the person opened or
   focused.
