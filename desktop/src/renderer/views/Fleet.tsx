@@ -17,7 +17,7 @@ import { goalStatus, progress, type Goal } from "../session/goalControl";
 import { useGoalFeed } from "../session/goalFeed";
 import { toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
-import { useThreadMarks } from "../sidebar/threadMarks";
+import { isClaudeThread, usePcThreads } from "../sidebar/pcThreads";
 import { folderName, inOrder, relativeAge, type ListedThread } from "../sidebar/threadStatus";
 import { FleetApproval, FleetFailure, useFailureReader, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
@@ -52,18 +52,21 @@ function words(demand: FleetDemand): { title: string; text: string } {
   switch (demand.kind) {
     case "item": return { title: demand.item.summary, text: attentionCauseText(demand.item.cause) };
     case "approval": return { title: demand.thread.title, text: APPROVAL_TITLE[demand.approval.kind] };
-    case "question": return { title: demand.thread.title, text: "대화가 답을 기다립니다." };
+    case "question": return { title: demand.thread.title, text: demand.terminal ? `터미널에서 ${demand.terminal === "approval" ? "승인" : "답변"} 대기` : "대화가 답을 기다립니다." };
     case "failure": return { title: demand.thread.title, text: attentionCauseText("turn_failed") };
     case "goal": return { title: demand.goal.goal, text: `${goalStatus(demand.goal)} · ${progress(demand.goal).percent}%` };
   }
 }
+
+/** 같은 폴더에서 두 앱이 일할 수 있다. */
+const place = (cwd: string, threadId: string | undefined) => threadId && isClaudeThread(threadId) ? `${folderName(cwd)} · Claude` : folderName(cwd);
 
 /** 저장소, 대화, 지난 시간이다. 커널이 시각을 주지 않은 것에는 적지 않는다. */
 function where(demand: FleetDemand, title: string): string[] {
   if (demand.kind === "goal") return [demand.goal.host];
   const at = demand.kind === "item" ? Date.parse(demand.item.updated_at ?? "") / 1000 : demand.thread.updatedAt;
   const age = relativeAge(at, Date.now());
-  return [folderName(demand.workspace), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
+  return [place(demand.workspace, demand.thread?.id), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
 }
 
 function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }: {
@@ -113,7 +116,7 @@ function Follows({ title, mark, threads, onOpenThread }: { title: string; mark: 
     <ul className="fleet-follows">{threads.slice(0, FOLLOW_LIMIT).map((thread) => <li key={thread.id}>
       <StatusMark mark={mark} />
       <button type="button" className="fleet-title" onClick={() => onOpenThread(thread.id)}>{thread.title}</button>
-      <span className="muted">{folderName(thread.cwd)} · {relativeAge(thread.updatedAt, Date.now())}</span>
+      <span className="muted">{place(thread.cwd, thread.id)} · {relativeAge(thread.updatedAt, Date.now())}</span>
     </li>)}</ul>
   </section>;
 }
@@ -134,7 +137,7 @@ function Unknown({ paths, onWorkspace }: { paths: readonly string[]; onWorkspace
 
 export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }: FleetProps) {
   const folders = useDesktopStore((state) => state.folders);
-  const marks = useThreadMarks();
+  const threads = usePcThreads();
   const kernel = useDesktopStore((state) => state.kernel);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const items = kernel.phase === "attached" && kernel.workspace === workspace ? kernel.attentionItems : null;
@@ -187,7 +190,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   };
   const draw = (row: FleetRow) =>
     <DemandRow key={row.demand.key} row={row} attached={row.demand.workspace === workspace} save={save} actions={actions} />;
-  const follows = (mark: "running" | "unread") => fleetFollows(folders, marks, mark).filter((thread) => repo === null || thread.cwd === repo);
+  const follows = (mark: "running" | "unread") => fleetFollows(threads.folders, threads.marks, mark).filter((thread) => repo === null || thread.cwd === repo);
   const known = new Set(repositories.map((each) => each.kernel)).size;
   // 읽지 못했거나 아직 읽지 않은 저장소가 있으면 할 일이 없다고 말하지 않는다.
   const complete = connected && items !== null && background.every((path) => reads.get(path)) && !reading;

@@ -9,8 +9,8 @@ import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
 import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
-import { groupThreadsByCwd } from "../session/desktopSession";
-import { useDesktopStore } from "../session/desktopStore";
+import { CLAUDE_HOST, groupThreadsByCwd } from "../session/desktopSession";
+import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
@@ -43,9 +43,10 @@ const PALETTE_THREADS = 6;
 export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): Partial<Record<CommandId, () => void>> {
   return {
     "next-attention": () => {
-      const view = useUiStore.getState().view;
-      const threadId = useDesktopStore.getState().openThreadId;
-      const here: AttentionPlace | null = view === "fleet" ? { view } : view === "thread" && threadId ? { view, threadId } : null;
+      const { view, remoteHost } = useUiStore.getState();
+      const claude = view === "remote" && remoteHost === CLAUDE_HOST;
+      const threadId = (claude ? remoteHostStore(CLAUDE_HOST) : useDesktopStore).getState().openThreadId;
+      const here: AttentionPlace | null = view === "fleet" ? { view } : (view === "thread" || claude) && threadId ? { view: "thread", threadId } : null;
       const { rows, complete } = currentFleet();
       const next = nextAttentionPlace(rows, here);
       if (!next || JSON.stringify(next) === JSON.stringify(here)) {
