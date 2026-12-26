@@ -57,6 +57,7 @@ export const BRIDGE_KINDS = {
   gitFileDiff: "call",
   gitChangedText: "call",
   gitPictures: "call",
+  gitCommitPictures: "call",
   gitDiffContext: "call",
   gitFileAction: "call",
   gitHunks: "call",

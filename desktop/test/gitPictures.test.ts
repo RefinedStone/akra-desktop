@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import { readGitFileDiff } from "../src/main/gitFileDiff";
-import { readGitPictures } from "../src/main/gitPictures";
+import { readCommitPictures, readGitPictures } from "../src/main/gitPictures";
 import type { GitDiffSource } from "../src/shared/bridge";
 
 const folders: string[] = [];
@@ -51,6 +51,23 @@ it("reads the picture of each side of a comparison", async () => {
   expect(await pictures("새 이름.png")).toEqual({ before: url("old name.png 1"), after: url("moved") });
   expect(await pictures("새 이름.png", "index_worktree")).toEqual({ before: url("old name.png 1"), after: url("moved") });
   expect(await pictures("large.png")).toEqual({ before: unreadable, after: unreadable });
+});
+
+it("reads the pictures that a commit changed", async () => {
+  const { root, git, write } = repository();
+  const head = () => git("rev-parse", "HEAD").toString().trim();
+  write("old name.png", png("1"));
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  const first = head();
+  git("mv", "old name.png", "새 이름.png");
+  write("새 이름.png", png("2"));
+  git("commit", "-q", "-a", "-m", "second");
+  write("새 이름.png", png("not committed"));
+  expect(await readCommitPictures(root, first, null, "old name.png")).toEqual({ before: absent, after: url("1") });
+  expect(await readCommitPictures(root, head(), "old name.png", "새 이름.png")).toEqual({ before: url("1"), after: url("2") });
+  await expect(readCommitPictures(root, "--output=x", null, "a.png")).rejects.toThrow();
+  await expect(readCommitPictures(root, first, null, "../a.png")).rejects.toThrow();
 });
 
 it("keeps a staged deletion apart from a new picture at the same path", async () => {

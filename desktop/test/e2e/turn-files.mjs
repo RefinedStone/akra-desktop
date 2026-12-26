@@ -25,7 +25,8 @@ execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@exam
 await writeFile(join(other, "src/total.ts"), "");
 const commit = async (number) => {
   await writeFile(join(folder, "total.ts"), `line ${number}\n`);
-  execFileSync("git", ["-C", folder, "add", "total.ts"], { windowsHide: true });
+  if (number === 2) await writeFile(join(folder, "shot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  execFileSync("git", ["-C", folder, "add", "."], { windowsHide: true });
   return execFileSync("git", ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", `fix: ${number}번째로 합계를 고친다. ${"긴 제목 ".repeat(number === 1 ? 30 : 0)}`], { windowsHide: true, encoding: "utf8" });
 };
 let commits = "";
@@ -103,6 +104,9 @@ try {
   await made.getByTestId("branch-commit").nth(1).locator("summary").first().click();
   const change = made.getByTestId("branch-commit").nth(1).getByTestId("diff-file");
   await change.filter({ hasText: "total.ts" }).waitFor();
+  // 커밋에 있는 그림도 보인다.
+  await change.filter({ hasText: "shot.png" }).locator("summary").click();
+  await change.getByTestId("changed-pictures").getByText("새 그림 · 1×1").waitFor();
   await made.getByTestId("branch-commit").nth(7).locator("summary").first().click();
   await made.getByText("이 저장소에 없는 커밋입니다.").waitFor();
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
