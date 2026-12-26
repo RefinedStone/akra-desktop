@@ -87,6 +87,16 @@ try {
   assert.equal(await page.getByText("person@example.com").count(), 0);
   console.log("PASS the person logs in through the browser and sees the result");
 
+  // 아직 맡긴 일이 없으면 현황판은 커널이 아니라 무엇이 모이는지 말한다.
+  await page.getByRole("button", { name: "현황판", exact: true }).click();
+  const fleet = page.getByTestId("fleet");
+  await fleet.getByText("아직 맡긴 일이 없습니다").waitFor();
+  assert.equal(await fleet.getByText(/커널|저장소/).count(), 0);
+  await shot("fleet");
+  await fleet.getByRole("button", { name: "새 스레드" }).click();
+  await page.getByTestId("start-checks").waitFor();
+  console.log("PASS the empty board says what it is for");
+
   await page.getByTestId("start-folder-action").click();
   await page.getByTestId("start-checks").waitFor({ state: "detached" });
   assert.equal(await page.getByTestId("composer-input").isEnabled(), true);
