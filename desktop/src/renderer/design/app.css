@@ -2061,6 +2061,17 @@ a {
   border: 1px solid var(--line-strong);
 }
 
+/* Esc 를 한 번 눌렀다. 한 번 더 누르면 멈춘다. */
+.round-button.stop.armed {
+  width: auto;
+  gap: var(--space-1-half);
+  padding-inline: var(--space-2-half);
+  border-radius: var(--radius-m);
+  border-color: var(--bad);
+  color: var(--bad);
+  white-space: nowrap;
+}
+
 .stop-square {
   width: 10px;
   height: 10px;
