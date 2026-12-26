@@ -3750,6 +3750,12 @@ p.fleet-unknown,
 }
 
 /* 알림 아래의 단추는 그대로 누를 수 있다. 닫기 단추만 누름을 받는다. */
+.toast .button {
+  flex: none;
+  margin: calc(var(--space-1) * -1) 0;
+  pointer-events: auto;
+}
+
 .toast .icon-button {
   width: 24px;
   height: 24px;

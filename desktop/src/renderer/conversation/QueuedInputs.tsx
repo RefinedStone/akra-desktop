@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { Icon } from "../design/icons";
-import type { NextTurnQueue } from "../session/nextTurnQueue";
+import type { NextTurnQueue, QueuedInput } from "../session/nextTurnQueue";
+import { toast } from "../session/uiStore";
 
 export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queue: NextTurnQueue; threadId: string; scope: string; resume: () => void;
   rewrite?: ((text: string, images: readonly string[]) => boolean) | undefined }) {
@@ -12,6 +13,14 @@ export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queu
   const run = (action: () => void) => {
     setError(null);
     try { action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+  /** 파일을 붙인 예약은 초안이 남으므로 되돌릴 것이 없다. */
+  const remove = (item: QueuedInput) => {
+    const index = state.items.indexOf(item);
+    queue.remove(threadId, item.id);
+    if (!item.attachment) toast("예약한 글을 지웠습니다.", () => {
+      if (!queue.restore(threadId, item, index)) toast(`연결이 바뀌어 되돌리지 못했습니다. 지운 글: ${item.text}`);
+    });
   };
   return <section className="queued-inputs" aria-label="다음 턴 예약" data-testid="queued-inputs">
     <div><strong>다음 턴 예약 {visible.length}</strong> <span className="muted">이 창을 닫으면 지워집니다.{visible.some(item => item.attachment) && " 파일을 붙인 초안은 남습니다."}</span></div>
@@ -37,7 +46,7 @@ export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queu
           onClick={() => { if (rewrite(item.text, item.images)) queue.remove(threadId, item.id); }}>입력 다시 쓰기</button>}
         {item.state === "unknown"
           ? <button type="button" className="button" onClick={() => queue.remove(threadId, item.id)}>기록 확인 후 목록에서 지우기</button>
-          : <button type="button" className="icon-button" title={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} aria-label={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} disabled={item.state === "sending"} onClick={() => queue.remove(threadId, item.id)}><Icon name="close" size={14} /></button>}
+          : <button type="button" className="icon-button" title={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} aria-label={item.attachment ? "예약 취소 (초안 유지)" : "삭제"} disabled={item.state === "sending"} onClick={() => remove(item)}><Icon name="close" size={14} /></button>}
       </>}
     </li>)}</ol>
   </section>;

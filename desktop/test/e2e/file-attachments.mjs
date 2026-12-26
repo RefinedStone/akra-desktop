@@ -123,6 +123,14 @@ try {
       await attachRange(page, "sample.txt", 3, 3);
       await cards.filter({ hasText: "sample.txt:3–3" }).getByRole("button", { name: "첨부 삭제" }).click();
       assert.equal(await cards.filter({ hasText: "sample.txt:3–3" }).count(), 0);
+      // 잘못 지운 첨부는 쓴 피드백과 자리가 그대로 돌아온다.
+      const order = await cards.locator(".file-attachment-name").allInnerTexts();
+      await page.getByTitle("알림 닫기").last().click();
+      await cards.filter({ hasText: newPath }).getByRole("button", { name: "첨부 삭제" }).click();
+      await page.getByTestId("toast-undo").last().click();
+      await cards.filter({ hasText: newPath }).waitFor();
+      assert.deepEqual(await cards.locator(".file-attachment-name").allInnerTexts(), order);
+      assert.equal(await cards.filter({ hasText: newPath }).getByLabel("피드백 수정").inputValue(), "check replacement");
     });
     const otherEndpoint = uniqueTestEndpoint();
     const other = await startFakeGateway(otherEndpoint, recordings);

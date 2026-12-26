@@ -13,7 +13,7 @@ export interface QueuedAttachment {
   scope: string;
   prepare(signal: AbortSignal): Promise<PreparedAttachment>;
 }
-interface QueuedInput {
+export interface QueuedInput {
   id: string;
   text: string;
   /** Data URLs, sent with the text. */
@@ -112,6 +112,17 @@ export class NextTurnQueue {
     }
     this.set(threadId, { ...state, items: state.items.filter((item) => item.id !== id) });
     if (active?.id === id) void this.drain(threadId);
+  }
+
+  /** 지운 예약을 제자리에 돌려놓는다. 그사이에 턴이 끝났으면 바로 보내지 않고 사람이 계속하기를 기다린다. 끝난 연결의 목록이면 false 이다. */
+  restore(threadId: string, item: QueuedInput, index: number): boolean {
+    if (this.disposed) return false;
+    const state = this.snapshot(threadId);
+    // 보내는 중이거나 결과를 모르는 항목의 앞에는 넣지 않는다.
+    const at = Math.max(index, state.items.findLastIndex(({ state }) => state !== "queued") + 1);
+    this.set(threadId, { ...state, items: state.items.toSpliced(at, 0, item),
+      paused: state.paused ?? (state.waitingTurnId ? null : "되돌린 예약입니다. 보내려면 계속하세요.") });
+    return true;
   }
 
   move(threadId: string, id: string, direction: -1 | 1): void {

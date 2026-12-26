@@ -10,7 +10,7 @@ import { Icon } from "../design/icons";
 import { ConversationStoreContext, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
@@ -715,11 +715,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           )}
           {attachments.length > 0 && (
             <ul className="attachments" data-testid="attachments">
-              {attachments.map((image) => (
+              {attachments.map((image, index) => (
                 <li key={image.id} className="attachment">
                   <img src={image.url} alt={image.name} />
                   <button type="button" className="icon-button" title={`${image.name} 빼기`} aria-label={`${image.name} 빼기`}
-                    onClick={() => changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id))} data-testid="attachment-remove">
+                    onClick={() => {
+                      changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id));
+                      toast("이미지를 뺐습니다.", () => changeImages(legacyKey, (current) => current.toSpliced(index, 0, image)));
+                    }} data-testid="attachment-remove">
                     <Icon name="close" size={12} />
                   </button>
                 </li>

@@ -202,6 +202,11 @@ try {
   assert.equal(await request.count(), 0, "only the editor is shown while editing");
   await panel.getByRole("button",{name:"취소"}).click();
   assert.equal(await request.inputValue(), "도입부에 문제 상황을 먼저");
+  // 글에서 나갔다가 와도 남는다.
+  await panel.getByRole("button",{name:"← 글 목록"}).click();
+  await panel.locator("li button").filter({hasText:"리뷰를 글로 옮기기"}).first().click();
+  await panel.getByRole("button",{name:"다시 쓰기…"}).click();
+  assert.equal(await request.inputValue(), "도입부에 문제 상황을 먼저", "the request survives leaving the article");
   await panel.getByRole("button",{name:"직접 고치기"}).click();
   await editor.fill("# 사람이 고친 글");
   let releaseSave;

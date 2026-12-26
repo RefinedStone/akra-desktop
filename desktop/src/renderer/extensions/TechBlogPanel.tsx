@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Markdown } from "../conversation/Markdown";
 import { onBlogFocus, setViewingBlogArticle, takeBlogFocus } from "./blogFocus";
 import { copyText } from "../conversation/copyText";
-import { formDraft, setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
+import { formDraft, setDraft, setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { relativeAge } from "../sidebar/threadStatus";
 import type { ExtensionCall } from "./repositoryExtensions";
 import { type Article, type Finding, JOBS, jobArticle, type Receipt, STAGES, stateLabel, type State, type Summary, type Targets, taskMarks, taskStages } from "./techBlogStages";
@@ -253,7 +253,10 @@ function FindingItem({ finding, article }: { finding: Finding; article: Article 
 function Result({ article, back, working, act, workspace, hidden, onEdit, children }: ViewProps & { workspace: string | null; hidden: boolean; onEdit(): void }) {
   const [raw, setRaw] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [request, setRequest] = useState("");
+  // 패널을 닫아도 쓰던 요청이 남는다.
+  const requestKey = `blog-request:${article.id}`;
+  const request = useUiStore((state) => state.drafts[requestKey] ?? "");
+  const setRequest = (text: string) => setDraft(requestKey, text);
   if (hidden) return null;
   const findings = article.review?.findings ?? [];
   const used = article.evidence?.commits ?? [];
