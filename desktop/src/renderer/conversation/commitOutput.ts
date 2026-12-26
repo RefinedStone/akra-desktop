@@ -17,15 +17,16 @@ function commitsOf(item: Extract<ThreadItem, { type: "commandExecution" }>): Tur
   return commits;
 }
 
-/** 턴의 명령이 만든 커밋이다. 파일 변경 아이템은 `apply_patch` 로 고친 것만 있어서, 명령으로 고친 파일은 커밋에만 보인다. */
+/**
+ * 턴의 명령이 만든 커밋이다. 파일 변경 아이템은 `apply_patch` 로 고친 것만 있어서, 명령으로 고친 파일은 커밋에만 보인다.
+ * 지난 출력을 읽은 명령은 커밋을 만들지 않았다. 그래서 `git … commit` 을 실행한 명령만 읽는다.
+ * shortcut: `--amend` 의 앞뒤 커밋이 모두 남는다. 출력만으로는 어느 저장소의 커밋을 고쳤는지 알 수 없다.
+ */
 export function turnCommits(items: readonly ThreadItem[]): TurnCommit[] {
-  const commits: TurnCommit[] = [];
+  const commits = new Map<string, TurnCommit>();
   for (const item of items) {
-    if (item.type !== "commandExecution" || item.status === "inProgress") continue;
-    const made = commitsOf(item);
-    // 고쳐 쓴 커밋은 앞의 커밋을 대신한다.
-    if (made.length > 0 && /\scommit\b[^\n;|]*\s--amend\b/.test(item.command) && commits.at(-1)?.branch === made[0]!.branch) commits.pop();
-    commits.push(...made);
+    if (item.type !== "commandExecution" || item.status === "inProgress" || !/\bgit\b[\s\S]*\bcommit\b/.test(item.command)) continue;
+    for (const commit of commitsOf(item)) commits.set(commit.sha.slice(0, 7), commit);
   }
-  return commits;
+  return [...commits.values()];
 }
