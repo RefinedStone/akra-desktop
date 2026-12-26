@@ -32,7 +32,7 @@ import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
-import { answersWithDecision, type ApprovalDecision, approvalKey, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { answerKey, answersWithDecision, type ApprovalDecision, approvalKey, keptAnswers, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
 import { failedTurnDetails, type AttentionFailure } from "../conversation/attentionFailure";
 import { notedQuestions } from "../conversation/asyncQuestions";
 import { FrameBatcher, type FrameScheduler } from "../conversation/frameBatcher";
@@ -1346,6 +1346,7 @@ export class DesktopSession {
     const pending = this.approvalAnswers.get(key);
     this.approvalAnswers.delete(key);
     this.store.removeApproval(requestId);
+    if (pending) keptAnswers.delete(answerKey(pending.approval));
     pending?.answer(NO_RESPONSE);
   }
 
@@ -1361,6 +1362,7 @@ export class DesktopSession {
       pending.answer(NO_RESPONSE);
     }
     this.approvalAnswers.clear();
+    keptAnswers.clear();
     this.store.clearApprovals();
   }
 
