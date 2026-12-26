@@ -33,7 +33,7 @@ import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AsyncQuestionCards } from "./conversation/AsyncQuestionCards";
 import { ThreadNotices } from "./conversation/ThreadNotices";
 import { AreaBoundary } from "./views/AreaBoundary";
-import { addToDraft } from "./conversation/addToDraft";
+import { addToDraft, moveDraft } from "./conversation/addToDraft";
 import { appendDraftQuote, appendQuote, appendTerminalOutput, appendText } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
 import { currentFileTarget } from "./conversation/attachmentSource";
@@ -69,7 +69,7 @@ import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, use
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
@@ -868,16 +868,19 @@ export function App() {
     setChatStart(null);
     visit({ view: "remote", host, threadId });
   }
-  const startRemoteThread = useCallback(async (host: string, toolHost?: string | null) => {
+  const startRemoteThread = useCallback(async (host: string, toolHost?: string | null, folder?: string) => {
     const current = remoteSessions.current.get(host);
     if (!current || !useUiStore.getState().remoteWriteHosts.includes(host)) return;
     try {
-      const cwd = host === CLAUDE_HOST ? await claudeFolder() : null;
+      const cwd = host === CLAUDE_HOST ? folder ?? await claudeFolder() : null;
       if (host === CLAUDE_HOST && !cwd) return;
       const revision = useUiStore.getState().navigationRevision;
       const stayed = () => useUiStore.getState().navigationRevision === revision;
       const threadId = await current.startThread(cwd, undefined, toolHost, stayed);
-      if (stayed()) visit({ view: "remote", host, threadId });
+      if (!stayed()) return;
+      visit({ view: "remote", host, threadId });
+      // 새 스레드 화면에서 쓰던 글은 그 화면에서 시작한 대화로 간다.
+      if (folder) moveDraft(HOME_DRAFT, remoteComposerKey(remoteHostStore(host).getState().connection?.endpoint ?? "", host, threadId));
     } catch (error) {
       toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
     }
@@ -979,9 +982,11 @@ export function App() {
     else openThread(threadId);
   }, [openRemoteThread, openThread]);
 
+  const claudeWritable = useUiStore((state) => state.remoteWriteHosts.includes(CLAUDE_HOST)) && claudeConnected;
   const claudeSearch = useMemo<ClaudeSearch | null>(() => claudeConnected ? {
     search: async (term) => await remoteSessions.current.get(CLAUDE_HOST)?.searchThreads(term) ?? [], open: (threadId) => openRemoteThread(CLAUDE_HOST, threadId),
-  } : null, [claudeConnected, openRemoteThread]);
+    start: claudeWritable ? () => void startRemoteThread(CLAUDE_HOST) : undefined,
+  } : null, [claudeConnected, claudeWritable, openRemoteThread, startRemoteThread]);
 
   const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
     // 요청을 보인 세션만 받는다. 다른 세션은 그 요청을 모른다.
@@ -1517,7 +1522,7 @@ export function App() {
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             <Slot name="main">
-            {view === "home" && <Home tree={tree} startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
+            {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;

@@ -4,6 +4,7 @@ import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsClaude } from "../session/localConversation";
 import { HOME_DRAFT, setDraft, useUiStore } from "../session/uiStore";
 import { remoteComposerKey } from "./composerAction";
+import { changeImages, useImageDrafts } from "./imageAttachments";
 import { threadDraftKey } from "./threadDraftKey";
 
 /**
@@ -16,6 +17,15 @@ export function focusComposer(isCurrent: () => boolean = () => true): void {
   requestAnimationFrame(() => {
     if (isCurrent()) document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus();
   });
+}
+
+/** 쓰던 글과 이미지를 다른 앱의 새 대화로 옮긴다. 두 입력창 모두 글과 이미지만 담는다. */
+export function moveDraft(from: string, to: string): void {
+  const images = useImageDrafts.getState().images[from] ?? [];
+  setDraft(to, useUiStore.getState().drafts[from] ?? "");
+  changeImages(to, () => images);
+  setDraft(from, "");
+  changeImages(from, () => []);
 }
 
 /** 붙인 뒤에 입력창으로 간다. 새 스레드 화면이면 그 초안에 붙인다. 열린 대화가 없으면 아무것도 하지 않는다. */

@@ -105,7 +105,7 @@ const SEARCH_MIN_LENGTH = 2;
 const SEARCH_DELAY_MS = 250;
 
 /** 켜 둔 Claude Code 의 대화이다. */
-export interface ClaudeSearch { search(term: string): Promise<ThreadSearchResult[]>; open(threadId: string): void }
+export interface ClaudeSearch { search(term: string): Promise<ThreadSearchResult[]>; open(threadId: string): void; /** 보기만 하는 연결에는 없다. */ start?: (() => void) | undefined }
 /** `claude` 가 null 이면 Codex 의 대화이다. */
 type Hit = ThreadSearchResult & { claude: ClaudeSearch | null };
 type SearchText = (term: string) => Promise<ThreadSearchResult[]>;
@@ -198,7 +198,9 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   const term = query.trim();
   const { searching, hits, missed } = useConversationSearch(term, clientVersion, claude);
   const named = useMemo(() => {
+    const start = claude?.start;
     const chat: PaletteEntry[] = [
+      ...(start ? [{ id: "claude-new", icon: "message", label: "Claude로 대화", hint: "새 대화", run: start } satisfies PaletteEntry] : []),
       { id: "chatgpt-new", icon: "message", label: "ChatGPT로 대화", hint: "새 대화", run: () => startChat("chat") },
       { id: "chatgpt-goal", icon: "stack", label: "목표 시작 · ChatGPT", hint: "새 목표", run: () => startChat("goal") },
     ];
@@ -210,7 +212,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
     return [...commands, ...threads]
       .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
-  }, [threads, first, query, onOpenThread, startChat, panels]);
+  }, [threads, first, query, onOpenThread, startChat, panels, claude]);
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
   // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
