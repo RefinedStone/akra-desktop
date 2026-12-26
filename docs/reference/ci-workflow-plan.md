@@ -47,6 +47,7 @@ matrix의 모든 인수 조건을 통과했다는 뜻은 아니다.
 #2906의 [Windows/POSIX 로컬 선택 실행 증거](../validation/ci-local-cargo-2906-receipt.md)는
 독립 fixture에서 확인했다. [#2911의 같은 트리 대조](../validation/ci-paired-trees-2911.md)는
 실제 Linux 선택 시험의 포함 관계를 확인했지만 통제된 성능 비교나 모든 OS의 전수 인수는 아니다.
+로컬, PR, 병합 후와 승격의 성능은 [2026-12-25 판정](../validation/ci-verdict-2911.md)에서 각각 판정했다.
 로컬 실행은 [local validation](ci-local-validation.md)을 따르며 현재 기본 base는 `origin/dev`다.
 
 ## 역사 기록: 2026-11-27 selected matrix 설계
