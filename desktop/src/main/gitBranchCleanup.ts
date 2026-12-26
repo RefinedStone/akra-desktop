@@ -1,5 +1,8 @@
 // 이 PC 에 남은 합쳐진 브랜치를 찾아서 지운다. PR 을 GitHub 에서 합치면 원격의 브랜치만 사라진다. 지워도 잃는 커밋이 없는 것만
 // 고른다: 합쳐진 PR 의 마지막 커밋이거나 그보다 앞이거나, 모든 커밋의 변경이 `origin` 의 기준 브랜치에 있다.
+import { readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 import type { DeleteBranchesResult, MergedBranch, MergedBranchesResult } from "../shared/bridge";
 import { parseGitHubRemote, readUsualBase } from "./gitBranch";
 import { type GhRunner, runGh } from "./githubService";
@@ -9,9 +12,8 @@ import { failureMessage, requireDirectory, runGit } from "./gitStatus";
 const ASK_AT_ONCE = 60;
 /** 한 번에 비교하는 브랜치 수이다. */
 const COMPARE_AT_ONCE = 8;
-/** 명령 하나로 지우는 브랜치 수이다. Windows 의 명령행은 32,767자까지이다. */
-const DELETE_AT_ONCE = 100;
-const DELETE_TIMEOUT_MS = 120_000;
+/** 이보다 큰 변경은 비교하지 않는다. 그 브랜치는 남긴다. */
+const OUTPUT_LIMIT = 16 << 20;
 /** Gateway 가 만들고 지우는 브랜치이다. */
 const GATEWAY_PREFIX = "akra-agent/";
 
@@ -19,16 +21,27 @@ interface LocalBranch { name: string; oid: string; committedAt: number }
 interface BranchPull { number: number; state: string; headRefOid: string; isCrossRepository: boolean }
 interface BranchPulls { pulls: BranchPull[]; isBase: boolean }
 
-/** 화면에 보인 브랜치와 그때의 커밋이다. 이 목록에 있는 것만 지운다. */
-const offered = new Map<string, Map<string, string>>();
+/** 폴더마다 화면에 보인 브랜치와 그때의 커밋이다. 이 짝만 지운다. 창마다 다른 목록을 보고 있을 수 있어서 더하기만 한다. */
+const offered = new Map<string, Set<string>>();
+const pairOf = (name: unknown, oid: unknown): string => `${String(name)} ${String(oid)}`;
+
+/** rebase 나 bisect 를 하는 동안 떠나 있는 브랜치이다. 어느 폴더도 꺼내 두지 않았지만, 끝나면 git 이 그 브랜치를 다시 쓴다. */
+async function awayBranches(cwd: string): Promise<Set<string>> {
+  const root = resolve(cwd, (await runGit(cwd, ["rev-parse", "--git-common-dir"], 4096)).stdout.trim());
+  const worktrees = await readdir(join(root, "worktrees")).catch(() => []);
+  const texts = await Promise.all([root, ...worktrees.map((name) => join(root, "worktrees", name))].flatMap((folder) =>
+    ["rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"].map((file) => readFile(join(folder, file), "utf8").catch(() => ""))));
+  return new Set(texts.flatMap((text) => text.split(/\r?\n/)).map((line) => line.replace(/^refs\/heads\//, "")));
+}
 
 /** 어느 작업 트리도 쓰지 않는 로컬 브랜치이다. 최근에 커밋한 것부터 준다. */
 async function idleBranches(cwd: string): Promise<LocalBranch[]> {
+  const away = await awayBranches(cwd);
   const output = await runGit(cwd, ["for-each-ref", "--sort=-committerdate",
-    "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%(symref)", "refs/heads"], 4 << 20);
+    "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%(symref)", "refs/heads"], OUTPUT_LIMIT);
   if (output.code !== 0 || output.truncated) throw new Error(failureMessage(output, "브랜치를 읽지 못했습니다."));
   return output.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\0"))
-    .filter(([name, , , inUse]) => !inUse && !name!.startsWith(GATEWAY_PREFIX))
+    .filter(([name, , , inUse]) => !inUse && !away.has(name!) && !name!.startsWith(GATEWAY_PREFIX))
     .map(([name, oid, time]) => ({ name: name!, oid: oid!, committedAt: Number(time) }));
 }
 
@@ -49,10 +62,30 @@ async function readPulls(repository: string, names: string[], run: GhRunner): Pr
   return new Map(answers.flat());
 }
 
+/**
+ * `base` 에 없는 커밋마다 같은 변경을 한 커밋이 `base` 에 있다. rebase 로 합치면 커밋의 번호가 바뀐다. `--cherry-mark` 는 공백만
+ * 다른 변경도 같다고 한다. 그래서 찾은 짝을 공백까지 다시 비교한다. 병합 커밋은 짝을 찾지 못하므로 남은 것으로 본다.
+ */
+async function hasEveryChange(cwd: string, base: string, oid: string): Promise<boolean> {
+  const lines = async (args: string[], stdin?: string): Promise<string[] | null> => {
+    const output = await runGit(cwd, args, OUTPUT_LIMIT, stdin === undefined ? {} : { stdin });
+    return output.code === 0 && !output.truncated ? output.stdout.split(/\r?\n/).filter(Boolean) : null;
+  };
+  const own = await lines(["rev-list", `${base}..${oid}`]);
+  if (!own?.length) return own !== null;
+  const paired = (await lines(["rev-list", "--cherry-mark", `${base}...${oid}`]))?.filter((line) => line.startsWith("=")).map((line) => line.slice(1)) ?? [];
+  if (!own.every((commit) => paired.includes(commit))) return false;
+  const patches = await runGit(cwd, ["diff-tree", "--stdin", "--root", "--full-index", "-p"], OUTPUT_LIMIT, { stdin: `${paired.join("\n")}\n` });
+  if (patches.code !== 0 || patches.truncated) return false;
+  const ids = new Map((await lines(["patch-id", "--verbatim"], patches.stdout))?.map((line) => line.split(" ").reverse() as [string, string]));
+  const inBase = new Set(paired.filter((commit) => !own.includes(commit)).map((commit) => ids.get(commit)));
+  return own.every((commit) => ids.has(commit) && inBase.has(ids.get(commit)));
+}
+
 export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runGh): Promise<MergedBranchesResult> {
   const cwd = await requireDirectory(cwdInput);
   const git = async (...args: string[]): Promise<string | null> => {
-    const output = await runGit(cwd, args, 4 << 20);
+    const output = await runGit(cwd, args, OUTPUT_LIMIT);
     return output.code === 0 && !output.truncated ? output.stdout.trim() : null;
   };
   if ((await git("rev-parse", "--git-dir")) === null) return { ok: false, message: "git 저장소가 아닙니다." };
@@ -74,35 +107,48 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
     const done = own.filter(({ state }) => state === "MERGED");
     let pull = done.find(({ headRefOid }) => headRefOid === oid);
     for (const each of done) if (!pull && (await git("merge-base", "--is-ancestor", oid, each.headRefOid)) !== null) pull = each;
-    if (pull) return { name, committedAt, number: pull.number };
+    if (pull) return { name, oid, committedAt, number: pull.number };
     // PR 이 없고 원격에 있는 브랜치는 `release` 처럼 오래 두는 것일 수 있다.
     if (!done.length && remote.has(name)) return null;
-    // rebase 로 합치면 커밋의 번호가 바뀐다. 그래서 변경의 내용으로 비교한다. 병합 커밋은 비교하지 못하므로 남은 것으로 센다.
-    if (base && (await git("rev-list", "--count", "--right-only", "--cherry-pick", `${base}...${oid}`)) === "0") return { name, committedAt, number: done[0]?.number ?? null };
+    if (base && (await hasEveryChange(cwd, base, oid))) return { name, oid, committedAt, number: done[0]?.number ?? null };
     return done.length ? "different" : null;
   };
   const judged: Awaited<ReturnType<typeof judge>>[] = [];
   for (let from = 0; from < branches.length; from += COMPARE_AT_ONCE) judged.push(...(await Promise.all(branches.slice(from, from + COMPARE_AT_ONCE).map(judge))));
   const merged = judged.filter((each) => each !== null && each !== "different");
-  const commits = new Map(branches.map(({ name, oid }) => [name, oid]));
-  offered.set(cwd, new Map(merged.map(({ name }) => [name, commits.get(name)!])));
+  offered.set(cwd, new Set([...(offered.get(cwd) ?? []), ...merged.map(({ name, oid }) => pairOf(name, oid))]));
   return { ok: true, branches: merged, base: base?.replace("refs/remotes/origin/", "") ?? null, different: judged.filter((each) => each === "different").length };
 }
 
-/** 마지막으로 보인 목록에서 고른 브랜치를 지운다. 그 사이에 커밋이 바뀌었거나 작업 트리가 쓰기 시작한 것은 남긴다. */
-export async function deleteMergedBranches(cwdInput: unknown, namesInput: unknown): Promise<DeleteBranchesResult> {
+/** 화면에 보인 짝 가운데 고른 것을 지운다. 그 사이에 커밋이 바뀌었거나 작업 트리가 쓰기 시작한 것은 남긴다. */
+export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unknown): Promise<DeleteBranchesResult> {
   const cwd = await requireDirectory(cwdInput);
   const shown = offered.get(cwd);
-  if (!shown || !Array.isArray(namesInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하십시오." };
-  const now = new Map((await idleBranches(cwd)).map(({ name, oid }) => [name, oid]));
-  const names = namesInput.filter((name: unknown): name is string => typeof name === "string" && shown.has(name) && now.get(name) === shown.get(name));
-  let failure: string | null = null;
-  for (let from = 0; from < names.length; from += DELETE_AT_ONCE) {
-    const output = await runGit(cwd, ["branch", "-D", "--quiet", "--", ...names.slice(from, from + DELETE_AT_ONCE)], 1 << 16, { timeoutMs: DELETE_TIMEOUT_MS });
-    if (output.code !== 0 || output.timedOut) failure ??= failureMessage(output, "git branch 가 실패했습니다.");
+  if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하십시오." };
+  const idle = new Set((await idleBranches(cwd)).map(({ name, oid }) => pairOf(name, oid)));
+  const chosen = (chosenInput as Partial<MergedBranch>[]).filter((each) => shown.has(pairOf(each?.name, each?.oid)) && idle.has(pairOf(each?.name, each?.oid))) as MergedBranch[];
+  // 커밋이 그대로일 때만 지운다. git 이 비교와 삭제를 한 번에 한다. `git branch -D` 는 그 사이에 옮긴 브랜치도 지운다.
+  const change = async (command: (branch: MergedBranch) => string, branches: MergedBranch[]) =>
+    runGit(cwd, ["update-ref", "--no-deref", "--stdin", "-z"], 4096, { stdin: branches.map(command).join("") });
+  const remove = async (branches: MergedBranch[]) => change(({ name, oid }) => `delete refs/heads/${name}\0${oid}\0`, branches);
+  let deleted = chosen, failure: string | null = null;
+  // 하나라도 바뀌었으면 git 이 모두 남긴다. 그때에는 하나씩 지운다.
+  if (chosen.length && (await remove(chosen)).code !== 0) {
+    deleted = [];
+    for (const branch of chosen) {
+      const output = await remove([branch]);
+      if (output.code === 0) deleted.push(branch);
+      else failure = failureMessage(output, "git update-ref 가 실패했습니다.");
+    }
   }
-  const left = new Set((await idleBranches(cwd)).map(({ name }) => name));
-  const deleted = names.filter((name) => !left.has(name)).length;
-  if (failure && deleted === 0) return { ok: false, message: failure };
-  return { ok: true, deleted, kept: namesInput.length - deleted };
+  // 확인하고 지우는 사이에 작업 트리가 꺼낸 브랜치는 같은 커밋에 다시 만든다.
+  const used = new Set((await runGit(cwd, ["worktree", "list", "--porcelain"], OUTPUT_LIMIT)).stdout.split(/\r?\n/));
+  const back = deleted.filter(({ name }) => used.has(`branch refs/heads/${name}`));
+  if (back.length) await change(({ name, oid }) => `create refs/heads/${name}\0${oid}\0`, back);
+  deleted = deleted.filter((branch) => !back.includes(branch));
+  if (failure && !deleted.length) return { ok: false, message: failure };
+  // 지운 브랜치의 upstream 설정이 남으면 같은 이름의 새 브랜치가 물려받는다.
+  const configured = new Set((await runGit(cwd, ["config", "--local", "--name-only", "--get-regexp", "^branch\\."], OUTPUT_LIMIT)).stdout.split(/\r?\n/).map((key) => key.replace(/^branch\.(.*)\.[^.]*$/, "$1")));
+  for (const { name } of deleted) if (configured.has(name)) await runGit(cwd, ["config", "--local", "--remove-section", `branch.${name}`], 4096);
+  return { ok: true, deleted: deleted.length, kept: chosenInput.length - deleted.length };
 }

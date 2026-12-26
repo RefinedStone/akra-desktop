@@ -1,20 +1,35 @@
 // 합쳐진 로컬 브랜치를 찾고 지운다. 진짜 git 저장소와 가짜 gh 로 시험한다. 네트워크를 쓰지 않는다.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { deleteMergedBranches, readMergedBranches } from "../src/main/gitBranchCleanup";
 import type { GhRunner } from "../src/main/githubService";
+import type * as GitStatus from "../src/main/gitStatus";
+import type { MergedBranch } from "../src/shared/bridge";
+
+/** 확인한 뒤 git 이 브랜치를 지우기 바로 전에 다른 터미널이 한 일이다. */
+const terminal = vi.hoisted(() => ({ beforeDelete: null as (() => void) | null }));
+vi.mock("../src/main/gitStatus", async (original) => {
+  const real = await original<typeof GitStatus>();
+  return { ...real, runGit: (...args: Parameters<typeof real.runGit>) => {
+    if (args[1][0] === "update-ref") { terminal.beforeDelete?.(); terminal.beforeDelete = null; }
+    return real.runGit(...args);
+  } };
+});
 
 describe("merged branches of this computer", () => {
   const base = mkdtempSync(join(tmpdir(), "akra-branch-cleanup-")), app = join(base, "app");
   afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: app, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const commit = (name: string) => { writeFileSync(join(app, name), name); git("add", name); git("commit", "-qm", name); return git("rev-parse", "HEAD"); };
-  const branch = (name: string, ...commits: string[]) => { git("switch", "-q", "-c", name, "main"); return commits.map(commit); };
+  const commit = (name: string, text = name) => { writeFileSync(join(app, name), text); git("add", name); git("commit", "-qm", name); return git("rev-parse", "HEAD"); };
+  const branch = (name: string, ...commits: string[]) => { git("switch", "-q", "-c", name, "main"); return commits.map((each) => commit(each)); };
+  const oid = (name: string) => git("rev-parse", `refs/heads/${name}`);
+  const read = async () => { const found = await readMergedBranches(app, gh); if (!found.ok) throw new Error(found.message); return found; };
+  const listed = (branches: MergedBranch[], ...names: string[]) => branches.filter(({ name }) => names.includes(name));
   const locals = () => git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").split(/\r?\n/).sort();
 
   const pulls: Record<string, { number: number; state: string; headRefOid: string; isCrossRepository: boolean }[]> = {};
@@ -46,6 +61,11 @@ describe("merged branches of this computer", () => {
     // rebase 로 합쳐서 같은 변경의 번호만 다르다.
     commit("other");
     git("cherry-pick", "feat/rebased");
+    // 기준에는 들여쓰기가 다른 것이 들어갔다. git 의 비교는 공백이 다른 변경도 같다고 한다.
+    commit("indent.py", "if a:\n    b()\n    c()\n");
+    git("switch", "-q", "-c", "feat/indent", "main~1");
+    commit("indent.py", "if a:\n    b()\nc()\n");
+    git("switch", "-q", "main");
     git("branch", "release", "main");
     git("branch", "kept-name", "main");
     git("update-ref", "refs/remotes/origin/main", "main");
@@ -54,16 +74,41 @@ describe("merged branches of this computer", () => {
   });
 
   it("offers only the branches whose commits are in a merged PR or in the base", async () => {
-    const found = await readMergedBranches(app, gh);
-    expect(found).toMatchObject({ ok: true, base: "main", different: 1 });
-    expect(Object.fromEntries(found.ok ? found.branches.map(({ name, number }) => [name, number]) : []))
+    const found = await read();
+    expect(found).toMatchObject({ base: "main", different: 1 });
+    expect(Object.fromEntries(found.branches.map(({ name, number }) => [name, number])))
       .toEqual({ "feat/squashed": 1, "feat/behind": 2, "feat/rebased": 7, "kept-name": null });
   });
 
-  it("deletes only what was offered and has not moved since", async () => {
-    git("branch", "-f", "feat/behind", "feat/more");
-    expect(await deleteMergedBranches(app, ["feat/squashed", "feat/behind", "feat/rebased", "feat/mine"])).toEqual({ ok: true, deleted: 2, kept: 2 });
-    expect(locals()).toEqual(["akra-agent/slot-1", "feat/behind", "feat/fork", "feat/mine", "feat/more", "feat/open", "feat/used", "kept-name", "main", "next", "release"]);
-    expect(await deleteMergedBranches(base, ["feat/mine"])).toMatchObject({ ok: false });
+  it("leaves a branch that a rebase or a bisect writes when it ends", async () => {
+    mkdirSync(join(app, ".git", "rebase-merge"));
+    writeFileSync(join(app, ".git", "rebase-merge", "head-name"), "refs/heads/feat/squashed\n");
+    writeFileSync(join(app, ".git", "BISECT_START"), "feat/behind\n");
+    const { branches } = await read();
+    rmSync(join(app, ".git", "rebase-merge"), { recursive: true });
+    rmSync(join(app, ".git", "BISECT_START"));
+    expect(branches.map(({ name }) => name).sort()).toEqual(["feat/rebased", "kept-name"]);
+  });
+
+  it("keeps a branch that moved or was checked out just before git deletes it", async () => {
+    const { branches } = await read(), all = listed(branches, "feat/squashed", "feat/behind", "feat/rebased");
+    git("config", "branch.feat/rebased.merge", "refs/heads/feat/rebased");
+    // 한 브랜치는 새 커밋으로 옮기고, 한 브랜치는 다른 작업 트리가 꺼낸다.
+    terminal.beforeDelete = () => { git("branch", "-f", "feat/behind", "feat/more"); git("worktree", "add", "-q", join(base, "tree"), "feat/squashed"); };
+    expect(await deleteMergedBranches(app, all)).toEqual({ ok: true, deleted: 1, kept: 2 });
+    expect(oid("feat/behind")).toBe(oid("feat/more"));
+    expect(oid("feat/squashed")).toBe(all.find(({ name }) => name === "feat/squashed")!.oid);
+    expect(locals()).not.toContain("feat/rebased");
+    expect(() => git("config", "branch.feat/rebased.merge")).toThrow();
+  });
+
+  it("deletes only the commits that a window has shown", async () => {
+    const [kept] = listed((await read()).branches, "kept-name");
+    // 다른 창이 그 사이에 목록을 다시 읽어도 이 창이 본 커밋만 지운다.
+    git("branch", "-f", "kept-name", "main~1");
+    await read();
+    expect(await deleteMergedBranches(app, [kept, { ...kept!, oid: oid("feat/mine"), name: "feat/mine" }, null])).toEqual({ ok: true, deleted: 0, kept: 3 });
+    expect(locals()).toEqual(expect.arrayContaining(["kept-name", "feat/mine", "main", "next", "release", "feat/open", "feat/fork", "feat/indent", "akra-agent/slot-1"]));
+    expect(await deleteMergedBranches(base, [kept])).toMatchObject({ ok: false });
   });
 });

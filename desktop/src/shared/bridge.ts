@@ -483,6 +483,7 @@ export type ReturnToBaseResult = { ok: true; updated: boolean; warning?: string 
 /** 지워도 잃는 커밋이 없는 로컬 브랜치이다. `number` 는 합쳐진 PR 이다. null 이면 모든 커밋이 기준 브랜치에 있다. */
 export interface MergedBranch {
   name: string;
+  oid: string;
   /** 마지막 커밋의 때이다 (Unix 초). */
   committedAt: number;
   number: number | null;
@@ -657,8 +658,8 @@ export interface AkraBridge {
   gitReturnToBase(cwd: string, target: ReturnToBase): Promise<ReturnToBaseResult>;
   /** 이 PC 에 남은 합쳐진 브랜치를 찾는다. */
   gitMergedBranches(cwd: string): Promise<MergedBranchesResult>;
-  /** 마지막으로 찾은 것 가운데 고른 브랜치를 지운다. 원격은 바꾸지 않는다. */
-  gitDeleteBranches(cwd: string, names: string[]): Promise<DeleteBranchesResult>;
+  /** 찾아서 보인 것 가운데 고른 브랜치를 지운다. 커밋이 그대로일 때만 지운다. 원격은 바꾸지 않는다. */
+  gitDeleteBranches(cwd: string, branches: MergedBranch[]): Promise<DeleteBranchesResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult>;

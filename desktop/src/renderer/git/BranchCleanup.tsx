@@ -36,7 +36,7 @@ export function BranchCleanup({ cwd, close, onDeleted }: { cwd: string; close():
   });
   const remove = () => {
     setDeleting(true);
-    window.akra.gitDeleteBranches(cwd, [...chosen]).then((result) => {
+    window.akra.gitDeleteBranches(cwd, branches.filter(({ name }) => chosen.has(name))).then((result) => {
       if (!result.ok) return setFailure(result.message);
       toast(`브랜치 ${result.deleted}개를 지웠습니다.${result.kept ? ` ${result.kept}개는 그 사이에 바뀌었거나 쓰는 중이어서 남겼습니다.` : ""}`);
       onDeleted();
@@ -52,7 +52,7 @@ export function BranchCleanup({ cwd, close, onDeleted }: { cwd: string; close():
           <button type="button" className="icon-button" title="닫기" onClick={close}><Icon name="close" /></button>
         </header>
         {failure !== null && <p className="error" role="alert">{failure}</p>}
-        {failure === null && !found && <p className="muted" role="status">합쳐진 PR 을 확인하는 중…</p>}
+        {failure === null && !found && <p className="muted" role="status">합쳐진 PR 과 커밋을 확인하는 중… 브랜치가 많으면 10초 넘게 걸립니다.</p>}
         {found && branches.length === 0 && <p className="muted">지워도 되는 브랜치가 없습니다.</p>}
         {branches.length > 0 && <>
           <p className="muted">이 PC 의 브랜치만 지웁니다. 커밋은 모두 합쳐진 PR{found!.base && `이나 ${found!.base} 브랜치`}에 있습니다.</p>
