@@ -34,6 +34,8 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
   const [finding, setFinding] = useState(false);
   useReturnFocus(finding, textRef);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // 크게 본 그림에서 누른 글쇠도 여기로 온다. 그 창은 문서의 밖에 있다.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     const find = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && commandForKey(event.code) === "find";
     if (!find && !(finding && event.key === "Escape")) return;
     // 창의 단축키는 대화에서 찾고, Esc 로 대화의 찾기를 닫는다.

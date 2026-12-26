@@ -91,6 +91,29 @@ try {
   assert.equal(await body.evaluate((element) => element.scrollTop), 200);
   console.log("PASS the document is read again when the turn ends, and the place stays");
 
+  // 찾는 동안 문서를 다시 읽어도 표시와 보던 자리가 남는다.
+  const bar = page.getByTestId("document-find"), field = bar.getByRole("textbox"), count = bar.getByRole("status");
+  const currentText = () => page.evaluate(() => [...CSS.highlights.get("akra-find-document-current")].map((range) => [range.toString(), range.startContainer.isConnected]).flat());
+  await doc.getByTestId("answer-document-find").click();
+  await field.fill("주문");
+  assert.equal(await count.innerText(), "1/2");
+  await body.evaluate((element) => { element.scrollTop = 120; });
+  gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: turn("fourth", "inProgress", []) });
+  await page.getByTestId("composer-interrupt").waitFor();
+  await writeFile(join(folder, "docs/report.md"), report("주문을 고침"));
+  gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("fourth", "completed", []) });
+  await count.filter({ hasText: "1/3" }).waitFor();
+  assert.deepEqual([await currentText(), await body.evaluate((element) => element.scrollTop)], [["주문", true], 120]);
+  // 크게 본 그림의 Esc 는 그림만 닫는다.
+  await doc.getByTestId("answer-image").click();
+  const large = page.locator("dialog:modal");
+  await large.waitFor();
+  await page.keyboard.press("Escape");
+  await large.waitFor({ state: "detached" });
+  assert.equal(await field.inputValue(), "주문", "the search stays behind a large picture");
+  await field.press("Escape");
+  await bar.waitFor({ state: "detached" });
+
   const place = `vscode://file/${folder.split("/").map((part, index) => (index === 0 ? part : encodeURIComponent(part))).join("/")}/docs`;
   await doc.getByTestId("answer-document-edit").click();
   await link("줄").click();
@@ -102,7 +125,6 @@ try {
   assert.equal(await doc.locator("pre").first().textContent(), "status: draft\n", "the properties of a document are not a heading");
 
   // 문서를 열면 포커스가 문서에 있어서, 찾기도 문서에서 한다.
-  const bar = page.getByTestId("document-find"), field = bar.getByRole("textbox"), count = bar.getByRole("status");
   assert.equal(await body.evaluate((element) => element === document.activeElement), true, "a document that opens has the focus");
   await page.keyboard.press("ControlOrMeta+f");
   await field.fill("화면");
@@ -127,7 +149,12 @@ try {
   assert.deepEqual([await count.innerText(), (await marked()).line], ["2/3", "150 번째 줄의 결제 화면"]);
   await field.fill("끝의 결제");
   assert.deepEqual([await count.innerText(), (await marked()).seen], ["1/1", true]);
+  await field.fill("화면");
+  assert.equal(await count.innerText(), "1/3", "nothing is behind the last code, so the search is at the start again");
   await field.press("Shift+Enter");
+  assert.equal(await count.innerText(), "3/3");
+  await field.press("Enter");
+  assert.equal(await count.innerText(), "1/3");
   await field.fill("없는 글");
   assert.equal(await count.innerText(), "없음");
   await field.press("Escape");
