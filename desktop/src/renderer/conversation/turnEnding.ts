@@ -1,7 +1,7 @@
 // 턴이 답 없이 끝났을 때 사람에게 보이는 말과, 초안에 다시 쓸 글이다.
 import type { CodexErrorInfo } from "../../shared/protocol/generated/v2/CodexErrorInfo";
 import { shownUserText } from "../../shared/agentAnswer";
-import { withoutPasteTags } from "../../shared/appRequest";
+import { pastedDraft } from "../../shared/appRequest";
 import { parseFileMessage } from "./fileAttachment";
 import type { TurnView } from "./transcript";
 
@@ -40,7 +40,7 @@ export function turnImages(turn: Pick<TurnView, "items">): string[] {
 
 /** 이 턴에 사람이 쓴 글이다. 이미지, 붙인 파일, 보던 위치는 뺀다: 초안의 글로 넣으면 옛 내용이 확인 없이 다시 간다. */
 export function turnInput(turn: Pick<TurnView, "items">): string {
-  const written = (text: string) => (parseFileMessage(text)?.instruction ?? shownUserText(withoutPasteTags(text))).trim();
+  const written = (text: string) => (parseFileMessage(text)?.instruction ?? pastedDraft(text) ?? shownUserText(text)).trim();
   return turn.items
     .flatMap((item) => item.type === "userMessage" ? [written(item.content.flatMap((input) => input.type === "text" ? [input.text] : []).join("\n"))] : [])
     .filter(Boolean).join("\n\n");
