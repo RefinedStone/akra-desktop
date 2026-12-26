@@ -375,11 +375,10 @@ export function stepSummary(item: StepItem): string {
   return line.length > SUMMARY_LIMIT ? `${line.slice(0, SUMMARY_LIMIT)}…` : line;
 }
 
-/** 종료 코드가 1 이지만 실패가 아닌 찾기이다. Codex 가 명령 전체를 찾기로 읽었으면 그것을 따른다. */
+/** 종료 코드가 1 이지만 실패가 아닌 찾기이다. */
 function endedWithoutMatch(item: StepItem): boolean {
-  if (item.type !== "commandExecution" || item.status !== "failed" || item.exitCode !== 1) return false;
-  const script = item.commandActions.length === 1 && item.commandActions[0]!.type === "search" ? "rg x" : commandScript(item.command, item.commandActions);
-  return foundNothing(script, item.aggregatedOutput ?? "");
+  return item.type === "commandExecution" && item.status === "failed" && item.exitCode === 1
+    && foundNothing(item.command, commandScript(item.command, item.commandActions), item.aggregatedOutput ?? "");
 }
 
 /** 아이템의 상태와 턴의 상태로 정한다. 턴이 끝났는데 아직 실행 중이라는 아이템은 끝을 확인할 수 없다. */
