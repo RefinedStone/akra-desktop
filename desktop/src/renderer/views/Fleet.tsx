@@ -148,7 +148,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   useEffect(() => refreshFleet(), []);
   const background = useMemo(() => [...new Set(folders.map((folder) => folder.cwd))].filter((path) => path !== workspace), [folders, workspace]);
   const unknown = background.filter((path) => reads.get(path) === null);
-  const { checkedAt, offline } = useGoalFeed();
+  const { checkedAt, offline, goals } = useGoalFeed();
 
   // 고정과 미루기는 이 기기에만 저장한다.
   const save: SavePreference = ({ kernel: owner, item }, field, on) => {
@@ -196,7 +196,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   // 읽지 못했거나 아직 읽지 않은 저장소가 있으면 할 일이 없다고 말하지 않는다.
   const complete = connected && !threads.claudeUnknown && (items !== null || workspace === null) && background.every((path) => reads.get(path)) && !reading;
   // 처음 쓰는 사람이다. 물을 저장소가 없으므로 커널을 말하지 않는다.
-  const unused = connected && workspace === null && threads.folders.length === 0 && !threads.claudeUnknown;
+  const unused = connected && workspace === null && threads.folders.length === 0 && !threads.claudeUnknown && !goals?.length;
   const summary = unused ? "아직 맡긴 일이 없습니다" : open.length > 0 ? `할 일 ${open.length}개` : complete ? "지금 할 일이 없습니다" : known > 0 ? "확인한 저장소에는 할 일이 없습니다" : "할 일을 아직 모릅니다";
 
   return (
