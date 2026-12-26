@@ -206,7 +206,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       // 목록이나 찾기 막대를 닫은 Esc 는 세지 않는다. 한글을 조합하는 중의 Esc 는 입력기의 것이다.
       if (event.key !== "Escape" || event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const { overlay, findOpen } = useUiStore.getState();
-      if (overlay !== null || findOpen) return;
+      // 최대화한 패널에 가린 대화의 턴은 멈추지 않는다.
+      if (overlay !== null || findOpen || !input.current?.checkVisibility()) return;
       if (event.target !== input.current && event.target instanceof Element && event.target.closest(TYPING_TARGETS)) return;
       pressStopKey.current();
     };

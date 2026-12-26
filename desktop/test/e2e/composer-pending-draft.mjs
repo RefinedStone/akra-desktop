@@ -100,6 +100,16 @@ try {
   await page.getByTestId("find-input").press("Escape");
   await page.getByTestId("find-input").waitFor({ state: "detached" });
   assert.equal(await armed.count(), 0, "a key that closes the find bar does not count");
+  await input.evaluate((element) => {
+    for (const extra of [{ repeat: true }, { isComposing: true }]) element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...extra }));
+  });
+  await page.locator(".workspace-body").evaluate((element) => {
+    element.classList.add("with-maximized-panel");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    element.classList.remove("with-maximized-panel");
+  });
+  await page.waitForTimeout(200);
+  assert.equal(await armed.count(), 0, "a held key, a key of the input method, and a key over a hidden conversation do not count");
   // 대화의 글을 눌러 입력창을 떠나도 된다.
   await page.locator(".user-message").last().click();
   assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "composer-input");
