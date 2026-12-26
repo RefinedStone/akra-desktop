@@ -51,6 +51,8 @@ const MAX_CHANGED_PATH_BYTES: usize = 128 * 1024;
 const MAX_CHANGED_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CHANGED_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const CHANGED_PATH_DIFF_FILTER: &str = "--diff-filter=ACDMRTUXB";
+const PATHS_CHANGED_WHILE_STAGING: &str =
+    "parallel worker changed path inventory while host staging was in progress";
 const MAX_WORKTREE_SCAN_ENTRIES: usize = 1_000_000;
 const MAX_ATTRIBUTE_BATCH_BYTES: usize = 8 * 1024;
 const MAX_TRACKED_SUBMODULES: usize = 256;
@@ -206,10 +208,12 @@ fn stage_worker_index(workspace: &Path, index: Option<&Path>) -> Result<(), Work
     reject_external_filters_for_changed_paths(workspace, index)?;
     checked_git_output_with_index(workspace, ["add", "-A", "--", "."], None, index)?;
     reject_untracked_special_files(workspace)?;
-    let staged_paths = collect_changed_paths(workspace, index)?;
-    ensure_changed_path_set_unchanged(&changed_paths, &staged_paths)?;
+    // A staged change that the worktree already reverted equals HEAD after staging, so its path leaves the set.
+    if !collect_changed_paths(workspace, index)?.is_subset(&changed_paths) {
+        return Err(PATHS_CHANGED_WHILE_STAGING.to_string().into());
+    }
     ensure_index_gitlinks_match_head(workspace, &head_gitlinks, index)?;
-    let staged_path_snapshot = inspect_changed_path_metadata(workspace, &staged_paths)?;
+    let staged_path_snapshot = inspect_changed_path_metadata(workspace, &changed_paths)?;
     if staged_path_snapshot != changed_path_snapshot {
         return Err(
             "parallel worker changed file identity while host staging was in progress"
@@ -1063,7 +1067,7 @@ fn ensure_changed_path_set_unchanged(
     if initial_paths == staged_paths {
         Ok(())
     } else {
-        Err("parallel worker changed path inventory while host staging was in progress".to_string())
+        Err(PATHS_CHANGED_WHILE_STAGING.to_string())
     }
 }
 
