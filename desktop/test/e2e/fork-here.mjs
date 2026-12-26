@@ -125,7 +125,6 @@ try {
   await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
   while (forks.length < 5) await new Promise((resolve) => setTimeout(resolve, 20));
   gateway.sendAppServerNotification("thread/started", { thread: thread("child-5", SOURCE) });
-  await page.getByTestId("threads-show-all").click(); // 폴더마다 5개만 먼저 보인다.
   await page.getByTestId("thread-entry").filter({ hasText: "갈래 child-5" }).click();
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=turn]").length === 1);
   await composer.fill("먼저 쓴 글");
