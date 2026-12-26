@@ -18,6 +18,8 @@ const now = Math.floor(Date.now() / 1000);
 // 짝수는 shop, 홀수는 billing 이다. 번호가 클수록 오래됐다. shop 의 30번은 일하는 중이다. 1번과 2번만 다른 브랜치이다.
 const data = Array.from({ length: 40 }, (_, index) => ({ ...listed, id: `thread-${index}`, name: `작업 ${index}번`, cwd: index % 2 ? "/work/billing" : "/work/shop",
   updatedAt: now - index * 3_600, gitInfo: { branch: index === 1 || index === 2 ? `feat/work-${index}` : "main", sha: null, originUrl: null }, status: index === 30 ? { type: "active", activeFlags: [] } : { type: "idle" } }));
+// Codex 앱은 프로젝트를 고르지 않은 대화마다 폴더를 만든다.
+data.push(...["fix-it", "what-is"].map((name, index) => ({ ...listed, id: name, name, cwd: `/home/u/Documents/Codex/2026-12-2${index}/${name}`, updatedAt: now - 200 * 3_600, gitInfo: null, status: { type: "idle" } })));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : data, nextCursor: null, backwardsCursor: null } };
@@ -38,6 +40,13 @@ try {
   await folder("shop").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
   assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 30번"], "the running thread stays in the short list");
   assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"]);
+
+  assert.deepEqual(await page.getByTestId("project-toggle").allInnerTexts(), ["shop", "billing", "프로젝트 없음"], "chats without a project are one group");
+  assert.deepEqual(await rows("프로젝트 없음"), ["fix-it", "what-is"]);
+  assert.equal(await folder("프로젝트 없음").getByTestId("new-thread").count(), 0);
+  await page.getByTestId("home").locator(".home-pickers .picker > button").first().click();
+  assert.deepEqual(await page.getByTestId("home").locator(".home-pickers .menu .picker-path").allInnerTexts(), ["/work/shop", "/work/billing"], "their folders are not places to start in");
+  await page.keyboard.press("Escape");
 
   const lines = (section) => section.getByTestId("thread-entry").evaluateAll((entries) => entries.map((entry) => entry.querySelector(".thread-sub")?.innerText.replace(/\s+/g, " ") ?? ""));
   assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", ""], "a row shows its branch only when the folder uses another one");
@@ -124,7 +133,7 @@ try {
   await page.getByRole("button", { name: "상태", exact: true }).click();
   const rest = page.locator('[data-attention-group="rest"]');
   assert.equal(await rest.getByTestId("thread-entry").count(), 5);
-  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (39)");
+  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (41)");
   const named = await lines(rest);
   assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
   console.log("PASS the state list is short too");

@@ -11,7 +11,7 @@ import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/is
 import { openReview, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { useResumeThreads } from "../sidebar/resumeThreads";
-import { folderName, isIsolatedSpace, relativeAge } from "../sidebar/threadStatus";
+import { folderName, isIsolatedSpace, isProjectless, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { folderState } from "./folderState";
@@ -103,7 +103,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const folders = useDesktopStore((state) => state.folders);
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
-  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd))]), CHOOSE_FOLDER];
+  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd))]), CHOOSE_FOLDER];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
       useUiStore.setState({ homeCwd: value });

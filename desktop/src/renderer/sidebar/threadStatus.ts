@@ -34,7 +34,15 @@ export function isIsolatedSpace(cwd: string): boolean {
   return ISOLATED_SPACE.test(cwd);
 }
 
+/** Codex 앱은 프로젝트를 고르지 않은 대화마다 `문서/Codex/<날짜>/<첫 글>` 폴더를 만든다. 앞부분이 그 폴더들이 모인 곳이다. */
+const PROJECTLESS = /^(.*[\\/]Codex)[\\/]\d{4}-\d\d-\d\d[\\/][^\\/]+[\\/]?$/;
+
+export function isProjectless(cwd: string): boolean {
+  return PROJECTLESS.test(cwd);
+}
+
 export function folderName(cwd: string): string {
+  if (isProjectless(cwd)) return "프로젝트 없음";
   return ISOLATED_SPACE.exec(cwd)?.[2] ?? cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 }
 
@@ -56,11 +64,13 @@ export interface ProjectSection {
   members: readonly string[];
 }
 
-/** 사이드바의 프로젝트 묶음이다. 격리 공간의 대화는 이름과 원격 주소가 모두 같은 저장소의 폴더에 넣는다. 차례는 `folders` 를 따른다. */
+/** 사이드바의 프로젝트 묶음이다. 격리 공간의 대화는 이름과 원격 주소가 모두 같은 저장소의 폴더에, 프로젝트 없는 대화는 한 묶음에 넣는다. 차례는 `folders` 를 따른다. */
 export function projectSections(folders: readonly WorkspaceFolder[]): ProjectSection[] {
   const origins = ({ threads }: WorkspaceFolder) => threads.flatMap(({ origin }) => origin ?? []);
   const home = (folder: WorkspaceFolder): string => {
     const { cwd } = folder;
+    const chats = PROJECTLESS.exec(cwd)?.[1];
+    if (chats) return chats;
     const [, project, name] = ISOLATED_SPACE.exec(cwd) ?? [];
     if (!project || !name) return cwd;
     // shortcut: 원격 주소가 없거나 같은 저장소의 폴더가 둘이면 고르지 않고 따로 묶는다. Gateway 가 목록에 저장소 경로를 주면 그것을 쓴다.
