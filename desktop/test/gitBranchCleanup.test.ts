@@ -11,13 +11,13 @@ import type { GhRunner } from "../src/main/githubService";
 import type * as GitStatus from "../src/main/gitStatus";
 import type { MergedBranch } from "../src/shared/bridge";
 
-/** git 이 브랜치를 지우거나(delete) 되돌리기(create) 바로 전에 다른 터미널이 한 번 한 일이다. */
+/** git 이 브랜치를 지우거나(branch) 되돌리기(update-ref) 바로 전에 다른 터미널이 한 번 한 일이다. */
 const terminal = vi.hoisted(() => ({ before: {} as Record<string, (() => void) | undefined> }));
 vi.mock("../src/main/gitStatus", async (original) => {
   const real = await original<typeof GitStatus>();
   return { ...real, runGit: (...args: Parameters<typeof real.runGit>) => {
-    if (args[1][0] === "update-ref") {
-      const command = String(args[3]?.stdin).split(" ")[0]!, act = terminal.before[command];
+    for (const command of ["branch", "update-ref"]) if (args[1].includes(command)) {
+      const act = terminal.before[command];
       terminal.before[command] = undefined;
       act?.();
     }
@@ -104,19 +104,14 @@ describe("merged branches of this computer", () => {
     const { branches } = await read(), all = listed(branches, "feat/again", "feat/squashed", "feat/behind", "feat/rebased", "kept-name");
     git("config", "branch.feat/rebased.merge", "refs/heads/feat/rebased");
     // 한 브랜치는 새 커밋으로 옮기고, 한 브랜치는 다른 작업 트리가 꺼내고, 한 브랜치는 그 작업 트리에서 rebase 하다가 충돌로 멈춘다.
-    const again = join(base, "again");
-    terminal.before.delete = () => {
-      git("worktree", "add", "-q", again, "feat/again");
+    terminal.before.branch = () => {
       git("branch", "-f", "feat/behind", "feat/more");
       git("worktree", "add", "-q", join(base, "tree"), "feat/squashed");
       git("worktree", "add", "-q", join(base, "rebasing"), "kept-name");
       expect(() => git("-C", join(base, "rebasing"), "rebase", "-q", "--onto", "feat/indent", "main~2", "kept-name")).toThrow();
       expect(git("-C", join(base, "rebasing"), "branch", "--show-current")).toBe("");
     };
-    // 되돌리기 전에 커밋한 브랜치는 벌써 다시 있다. 다른 브랜치는 그래도 되돌린다.
-    terminal.before.create = () => { git("-C", again, "commit", "-q", "--allow-empty", "-m", "late"); };
-    expect(await deleteMergedBranches(app, all)).toEqual({ ok: true, deleted: 1, kept: 4 });
-    expect(git("log", "-1", "--format=%s", "feat/again")).toBe("late");
+    expect(await deleteMergedBranches(app, all)).toEqual({ ok: true, deleted: 2, kept: 3 });
     expect(oid("kept-name")).toBe(all.find(({ name }) => name === "kept-name")!.oid);
     git("-C", join(base, "rebasing"), "rebase", "--abort");
     git("worktree", "remove", "--force", join(base, "rebasing"));
@@ -130,12 +125,13 @@ describe("merged branches of this computer", () => {
     git("branch", "feat/lock-1", "main~1");
     git("branch", "feat/lock-2", "main~1");
     const { branches } = await read(), all = listed(branches, "feat/lock-1", "feat/lock-2"), first = all[0]!, lock = join(app, ".git", "refs", "heads", ...`${first.name}.lock`.split("/"));
-    terminal.before.delete = () => { for (const { name } of all) git("worktree", "add", "-q", join(base, name), name); };
-    terminal.before.create = () => writeFileSync(lock, "");
+    const moved = oid("feat/mine");
+    terminal.before.branch = () => { for (const { name } of all) git("branch", "-f", name, moved); };
+    terminal.before["update-ref"] = () => writeFileSync(lock, "");
     const result = await deleteMergedBranches(app, all);
     rmSync(lock);
-    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`되돌리십시오:\ngit branch ${first.name} ${first.oid}$`)) });
-    expect(oid(all[1]!.name)).toBe(all[1]!.oid);
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`되돌리십시오:\ngit branch ${first.name} ${moved}$`)) });
+    expect(oid(all[1]!.name)).toBe(moved);
   });
 
   it("deletes only the commits that a window has shown", async () => {

@@ -2107,7 +2107,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   "브랜치 정리" in the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
   (`desktop/src/main/gitBranchCleanup.ts`). A branch is listed when a merged PR of this repository holds its last commit, or when `origin`'s base branch
   has the same change, whitespace included, for each of its commits. A branch in a worktree or in a rebase or bisect, a branch that receives PRs, one with an open PR, and `akra-agent/*` are never listed. A branch
-  without a merged PR starts unchecked. Main deletes only a branch and commit that it listed, and Git compares the commit in the same step.
+  without a merged PR starts unchecked. Main deletes only a branch and commit that it listed. Git refuses a branch that came into use, and a branch that moved in the meantime is made again at its new commit.
   Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
   the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the
