@@ -561,8 +561,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       nextTurn.controller.stepEffort(nextTurn.threadId, event.code === "Comma" ? -1 : 1);
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.code === "KeyZ" || event.code === "KeyY")) {
-      const text = event.code === "KeyY" || event.shiftKey ? inserted.redo(draft) : inserted.undo(draft);
+    // 자판마다 Z 와 Y 의 자리가 다르다. 한글 입력 상태에서 글자를 알 수 없을 때만 자리를 본다.
+    const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.slice(3).toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (letter === "z" || letter === "y")) {
+      const text = letter === "y" || event.shiftKey ? inserted.redo(draft) : inserted.undo(draft);
       if (text === null) return;
       event.preventDefault();
       closeMention();
@@ -767,7 +769,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                 closeMention();
                 mentionAt.current = activeMention(event.target.value, event.target.selectionStart);
               } else {
-                inserted.typed(event.target.value);
+                inserted.typed(event.target.value, (event.nativeEvent as InputEvent).inputType?.startsWith("history") ?? false);
                 updateMention(event.target.value, event.target.selectionStart);
               }
               updateSlash(event.target.value, event.target.selectionStart, event.target.selectionEnd);

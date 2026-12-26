@@ -62,10 +62,20 @@ try {
   // 고른 경로도 되돌리기 글쇠로 뺀다. 그 뒤에 친 글자는 브라우저가 먼저 되돌린다.
   await page.keyboard.type("x");
   await page.keyboard.press("ControlOrMeta+z");
+  check("the first undo removes only the typed letter", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
   await page.keyboard.press("ControlOrMeta+z");
   check("undo takes the chosen path back out", (await input.inputValue()) === "look at @main", await input.inputValue());
   await page.keyboard.press("ControlOrMeta+Shift+z");
   check("redo puts the path in again", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  check("the next redo brings the typed letter back", (await input.inputValue()) === "look at src/main.test.ts x", await input.inputValue());
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.type("y");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  check("redo after new typing belongs to the browser", (await input.inputValue()) === "look at @mainy", await input.inputValue());
+  await input.fill("look at src/main.test.ts ");
   await page.keyboard.type("@zzz");
   await page.waitForTimeout(400);
   check("no list when nothing matches", (await page.getByTestId("mention-list").count()) === 0);
