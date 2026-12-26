@@ -62,7 +62,7 @@ export function pullRequestDocuments(thread: unknown): ThreadDocument[] | null {
   if (!Array.isArray(urls)) return null;
   return urls.flatMap((url): ThreadDocument[] => {
     const [, repository, number] = /^https:\/\/[^/\s]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(String(url)) ?? [];
-    return repository ? [{ kind: "github", key: `${repository}#${number}`, url, title: `${repository} PR #${number}`, source: "", firstSeenAt: "", changed: false }] : [];
+    return repository ? [{ kind: "github", key: url, url, title: `${repository} PR #${number}`, source: "", firstSeenAt: "", changed: false }] : [];
   }).reverse();
 }
 
