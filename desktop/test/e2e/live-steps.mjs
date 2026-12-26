@@ -55,10 +55,13 @@ try {
   assert.deepEqual(await rows(), ["check 2", "check 5", "check 6", "check 7"], "the failed step stays beside the last three");
   console.log("PASS a running group does not close between two steps");
 
-  await group.getByText("check 5").click();
-  await group.getByText("output of 5").waitFor();
+  // 포커스를 둔 줄이 사라지면 키보드로 열 수 없다.
+  await group.getByRole("button", { name: "check 5" }).focus();
   for (const id of ["8", "9"]) { send("started", command(id, "inProgress")); send("completed", command(id)); }
   await said(9);
+  assert.ok(await group.getByRole("button", { name: "check 5" }).evaluate((element) => element === document.activeElement), "the focused step keeps the focus");
+  await page.keyboard.press("Enter");
+  await group.getByText("output of 5").waitFor();
   assert.deepEqual(await rows(), ["check 2", "check 5", "check 7", "check 8", "check 9"], "an opened step stays");
   await group.getByText("output of 5").waitFor();
 
