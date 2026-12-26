@@ -63,7 +63,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     const container = containerRef.current;
     if (!container) return;
     const terminal = new Terminal({
-      fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, monospace',
+      fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, "Malgun Gothic", monospace',
       fontSize: terminalFontSize(),
       cursorBlink: true,
       scrollback: 10_000,

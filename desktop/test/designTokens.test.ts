@@ -55,6 +55,13 @@ describe("design tokens", () => {
     expect(raw).toEqual([]);
   });
 
+  it("draws the Hangul in code with a named font", () => {
+    // 한글 글꼴을 적지 않은 고정폭 글꼴은 Windows 에서 굴림체가 된다.
+    const stacks = files.flatMap((path) => [...read(path).matchAll(/[^;\n]*\bmonospace\b/g)].map(([rule]) => `${path}: ${rule.trim()}`));
+    expect(stacks.length).toBeGreaterThan(0);
+    expect(stacks.filter((rule) => !rule.includes('"Malgun Gothic", monospace'))).toEqual([]);
+  });
+
   it.each(["light", "dark"] as const)("keeps text readable in the %s theme", (theme) => {
     const values = tokens(theme);
     const value = (name: string) => values.get(name)!;

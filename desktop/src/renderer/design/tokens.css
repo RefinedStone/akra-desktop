@@ -2,7 +2,8 @@
    `data-theme` 이 없으면 밝은 값이다. 화면이 시작할 때 OS 설정에 맞춰 `data-theme` 을 붙인다. */
 :root {
   --font-sans: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Consolas 에는 한글이 없다. 한글 글꼴을 적지 않으면 Windows 가 굴림체로 그린다. */
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Malgun Gothic", monospace;
 
   --text-xs: 12px;
   --text-s: 12px;
