@@ -3068,8 +3068,17 @@ button.issues-title:hover {
   -webkit-line-clamp: 3;
 }
 .mention-list button {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: var(--text-s);
+}
+
+/* 앱 명령은 이름과 뜻을 두 열로 놓는다. 뜻은 코드가 아니다. */
+.slash-command-list button {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  font-family: inherit;
 }
 
 .mention-list button.selected {
