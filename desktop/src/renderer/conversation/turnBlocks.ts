@@ -5,7 +5,7 @@ import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
-import { commandScript, commandTitle } from "./commandText";
+import { commandScript, commandTitle, foundNothing } from "./commandText";
 import { parseFileMessage } from "./fileAttachment";
 import { HEARTBEAT_LABEL, heartbeatRequest, withoutHeartbeat } from "./heartbeat";
 import { viewingLabel } from "./viewingLabel";
@@ -375,6 +375,13 @@ export function stepSummary(item: StepItem): string {
   return line.length > SUMMARY_LIMIT ? `${line.slice(0, SUMMARY_LIMIT)}…` : line;
 }
 
+/** 종료 코드가 1 이지만 실패가 아닌 찾기이다. Codex 가 명령 전체를 찾기로 읽었으면 그것을 따른다. */
+function endedWithoutMatch(item: StepItem): boolean {
+  if (item.type !== "commandExecution" || item.status !== "failed" || item.exitCode !== 1) return false;
+  const script = item.commandActions.length === 1 && item.commandActions[0]!.type === "search" ? "rg x" : commandScript(item.command, item.commandActions);
+  return foundNothing(script, item.aggregatedOutput ?? "");
+}
+
 /** 아이템의 상태와 턴의 상태로 정한다. 턴이 끝났는데 아직 실행 중이라는 아이템은 끝을 확인할 수 없다. */
 export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
   // A completed, failed or interrupted turn is not proof of this request's execution.
@@ -383,7 +390,7 @@ export function stepStatus(item: StepItem, turnStatus: TurnStatus): StepStatus {
   if (!("status" in item)) return "ok";
   if (item.status === "completed") return item.type === "dynamicToolCall" && item.success === false ? "failed" : "ok";
   if (item.status === "interrupted") return "interrupted";
-  if (item.status !== "inProgress") return "failed";
+  if (item.status !== "inProgress") return endedWithoutMatch(item) ? "ok" : "failed";
   if (turnStatus === "inProgress") return "running";
   return turnStatus === "interrupted" ? "interrupted" : "unknown";
 }
@@ -394,7 +401,7 @@ function textParts(parts: readonly unknown[]): string | null {
 }
 
 /** 펼친 카드에 쓰는 보존된 출력과 오류이다 (#2378). 없으면 null 이다. */
-export function stepDetail(item: StepItem): { command?: string; fullCommand?: string; request?: string; output: string | null; error: string | null } {
+export function stepDetail(item: StepItem): { command?: string; fullCommand?: string; request?: string; note?: string; output: string | null; error: string | null } {
   // 페이지는 결과 목록에 있다. 검색어는 줄에서 잘릴 수 있다.
   if (item.type === "webSearch") return { output: item.action?.type === "openPage" && webResults(item).length > 0 ? null : webSearchLabel(item) || null, error: null };
   if (item.type === "imageView") return { output: item.path, error: null };
@@ -402,7 +409,7 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
   if (item.type === "commandExecution") {
     const command = commandScript(item.command, item.commandActions);
     return { command, ...(command !== item.command && { fullCommand: item.command }), output: item.aggregatedOutput?.trimEnd() || null,
-      error: item.exitCode ? `종료 코드 ${item.exitCode}` : null };
+      ...(endedWithoutMatch(item) ? { note: "종료 코드 1 · 찾은 것이 없거나 결과를 줄여도 이 코드로 끝납니다.", error: null } : { error: item.exitCode ? `종료 코드 ${item.exitCode}` : null }) };
   }
   if (item.type === "mcpToolCall") {
     // Keep recorded arguments out of the output. The request card reveals them separately.

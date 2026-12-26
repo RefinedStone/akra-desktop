@@ -1290,6 +1290,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   focused.
   A turn that a Codex schedule (heartbeat) started has no message from a person. It shows the saved request with the label "예약된 부탁" and the
   answer without the tags of the schedule.
+  A search or a lookup that found nothing, or whose result was cut short, ends with exit code 1. It does not count as a failure, and the opened step says so.
   The summary of a thought shows as one line, without a click. The same thought again shows once, and a summary above 300 characters opens on a click.
   A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program
   and the first line of a script that the command hands over, and shortens long absolute paths. Opened, it shows the whole command.
