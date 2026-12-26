@@ -94,9 +94,10 @@ try {
   await page.getByTestId("new-folder-thread").click();
   const resume = page.getByTestId("resume-threads");
   const resumeRows = resume.getByRole("button");
-  await resume.getByText("최근 스레드",{exact:true}).waitFor();
+  await resumeRows.nth(3).waitFor();
   assert.deepEqual(await resumeRows.locator(".recent-title .thread-reason").allTextContents(),
-    [await pinned.getByTestId("thread-reason").innerText(), "읽지 않음", "작업 진행 중", "최근 스레드"]);
+    [await pinned.getByTestId("thread-reason").innerText(), "읽지 않음", "작업 진행 중"], "a thread with nothing to do has one line");
+  assert.equal(await resumeRows.nth(3).locator(".thread-reason").count(), 0);
   await page.getByRole("button", {name:/현황판/}).click();
   const fleet = page.getByTestId("fleet");
   const row = fleet.getByTestId("fleet-row").filter({hasText:"Kernel-supplied reason"});

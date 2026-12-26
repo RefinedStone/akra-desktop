@@ -11,6 +11,7 @@ export const ATTENTION_GROUPS = [
 ] as const;
 
 type Group = (typeof ATTENTION_GROUPS)[number]["id"];
+/** `reason` 은 할 일이나 요약이다. 알릴 것이 없으면 비어 있다. */
 export type AttentionThread = { thread: ListedThread; mark: ThreadMark; group: Group; reason: string };
 
 const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
@@ -19,7 +20,7 @@ const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
   failed: { group: "mine", reason: "턴 실패" },
   unread: { group: "read", reason: "읽지 않음" },
   running: { group: "working", reason: "작업 진행 중" },
-  idle: { group: "rest", reason: "최근 스레드" },
+  idle: { group: "rest", reason: "" },
 };
 
 const IN_TERMINAL: Partial<Record<ThreadMark, string>> = { approval: "터미널에서 승인 대기", question: "터미널에서 답변 대기", running: "터미널에서 작업 중" };
