@@ -203,7 +203,7 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
           </select></label>}
         </div>
         {isolated ? <RemoteFetch key={`fetch:${isolated}`} cwd={isolated} onFetched={() => { setBaseRead(value => value + 1); tree.refresh(); }} />
-          : homeCwd && <RemoteFetch key={`receive:${homeCwd}`} cwd={homeCwd} receive={summary?.remoteBranch != null} onFetched={() => tree.refresh()} />}
+          : homeCwd && <RemoteFetch key={`receive:${homeCwd}`} cwd={homeCwd} receive={summary?.remoteBranch != null && !summary.pushesElsewhere} onFetched={() => tree.refresh()} />}
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
         {isolated && base && !base.graph?.head && <p role="status">
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>

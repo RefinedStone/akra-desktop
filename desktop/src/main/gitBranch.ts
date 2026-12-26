@@ -199,7 +199,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const { pullRequest, error: pullRequestError } = await pullRequestRead;
 
   const unfetched = pullRequest?.state === "OPEN" && pullRequest.headOid !== undefined && !(await existing(pullRequest.headOid));
-  const remoteAhead: RemoteAhead | null = !(await tracksPushTarget(git)) ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
+  const pushesElsewhere = !(await tracksPushTarget(git));
+  const remoteAhead: RemoteAhead | null = pushesElsewhere ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
 
   const usual = !localOnly && repository && branch && pullRequest?.state !== "OPEN" && !pullRequestError
     ? await readUsualBase(repository, run).catch(() => null) : null;
@@ -223,7 +224,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? new Set(unpushedResult.stdout.split(/\r?\n/).filter(Boolean)) : null;
   const remoteHasUnpushed = unpushed === null ? null : unpushed.size > 0;
   const shared = { ok: true as const, root, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
-    ...(landing ? { landing } : {}), ...(returnTo ? { returnTo } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
+    ...(landing ? { landing } : {}), ...(returnTo ? { returnTo } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), ...(remoteBranch && pushesElsewhere ? { pushesElsewhere } : {}), repository, pullRequest, pullRequestError };
   if (!base || !headOid) {
     return { ...shared, base, hasUnpushedCommits: remoteHasUnpushed, commits: [], truncated: false };
   }

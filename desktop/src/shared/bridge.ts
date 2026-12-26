@@ -495,6 +495,8 @@ export type GitBranchSummary =
       hasUnpushedCommits?: boolean | null;
       /** 원격 브랜치에 있고 이 브랜치에 없는 커밋이 있어서 push 할 수 없다. 없으면 빠진다. */
       remoteAhead?: RemoteAhead;
+      /** push 하는 곳이 가져오는 곳과 달라서 원격 브랜치와 비교하지 않았다. 그때에는 `remoteAhead` 가 없어도 최신인지 모른다. */
+      pushesElsewhere?: true;
       /** `origin` 의 GitHub `owner/name` 이다. GitHub 가 아니면 null 이다. */
       repository: string | null;
       /** 커밋을 비교한 기준이다 (예: `origin/main`). 찾지 못했으면 null 이고 커밋 목록은 비어 있다. */
