@@ -451,7 +451,7 @@ try {
   const fleetRow = page.getByTestId("fleet-row").filter({ hasText: "Terminal 0" });
   await fleetRow.waitFor({ timeout: 10_000 });
   check("the fleet says that Claude waits in a terminal", /터미널에서 승인 대기 · other-app · Claude/.test(await fleetRow.innerText())
-    && badge === (await page.getByTestId("fleet-row").count()) && (await page.getByTestId("fleet-running").innerText()).includes("Terminal 2"));
+    && (await page.getByTestId("fleet-claude").count()) === 0 && badge === (await page.getByTestId("fleet-row").count()) && (await page.getByTestId("fleet-running").innerText()).includes("Terminal 2"));
   if (process.env.SHOT) await shoot("-fleet");
   await page.keyboard.press("ControlOrMeta+y");
   await terminalNote.waitFor({ timeout: 10_000 });

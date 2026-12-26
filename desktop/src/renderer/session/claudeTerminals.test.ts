@@ -41,11 +41,11 @@ it("reads the list again when a new conversation starts and when a turn ends, an
   await say(["known", "busy", 6]);
   const reloads = reloadThreads.mock.calls.length;
   await fail();
-  expect(useDesktopStore.getState().terminals).toEqual({});
+  expect(useDesktopStore.getState().terminals).toBeNull();
   expect(await say(["known", "idle", 7])).toEqual([{ known: "open" }, reloads + 1]);
   stop();
-  expect(useDesktopStore.getState().terminals).toEqual({});
-  expect((await say(["known", "busy", 8]))[0]).toEqual({});
+  expect(useDesktopStore.getState().terminals).toBeNull();
+  expect((await say(["known", "busy", 8]))[0]).toBeNull();
 });
 
 it("drops an answer that comes after the stop", async () => {
@@ -55,7 +55,7 @@ it("drops an answer that comes after the stop", async () => {
   stop();
   answer({ akraTerminals: [{ threadId: "late", status: "busy" }] });
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(useDesktopStore.getState().terminals).toEqual({});
+  expect(useDesktopStore.getState().terminals).toBeNull();
 });
 
 it("reads the words of the open conversation when its record changes", async () => {
@@ -68,7 +68,7 @@ it("reads the words of the open conversation when its record changes", async () 
     return statesAtRead.length;
   };
   const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => answer, reloadThreads: async () => undefined,
-    readNewTurns: async () => { statesAtRead.push(useDesktopStore.getState().terminals.open); } }));
+    readNewTurns: async () => { statesAtRead.push(useDesktopStore.getState().terminals?.open); } }));
   // 대화를 방금 읽었으므로 처음에는 다시 읽지 않는다.
   expect(await say(["open", "idle", 1], ["other", "idle", 1])).toBe(0);
   expect(await say(["open", "idle", 1], ["other", "busy", 2])).toBe(0);

@@ -150,9 +150,10 @@ export function currentFleet(): { rows: FleetRow[]; complete: boolean } {
   const state = useDesktopStore.getState();
   const { reads, reading } = useFleetFeed.getState();
   const repositories = readRepositories(state.kernel.workspace, state.folders, reads);
+  const threads = currentPcThreads();
   return {
-    rows: fleetDemands({ ...currentPcThreads(), goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
-    complete: connected(state) && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
+    rows: fleetDemands({ ...threads, goals: useGoalFeed.getState().goals ?? [], repositories }).map(toRow),
+    complete: connected(state) && !threads.claudeUnknown && !reading && [state.kernel.workspace, ...paths(state.folders)].every((path) => !path || reads.get(path)),
   };
 }
 

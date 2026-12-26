@@ -6,7 +6,7 @@ import type { DesktopState, DesktopStore } from "./desktopStore";
 export type TerminalState = "approval" | "question" | "running" | "open";
 
 /** 열린 대화의 상태이다. 터미널에 열려 있지 않으면 없다. */
-export const terminalOfOpenThread = (state: Pick<DesktopState, "openThreadId" | "terminals">): TerminalState | undefined => state.openThreadId ? state.terminals[state.openThreadId] : undefined;
+export const terminalOfOpenThread = (state: Pick<DesktopState, "openThreadId" | "terminals">): TerminalState | undefined => state.openThreadId ? state.terminals?.[state.openThreadId] : undefined;
 
 const READ_MS = 5_000;
 
@@ -58,7 +58,7 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loop = () => {
     const from = performance.now();
-    void read().catch(() => { if (!stopped) store.setState({ terminals: {} }); }).finally(() => {
+    void read().catch(() => { if (!stopped) store.setState({ terminals: null }); }).finally(() => {
       // 기록이 200 MB 인 대화도 있다. host 는 읽는 동안 다른 요청에 답하지 못하므로 읽은 시간의 10배를 쉰다.
       if (!stopped) timer = setTimeout(loop, Math.max(READ_MS, 10 * (performance.now() - from)));
     });
@@ -67,6 +67,6 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   return () => {
     stopped = true;
     clearTimeout(timer);
-    store.setState({ terminals: {} });
+    store.setState({ terminals: null });
   };
 }
