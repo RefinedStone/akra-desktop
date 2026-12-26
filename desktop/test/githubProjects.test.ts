@@ -1,9 +1,9 @@
 // GitHub Project 패널(R11)의 필터, 묶음, 폴더 찾기이다.
 import { describe, expect, it } from "vitest";
 
-import type { GitHubProjectItem } from "../src/shared/bridge";
+import type { GitHubProjectItem, GitHubPullRequest } from "../src/shared/bridge";
 import { addPrompt } from "../src/renderer/conversation/composerKeys";
-import { filterByRepository, findFolderForRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, pullRequestStart, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
+import { filterByRepository, findFolderForRepository, groupByRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, pullRequestStart, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
 
 const item = (number: number, repository: string | null, status: string | null): GitHubProjectItem => ({
   kind: repository ? "issue" : "draft",
@@ -53,6 +53,13 @@ describe("GitHub Project panel rules", () => {
     expect(await findFolderForRepository("sample/lib", [...spaces, "/work/lib"], async () => "sample/lib")).toBe("/work/lib");
     expect(await findFolderForRepository("sample/lib", spaces, async () => "sample/lib")).toBeNull();
   });
+});
+
+it("groups my pull requests by repository, the shown repository first", () => {
+  const pulls = [["a/one", 1], ["b/two", 2], ["a/one", 3], ["Sample/Lib", 4]].map(([repository, number]) => ({ repository, number }) as GitHubPullRequest);
+  const shape = (current: string | null) => groupByRepository(pulls, current).map(([name, list]) => [name, ...list.map(({ number }) => number)]);
+  expect(shape("sample/lib")).toEqual([["Sample/Lib", 4], ["a/one", 1, 3], ["b/two", 2]]);
+  expect(shape(null)).toEqual([["a/one", 1, 3], ["b/two", 2], ["Sample/Lib", 4]]);
 });
 
 it("starts a handed-off PR in the folder of its branch, or says that the folder has another branch", () => {

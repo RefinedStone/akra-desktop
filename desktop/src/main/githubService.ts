@@ -88,10 +88,11 @@ const REVIEW_FIELDS = COMMENT_FIELDS.replace("createdAt", "createdAt: submittedA
 const SUMMARY_QUERY = `query {
   viewer {
     login
-    pullRequests(first: 30, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(first: 100, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      totalCount
       nodes {
         number title url isDraft updatedAt reviewDecision mergeable
-        repository { nameWithOwner }
+        repository { nameWithOwner isArchived }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
         reviewThreads(first: 100) { nodes { isResolved } }
         reviews(last: 10) { ${REVIEW_FIELDS} }
@@ -170,7 +171,7 @@ interface RawPullRequest extends RawConversation {
   updatedAt?: string;
   reviewDecision?: string | null;
   mergeable?: string;
-  repository?: { nameWithOwner?: string };
+  repository?: { nameWithOwner?: string; isArchived?: boolean };
   author?: { login?: string } | null;
   commits?: { nodes?: Array<{ commit?: { committedDate?: string; statusCheckRollup?: { state?: string } | null } }> };
   reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
@@ -197,11 +198,15 @@ function pullRequest(raw: RawPullRequest): GitHubPullRequest | null {
 
 /** GraphQL 응답을 패널용 값으로 바꾼다. 모르는 항목(다른 종류의 검색 결과 등)은 버린다. */
 export function parseSummary(json: string): GitHubSummary {
-  const data = (JSON.parse(json) as { data?: { viewer?: { login?: string; pullRequests?: { nodes?: RawPullRequest[] } }; reviewRequests?: { nodes?: RawPullRequest[] } } }).data;
+  const data = (JSON.parse(json) as { data?: { viewer?: { login?: string; pullRequests?: { totalCount?: number; nodes?: RawPullRequest[] } }; reviewRequests?: { nodes?: RawPullRequest[] } } }).data;
   const list = (nodes: RawPullRequest[] | undefined) => (nodes ?? []).map(pullRequest).filter((item): item is GitHubPullRequest => item !== null);
+  const mine = data?.viewer?.pullRequests;
+  const more = (mine?.totalCount ?? 0) - (mine?.nodes?.length ?? 0);
   return {
     login: data?.viewer?.login ?? "",
-    myPullRequests: list(data?.viewer?.pullRequests?.nodes),
+    // 보관한 저장소의 PR 은 고칠 수도 닫을 수도 없다.
+    myPullRequests: list(mine?.nodes?.filter((pull) => !pull.repository?.isArchived)),
+    ...(more > 0 ? { morePullRequests: more } : {}),
     reviewRequests: list(data?.reviewRequests?.nodes),
   };
 }

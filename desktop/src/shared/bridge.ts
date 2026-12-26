@@ -201,6 +201,8 @@ export interface PullRequestHandoff {
 export interface GitHubSummary {
   login: string;
   myPullRequests: GitHubPullRequest[];
+  /** 읽지 않은 내 PR 의 수이다. */
+  morePullRequests?: number;
   reviewRequests: GitHubPullRequest[];
 }
 

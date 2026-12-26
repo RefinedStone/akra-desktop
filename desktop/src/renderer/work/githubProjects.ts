@@ -1,5 +1,5 @@
 // GitHub Project 패널(R11)의 화면 밖 규칙이다: 저장소 필터, Status 묶음, 저장소에 맞는 작업 폴더 찾기.
-import type { GitHubProjectItem, PullRequestHandoff } from "../../shared/bridge";
+import type { GitHubProjectItem, GitHubPullRequest, PullRequestHandoff } from "../../shared/bridge";
 import { isIsolatedSpace } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "./notionHub";
 
@@ -26,6 +26,13 @@ export function repositoriesOf(items: GitHubProjectItem[]): string[] {
     if (item.repository && !names.has(item.repository.toLowerCase())) names.set(item.repository.toLowerCase(), item.repository);
   }
   return [...names.values()].sort((left, right) => left.localeCompare(right));
+}
+
+/** 저장소별로 묶는다. 지금 저장소(`current`)가 맨 위이고, 나머지는 최근에 바뀐 PR 이 있는 차례이다. */
+export function groupByRepository(pulls: readonly GitHubPullRequest[], current: string | null): [repository: string, pulls: GitHubPullRequest[]][] {
+  const groups = new Map<string, GitHubPullRequest[]>();
+  for (const pull of pulls) groups.set(pull.repository, [...(groups.get(pull.repository) ?? []), pull]);
+  return [...groups].sort(([left], [right]) => Number(sameRepository(current, right)) - Number(sameRepository(current, left)));
 }
 
 export interface StatusGroup {

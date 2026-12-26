@@ -80,6 +80,14 @@ describe("GitHub summary", () => {
     ]);
   });
 
+  it("tells how many of my pull requests were not read, and leaves out archived repositories", () => {
+    const pull = (number: number, isArchived = false) => ({ number, url: `https://github.com/acme/app/pull/${number}`, repository: { nameWithOwner: "acme/app", isArchived } });
+    const read = (totalCount: number) => parseSummary(JSON.stringify({ data: { viewer: { pullRequests: { totalCount, nodes: [pull(1), pull(2, true)] } } } }));
+    expect(read(2).myPullRequests.map(({ number }) => number)).toEqual([1]);
+    expect(read(2).morePullRequests).toBeUndefined();
+    expect(read(5).morePullRequests).toBe(3);
+  });
+
   it("asks gh for one GraphQL query", async () => {
     const calls: string[][] = [];
     await readGitHubSummary(async (args) => (calls.push(args), summaryJson));
