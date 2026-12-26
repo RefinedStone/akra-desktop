@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
+import { focusComposer } from "../conversation/addToDraft";
 import { matchRanges } from "../conversation/find";
 import { Icon, type IconName } from "../design/icons";
 import { Overlay } from "../design/Overlay";
@@ -68,6 +69,10 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       if (view !== "thread" && view !== "remote") return;
       useUiStore.setState({ findOpen: true, overlay: null });
       document.querySelector<HTMLInputElement>("[data-find-input]")?.select();
+    },
+    composer: () => {
+      useUiStore.setState({ panelMaximized: false, overlay: null });
+      focusComposer();
     },
     back: () => onNavigate?.(-1),
     forward: () => onNavigate?.(1),

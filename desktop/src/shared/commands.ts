@@ -8,6 +8,7 @@ export type CommandId =
   | "right-panel"
   | "terminal"
   | "find"
+  | "composer"
   | "back"
   | "forward"
   | "fleet"
@@ -62,6 +63,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "back", title: "뒤로 (마우스 뒤로 단추)", keys: ["BracketLeft"], keyLabel: "[" },
   { id: "forward", title: "앞으로 (마우스 앞으로 단추)", keys: ["BracketRight"], keyLabel: "]" },
   { id: "find", title: "대화 안 찾기 (⏎ 다음, ⇧⏎ 이전)", keys: ["KeyF"], keyLabel: "F" },
+  { id: "composer", title: "입력창으로 가기", keys: ["KeyL"], keyLabel: "L" },
   { id: "zoom-in", title: "포커스한 영역 확대", accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
   { id: "zoom-out", title: "포커스한 영역 축소", accelerator: "CmdOrCtrl+-", keyLabel: "−" },
   { id: "zoom-reset", title: "포커스한 영역 실제 크기", accelerator: "CmdOrCtrl+0", keyLabel: "0" },
