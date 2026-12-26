@@ -134,8 +134,8 @@ export interface WorkspaceThread {
   origin?: string;
   /** app-server 가 이 스레드를 `systemError` 상태로 알렸다. */
   failed: boolean;
-  /** 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 목록을 읽은 때의 것이다. */
-  recap?: string;
+  /** 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 가장 새로 읽은 목록의 것이고, 이 창에서 턴이 돌면 없앤다. */
+  recap?: string | undefined;
   /** 이 대화를 분기한 원본 대화의 id 이다 (서버의 `forkedFromId`). 분기한 대화가 아니면 없다. */
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */
@@ -163,21 +163,25 @@ function usedAt(thread: WorkspaceThread, updatedAt: number): WorkspaceThread {
   return updatedAt > thread.updatedAt ? { ...thread, updatedAt, titleAt: thread.titleAt ?? thread.updatedAt } : thread;
 }
 
-/** 기존 제목·상태는 유지하고, 새 스레드와 더 새로운 시각과 서버에서 확인한 누락된 분기 계보만 더한다. */
+/** 기존 제목·상태는 유지하고, 새 스레드와 더 새로운 시각과 그때의 요약과 서버에서 확인한 누락된 분기 계보만 더한다. */
 export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incoming: readonly WorkspaceFolder[]): WorkspaceFolder[] {
   const known = new Set(current.flatMap((folder) => folder.threads.map((thread) => thread.id)));
   const forkOrigins = new Map<string, string>();
-  const times = new Map<string, number>();
+  const newest = new Map<string, WorkspaceThread>();
   for (const folder of incoming) {
     for (const thread of folder.threads) {
-      times.set(thread.id, thread.updatedAt);
+      if (thread.updatedAt > (newest.get(thread.id)?.updatedAt ?? -1)) newest.set(thread.id, thread);
       if (thread.forkedFromId) forkOrigins.set(thread.id, thread.forkedFromId);
     }
   }
   const byCwd = new Map(current.map((folder) => [folder.cwd, {
     cwd: folder.cwd,
     threads: folder.threads.map((listed) => {
-      const thread = usedAt(listed, times.get(listed.id) ?? 0);
+      const read = newest.get(listed.id);
+      // 이 창에서 턴이 돈 뒤에 온 옛 목록은 지난 요약을 가지고 있다.
+      const recap = read && read.updatedAt >= listed.updatedAt ? read.recap : listed.recap;
+      const used = usedAt(listed, read?.updatedAt ?? 0);
+      const thread = used.recap === recap ? used : { ...used, recap };
       const origin = forkOrigins.get(thread.id);
       return !thread.forkedFromId && origin ? { ...thread, forkedFromId: origin } : thread;
     }),
@@ -349,7 +353,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       const changed = active !== state.activeThreadIds.includes(threadId);
       const now = Math.floor(Date.now() / 1000);
       const folders = changed ? sortFolders(state.folders.map((folder) => ({ ...folder,
-        threads: folder.threads.map((thread) => (thread.id === threadId ? usedAt(thread, now) : thread)) }))) : state.folders;
+        threads: folder.threads.map((thread) => (thread.id === threadId ? { ...usedAt(thread, now), recap: undefined } : thread)) }))) : state.folders;
       const finishedUnseen = !active && others.length < state.activeThreadIds.length && !watching;
       // Opening the thread, not a repeated status notification, acknowledges unread turns.
       const unreadThreadIds = finishedUnseen && !state.unreadThreadIds.includes(threadId)

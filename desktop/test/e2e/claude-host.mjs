@@ -123,7 +123,7 @@ try {
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
-    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `old-${index}`, preview: `Terminal ${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [], akraRecap: index === 2 ? "두 파일을 고쳤고 시험이 남았습니다." : null,
+    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `old-${index}`, preview: `Terminal ${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [], akraRecap: null,
   }));
   await section.getByTestId("remote-reload").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
@@ -484,11 +484,16 @@ try {
   await clickTool(page, "skills-toggle");
   const skillProblem = await askedLast("skills/list");
   check(`the skills panel uses the folder of Claude ${skillProblem}`, !skillProblem);
+  // 목록에 이미 있는 대화에 요약이 나중에 생긴다. 실제 요약은 가운데 값이 141자이다.
+  terminalThreads[2] = { ...terminalThreads[2], updatedAt: terminalThreads[2].updatedAt + 1, akraRecap: `두 파일을 고쳤고 시험이 남았습니다. ${"다음에는 남은 시험을 돌리고 결과를 정리합니다. ".repeat(5)}` };
+  await section.getByTestId("remote-reload").click();
   await page.keyboard.press("ControlOrMeta+n");
   const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
   await resume.waitFor({ timeout: 10_000 });
   const recapped = page.getByTestId("resume-threads").locator("li").filter({ hasText: "Terminal 2" });
-  check("a conversation to go on with says what Claude wrote while the user was away", (await recapped.innerText()).includes("두 파일을 고쳤고 시험이 남았습니다."));
+  await recapped.filter({ hasText: "두 파일을 고쳤고 시험이 남았습니다." }).waitFor({ timeout: 10_000 });
+  check("a conversation to go on with says what Claude wrote while the user was away", (await recapped.boundingBox()).height < 80);
+  if (process.env.SHOT) await recapped.scrollIntoViewIfNeeded();
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-home.png"), animations: "disabled" });
   check("a new thread starts in the folder of the conversation that was on the screen", (await page.locator(".home-pickers .picker-name").first().innerText()) === "other-app");
   // 고른 폴더는 사이드바의 Codex 폴더에 없다. 업무 패널은 보이는 저장소의 폴더에서 이슈를 만든다.
