@@ -1229,7 +1229,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   chosen branch: `main`, `master`, `dev`, `develop`, and `trunk` come first, then the local and the remote branches.
   The form says when `origin` was last fetched, and "지금 가져오기" runs `git fetch origin`
   (`desktop/src/renderer/git/RemoteFetch.tsx`). It changes only `refs/remotes/origin/`, no local branch or tag, and it refuses a
-  repository whose fetch setting writes elsewhere. A first message waits until the fetch ends. Desktop never fetches by itself.
+  repository whose fetch setting writes elsewhere. For an existing folder the button is "최신 커밋 받기": after the fetch it fast-forwards the branch of the
+  folder, but not when the branch has its own unpushed commits or a turn runs in the repository. A first message waits until the fetch ends. Desktop never fetches by itself.
   A conversation of the ChatGPT host has the same model and thinking-level buttons and an image button. It has no
   permission button: ChatGPT has no approval or sandbox policy.
   In the composer, Alt + , and Alt + . (⌥ on macOS) lower and raise the reasoning effort one level, as in the Codex CLI.

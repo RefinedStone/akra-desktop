@@ -97,6 +97,7 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
   const chosen = baseChoice?.cwd === isolated ? baseChoice : null;
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
+  const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const folders = useDesktopStore((state) => state.folders);
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd))]), CHOOSE_FOLDER];
@@ -117,13 +118,13 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
     // 스레드를 만들기 전에 확인한다. 만든 뒤에 거절하면 빈 스레드가 남는다.
     const problem = actions.modelSettings?.validationReason(NEW_THREAD);
     if (problem) throw new Error(problem);
+    // 지금 시작하면 가져오기 전의 커밋에서 시작한다.
+    if (homeCwd && isFetching(homeCwd)) throw new Error("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.");
     if (workspaceMode !== "isolated") return actions.startThread(text, images);
     if (!isolated) {
       choose(CHOOSE_FOLDER);
       return false;
     }
-    // 지금 시작하면 가져오기 전의 커밋에서 시작한다.
-    if (isFetching(isolated)) throw new Error("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.");
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error("격리 공간의 기준 브랜치를 먼저 확인하세요.");
     const key = chosen?.key;
     let commit: string | undefined;
@@ -201,7 +202,8 @@ export function Home({ tree, startChat, actions, request, onLogin, onChooseFolde
             </optgroup>)}
           </select></label>}
         </div>
-        {isolated && <RemoteFetch key={`fetch:${isolated}`} cwd={isolated} onFetched={() => setBaseRead(value => value + 1)} />}
+        {isolated ? <RemoteFetch key={`fetch:${isolated}`} cwd={isolated} onFetched={() => { setBaseRead(value => value + 1); tree.refresh(); }} />
+          : homeCwd && <RemoteFetch key={`receive:${homeCwd}`} cwd={homeCwd} receive={summary?.remoteBranch != null} onFetched={() => tree.refresh()} />}
         {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
         {isolated && base && !base.graph?.head && <p role="status">
           {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>
