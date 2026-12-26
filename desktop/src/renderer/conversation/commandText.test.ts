@@ -82,15 +82,19 @@ describe("commandTitle", () => {
     const powershell = ["rg -n 'a;b|c' src", "cd x; rg foo | Select-Object -First 80", "git -C 'a b' grep foo", "npm test; & 'C:\\x\\y.exe'\nrg.exe foo src | Sort-Object | select -First 5",
       "rg foo src 2>&1 | Select-Object -First 9", "& rg foo 2>$null", "Get-Process akra -ErrorAction SilentlyContinue | Select-Object Id, Path"];
     expect(powershell.filter((script) => !quiet(SHELL)(script))).toEqual([]);
+    expect(powershell.filter((script) => { const whole = `${SHELL}'${script.replaceAll("'", "'\"'\"'")}'`; return !quiet(whole)(whole); })).toEqual([]);
     const failures = ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "node x.js && rg foo", "rg foo && node x.js", "rg foo & node x.js",
       "if ($LASTEXITCODE) { throw 'x' }; rg foo", "rg foo > C:\\nope\\out", "rg foo 2>errors.txt", "rg foo | Out-File x", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""];
     expect(failures.filter(quiet(SHELL, ""))).toEqual([]);
 
     // 셸에서는 찾기 하나뿐일 때만이다.
-    const shell = ["rg -n 'a;b|c' src", "grep foo src 2>/dev/null", "/bin/zsh -lc 'rg foo src'", "bash -lc \"rg 'a|b' src\"", "/bin/bash -lc 'rg '\\''a;b'\\'' src'"];
+    const shell = ["rg -n 'a;b|c' src", "grep foo src 2>/dev/null", "C:/tools/rg.exe foo"];
     expect(shell.filter((script) => !quiet("/bin/zsh -lc x")(script))).toEqual([]);
-    const unknown = ["cd x; rg foo", "rg foo | head -n invalid", "npm test || rg foo", "rg foo & false", "set -o errexit\nfalse\nrg foo", "rg foo > /nope/out", "grep foo < /nope", "/bin/zsh -lc 'rg foo && node x.js'", "$(rg foo)"];
+    const whole = ["/bin/zsh -lc 'rg foo src'", "bash -lc \"rg 'a|b' src\"", "/bin/bash -lc 'rg '\\''a;b'\\'' src'"];
+    expect(whole.filter((command) => !quiet(command)(command))).toEqual([]);
+    const unknown = ["cd x; rg foo", "rg foo | head -n invalid", "npm test || rg foo", "rg foo & false", "set -o errexit\nfalse\nrg foo", "rg foo > /nope/out", "grep foo < /nope", "$(rg foo)"];
     expect(unknown.filter(quiet("/bin/zsh -lc x", ""))).toEqual([]);
+    expect(["/bin/zsh -lc 'rg foo && node x.js'", `${SHELL}'rg foo; exit 1'`].filter((command) => quiet(command, "")(command))).toEqual([]);
 
     const errors = ["rg: nope: No such file or directory (os error 2)", "rg.exe : regex parse error", "Tests  2 failed | 3 passed", "fatal: not a git repository", "bash: line 1: /x: No such file or directory", "Select-Object: A parameter cannot be found"];
     expect(errors.filter((output) => quiet(SHELL, output)("rg foo"))).toEqual([]);

@@ -82,7 +82,9 @@ const SILENT_LOOKUP = /^(?:Get|Test|Resolve|Select)-\w+\s.*-(?:ErrorAction|EA)\s
 const SHAPES_OUTPUT = /^(?:(?:Select|Sort|Where|Measure|Group)-Object|Format-\w+|Out-(?:String|Host|Null)|select|where|measure|group|\?)(?:[\s{]|$)/i;
 const ERROR_TEXT = /^(?:rg|grep|findstr|git|fatal|error)(?:\.exe)?\s?: |^[a-z]+-[a-z]+\s?: |os error \d|No such file or directory|Permission denied|command not found|CategoryInfo|ParserError|not recognized|ERR!|Traceback|\b[1-9]\d* (?:failed|errors?)\b/im;
 const POWERSHELL = /^[^\n]{0,400}?(?:powershell|pwsh)(?:\.exe)?["']?\s+-/i;
-const SHELL_COMMAND = /^\S*sh\s+-\w*c\s+(['"]?)([^]*)\1\s*$/;
+// 셸이 실행하는 글이다. 동작이 `unknown` 이 아니면 `commandScript` 가 셸을 빼지 못한다.
+const SHELL_SCRIPT = /^\S*sh\s+-\w*c\s+(['"]?)([^]*)\1\s*$/;
+const POWERSHELL_SCRIPT = /^[^\n]{0,400}?\s-Command\s+(['"]?)([^]*)\1\s*$/i;
 
 /**
  * 종료 코드 1 이 실패가 아니라 "찾은 것이 없다" 인지이다. `rg` 와 `grep` 은 찾은 것이 없으면 1 로 끝난다. 다른 것이 실패했을 수 있으면 아니다.
@@ -92,7 +94,8 @@ const SHELL_COMMAND = /^\S*sh\s+-\w*c\s+(['"]?)([^]*)\1\s*$/;
 export function foundNothing(command: string, script: string, output: string): boolean {
   if (script.length > TITLE_SOURCE || ERROR_TEXT.test(output)) return false;
   const powershell = POWERSHELL.test(command);
-  const unquoted = (powershell ? script : SHELL_COMMAND.exec(script)?.[2] ?? script)
+  const inner = script === command ? (powershell ? POWERSHELL_SCRIPT : SHELL_SCRIPT).exec(script)?.[2] : undefined;
+  const unquoted = (inner ?? script)
     .replace(/'[^'\n]*'|"[^"\n]*"/g, '""').replace(/\d?>(?:&\d|\s*(?:\$null|\/dev\/null)\b)/gi, "").trim();
   if (!powershell) return SEARCH.test(unquoted) && !/[;|&<>`(){}\n]/.test(unquoted);
   const last = (unquoted.split(/;|\n|\|\|/).filter((part) => part.trim()).at(-1) ?? "").trim();
