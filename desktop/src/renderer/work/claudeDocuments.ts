@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { terminalOfOpenThread } from "../session/claudeTerminals";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore } from "../session/desktopStore";
 import { isTurnInProgress } from "../conversation/transcript";
@@ -11,7 +12,7 @@ const IDLE: ThreadDocumentsState = { phase: "idle" };
 export function useClaudeDocuments(shown: boolean, refresh: number, read: (threadId: string) => Promise<unknown>): ThreadDocumentsState {
   const store = remoteHostStore(CLAUDE_HOST);
   const threadId = store((state) => state.connection?.phase === "connected" ? state.openThreadId : null);
-  const working = store((state) => isTurnInProgress(state.transcript));
+  const working = store((state) => isTurnInProgress(state.transcript) || (terminalOfOpenThread(state) ?? "open") !== "open");
   const [state, setState] = useState<ThreadDocumentsState>(IDLE);
   const readAt = useRef(refresh);
   useEffect(() => {

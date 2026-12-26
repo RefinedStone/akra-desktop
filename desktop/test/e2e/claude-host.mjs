@@ -26,6 +26,8 @@ let terminalThreads = null;
 let pullRequests = [];
 /** 터미널의 Claude Code 가 연 대화이다. */
 let terminals = [];
+/** 그 대화에 터미널에서 더한 턴이다. */
+let terminalTurns = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
 let session = "";
 let readStatus = "idle";
@@ -64,7 +66,9 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
     if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
-    if (known && method === "thread/resume") return { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns: [
+    const answerTurns = (turns) => (method === "thread/resume" ? { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns } } }
+      : { result: { data: turns.reverse().slice(0, params.limit), nextCursor: null, backwardsCursor: null } });
+    if (known && (method === "thread/resume" || method === "thread/turns/list")) return answerTurns([
       { id: "turn-0", status: "completed", error: null, items: [
         { type: "fileChange", id: "f0", status: "completed", changes: [{ path: "a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-one\n+two\n" }] },
         { type: "dynamicToolCall", id: "g0", namespace: null, tool: "Agent", arguments: { description: "Find the callers", prompt: "Read every caller.\n\n- Do not edit files.\n- Report path and line.", subagent_type: "Explore" }, status: "completed", success: true, contentItems: [{ type: "inputText", text: "Two callers." }] },
@@ -73,7 +77,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         { type: "agentMessage", id: "a0", text: "Changed a.txt" },
         { type: "akraRecap", id: "r0", text: "a.txt 를 고쳤습니다. 다음은 시험입니다." },
       ] },
-    ] } } };
+      ...terminalTurns,
+    ]);
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
     if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
       id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
@@ -440,6 +445,29 @@ try {
   await claudeRow("Terminal 2").getByRole("img", { name: "진행 중" }).waitFor({ timeout: 10_000 });
   check("a Claude Code in a terminal shows what it does, and is not opened a second time", (await terminal.count()) === 0);
   if (process.env.SHOT) await shoot("-terminal");
+  // 터미널에서 이어 간 글이 대화를 다시 열지 않아도 온다. 턴의 상태는 화면에만 있다: 이 창에서 멈출 수 없다.
+  const testRun = { type: "commandExecution", id: "tc", command: "npm test", cwd: repository, processId: null, source: "agent", status: "inProgress", commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null };
+  const typed = { type: "userMessage", id: "tu", content: [{ type: "text", text: "터미널에서 시험을 부탁했다", text_elements: [] }] };
+  const inTerminal = (status, waitingFor, recordedAtMs) => { terminals = [{ threadId: "claude-terminal-0", status, waitingFor, recordedAtMs }]; };
+  const terminalTurn = page.locator('[data-turn-id="turn-t"]');
+  terminalTurns = [{ id: "turn-t", status: "completed", error: null, startedAt: Math.floor(Date.now() / 1000), items: [typed, testRun] }];
+  inTerminal("busy", null, 1);
+  await terminalTurn.getByText("명령을 실행하는 중").waitFor({ timeout: 15_000 });
+  check("the words of the terminal come by themselves, and its turn cannot be stopped here",
+    (await terminalTurn.innerText()).includes("터미널에서 시험을 부탁했다") && (await page.getByRole("button", { name: "중단" }).count()) === 0);
+  inTerminal("waiting", "permission prompt", 1);
+  await terminalTurn.getByText("승인을 기다리는 중").waitFor({ timeout: 15_000 });
+  if (process.env.SHOT) await shoot("-running");
+  terminalTurns = [{ ...terminalTurns[0], items: [typed, { ...testRun, status: "completed", exitCode: 0 }, { type: "agentMessage", id: "ta", text: "시험이 모두 지났습니다.", phase: "final_answer" }] }];
+  inTerminal("idle", null, 2);
+  await terminalTurn.getByText("시험이 모두 지났습니다.").waitFor({ timeout: 15_000 });
+  await page.locator('[data-turn-id="turn-t"][data-status="completed"]').waitFor({ timeout: 10_000 });
+  check("the answer of the terminal ends the turn", true);
+  // 터미널에서 되감은 턴은 사라진다.
+  terminalTurns = [];
+  inTerminal("idle", null, 3);
+  await terminalTurn.waitFor({ state: "detached", timeout: 15_000 });
+  await page.getByText("Changed a.txt").first().waitFor({ timeout: 10_000 });
   terminals = [];
   await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
   await terminal.waitFor({ timeout: 10_000 });
