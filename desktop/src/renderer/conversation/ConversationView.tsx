@@ -41,7 +41,7 @@ import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithTerminal } from "./transcript";
 import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -89,8 +89,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
   const unverified = isUnverifiedChatgptTool(step);
   const code = codeCall(step)?.code;
   const pictures = stepPictures(step);
+  const pages = webResults(step);
   const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0);
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || code || hasRequestArguments || pictures.length > 0 || pages.length > 0);
   const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -123,6 +124,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen }: { step:
       {expanded && detail.request && <pre className="step-output step-request" data-testid="step-request">{detail.request}</pre>}
       {expanded && detail.output && (detail.command ? <CommandOutput text={detail.output} atEnd={status === "failed" || status === "running"} />
         : <pre className="step-output">{detail.output}</pre>)}
+      {expanded && pages.length > 0 && <ul className="step-output step-pages" data-testid="step-pages">{pages.map(({ url, title, host, snippet }) => (
+        <li key={url}><a href={url} target="_blank" rel="noreferrer" title={url}>{title}</a>{title !== url && <span> · {host}</span>}{snippet && <p>{snippet}</p>}</li>
+      ))}</ul>}
       {expanded && detail.fullCommand && <FullCommand text={detail.fullCommand} className="step-output step-command" />}
       {expanded && hasRequestArguments && (
         <>

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { findTurns } from "../src/renderer/conversation/find";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
-import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
+import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, webResults, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
@@ -76,6 +76,19 @@ describe("turnBlocks", () => {
     expect(stepLabel(web({ action: { type: "other" } }))).toBe("부천역 맛집");
     expect(stepLabel(web({}))).toBe("부천역 맛집");
     expect(activitySummary([search, open])).toBe("웹 검색 2회");
+  });
+
+  it("names the pages that a web search opened, and takes only web addresses", () => {
+    const page = (title: unknown, url: unknown) => ({ type: "text_result", ref_id: "r", domain: "d", snippet: "Total lines: 9", title, url });
+    const web = (action: unknown, results: unknown[], query = "") => item({ type: "webSearch", id: "w", query, action, results }) as StepItem;
+    const pages = [page("안내", "https://www.example.com/a"), page("안내", "https://www.example.com/a"), page("", "http://b.example/"), page("나쁜 것", "javascript:alert(1)"), page("빈 것", undefined), null, "text"];
+    const open = web({ type: "openPage", url: "https://www.example.com/a" }, pages);
+    expect(webResults(open)).toEqual([{ title: "안내", url: "https://www.example.com/a", host: "example.com", snippet: "" }, { title: "http://b.example/", url: "http://b.example/", host: "b.example", snippet: "" }]);
+    expect([stepLabel(open), stepDetail(open).output]).toEqual(["안내 · example.com 외 1건", null]);
+    expect(stepLabel(web({ type: "findInPage", url: null, pattern: "영업" }, pages.slice(0, 1)))).toBe("영업 · 안내 · example.com");
+    expect(stepLabel(web({ type: "other" }, pages.slice(2)))).toBe("http://b.example/");
+    expect(webResults(web({ type: "search", query: "q", queries: null }, pages, "q"))[0]?.snippet).toBe("Total lines: 9");
+    expect(stepDetail(web({ type: "other" }, []))).toEqual({ output: null, error: null });
   });
 
   it("shows a declined step as failed", () => {

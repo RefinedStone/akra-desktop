@@ -252,13 +252,31 @@ export function stepKind(item: StepItem): StepKind {
   return "command";
 }
 
-/** 검색어, 연 페이지의 주소, 페이지 안에서 찾은 글을 쓴다. 동작이 없으면 아이템의 검색어를 쓴다. */
+export interface WebResult { title: string; url: string; host: string; snippet: string }
+
+/** 웹 검색이 찾거나 연 페이지이다. 기록의 모양은 정해져 있지 않으므로 웹 주소가 있는 것만 쓴다. */
+export function webResults(item: StepItem): WebResult[] {
+  if (item.type !== "webSearch") return [];
+  const found = new Map<string, WebResult>();
+  for (const result of item.results ?? []) {
+    const { title, url, snippet } = (result ?? {}) as { title?: unknown; url?: unknown; snippet?: unknown };
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !URL.canParse(url) || found.has(url)) continue;
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    // 연 페이지의 짧은 글은 줄 수 같은 도구의 말이다.
+    found.set(url, { url, host, title: typeof title === "string" && title.trim() ? title.trim() : url, snippet: item.action?.type === "search" && typeof snippet === "string" ? snippet.trim() : "" });
+  }
+  return [...found.values()];
+}
+
+/** 검색어, 연 페이지의 제목, 페이지 안에서 찾은 글을 쓴다. 제목이 없으면 주소이다. 동작을 모르면 아이템의 검색어나 찾은 페이지를 쓴다. */
 function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string {
   const action = item.action;
   if (action?.type === "search") return action.queries?.join(", ") || action.query || item.query;
-  if (action?.type === "openPage") return action.url || item.query;
-  if (action?.type === "findInPage") return [action.pattern, action.url].filter(Boolean).join(" · ") || item.query;
-  return item.query;
+  const [first, ...rest] = webResults(item);
+  const page = first && `${first.title === first.url ? first.url : `${first.title} · ${first.host}`}${rest.length > 0 ? ` 외 ${rest.length}건` : ""}`;
+  if (action?.type === "openPage") return page || action.url || item.query;
+  if (action?.type === "findInPage") return [action.pattern, page || action.url].filter(Boolean).join(" · ") || item.query;
+  return item.query || page || "";
 }
 
 const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: "시작함", interacted: "지시함", interrupted: "멈춤", completed: "끝남" };
@@ -347,7 +365,8 @@ function textParts(parts: readonly unknown[]): string | null {
 
 /** 펼친 카드에 쓰는 보존된 출력과 오류이다 (#2378). 없으면 null 이다. */
 export function stepDetail(item: StepItem): { command?: string; fullCommand?: string; request?: string; output: string | null; error: string | null } {
-  if (item.type === "webSearch") return { output: webSearchLabel(item), error: null };
+  // 페이지는 결과 목록에 있다. 검색어는 줄에서 잘릴 수 있다.
+  if (item.type === "webSearch") return { output: item.action?.type === "openPage" && webResults(item).length > 0 ? null : webSearchLabel(item) || null, error: null };
   if (item.type === "imageView") return { output: item.path, error: null };
   if (item.type === "functionCallOutput") return { output: typeof item.output === "string" ? item.output : textParts(item.output), error: null };
   if (item.type === "commandExecution") {
