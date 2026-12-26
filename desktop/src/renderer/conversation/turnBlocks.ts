@@ -360,6 +360,24 @@ export function stepPage(item: StepItem): { url: string; picture: string } | nul
   return typeof url === "string" && !CUT.test(url) && /^data:image\/(?:png|jpeg|webp);base64,/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
 }
 
+/** 작업하며 본 그림이다. `url` 은 기록에 든 그림이고 `path` 는 이 PC 의 파일이다. */
+export type SeenPicture = { id: string; name: string } & ({ url: string } | { path: string });
+
+/** 단계의 그림을 본 차례로 준다. 같은 파일을 여러 번 보았어도 지금의 내용만 있으므로 한 번만 준다. */
+export function seenPictures(steps: readonly StepItem[]): SeenPicture[] {
+  const files = new Set<string>();
+  return steps.flatMap((step): SeenPicture[] => {
+    if (step.type === "imageView") {
+      if (files.has(step.path)) return [];
+      files.add(step.path);
+      return [{ id: step.id, name: step.path.split(/[\\/]/).at(-1) ?? step.path, path: step.path }];
+    }
+    const urls = stepPictures(step);
+    const page = urls.length === 0 ? stepPage(step) : null;
+    return page ? [{ id: step.id, name: page.url || stepSummary(step), url: page.picture }] : urls.map((url, index) => ({ id: `${step.id}:${index}`, name: stepSummary(step), url }));
+  });
+}
+
 function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
   // 실행하지 않은 요청이다. 인자는 사람이 펼쳐서 볼 때만 보인다.
   if (isUnverifiedChatgptTool(item)) return `${item.server}.${item.tool}`;

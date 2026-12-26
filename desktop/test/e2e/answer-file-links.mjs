@@ -84,8 +84,8 @@ try {
   assert.deepEqual(await generated.evaluateAll((all) => all.map((element) => [element.firstChild.naturalWidth, Math.round(element.getBoundingClientRect().top)])
     .map(([width, top], _, list) => [width, top === list[0][1]])), [[400, true], [400, true]], "generated images are drawn side by side");
   const activity = page.getByTestId("item-activity");
-  assert.equal(await activity.innerText(), "그림 1개 봄");
-  await activity.getByRole("button").click();
+  assert.equal(await activity.locator(".activity-summary").innerText(), "그림 1개 봄");
+  await activity.locator(".activity-summary").click();
   await activity.getByRole("button", { name: "그림 결과.png" }).click();
   await activity.getByTestId("answer-image").waitFor();
   await activity.getByRole("button", { name: "그림 1개 봄" }).click();

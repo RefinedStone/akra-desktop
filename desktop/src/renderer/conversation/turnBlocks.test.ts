@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPage, stepPictures, stepDetail, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, seenPictures, shownAgentText, type StepItem, stepLabel, stepPage, stepPictures, stepDetail, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -155,6 +155,17 @@ describe("tool calls", () => {
   const screenshot = { pageUrl: "https://a.example/orders", tabId: "1", url: "data:image/jpeg;base64,AA==" };
   const meta = { "codex/toolSurface": { kind: "browserUse", screenshot } };
   const packed = (content: unknown[], fields = {}) => ({ content: [{ type: "text", text: JSON.stringify({ content, isError: false, _meta: meta }) }], ...fields });
+
+  it("lists the pictures that the model saw in their order, and each file once", () => {
+    const view = (id: string, path: string) => ({ type: "imageView", id, path }) as unknown as StepItem;
+    const page = call({ id: "p", result: { content: [{ type: "text", text: "a" }], _meta: meta } });
+    const drawn = call({ id: "d", result: { content: [{ type: "image", data: "AA==", mimeType: "image/png" }] } });
+    const pictures = seenPictures([view("1", "C:\\out\\a.png"), page, call({ id: "none" }), view("2", "/out/b.png"), view("3", "C:\\out\\a.png"), drawn]);
+    expect(pictures.map((picture) => [picture.id, "path" in picture ? picture.path : picture.url])).toEqual([
+      ["1", "C:\\out\\a.png"], ["p", screenshot.url], ["2", "/out/b.png"], ["d:0", "data:image/png;base64,AA=="],
+    ]);
+    expect(pictures.slice(0, 3).map((picture) => picture.name)).toEqual(["a.png", screenshot.pageUrl, "b.png"]);
+  });
 
   it("opens a result that is packed into one text, with its pictures and the page of the browser", () => {
     const step = call({ result: packed([{ type: "text", text: "주문 \"12\"개" }, { type: "image", data: "AA==", mimeType: "image/png" }]) });

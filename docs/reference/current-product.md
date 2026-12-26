@@ -1318,6 +1318,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   player. An image over 20 MB and an image that cannot be read are links to the file manager. The app does not load web images; they are web links.
   An image that the model generated is drawn from the record of the conversation, so it shows without its file and in a
   remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  "그림 보기" next to the line of the work shows all pictures of that work in one place, 24 at a time: files that the model looked
+  at (each file once, with its content of now), pictures in tool results, and pages of the browser tool. Files that no longer
+  exist are only counted. In the large view, the arrow keys go through the pictures of the same turn or of the same opened list.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call

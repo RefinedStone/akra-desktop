@@ -36,6 +36,7 @@ import { TurnCommits } from "./TurnCommits";
 import { findNeedle, findTurns, shownAnswer } from "./find";
 import { findRanges, showSideways } from "./findRanges";
 import { ItemView } from "./ItemView";
+import { SeenPictures } from "./SeenPictures";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
@@ -174,14 +175,16 @@ function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatu
   const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || (current && index >= steps.length - RECENT_STEPS));
   return (
     <div className="activity" data-testid="item-activity">
-      <button type="button" className="activity-summary" onClick={() => {
-        setOverride({detailed, open: !all});
-        setTouched(new Set());
-      }} aria-expanded={all}>
-        <Icon name={all ? "chevronDown" : "chevronRight"} size={12} />
-        <span>{activitySummary(steps)}</span>
-        {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
-      </button>
+      <SeenPictures steps={steps}>
+        <button type="button" className="activity-summary" onClick={() => {
+          setOverride({detailed, open: !all});
+          setTouched(new Set());
+        }} aria-expanded={all}>
+          <Icon name={all ? "chevronDown" : "chevronRight"} size={12} />
+          <span>{activitySummary(steps)}</span>
+          {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
+        </button>
+      </SeenPictures>
       {shown.length > 0 && (
         <ul className="steps">
           {shown.map((step) => (
@@ -377,15 +380,17 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
     if (!followBottom.current) setChosen({ detailed, open: true });
   }
   const open = !fold || found || (chosen?.detailed === detailed ? chosen.open : detailed);
-  const steps = block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : []));
+  const steps = useMemo(() => block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : [])), [block]);
   const failed = steps.filter((step) => stepStatus(step, turnStatus) === "failed").length;
   return (
     <div className={fold ? "turn-work" : "turn-work turn-work-flat"}>
       {fold && (
-        <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen({ detailed, open: !open })} data-testid="turn-work">
-          <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-          <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
-        </button>
+        <SeenPictures steps={steps}>
+          <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen({ detailed, open: !open })} data-testid="turn-work">
+            <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
+            <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
+          </button>
+        </SeenPictures>
       )}
       {open && <div className="turn-work-open">{children}</div>}
     </div>
@@ -480,7 +485,7 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
   const current = turn.status !== "inProgress" ? undefined : last?.type === "work" ? last.blocks.at(-1) : last;
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} current={block === current} />;
   return (
-    <article className="turn" data-testid="turn" data-turn-id={turn.id} data-status={turn.status}>
+    <article className="turn" data-testid="turn" data-picture-group data-turn-id={turn.id} data-status={turn.status}>
       <EditQuestionContext.Provider value={question}>
         {blocks.map((block) => (block.type === "work" ? (
           <Slot key={block.id} name="turn-work">
