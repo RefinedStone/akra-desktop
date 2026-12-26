@@ -2,29 +2,29 @@ import { Icon } from "../design/icons";
 import { Overlay } from "../design/Overlay";
 import { toast, useUiStore } from "../session/uiStore";
 import { dayLabel } from "./dotSend";
-import { countUnseen, NEW_FEATURES } from "./newFeatures";
+import { NEW_FEATURES, newerThan, type NewFeature } from "./newFeatures";
 
-const SEEN = "akra.seenFeature";
-/** 이 창을 열 때 아직 알리지 않은 기능의 수이다. 목록의 앞에서부터 센다. */
-let unseen = 0;
+const SEEN = "akra.newFeaturesSeen";
+/** 이 창을 열 때 처음 알린 기능이다. */
+let fresh: readonly NewFeature[] = [];
 
 /** 지난번에 연 빌드보다 새로운 기능이 있으면 한 번 알린다. */
 export function announceNewFeatures(): void {
-  const newest = NEW_FEATURES[0]?.id;
+  if (NEW_FEATURES.length === 0) return;
   try {
-    const seen = localStorage.getItem(SEEN);
-    if (!newest || seen === newest) return;
-    localStorage.setItem(SEEN, newest);
-    unseen = countUnseen(NEW_FEATURES, seen);
+    const next = newerThan(localStorage.getItem(SEEN), NEW_FEATURES);
+    localStorage.setItem(SEEN, next.seen);
+    if (next.fresh.length === 0) return;
+    fresh = next.fresh;
   } catch {
     return; // 적지 못하면 켤 때마다 알리게 된다.
   }
-  if (unseen > 0) toast(`새 기능 ${unseen}개가 들어왔습니다.`, () => useUiStore.setState({ overlay: "new-features" }), "보기");
+  toast(`새 기능 ${fresh.length}개가 들어왔습니다.`, () => useUiStore.setState({ overlay: "new-features" }), "보기");
 }
 
 export function NewFeaturesDialog() {
   const close = () => useUiStore.setState({ overlay: null });
-  const rows = NEW_FEATURES.map((feature, index) => ({ ...feature, group: index < unseen ? "지난번 빌드 뒤로" : dayLabel(feature.at) }));
+  const rows = NEW_FEATURES.map((feature) => ({ ...feature, group: fresh.includes(feature) ? "지난번 빌드 뒤로" : dayLabel(feature.at) }));
   return (
     <Overlay close={close}>
       <div className="dialog new-features" role="dialog" aria-modal="true" aria-label="새 기능" data-testid="new-features" onClick={(event) => event.stopPropagation()}>
@@ -39,7 +39,7 @@ export function NewFeaturesDialog() {
           <section key={group}>
             <h3>{group}</h3>
             <ul>
-              {rows.filter((row) => row.group === group).map(({ id, title }) => <li key={id} data-feature-id={id}>{title}</li>)}
+              {rows.filter((row) => row.group === group).map(({ id, at, title }) => <li key={id} data-feature-at={at}>{title}</li>)}
             </ul>
           </section>
         ))}

@@ -21,7 +21,8 @@ export function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((item) => (
-        <div key={item.id} className="toast">
+        // 누르면 사라지는 단추가 쓰던 자리의 포커스를 가져가지 않게 한다.
+        <div key={item.id} className="toast" onMouseDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
           <span>{item.text}</span>
           {item.action && <button type="button" className="button" data-testid="toast-action" onClick={() => { dismissToast(item.id); item.action!.run(); }}>{item.action.label}</button>}
           <button type="button" className="icon-button" title="알림 닫기" onClick={() => dismissToast(item.id)}><Icon name="close" size={12} /></button>
