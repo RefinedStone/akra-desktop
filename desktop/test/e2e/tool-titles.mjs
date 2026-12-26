@@ -73,7 +73,9 @@ try {
   for (let tries = 0; (await app.evaluate(() => globalThis.opened.length)) === 0 && tries < 50; tries += 1) await page.waitForTimeout(100);
   assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://www.example.com/errors"]);
   await steps.nth(6).locator(".step-line").click();
-  assert.equal((await steps.nth(6).innerText()).split("\n").filter(Boolean).at(-1), "결제 오류 안내 · example.com", "an opened page shows its link and not the words of the tool");
+  const opened = steps.nth(6).getByTestId("step-pages");
+  assert.equal(await opened.innerText(), "결제 오류 안내 · example.com", "an opened page shows no words of the tool");
+  assert.equal(await opened.getByRole("link").getAttribute("href"), "https://www.example.com/errors");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
