@@ -107,7 +107,7 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
 const usualBases = new Map<string, string | null>();
 
 /** 저장소의 최근 PR 이 가장 많이 쓴 대상 브랜치이다. 저장소의 습관이므로 앱이 켜져 있는 동안 한 번만 묻는다. 모르면 null 이다. */
-async function readUsualBase(repository: string, run: GhRunner): Promise<string | null> {
+export async function readUsualBase(repository: string, run: GhRunner): Promise<string | null> {
   const known = usualBases.get(repository);
   if (known !== undefined) return known;
   const recent = JSON.parse(await run(["pr", "list", "--repo", repository, "--state", "all", "--limit", "10", "--json", "baseRefName"])) as Array<{ baseRefName: string }>;

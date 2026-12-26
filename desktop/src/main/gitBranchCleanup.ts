@@ -1,0 +1,108 @@
+// 이 PC 에 남은 합쳐진 브랜치를 찾아서 지운다. PR 을 GitHub 에서 합치면 원격의 브랜치만 사라진다. 지워도 잃는 커밋이 없는 것만
+// 고른다: 합쳐진 PR 의 마지막 커밋이거나 그보다 앞이거나, 모든 커밋의 변경이 `origin` 의 기준 브랜치에 있다.
+import type { DeleteBranchesResult, MergedBranch, MergedBranchesResult } from "../shared/bridge";
+import { parseGitHubRemote, readUsualBase } from "./gitBranch";
+import { type GhRunner, runGh } from "./githubService";
+import { failureMessage, requireDirectory, runGit } from "./gitStatus";
+
+/** 한 번에 PR 을 묻는 브랜치 수이다. 60개에 1–2초가 걸린다. */
+const ASK_AT_ONCE = 60;
+/** 한 번에 비교하는 브랜치 수이다. */
+const COMPARE_AT_ONCE = 8;
+/** 명령 하나로 지우는 브랜치 수이다. Windows 의 명령행은 32,767자까지이다. */
+const DELETE_AT_ONCE = 100;
+const DELETE_TIMEOUT_MS = 120_000;
+/** Gateway 가 만들고 지우는 브랜치이다. */
+const GATEWAY_PREFIX = "akra-agent/";
+
+interface LocalBranch { name: string; oid: string; committedAt: number }
+interface BranchPull { number: number; state: string; headRefOid: string; isCrossRepository: boolean }
+interface BranchPulls { pulls: BranchPull[]; isBase: boolean }
+
+/** 화면에 보인 브랜치와 그때의 커밋이다. 이 목록에 있는 것만 지운다. */
+const offered = new Map<string, Map<string, string>>();
+
+/** 어느 작업 트리도 쓰지 않는 로컬 브랜치이다. 최근에 커밋한 것부터 준다. */
+async function idleBranches(cwd: string): Promise<LocalBranch[]> {
+  const output = await runGit(cwd, ["for-each-ref", "--sort=-committerdate",
+    "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%(symref)", "refs/heads"], 4 << 20);
+  if (output.code !== 0 || output.truncated) throw new Error(failureMessage(output, "브랜치를 읽지 못했습니다."));
+  return output.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\0"))
+    .filter(([name, , , inUse]) => !inUse && !name!.startsWith(GATEWAY_PREFIX))
+    .map(([name, oid, time]) => ({ name: name!, oid: oid!, committedAt: Number(time) }));
+}
+
+/** 브랜치마다 그 이름으로 올린 PR 과, 다른 PR 의 대상이었는지를 읽는다. 이름으로 물어서 PR 이 많은 저장소에서도 빠지지 않는다. */
+async function readPulls(repository: string, names: string[], run: GhRunner): Promise<Map<string, BranchPulls>> {
+  const [owner, name] = repository.split("/");
+  const chunks = Array.from({ length: Math.ceil(names.length / ASK_AT_ONCE) }, (_, index) => names.slice(index * ASK_AT_ONCE, (index + 1) * ASK_AT_ONCE));
+  const answers = await Promise.all(chunks.map(async (chunk) => {
+    const query = `query($owner:String!,$name:String!,${chunk.map((_, index) => `$b${index}:String!`).join(",")}){repository(owner:$owner,name:$name){${
+      chunk.map((_, index) => `head${index}:pullRequests(headRefName:$b${index},first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state headRefOid isCrossRepository}} base${index}:pullRequests(baseRefName:$b${index},first:1){totalCount}`).join(" ")}}}`;
+    const variables = { owner, name, ...Object.fromEntries(chunk.map((branch, index) => [`b${index}`, branch])) };
+    const answer = JSON.parse(await run(["api", "graphql", "--input", "-"], JSON.stringify({ query, variables }))) as { data: { repository: Record<string, { nodes: BranchPull[]; totalCount: number }> } };
+    return chunk.map((branch, index): [string, BranchPulls] => [branch, {
+      pulls: answer.data.repository[`head${index}`]!.nodes.filter((pull) => !pull.isCrossRepository),
+      isBase: answer.data.repository[`base${index}`]!.totalCount > 0,
+    }]);
+  }));
+  return new Map(answers.flat());
+}
+
+export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runGh): Promise<MergedBranchesResult> {
+  const cwd = await requireDirectory(cwdInput);
+  const git = async (...args: string[]): Promise<string | null> => {
+    const output = await runGit(cwd, args, 4 << 20);
+    return output.code === 0 && !output.truncated ? output.stdout.trim() : null;
+  };
+  if ((await git("rev-parse", "--git-dir")) === null) return { ok: false, message: "git 저장소가 아닙니다." };
+  const branches = await idleBranches(cwd);
+  const repository = parseGitHubRemote((await git("remote", "get-url", "origin")) ?? "");
+  const pulls = repository && branches.length ? await readPulls(repository, branches.map(({ name }) => name), run) : new Map<string, BranchPulls>();
+  const usual = repository ? await readUsualBase(repository, run) : null;
+  let base: string | null = null;
+  for (const ref of [usual && `refs/remotes/origin/${usual}`, await git("symbolic-ref", "-q", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main", "refs/remotes/origin/master"]) {
+    if (ref && (await git("rev-parse", "--verify", "-q", ref)) !== null) base ??= ref;
+  }
+  const remote = new Set(((await git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin")) ?? "").split(/\r?\n/));
+
+  /** 지워도 되면 그 브랜치를, PR 은 합쳐졌지만 커밋이 다르면 "different" 를 준다. */
+  const judge = async ({ name, oid, committedAt }: LocalBranch): Promise<MergedBranch | "different" | null> => {
+    const { pulls: own, isBase } = pulls.get(name) ?? { pulls: [], isBase: false };
+    // `dev` 처럼 PR 을 받는 브랜치와, 같은 이름으로 연 PR 이 있는 브랜치는 아직 쓰는 것이다.
+    if (isBase || own.some(({ state }) => state === "OPEN")) return null;
+    const done = own.filter(({ state }) => state === "MERGED");
+    let pull = done.find(({ headRefOid }) => headRefOid === oid);
+    for (const each of done) if (!pull && (await git("merge-base", "--is-ancestor", oid, each.headRefOid)) !== null) pull = each;
+    if (pull) return { name, committedAt, number: pull.number };
+    // PR 이 없고 원격에 있는 브랜치는 `release` 처럼 오래 두는 것일 수 있다.
+    if (!done.length && remote.has(name)) return null;
+    // rebase 로 합치면 커밋의 번호가 바뀐다. 그래서 변경의 내용으로 비교한다. 병합 커밋은 비교하지 못하므로 남은 것으로 센다.
+    if (base && (await git("rev-list", "--count", "--right-only", "--cherry-pick", `${base}...${oid}`)) === "0") return { name, committedAt, number: done[0]?.number ?? null };
+    return done.length ? "different" : null;
+  };
+  const judged: Awaited<ReturnType<typeof judge>>[] = [];
+  for (let from = 0; from < branches.length; from += COMPARE_AT_ONCE) judged.push(...(await Promise.all(branches.slice(from, from + COMPARE_AT_ONCE).map(judge))));
+  const merged = judged.filter((each) => each !== null && each !== "different");
+  const commits = new Map(branches.map(({ name, oid }) => [name, oid]));
+  offered.set(cwd, new Map(merged.map(({ name }) => [name, commits.get(name)!])));
+  return { ok: true, branches: merged, base: base?.replace("refs/remotes/origin/", "") ?? null, different: judged.filter((each) => each === "different").length };
+}
+
+/** 마지막으로 보인 목록에서 고른 브랜치를 지운다. 그 사이에 커밋이 바뀌었거나 작업 트리가 쓰기 시작한 것은 남긴다. */
+export async function deleteMergedBranches(cwdInput: unknown, namesInput: unknown): Promise<DeleteBranchesResult> {
+  const cwd = await requireDirectory(cwdInput);
+  const shown = offered.get(cwd);
+  if (!shown || !Array.isArray(namesInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하십시오." };
+  const now = new Map((await idleBranches(cwd)).map(({ name, oid }) => [name, oid]));
+  const names = namesInput.filter((name: unknown): name is string => typeof name === "string" && shown.has(name) && now.get(name) === shown.get(name));
+  let failure: string | null = null;
+  for (let from = 0; from < names.length; from += DELETE_AT_ONCE) {
+    const output = await runGit(cwd, ["branch", "-D", "--quiet", "--", ...names.slice(from, from + DELETE_AT_ONCE)], 1 << 16, { timeoutMs: DELETE_TIMEOUT_MS });
+    if (output.code !== 0 || output.timedOut) failure ??= failureMessage(output, "git branch 가 실패했습니다.");
+  }
+  const left = new Set((await idleBranches(cwd)).map(({ name }) => name));
+  const deleted = names.filter((name) => !left.has(name)).length;
+  if (failure && deleted === 0) return { ok: false, message: failure };
+  return { ok: true, deleted, kept: namesInput.length - deleted };
+}

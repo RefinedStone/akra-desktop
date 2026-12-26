@@ -2104,6 +2104,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays. Akra offers this only in
   the main folder of the repository, and not when another folder uses the base, a tracked file has changes, or a turn runs in the folder.
   Commits that only this computer has on the base stay, and then the new commits are not received.
+  "브랜치 정리" in the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
+  (`desktop/src/main/gitBranchCleanup.ts`). A branch is listed when a merged PR of this repository holds its last commit, or when `origin`'s base branch
+  has the change of each of its commits. A branch in a worktree, a branch that receives PRs, one with an open PR, and `akra-agent/*` are never listed. A branch
+  without a merged PR starts unchecked. Main deletes only what it listed, and only when the branch still has the same commit.
   Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
   the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the

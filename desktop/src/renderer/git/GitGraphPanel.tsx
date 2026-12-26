@@ -17,6 +17,7 @@ import type { GatewayRequest } from "../work/notionHub";
 import { fullTime, headName, shortSha, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
 import { CommitActionsView, OperationLogView, useGitOperationLog } from "./GitOperationViews";
 import type { GitOperationPlan } from "./gitOperations";
+import { BranchCleanup } from "./BranchCleanup";
 import { GraphFilters } from "./GraphFilters";
 import { ALL_HISTORY, readGraphView, saveGraphView } from "./graphView";
 import { GIT_GRAPH_METHOD } from "./gitGraph";
@@ -169,6 +170,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   const togglePick = (id: string) => setPicks((prior) => { const ids = prior.cwd === cwd ? prior.ids : []; return { cwd, ids: ids.includes(id) ? ids.filter((c) => c !== id) : [...ids, id] }; });
   const detail = useCommitDetail(request, cwd, selected);
   const [preview, setPreview] = useState<GitOperationPlan | null>(null);
+  const [cleaning, setCleaning] = useState(false);
   // 저장소가 아닌 폴더의 일지는 읽지 않는다. Gateway 는 일지를 읽을 때 그 폴더의 runtime 디렉터리를 만든다.
   const repositoryCwd = state.phase === "loaded" && state.repository ? cwd : null;
   const log = useGitOperationLog(request, repositoryCwd, graph.refresh);
@@ -197,11 +199,13 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           </span>
         )}
         <span className="work-actions">
+          {state.phase === "loaded" && state.repository && <button type="button" onClick={() => setCleaning(true)} title="합쳐진 뒤에 이 PC 에 남은 브랜치를 지웁니다">브랜치 정리</button>}
           <button type="button" onClick={reload} disabled={state.phase === "idle" || state.phase === "loading"} data-testid="git-graph-refresh">
             {state.phase === "loading" ? "읽는 중…" : "새로 고침"}
           </button>
         </span>
       </div>
+      {cwd && cleaning && <BranchCleanup cwd={cwd} close={() => setCleaning(false)} onDeleted={graph.refresh} />}
       {cwd && <GraphFilters cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
