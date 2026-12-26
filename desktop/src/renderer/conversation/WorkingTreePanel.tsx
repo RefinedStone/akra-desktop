@@ -38,7 +38,10 @@ const COMPARISONS: readonly { readonly id: Comparison; readonly label: string; r
 /** 변경 패널의 보기 설정이다. 새로 고쳐도 남는다. */
 interface ReviewView { readonly source: Comparison; readonly wrap: boolean }
 
-type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; cwd: string; result: GitStatusResult } | { phase: "failed"; message: string };
+type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "failed"; message: string }
+  | { phase: "loaded"; cwd: string; result: GitStatusResult;
+    /** 목록을 읽은 차례이다. 바뀌면 펼친 파일의 내용도 다시 읽는다. */ revision: number;
+    /** 다시 읽는 중이다. 새 목록이 올 때까지 앞의 목록을 둔다. */ rereading?: boolean };
 
 export interface WorkingTree {
   /** 보는 폴더이다. */
@@ -49,7 +52,7 @@ export interface WorkingTree {
   /** 브랜치의 커밋과 PR 이다. 작업 트리 목록과 같은 때에 읽는다. */
   branch: BranchState;
   review: ReturnType<typeof useReviewedFiles>;
-  /** 다시 읽을 때마다 늘어난다. 파일 diff 도 새로 읽도록 목록 key 로 쓴다. */
+  /** PR 도 다시 물을 때마다 늘어난다. 파일 동작 뒤와 저절로 읽을 때에는 늘지 않는다. */
   generation: number;
   /** 다시 읽는다. `fresh` 가 false 이면 잠깐 저장해 둔 PR 을 쓴다 (파일 동작 뒤). 기본은 PR 도 다시 묻는다. */
   refresh(fresh?: boolean): void;
@@ -87,22 +90,24 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   /** 창으로 돌아온 뒤에 아직 읽지 않았다. 먼저 시작한 읽기가 그 사이에 끝나도 읽는다. */
   const returnUnread = useRef(false);
   const activeFolder = useRef(cwd);
-  /** 저절로 읽어서 목록을 바꾼 횟수이다. 이것 때문에 진행 중인 새로 고침의 답을 버리지 않는다. */
-  const quietReads = useRef(0);
-  const generation = requestCounter.current + quietReads.current;
+  const revisions = useRef(0);
+  const showFiles = (folder: string, result: GitStatusResult) => setPanel({ phase: "loaded", cwd: folder, result, revision: ++revisions.current });
+  const [generation, setGeneration] = useState(0);
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
-    ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation } : null, [panel, cwd, generation]);
+    ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation: panel.revision } : null, [panel, cwd]);
   const review = useReviewedFiles(reviewScope, reviewStatus, git);
 
   const refresh = (target: string, fresh: boolean) => {
     // A file action may finish after its panel has been replaced.
     if (target !== activeFolder.current) return;
     const request = ++requestCounter.current;
-    setPanel({ phase: "loading" });
+    // 파일 동작마다 읽는다. 목록을 지우면 펼친 파일과 보던 자리를 잃는다.
+    setPanel((previous) => (previous.phase === "loaded" && previous.cwd === target && previous.result.ok ? { ...previous, rereading: true } : { phase: "loading" }));
+    if (fresh) setGeneration((previous) => previous + 1);
     const latestFiles = startRead("files"), latestBranch = startRead("branch");
     git.gitStatus(target, localOnly).then(
       (result) => {
-        if (request === requestCounter.current && latestFiles()) setPanel({ phase: "loaded", cwd: target, result });
+        if (request === requestCounter.current && latestFiles()) showFiles(target, result);
       },
       (error: unknown) => {
         if (request === requestCounter.current && latestFiles()) {
@@ -136,12 +141,9 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     }
   }, [cwd, localOnly]); // 폴더나 검토의 원격 조회 범위가 바뀌면 읽는다.
 
-  // 병합, CI, 편집기, 터미널은 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 조용히 다시 읽는다. 파일 목록을 바꾸면 펼친 파일과
-  // 보던 자리를 잃으므로, 목록이 달라졌을 때만 바꾼다. 저절로 읽은 것이 실패하면 보이던 것을 그대로 둔다. 턴이 도는 동안은 턴의 끝을 기다린다.
+  // 병합, CI, 편집기, 터미널은 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 조용히 다시 읽는다. 저절로 읽은 것이
+  // 실패하면 보이던 것을 그대로 둔다. 턴이 도는 동안은 턴의 끝을 기다린다.
   const pullRequest = branch.phase === "loaded" && branch.summary.ok ? branch.summary.pullRequest : null;
-  const files = useMemo(() => panel.phase === "loaded" ? JSON.stringify(panel.result) : null, [panel]);
-  const shownFiles = useRef(files);
-  shownFiles.current = files;
   const turnRunning = lastTurnStatus === "inProgress";
   const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
   useEffect(() => {
@@ -151,11 +153,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
       readAt = Date.now();
       const latestFiles = startRead("files"), latestBranch = startRead("branch");
       git.gitStatus(cwd, false).then((result) => {
-        const read = JSON.stringify(result);
-        if (!result.ok || !latestFiles() || read === shownFiles.current) return;
-        shownFiles.current = read; // 다시 그리기 전에 다음 답이 올 수 있다.
-        quietReads.current += 1;
-        setPanel({ phase: "loaded", cwd, result });
+        if (result.ok && latestFiles()) showFiles(cwd, result);
       }, () => undefined);
       git.gitBranchSummary(cwd, true).then((summary) => {
         if (summary.ok && latestBranch()) setBranch({ phase: "loaded", summary });
@@ -215,8 +213,8 @@ function ViewMenu({ view, onView, loading, onCollapse, onRefresh }: {
   );
 }
 
-function WorkingTreeFiles({ files, cwd, git, lock, review, view, collapses, onSource, onChanged }: {
-  files: GitChangedFile[]; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"];
+function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, collapses, onSource, onChanged }: {
+  files: GitChangedFile[]; revision: number; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"];
   view: ReviewView; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
 }) {
   const { source } = view;
@@ -306,10 +304,10 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, view, collapses, onSo
     if (open) next.add(path); else next.delete(path);
     return next;
   });
-  const toggleReviewed = (path: string, snapshotId: string | null) => {
+  const toggleReviewed = (path: string, content: string | null) => {
     const marking = !review.reviewed.has(path);
-    if (marking && !snapshotId) { toast("지금 내용을 읽지 못해서 본 것으로 표시하지 않았습니다."); return; }
-    review.toggle(path, snapshotId);
+    if (marking && !content) { toast("지금 내용을 읽지 못해서 본 것으로 표시하지 않았습니다."); return; }
+    review.toggle(path, content);
     if (!marking) return;
     // 본 파일은 접는다. 목록에서 빠지면 그 자리의 다음 파일로 간다.
     const index = navigable.findIndex((file) => file.path === path);
@@ -357,10 +355,10 @@ function WorkingTreeFiles({ files, cwd, git, lock, review, view, collapses, onSo
       {matching.length === 0 ? "맞는 파일이 없습니다." : query.trim() ? "맞는 파일은 모두 보았습니다." : "모두 보았습니다."}
     </p>}
     <div className="working-tree-files diff-file-list" ref={list}>
-      {visible.map((file) => <div key={file.status + ":" + file.path} data-git-path={file.path}>
-        <ChangedFile cwd={cwd} file={file} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
+      {visible.map((file) => <div key={file.untracked + ":" + file.path} data-git-path={file.path}>
+        <ChangedFile cwd={cwd} file={file} revision={revision} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
           open={opened.has(file.path)} source={source} wrap={view.wrap} reviewed={review.reviewed.has(file.path)}
-          onToggleReviewed={snapshotId => toggleReviewed(file.path, snapshotId)}
+          onToggleReviewed={content => toggleReviewed(file.path, content)}
           onOpenChange={(open) => { if (open) setSelected(file.path); setOpen(file.path, open); }} />
       </div>)}
     </div>
@@ -391,6 +389,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const result = panel.phase === "loaded" ? panel.result : null;
   const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
   const files = result?.ok ? result.files : null;
+  const reading = panel.phase === "loading" || (panel.phase === "loaded" && panel.rereading === true);
   const counts = workingTreeCounts(tree);
   const progress = deliveryProgress(tree);
   const next = progress?.next;
@@ -432,7 +431,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
           {COMPARISONS.find(({ id }) => id === reviewView.source)?.label}<Icon name="close" size={11} />
         </button>}
         <span className="bar-spacer" />
-        <ViewMenu view={reviewView} onView={setReviewView} loading={panel.phase === "loading"} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
+        <ViewMenu view={reviewView} onView={setReviewView} loading={reading} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
       </header>
       {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
         <div className="delivery-line"><ol className="delivery-steps" aria-label="전달 단계">
@@ -459,11 +458,11 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         </div>
       )}
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
-      {files && files.length > 0 && (
-        <WorkingTreeFiles key={tree.generation} files={files} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
+      {panel.phase === "loaded" && files && files.length > 0 && (
+        <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={{ busy, setBusy }} review={tree.review}
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
       )}
-      <CommitForm key={cwd} cwd={cwd} status={result?.ok ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
+      <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
       {children}
     </section>

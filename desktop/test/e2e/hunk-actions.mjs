@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
-import { pickFile, pickView, refreshReview } from "./fixtures/reviewMenu.mjs";
+import { openDiffTools, pickFile, pickView, refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -74,16 +74,30 @@ try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 800));
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-dark.png"), animations: "disabled" });
   }
+  // 한 부분을 스테이지해도 파일과 남은 부분이 그대로 있다. 이어서 고를 수 있게 다음 부분의 단추로 간다.
+  const diff = entry.getByTestId("snapshot-diff");
+  await openDiffTools(page, entry);
+  await entry.getByLabel("선택 시작 행").fill("16");
+  await entry.getByLabel("선택 끝 행").fill("16");
+  await entry.getByRole("button", { name: "원문 범위 보기" }).click();
+  await entry.getByTestId("snapshot-context").waitFor();
+  await diff.evaluate((element) => { element.dataset.kept = "1"; });
   await page.getByTestId("git-hunk-stage").first().click();
-  await page.getByTestId("git-hunks").waitFor({ state: "detached" });
+  await page.getByText("스테이지 전 변경 · 1개", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === "git-hunk-stage");
+  assert.equal(await diff.getAttribute("data-kept"), "1", "the same content keeps its place");
+  assert.equal(await entry.getByLabel("선택 시작 행").inputValue(), "16");
+  await entry.getByTestId("snapshot-context").waitFor();
   const staged = await git("diff", "--cached");
   assert.ok(staged.includes("+already staged"));
   assert.ok(staged.includes("+stage this hunk"));
   assert.ok(!staged.includes("+discard this hunk"));
-  await entry.locator("summary").first().click();
-  await entry.getByTestId("snapshot-diff").waitFor();
-  await pickFile(page, entry, "git-parts");
-  await page.getByTestId("git-hunk-discard").waitFor();
+  // 편집기에서 바꾼 내용은 창으로 돌아올 때 보인다. 더한 줄과 지운 줄의 수가 같아도 그렇다.
+  await page.evaluate(() => { const real = window.setTimeout.bind(window); window.setTimeout = (run, wait, ...rest) => real(run, wait > 10_000 && wait <= 15_000 ? 50 : wait, ...rest); });
+  await writeFile(file, (await readFile(file, "utf8")).replace("discard this hunk", "discard this line"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await diff.getByText("discard this line").first().waitFor();
+  await page.getByTestId("git-hunk").getByText("discard this line").first().waitFor();
   assert.equal(await page.getByTestId("git-hunk").count(), 1);
   // 클릭 전에 비활성화와 재활성화를 구독한다. 재활성화가 취소 응답의 완료이다.
   const cancellationFinished = page.getByTestId("git-hunk-discard").evaluate((button) => {
@@ -103,7 +117,7 @@ try {
   });
   await page.getByTestId("git-hunk-discard").click();
   await cancellationFinished;
-  assert.ok((await readFile(file, "utf8")).includes("discard this hunk"));
+  assert.ok((await readFile(file, "utf8")).includes("discard this line"));
   await page.getByTestId("git-hunk-discard").click();
   await page.getByTestId("git-hunks").waitFor({ state: "detached" });
   assert.equal(await git("diff", "--", "example.txt"), "");
@@ -111,10 +125,8 @@ try {
   // 스테이지한 뒤 작업 파일을 HEAD 로 되돌리면 HEAD 기준 diff 는 비어 있다. 스테이지 전 변경은 그래도 부분으로 다룬다.
   await writeFile(file, await git("show", "HEAD:example.txt"));
   await refreshReview(page);
-  await entry.locator("summary").first().click();
-  await pickFile(page, entry, "git-parts");
   await page.getByTestId("git-hunk").first().waitFor();
-  assert.equal(await entry.getByTestId("snapshot-diff").count(), 0);
+  await entry.getByTestId("snapshot-diff").waitFor({ state: "detached" });
   console.log("PASS hunk stage preserves earlier staged content; cancel keeps the hunk; discard changes only the chosen unstaged hunk");
 } finally {
   await closeApp(app);

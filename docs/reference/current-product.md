@@ -2010,11 +2010,13 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/main/gitStatus.ts`). "일부만 스테이지" in the "⋯" menu of an expanded tracked text file shows its unstaged hunks with individual stage
   and discard actions. Discard asks for confirmation and preserves staged content. Main reads the diff again
   and rejects stale hunk IDs; unsupported files retain the whole-file actions (`desktop/src/main/gitHunks.ts`).
+  After each action the list, the open files, and the remaining hunks stay in place while the panel reads the new state.
   The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
   refresh); a comparison other than "모든 변경" stays visible in the head. The path search is always visible.
   "봤음" marks a file as reviewed and folds it. "안 본 파일만" (off at first, kept in this app's local storage) removes
   reviewed files from the list; an open file stays until it is folded, and a file that changes after its review comes
-  back. The review count always covers every file. The other file actions, the search inside a diff, and the line
+  back. The mark belongs to the text that was read (`desktop/src/renderer/conversation/reviewedContent.ts`): a stage, a commit of other files, or a save
+  of the same text keeps it. For a file whose text is not read (binary, more than 1 MB) each of these clears it. The review count always covers every file. The other file actions, the search inside a diff, and the line
   range are in the "⋯" menu of each file (`desktop/src/renderer/conversation/WorkingTreePanel.tsx`,
   `desktop/src/renderer/conversation/WorkingTreeFile.tsx`).
   Below the files is the commit form (`desktop/src/renderer/conversation/CommitForm.tsx`). Its button names the number of
@@ -2032,7 +2034,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
-  The file list and open diffs stay as they are, unless the branch, its last commit, or the changed files are different. When the PR cannot be read, the panel keeps the last PR and says so. During a
+  Open files stay open and show their new content. When the PR cannot be read, the panel keeps the last PR and says so. During a
   turn the panel waits for the end of the turn. A PR that GitHub can merge and that has no check two minutes after its last update has no CI step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the
   conflict for the draft, and the GitHub panel hands such a PR to a new thread.

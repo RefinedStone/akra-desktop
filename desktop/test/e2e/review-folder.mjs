@@ -2,7 +2,7 @@
 // 폴더에 만든다. 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -103,7 +103,19 @@ try {
     const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "review-folder.png"), Buffer.from(shot, "base64"));
   }
-  console.log("PASS a file of that worktree is opened and marked there");
+  // 본 파일을 스테이지해도 본 것이다. 다시 읽는 동안에도 검토로 돌아가지 않는다.
+  await panel.evaluate((element) => {
+    globalThis.lostReview = 0;
+    new MutationObserver(() => { if (!element.textContent.includes("검토 1/1")) globalThis.lostReview += 1; }).observe(element, { childList: true, characterData: true, subtree: true });
+  });
+  await file("src/total.ts").getByTestId("git-file-menu").click();
+  await page.getByTestId("git-unstage").click();
+  for (let i = 0; i < 100 && staged(fix) !== ""; i += 1) await page.waitForTimeout(50);
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 1개" }).click();
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 취소" }).click({ trial: true });
+  await page.waitForTimeout(1_000);
+  assert.equal(await page.evaluate(() => globalThis.lostReview), 0, "staging does not change what was read");
+  console.log("PASS a file of that worktree is opened and marked there, and staging keeps the mark");
 
   // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 브랜치가 없으면 터미널에서 정리한다.
   const refresh = async () => { await panel.getByTestId("review-view-menu").click(); await page.getByTestId("review-refresh").click(); };
@@ -188,14 +200,19 @@ try {
   assert.equal(await commit("스테이지한 2개 커밋").isDisabled(), true, "a commit needs a message");
   await message.click();
   await page.keyboard.type("feat: 장바구니");
-  const generation = () => panel.locator("[data-git-path]").first().evaluate((row) => { row.dataset.old = "1"; });
-  await generation();
+  // 펼친 파일도 그대로 두고, 그 파일의 새 내용을 보인다.
+  const readme = file("README.md");
+  await readme.locator("summary").click();
+  await readme.getByTestId("snapshot-diff").waitFor();
+  await message.click();
+  await writeFile(join(shop, "README.md"), (await readFile(join(shop, "README.md"), "utf8")).replace(/\n$/, " by the turn\n"));
   gateway.sendAppServerNotification("turn/started", { threadId: "own", turn: { ...turns.own[0], id: "own-2", items: [], status: "inProgress", completedAt: null, durationMs: null } });
   await page.locator(".working").waitFor();
   gateway.sendAppServerNotification("turn/completed", { threadId: "own", turn: { ...turns.own[0], id: "own-2", items: [] } });
-  await page.waitForFunction(() => { const row = document.querySelector("[data-git-path]"); return row && !row.dataset.old; });
+  await readme.getByText("by the turn").first().waitFor();
   assert.equal(await message.evaluate((field) => document.activeElement === field), true, "reading the list again keeps the place");
   await page.keyboard.type(" 화면");
+  await readme.locator("summary").click();
 
   // hook 이 거절하면 그 말을 보이고 메시지를 남긴다.
   const hook = join(shop, ".git/hooks/pre-commit");

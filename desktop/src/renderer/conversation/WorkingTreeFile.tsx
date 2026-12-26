@@ -7,13 +7,14 @@ import { MenuItem, PopMenu } from "../design/PopMenu";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
 import { type DiffFile, fileFromDiff } from "./diff";
+import { reviewedContent } from "./reviewedContent";
 import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
 export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
 
-type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; source?: GitDiffSource } | { phase: "failed"; message: string };
+type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; content: string | null; source?: GitDiffSource } | { phase: "failed"; message: string };
 
 const STATUS_LABEL: Record<string, string> = { M: "수정", A: "추가", D: "삭제", R: "이동", C: "복사", U: "충돌", "?": "새 파일" };
 
@@ -94,11 +95,11 @@ const SOURCE_LABELS: Record<GitDiffSource, string> = {
   untracked: "추적하지 않는 새 파일",
 };
 
-export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
-  cwd: string; file: GitChangedFile; git: GitAccess; lock: ActionLock; onChanged(): void;
+export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
+  cwd: string; file: GitChangedFile; /** 목록을 읽은 차례이다. */ revision: number; git: GitAccess; lock: ActionLock; onChanged(): void;
   open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
-  reviewed?: boolean; onToggleReviewed?(snapshotId: string | null): void;
+  reviewed?: boolean; onToggleReviewed?(content: string | null): void;
 }) {
   const [state, setState] = useState<FileState>({ phase: "loading" });
   const comparison = file.untracked ? "untracked" : source;
@@ -121,16 +122,22 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
       return;
     }
     let active = true;
-    setState({ phase: "loading" });
+    // 목록을 다시 읽으면 내용도 다시 읽는다. 그동안 앞의 내용을 두고, 같은 내용이면 고른 줄과 찾던 자리를 지킨다.
+    setState(previous => previous.phase === "loaded" && previous.source === comparison ? previous : { phase: "loading" });
     git.gitFileDiff(cwd, file.path, file.untracked, conflict ? undefined : comparison, localOnly).then(
-      (diff) => { if (active) setState({ phase: "loaded", ...fileFromDiff(diff, file.path), snapshot: diff.snapshot, source: comparison }); },
+      (diff) => {
+        if (!active) return;
+        const content = reviewedContent(diff), { snapshot } = diff;
+        setState(previous => previous.phase === "loaded" && previous.source === comparison && content && previous.content === content
+          ? { ...previous, snapshot } : { phase: "loaded", ...fileFromDiff(diff, file.path), snapshot, content, source: comparison });
+      },
       (error: unknown) => { if (active) setState({ phase: "failed", message: error instanceof Error ? error.message : String(error) }); },
     );
     return () => { active = false; };
-  }, [cwd, file.path, file.untracked, file.directory, open, comparison, conflict, git, localOnly]);
+  }, [cwd, file.path, file.untracked, file.directory, revision, open, comparison, conflict, git, localOnly]);
 
-  const currentSnapshot = open && state.phase === "loaded" && state.source === comparison &&
-    (comparison === "head_worktree" || comparison === "untracked") ? state.snapshot?.snapshotId ?? null : null;
+  const currentContent = open && state.phase === "loaded" && state.source === comparison &&
+    (comparison === "head_worktree" || comparison === "untracked") ? state.content : null;
   const shown = open && state.phase === "loaded" && state.source === comparison ? state : null;
   const shownDiff = shown?.diff ?? null;
   const needsRange = useMemo(() => shownDiff !== null && selectablePatch(shownDiff) === null, [shownDiff]);
@@ -138,9 +145,9 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
   // 전체 변경(HEAD 기준)을 보는 때만 본 것으로 표시한다. 접은 파일은 누를 때 지금 내용의 번호를 읽는다.
   const canMark = !conflict && !file.directory && (comparison === "head_worktree" || comparison === "untracked");
   const toggleReviewed = () => {
-    if (reviewed || currentSnapshot) return onToggleReviewed?.(currentSnapshot);
+    if (reviewed || currentContent) return onToggleReviewed?.(currentContent);
     git.gitFileDiff(cwd, file.path, file.untracked, comparison, true)
-      .then((diff) => onToggleReviewed?.(diff.snapshot?.snapshotId ?? null), () => onToggleReviewed?.(null));
+      .then((diff) => onToggleReviewed?.(reviewedContent(diff)), () => onToggleReviewed?.(null));
   };
   const status = statusLabel(file);
   const summary = (
@@ -190,12 +197,12 @@ export function ChangedFile({ cwd, file, git, lock, onChanged, open, onOpenChang
         {shown.snapshot && partialNote(shown.snapshot) && <div className="muted diff-hint" data-testid="git-diff-partial">{partialNote(shown.snapshot)}</div>}
         {conflict && <div className="muted diff-hint">충돌 파일 · 기본 비교</div>}
         {shown.diff && (shown.snapshot
-          ? <SnapshotDiffView key={shown.snapshot.snapshotId} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
+          ? <SnapshotDiffView key={shown.content} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
               tools={{ stepper, shown: tools, wrap }} />
           : <DiffBody key={file.path} file={shown.diff} />)}
         {shown.note && <div className="muted diff-hint">{shown.note}</div>}
         {parts && <section ref={partsSection} aria-label="일부만 스테이지">
-          <HunkChanges cwd={cwd} path={file.path} git={git} lock={lock} onChanged={onChanged} />
+          <HunkChanges cwd={cwd} path={file.path} revision={revision} git={git} lock={lock} onChanged={onChanged} />
         </section>}
       </>}
     </details>
