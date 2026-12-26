@@ -564,9 +564,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     // 자판마다 Z 와 Y 의 자리가 다르다. 한글 입력 상태에서 글자를 알 수 없을 때만 자리를 본다.
     const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.slice(3).toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (letter === "z" || letter === "y")) {
-      const text = letter === "y" || event.shiftKey ? inserted.redo(draft) : inserted.undo(draft);
-      if (text === null) return;
+      const redo = letter === "y" || event.shiftKey, field = event.currentTarget, before = field.value;
       event.preventDefault();
+      // 브라우저에 남은 기록이 먼저이다. 코드가 값을 바꾼 뒤에는 그 앞의 기록을 실행해도 글이 그대로이다.
+      document.execCommand(redo ? "redo" : "undo");
+      if (field.value !== before) return;
+      const text = redo ? inserted.redo(before) : inserted.undo(before);
+      if (text === null) return;
       closeMention();
       setDraft(text);
       return;
