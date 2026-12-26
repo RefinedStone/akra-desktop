@@ -209,6 +209,7 @@ impl HostState {
             "initialize" => Ok(wire::initialize(&self.home).into()),
             "model/list" => Ok(self.records.terminal_settings().model_list().into()),
             "thread/list" => Ok(self.list_threads(params).into()),
+            "thread/loaded/list" => Ok(self.list_terminals().into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);
                 let stored = self.view(thread_id(params)?)?;
@@ -246,6 +247,34 @@ impl HostState {
                 message: format!("the Claude host does not support `{method}`"),
             }),
         }
+    }
+
+    /// 터미널에 열려 있는 대화와 그 상태이다. 상태는 Claude Code 가 적은 글 그대로이다.
+    fn list_terminals(&self) -> Value {
+        let terminals: Vec<Value> = self
+            .records
+            .terminals()
+            .filter_map(|session| {
+                let session_id = session["sessionId"].as_str()?;
+                let mut stored = self.store.threads().iter();
+                let id = stored
+                    .find(|thread| thread.record.session_id == session_id)
+                    .map_or_else(
+                        || claude_thread_id(session_id),
+                        |thread| thread.record.id.clone(),
+                    );
+                Some(json!({
+                    "threadId": id,
+                    "status": session["status"],
+                    "waitingFor": session["waitingFor"],
+                }))
+            })
+            .collect();
+        let ids: Vec<&Value> = terminals
+            .iter()
+            .map(|terminal| &terminal["threadId"])
+            .collect();
+        json!({ "data": ids, "nextCursor": null, "akraTerminals": terminals })
     }
 
     /// 이 host 의 대화와, 터미널에서 한 최근 대화이다.

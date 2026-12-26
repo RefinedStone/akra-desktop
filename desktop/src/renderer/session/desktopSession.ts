@@ -1812,6 +1812,11 @@ export class DesktopSession {
     return response.thread;
   }
 
+  /** 서버가 열고 있는 스레드이다. Claude host 는 터미널에서 연 대화와 그 상태를 함께 준다. */
+  readLoaded(): Promise<unknown> {
+    return this.client.request("thread/loaded/list", { limit: 50 });
+  }
+
   /** Read only the failed turn identified by the kernel item, without opening or subscribing to its thread. */
   async readAttentionFailure(threadId: string, turnId: string): Promise<AttentionFailure | null> {
     if (this.readOnly || !this.connected) return null;

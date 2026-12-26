@@ -1129,12 +1129,30 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     host.write_record(SESSION, &[user_line("u1", None, "cli", "hello")]);
     let sessions = host.fixture.root.0.join("claude-config/sessions");
     std::fs::create_dir_all(&sessions).unwrap();
-    let open = json!({ "pid": std::process::id(), "sessionId": SESSION });
+    let open = json!({
+        "pid": std::process::id(), "sessionId": SESSION, "entrypoint": "cli",
+        "status": "waiting", "waitingFor": "permission prompt",
+    });
     let entry = sessions.join("1.json");
     std::fs::write(&entry, open.to_string()).unwrap();
+    // 끝난 프로세스의 남은 파일과 `claude -p` 는 터미널이 아니다.
+    let mut ended = open.clone();
+    ended["pid"] = json!(u32::MAX - 1);
+    ended["sessionId"] = json!("ended");
+    std::fs::write(sessions.join("2.json"), ended.to_string()).unwrap();
+    let mut worker = open.clone();
+    worker["entrypoint"] = json!("sdk-cli");
+    worker["sessionId"] = json!("worker");
+    std::fs::write(sessions.join("3.json"), worker.to_string()).unwrap();
     let thread_id = format!("claude-{SESSION}");
     let mut client = host.connect().await;
 
+    let loaded = request(&mut client, "thread/loaded/list", json!({})).await;
+    assert_schema("ThreadLoadedListResponse", &loaded["result"]);
+    assert_eq!(
+        loaded["result"]["akraTerminals"],
+        json!([{ "threadId": thread_id, "status": "waiting", "waitingFor": "permission prompt" }])
+    );
     let refused = request(&mut client, "turn/start", text_turn(&thread_id, "hi")).await;
     let message = refused["error"]["message"].as_str().unwrap();
     assert!(message.contains("열려 있습니다"), "{message}");
@@ -1147,6 +1165,8 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     );
 
     std::fs::remove_file(entry).unwrap();
+    let loaded = request(&mut client, "thread/loaded/list", json!({})).await;
+    assert_eq!(loaded["result"]["akraTerminals"], json!([]));
     let closed = request(&mut client, "thread/read", read).await;
     assert_schema("ThreadReadResponse", &closed["result"]);
     assert_eq!(closed["result"]["thread"]["akraOpenPid"], Value::Null);

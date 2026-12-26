@@ -24,6 +24,8 @@ const recordedStart = messages.find((message) => message.id === recordedRequest.
 let thread = null;
 let terminalThreads = null;
 let pullRequests = [];
+/** 터미널의 Claude Code 가 연 대화이다. */
+let terminals = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
 let session = "";
 let readStatus = "idle";
@@ -58,6 +60,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   appServer(method, params) {
     if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
+    if (method === "thread/loaded/list" && terminalThreads) return { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
     if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
     if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
@@ -121,6 +124,12 @@ try {
   await allow.check();
   await page.getByTestId("settings").getByTitle("닫기").click();
 
+  // 숨긴 창은 1초에 한 번 그릴 때가 있어서 `page.screenshot` 이 멈춘다.
+  const shoot = async (name) => {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT.replace(".png", `${name}.png`), Buffer.from(png, "base64"));
+  };
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
@@ -303,7 +312,7 @@ try {
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
   check("the recap of Claude is under the answer", (await page.getByTestId("item-recap").innerText()) === "요약 a.txt 를 고쳤습니다. 다음은 시험입니다.");
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, animations: "disabled" });
+  if (process.env.SHOT) await shoot("");
   await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
   const documentPanel = page.getByTestId("documents-panel");
   await documentPanel.getByText("적은 PR 이 없습니다").waitFor({ timeout: 10_000 });
@@ -314,7 +323,7 @@ try {
   const pullRequestLinks = documentPanel.getByTestId("documents-item").locator("a");
   check("the documents panel lists the pull requests of Claude, the latest first", (await pullRequestLinks.allInnerTexts()).join() === "acme/app PR #8,acme/app PR #7"
     && (await pullRequestLinks.first().getAttribute("href")) === "https://github.com/acme/app/pull/8");
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-docs.png"), animations: "disabled" });
+  if (process.env.SHOT) await shoot("-docs");
   // 터미널에서 고른 답은 접힌 과정 밖에 보인다. 하위 작업에 준 지시는 그 줄을 펼치면 보인다.
   const decided = await page.getByTestId("claude-asked").innerText();
   check("the questions of Claude and the chosen answers are in the conversation",
@@ -422,6 +431,18 @@ try {
   await terminal.click();
   await page.getByText("이 대화는 이미 다른 Claude Code (pid 4242) 에 열려 있습니다").first().waitFor({ timeout: 10_000 });
   openPid = null;
+  // 터미널에서 일하는 Claude 는 보내기 전에 보인다.
+  const terminalNote = page.getByTestId("claude-terminal-note");
+  check("nothing is said about a terminal that is not there", (await terminalNote.count()) === 0);
+  terminals = [{ threadId: "claude-terminal-0", status: "waiting", waitingFor: "permission prompt" }, { threadId: "claude-terminal-2", status: "busy", waitingFor: null }];
+  await terminalNote.filter({ hasText: "승인을 기다립니다" }).waitFor({ timeout: 15_000 });
+  await claudeRow("Terminal 0").getByRole("img", { name: "승인 대기" }).waitFor({ timeout: 10_000 });
+  await claudeRow("Terminal 2").getByRole("img", { name: "진행 중" }).waitFor({ timeout: 10_000 });
+  check("a Claude Code in a terminal shows what it does, and is not opened a second time", (await terminal.count()) === 0);
+  if (process.env.SHOT) await shoot("-terminal");
+  terminals = [];
+  await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
+  await terminal.waitFor({ timeout: 10_000 });
   check("a session that is open elsewhere is not opened again", (await app.evaluate(() => globalThis.terminals.length)) === 3);
   // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 Claude 를 실행하지 않는다.
   await app.evaluate(() => { globalThis.home = "/home/tester"; });
@@ -498,14 +519,18 @@ try {
   // 목록에 이미 있는 대화에 요약이 나중에 생긴다. 실제 요약은 가운데 값이 141자이다.
   terminalThreads[2] = { ...terminalThreads[2], updatedAt: terminalThreads[2].updatedAt + 1, akraRecap: `두 파일을 고쳤고 시험이 남았습니다. ${"다음에는 남은 시험을 돌리고 결과를 정리합니다. ".repeat(5)}` };
   await section.getByTestId("remote-reload").click();
+  terminals = [{ threadId: "claude-terminal-1", status: "busy", waitingFor: null }];
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByTestId("resume-threads").locator("li").filter({ hasText: "Terminal 1" }).filter({ hasText: "터미널에서 작업 중" }).waitFor({ timeout: 15_000 });
+  check("a conversation to go on with says that Claude works in a terminal", true);
+  terminals = [];
   const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
   await resume.waitFor({ timeout: 10_000 });
   const recapped = page.getByTestId("resume-threads").locator("li").filter({ hasText: "Terminal 2" });
   await recapped.filter({ hasText: "두 파일을 고쳤고 시험이 남았습니다." }).waitFor({ timeout: 10_000 });
   check("a conversation to go on with says what Claude wrote while the user was away", (await recapped.boundingBox()).height < 80);
   if (process.env.SHOT) await recapped.scrollIntoViewIfNeeded();
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-home.png"), animations: "disabled" });
+  if (process.env.SHOT) await shoot("-home");
   check("a new thread starts in the folder of the conversation that was on the screen", (await page.locator(".home-pickers .picker-name").first().innerText()) === "other-app");
   // 고른 폴더는 사이드바의 Codex 폴더에 없다. 업무 패널은 보이는 저장소의 폴더에서 이슈를 만든다.
   await app.evaluate(({ ipcMain }, folder) => {

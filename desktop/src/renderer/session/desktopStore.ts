@@ -9,6 +9,7 @@ import { type Steer, waitingSteers } from "../conversation/steers";
 import { notedQuestions, openQuestions } from "../conversation/asyncQuestions";
 import type { Transcript } from "../conversation/transcript";
 import { EMPTY_KERNEL_VIEW, type KernelView } from "../kernel/kernelConnection";
+import type { TerminalState } from "./claudeTerminals";
 import type { CodexVersionCheck } from "./codexVersion";
 
 export interface GatewayInfo {
@@ -234,6 +235,8 @@ export interface DesktopState {
   askThreadIds: string[];
   /** 모델이 일하면서 물었고 아직 답하지 않은 질문의 id 이다 (스레드 id 가 열쇠). 이 창의 메모리에만 있다. 스레드를 열어도 답할 때까지 남는다. */
   questionIds: Readonly<Record<string, readonly string[]>>;
+  /** 터미널의 Claude Code 가 연 대화의 상태이다 (스레드 id 가 열쇠). Claude host 의 저장소에만 있다. */
+  terminals: Readonly<Record<string, TerminalState>>;
   /** 열린 스레드의 대화가 화면에 있다. 새 스레드 화면이나 현황판을 보는 동안은 false 이다. */
   threadVisible: boolean;
   openThreadId: string | null;
@@ -333,6 +336,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   showAnswer: false,
   askThreadIds: [],
   questionIds: {},
+  terminals: {},
   threadVisible: true,
   openThreadId: null,
   transcript: null,
