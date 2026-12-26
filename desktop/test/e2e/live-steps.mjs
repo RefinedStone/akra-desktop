@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-live-steps-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const command = (id, status = "completed") => ({ type: "commandExecution", id, command: `check ${id}`, cwd: "/work", processId: null, source: "agent", status,
-  commandActions: [{ type: "unknown", command: `check ${id}` }], aggregatedOutput: status === "inProgress" ? null : `output of ${id}`, exitCode: status === "inProgress" ? null : status === "failed" ? 1 : 0, durationMs: status === "inProgress" ? null : 400 });
+  commandActions: [{ type: "unknown", command: `check ${id}` }], aggregatedOutput: status === "inProgress" ? null : `output of ${id}`, exitCode: status === "inProgress" ? null : status === "failed" ? 1 : 0, durationMs: status === "inProgress" || id === "6" ? null : 400 });
 const turn = { id: "turn-1", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [
   { type: "userMessage", id: "ask", content: [{ type: "text", text: "시험을 돌려 줘", text_elements: [] }] }, command("1"), command("2", "failed")] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -53,6 +53,9 @@ try {
   }
   assert.deepEqual(seen, [3, 3, 3, 3, 4, 4, 4, 4, 4, 4], "the group keeps its height between two steps");
   assert.deepEqual(await rows(), ["check 2", "check 5", "check 6", "check 7"], "the failed step stays beside the last three");
+  assert.deepEqual(await group.locator(".step-line .badge").allTextContents(), ["실패"], "only a step that failed has a mark");
+  const ends = await group.locator(".step-line").evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().right - line.lastElementChild.getBoundingClientRect().right)));
+  assert.equal(new Set(ends).size, 1, `the arrows are in one column: ${ends}`);
   console.log("PASS a running group does not close between two steps");
 
   // 포커스를 둔 줄이 사라지면 키보드로 열 수 없다.

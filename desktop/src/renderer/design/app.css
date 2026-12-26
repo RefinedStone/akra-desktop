@@ -1514,11 +1514,20 @@ a {
   color: var(--bad);
 }
 
-.step-duration {
+/* 시간이 없는 줄에서도 화살표는 오른쪽 끝에 있다. */
+.step-duration,
+.step-line > code ~ .icon {
   flex: none;
   margin-left: auto;
+}
+
+.step-duration {
   color: var(--text-3);
   font-size: var(--text-xs);
+}
+
+.step-line > .step-duration + .icon {
+  margin-left: 0;
 }
 
 .step-output {

@@ -1296,6 +1296,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   The summary of a thought shows as one line, without a click. The same thought again shows once, and a summary above 300 characters opens on a click.
   A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program
   and the first line of a script that the command hands over, and shortens long absolute paths. Opened, it shows the whole command.
+  A step has a mark only while it runs, or when it failed, was stopped, or has an unknown result; success has no mark.
   A tool step names what it worked on: a file, a pull request number, a command, or a title from the arguments of the call. The other
   arguments stay behind "요청 인자 보기". The step of a stopped Claude command (`TaskStop`) names that command.
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
