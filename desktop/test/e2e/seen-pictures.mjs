@@ -56,9 +56,32 @@ try {
   const toggle = page.getByTestId("seen-pictures-toggle");
   await toggle.waitFor();
   assert.equal(await toggle.count(), 1, "본 그림이 없는 턴에는 단추가 없다");
+  // 첫 그림만 먼저 온다. 그것을 크게 보는 동안 다른 그림이 온다.
+  await app.evaluate(({ ipcMain }) => {
+    const { readFile } = process.getBuiltinModule("node:fs/promises");
+    const released = new Promise((resolve) => { globalThis.sendPictures = resolve; });
+    ipcMain.removeHandler("akra:read-answer-image");
+    ipcMain.handle("akra:read-answer-image", async (_event, _folder, path) => {
+      if (path.endsWith("broken.png")) throw new Error("그림이 아닙니다.");
+      if (!path.endsWith("shot-1.png")) await released;
+      return `data:image/png;base64,${(await readFile(path)).toString("base64")}`;
+    });
+  });
   await toggle.click();
   const gallery = page.getByTestId("seen-pictures");
   const pictures = gallery.locator("button.picture");
+  const large = page.getByTestId("picture-view");
+  const shows = (width, place) => page.waitForFunction(([wide, text]) => {
+    const dialog = document.querySelector('[data-testid="picture-view"]');
+    return dialog?.querySelector("img")?.naturalWidth === wide && dialog.querySelector("output")?.textContent === text;
+  }, [width, place]);
+  await pictures.first().click();
+  await large.waitFor();
+  assert.equal(await large.locator("output").count(), 0, "하나뿐이면 자리를 말하지 않는다");
+  await app.evaluate(() => globalThis.sendPictures());
+  await shows(300, "1 / 24");
+  await page.keyboard.press("Escape");
+  await large.waitFor({ state: "detached" });
   await gallery.getByText("그림 1개는 파일이 이제 없습니다.").waitFor();
   await pictures.nth(23).waitFor();
   assert.equal(await pictures.count(), 24, "한 번에 24개까지 그린다");
@@ -68,11 +91,6 @@ try {
   await gallery.getByRole("link", { name: "broken.png" }).waitFor();
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "seen-pictures.png") });
 
-  const large = page.getByTestId("picture-view");
-  const shows = (width, place) => page.waitForFunction(([wide, text]) => {
-    const dialog = document.querySelector('[data-testid="picture-view"]');
-    return dialog?.querySelector("img")?.naturalWidth === wide && dialog.querySelector("output")?.textContent === text;
-  }, [width, place]);
   await pictures.first().click();
   await shows(300, `1 / ${PICTURES}`);
   await page.keyboard.press("ArrowLeft");
