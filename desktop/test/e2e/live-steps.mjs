@@ -45,7 +45,7 @@ try {
   for (let id = 3; id <= 7; id += 1) {
     send("started", command(String(id), "inProgress"));
     await said(id);
-    await group.locator('[data-status="running"]').waitFor();
+    await group.locator('[data-status="running"]').getByRole("img", { name: "실행 중" }).waitFor();
     seen.push((await rows()).length);
     send("completed", command(String(id)));
     await group.locator('[data-status="running"]').waitFor({ state: "detached" });

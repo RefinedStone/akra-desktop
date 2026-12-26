@@ -109,7 +109,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
-        {status === "running" && <span className="spinner" />}
+        {status === "running" && <span className="spinner" role="img" aria-label="실행 중" />}
         {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
         {status === "interrupted" && <span className="badge badge-warn">중단</span>}
