@@ -35,7 +35,7 @@ try {
   await app.evaluate(({ ipcMain }) => {
     for (const channel of ["akra:github-project", "akra:github-repository", "akra:github-summary", "akra:github-review-prompt"]) ipcMain.removeHandler(channel);
     const pull = (number, repository, checks, unresolvedThreads, newComments = 0) => ({ number, title: `PR ${number}`, url: `https://github.com/${repository}/pull/${number}`, repository, isDraft: false, updatedAt: new Date(Date.now() - 3.5 * 86_400_000).toISOString(), author: null, checks, reviewDecision: null, unresolvedThreads, newComments, conflict: number === 25 });
-    ipcMain.handle("akra:github-summary", async () => ({ ...(await globalThis.summaryHeld), login: "fixture", reviewRequests: globalThis.reviewRequests ?? [], morePullRequests: 4, myPullRequests: [
+    ipcMain.handle("akra:github-summary", async () => ({ ...(await globalThis.summaryHeld), login: "fixture", reviewRequests: globalThis.reviewRequests ?? [], morePullRequests: globalThis.unreadPulls ?? 4, myPullRequests: [
       pull(22, "sample/lib", "SUCCESS", 2), pull(21, "sample/widgets", "FAILURE", 0), pull(23, "sample/widgets", "SUCCESS", 0), pull(24, "sample/widgets", "SUCCESS", 0, 1), pull(25, "sample/widgets", null, 0),
     ] }));
     ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => ({ text: `Prompt for ${url} in ${cwd}\n브랜치: feat/x`, folder: null }));
@@ -80,25 +80,49 @@ try {
   check("the new comment is told on its PR", (await page.getByTestId("github-new-comments").allInnerTexts()).join() === "새 댓글 1건");
   const headings = () => page.getByTestId("github-panel").locator("h3").allInnerTexts();
   check("my PRs come first when nobody waits for a review", (await headings()).join("|") === "내 PR (5+)|리뷰 요청 (0)");
-  await app.evaluate(() => { globalThis.reviewRequests = [{ number: 31, title: "Asked PR", url: "https://github.com/sample/lib/pull/31", repository: "sample/lib", isDraft: false, updatedAt: "", author: "kim",
-    checks: null, reviewDecision: null, unresolvedThreads: null, newComments: 0, conflict: false }]; });
+  await app.evaluate(() => {
+    // 지운 계정이 만든 PR 은 작성자가 없다. 그래도 어느 저장소인지 보인다.
+    globalThis.reviewRequests = [["sample/lib", "kim"], ["sample/widgets", null]].map(([repository, author]) => ({ number: 31, title: "Asked PR", url: `https://github.com/${repository}/pull/31`, repository, isDraft: false,
+      updatedAt: "", author, checks: null, reviewDecision: null, unresolvedThreads: null, newComments: 0, conflict: false }));
+  });
   await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
-  await pulls.filter({ hasText: "Asked PR" }).waitFor();
-  check("a review that somebody waits for comes first", (await headings()).join("|") === "리뷰 요청 (1)|내 PR (5+)" && (await pulls.first().innerText()).includes("sample/lib#31 · kim"));
+  await pulls.filter({ hasText: "Asked PR" }).first().waitFor();
+  check("a review that somebody waits for comes first", (await headings()).join("|") === "리뷰 요청 (2)|내 PR (5+)" && (await pulls.first().innerText()).includes("sample/lib#31 · kim"));
+  check("a request without an author still names its repository", (await pulls.nth(1).innerText()).includes("sample/widgets#31"));
   // 읽는 데 몇 초가 걸린다. 그동안, 다시 열 때, 읽지 못했을 때 앞의 목록을 둔다.
   await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("fixture gh failed")); }); });
   await clickTool(page, "work-toggle");
   await page.getByTestId("github-panel").waitFor({ state: "detached" });
   await clickTool(page, "work-toggle");
   await page.getByTestId("github-panel").getByRole("button", { name: "읽는 중…" }).waitFor();
-  check("the last list stays while the panel reads again", (await pulls.count()) === 6);
+  check("the last list stays while the panel reads again", (await pulls.count()) === 7);
   await app.evaluate(() => globalThis.failSummary());
   await page.getByTestId("github-error").filter({ hasText: "아래는 마지막으로 읽은 목록입니다." }).waitFor();
-  check("a failed read keeps the last list", (await pulls.count()) === 6);
+  check("a failed read keeps the last list", (await pulls.count()) === 7);
   await app.evaluate(() => { globalThis.summaryHeld = undefined; });
   await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
   await page.getByTestId("github-error").waitFor({ state: "detached" });
   check("the next read replaces the list", (await pulls.count()) === 5);
+  // 닫은 패널이 시작한 읽기가 늦게 끝난다. 그 사이에 다시 연 패널이 읽은 목록을 덮으면 안 된다.
+  const reopen = async () => {
+    await clickTool(page, "work-toggle");
+    await page.getByTestId("github-panel").waitFor({ state: "detached" });
+    await clickTool(page, "work-toggle");
+    await page.getByTestId("github-panel").waitFor();
+  };
+  await app.evaluate(() => { globalThis.summaryHeld = new Promise((done) => { globalThis.finishOldSummary = () => done({}); }); });
+  await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
+  await page.getByTestId("github-panel").getByRole("button", { name: "읽는 중…" }).waitFor();
+  await app.evaluate(() => { globalThis.summaryHeld = undefined; globalThis.unreadPulls = 9; });
+  await reopen();
+  await page.getByText("오래된 PR 9개는 읽지 않았습니다.").waitFor();
+  await app.evaluate(() => { globalThis.unreadPulls = 4; globalThis.finishOldSummary(); globalThis.summaryHeld = new Promise(() => undefined); });
+  await page.waitForTimeout(300);
+  await reopen();
+  check("an older answer does not replace a newer list", (await page.getByText("오래된 PR 9개는 읽지 않았습니다.").count()) === 1);
+  await app.evaluate(() => { globalThis.summaryHeld = undefined; });
+  await reopen();
+  await page.getByText("오래된 PR 4개는 읽지 않았습니다.").waitFor();
   await page.getByTestId("projects-toggle").click();
   const panel = page.getByTestId("github-project-panel");
   await panel.getByTestId("github-project-form").waitFor({ timeout: 10_000 });

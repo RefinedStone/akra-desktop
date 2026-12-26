@@ -9,15 +9,20 @@ import { useAction } from "./useAction";
 
 /** 마지막으로 읽은 목록이다. 읽는 데 몇 초가 걸리므로, 패널을 다시 열면 이것부터 보인다. */
 let lastSummary: GitHubSummary | null = null;
+/** 패널을 닫아도 읽기는 끝난다. 먼저 시작해서 늦게 끝난 읽기가 새 목록을 덮지 않게 한다. */
+let startedReads = 0, shownRead = 0;
 
 const CHECK_LABEL: Record<string, string> = { SUCCESS: "CI 통과", FAILURE: "CI 실패", ERROR: "CI 오류", PENDING: "CI 진행 중", EXPECTED: "CI 대기" };
 
 function PullRequestRow({
   pull,
   github,
+  grouped = false,
   onHandOff,
 }: {
   pull: GitHubPullRequest;
+  /** 저장소 이름이 묶음의 제목에 있다. */
+  grouped?: boolean;
   github: GitHubBridge;
   onHandOff?(pull: GitHubPullRequest): Promise<void>;
 }) {
@@ -31,7 +36,7 @@ function PullRequestRow({
       </button>
       <div className="work-meta">
         <span className="muted">
-          {pull.author ? `${pull.repository}#${pull.number} · ${pull.author}` : `#${pull.number}`}
+          {grouped ? "" : pull.repository}#{pull.number}{pull.author && ` · ${pull.author}`}
           {pull.updatedAt && <span title={`마지막 변경 ${new Date(pull.updatedAt).toLocaleString()}`}> · {relativeAge(Date.parse(pull.updatedAt) / 1000, Date.now())}</span>}
         </span>
         {pull.isDraft && <span className="work-badge">초안</span>}
@@ -71,8 +76,13 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
 
   const refresh = () => {
     setReading(true);
+    const read = ++startedReads;
     github.summary().then(
-      (read) => { lastSummary = read; setSummary(read); setFailure(null); },
+      (result) => {
+        if (read > shownRead) { shownRead = read; lastSummary = result; }
+        setSummary(lastSummary);
+        setFailure(null);
+      },
       (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
     ).finally(() => setReading(false));
   };
@@ -119,7 +129,7 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
             {groupByRepository(summary.myPullRequests, currentRepository ?? null).map(([repository, pulls]) => <div key={repository} data-testid="github-repository-group">
               <h4>{repository} ({pulls.length})</h4>
               <ul>
-                {pulls.map((pull) => <PullRequestRow key={pull.url} pull={pull} github={github} onHandOff={onHandOff} />)}
+                {pulls.map((pull) => <PullRequestRow key={pull.url} pull={pull} github={github} grouped onHandOff={onHandOff} />)}
               </ul>
             </div>)}
             {summary.morePullRequests !== undefined && <p className="muted">오래된 PR {summary.morePullRequests}개는 읽지 않았습니다. GitHub 에서 확인하세요.</p>}
