@@ -468,7 +468,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
           view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
       )}
       {progress?.needsBranch && !conflicted && tree.branch.phase === "loaded" && tree.branch.summary.ok && (
-        <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={{ busy, setBusy }} onMoved={() => { tree.refresh(); focusPublish("commit"); }} />
+        <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={{ busy, setBusy }} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
       <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={{ busy, setBusy }} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
