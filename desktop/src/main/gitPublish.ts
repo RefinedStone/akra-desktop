@@ -123,7 +123,9 @@ export async function moveToNewBranch(cwdInput: unknown, targetInput: unknown): 
 
 /** PR 이 병합된 브랜치를 떠나 이미 가져온 `origin` 의 `base` 로 간다. 병합된 브랜치는 지우지 않는다. */
 export async function returnToBase(cwdInput: unknown, targetInput: unknown): Promise<ReturnToBaseResult> {
-  const cwd = await requireDirectory(cwdInput);
+  // 연 폴더가 `base` 에 없으면 가면서 사라진다. 그 뒤의 git 도 실행할 수 있게 맨 위 폴더에서 한다.
+  const cwd = await gitLine(await requireDirectory(cwdInput), "rev-parse", "--show-toplevel");
+  if (cwd === null) return refuse("git 저장소가 아닙니다.");
   const git = (...args: string[]) => gitLine(cwd, ...args);
   const { from, headOid, base } = (targetInput ?? {}) as Partial<ReturnToBase>;
   if (typeof base !== "string" || (await git("check-ref-format", "--branch", base)) !== base) return refuse("브랜치 이름이 올바르지 않습니다.");
