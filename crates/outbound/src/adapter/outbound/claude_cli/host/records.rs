@@ -286,7 +286,10 @@ fn is_conversation(line: &Value) -> bool {
 }
 
 fn is_said(line: &Value) -> bool {
-    is_conversation(line) && (line["type"] == "user" || line["type"] == "assistant")
+    is_conversation(line)
+        && (line["type"] == "user"
+            || line["type"] == "assistant"
+            || sent_during_turn(line).is_some())
 }
 
 fn recap(line: &Value) -> Option<&str> {
@@ -435,7 +438,6 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
             draft
                 .turn
                 .put_item(wire::user_message(&format!("{id}-prompt"), &sent.input));
-            draft.recap = None;
         }
         if active && let Some(text) = recap(&line) {
             draft.recap = Some(json!({ "type": "akraRecap", "id": id, "text": text }));
