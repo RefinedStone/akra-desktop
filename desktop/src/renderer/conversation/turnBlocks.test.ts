@@ -145,16 +145,21 @@ describe("tool calls", () => {
     expect(stepPictures(step)).toEqual(["data:image/png;base64,AA=="]);
     expect(stepPage(step)).toEqual({ url: screenshot.pageUrl, picture: screenshot.url });
     expect(stepPage(call({ result: { content: [{ type: "text", text: "a" }], _meta: meta } }))?.url).toBe(screenshot.pageUrl);
-    expect(stepPage(call({ akraExecution: "chatgptExecutionUnverified", result: packed([]) }))).toBeNull();
-    for (const url of ["https://a.example/x.png", "data:text/html,x", 3, undefined]) expect(stepPage(call({ result: { content: [], _meta: { "codex/toolSurface": { screenshot: { url } } } } }))).toBeNull();
+    expect(stepPage(call({ akraExecution: "chatgptExecutionUnverified", result: packed([{ type: "text", text: "a" }]) }))).toBeNull();
+    for (const content of [[], [{ type: "text", text: "a" }, { type: "resource_link", uri: "file:///a" }]]) {
+      const raw = packed(content);
+      expect(stepDetail(call({ result: raw })).output).toBe(raw.content[0]!.text);
+    }
+    for (const url of ["data:image/jpeg;base64,AA…9 chars truncated…AA", "https://a.example/x.png", "data:text/html,x", 3, undefined]) expect(stepPage(call({ result: { content: [], _meta: { "codex/toolSurface": { screenshot: { url } } } } }))).toBeNull();
     for (const text of ['{"content":[broken', '{"content":"a"}', '{ "a": 1 }']) expect(stepDetail(call({ result: { content: [{ type: "text", text }] } })).output).toBe(text);
   });
 
   it("shows what is left of a packed result that Codex cut in the middle", () => {
     const cut = (text: string) => stepDetail(call({ result: { content: [{ type: "text", text }] } })).output;
-    const note = "… 결과가 커서 여기부터 기록에 남지 않았습니다.";
+    const note = "… 결과가 커서 일부가 기록에 남지 않았습니다.";
     expect(cut('{"content":[{"type":"text","text":"a\\nb"},{"type":"text","text":"c \\ud5…99 chars truncated…AAAA"}}')).toBe(`a\nb\nc \n${note}`);
-    expect(cut('{"content":[{"type":"text","text":"a"}],"_meta":{"x":"AA…99 chars truncated…AA"}}')).toBe("a");
+    expect(cut('{"content":[{"type":"text","text":"a"}],"_meta":{"x":"AA…99 chars truncated…')).toBe(`a\n${note}`);
+    expect(cut(`{"content":[{"type":"text","text":"…99 chars truncated…${"!".repeat(100_000)}`)).toBe(note);
     expect(cut('{"content":[{"type":"image","data":"AA…99 chars truncated…AA"}')).toBe(note);
   });
 });
