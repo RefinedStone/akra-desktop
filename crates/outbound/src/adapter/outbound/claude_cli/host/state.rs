@@ -303,6 +303,7 @@ impl HostState {
                     "threadId": id,
                     "status": session["status"],
                     "waitingFor": session["waitingFor"],
+                    "statusAtMs": session["statusUpdatedAt"],
                     "recordedAtMs": self.records.changed_at_ms(session_id),
                 }))
             })
