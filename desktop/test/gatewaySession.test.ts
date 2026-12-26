@@ -1037,6 +1037,33 @@ describe("account usage limits (#2821)", () => {
     expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(91);
   });
 
+  it("reads the limits again when a used-up window resets", async () => {
+    const { limitReopened } = await import("../src/renderer/session/accountLimits");
+    const full = { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } };
+    const replies: LimitsReply[] = [{ result: { rateLimits: full } }];
+    const { fake, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { result: { rateLimits: snapshot } });
+    expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(100);
+    let reopened = 0;
+    cleanups.push(useAccountLimits.subscribe((now, before) => { reopened += Number(limitReopened(now, before)); }));
+    await waitFor(() => useAccountLimits.getState().snapshot?.primary?.usedPercent === 42.4);
+    expect(reopened).toBe(1);
+    expect(fake.receivedMethods.filter((method) => method === "account/rateLimits/read")).toHaveLength(2);
+  });
+
+  it("names the time when every used-up window is open again", async () => {
+    const { limitReleaseLabel, resetLabel, untilLimitReset } = await import("../src/renderer/session/accountLimits");
+    const now = new Date("2026-12-27T10:00:00Z"), at = (minutes: number) => now.getTime() / 1_000 + minutes * 60;
+    const window = (usedPercent: number, minutes: number | null) => ({ usedPercent, windowDurationMins: 300, resetsAt: minutes === null ? null : at(minutes) });
+    const label = (primary: ReturnType<typeof window>, secondary: ReturnType<typeof window> | null = null) => limitReleaseLabel({ ...snapshot, primary, secondary }, now);
+    expect(label(window(99, 60))).toBeNull();
+    expect(label(window(100, 60), window(80, 600))).toBe(resetLabel(window(100, 60), now));
+    expect(label(window(100, 60), window(100, 600))).toBe(resetLabel(window(100, 600), now));
+    expect(label(window(100, -1))).toBeNull();
+    expect(label(window(100, null))).toBeNull();
+    const wait = (minutes: number) => untilLimitReset({ ...snapshot, primary: window(1, minutes), secondary: null }, now.getTime());
+    expect([wait(-1), wait(60), wait(60 * 24 * 40)]).toEqual([null, 3_602_000, 2 ** 31 - 1]);
+  });
+
   it("reads the default bucket again on an update after a failed first read", async () => {
     const replies: LimitsReply[] = [{ error: { code: -32000, message: "temporary" } }, { result: { rateLimits: snapshot } }];
     const { fake, session, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { result: { rateLimits: snapshot } });

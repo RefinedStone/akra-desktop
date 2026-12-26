@@ -67,6 +67,7 @@ import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { takesWords, terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
+import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
@@ -631,6 +632,9 @@ export function App() {
   const bodyZoom = useZoomFactor(view);
   // 앱 메뉴의 "설정…" (⌘,) 은 main 이 받아서 이 창에 알린다.
   useEffect(() => window.akra.settings.onOpen(() => openSettings()), []);
+  useEffect(() => useAccountLimits.subscribe((now, before) => {
+    if (limitReopened(now, before)) toast("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.");
+  }), []);
   // 실행 중인 턴이 있는지 main 에 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다 (plan 26 W5).
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);

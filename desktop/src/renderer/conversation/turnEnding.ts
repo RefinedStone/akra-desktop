@@ -27,8 +27,9 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   responseTooManyFailedAttempts: CONNECTION,
 };
 
-export function turnProblem(info: CodexErrorInfo | null | undefined): string | null {
+export function turnProblem(info: CodexErrorInfo | null | undefined, /** 다 쓴 한도가 풀리는 시각이다. */ release: string | null = null): string | null {
   const code = typeof info === "string" ? info : Object.keys(info ?? {})[0];
+  if (code === "usageLimitExceeded" && release) return `사용 한도를 다 썼습니다. ${release}에 초기화됩니다. 그 뒤에 이어서 하세요.`;
   return code && Object.hasOwn(PROBLEMS, code) ? PROBLEMS[code]! : null;
 }
 

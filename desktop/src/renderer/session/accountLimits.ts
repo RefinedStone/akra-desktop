@@ -65,6 +65,30 @@ export function resetLabel(window: RateLimitWindow, now: Date = new Date()): str
   return at.getTime() - now.getTime() < 86_400_000 ? time : `${at.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })} ${time}`;
 }
 
+const isFull = (window: RateLimitWindow) => window.usedPercent >= 100;
+
+/** 다 쓴 한도가 모두 풀리는 시각이다. 다 쓴 창이 없거나 시각을 모르거나 지났으면 null 이다. */
+export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date = new Date()): string | null {
+  const last = limitWindows(snapshot).filter(isFull).sort((a, b) => (b.resetsAt ?? Infinity) - (a.resetsAt ?? Infinity))[0];
+  return last && (last.resetsAt ?? 0) * 1_000 > now.getTime() ? resetLabel(last, now) : null;
+}
+
+/** 다 썼던 한도가 다시 열렸는지이다. */
+export function limitReopened(now: AccountLimitsState, before: AccountLimitsState): boolean {
+  return now.status === "ready" && limitWindows(before.snapshot).some(isFull) && !limitWindows(now.snapshot).some(isFull);
+}
+
+/** 서버가 새 창을 여는 시간이다. */
+const RESET_MARGIN_MS = 2_000;
+/** `setTimeout` 이 받는 가장 긴 시간이다. 넘으면 바로 울린다. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
+/** 다음 초기화까지의 시간이다. 턴이 없으면 서버가 알리지 않으므로 그때 다시 읽는다. 시각을 모르거나 지났으면 null 이다. */
+export function untilLimitReset(snapshot: RateLimitSnapshot | null, now = Date.now()): number | null {
+  const waits = limitWindows(snapshot).flatMap(({ resetsAt }) => resetsAt === null ? [] : [resetsAt * 1_000 + RESET_MARGIN_MS - now]).filter((wait) => wait > 0);
+  return waits.length > 0 ? Math.min(LONGEST_TIMER_MS, ...waits) : null;
+}
+
 /** 보일 창들이다. 서버가 준 것만이다. */
 export function limitWindows(snapshot: RateLimitSnapshot | null): RateLimitWindow[] {
   return snapshot ? [snapshot.primary, snapshot.secondary].filter((window): window is RateLimitWindow => window !== null) : [];
