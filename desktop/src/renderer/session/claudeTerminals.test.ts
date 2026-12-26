@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { type TerminalState, terminalStates, terminalWaits, watchClaudeTerminals } from "./claudeTerminals";
+import { terminalStates, terminalWaits, watchClaudeTerminals } from "./claudeTerminals";
 import { useDesktopStore } from "./desktopStore";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -99,7 +99,9 @@ it("tells the app about a long turn that ended and has no answer", async () => {
 
 it("tells once when a terminal waits for a minute", () => {
   const waits = terminalWaits();
-  const at = (seconds: number, state?: TerminalState) => waits(state ? { t: state } : {}, seconds * 1000).map(([, wait]) => wait);
+  const written = { running: ["busy"], open: ["idle"], approval: ["waiting", "permission prompt"], question: ["waiting", "input needed"] };
+  const at = (seconds: number, state?: keyof typeof written, statusAtMs?: number) =>
+    waits(state ? [{ threadId: "t", status: written[state][0], waitingFor: written[state][1], statusAtMs }] : [], seconds * 1000).map(([, wait]) => wait);
   // 처음부터 쉬는 세션은 무엇을 했는지 모른다.
   expect([at(0, "open"), at(120, "open")]).toEqual([[], []]);
   // 사람이 곧 답하면 알리지 않는다.
@@ -109,6 +111,10 @@ it("tells once when a terminal waits for a minute", () => {
   expect([at(510, "running"), at(520, "open"), at(579, "open"), at(580, "open"), at(900, "open")]).toEqual([[], [], [], ["finished"], []]);
   // 짧은 턴 뒤에는 사람이 아직 그 터미널에 있다.
   expect([at(910, "running"), at(960, "open"), at(1100, "open")]).toEqual([[], [], []]);
+  // 긴 턴이 끝난 뒤, 두 번 읽는 사이에 짧은 턴이 끝났다. 사람이 이미 답했다.
+  expect([at(1110, "running", 1), at(1200, "open", 2), at(1255, "open", 3), at(1260, "open", 3), at(1400, "open", 3)]).toEqual([[], [], [], [], []]);
+  // 답한 뒤 곧 온 다음 물음은 새로 기다린다.
+  expect([at(1410, "question", 4), at(1470, "question", 4), at(1475, "question", 5), at(1535, "question", 5)]).toEqual([[], ["question"], [], ["question"]]);
   // 터미널을 끝내면 기다리는 것도 끝난다.
-  expect([at(1110, "running"), at(1300, "open"), at(1310), at(1320, "open"), at(1500, "open")]).toEqual([[], [], [], [], []]);
+  expect([at(1610, "running"), at(1800, "open"), at(1810), at(1820, "open"), at(2000, "open")]).toEqual([[], [], [], [], []]);
 });

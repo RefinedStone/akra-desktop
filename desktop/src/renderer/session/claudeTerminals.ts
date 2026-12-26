@@ -18,7 +18,7 @@ function terminalState(status: unknown, waitingFor: unknown): TerminalState {
   return waitingFor === "input needed" || waitingFor === "goal proposal" ? "question" : "open";
 }
 
-type Terminal = { threadId: string; status?: unknown; waitingFor?: unknown; recordedAtMs?: unknown };
+type Terminal = { threadId: string; status?: unknown; waitingFor?: unknown; /** 상태가 마지막으로 바뀐 때이다. */ statusAtMs?: unknown; recordedAtMs?: unknown };
 
 function terminalsIn(response: unknown): Terminal[] {
   const listed = (response as { akraTerminals?: unknown } | null)?.akraTerminals;
@@ -37,14 +37,16 @@ const LONG_TURN_MS = 60_000;
 export type TerminalWait = "approval" | "question" | "finished";
 
 /** 터미널이 사람을 기다린 지 오래된 때를 찾는다. 같은 기다림은 한 번만 준다. 처음 본 때부터 잰다. */
-export function terminalWaits(): (now: Readonly<Record<string, TerminalState>>, at: number) => [threadId: string, wait: TerminalWait][] {
-  const seen = new Map<string, { state: TerminalState; since: number; turnStart: number | null; told: boolean }>();
-  return (now, at) => {
-    for (const id of seen.keys()) if (!now[id]) seen.delete(id);
-    return Object.entries(now).flatMap(([id, state]) => {
+export function terminalWaits(): (terminals: readonly Terminal[], at: number) => [threadId: string, wait: TerminalWait][] {
+  const seen = new Map<string, { state: TerminalState; statusAtMs: unknown; since: number; turnStart: number | null; told: boolean }>();
+  return (terminals, at) => {
+    for (const id of seen.keys()) if (!terminals.some(({ threadId }) => threadId === id)) seen.delete(id);
+    return terminals.flatMap(({ threadId: id, status, waitingFor, statusAtMs }) => {
+      const state = terminalState(status, waitingFor);
       const last = seen.get(id);
-      const turnStart = state === "open" || (last && last.state !== "open") ? last?.turnStart ?? null : at;
-      const current = last?.state === state ? last : { state, since: at, turnStart, told: false };
+      // 쉬는 채로 때만 바뀌었으면 두 번 읽는 사이에 짧은 턴이 있었다. 앞의 긴 턴에는 이미 답했다.
+      const turnStart = last && last.state !== "open" ? last.turnStart : state === "open" ? null : at;
+      const current = last?.state === state && last.statusAtMs === statusAtMs ? last : { state, statusAtMs, since: at, turnStart, told: false };
       seen.set(id, current);
       if (current.told || state === "running" || at - current.since < WAIT_MS) return [];
       if (state === "open" && (current.turnStart === null || current.since - current.turnStart < LONG_TURN_MS)) return [];
@@ -74,7 +76,7 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (open && said[open] !== known[open]) await session()?.readNewTurns();
     if (stopped) return;
     if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
-    for (const [id, wait] of waits(now, performance.now())) tell(id, wait);
+    for (const [id, wait] of waits(terminals, performance.now())) tell(id, wait);
     const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
     const started = terminals.filter((entry) => typeof entry.recordedAtMs === "number").map((entry) => entry.threadId).filter((id) => !listed.has(id) && !asked.has(id));

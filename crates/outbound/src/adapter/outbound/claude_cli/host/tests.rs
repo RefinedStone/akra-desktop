@@ -1131,7 +1131,7 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     std::fs::create_dir_all(&sessions).unwrap();
     let open = json!({
         "pid": std::process::id(), "sessionId": SESSION, "entrypoint": "cli",
-        "status": "waiting", "waitingFor": "permission prompt",
+        "status": "waiting", "waitingFor": "permission prompt", "statusUpdatedAt": 5,
     });
     let entry = sessions.join("1.json");
     std::fs::write(&entry, open.to_string()).unwrap();
@@ -1156,7 +1156,7 @@ async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
         terminals,
         json!([{
             "threadId": thread_id, "status": "waiting", "waitingFor": "permission prompt",
-            "recordedAtMs": null,
+            "statusAtMs": 5, "recordedAtMs": null,
         }])
     );
     let refused = request(&mut client, "turn/start", text_turn(&thread_id, "hi")).await;
