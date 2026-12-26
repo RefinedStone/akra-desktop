@@ -80,6 +80,20 @@ describe("window state", () => {
     expect(visibleBounds(null, [screenArea])).toBeNull();
   });
 
+  it("moves and shrinks a window that a smaller display shows only partly", () => {
+    const small = { x: 0, y: 0, width: 1280, height: 672 };
+    // 큰 화면에서 쓰던 창이다. 아래쪽의 입력창이 화면 밖에 남지 않는다.
+    expect(visibleBounds({ x: 300, y: 100, width: 1200, height: 900 }, [small])).toEqual({ x: 80, y: 0, width: 1200, height: 672 });
+    expect(visibleBounds({ x: -200, y: 40, width: 900, height: 600 }, [small])).toEqual({ x: 0, y: 40, width: 900, height: 600 });
+    // 화면 끝에 붙인 창의 보이지 않는 테두리와, 두 화면에 걸친 창은 그대로 둔다.
+    const snapped = { x: -7, y: 0, width: 654, height: 679 };
+    expect(visibleBounds(snapped, [small])).toEqual(snapped);
+    const spanning = { x: 900, y: 20, width: 1000, height: 640 };
+    expect(visibleBounds(spanning, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual(spanning);
+    // 두 번째 화면 아래로 나간 창은 많이 겹친 그 화면에 맞춘다.
+    expect(visibleBounds({ x: 1200, y: 400, width: 1200, height: 800 }, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual({ x: 1280, y: 232, width: 1200, height: 800 });
+  });
+
   it("validates the file and survives a missing or broken file", () => {
     expect(parseWindowState({ zooms: { thread: 1.25 }, bounds: { x: 1, y: 2, width: 900.4, height: 600 }, maximized: true })).toEqual({
       zooms: { thread: 1.25 },

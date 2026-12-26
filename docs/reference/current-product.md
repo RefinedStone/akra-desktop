@@ -1970,7 +1970,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   focused area (the current body view when focus is elsewhere); `Cmd/Ctrl` + wheel and pinch change the area
   under the pointer. The sidebar and the top bar change only from the settings dialog. The factors are saved
   with the main window's size and position in `userData/window-state.json` (`zooms`); an old single `zoom`
-  moves to the body views once. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title
+  moves to the body views once. A saved window that the displays now show only partly opens moved and shrunk into the display it overlaps most. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title
   bar. A right-click menu gives the edit commands, spelling suggestions, "링크 복사", and "이미지 복사" in the app window and
   the browser panel. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
   the window switcher tell several windows apart. Each window keeps a navigation history of views and opened threads (top-bar buttons,
