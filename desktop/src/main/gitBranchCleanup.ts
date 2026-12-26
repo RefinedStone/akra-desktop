@@ -14,6 +14,9 @@ const ASK_AT_ONCE = 60;
 const COMPARE_AT_ONCE = 8;
 /** 이보다 큰 변경은 비교하지 않는다. 그 브랜치는 남긴다. */
 const OUTPUT_LIMIT = 16 << 20;
+/** 명령 하나로 지우는 브랜치 수이다. Windows 의 명령행은 32,767자까지이다. */
+const DELETE_AT_ONCE = 100;
+const DELETE_TIMEOUT_MS = 120_000;
 /** Gateway 가 만들고 지우는 브랜치이다. */
 const GATEWAY_PREFIX = "akra-agent/";
 
@@ -126,36 +129,24 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
   if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하십시오." };
   const idle = new Set((await idleBranches(cwd)).map(({ name, oid }) => pairOf(name, oid)));
   const chosen = (chosenInput as Partial<MergedBranch>[]).filter((each) => shown.has(pairOf(each?.name, each?.oid)) && idle.has(pairOf(each?.name, each?.oid))) as MergedBranch[];
-  // 커밋이 그대로일 때만 지운다. git 이 비교와 삭제를 한 번에 한다. `git branch -D` 는 그 사이에 옮긴 브랜치도 지운다.
-  const change = async (command: (branch: MergedBranch) => string, branches: MergedBranch[]) =>
-    runGit(cwd, ["update-ref", "--no-deref", "--stdin", "-z"], 4096, { stdin: branches.map(command).join("") });
-  const remove = async (branches: MergedBranch[]) => change(({ name, oid }) => `delete refs/heads/${name}\0${oid}\0`, branches);
-  let deleted = chosen, failure: string | null = null;
-  // 하나라도 바뀌었으면 git 이 모두 남긴다. 그때에는 하나씩 지운다.
-  if (chosen.length && (await remove(chosen)).code !== 0) {
-    deleted = [];
-    for (const branch of chosen) {
-      const output = await remove([branch]);
-      if (output.code === 0) deleted.push(branch);
-      else failure = failureMessage(output, "git update-ref 가 실패했습니다.");
+  const lost: string[] = [];
+  let deleted = 0, failure: string | null = null;
+  for (let from = 0; from < chosen.length; from += DELETE_AT_ONCE) {
+    const branches = chosen.slice(from, from + DELETE_AT_ONCE);
+    // 작업 트리, rebase, bisect 가 쓰는 브랜치는 git 이 지우지 않는다. 지운 브랜치마다 지울 때의 커밋을 말한다.
+    const output = await runGit(cwd, ["-c", "core.abbrev=no", "branch", "-D", "--", ...branches.map(({ name }) => name)], OUTPUT_LIMIT, { timeoutMs: DELETE_TIMEOUT_MS, env: { LANGUAGE: "en" } });
+    if (output.code !== 0) failure ??= failureMessage(output, "git branch 가 실패했습니다.");
+    const gone = new Map([...output.stdout.matchAll(/^Deleted branch (.+) \(was ([0-9a-f]+)\)\.\r?$/gm)].map(([, name, oid]) => [name!, oid!]));
+    for (const { name, oid } of branches) {
+      const last = gone.get(name);
+      if (last === oid) deleted += 1;
+      if (last === undefined || last === oid) continue;
+      // 확인한 뒤에 다른 곳에서 옮긴 브랜치이다. 옮긴 커밋에 다시 만든다. 벌써 다시 있으면 그것을 남긴다.
+      const back = await runGit(cwd, ["update-ref", "--stdin", "-z"], 4096, { stdin: `create refs/heads/${name}\0${last}\0` });
+      if (back.code !== 0 && (await runGit(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${name}`], 4096)).code !== 0) lost.push(`git branch ${name} ${last}`);
     }
   }
-  // 확인하고 지우는 사이에 작업 트리가 꺼냈거나 rebase 를 시작한 브랜치는 같은 커밋에 다시 만든다. rebase 는 이름을 적은 뒤에
-  // 브랜치를 떠나므로, 작업 트리를 먼저 읽으면 둘 가운데 하나에는 있다.
-  const used = new Set((await runGit(cwd, ["worktree", "list", "--porcelain"], OUTPUT_LIMIT)).stdout.split(/\r?\n/));
-  const away = await awayBranches(cwd);
-  const back = deleted.filter(({ name }) => used.has(`branch refs/heads/${name}`) || away.has(name));
-  const lost: MergedBranch[] = [];
-  for (const branch of back) {
-    // 하나씩 만든다. 그 작업 트리가 벌써 커밋했으면 브랜치가 다시 있어서 만들지 못한다. 그러면 그것을 남긴다.
-    const output = await change(({ name, oid }) => `create refs/heads/${name}\0${oid}\0`, [branch]);
-    if (output.code !== 0 && (await runGit(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${branch.name}`], 4096)).code !== 0) lost.push(branch);
-  }
-  if (lost.length) return { ok: false, message: `작업 트리가 쓰는 브랜치를 지웠고 되돌리지 못했습니다. 터미널에서 되돌리십시오:\n${lost.map(({ name, oid }) => `git branch ${name} ${oid}`).join("\n")}` };
-  deleted = deleted.filter((branch) => !back.includes(branch));
-  if (failure && !deleted.length) return { ok: false, message: failure };
-  // 지운 브랜치의 upstream 설정이 남으면 같은 이름의 새 브랜치가 물려받는다.
-  const configured = new Set((await runGit(cwd, ["config", "--local", "--name-only", "--get-regexp", "^branch\\."], OUTPUT_LIMIT)).stdout.split(/\r?\n/).map((key) => key.replace(/^branch\.(.*)\.[^.]*$/, "$1")));
-  for (const { name } of deleted) if (configured.has(name)) await runGit(cwd, ["config", "--local", "--remove-section", `branch.${name}`], 4096);
-  return { ok: true, deleted: deleted.length, kept: chosenInput.length - deleted.length };
+  if (lost.length) return { ok: false, message: `그 사이에 바뀐 브랜치를 지웠고 되돌리지 못했습니다. 터미널에서 되돌리십시오:\n${lost.join("\n")}` };
+  if (failure && !deleted) return { ok: false, message: failure };
+  return { ok: true, deleted, kept: chosenInput.length - deleted };
 }
