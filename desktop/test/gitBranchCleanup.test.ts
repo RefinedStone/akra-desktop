@@ -11,12 +11,16 @@ import type { GhRunner } from "../src/main/githubService";
 import type * as GitStatus from "../src/main/gitStatus";
 import type { MergedBranch } from "../src/shared/bridge";
 
-/** 확인한 뒤 git 이 브랜치를 지우기 바로 전에 다른 터미널이 한 일이다. */
-const terminal = vi.hoisted(() => ({ beforeDelete: null as (() => void) | null }));
+/** git 이 브랜치를 지우거나(delete) 되돌리기(create) 바로 전에 다른 터미널이 한 번 한 일이다. */
+const terminal = vi.hoisted(() => ({ before: {} as Record<string, (() => void) | undefined> }));
 vi.mock("../src/main/gitStatus", async (original) => {
   const real = await original<typeof GitStatus>();
   return { ...real, runGit: (...args: Parameters<typeof real.runGit>) => {
-    if (args[1][0] === "update-ref") { terminal.beforeDelete?.(); terminal.beforeDelete = null; }
+    if (args[1][0] === "update-ref") {
+      const command = String(args[3]?.stdin).split(" ")[0]!, act = terminal.before[command];
+      terminal.before[command] = undefined;
+      act?.();
+    }
     return real.runGit(...args);
   } };
 });
@@ -53,6 +57,7 @@ describe("merged branches of this computer", () => {
     // PR 이 합쳐진 뒤에 이 PC 에서 커밋을 더했다.
     pull("feat/more", 3, branch("feat/more", "four", "five")[0]!);
     pull("feat/open", 4, branch("feat/open", "six")[0]!, "OPEN");
+    pull("feat/again", 10, branch("feat/again", "fourteen")[0]!);
     // 이름을 여러 번 쓴 브랜치이다. 합쳐진 PR 이 많고, 가장 오래된 PR 이 아직 열려 있다.
     const reused = branch("feat/reused", "thirteen")[0]!;
     pulls["feat/reused"] = Array.from({ length: 12 }, (_, index) => ({ number: 40 - index, state: index === 11 ? "OPEN" : "MERGED", headRefOid: reused, isCrossRepository: false }));
@@ -82,7 +87,7 @@ describe("merged branches of this computer", () => {
     const found = await read();
     expect(found).toMatchObject({ base: "main", different: 1 });
     expect(Object.fromEntries(found.branches.map(({ name, number }) => [name, number])))
-      .toEqual({ "feat/squashed": 1, "feat/behind": 2, "feat/rebased": 7, "kept-name": null });
+      .toEqual({ "feat/squashed": 1, "feat/behind": 2, "feat/again": 10, "feat/rebased": 7, "kept-name": null });
   });
 
   it("leaves a branch that a rebase or a bisect writes when it ends", async () => {
@@ -92,21 +97,26 @@ describe("merged branches of this computer", () => {
     const { branches } = await read();
     rmSync(join(app, ".git", "rebase-merge"), { recursive: true });
     rmSync(join(app, ".git", "BISECT_START"));
-    expect(branches.map(({ name }) => name).sort()).toEqual(["feat/rebased", "kept-name"]);
+    expect(branches.map(({ name }) => name).sort()).toEqual(["feat/again", "feat/rebased", "kept-name"]);
   });
 
   it("keeps a branch that moved, was checked out, or began a rebase just before git deletes it", async () => {
-    const { branches } = await read(), all = listed(branches, "feat/squashed", "feat/behind", "feat/rebased", "kept-name");
+    const { branches } = await read(), all = listed(branches, "feat/again", "feat/squashed", "feat/behind", "feat/rebased", "kept-name");
     git("config", "branch.feat/rebased.merge", "refs/heads/feat/rebased");
     // 한 브랜치는 새 커밋으로 옮기고, 한 브랜치는 다른 작업 트리가 꺼내고, 한 브랜치는 그 작업 트리에서 rebase 하다가 충돌로 멈춘다.
-    terminal.beforeDelete = () => {
+    const again = join(base, "again");
+    terminal.before.delete = () => {
+      git("worktree", "add", "-q", again, "feat/again");
       git("branch", "-f", "feat/behind", "feat/more");
       git("worktree", "add", "-q", join(base, "tree"), "feat/squashed");
       git("worktree", "add", "-q", join(base, "rebasing"), "kept-name");
       expect(() => git("-C", join(base, "rebasing"), "rebase", "-q", "--onto", "feat/indent", "main~2", "kept-name")).toThrow();
       expect(git("-C", join(base, "rebasing"), "branch", "--show-current")).toBe("");
     };
-    expect(await deleteMergedBranches(app, all)).toEqual({ ok: true, deleted: 1, kept: 3 });
+    // 되돌리기 전에 커밋한 브랜치는 벌써 다시 있다. 다른 브랜치는 그래도 되돌린다.
+    terminal.before.create = () => { git("-C", again, "commit", "-q", "--allow-empty", "-m", "late"); };
+    expect(await deleteMergedBranches(app, all)).toEqual({ ok: true, deleted: 1, kept: 4 });
+    expect(git("log", "-1", "--format=%s", "feat/again")).toBe("late");
     expect(oid("kept-name")).toBe(all.find(({ name }) => name === "kept-name")!.oid);
     git("-C", join(base, "rebasing"), "rebase", "--abort");
     git("worktree", "remove", "--force", join(base, "rebasing"));
