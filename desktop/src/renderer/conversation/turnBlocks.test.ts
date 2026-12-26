@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
-import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPictures, stepDetail, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
+import { activitySummary, answerText, foldsWork, groupWork, shownAgentText, type StepItem, stepLabel, stepPage, stepPictures, stepDetail, stepStatus, stepSummary, type TurnBlock, turnBlocks } from "./turnBlocks";
 
 const say = (id: string, phase: string | null) => ({ type: "agentMessage", id, text: id, phase }) as unknown as ThreadItem;
 const run = (id: string) => ({ type: "commandExecution", id, command: "ls", status: "completed", commandActions: [] }) as unknown as ThreadItem;
@@ -133,6 +133,29 @@ describe("tool calls", () => {
     expect(stepPictures(call({ result: { content } }))).toEqual(["data:image/png;base64,AA=="]);
     expect(stepPictures(call({ akraExecution: "chatgptExecutionUnverified", result: { content } }))).toEqual([]);
     expect(stepPictures(call({}))).toEqual([]);
+  });
+
+  const screenshot = { pageUrl: "https://a.example/orders", tabId: "1", url: "data:image/jpeg;base64,AA==" };
+  const meta = { "codex/toolSurface": { kind: "browserUse", screenshot } };
+  const packed = (content: unknown[], fields = {}) => ({ content: [{ type: "text", text: JSON.stringify({ content, isError: false, _meta: meta }) }], ...fields });
+
+  it("opens a result that is packed into one text, with its pictures and the page of the browser", () => {
+    const step = call({ result: packed([{ type: "text", text: "주문 \"12\"개" }, { type: "image", data: "AA==", mimeType: "image/png" }]) });
+    expect(stepDetail(step).output).toBe('주문 "12"개');
+    expect(stepPictures(step)).toEqual(["data:image/png;base64,AA=="]);
+    expect(stepPage(step)).toEqual({ url: screenshot.pageUrl, picture: screenshot.url });
+    expect(stepPage(call({ result: { content: [{ type: "text", text: "a" }], _meta: meta } }))?.url).toBe(screenshot.pageUrl);
+    expect(stepPage(call({ akraExecution: "chatgptExecutionUnverified", result: packed([]) }))).toBeNull();
+    for (const url of ["https://a.example/x.png", "data:text/html,x", 3, undefined]) expect(stepPage(call({ result: { content: [], _meta: { "codex/toolSurface": { screenshot: { url } } } } }))).toBeNull();
+    for (const text of ['{"content":[broken', '{"content":"a"}', '{ "a": 1 }']) expect(stepDetail(call({ result: { content: [{ type: "text", text }] } })).output).toBe(text);
+  });
+
+  it("shows what is left of a packed result that Codex cut in the middle", () => {
+    const cut = (text: string) => stepDetail(call({ result: { content: [{ type: "text", text }] } })).output;
+    const note = "… 결과가 커서 여기부터 기록에 남지 않았습니다.";
+    expect(cut('{"content":[{"type":"text","text":"a\\nb"},{"type":"text","text":"c \\ud5…99 chars truncated…AAAA"}}')).toBe(`a\nb\nc \n${note}`);
+    expect(cut('{"content":[{"type":"text","text":"a"}],"_meta":{"x":"AA…99 chars truncated…AA"}}')).toBe("a");
+    expect(cut('{"content":[{"type":"image","data":"AA…99 chars truncated…AA"}')).toBe(note);
   });
 });
 

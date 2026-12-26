@@ -300,13 +300,62 @@ export function codeCall(item: StepItem): { code: string; title: string | null }
   return typeof code === "string" ? { code, title: typeof title === "string" && title.trim() ? title.trim() : null } : null;
 }
 
+/** Codex 는 큰 결과의 가운데를 이 표시로 바꾸어 남긴다. 그 옆의 이스케이프도 끊어질 수 있다. */
+const CUT = /…\d+ (?:chars|tokens) truncated…/;
+const CUT_NOTE = "… 결과가 커서 여기부터 기록에 남지 않았습니다.";
+
+/** 가운데가 잘려서 읽을 수 없는 JSON 에서 남은 글을 찾는다. 표시 뒤는 대개 그림의 조각이므로 버린다. */
+function cutParts(json: string): { type: "text"; text: string }[] {
+  const parts = [...json.matchAll(/"type":"text","text":"((?:[^"\\]+|\\.)*)"/g)].map(([, body = ""]) => {
+    const [kept = "", rest] = body.split(CUT);
+    const readable = /^(?:[^\\]+|\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))*/.exec(kept)![0];
+    const text = JSON.parse(`"${readable}"`) as string;
+    return { type: "text" as const, text: rest === undefined ? text : `${text}\n${CUT_NOTE}` };
+  });
+  return parts.length > 0 ? parts : [{ type: "text", text: CUT_NOTE }];
+}
+
+type McpResult = NonNullable<Extract<StepItem, { type: "mcpToolCall" }>["result"]>;
+type McpContent = { parts: readonly unknown[]; meta: unknown };
+const mcpContents = new WeakMap<McpResult, McpContent>();
+
+/** Codex 는 어떤 결과를 통째로 JSON 으로 바꾸어 글 하나에 넣는다: `{"content":[…],"_meta":{…}}`. 안쪽의 내용을 쓴다. */
+function mcpContent(result: McpResult | null | undefined): McpContent {
+  if (!result) return { parts: [], meta: null };
+  const known = mcpContents.get(result);
+  if (known) return known;
+  let meta: unknown = result._meta;
+  const parts = result.content.flatMap((part): readonly unknown[] => {
+    const text = (part as { text?: unknown } | null)?.text;
+    if (typeof text !== "string" || !text.startsWith('{"content":[')) return [part];
+    try {
+      const inner = JSON.parse(text) as { content: unknown[]; _meta?: unknown };
+      meta ??= inner._meta;
+      return inner.content;
+    } catch {
+      return CUT.test(text) ? cutParts(text) : [part];
+    }
+  });
+  const content = { parts, meta };
+  mcpContents.set(result, content);
+  return content;
+}
+
 /** 도구가 돌려준 그림의 data URL 이다. */
 export function stepPictures(item: StepItem): string[] {
   if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return [];
-  return (item.result?.content ?? []).flatMap((part) => {
+  return mcpContent(item.result).parts.flatMap((part) => {
     const { type, data, mimeType } = (part ?? {}) as { type?: unknown; data?: unknown; mimeType?: unknown };
     return type === "image" && typeof data === "string" && /^image\/(?:png|jpeg|webp|gif)$/.test(String(mimeType)) ? [`data:${String(mimeType)};base64,${data}`] : [];
   });
+}
+
+/** 브라우저 도구가 끝난 때의 페이지이다. Codex 가 결과의 `_meta` 에 남긴다. */
+export function stepPage(item: StepItem): { url: string; picture: string } | null {
+  if (item.type !== "mcpToolCall" || isUnverifiedChatgptTool(item)) return null;
+  const surface = (mcpContent(item.result).meta as { "codex/toolSurface"?: { screenshot?: { pageUrl?: unknown; url?: unknown } } } | null)?.["codex/toolSurface"];
+  const { pageUrl, url } = surface?.screenshot ?? {};
+  return typeof url === "string" && /^data:image\/(?:png|jpeg|webp);base64,/.test(url) ? { url: typeof pageUrl === "string" ? pageUrl : "", picture: url } : null;
 }
 
 function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
@@ -423,7 +472,7 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
         advisory.durationMs !== null ? formatDuration(advisory.durationMs) : null].filter(Boolean).join(" · ");
       return { output: record ? `${base}\n${record}` : base, error: null };
     }
-    const output = textParts(item.result?.content ?? []) ?? (typeof notice === "string" ? notice : null);
+    const output = textParts(mcpContent(item.result).parts) ?? (typeof notice === "string" ? notice : null);
     return { output, error: item.error?.message ?? null };
   }
   if (item.type === "dynamicToolCall") {
