@@ -78,19 +78,28 @@ describe("commandTitle", () => {
   });
 
   it("knows a search that found nothing from a command that failed", () => {
-    for (const script of ["rg -n 'a;b|c' src", "cd x; rg foo | Select-Object -First 80", "git -C 'a b' grep foo", "npm test; & 'C:\\x\\y.exe'\nrg.exe foo src | Sort-Object | select -First 5", "npm test || rg foo", "rg foo src 2>&1 | Select-Object -First 9", "rg foo 2>$null", "grep foo src 2>/dev/null", "Get-Process akra -ErrorAction SilentlyContinue | Select-Object Id, Path"]) {
-      expect([script, foundNothing(script, "src/failed.ts:3: const error = 1")]).toEqual([script, true]);
-    }
-    for (const script of ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "node x.js && rg foo", "rg foo && node x.js", "set -euo pipefail\nnpm test\nrg foo", "npm test || exit 1; rg foo", "if ($LASTEXITCODE) { throw 'x' }; rg foo", "rg foo > /nope/out", "rg foo 2>errors.txt", "grep foo < /nope", "npm test\nnode x.js && rg foo | Select-Object -First 5", "rg foo | head -n invalid", "rg foo | sort", "rg foo | Out-File x", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""]) {
-      expect([script, foundNothing(script, "")]).toEqual([script, false]);
-    }
-    for (const output of ["rg: nope: No such file or directory (os error 2)", "rg.exe : regex parse error", "Tests  2 failed | 3 passed", "fatal: not a git repository", "bash: line 1: /x: No such file or directory", "Select-Object: A parameter cannot be found"]) expect([output, foundNothing("rg foo", output)]).toEqual([output, false]);
+    const quiet = (command: string, output = "src/failed.ts:3: const error = 1") => (script: string) => foundNothing(command, script, output);
+    const powershell = ["rg -n 'a;b|c' src", "cd x; rg foo | Select-Object -First 80", "git -C 'a b' grep foo", "npm test; & 'C:\\x\\y.exe'\nrg.exe foo src | Sort-Object | select -First 5",
+      "rg foo src 2>&1 | Select-Object -First 9", "& rg foo 2>$null", "Get-Process akra -ErrorAction SilentlyContinue | Select-Object Id, Path"];
+    expect(powershell.filter((script) => !quiet(SHELL)(script))).toEqual([]);
+    const failures = ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "node x.js && rg foo", "rg foo && node x.js", "rg foo & node x.js",
+      "if ($LASTEXITCODE) { throw 'x' }; rg foo", "rg foo > C:\\nope\\out", "rg foo 2>errors.txt", "rg foo | Out-File x", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""];
+    expect(failures.filter(quiet(SHELL, ""))).toEqual([]);
+
+    // 셸에서는 찾기 하나뿐일 때만이다.
+    const shell = ["rg -n 'a;b|c' src", "grep foo src 2>/dev/null", "/bin/zsh -lc 'rg foo src'", "bash -lc \"rg 'a|b' src\"", "/bin/bash -lc 'rg '\\''a;b'\\'' src'"];
+    expect(shell.filter((script) => !quiet("/bin/zsh -lc x")(script))).toEqual([]);
+    const unknown = ["cd x; rg foo", "rg foo | head -n invalid", "npm test || rg foo", "rg foo & false", "set -o errexit\nfalse\nrg foo", "rg foo > /nope/out", "grep foo < /nope", "/bin/zsh -lc 'rg foo && node x.js'", "$(rg foo)"];
+    expect(unknown.filter(quiet("/bin/zsh -lc x", ""))).toEqual([]);
+
+    const errors = ["rg: nope: No such file or directory (os error 2)", "rg.exe : regex parse error", "Tests  2 failed | 3 passed", "fatal: not a git repository", "bash: line 1: /x: No such file or directory", "Select-Object: A parameter cannot be found"];
+    expect(errors.filter((output) => quiet(SHELL, output)("rg foo"))).toEqual([]);
   });
 
   it("reads a very long command quickly", () => {
     const start = performance.now();
     for (const script of ["$a='".repeat(20_000), "function A {".repeat(5_000), "@'\n" + "x = '".repeat(20_000), "a ".repeat(50_000)]) title(script);
-    for (const text of ["rg '".repeat(50_000), "rg a | ".repeat(50_000), "Get-X -EA ".repeat(20_000)]) foundNothing(text, "1 ".repeat(500_000));
+    for (const text of ["rg '".repeat(50_000), "rg a | ".repeat(50_000), "Get-X -EA ".repeat(20_000)]) { foundNothing(SHELL, text, "1 ".repeat(500_000)); foundNothing(SHELL, text.slice(0, 19_000), "a-a".repeat(300_000)); }
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
