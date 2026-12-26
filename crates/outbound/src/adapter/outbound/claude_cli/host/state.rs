@@ -216,6 +216,9 @@ impl HostState {
                 // Desktop 이 이 세션을 터미널에서 이어도 되는지 본다. 턴을 거절하는 것과 같은 검사이다.
                 thread["akraOpenPid"] =
                     json!(self.records.open_elsewhere(&stored.record.session_id));
+                let record = self.records.read(&stored.record.session_id);
+                thread["akraPullRequests"] =
+                    json!(record.map_or_else(Vec::new, |record| record.pull_requests.clone()));
                 Ok(json!({ "thread": thread }).into())
             }
             "thread/turns/list" => self.list_turns(params).map(Reply::from),

@@ -852,6 +852,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   place where Claude compacted the conversation shows as "문맥 압축".
 - What the user sent in the terminal while Claude worked shows in that turn, at the place where Claude got it. Reports of other
   agents and of background tasks, which Claude Code records in the same way, do not show as the words of the user.
+- The "문서" panel of a Claude conversation lists the pull requests that Claude Code recorded in it, the latest first. Desktop reads
+  them again when a turn ends and on "새로 고침". It does not look for other external documents there.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which

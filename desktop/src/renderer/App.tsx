@@ -101,6 +101,7 @@ import { openIssueAutomationUrl } from "./kernel/issueAutomationLinks";
 import type { GatewayRequest } from "./work/notionHub";
 
 import { GitGraphPanel } from "./git/GitGraphPanel";
+import { useClaudeDocuments } from "./work/claudeDocuments";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
 import { Slot } from "./slots";
 
@@ -1378,8 +1379,11 @@ export function App() {
   };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
   const [documentsRefresh, setDocumentsRefresh] = useState(0);
-  // 외부 문서는 이 Gateway 의 스레드에서만 찾는다.
-  const shownDocuments: ThreadDocumentsState = view === "remote" ? { phase: "idle" } : documents;
+  const readClaudeThread = useCallback(async (threadId: string) => remoteSessions.current.get(CLAUDE_HOST)?.readThread(threadId), []);
+  const claudeShown = view === "remote" && remoteHost === CLAUDE_HOST;
+  const claudeDocuments = useClaudeDocuments(claudeShown, documentsRefresh, readClaudeThread);
+  // 외부 문서는 이 Gateway 의 스레드에서만 찾는다. Claude 의 대화는 Claude Code 가 적은 PR 만 안다.
+  const shownDocuments: ThreadDocumentsState = claudeShown ? claudeDocuments : view === "remote" ? { phase: "idle" } : documents;
   const documentsReadAt = useRef(documentsRefresh);
   useEffect(() => {
     if (!openThreadId || !connected) {

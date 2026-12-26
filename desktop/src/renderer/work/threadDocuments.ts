@@ -14,7 +14,7 @@ export interface ThreadDocument {
   key: string;
   url: string;
   title: string;
-  /** 처음 나온 곳이다: user, agent, tool */
+  /** 처음 나온 곳이다: user, agent, tool. 모르면 빈 글이다. */
   source: string;
   firstSeenAt: string;
   /** 이 스레드가 읽은 뒤에 문서가 바뀌었다. */
@@ -24,7 +24,7 @@ export interface ThreadDocument {
 export type ThreadDocumentsState =
   | { phase: "idle" }
   | { phase: "loading"; threadId: string }
-  | { phase: "loaded"; threadId: string; documents: ThreadDocument[] }
+  | { phase: "loaded"; threadId: string; documents: ThreadDocument[]; /** 문서가 없을 때의 말이다. 찾은 범위가 다를 때 있다. */ empty?: string }
   | { phase: "failed"; threadId: string; message: string };
 
 const KIND_LABELS: Record<string, string> = { notion: "Notion", jira: "Jira", github: "GitHub", linear: "Linear" };
@@ -54,6 +54,16 @@ export function documentsFrom(result: unknown): ThreadDocument[] {
     if (!kind || !key || !url?.startsWith("https://")) return [];
     return [{ kind, key, url, title: text(item.title) ?? url, source: text(item.source) ?? "", firstSeenAt: text(item.firstSeenAt) ?? "", changed: item.changed === true }];
   });
+}
+
+/** Claude Code 가 대화에 적은 PR 이다. 최근 것이 앞이다: 한 대화에 PR 이 100개 넘게 있을 수 있다. 옛 host 는 주지 않는다. */
+export function pullRequestDocuments(thread: unknown): ThreadDocument[] | null {
+  const urls = (thread as { akraPullRequests?: unknown } | null)?.akraPullRequests;
+  if (!Array.isArray(urls)) return null;
+  return urls.flatMap((url): ThreadDocument[] => {
+    const [, repository, number] = /^https:\/\/[^/\s]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(String(url)) ?? [];
+    return repository ? [{ kind: "github", key: `${repository}#${number}`, url, title: `${repository} PR #${number}`, source: "", firstSeenAt: "", changed: false }] : [];
+  }).reverse();
 }
 
 export function changedCount(documents: ThreadDocument[]): number {
