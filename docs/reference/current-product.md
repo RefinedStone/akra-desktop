@@ -1977,7 +1977,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   the browser panel. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
   the window switcher tell several windows apart. Each window keeps a navigation history of views and opened threads (top-bar buttons,
   `Cmd/Ctrl` `[` `]`, mouse back and forward buttons; a deleted thread is skipped). `Cmd/Ctrl+L` goes to the input from any panel
-  and restores a maximized panel; in the terminal on Windows and Linux the key stays with the shell. `Cmd/Ctrl+F` finds text
+  and restores a maximized panel; in the terminal on Windows and Linux the key stays with the shell. In the input, `Cmd/Ctrl+Z` also takes
+  back text that a button or a candidate put there (a quote, a file path, feedback), and `Cmd/Ctrl+Shift+Z` puts it in again. `Cmd/Ctrl+F` finds text
   in the user and agent messages of the open thread, turn by turn. Messages and code blocks have copy buttons.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
   `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected

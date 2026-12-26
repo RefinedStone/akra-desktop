@@ -1,7 +1,7 @@
 // 입력창 (P3 §6.2). 위에는 승인 요청과 계획 진행을 붙인다 (R10). Enter 는 보내기, Shift+Enter 는 줄바꿈이다.
 // 턴이 진행 중이면 보내기는 steer 가 되고 중단 버튼이 보인다. 연결이 끊기면 입력을 막는다 (§6.5).
 // `home` 이면 새 스레드 화면의 입력창이다. 보내면 새 스레드를 만들고 첫 메시지를 보낸다.
-import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 import type { CommandId, CommandSpec } from "../../shared/commands";
@@ -26,6 +26,7 @@ import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { answersWithDecision } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
+import { InsertedText } from "./insertedText";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
@@ -156,6 +157,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
   const setDraft = (text: string) => setDraftFor(draftKey, text);
+  const inserted = useMemo(() => new InsertedText(useUiStore.getState().drafts[draftKey] ?? ""), [draftKey]);
+  useLayoutEffect(() => inserted.shown(draft), [inserted, draft]);
   /** 글도 쓸 수 없다. 연결만 끊겼으면 초안은 이 기기에 있으므로 이어서 쓴다. 그때 막는 것은 요청을 보내는 일이다. */
   const locked = (!home && !transcript) || writerElsewhere;
   const readOnly = !connected || locked;
@@ -558,6 +561,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
       nextTurn.controller.stepEffort(nextTurn.threadId, event.code === "Comma" ? -1 : 1);
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.code === "KeyZ" || event.code === "KeyY")) {
+      const text = event.code === "KeyY" || event.shiftKey ? inserted.redo(draft) : inserted.undo(draft);
+      if (text === null) return;
+      event.preventDefault();
+      closeMention();
+      setDraft(text);
+      return;
+    }
     const plain = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
       && !event.nativeEvent.isComposing && event.keyCode !== 229;
     if (visibleSlash && plain) {
@@ -756,6 +767,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                 closeMention();
                 mentionAt.current = activeMention(event.target.value, event.target.selectionStart);
               } else {
+                inserted.typed(event.target.value);
                 updateMention(event.target.value, event.target.selectionStart);
               }
               updateSlash(event.target.value, event.target.selectionStart, event.target.selectionEnd);
