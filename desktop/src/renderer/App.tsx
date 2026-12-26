@@ -1172,7 +1172,7 @@ export function App() {
     const claude = remoteHostStore(CLAUDE_HOST);
     const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);
     const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(claude, openClaude),
-      claude.subscribe(({ terminals }, before) => { if (terminals !== before.terminals) forgetEnded(terminals, before.terminals); })];
+      claude.subscribe(({ terminals }, before) => { if (terminals !== before.terminals) forgetEnded(terminals); })];
     if (claudeConnected) stops.push(watchClaudeTerminals(claude, () => remoteSessions.current.get(CLAUDE_HOST),
       (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
     return () => stops.forEach((stop) => stop());
