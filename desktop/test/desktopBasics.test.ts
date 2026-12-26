@@ -90,6 +90,9 @@ describe("window state", () => {
     expect(visibleBounds(snapped, [small])).toEqual(snapped);
     const spanning = { x: 900, y: 20, width: 1000, height: 640 };
     expect(visibleBounds(spanning, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual(spanning);
+    // 양옆의 큰 화면에는 보여도 가운데의 작은 화면에서 아래가 잘리면 옮긴다.
+    const [left, middle, right] = [{ x: 0, y: 0, width: 1280, height: 1032 }, { x: 1280, y: 0, width: 1280, height: 672 }, { x: 2560, y: 0, width: 1280, height: 1032 }];
+    expect(visibleBounds({ x: 1000, y: 100, width: 1800, height: 900 }, [left, middle, right])).toEqual({ x: 1280, y: 0, width: 1280, height: 672 });
     // 두 번째 화면 아래로 나간 창은 많이 겹친 그 화면에 맞춘다.
     expect(visibleBounds({ x: 1200, y: 400, width: 1200, height: 800 }, [small, { x: 1280, y: 0, width: 1920, height: 1032 }])).toEqual({ x: 1280, y: 232, width: 1200, height: 800 });
   });
