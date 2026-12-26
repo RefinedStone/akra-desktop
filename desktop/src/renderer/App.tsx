@@ -182,16 +182,16 @@ function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): Deskto
   const answered = useConversationStore((state) => state.transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true);
   const [asking, setAsking] = useState(false);
   const open = async () => {
-    if (!answered) { openTerminal(cwd, "claude"); return; }
     // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
-    const thread: (Thread & { akraOpenPid?: number | null }) | undefined = await session()?.readThread(threadId!);
+    const thread: (Thread & { akraOpenPid?: number | null; akraRecorded?: boolean }) | undefined = await session()?.readThread(threadId!);
     if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return;
     if (thread?.status?.type === "active") throw new Error("방금 턴이 시작되었습니다. 끝난 뒤에 이어 가세요.");
     if (thread?.akraOpenPid) throw new Error(`이 대화는 이미 다른 Claude Code (pid ${thread.akraOpenPid}) 에 열려 있습니다. 그 터미널에서 이어 가세요.`);
     const id = thread?.sessionId;
     // 이 글은 셸에서 실행된다.
     if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
-    openTerminal(cwd, `claude --resume ${id}`);
+    // 기록이 없으면 이 대화의 id 로 시작한다. 그래서 터미널에서 한 말이 새 대화가 아니라 이 대화에 온다.
+    openTerminal(cwd, `claude ${thread?.akraRecorded ?? answered ? "--resume" : "--session-id"} ${id}`);
   };
   return <button type="button" className="chip-button" disabled={!threadId || working || asking} data-testid="claude-terminal"
     title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}

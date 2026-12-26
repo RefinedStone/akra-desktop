@@ -33,6 +33,7 @@ let terminalTurns = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
 let session = "";
 let readStatus = "idle";
+let recorded = true;
 let openPid = null;
 const graphFolders = [];
 /** 저장소 커널에 붙은 폴더, 스킬을 읽은 폴더, 새 이슈의 폴더이다. */
@@ -85,7 +86,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       ] },
       ...terminalTurns,
     ]);
-    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
+    if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraRecorded: recorded, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
     if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
       id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
@@ -525,6 +526,13 @@ try {
     return Array.from({ length: 3 }, (_, line) => buffer?.getLine(line)?.translateToString(true) ?? "").join("").includes("실행하지 않았습니다");
   }, null, { timeout: 10_000 });
   check("a shell in another folder does not run Claude", (await app.evaluate(() => globalThis.typed.length)) === 1);
+  // 아직 기록이 없는 대화이다. 같은 id 로 시작해야 터미널에서 한 말이 이 대화에 온다.
+  await app.evaluate(() => { globalThis.home = undefined; });
+  recorded = false;
+  await page.locator('[data-testid="claude-terminal"]:enabled').click();
+  for (let tries = 0; (await app.evaluate(() => globalThis.typed.length)) === 1 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("a conversation without a record starts with its own id", (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
+  recorded = true;
   await page.getByTestId("terminal-toggle").click();
 
   await clickTool(page, "review-toggle");

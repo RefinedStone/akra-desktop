@@ -642,6 +642,7 @@ async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
     let cut_session = argument(&host.fixture.logged("args"), "--session-id");
 
     // 답을 시작하지 못한 실행은 이을 기록이 없을 수 있다. 다음 턴은 다른 id 의 새 세션이다.
+    host.write_record(&cut_session, &[user_line("u1", None, "sdk-cli", "wait")]);
     start_turn(&mut client, &thread_id, "once more").await;
     host.claude_received("once more").await;
     assert_ne!(
@@ -652,6 +653,38 @@ async fn an_interrupt_stops_claude_and_the_next_turn_can_run() {
     assert!(
         !host.upstream.has_pending_work(),
         "shutdown must end the running turn"
+    );
+}
+
+#[tokio::test]
+async fn a_new_conversation_that_starts_in_a_terminal_goes_on_in_desktop() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let mut client = host.connect().await;
+    let thread_id = host.start_thread(&mut client).await;
+    let read = json!({ "threadId": thread_id, "includeTurns": true });
+    let before = request(&mut client, "thread/read", read.clone()).await;
+    let thread = &before["result"]["thread"];
+    assert_eq!(thread["akraRecorded"], false);
+    let session_id = thread["sessionId"].as_str().unwrap();
+
+    // Desktop 이 연 터미널의 `claude --session-id <sessionId>` 가 쓴 기록이다.
+    let said = [
+        user_line("u1", None, "cli", "from the terminal"),
+        answer_line("a1", "u1", "cli", "terminal answer"),
+    ];
+    host.write_record(session_id, &said);
+    let after = request(&mut client, "thread/read", read).await;
+    let thread = &after["result"]["thread"];
+    assert_eq!(thread["akraRecorded"], true);
+    assert_eq!(thread["turns"][0]["items"][1]["text"], "terminal answer");
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"].as_array().unwrap().len(), 1);
+
+    start_turn(&mut client, &thread_id, "from Desktop").await;
+    host.claude_received("from Desktop").await;
+    assert_eq!(
+        argument(&host.fixture.logged("args"), "--resume"),
+        session_id
     );
 }
 
