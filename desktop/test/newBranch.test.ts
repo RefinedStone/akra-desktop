@@ -1,13 +1,13 @@
 // 하던 일을 새 브랜치로 옮기고, 병합된 브랜치를 떠난다. 진짜 git 저장소와 이 PC 의 임시 원격을 쓴다.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readBranchSummary } from "../src/main/gitBranch";
-import { moveToNewBranch, returnToBase } from "../src/main/gitPublish";
+import { fastForward, moveToNewBranch, returnToBase } from "../src/main/gitPublish";
 import type * as GitStatus from "../src/main/gitStatus";
 
 /** 검사한 뒤 이 git 명령이 시작하기 전에 터미널이 한 일이다. */
@@ -145,6 +145,24 @@ describe("leaving a branch", () => {
     git("branch", "-qD", "dev");
     expect(await returnToBase(app, target)).toEqual({ ok: true, updated: true });
     expect([...place(), git("rev-parse", "--abbrev-ref", "dev@{upstream}")]).toEqual(["dev", "squashed", "origin/dev"]);
+  });
+
+  it("does not write over an ignored file of this computer", async () => {
+    const target = merged(), github = join(base, "github");
+    writeFileSync(join(github, "local.env"), "theirs");
+    run(github, "add", "local.env");
+    run(github, "commit", "-qm", "env");
+    run(github, "push", "-q");
+    git("fetch", "-q");
+    writeFileSync(join(app, ".git", "info", "exclude"), "local.env\n");
+    write("local.env", "mine");
+    const kept = async (result: Promise<{ ok: boolean }>) => {
+      expect(await result).toMatchObject({ ok: false, message: expect.stringContaining("local.env") });
+      expect(readFileSync(join(app, "local.env"), "utf8")).toBe("mine");
+    };
+    await kept(returnToBase(app, target));
+    git("switch", "-q", "-c", "other", "origin/dev~1");
+    await kept(fastForward(app, { branch: "other", headOid: git("rev-parse", "HEAD"), tip: git("rev-parse", "origin/dev") }));
   });
 
   it("goes to a base that does not have the folder of the conversation", async () => {
