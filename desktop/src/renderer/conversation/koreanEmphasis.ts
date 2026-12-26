@@ -12,7 +12,7 @@ const ASTERISK = 42;
 const isHangul = (code: number | null) => code !== null && ((code >= 0xac00 && code <= 0xd7a3) || (code >= 0x3131 && code <= 0x318e));
 const SLASH = 47;
 /** `**` 와 붙어 있는 글자이다. 빈칸, 줄 끝, 경로의 `/` 는 아니다. */
-const touches = (code: number | null) => code !== null && code > 32 && code !== 0xa0 && code !== SLASH;
+const touches = (code: number | null) => code !== null && code > 32 && code !== SLASH && !/\s/.test(String.fromCharCode(code));
 
 const standard = (context: Context): Construct =>
   [context.parser.constructs.text?.[ASTERISK]].flat().find((each): each is Construct => each !== undefined && each !== attention)!;
