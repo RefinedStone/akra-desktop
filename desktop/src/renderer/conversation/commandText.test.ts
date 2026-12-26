@@ -51,11 +51,15 @@ describe("commandTitle", () => {
       .toBe("python · rows = load(root / 'a.json')");
     expect(title("cd /srv/app && python3 - <<'EOF'\nimport sys\nprint(sys.argv)\nEOF", "/srv/app")).toBe("python3 · print(sys.argv)");
     expect(title("@'\nimport json\n'@ | python -")).toBe("python · import json");
+    expect(title("wc -c <<< 'a'\nls")).toBe("wc -c <<< 'a'");
   });
 
   it("names the file that a text goes to, and not the text", () => {
     expect(title("@'\n# 비밀 계획\n'@ | Set-Content -Encoding utf8 -LiteralPath 'C:\\work\\app\\docs\\plan.md'")).toBe("Set-Content -Encoding utf8 -LiteralPath 'docs\\plan.md'");
     expect(title("cat > notes.md <<EOF\nhello\nEOF", "/srv/app")).toBe("cat > notes.md");
+    expect(title("cat <<'EOF' > /srv/app/notes.md\nhello\nEOF", "/srv/app")).toBe("cat > notes.md");
+    expect(title("cat <<EOF | kubectl apply -f -\nhello\nEOF", "/srv/app")).toBe("cat | kubectl apply -f -");
+    expect(title("python3 - <<'EOF' > out.txt\nprint(1)\nEOF", "/srv/app")).toBe("python3 · print(1)");
   });
 
   it("skips names, functions, and settings that come before the work", () => {
@@ -68,7 +72,9 @@ describe("commandTitle", () => {
     expect(title("Get-Content C:\\Work\\App\\src\\a.ts -Tail 5")).toBe("Get-Content src\\a.ts -Tail 5");
     expect(title("Get-Content 'C:\\Users\\a b\\x\\y\\log.txt'; rg z D:\\q")).toBe("Get-Content '…/y/log.txt'; rg z D:\\q");
     expect(title("curl https://example.com/a/b/c/d")).toBe("curl https://example.com/a/b/c/d");
-    expect(title("cat /srv/app/src/a.ts /srv/application/b", "/srv/app/")).toBe("cat src/a.ts /srv/application/b");
+    expect(title("cat /srv/app/src/a.ts '/srv/app/b c' --out=/srv/app/d /srv/application/b", "/srv/app/")).toBe("cat src/a.ts 'b c' --out=d /srv/application/b");
+    for (const other of ["curl https://host/srv/app/path", "cat /backup/srv/app/file.txt", "scp host:/srv/app/a .", "ls /srv/app/"]) expect(title(other, "/srv/app")).toBe(other);
+    expect(title("start file:///C:/work/app/docs/deep/a.html")).toBe("start file:///C:/work/app/docs/deep/a.html");
   });
 
   it("reads a very long command quickly", () => {
