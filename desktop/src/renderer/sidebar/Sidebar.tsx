@@ -577,7 +577,7 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
       {open && onStartThread && toolHosts.status === "failed" && (
         <p className="empty-row" data-testid="remote-tool-host-failed">도구 host 목록을 읽지 못했습니다. 새 대화는 도구 없이 시작합니다.</p>
       )}
-      {open && problem && <p className="empty-row error">{problem}</p>}
+      {(open || claudeList?.mixed) && problem && <p className="empty-row error">{problem}</p>}
       {listed && !problem && phase === "connected" && cloudThreads.length === 0 && <p className="empty-row">대화가 없습니다.</p>}
       {listed && (
         <ul>
