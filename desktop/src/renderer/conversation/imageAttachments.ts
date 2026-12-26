@@ -59,6 +59,19 @@ export function hasImages(key: string): boolean {
   return (images[key]?.length ?? 0) + (reading[key] ?? 0) > 0;
 }
 
+/** 읽는 중인 이미지가 모두 붙을 때까지 기다린다. */
+export function imagesRead(key: string): Promise<void> {
+  const busy = () => (useImageDrafts.getState().reading[key] ?? 0) > 0;
+  return new Promise((resolve) => {
+    if (!busy()) return resolve();
+    const stop = useImageDrafts.subscribe(() => {
+      if (busy()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 /** 이미지를 읽어 `key` 의 초안에 붙인다. 읽는 동안 다른 스레드로 옮겨도 고른 스레드에 붙는다. */
 export function attachImages(key: string, files: readonly File[], refuse: (why: string) => void): void {
   const reading = (change: number) => useImageDrafts.setState((state) => ({ reading: { ...state.reading, [key]: (state.reading[key] ?? 0) + change } }));

@@ -47,7 +47,7 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
-import { changeImages, hasImages, type ImageAttachment, MAX_IMAGES, reattachImages } from "./conversation/imageAttachments";
+import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages } from "./conversation/imageAttachments";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -875,8 +875,13 @@ export function App() {
       const cwd = host === CLAUDE_HOST ? folder ?? await claudeFolder() : null;
       if (host === CLAUDE_HOST && !cwd) return;
       const revision = useUiStore.getState().navigationRevision;
-      const stayed = () => useUiStore.getState().navigationRevision === revision;
+      const stayed = () => {
+        const { navigationRevision, homeCwd, homeWorkspaceMode } = useUiStore.getState();
+        // 기다리는 동안 새 스레드 화면에서 다른 폴더나 격리 공간을 골랐으면 쓰던 글은 그곳의 것이다.
+        return navigationRevision === revision && (!folder || (homeCwd === folder && homeWorkspaceMode === "existing"));
+      };
       const threadId = await current.startThread(cwd, undefined, toolHost, stayed);
+      if (folder) await imagesRead(HOME_DRAFT);
       if (!stayed()) return;
       visit({ view: "remote", host, threadId });
       // 새 스레드 화면에서 쓰던 글은 그 화면에서 시작한 대화로 간다.

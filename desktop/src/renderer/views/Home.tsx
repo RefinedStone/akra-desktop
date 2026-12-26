@@ -113,9 +113,14 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   };
   const openClaude = async () => {
     setStartingClaude(true);
-    const cwd = homeCwd ?? await onChooseFolder();
-    if (cwd) await startClaude?.(cwd);
-    setStartingClaude(false);
+    try {
+      const cwd = homeCwd ?? await onChooseFolder();
+      if (!cwd) return;
+      useUiStore.setState({ homeCwd: cwd });
+      await startClaude?.(cwd);
+    } finally {
+      setStartingClaude(false);
+    }
   };
   const start: ComposerActions["startThread"] = async (text, images, acceptRetry) => {
     // 권한은 폴더의 기본값과 비교해 확인한다. 폴더가 없으면 폴더부터 고르고, 그 폴더의 기본값을 본 뒤에 보낸다.

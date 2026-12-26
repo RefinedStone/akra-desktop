@@ -22,6 +22,8 @@ const recordedRequest = messages.find((message) => message.method === "thread/st
 const recordedStart = messages.find((message) => message.id === recordedRequest.id && message.method === undefined).result;
 
 let thread = null;
+/** 있으면 새 대화의 답을 이때까지 미룬다. */
+let startHeld;
 let terminalThreads = null;
 let pullRequests = [];
 /** 터미널의 Claude Code 가 연 대화이다. */
@@ -94,7 +96,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "thread/start") {
       starts.push(params);
       thread = { ...recordedStart.thread, id: "claude-e2e", cwd: params.cwd, updatedAt: 2_000_000_001, turns: [] };
-      return { result: { ...recordedStart, cwd: params.cwd, model: "terminal", reasoningEffort: "xhigh", thread } };
+      return { replyAfter: startHeld, result: { ...recordedStart, cwd: params.cwd, model: "terminal", reasoningEffort: "xhigh", thread } };
     }
     if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
@@ -783,6 +785,17 @@ try {
   await pastePicture();
   await attached.waitFor({ timeout: 10_000 });
   if (process.env.SHOT) await shoot("-start");
+  // 만드는 동안 다른 곳을 고르면 쓰던 글은 새 스레드 화면에 남는다.
+  let answerStart;
+  startHeld = new Promise((resolve) => { answerStart = resolve; });
+  await homeClaude.click();
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  answerStart();
+  startHeld = undefined;
+  await page.waitForFunction(() => document.querySelector('[data-testid="home-claude"]')?.title.startsWith("격리"), null, { timeout: 10_000 });
+  await page.getByLabel("작업 위치").selectOption("existing");
+  await page.locator('[data-testid="home-claude"]:enabled').waitFor({ timeout: 10_000 });
+  check("a place that is chosen meanwhile keeps the draft", (await input.inputValue()) === "written before the choice" && (await attached.count()) === 1);
   const startsBefore = starts.length;
   await homeClaude.click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
