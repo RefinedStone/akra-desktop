@@ -7,6 +7,9 @@ import { test } from "node:test";
 
 import { newFeatures } from "./new-features.mjs";
 
+// git 훅에서 돌리면 `GIT_DIR` 이 실제 저장소를 가리킨다. 그대로 두면 아래의 커밋이 그곳에 생긴다.
+for (const name of Object.keys(process.env)) if (name.startsWith("GIT_")) delete process.env[name];
+
 test("lists the Desktop features of the last 30 days, newest first", () => {
   const folder = mkdtempSync(join(tmpdir(), "akra-new-features-"));
   try {
