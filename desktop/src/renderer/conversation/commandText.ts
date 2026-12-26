@@ -78,17 +78,17 @@ const TITLE_SOURCE = 20_000;
 
 const SEARCH = /^(?:&\s*)?(?:\S*[\\/])?(?:rg|grep|findstr|git(?:\s+-C\s+\S+)?\s+grep)(?:\.exe)?\s/i;
 const SILENT_LOOKUP = /^(?:Get|Test|Resolve|Select)-\w+\s.*-(?:ErrorAction|EA)\s+(?:SilentlyContinue|Ignore|0)\b/i;
-// 앞의 결과를 줄이거나 다듬기만 하는 명령이다.
-const SHAPES_OUTPUT = /^(?:(?:Select|Sort|Where|Measure|Group|Format|Out)-\w+|select|sort|where|measure|group|\?|head|tail|wc|uniq|cut)(?:[\s{]|$)/i;
-const ERROR_TEXT = /^(?:rg|grep|findstr|git|fatal|error)(?:\.exe)?\s?: |os error \d|CategoryInfo|not recognized|ERR!|Traceback|\b[1-9]\d* (?:failed|errors?)\b/im;
+// 앞의 결과를 줄이거나 다듬기만 하는 PowerShell 명령이다. 셸의 `head` 와 `sort` 는 넣지 않는다: 그 파이프의 종료 코드는 앞의 찾기가 아니라 그 프로그램의 것이다.
+const SHAPES_OUTPUT = /^(?:(?:Select|Sort|Where|Measure|Group)-Object|Format-\w+|Out-(?:String|Host|Null)|select|where|measure|group|\?)(?:[\s{]|$)/i;
+const ERROR_TEXT = /^(?:rg|grep|findstr|git|fatal|error)(?:\.exe)?\s?: |^[a-z]+-[a-z]+\s?: |os error \d|CategoryInfo|not recognized|ERR!|Traceback|\b[1-9]\d* (?:failed|errors?)\b/im;
 
 /**
  * 종료 코드 1 이 실패가 아니라 "찾은 것이 없다" 인지이다. 마지막 명령이 종료 코드를 정한다. `rg` 는 찾은 것이 없으면 1 로 끝나고,
  * PowerShell 은 찾은 결과를 `Select-Object -First` 로 줄이거나 넘기기로 한 오류(`-ErrorAction SilentlyContinue`)가 있어도 1 로 끝난다.
- * 다른 프로그램의 출력을 거르는 명령(`cargo test | rg …`)은 앞의 프로그램이 실패한 것일 수 있어서 넣지 않는다.
+ * 앞의 프로그램이 실패한 것일 수 있으면 넣지 않는다: 다른 프로그램의 출력을 거르는 찾기(`cargo test | rg …`)와 `&&` 뒤의 찾기이다.
  */
 export function foundNothing(script: string, output: string): boolean {
-  const last = script.slice(-TITLE_SOURCE).replace(/'[^'\n]*'|"[^"\n]*"/g, '""').split(/;|\n|&&|\|\|/).filter((part) => part.trim()).at(-1) ?? "";
+  const last = script.slice(-TITLE_SOURCE).replace(/'[^'\n]*'|"[^"\n]*"/g, '""').split(/;|\n|\|\|/).filter((part) => part.trim()).at(-1) ?? "";
   const [first = "", ...rest] = last.split("|").map((stage) => stage.trim());
   return (SEARCH.test(first) || SILENT_LOOKUP.test(first)) && rest.every((stage) => SHAPES_OUTPUT.test(stage)) && !ERROR_TEXT.test(output);
 }
