@@ -206,7 +206,7 @@ export function PlanList({ steps }: { steps: readonly TurnPlanStep[] }) {
 }
 
 function sameAttachments(a: readonly UserAttachment[], b: readonly UserAttachment[]): boolean {
-  const shown = (attachment: UserAttachment) => "image" in attachment ? attachment.image : `${attachment.label}\n${attachment.note ?? ""}`;
+  const shown = (attachment: UserAttachment) => "image" in attachment ? attachment.image : "pasted" in attachment ? attachment.pasted : `${attachment.label}\n${attachment.note ?? ""}`;
   return a.length === b.length && a.every((attachment, index) => shown(attachment) === shown(b[index]!));
 }
 
@@ -278,10 +278,10 @@ const LONG_LINES = 20;
 const LONG_CHARACTERS = 2_000;
 
 /** 내가 보낸 글이다. 붙여넣은 기록처럼 긴 글은 앞부분만 보이고, 누르면 모두 보인다. 대화 안 찾기를 하는 동안에는 CSS 가 모두 보인다. */
-function SentText({ text }: { text: string }) {
+function SentText({ text, maxLines = LONG_LINES, maxCharacters = LONG_CHARACTERS }: { text: string; maxLines?: number; maxCharacters?: number }) {
   const [open, setOpen] = useState(false);
   const lines = text.split("\n").length;
-  if (lines <= LONG_LINES && text.length <= LONG_CHARACTERS) return <p>{text}</p>;
+  if (lines <= maxLines && text.length <= maxCharacters) return <p>{text}</p>;
   return (
     <>
       <p className={open ? undefined : "sent-text-short"}>{text}</p>
@@ -290,7 +290,7 @@ function SentText({ text }: { text: string }) {
         const message = event.currentTarget.parentElement!;
         flushSync(() => setOpen(!open));
         if (open) message.scrollIntoView({ block: "nearest" });
-      }}>{open ? "접기" : `모두 보기 · ${lines > LONG_LINES ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>
+      }}>{open ? "접기" : `모두 보기 · ${lines > maxLines ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>
     </>
   );
 }
@@ -300,14 +300,19 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
     case "user":
       return (
         <div className="user-message" data-testid="item-user">
-          {block.attachments.length > 0 && <div className="sent-attachments">
-            {block.attachments.map((attachment, index) => "image" in attachment
+          {block.attachments.some((attachment) => !("pasted" in attachment)) && <div className="sent-attachments">
+            {block.attachments.map((attachment, index) => "pasted" in attachment ? null : "image" in attachment
               ? <Picture key={index} url={attachment.image} alt="보낸 이미지" testId="sent-image" />
               : <span key={index} className={attachment.note ? "sent-attachment noted" : "sent-attachment"}>
                 <span className="chip" title={attachment.detail}>{attachment.label}</span>{" "}
                 {attachment.note && <span className="sent-note">{attachment.note}</span>}
               </span>)}
           </div>}
+          {block.attachments.map((attachment, index) => "pasted" in attachment && (
+            <blockquote key={index} className="sent-paste" aria-label="붙여넣은 글" data-testid="sent-paste">
+              <SentText text={attachment.pasted} maxLines={6} maxCharacters={400} />
+            </blockquote>
+          ))}
           {block.text && <SentText text={block.text} />}
           <MessageTools block={block} />
         </div>

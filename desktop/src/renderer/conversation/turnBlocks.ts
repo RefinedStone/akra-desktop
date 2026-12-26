@@ -1,13 +1,13 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
 import { shownUserText } from "../../shared/agentAnswer";
-import { requestFiles } from "../../shared/appRequest";
+import { HEARTBEAT_LABEL, pastedTexts, requestFiles } from "../../shared/appRequest";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
 import { commandScript, commandTitle } from "./commandText";
 import { parseFileMessage } from "./fileAttachment";
-import { HEARTBEAT_LABEL, heartbeatRequest, withoutHeartbeat } from "./heartbeat";
+import { heartbeatRequest, withoutHeartbeat } from "./heartbeat";
 import { viewingLabel } from "./viewingLabel";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "sleep", "subAgentActivity", "functionCallOutput"] as const;
@@ -20,8 +20,8 @@ export type StepKind = "read" | "search" | "edit" | "command" | "tool" | "web" |
 /** `unknown` 은 끝을 받지 못한 실행이다. 완료로 보지 않는다 (#2378). */
 export type StepStatus = "running" | "ok" | "failed" | "interrupted" | "unknown";
 
-/** 사용자 메시지에 글과 함께 보낸 것이다. 창이 그릴 수 있는 이미지는 `image` 이고, 다른 것은 이름만 보인다. */
-export type UserAttachment = { image: string } | { label: string; detail?: string; note?: string };
+/** 사용자 메시지에 글과 함께 보낸 것이다. 창이 그릴 수 있는 이미지는 `image` 이고, 붙여넣은 글은 `pasted` 이고, 다른 것은 이름만 보인다. */
+export type UserAttachment = { image: string } | { pasted: string } | { label: string; detail?: string; note?: string };
 
 export type TurnBlock =
   | { type: "user"; id: string; text: string; attachments: readonly UserAttachment[] }
@@ -110,10 +110,11 @@ function fileMessageAttachments(text: string): UserAttachment[] {
   return message.viewing ? [...files, { label: `보던 위치 · ${viewingLabel(message.viewing)}` }] : files;
 }
 
-/** 복사할 글이다. 사람이 줄에 단 의견도 사람이 쓴 글이다. */
+/** 복사할 글이다. 붙여넣은 글과, 사람이 줄에 단 의견도 넣는다. */
 export function writtenText(block: Extract<TurnBlock, { type: "user" }>): string {
-  const notes = block.attachments.flatMap((shown) => "image" in shown || !shown.note ? [] : [`${shown.label} ${shown.note}`]);
-  return [block.text, ...notes].filter(Boolean).join("\n");
+  const pasted = block.attachments.flatMap((shown) => "pasted" in shown ? [shown.pasted] : []);
+  const notes = block.attachments.flatMap((shown) => "note" in shown && shown.note ? [`${shown.label} ${shown.note}`] : []);
+  return [...pasted, block.text, ...notes].filter(Boolean).join("\n");
 }
 
 export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" }>): UserAttachment[] {
@@ -123,7 +124,7 @@ export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" 
   const files = (text: string) => requestFiles(text).filter(({ path }) => !pictures.includes(plain(path))).map(({ name, path }) => ({ label: name, detail: path }));
   return item.content.flatMap((input): UserAttachment[] => {
     switch (input.type) {
-      case "text": return [...fileMessageAttachments(input.text), ...files(input.text)];
+      case "text": return [...fileMessageAttachments(input.text), ...files(input.text), ...pastedTexts(input.text).map((pasted) => ({ pasted }))];
       // 창의 보안 정책이 data URL 만 허용한다. 다른 주소의 이미지는 읽지 않는다.
       case "image": return ["url" in input && input.url?.startsWith("data:image/") ? { image: input.url } : { label: "이미지" }];
       case "localImage": return [{ label: `이미지 · ${fileName(input.path)}`, detail: input.path }];

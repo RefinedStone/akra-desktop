@@ -14,7 +14,7 @@ describe("a turn that a schedule started", () => {
   it("shows the request and the answer without the tags", () => {
     const items = [asked, said("**배포**가 끝났습니다.\n\n- 하나")];
     expect(turnBlocks(items)).toEqual([
-      { type: "user", id: "f", text: "배포를 확인하세요.\n끝났으면 알려 주세요.", attachments: [{ label: "예약된 부탁" }] },
+      { type: "user", id: "f", text: "배포를 확인하세요.\n끝났으면 알려 주세요.", attachments: [{ label: "예약 작업이 보낸 글" }] },
       { type: "agent", id: "a", text: "**배포**가 끝났습니다.\n\n- 하나" },
     ]);
     expect(answerText(items)).toBe("**배포**가 끝났습니다.\n\n- 하나");

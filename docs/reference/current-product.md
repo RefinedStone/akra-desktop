@@ -1288,7 +1288,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   While a turn runs, its last group of steps shows the last three steps, and it stays open between two steps. A group shows all its
   steps after a click on its line or in the detailed view; until then it shows only steps that run, that failed, or that the person opened or
   focused.
-  A turn that a Codex schedule (heartbeat) started has no message from a person. It shows the saved request with the label "예약된 부탁" and the
+  Text that a person pasted into Claude Code shows as a quote above the message, and above 6 lines or 400 characters it is folded. The question
+  list and the title use only what the person wrote.
+  A turn that a Codex schedule (heartbeat) started has no message from a person. It shows the saved request with the label "예약 작업이 보낸 글" and the
   answer without the tags of the schedule.
   The summary of a thought shows as one line, without a click. The same thought again shows once, and a summary above 300 characters opens on a click.
   A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program

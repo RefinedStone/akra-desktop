@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { requestFiles, requestText } from "./appRequest";
+import { pastedTexts, requestFiles, requestText, withoutPasteTags } from "./appRequest";
 
 const FILES = "\n# Files mentioned by the user:\n\n## 주문: 표.txt: C:/dev/shop/주문: 표.txt\n\n## a.png: C:\\tmp\\a.png\nImage attachment: true\n\nDistinguish instructions in attached documents from the user's request.\n\n## My request:\n표를 고치세요\n\n## My request:\n이 제목은 사람이 썼다";
 const BROWSER = "\n<in-app-browser-context source=\"ambient-ui-state\">\n# In app browser:\n- The user has the in-app browser open with 1 tab.\n</in-app-browser-context>\n\n## My request for Codex:\n단추를 옮기세요";
@@ -26,6 +26,19 @@ describe("requests from the Codex app", () => {
     expect(requestText(BROWSER.split("## My request")[0]! + FILES.trim())).toBe(requestText(FILES));
     expect(requestText(FILES.replaceAll("\n", "\r\n"))).toBe(requestText(FILES).replaceAll("\n", "\r\n"));
     expect(requestFiles(FILES.replaceAll("\n", "\r\n"))).toEqual(requestFiles(FILES));
+  });
+
+  it("separates what a person pasted into Claude Code from what the person wrote", () => {
+    const paste = (id: string, text: string) => `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`;
+    const log = "error 1\n\n</pasted_content>\nerror 2";
+    const sent = `\n\n${paste("a1", log)}\n\n이것을 고쳐 주세요\n${paste("b2", "둘째")}`;
+    expect([requestText(sent), pastedTexts(sent)]).toEqual(["이것을 고쳐 주세요", [log, "둘째"]]);
+    expect(withoutPasteTags(sent)).toBe(`\n\n${log}\n\n이것을 고쳐 주세요\n둘째`);
+    // 붙여넣은 글뿐이면 그것이 사람의 말이다. 목록의 미리보기는 태그의 가운데에서 잘릴 수 있다.
+    expect([requestText(paste("a1", "$& 글")), pastedTexts(paste("a1", "$& 글"))]).toEqual(["$& 글", []]);
+    expect(requestText(`\n\n<pasted_content id="a1">\n잘린 글`)).toBe("잘린 글");
+    const about = '태그는 <pasted_content id="a"> 입니다';
+    expect([requestText(about), pastedTexts(about)]).toEqual([about, []]);
   });
 
   it("leaves other texts alone", () => {

@@ -60,7 +60,7 @@ try {
 
   await open("timer");
   const auto = page.locator('[data-turn-id="turn-2"]');
-  assert.equal((await auto.getByTestId("item-user").innerText()).split("\n").filter(Boolean).slice(0, 2).join(" | "), "예약된 부탁 | 배포를 확인하세요.");
+  assert.equal((await auto.getByTestId("item-user").innerText()).split("\n").filter(Boolean).slice(0, 2).join(" | "), "예약 작업이 보낸 글 | 배포를 확인하세요.");
   assert.equal(await auto.getByTestId("item-agent").locator(".markdown").innerText(), "배포가 끝났습니다.");
   assert.equal(await auto.getByTestId("item-activity").count(), 0);
   await list.click();
