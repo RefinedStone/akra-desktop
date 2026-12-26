@@ -210,6 +210,17 @@ try {
   await foundLines.getByTitle("big.txt:29999").click();
   // 1 MB 를 넘는 파일은 줄도 원문도 보일 수 없다. 그 까닭을 말한다.
   await page.getByText("파일이 커서 29999번째 줄을 여기에서 보일 수 없습니다. 파일을 열어서 보세요.", { exact: true }).waitFor();
+  // 줄이 적어도 1 MB 를 넘으면 뒤가 잘린다. 앞의 줄은 표시하고, 잘린 줄은 까닭을 말한다.
+  await writeFile(join(root, "run.sh"), Array.from({ length: 2_000 }, (_, index) => `wide ${index + 1} ${"y".repeat(700)}`).join("\n"));
+  await pickView(page, "review-refresh");
+  await box.fill("wide 1999");
+  await foundLines.getByTitle("run.sh:1999").click();
+  await page.getByText("파일이 커서 1999번째 줄을 여기에서 보일 수 없습니다. 파일을 열어서 보세요.", { exact: true }).waitFor();
+  await box.fill("wide 77 ");
+  await foundLines.getByTitle("run.sh:77", { exact: true }).click();
+  await until(async () => (await marked("run.sh")).includes("wide 77"), "a line that is drawn is marked");
+  await writeFile(join(root, "run.sh"), "echo run\n");
+  await pickView(page, "review-refresh");
   await box.fill("");
   await foundLines.waitFor({ state: "detached" });
   await pickView(page, "review-collapse-all");
