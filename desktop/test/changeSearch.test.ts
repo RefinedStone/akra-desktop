@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,9 +48,36 @@ it("follows the comparison of the panel, also before the first commit", async ()
   write("a.txt", "needle\nsecond needle\n");
   expect(await places("head_index")).toEqual(["new a.txt:1"]);
   expect(await places("index_worktree")).toEqual(["new a.txt:2"]);
-  expect(await places("head_worktree")).toEqual(["new a.txt:1"]);
+  expect(await places("head_worktree")).toEqual(["new a.txt:1", "new a.txt:2"]);
+  write("a.txt", "removed again\n");
+  expect(await places("head_worktree")).toEqual([]);
   git("commit", "-q", "-m", "first");
+  expect(await places("head_worktree")).toEqual(["old a.txt:1"]);
+});
+
+it("does not run the programs that the repository sets as filters", async () => {
+  const { root, git, write, places } = repository();
+  write(".gitattributes", "*.txt filter=fixture\n");
+  write("a.txt", "a\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  git("config", "filter.fixture.clean", "echo ran > filter-ran; cat");
+  write("a.txt", "a\nneedle\n");
   expect(await places("head_worktree")).toEqual(["new a.txt:2"]);
+  expect(existsSync(join(root, "filter-ran"))).toBe(false);
+  // 이 시험이 필터를 실제로 볼 수 있는지 확인한다.
+  git("diff", "HEAD");
+  expect(existsSync(join(root, "filter-ran"))).toBe(true);
+});
+
+it("says when it read only a part", async () => {
+  const { root, git, write } = repository();
+  write("a.txt", "a\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "first");
+  write("a.txt", `${"x".repeat(99)}\n`.repeat(50_000));
+  write("new.txt", "needle\n");
+  expect(await readGitChangedText(root, "head_worktree")).toMatchObject({ truncated: true, created: [] });
 });
 
 it("shows the found word of a very long line", () => {

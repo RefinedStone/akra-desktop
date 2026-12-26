@@ -77,24 +77,21 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   }, [snapshot, onSelectionChange]);
   useLayoutEffect(() => {
     if (!onLineControl) return;
+    const go: ReviewLineControl["go"] = (side, line) => {
+      const info = snapshot.contents?.[side];
+      if (info?.status !== "complete" || line < 1 || line > info.lineCount) return false;
+      const target = selectionAt(snapshot, { side, startLine: line, endLine: line });
+      if (!target) return false;
+      choose(target);
+      return true;
+    };
     onLineControl({
       snapshotId: snapshot.snapshotId,
       currentLine: selection?.startLine ?? null,
-      go(side, line) {
-        const info = snapshot.contents?.[side];
-        if (info?.status !== "complete" || line < 1 || line > info.lineCount) return false;
-        const target = selectionAt(snapshot, { side, startLine: line, endLine: line });
-        if (!target) return false;
-        choose(target);
-        return true;
-      },
+      go,
       show(side, line) {
         // 줄을 그대로 그린 표시에는 찾아갈 줄 번호가 없다. 그때는 원문으로 보인다.
-        if (selectablePatch(file) === null) {
-          const target = selectionAt(snapshot, { side, startLine: line, endLine: line });
-          if (target) choose(target);
-          return target !== null;
-        }
+        if (selectablePatch(file) === null) return go(side, line);
         choose(null, false);
         marked.current = { side: side === "old" ? "deletions" : "additions", start: line, end: line };
         setMark(marked.current);

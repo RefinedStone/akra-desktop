@@ -195,6 +195,10 @@ try {
   await until(async () => (await marked("keys.ts")).includes("line_20"), "the first match is marked");
   await box.press("Enter");
   await until(async () => (await marked("keys.ts")).includes("NEW_20"), "the second match is marked");
+  await box.press("Shift+Enter");
+  await foundLines.getByText("1/2줄 · 파일 1개", { exact: true }).waitFor();
+  await box.press("Enter");
+  await foundLines.getByText("2/2줄 · 파일 1개", { exact: true }).waitFor();
   assert.equal(await box.evaluate((input) => document.activeElement === input), true);
   assert.equal(await page.getByTestId("snapshot-context").count(), 0, "a match is shown, not selected");
   assert.equal(await box.evaluate((input) => { const { left, top } = input.getBoundingClientRect(); return document.elementFromPoint(left + 4, top + 4) === input; }), true, "the search stays in view");
@@ -203,7 +207,9 @@ try {
   await foundLines.getByTitle("new.txt:2").click();
   await until(async () => (await marked("new.txt")).includes("fresh 2"), "a line of a new file opens that file");
   await box.fill("big line 29999");
-  await foundLines.getByTitle("big.txt:29999").waitFor();
+  await foundLines.getByTitle("big.txt:29999").click();
+  // 1 MB 를 넘는 파일은 줄도 원문도 보일 수 없다. 그 까닭을 말한다.
+  await page.getByText("파일이 커서 29999번째 줄을 여기에서 보일 수 없습니다. 파일을 열어서 보세요.", { exact: true }).waitFor();
   await box.fill("");
   await foundLines.waitFor({ state: "detached" });
   await pickView(page, "review-collapse-all");
