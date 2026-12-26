@@ -86,6 +86,18 @@ try {
   await page.getByTestId("right-panel").getByRole("button", { name: /닫기/ }).first().click();
   await page.getByTestId("right-panel").waitFor({ state: "detached" });
   await focused(composer, "closing the panel that the palette opened");
+  // 입력창이 없는 화면에서는 아무것도 닫지 않는다.
+  await page.getByTestId("fleet-open").click();
+  await composer.waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette over the fleet");
+  await page.keyboard.press("ControlOrMeta+l");
+  await page.waitForTimeout(200);
+  await focused(palette, "the key for the composer without a composer");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("palette").waitFor({ state: "detached" });
+  await row("하나").click();
+  await focused(composer, "opening the thread again");
   console.log("PASS the palette, find, and settings give the focus back to the composer");
 
   // 창이 떠 있는 동안 `Tab` 은 뒤의 화면으로 가지 않는다. 가려진 승인 단추를 모르고 누를 수 있다.
