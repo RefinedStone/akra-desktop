@@ -747,7 +747,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 @media (max-width: 1152px) {
   .top-bar { padding-inline: var(--space-1-half); gap: var(--space-half); }
   .top-bar .chip-button { padding-inline: var(--space-1); gap: var(--space-1); }
-  .top-bar .terminal-label { display: none; }
+}
+@media (max-width: 1366px) {
+  .top-bar .bar-label { display: none; }
 }
 .top-bar button {
   -webkit-app-region: no-drag;
@@ -762,9 +764,10 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   opacity: 0.35;
 }
 
+/* 단추가 다음 줄로 가기 전에 이름이 준다: 제목은 열두 글자, 폴더와 브랜치는 그보다 짧게. 남는 자리는 폴더와 브랜치가 먼저 쓴다. */
 .top-title {
   display: flex;
-  flex-shrink: 0;
+  flex: 1000 0 min-content;
   align-items: center;
   gap: var(--space-1-half);
   min-width: 0;
@@ -772,7 +775,6 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   margin-left: var(--space-1-half);
 }
 
-/* 자리가 모자라면 제목이 열두 글자까지 줄고, 그다음에 폴더와 브랜치가 준다. 뒤의 단추는 창 안에 남는다. */
 .top-title .muted,
 .top-title strong,
 .top-branch {
@@ -782,7 +784,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   white-space: nowrap;
 }
 
+.top-title .muted,
 .top-title > .chip:has(> .top-branch) {
+  flex: 1000 1 auto;
+  width: calc-size(max-content, min(size, 7em));
+  max-width: max-content;
+}
+
+.top-title > .chip:has(> .top-branch) {
+  width: calc-size(max-content, min(size, 11em));
   min-width: 0;
 }
 
@@ -792,8 +802,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 /* 비율이 작으면 폴더와 브랜치도 0.1px 쯤 줄고, 그만큼으로도 줄임표가 두 글자를 가린다. */
 .top-title strong {
-  flex-shrink: 1000000;
-  min-width: calc-size(max-content, min(size, 12em, 20vw));
+  flex: 1 0 auto;
+  width: calc-size(max-content, min(size, 12em, 20vw));
+  max-width: max-content;
   font-weight: 600;
 }
 
