@@ -175,9 +175,9 @@ describe("hand-off prompt", () => {
     for (const bad of ["https://github.com/acme/app/issues/7", "https://evil.example/acme/app/pull/7", "https://github.com/a/b/pull/7?x=1", 7]) {
       expect(parsePullRequestUrl(bad)).toBeNull();
     }
-    await expect(readReviewPrompt("https://evil.example/x", async () => "")).rejects.toThrow();
+    await expect(readReviewPrompt("https://evil.example/x", null, async () => "")).rejects.toThrow();
     const calls: string[][] = [];
-    await readReviewPrompt("https://github.com/acme/app/pull/7", async (args) => (calls.push(args), threadsJson([])));
+    await readReviewPrompt("https://github.com/acme/app/pull/7", null, async (args) => (calls.push(args), threadsJson([])));
     expect(calls[0]).toEqual(expect.arrayContaining(["owner=acme", "name=app", "number=7"]));
   });
 });

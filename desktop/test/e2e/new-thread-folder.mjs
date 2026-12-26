@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { clickTool } from "./fixtures/toolMenu.mjs";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -120,6 +121,33 @@ try {
   await picked(app2);
   console.log("PASS a terminal opens in the chosen folder of the new thread");
 
+  // PR 은 그 브랜치를 꺼내 둔 폴더로 넘긴다. 그 폴더가 다른 스레드의 격리 공간이면 그 스레드로 간다.
+  await app.evaluate(({ BrowserWindow, ipcMain }, folders) => {
+    BrowserWindow.getAllWindows()[0].setSize(1200, 800);
+    for (const channel of ["akra:github-repository", "akra:github-summary", "akra:github-review-prompt"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:github-repository", (_event, cwd) => cwd === folders[0] ? "sample/alpha" : null);
+    ipcMain.handle("akra:github-summary", () => ({ login: "fixture", reviewRequests: [], myPullRequests: [1, 2].map((number) => ({ number, title: `PR ${number}`, url: `https://github.com/sample/alpha/pull/${number}`,
+      repository: "sample/alpha", isDraft: false, updatedAt: "", author: null, checks: "FAILURE", reviewDecision: null, unresolvedThreads: 0, newComments: 0, conflict: false })) }));
+    ipcMain.handle("akra:github-review-prompt", (_event, url, cwd) => {
+      if (cwd !== folders[0]) throw new Error("Unexpected repository folder " + cwd);
+      return { text: "Prompt for " + url, folder: folders[Number(url.at(-1))] };
+    });
+  }, [app1, app2, listed[3].cwd]);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
+  await clickTool(page, "work-toggle");
+  const handOff = page.getByTestId("github-hand-off");
+  await handOff.first().click();
+  await picked(app2);
+  assert.equal(await input.inputValue(), "Prompt for https://github.com/sample/alpha/pull/1");
+  await input.fill("");
+  await handOff.nth(1).click();
+  await page.getByTestId("gateway-info").getByText("in-space", { exact: true }).waitFor();
+  await page.getByTestId("working-tree").waitFor();
+  assert.equal(await input.inputValue(), "", "the changes panel of that thread offers the hand-off");
+  await page.getByTestId("review-toggle").click();
+  console.log("PASS a PR is handed to the folder of its branch, or to the thread whose isolated space has it");
+
+  await newThreadAfter("in-beta");
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);
   await picked(app2);

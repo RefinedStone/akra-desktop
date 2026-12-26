@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDesktopStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
-import { handOffToNewThread, useUiStore } from "../session/uiStore";
+import type { GitHubPullRequest } from "../../shared/bridge";
+import { samePath } from "../git/gitGraph";
+import { isIsolatedSpace } from "../sidebar/threadStatus";
+import { handOffToNewThread, openReview, toast, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "./notionHub";
 import type { DelegationActions } from "./DelegationPanel";
 import { GitHubPanel } from "./GitHubPanel";
@@ -56,6 +59,25 @@ function folderForRepository(repository: string, shown: string | null): Promise<
   return findFolderForRepository(repository, folders, (folder) => window.akra.github.repository(folder));
 }
 
+/**
+ * PR 의 브랜치를 꺼내 둔 폴더에서 새 스레드를 시작한다. 그 폴더가 다른 스레드의 격리 공간이면 그 스레드의 변경 패널을 연다. 거기에 충돌, 실패한
+ * 검사, 리뷰를 넘기는 단추가 있다.
+ */
+async function handOffPullRequest(pull: GitHubPullRequest, shown: string | null, openThread: (threadId: string) => void): Promise<void> {
+  const cwd = await folderForRepository(pull.repository, shown);
+  const { text, folder } = await window.akra.github.reviewPrompt(pull.url, cwd);
+  const isolated = folder !== null && isIsolatedSpace(folder);
+  const thread = isolated && useDesktopStore.getState().folders.find((known) => samePath(known.cwd, folder))?.threads[0];
+  if (thread) {
+    openThread(thread.id);
+    openReview();
+    toast("이 PR 의 브랜치를 쓰는 스레드를 열었습니다.");
+    return;
+  }
+  useUiStore.setState({ homeCwd: isolated ? cwd : folder ?? cwd });
+  handOffToNewThread(text);
+}
+
 /** 새 스레드의 입력창을 채운다 (R11). 그 저장소의 폴더가 없으면 고르지 않고, 보낼 때 폴더 선택 창이 열린다. */
 async function handOffToRepository(repository: string, shown: string | null, prompt: (cwd: string | null) => Promise<string>): Promise<void> {
   const cwd = await folderForRepository(repository, shown);
@@ -64,11 +86,12 @@ async function handOffToRepository(repository: string, shown: string | null, pro
   handOffToNewThread(text);
 }
 
-export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
+export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff, onOpenThread }: {
   readonly reviewJobs: Pick<DelegationActions, "detail" | "cancel">;
   request: GatewayRequest;
   onHandOff(text: string): Promise<void>;
   onLinearHandOff(text: string): Promise<void>;
+  onOpenThread(threadId: string): void;
 }) {
   const providers = useMemo(() => createProviderGateway(request, window.akra.providerCredentials, {
     onChanged: listener => window.akra.onMessage(text => {
@@ -116,7 +139,7 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff }: {
       </div>
       {source === "GitHub" && <GitHubPanel github={window.akra.github} currentRepository={currentRepository}
         onCreate={async () => { if (currentRepository) await createIssue(currentRepository); }}
-        onHandOff={(pull) => handOffToRepository(pull.repository, workFolder, () => window.akra.github.reviewPrompt(pull.url))} />}
+        onHandOff={(pull) => handOffPullRequest(pull, workFolder, onOpenThread)} />}
       {source === "Projects" && (
         <GitHubProjectPanel
           github={window.akra.github}
