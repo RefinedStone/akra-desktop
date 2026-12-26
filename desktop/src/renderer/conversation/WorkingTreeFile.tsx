@@ -6,13 +6,14 @@ import { Icon, type IconName } from "../design/icons";
 import { MenuItem, PopMenu } from "../design/PopMenu";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
+import { ChangedPictures, isPicturePath } from "./ChangedPictures";
 import { type DiffFile, fileFromDiff } from "./diff";
 import { reviewedContent } from "./reviewedContent";
 import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
-export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitChangedText" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitNewBranch" | "gitReturnToBase" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
+export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitChangedText" | "gitPictures" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitNewBranch" | "gitReturnToBase" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
 
 type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; content: string | null; /** 이 내용을 읽은 목록의 차례이다. */ revision: number; source?: GitDiffSource } | { phase: "failed"; message: string };
 
@@ -97,7 +98,7 @@ const SOURCE_LABELS: Record<GitDiffSource, string> = {
 
 export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
   cwd: string; file: GitChangedFile; /** 목록을 읽은 차례이다. */ revision: number; git: GitAccess; lock: ActionLock; onChanged(): void;
-  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
+  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked" | "worktree_file">; wrap: boolean;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
   reviewed?: boolean; onToggleReviewed?(content: string | null, revision: number): void;
 }) {
@@ -200,7 +201,11 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
           ? <SnapshotDiffView key={shown.content} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
               tools={{ stepper, shown: tools, wrap }} />
           : <DiffBody key={file.path} file={shown.diff} />)}
-        {shown.note && <div className="muted diff-hint">{shown.note}</div>}
+        {shown.snapshot?.contentStatus === "binary" && isPicturePath(file.path)
+          ? <ChangedPictures git={git} cwd={cwd} path={file.path} originalPath={file.originalPath ?? null} source={comparison} revision={shown.revision}>
+              <div className="muted diff-hint">{shown.note}</div>
+            </ChangedPictures>
+          : shown.note && <div className="muted diff-hint">{shown.note}</div>}
         {parts && <section ref={partsSection} aria-label="일부만 스테이지">
           <HunkChanges cwd={cwd} path={file.path} revision={revision} git={git} lock={lock} onChanged={onChanged} />
         </section>}

@@ -82,7 +82,7 @@ async function resolveGitExecutable(): Promise<string> {
  * git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. `userSettings` 이면 사용자의 git
  * 설정을 그대로 쓴다. `-c` 설정은 hook 안의 git 도 물려받아서, 필터를 끄면 hook 이 LFS 파일의 원본을 스테이지한다.
  */
-export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string; userSettings?: boolean } = {}): Promise<GitOutput> {
+export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string; userSettings?: boolean; encoding?: "latin1" } = {}): Promise<GitOutput> {
   const executable = await resolveGitExecutable();
   return new Promise((resolvePromise, reject) => {
     const child = spawn(executable, [...(options.userSettings ? [] : ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS]), ...(options.configuration ?? []), ...args], {
@@ -117,7 +117,7 @@ export async function runGit(cwd: string, args: string[], limit: number, options
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const stdout = Buffer.concat(chunks).subarray(0, limit).toString("utf8");
+      const stdout = Buffer.concat(chunks).subarray(0, limit).toString(options.encoding ?? "utf8");
       resolvePromise({ stdout, code: truncated ? 0 : code, truncated, timedOut, stderr });
     });
     // Git can close its input early when a patch is rejected. Its exit status reports the failure.

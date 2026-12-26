@@ -47,6 +47,7 @@ export const IPC_CHANNELS = {
   gitRoots: "akra:git-roots",
   gitFileDiff: "akra:git-file-diff",
   gitChangedText: "akra:git-changed-text",
+  gitPictures: "akra:git-pictures",
   gitDiffContext: "akra:git-diff-context",
   gitFileAction: "akra:git-file-action",
   gitHunks: "akra:git-hunks",
@@ -409,6 +410,10 @@ export interface GitDiffSnapshot {
   repositoryId?: string;
 }
 
+/** 바뀐 그림의 한쪽이다. 그쪽에 파일이 없으면 `absent` 이다. */
+export type GitPicture = { readonly url: string } | { readonly missing: "absent" | "unreadable" };
+export interface GitPictures { readonly before: GitPicture; readonly after: GitPicture }
+
 /** 바뀐 줄에서 글자를 찾을 때 읽는다. `truncated` 이면 바뀐 글이 한도보다 커서 일부만 있다. */
 export interface GitChangedText {
   readonly patch: string;
@@ -618,6 +623,8 @@ export interface AkraBridge {
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin", localOnly?: boolean): Promise<GitFileDiff>;
   /** 바뀐 줄에서 글자를 찾을 때 바뀐 글을 모두 읽는다. 둘레의 줄은 없다. */
   gitChangedText(cwd: string, source: Exclude<GitDiffSource, "untracked" | "worktree_file">): Promise<GitChangedText>;
+  /** 바뀐 그림의 앞과 뒤를 읽는다. */
+  gitPictures(cwd: string, path: string, originalPath: string | null, source: Exclude<GitDiffSource, "worktree_file">): Promise<GitPictures>;
   gitDiffContext(cwd: string, request: import("./gitDiffContext").GitDiffContextRequest): Promise<import("./gitDiffContext").GitDiffContextResult>;
   /**
    * 바뀐 파일 하나를 스테이지하거나, 스테이지를 취소하거나, 변경을 버린다. 경로만 보낸다. main 이 그 파일의 상태를

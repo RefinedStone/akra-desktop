@@ -3930,3 +3930,20 @@ p.fleet-unknown,
   text-overflow: ellipsis;
   white-space: pre;
 }
+
+.changed-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.changed-pictures figure {
+  flex: 1 1 140px;
+  min-width: 0;
+  margin: 0;
+}
+
+.changed-pictures figcaption {
+  margin-bottom: var(--space-1);
+}
