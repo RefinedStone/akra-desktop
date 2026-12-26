@@ -1999,7 +1999,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
   tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
   It has a search field that looks in every group, and these settings: theme, zoom per area, font size
-  for the UI, the conversation, code and diffs, and the terminal (10–24 px); OS notifications (off, only when
+  for the UI, the conversation, code and diffs, and the terminal (10–24 px, icons grow with the UI text up to 1.4 times); OS notifications (off, only when
   no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, always).
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.
   If this file or `browser-settings.json` cannot be read, the app uses the defaults, and the next save first renames
