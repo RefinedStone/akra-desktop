@@ -461,9 +461,11 @@ export interface NewBranch {
   /** 브랜치 없이 커밋을 보고 있으면 null 이다. */
   from: string | null;
   headOid: string;
+  /** 떠난 브랜치를 원격의 자리로 되돌린다고 화면이 말했다. */
+  restore: boolean;
 }
-/** `restored` 는 떠난 브랜치를 원격의 자리로 되돌렸다는 뜻이다. */
-export type NewBranchResult = { ok: true; restored: boolean } | { ok: false; message: string };
+/** `restored` 는 떠난 브랜치를 원격의 자리로 되돌렸다는 뜻이다. `warning` 은 옮긴 뒤에 실패한 hook 의 말이다. */
+export type NewBranchResult = { ok: true; restored: boolean; warning?: string } | { ok: false; message: string };
 
 export type GitBranchSummary =
   | {

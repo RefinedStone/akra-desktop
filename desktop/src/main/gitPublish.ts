@@ -90,7 +90,7 @@ export async function fastForward(cwdInput: unknown, targetInput: unknown): Prom
 export async function moveToNewBranch(cwdInput: unknown, targetInput: unknown): Promise<NewBranchResult> {
   const cwd = await requireDirectory(cwdInput);
   const git = (...args: string[]) => gitLine(cwd, ...args);
-  const { name, from, headOid } = (targetInput ?? {}) as Partial<NewBranch>;
+  const { name, from, headOid, restore } = (targetInput ?? {}) as Partial<NewBranch>;
   if (typeof name !== "string" || name.startsWith("-") || (await git("check-ref-format", `refs/heads/${name}`)) === null) {
     return refuse("브랜치 이름으로 쓸 수 없습니다. 빈칸과 ~ ^ : ? * [ \\ 는 쓰지 못합니다.");
   }
@@ -100,11 +100,17 @@ export async function moveToNewBranch(cwdInput: unknown, targetInput: unknown): 
   for (const [place, ref] of [["이 저장소", `refs/heads/${name}`], ["origin", `refs/remotes/origin/${name}`]]) {
     if ((await git("rev-parse", "--verify", "-q", ref!)) !== null) return refuse(`${place}에 ${name} 브랜치가 이미 있습니다.`);
   }
-  const output = await runGit(cwd, ["switch", "--quiet", "--no-track", "-c", name], 4096);
-  if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, "브랜치를 만들지 못했습니다."));
-  const tip = from && (await tracksPushTarget(git)) ? await git("rev-parse", "--verify", "-q", `refs/remotes/origin/${from}`) : null;
-  if (!tip || tip === headOid || (await git("merge-base", "--is-ancestor", tip, headOid)) === null) return { ok: true, restored: false };
-  return { ok: true, restored: (await git("update-ref", "-m", `akra: moved to ${name}`, `refs/heads/${from}`, tip, headOid)) !== null };
+  // 그 사이에 터미널이 브랜치를 바꿨어도 새 브랜치는 화면이 보여 준 커밋을 갖는다.
+  const output = await runGit(cwd, ["switch", "--quiet", "--no-track", "-c", name, headOid], 4096);
+  const failure = output.code !== 0 || output.timedOut ? failureMessage(output, "브랜치를 만들지 못했습니다.") : null;
+  // 옮긴 뒤에 도는 `post-checkout` hook 이 실패할 수 있고, hook 이 다른 브랜치로 갈 수도 있다. 끝난 코드가 아니라 저장소를 본다.
+  if ((await git("symbolic-ref", "-q", "HEAD")) !== `refs/heads/${name}` || (await git("rev-parse", "HEAD")) !== headOid) {
+    return refuse(failure ?? `${name} 브랜치를 만든 뒤에 다른 곳으로 옮겨졌습니다. 새로 읽은 목록을 확인하십시오.`);
+  }
+  const warning = failure === null ? {} : { warning: failure };
+  const tip = restore === true && from && (await tracksPushTarget(git)) ? await git("rev-parse", "--verify", "-q", `refs/remotes/origin/${from}`) : null;
+  if (!tip || tip === headOid || (await git("merge-base", "--is-ancestor", tip, headOid)) === null) return { ok: true, restored: false, ...warning };
+  return { ok: true, ...warning, restored: (await git("update-ref", "-m", `akra: moved to ${name}`, `refs/heads/${from}`, tip, headOid)) !== null };
 }
 
 /** `FETCH_HEAD` 가 적는 주소이다. git 은 사용자 이름과 암호, 끝의 `/` 와 `.git` 을 뺀다. */
