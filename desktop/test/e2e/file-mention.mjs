@@ -59,6 +59,13 @@ try {
   check("the caret is after the path at once", (await page.evaluate(() => window.caretAfterChoice)) === "look at src/main.test.ts ".length);
   check("the chosen path replaces the @word", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
   check("choosing does not send the message", (await page.getByTestId("mention-list").count()) === 0 && (await input.inputValue()).length > 0);
+  // 고른 경로도 되돌리기 글쇠로 뺀다. 그 뒤에 친 글자는 브라우저가 먼저 되돌린다.
+  await page.keyboard.type("x");
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("ControlOrMeta+z");
+  check("undo takes the chosen path back out", (await input.inputValue()) === "look at @main", await input.inputValue());
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  check("redo puts the path in again", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
   await page.keyboard.type("@zzz");
   await page.waitForTimeout(400);
   check("no list when nothing matches", (await page.getByTestId("mention-list").count()) === 0);
