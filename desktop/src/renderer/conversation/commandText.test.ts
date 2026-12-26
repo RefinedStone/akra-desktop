@@ -68,6 +68,11 @@ describe("commandTitle", () => {
     expect(title("$n = Get-Date; $n")).toBe("$n = Get-Date; $n");
   });
 
+  it("skips a shell name for plain text, but not one that holds work", () => {
+    expect(commandTitle("S=/tmp/out; cd /w && N=3\nnpm test", "")).toBe("npm test");
+    for (const script of ["A=$(git log); echo $A", "$r=Invoke-Check; $r", "A=1 npm test", "A=1"]) expect(commandTitle(script, "")).toBe(script);
+  });
+
   it("shortens long absolute paths, and leaves addresses and short paths", () => {
     expect(title("Get-Content C:\\Work\\App\\src\\a.ts -Tail 5")).toBe("Get-Content src\\a.ts -Tail 5");
     expect(title("Get-Content 'C:\\Users\\a b\\x\\y\\log.txt'; rg z D:\\q")).toBe("Get-Content '…/y/log.txt'; rg z D:\\q");

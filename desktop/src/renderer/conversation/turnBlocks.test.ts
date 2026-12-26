@@ -77,6 +77,17 @@ describe("steps of a Claude conversation", () => {
     expect(steps.slice(1).map((step) => stepDetail(step).request)).toEqual([undefined, undefined, "long text", undefined, undefined]);
   });
 
+  it("says which command was stopped, and shows the words of a result, not its data", () => {
+    const tool = (name: string, result: unknown, fields = {}) => ({ type: "dynamicToolCall", id: name, tool: name, arguments: { task_id: "t1" }, status: "completed", success: true,
+      contentItems: [{ type: "inputText", text: typeof result === "string" ? result : JSON.stringify(result) }], ...fields }) as unknown as StepItem;
+    const stop = tool("TaskStop", { message: "Successfully stopped task: t1", task_id: "t1", command: "cd /w/app && npm run dev" });
+    expect([stepSummary(stop), stepDetail(stop).output]).toEqual(["TaskStop · npm run dev", "Successfully stopped task: t1"]);
+    expect(stepDetail(tool("SendMessage", { success: true, message: "Message sent" })).output).toBe("Message sent");
+    for (const result of ["No task found with ID: t1", "null", "[1]", '{"message":3}']) expect([stepSummary(tool("TaskStop", result)), stepDetail(tool("TaskStop", result)).output]).toEqual(["TaskStop", result]);
+    const other = { message: "a", id: 1 };
+    for (const step of [tool("mcp__jira__get", other), tool("SendMessage", other, { namespace: "codex_app" })]) expect(stepDetail(step).output).toBe(JSON.stringify(other));
+  });
+
   it("shows what Claude asked and the answers of the person outside the work", () => {
     const ask = (questions: string[], result?: string) => ({ type: "dynamicToolCall", id: "q", namespace: null, tool: "AskUserQuestion", status: "completed",
       arguments: { questions: questions.map((question) => ({ question, header: "h", options: [] })) }, contentItems: result === undefined ? null : [{ type: "inputText", text: result }] }) as unknown as ThreadItem;

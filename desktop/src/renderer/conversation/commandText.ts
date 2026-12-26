@@ -15,7 +15,7 @@ const SETUP_START = R`\$(?:ErrorActionPreference|ProgressPreference|OutputEncodi
 const leading = (start: string) => new RegExp(R`^(?:\s*(?:${start})(?:'[^']*'|"[^"]*"|[^;\n&'"])*(?:;|\n|&&))+`, "i");
 const SETUP = leading(SETUP_START);
 // 글 하나를 그대로 담는 변수이다. 폴더의 이름일 때가 많다.
-const SETUP_OR_NAME = leading(R`${SETUP_START}|(?:\$\w+\s*=\s*|[A-Za-z_]\w*=)(?=(?:'[^'\n]*'|"[^"\n]*")\s*(?:;|\n|&&))`);
+const SETUP_OR_NAME = leading(R`${SETUP_START}|(?:\$\w+\s*=\s*|[A-Za-z_]\w*=)(?=(?:'[^'\n]*'|"[^"\n]*")\s*(?:;|\n|&&))|[A-Za-z_]\w*=(?=[^\s;&|"'$()\x60]+\s*(?:;|\n|&&))`);
 
 /** 앞에 있는 글자 설정, 환경 변수, 폴더 이동을 건너뛴다. 이것만으로는 무엇을 했는지 알 수 없다. 이것만 있으면 그대로 둔다. */
 export function withoutSetup(script: string): string {

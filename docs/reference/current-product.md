@@ -1297,7 +1297,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program
   and the first line of a script that the command hands over, and shortens long absolute paths. Opened, it shows the whole command.
   A tool step names what it worked on: a file, a pull request number, a command, or a title from the arguments of the call. The other
-  arguments stay behind "요청 인자 보기".
+  arguments stay behind "요청 인자 보기". The step of a stopped Claude command (`TaskStop`) names that command.
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
