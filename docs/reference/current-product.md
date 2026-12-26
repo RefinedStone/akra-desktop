@@ -1319,6 +1319,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
+  A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call
+  (`_meta["codex/toolSurface"]`). A result that Codex cut shows what is left and says so.
   A wait, a sub-agent event, and a function output are also steps, so they do not split the activity. A compaction, a
   review, a hook prompt, and the end of a browser task (`::browser-complete`) are one line of words, not an internal name.
   When an image arrives later than the text and the end of the conversation is on the screen, the end stays there.

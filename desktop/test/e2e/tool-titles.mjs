@@ -28,6 +28,9 @@ const items = [
   web("w1", "결제 오류 목록", { type: "search", query: "결제 오류 목록", queries: null }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "오류 코드와 뜻" }, { title: "", url: "https://docs.example.org/pay", snippet: "" }]),
   web("w2", "", { type: "other" }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "Total lines: 9" }]),
   web("w3", "", { type: "openPage", url: "https://www.example.com/errors" }, [{ title: "결제 오류 안내", url: "https://www.example.com/errors", snippet: "Total lines: 9" }]),
+  // Codex 앱의 브라우저 도구는 결과 전체를 글 하나에 넣는다.
+  tool("t5", "cua_repl", "js", { title: "결제 화면을 확인", code: "await page.goto('/pay');" }, [text(JSON.stringify({ content: [text("결제 화면의 글")], isError: false,
+    _meta: { "codex/toolSurface": { kind: "browserUse", screenshot: { pageUrl: "https://shop.example/pay", tabId: "1", url: `data:image/png;base64,${PIXEL}` } } } }))]),
   { type: "agentMessage", id: "a1", text: "주문 화면은 정상입니다.", phase: "final_answer", questions: null },
 ];
 const turns = [{ id: "turn", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1000, items }];
@@ -53,7 +56,7 @@ try {
   const steps = page.getByTestId("item-tool");
   if (!(await steps.first().isVisible())) await page.getByTestId("item-activity").getByRole("button").first().click();
   await steps.first().waitFor();
-  assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue · #42", "docs.search", "tunnel_win.write_file · src/pay.ts", "결제 오류 목록", "결제 오류 안내 · example.com", "결제 오류 안내 · example.com"]);
+  assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue · #42", "docs.search", "tunnel_win.write_file · src/pay.ts", "결제 오류 목록", "결제 오류 안내 · example.com", "결제 오류 안내 · example.com", "결제 화면을 확인"]);
   assert.equal(await page.getByTestId("item-command").locator(".step-line code").innerText(), "python · print(json.load(open('orders.json')))", "a script says what it does and not how it was handed over");
   await page.getByTestId("item-command").locator(".step-line").click();
   await page.getByTestId("item-command").getByText("'@ | python -X utf8 -").waitFor();
@@ -81,6 +84,11 @@ try {
   const opened = steps.nth(6).getByTestId("step-pages");
   assert.equal(await opened.innerText(), "결제 오류 안내 · example.com", "an opened page shows no words of the tool");
   assert.equal(await opened.getByRole("link").getAttribute("href"), "https://www.example.com/errors");
+  const browser = steps.nth(7);
+  await browser.locator(".step-line").click();
+  await browser.getByText("결제 화면의 글", { exact: true }).waitFor();
+  await browser.getByRole("img", { name: "이때의 페이지 · https://shop.example/pay" }).waitFor();
+  assert.ok(!(await browser.innerText()).includes("toolSurface"), "the result is not shown as raw data");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));

@@ -42,7 +42,7 @@ import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithTerminal } from "./transcript";
 import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -90,9 +90,11 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const unverified = isUnverifiedChatgptTool(step);
   const code = codeCall(step)?.code;
   const pictures = stepPictures(step);
+  // 도구가 그림을 돌려주었으면 그 그림이 같은 페이지이다.
+  const browserPage = pictures.length === 0 ? stepPage(step) : null;
   const pages = webResults(step);
   const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || pages.length > 0);
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || browserPage || pages.length > 0);
   const expanded = hasDetail && open;
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -123,6 +125,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
+      {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={["이때의 페이지", browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
       {expanded && detail.command && <pre className="step-output step-command"><span className="prompt">$</span> {detail.command}</pre>}
       {expanded && detail.request && <pre className="step-output step-request" data-testid="step-request">{detail.request}</pre>}
       {expanded && detail.output && (detail.command ? <CommandOutput text={detail.output} atEnd={status === "failed" || status === "running"} />
