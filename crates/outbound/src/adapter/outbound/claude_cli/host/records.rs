@@ -357,6 +357,15 @@ fn prompt(line: &Value) -> Option<Prompt> {
     })
 }
 
+/// 턴이 도는 동안 사람이 보낸 말이다. Claude Code 는 사용자의 줄이 아니라 첨부로 적는다. 다른 에이전트의 말과 알림도 그렇다.
+fn sent_during_turn(line: &Value) -> Option<Prompt> {
+    let sent = &line["attachment"];
+    if sent["type"] != "queued_command" || sent["origin"]["kind"] != "human" {
+        return None;
+    }
+    prompt(&json!({ "type": "user", "message": { "content": sent["prompt"] } }))
+}
+
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let (_, rest) = text.split_once(&format!("<{name}>"))?;
     Some(rest.split_once(&format!("</{name}>"))?.0.trim())
@@ -420,6 +429,12 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
         }
         if active && is_said(&line) {
             draft.turn.record.completed_at_ms = at.or(draft.turn.record.completed_at_ms);
+            draft.recap = None;
+        }
+        if active && let Some(sent) = sent_during_turn(&line) {
+            draft
+                .turn
+                .put_item(wire::user_message(&format!("{id}-prompt"), &sent.input));
             draft.recap = None;
         }
         if active && let Some(text) = recap(&line) {
@@ -637,6 +652,36 @@ mod tests {
         let items = &read[0].items;
         assert_eq!(items[1]["phase"], "commentary");
         assert_eq!(items[3]["phase"], "final_answer");
+    }
+
+    #[test]
+    fn what_a_person_sent_during_a_turn_is_in_that_turn() {
+        let queued = |id: &str, parent: &str, kind: &str, prompt: Value| {
+            json!({ "type": "attachment", "uuid": id, "parentUuid": parent, "attachment": {
+                "type": "queued_command", "commandMode": "prompt", "origin": { "kind": kind }, "prompt": prompt,
+            } })
+        };
+        let bash =
+            json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } });
+        let picture = json!([
+            { "type": "text", "text": "like this" },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "aGk=" } },
+        ]);
+        let read = turns(&[
+            user("u1", None, json!("list")),
+            assistant("a1", "u1", bash),
+            queued("q1", "a1", "human", json!("also the tests")),
+            queued("q2", "q1", "peer", json!("a report")),
+            queued("q3", "q2", "human", picture),
+            assistant("a2", "q3", json!({ "type": "text", "text": "done" })),
+        ]);
+        assert_eq!(read.len(), 1);
+        let items = &read[0].items;
+        assert_eq!(items.len(), 5, "{items:?}");
+        assert_eq!(items[2]["type"], "userMessage");
+        assert_eq!(items[2]["content"][0]["text"], "also the tests");
+        assert_eq!(items[3]["content"][1]["url"], "data:image/png;base64,aGk=");
+        assert_eq!(items[4]["text"], "done");
     }
 
     #[test]
