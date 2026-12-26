@@ -21,4 +21,36 @@ describe("going to the composer", () => {
     focusComposer(() => false);
     expect(focus).toHaveBeenCalledTimes(3);
   });
+
+  it("moves a draft with its images, and keeps the saved text when the new place cannot be saved", async () => {
+    const saved = new Map<string, string>();
+    let full = false;
+    const localStorage = {
+      get length() { return saved.size; }, key: (index: number) => [...saved.keys()][index] ?? null, getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => { if (full) throw new Error("full"); saved.set(key, value); }, removeItem: (key: string) => void saved.delete(key),
+    };
+    vi.stubGlobal("window", { localStorage });
+    const { setDraft, useUiStore } = await import("../session/uiStore");
+    const { imagesRead, useImageDrafts } = await import("./imageAttachments");
+    const { moveDraft } = await import("./addToDraft");
+    const image = { id: "1", name: "a.png", url: "data:image/png;base64,AA==" };
+    for (const [to, isFull, left] of [["a", false, ""], ["b", true, "words"]] as const) {
+      full = false;
+      setDraft("home", "words");
+      useImageDrafts.setState({ images: { home: [image] }, reading: {} });
+      full = isFull;
+      moveDraft("home", to);
+      expect([useUiStore.getState().drafts[to], useUiStore.getState().drafts.home]).toEqual(["words", left]);
+      expect(useImageDrafts.getState().images).toMatchObject({ [to]: [image], home: [] });
+    }
+    // 읽는 중인 이미지는 옮기기 전에 기다린다.
+    useImageDrafts.setState({ reading: { home: 1 } });
+    let read = false;
+    const waiting = imagesRead("home").then(() => { read = true; });
+    await Promise.resolve();
+    expect(read).toBe(false);
+    useImageDrafts.setState({ reading: { home: 0 } });
+    await waiting;
+    await imagesRead("home");
+  });
 });
