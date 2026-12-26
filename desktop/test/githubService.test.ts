@@ -93,6 +93,9 @@ describe("GitHub summary", () => {
     await readGitHubSummary(async (args) => (calls.push(args), summaryJson));
     expect(calls).toHaveLength(1);
     expect(calls[0]!.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+    // 읽지 않은 수와 보관한 저장소는 이 항목으로 안다.
+    expect(calls[0]![3]).toMatch(/viewer \{[^}]*?pullRequests\(first: 100, states: OPEN,[^)]*\) \{\s*totalCount\s/);
+    expect(calls[0]![3]).toContain("isArchived");
     // 초안은 커밋 앞에 만들고 뒤에 제출할 수 있다.
     expect(calls[0]![3]).toMatch(/reviews\(last: 10\) \{[^}]*\} nodes \{ author \{[^}]*\} body createdAt: submittedAt \}/);
   });
