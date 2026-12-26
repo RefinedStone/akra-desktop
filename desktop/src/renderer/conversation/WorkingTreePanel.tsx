@@ -26,6 +26,7 @@ import type { ThreadVerification } from "./threadVerification";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
 import { returnToBase, useReturnBase } from "./returnToBase";
+import { useTurnInWorktree } from "../session/turnInWorktree";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
@@ -49,7 +50,7 @@ type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "failed"; 
 export interface WorkingTree {
   /** 보는 폴더이다. */
   cwd: string | null;
-  /** 대화의 작업 폴더이다. 커널, 검토 의견, 병합 뒤 정리는 이 폴더에만 묶인다. */
+  /** 대화의 작업 폴더이다. 새 스레드 화면에서는 고른 폴더이다. 커널, 검토 의견, 병합 뒤 정리는 이 폴더에만 묶인다. */
   own: string | null;
   panel: PanelState;
   /** 브랜치의 커밋과 PR 이다. 작업 트리 목록과 같은 때에 읽는다. */
@@ -66,20 +67,24 @@ const CHECKS_RECHECK_MS = 60_000;
 /** 창을 자주 오가도 이보다 자주 읽지 않는다. */
 const FOCUS_RECHECK_MS = 15_000;
 
-/** 열린 스레드 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
+/** 열린 스레드의 폴더나 새 스레드 화면에서 고른 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
 export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   // The local store keeps its last transcript while another view owns the screen.
   const inThread = useUiStore(showsLocalConversation);
   const useStore = useLocalStore();
-  const own = useStore(state => inThread && state.transcript?.threadId === state.openThreadId
+  // 새 스레드 화면이다. 저장소의 마지막 대화는 화면에 없다.
+  const home = useUiStore(({ view, homeCwd }) => view === "home" ? homeCwd : null);
+  const threadCwd = useStore(state => inThread && state.transcript?.threadId === state.openThreadId
     && !isRemoteExecution(state.transcript?.execution) ? state.transcript?.cwd ?? null : null);
+  const own = home ?? threadCwd;
   const chosen = useUiStore(state => state.reviewFolder);
-  const other = useStore(state => chosen?.threadId === state.openThreadId ? chosen?.folder ?? null : null);
+  const other = useStore(state => !home && chosen?.threadId === state.openThreadId ? chosen?.folder ?? null : null);
   const cwd = own && (other ?? own);
-  const reviewScope = useStore((state) => JSON.stringify([
-    state.connection?.endpoint, state.transcript?.threadId, other ?? state.transcript?.cwd,
-  ]));
-  const lastTurnStatus = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
+  const reviewScope = useStore((state) => JSON.stringify(home ? [state.connection?.endpoint, null, home]
+    : [state.connection?.endpoint, state.transcript?.threadId, other ?? state.transcript?.cwd]));
+  const turnAtHome = useTurnInWorktree(home, home ? [{ path: home }] : null);
+  const threadTurn = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
+  const lastTurnStatus = home ? turnAtHome ? "inProgress" : null : threadTurn;
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
@@ -387,7 +392,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   if (!cwd || !own) {
     return <p className="muted empty" role="status" data-testid="review-no-workspace">
       {view === "remote" ? "이 대화의 변경 파일을 조회할 수 없습니다. 이 PC의 변경을 보려면 프로젝트에서 대화를 여세요."
-        : "프로젝트에서 대화를 열면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
+        : "프로젝트에서 대화를 열거나 새 스레드의 폴더를 고르면 이 PC의 해당 작업 폴더 변경을 볼 수 있습니다."}
     </p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
@@ -439,7 +444,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   }
   return (
     <section className="review working-tree" data-testid="working-tree" ref={section}>
-      <ReviewFolders git={git} own={own} shown={cwd} />
+      {view !== "home" && <ReviewFolders git={git} own={own} shown={cwd} />}
       <header className="review-row review-head" data-testid="review-location" title={`이 PC · ${cwd}`}>
         <span className="review-branch"><Icon name={result?.ok ? "branch" : "folder"} size={13} /><span>{result?.ok ? result.branch ?? "브랜치 없음" : folderName(cwd)}</span></span>
         {result?.ok && <span className="muted" data-testid="working-tree-summary">파일 {result.files.length}개{result.truncated ? " (목록이 길어 일부만)" : ""}</span>}

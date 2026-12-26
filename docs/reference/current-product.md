@@ -1223,7 +1223,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   them too, and a refused first message moves the text and the images to the draft of the new thread.
   "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
   new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
-  its folder (`desktop/src/renderer/session/newThread.ts`). An isolated space starts from the current branch, which the form names, or from a
+  its folder (`desktop/src/renderer/session/newThread.ts`). For an existing folder the screen names the branch, a merged PR of that branch, the number of
+  changed and new files, and the commits that `origin` had at the last fetch and the branch does not (`desktop/src/renderer/views/folderState.ts`).
+  A click opens the "변경" panel on that folder, which works there without a conversation. Text that a panel adds goes to the draft of the new thread. An isolated space starts from the current branch, which the form names, or from a
   chosen branch: `main`, `master`, `dev`, `develop`, and `trunk` come first, then the local and the remote branches.
   The form says when `origin` was last fetched, and "지금 가져오기" runs `git fetch origin`
   (`desktop/src/renderer/git/RemoteFetch.tsx`). It changes only `refs/remotes/origin/`, no local branch or tag, and it refuses a

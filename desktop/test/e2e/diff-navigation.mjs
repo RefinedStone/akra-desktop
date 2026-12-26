@@ -294,8 +294,10 @@ try {
   assert.equal(await location.getAttribute("title"), `이 PC · ${root.replaceAll("\\", "/")}`);
   assert.match(await location.innerText(), /main/);
   await page.getByTestId("new-folder-thread").click();
-  await page.getByTestId("review-no-workspace").waitFor();
-  assert.equal(await page.getByTestId("git-file").count(), 0);
+  // 새 스레드 화면도 같은 폴더를 고른다. 패널은 그 폴더의 변경을 계속 보인다.
+  await page.getByTestId("home-folder-state").getByText(/^main · /).waitFor();
+  await page.getByTestId("git-file").first().waitFor();
+  assert.match(await location.innerText(), /main/);
   await page.getByTestId("thread-entry").first().click();
   await page.getByTestId("git-file").first().waitFor();
   assert.match(await location.innerText(), /main/);

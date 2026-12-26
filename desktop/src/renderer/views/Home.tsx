@@ -1,18 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
+import type { WorkingTree } from "../conversation/WorkingTreePanel";
 import { Icon } from "../design/icons";
 import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from "../git/gitGraph";
 import { isFetching, RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
-import { useUiStore } from "../session/uiStore";
+import { openReview, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { useResumeThreads } from "../sidebar/resumeThreads";
 import { folderName, isIsolatedSpace, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
+import { folderState } from "./folderState";
 import { StartChecks } from "./StartChecks";
 import { NEW_THREAD } from "../session/nextTurnSettings";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
@@ -50,7 +52,18 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
   }, [settings, cwd, online]);
 }
 
-export function Home({ startChat, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
+/** 기존 폴더에서 시작하면 그 폴더의 지금 상태에서 시작한다. 누르면 변경 패널에서 먼저 정리할 수 있다. */
+function FolderState({ tree }: { readonly tree: WorkingTree }) {
+  const state = folderState(tree);
+  if (!state) return null;
+  return <button type="button" className="chip-button" title="이 폴더의 변경 보기" data-testid="home-folder-state" onClick={() => openReview()}>
+    <Icon name="branch" size={12} /><span className="picker-name">{state.length > 0 ? state.join(" · ") : "읽는 중…"}</span>
+  </button>;
+}
+
+export function Home({ tree, startChat, actions, request, onLogin, onChooseFolder, onOpenThread, onStartIsolated }: {
+  /** 고른 폴더의 작업 트리이다. */
+  readonly tree: WorkingTree;
   readonly startChat: (mode: "chat" | "goal") => void;
   readonly actions: ComposerActions;
   readonly request: GatewayRequest;
@@ -175,6 +188,7 @@ export function Home({ startChat, actions, request, onLogin, onChooseFolder, onO
             <option value="existing">기존 폴더</option>
             <option value="isolated">격리 공간</option>
           </select></label>
+          {homeCwd && !isolated && <FolderState tree={tree} />}
           {isolated && <label>기준 브랜치 <select aria-label="기준 브랜치" value={chosen?.key ?? ""} disabled={!base?.graph?.head}
             onChange={event => {
               const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);

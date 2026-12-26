@@ -355,7 +355,9 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
   const cwd = useStore(openThreadCwd);
   const counts = workingTreeCounts(tree);
-  const nextDelivery = inThread ? deliveryProgress(tree)?.next : undefined;
+  /** 새 스레드 화면에서는 고른 폴더의 변경이다. */
+  const showsFolder = useUiStore((state) => state.view === "home") || inThread;
+  const nextDelivery = showsFolder ? deliveryProgress(tree)?.next : undefined;
   const pullRequest = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary.pullRequest : null;
   const paused = useUiStore(state => state.panel === "review" && state.reviewLayout === "conversation");
   const pinned = useToolPins();
@@ -408,7 +410,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
           className="chip-button" data-testid={item.testId} aria-pressed={false}
           onClick={() => togglePanel("review")}><Icon name="diff" size={14} />검토 계속</button>;
         const selected = panel === item.id;
-        if (item.id === "review" && inThread && (nextDelivery || counts && counts.added + counts.removed > 0)) {
+        if (item.id === "review" && showsFolder && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
               title={[tree.cwd !== tree.own && tree.cwd, nextDelivery ? `다음: ${nextDelivery.label}` : item.label].filter(Boolean).join(" · ")} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
@@ -1481,7 +1483,7 @@ export function App() {
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             <Slot name="main">
-            {view === "home" && <Home startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
+            {view === "home" && <Home tree={tree} startChat={startChat} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;
