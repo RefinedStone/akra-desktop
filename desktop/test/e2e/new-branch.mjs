@@ -54,7 +54,9 @@ try {
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, async (...args) => {
       const summary = await read(...args);
-      return { ...summary, repository: "sample/app", ...(summary.branch === "dev" ? { landing: true } : {}) };
+      const merged = globalThis.mergedHead && summary.headOid === globalThis.mergedHead;
+      return { ...summary, repository: "sample/app", ...(summary.branch === "dev" ? { landing: true } : merged ? { returnTo: "dev", hasUnpushedCommits: null,
+        pullRequest: { number: 7, title: "Two", url: "https://github.com/sample/app/pull/7", state: "MERGED", isDraft: false, baseBranch: "dev", headOid: globalThis.mergedHead, checks: "SUCCESS" } } : {}) };
     });
   });
   const page = await app.firstWindow();
@@ -113,6 +115,18 @@ try {
   await step("push");
   assert.deepEqual([branch(), git(repository, "rev-parse", "HEAD"), git(repository, "rev-parse", "dev")], ["feat/two", mine, git(repository, "rev-parse", "origin/dev")]);
   console.log("PASS unpushed commits move too, and the old branch goes back to its remote");
+
+  // GitHub 에서 병합됐다. 터미널 없이 새 dev 로 돌아간다.
+  git(repository, "push", "-q", "origin", "feat/two:dev");
+  git(repository, "update-ref", "refs/remotes/origin/dev", "dev");
+  await app.evaluate((_electron, head) => { globalThis.mergedHead = head; }, mine);
+  await refreshReview(page);
+  await delivery.getByRole("button", { name: "최신 dev 브랜치로 돌아가기", exact: true }).click();
+  await page.getByText("폴더를 최신 dev 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
+  await delivery.waitFor({ state: "detached" });
+  assert.deepEqual([branch(), git(repository, "rev-parse", "HEAD")], ["dev", mine]);
+  await app.evaluate(() => { globalThis.mergedHead = null; });
+  console.log("PASS a merged branch is left for the newest base");
 
   // 브랜치가 없으면 커밋할 수 없다. 터미널로 보내지 않고 여기서 만든다.
   git(repository, "switch", "-q", "--detach", "dev");

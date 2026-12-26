@@ -72,6 +72,7 @@ export const IPC_CHANNELS = {
   gitFetchedAt: "akra:git-fetched-at",
   gitFastForward: "akra:git-fast-forward",
   gitNewBranch: "akra:git-new-branch",
+  gitReturnToBase: "akra:git-return-to-base",
   gitOperator: "akra:git-operator",
   gitCreatePullRequest: "akra:git-create-pull-request",
   terminalOpen: "akra:terminal-open",
@@ -467,6 +468,15 @@ export interface NewBranch {
 /** `restored` 는 떠난 브랜치를 원격의 자리로 되돌렸다는 뜻이다. `warning` 은 옮긴 뒤에 실패한 hook 의 말이다. */
 export type NewBranchResult = { ok: true; restored: boolean; warning?: string } | { ok: false; message: string };
 
+/** 병합된 브랜치를 떠나 `base` 로 간다. `from` 과 `headOid` 는 화면이 보여 준 상태이다. */
+export interface ReturnToBase {
+  from: string;
+  headOid: string;
+  base: string;
+}
+/** `updated` 가 false 이면 이 PC 의 `base` 에 원격에 없는 커밋이 있어서 새 커밋을 받지 않았다. */
+export type ReturnToBaseResult = { ok: true; updated: boolean; warning?: string } | { ok: false; message: string };
+
 export type GitBranchSummary =
   | {
       ok: true;
@@ -476,6 +486,8 @@ export type GitBranchSummary =
       remoteBranch: string | null;
       /** 이 저장소의 PR 을 받는 브랜치이다. 일은 새 브랜치에서 한다. */
       landing?: true;
+      /** PR 이 병합된 이 브랜치를 떠나 갈 브랜치이다. 원본 폴더에서만, 그 브랜치를 다른 폴더가 쓰지 않을 때 있다. */
+      returnTo?: string;
       /** 커밋 목록과 별도로 읽은 브랜치 끝과 미푸시 여부다. */
       headOid?: string;
       hasUnpushedCommits?: boolean | null;
@@ -621,6 +633,8 @@ export interface AkraBridge {
   gitFastForward(cwd: string, target: FastForwardTarget): Promise<GitActionResult>;
   /** 커밋하지 않은 변경과 push 전 커밋을 새 브랜치로 옮긴다. 파일은 바뀌지 않는다. */
   gitNewBranch(cwd: string, target: NewBranch): Promise<NewBranchResult>;
+  /** PR 이 병합된 브랜치를 떠나 `origin` 에서 새로 가져온 기준 브랜치로 간다. 병합된 브랜치는 지우지 않는다. */
+  gitReturnToBase(cwd: string, target: ReturnToBase): Promise<ReturnToBaseResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult>;

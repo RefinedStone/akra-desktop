@@ -3,9 +3,9 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join, resolve } from "node:path";
-import type { FastForwardTarget, GitActionResult, GitPublishResult, NewBranch, NewBranchResult, PullRequestDraft } from "../shared/bridge";
+import type { FastForwardTarget, GitActionResult, GitPublishResult, NewBranch, NewBranchResult, PullRequestDraft, ReturnToBaseResult, ReturnToBase } from "../shared/bridge";
 import { clearPullRequestCache, parseGitHubRemote, tracksPushTarget } from "./gitBranch";
-import { failureMessage, requireDirectory, runGit } from "./gitStatus";
+import { branchFolder, failureMessage, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, GhTimeoutError, runGh, runGhWrite } from "./githubService";
 
 const PUSH_TIMEOUT_MS = 120_000;
@@ -52,6 +52,23 @@ async function gitLine(cwd: string, ...args: string[]): Promise<string | null> {
   return output.code === 0 ? output.stdout.trim() : null;
 }
 
+const MOVED = "그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.";
+
+async function isAt(cwd: string, branch: unknown, headOid: unknown): Promise<boolean> {
+  return (await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD")) === branch && typeof headOid === "string" && (await gitLine(cwd, "rev-parse", "HEAD")) === headOid;
+}
+
+/** `git switch` 로 `branch` 의 `headOid` 에 간다. 옮긴 뒤에 실패한 `post-checkout` hook 의 말은 `warning` 이다. */
+async function switchTo(cwd: string, args: string[], branch: string, headOid: string, options: Parameters<typeof runGit>[3] = {}): Promise<{ ok: true; warning?: string } | { ok: false; message: string }> {
+  const output = await runGit(cwd, ["switch", "--quiet", ...args], 1 << 16, options);
+  const failure = output.code !== 0 || output.timedOut ? failureMessage(output, "git switch 가 실패했습니다.") : null;
+  // hook 이 실패해도 브랜치는 바뀌어 있고, hook 이 다른 브랜치로 갈 수도 있다. 끝난 코드가 아니라 저장소를 본다.
+  if ((await gitLine(cwd, "symbolic-ref", "-q", "HEAD")) !== `refs/heads/${branch}` || (await gitLine(cwd, "rev-parse", "HEAD")) !== headOid) {
+    return refuse(failure ?? `${branch} 브랜치로 간 뒤에 다른 곳으로 옮겨졌습니다. 새로 읽은 목록을 확인하십시오.`);
+  }
+  return failure === null ? { ok: true } : { ok: true, warning: failure };
+}
+
 /** `origin` 의 새 커밋을 가져온다. `origin` 의 원격 추적 브랜치만 바꾼다. 끝난 뒤의 저장소 정리는 다음 git 명령에 맡긴다. */
 export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
   const cwd = await requireDirectory(cwdInput);
@@ -70,9 +87,7 @@ export async function fastForward(cwdInput: unknown, targetInput: unknown): Prom
   const { branch, headOid, tip } = (targetInput ?? {}) as Partial<FastForwardTarget>;
   if (typeof tip !== "string" || !/^[0-9a-f]{40,64}$/.test(tip)) return refuse("받을 커밋이 올바르지 않습니다.");
   // 에이전트나 터미널이 그 사이에 브랜치를 바꿨을 수 있다. 화면이 센 커밋만 받는다.
-  if ((await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD")) !== branch || (await gitLine(cwd, "rev-parse", "HEAD")) !== headOid) {
-    return refuse("그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
-  }
+  if (!(await isAt(cwd, branch, headOid))) return refuse(MOVED);
   // 파일을 쓰므로 LFS 같은 사용자의 설정을 그대로 쓴다. 저절로 stash 하면 충돌이 남을 수 있다.
   const output = await runGit(cwd, ["merge", "--ff-only", "--no-squash", "--no-autostash", "--quiet", tip], 1 << 16, {
     userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH },
@@ -94,23 +109,41 @@ export async function moveToNewBranch(cwdInput: unknown, targetInput: unknown): 
   if (typeof name !== "string" || name.startsWith("-") || (await git("check-ref-format", `refs/heads/${name}`)) === null) {
     return refuse("브랜치 이름으로 쓸 수 없습니다. 빈칸과 ~ ^ : ? * [ \\ 는 쓰지 못합니다.");
   }
-  if (typeof headOid !== "string" || (await git("symbolic-ref", "-q", "--short", "HEAD")) !== from || (await git("rev-parse", "HEAD")) !== headOid) {
-    return refuse("그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
-  }
+  if (typeof headOid !== "string" || !(await isAt(cwd, from, headOid))) return refuse(MOVED);
   for (const [place, ref] of [["이 저장소", `refs/heads/${name}`], ["origin", `refs/remotes/origin/${name}`]]) {
     if ((await git("rev-parse", "--verify", "-q", ref!)) !== null) return refuse(`${place}에 ${name} 브랜치가 이미 있습니다.`);
   }
   // 그 사이에 터미널이 브랜치를 바꿨어도 새 브랜치는 화면이 보여 준 커밋을 갖는다.
-  const output = await runGit(cwd, ["switch", "--quiet", "--no-track", "-c", name, headOid], 4096);
-  const failure = output.code !== 0 || output.timedOut ? failureMessage(output, "브랜치를 만들지 못했습니다.") : null;
-  // 옮긴 뒤에 도는 `post-checkout` hook 이 실패할 수 있고, hook 이 다른 브랜치로 갈 수도 있다. 끝난 코드가 아니라 저장소를 본다.
-  if ((await git("symbolic-ref", "-q", "HEAD")) !== `refs/heads/${name}` || (await git("rev-parse", "HEAD")) !== headOid) {
-    return refuse(failure ?? `${name} 브랜치를 만든 뒤에 다른 곳으로 옮겨졌습니다. 새로 읽은 목록을 확인하십시오.`);
-  }
-  const warning = failure === null ? {} : { warning: failure };
+  const switched = await switchTo(cwd, ["--no-track", "-c", name, headOid], name, headOid);
+  if (!switched.ok) return switched;
   const tip = restore === true && from && (await tracksPushTarget(git)) ? await git("rev-parse", "--verify", "-q", `refs/remotes/origin/${from}`) : null;
-  if (!tip || tip === headOid || (await git("merge-base", "--is-ancestor", tip, headOid)) === null) return { ok: true, restored: false, ...warning };
-  return { ok: true, ...warning, restored: (await git("update-ref", "-m", `akra: moved to ${name}`, `refs/heads/${from}`, tip, headOid)) !== null };
+  if (!tip || tip === headOid || (await git("merge-base", "--is-ancestor", tip, headOid)) === null) return { ...switched, restored: false };
+  return { ...switched, restored: (await git("update-ref", "-m", `akra: moved to ${name}`, `refs/heads/${from}`, tip, headOid)) !== null };
+}
+
+/** PR 이 병합된 브랜치를 떠나 `origin` 의 새 `base` 로 간다. 병합된 브랜치는 지우지 않는다. */
+export async function returnToBase(cwdInput: unknown, targetInput: unknown): Promise<ReturnToBaseResult> {
+  const cwd = await requireDirectory(cwdInput);
+  const git = (...args: string[]) => gitLine(cwd, ...args);
+  const { from, headOid, base } = (targetInput ?? {}) as Partial<ReturnToBase>;
+  if (typeof base !== "string" || (await git("check-ref-format", "--branch", base)) !== base) return refuse("브랜치 이름이 올바르지 않습니다.");
+  if (!from || !(await isAt(cwd, from, headOid))) return refuse(MOVED);
+  const fetched = await fetchOrigin(cwd);
+  if (!fetched.ok) return fetched;
+  // 가져오는 데 몇 분이 걸릴 수 있다. 그 사이에 에이전트나 터미널이 일을 시작했으면 떠나지 않는다.
+  if (!(await isAt(cwd, from, headOid))) return refuse(MOVED);
+  if ((await git("status", "--porcelain", "--untracked-files=no")) !== "") return refuse("커밋하지 않은 변경이 있어서 브랜치를 떠나지 않았습니다.");
+  const folder = await branchFolder(cwd, base);
+  if (folder) return refuse(`${base} 브랜치는 ${folder} 에서 쓰고 있습니다.`);
+  const tip = await git("rev-parse", "--verify", "-q", `refs/remotes/origin/${base}`);
+  if (!tip) return refuse(`origin 에 ${base} 브랜치가 없습니다.`);
+  const local = await git("rev-parse", "--verify", "-q", `refs/heads/${base}`);
+  // 이 PC 의 `base` 에만 있는 커밋은 버리지 않는다. 그때에는 있는 그대로 간다.
+  const updated = local === null || (await git("merge-base", "--is-ancestor", local, tip)) !== null;
+  // 옛 `base` 를 거치지 않고 한 번에 간다. 바뀌지 않은 파일을 다시 쓰지 않는다.
+  const args = local === null ? ["-c", base, "--track", `origin/${base}`] : updated ? ["--no-track", "-C", base, tip] : [base];
+  const switched = await switchTo(cwd, args, base, updated ? tip : local, { userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH } });
+  return switched.ok ? { ...switched, updated } : switched;
 }
 
 /** `FETCH_HEAD` 가 적는 주소이다. git 은 사용자 이름과 암호, 끝의 `/` 와 `.git` 을 뺀다. */

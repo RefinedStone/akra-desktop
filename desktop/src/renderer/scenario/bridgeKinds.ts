@@ -80,6 +80,7 @@ export const BRIDGE_KINDS = {
   gitFetchedAt: "call",
   gitFastForward: "call",
   gitNewBranch: "call",
+  gitReturnToBase: "call",
   gitOperator: "call",
   gitCreatePullRequest: "call",
   remote: { open: "notify", close: "notify", send: "notify", onMessage: "subscribe", onConnectionState: "subscribe" },
