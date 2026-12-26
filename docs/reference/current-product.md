@@ -1239,7 +1239,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   It shows 5 files and folds the others. Files outside the work folder come last, under the folder that they share, and
   open like a file link. "변경 검토" opens the "변경" panel on the work folder, or on the Git repository or worktree of the
   outside files. When a conversation changed another repository, the panel has one button for each folder, and the "변경"
-  button in the top bar names the folder. "커밋할 터미널 열기" opens a terminal in that folder; it shows an open one
+  button in the top bar names the folder. "충돌을 정리할 터미널 열기" opens a terminal in that folder; it shows an open one
   again only when nobody typed in it. The kernel, line comments, the verification step, and the offer to archive after
   a merge stay with the work folder of the conversation.
   A table that is wider than the conversation scrolls in its own box, and a long path breaks anywhere, so neither moves
@@ -2022,8 +2022,11 @@ The Gateway records the external documents that a thread mentions, without a mod
   Below the files is the commit form (`desktop/src/renderer/conversation/CommitForm.tsx`). Its button names the number of
   staged files, and one more button stages every change or takes that back; new folders with more than 200 files and
   nested repositories stay out. Main commits only when the branch, HEAD, and staged content are still the ones on the screen. It runs
-  the hooks of the repository with the user's own Git settings and shows what a hook said when it refuses (`desktop/src/main/gitCommit.ts`). With a conflict or without a
-  branch the form is hidden and the next step opens a terminal.
+  the hooks of the repository with the user's own Git settings and shows what a hook said when it refuses (`desktop/src/main/gitCommit.ts`). With a conflict
+  the form is hidden, the next step is "충돌", and it opens a terminal.
+  On the branch that receives the PRs of a GitHub repository, and on a commit without a branch, the step "브랜치" comes before "커밋". Its form moves
+  the changes and the unpushed commits to a new branch, and puts the old branch back at its `origin` commit when that commit is an ancestor
+  (`desktop/src/renderer/conversation/NewBranch.tsx`, `moveToNewBranch` in `desktop/src/main/gitPublish.ts`). A clean branch of this kind shows no delivery steps.
   Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
   the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the

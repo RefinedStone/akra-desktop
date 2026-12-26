@@ -71,6 +71,7 @@ export const IPC_CHANNELS = {
   gitFetch: "akra:git-fetch",
   gitFetchedAt: "akra:git-fetched-at",
   gitFastForward: "akra:git-fast-forward",
+  gitNewBranch: "akra:git-new-branch",
   gitOperator: "akra:git-operator",
   gitCreatePullRequest: "akra:git-create-pull-request",
   terminalOpen: "akra:terminal-open",
@@ -454,6 +455,16 @@ export interface FastForwardTarget {
   tip: string;
 }
 
+/** 새 브랜치로 옮긴다. `from` 과 `headOid` 는 화면이 보여 준 상태이다. 실행할 때 그대로가 아니면 거절한다. */
+export interface NewBranch {
+  name: string;
+  /** 브랜치 없이 커밋을 보고 있으면 null 이다. */
+  from: string | null;
+  headOid: string;
+}
+/** `restored` 는 떠난 브랜치를 원격의 자리로 되돌렸다는 뜻이다. */
+export type NewBranchResult = { ok: true; restored: boolean } | { ok: false; message: string };
+
 export type GitBranchSummary =
   | {
       ok: true;
@@ -461,6 +472,8 @@ export type GitBranchSummary =
       branch: string | null;
       /** 이 브랜치를 push 한 원격 브랜치이다 (예: `origin/feat/x`). 없으면 null 이다. */
       remoteBranch: string | null;
+      /** 이 저장소의 PR 을 받는 브랜치이다. 일은 새 브랜치에서 한다. */
+      landing?: true;
       /** 커밋 목록과 별도로 읽은 브랜치 끝과 미푸시 여부다. */
       headOid?: string;
       hasUnpushedCommits?: boolean | null;
@@ -604,6 +617,8 @@ export interface AkraBridge {
   gitFetchedAt(cwd: string): Promise<number | "unknown" | null>;
   /** 이미 가져온 원격 브랜치의 새 커밋을 받는다. 갈라졌거나 커밋하지 않은 변경과 겹치면 거절한다. */
   gitFastForward(cwd: string, target: FastForwardTarget): Promise<GitActionResult>;
+  /** 커밋하지 않은 변경과 push 전 커밋을 새 브랜치로 옮긴다. 파일은 바뀌지 않는다. */
+  gitNewBranch(cwd: string, target: NewBranch): Promise<NewBranchResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult>;

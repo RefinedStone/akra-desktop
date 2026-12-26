@@ -200,8 +200,10 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const unfetched = pullRequest?.state === "OPEN" && pullRequest.headOid !== undefined && !(await existing(pullRequest.headOid));
   const remoteAhead: RemoteAhead | null = !(await tracksPushTarget(git)) ? null : unfetched ? { kind: "unfetched" } : branch && remoteBranch && headOid ? await readRemoteAhead(branch, headOid, git) : null;
 
-  const usual = !localOnly && repository && branch && !pullRequest && !pullRequestError && !createdFrom
+  const usual = !localOnly && repository && branch && pullRequest?.state !== "OPEN" && !pullRequestError
     ? await readUsualBase(repository, run).catch(() => null) : null;
+  // PR 이 열린 브랜치는 보내는 쪽이다 (`dev` 를 `main` 으로 올리는 PR). PR 을 쓴 적이 없는 저장소에서는 바로 push 하는 것이 보통이다.
+  const landing = usual !== null && (usual === branch || fallbacks[0] === `origin/${branch}`);
 
   let base: string | null = null;
   for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom,
@@ -215,7 +217,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? new Set(unpushedResult.stdout.split(/\r?\n/).filter(Boolean)) : null;
   const remoteHasUnpushed = unpushed === null ? null : unpushed.size > 0;
   const shared = { ok: true as const, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
-    ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
+    ...(landing ? { landing } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
   if (!base || !headOid) {
     return { ...shared, base, hasUnpushedCommits: remoteHasUnpushed, commits: [], truncated: false };
   }

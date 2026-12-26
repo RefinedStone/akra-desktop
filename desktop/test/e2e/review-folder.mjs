@@ -117,40 +117,52 @@ try {
   assert.equal(await page.evaluate(() => globalThis.lostReview), 0, "staging does not change what was read");
   console.log("PASS a file of that worktree is opened and marked there, and staging keeps the mark");
 
-  // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 브랜치가 없으면 터미널에서 정리한다.
+  // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 합치다가 충돌했으면 터미널에서 정리한다.
   const refresh = async () => { await panel.getByTestId("review-view-menu").click(); await page.getByTestId("review-refresh").click(); };
   const form = panel.getByTestId("commit-form"), message = form.getByLabel("커밋 메시지");
   await panel.getByRole("button", { name: "커밋 메시지로 이동" }).click();
   assert.equal(await message.evaluate((field) => document.activeElement === field), true);
   git(fix, "checkout", "-q", "--detach");
   await refresh();
-  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).waitFor();
+  await panel.getByTestId("new-branch").waitFor();
   assert.equal(await form.count(), 0, "a commit without a branch is easily lost");
+  git(fix, "checkout", "-q", "fix-total");
+  const blob = git(fix, "rev-parse", "HEAD:src/total.ts").toString().trim();
+  execFileSync("git", ["update-index", "--index-info"], { cwd: fix, windowsHide: true,
+    input: [`0 ${"0".repeat(40)}\tsrc/total.ts`, ...[1, 2, 3].map((stage) => `100644 ${blob} ${stage}\tsrc/total.ts`), ""].join("\n") });
+  await refresh();
+  await panel.getByTestId("delivery-progress").locator('[aria-current="step"]').getByText("충돌", { exact: true }).waitFor();
+  assert.equal(await form.count() + await panel.getByTestId("new-branch").count(), 0, "a conflict is solved first");
 
   // 대화의 폴더에서 연 터미널이 있어도, 이 폴더의 터미널에서 커밋한다.
   const tab = () => page.locator(".terminal-tab.selected").innerText();
   await page.getByTestId("terminal-toggle").click();
   await page.getByTestId("terminal-tab").filter({ hasText: "1: shop" }).waitFor();
-  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await panel.getByRole("button", { name: "충돌을 정리할 터미널 열기" }).click();
   await page.getByTestId("terminal-tab").filter({ hasText: "2: fix-total" }).waitFor();
   assert.match(await tab(), /fix-total/);
   await page.getByTestId("terminal-tab").first().click();
   await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("shop"));
-  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await panel.getByRole("button", { name: "충돌을 정리할 터미널 열기" }).click();
   await page.waitForFunction(() => document.querySelector(".terminal-tab.selected")?.textContent.includes("fix-total"));
   assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix], "an unused terminal of this folder is shown again");
   // 입력한 터미널은 다른 폴더로 옮겼을 수 있다.
   await page.waitForFunction(() => document.activeElement?.closest("[data-testid=terminal-view]"));
   await page.keyboard.type("cd ..");
-  await panel.getByRole("button", { name: "커밋할 터미널 열기" }).click();
+  await panel.getByRole("button", { name: "충돌을 정리할 터미널 열기" }).click();
   await page.getByTestId("terminal-tab").filter({ hasText: "3: fix-total" }).waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.terminals), [shop, fix, fix], "a used terminal is not trusted");
   await page.getByTestId("terminal-toggle").click();
   await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
-  git(fix, "checkout", "-q", "fix-total");
+  git(fix, "add", "src/total.ts");
   await refresh();
+  await panel.getByRole("button", { name: "충돌을 정리할 터미널 열기" }).waitFor({ state: "detached" });
   await branch("fix-total");
-  console.log("PASS the commit button opens a terminal in the folder of the panel");
+  // 충돌한 동안에는 본 내용을 확인할 수 없어서 표시가 지워졌다.
+  await panel.getByText("검토 0/1", { exact: true }).waitFor();
+  await file("src/total.ts").getByTestId("git-file-reviewed").click();
+  await panel.getByText("검토 1/1", { exact: true }).waitFor();
+  console.log("PASS a conflict comes first and opens a terminal in the folder of the panel");
 
   // 답의 파일은 대화의 작업 폴더에서 열린다.
   await card.getByRole("button", { name: "변경 패널에서 README.md 열기" }).click();

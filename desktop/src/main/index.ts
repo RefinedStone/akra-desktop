@@ -52,7 +52,7 @@ import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { commitStaged, stageAll } from "./gitCommit";
-import { executePullRequest, executePush, fastForward, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "./gitPublish";
+import { executePullRequest, executePush, fastForward, moveToNewBranch, fetchOrigin, planPullRequest, planPush, readFetchedAt } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
@@ -855,6 +855,7 @@ ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
 ipcMain.handle(IPC_CHANNELS.gitFetch, (_event, cwd: unknown) => fetchOrigin(cwd));
 ipcMain.handle(IPC_CHANNELS.gitFetchedAt, (_event, cwd: unknown) => readFetchedAt(cwd));
 ipcMain.handle(IPC_CHANNELS.gitFastForward, (_event, cwd: unknown, target: unknown) => fastForward(cwd, target));
+ipcMain.handle(IPC_CHANNELS.gitNewBranch, (_event, cwd: unknown, target: unknown) => moveToNewBranch(cwd, target));
 ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, draft: unknown) => {
   const planned = await planPullRequest(cwd, draft);
   if (!planned.ok) return planned;
