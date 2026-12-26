@@ -140,6 +140,30 @@ try {
   await panel.getByLabel("커밋 메시지").waitFor();
   assert.equal(branch(), "feat/three");
   console.log("PASS a commit without a branch gets one in the panel");
+
+  // 새 스레드 화면은 고른 폴더의 지금 상태를 말한다. 대화를 열지 않고 정리할 수 있다.
+  await page.getByTestId("review-toggle").click();
+  await panel.waitFor({ state: "detached" });
+  await page.getByTestId("new-folder-thread").click();
+  const state = page.getByTestId("home-folder-state");
+  await state.getByText("feat/three · 바뀐 파일 1개", { exact: true }).waitFor();
+  await state.click();
+  await panel.getByTestId("git-file-reviewed").waitFor();
+  assert.equal(await panel.getByTestId("review-folders").count(), 0, "the folders of the last conversation are not shown here");
+  if (process.env.SHOT_HOME) await shot(process.env.SHOT_HOME);
+  // 고른 줄은 새 스레드의 초안으로 간다. 화면에 없는 마지막 대화의 초안이 아니다.
+  await panel.locator('[data-git-path="shared.txt"] summary').first().click();
+  await panel.locator('[data-additions] [data-column-number="1"]').click();
+  await panel.getByTestId("diff-quote").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="home"] [data-testid="composer-input"]')?.value.includes("shared.txt"));
+  await panel.getByLabel("커밋 메시지").fill("three");
+  await panel.getByRole("button", { name: /모두 스테이지/ }).click();
+  await panel.getByRole("button", { name: /^스테이지한 1개 커밋$/ }).click();
+  await state.getByText("feat/three", { exact: true }).waitFor();
+  assert.equal(git(repository, "log", "-1", "--format=%s"), "three");
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await state.waitFor({ state: "detached" });
+  console.log("PASS the start screen names the state of the folder and opens its changes");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();

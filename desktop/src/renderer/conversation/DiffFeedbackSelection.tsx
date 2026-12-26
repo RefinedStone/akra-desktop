@@ -4,7 +4,7 @@ import type { GitDiffSnapshot } from "../../shared/bridge";
 import type { GitDiffSide } from "../../shared/gitDiffContext";
 import { setFileList, useUiStore } from "../session/uiStore";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
-import { useLocalStore } from "../session/localConversation";
+import { useShownFolder } from "../session/localConversation";
 import { addToDraft, focusComposer } from "./addToDraft";
 import { appendCode } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
@@ -33,7 +33,7 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
   const threadView = useUiStore(s => s.view === "thread");
   const writable = useDesktopStore(s => s.connection?.phase === "connected" && !s.writerElsewhere &&
     s.openThreadId !== null && s.openThreadId === s.transcript?.threadId && openThreadCwd(s) === cwd);
-  const own = useLocalStore()(s => s.transcript?.cwd ?? null);
+  const own = useShownFolder();
   const excerptLines = () => coordinates.flatMap(row => {
     const line = selection.side === "old" ? row.oldLine : row.newLine;
     if (row.hunk || line === null || line < selection.startLine || line > selection.endLine) return [];
