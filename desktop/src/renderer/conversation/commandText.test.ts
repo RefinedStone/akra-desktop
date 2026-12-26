@@ -81,7 +81,7 @@ describe("commandTitle", () => {
     for (const script of ["rg -n 'a;b|c' src", "cd x; rg foo | Select-Object -First 80", "git -C 'a b' grep foo", "npm test; & 'C:\\x\\y.exe'\nrg.exe foo src | Sort-Object | select -First 5", "npm test || rg foo", "Get-Process akra -ErrorAction SilentlyContinue | Select-Object Id, Path"]) {
       expect([script, foundNothing(script, "src/failed.ts:3: const error = 1")]).toEqual([script, true]);
     }
-    for (const script of ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "node x.js && rg foo", "npm test\nnode x.js && rg foo | Select-Object -First 5", "rg foo | head -n invalid", "rg foo | sort", "rg foo | Out-File x", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""]) {
+    for (const script of ["npm test", "npm test | rg passed", "rg foo; exit 1", "rg foo | ForEach-Object { npm test }", "rg foo | python x.py", "node x.js && rg foo", "rg foo && node x.js", "npm test\nnode x.js && rg foo | Select-Object -First 5", "rg foo | head -n invalid", "rg foo | sort", "rg foo | Out-File x", "Get-Process akra", "Remove-Item x -ErrorAction SilentlyContinue", "echo 'rg foo'", ""]) {
       expect([script, foundNothing(script, "")]).toEqual([script, false]);
     }
     for (const output of ["rg: nope: No such file or directory (os error 2)", "rg.exe : regex parse error", "Tests  2 failed | 3 passed", "fatal: not a git repository", "Select-Object: A parameter cannot be found"]) expect([output, foundNothing("rg foo", output)]).toEqual([output, false]);
