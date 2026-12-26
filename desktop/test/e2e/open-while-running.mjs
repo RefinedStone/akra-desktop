@@ -113,6 +113,8 @@ try {
   assert.ok((await place(output)).left <= 2, "the last lines are on the screen when the command ends");
   console.log("PASS the output of a running command follows its end");
 
+  assert.equal(await card("echo good").count(), 0, "a group that ended keeps only what failed or was opened");
+  await page.getByTestId("item-activity").first().locator(".activity-summary").click();
   for (const [name, side] of [["broken", "left"], ["good", "top"]]) {
     await card(`echo ${name}`).getByRole("button").first().click();
     const box = card(`echo ${name}`).locator(".step-output:not(.step-command)");

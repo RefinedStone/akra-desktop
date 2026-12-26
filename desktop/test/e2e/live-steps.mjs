@@ -1,0 +1,84 @@
+// 화면 시험: 진행 중인 턴의 단계 묶음은 단계 사이에도 접히지 않고 최근 단계를 보인다. 지난 묶음에는 실패한 단계와 사람이 펼친 단계만 남는다.
+// 턴을 보내지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-live-steps-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const command = (id, status = "completed") => ({ type: "commandExecution", id, command: `check ${id}`, cwd: "/work", processId: null, source: "agent", status,
+  commandActions: [{ type: "unknown", command: `check ${id}` }], aggregatedOutput: status === "inProgress" ? null : `output of ${id}`, exitCode: status === "inProgress" ? null : status === "failed" ? 1 : 0, durationMs: status === "inProgress" ? null : 400 });
+const turn = { id: "turn-1", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [
+  { type: "userMessage", id: "ask", content: [{ type: "text", text: "시험을 돌려 줘", text_elements: [] }] }, command("1"), command("2", "failed")] };
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method) {
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, status: { type: "active", activeFlags: [] }, turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+const send = (kind, item) => gateway.sendAppServerNotification(`item/${kind}`, { threadId: listed.id, turnId: "turn-1", ...(kind === "started" ? { startedAtMs: 1 } : { completedAtMs: 2 }), item });
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10_000);
+  await page.getByTestId("thread-entry").first().click({ timeout: 30_000 });
+  const group = page.getByTestId("item-activity").first();
+  const summary = group.locator(".activity-summary");
+  const rows = () => group.locator(".step-line code").allTextContents();
+  const said = (count) => summary.filter({ hasText: `명령 ${count}개 실행` }).waitFor();
+  await said(2);
+  assert.deepEqual(await rows(), ["check 1", "check 2"]);
+
+  const seen = [];
+  for (let id = 3; id <= 7; id += 1) {
+    send("started", command(String(id), "inProgress"));
+    await said(id);
+    await group.locator('[data-status="running"]').waitFor();
+    seen.push((await rows()).length);
+    send("completed", command(String(id)));
+    await group.locator('[data-status="running"]').waitFor({ state: "detached" });
+    seen.push((await rows()).length);
+  }
+  assert.deepEqual(seen, [3, 3, 3, 3, 4, 4, 4, 4, 4, 4], "the group keeps its height between two steps");
+  assert.deepEqual(await rows(), ["check 2", "check 5", "check 6", "check 7"], "the failed step stays beside the last three");
+  console.log("PASS a running group does not close between two steps");
+
+  await group.getByText("check 5").click();
+  await group.getByText("output of 5").waitFor();
+  for (const id of ["8", "9"]) { send("started", command(id, "inProgress")); send("completed", command(id)); }
+  await said(9);
+  assert.deepEqual(await rows(), ["check 2", "check 5", "check 7", "check 8", "check 9"], "an opened step stays");
+  await group.getByText("output of 5").waitFor();
+
+  send("started", { type: "agentMessage", id: "say", text: "", phase: "commentary" });
+  gateway.sendAppServerNotification("item/agentMessage/delta", { threadId: listed.id, turnId: "turn-1", itemId: "say", delta: "다음은 문서를 봅니다." });
+  await page.getByText("다음은 문서를 봅니다.").waitFor();
+  assert.deepEqual(await rows(), ["check 2", "check 5"], "a group that ended keeps the failed step and the opened step");
+  await group.getByText("output of 5").waitFor();
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) {
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    await writeFile(join(process.env.AKRA_QA_SCREENSHOT_DIR, "live-steps.png"), Buffer.from(png, "base64"));
+  }
+  await summary.click();
+  assert.equal((await rows()).length, 9);
+  await summary.click();
+  assert.deepEqual(await rows(), ["check 2"], "a group that the person closed keeps only the failed step");
+  console.log("PASS a group that ended shows what failed, and all steps on demand");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}
