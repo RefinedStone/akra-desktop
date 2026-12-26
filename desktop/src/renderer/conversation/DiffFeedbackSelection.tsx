@@ -18,7 +18,7 @@ type Range = { readonly side: GitDiffSide; readonly startLine: number; readonly 
 type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readonly target: DraftTarget;
   readonly turnId: string | null; readonly diffExcerpt: string };
 // Only the open editor is transient. Committed feedback uses the existing scoped file draft.
-const useEditor = create<{ readonly offer: Offer | null }>(() => ({ offer: null }));
+const useEditor = create<{ readonly offer: Offer | null; readonly feedback: string }>(() => ({ offer: null, feedback: "" }));
 
 export function useFeedbackOpen() {
   const offer = useEditor(state => state.offer);
@@ -43,7 +43,9 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates }: {
     const target = currentFileTarget(), state = useDesktopStore.getState();
     if (!target || target.worktree !== cwd || state.writerElsewhere) return;
     const diffExcerpt = excerptLines().join("\n");
-    useEditor.setState({ offer: { snapshot, range: selection, target, diffExcerpt, turnId: state.transcript?.turns.at(-1)?.id ?? null } });
+    // 줄을 다시 고르는 동안 쓰던 글은 남긴다. 다른 대화에서 쓰던 글은 옮기지 않는다.
+    useEditor.setState(({ offer, feedback }) => ({ feedback: offer && targetKey(offer.target) === targetKey(target) ? feedback : "",
+      offer: { snapshot, range: selection, target, diffExcerpt, turnId: state.transcript?.turns.at(-1)?.id ?? null } }));
   };
   const content = snapshot.contents?.[selection.side];
   const valid = content?.status === "complete" && selection.startLine >= 1 && selection.endLine <= content.lineCount &&
@@ -90,18 +92,19 @@ function FeedbackForm({ offer, request, disabled }: {
   readonly offer: Offer; readonly request: ManifestRequest; readonly disabled: boolean;
 }) {
   const [item, setItem] = useState<FileAttachment | null>(null);
-  const [feedback, setFeedback] = useState("");
+  const feedback = useEditor((state) => state.feedback);
+  const setFeedback = (feedback: string) => useEditor.setState({ feedback });
   const [error, setError] = useState("");
   const addArmed = useArmedAction("diff-feedback/add");
   const key = targetKey(offer.target);
   useEffect(() => {
     let active = true;
-    setItem(null); setError(""); setFeedback("");
+    setItem(null); setError("");
     void readQuote(offer, request).then(value => { if (active) setItem(value); },
       (cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
   }, [offer, request]);
-  const close = () => useEditor.setState({ offer: null });
+  const close = () => useEditor.setState({ offer: null, feedback: "" });
   const add = () => {
     const live = currentFileTarget();
     if (!item || !live || targetKey(live) !== key || disabled || useEditor.getState().offer !== offer) return;

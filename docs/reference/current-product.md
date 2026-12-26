@@ -1240,6 +1240,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cancel. The content of a long command or file change scrolls inside its card. The title and the answer
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
+  An unsent answer of a form and an unsent line comment ("AI에게 피드백") stay in the memory of the window while the user looks at another thread; a secret answer does not stay.
 - The change panel lists each file of a new folder with its added lines, and each file counts in the review steps. A new folder
   with more than 200 files, and another Git repository in the folder, stay one row. Ignored files are not shown.
 - A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line

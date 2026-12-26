@@ -134,8 +134,15 @@ const cases = [
     name: "user input",
     method: "item/tool/requestUserInput",
     params: { isBlocking: true, autoResolutionMs: null, questions: [{ id: "q1", header: "Branch", question: "Which branch?", isOther: true, isSecret: false, options: [{ label: "main", description: "default" }] }] },
-    answer: async (card) => {
+    answer: async (card, page) => {
+      // 답을 정하려고 다른 화면에 다녀온다.
+      await card.getByLabel("직접 입력").check();
+      await card.getByTestId("user-input-text").fill("release/1.2");
+      await lookElsewhere(card, page);
+      check("a written answer stays while the user looks elsewhere", await card.getByTestId("user-input-text").inputValue() === "release/1.2");
       await card.getByLabel("main").check();
+      await lookElsewhere(card, page);
+      check("a chosen answer stays too", await card.getByLabel("main").isChecked() && await card.getByTestId("user-input-text").count() === 0);
       await card.getByTestId("user-input-submit").click();
     },
     expected: { answers: { q1: { answers: ["main"] } } },
@@ -144,8 +151,9 @@ const cases = [
     name: "MCP elicitation",
     method: "mcpServer/elicitation/request",
     params: { serverName: "notion", mode: "form", _meta: null, message: "Pick a page", requestedSchema: { type: "object", properties: { page: { type: "string", title: "Page", enum: ["a", "b"] }, count: { type: "integer", title: "Count" } }, required: ["page"] } },
-    answer: async (card) => {
+    answer: async (card, page) => {
       await card.locator("label", { hasText: "Page" }).locator("select").selectOption({ label: "b" });
+      await lookElsewhere(card, page);
       await card.locator("label", { hasText: "Count" }).locator("input").fill("3");
       await card.getByTestId("elicitation-accept").click();
     },
@@ -279,6 +287,13 @@ const cases = [
     }),
   },
 ];
+
+async function lookElsewhere(card, page) {
+  await page.getByTestId("new-thread").first().click();
+  await card.waitFor({ state: "detached" });
+  await page.getByTestId("thread-entry").first().click();
+  await card.waitFor();
+}
 
 const folder = mkdtempSync(join(tmpdir(), "akra-e2e-server-requests-"));
 try {
