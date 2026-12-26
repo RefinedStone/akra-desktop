@@ -73,6 +73,16 @@ try {
   await page.getByTestId("git-graph-panel").waitFor();
   await focused(composer, "running a command");
   assert.equal(await composer.inputValue(), "");
+  // 패널을 최대화해도, 명령 창이 떠 있어도 키 하나로 입력창에 온다.
+  await page.getByTestId("right-panel").getByRole("button", { name: /최대화/ }).click();
+  await composer.waitFor({ state: "hidden" });
+  await page.keyboard.press("ControlOrMeta+l");
+  await focused(composer, "the key for the composer");
+  await page.keyboard.press("ControlOrMeta+k");
+  await focused(palette, "opening the palette over a panel");
+  await page.keyboard.press("ControlOrMeta+l");
+  await focused(composer, "the key for the composer in the palette");
+  await page.getByTestId("palette").waitFor({ state: "detached" });
   await page.getByTestId("right-panel").getByRole("button", { name: /닫기/ }).first().click();
   await page.getByTestId("right-panel").waitFor({ state: "detached" });
   await focused(composer, "closing the panel that the palette opened");
