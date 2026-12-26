@@ -7,6 +7,7 @@ import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
 import { commandScript, commandTitle } from "./commandText";
 import { parseFileMessage } from "./fileAttachment";
+import { HEARTBEAT_LABEL, heartbeatRequest, withoutHeartbeat } from "./heartbeat";
 import { viewingLabel } from "./viewingLabel";
 
 const STEP_TYPES = ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "sleep", "subAgentActivity", "functionCallOutput"] as const;
@@ -139,10 +140,10 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).at(-1) || path;
 }
 
-/** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)만 바꾼다. 찾기도 이 글을 본다. */
+/** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)와 예약된 턴의 태그만 바꾼다. 찾기도 이 글을 본다. */
 export function shownAgentText(text: string): string {
   const done = /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text);
-  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : text;
+  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : withoutHeartbeat(text);
 }
 
 /** Claude 의 `AskUserQuestion` 이다. 결과는 `"물음"="답", "물음"="답". …` 인 글 하나이다. 답에도 따옴표가 있을 수 있어서 아는 물음으로 나눈다. */
@@ -166,12 +167,15 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   for (const item of items) {
     const last = blocks.at(-1);
     const asked = askedQuestions(item);
+    const scheduled = heartbeatRequest(item);
     if (!isUnverifiedChatgptTool(item) && viewFromItem(item)) {
       blocks.push({ type: "view", id: item.id, item: item as Extract<ThreadItem, { type: "mcpToolCall" }> });
     } else if (!isUnverifiedChatgptTool(item) && isAskItem(item)) {
       blocks.push({ type: "ask", id: item.id, item });
     } else if (asked) {
       blocks.push({ type: "asked", id: item.id, item: item as ClaudeToolItem, ...asked });
+    } else if (scheduled) {
+      blocks.push({ type: "user", id: item.id, text: scheduled, attachments: [{ label: HEARTBEAT_LABEL }] });
     } else if (isStep(item)) {
       if (last?.type === "activity") {
         last.steps.push(item);
@@ -199,7 +203,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
 export function answerText(items: readonly ThreadItem[]): string {
   const written = items.filter((item) => item.type === "agentMessage");
   const answers = written.filter((item) => item.phase !== "commentary");
-  return (answers.length > 0 ? answers : written).map((item) => item.text).join("\n\n");
+  return (answers.length > 0 ? answers : written).map((item) => shownAgentText(item.text)).join("\n\n");
 }
 
 /** 답에 이르는 과정이다: 이어진 도구 호출과 생각, 그 사이에 쓴 글이다. */

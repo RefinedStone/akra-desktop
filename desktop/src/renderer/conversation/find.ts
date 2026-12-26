@@ -1,6 +1,7 @@
 // 대화 안 찾기이다 (plan 26 R1). 긴 대화는 보이는 턴만 그리므로, 화면이 아니라 대화 기록에서 찾는다.
 import { shownBlocks } from "./answerMarkdown";
 import type { TurnView } from "./transcript";
+import { HEARTBEAT_LABEL, heartbeatRequest } from "./heartbeat";
 import { shownAgentText, userAttachments, userText } from "./turnBlocks";
 
 type Item = TurnView["items"][number];
@@ -16,12 +17,17 @@ export const shownAnswer = (markdown: string): string => shownBlocks(markdown).m
 /** 아이템은 바뀌면 새 객체이다. 답을 한 번만 해석한다. */
 const known = new WeakMap<Item, string>();
 
+function heartbeatText(item: Item): string {
+  const request = heartbeatRequest(item);
+  return request ? `${oneLine(request)}\n${HEARTBEAT_LABEL}`.toLowerCase() : "";
+}
+
 function itemText(item: Item): string {
   const before = known.get(item);
   if (before !== undefined) return before;
   const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text))
     : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])]
-      .map((part) => oneLine(part).toLowerCase()).join("\n") : "";
+      .map((part) => oneLine(part).toLowerCase()).join("\n") : heartbeatText(item);
   known.set(item, text);
   return text;
 }

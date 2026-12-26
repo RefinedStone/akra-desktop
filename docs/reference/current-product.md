@@ -1288,6 +1288,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   While a turn runs, its last group of steps shows the last three steps, and it stays open between two steps. A group shows all its
   steps after a click on its line or in the detailed view; until then it shows only steps that run, that failed, or that the person opened or
   focused.
+  A turn that a Codex schedule (heartbeat) started has no message from a person. It shows the saved request with the label "예약된 부탁" and the
+  answer without the tags of the schedule.
   A command step starts with the work: it leaves out shell setup, names for folders, imports, and helper functions, names the program
   and the first line of a script that the command hands over, and shortens long absolute paths. Opened, it shows the whole command.
   A tool step names what it worked on: a file, a pull request number, a command, or a title from the arguments of the call. The other

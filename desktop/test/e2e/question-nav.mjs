@@ -24,7 +24,11 @@ const turn = (number) => ({
 const newestFirst = Array.from({ length: 24 }, (_, index) => turn(24 - index));
 /** 한 줄의 답이다. 둘이 한 화면에 들어가서 스크롤이 없다. */
 const brief = (number) => ({ ...turn(number), items: [turn(number).items[0], { type: "agentMessage", id: `a-${number}`, phase: "final_answer", text: `짧은 답 ${number}` }] });
-const threads = { long: newestFirst, single: [turn(1)], brief: [brief(1)] };
+/** 예약으로 시작한 턴이다. 사람의 글이 없다. */
+const scheduled = { ...turn(2), items: [
+  { type: "functionCallOutput", id: "s", name: "automation_run", namespace: "agent", output: "<heartbeat>\n<automation_id>check-1</automation_id>\n<instructions>\n배포를 확인하세요.\n</instructions>\n</heartbeat>" },
+  { type: "agentMessage", id: "s-a", phase: "final_answer", text: "<heartbeat>\n<automation_id>check-1</automation_id>\n<decision>NOTIFY</decision>\n<message>**배포**가 끝났습니다.</message>\n</heartbeat>" }] };
+const threads = { long: newestFirst, single: [turn(1)], brief: [brief(1)], timer: [scheduled, turn(1)] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index })), nextCursor: null, backwardsCursor: null } };
@@ -53,6 +57,16 @@ try {
     const asked = [...document.querySelectorAll(".user-message")].find((message) => message.innerText.startsWith(`${text}\n`))?.getBoundingClientRect();
     return asked && asked.top >= view.top && asked.top < view.top + 20;
   }, `질문 ${number}`);
+
+  await open("timer");
+  const auto = page.locator('[data-turn-id="turn-2"]');
+  assert.equal((await auto.getByTestId("item-user").innerText()).split("\n").filter(Boolean).slice(0, 2).join(" | "), "예약된 부탁 | 배포를 확인하세요.");
+  assert.equal(await auto.getByTestId("item-agent").locator(".markdown").innerText(), "배포가 끝났습니다.");
+  assert.equal(await auto.getByTestId("item-activity").count(), 0);
+  await list.click();
+  await page.getByTestId("question").filter({ hasText: "배포를 확인하세요." }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS a turn that a schedule started shows its request and a plain answer");
 
   await open("single");
   await page.getByText("답 1 줄 31", { exact: true }).waitFor();

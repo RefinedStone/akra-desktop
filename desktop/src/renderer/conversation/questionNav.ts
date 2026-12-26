@@ -1,4 +1,5 @@
 // 대화의 질문 목록과, 지금 읽는 답의 질문이다 (plan 59). 화면은 `QuestionBar.tsx` 이다.
+import { heartbeatRequest } from "./heartbeat";
 import type { TurnView } from "./transcript";
 import { turnInput } from "./turnEnding";
 
@@ -10,11 +11,12 @@ export interface Question {
   readonly askedAt: number | null;
 }
 
-/** 턴마다 사람이 처음 쓴 글의 첫 줄이다. 사람의 글 없이 시작한 턴은 넣지 않는다. */
+/** 턴마다 사람이 처음 쓴 글이나 예약된 부탁의 첫 줄이다. 둘 다 없는 턴은 넣지 않는다. */
 export function questionsOf(turns: readonly TurnView[]): Question[] {
   return turns.flatMap((turn, index) => {
-    if (!turn.items.some(({ type }) => type === "userMessage")) return [];
-    const text = turnInput(turn).split("\n").find((line) => line.trim())?.trim();
+    const scheduled = turn.items.map(heartbeatRequest).find((request) => request !== null);
+    if (!scheduled && !turn.items.some(({ type }) => type === "userMessage")) return [];
+    const text = (turnInput(turn) || scheduled || "").split("\n").find((line) => line.trim())?.trim();
     return [{ index, text: text ?? "글 없이 보낸 첨부", askedAt: turn.startedAt }];
   });
 }
