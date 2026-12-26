@@ -52,6 +52,7 @@ try {
     let behind = false;
     let withoutChecks = false;
     let offline = false;
+    let edited = false;
     let finishSummary;
     let holdSummary = false;
     let offlineReads = 0;
@@ -71,6 +72,7 @@ try {
       finish() { finishRead(); finishRead = undefined; },
       replacePr() { prNumber = 13; head = "c".repeat(40); },
       setConflict(value, onlyRemote = false) { conflict = value; behind = onlyRemote; },
+      setEdited(value) { edited = value; },
       holdNextSummary() { holdSummary = true; },
       summaryHeld() { return !!finishSummary; },
       finishSummary() { finishSummary(); finishSummary = undefined; },
@@ -108,7 +110,7 @@ try {
         { url: url + "#issuecomment-3", author: "deep-reviewer", location: null, text: "### Deep review\n\n<sub>Badge</sub> `<sub>code</sub>`\n\n<div>Block <b>point</b></div>\n\n" + "- **P2** a long point of the review\n".repeat(60) },
       ], truncated: false, resolved: 2 };
     });
-    ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: [], truncated: false }));
+    ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: edited ? [{ path: "from-editor.txt", originalPath: null, status: " M", untracked: false, directory: false, added: 1, removed: 0 }] : [], truncated: false }));
     ipcMain.handle("akra:git-branch-summary", () => {
       const summary = branchSummary();
       if (!holdSummary) return summary;
@@ -312,6 +314,13 @@ try {
     reads = await app.evaluate(() => globalThis.handoffFixture.setOffline(true));
   }
   assert.equal(await pr.getByText("CI 진행 중").count(), 1);
+  // 그동안 편집기에서 바꾼 파일은 보인다.
+  const editedFile = page.getByTestId("working-tree").getByText("from-editor.txt", { exact: true });
+  await app.evaluate(() => globalThis.handoffFixture.setEdited(true));
+  await editedFile.waitFor();
+  assert.equal(await pr.getByText("CI 진행 중").count(), 1, "a changed file list must not drop the PR");
+  await app.evaluate(() => globalThis.handoffFixture.setEdited(false));
+  await editedFile.waitFor({ state: "detached" });
   await app.evaluate(() => globalThis.handoffFixture.setOffline(false));
   await setChecks("SUCCESS");
   await pr.getByText("CI 통과").waitFor();
