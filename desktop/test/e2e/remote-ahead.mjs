@@ -79,7 +79,7 @@ try {
   await push.click();
   const notice = page.locator(".toast").filter({ hasText: "push 실패: origin 의 feat/x 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다." });
   await notice.waitFor();
-  await page.waitForTimeout(3_500);
+  await page.waitForTimeout(7_500); // 보고 있었으면 6.5초 뒤에 사라진다.
   assert.equal(await notice.count(), 1, "a failure stays while the user works in another window");
   await notice.getByRole("button", { name: "알림 닫기" }).click();
   await notice.waitFor({ state: "detached" });
