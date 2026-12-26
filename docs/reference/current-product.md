@@ -2031,7 +2031,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
-  The file list and open diffs stay as they are, unless the branch, its last commit, or the changed files are different. A failed read keeps what is shown. During a
+  The file list and open diffs stay as they are, unless the branch, its last commit, or the changed files are different. When the PR cannot be read, the panel keeps the last PR and says so. During a
   turn the panel waits for the end of the turn. A PR that GitHub can merge and that has no check two minutes after its last update has no CI step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the
   conflict for the draft, and the GitHub panel hands such a PR to a new thread.

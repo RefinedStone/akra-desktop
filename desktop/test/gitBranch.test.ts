@@ -131,6 +131,13 @@ describe("branch summary in a real repository", () => {
     expect(calls).toHaveLength(1);
     await readBranchSummary(root, true, run);
     expect(calls).toHaveLength(2);
+
+    // gh 가 실패하면 마지막 PR 과 그 기준을 쓴다. git 의 상태는 새것이다.
+    git("update-ref", "refs/remotes/origin/feat/x", "HEAD");
+    const offline = await readBranchSummary(root, true, async () => { throw new Error("offline"); });
+    git("update-ref", "refs/remotes/origin/feat/x", "HEAD~1");
+    expect(offline).toMatchObject({ ok: true, base: "origin/release", hasUnpushedCommits: false, commits: [{ subject: "feat: local only", pushed: true }],
+      pullRequest: { number: 7, checks: "FAILURE" }, pullRequestError: "offline" });
   });
 
   it("reads local Git history without running gh for a configured GitHub remote", async () => {
