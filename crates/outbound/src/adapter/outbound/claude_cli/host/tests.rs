@@ -1133,7 +1133,7 @@ async fn a_search_finds_what_was_said_and_not_what_a_tool_wrote() {
     };
     let said = [
         user_line("u1", None, "cli", "terminal"),
-        answer_line("a1", "u1", "cli", "The \"Needle\"\nis here"),
+        answer_line("a1", "u1", "cli", "The \"Needle\"\nis here, ÜBER"),
         output("r1"),
     ];
     host.write_record(SESSION, &said);
@@ -1156,9 +1156,10 @@ async fn a_search_finds_what_was_said_and_not_what_a_tool_wrote() {
     };
     let hit = (
         json!(format!("claude-{SESSION}")),
-        json!("The \"Needle\" is here"),
+        json!("The \"Needle\" is here, ÜBER"),
     );
     assert_eq!(search(&mut client, "needle").await, Some(vec![hit.clone()]));
+    assert_eq!(search(&mut client, "über").await, Some(vec![hit.clone()]));
     assert_eq!(search(&mut client, "\"NEEDLE\"").await, Some(vec![hit]));
     assert_eq!(search(&mut client, "TERMINAL").await.unwrap().len(), 2);
     assert_eq!(search(&mut client, "nothing").await, Some(Vec::new()));

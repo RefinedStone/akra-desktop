@@ -19,7 +19,7 @@ pub(super) struct Search {
 impl Search {
     /// 빈 글은 모든 줄에 있으므로 찾지 않는다.
     pub(super) fn new(params: &Value, threads: Vec<(Value, PathBuf)>) -> Option<Self> {
-        let term = one_line(params["searchTerm"].as_str()?).to_ascii_lowercase();
+        let term = folded(&one_line(params["searchTerm"].as_str()?));
         let limit = params["limit"].as_u64().unwrap_or(20).min(MAX_RESULTS);
         (!term.is_empty()).then_some(Self {
             term,
@@ -51,11 +51,19 @@ fn last_said(path: &Path, term: &str) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     let escaped = Value::from(term).to_string();
     let raw = &escaped[1..escaped.len() - 1];
+    let cased = |letter: char| !letter.is_ascii() && letter.is_lowercase();
+    let cased = term.chars().any(cased);
     // shortcut: 되돌린(rewind) 가지의 글도 찾는다. 가지를 가리려면 파일을 모두 해석해야 한다.
     bytes.rsplit(|byte| *byte == b'\n').find_map(|line| {
         let line = std::str::from_utf8(line).ok()?;
         // 해석은 글이 있는 줄만 한다. 대부분의 줄은 도구의 출력이고 길다.
-        if !line.to_ascii_lowercase().contains(raw) {
+        // ASCII 밖의 대문자는 찾는 글에 그런 글자가 있을 때만 바꾼다. 한글에는 필요 없고 느리다.
+        let lowered = if cased {
+            folded(line)
+        } else {
+            line.to_ascii_lowercase()
+        };
+        if !lowered.contains(raw) {
             return None;
         }
         let line: Value = serde_json::from_str(line).ok()?;
@@ -67,23 +75,25 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 소문자로 바꾼다. 글자마다 하나로 바꾸어 글자 수를 지킨다. 그래야 찾은 자리가 원문의 자리이다.
+fn folded(text: &str) -> String {
+    text.chars()
+        .map(|letter| letter.to_lowercase().next().unwrap_or(letter))
+        .collect()
+}
+
 /// Codex 의 `thread/search` 와 같은 모양이다: 앞뒤를 잘랐으면 "..." 을 붙인다.
 fn snippet(text: &str, term: &str) -> Option<String> {
     let text = one_line(text);
-    let at = text.to_ascii_lowercase().find(term)?;
-    let start = text[..at]
-        .char_indices()
-        .rev()
-        .take(BEFORE_CHARS)
-        .last()
-        .map_or(at, |(index, _)| index);
-    let end = text[at..]
-        .char_indices()
-        .nth(term.chars().count() + AFTER_CHARS)
-        .map_or(text.len(), |(index, _)| at + index);
+    let lowered = folded(&text);
+    let at = lowered[..lowered.find(term)?].chars().count();
+    let letters: Vec<char> = text.chars().collect();
+    let start = at.saturating_sub(BEFORE_CHARS);
+    let end = letters.len().min(at + term.chars().count() + AFTER_CHARS);
     let before = if start > 0 { "... " } else { "" };
-    let after = if end < text.len() { " ..." } else { "" };
-    Some(format!("{before}{}{after}", &text[start..end]))
+    let after = if end < letters.len() { " ..." } else { "" };
+    let shown: String = letters[start..end].iter().collect();
+    Some(format!("{before}{shown}{after}"))
 }
 
 #[cfg(test)]
@@ -100,5 +110,7 @@ mod tests {
         let expected = format!("... {}Needle{} ...", "가".repeat(30), "나".repeat(120));
         assert_eq!(snippet(&long, "needle").unwrap(), expected);
         assert_eq!(snippet("nothing", "needle"), None);
+        // "İ" 는 소문자에서 바이트 수가 바뀐다. 자리는 원문의 것이다.
+        assert_eq!(snippet("İİ Ein CAFÉ", "café").unwrap(), "İİ Ein CAFÉ");
     }
 }
