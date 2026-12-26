@@ -18,7 +18,7 @@ export function useLastRead<T>(key: string | null, read: () => Promise<T>) {
     if (key === null) return;
     const number = latest.current = ++started;
     setReading(true);
-    read().then((value) => {
+    void read().then((value) => {
       const last = kept.get(key);
       if (number > (last?.read ?? 0)) kept.set(key, { value, read: number, top: last?.top ?? 0 });
       return null;
