@@ -165,7 +165,7 @@ try {
     await remote.getByTestId("saved-view-remove").click();
     await remote.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await saved.count(), 1);
-    await page.getByTestId("toast-undo").click();
+    await page.getByTestId("toast-action").click();
     await remote.waitFor({ timeout: 5_000 });
     await remote.getByTestId("saved-view-remove").click();
     await remote.waitFor({ state: "detached", timeout: 5_000 });

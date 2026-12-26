@@ -25,6 +25,7 @@ export type CommandId =
   | "saved-views"
   | "docs"
   | "skills"
+  | "new-features"
   | "theme"
   | "settings"
   | "new-window"
@@ -82,12 +83,13 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "saved-views", title: "저장한 보기 패널", paletteIcon: "grid", words: "필터 filter" },
   { id: "docs", title: "문서 패널", paletteIcon: "book", words: "markdown 계획 plan" },
   { id: "skills", title: "설치된 스킬 패널 (출처, 업데이트)", paletteIcon: "stack", words: "skill" },
+  { id: "new-features", title: "새 기능 (최근 30일)", paletteIcon: "sparkle", words: "업데이트 바뀐 점 what's new changelog" },
   { id: "theme", title: "밝은 화면 / 어두운 화면", paletteIcon: "sun", words: "테마 다크 모드 dark light" },
 ];
 
 /** 팔레트에 보이는 명령의 순서이다. 이전 팔레트와 같은 순서이다. */
 export const PALETTE_ORDER: readonly CommandId[] = [
-  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "theme", "settings",
+  "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "new-features", "theme", "settings",
 ];
 
 /** 팔레트와 입력창의 / 명령이 같이 쓰는 찾기이다. `needle` 은 소문자이다. */

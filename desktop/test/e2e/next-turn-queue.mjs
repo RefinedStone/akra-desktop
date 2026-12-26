@@ -83,7 +83,7 @@ try {
   if (await page.getByTestId("attachment-remove").count() !== 0) throw new Error("the image moves from the draft to the reservation");
   await queued.getByRole("button", { name: "삭제", exact: true }).nth(1).click();
   // 잘못 지운 예약은 글과 자리가 그대로 돌아온다.
-  await page.getByTestId("toast-undo").click();
+  await page.getByTestId("toast-action").click();
   await queued.getByText("다음 턴 예약 3").waitFor();
   if (await queued.locator(".queued-input-text").nth(1).getAttribute("title") !== "삭제할 예약\n둘째 줄") throw new Error("the undone reservation lost its text or place");
   await queued.getByRole("button", { name: "삭제", exact: true }).nth(1).click();

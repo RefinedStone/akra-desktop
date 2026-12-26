@@ -3640,6 +3640,23 @@ p.fleet-unknown,
   color: var(--text-2);
 }
 
+.new-features > :not(header) {
+  margin: var(--space-3) var(--space-4);
+}
+
+.new-features h3 {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.new-features ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .terminal-dock {
   flex: none;
   height: 210px;

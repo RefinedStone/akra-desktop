@@ -231,6 +231,31 @@ try {
   await page.getByTestId("thread-menu").waitFor({ state: "detached" });
   await focused(composer, "clicking elsewhere");
   console.log("PASS the panel and the terminal give the focus back, and a click elsewhere keeps its focus");
+
+  // 새 기능 목록은 명령 창에서 연다. 처음 쓰는 사람에게는 알리지 않는다.
+  const newFeatures = page.getByTestId("new-features");
+  assert.equal(await page.getByTestId("toast-action").count(), 0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await palette.fill("새 기능");
+  await page.keyboard.press("Enter");
+  await newFeatures.waitFor();
+  const ids = await newFeatures.locator("[data-feature-id]").evaluateAll((all) => all.map((row) => row.dataset.featureId));
+  const fresh = newFeatures.locator("section").filter({ hasText: "지난번 빌드 뒤로" }).locator("li");
+  assert.equal(await fresh.count(), 0);
+  await page.keyboard.press("Escape");
+  await focused(composer, "closing the new features");
+  // 기록이 얕은 곳에서 만든 빌드에는 목록이 짧다.
+  if (ids.length > 2) {
+    await page.evaluate((id) => localStorage.setItem("akra.seenFeature", id), ids[2]);
+    await page.reload();
+    await page.locator(".toast").filter({ hasText: "새 기능 2개가 들어왔습니다." }).getByRole("button", { name: "보기" }).click();
+    await newFeatures.waitFor();
+    assert.deepEqual(await fresh.evaluateAll((all) => all.map((row) => row.dataset.featureId)), ids.slice(0, 2));
+    await page.reload();
+    await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
+    assert.equal(await page.getByTestId("toast-action").count(), 0, "the same features are announced once");
+  }
+  console.log("PASS a build with newer features says so once and lists them first");
 } finally {
   await app?.close();
   await gateway.close();

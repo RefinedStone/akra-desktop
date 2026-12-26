@@ -127,7 +127,7 @@ try {
       const order = await cards.locator(".file-attachment-name").allInnerTexts();
       await page.getByTitle("알림 닫기").last().click();
       await cards.filter({ hasText: newPath }).getByRole("button", { name: "첨부 삭제" }).click();
-      await page.getByTestId("toast-undo").last().click();
+      await page.getByTestId("toast-action").last().click();
       await cards.filter({ hasText: newPath }).waitFor();
       assert.deepEqual(await cards.locator(".file-attachment-name").allInnerTexts(), order);
       assert.equal(await cards.filter({ hasText: newPath }).getByLabel("피드백 수정").inputValue(), "check replacement");

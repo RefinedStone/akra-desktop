@@ -91,6 +91,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     work: () => togglePanel("work"),
     docs: () => togglePanel("docs"),
     skills: () => togglePanel("skills"),
+    "new-features": () => useUiStore.setState({ overlay: "new-features" }),
     theme: toggleTheme,
     settings: () => openSettings(),
   };

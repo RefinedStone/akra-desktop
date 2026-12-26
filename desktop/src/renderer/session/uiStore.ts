@@ -18,7 +18,7 @@ export type View = "home" | "thread" | "fleet" | "remote";
 export type Theme = "light" | "dark";
 /** 설정의 묶음이다 (plan 52). */
 export type SettingsGroupId = "screen" | "chat" | "connect" | "notify" | "extensions";
-export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics";
+export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics" | "new-features";
 
 /** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
 export const MOD_KEY = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
@@ -28,8 +28,8 @@ export const EFFORT_KEYS = navigator.userAgent.includes("Mac") ? "⌥, · ⌥." 
 export interface Toast {
   id: number;
   text: string;
-  /** 있으면 "되돌리기" 를 보인다. */
-  undo?: (() => void) | undefined;
+  /** 있으면 단추를 보인다. */
+  action?: { readonly label: string; run(): void } | undefined;
 }
 
 export interface ReviewFolder { readonly threadId: string; readonly folder: string }
@@ -257,8 +257,8 @@ const set = useUiStore.setState;
 
 /** 알아차리는 시간과 한 글자를 읽는 시간이다. 긴 실패 이유도 끝까지 읽을 수 있다. */
 const TOAST_NOTICE_MS = 1500, TOAST_CHARACTER_MS = 90, TOAST_MIN_MS = 2800, TOAST_MAX_MS = 30_000;
-/** 되돌릴 수 있는 알림을 보이는 시간이다. 잘못 지운 것을 알아차리고 누를 만큼 길다. */
-const TOAST_UNDO_MS = 10_000;
+/** 단추가 있는 알림을 보이는 시간이다. 잘못 지운 것을 알아차리고 "되돌리기"를 누를 만큼 길다. */
+const TOAST_ACTION_MS = 10_000;
 const TOAST_TICK_MS = 200;
 /** 자리를 비운 동안 쌓인 알림이 화면을 덮지 않게 한다. */
 const TOASTS_SHOWN = 5;
@@ -268,11 +268,11 @@ export function dismissToast(id: number): void {
   set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
 }
 
-export function toast(text: string, undo?: () => void): void {
+export function toast(text: string, run?: () => void, label = "되돌리기"): void {
   toastCounter += 1;
   const id = toastCounter;
-  set((state) => ({ toasts: [...state.toasts, { id, text, undo }].slice(-TOASTS_SHOWN) }));
-  let left = Math.min(TOAST_MAX_MS, Math.max(undo ? TOAST_UNDO_MS : TOAST_MIN_MS, TOAST_NOTICE_MS + text.length * TOAST_CHARACTER_MS));
+  set((state) => ({ toasts: [...state.toasts, { id, text, action: run && { label, run } }].slice(-TOASTS_SHOWN) }));
+  let left = Math.min(TOAST_MAX_MS, Math.max(run ? TOAST_ACTION_MS : TOAST_MIN_MS, TOAST_NOTICE_MS + text.length * TOAST_CHARACTER_MS));
   // 이 창을 보고 있을 때만 센다. push 는 몇 분이 걸려서, 다른 창에서 일하다가 실패를 놓칠 수 있다.
   const timer = window.setInterval(() => {
     if (document.hasFocus()) left -= TOAST_TICK_MS;
