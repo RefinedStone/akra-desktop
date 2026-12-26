@@ -178,6 +178,10 @@ try {
   const permission = page.getByTestId("next-turn-policy");
   await permission.filter({ hasText: "읽기 전용" }).waitFor();
   await page.getByTestId("attachment-remove").click();
+  await shows([]);
+  await page.getByTestId("toast-undo").click();
+  await shows(["waits.png"]);
+  await page.getByTestId("attachment-remove").click();
   refuseTurn = false;
   console.log("PASS images added while a refusal is on its way are not mixed");
 

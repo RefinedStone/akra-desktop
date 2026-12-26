@@ -34,6 +34,29 @@ describe("window next-turn queue", () => {
     queue.dispose();
   });
 
+  it("puts a removed reservation back at its place and never sends it by itself", async () => {
+    const { queue, pending } = harness();
+    for (const text of ["first", "second", "third"]) queue.enqueue("t1", text, "active");
+    const [first, second] = queue.snapshot("t1").items;
+    queue.remove("t1", second!.id);
+    expect(queue.restore("t1", second!, 1)).toBe(true);
+    expect(queue.snapshot("t1")).toMatchObject({ paused: null, items: [{ text: "first" }, { text: "second" }, { text: "third" }] });
+    // 그사이에 턴이 끝나 다음 예약을 보내는 중이면 그 뒤에 넣는다.
+    queue.remove("t1", first!.id);
+    queue.terminal("t1", "active", "completed");
+    queue.restore("t1", first!, 0);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["second", "first", "third"]);
+    expect(pending.map(({ text }) => text)).toEqual(["second"]);
+    queue.enqueue("t2", "alone", "other");
+    const alone = queue.snapshot("t2").items[0]!;
+    queue.remove("t2", alone.id);
+    queue.terminal("t2", "other", "completed");
+    queue.restore("t2", alone, 0);
+    expect(queue.snapshot("t2").paused).toContain("되돌린 예약");
+    queue.dispose();
+    expect(queue.restore("t1", first!, 0)).toBe(false);
+  });
+
   it("correlates a terminal received before its start response", async () => {
     const { queue, pending } = harness();
     queue.enqueue("t1", "first", null);

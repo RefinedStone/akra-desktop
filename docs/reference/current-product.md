@@ -1797,6 +1797,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
   `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
   A code block has "줄 바꿈" next to "복사".
+  Removing a code feedback, an image, a reservation without files, or a saved view shows "되돌리기" in the notice for ten seconds. It puts the item back at its
+  place. A reservation that comes back after its turn ended waits for "예약 계속".
   Two `Esc` keys within three seconds stop the running turn, from the input or from the conversation. After the first one the stop button says "Esc 한 번 더". An `Esc` that closes a list, the
   find bar, or a dialog does not count.
   While a turn runs, Enter adds the draft to it. "끝나면 보내기" or `Ctrl/⌘+Enter` puts the draft in "다음 턴 예약", which starts

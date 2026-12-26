@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { DiffFeedbackEditor } from "./DiffFeedbackSelection";
 import "./fileAttachments.css";
-import { useUiStore, setFileList } from "../session/uiStore";
+import { useUiStore, setFileList, toast } from "../session/uiStore";
 import type { ManifestRequest } from "./attachmentSource";
 import { fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import type { ManifestLedger } from "./attachmentManifest";
@@ -20,8 +20,8 @@ function LedgerDetails({ label, ledger }: { readonly label: string; readonly led
 }
 
 /** 첨부 하나이다. 접으면 이름만 보인다. 피드백이 있거나 사람이 정할 것이 있으면 펴서 시작한다. */
-function AttachmentCard({ files, index, disabled, change }: {
-  files: readonly FileAttachment[]; index: number; disabled: boolean; change(next: readonly FileAttachment[]): void;
+function AttachmentCard({ files, index, disabled, change, remove }: {
+  files: readonly FileAttachment[]; index: number; disabled: boolean; change(next: readonly FileAttachment[]): void; remove(): void;
 }) {
   const item = files[index]!;
   const feedback = item.sourceKind !== "worktree_file" || item.diffExcerpt !== "";
@@ -37,7 +37,7 @@ function AttachmentCard({ files, index, disabled, change }: {
       <button type="button" className="file-attachment-name" aria-expanded={open} title={open ? "접기" : "자세히 보기"} onClick={() => setOpen(!open)}>
         {name}{!item.included && <small> · 요청에서 제외</small>}<Icon name={open ? "chevronDown" : "chevronRight"} size={11} />
       </button>
-      <button type="button" className="chip-close" title="첨부 삭제" aria-label="첨부 삭제" disabled={disabled} onClick={() => change(files.filter(a => a !== item))}><Icon name="close" size={11} /></button>
+      <button type="button" className="chip-close" title="첨부 삭제" aria-label="첨부 삭제" disabled={disabled} onClick={remove}><Icon name="close" size={11} /></button>
     </div>
     {open && <div className="file-attachment-body">
       {item.staleReason && <p role="alert">{item.staleReason}
@@ -73,10 +73,17 @@ export function FileAttachments({ target, request, disabled, viewing = null }: {
   const change = (next: readonly FileAttachment[]) => {
     try { setFileList(key, next); setError(""); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  const remove = (item: FileAttachment, index: number) => {
+    change(files.filter(a => a !== item));
+    toast(`첨부를 지웠습니다: ${item.filePath}:${item.startLine}`, () => {
+      try { setFileList(key, (useUiStore.getState().fileLists[key] ?? []).toSpliced(index, 0, item)); }
+      catch (e) { toast(`첨부를 되돌리지 못했습니다: ${e instanceof Error ? e.message : String(e)}`); }
+    });
+  };
   // plan 36 §5.3: 첨부 카드의 피드백 수정 칸만 표면이다. 그 첨부의 피드백 글만 바꾸고 초안처럼 이 기기에만 남는다.
   return <section aria-label="파일 첨부" className="file-attachments" data-agent-surface="attachments" data-agent-target={key}>
     <DiffFeedbackEditor target={target} request={request} disabled={disabled} />
-    {files.map((item, index) => <AttachmentCard key={item.attachmentId} files={files} index={index} disabled={disabled} change={change} />)}
+    {files.map((item, index) => <AttachmentCard key={item.attachmentId} files={files} index={index} disabled={disabled} change={change} remove={() => remove(item, index)} />)}
     {files.some(item => item.included) && <details><summary>보낼 정확한 내용 미리보기</summary>
       <pre data-testid="file-message-preview">{fileMessage(draft, files, viewing)}</pre></details>}
     {error && <p role="alert">{error}</p>}
