@@ -566,7 +566,8 @@ export function App() {
   const shownStore = view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore;
   /** 파일이 이 PC 에 있는 대화이다. */
   const shownFiles = view !== "remote" || remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined;
-  const written = useWrittenDocuments(shownStore, shownFiles);
+  const [documentsRefresh, setDocumentsRefresh] = useState(0);
+  const written = useWrittenDocuments(shownStore, shownFiles, documentsRefresh);
   const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd, written).length : 0);
   const overlay = useUiStore((state) => state.overlay);
   useEffect(() => {
@@ -1380,7 +1381,6 @@ export function App() {
     }
   };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
-  const [documentsRefresh, setDocumentsRefresh] = useState(0);
   const readClaudeThread = useCallback(async (threadId: string) => remoteSessions.current.get(CLAUDE_HOST)?.readThread(threadId), []);
   const claudeShown = view === "remote" && remoteHost === CLAUDE_HOST;
   const claudeDocuments = useClaudeDocuments(claudeShown, documentsRefresh, readClaudeThread);

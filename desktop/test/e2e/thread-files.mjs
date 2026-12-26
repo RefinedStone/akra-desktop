@@ -107,6 +107,10 @@ try {
   gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("t5", "요약도 쓰세요", "`9월/summary.md` 를 썼습니다. `9월/none.md` 는 쓰지 않았습니다.") });
   await row("summary.md").waitFor();
   assert.deepEqual((await groups())[0].slice(0, 3), ["문서 (4)", "summary.md | 9월/summary.md", "9월 보고서 | 9월/report.md"]);
+  // 답이 끝난 뒤에 생긴 파일은 "새로 고침" 이 찾는다.
+  await writeFile(join(folder, "9월/none.md"), "# 나중에\n");
+  await page.getByTestId("documents-refresh").click();
+  await row("none.md").waitFor();
   await row("summary.md").click();
   await page.getByTestId("answer-document").getByRole("heading", { name: "9월 요약" }).waitFor();
   console.log("PASS a document that an answer names as code is in the list, when it is on this PC");
