@@ -325,6 +325,7 @@ try {
   });
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
+  check("the window title names the Claude conversation", /^Terminal 0 - .+ - Akra ADE$/.test(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle())));
   check("the recap of Claude is under the answer", (await page.getByTestId("item-recap").innerText()) === "요약 a.txt 를 고쳤습니다. 다음은 시험입니다.");
   if (process.env.SHOT) await shoot("");
   await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
