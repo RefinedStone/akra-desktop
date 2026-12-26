@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { answerMediaUrl, serveAnswerMedia } from "../src/main/answerMedia";
-import { findAnswerFiles, leadsToNetwork, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
+import { findAnswerFiles, leadsToNetwork, openablePath, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
 
 let folder: string;
 beforeAll(async () => {
@@ -45,10 +45,19 @@ it("finds a file by the end of its path only when the repository has one such fi
     expect(await find(join(root, "app"), "src/index.ts", "main.ts", "src\\main.ts", "./main.ts")).toEqual(["app/src/index.ts", "app/src/main.ts", "app/src/main.ts", "app/src/main.ts"].map((path) => join(root, path)));
     expect(await find(root, "index.ts", "web/src/index.ts", "gone.ts", "built.ts", "ain.ts", "app/src", "../main.ts", "/main.ts", "//server/a.ts", "")).toEqual([null, join(root, "web/src/index.ts"), null, null, null, null, null, null, null, null]);
     expect(await find(join(root, "removed"), "main.ts", join(root, "app/src/main.ts"))).toEqual([null, join(root, "app/src/main.ts")]);
+    // 옮긴 파일의 앞 자리는 스테이지할 때까지 목록에 남는다.
+    await rename(join(root, "app/src/main.ts"), join(root, "web/main.ts"));
+    expect(await find(root, "main.ts")).toEqual([join(root, "web/main.ts")]);
     for (const names of ["a.ts", [1], Array(201).fill("a.ts")]) await expect(findAnswerFiles(root, names)).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it.skipIf(process.platform !== "win32")("starts a path on a network folder from that folder", () => {
+  const share = "\\\\wsl.localhost\\Ubuntu\\repo";
+  expect(openablePath(`${share}\\app`, `${share}\\web\\a.ts`)).toBe("..\\web\\a.ts");
+  expect(openablePath("C:\\repo\\app", "C:\\repo\\web\\a.ts")).toBe("C:\\repo\\web\\a.ts");
 });
 
 // Windows 는 심볼릭 링크를 만들 때 권한이 필요하다.

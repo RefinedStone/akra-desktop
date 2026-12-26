@@ -8,14 +8,14 @@ import { AnswerFilesContext, findWrittenFile, writtenFile } from "./answerFile";
 export function AnswerCode({ children }: { children?: ReactNode }) {
   const local = useContext(AnswerFilesContext);
   const written = local && typeof children === "string" ? writtenFile(children) : null;
-  const name = written?.path;
+  const name = written?.path, folder = local?.folder, files = local?.files, moment = local?.moment;
   const [found, setFound] = useState<{ name: string; path: string } | null>(null);
   useEffect(() => {
-    if (!local || !name) return;
+    if (!folder || !files || !name) return;
     let shown = true;
-    void findWrittenFile(local, name).then((path) => { if (shown) setFound(path === null ? null : { name, path }); });
+    void findWrittenFile({ folder, files, moment }, name).then((path) => { if (shown) setFound(path === null ? null : { name, path }); });
     return () => { shown = false; };
-  }, [local, name]);
+  }, [folder, files, moment, name]);
 
   const code = <code>{children}</code>;
   if (!local || !written || found?.name !== name) return code;

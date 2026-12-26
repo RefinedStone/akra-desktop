@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { answerFile, documentText, findWrittenFile, folderOf, fullPath, writtenFile } from "./answerFile";
 
@@ -25,18 +25,16 @@ it("reads a file name written as code, and no other code", () => {
   for (const code of ["npm run test", "src/main/", "Makefile", "1.2.3", "https://example.com/a.ts", "//server/share/a.ts", "\\\\server\\a.ts", "*.ts", "a.ts:0", ""]) expect(writtenFile(code), code).toBeNull();
 });
 
-it("asks for the names of one drawing together, and again for a missing file", async () => {
-  vi.useFakeTimers();
+it("asks for the names of one drawing together, and again when a turn starts or ends", async () => {
   const asked: string[][] = [], there = new Set(["a.ts"]);
   const find = { folder: "/work", files: { find: async (_folder: string, names: string[]) => { asked.push(names); return names.map((name) => there.has(name) ? `/work/${name}` : null); } } };
-  const read = (...names: string[]) => Promise.all(names.map((name) => findWrittenFile(find, name)));
-  expect(await read("a.ts", "b.ts", "a.ts")).toEqual(["/work/a.ts", null, "/work/a.ts"]);
+  const read = (moment: string, ...names: string[]) => Promise.all(names.map((name) => findWrittenFile({ ...find, moment }, name)));
+  expect(await read("t1 inProgress", "a.ts", "b.ts", "a.ts")).toEqual(["/work/a.ts", null, "/work/a.ts"]);
   there.add("b.ts");
-  expect(await read("a.ts", "b.ts")).toEqual(["/work/a.ts", null]);
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(await read("a.ts", "b.ts")).toEqual(["/work/a.ts", "/work/b.ts"]);
-  expect(asked).toEqual([["a.ts", "b.ts"], ["b.ts"]]);
-  vi.useRealTimers();
+  there.delete("a.ts");
+  expect(await read("t1 inProgress", "a.ts", "b.ts")).toEqual(["/work/a.ts", null]);
+  expect(await read("t1 completed", "a.ts", "b.ts")).toEqual([null, "/work/b.ts"]);
+  expect(asked).toEqual([["a.ts", "b.ts"], ["a.ts", "b.ts"]]);
 });
 
 it("starts the links of a document from its folder, also at the root", () => {
