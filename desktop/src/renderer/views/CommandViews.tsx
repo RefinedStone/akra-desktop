@@ -71,6 +71,8 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       document.querySelector<HTMLInputElement>("[data-find-input]")?.select();
     },
     composer: () => {
+      // 현황판에는 입력창이 없다.
+      if (!document.querySelector('[data-testid="composer-input"]')) return;
       useUiStore.setState({ panelMaximized: false, overlay: null });
       focusComposer();
     },
