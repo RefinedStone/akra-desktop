@@ -304,10 +304,10 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
     if (open) next.add(path); else next.delete(path);
     return next;
   });
-  const toggleReviewed = (path: string, content: string | null) => {
+  const toggleReviewed = (path: string, content: string | null, read: number) => {
     const marking = !review.reviewed.has(path);
     if (marking && !content) { toast("지금 내용을 읽지 못해서 본 것으로 표시하지 않았습니다."); return; }
-    review.toggle(path, content);
+    review.toggle(path, content, read);
     if (!marking) return;
     // 본 파일은 접는다. 목록에서 빠지면 그 자리의 다음 파일로 간다.
     const index = navigable.findIndex((file) => file.path === path);
@@ -358,7 +358,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
       {visible.map((file) => <div key={file.untracked + ":" + file.path} data-git-path={file.path}>
         <ChangedFile cwd={cwd} file={file} revision={revision} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
           open={opened.has(file.path)} source={source} wrap={view.wrap} reviewed={review.reviewed.has(file.path)}
-          onToggleReviewed={content => toggleReviewed(file.path, content)}
+          onToggleReviewed={(content, read) => toggleReviewed(file.path, content, read)}
           onOpenChange={(open) => { if (open) setSelected(file.path); setOpen(file.path, open); }} />
       </div>)}
     </div>

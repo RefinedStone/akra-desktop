@@ -9,7 +9,8 @@ export function reviewedContent(diff: GitFileDiff): string | null {
   if (!snapshot) return null;
   const { old, new: next } = snapshot.contents ?? {};
   if (old?.status !== "complete" || next?.status !== "complete") return snapshot.snapshotId;
-  // 지운 파일과 비운 파일은 원문이 같다. 실행 권한만 바꾼 것도 그렇다. diff 의 머리로 구별한다.
-  const modes = diff.kind === "gitDiff" ? diff.text.match(/^(?:deleted file|old|new) mode \d+$/gm) : null;
+  // 지운 파일과 비운 파일은 원문이 같다. 실행 권한만 바꾼 것도 그렇다. diff 의 머리로 구별한다. 새 파일의 보통 모드는 뺀다:
+  // 스테이지하기 전에는 머리가 없다.
+  const modes = diff.kind === "gitDiff" ? diff.text.match(/^(?:(?:deleted file|old|new) mode \d+|new file mode (?!100644$)\d+)$/gm) : null;
   return JSON.stringify([snapshot.originalPath, old.hash, next.hash, modes]);
 }
