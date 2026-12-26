@@ -833,13 +833,30 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
 
   // 답의 그림은 글보다 늦게 온다. 맨 아래를 보고 있었으면 커진 만큼 따라간다. 접힌 것을 편 때는 `followBottom` 이 꺼져 있다.
   const totalSize = virtualizer.getTotalSize();
-  useLayoutEffect(() => {
+  const stayAtBottom = () => {
     const last = turns.at(-1);
     if (last?.status !== "completed" || !followBottom.current) answerFirst.current = false;
     if (!last || !followBottom.current) return;
     if (answerFirst.current) revealAnswer();
     else virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-  }, [totalSize]);
+  };
+  useLayoutEffect(stayAtBottom, [totalSize]);
+  // 여러 줄을 쓰거나 터미널을 열면 대화의 자리가 아래에서부터 줄어든다. 맨 아래를 보고 있었으면 답의 끝이 가려지지 않게 따라간다.
+  const stay = useRef(stayAtBottom);
+  stay.current = stayAtBottom;
+  const ready = transcript !== null;
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    let height = box.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (box.clientHeight === height) return;
+      height = box.clientHeight;
+      stay.current();
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [ready]);
 
   const goToMatch = (position: number, startHit = 0) => {
     if (matches.length === 0) return;
