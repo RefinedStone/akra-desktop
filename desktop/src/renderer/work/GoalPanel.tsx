@@ -759,7 +759,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
       await changeGoal(session, input);
       return true;
     } catch (cause) {
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
       refreshGoals();
       return false;
     }

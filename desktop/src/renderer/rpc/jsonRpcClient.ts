@@ -23,6 +23,9 @@ export function isDefiniteRejection(error: unknown): error is JsonRpcError {
   return error instanceof JsonRpcError && [-32700, -32600, -32601, -32602].includes(error.code);
 }
 
+/** 이 글은 화면에 그대로 나올 수 있다. 괄호 안은 문제를 찾을 때 쓴다. */
+const NO_ANSWER = "Gateway 와의 연결이 끊겨 답을 받지 못했습니다.", LATE_ANSWER = "Gateway 가 제때 답하지 않았습니다.";
+
 interface PendingRequest {
   method: string;
   resolve(value: unknown): void;
@@ -80,16 +83,16 @@ export class JsonRpcClient {
       const cancel = (reason: string) => {
         if (!this.pending.delete(id)) return;
         cleanup();
-        reject(new Error(method + ": " + reason));
+        reject(new Error(reason));
       };
-      const abort = () => cancel("cancelled");
+      const abort = () => cancel(method + ": cancelled");
       this.pending.set(id, {
         method,
         resolve: value => { cleanup(); resolve(value as T); },
         reject: error => { cleanup(); reject(error); },
       });
       if (bounded) {
-        timer = setTimeout(() => cancel("timed out"), bounded.timeoutMs);
+        timer = setTimeout(() => cancel(`${LATE_ANSWER} (${method}: timed out)`), bounded.timeoutMs);
         signal?.addEventListener("abort", abort, { once: true });
         if (signal?.aborted) { abort(); return; }
       }
@@ -122,7 +125,7 @@ export class JsonRpcClient {
     const pending = [...this.pending.values()];
     this.pending.clear();
     for (const request of pending) {
-      request.reject(new Error(`${request.method}: ${reason}`));
+      request.reject(new Error(`${NO_ANSWER} (${request.method}: ${reason})`));
     }
   }
 

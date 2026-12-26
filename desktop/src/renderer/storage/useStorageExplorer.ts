@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExtensionCall } from "../extensions/repositoryExtensions";
+import { storageErrorText } from "./storageReasons";
 import { STORAGE_EXTENSION, isActiveJob, type ExtensionJob, type StorageNode, type StoragePage, type StorageSnapshot, type StorageVolume } from "./storageTypes";
 
 export function sameSnapshot(value: { snapshot_id: string; revision: number }, snapshot: StorageSnapshot): boolean {
@@ -60,7 +61,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
         return next;
       });
     } catch (failure) {
-      if (scope.current === life && childRequests.current.get(nodeId) === request && currentSnapshot.current?.id === basis.id && currentSnapshot.current.revision === basis.revision) setError(String(failure));
+      if (scope.current === life && childRequests.current.get(nodeId) === request && currentSnapshot.current?.id === basis.id && currentSnapshot.current.revision === basis.revision) setError(storageErrorText(failure));
     }
   }, [call, acceptPage]);
 
@@ -119,7 +120,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       setSelectedId(selected?.id ?? root.id);
       setExpanded(nextExpanded);
       for (const id of nextExpanded) void loadChildren(id);
-    } catch (failure) { if (scope.current === life && sequence === refreshSequence.current) setError(String(failure)); }
+    } catch (failure) { if (scope.current === life && sequence === refreshSequence.current) setError(storageErrorText(failure)); }
     finally { if (scope.current === life && sequence === refreshSequence.current) setLoading(false); }
   }, [call, enabled, loadChildren]);
 
@@ -139,7 +140,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       await call<ExtensionJob>("scan", { volume_id: volumeId, options: {} }, crypto.randomUUID());
       if (scope.current === life) await refresh();
     } catch (failure) {
-      if (scope.current === life) { setError(`분석 접수 결과를 확인하세요: ${String(failure)}`); await refresh(); }
+      if (scope.current === life) { setError(`분석 접수 결과를 확인하세요: ${storageErrorText(failure)}`); await refresh(); }
     } finally { if (scope.current === life) setBusy(false); }
   };
   const cancel = async () => {
@@ -147,7 +148,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
     if (!job || busy) return;
     setBusy(true); setError("");
     try { await call("cancel", { job_id: job.id }); if (scope.current === life) await refresh(); }
-    catch (failure) { if (scope.current === life) setError(String(failure)); }
+    catch (failure) { if (scope.current === life) setError(storageErrorText(failure)); }
     finally { if (scope.current === life) setBusy(false); }
   };
   const select = (id: string) => { interaction.current++; setSelectedId(id); };

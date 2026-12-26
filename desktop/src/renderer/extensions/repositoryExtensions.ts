@@ -35,9 +35,9 @@ export function useRepositoryExtensions(request: GatewayRequest, subscribe: Chan
         try {
           const items = readCatalog(value);
           setCatalog(previous => ({ kernel, items: reconcileCatalog(previous?.kernel === kernel ? previous.items : [], items), error: "" }));
-        } catch (error) { setCatalog(previous => ({ kernel, items: previous?.kernel === kernel ? previous.items : [], error: String(error) })); }
+        } catch (error) { setCatalog(previous => ({ kernel, items: previous?.kernel === kernel ? previous.items : [], error: error instanceof Error ? error.message : String(error) })); }
       },
-      error => { if (active) setCatalog(previous => ({ kernel, items: previous?.kernel === kernel ? previous.items : [], error: String(error) })); },
+      (error: unknown) => { if (active) setCatalog(previous => ({ kernel, items: previous?.kernel === kernel ? previous.items : [], error: error instanceof Error ? error.message : String(error) })); },
     );
     return () => { active = false; };
   }, [kernel, request, epoch]);

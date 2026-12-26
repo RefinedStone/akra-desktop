@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ExtensionCall } from "../extensions/repositoryExtensions";
+import { storageErrorText } from "./storageReasons";
 
 interface LiveDirectory { id: string; parent_id: string | null; name: string; enumeration_complete: boolean; }
 interface LivePage {
@@ -43,7 +44,7 @@ export function StorageLiveTree({ call, epoch, jobId, rootName }: {
         return next;
       });
     } catch (failure) {
-      if (alive.current && sequence.current.get(nodeId) === request) setError(String(failure));
+      if (alive.current && sequence.current.get(nodeId) === request) setError(storageErrorText(failure));
     }
   }, [call, jobId]);
 
@@ -76,7 +77,7 @@ export function StorageLiveTree({ call, epoch, jobId, rootName }: {
     void load(id);
     setPrioritizing(previous => new Set(previous).add(id));
     void call<{ job_id: string; node_id: string; queued: boolean; queue_length: number }>("prioritize", { job_id: jobId, node_id: id })
-      .catch(failure => { if (alive.current) setError(String(failure)); })
+      .catch(failure => { if (alive.current) setError(storageErrorText(failure)); })
       .finally(() => { if (alive.current) setPrioritizing(previous => { const next = new Set(previous); next.delete(id); return next; }); });
   };
   const focus = (id: string) => { setSelectedId(id); elements.current.get(id)?.focus(); };
