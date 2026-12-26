@@ -23,7 +23,10 @@ export function deliveryProgress(tree: WorkingTree) {
   const pushed = !!summary?.remoteBranch && summary.hasUnpushedCommits === false;
   const checks = sameHead ? pr?.checks : null;
   // 고친 커밋이 이 PC 에 있으면 push 가 다음이다. 충돌한 PR 의 검사는 시작하지 않으므로 CI 보다 먼저 본다.
-  const conflict = sameHead && !dirty && pr?.state === "OPEN" && pr.conflict === true;
+  const conflict = (sameHead || pushed) && !dirty && pr?.state === "OPEN" && pr.conflict === true;
+  // 다른 곳에서 올린 커밋을 먼저 받아야 그 위에서 고친다. 버린 커밋이 섞였으면 받기 단추가 없다.
+  const ahead = summary?.remoteAhead;
+  const receiveFirst = conflict && !sameHead && !!ahead && (ahead.kind === "unfetched" || ahead.dropped === 0);
   const done: Record<DeliveryStepId, boolean> = {
     review: !truncated && reviewed === count,
     commit: !dirty,
@@ -33,7 +36,8 @@ export function deliveryProgress(tree: WorkingTree) {
     merge: merged,
   };
   const ids = Object.keys(LABELS) as DeliveryStepId[];
-  const failed = !merged && checks === "FAILURE";
+  // 충돌하기 전의 검사는 지금 할 일이 아니다. 충돌을 고치는 중에도 그렇다.
+  const failed = !merged && checks === "FAILURE" && !pr?.conflict;
   const nextId = conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);
   const steps = ids.map((id): Step => ({
     id,
@@ -42,7 +46,7 @@ export function deliveryProgress(tree: WorkingTree) {
     state: done[id] ? "done" : id !== nextId ? "todo" : conflict || failed ? "blocked" : "active",
   }));
   return {
-    steps, next: steps.find(step => step.id === nextId), pr, pushAvailable: pushAvailable && !summary?.remoteAhead,
+    steps, next: steps.find(step => step.id === nextId), pr, sameHead, receiveFirst, pushAvailable: pushAvailable && !summary?.remoteAhead,
     prAvailable: Boolean(summary && canCreatePullRequest(summary)),
   };
 }

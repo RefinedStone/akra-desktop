@@ -342,7 +342,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const progress = deliveryProgress(tree);
   const next = progress?.next;
   const unreviewed = files?.find(file => !file.directory && !tree.review.reviewed.has(file.path));
-  const focusPublish = (kind: "commit" | "push" | "pr") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
+  const focusPublish = (kind: "commit" | "push" | "pr" | "receive") => section.current?.querySelector<HTMLElement>(`[data-delivery-action="${kind}"]`)?.focus();
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
   const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
@@ -358,7 +358,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("push")}>push 버튼으로 이동</button>;
   } else if (next?.id === "pr" && progress?.prAvailable) {
     nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("pr")}>PR 만들기 버튼으로 이동</button>;
-  } else if (next?.id === "merge" && next.state === "blocked" && progress?.pr && result?.ok) {
+  } else if (progress?.receiveFirst) {
+    nextAction = <button type="button" className="button" disabled={busy} onClick={() => focusPublish("receive")}>원격 커밋부터 받기</button>;
+  } else if (next?.id === "merge" && next.state === "blocked" && progress?.pr && progress.sameHead && result?.ok) {
     const { number, baseBranch } = progress.pr, { branch } = result;
     nextAction = <button type="button" className="button" onClick={() => addToDraft(appendText,
       `${cwd} 의 ${branch} 브랜치가 PR #${number} 의 대상 브랜치 ${baseBranch} 와 충돌합니다. origin 에서 ${baseBranch} 를 새로 가져와 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>;
