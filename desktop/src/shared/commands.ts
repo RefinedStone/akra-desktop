@@ -70,7 +70,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "fleet", title: "현황판 열기", paletteIcon: "grid", words: "할 일 dashboard board" },
   { id: "review", title: "변경 검토 패널", paletteIcon: "diff", keyLabel: "\\", words: "리뷰 diff git" },
   { id: "graph-actions", title: "선택한 커밋 작업", paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },
-  { id: "graph", title: "커밋 그래프 패널", paletteIcon: "branch", words: "git 이력 history 브랜치 branch" },
+  { id: "graph", title: "커밋 그래프 패널", paletteIcon: "branch", words: "git 이력 history 브랜치 정리 branch" },
   { id: "kernel", title: "Akra 커널 패널", paletteIcon: "bolt", words: "작업 task 병렬" },
   { id: "issues", title: "이슈 자동화 패널", paletteIcon: "eye", words: "issue 결정" },
   { id: "browser", title: "브라우저 패널", paletteIcon: "globe", words: "웹 web 미리보기 preview" },

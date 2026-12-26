@@ -139,6 +139,8 @@ const bridge: AkraBridge = {
   gitFastForward(cwd, target) { return invoke(IPC_CHANNELS.gitFastForward, cwd, target); },
   gitNewBranch(cwd, target) { return invoke(IPC_CHANNELS.gitNewBranch, cwd, target); },
   gitReturnToBase(cwd, target) { return invoke(IPC_CHANNELS.gitReturnToBase, cwd, target); },
+  gitMergedBranches(cwd) { return invoke(IPC_CHANNELS.gitMergedBranches, cwd); },
+  gitDeleteBranches(cwd, names) { return invoke(IPC_CHANNELS.gitDeleteBranches, cwd, names); },
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult> {
     return invoke(IPC_CHANNELS.gitCreatePullRequest, cwd, draft) as Promise<GitPublishResult>;
   },

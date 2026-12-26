@@ -52,6 +52,7 @@ import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { commitStaged, stageAll } from "./gitCommit";
+import { deleteMergedBranches, readMergedBranches } from "./gitBranchCleanup";
 import { executePullRequest, executePush, fastForward, moveToNewBranch, fetchOrigin, planPullRequest, planPush, readFetchedAt, returnToBase } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
@@ -857,6 +858,8 @@ ipcMain.handle(IPC_CHANNELS.gitFetchedAt, (_event, cwd: unknown) => readFetchedA
 ipcMain.handle(IPC_CHANNELS.gitFastForward, (_event, cwd: unknown, target: unknown) => fastForward(cwd, target));
 ipcMain.handle(IPC_CHANNELS.gitNewBranch, (_event, cwd: unknown, target: unknown) => moveToNewBranch(cwd, target));
 ipcMain.handle(IPC_CHANNELS.gitReturnToBase, (_event, cwd: unknown, target: unknown) => returnToBase(cwd, target));
+ipcMain.handle(IPC_CHANNELS.gitMergedBranches, (_event, cwd: unknown) => readMergedBranches(cwd));
+ipcMain.handle(IPC_CHANNELS.gitDeleteBranches, (_event, cwd: unknown, names: unknown) => deleteMergedBranches(cwd, names));
 ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, draft: unknown) => {
   const planned = await planPullRequest(cwd, draft);
   if (!planned.ok) return planned;

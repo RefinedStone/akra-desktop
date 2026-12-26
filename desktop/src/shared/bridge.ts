@@ -74,6 +74,8 @@ export const IPC_CHANNELS = {
   gitFastForward: "akra:git-fast-forward",
   gitNewBranch: "akra:git-new-branch",
   gitReturnToBase: "akra:git-return-to-base",
+  gitMergedBranches: "akra:git-merged-branches",
+  gitDeleteBranches: "akra:git-delete-branches",
   gitOperator: "akra:git-operator",
   gitCreatePullRequest: "akra:git-create-pull-request",
   terminalOpen: "akra:terminal-open",
@@ -478,6 +480,17 @@ export interface ReturnToBase {
 /** `updated` 가 false 이면 이 PC 의 `base` 에 원격에 없는 커밋이 있어서 새 커밋을 받지 않았다. */
 export type ReturnToBaseResult = { ok: true; updated: boolean; warning?: string } | { ok: false; message: string };
 
+/** 지워도 잃는 커밋이 없는 로컬 브랜치이다. `number` 는 합쳐진 PR 이다. null 이면 모든 커밋이 기준 브랜치에 있다. */
+export interface MergedBranch {
+  name: string;
+  /** 마지막 커밋의 때이다 (Unix 초). */
+  committedAt: number;
+  number: number | null;
+}
+/** `different` 는 PR 이 합쳐졌지만 이 PC 의 커밋이 그 PR 과 달라서 뺀 브랜치의 수이다. */
+export type MergedBranchesResult = { ok: true; branches: MergedBranch[]; base: string | null; different: number } | { ok: false; message: string };
+export type DeleteBranchesResult = { ok: true; deleted: number; kept: number } | { ok: false; message: string };
+
 export type GitBranchSummary =
   | {
       ok: true;
@@ -642,6 +655,10 @@ export interface AkraBridge {
   gitNewBranch(cwd: string, target: NewBranch): Promise<NewBranchResult>;
   /** PR 이 병합된 브랜치를 떠나 이미 가져온 `origin` 의 기준 브랜치로 간다. 병합된 브랜치는 지우지 않는다. */
   gitReturnToBase(cwd: string, target: ReturnToBase): Promise<ReturnToBaseResult>;
+  /** 이 PC 에 남은 합쳐진 브랜치를 찾는다. */
+  gitMergedBranches(cwd: string): Promise<MergedBranchesResult>;
+  /** 마지막으로 찾은 것 가운데 고른 브랜치를 지운다. 원격은 바꾸지 않는다. */
+  gitDeleteBranches(cwd: string, names: string[]): Promise<DeleteBranchesResult>;
   gitOperator(cwd: string, action: "list" | "review" | "add" | "remove" | "force-push" | "group-preview" | "group-publish", branch?: string): Promise<string>;
   /** 현재 브랜치의 PR 을 gh 로 만든다. main 이 저장소, 브랜치, gh 계정을 보여 주고 사용자에게 확인한다. */
   gitCreatePullRequest(cwd: string, draft: PullRequestDraft): Promise<GitPublishResult>;
