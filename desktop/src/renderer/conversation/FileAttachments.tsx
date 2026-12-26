@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { DiffFeedbackEditor } from "./DiffFeedbackSelection";
 import "./fileAttachments.css";
+import { putBackLater } from "../session/undoOrder";
 import { useUiStore, setFileList, toast } from "../session/uiStore";
 import type { ManifestRequest } from "./attachmentSource";
 import { fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
@@ -73,17 +74,18 @@ export function FileAttachments({ target, request, disabled, viewing = null }: {
   const change = (next: readonly FileAttachment[]) => {
     try { setFileList(key, next); setError(""); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const remove = (item: FileAttachment, index: number) => {
+  const remove = (item: FileAttachment) => {
+    const putBack = putBackLater(files, item, (file) => file.attachmentId);
     change(files.filter(a => a !== item));
     toast(`첨부를 지웠습니다: ${item.filePath}:${item.startLine}`, () => {
-      try { setFileList(key, (useUiStore.getState().fileLists[key] ?? []).toSpliced(index, 0, item)); }
+      try { setFileList(key, putBack(useUiStore.getState().fileLists[key] ?? [])); }
       catch (e) { toast(`첨부를 되돌리지 못했습니다: ${e instanceof Error ? e.message : String(e)}`); }
     });
   };
   // plan 36 §5.3: 첨부 카드의 피드백 수정 칸만 표면이다. 그 첨부의 피드백 글만 바꾸고 초안처럼 이 기기에만 남는다.
   return <section aria-label="파일 첨부" className="file-attachments" data-agent-surface="attachments" data-agent-target={key}>
     <DiffFeedbackEditor target={target} request={request} disabled={disabled} />
-    {files.map((item, index) => <AttachmentCard key={item.attachmentId} files={files} index={index} disabled={disabled} change={change} remove={() => remove(item, index)} />)}
+    {files.map((item, index) => <AttachmentCard key={item.attachmentId} files={files} index={index} disabled={disabled} change={change} remove={() => remove(item)} />)}
     {files.some(item => item.included) && <details><summary>보낼 정확한 내용 미리보기</summary>
       <pre data-testid="file-message-preview">{fileMessage(draft, files, viewing)}</pre></details>}
     {error && <p role="alert">{error}</p>}
