@@ -1,7 +1,7 @@
 // 스레드 cwd 의 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다 (R10). 모두 읽기 명령이다.
 // 에이전트가 커밋까지 하면 작업 트리 목록은 비어 보인다. 그때 무엇을 커밋했고 push 와 PR 이 어디까지 됐는지 보여 준다.
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
-import { failureMessage, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
+import { branchFolder, failureMessage, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
 /** 한 번에 보여 주는 커밋 수이다. 더 많으면 최근 것만 보여 준다. */
@@ -205,6 +205,11 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   // PR 이 열린 브랜치는 보내는 쪽이다 (`dev` 를 `main` 으로 올리는 PR). PR 을 쓴 적이 없는 저장소에서는 바로 push 하는 것이 보통이다.
   const landing = usual !== null && (usual === branch || fallbacks[0] === `origin/${branch}`);
 
+  // 원본 폴더만 돌아간다. 격리 공간이 기준 브랜치를 쓰면 원본 폴더가 그 브랜치로 갈 수 없다.
+  const left = usual !== null && usual !== branch && pullRequest?.state === "MERGED" && pullRequest.headOid === headOid;
+  const folders = left ? (await git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"))?.split(/\r?\n/) : undefined;
+  const returnTo = left && folders?.[0] === folders?.[1] && (await existing(`refs/remotes/origin/${usual}`)) && (await branchFolder(cwd, usual)) === null ? usual : null;
+
   let base: string | null = null;
   for (const candidate of [pullRequest?.baseBranch ? `origin/${pullRequest.baseBranch}` : null, createdFrom,
     // `dev` 를 `main` 으로 올리는 PR 처럼, 자기 자신은 대상이 아니다.
@@ -217,7 +222,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
     ? new Set(unpushedResult.stdout.split(/\r?\n/).filter(Boolean)) : null;
   const remoteHasUnpushed = unpushed === null ? null : unpushed.size > 0;
   const shared = { ok: true as const, branch, remoteBranch: remoteBranch ? `origin/${branch}` : null,
-    ...(landing ? { landing } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
+    ...(landing ? { landing } : {}), ...(returnTo ? { returnTo } : {}), ...(headOid ? { headOid } : {}), ...(remoteAhead ? { remoteAhead } : {}), repository, pullRequest, pullRequestError };
   if (!base || !headOid) {
     return { ...shared, base, hasUnpushedCommits: remoteHasUnpushed, commits: [], truncated: false };
   }

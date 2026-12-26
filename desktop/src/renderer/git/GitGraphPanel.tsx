@@ -6,16 +6,15 @@
 // 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (§7.4 의 6). 열린 계획은 결과의 자리를 점선으로 그린다 (§7.4 의 2).
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { copyText } from "../conversation/copyText";
-import { isTurnInProgress } from "../conversation/transcript";
 import { parseGitDiff } from "../conversation/diff";
 import { useViewingLocation } from "../conversation/viewingLocation";
 import { DiffFileList, DiffStyleToggle } from "../conversation/DiffView";
 import { usePendingReference } from "../session/akraReferences";
 import { toast } from "../session/uiStore";
-import { CLAUDE_HOST } from "../session/desktopSession";
-import { type DesktopState, remoteHostStore, useDesktopStore } from "../session/desktopStore";
+import { useDesktopStore } from "../session/desktopStore";
+import { useTurnInWorktree } from "../session/turnInWorktree";
 import type { GatewayRequest } from "../work/notionHub";
-import { fullTime, headName, shortSha, threadIdsInWorktreeOf, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
+import { fullTime, headName, shortSha, unfinishedWork, type GitCommitDetail, type GitRef, type GitRefKind, type GitWorktree } from "./gitGraph";
 import { CommitActionsView, OperationLogView, useGitOperationLog } from "./GitOperationViews";
 import type { GitOperationPlan } from "./gitOperations";
 import { GraphFilters } from "./GraphFilters";
@@ -173,19 +172,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   // 저장소가 아닌 폴더의 일지는 읽지 않는다. Gateway 는 일지를 읽을 때 그 폴더의 runtime 디렉터리를 만든다.
   const repositoryCwd = state.phase === "loaded" && state.repository ? cwd : null;
   const log = useGitOperationLog(request, repositoryCwd, graph.refresh);
-  // 턴이 도는 동안 에이전트가 작업 트리의 파일을 쓴다. 그 사이에 reset 이나 체크아웃을 하면 에이전트의 일이 섞인다.
-  // Gateway 는 Desktop 의 턴을 알지 못한다. 그래서 화면이 막는다 (plan 27 §9.3): 이 폴더에서 열린 스레드의 턴과, 같은
-  // 작업 트리에 폴더가 있는 다른 스레드의 턴이다. Codex 와 Claude 를 모두 본다.
-  const worktrees = state.phase === "loaded" ? state.worktrees : null;
-  const runsHere = (store: DesktopState) => {
-    if (isTurnInProgress(store.transcript) && store.transcript?.cwd === cwd) return true;
-    if (!cwd || !worktrees) return false;
-    const neighbours = threadIdsInWorktreeOf(cwd, worktrees, store.folders);
-    return store.activeThreadIds.some((id) => neighbours.includes(id));
-  };
-  const codexRunning = useDesktopStore(runsHere);
-  const claudeRunning = remoteHostStore(CLAUDE_HOST)(runsHere);
-  const turnRunning = codexRunning || claudeRunning;
+  const turnRunning = useTurnInWorktree(cwd, state.phase === "loaded" ? state.worktrees : null);
   const busyReason = turnRunning ? "이 작업 트리에서 턴이 실행 중입니다. 턴이 끝난 뒤에 실행하십시오." : null;
   const current = state.phase === "loaded" ? headName(state.refs, state.head) : null;
   const unfinished = state.phase === "loaded" ? unfinishedWork(graph.progress, state.refs, state.head) : [];

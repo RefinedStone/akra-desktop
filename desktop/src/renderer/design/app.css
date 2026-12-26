@@ -2640,6 +2640,13 @@ a {
   gap: var(--space-2);
 }
 
+.offer-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  margin-bottom: var(--space-2-half);
+}
+
 .slots li,
 .records li {
   display: flex;

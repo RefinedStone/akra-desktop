@@ -3,7 +3,7 @@ import { closeApp } from "./fixtures/closeApp.mjs";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -84,6 +84,7 @@ try {
       setOffline(value) { offline = value; return offlineReads; },
       setChecks(value, none = false) { checks = value; withoutChecks = none; },
       markMerged() { prState = "MERGED"; checks = "SUCCESS"; },
+      returns: [],
     };
     for (const channel of ["akra:git-operator", "akra:git-status", "akra:git-branch-summary", "akra:git-push", "akra:git-create-pull-request",
       "akra:github-failed-checks", "akra:github-check-excerpt", "akra:github-review-comments"]) ipcMain.removeHandler(channel);
@@ -129,7 +130,7 @@ try {
     const branchSummary = () => ({
       ...(offline ? { read: ++offlineReads } : {}), ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
-      repository: "sample/widgets", base: "origin/main", truncated: true, pullRequestError: offline ? "fixture network down" : null,
+      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: "main" } : {}), pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
@@ -143,6 +144,10 @@ try {
       else if (action !== "list") throw new Error("unexpected operator action " + action);
       return action === "list" ? JSON.stringify({ remote: "origin", url: "https://github.com/sample/widgets", automatic: ["main", "prerelease"], policy }) : "보호 설정을 저장했습니다.";
     });
+    // 첫 번째는 실패한다.
+    ipcMain.removeHandler("akra:git-return-to-base");
+    ipcMain.handle("akra:git-return-to-base", (_event, _cwd, target) => globalThis.handoffFixture.returns.push(target) === 1
+      ? { ok: false, message: "fixture network down" } : { ok: true, updated: true });
     ipcMain.handle("akra:git-push", () => {
       if (++pushAttempts === 1) return { ok: false, message: "fixture push denied" };
       pushed = true;
@@ -392,7 +397,7 @@ try {
   // GitHub 에서 병합하고 바로 창으로 돌아왔다. 방금 읽었어도 조금 뒤에 다시 읽는다.
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await merged.waitFor();
-  await delivery.getByText("병합까지 끝났습니다.").waitFor();
+  await delivery.getByRole("button", { name: "최신 main 브랜치로 돌아가기", exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0, "a merged branch without new commits offers no new PR");
   await merged.getByRole("button",{name:"나중에",exact:true}).click();
   await merged.waitFor({state:"detached"});
@@ -407,9 +412,28 @@ try {
   });
   await merged.waitFor();
   await merged.getByText("스레드를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
-  await merged.getByRole("button",{name:"완료로 정리",exact:true}).click();
+  if (process.env.SHOT) {
+    await page.evaluate(async () => { for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame); });
+    await writeFile(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
+  // 폴더를 되돌리지 못하면 보관하지 않는다. 체크를 끄면 보관만 한다.
+  const finish = merged.getByRole("button",{name:"완료로 정리",exact:true});
+  assert.equal(await merged.getByLabel("폴더를 최신 main 브랜치로 되돌리기").isChecked(), true);
+  await finish.click();
+  await merged.getByRole("alert").getByText("fixture network down").waitFor();
+  assert(!gateway.receivedMethods.includes("thread/archive"));
+  // 커밋하지 않은 변경이 있으면 되돌리기를 권하지 않는다.
+  await app.evaluate(() => globalThis.handoffFixture.setEdited(true));
+  await refreshReview(page);
+  await merged.getByLabel("폴더를 최신 main 브랜치로 되돌리기").waitFor({ state: "detached" });
+  await app.evaluate(() => globalThis.handoffFixture.setEdited(false));
+  await refreshReview(page);
+  await merged.getByLabel("폴더를 최신 main 브랜치로 되돌리기").waitFor();
+  await finish.click();
   await page.getByTestId("home").waitFor();
+  await page.getByText("스레드를 보관했습니다. 폴더를 최신 main 브랜치로 되돌렸습니다.", { exact: true }).waitFor();
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,1);
+  assert.deepEqual(await app.evaluate(() => globalThis.handoffFixture.returns), Array(2).fill({ from: "feat/example", headOid: "c".repeat(40), base: "main" }));
   console.log("PASS unread reopens as read and only explicit current-PR cleanup archives the thread");
 } finally {
   await closeApp(app);

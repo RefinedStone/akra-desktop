@@ -79,6 +79,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     gitFetchedAt: async () => null,
     gitFastForward: async () => ({ ok: true as const }),
     gitNewBranch: async () => ({ ok: true as const, restored: false }),
+    gitReturnToBase: async () => ({ ok: true as const, updated: true }),
     gitCreatePullRequest: async () => ({ ok: true as const, url: null }),
     gitHunks: async () => ({ hunks: [], message: null }),
     gitHunkAction: async () => ({ ok: true as const }),

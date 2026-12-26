@@ -1,4 +1,4 @@
-// 하던 일을 새 브랜치로 옮긴다. 진짜 git 저장소와 이 PC 의 임시 원격을 쓴다.
+// 하던 일을 새 브랜치로 옮기고, 병합된 브랜치를 떠난다. 진짜 git 저장소와 이 PC 의 임시 원격을 쓴다.
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,17 +7,17 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readBranchSummary } from "../src/main/gitBranch";
-import { moveToNewBranch } from "../src/main/gitPublish";
+import { moveToNewBranch, returnToBase } from "../src/main/gitPublish";
 import type * as GitStatus from "../src/main/gitStatus";
 
-/** 검사와 옮기기 사이에 터미널이 한 일이다. */
-const terminal = vi.hoisted(() => ({ beforeSwitch: () => {} }));
+/** 검사한 뒤 이 git 명령이 시작하기 전에 터미널이 한 일이다. */
+const terminal = vi.hoisted(() => ({ before: {} as Record<string, () => void> }));
 vi.mock("../src/main/gitStatus", async (original) => {
   const real = await original<typeof GitStatus>();
-  return { ...real, runGit: (...args: Parameters<typeof real.runGit>) => { if (args[1][0] === "switch") terminal.beforeSwitch(); return real.runGit(...args); } };
+  return { ...real, runGit: (...args: Parameters<typeof real.runGit>) => { terminal.before[args[1][0]!]?.(); return real.runGit(...args); } };
 });
 
-describe("moveToNewBranch", () => {
+describe("leaving a branch", () => {
   let base: string, app: string;
   const run = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args],
     { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -44,7 +44,7 @@ describe("moveToNewBranch", () => {
     git("push", "-q", "-u", "origin", "dev");
     git("remote", "set-head", "origin", "dev");
   });
-  afterEach(() => { terminal.beforeSwitch = () => {}; });
+  afterEach(() => { terminal.before = {}; });
   afterEach(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 
   it("moves the changes and the unpushed commits, and puts the old branch back at its remote", async () => {
@@ -85,7 +85,7 @@ describe("moveToNewBranch", () => {
     git("branch", "other");
     commit("mine");
     const mine = git("rev-parse", "HEAD");
-    terminal.beforeSwitch = () => git("switch", "-q", "other");
+    terminal.before.switch = () => git("switch", "-q", "other");
     expect(await moveToNewBranch(app, target("feat/a"))).toEqual({ ok: true, restored: true });
     expect([git("symbolic-ref", "--short", "HEAD"), git("rev-parse", "feat/a")]).toEqual(["feat/a", mine]);
   });
@@ -120,6 +120,79 @@ describe("moveToNewBranch", () => {
     expect(await moveToNewBranch(app, target("feat/a", "main"))).toMatchObject({ ok: false });
     expect(await moveToNewBranch(app, { ...target("feat/a"), headOid: "0".repeat(40) })).toMatchObject({ ok: false });
     expect(git("branch", "--format=%(refname:short)")).toBe("dev");
+  });
+
+  /** PR 이 GitHub 에서 병합됐다. `origin` 의 dev 에는 이 PC 에 없는 커밋이 있다. */
+  const merged = () => {
+    git("switch", "-q", "-c", "feat/a");
+    commit("mine");
+    run(base, "clone", "-q", "origin.git", "github");
+    run(join(base, "github"), "commit", "-q", "--allow-empty", "-m", "squashed");
+    run(join(base, "github"), "push", "-q");
+    return { from: "feat/a", headOid: git("rev-parse", "HEAD"), base: "dev" };
+  };
+  const place = () => [git("symbolic-ref", "--short", "HEAD"), git("log", "-1", "--format=%s")];
+
+  it("goes to the newest base and leaves the merged branch and the new files", async () => {
+    const target = merged();
+    write("notes", "untracked");
+    expect(await returnToBase(app, target)).toEqual({ ok: true, updated: true });
+    expect(place()).toEqual(["dev", "squashed"]);
+    expect([git("rev-parse", "feat/a"), git("status", "--porcelain"), git("config", "branch.dev.merge")]).toEqual([target.headOid, "?? notes", "refs/heads/dev"]);
+    // 이 PC 에 dev 가 없으면 만든다.
+    git("switch", "-q", "feat/a");
+    git("branch", "-qD", "dev");
+    expect(await returnToBase(app, target)).toEqual({ ok: true, updated: true });
+    expect([...place(), git("rev-parse", "--abbrev-ref", "dev@{upstream}")]).toEqual(["dev", "squashed", "origin/dev"]);
+  });
+
+  it("keeps the commits that only this computer has on the base", async () => {
+    commit("local");
+    git("switch", "-q", "-c", "other", "HEAD~1");
+    const target = merged();
+    expect(await returnToBase(app, target)).toEqual({ ok: true, updated: false });
+    expect(place()).toEqual(["dev", "local"]);
+  });
+
+  it("stays on the merged branch when it would disturb other work", async () => {
+    const target = merged();
+    const refused = async (change: Partial<typeof target>, message: string) => {
+      const result = await returnToBase(app, { ...target, ...change });
+      expect(result.ok ? "" : result.message).toContain(message);
+      expect(git("symbolic-ref", "--short", "HEAD")).toBe("feat/a");
+    };
+    await refused({ headOid: "0".repeat(40) }, "그 사이에 브랜치가 바뀌었습니다.");
+    await refused({ base: "-f" }, "브랜치 이름이 올바르지 않습니다.");
+    await refused({ base: "gone" }, "origin 에 gone 브랜치가 없습니다.");
+    terminal.before.fetch = () => commit("while-fetching");
+    await refused({}, "그 사이에 브랜치가 바뀌었습니다.");
+    terminal.before = {};
+    git("reset", "-q", "--hard", target.headOid);
+    write("first", "changed");
+    await refused({}, "커밋하지 않은 변경이 있어서");
+    git("checkout", "-q", "first");
+    git("worktree", "add", "-q", join(base, "space"), "dev");
+    await refused({}, "에서 쓰고 있습니다.");
+    git("remote", "set-url", "origin", join(base, "nowhere"));
+    await refused({}, "nowhere");
+  });
+
+  it("offers the usual base only in the main folder, when no other folder uses it", async () => {
+    git("remote", "set-url", "origin", "https://github.com/sample/returning.git");
+    git("switch", "-q", "-c", "feat/a");
+    commit("mine");
+    const offered = async (cwd = app, headRefOid = git("rev-parse", "HEAD")) => {
+      const read = await readBranchSummary(cwd, true, async (args) => JSON.stringify(args.includes("baseRefName") ? [{ baseRefName: "dev" }]
+        : [{ number: 1, url: "https://github.com/sample/returning/pull/1", state: "MERGED", baseRefName: "feat/stacked", headRefOid }]));
+      return read.ok && read.returnTo;
+    };
+    expect(await offered()).toBe("dev");
+    expect(await offered(app, "0".repeat(40))).toBeUndefined();
+    git("worktree", "add", "-q", "-b", "feat/b", join(base, "space"));
+    expect(await offered(join(base, "space"))).toBeUndefined();
+    expect(await offered()).toBe("dev");
+    run(join(base, "space"), "switch", "-q", "dev");
+    expect(await offered()).toBeUndefined();
   });
 
   it("knows the branch that receives the PRs", async () => {

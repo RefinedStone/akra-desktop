@@ -41,6 +41,8 @@ import { linkVerificationTask, readVerificationTask, threadVerification, type Th
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
 import { MergedThreadOffer, mergedPullRequest, mergedThreadPullRequest } from "./conversation/MergedThreadOffer";
+import { returnBase, returnedMessage } from "./conversation/returnToBase";
+import { useTurnInWorktree } from "./session/turnInWorktree";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
@@ -1282,7 +1284,8 @@ export function App() {
       () => !!sender && session.current === sender && useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === openThreadId,
       (beforeSend) => sender ? sender.sendMessage(text, [], beforeSend) : Promise.resolve(undefined));
   };
-  const archiveMergedThread = async (threadId: string, cwd: string, prUrl: string, headOid?: string) => {
+  const turnInFolder = useTurnInWorktree(tree.cwd, tree.cwd ? [{ path: tree.cwd }] : null);
+  const archiveMergedThread = async (threadId: string, cwd: string, prUrl: string, headOid?: string, returnTo?: string) => {
     const nav = useUiStore.getState().navigationRevision;
     const current = session.current;
     const {connection} = useDesktopStore.getState();
@@ -1295,14 +1298,24 @@ export function App() {
         && !now.pendingApprovals.some(approval => approval.threadId === threadId) && !isTurnInProgress(now.transcript);
     };
     if (!current || !focused()) throw new Error("정리할 스레드를 다시 열어 주세요.");
-    const latest = mergedPullRequest(await window.akra.gitBranchSummary(cwd, true));
+    const summary = await window.akra.gitBranchSummary(cwd, true);
+    const latest = mergedPullRequest(summary);
     if (!focused() || latest?.url !== prUrl || latest.headOid !== headOid) {
       throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
     }
     const folder = openThreadFolder();
+    let returned = "";
+    if (returnTo && summary.ok && summary.branch && summary.headOid) {
+      const result = await window.akra.gitReturnToBase(cwd, { from: summary.branch, headOid: summary.headOid, base: returnTo });
+      if (!result.ok) throw new Error(result.message);
+      returned = ` ${returnedMessage(returnTo, result)}`;
+      // 가져오는 동안 새 턴을 시작했을 수 있다.
+      if (useDesktopStore.getState().activeThreadIds.includes(threadId)) throw new Error("새 턴이 시작되어 스레드를 보관하지 않았습니다." + returned);
+    }
     await current.archiveThread(threadId);
     if (useUiStore.getState().navigationRevision === nav) openNewThread(folder);
-    toast("스레드를 보관했습니다.");
+    toast(`스레드를 보관했습니다.${returned}`);
+    if (returned) tree.refresh();
   };
 
   const [verificationRevision, refreshVerification] = useState(0);
@@ -1526,8 +1539,8 @@ export function App() {
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
-                    number={mergedPr.number}
-                    archive={() => archiveMergedThread(openThreadId, tree.cwd!, mergedPr.url, mergedPr.headOid)} />}
+                    number={mergedPr.number} returnTo={turnInFolder ? undefined : returnBase(tree)}
+                    archive={(returnTo) => archiveMergedThread(openThreadId, tree.cwd!, mergedPr.url, mergedPr.headOid, returnTo)} />}
                   <AgentUiBar bridge={window.akra.agentUi} threadId={openThreadId} onOpenThread={openThread}
                     onReconnect={() => { void session.current?.reopenThread(); }} />
                   <ThreadNotices threadId={openThreadId} />

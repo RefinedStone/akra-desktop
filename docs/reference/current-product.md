@@ -2027,6 +2027,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   On the branch that receives the PRs of a GitHub repository, and on a commit without a branch, the step "브랜치" comes before "커밋". Its form moves
   the changes and the unpushed commits to a new branch, and puts the old branch back at its `origin` commit when that commit is an ancestor
   (`desktop/src/renderer/conversation/NewBranch.tsx`, `moveToNewBranch` in `desktop/src/main/gitPublish.ts`). A clean branch of this kind shows no delivery steps.
+  When the PR of the branch is merged, "최신 dev 브랜치로 돌아가기" fetches `origin` and goes to the usual base branch, and "완료로 정리" does the same
+  before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays. Akra offers this only in
+  the main folder of the repository, and not when another folder uses the base, a tracked file has changes, or a turn runs in the folder.
+  Commits that only this computer has on the base stay, and then the new commits are not received.
   Below the form it lists the commits that the branch added after its base
   (the PR's base branch, else the remote branch that it was made from, else the usual base of the last ten PRs, else
   the branch of `origin/HEAD`), marks the ones that are not pushed, and shows the

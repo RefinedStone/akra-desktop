@@ -348,7 +348,7 @@ export function samePath(left: string, right: string): boolean {
 }
 
 /** `folder` 가 든 작업 트리이다. 작업 트리가 겹치면 가장 깊은 것이다. 어느 작업 트리에도 없으면 `null` 이다. */
-export function worktreeOf(folder: string, worktrees: readonly GitWorktree[]): GitWorktree | null {
+export function worktreeOf<T extends Pick<GitWorktree, "path">>(folder: string, worktrees: readonly T[]): T | null {
   const path = comparablePath(folder);
   const owners = worktrees.filter((worktree) => {
     const root = comparablePath(worktree.path);
@@ -358,7 +358,7 @@ export function worktreeOf(folder: string, worktrees: readonly GitWorktree[]): G
 }
 
 /** `folder` 와 같은 작업 트리에 폴더가 있는 스레드들의 id 이다. */
-export function threadIdsInWorktreeOf(folder: string, worktrees: readonly GitWorktree[], folders: readonly BadgeFolder[]): string[] {
+export function threadIdsInWorktreeOf(folder: string, worktrees: readonly Pick<GitWorktree, "path">[], folders: readonly BadgeFolder[]): string[] {
   const owner = worktreeOf(folder, worktrees);
   if (!owner) return [];
   return folders.filter((candidate) => worktreeOf(candidate.cwd, worktrees) === owner).flatMap((candidate) => candidate.threads.map((thread) => thread.id));
