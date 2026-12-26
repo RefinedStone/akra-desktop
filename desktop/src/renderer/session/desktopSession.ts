@@ -56,7 +56,7 @@ import { isCodexLoginUrl } from "../../shared/providerLinks";
 import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
-import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
+import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
@@ -456,6 +456,7 @@ export class DesktopSession {
   }
 
   stop(): void {
+    this.connected = false;
     clearTimeout(this.limitResetTimer);
     this.auxiliaryCapabilities = undefined;
     this.provisionalTitles.clear();
@@ -1458,7 +1459,7 @@ export class DesktopSession {
   /** 한도가 초기화되면 다시 읽는다. 그러지 않으면 다음 턴까지 옛 사용량이 보인다. */
   private readLimitsAfterReset(): void {
     clearTimeout(this.limitResetTimer);
-    const wait = untilLimitReset(useAccountLimits.getState().snapshot);
+    const wait = this.connected ? untilLimitReset(useAccountLimits.getState().snapshot) : null;
     if (wait === null) return;
     this.limitResetTimer = setTimeout(() => { if (this.connected) void this.readAccountLimits(); }, wait);
   }
@@ -1469,7 +1470,9 @@ export class DesktopSession {
     try {
       applyAccountLimitsRead(await this.client.request(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }));
     } catch (error) {
-      setAccountLimitsStatus(error instanceof JsonRpcError && error.code === -32601 ? "unsupported" : "unavailable");
+      const unsupported = error instanceof JsonRpcError && error.code === -32601;
+      // 초기화 뒤의 일시 실패는 곧 다시 읽는다. 그동안은 마지막 값을 둔다.
+      if (unsupported || !limitResetPending(useAccountLimits.getState().snapshot)) setAccountLimitsStatus(unsupported ? "unsupported" : "unavailable");
     } finally {
       this.accountLimitsReading = false;
       this.readLimitsAfterReset();

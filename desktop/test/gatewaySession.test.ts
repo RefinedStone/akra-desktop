@@ -1013,7 +1013,7 @@ describe("account usage limits (#2821)", () => {
   type LimitsReply = { result?: unknown; error?: { code: number; message: string } };
   async function connectWithLimits(reply: LimitsReply | (() => LimitsReply)) {
     const { useAccountLimits } = await import("../src/renderer/session/accountLimits");
-    useAccountLimits.setState({ status: "unknown", snapshot: null });
+    useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null });
     const fake = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, {
       appServer: (method) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply) : undefined),
     });
@@ -1038,16 +1038,37 @@ describe("account usage limits (#2821)", () => {
   });
 
   it("reads the limits again when a used-up window resets", async () => {
-    const { limitReopened } = await import("../src/renderer/session/accountLimits");
     const full = { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } };
     const replies: LimitsReply[] = [{ result: { rateLimits: full } }];
     const { fake, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { result: { rateLimits: snapshot } });
     expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(100);
+    await waitFor(() => useAccountLimits.getState().snapshot?.primary?.usedPercent === 42.4);
+    expect(fake.receivedMethods.filter((method) => method === "account/rateLimits/read")).toHaveLength(2);
+  });
+
+  it("keeps the last limits when the read after a reset fails", async () => {
+    const full = { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } };
+    const replies: LimitsReply[] = [{ result: { rateLimits: full } }];
+    const { fake, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { error: { code: -32000, message: "temporary" } });
+    await waitFor(() => fake.receivedMethods.filter((method) => method === "account/rateLimits/read").length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(useAccountLimits.getState()).toMatchObject({ status: "ready", snapshot: { primary: { usedPercent: 100 } } });
+  });
+
+  it("says that a used-up limit is open only when the server allows the same account", async () => {
+    const { applyAccountLimitsNotification, applyAccountLimitsRead, limitReopened, useAccountLimits } = await import("../src/renderer/session/accountLimits");
+    const read = (usedPercent: number, allowed: boolean | null, accountId = "a") =>
+      applyAccountLimitsRead({ rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent } }, ordinaryUsageAllowed: allowed, accountId });
     let reopened = 0;
     cleanups.push(useAccountLimits.subscribe((now, before) => { reopened += Number(limitReopened(now, before)); }));
-    await waitFor(() => useAccountLimits.getState().snapshot?.primary?.usedPercent === 42.4);
+    for (const [allowed, accountId, expected] of [[false, "a", 0], [null, "a", 0], [true, "b", 0], [true, "a", 1]] as const) {
+      read(100, false);
+      read(0, allowed, accountId);
+      expect(reopened).toBe(expected);
+    }
+    read(100, true);
+    applyAccountLimitsNotification("account/rateLimits/updated", { rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent: 0 } } });
     expect(reopened).toBe(1);
-    expect(fake.receivedMethods.filter((method) => method === "account/rateLimits/read")).toHaveLength(2);
   });
 
   it("names the time when every used-up window is open again", async () => {
@@ -1061,13 +1082,14 @@ describe("account usage limits (#2821)", () => {
     expect(label(window(100, -1))).toBeNull();
     expect(label(window(100, null))).toBeNull();
     const wait = (minutes: number) => untilLimitReset({ ...snapshot, primary: window(1, minutes), secondary: null }, now.getTime());
-    expect([wait(-1), wait(60), wait(60 * 24 * 40)]).toEqual([null, 3_602_000, 2 ** 31 - 1]);
+    // 막 지난 초기화는 곧 다시 읽고, 오래 지난 것은 두지 않는다.
+    expect([wait(-1), wait(-11), wait(60), wait(60 * 24 * 40)]).toEqual([60_000, null, 3_602_000, 2 ** 31 - 1]);
   });
 
   it("reads the default bucket again on an update after a failed first read", async () => {
     const replies: LimitsReply[] = [{ error: { code: -32000, message: "temporary" } }, { result: { rateLimits: snapshot } }];
     const { fake, session, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { result: { rateLimits: snapshot } });
-    expect(useAccountLimits.getState()).toEqual({ status: "unavailable", snapshot: null });
+    expect(useAccountLimits.getState()).toMatchObject({ status: "unavailable", snapshot: null });
     const otherBucket = { ...snapshot, limitId: "codex_other", primary: { ...snapshot.primary, usedPercent: 99 } };
     (session as unknown as { handleNotification(method: string, params: unknown): void }).handleNotification("account/rateLimits/updated", { rateLimits: otherBucket });
     await waitFor(() => useAccountLimits.getState().status === "ready");
@@ -1079,7 +1101,7 @@ describe("account usage limits (#2821)", () => {
     const { applyAccountLimitsNotification, applyAccountLimitsRead, useAccountLimits } = await import("../src/renderer/session/accountLimits");
     useAccountLimits.setState({ status: "unknown", snapshot: null });
     applyAccountLimitsNotification("account/rateLimits/updated", { rateLimits: snapshot });
-    expect(useAccountLimits.getState()).toEqual({ status: "unknown", snapshot: null });
+    expect(useAccountLimits.getState()).toMatchObject({ status: "unknown", snapshot: null });
     applyAccountLimitsRead({ rateLimits: { ...snapshot, planType: "plus" } });
     const otherBucket = { ...snapshot, limitId: "codex_other", normalModelSlug: "gpt-other", primary: { ...snapshot.primary, usedPercent: 99 } };
     expect(applyAccountLimitsNotification("account/rateLimits/updated", { rateLimits: otherBucket })).toBe(true);
@@ -1091,7 +1113,7 @@ describe("account usage limits (#2821)", () => {
 
   it("hides the line on a server without the method and never invents zero", async () => {
     const { useAccountLimits } = await connectWithLimits({ error: { code: -32601, message: "unknown" } });
-    expect(useAccountLimits.getState()).toEqual({ status: "unsupported", snapshot: null });
+    expect(useAccountLimits.getState()).toMatchObject({ status: "unsupported", snapshot: null });
     const { limitWindows, resetLabel, windowLabel } = await import("../src/renderer/session/accountLimits");
     expect(limitWindows({ ...snapshot, primary: null })).toEqual([]);
     expect(resetLabel({ usedPercent: 0, windowDurationMins: 10_080, resetsAt: null })).toBeNull();

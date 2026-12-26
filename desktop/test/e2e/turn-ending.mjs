@@ -30,7 +30,7 @@ let limits = snapshot(windowOf(90, 18_000));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method.startsWith("turn/")) sent.push(method);
-    if (method === "account/rateLimits/read") return { result: { rateLimits: limits } };
+    if (method === "account/rateLimits/read") return { result: { rateLimits: limits, ordinaryUsageAllowed: limits.primary.usedPercent < 100, accountId: "account" } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
   },
