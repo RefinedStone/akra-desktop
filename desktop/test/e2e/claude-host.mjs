@@ -67,6 +67,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
         { type: "dynamicToolCall", id: "q0", namespace: null, tool: "AskUserQuestion", arguments: { questions: [{ question: "두 호출을 함께 고칠까요?", header: "범위", options: [] }, { question: "언제 배포할까요?", header: "배포", options: [] }] }, status: "completed", success: true,
           contentItems: [{ type: "inputText", text: 'Your questions have been answered: "두 호출을 함께 고칠까요?"="함께 고친다 (Recommended)", "언제 배포할까요?"="검토가 끝난 뒤, 월요일에". You can now continue with these answers in mind.' }] },
         { type: "agentMessage", id: "a0", text: "Changed a.txt" },
+        { type: "akraRecap", id: "r0", text: "a.txt 를 고쳤습니다. 다음은 시험입니다." },
       ] },
     ] } } };
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraOpenPid: openPid, status: { type: readStatus, activeFlags: [] } } } };
@@ -122,7 +123,7 @@ try {
   const section = page.locator(`[data-testid="remote-host"][data-host="${HOST}"]`);
   await section.getByTestId("remote-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 15_000 });
   terminalThreads = Array.from({ length: 12 }, (_, index) => ({
-    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `old-${index}`, preview: `Terminal ${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [],
+    ...recordedStart.thread, id: `claude-terminal-${index}`, sessionId: `old-${index}`, preview: `Terminal ${index}`, name: `Terminal ${index}`, cwd: repository, updatedAt: 2_000_000_000 - index, turns: [], akraRecap: index === 2 ? "두 파일을 고쳤고 시험이 남았습니다." : null,
   }));
   await section.getByTestId("remote-reload").click();
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).waitFor({ timeout: 10_000 });
@@ -300,6 +301,8 @@ try {
   });
   await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click();
   await page.getByText("Changed a.txt").waitFor({ timeout: 10_000 });
+  check("the recap of Claude is under the answer", (await page.getByTestId("item-recap").innerText()) === "요약 a.txt 를 고쳤습니다. 다음은 시험입니다.");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, animations: "disabled" });
   await page.getByTestId("review-toggle").filter({ hasText: "+1" }).waitFor({ timeout: 10_000 });
   // 터미널에서 고른 답은 접힌 과정 밖에 보인다. 하위 작업에 준 지시는 그 줄을 펼치면 보인다.
   const decided = await page.getByTestId("claude-asked").innerText();
@@ -484,6 +487,9 @@ try {
   await page.keyboard.press("ControlOrMeta+n");
   const resume = page.getByTestId("resume-threads").locator("li").filter({ hasText: "· Claude" }).first();
   await resume.waitFor({ timeout: 10_000 });
+  const recapped = page.getByTestId("resume-threads").locator("li").filter({ hasText: "Terminal 2" });
+  check("a conversation to go on with says what Claude wrote while the user was away", (await recapped.innerText()).includes("두 파일을 고쳤고 시험이 남았습니다."));
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-home.png"), animations: "disabled" });
   check("a new thread starts in the folder of the conversation that was on the screen", (await page.locator(".home-pickers .picker-name").first().innerText()) === "other-app");
   // 고른 폴더는 사이드바의 Codex 폴더에 없다. 업무 패널은 보이는 저장소의 폴더에서 이슈를 만든다.
   await app.evaluate(({ ipcMain }, folder) => {

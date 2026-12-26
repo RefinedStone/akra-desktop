@@ -203,6 +203,10 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
         assistant(
             json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } }),
         ),
+        emit(json!({
+            "type": "stream_event", "parent_tool_use_id": null,
+            "event": { "type": "message_delta", "delta": { "stop_reason": "tool_use" } },
+        })),
         emit(tool_result("t1", json!("a.txt"), false)),
         assistant(json!({ "type": "tool_use", "id": "t2", "name": "Edit",
             "input": { "file_path": "/w/a.txt", "old_string": "one", "new_string": "two" } })),
@@ -233,6 +237,8 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
             "item/agentMessage/delta",
             "item/completed",
             "item/started",
+            // 메시지가 끝나면 그 글이 답인지 과정인지 안다.
+            "item/completed",
             "item/completed",
             "item/started",
             "item/completed",
@@ -246,6 +252,7 @@ async fn a_conversation_streams_items_resumes_its_session_and_survives_a_restart
     assert_eq!(items.len(), 4);
     assert_eq!(items[0]["content"][0]["text"], "say hello");
     assert_eq!(items[1]["text"], "Hello");
+    assert_eq!(items[1]["phase"], "commentary");
     assert_eq!(items[2]["aggregatedOutput"], "a.txt");
     assert_eq!(items[3]["changes"][0]["diff"], "-one\n+two\n");
     assert_eq!(
@@ -948,6 +955,20 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
     assert_eq!(threads.len(), 1, "a worker is not a conversation: {list}");
     assert_eq!(threads[0]["id"], thread_id.as_str());
     assert_eq!(threads[0]["name"], "A title");
+    let mut away = lines.clone();
+    away.push(record_line(
+        "s1",
+        Some("a1"),
+        "cli",
+        json!({ "type": "system", "subtype": "away_summary", "content": "It is built" }),
+    ));
+    host.write_record(SESSION, &away);
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_schema("ThreadListResponse", &list["result"]);
+    assert_eq!(list["result"]["data"][0]["akraRecap"], "It is built");
+    host.write_record(SESSION, &lines);
+    let list = request(&mut client, "thread/list", json!({})).await;
+    assert_eq!(list["result"]["data"][0]["akraRecap"], Value::Null);
     let read = json!({ "threadId": format!("claude-{worker}") });
     let hidden = request(&mut client, "thread/read", read).await;
     assert!(hidden["error"].is_object());

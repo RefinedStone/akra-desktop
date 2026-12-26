@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::input::{Image, UNREAD_IMAGE, UserInput};
 use super::items::{ItemEvent, ItemReader};
@@ -258,6 +258,10 @@ fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> 
                 chosen_effort: None,
             },
             name: title("custom-title", "customTitle").or_else(|| title("ai-title", "aiTitle")),
+            recap: json_lines(&tail)
+                .rev()
+                .find(|line: &Value| recap(line).is_some() || is_said(line))
+                .and_then(|line| recap(&line).map(str::to_string)),
             turns: Vec::new(),
         },
         automated: first("entrypoint").is_some_and(is_automated),
@@ -279,6 +283,22 @@ fn is_conversation(line: &Value) -> bool {
     ["isSidechain", "isMeta", "isCompactSummary"]
         .iter()
         .all(|flag| line[flag] != Value::Bool(true))
+}
+
+fn is_said(line: &Value) -> bool {
+    is_conversation(line) && (line["type"] == "user" || line["type"] == "assistant")
+}
+
+fn recap(line: &Value) -> Option<&str> {
+    if line["type"] != "system" || line["subtype"] != "away_summary" {
+        return None;
+    }
+    let text = line["content"].as_str()?;
+    // 터미널에서만 맞는 안내가 붙어 있을 때가 있다.
+    let text = text
+        .strip_suffix("(turn off recaps in /config)")
+        .unwrap_or(text);
+    Some(text.trim_end())
 }
 
 struct Prompt {
@@ -346,6 +366,8 @@ struct Draft {
     turn: StoredTurn,
     items: ItemReader,
     command: bool,
+    /// 이 턴의 마지막 글 뒤에 있는 요약이다. 그 뒤에 일이 더 있으면 지난 요약이다.
+    recap: Option<Value>,
 }
 
 /// 사용자가 되돌린(rewind) 가지를 뺀 턴과, `claude -p` 가 실행한 모든 턴이다.
@@ -385,6 +407,7 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
                     },
                     items: ItemReader::new(cwd.to_string()),
                     command: prompt.command,
+                    recap: None,
                 });
             }
             continue;
@@ -395,8 +418,17 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
         if active && is_interruption(&line) {
             draft.turn.record.status = TurnStatus::Interrupted;
         }
-        if active && (line["type"] == "user" || line["type"] == "assistant") {
+        if active && is_said(&line) {
             draft.turn.record.completed_at_ms = at.or(draft.turn.record.completed_at_ms);
+            draft.recap = None;
+        }
+        if active && let Some(text) = recap(&line) {
+            draft.recap = Some(json!({ "type": "akraRecap", "id": id, "text": text }));
+        }
+        if active && line["subtype"] == "compact_boundary" {
+            draft
+                .turn
+                .put_item(json!({ "type": "contextCompaction", "id": id }));
         }
         // 병렬 도구 호출은 한 메시지의 여러 줄이고, 그중 일부만 부모 경로에 있다. 도구 결과는 `ItemReader` 가
         // 아는 도구의 것만 받는다.
@@ -415,6 +447,7 @@ fn read_turns(bytes: &[u8], cwd: &str, thread_id: &str) -> (Vec<StoredTurn>, Vec
             if draft.command && draft.turn.items.len() == 1 {
                 return None;
             }
+            draft.turn.items.extend(draft.recap);
             // 글의 id 는 읽을 때마다 새로 생긴다. 쪽을 나눠 읽는 커서는 바뀌지 않는 id 가 필요하다.
             for (index, item) in draft.turn.items.iter_mut().enumerate() {
                 if item["type"] == "agentMessage" || item["type"] == "reasoning" {
@@ -507,8 +540,6 @@ impl Branch {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     fn turns(lines: &[Value]) -> Vec<StoredTurn> {
@@ -606,6 +637,40 @@ mod tests {
         let items = &read[0].items;
         assert_eq!(items[1]["phase"], "commentary");
         assert_eq!(items[3]["phase"], "final_answer");
+    }
+
+    #[test]
+    fn a_recap_stays_until_the_turn_goes_on() {
+        let recap = |id: &str, parent: &str, text: &str| json!({ "type": "system", "subtype": "away_summary", "uuid": id, "parentUuid": parent, "content": text });
+        let answer =
+            |id: &str, parent: &str| assistant(id, parent, json!({ "type": "text", "text": "ok" }));
+        let mut notice = user("n1", Some("s1"), json!("<task-notification>"));
+        notice["origin"] = json!({ "kind": "task-notification" });
+        let read = turns(&[
+            user("u1", None, json!("build it")),
+            answer("a1", "u1"),
+            recap("s1", "a1", "old"),
+            notice,
+            answer("a2", "n1"),
+            recap("s2", "a2", "built (turn off recaps in /config)"),
+            user("u2", Some("s2"), json!("test it")),
+            json!({ "type": "system", "subtype": "compact_boundary", "uuid": "c1", "parentUuid": null, "logicalParentUuid": "u2" }),
+            answer("a3", "c1"),
+        ]);
+        let shown = |turn: &StoredTurn| -> Vec<String> {
+            let kinds = turn.items.iter().skip(1);
+            kinds
+                .map(|item| {
+                    let text = item["text"].as_str().unwrap_or_default();
+                    format!("{} {text}", item["type"].as_str().unwrap())
+                })
+                .collect()
+        };
+        assert_eq!(
+            shown(&read[0]),
+            ["agentMessage ok", "agentMessage ok", "akraRecap built"]
+        );
+        assert_eq!(shown(&read[1]), ["contextCompaction ", "agentMessage ok"]);
     }
 
     #[test]

@@ -85,6 +85,8 @@ pub(super) struct StoredThread {
     pub record: ThreadRecord,
     /// Claude 의 기록에 있는 제목이다. 파일에 쓰지 않는다.
     pub name: Option<String>,
+    /// 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 그 뒤에 일이 있었으면 없다. 파일에 쓰지 않는다.
+    pub recap: Option<String>,
     pub turns: Vec<StoredTurn>,
 }
 
@@ -162,6 +164,7 @@ impl ClaudeHostStore {
                 None => self.threads.push(StoredThread {
                     record,
                     name: None,
+                    recap: None,
                     turns: Vec::new(),
                 }),
             },

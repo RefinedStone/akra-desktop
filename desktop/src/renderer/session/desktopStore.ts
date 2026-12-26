@@ -134,6 +134,8 @@ export interface WorkspaceThread {
   origin?: string;
   /** app-server 가 이 스레드를 `systemError` 상태로 알렸다. */
   failed: boolean;
+  /** 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 목록을 읽은 때의 것이다. */
+  recap?: string;
   /** 이 대화를 분기한 원본 대화의 id 이다 (서버의 `forkedFromId`). 분기한 대화가 아니면 없다. */
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */

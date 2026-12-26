@@ -45,6 +45,7 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "cliVersion": HOST_VERSION,
         "source": "appServer",
         "name": thread.name,
+        "akraRecap": thread.recap,
         "turns": turns,
     })
 }

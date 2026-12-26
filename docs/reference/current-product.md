@@ -847,6 +847,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - A right click on a conversation in the sidebar can pin it to the top of the section, mark it as unread, open its folder,
   and copy the folder path or the id that `claude --resume` takes. The Claude host has no request to rename or
   archive a conversation, so those two are not there. Pins stay on this computer.
+- The one-line recap that Claude Code writes while the user is away from the terminal shows under the answer, as "요약", until the
+  conversation goes on. The "이어서 하기" list of the new-thread screen shows it too, as it was when Desktop read the list. The
+  place where Claude compacted the conversation shows as "문맥 압축".
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
