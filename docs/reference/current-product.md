@@ -1985,6 +1985,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/main/windowState.ts`, `desktop/src/main/contextMenuItems.ts`,
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,
   `desktop/src/renderer/session/attention.ts`).
+- A short notice at the top right stays for a time that depends on its length (2.8 to 30 seconds). The time counts only while the window has the focus,
+  so a push that fails while the user works in another window can still be read. "알림 닫기" closes a notice, and at most five are shown.
 - Fleet is one list of what the user must do in every listed workspace folder (plan 53). It joins kernel attention,
   unanswered approvals and questions, failed turns, and ChatGPT goals that need the user, in three groups. When Claude Code
   is on, its conversations count too, also those that wait in a terminal; their folder is followed by "Claude", and Fleet says so when it could not read them. The groups:

@@ -26,6 +26,44 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+describe("notices", () => {
+  const focus = { hasFocus: () => true };
+  const shown = () => ui.useUiStore.getState().toasts.map(({ text }) => text);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", focus);
+    Object.assign(window, { setInterval: (run: () => void, ms: number) => setInterval(run, ms), clearInterval: (id: never) => clearInterval(id) });
+  });
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    focus.hasFocus = () => true;
+  });
+
+  it("stay long enough to read and count only while the window is watched", () => {
+    const failure = "push 실패: ".padEnd(100, "가");
+    ui.toast("복사했습니다");
+    focus.hasFocus = () => false;
+    vi.advanceTimersByTime(600_000);
+    expect(shown()).toEqual(["복사했습니다"]);
+    focus.hasFocus = () => true;
+    ui.toast(failure);
+    vi.advanceTimersByTime(3_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(7_000);
+    expect(shown()).toEqual([failure]);
+    vi.advanceTimersByTime(1_000);
+    expect(shown()).toEqual([]);
+  });
+
+  it("can be closed, and keep only the last five", () => {
+    for (let index = 0; index < 7; index += 1) ui.toast(`알림 ${index}`);
+    expect(shown()).toEqual(["알림 2", "알림 3", "알림 4", "알림 5", "알림 6"]);
+    ui.dismissToast(ui.useUiStore.getState().toasts[0]!.id);
+    expect(shown()).toEqual(["알림 3", "알림 4", "알림 5", "알림 6"]);
+  });
+});
+
 describe("navigation out of a maximized issues panel", () => {
   it.each(["thread-a", "thread-b"])("reveals the selected conversation %s while keeping the issues panel open", (threadId) => {
     ui.visit({ view: "thread", threadId: "thread-a" });
