@@ -22,10 +22,10 @@ function heartbeatText(item: Item): string {
   return request ? `${oneLine(request)}\n${HEARTBEAT_LABEL}`.toLowerCase() : "";
 }
 
-function itemText(item: Item): string {
+function itemText(item: Item, items: readonly Item[]): string {
   const before = known.get(item);
   if (before !== undefined) return before;
-  const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text))
+  const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text, items))
     : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : [shown.label, shown.note ?? ""])]
       .map((part) => oneLine(part).toLowerCase()).join("\n") : heartbeatText(item);
   known.set(item, text);
@@ -36,7 +36,7 @@ function itemText(item: Item): string {
 export function findTurns(turns: readonly TurnView[], query: string): number[] {
   const needle = findNeedle(query);
   if (needle.length === 0) return [];
-  return turns.flatMap((turn, index) => (turn.items.some((item) => itemText(item).includes(needle)) ? [index] : []));
+  return turns.flatMap((turn, index) => (turn.items.some((item) => itemText(item, turn.items).includes(needle)) ? [index] : []));
 }
 
 /** `text` 안에서 `needle` 이 시작하는 자리이다. 둘 다 소문자로 준다. */
