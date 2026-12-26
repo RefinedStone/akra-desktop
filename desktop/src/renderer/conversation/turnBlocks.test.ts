@@ -80,8 +80,14 @@ describe("steps of a Claude conversation", () => {
   it("says which command was stopped, and shows the words of a result, not its data", () => {
     const tool = (name: string, result: unknown, fields = {}) => ({ type: "dynamicToolCall", id: name, tool: name, arguments: { task_id: "t1" }, status: "completed", success: true,
       contentItems: [{ type: "inputText", text: typeof result === "string" ? result : JSON.stringify(result) }], ...fields }) as unknown as StepItem;
-    const stop = tool("TaskStop", { message: "Successfully stopped task: t1", task_id: "t1", command: "cd /w/app && npm run dev" });
-    expect([stepSummary(stop), stepDetail(stop).output]).toEqual(["TaskStop · npm run dev", "Successfully stopped task: t1"]);
+    const command = `cd /w/app && npm run dev ${"-- --verbose ".repeat(9)}`;
+    for (const said of [` (${command})`, ` (${command.slice(0, 60)}…)`, ""]) {
+      const stop = tool("TaskStop", { message: `Successfully stopped task: t1${said}`, task_id: "t1", command });
+      expect(stepSummary(stop)).toContain("TaskStop · npm run dev");
+      expect(stepDetail(stop)).toMatchObject({ request: command, output: "Successfully stopped task: t1" });
+    }
+    expect(stepDetail(tool("TaskStop", "No task found", { status: "failed", success: false }))).toMatchObject({ output: "No task found" });
+    expect(stepSummary(tool("TaskStop", "", { status: "inProgress", success: null, contentItems: null }))).toBe("TaskStop");
     expect(stepDetail(tool("SendMessage", { success: true, message: "Message sent" })).output).toBe("Message sent");
     for (const result of ["No task found with ID: t1", "null", "[1]", '{"message":3}']) expect([stepSummary(tool("TaskStop", result)), stepDetail(tool("TaskStop", result)).output]).toEqual(["TaskStop", result]);
     const other = { message: "a", id: 1 };

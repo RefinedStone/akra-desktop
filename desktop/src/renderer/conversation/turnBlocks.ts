@@ -490,7 +490,9 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
     // 하위 작업에 준 지시, 보낸 메시지, 지켜보는 명령, 스킬에 준 말이다. 결과만으로는 무엇을 시켰는지 알 수 없다.
     const input = (item.arguments ?? {}) as Record<string, unknown>;
     const request = item.namespace ? undefined : ["prompt", "message", "command", "args"].map((name) => input[name]).find((value) => typeof value === "string" && value.trim() !== "");
-    const message = claudeResult(item)?.message;
+    const { message, command } = claudeResult(item) ?? {};
+    // 멈춘 명령은 따로 보인다. `message` 는 끝에 같은 명령을 한 번 더 쓰고, 길면 자른다.
+    if (typeof message === "string" && typeof command === "string") return { request: command, output: message.split(` (${command.slice(0, 40)}`)[0]!, error: null };
     return { ...(typeof request === "string" && { request }), output: typeof message === "string" ? message : textParts(item.contentItems ?? []), error: null };
   }
   return { output: null, error: null };
