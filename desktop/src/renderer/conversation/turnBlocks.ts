@@ -391,7 +391,16 @@ function callTarget(args: unknown, subjects = SUBJECT_NAMES): string {
   return [number !== undefined && `#${String(number)}`, subject?.trim(), command && commandTitle(command, ""), path && shortPath(path)].filter(Boolean).join(" · ");
 }
 
-function dynamicToolLabel(item: Extract<StepItem, { type: "dynamicToolCall" }>): string {
+/** Claude Code 의 `TaskStop` 과 `SendMessage` 는 결과를 JSON 으로 준다. 다른 도구의 JSON 은 그대로 둔다. */
+function claudeResult(item: ClaudeToolItem): { message?: unknown; command?: unknown } | null {
+  if (item.namespace || (item.tool !== "TaskStop" && item.tool !== "SendMessage")) return null;
+  try { return JSON.parse(textParts(item.contentItems ?? []) ?? "") as object | null; } catch { return null; }
+}
+
+function dynamicToolLabel(item: ClaudeToolItem): string {
+  // 인자에는 id 만 있다. 무엇을 멈췄는지는 결과에 있다.
+  const stopped = item.tool === "TaskStop" ? claudeResult(item)?.command : null;
+  if (typeof stopped === "string") return `TaskStop · ${commandTitle(stopped, "")}`;
   const target = callTarget(item.arguments, item.namespace ? SUBJECT_NAMES : CLAUDE_SUBJECT_NAMES);
   if (item.namespace) return [`${item.namespace}.${item.tool}`, target].filter(Boolean).join(" · ");
   return stepKind(item) === "tool" || !target ? [item.tool, target].filter(Boolean).join(" · ") : target;
@@ -481,7 +490,8 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
     // 하위 작업에 준 지시, 보낸 메시지, 지켜보는 명령, 스킬에 준 말이다. 결과만으로는 무엇을 시켰는지 알 수 없다.
     const input = (item.arguments ?? {}) as Record<string, unknown>;
     const request = item.namespace ? undefined : ["prompt", "message", "command", "args"].map((name) => input[name]).find((value) => typeof value === "string" && value.trim() !== "");
-    return { ...(typeof request === "string" && { request }), output: textParts(item.contentItems ?? []), error: null };
+    const message = claudeResult(item)?.message;
+    return { ...(typeof request === "string" && { request }), output: typeof message === "string" ? message : textParts(item.contentItems ?? []), error: null };
   }
   return { output: null, error: null };
 }
