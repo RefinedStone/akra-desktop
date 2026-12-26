@@ -1,13 +1,12 @@
 // Jira reads and credential ownership live in the Gateway. This view never receives a token.
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { JiraBridge, JiraDeployment, JiraIssue, JiraSummary } from "../../shared/bridge";
+import { type FormEvent, useState } from "react";
+import type { JiraBridge, JiraDeployment, JiraIssue } from "../../shared/bridge";
 import type { ConnectionConfiguration } from "../../shared/providerCredentials";
 import { useAction } from "./useAction";
+import { useLastRead } from "./useLastRead";
 import { providerConnectionKey, useProviderConnection } from "./useProviderConnection";
 
-type ListState = { phase: "loading" } | { phase: "loaded"; summary: JiraSummary } | { phase: "failed"; message: string };
 const CATEGORY_CLASS: Record<string, string> = { new: "checks-expected", indeterminate: "checks-pending", done: "checks-success" };
-function message(error: unknown): string { return error instanceof Error ? error.message : "Jira를 읽을 수 없습니다."; }
 
 function ConnectForm({ initial, busy, supported, connect }: {
   initial?: ConnectionConfiguration; busy: boolean; supported: boolean; connect(configuration: ConnectionConfiguration): void;
@@ -63,24 +62,7 @@ export function JiraPanel({ jira, onEdit, onHandOff }: { jira: JiraBridge; onEdi
   const active = state?.activeConnection;
   const scope = providerConnectionKey(state);
   const [editing, setEditing] = useState(false);
-  const [list, setList] = useState<ListState>({ phase: "loading" });
-  const request = useRef(0);
-  const alive = useRef(false);
-  const refresh = () => {
-    const sequence = ++request.current;
-    setList({ phase: "loading" });
-    void jira.summary().then(
-      summary => { if (alive.current && sequence === request.current) setList({ phase: "loaded", summary }); },
-      cause => { if (alive.current && sequence === request.current) setList({ phase: "failed", message: message(cause) }); },
-    );
-  };
-  useEffect(() => {
-    alive.current = true;
-    request.current++;
-    setList({ phase: "loading" });
-    if (scope) refresh();
-    return () => { alive.current = false; request.current++; };
-  }, [jira, scope]);
+  const { value: summary, failure, reading, refresh, scroll } = useLastRead(scope ? `jira ${scope}` : null, () => jira.summary());
 
   return (
     <aside className="work-panel" data-testid="jira-panel" aria-label="Jira">
@@ -88,7 +70,7 @@ export function JiraPanel({ jira, onEdit, onHandOff }: { jira: JiraBridge; onEdi
         <strong>Jira</strong>
         {active && <span className="muted">{active.metadata.configuration.email ?? active.metadata.accountName}</span>}
         {active && <span className="work-actions">
-          <button type="button" onClick={refresh} disabled={list.phase === "loading"} data-testid="jira-refresh">{list.phase === "loading" ? "읽는 중…" : "새로 고침"}</button>
+          <button type="button" onClick={refresh} disabled={reading} data-testid="jira-refresh">{reading ? "읽는 중…" : "새로 고침"}</button>
           <button type="button" onClick={() => setEditing(value => !value)} disabled={busy || !connection.canConnect}>연결 변경</button>
           <button type="button" onClick={() => void run(() => jira.disconnect())} data-testid="jira-disconnect">연결 해제</button>
         </span>}
@@ -115,11 +97,11 @@ export function JiraPanel({ jira, onEdit, onHandOff }: { jira: JiraBridge; onEdi
       {(error || connection.pending || state?.operation?.cleanupPending) && <div className="work-section">
         <button type="button" onClick={() => void run(() => jira.retry())} data-testid="jira-retry">{state?.operation?.kind === "disconnect" && state.operation.cleanupPending ? "삭제 다시 시도" : "상태 다시 확인"}</button>
       </div>}
-      {active && list.phase === "failed" && <div className="error work-section" data-testid="jira-error">{list.message}</div>}
-      {active && list.phase === "loaded" && <div className="work-scroll"><section className="work-section">
-        <h3>나에게 배정된 티켓 ({list.summary.issues.length})</h3>
-        {list.summary.issues.length === 0 && <p className="muted">끝나지 않은 티켓이 없습니다.</p>}
-        <ul>{list.summary.issues.map(issue => <IssueRow key={issue.key} issue={issue} jira={jira} onEdit={onEdit} onHandOff={onHandOff} />)}</ul>
+      {active && failure !== null && <div className="error work-section" data-testid="jira-error">{summary && "아래는 마지막으로 읽은 목록입니다. "}{failure}</div>}
+      {active && summary && <div className="work-scroll" {...scroll}><section className="work-section">
+        <h3>나에게 배정된 티켓 ({summary.issues.length})</h3>
+        {summary.issues.length === 0 && <p className="muted">끝나지 않은 티켓이 없습니다.</p>}
+        <ul>{summary.issues.map(issue => <IssueRow key={issue.key} issue={issue} jira={jira} onEdit={onEdit} onHandOff={onHandOff} />)}</ul>
       </section></div>}
     </aside>
   );

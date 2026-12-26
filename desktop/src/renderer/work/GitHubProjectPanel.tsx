@@ -1,11 +1,12 @@
 // GitHub Project 패널이다 (R11). Project 하나의 열린 이슈·PR 과 초안을 Status 별로 보여 주고, 저장소로 거른다.
-// 기본 필터는 열린 스레드의 저장소이다. 열 때와 "새로 고침" 때만 읽는다. "스레드로 넘기기" 는 이슈 내용으로 새 스레드의
+// 기본 필터는 열린 스레드의 저장소이다. 열 때와 "새로 고침" 때만 읽고, 읽는 동안 앞의 목록을 둔다. "스레드로 넘기기" 는 이슈 내용으로 새 스레드의
 // 입력창만 채운다. 보내기는 사용자가 한다.
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 
-import type { GitHubBridge, GitHubProject, GitHubProjectItem } from "../../shared/bridge";
+import type { GitHubBridge, GitHubProjectItem } from "../../shared/bridge";
 import { filterByRepository, groupByStatus, repositoriesOf } from "./githubProjects";
 import { useAction } from "./useAction";
+import { useLastRead } from "./useLastRead";
 
 const PROJECT_KEY = "akra.githubProject";
 
@@ -27,16 +28,13 @@ function saveProjectRef(project: string): void {
   }
 }
 
-type ListState = { phase: "loading" } | { phase: "loaded"; project: GitHubProject } | { phase: "failed"; message: string };
-
 /** "전체" 의 선택값이다. 저장소 이름(`owner/name`)에는 `*` 가 들어갈 수 없다. */
 const ALL = "*";
 
-const KIND_LABEL: Record<GitHubProjectItem["kind"], string> = { issue: "이슈", pullRequest: "PR", draft: "초안" };
+/** 마지막으로 고른 저장소와, 고를 때 열려 있던 대화의 저장소이다. 이슈를 고치고 돌아와도 남고, 다른 저장소의 대화를 열면 쓰지 않는다. */
+let lastChoice: { here: string | null; repository: string } | null = null;
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+const KIND_LABEL: Record<GitHubProjectItem["kind"], string> = { issue: "이슈", pullRequest: "PR", draft: "초안" };
 
 function ProjectForm({ initial, onSave, onCancel }: { initial: string; onSave(project: string): void; onCancel?(): void }) {
   const [value, setValue] = useState(initial);
@@ -135,29 +133,17 @@ export function GitHubProjectPanel({
   const createAction = useAction();
   const [projectRef, setProjectRef] = useState<string | null>(loadProjectRef);
   const [editing, setEditing] = useState(false);
-  const [state, setState] = useState<ListState>({ phase: "loading" });
-  const [refreshCount, setRefreshCount] = useState(0);
+  const { value: loaded, failure, reading, refresh, scroll } = useLastRead(projectRef ? `project ${projectRef}` : null, () => github.project(projectRef!));
+  const [choice, setChoice] = useState(lastChoice);
   // null 이면 아직 고르지 않았다. 그때는 현재 저장소(없으면 전체)를 보여 준다.
-  const [chosen, setChosen] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!projectRef) return;
-    let current = true;
-    setState({ phase: "loading" });
-    github.project(projectRef).then(
-      (project) => current && setState({ phase: "loaded", project }),
-      (error: unknown) => current && setState({ phase: "failed", message: message(error) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [github, projectRef, refreshCount]);
+  const chosen = choice?.here === currentRepository ? choice.repository : null;
+  const choose = (repository: string | null) => setChoice(lastChoice = repository === null ? null : { here: currentRepository, repository });
 
   const save = (project: string) => {
     saveProjectRef(project);
     setProjectRef(project);
     setEditing(false);
-    setChosen(null);
+    choose(null);
   };
 
   if (!projectRef || editing) {
@@ -171,7 +157,6 @@ export function GitHubProjectPanel({
     );
   }
 
-  const loaded = state.phase === "loaded" ? state.project : null;
   const repositories = loaded ? repositoriesOf(loaded.items) : [];
   // `origin` 의 대소문자는 GitHub 의 이름과 다를 수 있다. 선택 상자는 대소문자를 구분하므로 목록의 이름으로 바꾼다.
   const wanted = chosen ?? currentRepository ?? ALL;
@@ -185,25 +170,25 @@ export function GitHubProjectPanel({
       <div className="work-header">
         <strong>{loaded?.title || "GitHub Project"}</strong>
         <span className="work-actions">
-          <button type="button" onClick={() => setRefreshCount((count) => count + 1)} disabled={state.phase === "loading"}>
-            {state.phase === "loading" ? "읽는 중…" : "새로 고침"}
+          <button type="button" onClick={refresh} disabled={reading}>
+            {reading ? "읽는 중…" : "새로 고침"}
           </button>
           <button type="button" onClick={() => setEditing(true)} data-testid="github-project-change">
             변경
           </button>
         </span>
       </div>
-      {state.phase === "failed" && (
+      {failure !== null && (
         <div className="error work-section" data-testid="github-project-error">
-          Project 를 읽을 수 없습니다. gh 로그인과 권한(`gh auth refresh -s read:project`)을 확인하세요. {state.message}
+          Project 를 읽을 수 없습니다. gh 로그인과 권한(`gh auth refresh -s read:project`)을 확인하세요. {loaded && "아래는 마지막으로 읽은 목록입니다. "}{failure}
         </div>
       )}
       {loaded && (
-        <div className="work-scroll">
+        <div className="work-scroll" {...scroll}>
           <div className="work-section work-form">
             <label>
               저장소
-              <select value={selected} onChange={(event) => setChosen(event.target.value)} data-testid="github-project-filter">
+              <select value={selected} onChange={(event) => choose(event.target.value)} data-testid="github-project-filter">
                 <option value={ALL}>전체</option>
                 {repositories.map((name) => (
                   <option key={name} value={name}>

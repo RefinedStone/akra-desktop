@@ -1,16 +1,10 @@
 // GitHub 업무 패널이다 (R4). 저장소별로 묶은 내 PR(CI, 해결 안 된 리뷰)과 나에게 온 리뷰 요청을 보여 준다. 열 때와 "새로 고침" 때만 읽고, 읽는 동안 앞의 목록을 둔다.
 // "스레드로 넘기기" 는 충돌, 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드를 만들고 입력창만 채운다. 보내기는 사용자가 한다.
-import { useEffect, useState } from "react";
-
-import type { GitHubBridge, GitHubPullRequest, GitHubSummary } from "../../shared/bridge";
+import type { GitHubBridge, GitHubPullRequest } from "../../shared/bridge";
 import { relativeAge } from "../sidebar/threadStatus";
 import { groupByRepository } from "./githubProjects";
 import { useAction } from "./useAction";
-
-/** 마지막으로 읽은 목록이다. 읽는 데 몇 초가 걸리므로, 패널을 다시 열면 이것부터 보인다. */
-let lastSummary: GitHubSummary | null = null;
-/** 패널을 닫아도 읽기는 끝난다. 먼저 시작해서 늦게 끝난 읽기가 새 목록을 덮지 않게 한다. */
-let startedReads = 0, shownRead = 0;
+import { useLastRead } from "./useLastRead";
 
 const CHECK_LABEL: Record<string, string> = { SUCCESS: "CI 통과", FAILURE: "CI 실패", ERROR: "CI 오류", PENDING: "CI 진행 중", EXPECTED: "CI 대기" };
 
@@ -70,23 +64,7 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
   onCreate?(): Promise<void>;
 }) {
   const createAction = useAction();
-  const [summary, setSummary] = useState(lastSummary);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [reading, setReading] = useState(true);
-
-  const refresh = () => {
-    setReading(true);
-    const read = ++startedReads;
-    github.summary().then(
-      (result) => {
-        if (read > shownRead) { shownRead = read; lastSummary = result; }
-        setSummary(lastSummary);
-        setFailure(null);
-      },
-      (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
-    ).finally(() => setReading(false));
-  };
-  useEffect(refresh, [github]);
+  const { value: summary, failure, reading, refresh, scroll } = useLastRead("github", () => github.summary());
 
   const requests = summary?.reviewRequests ?? [];
   const requestSection = (
@@ -120,7 +98,7 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
         </div>
       )}
       {summary && (
-        <div className="work-scroll">
+        <div className="work-scroll" {...scroll}>
           {/* 다른 사람이 기다리는 일이다. 내 PR 이 많아도 보이게 먼저 둔다. */}
           {requests.length > 0 && requestSection}
           <section className="work-section">
