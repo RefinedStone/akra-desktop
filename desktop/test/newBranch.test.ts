@@ -1,6 +1,6 @@
 // 하던 일을 새 브랜치로 옮기고, 병합된 브랜치를 떠난다. 진짜 git 저장소와 이 PC 의 임시 원격을 쓴다.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -145,6 +145,14 @@ describe("leaving a branch", () => {
     git("branch", "-qD", "dev");
     expect(await returnToBase(app, target)).toEqual({ ok: true, updated: true });
     expect([...place(), git("rev-parse", "--abbrev-ref", "dev@{upstream}")]).toEqual(["dev", "squashed", "origin/dev"]);
+  });
+
+  it("goes to a base that does not have the folder of the conversation", async () => {
+    const target = merged();
+    mkdirSync(join(app, "src"));
+    commit("src/only-here");
+    expect(await returnToBase(join(app, "src"), { ...target, headOid: git("rev-parse", "HEAD") })).toEqual({ ok: true, updated: true });
+    expect([...place(), existsSync(join(app, "src"))]).toEqual(["dev", "squashed", false]);
   });
 
   it("keeps the commits that only this computer has on the base", async () => {
