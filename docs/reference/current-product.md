@@ -1282,6 +1282,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the conversation sideways. Korean text breaks between words in the whole app; only a word longer than its line is cut.
   "참고한 기억 N" under an answer lists the notes of `$CODEX_HOME/memories` that Codex cited for it, with the file and the
   lines. A click opens the file at the line. Codex rewrites `MEMORY.md`, so the lines of an old answer can have moved.
+  A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
   when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
