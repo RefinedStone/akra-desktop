@@ -3,12 +3,22 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
+import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
+import { CLAUDE_HOST } from "../session/desktopSession";
+import { remoteHostStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
 import { toast, useUiStore } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
+import { conversationTerminals } from "./conversationTerminals";
 import { TerminalView } from "./TerminalView";
+
+/** 이 탭에서 연 Claude 가 턴의 가운데에 있다. */
+function claudeWorks({ threadId }: TerminalTab): boolean {
+  const state = threadId && conversationTerminals.has(threadId) ? remoteHostStore(CLAUDE_HOST).getState().terminals?.[threadId] : undefined;
+  return state !== undefined && state !== "open";
+}
 
 interface TerminalTab {
   key: number;
@@ -49,10 +59,14 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     setActiveKey(key);
   };
 
-  const closeTab = (key: number) => {
-    const remaining = tabs.filter((tab) => tab.key !== key);
+  const latest = useRef(tabs);
+  latest.current = tabs;
+  const closeTab = async (closing: TerminalTab) => {
+    if (claudeWorks(closing) && !await askConfirm("이 터미널의 Claude Code 가 일하고 있습니다. 닫으면 지금 하던 일이 중단됩니다.", "터미널 닫기")) return;
+    // 묻는 동안 다른 탭이 바뀌었을 수 있다.
+    const remaining = latest.current.filter((tab) => tab.key !== closing.key);
     setTabs(remaining);
-    if (activeKey === key) setActiveKey(remaining.at(-1)?.key ?? null);
+    if (activeKey === closing.key) setActiveKey(remaining.at(-1)?.key ?? null);
     if (remaining.length === 0) useUiStore.setState({ terminalOpen: false });
   };
 
@@ -88,7 +102,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
                 <button type="button" onClick={() => setActiveKey(tab.key)} aria-pressed={tab.key === activeKey} title={`${name}\n${tab.cwd ?? "홈 폴더"}`} data-testid="terminal-tab">
                   <span>{name}</span>{tab.exited ? " (끝남)" : ""}
                 </button>
-                <button type="button" className="terminal-close" onClick={() => closeTab(tab.key)} aria-label={`터미널 ${index + 1} 닫기`} data-testid="terminal-close">
+                <button type="button" className="terminal-close" onClick={() => void closeTab(tab)} aria-label={`터미널 ${index + 1} 닫기`} data-testid="terminal-close">
                   <Icon name="close" size={11} />
                 </button>
               </span>

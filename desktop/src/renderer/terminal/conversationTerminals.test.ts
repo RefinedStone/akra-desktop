@@ -3,8 +3,8 @@ import { expect, it } from "vitest";
 import { conversationTerminals, forgetEnded } from "./conversationTerminals";
 
 it("forgets a terminal only when a read says that its conversation ended", () => {
-  const take = () => true;
-  conversationTerminals.set("a", take).set("b", take).set("starting", take);
+  const terminal = { show: () => undefined, take: () => true };
+  conversationTerminals.set("a", terminal).set("b", terminal).set("starting", terminal);
   forgetEnded({ a: "open", b: "open" });
   forgetEnded(null);
   expect([...conversationTerminals.keys()]).toEqual(["a", "b", "starting"]);
