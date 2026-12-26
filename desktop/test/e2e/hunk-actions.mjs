@@ -56,6 +56,9 @@ try {
   await pickFile(page, entry, "git-parts");
   await page.getByTestId("git-hunk-stage").first().waitFor();
   assert.equal(await page.getByTestId("git-hunk").count(), 2);
+  // 위 막대의 단추는 다음 할 일과 본 파일의 수를 자르지 않는다.
+  const next = page.getByTestId("review-toggle").getByText("다음: 검토 0/75", { exact: true });
+  assert.ok(await next.evaluate((element) => element.scrollWidth <= element.clientWidth), "the number of files is not cut");
   // 덩어리는 문법 색과 좌우 비교가 있는 표시로 그린다 (P-12). 기본은 좌우 비교이고, 버튼이 한 줄 보기로 바꾼다.
   const firstHunk = page.getByTestId("git-hunk").first();
   await firstHunk.locator('[data-diff-style="split"]').waitFor();
