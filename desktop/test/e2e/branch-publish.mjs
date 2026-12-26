@@ -53,6 +53,7 @@ try {
     let withoutChecks = false;
     let offline = false;
     let edited = false;
+    let heldStatus = null;
     let finishSummary;
     let holdSummary = false;
     let offlineReads = 0;
@@ -73,6 +74,9 @@ try {
       replacePr() { prNumber = 13; head = "c".repeat(40); },
       setConflict(value, onlyRemote = false) { conflict = value; behind = onlyRemote; },
       setEdited(value) { edited = value; },
+      holdStatus() { heldStatus = []; },
+      heldStatus() { return heldStatus.length; },
+      finishStatus() { const held = heldStatus; heldStatus = null; for (const finish of held) finish(); },
       holdNextSummary() { holdSummary = true; },
       summaryHeld() { return !!finishSummary; },
       finishSummary() { finishSummary(); finishSummary = undefined; },
@@ -110,7 +114,11 @@ try {
         { url: url + "#issuecomment-3", author: "deep-reviewer", location: null, text: "### Deep review\n\n<sub>Badge</sub> `<sub>code</sub>`\n\n<div>Block <b>point</b></div>\n\n" + "- **P2** a long point of the review\n".repeat(60) },
       ], truncated: false, resolved: 2 };
     });
-    ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/example", files: edited ? [{ path: "from-editor.txt", originalPath: null, status: " M", untracked: false, directory: false, added: 1, removed: 0 }] : [], truncated: false }));
+    ipcMain.handle("akra:git-status", () => {
+      const status = fileStatus();
+      return heldStatus ? new Promise((done) => heldStatus.push(() => done(status))) : status;
+    });
+    const fileStatus = () => ({ ok: true, branch: "feat/example", files: edited ? [{ path: "from-editor.txt", originalPath: null, status: " M", untracked: false, directory: false, added: 1, removed: 0 }] : [], truncated: false });
     ipcMain.handle("akra:git-branch-summary", () => {
       const summary = branchSummary();
       if (!holdSummary) return summary;
@@ -322,8 +330,16 @@ try {
   await editedFile.waitFor({ state: "detached" });
   await app.evaluate(() => globalThis.handoffFixture.setOffline(false));
   await page.getByTestId("branch-pr-old").waitFor({ state: "detached" });
+  // 파일을 늦게 읽는 사이에 CI 가 끝나서 저절로 읽는 일이 멈춰도, 읽던 파일 목록은 보인다.
+  await app.evaluate(() => { globalThis.handoffFixture.setEdited(true); globalThis.handoffFixture.holdStatus(); });
+  while (!(await app.evaluate(() => globalThis.handoffFixture.heldStatus()))) await page.waitForTimeout(50);
   await setChecks("SUCCESS");
   await pr.getByText("CI 통과").waitFor();
+  await app.evaluate(() => globalThis.handoffFixture.finishStatus());
+  await editedFile.waitFor();
+  await app.evaluate(() => globalThis.handoffFixture.setEdited(false));
+  await refreshReview(page);
+  await editedFile.waitFor({ state: "detached" });
   // 새로 고침이 늦게 끝나도 창으로 돌아온 뒤에 읽은 것을 덮지 않는다.
   await setChecks("FAILURE");
   await app.evaluate(() => globalThis.handoffFixture.holdNextSummary());

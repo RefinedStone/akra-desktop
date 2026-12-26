@@ -128,6 +128,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   useLayoutEffect(() => {
     activeFolder.current = cwd;
     requestCounter.current += 1;
+    branchReads.current.shown = ++branchReads.current.started; // 앞의 폴더에서 시작한 읽기를 버린다.
     setPanel({ phase: "idle" });
     setBranch({ phase: "idle" });
     if (cwd) {
@@ -145,17 +146,17 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
   useEffect(() => {
     if (!cwd || localOnly || turnRunning) return;
-    let readAt = Date.now(), active = true, returned: number | undefined;
+    let readAt = Date.now(), returned: number | undefined;
     const recheck = () => {
       readAt = Date.now();
       const request = requestCounter.current, latest = readBranch();
       git.gitStatus(cwd, false).then((result) => {
-        if (!active || request !== requestCounter.current || !result.ok || JSON.stringify(result) === shownFiles.current) return;
+        if (request !== requestCounter.current || !result.ok || JSON.stringify(result) === shownFiles.current) return;
         quietReads.current += 1;
         setPanel({ phase: "loaded", cwd, result });
       }, () => undefined);
       git.gitBranchSummary(cwd, true).then((summary) => {
-        if (active && summary.ok && latest()) setBranch({ phase: "loaded", summary });
+        if (summary.ok && latest()) setBranch({ phase: "loaded", summary });
       }, () => undefined);
     };
     // 방금 읽었으면 남은 시간 뒤에 한 번 읽는다. 버리면 그 사이의 병합을 다음에 돌아올 때까지 모른다.
@@ -166,7 +167,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     if (returnUnread.current) onFocus();
     window.addEventListener("focus", onFocus);
     const timer = awaitingChecks ? window.setInterval(() => { if (!document.hidden) recheck(); }, CHECKS_RECHECK_MS) : undefined;
-    return () => { active = false; window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
+    return () => { window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
   }, [cwd, localOnly, turnRunning, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다.
