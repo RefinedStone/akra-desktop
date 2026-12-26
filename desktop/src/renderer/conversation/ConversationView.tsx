@@ -11,6 +11,7 @@ import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
+import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
 import { terminalOfOpenThread, type TerminalState } from "../session/claudeTerminals";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
@@ -437,7 +438,10 @@ function copyAnswer(turn: TurnView): void {
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
 function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain | undefined }) {
   const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
-  const problem = turnProblem(turn.errorInfo);
+  // 사용 한도는 이 PC 의 Codex 계정 것이다.
+  const ownAccount = useConversationStore((state) => state.sourceHost === null);
+  const release = useAccountLimits((state) => last && ownAccount ? limitReleaseLabel(state.snapshot) : null);
+  const problem = turnProblem(turn.errorInfo, release);
   const input = turnInput(turn);
   const images = turnImages(turn);
   return (

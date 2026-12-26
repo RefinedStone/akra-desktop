@@ -24,9 +24,13 @@ const turns = [
   turn("second", "failed", [user("u2", fromApp)], { message: "stream disconnected before completion", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: null, misalignment: null }),
 ];
 const sent = [];
+const windowOf = (usedPercent, seconds) => ({ usedPercent, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + seconds });
+const snapshot = (primary) => ({ limitId: "codex", limitName: null, normalModelSlug: null, primary, secondary: null, credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null });
+let limits = snapshot(windowOf(90, 18_000));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method.startsWith("turn/")) sent.push(method);
+    if (method === "account/rateLimits/read") return { result: { rateLimits: limits } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
   },
@@ -80,6 +84,17 @@ try {
   await page.getByText("답을 쓰는 중").waitFor();
   assert.equal(await page.getByTestId("turn-retrying").count(), 0);
   console.log("PASS a running turn shows that it reconnects until it makes progress");
+
+  // 한도를 다 써서 멈춘 턴은 언제 풀리는지 말한다. 풀리면 새 사용량을 읽고 알린다.
+  limits = snapshot(windowOf(100, 12));
+  gateway.sendAppServerNotification("account/rateLimits/updated", { rateLimits: limits });
+  notify("turn/completed", { turn: turn("third", "failed", [], { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null, misalignment: null }) });
+  await page.getByText(/^실패했습니다\. 사용 한도를 다 썼습니다\. (오전|오후) \d\d:\d\d에 초기화됩니다\. 그 뒤에 이어서 하세요\.$/).waitFor();
+  await page.getByTestId("account-limits").getByText("5시간 100%", { exact: false }).waitFor();
+  limits = snapshot(windowOf(0, 18_000));
+  await page.getByText("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.getByTestId("account-limits").getByText("5시간 0%", { exact: false }).waitFor();
+  console.log("PASS a turn that used up the limit names the time, and the reset is shown");
   assert.deepEqual(sent, [], "nothing is sent to the model");
 } finally {
   await app?.close();

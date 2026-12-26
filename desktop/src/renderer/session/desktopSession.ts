@@ -56,7 +56,7 @@ import { isCodexLoginUrl } from "../../shared/providerLinks";
 import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
-import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, useAccountLimits } from "./accountLimits";
+import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
@@ -456,6 +456,7 @@ export class DesktopSession {
   }
 
   stop(): void {
+    clearTimeout(this.limitResetTimer);
     this.auxiliaryCapabilities = undefined;
     this.provisionalTitles.clear();
     this.titleSources.clear();
@@ -1452,6 +1453,15 @@ export class DesktopSession {
   }
 
   private accountLimitsReading = false;
+  private limitResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** 한도가 초기화되면 다시 읽는다. 그러지 않으면 다음 턴까지 옛 사용량이 보인다. */
+  private readLimitsAfterReset(): void {
+    clearTimeout(this.limitResetTimer);
+    const wait = untilLimitReset(useAccountLimits.getState().snapshot);
+    if (wait === null) return;
+    this.limitResetTimer = setTimeout(() => { if (this.connected) void this.readAccountLimits(); }, wait);
+  }
 
   /** 계정 사용 한도를 읽는다 (#2821). 지원하지 않는 app-server 이면 표시하지 않는다. 읽기 실패는 "알 수 없음" 이다. */
   private async readAccountLimits(): Promise<void> {
@@ -1462,6 +1472,7 @@ export class DesktopSession {
       setAccountLimitsStatus(error instanceof JsonRpcError && error.code === -32601 ? "unsupported" : "unavailable");
     } finally {
       this.accountLimitsReading = false;
+      this.readLimitsAfterReset();
     }
   }
 
@@ -1932,6 +1943,7 @@ export class DesktopSession {
     if (!this.readOnly && applyAccountLimitsNotification(method, params)) {
       // 처음 읽기가 실패했으면 알림이 올 때 기본 버킷을 다시 읽는다. 알림의 버킷을 임의로 보이지 않는다.
       if (useAccountLimits.getState().status === "unavailable" && !this.accountLimitsReading) void this.readAccountLimits();
+      else this.readLimitsAfterReset();
       return;
     }
     if (!this.readOnly && applyLoginNotification(method, params)) {

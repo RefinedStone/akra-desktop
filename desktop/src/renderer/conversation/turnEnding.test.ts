@@ -15,6 +15,8 @@ const error = (willRetry: boolean) => ({ method: "error", params: { threadId: "t
 describe("turn ending", () => {
   it("names only the errors whose meaning is clear", () => {
     expect(turnProblem("usageLimitExceeded")).toContain("사용 한도");
+    expect(turnProblem("usageLimitExceeded", "오후 02:00")).toContain("오후 02:00에 초기화됩니다");
+    expect(turnProblem("serverOverloaded", "오후 02:00")).not.toContain("오후 02:00");
     expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("연결이 끊겼습니다");
     for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
   });
