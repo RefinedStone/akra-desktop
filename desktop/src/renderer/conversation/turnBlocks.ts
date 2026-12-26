@@ -310,22 +310,26 @@ function toolLabel(item: Extract<StepItem, { type: "mcpToolCall" }>): string {
 /** 이름은 경로의 끝에 있다. 긴 절대 경로는 이름이 잘린다. 같은 이름이 많아서 폴더 하나를 붙인다. */
 const shortPath = (path: string) => path.split(/[\\/]/).slice(-2).join("/");
 
-const SUBJECT_NAMES = ["pattern", "query", "url", "description", "summary", "skill", "title", "name", "subject", "status"];
+// `description` 은 없다. 앱의 도구에서는 본문일 때가 많다.
+const SUBJECT_NAMES = ["title", "subject", "summary", "pattern", "query", "url", "skill", "name", "status"];
+// Claude 의 도구에서 `description` 은 짧은 한 줄이다. 도우미의 `name` 보다 많은 것을 말한다.
+const CLAUDE_SUBJECT_NAMES = ["subject", "description", ...SUBJECT_NAMES];
 const COMMAND_NAMES = ["cmd", "command"];
 const PATH_NAMES = ["file_path", "path", "sourcePath"];
 const NUMBER_NAMES = ["pr_number", "pull_number", "issue_number", "number"];
 
 /** 도구는 이름만으로 무엇을 했는지 알 수 없다. 인자에서 대상을 찾는다. 도구마다 다르게 부르므로 흔한 이름만 안다. */
-function callTarget(args: unknown): string {
+function callTarget(args: unknown, subjects = SUBJECT_NAMES): string {
   const input = (args ?? {}) as Record<string, unknown>;
-  const [subject, command, path] = [SUBJECT_NAMES, COMMAND_NAMES, PATH_NAMES]
-    .map((names) => names.map((name) => input[name]).find((value): value is string => typeof value === "string" && value.trim() !== ""));
+  const first = (names: string[], fits = (_: string) => true) => names.map((name) => input[name]).find((value): value is string => typeof value === "string" && value.trim() !== "" && fits(value.trim()));
+  // 여러 줄은 제목이 아니라 본문이다.
+  const [subject, command, path] = [first(subjects, (value) => !value.includes("\n")), first(COMMAND_NAMES), first(PATH_NAMES)];
   const number = NUMBER_NAMES.map((name) => input[name]).find((value) => typeof value === "number");
   return [number !== undefined && `#${String(number)}`, subject?.trim(), command && withoutSetup(command).trim(), path && shortPath(path)].filter(Boolean).join(" · ");
 }
 
 function dynamicToolLabel(item: Extract<StepItem, { type: "dynamicToolCall" }>): string {
-  const target = callTarget(item.arguments);
+  const target = callTarget(item.arguments, item.namespace ? SUBJECT_NAMES : CLAUDE_SUBJECT_NAMES);
   if (item.namespace) return [`${item.namespace}.${item.tool}`, target].filter(Boolean).join(" · ");
   return stepKind(item) === "tool" || !target ? [item.tool, target].filter(Boolean).join(" · ") : target;
 }

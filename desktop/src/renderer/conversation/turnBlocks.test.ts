@@ -106,6 +106,10 @@ describe("tool calls", () => {
     expect(stepLabel(call({ server: "codex_app", tool: "update_up_next", arguments: { status: "리뷰 답을 기다림", history_summary: "긴 요약" } }))).toBe("codex_app.update_up_next · 리뷰 답을 기다림");
     expect(stepLabel({ type: "dynamicToolCall", id: "d", namespace: "codex_app", tool: "attach_pull_request", arguments: { url: "https://github.com/o/r/pull/1" }, status: "completed", success: true, contentItems: null, durationMs: null } as unknown as StepItem))
       .toBe("codex_app.attach_pull_request · https://github.com/o/r/pull/1");
+    expect(app("jira.create", { description: "본문의 글", summary: "결제 오류" })).toBe("jira.create · 결제 오류");
+    for (const args of [{ description: "본문의 글" }, { summary: "본문의\n글", body: "본문" }]) expect(app("jira.edit", args)).toBe("jira.edit");
+    const claude = (tool: string, args: unknown) => stepLabel({ type: "dynamicToolCall", id: "c", namespace: null, tool, arguments: args, status: "completed", success: true, contentItems: null, durationMs: null } as unknown as StepItem);
+    expect(claude("Agent", { name: "helper", description: "시험을 찾기", prompt: "긴 부탁" })).toContain("시험을 찾기");
     for (const args of [null, "text", ["a"], { path: 3 }, { query: " " }]) expect(app("docs.search", args)).toBe("docs.search");
   });
 
