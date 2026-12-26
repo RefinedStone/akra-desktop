@@ -1801,7 +1801,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Turns that end without an answer: a failed or stopped turn says why and what to do next in Korean, with the text of the
   server below it (`desktop/src/renderer/conversation/turnEnding.ts`; an error of an unclear kind shows only the server text).
   When the Codex account used up its limit, the last turn names the time when it opens again. Desktop reads the limits again at each reset, so the line in the sidebar
-  does not keep the old use, and a notice says when a used-up limit is open again (`desktop/src/renderer/session/accountLimits.ts`).
+  does not keep the old use. When the server still gives the old window, Desktop asks again each minute for ten minutes. A notice says that a used-up limit is open again only when the
+  server allows ordinary use for the same account (`desktop/src/renderer/session/accountLimits.ts`).
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
   A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
