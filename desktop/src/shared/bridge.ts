@@ -623,8 +623,8 @@ export interface AkraBridge {
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin", localOnly?: boolean): Promise<GitFileDiff>;
   /** 바뀐 줄에서 글자를 찾을 때 바뀐 글을 모두 읽는다. 둘레의 줄은 없다. */
   gitChangedText(cwd: string, source: Exclude<GitDiffSource, "untracked" | "worktree_file">): Promise<GitChangedText>;
-  /** 바뀐 그림의 앞과 뒤를 읽는다. */
-  gitPictures(cwd: string, path: string, originalPath: string | null, source: Exclude<GitDiffSource, "worktree_file">): Promise<GitPictures>;
+  /** 읽은 diff(`snapshotId`)와 같은 상태의 그림을 읽는다. */
+  gitPictures(cwd: string, snapshotId: string): Promise<GitPictures>;
   gitDiffContext(cwd: string, request: import("./gitDiffContext").GitDiffContextRequest): Promise<import("./gitDiffContext").GitDiffContextResult>;
   /**
    * 바뀐 파일 하나를 스테이지하거나, 스테이지를 취소하거나, 변경을 버린다. 경로만 보낸다. main 이 그 파일의 상태를

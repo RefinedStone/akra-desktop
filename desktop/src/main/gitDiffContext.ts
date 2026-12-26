@@ -30,6 +30,12 @@ export function retainDiffSnapshot(entry: CachedSnapshot): void {
   }
 }
 
+export const diffSnapshot = (snapshotId: string): CachedSnapshot | undefined => snapshots.get(snapshotId);
+
+/** diff 를 읽은 뒤로 HEAD, 스테이지, 파일이 그대로이다. */
+export const isCurrentSnapshot = async ({ file, original, guard }: CachedSnapshot): Promise<boolean> =>
+  JSON.stringify(await snapshotGitFilePlan(file, original)) === JSON.stringify(guard);
+
 function parseRequest(input: unknown): GitDiffContextRequest {
   if (typeof input !== "object" || input === null ||
     !("snapshotId" in input) || typeof input.snapshotId !== "string" ||
@@ -60,6 +66,5 @@ export async function readGitDiffContext(cwd: unknown, input: unknown): Promise<
   const selected = lines.slice(request.startLine - 1, request.endLine);
   const text = selected.join("\n") + (request.endLine < lines.length || content.text.endsWith("\n") ? "\n" : "");
   if (Buffer.byteLength(text) > 64 << 10) return { status: "unavailable", reason: "range_limit" };
-  const current = JSON.stringify(await snapshotGitFilePlan(file, cached.original)) === JSON.stringify(cached.guard);
-  return { status: "available", ...request, text, current };
+  return { status: "available", ...request, text, current: await isCurrentSnapshot(cached) };
 }
