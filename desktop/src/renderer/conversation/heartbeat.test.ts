@@ -18,7 +18,9 @@ describe("a turn that a schedule started", () => {
       { type: "agent", id: "a", text: "**배포**가 끝났습니다.\n\n- 하나" },
     ]);
     expect(answerText(items)).toBe("**배포**가 끝났습니다.\n\n- 하나");
-    expect(answerText([said("짧은 말", "긴 보고\n")])).toBe("긴 보고\n\n짧은 말");
+    expect(answerText([asked, said("짧은 말", "긴 보고\n")])).toBe("긴 보고\n\n짧은 말");
+    const inside = "설정에 <instructions>keep</instructions> 를 넣으세요.";
+    expect(turnBlocks([request(`<heartbeat><instructions>${inside}</instructions></heartbeat>`)])[0]).toMatchObject({ type: "user", text: inside });
   });
 
   it("is in the list of questions and in the search", () => {
@@ -32,6 +34,9 @@ describe("a turn that a schedule started", () => {
       expect(turnBlocks([item])[0]?.type).toBe("activity");
     }
     const about = "이 모양입니다:\n```xml\n<heartbeat>\n<automation_id>a</automation_id>\n<decision>NOTIFY</decision>\n<message>m</message>\n</heartbeat>\n```";
-    expect(answerText([answer(about)])).toBe(about);
+    expect(answerText([asked, answer(about)])).toBe(about);
+    const ordinary = [said("m", "이 모양입니다:\n")], text = (ordinary[0] as { text: string }).text;
+    expect([answerText(ordinary), turnBlocks(ordinary)[0]]).toEqual([text, { type: "agent", id: "a", text }]);
+    expect(findTurns([{ id: "t", items: ordinary }] as unknown as TurnView[], "check-1")).toEqual([0]);
   });
 });

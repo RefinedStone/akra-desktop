@@ -46,7 +46,7 @@ describe("groupWork", () => {
     expect(activity.steps.map(stepSummary)).toEqual(["ls", "45초", "explorer · 끝남", "docs.lookup", "ls"]);
     expect(activity.steps.map((step) => stepStatus(step, "completed"))).toEqual(["ok", "ok", "ok", "ok", "ok"]);
     const inside = '설명 ::browser-complete{title="a"}';
-    expect(shownAgentText(inside)).toBe(inside);
+    expect(shownAgentText(inside, [])).toBe(inside);
   });
 });
 

@@ -140,10 +140,10 @@ function fileName(path: string): string {
   return path.split(/[\\/]/).at(-1) || path;
 }
 
-/** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)와 예약된 턴의 태그만 바꾼다. 찾기도 이 글을 본다. */
-export function shownAgentText(text: string): string {
+/** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)와 예약된 턴의 태그만 바꾼다. `items` 는 그 턴의 아이템이다. 찾기도 이 글을 본다. */
+export function shownAgentText(text: string, items: readonly ThreadItem[]): string {
   const done = /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text);
-  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : withoutHeartbeat(text);
+  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : withoutHeartbeat(text, items);
 }
 
 /** Claude 의 `AskUserQuestion` 이다. 결과는 `"물음"="답", "물음"="답". …` 인 글 하나이다. 답에도 따옴표가 있을 수 있어서 아는 물음으로 나눈다. */
@@ -185,7 +185,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
     } else if (item.type === "userMessage") {
       blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
     } else if (item.type === "agentMessage") {
-      blocks.push({ type: "agent", id: item.id, text: shownAgentText(item.text), ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
+      blocks.push({ type: "agent", id: item.id, text: shownAgentText(item.text, items), ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각 아이템은 보여 줄 것이 없다.
       if (item.summary.length > 0) blocks.push({ type: "reasoning", id: item.id, text: item.summary.join("\n") });
@@ -203,7 +203,7 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
 export function answerText(items: readonly ThreadItem[]): string {
   const written = items.filter((item) => item.type === "agentMessage");
   const answers = written.filter((item) => item.phase !== "commentary");
-  return (answers.length > 0 ? answers : written).map((item) => shownAgentText(item.text)).join("\n\n");
+  return (answers.length > 0 ? answers : written).map((item) => shownAgentText(item.text, items)).join("\n\n");
 }
 
 /** 답에 이르는 과정이다: 이어진 도구 호출과 생각, 그 사이에 쓴 글이다. */
