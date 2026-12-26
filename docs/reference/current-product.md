@@ -850,6 +850,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - The one-line recap that Claude Code writes while the user is away from the terminal shows under the answer, as "요약", until the
   conversation goes on. The "이어서 하기" list of the new-thread screen shows it too, as it was when Desktop read the list. The
   place where Claude compacted the conversation shows as "문맥 압축".
+- What the user sent in the terminal while Claude worked shows in that turn, at the place where Claude got it. Reports of other
+  agents and of background tasks, which Claude Code records in the same way, do not show as the words of the user.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
