@@ -22,6 +22,8 @@ export interface DiffFile {
   lines: DiffLine[];
   added: number;
   removed: number;
+  /** git 이 줄로 비교하지 않은 파일이다. */
+  binary?: true;
 }
 
 function splitLines(text: string): string[] {
@@ -147,7 +149,7 @@ function gitHeaderPaths(rest: string): [string, string] {
 /** git 형식 diff (`turn/diff/updated`, `gitDiffToRemote`) 를 파일별로 나눈다. */
 export function parseGitDiff(diff: string): DiffFile[] {
   const files: DiffFile[] = [];
-  let header: { from: string; to: string; kind: DiffFileKind; renameTo: string | null } | null = null;
+  let header: { from: string; to: string; kind: DiffFileKind; renameTo: string | null; binary?: true } | null = null;
   let lines: DiffLine[] = [];
   let inHunks = false;
 
@@ -155,7 +157,7 @@ export function parseGitDiff(diff: string): DiffFile[] {
     if (!header) return;
     const path = header.kind === "add" ? header.to : header.from;
     const movePath = header.renameTo ?? (header.kind === "update" && header.from !== header.to ? header.to : null);
-    files.push(diffFile(path, header.kind, movePath, lines));
+    files.push({ ...diffFile(path, header.kind, movePath, lines), ...(header.binary && { binary: true }) });
   };
 
   for (const line of splitLines(diff)) {
@@ -177,6 +179,8 @@ export function parseGitDiff(diff: string): DiffFile[] {
       header.kind = "add";
     } else if (line.startsWith("deleted file mode")) {
       header.kind = "delete";
+    } else if (line.startsWith("Binary files ") || line === "GIT binary patch") {
+      header.binary = true;
     } else if (line.startsWith("rename to ")) {
       header.renameTo = pathField(line.slice("rename to ".length));
     } else if (line.startsWith("--- ") && line !== "--- /dev/null") {

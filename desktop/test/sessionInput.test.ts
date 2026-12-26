@@ -57,6 +57,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     gitRoots: async () => [],
     gitFileDiff: async () => ({ kind: "binary" }),
     gitChangedText: async () => ({ patch: "", created: [], truncated: false }),
+    gitCommitPictures: async () => ({ before: { missing: "absent" }, after: { missing: "absent" } }),
     gitPictures: async () => ({ before: { missing: "absent" }, after: { missing: "absent" } }),
     gitDiffContext: async () => ({ status: "unavailable", reason: "snapshot_expired" }),
     gitFileAction: async () => ({ ok: true as const }),

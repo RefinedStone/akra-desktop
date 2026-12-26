@@ -20,6 +20,14 @@ async function storedPicture(file: RepositoryFile, revision: string): Promise<Gi
   return blob.code !== 0 || blob.truncated || blob.timedOut ? UNREADABLE : picture(Buffer.from(blob.stdout, "latin1"));
 }
 
+/** 커밋이 바꾼 그림이다. 경로가 null 인 쪽에는 파일이 없다. */
+export async function readCommitPictures(cwd: unknown, sha: unknown, before: unknown, after: unknown): Promise<GitPictures> {
+  if (typeof sha !== "string" || !/^[0-9a-f]{7,64}$/.test(sha)) throw new Error("커밋 id 가 올바르지 않습니다.");
+  const side = async (path: unknown, revision: string) => path === null ? ABSENT : storedPicture(await repositoryFile(cwd, path), revision);
+  const [old, next] = await Promise.all([side(before, `${sha}^1`), side(after, sha)]);
+  return { before: old, after: next };
+}
+
 /** diff 를 읽을 때 그쪽에 파일이 없었거나 비어 있었다. */
 const isEmpty = (info: GitSnapshotContent): boolean => info.status === "complete" && info.lineCount === 0;
 

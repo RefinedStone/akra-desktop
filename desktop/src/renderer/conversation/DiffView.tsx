@@ -2,6 +2,8 @@
 import { Component, lazy, Suspense, useState, type ReactNode } from "react";
 import type { SelectedLineRange } from "@pierre/diffs";
 
+import type { GitPictures } from "../../shared/bridge";
+import { ChangedPictures, isPicturePath } from "./ChangedPictures";
 import { type DiffFile, type DiffLine, patchText } from "./diff";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 
@@ -107,7 +109,18 @@ export function DiffStyleToggle() {
   );
 }
 
-function DiffFileView({ file, defaultOpen, oneLine }: { file: DiffFile; defaultOpen: boolean; oneLine: boolean }) {
+/** 줄이 없는 변경이다. 빈 칸으로 두지 않고 무엇이 바뀌었는지 말한다. */
+function DiffWithoutLines({ file, pictures }: { file: DiffFile; pictures: CommitPictures | undefined }) {
+  const note = <div className="muted diff-hint">{file.binary ? "바이너리 파일입니다." : file.movePath ? "이름만 바뀌었습니다."
+    : file.kind === "update" ? "줄 단위 변경이 없습니다 (파일 모드만 바뀐 변경 등)." : "빈 파일입니다."}</div>;
+  const path = file.movePath ?? file.path;
+  return file.binary && pictures && isPicturePath(path) ? <ChangedPictures path={path} read={() => pictures(file)}>{note}</ChangedPictures> : note;
+}
+
+/** 커밋에 있는 그림의 앞과 뒤를 읽는다. */
+type CommitPictures = (file: DiffFile) => Promise<GitPictures>;
+
+function DiffFileView({ file, defaultOpen, oneLine, pictures }: { file: DiffFile; defaultOpen: boolean; oneLine: boolean; pictures: CommitPictures | undefined }) {
   const [open, setOpen] = useState(defaultOpen);
   const nameAt = oneLine ? Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\")) + 1 : 0;
   return (
@@ -124,17 +137,19 @@ function DiffFileView({ file, defaultOpen, oneLine }: { file: DiffFile; defaultO
         {oneLine && <span className="diff-folder muted">{file.path.slice(0, Math.max(nameAt - 1, 0))}</span>}
         <DiffCounts added={file.added} removed={file.removed} />
       </summary>
-      {open && <DiffBody file={file} />}
+      {open && (file.lines.length > 0 ? <DiffBody file={file} /> : <DiffWithoutLines file={file} pictures={pictures} />)}
     </details>
   );
 }
 
 /** `oneLine` 은 이름과 폴더를 한 줄에 보인다. 폴더가 잘릴 수 있으므로, 경로를 보고 허락하는 곳에는 쓰지 않는다. */
-export function DiffFileList({ files, defaultOpen = false, oneLine = false }: { files: readonly DiffFile[]; defaultOpen?: boolean; oneLine?: boolean }) {
+export function DiffFileList({ files, defaultOpen = false, oneLine = false, pictures }: {
+  files: readonly DiffFile[]; defaultOpen?: boolean; oneLine?: boolean; pictures?: CommitPictures;
+}) {
   return (
     <div className="diff-file-list">
       {files.map((file, index) => (
-        <DiffFileView key={`${index}:${file.path}`} file={file} defaultOpen={defaultOpen} oneLine={oneLine} />
+        <DiffFileView key={`${index}:${file.path}`} file={file} defaultOpen={defaultOpen} oneLine={oneLine} pictures={pictures} />
       ))}
     </div>
   );

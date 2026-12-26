@@ -97,6 +97,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     gitRoots: async () => [],
     gitFileDiff: async () => ({ kind: "binary" }),
     gitChangedText: async () => ({ patch: "", created: [], truncated: false }),
+    gitCommitPictures: async () => ({ before: { missing: "absent" }, after: { missing: "absent" } }),
     gitPictures: async () => ({ before: { missing: "absent" }, after: { missing: "absent" } }),
     gitDiffContext: async () => ({ status: "unavailable", reason: "snapshot_expired" }),
     gitFileAction: async () => ({ ok: true as const }),

@@ -6,6 +6,7 @@
 // 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (§7.4 의 6). 열린 계획은 결과의 자리를 점선으로 그린다 (§7.4 의 2).
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { copyText } from "../conversation/copyText";
+import { commitPictures } from "../conversation/BranchCommits";
 import { parseGitDiff } from "../conversation/diff";
 import { useViewingLocation } from "../conversation/viewingLocation";
 import { DiffFileList, DiffStyleToggle } from "../conversation/DiffView";
@@ -24,7 +25,7 @@ import { GIT_GRAPH_METHOD } from "./gitGraph";
 import { GraphRows } from "./GraphRows";
 import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGraph";
 
-function CommitDetailBody({ detail, onSelect }: { detail: GitCommitDetail; onSelect(commit: string): void }) {
+function CommitDetailBody({ cwd, commit, detail, onSelect }: { cwd: string | null; commit: string; detail: GitCommitDetail; onSelect(commit: string): void }) {
   const files = useMemo(() => parseGitDiff(detail.diff), [detail.diff]);
   const committer = detail.committerName !== "" && detail.committerName !== detail.authorName ? ` · 커밋 ${detail.committerName}` : "";
   return (
@@ -50,12 +51,12 @@ function CommitDetailBody({ detail, onSelect }: { detail: GitCommitDetail; onSel
       )}
       {detail.diffTooLarge && <p className="muted work-section">변경이 2 MiB 를 넘어서 읽지 않았습니다.</p>}
       {!detail.diffTooLarge && files.length === 0 && <p className="muted work-section">변경한 파일이 없습니다.</p>}
-      {files.length > 0 && <DiffFileList files={files} />}
+      {files.length > 0 && <DiffFileList files={files} {...(cwd && { pictures: commitPictures(window.akra, cwd, commit) })} />}
     </div>
   );
 }
 
-function CommitDetail({ commit, state, actions, onSelect, onClose }: { commit: string; state: CommitDetailState; actions: ReactNode; onSelect(commit: string): void; onClose(): void }) {
+function CommitDetail({ cwd, commit, state, actions, onSelect, onClose }: { cwd: string | null; commit: string; state: CommitDetailState; actions: ReactNode; onSelect(commit: string): void; onClose(): void }) {
   return (
     <section className="git-detail" aria-label="커밋 상세" data-testid="git-commit-detail">
       <div className="work-header">
@@ -79,7 +80,7 @@ function CommitDetail({ commit, state, actions, onSelect, onClose }: { commit: s
           {state.message}
         </div>
       )}
-      {state.phase === "loaded" && <CommitDetailBody detail={state.detail} onSelect={onSelect} />}
+      {state.phase === "loaded" && <CommitDetailBody key={commit} cwd={cwd} commit={commit} detail={state.detail} onSelect={onSelect} />}
     </section>
   );
 }
@@ -244,6 +245,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           )}
           {selected !== null && (
             <CommitDetail
+              cwd={cwd}
               commit={selected}
               state={detail}
               actions={state.phase === "loaded" && cwd && <CommitActionsView key={JSON.stringify([cwd, selected, picks])} picks={picks} request={request} cwd={cwd} commit={selected} refs={state.refs} head={state.head} worktrees={state.worktrees} busyReason={busyReason} log={log} onPreview={setPreview} />}

@@ -10,13 +10,17 @@ import { toast } from "../session/uiStore";
 import { relativeAge } from "../sidebar/threadStatus";
 import { addToDraft } from "./addToDraft";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "./branchPublish";
-import { parseGitDiff } from "./diff";
+import { type DiffFile, parseGitDiff } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { appendText } from "./quote";
 
 export type BranchState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; summary: GitBranchSummary } | { phase: "failed"; message: string };
 
-type CommitReader = Pick<AkraBridge, "gitCommitDiff">;
+type CommitReader = Pick<AkraBridge, "gitCommitDiff" | "gitCommitPictures">;
+
+/** 커밋의 파일 하나를 그림으로 읽는다. 더한 파일에는 앞이, 지운 파일에는 뒤가 없다. */
+export const commitPictures = (git: Pick<AkraBridge, "gitCommitPictures">, cwd: string, sha: string) => (file: DiffFile) =>
+  git.gitCommitPictures(cwd, sha, file.kind === "add" ? null : file.path, file.kind === "delete" ? null : file.movePath ?? file.path);
 type Publisher = Pick<AkraBridge, "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator">;
 
 /** 동작 하나가 끝날 때까지 패널의 모든 동작 버튼을 막는다. */
@@ -203,7 +207,7 @@ export function CommitRow({ cwd, commit, git, meta }: { cwd: string; commit: Pic
       {open && state.phase === "failed" && <div className="error diff-hint">{state.message}</div>}
       {open && state.phase === "loaded" && (
         <div className="commit-files">
-          {files.length > 0 ? <DiffFileList files={files} /> : <div className="muted diff-hint">줄 단위 변경이 없습니다.</div>}
+          {files.length > 0 ? <DiffFileList files={files} pictures={commitPictures(git, cwd, commit.sha)} /> : <div className="muted diff-hint">줄 단위 변경이 없습니다.</div>}
           {state.truncated && <div className="muted diff-hint">변경이 커서 앞부분만 보여 줍니다.</div>}
         </div>
       )}

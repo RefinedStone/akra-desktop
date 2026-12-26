@@ -13,7 +13,7 @@ import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
 import { HunkChanges } from "./HunkChanges";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
-export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitChangedText" | "gitPictures" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitNewBranch" | "gitReturnToBase" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
+export type GitAccess = Pick<AkraBridge, "gitStatus" | "gitRoots" | "gitFileDiff" | "gitChangedText" | "gitPictures" | "gitDiffContext" | "gitFileAction" | "gitOpenFile" | "gitBranchSummary" | "gitCommitDiff" | "gitCommitPictures" | "gitStageAll" | "gitCommit" | "gitPush" | "gitFetch" | "gitFastForward" | "gitNewBranch" | "gitReturnToBase" | "gitCreatePullRequest" | "gitOperator" | "gitHunks" | "gitHunkAction">;
 
 type FileState = { phase: "loading" } | { phase: "loaded"; diff: DiffFile | null; note: string | null; snapshot?: GitDiffSnapshot; content: string | null; /** 이 내용을 읽은 목록의 차례이다. */ revision: number; source?: GitDiffSource } | { phase: "failed"; message: string };
 
@@ -202,7 +202,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
               tools={{ stepper, shown: tools, wrap }} />
           : <DiffBody key={file.path} file={shown.diff} />)}
         {shown.snapshot?.contentStatus === "binary" && isPicturePath(file.path)
-          ? <ChangedPictures key={shown.snapshot.snapshotId} git={git} cwd={cwd} path={file.path} snapshotId={shown.snapshot.snapshotId}>
+          ? <ChangedPictures key={shown.snapshot.snapshotId} path={file.path} read={() => git.gitPictures(cwd, shown.snapshot!.snapshotId)}>
               <div className="muted diff-hint">{shown.note}</div>
             </ChangedPictures>
           : shown.note && <div className="muted diff-hint">{shown.note}</div>}
