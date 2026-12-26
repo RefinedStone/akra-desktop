@@ -445,6 +445,10 @@ try {
   await claudeRow("Terminal 2").getByRole("img", { name: "진행 중" }).waitFor({ timeout: 10_000 });
   check("a Claude Code in a terminal shows what it does, and is not opened a second time", (await terminal.count()) === 0);
   if (process.env.SHOT) await shoot("-terminal");
+  // 1분 동안 답이 없으면 알린다. 시계만 옮긴다.
+  await page.evaluate(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60_000; });
+  await page.waitForFunction(() => window.notices.some(({ text }) => text.join(": ") === "Terminal 0: 터미널에서 승인을 기다립니다."), null, { timeout: 15_000 });
+  check("a terminal that waits for a minute is announced once", (await page.evaluate(() => window.notices.filter(({ text }) => text[1].startsWith("터미널")).length)) === 1);
   // 현황판, 배지, 다음 할 일도 Claude 의 대화를 센다.
   const badge = Number(await page.getByTestId("fleet-badge").innerText());
   await page.getByTestId("fleet-open").click();

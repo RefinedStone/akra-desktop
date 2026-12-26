@@ -64,10 +64,10 @@ import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { terminalOfOpenThread, type TerminalState, watchClaudeTerminals } from "./session/claudeTerminals";
+import { terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
-import { ATTENTION_TEXT, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
+import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
@@ -203,6 +203,10 @@ const TERMINAL_NOTE: Record<TerminalState, string> = {
   approval: "터미널의 Claude Code 가 승인을 기다립니다. 그 터미널에서 답하세요.",
   question: "터미널의 Claude Code 가 답을 기다립니다. 그 터미널에서 답하세요.",
   open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
+};
+
+const TERMINAL_WAIT: Record<TerminalWait, string> = {
+  approval: "터미널에서 승인을 기다립니다.", question: "터미널에서 답을 기다립니다.", finished: "터미널의 턴이 끝났습니다.",
 };
 
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
@@ -603,7 +607,6 @@ export function App() {
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   const claudeThreads = remoteHostStore(CLAUDE_HOST)((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   const claudeConnected = claudeThreads !== null;
-  useEffect(() => claudeConnected ? watchClaudeTerminals(remoteHostStore(CLAUDE_HOST), () => remoteSessions.current.get(CLAUDE_HOST)) : undefined, [claudeConnected]);
   useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []]),
     [activeThreads, claudeThreads]);
   useAttentionSignals();
@@ -1118,19 +1121,24 @@ export function App() {
     [],
   );
   useEffect(() => {
+    const notify = (store: DesktopStore, open: (threadId: string) => void, { threadId, kind }: AttentionEvent, text: string) => {
+      const title = store.getState().folders.flatMap((folder) => folder.threads).find((thread) => thread.id === threadId)?.title ?? "Akra";
+      notifyOs(title, text, () => {
+        open(threadId);
+        // 창이 뒤에 있는 동안 끝난 턴은 읽지 않음이 아니다. 알림을 누른 사람은 그 답을 보러 왔다.
+        if (kind === "finished") store.setState({ showAnswer: true });
+      }, `akra:${kind}:${threadId}`);
+    };
     const notifyThreads = (store: DesktopStore, open: (threadId: string) => void) => store.subscribe((state, previous) => {
-      for (const event of attentionEvents(previous, state)) {
-        const title = state.folders.flatMap((folder) => folder.threads).find((thread) => thread.id === event.threadId)?.title ?? "Akra";
-        notifyOs(title, ATTENTION_TEXT[event.kind], () => {
-          open(event.threadId);
-          // 창이 뒤에 있는 동안 끝난 턴은 읽지 않음이 아니다. 알림을 누른 사람은 그 답을 보러 왔다.
-          if (event.kind === "finished") store.setState({ showAnswer: true });
-        }, `akra:${event.kind}:${event.threadId}`);
-      }
+      for (const event of attentionEvents(previous, state)) notify(store, open, event, ATTENTION_TEXT[event.kind]);
     });
-    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(remoteHostStore(CLAUDE_HOST), (threadId) => openRemoteThread(CLAUDE_HOST, threadId))];
+    const claude = remoteHostStore(CLAUDE_HOST);
+    const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);
+    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(claude, openClaude)];
+    if (claudeConnected) stops.push(watchClaudeTerminals(claude, () => remoteSessions.current.get(CLAUDE_HOST),
+      (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
     return () => stops.forEach((stop) => stop());
-  }, [openThread, openRemoteThread]);
+  }, [openThread, openRemoteThread, claudeConnected]);
 
   // 대화가 화면에 있는지 저장소에 알린다. 다른 보기에 있는 동안 끝난 턴은 읽지 않음이 된다. 대화로 돌아오면 지운다.
   useEffect(() => {

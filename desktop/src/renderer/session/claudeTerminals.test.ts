@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { terminalStates, watchClaudeTerminals } from "./claudeTerminals";
+import { type TerminalState, terminalStates, terminalWaits, watchClaudeTerminals } from "./claudeTerminals";
 import { useDesktopStore } from "./desktopStore";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -25,7 +25,7 @@ it("reads the list again when a new conversation starts and when a turn ends, an
     return [useDesktopStore.getState().terminals, reloadThreads.mock.calls.length];
   };
   const fail = async () => { answer = null; await vi.advanceTimersByTimeAsync(5_000); };
-  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => { if (answer === null) throw new Error("gone"); return answer; }, readNewTurns, reloadThreads }));
+  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => { if (answer === null) throw new Error("gone"); return answer; }, readNewTurns, reloadThreads }), () => undefined);
   expect(await say(["known", "busy", 1])).toEqual([{ known: "running" }, 0]);
   expect(await say(["known", "busy", 2])).toEqual([{ known: "running" }, 0]);
   expect(await say(["known", "idle", 3])).toEqual([{ known: "open" }, 1]);
@@ -51,7 +51,7 @@ it("reads the list again when a new conversation starts and when a turn ends, an
 it("drops an answer that comes after the stop", async () => {
   useDesktopStore.setState({ terminals: {} });
   let answer!: (value: unknown) => void;
-  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: () => new Promise((resolve) => { answer = resolve; }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }));
+  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: () => new Promise((resolve) => { answer = resolve; }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), () => undefined);
   stop();
   answer({ akraTerminals: [{ threadId: "late", status: "busy" }] });
   await vi.advanceTimersByTimeAsync(10_000);
@@ -68,7 +68,7 @@ it("reads the words of the open conversation when its record changes", async () 
     return statesAtRead.length;
   };
   const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => answer, reloadThreads: async () => undefined,
-    readNewTurns: async () => { statesAtRead.push(useDesktopStore.getState().terminals?.open); } }));
+    readNewTurns: async () => { statesAtRead.push(useDesktopStore.getState().terminals?.open); } }), () => undefined);
   // 대화를 방금 읽었으므로 처음에는 다시 읽지 않는다.
   expect(await say(["open", "idle", 1], ["other", "idle", 1])).toBe(0);
   expect(await say(["open", "idle", 1], ["other", "busy", 2])).toBe(0);
@@ -81,4 +81,34 @@ it("reads the words of the open conversation when its record changes", async () 
   expect(statesAtRead).toEqual(["open", "running", "running"]);
   stop();
   useDesktopStore.setState({ openThreadId: null });
+});
+
+it("tells the app about a long turn that ended and has no answer", async () => {
+  useDesktopStore.setState({ terminals: {}, folders: [] });
+  let status = "busy";
+  const tell = vi.fn();
+  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: [{ threadId: "t", status }] }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
+  await vi.advanceTimersByTimeAsync(90_000);
+  status = "idle";
+  await vi.advanceTimersByTimeAsync(55_000);
+  expect(tell).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(tell.mock.calls).toEqual([["t", "finished"]]);
+  stop();
+});
+
+it("tells once when a terminal waits for a minute", () => {
+  const waits = terminalWaits();
+  const at = (seconds: number, state?: TerminalState) => waits(state ? { t: state } : {}, seconds * 1000).map(([, wait]) => wait);
+  // 처음부터 쉬는 세션은 무엇을 했는지 모른다.
+  expect([at(0, "open"), at(120, "open")]).toEqual([[], []]);
+  // 사람이 곧 답하면 알리지 않는다.
+  expect([at(130, "running"), at(200, "approval"), at(255, "running")]).toEqual([[], [], []]);
+  expect([at(300, "question"), at(359, "question"), at(360, "question"), at(500, "question")]).toEqual([[], [], ["question"], []]);
+  // 물음이 있던 턴도 한 턴이다. 끝난 뒤 1분이다.
+  expect([at(510, "running"), at(520, "open"), at(579, "open"), at(580, "open"), at(900, "open")]).toEqual([[], [], [], ["finished"], []]);
+  // 짧은 턴 뒤에는 사람이 아직 그 터미널에 있다.
+  expect([at(910, "running"), at(960, "open"), at(1100, "open")]).toEqual([[], [], []]);
+  // 터미널을 끝내면 기다리는 것도 끝난다.
+  expect([at(1110, "running"), at(1300, "open"), at(1310), at(1320, "open"), at(1500, "open")]).toEqual([[], [], [], [], []]);
 });
