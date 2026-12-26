@@ -53,6 +53,7 @@ import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { commitStaged, stageAll } from "./gitCommit";
 import { deleteMergedBranches, readMergedBranches } from "./gitBranchCleanup";
+import { readGitChangedText } from "./gitChangedText";
 import { executePullRequest, executePush, fastForward, moveToNewBranch, fetchOrigin, planPullRequest, planPush, readFetchedAt, returnToBase } from "./gitPublish";
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
@@ -796,6 +797,7 @@ registerGatewayWindowIpc<IpcMainEvent>(
 ipcMain.handle(IPC_CHANNELS.gitRoots, (_event, paths: unknown) => gitRoots(paths));
 ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown, localOnly: unknown) => readGitStatus(cwd, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitDiffContext, (_event, cwd: unknown, request: unknown) => readGitDiffContext(cwd, request));
+ipcMain.handle(IPC_CHANNELS.gitChangedText, (_event, cwd: unknown, source: unknown) => readGitChangedText(cwd, source));
 ipcMain.handle(IPC_CHANNELS.gitFileDiff, (_event, cwd: unknown, path: unknown, untracked: unknown, source: unknown, localOnly: unknown) =>
   readGitFileDiff(cwd, path, untracked, source, localOnly === true),
 );

@@ -230,7 +230,7 @@ try {
   const switchCallMs = [];
   for (let index = 0; index < 20; index += 1) {
     // 찾기 칸의 Enter 가 다음 파일을 연다.
-    const next = page.getByLabel("변경 파일 경로 찾기");
+    const next = page.getByLabel("변경 파일과 바뀐 줄 찾기");
     await next.evaluate(button => {
       button.dataset.measureNext = "true";
       delete button.dataset.frameMs;
