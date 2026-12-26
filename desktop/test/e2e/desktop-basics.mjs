@@ -82,7 +82,9 @@ try {
   const pixelRatio = await page.evaluate(() => window.devicePixelRatio);
 
   const reopened = await app.evaluate(({ BrowserWindow, screen }) => ({ window: BrowserWindow.getAllWindows()[0].getBounds(), area: screen.getPrimaryDisplay().workArea }));
-  check("a window from a larger display opens inside this one", reopened.window.x === 100 && reopened.window.y + reopened.window.height <= reopened.area.y + reopened.area.height, JSON.stringify(reopened));
+  check("a window from a larger display opens inside this one", reopened.window.x <= 100
+    && reopened.window.x + reopened.window.width <= reopened.area.x + reopened.area.width
+    && reopened.window.y + reopened.window.height <= reopened.area.y + reopened.area.height, JSON.stringify(reopened));
 
   // 옛 판의 앱 전체 175% 는 본문 보기로만 옮겨 왔다. 사이드바와 위 막대는 100% 이다 (#2627).
   check("an old single zoom moves to the body views", (await zoomOf("home")) === 1.75 && (await zoomOf("thread")) === 1.75 && (await zoomOf("sidebar")) === 1, JSON.stringify(savedState()));
