@@ -156,7 +156,7 @@ function ArticleView({ id, call, epoch, workspace, onBack }: { id: string; call:
     if (!article || working) return false;
     setWorking(true); setError("");
     try {
-      if (action === "delete") { await call("delete", { id }); onBack(); return true; }
+      if (action === "delete") { await call("delete", { id }); setDraft(`blog-request:${id}`, ""); onBack(); return true; }
       if (action === "stop") { receive(await call<Article>("stop", { id })); return true; }
       const input = { id, revision: article.revision, ...extra };
       if (JOBS.has(action)) {
@@ -262,7 +262,12 @@ function Result({ article, back, working, act, workspace, hidden, onEdit, childr
   const used = article.evidence?.commits ?? [];
   const canRewrite = article.version === 2 && !!article.draft.trim();
   const stale = article.exported && article.exported.edition !== article.edition;
-  const rewrite = (instruction: string) => void act("revise", { instruction }).then(ok => { if (ok) { setAsking(false); setRequest(""); } });
+  const rewrite = (instruction: string) => void act("revise", { instruction }).then(ok => {
+    if (!ok) return;
+    setAsking(false);
+    // 답을 기다리는 동안 새로 쓴 요청은 지우지 않는다.
+    if (useUiStore.getState().drafts[requestKey] === instruction) setRequest("");
+  });
   return <div className="blog-view" data-testid="blog-result">
     {back}
     <div className="blog-row">

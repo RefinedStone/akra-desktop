@@ -39,22 +39,36 @@ describe("window next-turn queue", () => {
     for (const text of ["first", "second", "third"]) queue.enqueue("t1", text, "active");
     const [first, second] = queue.snapshot("t1").items;
     queue.remove("t1", second!.id);
-    expect(queue.restore("t1", second!, 1)).toBe(true);
+    expect(queue.restore("t1", second!)).toBe(true);
     expect(queue.snapshot("t1")).toMatchObject({ paused: null, items: [{ text: "first" }, { text: "second" }, { text: "third" }] });
+    // 여러 개를 지우고 어떤 차례로 되돌려도 순서가 같다. 그사이에 옮긴 것은 옮긴 대로 둔다.
+    for (const [removed, restored] of [[[first!, second!], [first!, second!]], [[first!, second!], [second!, first!]], [[second!, first!], [second!, first!]]] as const) {
+      for (const item of removed) queue.remove("t1", item.id);
+      for (const item of restored) queue.restore("t1", item);
+      expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["first", "second", "third"]);
+    }
+    queue.remove("t1", second!.id);
+    queue.move("t1", first!.id, 1);
+    queue.restore("t1", second!);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["third", "second", "first"]);
+    queue.move("t1", first!.id, -1);
+    queue.move("t1", first!.id, -1);
+    queue.move("t1", second!.id, -1);
+    expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["first", "second", "third"]);
     // 그사이에 턴이 끝나 다음 예약을 보내는 중이면 그 뒤에 넣는다.
     queue.remove("t1", first!.id);
     queue.terminal("t1", "active", "completed");
-    queue.restore("t1", first!, 0);
+    queue.restore("t1", first!);
     expect(queue.snapshot("t1").items.map(({ text }) => text)).toEqual(["second", "first", "third"]);
     expect(pending.map(({ text }) => text)).toEqual(["second"]);
     queue.enqueue("t2", "alone", "other");
     const alone = queue.snapshot("t2").items[0]!;
     queue.remove("t2", alone.id);
     queue.terminal("t2", "other", "completed");
-    queue.restore("t2", alone, 0);
+    queue.restore("t2", alone);
     expect(queue.snapshot("t2").paused).toContain("되돌린 예약");
     queue.dispose();
-    expect(queue.restore("t1", first!, 0)).toBe(false);
+    expect(queue.restore("t1", first!)).toBe(false);
   });
 
   it("correlates a terminal received before its start response", async () => {

@@ -16,10 +16,9 @@ export function QueuedInputs({ queue, threadId, scope, resume, rewrite }: { queu
   };
   /** 파일을 붙인 예약은 초안이 남으므로 되돌릴 것이 없다. */
   const remove = (item: QueuedInput) => {
-    const index = state.items.indexOf(item);
     queue.remove(threadId, item.id);
     if (!item.attachment) toast("예약한 글을 지웠습니다.", () => {
-      if (!queue.restore(threadId, item, index)) toast(`연결이 바뀌어 되돌리지 못했습니다. 지운 글: ${item.text}`);
+      if (!queue.restore(threadId, item)) toast(`연결이 바뀌어 되돌리지 못했습니다. 지운 글: ${item.text}`);
     });
   };
   return <section className="queued-inputs" aria-label="다음 턴 예약" data-testid="queued-inputs">
