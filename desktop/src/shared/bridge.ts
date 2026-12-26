@@ -480,6 +480,8 @@ export type ReturnToBaseResult = { ok: true; updated: boolean; warning?: string 
 export type GitBranchSummary =
   | {
       ok: true;
+      /** 저장소의 맨 위 폴더이다. 브랜치를 바꾸거나 커밋을 받으면 이 폴더 전체가 바뀐다. */
+      root?: string;
       /** 현재 브랜치이다. 브랜치 없이 커밋을 보고 있으면 null 이다. */
       branch: string | null;
       /** 이 브랜치를 push 한 원격 브랜치이다 (예: `origin/feat/x`). 없으면 null 이다. */

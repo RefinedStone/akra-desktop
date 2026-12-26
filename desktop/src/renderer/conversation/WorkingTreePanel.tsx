@@ -82,11 +82,12 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const cwd = own && (other ?? own);
   const reviewScope = useStore((state) => JSON.stringify(home ? [state.connection?.endpoint, null, home]
     : [state.connection?.endpoint, state.transcript?.threadId, other ?? state.transcript?.cwd]));
-  const turnAtHome = useTurnInWorktree(home, home ? [{ path: home }] : null);
-  const threadTurn = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
-  const lastTurnStatus = home ? turnAtHome ? "inProgress" : null : threadTurn;
   const [panel, setPanel] = useState<PanelState>({ phase: "idle" });
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
+  // 고른 폴더가 저장소의 하위 폴더여도, 저장소의 다른 폴더에서 도는 턴이 그 변경을 바꾼다.
+  const turnAtHome = useTurnInWorktree(home, home ? [{ path: branch.phase === "loaded" && branch.summary.ok ? branch.summary.root ?? home : home }] : null);
+  const threadTurn = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
+  const lastTurnStatus = home ? turnAtHome ? "inProgress" : null : threadTurn;
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
   /** 저절로도 읽는다. 먼저 시작해서 늦게 끝난 읽기가 나중에 시작한 읽기를 덮지 않게 한다. */
