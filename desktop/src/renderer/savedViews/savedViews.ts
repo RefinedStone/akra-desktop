@@ -92,8 +92,9 @@ export function removeSavedView(source: ViewSource): boolean {
   return write(withoutSavedView(snapshot(), source));
 }
 
-/** 지운 항목을 제자리에 돌려놓는다. 그사이에 같은 보기를 다시 저장했으면 그것을 둔다. */
-export function restoreSavedView(entry: SavedView, index: number): boolean {
+/** 지운 항목을 저장한 시각의 자리에 돌려놓는다. 그사이에 같은 보기를 다시 저장했으면 그것을 둔다. */
+export function restoreSavedView(entry: SavedView): boolean {
   const list = snapshot();
-  return list.length !== withoutSavedView(list, entry).length || write(list.toSpliced(index, 0, entry).slice(0, SAVED_VIEW_LIMIT));
+  const at = list.findLastIndex((saved) => saved.savedAt > entry.savedAt) + 1;
+  return list.length !== withoutSavedView(list, entry).length || write(list.toSpliced(at, 0, entry).slice(0, SAVED_VIEW_LIMIT));
 }

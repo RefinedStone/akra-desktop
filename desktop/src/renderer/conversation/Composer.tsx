@@ -11,6 +11,7 @@ import { ConversationStoreContext, useConversationStore, useDesktopStore } from 
 import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
 import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
+import { putBackLater } from "../session/undoOrder";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
 import { viewingLabel } from "./viewingLabel";
@@ -715,13 +716,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           )}
           {attachments.length > 0 && (
             <ul className="attachments" data-testid="attachments">
-              {attachments.map((image, index) => (
+              {attachments.map((image) => (
                 <li key={image.id} className="attachment">
                   <img src={image.url} alt={image.name} />
                   <button type="button" className="icon-button" title={`${image.name} 빼기`} aria-label={`${image.name} 빼기`}
                     onClick={() => {
+                      const putBack = putBackLater(attachments, image, (item) => item.id);
                       changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id));
-                      toast("이미지를 뺐습니다.", () => changeImages(legacyKey, (current) => current.toSpliced(index, 0, image)));
+                      toast("이미지를 뺐습니다.", () => changeImages(legacyKey, putBack));
                     }} data-testid="attachment-remove">
                     <Icon name="close" size={12} />
                   </button>
