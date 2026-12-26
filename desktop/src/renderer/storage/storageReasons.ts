@@ -72,12 +72,12 @@ export const STORAGE_ERRORS: Record<string, string> = {
   storage_share_limit: "공유가 너무 많습니다. 쓰지 않는 공유를 해제하세요.",
 };
 
-/** 화면에 보일 글이다. 오류의 이름은 빼고, 코드에 글이 붙어 있으면 그 글을, 아는 코드이면 뜻을 보인다. 괄호 안의 코드는 문제를 찾을 때 쓴다. */
+/** 화면에 보일 글이다. 코드에 글이 붙어 있으면 그 글을, 아는 코드이면 뜻을 보인다. 괄호 안의 코드는 문제를 찾을 때 쓴다. */
 export function storageErrorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const [, code, detail] = /^([a-z]+(?:_[a-z]+)+)(?:: ([^]+))?$/.exec(text) ?? [];
-  if (detail) return detail;
-  return code && STORAGE_ERRORS[code] ? `${STORAGE_ERRORS[code]} (${code})` : text;
+  const sentence = detail ?? STORAGE_ERRORS[code ?? ""];
+  return sentence ? `${sentence} (${code})` : text;
 }
 
 export function reasonGroups(reasons: readonly Reason[]): { kind: Kind; label: string; reasons: Reason[] }[] {
