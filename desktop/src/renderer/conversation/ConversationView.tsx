@@ -97,7 +97,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step && step.type !== "sleep" ? step.durationMs : null;
   return (
-    <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status}>
+    <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status} onFocus={() => onTouch(step.id)}>
       <button type="button" className="step-line" onClick={() => {
         setOpen(!expanded);
         setRevealedRequest(null);
@@ -156,7 +156,7 @@ const RECENT_STEPS = 3;
 
 /**
  * 이어진 단계이다. 머리 줄을 누르거나 자세히 보기이면 모두 보인다.
- * 아니면 실행 중이거나 실패한 단계, 사람이 누른 단계, 그리고 지금 일하는 묶음(`current`)의 최근 단계만 보인다.
+ * 아니면 실행 중이거나 실패한 단계, 사람이 누르거나 포커스를 둔 단계, 그리고 지금 일하는 묶음(`current`)의 최근 단계만 보인다.
  * 실행 중인 것만 보고 여닫으면 안 된다. 명령은 1초도 안 걸리고 그 사이는 몇 초라서 묶음이 깜빡인다.
  */
 function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatus: TurnStatus; current: boolean }) {
