@@ -510,6 +510,27 @@ try {
   await terminalTurn.getByText("시험이 모두 지났습니다.").waitFor({ timeout: 15_000 });
   await page.locator('[data-turn-id="turn-t"][data-status="completed"]').waitFor({ timeout: 10_000 });
   check("the answer of the terminal ends the turn", true);
+  // 여기서 쓰던 글은 그 터미널의 입력칸으로 간다. 보내는 것은 사용자이다.
+  const hand = page.getByTestId("claude-terminal-hand");
+  const lastTyped = () => app.evaluate(() => globalThis.typed.at(-1));
+  await input.fill("first line\nsecond line");
+  if (process.env.SHOT) await shoot("-hand");
+  terminals = [{ ...terminals[0], status: "waiting", waitingFor: "dialog open" }];
+  await hand.click();
+  await page.getByText("지금 글을 받지 않습니다").first().waitFor({ timeout: 10_000 });
+  check("words do not answer a menu of the terminal", (await input.inputValue()) === "first line\nsecond line" && !(await lastTyped()).includes("first line"));
+  inTerminal("idle", null, 2);
+  const copiedBefore = await page.evaluate(() => window.copied.length);
+  await hand.click();
+  await page.getByText("그 터미널에 붙여 넣으세요").first().waitFor({ timeout: 10_000 });
+  check("a terminal that would run each line gets a copy instead", (await page.evaluate((from) => window.copied.slice(from), copiedBefore)).join() === "first line\nsecond line"
+    && (await input.inputValue()) === "first line\nsecond line" && !(await lastTyped()).includes("first line"));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send("akra:terminal-data", 3, "\u001b[?2004h")));
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="terminal-view"]')].some((view) => view.akraTerminal?.modes.bracketedPasteMode), null, { timeout: 10_000 });
+  await hand.click();
+  await hand.waitFor({ state: "detached", timeout: 10_000 });
+  check("the draft goes to the input of its own terminal, and nothing sends it", (await lastTyped()) === "3 \u001b[200~first line\rsecond line\u001b[201~"
+    && (await input.inputValue()) === "" && await page.getByTestId("terminal-dock").isVisible());
   // 터미널에서 되감은 턴은 사라진다.
   terminalTurns = [];
   inTerminal("idle", null, 3);
@@ -522,17 +543,19 @@ try {
   // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 Claude 를 실행하지 않는다.
   await app.evaluate(() => { globalThis.home = "/home/tester"; });
   session = "1f4b7a52-1111-4222-8333-944455556666";
+  const typedCount = () => app.evaluate(() => globalThis.typed.length);
+  const typedBefore = await typedCount();
   await terminal.click();
   await page.waitForFunction(() => {
     const buffer = [...document.querySelectorAll('[data-testid="terminal-view"]')].at(-1)?.akraTerminal?.buffer.active;
     return Array.from({ length: 3 }, (_, line) => buffer?.getLine(line)?.translateToString(true) ?? "").join("").includes("실행하지 않았습니다");
   }, null, { timeout: 10_000 });
-  check("a shell in another folder does not run Claude", (await app.evaluate(() => globalThis.typed.length)) === 1);
+  check("a shell in another folder does not run Claude", (await typedCount()) === typedBefore);
   // 아직 기록이 없는 대화이다. 같은 id 로 시작해야 터미널에서 한 말이 이 대화에 온다.
   await app.evaluate(() => { globalThis.home = undefined; });
   recorded = false;
   await page.locator('[data-testid="claude-terminal"]:enabled').click();
-  for (let tries = 0; (await app.evaluate(() => globalThis.typed.length)) === 1 && tries < 50; tries += 1) await page.waitForTimeout(100);
+  for (let tries = 0; (await typedCount()) === typedBefore && tries < 50; tries += 1) await page.waitForTimeout(100);
   check("a conversation without a record starts with its own id", (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
   recorded = true;
   await page.getByTestId("terminal-toggle").click();

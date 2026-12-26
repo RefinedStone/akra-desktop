@@ -29,6 +29,12 @@ export function terminalStates(response: unknown): Record<string, TerminalState>
   return Object.fromEntries(terminalsIn(response).map((entry) => [entry.threadId, terminalState(entry.status, entry.waitingFor)]));
 }
 
+/** 입력칸이 글을 받는다. 물음이나 메뉴가 떠 있으면 글이 그 답이 되고, 막 시작한 터미널(상태가 없다)은 폴더를 믿는지 묻고 있을 수 있다. */
+export function takesWords(response: unknown, threadId: string): boolean {
+  const status = terminalsIn(response).find((entry) => entry.threadId === threadId)?.status;
+  return status === "idle" || status === "busy" || status === "shell";
+}
+
 /** 이만큼 답이 없으면 한 번 알린다. 터미널을 보고 있는 사람은 대개 그 전에 답한다. */
 const WAIT_MS = 60_000;
 /** 이보다 짧은 턴의 끝은 알리지 않는다. 사람이 아직 그 터미널에 있다. */

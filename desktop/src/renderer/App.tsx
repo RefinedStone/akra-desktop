@@ -64,7 +64,7 @@ import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
+import { takesWords, terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
@@ -74,6 +74,8 @@ import { watchUnsaved } from "./session/unsavedEdits";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
+import { copyText } from "./conversation/copyText";
+import { conversationTerminals } from "./terminal/conversationTerminals";
 import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
@@ -191,7 +193,7 @@ function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): Deskto
     // 이 글은 셸에서 실행된다.
     if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
     // 기록이 없으면 이 대화의 id 로 시작한다. 그래서 터미널에서 한 말이 새 대화가 아니라 이 대화에 온다.
-    openTerminal(cwd, `claude ${thread?.akraRecorded ?? answered ? "--resume" : "--session-id"} ${id}`);
+    openTerminal(cwd, `claude ${thread?.akraRecorded ?? answered ? "--resume" : "--session-id"} ${id}`, threadId);
   };
   return <button type="button" className="chip-button" disabled={!threadId || working || asking} data-testid="claude-terminal"
     title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}
@@ -205,6 +207,23 @@ const TERMINAL_NOTE: Record<TerminalState, string> = {
   question: "터미널의 Claude Code 가 답을 기다립니다. 그 터미널에서 답하세요.",
   open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
 };
+
+/** 터미널이 대화를 쥐고 있어서 여기서는 보낼 수 없다. 쓰던 글은 그 터미널로 넘긴다. */
+function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { terminal: TerminalState; threadId: string; draftKey: string; session(): DesktopSession | undefined }) {
+  const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
+  const hand = async () => {
+    // 화면의 상태는 5초까지 늦다. 그사이에 물음이 떴을 수 있다.
+    if (!takesWords(await session()?.readLoaded(), threadId)) return toast("터미널의 Claude Code 가 지금 글을 받지 않습니다. 그 터미널의 물음이나 메뉴를 먼저 끝내세요.");
+    if (useUiStore.getState().drafts[draftKey] !== draft) return;
+    if (conversationTerminals.get(threadId)?.(draft)) {
+      setDraft(draftKey, "");
+      toast("쓰던 글을 터미널에 넣었습니다. 그 터미널에서 Enter 로 보내세요.");
+    } else copyText(draft, "쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.");
+  };
+  return <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}
+    {(terminal === "open" || terminal === "running") && draft.trim() && <> <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button></>}
+  </p>;
+}
 
 const TERMINAL_WAIT: Record<TerminalWait, string> = {
   approval: "터미널에서 승인을 기다립니다.", question: "터미널에서 답을 기다립니다.", finished: "터미널의 턴이 끝났습니다.",
@@ -292,7 +311,7 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
   const execution = useConversationStore((state) => state.transcript?.execution);
   const terminal = useConversationStore(terminalOfOpenThread);
   const approvals = <>
-    {terminal && <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}</p>}
+    {terminal && threadId && <ClaudeTerminalNote terminal={terminal} threadId={threadId} draftKey={draftKey} session={session} />}
     <ApprovalPrompt onAnswer={(requestId, decision) => session()?.answerApproval(requestId, decision)}
       onRespond={(requestId, result) => session()?.answerServerRequest(requestId, result)} />
     {execution && <p className="muted poc-execution" data-testid="composer-execution">{executionText(execution)}</p>}

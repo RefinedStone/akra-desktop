@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { terminalStates, terminalWaits, watchClaudeTerminals } from "./claudeTerminals";
+import { takesWords, terminalStates, terminalWaits, watchClaudeTerminals } from "./claudeTerminals";
 import { useDesktopStore } from "./desktopStore";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -12,6 +12,9 @@ it("reads the states that Claude Code writes", () => {
   expect(Object.values(terminalStates({ akraTerminals: entries.map(([status, waitingFor], index) => ({ threadId: `t${index}`, status, waitingFor })) })))
     .toEqual(["running", "running", "open", "approval", "question", "open", "open", "approval", "approval", "question", "open"]);
   expect(terminalStates({ data: ["t1"] })).toEqual({});
+  // 막 시작한 Claude Code 는 폴더를 믿는지 묻는 동안 상태를 적지 않는다. 그때 넣은 글은 사라진다.
+  const takes = [undefined, "waiting", "idle", "busy", "shell"].map((status) => takesWords({ akraTerminals: [{ threadId: "t", status }] }, "t"));
+  expect([...takes, takesWords({ akraTerminals: [] }, "t")]).toEqual([false, false, true, true, true, false]);
 });
 
 it("reads the list again when a new conversation starts and when a turn ends, and stops cleanly", async () => {

@@ -10,6 +10,7 @@ import type { TerminalBridge } from "../../shared/bridge";
 import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
+import { conversationTerminals } from "./conversationTerminals";
 import { shellPath } from "./shellPath";
 
 export interface TerminalViewProps {
@@ -17,7 +18,10 @@ export interface TerminalViewProps {
   cwd: string | null;
   /** 셸이 열리면 한 번 실행한다. */
   command: string | undefined;
+  /** `command` 가 여는 대화이다. 그 대화의 입력창에서 쓰던 글을 여기에 넣을 수 있다. */
+  threadId: string | undefined;
   visible: boolean;
+  onShow(): void;
   onOpened(info: { cwd: string; shell: string }): void;
   onExited(exitCode: number): void;
   /** 고른 출력이 생기거나 없어졌다. 글은 쓸 때 읽는다: 새 출력이 고른 줄을 바꾸거나 밀어낼 수 있다. */
@@ -48,12 +52,12 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, command, visible, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
-  const callbacks = useRef({ onOpened, onExited, onSelection, onUsed });
-  callbacks.current = { onOpened, onExited, onSelection, onUsed };
+  const callbacks = useRef({ onShow, onOpened, onExited, onSelection, onUsed });
+  callbacks.current = { onShow, onOpened, onExited, onSelection, onUsed };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -107,6 +111,15 @@ export function TerminalView({ bridge, cwd, command, visible, onOpened, onExited
         terminal.focus();
       });
     };
+    const takeText = (text: string) => {
+      // 묶음 붙여넣기를 켠 프로그램에만 넣는다. 아니면 글의 줄마다 실행된다.
+      if (idRef.current === null || !terminal.modes.bracketedPasteMode) return false;
+      callbacks.current.onShow();
+      terminal.paste(text);
+      terminal.focus();
+      return true;
+    };
+    if (threadId) conversationTerminals.set(threadId, takeText);
     container.addEventListener("dragover", dragOver);
     container.addEventListener("drop", drop);
     try {
@@ -175,6 +188,7 @@ export function TerminalView({ bridge, cwd, command, visible, onOpened, onExited
 
     return () => {
       disposed = true;
+      if (threadId && conversationTerminals.get(threadId) === takeText) conversationTerminals.delete(threadId);
       observer.disconnect();
       unsubscribeSettings();
       unsubscribeZoom();
