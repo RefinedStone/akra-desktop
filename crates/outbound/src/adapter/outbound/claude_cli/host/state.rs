@@ -8,16 +8,17 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::PendingTurn;
 use super::approvals::{ApprovalInbox, ToolRequest};
 use super::input::{Image, UserInput};
 use super::items::ItemEvent;
 use super::records::{AutomatedTurn, ClaudeRecords, RecordThread};
+use super::search::Search;
 use super::settings::TerminalSettings;
 use super::store::{
     ClaudeHostStore, StoreRecord, StoredThread, StoredTurn, ThreadRecord, TurnRecord, TurnStatus,
 };
 use super::wire;
+use super::{Pending, PendingTurn};
 use crate::adapter::outbound::app_server::new_uuid;
 use crate::domain::parallel_agent_profile::{claude_session_id, claude_thread_id};
 
@@ -162,18 +163,24 @@ impl HostState {
         }
     }
 
-    /// 요청 하나에 답한다. 알림은 버린다. 돌려준 턴은 부른 쪽이 실행한다.
-    pub(super) fn handle_text(
-        &mut self,
-        connection: ConnectionId,
-        text: &str,
-    ) -> Option<PendingTurn> {
+    /// 요청 하나에 답한다. 알림은 버린다. 돌려준 일은 부른 쪽이 상태를 잠그지 않고 한다.
+    pub(super) fn handle_text(&mut self, connection: ConnectionId, text: &str) -> Option<Pending> {
         let message: Value = serde_json::from_str(text).ok()?;
         let id = message.get("id")?;
         let Some(method) = message["method"].as_str() else {
             self.answer_approval(id, &message["result"]["decision"]);
             return None;
         };
+        if method == "thread/search"
+            && let Some(search) = self.search(&message["params"])
+        {
+            let id = id.clone();
+            return Some(Pending::Search {
+                connection,
+                id,
+                search,
+            });
+        }
         let reply = match self.dispatch(connection, method, &message["params"]) {
             Ok(reply) => reply,
             Err(error) => {
@@ -196,7 +203,22 @@ impl HostState {
         for (thread_id, notification) in reply.notifications {
             self.broadcast(&thread_id, &notification);
         }
-        reply.turn
+        reply.turn.map(Pending::Turn)
+    }
+
+    fn search(&mut self, params: &Value) -> Option<Search> {
+        let mut listed = self.list_threads(params);
+        let threads = listed["data"].as_array_mut()?.drain(..);
+        let recorded = threads.filter_map(|thread| {
+            let path = self.records.path(thread["sessionId"].as_str()?)?;
+            Some((thread, path))
+        });
+        Search::new(params, recorded.collect())
+    }
+
+    pub(super) fn answer(&self, connection: ConnectionId, id: &Value, result: Value) {
+        let response = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        self.send(connection, response.to_string());
     }
 
     fn dispatch(
@@ -209,6 +231,7 @@ impl HostState {
             "initialize" => Ok(wire::initialize(&self.home).into()),
             "model/list" => Ok(self.records.terminal_settings().model_list().into()),
             "thread/list" => Ok(self.list_threads(params).into()),
+            "thread/search" => Err(invalid("missing `searchTerm`")),
             "thread/loaded/list" => Ok(self.list_terminals().into()),
             "thread/read" => {
                 let include_turns = params["includeTurns"] == Value::Bool(true);

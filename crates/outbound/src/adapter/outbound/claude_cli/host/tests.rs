@@ -1124,6 +1124,48 @@ async fn a_conversation_with_a_long_first_prompt_is_listed_and_read() {
 }
 
 #[tokio::test]
+async fn a_search_finds_what_was_said_and_not_what_a_tool_wrote() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    let output = |id: &str| {
+        let result = json!([{ "type": "tool_result", "tool_use_id": "t", "content": "a needle" }]);
+        let message = json!({ "type": "user", "message": { "role": "user", "content": result } });
+        record_line(id, Some("a1"), "cli", message)
+    };
+    let said = [
+        user_line("u1", None, "cli", "terminal"),
+        answer_line("a1", "u1", "cli", "The \"Needle\"\nis here"),
+        output("r1"),
+    ];
+    host.write_record(SESSION, &said);
+    let other = "0b7f2d1c-0000-4000-8000-000000000003";
+    let tools = [user_line("u1", None, "cli", "terminal"), output("r1")];
+    host.write_record(other, &tools);
+    let worker = "0b7f2d1c-0000-4000-8000-000000000002";
+    host.write_record(worker, &[user_line("w1", None, "sdk-cli", "a needle")]);
+    let mut client = host.connect().await;
+
+    let search = async |client: &mut _, term: &str| {
+        let params = json!({ "searchTerm": term, "limit": 20, "sortKey": "updated_at" });
+        let found = request(client, "thread/search", params).await;
+        let data = found["result"]["data"].as_array();
+        data.map(|data| {
+            data.iter()
+                .map(|hit| (hit["thread"]["id"].clone(), hit["snippet"].clone()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let hit = (
+        json!(format!("claude-{SESSION}")),
+        json!("The \"Needle\" is here"),
+    );
+    assert_eq!(search(&mut client, "needle").await, Some(vec![hit.clone()]));
+    assert_eq!(search(&mut client, "\"NEEDLE\"").await, Some(vec![hit]));
+    assert_eq!(search(&mut client, "TERMINAL").await.unwrap().len(), 2);
+    assert_eq!(search(&mut client, "nothing").await, Some(Vec::new()));
+    assert_eq!(search(&mut client, " ").await, None);
+}
+
+#[tokio::test]
 async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
     host.write_record(SESSION, &[user_line("u1", None, "cli", "hello")]);

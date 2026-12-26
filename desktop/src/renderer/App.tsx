@@ -84,6 +84,7 @@ import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
+import type { ClaudeSearch } from "./views/CommandViews";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
 import type { Goal } from "./session/goalControl";
 import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
@@ -975,6 +976,10 @@ export function App() {
     else openThread(threadId);
   }, [openRemoteThread, openThread]);
 
+  const claudeSearch = useMemo<ClaudeSearch | null>(() => claudeConnected ? {
+    search: async (term) => await remoteSessions.current.get(CLAUDE_HOST)?.searchThreads(term) ?? [], open: (threadId) => openRemoteThread(CLAUDE_HOST, threadId),
+  } : null, [claudeConnected, openRemoteThread]);
+
   const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
     // 요청을 보인 세션만 받는다. 다른 세션은 그 요청을 모른다.
     if (useUiStore.getState().view === "fleet" && [session.current, remoteSessions.current.get(CLAUDE_HOST)].some((each) => each?.answerDashboardApproval(approval, decision))) return;
@@ -1721,7 +1726,7 @@ export function App() {
       </div>
       {chatStart && chatSession && <NewChatDialog start={chatStart} session={chatSession}
         create={createChat} close={() => setChatStart(null)} />}
-      {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={resumeThread}
+      {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={resumeThread} claude={claudeSearch}
         panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {

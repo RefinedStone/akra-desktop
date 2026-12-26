@@ -140,6 +140,10 @@ impl ClaudeRecords {
         Some(outline)
     }
 
+    pub(super) fn path(&self, session_id: &str) -> Option<PathBuf> {
+        Some(self.locate(session_id)?.0)
+    }
+
     fn locate(&self, session_id: &str) -> Option<(PathBuf, Stamp)> {
         // 클라이언트가 준 값이 파일 이름이 된다.
         if session_id.is_empty()
@@ -314,6 +318,25 @@ fn is_said(line: &Value) -> bool {
         && (line["type"] == "user"
             || line["type"] == "assistant"
             || sent_during_turn(line).is_some())
+}
+
+/// 이 줄에서 사람이나 Claude 가 한 말이다. 도구의 입력과 출력은 말이 아니다.
+pub(super) fn said(line: &Value) -> Vec<String> {
+    if !is_conversation(line) {
+        return Vec::new();
+    }
+    if line["type"] == "assistant" {
+        let blocks = line["message"]["content"].as_array().into_iter().flatten();
+        return blocks
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| Some(block["text"].as_str()?.to_string()))
+            .collect();
+    }
+    prompt(line)
+        .or_else(|| sent_during_turn(line))
+        .map(|prompt| prompt.input.text)
+        .into_iter()
+        .collect()
 }
 
 fn recap(line: &Value) -> Option<&str> {

@@ -929,7 +929,9 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   notification tells of an approval, a failure, and the end of a turn; a click opens the conversation. A working
   Claude turn also keeps the computer awake when that setting is on.
 - The command palette and the "이어서 하기" list of the new-thread screen show Claude conversations with the Codex ones. The
-  folder name then ends with "· Claude". The palette finds them by title, folder, and the word "claude", not by their text.
+  folder name then ends with "· Claude". The palette finds them by title, folder, and the word "claude",
+  and by what the user and Claude said: the host answers `thread/search` from the session files of the listed conversations. It
+  does not search commands, their output, or files.
 - The steps of a turn say what Claude did. A command shows the short description that Claude gave it; open the row to
   read the command. A read, a search, and a sub-task show the file, the pattern, or the description, not only the tool
   name. An image file that Claude read is a viewed image, and the opened row shows it from the disk. A read that failed
@@ -1320,7 +1322,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the running and the recent ones, without the open thread. Their order does not change while the palette is open, no thread is added, and the selected line stays selected. A thread is also
   found by the name of its folder.
   This request needs the experimental app-server API, so Desktop opens a second Gateway connection for it while the
-  palette is open; the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands.
+  palette is open; the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands; when
+  only Codex or only Claude Code fails, it names that one and shows the matches of the other.
 - Desktop keyboard focus: when the command palette, the find bar, a sidebar thread menu, the thread name field, the right panel,
   or the terminal closes, the focus goes back to where it was before (`desktop/src/renderer/design/useReturnFocus.ts`). A click elsewhere keeps its own focus.
   The palette, the shortcut list, and the diagnostics are modal: `Tab` stays inside them (`desktop/src/renderer/design/Overlay.tsx`).
