@@ -48,11 +48,15 @@ export function openConversationSearch(remote: RemoteHostBridge, clientVersion: 
   ];
   remote.open(HOST);
   return {
-    async search(searchTerm) {
-      await connection.promise;
-      const answer = await client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search",
-        { searchTerm, limit: SEARCH_LIMIT, sortKey: "updated_at" }, SEARCH_TIMEOUT_MS);
-      return answer.data;
+    search(searchTerm) {
+      // 접속을 기다리는 시간도 센다. initialize 에 답하지 않는 Codex 는 "찾는 중"으로 남지 않는다.
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("thread/search: timeout")), SEARCH_TIMEOUT_MS);
+        connection.promise
+          .then(() => client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search", { searchTerm, limit: SEARCH_LIMIT, sortKey: "updated_at" }, SEARCH_TIMEOUT_MS))
+          .then(({ data }) => resolve(data), reject)
+          .finally(() => clearTimeout(timer));
+      });
     },
     close() {
       for (const stop of stops) stop();

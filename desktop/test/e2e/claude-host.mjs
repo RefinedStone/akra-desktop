@@ -27,6 +27,7 @@ let pullRequests = [];
 /** 터미널의 Claude Code 가 연 대화이다. */
 let terminals = [];
 let codexSearchFails = false;
+let codexSearchHeld;
 /** 그 대화에 터미널에서 더한 턴이다. */
 let terminalTurns = [];
 /** 대화를 연 뒤에 바뀐 세션이다. 첫 턴이 세션을 만든다. */
@@ -63,12 +64,12 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   appServer(method, params, _id, host) {
     // 두 앱이 따로 답한다. Codex 가 답하지 않아도 Claude 에서 찾은 것은 보인다.
     if (method === "thread/search" && host !== HOST) return codexSearchFails ? { error: { code: -32600, message: "closed" } }
-      : { result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", updatedAt: 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
+      : { replyAfter: codexSearchHeld, result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", updatedAt: codexSearchHeld ? 9_999_999_999 : 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/search") return { result: { data: [{ thread: terminalThreads[0], snippet: "... Changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
-    if (method === "thread/loaded/list" && terminalThreads) return { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
-    if (method === "thread/list" && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
+    if (method === "thread/loaded/list" && host === HOST && terminalThreads) return { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
+    if (method === "thread/list" && host === HOST && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
     const known = terminalThreads?.find(({ id }) => id === params.threadId);
     if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
     const answerTurns = (turns) => (method === "thread/resume" ? { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns } } }
@@ -566,6 +567,23 @@ try {
   check("words in the conversations of both apps are found, the newest first",
     JSON.stringify(await said.locator(".palette-hint").allInnerTexts()) === JSON.stringify(["other-app · Claude", recordedStart.thread.cwd.split(/[\\/]/).at(-1)]));
   if (process.env.SHOT) await shoot("-search");
+  // 끊긴 Claude 의 줄은 사라진다. 남아 있으면 누른 사람은 다른 대화에서 찾게 된다.
+  gateway.disconnectClients();
+  await said.nth(1).waitFor({ state: "detached", timeout: 10_000 });
+  check("a lost Claude takes its found conversations away", (await said.locator(".palette-hint").allInnerTexts()).every((hint) => !hint.includes("Claude")));
+  await said.nth(1).waitFor({ timeout: 30_000 });
+  // 늦은 쪽을 기다리지 않는다. 늦게 온 줄이 위에 들어와도 고른 줄은 그대로이다.
+  let releaseCodex;
+  codexSearchHeld = new Promise((resolve) => { releaseCodex = resolve; });
+  await search.fill("changed a.t");
+  await palette.getByText("대화 내용에서 찾는 중…").waitFor({ timeout: 10_000 });
+  await said.first().waitFor({ timeout: 10_000 });
+  check("a slow side does not hide the other", (await said.count()) === 1 && (await palette.getByText("대화 내용에서 찾는 중…").count()) === 1);
+  releaseCodex();
+  await said.nth(1).waitFor({ timeout: 10_000 });
+  check("a late result above keeps the chosen row", (await said.first().locator(".palette-hint").innerText()) !== "other-app · Claude"
+    && (await palette.locator("li button.selected .palette-hint").innerText()) === "other-app · Claude");
+  codexSearchHeld = undefined;
   codexSearchFails = true;
   await search.fill("changed a.tx");
   await palette.getByText("Codex 대화의 내용은 찾지 못했습니다.").waitFor({ timeout: 10_000 });

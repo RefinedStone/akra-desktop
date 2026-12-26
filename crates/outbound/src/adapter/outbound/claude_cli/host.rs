@@ -65,6 +65,8 @@ struct ClaudeHost {
     /// 켜면 Claude 가 턴마다 요청을 한 번 더 할 수 있다. 그래서 기본은 꺼짐이다.
     prompt_suggestions: bool,
     state: Mutex<HostState>,
+    /// 대화의 글에서 찾는 동안 잠근다.
+    searching: Mutex<()>,
 }
 
 /// `turn/start` 가 저장했고 아직 실행하지 않은 턴이다.
@@ -119,6 +121,7 @@ impl ClaudeGatewayUpstream {
                     directory,
                     ClaudeRecords::new(claude_config_dir),
                 )?),
+                searching: Mutex::new(()),
             }),
             started_at: chrono::Utc::now().to_rfc3339(),
             generation: watch::channel(0).0,
@@ -228,8 +231,11 @@ impl ClaudeHost {
                 id,
                 search,
             } => {
-                let found = search.run();
-                self.state().answer(connection, &id, found);
+                // 기록 하나가 200 MB 를 넘기도 한다. 한 번에 하나만 훑어 메모리에 하나만 올린다.
+                let one = self.searching.lock();
+                let found = search.run(|| self.state().wants_search(connection, &id));
+                drop(one);
+                self.state().answer_search(connection, &id, found);
             }
         }
     }

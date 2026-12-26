@@ -1166,6 +1166,49 @@ async fn a_search_finds_what_was_said_and_not_what_a_tool_wrote() {
 }
 
 #[tokio::test]
+async fn a_newer_search_replaces_the_one_that_waits() {
+    let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
+    host.write_record(SESSION, &[user_line("u1", None, "cli", "a needle")]);
+    let mut client = host.connect().await;
+    let mut other = host.connect().await;
+    // 다른 검색이 도는 동안이다.
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let busy = host.upstream.host.clone();
+    std::thread::spawn(move || {
+        let _one = busy.searching.lock();
+        ready.send(()).unwrap();
+        let _ = finished.recv();
+    });
+    is_ready.recv().unwrap();
+    let ask = async |client: &mut Client, id: u64| {
+        let params = json!({ "searchTerm": "needle" });
+        let message = json!({ "id": id, "method": "thread/search", "params": params });
+        client
+            .send(Message::text(message.to_string()))
+            .await
+            .unwrap();
+        // 이 답이 왔으면 앞의 검색도 받았다.
+        request(client, "thread/loaded/list", json!({})).await;
+    };
+    ask(&mut client, 7).await;
+    ask(&mut other, 7).await;
+    ask(&mut client, 8).await;
+    finish.send(()).unwrap();
+
+    let mut answers = [
+        next_message(&mut client).await,
+        next_message(&mut client).await,
+    ];
+    answers.sort_by_key(|answer| answer["id"].as_u64());
+    assert_eq!(answers[0]["error"]["code"], -32602);
+    assert_eq!(answers[1]["result"]["data"].as_array().unwrap().len(), 1);
+    // 다른 창의 검색은 그대로이다.
+    let found = next_message(&mut other).await;
+    assert_eq!(found["result"]["data"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_conversation_that_is_open_in_a_terminal_refuses_a_turn() {
     let host = Host::new(&format!("{INIT}\n{SUCCESS}"));
     host.write_record(SESSION, &[user_line("u1", None, "cli", "hello")]);

@@ -28,17 +28,21 @@ impl Search {
         })
     }
 
-    pub(super) fn run(self) -> Value {
-        let found: Vec<Value> = self
-            .threads
-            .into_iter()
-            .filter_map(|(thread, path)| {
-                let snippet = last_said(&path, &self.term)?;
-                Some(json!({ "thread": thread, "snippet": snippet }))
-            })
-            .take(self.limit)
-            .collect();
-        json!({ "data": found, "nextCursor": null, "backwardsCursor": null })
+    /// `wanted` 가 거짓이면 다음 기록을 읽지 않고 그만둔다.
+    pub(super) fn run(self, wanted: impl Fn() -> bool) -> Option<Value> {
+        let mut found = Vec::new();
+        for (thread, path) in self.threads {
+            if !wanted() {
+                return None;
+            }
+            if found.len() == self.limit {
+                break;
+            }
+            if let Some(snippet) = last_said(&path, &self.term) {
+                found.push(json!({ "thread": thread, "snippet": snippet }));
+            }
+        }
+        Some(json!({ "data": found, "nextCursor": null, "backwardsCursor": null }))
     }
 }
 
