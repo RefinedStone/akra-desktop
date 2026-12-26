@@ -19,7 +19,10 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
   const mark = (next: number) => {
     const range = ranges.current[next];
     setPlace({ at: next, count: ranges.current.length });
-    CSS.highlights.set(ALL, new Highlight(...ranges.current));
+    const all = new Highlight();
+    // 큰 문서에서 한 글자를 찾으면 한 번에 넘길 수 있는 인자보다 많다.
+    for (const each of ranges.current) all.add(each);
+    CSS.highlights.set(ALL, all);
     CSS.highlights.set(CURRENT, range ? new Highlight(range) : new Highlight());
     return range;
   };
@@ -37,7 +40,12 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
     const top = textRef.current?.getBoundingClientRect().top ?? 0;
     goTo(Math.max(0, ranges.current.findIndex((range) => range.getBoundingClientRect().top >= top)));
   };
-  const step = (by: 1 | -1) => goTo((at + by + count) % count);
+  const step = (by: 1 | -1) => {
+    // 파일 이름 링크는 문서보다 늦게 그려져서 앞에서 찾은 자리를 바꾼다.
+    search(query);
+    const found = ranges.current.length;
+    if (found > 0) goTo((at + by + found) % found);
+  };
 
   // 문서를 다시 읽으면 글이 새로 그려진다. 표시만 다시 하고 보던 자리는 그대로 둔다.
   useLayoutEffect(() => {
@@ -52,7 +60,7 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
-          if (count > 0) step(event.shiftKey ? -1 : 1);
+          step(event.shiftKey ? -1 : 1);
         }} />
       <span className="find-count" role="status">{count > 0 ? `${at + 1}/${count}` : query.trim() ? "없음" : ""}</span>
       <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => step(-1)} disabled={count === 0}>이전</button>
