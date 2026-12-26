@@ -90,8 +90,9 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       currentLine: selection?.startLine ?? null,
       go,
       show(side, line) {
-        // 줄을 그대로 그린 표시에는 찾아갈 줄 번호가 없다. 그때는 원문으로 보인다.
-        if (selectablePatch(file) === null) return go(side, line);
+        // 줄을 그대로 그린 표시에는 찾아갈 줄 번호가 없고, 큰 diff 는 뒤가 잘려 있다. 그때는 원문으로 보인다.
+        const drawn = selectablePatch(file) !== null && coordinates.some((row) => !row.hunk && (side === "old" ? row.oldLine : row.newLine) === line);
+        if (!drawn) return go(side, line);
         choose(null, false);
         marked.current = { side: side === "old" ? "deletions" : "additions", start: line, end: line };
         setMark(marked.current);
@@ -99,7 +100,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       },
     });
     return () => onLineControl(null);
-  }, [choose, file, onLineControl, selection, snapshot]);
+  }, [choose, coordinates, file, onLineControl, selection, snapshot]);
   const visit = (row: DiffCoordinate | undefined) => {
     if (!row) return;
     const preferred = side === "old" ? row.oldLine : row.newLine;
