@@ -1359,10 +1359,10 @@ export class DesktopSession {
   private dropPendingApprovals(): void {
     if (!this.readOnly) clearMcpWriteApprovals();
     for (const pending of this.approvalAnswers.values()) {
+      keptAnswers.delete(answerKey(pending.approval));
       pending.answer(NO_RESPONSE);
     }
     this.approvalAnswers.clear();
-    keptAnswers.clear();
     this.store.clearApprovals();
   }
 
