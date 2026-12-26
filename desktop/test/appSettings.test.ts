@@ -46,8 +46,10 @@ describe("app settings", () => {
   });
 
   it("moves the UI tokens together and sets one token for reading and one for code", () => {
-    expect(fontTokens(DEFAULT_SETTINGS.fonts)).toEqual({ "--text-xs": "12px", "--text-s": "12px", "--text-m": "13px", "--text-l": "14px", "--text-reading": "15px", "--text-code": "13px" });
+    expect(fontTokens(DEFAULT_SETTINGS.fonts)).toEqual({ "--text-xs": "12px", "--text-s": "12px", "--text-m": "13px", "--text-l": "14px", "--text-reading": "15px", "--text-code": "13px", "--icon-scale": "1" });
     expect(fontTokens({ ui: 15, reading: 18, code: 12, terminal: 13 })).toMatchObject({ "--text-xs": "14px", "--text-m": "15px", "--text-reading": "18px", "--text-code": "12px" });
+    // 작은 글자에서는 아이콘을 줄이지 않고, 큰 글자에서는 단추 밖으로 나가기 전에 멈춘다.
+    expect([10, 16, 24].map((ui) => Number(fontTokens({ ...DEFAULT_SETTINGS.fonts, ui })["--icon-scale"]).toFixed(2))).toEqual(["1.00", "1.23", "1.40"]);
   });
 
   it("finds a setting by its group, name or hint", () => {

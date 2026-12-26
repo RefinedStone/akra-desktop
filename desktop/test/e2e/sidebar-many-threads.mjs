@@ -41,6 +41,19 @@ try {
   assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 30번"], "the running thread stays in the short list");
   assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"]);
 
+  // 글자 크기를 바꿔도 점과 시간이 제목 줄의 가운데에 있고, 아이콘이 글자를 따라 커진다.
+  const line = folder("shop").getByTestId("thread-entry").filter({ hasText: "작업 30번" });
+  const middle = async (part) => { const box = await line.locator(part).boundingBox(); return box.y + box.height / 2; };
+  const sized = async (ui) => {
+    await page.evaluate((size) => window.akra.settings.set({ fonts: { ui: size } }), ui);
+    await page.waitForFunction((size) => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === `${size}px`, ui);
+    const title = await middle(".thread-title");
+    for (const part of [".status-mark", ".thread-age"]) assert.ok(Math.abs(await middle(part) - title) <= 1.5, `${ui}px: ${part} is beside the title: ${await middle(part)} ${title}`);
+    return (await folder("shop").locator(".project-name .icon").nth(1).boundingBox()).width;
+  };
+  assert.deepEqual([await sized(10), await sized(24), await sized(13)].map(Math.round), [14, 20, 14]);
+  console.log("PASS marks, times and icons follow the text size");
+
   assert.deepEqual(await page.getByTestId("project-toggle").allInnerTexts(), ["shop", "billing", "프로젝트 없음"], "chats without a project are one group");
   assert.deepEqual(await rows("프로젝트 없음"), ["fix-it", "what-is"]);
   assert.equal(await folder("프로젝트 없음").getByTestId("new-thread").count(), 0);
