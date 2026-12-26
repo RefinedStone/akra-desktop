@@ -1072,7 +1072,7 @@ describe("account usage limits (#2821)", () => {
   });
 
   it("names the time when every used-up window is open again", async () => {
-    const { limitReleaseLabel, resetLabel, untilLimitReset } = await import("../src/renderer/session/accountLimits");
+    const { limitReleaseLabel, limitResetPending, resetLabel, untilLimitReset } = await import("../src/renderer/session/accountLimits");
     const now = new Date("2026-12-27T10:00:00Z"), at = (minutes: number) => now.getTime() / 1_000 + minutes * 60;
     const window = (usedPercent: number, minutes: number | null) => ({ usedPercent, windowDurationMins: 300, resetsAt: minutes === null ? null : at(minutes) });
     const label = (primary: ReturnType<typeof window>, secondary: ReturnType<typeof window> | null = null) => limitReleaseLabel({ ...snapshot, primary, secondary }, now);
@@ -1082,6 +1082,9 @@ describe("account usage limits (#2821)", () => {
     expect(label(window(100, -1))).toBeNull();
     expect(label(window(100, null))).toBeNull();
     const wait = (minutes: number) => untilLimitReset({ ...snapshot, primary: window(1, minutes), secondary: null }, now.getTime());
+    // 타이머가 1 ms 먼저 울려도 초기화된 것으로 본다.
+    const early = { ...snapshot, primary: window(100, 60), secondary: null }, rings = now.getTime() + untilLimitReset(early, now.getTime())! - 1;
+    expect([limitResetPending(early, rings), untilLimitReset(early, rings)]).toEqual([true, 60_000]);
     // 막 지난 초기화는 곧 다시 읽고, 오래 지난 것은 두지 않는다.
     expect([wait(-1), wait(-11), wait(60), wait(60 * 24 * 40)]).toEqual([60_000, null, 3_602_000, 2 ** 31 - 1]);
   });
