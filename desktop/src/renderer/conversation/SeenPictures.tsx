@@ -4,6 +4,7 @@ import { type ReactNode, useContext, useEffect, useMemo, useState } from "react"
 import { Picture } from "../design/Picture";
 import { AnswerFilesContext, findWrittenFile } from "./answerFile";
 import { AnswerImage } from "./AnswerImage";
+import { FileLink } from "./AnswerMedia";
 import { type SeenPicture, seenPictures, type StepItem } from "./turnBlocks";
 
 /** 한 번에 그리는 수이다. 그림 하나가 몇 MB 이고, 한 턴에 수백 개일 때도 있다. */
@@ -42,7 +43,9 @@ function Gallery({ pictures }: { pictures: readonly SeenPicture[] }) {
   return (
     <div className="seen-pictures" data-picture-group data-testid="seen-pictures">
       {there.slice(0, count).map((picture) => "url" in picture ? <Picture key={picture.id} url={picture.url} alt={picture.name} testId="seen-picture" />
-        : local && <AnswerImage key={picture.id} folder={local.folder} files={local.files} path={picture.path} alt={picture.name}>{null}</AnswerImage>)}
+        : local && <AnswerImage key={picture.id} folder={local.folder} files={local.files} path={picture.path} alt={picture.name}>
+          <FileLink folder={local.folder} files={local.files} file={{ path: picture.path, line: null }}>{picture.name}</FileLink>
+        </AnswerImage>)}
       {there.length > count && <button type="button" className="ghost" onClick={() => setCount(count + PICTURES_SHOWN)}>나머지 {there.length - count}개 중 더 보기</button>}
       {gone > 0 && <p className="muted">그림 {gone}개는 파일이 이제 없습니다.</p>}
     </div>
