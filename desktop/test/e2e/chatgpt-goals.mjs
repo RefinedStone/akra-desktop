@@ -77,9 +77,11 @@ function record(kind, message) {
 let manualAttempts = 0;
 const otherRoom = "other-room";
 const starts = [];
+let noThreads = false;
 const gatewayOptions = {
   hosts: [host], dots: [], chats: [],
-  appServer(method, params) {
+  appServer(method, params, _id, at) {
+    if (method === "thread/list" && noThreads && at === "local") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
     if (method === "goal/readiness") return { result: { state: authState }, ...(heldReadiness && { replyAfter: heldReadiness.promise }) };
     if (method === "goal/capabilities") return announcesChanges
       ? { result: { version: 1, backendId: host, announcesChanges, verifiedGoals: keepsVerified } }
@@ -828,6 +830,13 @@ try {
   assert.equal(await composer.inputValue(), "");
   assert.equal(writes.length, beforeCopy);
   assert.equal(manualAttempts, 1);
+  // 이 PC 의 스레드 없이 목표만 있는 사람에게 맡긴 일이 없다고 말하지 않는다.
+  noThreads = true;
+  await gateway.disconnectClients();
+  await restarted.getByText("아직 스레드가 없습니다.", { exact: false }).waitFor();
+  await restarted.getByRole("button", { name: /현황판/ }).click();
+  await restarted.getByTestId("fleet-total").getByText(/할 일/).waitFor();
+  assert.equal(await restarted.getByTestId("fleet-unused").count(), 0);
   console.log("PASS Plan 40 restores verified progress, recovery history and stop after Desktop and fake Gateway restart");
 } finally {
   if (app) await closeApp(app);
