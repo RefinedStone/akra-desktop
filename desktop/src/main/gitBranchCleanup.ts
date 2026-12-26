@@ -145,7 +145,12 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
   const used = new Set((await runGit(cwd, ["worktree", "list", "--porcelain"], OUTPUT_LIMIT)).stdout.split(/\r?\n/));
   const away = await awayBranches(cwd);
   const back = deleted.filter(({ name }) => used.has(`branch refs/heads/${name}`) || away.has(name));
-  if (back.length) await change(({ name, oid }) => `create refs/heads/${name}\0${oid}\0`, back);
+  for (const branch of back) {
+    // 하나씩 만든다. 그 작업 트리가 벌써 커밋했으면 브랜치가 다시 있어서 만들지 못한다. 그러면 그것을 남긴다.
+    const output = await change(({ name, oid }) => `create refs/heads/${name}\0${oid}\0`, [branch]);
+    if (output.code === 0 || (await runGit(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${branch.name}`], 4096)).code === 0) continue;
+    return { ok: false, message: `작업 트리가 쓰는 ${branch.name} 브랜치를 지웠고 되돌리지 못했습니다. 되돌리는 명령: git branch ${branch.name} ${branch.oid}` };
+  }
   deleted = deleted.filter((branch) => !back.includes(branch));
   if (failure && !deleted.length) return { ok: false, message: failure };
   // 지운 브랜치의 upstream 설정이 남으면 같은 이름의 새 브랜치가 물려받는다.
