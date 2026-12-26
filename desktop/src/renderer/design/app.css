@@ -1127,11 +1127,25 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   text-align: right;
 }
 
-::highlight(akra-find) {
+/* 문서의 좁은 머리줄 밑에 한 줄로 둔다. 글을 가리지 않는다. */
+.document-find {
+  position: static;
+  margin: var(--space-2) var(--space-3) 0;
+  max-width: none;
+  box-shadow: none;
+}
+
+.document-find input {
+  flex: 1 1 0;
+}
+
+::highlight(akra-find),
+::highlight(akra-find-document) {
   background: var(--warn-bg);
 }
 
-::highlight(akra-find-current) {
+::highlight(akra-find-current),
+::highlight(akra-find-document-current) {
   background: var(--warn);
   color: var(--accent-text);
 }

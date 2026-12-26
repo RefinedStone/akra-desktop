@@ -32,7 +32,8 @@ import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
-import { findNeedle, findTurns, matchRanges, oneLine, shownAnswer } from "./find";
+import { findNeedle, findTurns, shownAnswer } from "./find";
+import { findRanges, showSideways } from "./findRanges";
 import { ItemView } from "./ItemView";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
@@ -482,55 +483,6 @@ const FIND_CURRENT = "akra-find-current";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
 const REVEAL_FRAMES = 30;
 
-/** 한 덩어리의 글을 담는 요소이다. 굵은 글, 코드, 링크는 그 안에서 노드를 나눌 뿐이다. */
-const TEXT_BLOCK = "p, li, h1, h2, h3, h4, h5, h6, th, td, pre, div";
-
-/** `root` 안의 사용자 글과 에이전트 답에서 `needle` 이 있는 자리이다. 여러 노드에 걸쳐도 찾는다. 단추의 글은 뺀다. */
-function findRanges(root: HTMLElement, needle: string): Range[] {
-  const ranges: Range[] = [];
-  let nodes: Node[] = [];
-  const search = () => {
-    const text = oneLine(nodes.map((node) => node.nodeValue).join(""));
-    if (text.toLowerCase().includes(needle)) {
-      for (const { start, end } of matchRanges(text, needle)) {
-        const range = document.createRange();
-        let from = 0;
-        for (const node of nodes) {
-          const to = from + node.nodeValue!.length;
-          if (start >= from && start < to) range.setStart(node, start - from);
-          if (end > from && end <= to) range.setEnd(node, end - from);
-          from = to;
-        }
-        ranges.push(range);
-      }
-    }
-    nodes = [];
-  };
-  for (const message of root.querySelectorAll(".user-message, .agent-message")) {
-    const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT);
-    let block: Element | null | undefined;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement?.closest("button")) continue;
-      const own = node.parentElement?.closest(TEXT_BLOCK);
-      if (own !== block) search();
-      block = own;
-      nodes.push(node);
-    }
-    search();
-  }
-  return ranges;
-}
-
-/** 찾은 글이 넓은 표나 코드의 옆에 숨어 있으면 그 안을 스크롤해서 보인다. */
-function showSideways(range: Range, root: HTMLElement): void {
-  for (let box = range.startContainer.parentElement; box && box !== root; box = box.parentElement) {
-    if (box.scrollWidth <= box.clientWidth || getComputedStyle(box).overflowX !== "auto") continue;
-    const found = range.getBoundingClientRect(), view = box.getBoundingClientRect();
-    // 가운데에 둔다. 상자보다 넓은 글은 왼쪽 끝을 맞춘다.
-    if (found.left < view.left || found.right > view.right) box.scrollLeft += (found.left - view.left - Math.max(0, (view.width - found.width) / 2)) / box.currentCSSZoom;
-  }
-}
-
 /**
  * 스레드별로 이 창이 기억하는 것이다 (#2843). 창의 메모리에만 있다.
  * - position: 보던 자리(그 턴 안의 위치). 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
@@ -914,7 +866,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     const others: Range[] = [];
     const current: Range[] = [];
     for (const row of root.querySelectorAll<HTMLElement>(".turn-row")) {
-      (Number(row.dataset.index) === currentTurn ? current : others).push(...findRanges(row, needle));
+      (Number(row.dataset.index) === currentTurn ? current : others).push(...findRanges(row.querySelectorAll(".user-message, .agent-message"), needle));
     }
     const found = current.at(Math.min(hit, current.length - 1));
     foundRange.current = found ?? null;

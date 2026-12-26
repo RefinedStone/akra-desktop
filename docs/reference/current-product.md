@@ -1281,6 +1281,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
   when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
+  The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
+  conversation the same keys search the conversation. The magnifier in the header opens the same search.
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
   or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
   Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
