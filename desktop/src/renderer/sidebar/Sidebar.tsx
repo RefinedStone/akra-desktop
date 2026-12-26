@@ -185,19 +185,20 @@ interface RecentRows {
   isRenaming(threadId: string): boolean;
 }
 
-/** 처음에 보이는 스레드의 수이다. 목록이 길면 아래의 폴더와 보관한 스레드가 화면 밖으로 밀린다. */
-const THREADS_SHOWN = 5;
+/** 처음에 보이는 스레드의 수이다. 목록이 길면 아래의 폴더가 화면 밖으로 밀린다. 폴더가 적으면 밀릴 것이 없으므로 나누어 더 보인다. */
+const THREADS_SHOWN = 20;
+const threadsShown = (folders: number) => Math.max(5, Math.floor(THREADS_SHOWN / folders));
 
 /**
  * 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하거나 이름을 바꾸는 스레드는 오래되어도 보인다.
  * `hold` 인 동안은 한 번 보인 줄을 빼지 않는다: 빼면 아래의 줄이 포인터 밑으로 올라온다.
  */
-function RecentThreads({ rows, hold, isRenaming, render }: RecentRows & { rows: readonly AttentionThread[]; render(row: AttentionThread): ReactNode }) {
+function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & { rows: readonly AttentionThread[]; count: number; render(row: AttentionThread): ReactNode }) {
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const openClaudeId = remoteHostStore(CLAUDE_HOST)((state) => state.openThreadId);
   const [all, setAll] = useState(false);
   const shown = useRef<ReadonlySet<string>>(new Set());
-  const recent = rows.filter((row, index) => index < THREADS_SHOWN || row.group !== "rest" || row.thread.id === openThreadId || row.thread.id === openClaudeId || isRenaming(row.thread.id)
+  const recent = rows.filter((row, index) => index < count || row.group !== "rest" || row.thread.id === openThreadId || row.thread.id === openClaudeId || isRenaming(row.thread.id)
     || (hold && shown.current.has(row.thread.id)));
   useEffect(() => { shown.current = new Set(recent.map((row) => row.thread.id)); });
   return (
@@ -236,9 +237,10 @@ function useFolded(cwd: string): [boolean, () => void] {
   }];
 }
 
-function FolderSection({ section, rows, connected, recentRows, render }: {
+function FolderSection({ section, rows, count, connected, recentRows, render }: {
   section: ProjectSection;
   rows: readonly AttentionThread[];
+  count: number;
   connected: boolean;
   recentRows: RecentRows;
   render(row: AttentionThread): ReactNode;
@@ -259,7 +261,7 @@ function FolderSection({ section, rows, connected, recentRows, render }: {
           <Icon name="plus" size={14} />
         </button>}
       </header>
-      {open && <RecentThreads rows={rows} {...recentRows} render={render} />}
+      {open && <RecentThreads rows={rows} count={count} {...recentRows} render={render} />}
     </section>
   );
 }
@@ -752,13 +754,13 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
         {grouping === "project" ? sections.map(section => (
-          <FolderSection key={section.id} section={section} connected={phase === "connected"} recentRows={recentRows} render={(row) => renderThread(row, false)}
+          <FolderSection key={section.id} section={section} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)} render={(row) => renderThread(row, false)}
             rows={rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = shownRows.filter(row => (frozen?.groups.get(row.thread.id) ?? row.group) === group.id && !isPinned(row));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
             <header className="project-header"><span className="section-label">{group.title}</span></header>
-            <RecentThreads rows={members} {...recentRows} render={(row) => renderThread(row)} />
+            <RecentThreads rows={members} count={THREADS_SHOWN} {...recentRows} render={(row) => renderThread(row)} />
           </section>;
         })}
         {phase === "connected" && threadActions && <ArchivedThreads actions={threadActions} listed={rows.length} onOpenThread={onOpenThread} />}

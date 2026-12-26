@@ -38,8 +38,8 @@ try {
   const folder = (name) => page.locator("section.project").filter({ has: page.getByTestId("project-toggle").filter({ hasText: name }) });
   const rows = (name) => folder(name).locator(".thread-title").allInnerTexts();
   await folder("shop").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
-  assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 30번"], "the running thread stays in the short list");
-  assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"]);
+  assert.deepEqual(await rows("shop"), ["작업 0번", "작업 2번", "작업 4번", "작업 6번", "작업 8번", "작업 10번", "작업 30번"], "the running thread stays in the short list");
+  assert.deepEqual(await rows("billing"), ["작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번", "작업 11번"]);
 
   // 글자 크기를 바꿔도 점과 시간이 제목 줄의 가운데에 있고, 아이콘이 글자를 따라 커진다.
   const line = folder("shop").getByTestId("thread-entry").filter({ hasText: "작업 30번" });
@@ -62,7 +62,7 @@ try {
   await page.keyboard.press("Escape");
 
   const lines = (section) => section.getByTestId("thread-entry").evaluateAll((entries) => entries.map((entry) => entry.querySelector(".thread-sub")?.innerText.replace(/\s+/g, " ") ?? ""));
-  assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", ""], "a row shows its branch only when the folder uses another one");
+  assert.deepEqual(await lines(folder("shop")), ["", "feat/work-2", "", "", "", "", ""], "a row shows its branch only when the folder uses another one");
   assert.match(await folder("shop").getByTestId("thread-entry").first().getAttribute("title"), /브랜치 main/);
 
   const all = folder("billing").getByTestId("threads-show-all");
@@ -85,7 +85,7 @@ try {
   await page.waitForFunction(() => document.querySelector("section.project .thread-title")?.textContent === "작업 25번");
   await folder("shop").getByTestId("thread-entry").first().click();
   await page.mouse.move(900, 400);
-  assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번"], "a thread that just finished stays in the short list");
+  assert.deepEqual(await rows("billing"), ["작업 25번", "작업 1번", "작업 3번", "작업 5번", "작업 7번", "작업 9번"], "a thread that just finished stays in the short list");
   console.log("PASS a thread that just worked is a recent thread");
 
   // 위의 줄에 둘째 줄이 생겨도 포인터 밑의 줄은 제자리에 있다. 포인터가 떠나면 둘째 줄이 보인다.
@@ -140,16 +140,24 @@ try {
   assert.equal(await folder("shop").getByTestId("project-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(await folder("shop").getByTestId("thread-entry").count(), 0, "a folded folder stays folded after a restart of the window");
   await folder("shop").getByTestId("project-toggle").click();
-  assert.equal((await rows("shop")).length, 6);
+  assert.equal((await rows("shop")).length, 7);
   console.log("PASS a folded folder stays folded");
 
   await page.getByRole("button", { name: "상태", exact: true }).click();
   const rest = page.locator('[data-attention-group="rest"]');
-  assert.equal(await rest.getByTestId("thread-entry").count(), 5);
+  // 아래로 밀릴 폴더가 없으므로 더 많이 보인다.
+  assert.equal(await rest.getByTestId("thread-entry").count(), 20);
   assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (41)");
   const named = await lines(rest);
   assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
-  console.log("PASS the state list is short too");
+  // 뒤에 아무것도 없으면 폴더 이름이 줄의 끝까지 쓴다.
+  await rest.getByTestId("threads-show-all").click();
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24 } }));
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === "24px");
+  const alone = rest.locator(".thread-folder:only-child").filter({ hasText: "프로젝트 없음" }).first();
+  assert.deepEqual(await alone.evaluate((element) => [element.scrollWidth <= element.clientWidth, element.parentElement.clientWidth * 0.7 < element.clientWidth]), [true, true], "the folder name is not cut beside empty space");
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13 } }));
+  console.log("PASS the state list shows more rows, with whole folder names");
   await page.reload();
   await rest.getByTestId("thread-entry").first().waitFor({ timeout: 20_000 });
   assert.equal(await page.getByRole("button", { name: "상태", exact: true }).getAttribute("aria-pressed"), "true", "the chosen list stays after a restart of the window");

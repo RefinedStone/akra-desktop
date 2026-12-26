@@ -1742,8 +1742,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
   connection is back, and the caret stays where it was.
-  Thread list: each folder and each status group in the sidebar shows its 5 newest threads. A thread that needs the user, is
-  unread, is running, or is open shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
+  Thread list: each folder in the sidebar shows its 5 newest threads, or more when there are fewer than 4 folders (20 for one
+  folder). The status list shows the 20 newest of "나머지". A thread that needs the user, is unread, is running, or is open
+  shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
   the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
