@@ -15,6 +15,8 @@ interface TerminalTab {
   cwd: string | null;
   /** 셸이 열리면 바로 실행한다. */
   command: string | undefined;
+  /** `command` 가 여는 대화이다. */
+  threadId: string | undefined;
   title: string;
   exited: boolean;
   /** 사람이 입력한 적이 있다. `cd` 를 했을 수 있어서 `cwd` 를 믿을 수 없다. */
@@ -41,9 +43,9 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     return () => observer.disconnect();
   }, [open, activeKey, tabs]);
 
-  const addTab = (cwd = threadCwd, command?: string) => {
+  const addTab = (cwd = threadCwd, command?: string, threadId?: string) => {
     const key = nextKey.current++;
-    setTabs((current) => [...current, { key, cwd, command, title: cwd ? folderName(cwd) : "홈", exited: false, used: false, selection: null }]);
+    setTabs((current) => [...current, { key, cwd, command, threadId, title: cwd ? folderName(cwd) : "홈", exited: false, used: false, selection: null }]);
     setActiveKey(key);
   };
 
@@ -71,7 +73,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     if (request && request !== followed.current) {
       followed.current = request;
       const there = !request.command && tabs.find((tab) => tab.cwd === request.folder && !tab.exited && !tab.used);
-      if (there) setActiveKey(there.key); else addTab(request.folder, request.command);
+      if (there) setActiveKey(there.key); else addTab(request.folder, request.command, request.threadId);
     } else if (tabs.length === 0) addTab(); // 터미널을 열었는데 탭이 없으면 하나를 만든다.
   }, [open, request]); // 열거나 폴더를 요청할 때만 본다.
 
@@ -111,6 +113,8 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
             bridge={bridge}
             cwd={tab.cwd}
             command={tab.command}
+            threadId={tab.threadId}
+            onShow={() => { setActiveKey(tab.key); useUiStore.setState({ terminalOpen: true }); }}
             visible={open && tab.key === activeKey}
             onOpened={({ cwd }) => updateTab(tab.key, { title: folderName(cwd) })}
             onExited={() => updateTab(tab.key, { exited: true })}
