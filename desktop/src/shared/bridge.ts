@@ -428,6 +428,8 @@ export interface GitPullRequest {
   headOid?: string;
   /** 검사가 없으면 null 이다. */
   checks: GitChecksState | null;
+  /** 검사를 돌리지 않는 저장소이다. 검사 없이 병합할 수 있다. */
+  withoutChecks?: boolean;
   /** 대상 브랜치와 충돌한다. GitHub 는 충돌한 PR 의 검사를 시작하지 않는다. */
   conflict?: boolean;
 }

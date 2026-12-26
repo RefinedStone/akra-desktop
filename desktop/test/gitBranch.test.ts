@@ -36,6 +36,15 @@ describe("branch summary parsing", () => {
     expect(parsePullRequest("[]")).toBeNull();
   });
 
+  it("tells a repository without checks apart from checks that have not started", () => {
+    const pull = (change: object) => parsePullRequest(JSON.stringify([{ number: 1, url: "https://github.com/a/b/pull/1", state: "OPEN", statusCheckRollup: [], mergeStateStatus: "CLEAN",
+      updatedAt: new Date(Date.now() - 600_000).toISOString(), ...change }]))?.withoutChecks;
+    expect(pull({})).toBe(true);
+    expect(pull({ updatedAt: new Date().toISOString() }), "a check starts some seconds after the push").toBeUndefined();
+    expect(pull({ mergeStateStatus: "BLOCKED" }), "a required check or review is missing").toBeUndefined();
+    expect(pull({ statusCheckRollup: [{ state: "SUCCESS" }] })).toBeUndefined();
+  });
+
   it("reduces the checks to one state", () => {
     expect(checksRollup([])).toBeNull();
     expect(checksRollup(null)).toBeNull();
@@ -104,7 +113,7 @@ describe("branch summary in a real repository", () => {
     };
 
     const summary = await readBranchSummary(root, false, run);
-    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository,mergeable"]]);
+    expect(calls).toEqual([["pr", "list", "--repo", "sample/widgets", "--head=feat/x", "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft,baseRefName,headRefOid,statusCheckRollup,isCrossRepository,mergeable,mergeStateStatus,updatedAt"]]);
     expect(summary).toMatchObject({
       ok: true,
       repository: "sample/widgets",
