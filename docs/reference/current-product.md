@@ -2101,7 +2101,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   the changes and the unpushed commits to a new branch, and puts the old branch back at its `origin` commit when that commit is an ancestor
   (`desktop/src/renderer/conversation/NewBranch.tsx`, `moveToNewBranch` in `desktop/src/main/gitPublish.ts`). A clean branch of this kind shows no delivery steps.
   When the PR of the branch is merged, "최신 dev 브랜치로 돌아가기" fetches `origin` and goes to the usual base branch, and "완료로 정리" does the same
-  before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays. Akra offers this only in
+  before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays, and the notice names "브랜치 정리" for it. Akra offers this only in
   the main folder of the repository, and not when another folder uses the base, a tracked file has changes, or a turn runs in the folder.
   Commits that only this computer has on the base stay, and then the new commits are not received.
   "브랜치 정리" in the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
@@ -2117,6 +2117,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
+  While a push, a fetch, a PR creation, or the return to the base branch runs, its button says so. This state and the text of an unsent PR stay per folder when the panel closes or another thread opens, until the app closes.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
   Open files stay open and show their new content. When the PR cannot be read, the panel keeps the last PR and says so. During a
   turn the panel waits for the end of the turn. A PR that GitHub can merge and that has no check two minutes after its last update has no CI step.

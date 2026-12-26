@@ -26,6 +26,6 @@ describe("a turn in the same worktree", () => {
     await expect(go(async () => { await running("/repo/docs"); return { ok: true }; })).rejects.toThrow("턴이 시작되어");
     expect(gitReturnToBase).not.toHaveBeenCalled();
     await running(null);
-    expect(await go(async () => ({ ok: true }))).toBe("폴더를 최신 dev 브랜치로 되돌렸습니다.");
+    expect(await go(async () => ({ ok: true }))).toBe('폴더를 최신 dev 브랜치로 되돌렸습니다. 남은 feat/a 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다.');
   });
 });
