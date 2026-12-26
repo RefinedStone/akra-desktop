@@ -15,7 +15,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-search-bodies-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 // 사이드바의 목록에 없는 오래된 대화이다. 찾는 글은 최근 10턴 밖에 있다.
-const old = { ...listed, id: "old-thread", name: "지난달 배포", cwd: "/work/billing" };
+const old = { ...listed, id: "old-thread", name: "지난달 배포", cwd: "/work/billing", updatedAt: Math.floor(Date.now() / 1000) - 31 * 86_400 };
 const turns = Array.from({ length: 25 }, (_, index) => 25 - index).map((number) => ({
   id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
   items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: `${"앞의 글\n\n".repeat(20)}${number === 9 ? "결제 재시도 간격은 30초입니다." : number === 2 ? "마감 알림을 보냅니다." : `answer ${number}`}` }],
@@ -64,6 +64,7 @@ try {
   assert.deepEqual(searches, ["결제 재시도"], "typing asks once, after it stops");
   assert.deepEqual(experimental, [false, true], "only the search connection turns the experimental API on");
   assert.equal(await hit.locator("mark").innerText(), "결제 재시도");
+  assert.equal(await hit.locator(".palette-age").innerText(), "31일");
   if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
     await page.waitForTimeout(150);
     writeFileSync(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
