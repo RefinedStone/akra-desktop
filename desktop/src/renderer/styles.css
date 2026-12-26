@@ -1396,8 +1396,9 @@
   }
 }
 
-/* `@pierre/diffs` 의 글자 크기를 코드 토큰에 맞춘다 (plan 26 Z4). */
+/* `@pierre/diffs` 의 글꼴과 글자 크기를 코드 토큰에 맞춘다 (plan 26 Z4). 적지 않으면 제 글꼴 목록을 쓴다. */
 .diff-patch {
+  --diffs-font-family: var(--font-mono);
   --diffs-font-size: var(--text-code);
   --diffs-line-height: calc(var(--text-code) * 1.55);
 }
@@ -3075,7 +3076,7 @@ button.issues-title:hover {
 /* 앱 명령은 이름과 뜻을 두 열로 놓는다. 뜻은 코드가 아니다. */
 .slash-command-list button {
   display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-template-columns: minmax(10em, max-content) minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-3);
   font-family: inherit;
