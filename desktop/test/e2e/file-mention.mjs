@@ -69,8 +69,13 @@ try {
   check("redo puts the path in again", (await input.inputValue()) === "look at src/main.test.ts ", await input.inputValue());
   await page.keyboard.press("ControlOrMeta+Shift+z");
   check("the next redo brings the typed letter back", (await input.inputValue()) === "look at src/main.test.ts x", await input.inputValue());
+  // 친 글자를 지워서 넣은 그대로가 되어도, 지운 글자가 먼저 돌아온다.
+  await page.keyboard.type("z");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Backspace");
   await page.keyboard.press("ControlOrMeta+z");
-  await page.keyboard.press("ControlOrMeta+z");
+  check("undo brings the deleted letter back first", (await input.inputValue()) === "look at src/main.test.ts xz", await input.inputValue());
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.type("y");
   await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("ControlOrMeta+Shift+z");
