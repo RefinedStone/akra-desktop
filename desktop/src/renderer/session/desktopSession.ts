@@ -1950,8 +1950,14 @@ export class DesktopSession {
     const current = this.store.getTranscript();
     if (this.conversationGeneration !== generation || current?.threadId !== threadId) return;
     const next = appendNewerTurns(current, page.data);
-    if (next) this.store.updateTranscript(() => next);
-    else await this.resumeOpenThread();
+    if (next) {
+      this.store.updateTranscript(() => next);
+      return;
+    }
+    // 그 사이에 턴이 여러 개 지나갔다. 최근 쪽을 다 읽은 뒤에 바꾼다. 읽지 못하면 지금 글이 그대로 남는다.
+    const latest = await this.readTurnPage(threadId, null);
+    if (this.conversationGeneration !== generation) return;
+    this.store.updateTranscript((shown) => shown.threadId === threadId ? prependOlderTurns({ ...shown, turns: [] }, latest.data, latest.nextCursor) : shown);
   }
 
   /**
@@ -1960,13 +1966,16 @@ export class DesktopSession {
    */
   async followOtherWriter(): Promise<void> {
     const threadId = this.writerElsewhereThreadId;
-    if (!threadId || !this.connected || this.loading !== null || this.store.getOpenThreadId() !== threadId) return;
+    if (!threadId || !this.connected || !this.store.getTranscript()) return;
+    // 읽는 동안 다른 대화로 옮겼으면 그 대화의 기록을 건드리지 않는다.
+    const generation = this.conversationGeneration;
     const { updatedAt } = await this.readThread(threadId);
+    if (this.conversationGeneration !== generation || this.loading !== null) return;
     const read = this.followed;
     if (read?.threadId === threadId && read.updatedAt === updatedAt && read.at > updatedAt + 1) return;
     const at = Date.now() / 1000;
     await this.readNewTurns();
-    this.followed = { threadId, updatedAt, at };
+    if (this.conversationGeneration === generation) this.followed = { threadId, updatedAt, at };
   }
 
   /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */
