@@ -1,8 +1,8 @@
 // 브랜치의 커밋과 PR 읽기이다 (R10). 실제 git 저장소와 가짜 gh 로 시험한다. 네트워크를 쓰지 않는다.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -101,6 +101,43 @@ describe("branch summary in a real repository", () => {
     expect((await readCommitDiff(root, summary.commits[0]!.sha.slice(0, 7))).text).toBe(diff.text);
     await expect(readCommitDiff(root, "1234567")).rejects.toThrow("이 저장소에 없는 커밋입니다.");
     await expect(readCommitDiff(root, "--output=x")).rejects.toThrow();
+  });
+
+  it("offers the template of the base branch as the text of a new PR, or the text of the only commit", async () => {
+    const source = join(base, "template.git"), mine = join(base, "template-mine");
+    const save = (path: string, text: string, ...message: string[]) => {
+      mkdirSync(dirname(join(mine, path)), { recursive: true });
+      writeFileSync(join(mine, path), text);
+      gitIn(mine, "add", ".");
+      gitIn(mine, "commit", "-q", ...message.flatMap((part) => ["-m", part]));
+    };
+    const offered = async (run = noPullRequest) => {
+      clearPullRequestCache();
+      const summary = await readBranchSummary(mine, true, run);
+      if (!summary.ok) throw new Error(summary.message);
+      return summary.newPullRequestBody;
+    };
+    gitIn(base, "init", "-q", "--bare", "-b", "main", source);
+    gitIn(base, "clone", "-q", source, mine);
+    gitIn(mine, "config", "core.autocrlf", "false");
+    gitIn(mine, "checkout", "-q", "-b", "main");
+    save("a.txt", "a", "init");
+    gitIn(mine, "push", "-q", "-u", "origin", "main");
+    gitIn(mine, "remote", "set-url", "origin", "https://github.com/sample/widgets.git");
+    gitIn(mine, "checkout", "-q", "-b", "feat/x");
+    save("b.txt", "b", "feat: b", "까닭: 느렸다.\n\nFixes: #12", "Co-Authored-By: Someone <s@example.invalid>");
+    expect(await offered()).toBe("까닭: 느렸다.\n\nFixes: #12");
+    save("c.txt", "c", "feat: c", "둘째");
+    expect(await offered()).toBeUndefined();
+
+    gitIn(mine, "checkout", "-q", "main");
+    save("docs/pull_request_template.md", "docs", "docs");
+    save(".github/PULL_REQUEST_TEMPLATE.md", "## 무엇을\r\n\r\n## 확인 ✅\r\n", "template");
+    gitIn(mine, "update-ref", "refs/remotes/origin/main", "main");
+    gitIn(mine, "checkout", "-q", "feat/x");
+    expect(await offered()).toBe("## 무엇을\n\n## 확인 ✅");
+    const open: GhRunner = async () => JSON.stringify([{ number: 1, title: "t", url: "https://github.com/sample/widgets/pull/1", state: "OPEN", baseRefName: "main" }]);
+    expect(await offered(open)).toBeUndefined();
   });
 
   it("asks gh for the PR of the remote branch and compares against the PR base", async () => {

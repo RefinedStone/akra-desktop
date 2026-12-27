@@ -30,7 +30,7 @@ export function initialPullRequestDraft(summary: LoadedSummary): { title: string
   const oldestFirst = [...summary.commits].reverse();
   return {
     title: oldestFirst[0]?.subject ?? "",
-    body: oldestFirst.length > 1 ? oldestFirst.map((commit) => `- ${commit.subject}`).join("\n") : "",
+    body: summary.newPullRequestBody ?? (oldestFirst.length > 1 ? oldestFirst.map((commit) => `- ${commit.subject}`).join("\n") : ""),
     base: (summary.base ?? "").replace(/^origin\//, ""),
   };
 }

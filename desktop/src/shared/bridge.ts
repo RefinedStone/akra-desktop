@@ -534,6 +534,8 @@ export type GitBranchSummary =
       /** 최근 것부터이다. */
       commits: GitCommit[];
       truncated: boolean;
+      /** 새 PR 의 본문으로 쓸 글이다: 저장소의 양식이나 하나뿐인 커밋의 본문. 없으면 빠진다. */
+      newPullRequestBody?: string;
       pullRequest: GitPullRequest | null;
       /** PR 을 읽지 못한 이유이다 (gh 없음, 로그인 안 함 등). */
       /** PR 을 읽지 못한 까닭이다. 그때 `pullRequest` 는 마지막으로 읽은 것이다. */
