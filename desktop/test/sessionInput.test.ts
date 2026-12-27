@@ -8,7 +8,7 @@ import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
-import { type DesktopState, mergeWorkspaceFolders, pinWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
+import { type DesktopState, mergeWorkspaceFolders, moveWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
 
 interface Sent {
@@ -200,8 +200,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     mergeFolders: (folders) => {
       state.folders = mergeWorkspaceFolders(state.folders ?? [], folders);
     },
-    pinThread: (threadId, pinned) => {
-      state.folders = pinWorkspaceThread(state.folders ?? [], threadId, pinned);
+    moveThread: (threadId, section) => {
+      state.folders = moveWorkspaceThread(state.folders ?? [], threadId, section);
     },
     renameThread: (threadId, title) => {
       state.folders = renameWorkspaceThread(state.folders ?? [], threadId, title);
@@ -1122,17 +1122,24 @@ describe("review follow-ups", () => {
     const pinnedSection = { id: "01984de2-8f74-7c91-a3b2-5c5e937cf318", name: "Pinned", appearance: null };
     const thread = (id: string, section: object | null, updatedAt = 1) => ({ id, cwd: "/one", name: id, preview: "", updatedAt, section, status: { type: "idle" } });
     const page = (...data: object[]) => ({ data, nextCursor: null, backwardsCursor: null });
-    const pins = () => state.folders?.flatMap((folder) => folder.threads.filter((item) => item.pinned).map((item) => item.id)).sort();
+    const pins = () => state.folders?.flatMap((folder) => folder.threads.filter((item) => item.section === pinnedSection.id).map((item) => item.id)).sort();
     emitState("connected");
     await flush();
     replyTo("initialize", {});
     await flush();
     replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.159.0", startedAt: "", upstreamRestarts: 0 });
     await flush();
-    for (let read = 0; read < 2; read += 1) {
-      replyTo("thread/list", page(thread("a", pinnedSection), thread("b", null), thread("custom", { ...pinnedSection, id: "other" })));
-      await flush();
-    }
+    const first = page(thread("a", pinnedSection), thread("b", null), thread("custom", { ...pinnedSection, id: "other" }));
+    // 처음 목록을 읽는 동안 다른 앱이 고정을 바꿨다.
+    receive({ jsonrpc: "2.0", method: "thread/section/changed", params: { threadId: "b", sectionId: pinnedSection.id } });
+    await flush();
+    replyTo("thread/list", first);
+    await flush();
+    expect(pins()).toEqual(["a", "b"]);
+    receive({ jsonrpc: "2.0", method: "thread/section/changed", params: { threadId: "b", sectionId: null } });
+    await flush();
+    replyTo("thread/list", first);
+    await flush();
     expect(pins()).toEqual(["a"]);
 
     // 새 대화는 묶음 없이 시작한다. 그 기록이 나중의 고정을 풀지 않아야 한다.

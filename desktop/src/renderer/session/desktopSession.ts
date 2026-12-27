@@ -75,7 +75,7 @@ import { applyThreadNotice } from "./threadNotices";
 import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
 import { parseAuxiliaryUsage, type AuxiliaryUsageSnapshot } from "./auxiliaryUsage";
-import { type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
+import { PINNED_SECTION, type DotLiveState, type DotSummary, type GatewayInfo, type SessionStore, sortFolders, type WorkspaceFolder, type WorkspaceThread } from "./desktopStore";
 
 const THREAD_LIST_LIMIT = 100;
 /** 보관한 스레드는 펼칠 때 한 쪽씩 보인다. */
@@ -153,24 +153,21 @@ export function lastUsedAt(thread: Thread): number {
   return thread.recencyAt ?? thread.updatedAt;
 }
 
-/** Codex 가 처음부터 가지고 있는 고정 묶음이다. Codex 앱의 "고정"이 이것이다 (2026-12-28 실측, codex 0.180.0 의 `threadSection/list`). */
-const PINNED_SECTION = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
-
-/** 묶음을 모르는 서버의 스레드이면 undefined 이다. */
-function pinnedOf(thread: Thread): boolean | undefined {
+/** 스레드가 있는 묶음의 id 이다. 묶음을 모르는 서버의 스레드이면 undefined 이다. */
+function sectionOf(thread: Thread): string | null | undefined {
   const section = thread.section as Thread["section"] | undefined;
-  return section === undefined ? undefined : section?.id === PINNED_SECTION;
+  return section && section.id;
 }
 
 /** 사이드바에 필요한 값만 고른다. */
 function workspaceThread(thread: Thread, title: string): WorkspaceThread {
-  const usedAt = lastUsedAt(thread), pinned = pinnedOf(thread);
+  const usedAt = lastUsedAt(thread), section = sectionOf(thread);
   return {
     id: thread.id,
     title,
     updatedAt: usedAt,
     ...(usedAt === thread.updatedAt ? {} : { titleAt: thread.updatedAt }),
-    ...(pinned === undefined ? {} : { pinned }),
+    ...(section === undefined ? {} : { section }),
     branch: thread.gitInfo?.branch ?? null,
     ...(thread.gitInfo?.originUrl ? { origin: thread.gitInfo.originUrl } : {}),
     failed: thread.status?.type === "systemError",
@@ -329,8 +326,10 @@ export class DesktopSession {
   /** initialize 가 thread/list 를 읽는 동안 받은 진행 상태 변경이다 (스레드 id → 진행 중). */
   private statusChangesWhileListing: Map<string, boolean> | null = null;
   private readingRecent = false;
-  /** 고정이 바뀐 횟수이다. 그 전에 물은 목록의 고정은 옛것이다. */
-  private pinRevision = 0;
+  /** 묶음(고정)이 바뀐 횟수이다. 그 전에 물은 목록의 묶음은 옛것이다. */
+  private sectionRevision = 0;
+  /** 이 접속에서 바뀐 묶음이다. 처음 목록을 읽는 동안 바뀐 것을 그 목록이 덮지 않게 한다. */
+  private movedThreads = new Map<string, string | null>();
   private readonly receipts = new ReadReceipts();
   /** 목록을 읽는 동안 턴이 끝난 스레드이다. 그 답의 읽음 기록은 끝나기 전의 것일 수 있다. */
   private readonly endedWhileListing = new Set<string>();
@@ -1244,13 +1243,15 @@ export class DesktopSession {
   /** 스레드를 고정하거나 푼다. Codex 앱의 고정과 같은 것이다. 다른 앱이 잠근 대화에도 된다. */
   async pinThread(threadId: string, pinned: boolean): Promise<void> {
     this.assertWritable("thread/section/move");
-    await this.client.request("thread/section/move", { threadId, sectionId: pinned ? PINNED_SECTION : null });
-    this.recordPin(threadId, pinned);
+    const sectionId = pinned ? PINNED_SECTION : null;
+    await this.client.request("thread/section/move", { threadId, sectionId });
+    this.recordSection(threadId, sectionId);
   }
 
-  private recordPin(threadId: string, pinned: boolean): void {
-    this.pinRevision += 1;
-    this.store.pinThread(threadId, pinned);
+  private recordSection(threadId: string, sectionId: string | null): void {
+    this.sectionRevision += 1;
+    this.movedThreads.set(threadId, sectionId);
+    this.store.moveThread(threadId, sectionId);
   }
 
   private removeThreadProjection(threadId: string): void {
@@ -1598,6 +1599,7 @@ export class DesktopSession {
       this.provisionalTitles.clear();
       this.titleSources.clear();
       this.addedThreads.clear();
+      this.movedThreads.clear();
       const titleReadRevision = this.titleRevision;
       const threads = await this.listAllThreads(true).finally(() => {
         this.statusChangesWhileListing = null;
@@ -1750,7 +1752,7 @@ export class DesktopSession {
    */
   async addRecentThreads(): Promise<void> {
     if (!this.connected || this.readOnly || this.statusChangesWhileListing || this.readingRecent) return;
-    const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds), pinRevision = this.pinRevision;
+    const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds), sectionRevision = this.sectionRevision;
     this.readingRecent = true;
     this.endedWhileListing.clear();
     try {
@@ -1767,9 +1769,9 @@ export class DesktopSession {
       });
       if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
       // 묻는 동안 여기서 고정을 바꿨으면 이 목록의 고정은 옛것이다. 다음 목록에서 읽는다.
-      if (pinRevision === this.pinRevision) for (const thread of data) {
-        const listed = this.store.getWorkspaceThread(thread.id), pinned = pinnedOf(thread);
-        if (listed && pinned !== undefined && pinned !== listed.pinned) this.recordPin(thread.id, pinned);
+      if (sectionRevision === this.sectionRevision) for (const thread of data) {
+        const listed = this.store.getWorkspaceThread(thread.id), section = sectionOf(thread);
+        if (listed && section !== undefined && section !== listed.section) this.recordSection(thread.id, section);
       }
       await this.findRunningElsewhere(data);
     } catch {
@@ -2095,7 +2097,8 @@ export class DesktopSession {
         const name = this.renamedThreads.get(thread.id);
         const observed = name ?? thread.name;
         const branch = this.isolatedWorkspace.branchFor(thread);
-        return { ...thread, ...(branch && !thread.gitInfo?.branch
+        const section = this.movedThreads.get(thread.id);
+        return { ...thread, ...(section === undefined ? {} : { section: section === null ? null : { id: section, name: "", appearance: null } }), ...(branch && !thread.gitInfo?.branch
           ? { gitInfo: { sha: null, originUrl: null, ...thread.gitInfo, branch } } : {}),
           name: observed, preview: this.provisionalTitles.preview(thread.id, observed, thread.preview) };
       });
@@ -2404,7 +2407,7 @@ export class DesktopSession {
       return;
     }
     if (method === "thread/section/changed") {
-      this.recordPin(threadId, (params as { sectionId?: string | null }).sectionId === PINNED_SECTION);
+      this.recordSection(threadId, (params as { sectionId?: string | null }).sectionId ?? null);
       return;
     }
     if (method === "thread/archived" || method === "thread/deleted") {
