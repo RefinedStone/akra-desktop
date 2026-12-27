@@ -19,8 +19,10 @@ export interface ConversationMenuTarget {
   questionEdit?: HTMLButtonElement | null;
   /** 누른 자리의 끝난 턴이다. 진행 중인 턴은 나눌 수 없다. */
   turnId?: string | null;
-  /** 누른 자리의 코드 블록 글이다. */
+  /** 누른 자리의 코드 블록이나 명령의 출력이다. */
   code: string | null;
+  /** 누른 자리의 명령이다. 접힌 줄에서도 전체를 준다. */
+  command?: string | null;
   /** 누른 자리의 링크 주소이다. 운영체제 메뉴의 링크 복사를 대신한다. */
   link: string | null;
   /** 누른 자리의 파일 링크가 가리키는 경로이다. */
@@ -34,6 +36,7 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
   const selected = window.getSelection();
   const selection = selected && !selected.isCollapsed && selected.anchorNode && container.contains(selected.anchorNode) ? selected.toString() : "";
   const message = target.closest('[data-testid="item-agent"], [data-testid="item-user"]');
+  const pre = target.closest("pre");
   return {
     x: event.clientX,
     y: event.clientY,
@@ -41,7 +44,9 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
     messageCopy: message?.querySelector<HTMLButtonElement>(".message-copy") ?? null,
     questionEdit: message?.querySelector<HTMLButtonElement>(".message-edit") ?? null,
     turnId: target.closest<HTMLElement>('[data-turn-id]:not([data-status="inProgress"])')?.dataset.turnId ?? null,
-    code: target.closest("pre")?.textContent ?? null,
+    // 명령의 글에는 앞의 "$ " 가 들어 있다. 명령은 따로 복사한다.
+    code: pre && !pre.matches(".step-command, .approval-command") ? pre.textContent : null,
+    command: target.closest<HTMLElement>("[data-command]")?.dataset.command ?? null,
     link: target.closest<HTMLAnchorElement>("a[href]:not([data-file])")?.href || null,
     file: target.closest<HTMLElement>("[data-file]")?.dataset.file ?? null,
   };
@@ -71,7 +76,7 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       <button type="button" role="menuitem" data-testid={testId} onClick={() => { onClose(); action(); }}>{label}</button>
     </li>
   );
-  const { selection, messageCopy, questionEdit, turnId = null, code, link, file } = target;
+  const { selection, messageCopy, questionEdit, turnId = null, code, command, link, file } = target;
   return (
     <ul ref={menu} className="conversation-menu" role="menu" onKeyDown={(event) => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -89,7 +94,8 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       {link && item("링크 주소 복사", "conversation-menu-copy-link", () => copyText(link, "링크 주소를 복사했습니다"))}
       {file && item("파일 경로 복사", "conversation-menu-copy-file", () => copyText(file, "파일 경로를 복사했습니다"))}
       {messageCopy && item("메시지 복사", "conversation-menu-copy-message", () => messageCopy.click())}
-      {code !== null && item("코드 복사", "conversation-menu-copy-code", () => copyText(code, "코드를 복사했습니다"))}
+      {command && item("명령 복사", "conversation-menu-copy-command", () => copyText(command, "명령을 복사했습니다"))}
+      {code !== null && item(command ? "출력 복사" : "코드 복사", "conversation-menu-copy-code", () => copyText(code, command ? "출력을 복사했습니다" : "코드를 복사했습니다"))}
       {item("대화 안 찾기", "conversation-menu-find", onFind)}
       {questionEdit && item("고쳐서 갈래", "conversation-menu-edit", () => questionEdit.click())}
       {onFork && item(turnId ? "여기서 갈래" : "채팅 브랜치", "conversation-menu-fork", () => onFork(turnId))}

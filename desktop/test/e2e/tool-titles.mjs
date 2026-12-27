@@ -58,10 +58,30 @@ try {
   await steps.first().waitFor();
   assert.deepEqual(await steps.locator(".step-line code").allTextContents(), ["주문 화면을 열고 그림으로 확인", "GitHub · fetch_issue · #42", "docs.search", "tunnel_win.write_file · src/pay.ts", "결제 오류 목록", "결제 오류 안내 · example.com", "결제 오류 안내 · example.com", "결제 화면을 확인"]);
   assert.equal(await page.getByTestId("item-command").locator(".step-line code").innerText(), "python · print(json.load(open('orders.json')))", "a script says what it does and not how it was handed over");
-  await page.getByTestId("item-command").locator(".step-line").click();
-  await page.getByTestId("item-command").getByText("'@ | python -X utf8 -").waitFor();
-  await page.getByTestId("item-command").locator(".step-line").click();
   console.log("PASS each tool call says what it did");
+
+  // 진짜 클립보드는 건드리지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
+  const command = page.getByTestId("item-command"), line = command.locator(".step-line");
+  const copy = async (place, label) => {
+    await place.click({ button: "right" });
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+    return page.evaluate(() => globalThis.copied);
+  };
+  const script = items.find(({ id }) => id === "c1").commandActions[0].command;
+  assert.equal(await copy(line, "명령 복사"), script, "a folded line gives the whole command");
+  await line.click();
+  await command.getByText("'@ | python -X utf8 -").waitFor();
+  const shown = command.locator(".step-command").first();
+  assert.equal(await copy(shown, "명령 복사"), script);
+  assert.equal(await copy(command.locator(".step-output:not(.step-command)"), "출력 복사"), "12");
+  await shown.click({ button: "right" });
+  assert.equal(await page.getByRole("menuitem", { name: "코드 복사" }).count(), 0);
+  await page.keyboard.press("Escape");
+  assert.equal((await shown.evaluate((element) => { getSelection().selectAllChildren(element); return getSelection().toString(); })).trim().slice(0, 2), "@'", "a selection leaves the prompt sign out");
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await line.click();
+  console.log("PASS a command is copied without the prompt sign");
 
   await steps.nth(0).locator(".step-line").click();
   assert.equal(await steps.nth(0).getByTestId("step-code").innerText(), "await page.goto('/orders');\nawait shot();");
