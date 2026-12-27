@@ -15,10 +15,11 @@ const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const userData = await mkdtemp(join(tmpdir(), "akra-checks-notice-"));
 /** Codex 앱이 돌리는 턴이다. 이 app-server 는 그 대화를 열지 않았다. */
 let other = null;
+const OTHER_CWD = join(userData, "other-app");
 const listed = loadReplayTable(APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list" && other && !params.archived) return { result: { data: [{ ...listed, id: "other", name: "other app", status: { type: "notLoaded" }, updatedAt: other.at }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list" && other && !params.archived) return { result: { data: [{ ...listed, id: "other", name: "other app", cwd: OTHER_CWD, status: { type: "notLoaded" }, updatedAt: other.at }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/turns/list" && params.threadId === "other") return { result: { nextCursor: null, backwardsCursor: null,
       data: [{ id: "t", error: null, items: [], startedAt: other.at, ...(other.runs ? { status: "interrupted", completedAt: null, durationMs: null } : { status: "completed", completedAt: other.at + 5, durationMs: 5_000 }) }] } };
   },
@@ -33,8 +34,9 @@ try {
     globalThis.checks = "PENDING";
     globalThis.reads = 0;
     ipcMain.removeHandler("akra:git-branch-summary");
-    ipcMain.handle("akra:git-branch-summary", () => ++globalThis.reads && ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
-      pullRequest: { number: 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks, openComments: 2 }, pullRequestError: null }));
+    // Codex 앱의 대화는 다른 폴더에 있고, 그 폴더의 PR 은 #8 이다.
+    ipcMain.handle("akra:git-branch-summary", (_event, asked) => ++globalThis.reads && ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
+      pullRequest: { number: JSON.stringify(asked).includes("other-app") ? 8 : 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks, openComments: 2 }, pullRequestError: null }));
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -93,7 +95,7 @@ try {
   await readAfter(before);
   await app.evaluate(() => { globalThis.checks = "FAILURE"; });
   await page.clock.fastForward(61_000);
-  await toast.filter({ hasText: "PR #7의 CI가 실패했습니다." }).getByRole("button", { name: "보기" }).click();
+  await page.locator(".toast").filter({ hasText: "PR #8의 CI가 실패했습니다." }).getByRole("button", { name: "보기" }).click();
   await page.locator('.thread.selected[data-thread-id="other"]').waitFor();
   console.log("PASS the checks of a turn that the Codex app ran are told too");
 } finally {

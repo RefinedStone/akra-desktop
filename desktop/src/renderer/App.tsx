@@ -75,7 +75,7 @@ import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDec
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
-import { endedElsewhere, openThreadWorks, turnInWorktree, useTurnEnds } from "./session/turnInWorktree";
+import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
@@ -1240,6 +1240,8 @@ export function App() {
       }),
     [],
   );
+  // Gateway 의 연결이 끊기면 아래의 구독을 다시 만든다. 그동안 끝난 턴도 알아야 하므로 마지막으로 안 상태를 밖에 둔다.
+  const [endsElsewhere] = useState(() => new Map([useDesktopStore, remoteHostStore(CLAUDE_HOST)].map((store) => [store, watchEndsElsewhere(store.getState())])));
   useEffect(() => {
     const notify = (store: DesktopStore, open: (threadId: string) => void, { threadId, kind }: AttentionEvent, text: string) => {
       const title = store.getState().folders.flatMap((folder) => folder.threads).find((thread) => thread.id === threadId)?.title ?? "Akra";
@@ -1263,7 +1265,7 @@ export function App() {
         if (event.kind === "finished" || event.kind === "failed") watchChecks(store, entryOf(event.threadId));
       }
       // 사람은 push 를 대개 그 앱에서 시킨다. 그 앱은 CI 가 끝난 것을 말하지 않는다.
-      for (const threadId of endedElsewhere(previous, state)) watchChecks(store, entryOf(threadId));
+      for (const threadId of endsElsewhere.get(store)?.(state) ?? []) watchChecks(store, entryOf(threadId));
     });
     const claude = remoteHostStore(CLAUDE_HOST);
     const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);
@@ -1273,7 +1275,7 @@ export function App() {
     if (claudeConnected) stops.push(watchClaudeTerminals(claude, () => remoteSessions.current.get(CLAUDE_HOST),
       (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
     return () => stops.forEach((stop) => stop());
-  }, [openThread, openRemoteThread, claudeConnected]);
+  }, [openThread, openRemoteThread, claudeConnected, endsElsewhere]);
 
   // 기다리던 CI 가 끝나면 알린다. 누르면 그 폴더의 변경 패널을 연다. 턴이 도는 폴더는 에이전트가 이어서 하고, 턴의 끝을 따로 알린다.
   useEffect(() => {
