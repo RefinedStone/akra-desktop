@@ -58,6 +58,7 @@ const cases = [
     method: "item/commandExecution/requestApproval",
     params: { startedAtMs: 0, cwd: "/work/example-app", reason: null, command: `${shell}'git push origin main'`, commandActions: [{ type: "unknown", command: "git push origin main" }] },
     answer: async (card, page) => {
+      check("the composer says where the approval is answered", (await page.getByTestId("composer-input").getAttribute("placeholder")).startsWith("위 승인에는 카드에서 답하세요."));
       check("the card shows the command without the shell", (await card.locator(".approval-command").first().innerText()) === "$ git push origin main");
       await page.mouse.move(700, 300); // 포인터가 목록 위에 있으면 이유의 줄이 생기지 않는다.
       await page.getByTestId("thread-reason").filter({ hasText: "승인 필요 · git push origin main" }).waitFor({ timeout: 10_000 });
@@ -145,6 +146,7 @@ const cases = [
       // 답을 정하려고 다른 화면에 다녀온다.
       await card.getByLabel("직접 입력").check();
       check("an empty answer cannot be sent", await card.getByTestId("user-input-submit").isDisabled());
+      check("the composer says where the question is answered", (await page.getByTestId("composer-input").getAttribute("placeholder")).startsWith("위 질문에는 카드에서 답하세요."));
       await card.getByTestId("user-input-text").fill("release/1.2");
       await lookElsewhere(card, page);
       check("a written answer stays while the user looks elsewhere", await card.getByTestId("user-input-text").inputValue() === "release/1.2");

@@ -802,7 +802,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               event.preventDefault();
               attachFiles(files);
             }}
-            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : sendReserves ? "지금 턴이 끝나면 보낼 내용을 입력하세요" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
+            placeholder={writerElsewhere ? "다른 Codex 앱이 이 스레드를 쓰는 동안 보낼 수 없습니다" : sendReserves ? "지금 턴이 끝나면 보낼 내용을 입력하세요" : steerBlocked ? "턴이 끝난 뒤 보낼 수 있습니다" : inProgress && waitingFor ? `위 ${waitingFor === "approval" ? "승인" : "질문"}에는 카드에서 답하세요. 여기에 쓴 글은 추가 지시로 보냅니다` : inProgress ? "진행 중인 작업에 추가할 내용을 입력하세요" : promptText ?? (poc ? "ChatGPT에 메시지 보내기" : "무엇을 할까요?")}
             disabled={locked || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}
