@@ -7,6 +7,7 @@ const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
 
 import {
+  ghFailure,
   GhTimeoutError,
   parseProjectPage,
   parseProjectRef,
@@ -274,6 +275,26 @@ describe("GitHub Project", () => {
       }),
     ).rejects.toThrow("owner/번호");
     expect(called).toBe(false);
+  });
+});
+
+describe("why gh failed", () => {
+  // 실제 gh 의 글이다.
+  it.each([
+    ["To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable", 4, "GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요."],
+    ["HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login -h github.com\n", 1, "GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요."],
+    ['Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: refused', 1, 'GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connectex: refused'],
+    ["error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", 1, "GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"],
+    ["a pull request for branch \"feat/x\" already exists", 1, "a pull request for branch \"feat/x\" already exists"],
+    ["", 2, "gh 가 실패했습니다 (종료 코드 2)."],
+  ])("says what to do: %s", (stderr, code, message) => expect(ghFailure(stderr, code)).toBe(message));
+
+  it("says that gh is missing", async () => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    spawn.mockReturnValueOnce(child);
+    const read = expect(runGh(["api", "user"])).rejects.toThrow("GitHub CLI(gh)가 없습니다. https://cli.github.com 에서 설치한 뒤 앱을 다시 여세요.");
+    child.emit("error", Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }));
+    await read;
   });
 });
 

@@ -8,6 +8,7 @@ import { Icon } from "../design/icons";
 import { ProtectedPush } from "../git/ProtectedPush";
 import { toast } from "../session/uiStore";
 import { relativeAge } from "../sidebar/threadStatus";
+import { GhLoginButton } from "../work/GhLoginButton";
 import { addToDraft } from "./addToDraft";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "./branchPublish";
 import { type DiffFile, parseGitDiff } from "./diff";
@@ -291,11 +292,11 @@ export function BranchCommits({
       {summary.pullRequest ? (
         <>
           <PullRequestLine pullRequest={summary.pullRequest} onOpenUrl={onOpenUrl} />
-          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">PR 을 다시 읽지 못했습니다. 마지막으로 읽은 상태입니다. {summary.pullRequestError}</div>}
+          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">PR 을 다시 읽지 못했습니다. 마지막으로 읽은 상태입니다. {summary.pullRequestError} <GhLoginButton failure={summary.pullRequestError} /></div>}
         </>
       ) : (
         <div className="muted diff-hint" data-testid="branch-no-pr">
-          {summary.pullRequestError ? `PR 을 읽지 못했습니다. ${summary.pullRequestError}` : summary.repository ? "이 브랜치의 PR 이 없습니다." : "GitHub 저장소가 아니어서 PR 을 찾지 않습니다."}
+          {summary.pullRequestError ? `PR 을 읽지 못했습니다. ${summary.pullRequestError}` : summary.repository ? "이 브랜치의 PR 이 없습니다." : "GitHub 저장소가 아니어서 PR 을 찾지 않습니다."} <GhLoginButton failure={summary.pullRequestError} />
         </div>
       )}
       <RemoteAheadLine cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} />

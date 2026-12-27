@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
 import type { GitHubProject, GitHubProjectItem, GitHubPullRequest, GitHubSummary, PullRequestHandoff } from "../shared/bridge";
+import { GH_LOGIN } from "../shared/githubHandoff";
 import { branchFolder } from "./gitStatus";
 
 const GH_TIMEOUT_MS = 20_000;
@@ -35,6 +36,15 @@ export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 4 << 20)
 /** 한도 안에 끝나지 않아 gh 를 끊었다. 쓰는 요청이면 GitHub 이 이미 처리했을 수 있다. */
 export class GhTimeoutError extends Error {}
 
+/** 사람이 할 일이 분명한 오류만 우리말로 바꾼다. 나머지는 gh 의 글이 가장 정확하다. */
+export function ghFailure(stderr: string, code: number | null): string {
+  const text = stderr.trim();
+  // 종료 코드 4 는 로그인한 계정이 없는 것이고, 401 은 끝난 로그인이다.
+  if (code === 4 || /\bHTTP 401\b/.test(text)) return `GitHub 로그인이 필요합니다. 터미널에서 \`${GH_LOGIN}\` 을 실행한 뒤 새로 고치세요.`;
+  if (/^error connecting to |\bdial tcp\b|\bi\/o timeout\b|\bTLS handshake\b/m.test(text)) return `GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. ${text}`;
+  return text || `gh 가 실패했습니다 (종료 코드 ${code}).`;
+}
+
 function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn("gh", args, {
@@ -62,9 +72,9 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
     child.stderr.on("data", (chunk: Buffer) => {
       stderr = (stderr + chunk.toString("utf8")).slice(-2000);
     });
-    child.on("error", (error) => {
+    child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      reject(new Error(`gh 를 실행할 수 없습니다 (설치 확인): ${error.message}`));
+      reject(new Error(error.code === "ENOENT" ? "GitHub CLI(gh)가 없습니다. https://cli.github.com 에서 설치한 뒤 앱을 다시 여세요." : `gh 를 실행할 수 없습니다: ${error.message}`));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -73,7 +83,7 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
         resolve((tailBytes ? output.subarray(-tailBytes) : output).toString("utf8"));
       }
       else if (timedOut) reject(new GhTimeoutError(`gh 가 ${timeoutMs / 1000}초 안에 끝나지 않았습니다.`));
-      else reject(new Error(stderr.trim() || `gh 가 실패했습니다 (종료 코드 ${code}). \`gh auth login\` 을 확인하세요.`));
+      else reject(new Error(ghFailure(stderr, code)));
     });
     // gh 가 입력을 다 읽기 전에 끝날 수 있다. 실패는 종료 코드가 알린다.
     child.stdin.on("error", () => undefined);

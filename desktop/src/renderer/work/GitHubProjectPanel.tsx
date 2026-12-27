@@ -4,6 +4,7 @@
 import { type FormEvent, useState } from "react";
 
 import type { GitHubBridge, GitHubProjectItem } from "../../shared/bridge";
+import { GhLoginButton } from "./GhLoginButton";
 import { filterByRepository, groupByStatus, repositoriesOf } from "./githubProjects";
 import { useAction } from "./useAction";
 import { useLastRead } from "./useLastRead";
@@ -180,7 +181,7 @@ export function GitHubProjectPanel({
       </div>
       {failure !== null && (
         <div className="error work-section" data-testid="github-project-error">
-          Project 를 읽을 수 없습니다. gh 로그인과 권한(`gh auth refresh -s read:project`)을 확인하세요. {loaded && "아래는 마지막으로 읽은 목록입니다. "}{failure}
+          Project 를 읽을 수 없습니다. gh 로그인과 권한(`gh auth refresh -s read:project`)을 확인하세요. {loaded && "아래는 마지막으로 읽은 목록입니다. "}{failure} <GhLoginButton failure={failure} />
         </div>
       )}
       {loaded && (
