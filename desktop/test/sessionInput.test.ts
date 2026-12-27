@@ -1704,8 +1704,25 @@ describe("a thread that no one has open", () => {
     replyTo("thread/turns/list", page([turn("t2"), turn("t1")]));
     await holding;
     receive({ jsonrpc: "2.0", id: old?.id, result: page([turn("t2", "inProgress", null), turn("t1")]) }); // 연결 전에 시작한 읽기의 답이 늦게 왔다.
-    await expect(following).rejects.toThrow("대화에 연결했습니다.");
+    await expect(following).rejects.toThrow("연결했습니다.");
     expect(state.transcript?.turns.map(({ id, status }) => [id, status])).toEqual([["t1", "completed"], ["t2", "completed"]]);
+  });
+
+  it("does not read for a follow that learns the time only after the subscription", async () => {
+    const { session, sent, receive, replyTo, asked } = await viewed();
+    const following = session.followOtherWriter();
+    await flush();
+    const old = sent.filter((message) => message.method === "thread/read").at(-1);
+    const holding = session.hold();
+    await flush();
+    replyTo("thread/resume", { thread: thread(9, "idle") });
+    await flush();
+    replyTo("thread/turns/list", page([turn("t2"), turn("t1")]));
+    await holding;
+    const reads = asked("thread/turns/list");
+    receive({ jsonrpc: "2.0", id: old?.id, result: { thread: thread(9) } });
+    await following;
+    expect(asked("thread/turns/list")).toBe(reads);
   });
 
   it("gives the lock back when the person left while the history was read", async () => {
