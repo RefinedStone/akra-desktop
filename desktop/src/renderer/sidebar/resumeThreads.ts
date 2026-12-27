@@ -21,11 +21,13 @@ export function useClaudeRows(): readonly AttentionThread[] {
   return useMemo(() => shown ? attentionThreads(folders, marks, []) : NO_ROWS, [shown, folders, marks]);
 }
 
-/** 이 PC 의 두 앱이 일한 폴더 중에서 이름이 겹치는 것의 위 폴더이다. `placeName` 에 준다. */
-export function useFolderParents(): ReadonlyMap<string, string> {
+const NO_FOLDERS: readonly { cwd: string }[] = [];
+
+/** 이 PC 의 두 앱이 일한 폴더 중에서 이름이 겹치는 것의 위 폴더이다. `placeName` 에 준다. `others` 는 목록에 없지만 함께 보이는 대화이다. */
+export function useFolderParents(others = NO_FOLDERS): ReadonlyMap<string, string> {
   const codex = useDesktopStore((state) => state.folders), claude = remoteHostStore(CLAUDE_HOST)((state) => state.folders);
   const shown = useClaudeShown();
-  return useMemo(() => folderParents([...codex, ...(shown ? claude : [])].map(({ cwd }) => cwd)), [codex, claude, shown]);
+  return useMemo(() => folderParents([...codex, ...(shown ? claude : []), ...others].map(({ cwd }) => cwd)), [codex, claude, shown, others]);
 }
 
 export const claudePlace = (cwd: string, parents: ReadonlyMap<string, string>): string => `${placeName(cwd, parents)} · Claude`;
