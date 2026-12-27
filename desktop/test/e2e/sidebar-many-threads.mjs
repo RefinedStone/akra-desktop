@@ -147,7 +147,9 @@ try {
   const rest = page.locator('[data-attention-group="rest"]');
   // 아래로 밀릴 폴더가 없으므로 더 많이 보인다.
   assert.equal(await rest.getByTestId("thread-entry").count(), 20);
-  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (41)");
+  // 읽지 않은 대화는 창을 다시 열어도 자기 묶음에 남는다.
+  assert.equal(await page.locator('[data-attention-group]:not([data-attention-group="rest"]) .status-mark-unread').count(), 1);
+  assert.equal(await rest.getByTestId("threads-show-all").innerText(), "모두 보기 (40)");
   const named = await lines(rest);
   assert.ok(named.includes("shop") && named.includes("billing") && named.includes("billing feat/work-1"), `rows outside a folder name their folder: ${named}`);
   // 뒤에 아무것도 없으면 폴더 이름이 줄의 끝까지 쓴다.
