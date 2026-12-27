@@ -40,6 +40,8 @@
   --bg-active: rgba(0, 0, 0, 0.075);
   --line: rgba(0, 0, 0, 0.09);
   --line-strong: rgba(0, 0, 0, 0.17);
+  /* 스크롤 막대이다. 글보다 눈에 띄지 않게 하되, 찾을 수 있게 대비 3 이상이다. */
+  --scroll-thumb: #868a93;
   --text: #1b1c1f;
   /* 글자 색은 사이드바와 고른 줄 위에서도 대비 4.5 이상이다 (test/designTokens.test.ts). */
   --text-2: #4a4e57;
@@ -78,6 +80,7 @@
   --bg-active: rgba(255, 255, 255, 0.09);
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
+  --scroll-thumb: #6f737c;
   --text: #e9eaed;
   --text-2: #b6bac3;
   --text-3: #979ca6;

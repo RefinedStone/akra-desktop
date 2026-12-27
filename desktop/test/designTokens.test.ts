@@ -71,6 +71,9 @@ describe("design tokens", () => {
       const ratio = contrast(parse(value(text)).rgb, background);
       if (ratio < 4.5) low.push(`${text} on ${where}: ${ratio.toFixed(2)}`);
     };
+    for (const name of ["--bg", "--bg-sidebar", "--bg-elevated", "--bg-sunken"]) {
+      expect(contrast(parse(value("--scroll-thumb")).rgb, parse(value(name)).rgb), `--scroll-thumb on ${name}`).toBeGreaterThanOrEqual(3);
+    }
     for (const [name, background] of solid) {
       for (const text of ["--text", "--text-2", "--text-3"]) {
         check(text, name, background);
