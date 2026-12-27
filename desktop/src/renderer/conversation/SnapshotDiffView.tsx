@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { AkraBridge, GitDiffSnapshot } from "../../shared/bridge";
@@ -7,9 +7,9 @@ import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import type { DiffFile } from "./diff";
 import { Icon } from "../design/icons";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
-import { DiffBody, selectablePatch } from "./DiffView";
+import { DiffBody, type DiffLineNote, selectablePatch } from "./DiffView";
 import { CONTEXT_REASON, SnapshotContext } from "./SnapshotContext";
-import { DiffFeedbackAction } from "./DiffFeedbackSelection";
+import { DiffFeedbackAction, usePendingComments } from "./DiffFeedbackSelection";
 import "./snapshotDiff.css";
 
 /** `@pierre/diffs` 가 diff 를 그리는 요소이다. 줄은 그 shadow root 에 있다. */
@@ -46,7 +46,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   /** 이전/다음 변경으로 간 줄이다. 선택이 아니다: 원문과 피드백 단추를 열지 않는다. */
   const [mark, setMark] = useState<SelectedLineRange | null>(null);
   /** diff 엔진은 우리가 넣은 줄도 사람이 고른 것처럼 알린다. 같은 객체이면 무시한다. */
-  const marked = useRef<SelectedLineRange | null>(null);
+  const given = useRef<SelectedLineRange | null>(null);
   const root = useRef<HTMLElement>(null);
   const [ownWrap, setWrap] = useState(false);
   const wrap = tools?.wrap ?? ownWrap;
@@ -94,8 +94,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
         const drawn = selectablePatch(file) !== null && coordinates.some((row) => !row.hunk && (side === "old" ? row.oldLine : row.newLine) === line);
         if (!drawn) return go(side, line);
         choose(null, false);
-        marked.current = { side: side === "old" ? "deletions" : "additions", start: line, end: line };
-        setMark(marked.current);
+        setMark({ side: side === "old" ? "deletions" : "additions", start: line, end: line });
         return true;
       },
     });
@@ -127,8 +126,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     const line = changed.newLine ?? changed.oldLine;
     if (line === null) return;
     choose(null, false);
-    marked.current = { side: changed.newLine === null ? "deletions" : "additions", start: line, end: line };
-    setMark(marked.current);
+    setMark({ side: changed.newLine === null ? "deletions" : "additions", start: line, end: line });
   };
   useEffect(() => {
     if (!mark) return;
@@ -144,7 +142,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   }, [mark]);
   const fromEngine = useCallback((range: SelectedLineRange | null) => {
     if (range === null) return choose(null, false);
-    if (range === marked.current) return;
+    if (range === given.current) return;
     if (range.endSide && range.side !== range.endSide) { setNotice("한 면의 연속 범위를 선택하십시오."); return; }
     choose(selectionAt(snapshot, { side: range.side === "deletions" ? "old" : "new",
       startLine: Math.min(range.start, range.end), endLine: Math.max(range.start, range.end) }), false);
@@ -153,6 +151,8 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     side: selection.side === "old" ? "deletions" : "additions",
     start: selection.startLine, end: selection.endLine,
   } : mark, [selection, mark]);
+  given.current = selectedLines;
+  const pending = usePendingComments(snapshot);
   const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap }), [selectedLines, fromEngine, wrap]);
   const rangeIsValid = typeof start === "number" && typeof end === "number" &&
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
@@ -160,6 +160,23 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     selection.path !== snapshot.path)) {
     return <p role="status">다른 snapshot의 선택입니다. 원래 파일과 snapshot을 여십시오.</p>;
   }
+  const isDrawn = (lineSide: GitDiffSide, line: number) => coordinates.some((row) => !row.hunk && (lineSide === "old" ? row.oldLine : row.newLine) === line);
+  const contextShown = revealSelection || controlledSelection !== undefined;
+  const action = selection && <DiffFeedbackAction cwd={cwd} snapshot={snapshot} selection={selection} coordinates={coordinates}>
+    {!contextShown && <button type="button" className="button" onClick={() => setRevealSelection(true)}>앞뒤 줄 보기</button>}
+  </DiffFeedbackAction>;
+  const actionDrawn = selection !== null && isDrawn(selection.side, selection.endLine);
+  /** 줄마다 담은 의견을 먼저, 고른 줄의 단추나 폼을 그 뒤에 둔다. */
+  const notes: (DiffLineNote & { readonly node: ReactNode[] })[] = [];
+  const addNote = (key: string, noteSide: GitDiffSide, line: number, node: ReactNode) => {
+    const box = <div key={key} className="line-note">{node}</div>;
+    const at = notes.find((note) => note.side === noteSide && note.line === line);
+    if (at) at.node.push(box); else notes.push({ side: noteSide, line, node: [box] });
+  };
+  for (const comment of pending) if (isDrawn(comment.side, comment.endLine)) {
+    addNote(comment.attachmentId, comment.side, comment.endLine, <p data-testid="pending-comment"><span className="muted">담은 의견</span> {comment.feedback}</p>);
+  }
+  if (selection && actionDrawn) addNote("action", selection.side, selection.endLine, action);
   return <section ref={root} className="snapshot-diff" data-testid="snapshot-diff" data-source={snapshot.source}>
     {tools?.stepper && hunks.length > 1 && createPortal(<span className="diff-stepper" onClick={(event) => event.preventDefault()}>
       <button type="button" className="icon-button" title="이전 변경" aria-label="이전 변경" onClick={() => stepHunk(-1)}><Icon name="chevronLeft" size={14} /></button>
@@ -198,9 +215,9 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       </p>;
     })}
     {notice && <p role="status">{notice}</p>}
-    {selection && <DiffFeedbackAction cwd={cwd} snapshot={snapshot} selection={selection} coordinates={coordinates} />}
-    <DiffBody file={file} interaction={interaction} />
-    {selection && <SnapshotContext key={snapshot.snapshotId} cwd={cwd} snapshot={snapshot} selection={selection} git={git}
-      whitespace={whitespace} reveal={revealSelection || controlledSelection !== undefined} />}
+    {!actionDrawn && action}
+    <DiffBody file={file} interaction={interaction} notes={notes} />
+    {selection && contextShown && <SnapshotContext key={snapshot.snapshotId} cwd={cwd} snapshot={snapshot} selection={selection} git={git}
+      whitespace={whitespace} reveal />}
   </section>;
 }

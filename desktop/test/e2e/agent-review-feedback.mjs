@@ -90,8 +90,8 @@ try {
   await view.locator('[data-diff-style="split"]').waitFor({ timeout: 15_000 });
   await view.locator('[data-additions] [data-column-number="2"]').click();
   await file.getByRole("button", { name: "AI에게 피드백" }).click();
-  await page.getByTestId("feedback-selection").waitFor({ timeout: 10_000 });
-  const instruction = page.locator(".diff-feedback-editor textarea");
+  const instruction = view.locator(".diff-feedback-editor textarea");
+  await instruction.waitFor({ timeout: 10_000 });
   const cards = page.getByTestId("file-attachment-card");
 
   // 조용한 창의 요청을 모은다. 채우기와 준비 동안에는 그 밖의 요청과 쓰기 요청이 없어야 한다.
