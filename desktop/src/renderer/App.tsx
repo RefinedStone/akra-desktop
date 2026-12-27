@@ -671,8 +671,10 @@ export function App() {
   const activeThreads = useDesktopStore((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   const claudeThreads = remoteHostStore(CLAUDE_HOST)((state) => state.connection?.phase === "connected" ? state.activeThreadIds : null);
   const claudeConnected = claudeThreads !== null;
-  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []]),
-    [activeThreads, claudeThreads]);
+  const codexElsewhere = useDesktopStore((state) => state.connection?.phase === "connected" && state.elsewhereThreadIds.length > 0);
+  const terminalWorks = remoteHostStore(CLAUDE_HOST)((state) => Object.values(state.terminals ?? {}).includes("running"));
+  useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []],
+    codexElsewhere || terminalWorks), [activeThreads, claudeThreads, codexElsewhere, terminalWorks]);
   useAttentionSignals();
   useEffect(keepFolder, []);
   useEffect(() => keepUnread(useDesktopStore, "codex"), []);

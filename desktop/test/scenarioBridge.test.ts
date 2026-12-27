@@ -92,7 +92,7 @@ describe("createScenarioBridge", () => {
     await expect(runtime.bridge.dots.getEnabled()).resolves.toBe(true);
     await expect(runtime.bridge.gitStatus("/work/app")).resolves.toEqual({ ok: false, message: "no git in /work/app" });
     await expect(runtime.bridge.gitPush("/work/app")).rejects.toThrow(`${SCENARIO_MISSING}: gitPush`);
-    expect(runtime.bridge.settings.reportWorking(true, null)).toBeUndefined();
+    expect(runtime.bridge.settings.reportWorking(true, null, false)).toBeUndefined();
     expect(runtime.missing).toEqual(["gitPush"]);
     expect(runtime.calls.map((call) => call.path)).toEqual(["dots.getEnabled", "gitStatus", "gitPush", "settings.reportWorking"]);
   });
