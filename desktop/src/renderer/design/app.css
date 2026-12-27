@@ -1166,6 +1166,9 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   right: 24px;
   z-index: 5;
   display: flex;
+  /* 패널을 열어 대화가 좁으면 단추가 막대 밖으로 나간다. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2-half);
@@ -1177,11 +1180,17 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .find-bar input {
-  flex: 0 1 200px;
+  flex: 1 1 80px;
   min-width: 80px;
+  max-width: 200px;
   border: 0;
   outline: 0;
   background: transparent;
+}
+
+.find-bar [aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 
 .find-count {
@@ -1534,6 +1543,12 @@ a {
   font-size: var(--text-s);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 찾은 글이 줄의 끝에서 잘리지 않게 한다. */
+.step-found > .step-line > code {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .step-failed code {

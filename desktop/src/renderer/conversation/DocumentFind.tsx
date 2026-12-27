@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 
 import { Icon } from "../design/icons";
 import { findNeedle } from "./find";
-import { findRanges, showSideways } from "./findRanges";
+import { findRanges, showInside } from "./findRanges";
 
 const ALL = "akra-find-document", CURRENT = "akra-find-document-current";
 
@@ -31,7 +31,7 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
     if (!root || !range) return;
     const found = range.getBoundingClientRect(), view = root.getBoundingClientRect();
     if (found.top < view.top || found.bottom > view.bottom) root.scrollTop += (found.top - view.top - view.height / 3) / root.currentCSSZoom;
-    showSideways(range, root);
+    showInside(range, root);
   };
   /** 보던 자리에서 가장 가까운 뒤로 간다. 뒤에 없으면 문서의 처음으로 간다. */
   const start = (words: string) => {

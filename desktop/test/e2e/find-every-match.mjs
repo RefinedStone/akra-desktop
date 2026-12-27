@@ -25,6 +25,7 @@ const turns = [
   turn("둘째", `${wideTable}\n\n${paragraphs(20)}\n\n\`\`\`\n${"x".repeat(200)} ${"긴글".repeat(15)} ${"x".repeat(200)} 바늘\n\`\`\``),
   { ...turn("과정", "끝났습니다."), items: [turn("과정", "").items[0],
     { type: "agentMessage", id: "과정-w", text: "먼저 `접힌()` **작업** 글을 봅니다.", phase: "commentary" },
+    { type: "commandExecution", id: "과정-l", command: `cd /work\n${"echo 긴 명령\n".repeat(30)}node 숨은파일.mjs`, cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "출력에만", exitCode: 0, durationMs: 1 },
     { type: "commandExecution", id: "과정-c", command: "rg x", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x", exitCode: 0, durationMs: 1 },
     { type: "agentMessage", id: "과정-a", text: "끝났습니다.", phase: "final_answer" }] },
   turn("셋째", `바늘 끝\n\n${paragraphs(30)}\n\n- 먼저 **굵은 글**과 \`code()\` 를\n  [링크](https://example.com) 다음에 둔다.`),
@@ -92,6 +93,43 @@ try {
   await find.fill("바늘");
   assert.equal(await seen("턴 1/3 · 1/3"), "바늘 하나");
   console.log("PASS a phrase over bold text, code, a line break, and a link is found and marked");
+
+  // 답에 없는 글이 작업 단계에 있으면 그렇다고 말하고, Enter 나 단추로 그 단계를 펴서 보인다.
+  const inWork = page.getByTestId("find-work"), row = page.locator('[data-turn-id="과정"]');
+  await find.fill("숨은파일");
+  await page.getByTestId("find-count").filter({ hasText: /^답에 없음$/ }).waitFor();
+  assert.equal(await inWork.innerText(), "작업 과정 1턴");
+  assert.equal(await row.getByTestId("item-command").count(), 0);
+  await find.press("Enter");
+  assert.equal(await seen("턴 1/1"), "일.mjs");
+  assert.equal(await row.getByTestId("item-command").count(), 1, "only the step that has the text opens");
+  // 출력에서는 찾지 않는다.
+  await find.fill("출력에만");
+  await page.getByTestId("find-count").filter({ hasText: /^없음$/ }).waitFor();
+  await find.fill("숨은파일");
+  await seen("턴 1/1");
+  // 찾기를 닫아도 찾은 명령은 보이고, 다시 접을 수 있다.
+  await find.press("Escape");
+  await find.waitFor({ state: "detached" });
+  await row.locator(".step-command").filter({ hasText: "숨은파일.mjs" }).waitFor();
+  await row.getByTestId("item-command").locator(".step-line").click();
+  await row.locator(".step-command").waitFor({ state: "detached" });
+  await row.getByTestId("turn-work").click();
+  await row.getByTestId("item-command").waitFor({ state: "detached" });
+  await page.keyboard.press("ControlOrMeta+f");
+  // 패널을 열어 대화가 좁아도 단추는 막대 안에 있다.
+  const outside = await page.evaluate(() => {
+    const wrap = document.querySelector(".conversation-wrap"), bar = document.querySelector(".find-bar");
+    wrap.style.width = "360px";
+    const box = bar.getBoundingClientRect(), out = [...bar.children].filter((child) => child.getBoundingClientRect().right > box.right || child.getBoundingClientRect().bottom > box.bottom).length;
+    wrap.style.width = "";
+    return out;
+  });
+  assert.equal(outside, 0);
+  await inWork.click();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-find-input"));
+  await page.getByTestId("find-count").filter({ hasText: /^답에 없음$/ }).waitFor();
+  console.log("PASS a word that is only in a command is found when the person asks for it");
 
   // 상자의 절반보다 긴 글도 잘리지 않는다.
   await find.fill("긴글".repeat(15));
