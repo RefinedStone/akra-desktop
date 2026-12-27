@@ -499,7 +499,7 @@ function TurnEnding({ turn, onDraft, onLogin }: { turn: TurnView; onDraft?: Draf
   const ownAccount = useConversationStore((state) => state.sourceHost === null);
   const release = useAccountLimits((state) => last && ownAccount ? limitReleaseLabel(state.snapshot) : null);
   const login = useCodexLogin();
-  const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn.startedAt) : null;
+  const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn) : null;
   const problem = step?.text ?? turnProblem(turn.errorInfo, release);
   const input = turnInput(turn);
   const images = turnImages(turn);

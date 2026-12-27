@@ -110,6 +110,11 @@ try {
   await refused.getByTestId("turn-login").filter({ hasText: "브라우저 다시 열기" }).waitFor();
   await page.waitForTimeout(300);
   assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://auth.openai.com/oauth/authorize?state=1"]);
+  gateway.sendAppServerNotification("account/login/completed", { loginId: "login", success: false, error: "denied", onboardingEntrypoint: null });
+  await refused.getByText("실패했습니다. 로그인하지 못했습니다: denied", { exact: true }).waitFor();
+  await page.waitForTimeout(300); // 계정을 다시 읽어도 까닭이 남는다.
+  await refused.getByTestId("turn-login").filter({ hasText: "다시 시도" }).click();
+  await refused.getByTestId("turn-login").filter({ hasText: "브라우저 다시 열기" }).waitFor();
   gateway.sendAppServerNotification("account/login/completed", { loginId: "login", success: true, error: null, onboardingEntrypoint: null });
   await refused.getByText("실패했습니다. 이제 로그인했습니다. 이어서 하세요.", { exact: true }).waitFor();
   assert.equal(await refused.getByTestId("turn-login").count(), 0);
