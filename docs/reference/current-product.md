@@ -1777,6 +1777,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The Codex app and a terminal run their own app-server, so no notification of their threads arrives here. Desktop reads the 100
   most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
   appear and changed threads move up. A thread that another program archived stays in the list until the next connection.
+  Threads are ordered by `recencyAt` (the start of the last turn), as in the Codex app, and their age counts from it; a turn that this
+  window sees also counts when it ends. `updatedAt` is not used for this: the app-server sets it to now when a thread is only opened or
+  renamed. Claude threads have no `recencyAt` and use `updatedAt`.
   The same read asks for the last turn of each listed thread that this app-server has not loaded and that changed in the last 10
   minutes. A turn that runs there marks the thread as running ("다른 앱에서 작업 중"), blocks its archive, and blocks checkout, reset,
   and pull in its worktree like a turn of Desktop. The mark can be up to a minute late. A turn that writes nothing for 10 minutes

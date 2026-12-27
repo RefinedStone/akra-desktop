@@ -61,7 +61,7 @@ export function openExperimentalConnection(remote: RemoteHostBridge, clientVersi
     request: (method, params) => client.request(method, params),
     // 접속을 기다리는 시간도 센다. initialize 에 답하지 않는 Codex 는 "찾는 중"으로 남지 않는다.
     search: (searchTerm) => within(SEARCH_TIMEOUT_MS, connection.promise
-      .then(() => client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search", { searchTerm, limit: SEARCH_LIMIT, sortKey: "updated_at" }, SEARCH_TIMEOUT_MS))
+      .then(() => client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search", { searchTerm, limit: SEARCH_LIMIT, sortKey: "recency_at" }, SEARCH_TIMEOUT_MS))
       .then(({ data }) => data), "thread/search"),
   };
 }

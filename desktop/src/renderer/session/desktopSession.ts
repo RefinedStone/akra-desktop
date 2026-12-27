@@ -145,12 +145,22 @@ export function isAgentThreadSource(threadSource: string | null | undefined): bo
   return typeof threadSource === "string" && threadSource.startsWith("aeon");
 }
 
+/**
+ * 마지막으로 일한 때이다. 서버의 `updatedAt` 은 대화를 열거나 이름만 바꿔도 지금이 된다 (2026-12-28 실측, codex 0.180.0). 그것으로
+ * 놓으면 한 번 열어 본 옛 대화가 맨 위로 온다. `recencyAt` 은 마지막 턴의 시작이고, Codex 앱도 그것으로 놓는다. Claude 에는 없다.
+ */
+function lastUsedAt(thread: Thread): number {
+  return thread.recencyAt ?? thread.updatedAt;
+}
+
 /** 사이드바에 필요한 값만 고른다. */
 function workspaceThread(thread: Thread, title: string): WorkspaceThread {
+  const usedAt = lastUsedAt(thread);
   return {
     id: thread.id,
     title,
-    updatedAt: thread.updatedAt,
+    updatedAt: usedAt,
+    ...(usedAt === thread.updatedAt ? {} : { titleAt: thread.updatedAt }),
     branch: thread.gitInfo?.branch ?? null,
     ...(thread.gitInfo?.originUrl ? { origin: thread.gitInfo.originUrl } : {}),
     failed: thread.status?.type === "systemError",
@@ -1247,7 +1257,7 @@ export class DesktopSession {
   /** 보관한 스레드를 최근 순서로 한 쪽 읽는다. 사이드바의 목록에는 넣지 않는다. */
   async listArchivedThreads(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }> {
     const response = await this.client.request<ThreadListResponse>("thread/list", {
-      archived: true, limit: ARCHIVED_LIST_LIMIT, sortKey: "updated_at", ...(cursor ? { cursor } : {}),
+      archived: true, limit: ARCHIVED_LIST_LIMIT, sortKey: "recency_at", ...(cursor ? { cursor } : {}),
     });
     return { folders: groupThreadsByCwd(response.data), nextCursor: response.nextCursor };
   }
@@ -1729,7 +1739,7 @@ export class DesktopSession {
       for (const { id } of data) if (archivedBefore.has(id)) this.removedThreadIds.delete(id);
       const changed = data.filter((thread) => {
         const listed = this.store.getWorkspaceThread(thread.id);
-        return !listed || thread.updatedAt > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
+        return !listed || lastUsedAt(thread) > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
       });
       if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
       await this.findRunningElsewhere(data);
