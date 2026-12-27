@@ -75,7 +75,7 @@ try {
   await older.click();
   await count.filter({ hasText: "턴 1/2" }).waitFor();
   await seen("rollback plan 3");
-  assert.deepEqual(reads, [0, 10, 20, 30, 30, 30], "a refused read is asked once more on the other connection, and the repeat reads once");
+  assert.deepEqual(reads, [0, 10, 20, 30, 30, 30], "a refused read is asked once more for whole turns, and the repeat reads once");
   assert.equal(await older.count(), 0, "nothing older is left");
   await input.fill("no such text");
   await count.filter({ hasText: /^없음$/ }).waitFor();

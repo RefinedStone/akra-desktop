@@ -538,8 +538,14 @@ mod tests {
                         Some("thread/items/list")
                             if experimental && params["deferImages"] == true =>
                         {
+                            let reference =
+                                json!({ "turnId": "turn-1", "itemId": "i1", "index": 0 });
                             json!({ "result": { "nextCursor": null, "data": [
-                                entry(json!({ "type": "agentMessage", "id": "i1", "text": "글" }))
+                                entry(json!({ "type": "imageGeneration", "id": "i2", "imageRef": reference })),
+                                entry(json!({ "type": "userMessage", "id": "i1", "content": [
+                                    { "type": "image", "imageRef": reference },
+                                    { "type": "text", "text": "글" }
+                                ] }))
                             ] } })
                         }
                         Some("thread/items/list") => json!({ "error": { "message": "refused" } }),
@@ -567,10 +573,9 @@ mod tests {
     #[test]
     fn the_history_is_read_without_its_pictures() {
         let transcript = AppServerThreadTranscript::new(Arc::new(PicturesUpstream));
-        assert_eq!(
-            transcript.text_after("t", None).unwrap().fragments[0].text,
-            "글"
-        );
+        let page = transcript.text_after("t", None).unwrap();
+        assert_eq!(page.fragments[0].text, "글");
+        assert_eq!(page.newest_item_id.as_deref(), Some("i2"));
         let evidence = transcript.completed_turn_evidence("t", "turn-1").unwrap();
         assert_eq!(evidence.fragments[0].text, "글");
     }
