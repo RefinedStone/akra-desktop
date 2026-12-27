@@ -30,6 +30,7 @@ import type { TurnStartResponse } from "../../shared/protocol/generated/v2/TurnS
 import type { ThreadStatus } from "../../shared/protocol/generated/v2/ThreadStatus";
 import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2/ThreadTurnsListResponse";
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
+import type { Turn as ProtocolTurn } from "../../shared/protocol/generated/v2/Turn";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
 import { answerKey, answersWithDecision, type ApprovalDecision, approvalKey, keptAnswers, mcpToolResponse, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
@@ -1882,6 +1883,12 @@ export class DesktopSession {
       cursor = page.nextCursor;
     }
     return null;
+  }
+
+  /** 하위 작업의 마지막 턴을 요약(부탁과 마지막 글)으로 읽는다. 그 대화를 열거나 구독하지 않는다. */
+  async readLastTurn(threadId: string): Promise<ProtocolTurn | null> {
+    const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "summary" });
+    return page.data[0] ?? null;
   }
 
   /** 열린 스레드의 이전 턴을 한 페이지 더 읽어 앞에 붙인다. */

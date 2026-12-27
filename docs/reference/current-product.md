@@ -1344,6 +1344,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`_meta["codex/toolSurface"]`). A result that Codex cut shows what is left and says so.
   A wait, a sub-agent event, and a function output are also steps, so they do not split the activity. A compaction, a
   review, a hook prompt, and the end of a browser task (`::browser-complete`) are one line of words, not an internal name.
+  An opened sub-agent step shows the last text of that sub-agent. Desktop reads one turn summary of its thread at that moment
+  (`thread/turns/list`) and does not open or subscribe to the thread. While the sub-agent works, the step says so and "다시 읽기" reads
+  again. A cloud or Claude conversation has no such reading.
   When an image arrives later than the text and the end of the conversation is on the screen, the end stays there.
   A prompt that is longer than its field shows its lines and characters, and "크게 보기" enlarges the field to 60% of
   the window height. An empty prompt is small again.
