@@ -7,7 +7,7 @@
 // 쓰기: 기본은 읽기 전용이다. 사용자가 이 dot 에 보내기를 한 번 허락하면 입력창이 나타나고 `akra/dots/send` 로
 // 보낸다 ("세션 한 번 허용").
 import { askConfirm } from "../design/askConfirm";
-import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import { isSendKey } from "../conversation/composerKeys";
 import { Markdown } from "../conversation/Markdown";
@@ -256,6 +256,11 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     observer.observe(view.firstElementChild!);
     return () => observer.disconnect();
   }, []);
+  // 방은 최근 글만 준다. 앞의 글이 빠진 만큼 새 글이 오면 크기가 그대로여서 위의 관찰이 알지 못한다.
+  const newestMessageId = state.phase === "loaded" ? state.messages.at(-1)?.id : undefined;
+  useLayoutEffect(() => {
+    if (follow.current) scroller.current!.scrollTop = scroller.current!.scrollHeight;
+  }, [newestMessageId]);
   const toBottom = () => {
     follow.current = true;
     setAtBottom(true);

@@ -1145,7 +1145,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   time the dot last read the room; the chat shows "읽음" under the user's newest message before it.
   The chat follows new messages only while the user is at its end; "맨 아래로" returns there. A read that fails keeps the
   conversation and names the reason under it. After a send that the service did not refuse, but that failed, Desktop says that
-  the result is unknown and reads the room again. When the room answers 30 messages, the chat says that older ones are not shown
+  the result is unknown and that a second send can make a duplicate, and it reads the room again. When the room answers 30 messages, the chat says that older ones are not shown
   (`desktop/src/renderer/views/DotChat.tsx`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and
