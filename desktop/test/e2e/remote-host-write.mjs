@@ -175,6 +175,8 @@ try {
   const approvalCard = page.getByTestId("approval");
   await approvalCard.waitFor({ timeout: 10_000 });
   check("the PoC host shows the ChatGPT tool approval card", (await approvalCard.innerText()).includes("Akra Tunnel 의 Run command"));
+  check("a tool approval of ChatGPT is an approval, not a question", (await approvalCard.getAttribute("class")) === "approval-card"
+    && await page.getByRole("button", { name: "승인으로 이동" }).count() === 1);
   check("the tool approval card has no session-wide allow", (await page.getByTestId("approval-acceptForSession").count()) === 0);
   await page.getByTestId("elicitation-accept").click();
   await approvalCard.waitFor({ state: "detached", timeout: 10_000 });

@@ -133,7 +133,7 @@ const cases = [
   {
     name: "user input",
     method: "item/tool/requestUserInput",
-    params: { isBlocking: true, autoResolutionMs: null, questions: [{ id: "q1", header: "Branch", question: "Which branch?", isOther: true, isSecret: false, options: [{ label: "main", description: "default" }] }] },
+    params: { isBlocking: true, autoResolutionMs: null, questions: [{ id: "q1", header: "Branch", question: "Which branch?\n\n```\ngit branch\n```", isOther: true, isSecret: false, options: [{ label: "main", description: "default" }] }] },
     answer: async (card, page) => {
       check("the first choice, which the model recommends, is chosen", await card.getByLabel("main").isChecked());
       check("a question of the model does not say approval", await page.getByTestId("approval-badge").count() === 0

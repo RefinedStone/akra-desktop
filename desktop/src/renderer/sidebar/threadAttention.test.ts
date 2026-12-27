@@ -15,6 +15,10 @@ it("says the recap of Claude where nothing else is to say", () => {
   const question = { threadId: "a", kind: "userInput", questions: [{ question: "Which branch?" }] }, command = { threadId: "a", kind: "command", command: "git push" };
   expect(reason({}, { pendingApprovals: [question] })).toBe("답변 필요 · Which branch?");
   expect(reason({}, { pendingApprovals: [question, command] })).toBe("승인 필요 · git push");
+  // 칸도 주소도 없는 MCP 요청은 도구를 써도 되는지 묻는다.
+  const tool = (fields: unknown[] | null, url: string | null = null) => ({ threadId: "a", kind: "elicitation", elicitation: { serverName: "s", message: "Run it?", url, fields } });
+  expect(reason({}, { pendingApprovals: [question, tool([])] })).toBe("승인 필요 · Run it?");
+  for (const other of [tool([{ name: "x" }]), tool(null), tool(null, "https://a.example")]) expect(reason({}, { pendingApprovals: [other] })).toBe("답변 필요 · Run it?");
 });
 
 it("keeps the recap of the newest list until a turn runs here", () => {

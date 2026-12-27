@@ -19,7 +19,7 @@ import { openReview, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
-import { answersWithDecision } from "./approvals";
+import { asksPermission } from "./approvals";
 import { AnswerImage } from "./AnswerImage";
 import { FullCommand } from "./ApprovalPrompt";
 import { GeneratedImage } from "./GeneratedImage";
@@ -473,7 +473,7 @@ function Working({ turn }: { turn: TurnView }) {
   const terminal = useConversationStore(terminalOfOpenThread);
   const waiting = useConversationStore((state) => {
     const pending = state.pendingApprovals.filter((approval) => approval.turnId === turn.id);
-    if (pending.length > 0) return pending.some(({ kind }) => answersWithDecision(kind)) ? "approval" : "question";
+    if (pending.length > 0) return pending.some(asksPermission) ? "approval" : "question";
     return terminal === "approval" || terminal === "question" ? terminal : undefined;
   });
   const elapsed = useElapsed(turn.startedAt);

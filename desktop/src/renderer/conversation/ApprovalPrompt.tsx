@@ -7,7 +7,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useMemo } from "react";
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
 import { MOD_KEY } from "../session/uiStore";
-import { answerKey, answersWithDecision, APPROVAL_DECISIONS, type ApprovalDecision, type PendingApproval } from "./approvals";
+import { answerKey, answersWithDecision, APPROVAL_DECISIONS, asksPermission, type ApprovalDecision, type PendingApproval } from "./approvals";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { ElicitationForm, PermissionsDetail, UserInputForm } from "./ServerRequestForms";
@@ -125,9 +125,9 @@ export function ApprovalPrompt({
   return (
     <section className="approvals" data-testid="approvals">
       {approvals.map((approval) => (
-        <div key={String(approval.requestId)} className={approval.questions ? "question-card" : "approval-card"} role="alertdialog" aria-label={APPROVAL_TITLE[approval.kind]} data-testid="approval">
+        <div key={String(approval.requestId)} className={asksPermission(approval) ? "approval-card" : "question-card"} role="alertdialog" aria-label={APPROVAL_TITLE[approval.kind]} data-testid="approval">
           <header>
-            <Icon name={approval.questions ? "message" : "alert"} />
+            <Icon name={asksPermission(approval) ? "alert" : "message"} />
             <strong>{APPROVAL_TITLE[approval.kind]}</strong>
             {approval.cwd && <span className="approval-cwd">{approval.cwd}</span>}
           </header>

@@ -1245,6 +1245,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
   A question or a form is not an approval: the sidebar, the notification and the conversation say that it waits for an answer.
+  An MCP request with no field and no URL asks for consent to use a tool, so it stays an approval (`asksPermission` in `desktop/src/renderer/conversation/approvals.ts`).
   A question starts with its first choice, which the model recommends. It cannot be sent while every question is empty, and it says how many questions have no answer.
   An unsent answer of a form and an unsent line comment ("AI에게 피드백") stay in the memory of the window while the user looks at another thread, until the connection drops; a secret answer does not stay.
   When the user selects lines of a change, "AI에게 피드백" is right under the last selected line, and the form opens there. Ctrl+Enter or "초안에 담기" adds
