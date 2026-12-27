@@ -2287,7 +2287,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   reached only from a backup ref is dim. Graph filters apply on the Gateway to full commit messages,
   authors, literal repository-relative paths, and selected branch ancestry. The local-branch preset
   includes commits reachable from local branches; the thread preset follows its worktree HEAD.
-  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor.
+  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the form names it and clears it, also when its branch is gone.
   Desktop remembers the last applied view for each thread working folder, including the hide toggle.
   Unapplied edits, selections and cursors are not saved. Reset clears only that folder’s preference.
   Switching to hide keeps a selected commit if it is present in the loaded results.
