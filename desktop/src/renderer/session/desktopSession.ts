@@ -91,7 +91,7 @@ const NO_ROLLOUT_ERROR = /no rollout found/i;
  * codex 0.167.2: `thread … already has an active writer`). 이때도 `thread/read` 와 `thread/turns/list` 는 된다.
  */
 const WRITER_ELSEWHERE_ERROR = /already has an active writer/i;
-const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 그 앱에서 닫은 뒤에 다시 보내세요.";
+const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 채팅 브랜치에서 이어 가거나, 그 앱을 닫은 뒤에 다시 보내세요.";
 /** 보관과 되돌리기도 쓰기 잠금이 있어야 한다. Codex 앱은 다른 대화로 옮긴 뒤에도 열었던 대화의 잠금을 오래 가지고 있다. */
 function archiveError(error: unknown): unknown {
   return error instanceof JsonRpcError && WRITER_ELSEWHERE_ERROR.test(error.message)

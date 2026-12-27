@@ -28,7 +28,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: "held", name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume") return locked ? { error: { code: -32603, message: "thread held already has an active writer" } }
       : { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
-    if (method === "thread/read") return { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [] } } };
+    if (method === "thread/fork") return { result: { thread: { ...listed, id: "fork", name: "fork", forkedFromId: "held", updatedAt, turns: [], status: { type: "idle" } }, cwd: listed.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
+    if (method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, name: params.threadId, updatedAt, turns: [] } } };
     if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
   },
 });
@@ -93,17 +94,31 @@ try {
   assert.equal(resumes(), 2);
   assert.ok(!gateway.receivedMethods.includes("turn/start"));
 
+  // 갈래로 이어 가면 써 둔 글이 따라간다. 원본에는 남지 않는다.
+  await page.getByTestId("writer-elsewhere-fork").click();
+  await page.getByTestId("forked-from-banner").waitFor();
+  assert.equal(await input.inputValue(), "이어서 해 줘", "the text goes to the fork");
+  await page.getByTestId("forked-from-open").click();
+  await page.getByTestId("forked-from-banner").waitFor({ state: "detached" });
+  await page.getByText("두 곳을 고쳤습니다").waitFor();
+  assert.equal(await input.inputValue(), "");
+  const before = resumes();
+  await input.pressSequentially("이어서 해 줘");
+  await card.waitFor();
+  assert.equal(resumes(), before + 1);
+  console.log("PASS a fork of a locked conversation takes the text along");
+
   await card.getByRole("button", { name: "다시 시도" }).click();
   await card.getByText("아직 다른 앱에서 열려 있습니다").waitFor();
   locked = false;
   await card.getByRole("button", { name: "다시 시도" }).click();
   await card.waitFor({ state: "detached" });
-  assert.equal(resumes(), 4);
+  assert.equal(resumes(), before + 3);
   assert.equal(await policy.innerText(), "전체 접근 · 승인 없음");
   await input.press("End");
   await input.pressSequentially("요");
   assert.equal(await input.inputValue(), "이어서 해 줘요");
-  assert.equal(resumes(), 4, "a connected conversation is not connected again");
+  assert.equal(resumes(), before + 3, "a connected conversation is not connected again");
   console.log("PASS a conversation is connected when the person starts to write");
 } finally {
   await app?.close().catch(() => undefined);
