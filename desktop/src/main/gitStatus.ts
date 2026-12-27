@@ -45,6 +45,9 @@ export const NO_HELPER_PROGRAMS = [
   "-c", "core.fsmonitor=false",
 ];
 
+/** 실패한 까닭으로 남기는 글자 수이다. hook 의 기록은 시험 하나의 실패까지 담는다. */
+const ERROR_CHARS = 2000, HOOK_LOG_CHARS = 8000;
+
 export interface GitReadOptions {
   env: Record<string, string>;
   configuration?: string[];
@@ -82,7 +85,7 @@ async function resolveGitExecutable(): Promise<string> {
  * git 을 셸 없이 실행하고 출력은 한도까지만 모은다. Windows 에서 콘솔 창을 띄우지 않는다. `userSettings` 이면 사용자의 git
  * 설정을 그대로 쓴다. `-c` 설정은 hook 안의 git 도 물려받아서, 필터를 끄면 hook 이 LFS 파일의 원본을 스테이지한다.
  */
-export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string; userSettings?: boolean; encoding?: "latin1" } = {}): Promise<GitOutput> {
+export async function runGit(cwd: string, args: string[], limit: number, options: Partial<GitReadOptions> & { timeoutMs?: number; stdin?: string; userSettings?: boolean; encoding?: "latin1"; /** 표준 출력은 hook 이 쓴 기록이다. `stderr` 에 온 차례대로 합치고, 길어도 git 을 끝내지 않는다. */ hookLog?: boolean } = {}): Promise<GitOutput> {
   const executable = await resolveGitExecutable();
   return new Promise((resolvePromise, reject) => {
     const child = spawn(executable, [...(options.userSettings ? [] : ["-c", "core.quotePath=false", ...NO_HELPER_PROGRAMS]), ...(options.configuration ?? []), ...args], {
@@ -99,7 +102,14 @@ export async function runGit(cwd: string, args: string[], limit: number, options
       timedOut = true;
       child.kill();
     }, options.timeoutMs ?? GIT_TIMEOUT_MS);
-    child.stdout.on("data", (chunk: Buffer) => {
+    /** 글자가 조각 사이에서 나뉘어도 깨지지 않게 흐름마다 따로 읽는다. */
+    const record = () => {
+      const decoder = new TextDecoder();
+      return (chunk: Buffer) => { stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(options.hookLog ? -HOOK_LOG_CHARS : -ERROR_CHARS); };
+    };
+    child.stderr.on("data", record());
+    if (options.hookLog) child.stdout.on("data", record());
+    else child.stdout.on("data", (chunk: Buffer) => {
       if (truncated) return;
       chunks.push(chunk);
       size += chunk.length;
@@ -107,9 +117,6 @@ export async function runGit(cwd: string, args: string[], limit: number, options
         truncated = true;
         child.kill();
       }
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-2000);
     });
     child.on("error", (error) => {
       clearTimeout(timer);

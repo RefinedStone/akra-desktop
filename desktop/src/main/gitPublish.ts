@@ -199,7 +199,7 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   const ref = `refs/heads/${plan.branch}`;
   const expected = plan.observedRemoteCommit;
   const args = ["push", "--no-follow-tags"];
-  const env = { ...NO_PROMPT_ENV, ...ENGLISH, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
+  const env = { ...NO_PROMPT_ENV, ...ENGLISH, NO_COLOR: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
   if (expected === null) {
     // No reviewed tip: keep plain Git fast-forward/creation semantics. Never grant a lease here.
     args.push("--set-upstream", "origin", `${ref}:${ref}`);
@@ -209,7 +209,8 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
     if (ancestry.code !== 0 || ancestry.timedOut) return refuse("확인한 원격 커밋에서 fast-forward할 수 없습니다. fetch 후 다시 확인하십시오.");
     args.push(`--force-with-lease=${ref}:${expected}`, "origin", `${plan.commit}:${ref}`);
   }
-  const output = await runGit(plan.cwd, args, 1 << 16, { timeoutMs: PUSH_TIMEOUT_MS, env });
+  // git 은 pre-push hook 의 표준 출력을 stderr 로 옮기지 않는다.
+  const output = await runGit(plan.cwd, args, 1 << 16, { timeoutMs: PUSH_TIMEOUT_MS, env, hookLog: true });
   if (/\[rejected\].*\((?:stale info|fetch first|non-fast-forward)\)/.test(output.stderr)) {
     // 무엇이 앞서 있는지 알아야 다음 일을 할 수 있다. 사용자가 방금 이 원격에 쓰기로 했으므로 바로 가져온다.
     const fetched = await fetchOrigin(plan.cwd);

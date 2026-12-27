@@ -565,8 +565,19 @@
   margin: 0;
 }
 
+.publish > .git-failure {
+  margin-top: var(--space-2);
+}
+
+.git-failure {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1-half);
+}
+
 /* hook 의 출력은 길 수 있다. 아래의 단추를 밀어내지 않는다. */
-.commit-form pre {
+.git-failure pre {
+  width: 100%;
   max-height: 12em;
   margin: 0;
   overflow: auto;
