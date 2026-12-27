@@ -15,7 +15,8 @@ const LOG_FORMAT = "--format=%H%x00%h%x00%ct%x00%an%x00%s";
 /** GitHub 가 새 PR 의 본문에 넣는 양식의 자리이다. 앞의 것을 먼저 쓴다.
  * shortcut: 대소문자를 섞은 이름, 양식이 여럿인 폴더, 조직의 `.github` 저장소는 보지 않는다. 필요하면 트리를 읽어서 고른다. */
 const PR_TEMPLATES = [".github/", "", "docs/"].flatMap((folder) => ["pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"].map((name) => folder + name));
-const PR_TEMPLATE_LIMIT = 1 << 16;
+/** 바이트이다. PR 을 만들 때 본문은 60,000자까지이다. 더 긴 글은 넣지 않는다. */
+const PR_BODY_LIMIT = 60_000;
 /** 같은 브랜치의 PR 을 다시 묻지 않는 시간이다. 파일을 스테이지할 때마다 gh 를 부르지 않게 한다. */
 const PULL_REQUEST_CACHE_MS = 60_000;
 /** push 한 뒤 이만큼 지나도 검사가 하나도 없고 병합할 수 있으면, 검사를 돌리지 않는 저장소이다. */
@@ -149,7 +150,7 @@ async function readRemoteAhead(branch: string, head: string, git: GitLine): Prom
 
 /** 새 PR 의 본문으로 쓸 글이다: 대상 브랜치의 양식, 없으면 하나뿐인 커밋의 본문. 둘 다 없으면 빈 글이다. */
 async function newPullRequestBody(cwd: string, base: string, commits: GitCommit[], options?: GitReadOptions): Promise<string> {
-  const found = await runGit(cwd, ["cat-file", "--batch"], PR_TEMPLATE_LIMIT, { ...options, stdin: PR_TEMPLATES.map((path) => `${base}:${path}\n`).join("") });
+  const found = await runGit(cwd, ["cat-file", "--batch"], PR_BODY_LIMIT, { ...options, stdin: PR_TEMPLATES.map((path) => `${base}:${path}\n`).join("") });
   // 없는 자리는 `… missing` 한 줄이다. 처음 나오는 머리글이 먼저 쓸 양식이다.
   const head = /^[0-9a-f]{40,64} blob (\d+)\n/m.exec(found.stdout);
   if (head) {
@@ -157,7 +158,7 @@ async function newPullRequestBody(cwd: string, base: string, commits: GitCommit[
     if (text.length >= size) return text.subarray(0, size).toString().replace(/\r\n/g, "\n").trim();
   }
   if (commits.length !== 1) return "";
-  const body = await runGit(cwd, ["show", "-s", "--format=%b", "--end-of-options", commits[0]!.sha], LOG_OUTPUT_LIMIT, options);
+  const body = await runGit(cwd, ["show", "-s", "--format=%b", "--end-of-options", commits[0]!.sha], PR_BODY_LIMIT, options);
   return body.code === 0 && !body.truncated ? body.stdout.replace(/^(?:co-authored-by|signed-off-by): .*$/gim, "").trim() : "";
 }
 
