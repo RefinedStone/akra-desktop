@@ -147,15 +147,17 @@ try {
   check("a late restore does not pull the person away from the screen they moved to", (await page.getByTestId("conversation").count()) === 0);
   await page.getByTestId("archived-toggle").click();
 
-  // 사이드바가 125% 일 때도 메뉴는 누른 자리에 열린다.
-  await page.locator(".sidebar").evaluate((sidebar) => { sidebar.style.zoom = "1.25"; });
-  const box = await page.getByTestId("thread-entry").first().boundingBox();
-  const click = { x: box.x + 10, y: box.y + 5 };
-  await page.mouse.click(click.x, click.y, { button: "right" });
-  const menu = await page.getByTestId("thread-menu").evaluate((element) => element.getBoundingClientRect().toJSON());
-  check("the menu opens at the click point in a zoomed sidebar", Math.abs(menu.left - click.x) < 2 && Math.abs(menu.top - click.y) < 2,
-    JSON.stringify({ click, menu }));
-  await page.keyboard.press("Escape");
+  // 사이드바를 확대해도 메뉴는 누른 자리에 열린다. 창보다 아래로 넘치면 창의 아래 끝에 붙는다.
+  for (const zoom of ["1.25", "1.5"]) {
+    await page.locator(".sidebar").evaluate((sidebar, scale) => { sidebar.style.zoom = scale; }, zoom);
+    const box = await page.getByTestId("thread-entry").first().boundingBox();
+    const click = { x: box.x + 10, y: box.y + 5 };
+    await page.mouse.click(click.x, click.y, { button: "right" });
+    const menu = await page.getByTestId("thread-menu").evaluate((element) => ({ ...element.getBoundingClientRect().toJSON(), room: window.innerHeight }));
+    check(`the menu opens at the click point in a sidebar at ${zoom}`, Math.abs(menu.left - click.x) < 2 && Math.abs(menu.top - Math.min(click.y, menu.room - menu.height)) < 2,
+      JSON.stringify({ click, menu }));
+    await page.keyboard.press("Escape");
+  }
   // Start with a greeting. The first useful text is accepted through steer, not turn/start.
   const makeCandidate = async (text, precedingText = "안녕하세요!") => {
     await page.getByTestId("new-thread").first().click();

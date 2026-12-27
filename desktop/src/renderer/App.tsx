@@ -532,7 +532,7 @@ function SessionBanner() {
 function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [refused, setRefused] = useState(false);
-  const codexApp = useCodexApp((state) => state.installed);
+  const codexApp = useCodexApp((state) => state.knows);
   const openThere = () => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId) return;
@@ -638,7 +638,8 @@ export function App() {
   const written = useWrittenDocuments(shownStore, shownFiles, documentsRefresh);
   const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd, written).length : 0);
   const overlay = useUiStore((state) => state.overlay);
-  useEffect(findCodexApp, []);
+  const codexHome = useDesktopStore((state) => state.codexHome);
+  useEffect(() => findCodexApp(codexHome), [codexHome]);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
     if (delegationSettings && !delegationEnabled && panel === "delegation") {

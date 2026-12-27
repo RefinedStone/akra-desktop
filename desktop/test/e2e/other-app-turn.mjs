@@ -23,10 +23,12 @@ let updatedAt = seconds() - 60;
 let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null, items: [ask, say("one", "파일을 읽습니다", "commentary")] };
 let turnReads = 0;
 let locked = true;
+const serverHome = join(userData, "codex");
 /** Codex 앱의 링크는 스레드의 UUID 만 받는다. */
 const HELD = "01a2b3c4-d5e6-7f80-9a1b-2c3d4e5f6071";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
+    if (method === "initialize") return { result: { userAgent: "codex_cli_rs/0.171.0", codexHome: serverHome, platformFamily: "windows", platformOs: "windows" } };
     if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: HELD, name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume") return locked ? { error: { code: -32603, message: "thread held already has an active writer" } }
       : { result: { thread: { ...listed, id: HELD, name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
@@ -35,7 +37,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
   },
 });
-const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, CODEX_HOME: serverHome };
 delete env.ELECTRON_RUN_AS_NODE;
 
 let app;
@@ -109,6 +111,8 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.opened), Array(2).fill(`codex://threads/${HELD}`));
   assert.equal(await page.evaluate(() => window.copied.length), 1, "the menu copies nothing");
   assert.equal(await page.evaluate(() => window.akra.openCodexThread("../settings")), false);
+  // WSL 이나 다른 폴더의 대화는 이 PC 의 앱이 모른다.
+  assert.deepEqual(await page.evaluate(async (home) => [await window.akra.codexAppKnows(home), await window.akra.codexAppKnows("/home/me/.codex")], serverHome), [true, false]);
   console.log("PASS a conversation of the Codex app opens there with the written text on the clipboard");
   await page.getByTestId("composer-send").click();
   await page.getByText("다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다.").first().waitFor();
