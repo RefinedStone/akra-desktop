@@ -2,7 +2,7 @@
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsClaude } from "../session/localConversation";
-import { HOME_DRAFT, setDraft, setFileList, useUiStore } from "../session/uiStore";
+import { clearHandedDraft, HOME_DRAFT, setDraft, useUiStore } from "../session/uiStore";
 import { remoteComposerKey } from "./composerAction";
 import { handoffText } from "./fileAttachment";
 import { changeImages, useImageDrafts } from "./imageAttachments";
@@ -31,8 +31,7 @@ export function moveDraft(from: string, to: string, imagesFrom = from): void {
   changeImages(imagesFrom, () => []);
   // 새 자리에 저장하지 못했으면 앱을 다시 열 때 돌아올 글을 남긴다.
   if (useUiStore.getState().memoryOnly[to]) return;
-  setDraft(from, "");
-  if (included) setFileList(from, files.filter((file) => !file.included));
+  clearHandedDraft(from);
 }
 
 /** 붙인 뒤에 입력창으로 간다. 새 스레드 화면이면 그 초안에 붙인다. 열린 대화가 없으면 아무것도 하지 않는다. */
