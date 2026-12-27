@@ -1167,7 +1167,7 @@ export function App() {
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
       visit({ view: "thread", threadId });
       // 분기하는 동안 또 붙인 이미지를 아직 읽고 있으면, 글과 이미지를 나누지 않고 원본에 남긴다.
-      if (stuckDraft && (ui.drafts[stuckDraft] || hasImages(sourceThreadId)) && !useImageDrafts.getState().reading[sourceThreadId]) moveDraft(stuckDraft, threadId, sourceThreadId);
+      if (stuckDraft && (ui.drafts[stuckDraft] || ui.fileLists[stuckDraft]?.some((file) => file.included) || hasImages(sourceThreadId)) && !useImageDrafts.getState().reading[sourceThreadId]) moveDraft(stuckDraft, threadId, sourceThreadId);
       return true;
     }, approvedSnapshot, from?.lastTurnId, (threadId) => {
       // 응답보다 먼저 목록에서 연 갈래에 사용자가 쓴 글은 덮지 않는다.

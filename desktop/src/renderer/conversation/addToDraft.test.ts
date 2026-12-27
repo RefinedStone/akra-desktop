@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import type { FileAttachment } from "./fileAttachment";
+
 describe("going to the composer", () => {
   afterAll(() => vi.unstubAllGlobals());
 
@@ -30,7 +32,7 @@ describe("going to the composer", () => {
       setItem: (key: string, value: string) => { if (full) throw new Error("full"); saved.set(key, value); }, removeItem: (key: string) => void saved.delete(key),
     };
     vi.stubGlobal("window", { localStorage });
-    const { setDraft, useUiStore } = await import("../session/uiStore");
+    const { setDraft, setFileList, useUiStore } = await import("../session/uiStore");
     const { imagesRead, useImageDrafts } = await import("./imageAttachments");
     const { moveDraft } = await import("./addToDraft");
     const image = { id: "1", name: "a.png", url: "data:image/png;base64,AA==" };
@@ -43,6 +45,15 @@ describe("going to the composer", () => {
       expect([useUiStore.getState().drafts[to], useUiStore.getState().drafts.home]).toEqual(["words", left]);
       expect(useImageDrafts.getState().images).toMatchObject({ [to]: [image], home: [] });
     }
+    // 줄에 단 의견은 글이 된다. 빼 둔 것은 남는다.
+    full = false;
+    const file = (attachmentId: string, included: boolean) => ({ attachmentId, included, filePath: "a.ts", startLine: 3, endLine: 3, side: "new", sourceKind: "index_worktree",
+      before: "", selected: "x", after: "", diffExcerpt: "", feedback: "이름을 바꿔 주세요." }) as FileAttachment;
+    setDraft("home", "");
+    setFileList("home", [file("1", true), file("2", false)]);
+    moveDraft("home", "c");
+    expect(useUiStore.getState().drafts.c).toBe("a.ts 3번째 줄 (변경 후)\n```\nx\n```\n\n이름을 바꿔 주세요.");
+    expect(useUiStore.getState().fileLists).toMatchObject({ home: [{ attachmentId: "2" }] });
     // 읽는 중인 이미지는 옮기기 전에 기다린다.
     useImageDrafts.setState({ reading: { home: 1 } });
     let read = false;

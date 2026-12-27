@@ -51,6 +51,14 @@ try {
     main.getApplicationNameForProtocol = (url) => (url === "codex://" ? "Codex" : "");
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
   });
+  // 앞서 줄에 단 의견이 있다. 의견은 이 대화에 묶여 있다.
+  await page.evaluate(({ hostId, worktree, threadId }) => {
+    const origin = { hostId, worktree, threadId }, key = JSON.stringify(["file-draft-v1", hostId, worktree, threadId]);
+    const note = { schemaVersion: 1, attachmentId: "note", createdAt: "2026-12-28T00:00:00Z", draftRevision: 1, origin, turnId: null, repositoryId: "r", worktreeId: "w", headOid: null,
+      sourceKind: "index_worktree", snapshotId: "s", filePath: "deploy.sh", oldPath: null, manifestId: "m", fingerprint: "f", side: "new", startLine: 3, endLine: 3, selected: "set -e", before: "", after: "",
+      diffExcerpt: "+set -e", feedback: "주석을 달아 주세요.", staleReason: null, partial: true, truncated: false, included: true, useOriginal: false };
+    localStorage.setItem("akra.draft-record:note", JSON.stringify({ schemaVersion: 1, key, text: "", attachments: [note], revision: 1 }));
+  }, { hostId: gateway.endpoint, worktree: listed.cwd, threadId: HELD });
   await page.reload();
   await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => { window.copied.push(text); }; });
   await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ timeout: 30_000 });
@@ -100,10 +108,11 @@ try {
   assert.equal(await input.inputValue(), "이어서 해 줘");
   assert.equal(resumes(), 1, "a locked conversation is not asked for each letter");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "locked-elsewhere.png") });
+  const handedOff = "이어서 해 줘\n\ndeploy.sh 3번째 줄 (변경 후)\n```\nset -e\n```\n\n주석을 달아 주세요.";
   // 같은 대화를 이어 쓸 곳은 그 앱이다. 링크는 글을 받지 않으므로 써 둔 글을 복사한다.
   await card.getByTestId("writer-elsewhere-codex-app").click();
   await page.getByText("써 둔 글을 복사했습니다. Codex 앱의 입력창에 붙여 넣으세요.").first().waitFor();
-  assert.deepEqual([await app.evaluate(() => globalThis.opened), await page.evaluate(() => window.copied)], [[`codex://threads/${HELD}`], ["이어서 해 줘"]]);
+  assert.deepEqual([await app.evaluate(() => globalThis.opened), await page.evaluate(() => window.copied)], [[`codex://threads/${HELD}`], [handedOff]]);
   assert.equal(await input.inputValue(), "이어서 해 줘", "the text also stays here");
   await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ button: "right" });
   await page.getByTestId("thread-menu-codex-app").click();
@@ -114,11 +123,15 @@ try {
   // WSL 이나 다른 폴더의 대화는 이 PC 의 앱이 모른다.
   assert.deepEqual(await page.evaluate(async (home) => [await window.akra.codexAppKnows(home), await window.akra.codexAppKnows("/home/me/.codex")], serverHome), [true, false]);
   console.log("PASS a conversation of the Codex app opens there with the written text on the clipboard");
+  // 의견을 보내려면 실제 폴더가 있어야 한다. 보내는 동안만 뺀다.
+  const included = page.locator(".file-attachments input[type=checkbox]");
+  await included.uncheck();
   await page.getByTestId("composer-send").click();
   await page.getByText("다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다.").first().waitFor();
   assert.equal(await input.inputValue(), "이어서 해 줘", "the text stays when it is not sent");
   assert.equal(resumes(), 2);
   assert.ok(!gateway.receivedMethods.includes("turn/start"));
+  await included.check();
 
   // 갈래로 이어 가면 써 둔 글과 이미지가 따라간다. 아직 읽는 이미지는 기다린다. 원본에는 남지 않는다.
   const images = page.getByTestId("attachments").locator("li");
@@ -132,13 +145,14 @@ try {
   assert.equal(await images.count(), 0, "the image is still being read");
   await page.getByTestId("writer-elsewhere-fork").click();
   await page.getByTestId("forked-from-banner").waitFor();
-  assert.equal(await input.inputValue(), "이어서 해 줘", "the text goes to the fork");
+  assert.equal(await input.inputValue(), handedOff, "the text and the line comment go to the fork");
   await images.waitFor();
   await page.getByTestId("forked-from-open").click();
   await page.getByTestId("forked-from-banner").waitFor({ state: "detached" });
   await page.getByText("두 곳을 고쳤습니다").waitFor();
   assert.equal(await input.inputValue(), "");
   assert.equal(await images.count(), 0);
+  assert.equal(await page.getByText("주석을 달아 주세요.").count(), 0, "the comment is not in two places");
   const before = resumes();
   await input.pressSequentially("이어서 해 줘");
   await card.waitFor();
