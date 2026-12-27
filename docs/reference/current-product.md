@@ -1826,6 +1826,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
   the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  With more than 10 folders, the folders that were not used for 30 days are one row, "오래된 프로젝트 보기 (N)". A folder stays when one of
+  its threads needs the user, is unread, is running, or is open.
   The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one
   folder "프로젝트 없음", and the new-thread screen does not offer their folders.
   When two folders in the list have the same name, the lists add the nearest folder above that tells them apart: `app` with "work" beside
