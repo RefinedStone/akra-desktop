@@ -132,6 +132,7 @@ it("marks at the start what happened while the app was closed", async () => {
   expect(await run([], read(0, 100))).toEqual(["mine"]);
   expect(await run([], read(5_000, 100))).toEqual(["mine"]);
   expect(await run([], read(5_000, 9_000))).toEqual(["mine"]);
+  // 사람의 글 없이 백그라운드 작업이 시작한 턴의 답이다. 짧아도 사람이 떠난 뒤에 왔다.
   expect(await run([], read(99_000, 99_000))).toEqual(["mine", "live"]);
   vi.unstubAllGlobals();
 });
