@@ -76,7 +76,8 @@ export interface FakeGateway {
   setChatsRateLimited(limited: boolean): void;
   switchChatAccount(account: FakeChatAccount): void;
   /** 서버를 유지한 채 접속만 끊어 재접속을 시험한다. */
-  disconnectClients(): void;
+  /** `"experimental"` 은 실험 API 를 켠 접속만 끊는다. */
+  disconnectClients(only?: "experimental"): void;
   activeConnectionCount(host?: string): number;
   /** 붙어 있는 local 커널 연결에만 상태 이벤트를 보낸다. */
   sendExtensionChange(kernel: string, change?: Record<string, unknown>): void;
@@ -286,6 +287,7 @@ export async function startFakeGateway(
   const hostSockets = new Map<string, Set<WebSocket>>();
   const server: Server = createServer();
   const sockets = new WebSocketServer({ server });
+  const experimentalSockets = new WeakSet<WebSocket>();
   const kernelClients = new Set<WebSocket>();
   const localClients = new Set<WebSocket>();
   const extensionClients = new Set<WebSocket>();
@@ -370,6 +372,7 @@ export async function startFakeGateway(
       }
       (remote ? remoteReceivedMethods : receivedMethods).push(message.method);
       options.onRequest?.(message.method, message.params ?? {}, host);
+      if (message.method === "initialize" && (message.params as { capabilities?: { experimentalApi?: boolean } })?.capabilities?.experimentalApi) experimentalSockets.add(socket);
       const hasId = message.id !== undefined && message.id !== null;
       if (hasId && (message.method.startsWith("akra/providerCredentials/") || message.method.startsWith("akra/providers/"))) {
         if (remote || !options.providerServices) {
@@ -584,8 +587,8 @@ export async function startFakeGateway(
         }));
       }
     },
-    disconnectClients() {
-      for (const client of sockets.clients) client.terminate();
+    disconnectClients(only) {
+      for (const client of sockets.clients) if (!only || experimentalSockets.has(client)) client.terminate();
     },
     activeConnectionCount(host = "local") {
       return hostSockets.get(host)?.size ?? 0;

@@ -1854,7 +1854,12 @@ export class DesktopSession {
       let transcript = transcriptFromThread({ ...opened.thread, preview: this.provisionalTitles.preview(threadId, null, opened.thread.preview) });
       // 서버가 턴을 함께 보냈으면(예: 녹화 재생) 그대로 쓴다.
       if (transcript.turns.length === 0) {
-        const page = await this.readTurnPage(threadId, null);
+        const page = await this.readTurnPage(threadId, null).catch((error: unknown) => {
+          // 창의 접속은 남고 둘째 접속만 끊겼으면, 창의 접속으로 요약을 읽는다.
+          if (!this.history || !this.connected || !isCurrent() || this.pageDrops.has(threadId) || error instanceof JsonRpcError) throw error;
+          this.pageDrops.set(threadId, 1);
+          return this.readTurnPage(threadId, null);
+        });
         if (!isCurrent()) {
           return;
         }
@@ -2020,7 +2025,12 @@ export class DesktopSession {
 
   /** 기록에서 번호만 받은 그림을 읽는다. */
   readImage(threadId: string, image: ThreadImageRef): Promise<string> {
-    return this.history ? readThreadImage(this.history().request, threadId, image) : Promise.reject(new Error("그림을 읽을 수 없는 대화입니다."));
+    const history = this.history?.();
+    // 끊긴 접속에 보낸 요청에는 답이 오지 않는다.
+    return Promise.resolve(history?.ready()).then((ready) => {
+      if (!history || !ready) throw new Error("그림을 읽을 접속이 없습니다.");
+      return readThreadImage(history.request, threadId, image);
+    });
   }
 
   /** 열린 스레드의 이전 턴을 한 페이지 더 읽어 앞에 붙인다. */

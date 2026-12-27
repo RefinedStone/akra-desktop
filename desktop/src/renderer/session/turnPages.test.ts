@@ -48,9 +48,9 @@ it("reads only the new items of a turn that still runs, and the whole turn when 
 });
 
 it("stops when the person left the conversation", async () => {
-  const { calls, request } = server([shell("b")], { b: ["b1", "b2", "b3"].map(answer) });
-  await readTurns(request, { threadId: "t", limit: 10 }, () => false);
-  expect(calls).toHaveLength(2);
+  const { calls, request } = server([shell("b"), shell("a")], { a: [answer("a1")], b: ["b1", "b2", "b3"].map(answer) });
+  await readTurns(request, { threadId: "t", limit: 10 }, () => calls.length < 2);
+  expect(calls.map(([method, params]) => params.turnId ?? method)).toEqual(["thread/turns/list", "b"]);
 });
 
 it("takes the items that a server sends with the turns, and asks for full turns when it has no items to page", async () => {

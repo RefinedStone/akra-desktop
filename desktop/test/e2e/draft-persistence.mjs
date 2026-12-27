@@ -54,8 +54,8 @@ async function withApp(run) {
 try {
   await withApp(async (page) => {
     const input = page.getByTestId("composer-input");
-    check("Desktop requests suppression on the stable connection", handshakes.at(-1)?.experimentalApi === false
-      && handshakes.at(-1)?.optOutNotificationMethods?.includes(method));
+    check("Desktop requests suppression on the stable connection", handshakes.some(({ experimentalApi }) => experimentalApi === false)
+      && handshakes.every(({ optOutNotificationMethods }) => optOutNotificationMethods?.includes(method)));
     await page.evaluate(() => window.akra.send(JSON.stringify({ method: "fixture/prediction" })));
     await page.getByTestId("thread-entry").filter({ hasText: "알림 수신 확인" }).waitFor();
     await input.press("Tab");
