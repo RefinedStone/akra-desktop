@@ -1,3 +1,13 @@
+/* 입력창 위의 한 줄이다. 펼쳐도 입력창을 창 밖으로 밀지 않게 안에서 스크롤한다. */
+.sent-comments { margin-bottom: var(--space-2); font-size: var(--text-s); }
+.sent-comments[open] { max-height: 40vh; overflow: auto; }
+.sent-comments summary { cursor: pointer; }
+.sent-comments ul { margin: 0; padding: 0; list-style: none; }
+.sent-comments li { padding-block: var(--space-2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.sent-comments p { margin: 0; }
+.sent-comment-row, .sent-request { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-half); }
+.sent-comment-row .muted, .sent-request span { flex: 1; min-width: 12rem; }
+.sent-request { margin: 0 0 var(--space-2); font-size: var(--text-s); }
 .file-attachments {
   display: flex;
   flex-wrap: wrap;

@@ -104,6 +104,10 @@ const reserve = async page => {
   await queueBox(page).getByText("검토한 첨부 포함").waitFor();
 };
 const receipt = (page, status) => page.getByTestId("attachment-receipt").and(page.locator(`[data-status="${status}"]`));
+const sentComments = page => page.getByTestId("sent-comments");
+/** 저장한 접수 기록의 요청 ID 와 턴 ID 이다. 새 것부터이다. */
+const storedIds = page => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:")).sort().reverse()
+  .map(key => JSON.parse(localStorage.getItem(key))).map(({ requestId, turnId }) => [requestId, turnId]));
 
 try {
   git("init", "-q");
@@ -173,7 +177,7 @@ try {
       await composer(page).fill("later body");
       assert.equal(starts.length, 0);
       complete();
-      const accepted = receipt(page, "acknowledged");
+      const accepted = sentComments(page);
       await accepted.waitFor();
       await page.getByTestId("file-attachment-card").getByLabel("피드백 수정").waitFor();
       assert.equal(await page.getByLabel("피드백 수정").inputValue(), "later note");
@@ -182,44 +186,42 @@ try {
       assert.equal(starts[0].params.threadId, threadId);
       assert.equal(starts[0].params.input[0].text, preview);
       await accepted.locator("summary").click();
-      assert.deepEqual(await accepted.locator(":scope > p code").allTextContents(), [String(starts[0].id), "feedback-turn-1"]);
+      assert.deepEqual(await storedIds(page), [[starts[0].id, "feedback-turn-1"]]);
       const history = accepted.getByTestId("feedback-history");
-      assert.match(await history.getByTestId("feedback-review-status").textContent(), /미확인/);
       await writeFile(filepath, "one\nmeasured replacement\nend\n");
-      await history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "새 변경으로 재검토 필요" }).waitFor();
+      await history.getByRole("button", { name: "지금 코드 보기" }).click();
       const fresh = history.getByTestId("feedback-review-diff");
-      await fresh.getByText("이전 줄은 자동으로 옮기지 않습니다.", { exact: false }).waitFor();
-      await history.getByRole("button", { name: "재요청", exact: true }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "재요청하기로 기록" }).waitFor();
-      await history.getByRole("button", { name: "반영 확인" }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      await fresh.getByText("바뀌었습니다. 의견대로 고쳤는지 확인하세요.", { exact: false }).waitFor();
+      await history.getByRole("button", { name: "다시 부탁하기" }).click();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "다시 부탁함" }).waitFor();
+      assert.match(await composer(page).inputValue(), /^later body\n\n앞에 보낸 의견을 다시 확인해 주세요\./);
+      await composer(page).fill("later body");
       assert.equal(starts.length, 1);
       if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT });
       await page.getByRole("button", { name: "첨부 삭제" }).click();
     });
     await scenario(gateway, async page => {
-      const accepted = receipt(page, "acknowledged");
+      const accepted = sentComments(page);
       await accepted.locator("summary").click();
       const history = accepted.getByTestId("feedback-history");
-      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      await history.getByTestId("feedback-review-status").filter({ hasText: "다시 부탁함" }).waitFor();
       const originalReceipt = await page.evaluate(() => Object.entries(localStorage)
         .find(([key]) => key.startsWith("akra.attachment-receipt.v1:"))?.[1]);
       assert.ok(originalReceipt);
       git("add", "--", "review.txt");
       git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "feedback revision");
-      const openLatest = history.getByRole("button", { name: "같은 작업 트리의 새 diff 열기" });
+      const openLatest = history.getByRole("button", { name: "지금 코드 보기" });
+      const nothingLeft = "커밋했거나 되돌려서, 지금은 비교할 변경이 없습니다.";
       const fresh = history.getByTestId("feedback-review-diff");
       await openLatest.click();
-      await fresh.getByText("현재 비교 기준에서 변경이 없습니다.").waitFor({ timeout: 5_000 });
-      await history.getByRole("button", { name: "반영 확인" }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "사용자 확인 완료" }).waitFor();
+      await fresh.getByText(nothingLeft).waitFor({ timeout: 5_000 });
+      await history.getByRole("button", { name: "코드 접기" }).click();
       git("rm", "--", "review.txt");
       git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "removed file");
       await openLatest.click();
-      await fresh.getByText("현재 비교 기준에서 변경이 없습니다.").waitFor({ timeout: 5_000 });
-      await history.getByRole("button", { name: "보관", exact: true }).click();
-      await history.getByTestId("feedback-review-status").filter({ hasText: "보관함" }).waitFor();
+      await fresh.getByText(nothingLeft).waitFor({ timeout: 5_000 });
+      await history.getByRole("button", { name: "확인함" }).click();
+      await accepted.waitFor({ state: "detached" });
       assert.ok(await page.evaluate(original => Object.values(localStorage).includes(original), originalReceipt));
       assert.equal(starts.length, 1, "reviewing a clean or deleted file must not send another turn");
       git("restore", "--source=HEAD^", "--staged", "--worktree", "--", "review.txt");
@@ -246,8 +248,8 @@ try {
       assert.equal(starts.length, 3);
     });
     await scenario(gateway, async page => {
-      await receipt(page, "unknown").locator("summary").click();
-      assert.deepEqual(await receipt(page, "unknown").locator(":scope > p code").allTextContents(), [String(starts[2].id)]);
+      await receipt(page, "unknown").getByText("첨부가 갔는지 확인하지 못했습니다.", { exact: false }).waitFor();
+      assert.deepEqual((await storedIds(page))[0], [starts[2].id, null]);
       assert.equal(await queueBox(page).count(), 0);
       assert.equal(await composer(page).inputValue(), "draft edited in flight");
       assert.deepEqual(await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value)), ["rejected note", "added in flight"]);

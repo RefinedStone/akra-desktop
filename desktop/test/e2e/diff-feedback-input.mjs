@@ -246,7 +246,7 @@ try {
     await page.getByRole("button", { name: "지시에 담기" }).click();
     assert.equal(starts.length, 1, "duplicate clicks must not create another request");
     hold.resolve();
-    await page.getByTestId("attachment-receipt").and(page.locator('[data-status="acknowledged"]')).waitFor();
+    await page.getByTestId("sent-comments").waitFor();
     assert.equal(starts.length, 1);
     assert.equal(starts[0].params.input[0].text, preview);
     assert.deepEqual(JSON.parse(preview).quotedContext.map(item => item.feedback), ["mode note", "키보드\n지시"]);
