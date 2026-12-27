@@ -43,3 +43,29 @@ it("drops the oldest settled receipts with their reviews and keeps every unresol
   expect(Object.keys(local).some(key => key.startsWith("akra.feedback-review"))).toBe(false);
   expect(local.getItem("akra.theme")).toBe("dark");
 });
+
+it("waits for the answer before it calls a request unknown, and forgets a refused request that is sent again", () => {
+  useAttachmentReceipts.setState({ records: [], waiting: new Set() });
+  vi.stubGlobal("window", { localStorage: storage() });
+  const send = () => recordAttachmentRequest({ scope: "again", draftRevision: 1, files: [{ manifestId: "a".repeat(64), feedback: "" } as FileAttachment] }, 1);
+  const shown = () => useAttachmentReceipts.getState().records.map(({ key, receipt }) =>
+    useAttachmentReceipts.getState().waiting.has(key) ? "waiting" : receipt.turnId ?? (receipt.rejected ? "rejected" : "unknown"));
+
+  const refused = send();
+  expect(shown()).toEqual(["waiting"]);
+  refused.rejected();
+  expect(shown()).toEqual(["rejected"]);
+  const lost = send();
+  expect(shown()).toEqual(["waiting"]);
+  lost.unknown();
+  expect(shown()).toEqual(["unknown"]);
+  send().accepted("turn");
+  expect([...shown()].sort()).toEqual(["turn", "unknown"]);
+
+  // 기록을 갱신하지 못해도 기다리는 것으로 남지 않는다.
+  const full = send();
+  vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  expect(() => full.accepted("late")).toThrow("다시 보내기 전에");
+  expect(send).toThrow("초안을 보존했습니다");
+  expect(useAttachmentReceipts.getState().waiting.size).toBe(0);
+});

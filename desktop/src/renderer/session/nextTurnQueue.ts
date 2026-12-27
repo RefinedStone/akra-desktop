@@ -7,7 +7,8 @@ export interface PreparedAttachment {
   wire: string;
   beforeSend(id: number): void;
   accepted(turnId: string): void;
-  rejected(): void;
+  /** 접수한 턴이 없다. `error` 가 서버의 답이면 거절된 것이고, 아니면 결과를 모른다. */
+  failed(error?: unknown): void;
 }
 export interface QueuedAttachment {
   scope: string;
@@ -220,9 +221,8 @@ export class NextTurnQueue {
       }), item.images);
       if (prepared) void request.then(turnId => {
         if (turnId) prepared.accepted(turnId);
-      }, error => {
-        if (error instanceof JsonRpcError) prepared.rejected();
-      }).catch(() => { /* The durable unknown state remains if a late update cannot be stored. */ });
+        else prepared.failed();
+      }, error => prepared.failed(error)).catch(() => { /* The durable unknown state remains if a late update cannot be stored. */ });
       const turnId = await Promise.race([
         request,
         new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("응답 대기 시간이 지났습니다.")), QUEUED_INPUT_TIMEOUT_MS); }),

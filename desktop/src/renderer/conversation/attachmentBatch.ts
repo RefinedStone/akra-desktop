@@ -1,3 +1,4 @@
+import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { setDraft, setFileList, useUiStore } from "../session/uiStore";
 import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
@@ -60,7 +61,10 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
         const live = useUiStore.getState();
         if ((live.draftTextRevisions[scope] ?? 0) === textRevision && (live.drafts[scope] ?? "") === text && text) setDraft(scope, "");
       },
-      rejected() { receipt?.rejected(); },
+      failed(error?: unknown) {
+        if (error instanceof JsonRpcError) receipt?.rejected();
+        else receipt?.unknown();
+      },
     };
   }
   return { scope, text, preflight, assertUnchangedDraft, prepareSubmission };

@@ -6,7 +6,7 @@ import { NextTurnQueue, type PreparedAttachment } from "./nextTurnQueue";
 const thread = "thread";
 const completed = "previous";
 const preparation = () => ({
-  wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), rejected: vi.fn(),
+  wire: "frozen", beforeSend: vi.fn(), accepted: vi.fn(), failed: vi.fn(),
 });
 
 it("gives back only the text that was not sent", async () => {
@@ -111,13 +111,14 @@ describe("attachment reservations", () => {
     queue.enqueue(thread, "draft", completed, attachment);
     queue.terminal(thread, completed, "completed");
     await vi.waitFor(() => expect(queue.snapshot(thread).attachmentNotice?.message).toContain("explicit rejection"));
-    expect(prepared.rejected).toHaveBeenCalledOnce();
+    expect(prepared.failed).toHaveBeenCalledExactlyOnceWith(expect.any(JsonRpcError));
     expect(send).toHaveBeenCalledOnce();
     queue.enqueue(thread, "draft", null, attachment);
     await vi.waitFor(() => expect(queue.snapshot(thread).items[0]?.state).toBe("unknown"));
     expect(queue.reservationCount()).toBe(0);
     expect(() => queue.resume(thread, null)).toThrow("결과 불명");
     expect(send).toHaveBeenCalledTimes(2);
+    expect(prepared.failed).toHaveBeenCalledTimes(2);
     expect(prepared.accepted).not.toHaveBeenCalled();
   });
 });

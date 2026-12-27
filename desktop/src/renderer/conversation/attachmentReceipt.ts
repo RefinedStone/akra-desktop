@@ -14,7 +14,8 @@ function isFeedbackReference(value: unknown): value is FeedbackReference {
     && ["head_worktree", "head_index", "index_worktree", "untracked", "worktree_file"].some(kind => item.sourceKind === kind);
 }
 
-export const feedbackReviewKey = (receiptKey: string, attachmentId: string) => `akra.feedback-review.v1:${receiptKey}:${attachmentId}`;
+const reviewPrefix = "akra.feedback-review.v1:";
+export const feedbackReviewKey = (receiptKey: string, attachmentId: string) => `${reviewPrefix}${receiptKey}:${attachmentId}`;
 
 type Receipt = Readonly<{
   scope: string;
@@ -59,10 +60,11 @@ const readReceipts = (): readonly StoredReceipt[] => {
   }).sort((a, b) => b.key.localeCompare(a.key));
 };
 
-/** 결과를 아는 오래된 기록과 그 검토 답을 지운다. 결과를 모르는 기록은 사용자가 확인할 때까지 남긴다. */
-function trimReceipts(): readonly StoredReceipt[] {
+/** 결과를 아는 오래된 기록과 그 검토 답, 다시 보내는 대화의 거절된 기록을 지운다. 결과를 모르는 기록은 사용자가 확인할 때까지 남긴다. */
+function trimReceipts(scope: string): readonly StoredReceipt[] {
   const records = readReceipts();
-  const old = new Set(records.filter(({ receipt }) => receipt.turnId !== null || receipt.rejected).slice(SETTLED_RECEIPT_LIMIT).map(({ key }) => key));
+  const settled = records.filter(({ receipt }) => receipt.turnId !== null || receipt.rejected);
+  const old = new Set([...settled.slice(SETTLED_RECEIPT_LIMIT), ...settled.filter(({ receipt }) => receipt.rejected && receipt.scope === scope)].map(({ key }) => key));
   if (old.size === 0) return records;
   for (const key of Object.keys(window.localStorage)) {
     if (old.has(key) || [...old].some(receipt => key.startsWith(feedbackReviewKey(receipt, "")))) window.localStorage.removeItem(key);
@@ -70,11 +72,12 @@ function trimReceipts(): readonly StoredReceipt[] {
   return records.filter(({ key }) => !old.has(key));
 }
 
-export const useAttachmentReceipts = create<{ readonly records: readonly StoredReceipt[] }>(
-  () => ({ records: readReceipts() }),
+/** `waiting` 은 이 창이 보냈고 아직 답이 오지 않은 요청이다. 결과를 모르는 것이 아니다. */
+export const useAttachmentReceipts = create<{ readonly records: readonly StoredReceipt[]; readonly waiting: ReadonlySet<string> }>(
+  () => ({ records: readReceipts(), waiting: new Set() }),
 );
 if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
-  if (event.key === null || event.key.startsWith(prefix)) useAttachmentReceipts.setState({ records: readReceipts() });
+  if (event.key === null || event.key.startsWith(prefix) || event.key.startsWith(reviewPrefix)) useAttachmentReceipts.setState({ records: readReceipts() });
 });
 
 /** 결과를 모르거나 거절된 요청을 사람이 확인했다. */
@@ -109,7 +112,14 @@ export function recordAttachmentRequest(batch: Readonly<{
     const records = useAttachmentReceipts.getState().records;
     useAttachmentReceipts.setState({ records: [{ key, receipt }, ...records.filter(record => record.key !== key)] });
   };
-  useAttachmentReceipts.setState({ records: trimReceipts() });
-  write(null);
-  return { accepted: (turnId: string) => write(turnId), rejected: () => write(null, true) };
+  const wait = (on: boolean) => useAttachmentReceipts.setState(({ waiting }) => {
+    const next = new Set(waiting);
+    if (on) next.add(key); else next.delete(key);
+    return { waiting: next };
+  });
+  useAttachmentReceipts.setState({ records: trimReceipts(scope) });
+  wait(true);
+  const settle = (turnId: string | null, rejected = false) => { try { write(turnId, rejected); } finally { wait(false); } };
+  try { write(null); } catch (error) { wait(false); throw error; }
+  return { accepted: (turnId: string) => settle(turnId), rejected: () => settle(null, true), unknown: () => wait(false) };
 }
