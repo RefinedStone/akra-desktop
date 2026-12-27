@@ -13,7 +13,7 @@ import { GatewayConnection } from "../src/main/gatewayConnection";
 import { answerKey, elicitationFields, elicitationResponse, keptAnswers, permissionsResponse, toPendingApproval, userInputResponse } from "../src/renderer/conversation/approvals";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, groupThreadsByCwd, isAgentThreadSource, type SessionBridge } from "../src/renderer/session/desktopSession";
-import { type DesktopState, mergeWorkspaceFolders, remoteHostKey, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
+import { type DesktopState, mergeWorkspaceFolders, remoteHostKey, pinWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Thread } from "../src/shared/protocol/generated/v2/Thread";
 import {
   APPROVAL_TURN_RECORDING,
@@ -257,6 +257,9 @@ function sessionStore() {
     },
     mergeFolders: (folders) => {
       snapshot.folders = mergeWorkspaceFolders(snapshot.folders ?? [], folders);
+    },
+    pinThread: (threadId, pinned) => {
+      snapshot.folders = pinWorkspaceThread(snapshot.folders ?? [], threadId, pinned);
     },
     renameThread: (threadId, title) => {
       snapshot.folders = renameWorkspaceThread(snapshot.folders ?? [], threadId, title);

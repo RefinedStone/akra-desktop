@@ -137,6 +137,8 @@ export interface WorkspaceThread {
   failed: boolean;
   /** 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 가장 새로 읽은 목록의 것이고, 이 창에서 턴이 돌면 없앤다. */
   recap?: string | undefined;
+  /** 서버의 고정 묶음에 있는지이다. 묶음을 모르는 서버(옛 Codex, Claude host)의 대화에는 없다. */
+  pinned?: boolean;
   /** 이 대화를 분기한 원본 대화의 id 이다 (서버의 `forkedFromId`). 분기한 대화가 아니면 없다. */
   forkedFromId?: string;
   /** 클라우드 에이전트(dot)가 만든 작업 스레드이다 (`threadSource` 가 `aeon` 으로 시작). 사용자가 만든 클라우드 스레드와 따로 보인다. */
@@ -202,6 +204,10 @@ export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incom
 /** `thread/name/updated` 의 새 제목을 그 스레드에 넣는다. */
 export function renameWorkspaceThread(folders: readonly WorkspaceFolder[], threadId: string, title: string): WorkspaceFolder[] {
   return folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, title } : thread)) }));
+}
+
+export function pinWorkspaceThread(folders: readonly WorkspaceFolder[], threadId: string, pinned: boolean): WorkspaceFolder[] {
+  return folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, pinned } : thread)) }));
 }
 
 /** 보관하거나 지운 스레드를 뺀다. 작업 폴더는 스레드로 만들므로 빈 폴더도 뺀다 (D-16). */
@@ -289,6 +295,7 @@ export interface DesktopState {
   addThreadToFolder(cwd: string, thread: WorkspaceThread, source?: string): void;
   /** 늦게 끝난 전체 목록에서 처음 보는 스레드만 사이드바에 더한다. */
   mergeFolders(folders: WorkspaceFolder[]): void;
+  pinThread(threadId: string, pinned: boolean): void;
   /** 다른 곳에서 바뀐 스레드 제목을 사이드바에 반영한다. */
   renameThread(threadId: string, title: string): void;
   /** 다른 곳에서 보관하거나 지운 스레드를 사이드바에서 뺀다. */
@@ -455,6 +462,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       return { folders: [{ cwd, threads }, ...others] };
     }),
   mergeFolders: (folders) => set((state) => ({ folders: mergeWorkspaceFolders(state.folders, folders) })),
+  pinThread: (threadId, pinned) => set((state) => ({ folders: pinWorkspaceThread(state.folders, threadId, pinned) })),
   renameThread: (threadId, title) => set((state) => ({ folders: renameWorkspaceThread(state.folders, threadId, title) })),
   removeThread: (threadId) => set((state) => ({ folders: removeWorkspaceThread(state.folders, threadId) })),
   kernel: EMPTY_KERNEL_VIEW,
@@ -527,6 +535,7 @@ export type SessionStore = Pick<
   | "addSteer"
   | "addThreadToFolder"
   | "mergeFolders"
+  | "pinThread"
   | "renameThread"
   | "removeThread"
   | "setKernel"
@@ -570,6 +579,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     addSteer: state.addSteer,
     addThreadToFolder: state.addThreadToFolder,
     mergeFolders: state.mergeFolders,
+    pinThread: state.pinThread,
     renameThread: state.renameThread,
     removeThread: state.removeThread,
     setKernel: state.setKernel,

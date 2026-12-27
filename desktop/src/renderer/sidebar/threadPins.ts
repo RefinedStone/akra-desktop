@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const PREFIX = "akra:sidebar:thread-pin:";
 
-export function useThreadPins(endpoint: string | null, rows: readonly { thread: { id: string } }[]) {
+/**
+ * 고정한 대화이다. Codex 대화는 서버의 고정 묶음을 쓴다(`thread.pinned`): Codex 앱의 고정과 같다. 서버가 묶음을 모르는 대화는 이 PC 에
+ * 적는다. `pin` 은 서버에 적는 길이다. 없으면 이 PC 에만 적는다. 있으면 전에 이 PC 에 적은 고정을 서버로 한 번 옮긴다.
+ */
+export function useThreadPins(endpoint: string | null, rows: readonly { thread: { id: string; pinned?: boolean } }[], pin?: (id: string, pinned: boolean) => Promise<void>) {
   const [revision, update] = useState(0);
   const prefix = endpoint ? PREFIX + JSON.stringify(endpoint) + ":" : null;
   useEffect(() => {
@@ -15,23 +19,33 @@ export function useThreadPins(endpoint: string | null, rows: readonly { thread: 
 
   const pinned = useMemo(() => {
     try {
-      return new Set(prefix ? rows.filter(row => localStorage.getItem(prefix + row.thread.id) === "true").map(row => row.thread.id) : []);
+      return new Set(prefix ? rows.filter(row => row.thread.pinned || localStorage.getItem(prefix + row.thread.id) === "true").map(row => row.thread.id) : []);
     } catch {
-      return new Set<string>();
+      return new Set(rows.filter(row => row.thread.pinned).map(row => row.thread.id));
     }
   }, [prefix, rows, revision]);
 
-  const toggle = (id: string) => {
-    if (!prefix) return false;
-    try {
-      const key = prefix + id;
-      if (localStorage.getItem(key) === "true") localStorage.removeItem(key);
-      else localStorage.setItem(key, "true");
-      update(value => value + 1);
-      return true;
-    } catch {
-      return false;
+  const moved = useRef(new Set<string>());
+  useEffect(() => {
+    if (!prefix || !pin) return;
+    for (const { thread: { id, pinned: onServer } } of rows) {
+      if (onServer === undefined || !pinned.has(id) || moved.current.has(id)) continue;
+      try { if (localStorage.getItem(prefix + id) !== "true") continue; } catch { return; }
+      // 옮기지 못하면 이 PC 의 고정이 남고, 다음에 켤 때 다시 옮긴다.
+      moved.current.add(id);
+      void (onServer ? Promise.resolve() : pin(id, true)).then(() => { localStorage.removeItem(prefix + id); update(value => value + 1); }).catch(() => undefined);
     }
+  }, [prefix, rows, pinned, pin]);
+
+  /** 바꾸지 못하면 던진다. */
+  const toggle = async (id: string) => {
+    if (!prefix) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+    const onServer = pin && rows.find((row) => row.thread.id === id)?.thread.pinned !== undefined;
+    const key = prefix + id, next = !pinned.has(id);
+    if (onServer) await pin(id, next);
+    if (!next || onServer) localStorage.removeItem(key);
+    else localStorage.setItem(key, "true");
+    update(value => value + 1);
   };
   return { pinned, toggle };
 }
