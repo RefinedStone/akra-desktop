@@ -354,18 +354,18 @@ describe("drafts that survive a restart (#2839)", () => {
     Object.assign(window, { localStorage: storage });
     try {
       const comment = (id: string, included: boolean) => ({ attachmentId: id, included, filePath: "a.ts", startLine: 1, endLine: 1, before: "", selected: "x", after: "", diffExcerpt: "", feedback: "" }) as never;
-      ui.setDraft("handed", "copied here");
-      ui.setFileList("handed", [comment("1", true)]);
-      const mine = JSON.parse([...storage.values].at(-1)![1]);
-      storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
-      ui.clearHandedDraft("handed");
-      const { drafts, fileLists } = ui.useUiStore.getState();
-      expect([drafts.handed, fileLists.handed]).toEqual(["", []]);
-      expect(ui.storedDrafts()).toEqual({ handed: "typed in the other window" });
-      // 빼 둔 의견은 넘기지 않았다.
-      ui.setFileList("handed", [comment("1", true), comment("2", false)]);
-      ui.clearHandedDraft("handed");
-      expect(ui.useUiStore.getState().fileLists.handed).toMatchObject([{ attachmentId: "2" }]);
+      // 빼 둔 의견(2)은 넘기지 않았으므로 이 창에 남는다. 그때에도 다른 창의 글을 덮지 않는다.
+      for (const kept of [[], [comment("2", false)]]) {
+        storage.values.clear();
+        ui.setDraft("handed", "copied here");
+        ui.setFileList("handed", [comment("1", true), ...kept]);
+        const mine = JSON.parse([...storage.values].at(-1)![1]);
+        storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
+        ui.clearHandedDraft("handed");
+        const { drafts, fileLists } = ui.useUiStore.getState();
+        expect([drafts.handed, fileLists.handed]).toEqual(["", kept]);
+        expect(ui.storedDrafts()).toEqual({ handed: "typed in the other window" });
+      }
     } finally { Object.assign(window, { localStorage: original }); }
   });
 

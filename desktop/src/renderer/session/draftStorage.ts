@@ -107,15 +107,15 @@ function trimRecords(storage: Storage, records: readonly DraftRecord[]): void {
 }
 
 /** 빈 값은 최신 삭제 버전으로 남겨 오래된 창의 레코드나 구 형식이 초안을 되살리지 못하게 한다. */
-export function saveDraft(key: string, text: string, attachments: readonly FileAttachment[] = []): boolean {
+export function saveDraft(key: string, text: string, attachments: readonly FileAttachment[] = [], handed = false): boolean {
   try {
     if (text.length > MAX_SAVED_DRAFT_CHARS) return false;
     const storage = window.localStorage;
     migrateLegacy(storage);
     const records = readRecords(storage);
     const latest = latestRecords(records).get(key);
-    // 다른 창이 그 뒤에 쓴 글은 지우지 않는다. 이 창의 글은 이미 그 레코드에 밀려났다.
-    if (!text.trim() && !attachments.length && (latest?.text || latest?.attachments?.length)
+    // 다른 창이 그 뒤에 쓴 글은 지우지 않는다. 이 창의 글은 이미 그 레코드에 밀려났다. 넘긴 글을 지울 때에는 빼 둔 의견이 남아도 그렇다.
+    if ((handed || (!text.trim() && !attachments.length)) && (latest?.text || latest?.attachments?.length)
         && seen.has(key) && seen.get(key) !== latest.storageKey) return true;
     const active = [...latestRecords(records).values()].filter((record) => record.text.length || record.attachments?.length);
     // Keep the existing newest-50 text policy, but never evict a captured
