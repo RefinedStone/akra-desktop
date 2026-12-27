@@ -42,7 +42,7 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
 
   const append = (id: number, texts: readonly string[]): boolean => {
     if (!current(id)) return false;
-    addToDraft((draft) => texts.reduce(appendDraftQuote, draft), "", () => current(id));
+    addToDraft((draft) => texts.reduce((all, text) => appendDraftQuote(all, text), draft), "", () => current(id));
     setExcerpt("idle");
     toast(texts.length > 1 ? `의견 ${texts.length}개를 입력 초안에 추가했습니다.` : "입력 초안에 추가했습니다.");
     return true;
