@@ -182,7 +182,7 @@ export function mergeWorkspaceFolders(current: readonly WorkspaceFolder[], incom
     threads: folder.threads.map((listed) => {
       const read = newest.get(listed.id);
       // 이 창에서 턴이 돈 뒤에 온 옛 목록은 지난 요약을 가지고 있다.
-      const recap = read && read.updatedAt >= listed.updatedAt ? read.recap : listed.recap;
+      const recap = read && (read.titleAt ?? read.updatedAt) >= listed.updatedAt ? read.recap : listed.recap;
       const used = usedAt(listed, read?.updatedAt ?? 0);
       const thread = used.recap === recap ? used : { ...used, recap };
       const origin = forkOrigins.get(thread.id);

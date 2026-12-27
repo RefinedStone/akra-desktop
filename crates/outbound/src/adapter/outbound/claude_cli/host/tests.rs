@@ -1014,7 +1014,11 @@ async fn a_terminal_conversation_is_listed_read_and_continued() {
     host.write_record(SESSION, &away);
     let list = request(&mut client, "thread/list", json!({})).await;
     assert_schema("ThreadListResponse", &list["result"]);
-    assert_eq!(list["result"]["data"][0]["akraRecap"], "It is built");
+    let listed = &list["result"]["data"][0];
+    assert_eq!(listed["akraRecap"], "It is built");
+    // 기록은 지금 바뀌었고, 마지막 말은 2026-12-01 에 했다.
+    assert_eq!(listed["recencyAt"], 1_796_083_200);
+    assert_ne!(listed["updatedAt"], listed["recencyAt"]);
     away.push(record_line(
         "q1",
         Some("s1"),

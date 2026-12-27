@@ -38,4 +38,8 @@ it("keeps the recap of the newest list until a turn runs here", () => {
   // 턴이 시작하기 전에 보낸 요청의 응답이 뒤에 왔다.
   useDesktopStore.getState().mergeFolders(listed(50, "third"));
   expect(recapOf(useDesktopStore.getState().folders)).toBeUndefined();
+  // 요약은 마지막으로 말한 때를 바꾸지 않고, 기록이 바뀐 때(`titleAt`)만 바꾼다.
+  const later = Date.now() / 1000 + 200, [folder] = listed(60, "fifth");
+  useDesktopStore.getState().mergeFolders([{ ...folder!, threads: [{ ...folder!.threads[0]!, titleAt: later }] }]);
+  expect(recapOf(useDesktopStore.getState().folders)).toBe("fifth");
 });

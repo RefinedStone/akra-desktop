@@ -355,6 +355,7 @@ impl HostState {
                     record: stored.record.clone(),
                     name: None,
                     recap: None,
+                    said_at: None,
                     turns: stored.turns.iter().map(bare_turn).collect(),
                 };
                 Some((id, without_items(&merge(bare, &record))))
@@ -819,6 +820,7 @@ fn without_items(thread: &StoredThread) -> StoredThread {
         record: thread.record.clone(),
         name: None,
         recap: None,
+        said_at: None,
         turns: thread.turns.last().map(bare_turn).into_iter().collect(),
     }
 }
@@ -879,6 +881,8 @@ fn describe(thread: &mut StoredThread, record: &StoredThread) {
     thread.name = record.name.clone();
     thread.recap = record.recap.clone();
     thread.record.preview = record.record.preview.clone();
+    // 이 host 의 턴은 기록에 말을 남기기 전에 실패할 수 있다.
+    thread.said_at = record.said_at.map(|at| at.max(thread.record.updated_at));
     thread.record.updated_at = thread.record.updated_at.max(record.record.updated_at);
 }
 
