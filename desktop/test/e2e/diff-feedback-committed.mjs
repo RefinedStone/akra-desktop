@@ -109,7 +109,13 @@ try {
   await history.getByRole("button", { name: "확인함" }).click();
   await summary.filter({ hasText: "확인할 것 1개" }).waitFor();
   assert.equal(await history.count(), 0);
+  // 다른 대화에 다녀온 뒤에 되돌려도 목록에 다시 나타난다.
+  await page.getByTestId("new-thread").first().click();
+  await sent.waitFor({ state: "detached" });
+  await page.getByTestId("thread-entry").first().click();
+  await summary.filter({ hasText: "확인할 것 1개" }).click();
   await page.locator(".toast").filter({ hasText: "의견 1개를 확인했습니다." }).getByRole("button", { name: "되돌리기" }).click();
+  await summary.filter({ hasText: "확인할 것 2개" }).waitFor();
   await review.filter({ hasText: "다시 부탁함" }).waitFor();
   await history.getByRole("button", { name: open }).click();
   await fresh.getByRole("button", { name: "원문 범위 보기" }).click();

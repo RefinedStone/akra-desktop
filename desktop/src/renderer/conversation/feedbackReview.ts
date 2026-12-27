@@ -1,4 +1,4 @@
-import { feedbackReviewKey, type FeedbackReference } from "./attachmentReceipt";
+import { feedbackReviewKey, type FeedbackReference, useAttachmentReceipts } from "./attachmentReceipt";
 
 /** `archived` 는 전 판의 "보관"이다. 지금은 확인한 것과 같다. */
 type Choice = "confirmed" | "requested" | "archived";
@@ -17,10 +17,14 @@ export function loadReview(receiptKey: string, item: FeedbackReference): Review 
   } catch { return null; }
 }
 
-export function saveReview(receiptKey: string, item: FeedbackReference, review: Review | null): void {
+/** 저장하지 못하면 false 이고, 의견은 전의 상태로 남는다. */
+export function saveReview(receiptKey: string, item: FeedbackReference, review: Review | null): boolean {
   const key = feedbackReviewKey(receiptKey, item.attachmentId);
   try {
     if (review) window.localStorage.setItem(key, JSON.stringify(review));
     else window.localStorage.removeItem(key);
-  } catch { /* 저장하지 못하면 의견이 목록에 남는다. */ }
+  } catch { return false; }
+  // 답은 저장소에만 있다. 기록을 보는 화면이 지금 어느 대화에 있든 다시 읽게 한다.
+  useAttachmentReceipts.setState(({ records }) => ({ records: [...records] }));
+  return true;
 }

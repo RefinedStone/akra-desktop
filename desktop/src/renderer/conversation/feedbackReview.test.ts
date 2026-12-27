@@ -22,6 +22,10 @@ it("keeps a comment until the user is done with it, and reads the answers of the
 
   saveReview("receipt", item, { choice: "confirmed", snapshotId: null });
   expect(loadReview("receipt", item)).toEqual({ choice: "confirmed", snapshotId: null });
-  saveReview("receipt", item, null);
+  expect(saveReview("receipt", item, null)).toBe(true);
   expect(stored.size).toBe(0);
+
+  vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+  expect(saveReview("receipt", item, { choice: "confirmed", snapshotId: null })).toBe(false);
+  expect(loadReview("receipt", item)).toBeNull();
 });

@@ -394,10 +394,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           batch.assertUnchangedDraft();
           const submission = batch.prepareSubmission(location);
           const turn = await actions.sendMessage(submission.wire, images, submission.beforeSend, approval).catch(error => {
-            if (error instanceof JsonRpcError) submission.rejected();
+            submission.failed(error);
             throw error;
           });
           if (typeof turn !== "string" || !turn.trim()) {
+            submission.failed();
             throw new AttachmentError("접수한 턴을 확인하지 못했습니다. 초안을 보존했습니다. 대화 기록을 확인하세요.");
           }
           submission.accepted(turn);
@@ -698,7 +699,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         </div> : !editor && checkingBlock && <p role="status">전송하지 않았습니다. 목표 상태를 다시 확인하고 있습니다.</p>}
         {!editor && rejected && !blocker && !checkingBlock && <p role="status">전송하지 않았습니다. 초안을 확인한 뒤 직접 보내세요.</p>}
         {error && <p className="error">{error}</p>}
-        {target && <AttachmentReceipts scope={draftKey} target={target} sending={sending} />}
+        {target && <AttachmentReceipts scope={draftKey} target={target} />}
         {memoryOnly && <p role="alert">이 창에만 보관됨: 저장 공간 또는 본문 한도(20,000자)를 확인하세요.</p>}
         {compaction && <CompactionStatus key={compaction.threadId} {...compaction} />}
         {editor && fileCards}

@@ -241,6 +241,9 @@ try {
       complete();
       await queueBox(page).getByText("접수 확인 중", { exact: true }).waitFor();
       await addNote(page, "added in flight");
+      // 답을 기다리는 동안에는 결과를 모른다고 하지 않고, 기록을 지우게 하지 않는다. 다시 보냈으므로 거절된 기록도 없다.
+      assert.equal(starts.length, 3);
+      assert.equal(await page.getByTestId("attachment-receipt").count(), 0);
       await composer(page).fill("draft edited in flight");
       gateway.disconnectClients();
       await queueBox(page).getByText("결과 불명", { exact: true }).waitFor();
