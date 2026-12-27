@@ -40,7 +40,7 @@ export const loginButton = ({ loginId, error }: CodexLogin): string => loginId ?
 /** 인증이 거절된 턴에서 사람이 할 일이다. `button` 이 없으면 앱에서 로그인할 것이 없다. */
 export function loginStep(login: CodexLogin, { startedAt, durationMs }: { /** Unix 초 */ startedAt: number | null; durationMs: number | null }): { text: string; button: string | null } {
   // 시작한 때는 초까지만 안다. 턴이 끝난 뒤의 로그인이 분명할 때만 이어서 하라고 한다.
-  const ended = startedAt === null ? Infinity : (startedAt + 1) * 1000 + (durationMs ?? 0);
+  const ended = startedAt === null || durationMs === null ? Infinity : (startedAt + 1) * 1000 + durationMs;
   if (login.state === "in" && login.signedInAt > ended) return { text: "이제 로그인했습니다. 이어서 하세요.", button: null };
   if (login.state === "unknown" || (login.state === "in" && login.method !== METHODS.chatgpt)) return { text: "서버가 인증을 거절했습니다. Codex 의 로그인과 API 키 설정을 확인하세요.", button: null };
   return { text: login.error ?? (login.loginId ? "브라우저에서 로그인을 끝내세요. 창을 닫았으면 다시 여세요." : "Codex 로그인이 없거나 풀렸습니다. 다시 로그인한 뒤 이어서 하세요."), button: loginButton(login) };

@@ -103,7 +103,7 @@ try {
   await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (url) => { globalThis.opened.push(url); }; });
   const startedAt = Math.floor(Date.now() / 1000) - 5;
   notify("turn/started", { turn: { ...turn("fourth", "inProgress", []), startedAt } });
-  notify("turn/completed", { turn: { ...turn("fourth", "failed", [], { message: "unexpected status 401 Unauthorized", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } }, additionalDetails: null, misalignment: null }), startedAt } });
+  notify("turn/completed", { turn: { ...turn("fourth", "failed", [], { message: "unexpected status 401 Unauthorized", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } }, additionalDetails: null, misalignment: null }), startedAt, durationMs: 500 } });
   const refused = page.getByTestId("turn-ending").last();
   await refused.getByText("실패했습니다. Codex 로그인이 없거나 풀렸습니다. 다시 로그인한 뒤 이어서 하세요.", { exact: true }).waitFor();
   await refused.getByTestId("turn-login").click();
