@@ -92,7 +92,6 @@ async function addNote(page, note, first = true) {
     await file.getByRole("button", { name: "원문 범위 보기" }).click();
   }
   await page.getByTestId("git-file").getByRole("button", { name: "AI에게 피드백" }).click();
-  await page.getByTestId("feedback-selection").waitFor();
   await page.getByLabel("수정 지시", { exact: true }).fill(note);
   await page.getByRole("button", { name: "지시에 담기" }).click();
 }

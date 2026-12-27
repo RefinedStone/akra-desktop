@@ -1,5 +1,5 @@
 // 파일 변경 표시이다 (R1). 줄은 파일을 펼쳤을 때만 그린다. 긴 대화에 변경이 수백 개 있어도 가볍게 유지한다.
-import { Component, lazy, Suspense, useState, type ReactNode } from "react";
+import { Component, Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import type { SelectedLineRange } from "@pierre/diffs";
 
 import type { GitPictures } from "../../shared/bridge";
@@ -8,6 +8,9 @@ import { type DiffFile, type DiffLine, patchText } from "./diff";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
 
 const PatchDiffView = lazy(() => import("./PatchDiffView"));
+
+/** 줄 바로 밑에 놓는 것이다. */
+export interface DiffLineNote { readonly side: "old" | "new"; readonly line: number; readonly node: ReactNode }
 
 export interface DiffInteraction {
   readonly selectedLines: SelectedLineRange | null;
@@ -77,8 +80,9 @@ export function selectablePatch(file: DiffFile): string | null {
  * 파일 하나의 변경이다. 문법 색과 좌우 비교가 있는 표시로 그린다 (P-12).
  * 줄 번호가 없는 변경, 아주 긴 변경, 표시를 불러오는 동안과 실패한 때는 줄을 그대로 그린다.
  */
-export function DiffBody({ file, interaction }: { file: DiffFile; interaction?: DiffInteraction }) {
+export function DiffBody({ file, interaction, notes = [] }: { file: DiffFile; interaction?: DiffInteraction; notes?: readonly DiffLineNote[] }) {
   const plain = <>
+    {notes.map(({ side, line, node }) => <Fragment key={`${side}:${line}`}>{node}</Fragment>)}
     {interaction && <p role="status">이 표시에서는 행을 직접 선택할 수 없습니다. 면과 행 번호를 사용하십시오.</p>}
     <DiffLines key={file.path} lines={file.lines} wrap={interaction?.wrap} />
   </>;
@@ -87,7 +91,7 @@ export function DiffBody({ file, interaction }: { file: DiffFile; interaction?: 
   return (
     <PatchBoundary fallback={plain}>
       <Suspense fallback={plain}>
-        <PatchDiffView patch={patch} fallback={plain} interaction={interaction} />
+        <PatchDiffView patch={patch} fallback={plain} interaction={interaction} notes={notes} />
       </Suspense>
     </PatchBoundary>
   );

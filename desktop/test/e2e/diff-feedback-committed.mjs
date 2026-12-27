@@ -120,13 +120,14 @@ try {
   await history.getByRole("button", { name: open }).click();
   await fresh.getByRole("button", { name: "원문 범위 보기" }).click();
   await fresh.getByRole("button", { name: "AI에게 피드백" }).click();
-  assert.equal(await page.getByTestId("feedback-selection").textContent(), current);
-  await page.getByLabel("수정 지시", { exact: true }).fill("follow-up note");
+  await fresh.getByLabel("수정 지시", { exact: true }).fill("follow-up note");
   // 지시를 쓰다가 다른 화면에 다녀와도 쓰던 글이 남는다.
   await page.getByTestId("new-thread").first().click();
-  await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
+  await page.getByLabel("수정 지시").waitFor({ state: "detached" });
   await page.getByTestId("thread-entry").first().click();
+  // 그 줄이 화면에 없으면 폼은 입력창 위에 있고, 어느 코드인지 보인다.
   await page.getByTestId("feedback-selection").waitFor();
+  assert.equal(await page.getByTestId("feedback-selection").textContent(), current);
   assert.equal(await page.getByLabel("수정 지시").inputValue(), "follow-up note");
   await page.getByRole("button", { name: "지시에 담기" }).click();
   assert.equal(await page.getByLabel("피드백 수정").inputValue(), "follow-up note");

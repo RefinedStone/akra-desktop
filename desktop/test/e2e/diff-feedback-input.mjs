@@ -93,15 +93,30 @@ try {
     await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-zoom-scope="panel:review"]')).zoom === "1.5");
     assert.deepEqual([await view.getByLabel("선택 면").inputValue(), await view.getByLabel("선택 시작 행").inputValue(),
       await view.getByLabel("선택 끝 행").inputValue()], ["new", "2", "2"]);
+    // 줄을 고르면 그 줄 밑에 단추가 있다. 앞뒤 줄은 부탁할 때만 읽는다.
+    assert.equal(await view.getByTestId("snapshot-context").count(), 0);
+    await view.getByRole("button", { name: "앞뒤 줄 보기" }).click();
     await view.getByTestId("snapshot-context").locator('[data-context-line="2"][data-selected="true"] code')
       .filter({ hasText: "candidate" }).waitFor();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    assert.equal(await page.getByTestId("feedback-selection").textContent(), "candidate\n");
-    await page.getByLabel("수정 지시", { exact: true }).fill("mode note");
-    // 좁은 창에서는 변경 패널이 대화를 덮는다. 담은 지시는 입력창 위에 있으므로 나란히 놓여야 보인다.
+    await view.getByLabel("수정 지시").waitFor();
+    // 폼에서 글을 끌어 골라도 고른 줄은 그대로이다.
+    await page.getByLabel("수정 지시").fill("drag inside the form");
+    const area = await page.getByLabel("수정 지시").boundingBox();
+    await page.mouse.move(area.x + 12, area.y + 16);
+    await page.mouse.down();
+    await page.mouse.move(area.x + 90, area.y + 16, { steps: 4 });
+    await page.mouse.up();
+    assert.ok(await page.getByLabel("수정 지시").evaluate(field => field.selectionEnd > field.selectionStart), "the text is selected");
+    assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+    await page.getByLabel("수정 지시").fill("mode note");
+    // 좁은 창에서는 변경 패널이 대화를 덮는다. 담은 뒤에도 그 줄에서 이어서 보고, 입력창에 가는 길을 알림이 준다.
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.getByRole("button", { name: "지시에 담기" }).click();
+    await view.getByTestId("pending-comment").filter({ hasText: "mode note" }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent === "AI에게 피드백");
     const modeCard = cards.filter({ hasText: "review.txt:2–2 · 이후" });
+    await page.locator(".toast").filter({ hasText: "의견을 초안에 담았습니다." }).getByRole("button", { name: "입력창으로" }).click();
     await modeCard.waitFor();
     await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -133,7 +148,7 @@ try {
     await view.getByTestId("snapshot-context").locator('[data-context-line="3"][data-selected="true"]').waitFor();
     await tabTo("AI에게 피드백");
     await page.keyboard.press("Enter");
-    await page.getByTestId("feedback-selection").filter({ hasText: "end" }).waitFor();
+    await view.getByLabel("수정 지시").waitFor();
     // The label's accessible name grows with the typed value, so address the editor field directly.
     const instruction = page.locator(".diff-feedback-editor textarea");
     assert.ok(await instruction.evaluate(element => element === document.activeElement), "the instruction field takes focus");
@@ -157,7 +172,7 @@ try {
         await cdp.send("Input.imeSetComposition", { text: "한글", selectionStart: 2, selectionEnd: 2 });
         assert.equal(await instruction.inputValue(), "한글");
         await page.keyboard.press(key);
-        assert.equal(await page.getByTestId("feedback-selection").count(), 1, key + " must not close the feedback editor");
+        assert.equal(await instruction.count(), 1, key + " must not close the feedback editor");
         assert.equal(await cards.count(), 1, key + " must not add a feedback card");
         await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
       }
@@ -192,7 +207,7 @@ try {
         element.dispatchEvent(new KeyboardEvent("keyup", { key: name, code: name, keyCode: 229, isComposing: true, bubbles: true }));
         element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "지" }));
       }, key);
-        assert.equal(await page.getByTestId("feedback-selection").count(), 1, `${key} while composing must not close the editor`);
+        assert.equal(await instruction.count(), 1, `${key} while composing must not close the editor`);
       assert.equal(await cards.count(), 1, `${key} while composing must not add a card`);
     }
     await page.keyboard.press("Enter");
@@ -201,10 +216,11 @@ try {
     assert.equal(await cards.count(), 1, "plain Enter does not add a card");
     await tabTo("지시에 담기");
     await page.keyboard.press("Enter");
-    await page.getByTestId("feedback-selection").waitFor({ state: "detached" });
+    await page.getByLabel("수정 지시").waitFor({ state: "detached" });
     assert.deepEqual(await notes(), ["mode note", "키보드\n지시"]);
-    await page.keyboard.type("!");
-    assert.equal(await composer.inputValue(), "keep body!", "a typed key returns to the composer");
+    // 담은 뒤에는 그 줄의 단추에 있다. 다음 줄을 이어서 본다.
+    await page.waitForFunction(() => document.activeElement?.textContent === "AI에게 피드백");
+    await composer.fill("keep body!");
     assert.equal(starts.length, 0, "collecting feedback never calls the model");
 
     // Another thread in another worktree keeps its own draft; returning restores this one.
@@ -241,7 +257,6 @@ try {
     await view.getByLabel("선택 끝 행").fill("1");
     await view.getByRole("button", { name: "원문 범위 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await page.getByTestId("feedback-selection").filter({ hasText: "one" }).waitFor();
     await page.getByLabel("수정 지시", { exact: true }).fill("in-flight note");
     await page.getByRole("button", { name: "지시에 담기" }).click();
     assert.equal(starts.length, 1, "duplicate clicks must not create another request");
@@ -285,7 +300,6 @@ try {
     await view.getByLabel("선택 끝 행").fill("2");
     await view.getByRole("button", { name: "원문 범위 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await page.getByTestId("feedback-selection").filter({ hasText: "candidate" }).waitFor();
     await page.getByLabel("수정 지시", { exact: true }).fill("rename note");
     await page.getByRole("button", { name: "지시에 담기" }).click();
     const renamed = await sendStale(() => git(repoA, "mv", "review.txt", "renamed.txt"));

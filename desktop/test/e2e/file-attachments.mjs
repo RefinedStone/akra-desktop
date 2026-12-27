@@ -104,10 +104,12 @@ try {
         await entry.getByLabel("선택 끝 행").fill("3");
         await entry.getByRole("button", { name: "원문 범위 보기" }).click();
         await entry.getByRole("button", { name: "AI에게 피드백" }).click();
-        await page.getByTestId("feedback-selection").waitFor();
-        assert.equal(await page.getByTestId("feedback-selection").textContent(), code);
-        await page.getByLabel("수정 지시").fill(`review ${side}`);
+        await entry.getByLabel("수정 지시").fill(`review ${side}`);
         await page.getByRole("button", { name: "지시에 담기" }).click();
+        await entry.getByTestId("pending-comment").filter({ hasText: `review ${side}` }).waitFor();
+        const card = page.getByTestId("file-attachment-card").filter({ hasText: path });
+        await card.locator("summary").filter({ hasText: "원래 선택 보기" }).click();
+        assert.equal(await card.locator("mark").textContent(), code);
       }
       assert.equal(sent.length, 0);
       const cards = page.getByTestId("file-attachment-card");
