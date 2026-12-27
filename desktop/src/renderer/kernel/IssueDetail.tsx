@@ -114,7 +114,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
       {record.status && <> · {COMMENT_STATUS[record.status]}</>}
       {canApply(record) && <button type="button" className="issues-action-button" disabled={busy || loading} onClick={() => void onConfirmCommentRequest?.(record.comment_id)}>요청 적용</button>}
       {record.status === "applied" && record.receipt && sameIssue(record.receipt.issue, selectedIssue) &&
-        <span> · 영수증 <code>{record.receipt.command_id}</code></span>}
+        <span> · 처리 번호 <code>{record.receipt.command_id}</code></span>}
     </li>
   );
   const pending = requests.filter(canApply);

@@ -216,7 +216,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
                   {chosen ? <details className="task-editor-more" data-testid="task-editor-identity">
                     <summary>자세한 정보</summary>
                     <p>작업 ID <code>{chosen}</code></p>
-                    <p>완료 기준의 판 {selected?.acceptance_revision ?? "확인 못 함"}</p>
+                    <p>완료 기준 버전 {selected?.acceptance_revision ?? "확인 못 함"}</p>
                     <p>저장소 {workspace}</p>
                   </details> : <p className="muted">저장하면 "답 필요" 상태가 됩니다. 실행은 따로 정합니다.</p>}
                 </form>}

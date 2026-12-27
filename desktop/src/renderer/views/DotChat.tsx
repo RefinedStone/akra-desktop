@@ -16,7 +16,7 @@ import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
 import { dotDraftKey, setDotSend, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
-import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure } from "./dotSend";
+import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure, tooLong } from "./dotSend";
 import { useZoomFactor, zoomStyle } from "./useZoom";
 
 const DOTS_MESSAGES_METHOD = "akra/dots/messages";
@@ -267,10 +267,11 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     scroller.current!.scrollTop = scroller.current!.scrollHeight;
   };
 
+  const over = tooLong(draft);
   const send = () => {
     const text = draft.trim();
     // 저장소의 지금 값도 본다. 그려진 값은 한 박자 늦을 수 있다.
-    if (roomId === null || text.length === 0 || useUiStore.getState().dotSends[dot.id]?.phase === "sending") return;
+    if (roomId === null || text.length === 0 || over !== null || useUiStore.getState().dotSends[dot.id]?.phase === "sending") return;
     const dotId = dot.id;
     toBottom();
     setDotSend(dotId, { phase: "sending" });
@@ -404,6 +405,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
         <div className="composer-area">
           <div className="column">
             {sendError && <p className="error" role="alert">{sendFailure(sendError)}</p>}
+            {over && <p className="error" role="alert" data-testid="dot-too-long">{over}</p>}
             {waitingSince !== null && !liveConnected && (
               <p className="muted" data-testid="dot-waiting">
                 답을 기다리는 중입니다…
@@ -423,7 +425,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
               />
               <div className="composer-bar">
                 <span className="bar-spacer" />
-                <button type="button" className="round-button send" title="보내기" aria-label="보내기" onClick={send} disabled={sending || draft.trim().length === 0} data-testid="dot-composer-send">
+                <button type="button" className="round-button send" title="보내기" aria-label="보내기" onClick={send} disabled={sending || draft.trim().length === 0 || over !== null} data-testid="dot-composer-send">
                   <Icon name="arrowUp" />
                 </button>
               </div>

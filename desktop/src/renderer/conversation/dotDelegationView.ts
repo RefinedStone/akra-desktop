@@ -132,7 +132,7 @@ function clock(ms: number, timeZone?: string): string {
 /** 계정 사용량 변화의 글이다 (plan 43 §5.5). 재지 않았으면 없다. */
 export function usageText(usage: DotUsage | null | undefined): string | null {
   if (!usage) return null;
-  if (usage.points === null || usage.points === undefined) return "계정 사용량 변화를 잴 수 없었습니다";
+  if (usage.points === null || usage.points === undefined) return "계정 사용량 변화 모름";
   return `계정 사용량 +${usage.points}%p`;
 }
 

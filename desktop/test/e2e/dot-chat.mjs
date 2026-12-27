@@ -91,6 +91,19 @@ try {
   await page.getByTestId("dot-read-problem").waitFor({ state: "detached" });
   await messages.filter({ hasText: "한 번 더요." }).waitFor();
   console.log("PASS a failed read or send keeps the conversation and the text");
+
+  sendError = undefined;
+  await input.fill("가".repeat(8_002));
+  await page.getByTestId("dot-too-long").filter({ hasText: "2자를 줄이거나 나누어 보내세요." }).waitFor();
+  assert.ok(await page.getByTestId("dot-composer-send").isDisabled());
+  await input.press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal((await input.inputValue()).length, 8_002, "the text stays and is not sent");
+  await input.press("Backspace");
+  await input.press("Backspace");
+  await page.getByTestId("dot-too-long").waitFor({ state: "detached" });
+  assert.ok(await page.getByTestId("dot-composer-send").isEnabled());
+  console.log("PASS a text that is too long says how much to cut before it is sent");
 } finally {
   await app.close().catch(() => undefined);
   await gateway.close();
