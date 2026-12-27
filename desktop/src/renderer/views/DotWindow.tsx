@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
-import { chosenTheme, dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
+import { dotDraftKey, followTheme, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
 import { scrollConversationByKey } from "./pageKeys";
@@ -43,16 +43,12 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
       () => undefined,
     );
   }, [host, dotId]);
-  // 이 창은 본 창과 같은 밝기를 쓴다. 본 창이 밝기를 바꾸면 저장소 이벤트로 따라간다.
+  // 이 창은 본 창과 같은 밝기를 쓴다.
   const theme = useUiStore((state) => state.theme);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-  useEffect(() => {
-    const follow = () => useUiStore.setState({ theme: chosenTheme() });
-    window.addEventListener("storage", follow);
-    return () => window.removeEventListener("storage", follow);
-  }, []);
+  useEffect(followTheme, []);
   useEffect(() => {
     window.addEventListener("keydown", scrollConversationByKey);
     return () => window.removeEventListener("keydown", scrollConversationByKey);

@@ -11,7 +11,7 @@ import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
-import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, type SettingsGroupId, setRemoteHostWrites, toggleTheme, useUiStore } from "../session/uiStore";
+import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, type SettingsGroupId, setRemoteHostWrites, setTheme, type ThemeChoice, useUiStore } from "../session/uiStore";
 import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
@@ -198,7 +198,7 @@ function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promi
   </div>;
 }
 
-function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): SettingRow[] {
+function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): SettingRow[] {
   const fontRows = FONT_ROWS.map<SettingRow>(([area, label, hint]) => {
     const size = settings.fonts[area];
     const setSize = (next: number) => updateSettings({ fonts: { [area]: next } });
@@ -215,15 +215,16 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       id: "theme",
       group: "screen",
       label: "밝기",
-      hint: "밝은 화면 또는 어두운 화면",
+      hint: "시스템을 고르면 운영체제의 밝기를 따라갑니다.",
       control: (
         <Segmented
           value={theme}
           options={[
+            ["system", "시스템"],
             ["light", "밝게"],
             ["dark", "어둡게"],
           ]}
-          onChange={(next) => next !== theme && toggleTheme()}
+          onChange={setTheme}
           testId="settings-theme"
         />
       ),
@@ -292,7 +293,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       id: "notify-mode",
       group: "notify",
       label: "운영체제 알림",
-      hint: "턴 완료, 실패, 승인 요청, dot 의 답을 알린다",
+      hint: "턴 완료, 실패, 승인 요청, dot 의 답을 알립니다.",
       detail: "터미널에서 연 Claude Code 는 1분 동안 답이 없을 때 한 번 알린다.",
       control: <Segmented value={settings.notifications.mode} options={NOTIFICATION_MODES} onChange={(mode) => updateSettings({ notifications: { mode } })} testId="settings-notify-mode" />,
     },
@@ -300,7 +301,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       id: "notify-sound",
       group: "notify",
       label: "알림 소리",
-      hint: "알림을 보일 때 소리를 낸다",
+      hint: "알림을 보일 때 소리를 냅니다.",
       control: (
         <input type="checkbox" checked={settings.notifications.sound} onChange={(event) => updateSettings({ notifications: { sound: event.target.checked } })} aria-label="알림 소리" data-testid="settings-notify-sound" />
       ),
@@ -309,7 +310,7 @@ function settingsRows(settings: AppSettings, theme: string, readAuxiliaryUsage?:
       id: "keep-awake",
       group: "notify",
       label: "잠자기 방지",
-      hint: "에이전트가 일하는 동안 컴퓨터가 잠들지 않게 한다. 화면은 꺼질 수 있다",
+      hint: "에이전트가 일하는 동안 컴퓨터가 잠들지 않게 합니다. 화면은 꺼질 수 있습니다.",
       control: <Segmented value={settings.keepAwake} options={KEEP_AWAKE_MODES} onChange={(keepAwake) => updateSettings({ keepAwake })} testId="settings-keep-awake" />,
     },
   ];
@@ -426,7 +427,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
   chatSetup?: ChatSetup | null;
   extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
-  const theme = useUiStore((state) => state.theme);
+  const theme = useUiStore((state) => state.themeChoice);
   const barScale = useZoomFactor("topbar");
   const close = () => useUiStore.setState({ overlay: null });
   const dialog = useRef<HTMLDialogElement>(null);
