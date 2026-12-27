@@ -168,7 +168,45 @@ try {
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);
   await picked(app2);
-  console.log("PASS a deleted folder is not chosen");
+  const missing = page.getByTestId("home-folder-missing");
+  assert.equal(await missing.count(), 0);
+  await chip.click();
+  assert.equal(await row.getByRole("textbox").count(), 0, "a short list has no search field");
+  await row.getByRole("option").filter({ hasText: gone }).click();
+  await missing.waitFor();
+  await chip.click();
+  await row.getByRole("option").filter({ hasText: app2 }).click();
+  await missing.waitFor({ state: "detached" });
+  console.log("PASS a deleted folder is not chosen, and says so when the user chooses it");
+
+  // 폴더가 많으면 찾는다. 다른 폴더를 고르는 줄은 찾아도 남는다.
+  const few = listed.length;
+  listed.push(...Array.from({ length: 12 }, (_, index) => thread(`many-${index}`, join(root, `many-${index}`))));
+  await page.reload();
+  await page.getByTestId("thread-entry").nth(8).waitFor({ timeout: 30_000 });
+  await newThreadAfter("in-beta");
+  await picked(app2);
+  await chip.click();
+  await page.keyboard.type("MANY-1");
+  assert.deepEqual(await row.locator(".menu .picker-name").allInnerTexts(), ["many-1", "many-10", "many-11"]);
+  await row.locator(".menu").getByRole("button", { name: "폴더 고르기…" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await picked(join(root, "many-10"));
+  await chip.click();
+  await page.keyboard.type(app2);
+  await page.keyboard.press("Enter");
+  await picked(app2);
+  const { left, width } = await chip.evaluate((element) => element.getBoundingClientRect().toJSON());
+  await chip.click();
+  const menu = await row.locator(".menu").boundingBox();
+  assert.ok(menu.x < left + width && left < menu.x + menu.width, "the menu opens under its button");
+  await page.keyboard.press("Escape");
+  listed.length = few;
+  await page.reload();
+  await page.getByTestId("thread-entry").nth(3).waitFor({ timeout: 30_000 });
+  console.log("PASS a long folder list has a search field");
 
   await newThreadAfter("in-space");
   await picked(app1);

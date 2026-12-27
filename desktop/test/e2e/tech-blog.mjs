@@ -354,7 +354,7 @@ try {
   }, otherWorkspace);
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").locator(".home-pickers button").first().click();
-  await page.getByRole("option",{name:"폴더 고르기…",exact:true}).click();
+  await page.locator(".home-pickers .menu > button").click();
   await until(() => requests.some(request => request.method === "akra/kernel/extensions/list" && request.params.kernel === otherKernel), "the other repository catalog");
   await panel.getByRole("heading",{name:"새 글",exact:true}).waitFor();
   const attachedBefore = requests.filter(request => request.method === "akra/kernel/attach" && request.params.workspace === workspace).length;

@@ -52,6 +52,17 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
   }, [settings, cwd, online]);
 }
 
+/** 지워진 폴더(병합한 워크트리 등)인지이다. Codex 는 없는 폴더에도 스레드를 만들고, 그 스레드의 명령은 모두 실패한다. */
+function useMissingFolder(cwd: string | null): boolean {
+  const [missing, setMissing] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (cwd) void window.akra.folderExists(cwd).then((exists) => { if (current) setMissing(exists ? null : cwd); });
+    return () => { current = false; };
+  }, [cwd]);
+  return cwd !== null && missing === cwd;
+}
+
 /** 기존 폴더에서 시작하면 그 폴더의 지금 상태에서 시작한다. 누르면 변경 패널에서 먼저 정리할 수 있다. */
 function FolderState({ tree }: { readonly tree: WorkingTree }) {
   const state = folderState(tree);
@@ -79,6 +90,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const connection = useDesktopStore(state => state.connection);
   useNewThreadDefaults(actions.modelSettings, homeCwd);
+  const missing = useMissingFolder(homeCwd);
   const isolated = workspaceMode === "isolated" ? homeCwd : null;
   const [baseResult, setBaseResult] = useState<{cwd: string; connection: typeof connection; graph?: GitGraphPage; error?: string} | null>(null);
   const [baseRead, setBaseRead] = useState(0);
@@ -103,7 +115,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const folders = useDesktopStore((state) => state.folders);
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
-  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd))]), CHOOSE_FOLDER];
+  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd))])];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
       useUiStore.setState({ homeCwd: value });
@@ -198,7 +210,8 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
         <h1>무엇을 할까요?</h1>
         <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
         <div className="home-pickers">
-          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} />
+          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} search="폴더 찾기" last={CHOOSE_FOLDER} />
+          {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">이 PC 에 없는 폴더입니다</span>}
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">기존 폴더</option>
             <option value="isolated">격리 공간</option>

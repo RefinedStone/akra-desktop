@@ -821,7 +821,7 @@ try {
   }, otherWorkspace);
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").locator(".home-pickers button").first().click();
-  await page.getByRole("option", { name: "폴더 고르기…", exact: true }).click();
+  await page.locator(".home-pickers .menu > button").click();
   await until(() => requests.filter(entry => entry.method === "akra/kernel/attach").at(-1)?.params.workspace === otherWorkspace,
     "the home folder attaches its own repository");
   await page.evaluate(() => window.issueNotifications[0].onclick());
