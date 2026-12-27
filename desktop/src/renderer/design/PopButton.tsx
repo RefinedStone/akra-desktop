@@ -34,12 +34,14 @@ export function PopButton({ label, title, testId, className = "chip-button", dis
       document.removeEventListener("keydown", unfocused, true);
     };
   }, [open]);
-  // 좁은 칸에서는 창이 입력창의 오른쪽 끝을 넘지 않게 왼쪽으로 옮긴다.
+  // 좁은 칸에서는 창이 입력창의 오른쪽 끝을 넘지 않게 왼쪽으로 옮긴다. 입력창보다 넓으면 줄인다. 화면 좌표를 창에 걸린 배율로 나눈다.
   useLayoutEffect(() => {
     const bounds = panel.current?.closest(".composer")?.getBoundingClientRect();
     if (!open || !panel.current || !bounds) return;
+    const { style, currentCSSZoom } = panel.current, zoom = currentCSSZoom || 1;
+    style.maxWidth = `min(340px, ${(bounds.width - 2 * EDGE_PX) / zoom}px)`;
     const over = panel.current.getBoundingClientRect().right - (bounds.right - EDGE_PX);
-    if (over > 0) panel.current.style.left = `${-over}px`;
+    if (over > 0) style.left = `${-over / zoom}px`;
   }, [open]);
   // 본문 칸을 넘은 부분은 상단 막대에 가려 누를 수 없다. 창은 그 칸 안에서만 커지고, 넘치면 창 안에서 스크롤한다.
   useLayoutEffect(() => {
