@@ -104,6 +104,15 @@ try {
   assert.equal(await form.getByTestId("task-waiver-reason").inputValue(), "첫 면제 사유");
   console.log("PASS blank reasons are disabled and native cancellation preserves the draft without submitting proof");
 
+  await page.getByTitle("패널 닫기").click();
+  await evidence.waitFor({ state: "detached" });
+  await clickTool(page, "kernel-toggle");
+  await evidence.locator("summary").first().click();
+  await evidence.getByTestId("task-evidence-criterion").locator("summary").first().click();
+  await form.locator("summary").first().click();
+  assert.equal(await form.getByTestId("task-waiver-reason").inputValue(), "첫 면제 사유");
+  console.log("PASS closing the panel keeps the reason");
+
   await page.waitForFunction(() => document.querySelector('[data-testid="task-waiver-confirm"]')?.disabled === false);
   await form.getByTestId("task-waiver-confirm").click();
   await until(() => app.evaluate(() => globalThis.waiverDialogs.length === 2));
