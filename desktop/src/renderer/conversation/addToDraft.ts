@@ -2,8 +2,9 @@
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsClaude } from "../session/localConversation";
-import { HOME_DRAFT, setDraft, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, setDraft, setFileList, useUiStore } from "../session/uiStore";
 import { remoteComposerKey } from "./composerAction";
+import { handoffText } from "./fileAttachment";
 import { changeImages, useImageDrafts } from "./imageAttachments";
 import { threadDraftKey } from "./threadDraftKey";
 
@@ -20,14 +21,18 @@ export function focusComposer(isCurrent: () => boolean = () => true): void {
   });
 }
 
-/** 쓰던 글과 이미지를 새 대화로 옮긴다. 붙인 파일은 옮기지 않는다. 로컬 대화의 이미지는 글과 다른 키에 있다. */
+/** 쓰던 글과 이미지를 새 대화로 옮긴다. 줄에 단 의견은 앞의 대화에 묶여 있으므로 글로 바꾸어 옮긴다. 로컬 대화의 이미지는 글과 다른 키에 있다. */
 export function moveDraft(from: string, to: string, imagesFrom = from): void {
   const images = useImageDrafts.getState().images[imagesFrom] ?? [];
-  setDraft(to, useUiStore.getState().drafts[from] ?? "");
+  const { drafts: { [from]: draft = "" }, fileLists: { [from]: files = [] } } = useUiStore.getState();
+  const included = files.some((file) => file.included);
+  setDraft(to, included ? handoffText(draft, files) : draft);
   changeImages(to, () => images);
   changeImages(imagesFrom, () => []);
   // 새 자리에 저장하지 못했으면 앱을 다시 열 때 돌아올 글을 남긴다.
-  if (!useUiStore.getState().memoryOnly[to]) setDraft(from, "");
+  if (useUiStore.getState().memoryOnly[to]) return;
+  setDraft(from, "");
+  if (included) setFileList(from, files.filter((file) => !file.included));
 }
 
 /** 붙인 뒤에 입력창으로 간다. 새 스레드 화면이면 그 초안에 붙인다. 열린 대화가 없으면 아무것도 하지 않는다. */
