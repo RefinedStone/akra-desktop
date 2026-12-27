@@ -52,7 +52,7 @@ function copy(text: string): void {
 
 export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onCopyId, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
-  const codexApp = useCodexApp((state) => state.installed);
+  const codexApp = useCodexApp((state) => state.knows);
   const fitted = useFittedMenuPosition(menu, position);
   useMenuDismissal(menu, onClose);
   useEffect(() => { menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, []);

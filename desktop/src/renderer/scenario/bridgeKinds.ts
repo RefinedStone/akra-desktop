@@ -52,7 +52,7 @@ export const BRIDGE_KINDS = {
   folderExists: "call",
   filePath: "call",
   openFolder: "call",
-  codexAppInstalled: "call",
+  codexAppKnows: "call",
   openCodexThread: "call",
   gitStatus: "call",
   gitRoots: "call",

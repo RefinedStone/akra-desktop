@@ -6,7 +6,7 @@ import { openEvidencePreview } from "./evidencePreview";
 import { randomUUID } from "node:crypto";
 import { lstat, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
@@ -1320,7 +1320,8 @@ ipcMain.handle(IPC_CHANNELS.openFolder, async (_event, path: unknown) => {
 
 // Codex 앱의 공식 링크이다. 처리기가 없으면 OS 가 앱 선택 창을 띄우므로 먼저 본다 (`openInEditor` 와 같다).
 const codexAppInstalled = () => app.getApplicationNameForProtocol("codex://") !== "";
-ipcMain.handle(IPC_CHANNELS.codexAppInstalled, () => codexAppInstalled());
+ipcMain.handle(IPC_CHANNELS.codexAppKnows, (_event, codexHome: unknown) => typeof codexHome === "string" && codexAppInstalled()
+  && relative(process.env.CODEX_HOME || join(homedir(), ".codex"), codexHome) === "");
 ipcMain.handle(IPC_CHANNELS.openCodexThread, async (_event, threadId: unknown) => {
   if (typeof threadId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId) || !codexAppInstalled()) return false;
   return shell.openExternal(`codex://threads/${threadId}`).then(() => true, () => false);

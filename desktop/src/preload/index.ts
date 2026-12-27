@@ -84,8 +84,8 @@ const bridge: AkraBridge = {
   async openFolder(path: string): Promise<boolean> {
     return (await invoke(IPC_CHANNELS.openFolder, path)) === true;
   },
-  codexAppInstalled(): Promise<boolean> {
-    return invoke(IPC_CHANNELS.codexAppInstalled) as Promise<boolean>;
+  codexAppKnows(codexHome: string): Promise<boolean> {
+    return invoke(IPC_CHANNELS.codexAppKnows, codexHome) as Promise<boolean>;
   },
   openCodexThread(threadId: string): Promise<boolean> {
     return invoke(IPC_CHANNELS.openCodexThread, threadId) as Promise<boolean>;

@@ -3,16 +3,21 @@ import { create } from "zustand";
 
 import { toast } from "./uiStore";
 
-export const useCodexApp = create(() => ({ installed: false }));
+export const useCodexApp = create(() => ({ knows: false }));
 
-export function findCodexApp(): void {
-  void window.akra.codexAppInstalled().then((installed) => useCodexApp.setState({ installed }), () => undefined);
+/** 접속한 서버의 대화를 이 PC 의 Codex 앱이 아는지 묻는다. 묻기를 그만두는 함수를 준다. */
+export function findCodexApp(codexHome: string | null): () => void {
+  let current = true;
+  useCodexApp.setState({ knows: false });
+  if (codexHome) void window.akra.codexAppKnows(codexHome).then((knows) => { if (current) useCodexApp.setState({ knows }); }, () => undefined);
+  return () => { current = false; };
 }
 
 /** 링크는 글을 받지 않으므로 `written` 을 먼저 복사한다. 쓰던 글은 여기에도 남긴다. */
 export async function openInCodexApp(threadId: string, written = "", images = false): Promise<void> {
   const copied = written !== "" && await navigator.clipboard.writeText(written).then(() => true, () => false);
-  if (!await window.akra.openCodexThread(threadId).catch(() => false)) return toast("Codex 앱에서 열지 못했습니다.");
-  const left = [written && !copied && "써 둔 글", images && "이미지"].filter(Boolean).join("과 ");
-  if (copied || left) toast(`${copied ? "써 둔 글을 복사했습니다. Codex 앱의 입력창에 붙여 넣으세요. " : ""}${left && `${left}은 복사하지 못했습니다.`}`.trim());
+  const opened = await window.akra.openCodexThread(threadId).catch(() => false);
+  const said = [!opened && "Codex 앱에서 열지 못했습니다.", copied && "써 둔 글을 복사했습니다. Codex 앱의 입력창에 붙여 넣으세요.",
+    written && !copied && "써 둔 글을 복사하지 못했습니다.", images && "이미지는 복사하지 않았습니다."].filter(Boolean);
+  if (said.length > 0) toast(said.join(" "));
 }
