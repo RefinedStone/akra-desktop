@@ -28,12 +28,12 @@ it("tells once that the checks failed, with the place that showed them last", as
   expect(done).not.toHaveBeenCalled();
   now = summary(pr({ checks: "FAILURE" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS * 5);
-  expect(done.mock.calls).toEqual([["/a", 7, false, "second"]]);
+  expect(done.mock.calls).toEqual([[{ cwd: "/a", root: "/a", number: 7, passed: false, place: "second" }]]);
   expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("reads once more before it tells that the checks passed", async () => {
-  watch.show("/a", now, "place");
+  watch.show("/a", { ...now, root: "/" } as GitBranchSummary, "place");
   now = summary(pr({ checks: "SUCCESS" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS);
   expect(done).not.toHaveBeenCalled();
@@ -42,11 +42,26 @@ it("reads once more before it tells that the checks passed", async () => {
   expect(done).not.toHaveBeenCalled();
   now = summary(pr({ checks: "SUCCESS" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS + CHECKS_CONFIRM_MS);
-  expect(done.mock.calls).toEqual([["/a", 7, true, "place"]]);
+  expect(done.mock.calls).toEqual([[{ cwd: "/a", root: "/", number: 7, passed: true, place: "place" }]]);
   expect(read.mock.calls.at(-1)).toEqual(["/a", true]);
 });
 
-it("says nothing about checks that never ran here, a merged request, another request or a failed read", async () => {
+it.each(["SUCCESS", "FAILURE"] as const)("drops an answer (%s) that is older than what the screen showed", async (late) => {
+  watch.show("/a", now, "place");
+  let answer = (_: GitBranchSummary) => {};
+  read.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS);
+  const shown = summary(pr({ checks: late === "SUCCESS" ? "SUCCESS" : "PENDING" }));
+  watch.show("/a", shown, "place");
+  answer(summary(pr({ checks: late })));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(done).not.toHaveBeenCalled();
+  now = shown;
+  await vi.advanceTimersByTimeAsync(CHECKS_CONFIRM_MS);
+  expect(done).toHaveBeenCalledTimes(late === "SUCCESS" ? 1 : 0);
+});
+
+it("says nothing about checks that never ran here, a merged request, a conflict, another request or a failed read", async () => {
   watch.show("/a", summary(pr({ checks: "SUCCESS" })), "place");
   watch.show("/b", summary(pr({ conflict: true })), "place");
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS * 2);
@@ -55,6 +70,9 @@ it("says nothing about checks that never ran here, a merged request, another req
   now = summary(pr({ checks: "FAILURE" }), "gh failed");
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS);
   now = summary(pr({ state: "MERGED", checks: "SUCCESS" }));
+  await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS * 2);
+  watch.show("/a", summary(pr()), "place");
+  now = summary(pr({ conflict: true, checks: "FAILURE" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS * 2);
   watch.show("/a", summary(pr()), "place");
   now = summary(pr({ number: 8, checks: "FAILURE" }));

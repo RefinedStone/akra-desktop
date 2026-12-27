@@ -13,7 +13,9 @@ const MAX_WATCHED = 5;
 export const awaitsChecks = (pr: GitPullRequest | null): boolean =>
   pr?.state === "OPEN" && !pr.conflict && !pr.withoutChecks && (pr.checks ?? "PENDING") === "PENDING";
 
-interface Watch<Place> { number: number; since: number; place: Place; passed: boolean; timer?: number }
+interface Watch<Place> { number: number; root: string; since: number; place: Place; passed: boolean; timer?: number }
+/** `root` 는 저장소의 맨 위 폴더이다. */
+export interface EndedChecks<Place> { cwd: string; root: string; number: number; passed: boolean; place: Place }
 
 /** 폴더마다 PR 하나를 본다. `Place` 는 알림을 누르면 갈 곳이다. */
 export class ChecksWatch<Place> {
@@ -22,7 +24,7 @@ export class ChecksWatch<Place> {
   constructor(
     /** `fresh` 가 false 이면 잠깐 저장해 둔 PR 을 쓴다. 열린 폴더는 화면도 읽으므로 두 번 묻지 않는다. */
     private readonly read: (cwd: string, fresh: boolean) => Promise<GitBranchSummary>,
-    private readonly done: (cwd: string, number: number, passed: boolean, place: Place) => void,
+    private readonly done: (ended: EndedChecks<Place>) => void,
   ) {}
 
   /** 화면이 읽은 상태이다. CI 가 돌고 있으면 보기 시작한다. */
@@ -42,24 +44,24 @@ export class ChecksWatch<Place> {
     const watch = this.watches.get(cwd);
     if (pr && awaitsChecks(pr)) {
       if (watch) {
-        watch.passed = false;
-        watch.place = place ?? watch.place;
+        this.schedule(cwd, Object.assign(watch, { passed: false, place: place ?? watch.place }));
       } else if (place !== undefined && this.watches.size < MAX_WATCHED) {
-        const added = { number: pr.number, since: Date.now(), place, passed: false };
+        const added = { number: pr.number, root: summary.root ?? cwd, since: Date.now(), place, passed: false };
         this.watches.set(cwd, added);
         this.schedule(cwd, added);
       }
       return;
     }
     if (!pr || !watch) return;
-    const passed = pr.state === "OPEN" && pr.checks === "SUCCESS";
+    const mergeable = pr.state === "OPEN" && !pr.conflict;
+    const passed = mergeable && pr.checks === "SUCCESS";
     if (passed && (place !== undefined || !watch.passed)) {
       watch.passed = true;
       this.schedule(cwd, watch);
       return;
     }
     this.forget(cwd);
-    if (passed || (pr.state === "OPEN" && pr.checks === "FAILURE")) this.done(cwd, pr.number, passed, watch.place);
+    if (passed || (mergeable && pr.checks === "FAILURE")) this.done({ cwd, root: watch.root, number: pr.number, passed, place: watch.place });
   }
 
   private schedule(cwd: string, watch: Watch<Place>): void {
@@ -69,10 +71,12 @@ export class ChecksWatch<Place> {
 
   private async check(cwd: string, watch: Watch<Place>): Promise<void> {
     if (Date.now() - watch.since > GIVE_UP_MS) return this.forget(cwd);
+    const { timer } = watch;
+    // 읽는 동안 화면이 더 새로운 상태를 보였으면 다음 읽기를 이미 정했다. 늦은 답은 버린다.
+    const current = () => this.watches.get(cwd) === watch && watch.timer === timer;
     const summary = await this.read(cwd, watch.passed).catch(() => null);
-    if (this.watches.get(cwd) !== watch) return;
-    if (summary) this.observe(cwd, summary);
-    if (this.watches.get(cwd) === watch) this.schedule(cwd, watch);
+    if (summary && current()) this.observe(cwd, summary);
+    if (current()) this.schedule(cwd, watch);
   }
 
   private forget(cwd: string): void {
