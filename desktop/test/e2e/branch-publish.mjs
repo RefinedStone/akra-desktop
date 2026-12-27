@@ -137,6 +137,7 @@ try {
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
       repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: globalThis.handoffFixture.root } } : {}), pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
+      newPullRequestBody: "## 까닭\n\n## 확인",
       pullRequest: created ? { number: prNumber, title: "feat(example): 명령과 출력의 긴 줄을 자르지 않고, 긴 글을 모두 편다", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     });
@@ -244,6 +245,7 @@ try {
   assert.equal(await form.getByLabel("제목", { exact: true }).inputValue(), "Add example");
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
+  assert.equal(await form.getByLabel("본문").inputValue(), "## 까닭\n\n## 확인", "the form starts with the template of the repository");
   await form.getByLabel("본문").fill("written before looking elsewhere");
   await page.getByTestId("review-toggle").click();
   await form.waitFor({ state: "detached" });

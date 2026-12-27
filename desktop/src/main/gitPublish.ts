@@ -239,7 +239,7 @@ function validDraft(input: unknown): PullRequestDraft | null {
 export async function planPullRequest(cwdInput: unknown, input: unknown, run: GhRunner = runGh): Promise<Planned<PullRequestPlan>> {
   const cwd = await requireDirectory(cwdInput);
   const draft = validDraft(input);
-  if (!draft) return refuse("제목(한 줄, 256자까지)과 대상 브랜치를 확인하십시오.");
+  if (!draft) return refuse("제목(한 줄, 256자까지), 본문(60,000자까지), 대상 브랜치를 확인하십시오.");
   const branch = await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD");
   if (!branch) return refuse("브랜치가 없습니다.");
   if (branch === draft.base) return refuse("대상 브랜치가 현재 브랜치와 같습니다.");

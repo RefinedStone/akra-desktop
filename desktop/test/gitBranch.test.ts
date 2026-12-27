@@ -136,6 +136,12 @@ describe("branch summary in a real repository", () => {
     gitIn(mine, "update-ref", "refs/remotes/origin/main", "main");
     gitIn(mine, "checkout", "-q", "feat/x");
     expect(await offered()).toBe("## 무엇을\n\n## 확인 ✅");
+    // PR 을 만들 때 거절할 만큼 긴 양식은 넣지 않는다.
+    gitIn(mine, "checkout", "-q", "main");
+    save(".github/PULL_REQUEST_TEMPLATE.md", "x".repeat(60_001), "too long");
+    gitIn(mine, "update-ref", "refs/remotes/origin/main", "main");
+    gitIn(mine, "checkout", "-q", "feat/x");
+    expect(await offered()).toBeUndefined();
     const open: GhRunner = async () => JSON.stringify([{ number: 1, title: "t", url: "https://github.com/sample/widgets/pull/1", state: "OPEN", baseRefName: "main" }]);
     expect(await offered(open)).toBeUndefined();
   });
