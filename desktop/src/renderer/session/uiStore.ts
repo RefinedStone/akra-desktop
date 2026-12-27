@@ -400,11 +400,11 @@ export function setFileList(key: string, files: readonly FileAttachment[]): void
 
 /** 다른 곳으로 넘긴 글과 의견을 한 번에 지운다. 나누어 지우면 첫 저장이 다른 창의 새 초안을 덮는다. 빼 둔 의견은 넘기지 않았으므로 남긴다. */
 export function clearHandedDraft(key: string): void {
-  saveContents(key, "", (useUiStore.getState().fileLists[key] ?? []).filter((file) => !file.included));
+  saveContents(key, "", (useUiStore.getState().fileLists[key] ?? []).filter((file) => !file.included), true);
 }
 
-function saveContents(key: string, text: string, files: readonly FileAttachment[]): void {
-  const saved = saveDraft(key, text, files);
+function saveContents(key: string, text: string, files: readonly FileAttachment[], handed = false): void {
+  const saved = saveDraft(key, text, files, handed);
   set((state) => ({ drafts: { ...state.drafts, [key]: text }, fileLists: { ...state.fileLists, [key]: files },
     draftRevisions: { ...state.draftRevisions, [key]: Math.max(Date.now(), (state.draftRevisions[key] ?? 0) + 1) },
     draftTextRevisions: state.drafts[key] === text ? state.draftTextRevisions
