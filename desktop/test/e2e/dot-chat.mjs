@@ -15,9 +15,10 @@ const ask = (i) => `PR 상태를 확인해 주세요. (${String(i).padStart(2, "
 const dotMessages = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, createdAt: new Date(Date.UTC(2026, 10, 13, 1, i * 7)).toISOString(),
   author: i % 3 ? "Mika" : "Me", fromDot: i % 3 !== 0, text: [ask(i), "확인해 볼게요.", answer][i % 3] }));
 const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }];
-let readError, sendError;
+let readError, sendError, sends = 0;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   hosts: ["cloud"], dots, dotMessages, chats: [], dotMessagesError: () => readError, beforeDotSend() {
+    sends += 1;
     if (!sendError) return;
     // 접수했지만 답이 오지 않았다.
     dotMessages.push({ id: "lost", createdAt: "2026-11-14T02:10:00Z", author: "Me", fromDot: false, text: "한 번 더요." });
@@ -93,16 +94,19 @@ try {
   console.log("PASS a failed read or send keeps the conversation and the text");
 
   sendError = undefined;
+  const sendsBefore = sends;
   await input.fill("가".repeat(8_002));
   await page.getByTestId("dot-too-long").filter({ hasText: "2자를 줄이거나 나누어 보내세요." }).waitFor();
   assert.ok(await page.getByTestId("dot-composer-send").isDisabled());
   await input.press("Enter");
   await page.waitForTimeout(300);
-  assert.equal((await input.inputValue()).length, 8_002, "the text stays and is not sent");
+  assert.deepEqual([(await input.inputValue()).length, sends], [8_002, sendsBefore], "the text stays and is not sent");
   await input.press("Backspace");
   await input.press("Backspace");
   await page.getByTestId("dot-too-long").waitFor({ state: "detached" });
-  assert.ok(await page.getByTestId("dot-composer-send").isEnabled());
+  await input.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="dot-composer-input"]').value === "");
+  assert.equal(sends, sendsBefore + 1);
   console.log("PASS a text that is too long says how much to cut before it is sent");
 } finally {
   await app.close().catch(() => undefined);
