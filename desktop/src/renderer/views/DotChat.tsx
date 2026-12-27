@@ -16,15 +16,17 @@ import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
 import { dotDraftKey, setDotSend, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
-import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS } from "./dotSend";
+import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure } from "./dotSend";
 import { useZoomFactor, zoomStyle } from "./useZoom";
 
 const DOTS_MESSAGES_METHOD = "akra/dots/messages";
 const DOTS_SEND_METHOD = "akra/dots/send";
 /** 답이 끝났다는 알림 뒤에 한 번 더 읽기까지의 시간이다. 메시지가 알림보다 조금 늦게 방에 들어올 때를 덮는다. */
 const SETTLE_REFRESH_MS = 1_500;
+/** 맨 아래에서 이만큼 안에 있으면 새 글을 따라간다. */
+const BOTTOM_THRESHOLD_PX = 64;
 
-type ChatState = { phase: "loading" } | { phase: "loaded"; messages: DotMessage[]; dotReadAt: string | null } | { phase: "failed"; message: string };
+type ChatState = { phase: "loading" } | { phase: "loaded"; messages: DotMessage[]; dotReadAt: string | null; /** 그 뒤의 읽기가 실패한 이유이다. */ problem?: string } | { phase: "failed"; message: string };
 
 export interface DotChatProps {
   dot: DotSummary;
@@ -55,6 +57,9 @@ export function DotAvatar({ name, size = 28 }: { name: string; size?: number }) 
   );
 }
 
+/** 대화를 열거나 보내기를 허용하면 바로 쓸 수 있게 한다. */
+const focusInput = (input: HTMLTextAreaElement | null) => input?.focus();
+
 export function DotChat({ dot, live, replies, request, visible = true, watchRoom, onSeen, onPopOut, onDock, onClose }: DotChatProps) {
   // `onDock` 은 dot 창에만 있다. 옆 칸과 창은 배율을 따로 둔다.
   const zoomScope = onDock ? "dot-window" : "dot";
@@ -76,6 +81,9 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const previousLive = useRef<Pick<DotLive, "connected" | "working"> | undefined>(undefined);
   const scroller = useRef<HTMLElement | null>(null);
+  /** 맨 아래를 보고 있다. 위의 글을 읽는 동안에는 새 글이 와도 그 자리에 둔다. */
+  const follow = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
   const roomId = dot.messagingRoomId;
   // 읽기를 시작한 뒤 다른 패널이 대화를 가릴 수 있다. 완료 시점의 가시성을 확인한다.
   const visibleNow = useRef(visible);
@@ -117,6 +125,11 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     setRefresh((count) => count + 1);
     setWaitingSince(sentAt);
   }, [sentAt]);
+
+  // 접수됐는지 모르는 글이 있다. 방을 다시 읽어 보인다.
+  useEffect(() => {
+    if (sendError !== null) setRefresh((count) => count + 1);
+  }, [sendError]);
 
   // 중간 메시지는 완료 근거가 아니다. 연결된 상태의 working → idle 만 대기를 끝낸다.
   // 작업 도중 live 통로가 끊기면 그때부터 제한 시간 동안 GET을 계속한다.
@@ -205,7 +218,10 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
         },
         (error: unknown) => {
           // 다음 읽기가 시작됐으면 그 결과를 기다린다. 이 실패로 화면을 바꾸지 않는다.
-          if (done() === "latest") setState({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
+          if (done() !== "latest") return;
+          const message = error instanceof Error ? error.message : String(error);
+          // 읽던 대화는 남긴다.
+          setState((previous) => (previous.phase === "loaded" ? { ...previous, problem: message } : { phase: "failed", message }));
         },
       );
     };
@@ -232,19 +248,26 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [visible]);
 
-  // 새 메시지가 오거나 dot 이 답을 만들기 시작하면 맨 아래를 보인다. 방은 최근 메시지만 주므로 개수는 그대로일 수
-  // 있다. 가장 새 메시지의 id 로 새 메시지를 안다. 입력창이 나타나면 대화 영역이 줄어든다: 그때도 맨 아래를 보인다.
-  // 안 그러면 가장 새 메시지가 입력창 뒤에 가려진다.
-  const newestMessageId = state.phase === "loaded" ? (state.messages.at(-1)?.id ?? null) : null;
+  // 맨 아래를 보고 있었으면, 글이 늘거나 입력창이 커져서 대화 영역이 줄어도 맨 아래를 보인다.
   useEffect(() => {
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [newestMessageId, working, canSend]);
+    const view = scroller.current!;
+    const observer = new ResizeObserver(() => { if (follow.current) view.scrollTop = view.scrollHeight; });
+    observer.observe(view);
+    observer.observe(view.firstElementChild!);
+    return () => observer.disconnect();
+  }, []);
+  const toBottom = () => {
+    follow.current = true;
+    setAtBottom(true);
+    scroller.current!.scrollTop = scroller.current!.scrollHeight;
+  };
 
   const send = () => {
     const text = draft.trim();
     // 저장소의 지금 값도 본다. 그려진 값은 한 박자 늦을 수 있다.
     if (roomId === null || text.length === 0 || useUiStore.getState().dotSends[dot.id]?.phase === "sending") return;
     const dotId = dot.id;
+    toBottom();
     setDotSend(dotId, { phase: "sending" });
     request<{ sent: boolean }>(DOTS_SEND_METHOD, { roomId, text }).then(
       () => {
@@ -268,6 +291,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
   };
 
   const messages = state.phase === "loaded" ? state.messages : [];
+  const problem = state.phase === "loaded" ? state.problem : undefined;
   const readId = state.phase === "loaded" ? lastReadMessageId(messages, state.dotReadAt) : null;
   const status = dotStatusLine(dot, live);
   return (
@@ -283,7 +307,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
         </div>
         <span className="bar-spacer" />
         {/* 실시간으로 받는 동안에는 새로 고침이 필요 없다. 통로가 끊겼거나 대화를 읽지 못했을 때만 보인다. */}
-        {roomId !== null && (!liveConnected || state.phase === "failed") && (
+        {roomId !== null && (!liveConnected || state.phase === "failed" || problem !== undefined) && (
           <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" onClick={() => setRefresh((count) => count + 1)} data-testid="dot-refresh">
             <Icon name="refresh" />
           </button>
@@ -306,12 +330,16 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
         )}
       </header>
       <div className="conversation-wrap">
-        <section className="conversation dot-messages" data-testid="dot-chat" ref={scroller}>
+        <section className="conversation dot-messages" data-testid="dot-chat" ref={scroller} onScroll={({ currentTarget: view }) => {
+          follow.current = view.scrollHeight - view.scrollTop - view.clientHeight < BOTTOM_THRESHOLD_PX;
+          setAtBottom(follow.current);
+        }}>
           <div className="column">
             {roomId === null && <p className="empty-row">이 에이전트에는 메시지 방이 없습니다.</p>}
             {roomId !== null && state.phase === "loading" && <p className="empty-row">대화를 읽는 중입니다.</p>}
-            {roomId !== null && state.phase === "failed" && <p className="empty-row error">{state.message}</p>}
+            {roomId !== null && state.phase === "failed" && <p className="empty-row error">대화를 읽지 못했습니다: {state.message}</p>}
             {roomId !== null && state.phase === "loaded" && messages.length === 0 && <p className="empty-row">아직 나눈 대화가 없습니다.</p>}
+            {messages.length >= ROOM_MESSAGE_LIMIT && <p className="empty-row" data-testid="dot-recent-only">최근 글 {ROOM_MESSAGE_LIMIT}개까지 보입니다.</p>}
             {messages.map((message, index) => {
               const previous = messages[index - 1];
               const newDay = previous === undefined || dayLabel(previous.createdAt) !== dayLabel(message.createdAt);
@@ -350,8 +378,14 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                 </div>
               </article>
             )}
+            {problem !== undefined && <p className="empty-row error" role="status" data-testid="dot-read-problem">새 글을 읽지 못했습니다: {problem}</p>}
           </div>
         </section>
+        {!atBottom && (
+          <button type="button" className="jump-bottom" title="맨 아래로" aria-label="맨 아래로" onClick={toBottom}>
+            <Icon name="chevronDown" />
+          </button>
+        )}
       </div>
       {roomId !== null && !canSend && (
         <div className="dot-consent" data-testid="dot-consent">
@@ -364,7 +398,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
       {roomId !== null && canSend && (
         <div className="composer-area">
           <div className="column">
-            {sendError && <p className="error">{sendError}</p>}
+            {sendError && <p className="error" role="alert">{sendFailure(sendError)}</p>}
             {waitingSince !== null && !liveConnected && (
               <p className="muted" data-testid="dot-waiting">
                 답을 기다리는 중입니다…
@@ -372,6 +406,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
             )}
             <div className="composer">
               <textarea
+                ref={focusInput}
                 value={draft}
                 rows={1}
                 onChange={(event) => setDraft(draftKey, event.target.value)}
