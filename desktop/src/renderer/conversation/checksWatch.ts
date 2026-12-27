@@ -20,6 +20,9 @@ export interface EndedChecks<Place> { cwd: string; root: string; pr: GitPullRequ
 /** 폴더마다 PR 하나를 본다. `Place` 는 알림을 누르면 갈 곳이다. */
 export class ChecksWatch<Place> {
   private readonly watches = new Map<string, Watch<Place>>();
+  /** 폴더마다 받은 답의 수이다. */
+  private readonly answers = new Map<string, number>();
+  private stopped = false;
 
   constructor(
     /** `fresh` 가 false 이면 잠깐 저장해 둔 PR 을 쓴다. 열린 폴더는 화면도 읽으므로 두 번 묻지 않는다. */
@@ -32,12 +35,24 @@ export class ChecksWatch<Place> {
     this.observe(cwd, summary, place);
   }
 
+  /** 화면이 읽지 않는 폴더를 읽는다. 읽는 동안 다른 답이 왔으면 어느 것이 새것인지 알 수 없으므로 다시 읽는다. */
+  async look(cwd: string, place: Place): Promise<void> {
+    for (;;) {
+      const before = this.answers.get(cwd);
+      const summary = await this.read(cwd, true).catch(() => null);
+      if (!summary || this.stopped) return;
+      if (this.answers.get(cwd) === before) return this.observe(cwd, summary, place);
+    }
+  }
+
   stop(): void {
+    this.stopped = true;
     for (const cwd of [...this.watches.keys()]) this.forget(cwd);
   }
 
   private observe(cwd: string, summary: GitBranchSummary, place?: Place): void {
     if (!summary.ok || summary.pullRequestError) return;
+    this.answers.set(cwd, (this.answers.get(cwd) ?? 0) + 1);
     const pr = summary.pullRequest;
     const known = this.watches.get(cwd);
     if (known && known.number !== pr?.number) this.forget(cwd);
