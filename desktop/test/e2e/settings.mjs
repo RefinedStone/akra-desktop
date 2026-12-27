@@ -208,6 +208,20 @@ try {
   const window = await app.browserWindow(page);
   const [fullWidth, fullHeight] = await window.evaluate((own) => own.getSize());
   await window.evaluate((own) => own.setSize(800, 600));
+  // 고르지 않았으면 운영체제를 따른다. 켜진 동안 바뀌어도 따라가고, 고른 뒤에는 따라가지 않는다.
+  const theme = page.getByTestId("settings-theme"), chosen = () => theme.locator('[aria-checked="true"], [aria-pressed="true"]').getAttribute("data-value");
+  const shows = (value) => page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, value, { timeout: 5_000 }).then(() => true, () => false);
+  check("without a choice the theme is the one of the system", (await chosen()) === "system");
+  await page.emulateMedia({ colorScheme: "dark" });
+  check("the app turns dark together with the system", await shows("dark"));
+  await theme.locator('[data-value="light"]').click();
+  check("a choice wins over the system", await shows("light"));
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  check("a choice stays when the system changes", (await page.evaluate(() => new Promise(requestAnimationFrame).then(() => document.documentElement.dataset.theme))) === "light");
+  await theme.locator('[data-value="system"]').click();
+  check("the person can go back to the system", await shows("dark") && (await page.evaluate(() => localStorage.getItem("akra.theme"))) === null);
+  await page.emulateMedia({ colorScheme: null });
   await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
   await page.evaluate(async () => {
     await window.akra.settings.set({ fonts: { ui: 24 } });

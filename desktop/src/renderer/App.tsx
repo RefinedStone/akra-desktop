@@ -70,7 +70,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
@@ -652,6 +652,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(followTheme, []);
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);

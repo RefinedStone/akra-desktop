@@ -36,6 +36,8 @@ export interface ReviewFolder { readonly threadId: string; readonly folder: stri
 
 export interface UiState {
   theme: Theme;
+  /** 사람이 고른 것이다. `system` 이면 `theme` 이 운영체제를 따른다. */
+  themeChoice: ThemeChoice;
   themeRevision: number;
   view: View;
   sidebarOpen: boolean;
@@ -151,15 +153,28 @@ export function accountServiceHost(remoteAgents: boolean, remoteHostKey: string)
 
 const THEME_KEY = "akra.theme";
 
-/** 사용자가 고른 밝기이다. 고른 적이 없으면 운영체제의 설정을 따른다. dot 창도 같은 값을 읽는다. */
-export function chosenTheme(): Theme {
+export type ThemeChoice = Theme | "system";
+
+/** 사용자가 고른 밝기이다. 고른 적이 없으면 운영체제를 따른다. */
+function themeChoice(): ThemeChoice {
   try {
     const stored = window.localStorage.getItem(THEME_KEY);
     if (stored === "dark" || stored === "light") return stored;
   } catch {
     // 저장소를 읽지 못하면 운영체제의 설정을 따른다.
   }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "system";
+}
+
+const themeOf = (choice: ThemeChoice): Theme => choice !== "system" ? choice : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+
+/** 다른 창이 밝기를 바꾸거나 운영체제가 어두워지면 따라간다. 본 창과 dot 창이 함께 쓴다. */
+export function followTheme(): () => void {
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  const follow = () => showTheme(themeChoice());
+  window.addEventListener("storage", follow);
+  dark.addEventListener("change", follow);
+  return () => { window.removeEventListener("storage", follow); dark.removeEventListener("change", follow); };
 }
 
 let discardAllowed = false;
@@ -216,7 +231,8 @@ function askBeforeLeavingPanel(store: StoreApi<UiState>): void {
 
 const restoredRecords = storedDraftRecords();
 export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeavingPanel(store); return ({
-  theme: chosenTheme(),
+  theme: themeOf(themeChoice()),
+  themeChoice: themeChoice(),
   themeRevision: 0,
   view: "home",
   sidebarOpen: true,
@@ -550,13 +566,17 @@ export function toggleTheme(): void {
   setTheme(useUiStore.getState().theme === "dark" ? "light" : "dark");
 }
 
-export function setTheme(theme: Theme): void {
-  const current = useUiStore.getState();
-  if (current.theme === theme) return;
+export function setTheme(choice: ThemeChoice): void {
   try {
-    window.localStorage.setItem(THEME_KEY, theme);
+    if (choice === "system") window.localStorage.removeItem(THEME_KEY);
+    else window.localStorage.setItem(THEME_KEY, choice);
   } catch {
     // 저장하지 못하면 이 창에서만 유지된다.
   }
-  set({ theme, themeRevision: current.themeRevision + 1 });
+  showTheme(choice);
+}
+
+function showTheme(choice: ThemeChoice): void {
+  const current = useUiStore.getState(), theme = themeOf(choice);
+  set({ themeChoice: choice, ...(theme === current.theme ? {} : { theme, themeRevision: current.themeRevision + 1 }) });
 }
