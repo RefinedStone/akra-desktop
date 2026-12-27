@@ -26,6 +26,8 @@ let thread = null;
 /** 있으면 새 대화의 답을 이때까지 미룬다. */
 let startHeld;
 let terminalThreads = null;
+/** Codex 대화와 같은 폴더의 Claude 대화이다. 한 단계에서만 있다. */
+let beside = null;
 let pullRequests = [];
 /** 터미널의 Claude Code 가 연 대화이다. */
 let terminals = [];
@@ -74,7 +76,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.
     if (method === "thread/loaded/list" && host === HOST && terminalThreads) return !terminals ? { error: { code: -32000, message: "fixture" } } : { result: { data: terminals.map(({ threadId }) => threadId), nextCursor: null, akraTerminals: terminals } };
     if (method === "thread/list" && host === HOST && terminalThreads) return { result: { data: terminalThreads, nextCursor: null } };
-    const known = terminalThreads?.find(({ id }) => id === params.threadId);
+    const known = beside?.id === params.threadId ? beside : terminalThreads?.find(({ id }) => id === params.threadId);
     if (known?.id === "claude-terminal-1") return null; // 열리지 않는 대화이다.
     const answerTurns = (turns) => (method === "thread/resume" ? { result: { ...recordedStart, cwd: known.cwd, model: "claude", thread: { ...known, turns } } }
       : { result: { data: turns.reverse().slice(0, params.limit), nextCursor: null, backwardsCursor: null } });
@@ -628,6 +630,34 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await tree.locator('[data-git-path="a.txt"]').waitFor({ state: "detached", timeout: 10_000 });
   check("a Codex conversation shows its own folder again", !(await page.getByTestId("gateway-info").innerText()).includes("other-app"));
+
+  // 같은 폴더의 Claude 대화를 열었다가 Codex 대화로 왔다. 화면은 이 Claude 턴의 끝을 보지 않으므로 PR 을 따로 읽는다.
+  beside = { ...recordedStart.thread, id: "claude-beside", name: "Beside", preview: "Beside", updatedAt: 2_000_000_002, turns: [] };
+  gateway.sendAppServerNotification("thread/started", { thread: beside }, HOST);
+  const sameFolder = section.getByTestId("remote-thread-entry").filter({ hasText: "Beside" });
+  await sameFolder.click();
+  await page.locator('[data-turn-id="turn-0"]').waitFor({ timeout: 10_000 });
+  await page.getByTestId("thread-entry").first().click();
+  await page.locator('[data-turn-id="turn-0"]').waitFor({ state: "detached", timeout: 10_000 });
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.branchReads = [];
+    const read = ipcMain._invokeHandlers.get("akra:git-branch-summary");
+    ipcMain.removeHandler("akra:git-branch-summary");
+    ipcMain.handle("akra:git-branch-summary", (event, ...args) => { globalThis.branchReads.push(args[0]); return read(event, ...args); });
+  });
+  for (const [type, label] of [["active", "진행 중"], ["idle", "읽지 않음"]]) {
+    gateway.sendAppServerNotification("thread/status/changed", { threadId: beside.id, status: type === "active" ? { type, activeFlags: [] } : { type } }, HOST);
+    await sameFolder.getByRole("img", { name: label, exact: true }).waitFor({ timeout: 10_000 });
+  }
+  let branchReads = [];
+  for (let i = 0; i < 50 && branchReads.length === 0; i += 1) {
+    await page.waitForTimeout(100);
+    branchReads = await app.evaluate(() => globalThis.branchReads);
+  }
+  check("the end of a Claude turn behind a Codex conversation of the same folder reads its PR", branchReads.length === 1 && branchReads[0] === beside.cwd);
+  gateway.sendAppServerNotification("thread/archived", { threadId: beside.id }, HOST);
+  await sameFolder.waitFor({ state: "detached", timeout: 10_000 });
+  beside = null;
 
   // Claude 가 뒤에서 일한다. 사이드바와 알림이 Codex 대화와 같이 말한다.
   const background = "claude-terminal-0";

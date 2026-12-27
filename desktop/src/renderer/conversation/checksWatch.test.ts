@@ -61,6 +61,27 @@ it.each(["SUCCESS", "FAILURE"] as const)("drops an answer (%s) that is older tha
   expect(done).toHaveBeenCalledTimes(late === "SUCCESS" ? 1 : 0);
 });
 
+it("reads again when the screen showed the folder during a background read, and nothing after it stopped", async () => {
+  let answer = (_: GitBranchSummary) => {};
+  const slow = () => read.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  slow();
+  const looked = watch.look("/a", "background");
+  watch.show("/a", summary(pr({ number: 8 })), "screen");
+  now = summary(pr({ number: 8 }));
+  answer(summary(null)); // PR 을 열기 전의 답이다.
+  await looked;
+  now = summary(pr({ number: 8, checks: "FAILURE" }));
+  await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS);
+  expect(done.mock.calls).toMatchObject([[{ pr: { number: 8 }, passed: false, place: "background" }]]);
+
+  slow();
+  const late = watch.look("/b", "background");
+  watch.stop();
+  answer(summary(pr()));
+  await late;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("says nothing about checks that never ran here, a merged request, a conflict, another request or a failed read", async () => {
   watch.show("/a", summary(pr({ checks: "SUCCESS" })), "place");
   watch.show("/b", summary(pr({ conflict: true })), "place");

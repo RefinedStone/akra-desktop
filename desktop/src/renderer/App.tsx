@@ -1191,11 +1191,11 @@ export function App() {
     };
     // 턴이 끝나기 전에 떠난 대화의 PR 은 화면이 읽지 않는다. 그 폴더를 한 번 읽어서 CI 를 기다린다.
     const watchChecks = (store: DesktopStore, entry: NavEntry & { threadId: string }) => {
-      const { folders, openThreadId } = store.getState();
+      const { folders, openThreadId, threadVisible } = store.getState();
       const cwd = folders.find((folder) => folder.threads.some((thread) => thread.id === entry.threadId))?.cwd;
-      // 보고 있는 대화의 턴이 끝나면 변경 패널이 읽는다.
-      if (!cwd || (cwd === shownTree.current && openThreadId === entry.threadId)) return;
-      window.akra.gitBranchSummary(cwd, true).then((summary) => checks.current?.show(cwd, summary, { entry, reviewFolder: null }), () => undefined);
+      // 보고 있는 대화의 턴이 끝나면 변경 패널이 읽는다. 저장소마다 열린 대화가 있으므로, 화면에 있는지도 본다.
+      if (!cwd || (threadVisible && cwd === shownTree.current && openThreadId === entry.threadId)) return;
+      void checks.current?.look(cwd, { entry, reviewFolder: null });
     };
     const notifyThreads = (store: DesktopStore, open: (threadId: string) => void, entryOf: (threadId: string) => NavEntry & { threadId: string }) => store.subscribe((state, previous) => {
       for (const event of attentionEvents(previous, state)) {
