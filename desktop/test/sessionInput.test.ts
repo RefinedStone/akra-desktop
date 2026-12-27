@@ -1688,6 +1688,26 @@ describe("a thread that no one has open", () => {
     await sending;
   });
 
+  it("drops a follow read that began before the subscription", async () => {
+    const { session, state, sent, receive, replyTo } = await viewed();
+    const following = session.followOtherWriter();
+    following.catch(() => undefined);
+    await flush();
+    replyTo("thread/read", { thread: thread(9) });
+    await flush();
+    const old = sent.filter((message) => message.method === "thread/turns/list").at(-1);
+    const holding = session.hold();
+    await flush();
+    replyTo("thread/resume", { thread: thread(9, "idle") });
+    await flush();
+    expect(sent.filter((message) => message.method === "thread/turns/list").at(-1)?.id).not.toBe(old?.id);
+    replyTo("thread/turns/list", page([turn("t2"), turn("t1")]));
+    await holding;
+    receive({ jsonrpc: "2.0", id: old?.id, result: page([turn("t2", "inProgress", null), turn("t1")]) }); // 연결 전에 시작한 읽기의 답이 늦게 왔다.
+    await expect(following).rejects.toThrow("대화에 연결했습니다.");
+    expect(state.transcript?.turns.map(({ id, status }) => [id, status])).toEqual([["t1", "completed"], ["t2", "completed"]]);
+  });
+
   it("gives the lock back when the person left while the history was read", async () => {
     const { session, sent, replyTo } = await viewed();
     const holding = session.hold();
