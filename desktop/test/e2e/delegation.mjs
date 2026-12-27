@@ -165,7 +165,11 @@ try {
   await monitor.getByText(/새 위임을 보내지 않습니다|이 실행 환경에서는 위임을 켤 수 없습니다/).waitFor();
   await monitor.getByRole("button", { name: "이미지 작업 보기" }).click();
   await monitor.getByText("release-card").waitFor();
+  await writeFile(join(jobDir, "result.png"), "broken");
   await monitor.getByRole("button", { name: "결과 미리보기" }).click();
+  await monitor.getByRole("alert").filter({ hasText: "보관된 결과를 열 수 없습니다. 작업 기록을 다시 읽으세요." }).waitFor();
+  await writeFile(join(jobDir, "result.png"), pixel);
+  await monitor.getByRole("button", { name: "작업 기록 새로 고침" }).click();
   const preview = monitor.getByRole("img", { name: "release-card 이미지 결과" });
   await preview.waitFor();
   assert.equal(await preview.evaluate(image => image.decode().then(() => image.naturalWidth)), 1);
@@ -223,6 +227,7 @@ try {
     ipcMain.removeHandler("akra:tunnel-observe");
     ipcMain.handle("akra:tunnel-observe", async () => {
       await globalThis.tunnelHeld;
+      await new Promise((resolve) => { setTimeout(resolve, globalThis.tunnelDelay ?? 0); });
       if (globalThis.tunnelState === null) throw new Error("fixture");
       return { install: "ready", managedInstall: "installed", managedControl: true, chatLogin: "off", delegation: "off", checkedAt: new Date().toISOString(), ...globalThis.tunnelState };
     });
@@ -237,8 +242,10 @@ try {
   await verdict("Tunnel 이 꺼져 있습니다. 아래에서 시작하세요.").waitFor();
   await start.click();
   await verdict("Tunnel 이 아직 준비되지 않았습니다.").waitFor();
-  await app.evaluate(() => { globalThis.tunnelState = { connection: "connected", pollAgeSeconds: 4 }; });
-  await verdict("연결되어 있습니다.").waitFor({ timeout: 10_000 });
+  // 한 번 읽는 시간이 다시 읽는 간격보다 길다.
+  await app.evaluate(() => { globalThis.tunnelDelay = 3_500; globalThis.tunnelState = { connection: "connected", pollAgeSeconds: 4 }; });
+  await verdict("연결되어 있습니다.").waitFor({ timeout: 15_000 });
+  await app.evaluate(() => { globalThis.tunnelDelay = 0; });
   await app.evaluate(() => { globalThis.tunnelHeld = new Promise((resolve) => { globalThis.tunnelRelease = resolve; }); });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await monitor.locator("button:disabled", { hasText: "연결 상태 새로 고침" }).waitFor();
