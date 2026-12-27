@@ -33,6 +33,13 @@ export class ReadReceipts {
     return { unread, read };
   }
 
+  /** 사용자가 다시 읽지 않음으로 표시했다. 전에 여기서 본 것으로 치지 않는다. */
+  forget(threadId: string): void {
+    const { [threadId]: seen, ...others } = seenRevisions();
+    if (seen === undefined) return;
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(others)); } catch { /* 다음 목록에서 읽은 것으로 보인다. */ }
+  }
+
   /** 사용자가 여기서 본 대화이다. 다음 목록에서 같은 revision 이면 읽은 것으로 본다. */
   seen(threadId: string, revision: string): void {
     const { [threadId]: _old, ...others } = seenRevisions();

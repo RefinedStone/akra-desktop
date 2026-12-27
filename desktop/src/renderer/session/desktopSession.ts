@@ -1867,10 +1867,12 @@ export class DesktopSession {
 
   private async writeUnread(threadId: string): Promise<void> {
     const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
-    if (!readState || readState.firstUnread !== null) return;
-    const history = this.history?.();
-    if (!history || !(await history.ready())) return;
-    await history.request("thread/readState/update", { threadId, operation: { type: "unread" }, expectedRevision: readState.revision });
+    if (!readState) return;
+    if (readState.firstUnread === null) {
+      const history = this.history?.();
+      if (!history || !(await history.ready())) return;
+      await history.request("thread/readState/update", { threadId, operation: { type: "unread" }, expectedRevision: readState.revision });
+    } else this.receipts.forget(threadId);
     // 다음 목록을 읽기 전에 그쪽에서 읽을 수 있다. 적은 때부터 함께 쓰는 표시이다.
     this.store.shareUnread(threadId);
   }
