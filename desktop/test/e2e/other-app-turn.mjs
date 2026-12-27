@@ -21,6 +21,7 @@ const ask = { type: "userMessage", id: "ask", content: [{ type: "text", text: "�
 const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
 let updatedAt = seconds() - 60;
 let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null, items: [ask, say("one", "파일을 읽습니다", "commentary")] };
+let earlier = [];
 let turnReads = 0;
 let locked = true;
 const serverHome = join(userData, "codex");
@@ -34,7 +35,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       : { result: { thread: { ...listed, id: HELD, name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
     if (method === "thread/fork") return { result: { thread: { ...listed, id: "fork", name: "fork", forkedFromId: HELD, updatedAt, turns: [], status: { type: "idle" } }, cwd: listed.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
     if (method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, name: params.threadId === HELD ? "held" : params.threadId, updatedAt, turns: [] } } };
-    if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
+    if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn, ...earlier], nextCursor: null, backwardsCursor: null } }; }
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, CODEX_HOME: serverHome };
@@ -101,6 +102,15 @@ try {
   updatedAt = seconds() + 1;
   await page.getByTestId("turn-ending").waitFor();
   console.log("PASS a turn that the person stopped there shows as stopped");
+
+  // 짧은 턴은 두 번 읽는 사이에 시작하고 끝난다. 도는 것을 보지 못했어도 변경을 다시 읽는다.
+  await app.evaluate(() => { globalThis.added = 9; });
+  earlier = [turn];
+  turn = { ...turn, id: "quick", status: "completed", startedAt: updatedAt, completedAt: updatedAt + 2, durationMs: 2_000, items: [{ ...ask, id: "ask-2" }, say("quick-done", "이름을 바꿨습니다", "final_answer")] };
+  updatedAt += 2;
+  await page.getByText("이름을 바꿨습니다").waitFor();
+  await added.getByText("+9", { exact: true }).waitFor();
+  console.log("PASS a short turn that nobody saw running also refreshes the changes");
 
   // 턴이 끝났으니 입력창이 있다. 여기까지 보기만 했으므로 그 앱의 잠금을 건드리지 않았다.
   const input = page.getByTestId("composer-input"), card = page.getByTestId("writer-elsewhere-card"), policy = page.getByTestId("next-turn-policy");

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-import { terminalOfOpenThread } from "../session/claudeTerminals";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore } from "../session/desktopStore";
-import { isTurnInProgress } from "../conversation/transcript";
+import { openThreadWorks, useTurnEnds } from "../session/turnInWorktree";
 import { pullRequestDocuments, type ThreadDocumentsState } from "./threadDocuments";
 
 const IDLE: ThreadDocumentsState = { phase: "idle" };
@@ -12,7 +11,7 @@ const IDLE: ThreadDocumentsState = { phase: "idle" };
 export function useClaudeDocuments(shown: boolean, refresh: number, read: (threadId: string) => Promise<unknown>): ThreadDocumentsState {
   const store = remoteHostStore(CLAUDE_HOST);
   const threadId = store((state) => state.connection?.phase === "connected" ? state.openThreadId : null);
-  const working = store((state) => isTurnInProgress(state.transcript) || (terminalOfOpenThread(state) ?? "open") !== "open");
+  const working = store(openThreadWorks), turnEnds = useTurnEnds(store);
   const [state, setState] = useState<ThreadDocumentsState>(IDLE);
   const readAt = useRef(refresh);
   useEffect(() => {
@@ -31,6 +30,6 @@ export function useClaudeDocuments(shown: boolean, refresh: number, read: (threa
       (error: unknown) => current && setState({ phase: "failed", threadId, message: error instanceof Error ? error.message : String(error) }),
     );
     return () => { current = false; };
-  }, [shown, threadId, working, refresh, read]);
+  }, [shown, threadId, turnEnds, refresh, read]);
   return state.phase !== "idle" && state.threadId === threadId ? state : IDLE;
 }
