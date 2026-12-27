@@ -149,7 +149,7 @@ export function isAgentThreadSource(threadSource: string | null | undefined): bo
  * 마지막으로 일한 때이다. 서버의 `updatedAt` 은 대화를 열거나 이름만 바꿔도 지금이 된다 (2026-12-28 실측, codex 0.180.0). 그것으로
  * 놓으면 한 번 열어 본 옛 대화가 맨 위로 온다. `recencyAt` 은 마지막 턴의 시작이고, Codex 앱도 그것으로 놓는다. Claude 에는 없다.
  */
-function lastUsedAt(thread: Thread): number {
+export function lastUsedAt(thread: Thread): number {
   return thread.recencyAt ?? thread.updatedAt;
 }
 
