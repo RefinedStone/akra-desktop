@@ -73,7 +73,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -601,7 +601,7 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
         }}>대화로 돌아가기</button>}
         {review && allowReviewSplit && <button type="button" className="button review-split"
-          onClick={() => useUiStore.setState({ reviewLayout: layout === "split" ? "auto" : "split" })}>
+          onClick={() => chooseReviewBeside(layout !== "split")}>
           {layout === "split" ? "넓게 보기" : "나란히 보기"}
         </button>}
         </Slot>

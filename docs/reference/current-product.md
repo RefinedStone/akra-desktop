@@ -1183,7 +1183,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop side columns: in a window of 1152 px or less, the sidebar hides while the right panel or a side chat takes
   its place, and comes back when that column closes or the window grows. The sidebar button or `Ctrl+B` shows it again,
   and it then stays until the column closes. The right panel leaves 440 px for the conversation first, or half of the
-  body in a smaller window. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
+  body in a smaller window. In such a window the changes panel covers the conversation; "나란히 보기" puts it beside, "넓게 보기"
+  covers again, and the panel opens next time as the person chose last. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
   click restores the first width. The changed width stays after a restart
   (`desktop/src/renderer/design/useResizableWidth.ts`).
 - Dot window (D-19): the side chat's "따로 뜬 창으로 옮기기" moves the chat to a 440 by 680 window that

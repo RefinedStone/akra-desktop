@@ -109,6 +109,28 @@ try {
   await widthIs(".right-panel", 520);
   await page.waitForFunction(() => document.querySelector(".right-panel > [role=separator]").getAttribute("aria-valuenow") === "520");
   console.log("PASS the handle moves from the shown width, and a double click restores the first width");
+
+  // 좁은 창에서 변경 패널은 대화를 덮는다. 나란히 보기를 고르면 다음에 열 때와 다시 켠 뒤에도 나란히 연다.
+  await panel.getByTitle("패널 닫기").click();
+  await resize(1100);
+  const composer = page.getByTestId("composer-input"), reopen = async () => { await panel.getByTitle("패널 닫기").click(); await clickTool(page, "review-toggle"); };
+  await clickTool(page, "review-toggle");
+  await composer.waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "나란히 보기" }).click();
+  await composer.waitFor();
+  await reopen();
+  await composer.waitFor();
+  await page.reload();
+  await page.getByTestId("thread-entry").click();
+  await composer.waitFor();
+  await clickTool(page, "review-toggle");
+  await panel.getByRole("button", { name: "넓게 보기" }).waitFor();
+  await composer.waitFor();
+  await panel.getByRole("button", { name: "넓게 보기" }).click();
+  await composer.waitFor({ state: "hidden" });
+  await reopen();
+  await composer.waitFor({ state: "hidden" });
+  console.log("PASS the changes panel opens beside the conversation or over it, as the person chose last");
 } finally {
   await app?.close();
   await gateway.close();
