@@ -303,6 +303,8 @@ export class DesktopSession {
   private readonly receipts = new ReadReceipts();
   /** 목록을 읽는 동안 턴이 끝난 스레드이다. 그 답의 읽음 기록은 끝나기 전의 것일 수 있다. */
   private readonly endedWhileListing = new Set<string>();
+  /** 스레드마다 마지막으로 물은 실행 상태이다. */
+  private readonly elsewhereAsks = new Map<string, symbol>();
   private connected = false;
   private forkConnectionEpoch = 0;
   private providerVersionScope = "";
@@ -1187,7 +1189,7 @@ export class DesktopSession {
   /** 스레드를 보관한다. 목록에서 빠지고 다른 창에는 `thread/archived` 로 알려진다. */
   async archiveThread(threadId: string): Promise<void> {
     this.assertWritable("thread/archive");
-    if (this.store.getActiveThreadIds().includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
+    if ([...this.store.getActiveThreadIds(), ...this.store.getElsewhereThreadIds()].includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
     await this.client.request("thread/archive", { threadId });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
     this.removeThreadProjection(threadId);
@@ -1451,7 +1453,7 @@ export class DesktopSession {
       // 원격 호스트는 목록을 한 번만 읽는다 (plan 25 §8).
       if (!this.readOnly) {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
-        void this.findRunningElsewhere(threads, generation);
+        void this.findRunningElsewhere(threads);
         void this.addLoadedCliThreads(generation, titleReadRevision, new Set(threads.map(thread => thread.id)));
         void this.readAccountLimits();
         // 앞 접속에서 연 로그인의 결과는 이 접속에 오지 않는다.
@@ -1603,7 +1605,7 @@ export class DesktopSession {
         return !listed || thread.updatedAt > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
       });
       if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
-      await this.findRunningElsewhere(data, generation);
+      await this.findRunningElsewhere(data);
     } catch {
       // 지금 목록은 그대로 보인다. 다음에 돌아올 때 다시 읽는다.
     } finally {
@@ -1615,15 +1617,34 @@ export class DesktopSession {
    * 다른 앱이 지금 돌리는 스레드를 찾는다. 도는 턴은 `updatedAt` 을 계속 바꾼다. 이 접속이 열지 않았고 방금 바뀐 것만 마지막 턴을 묻는다.
    * shortcut: 10분 넘게 아무것도 적지 않는 턴은 끝난 것으로 본다. 그 앱이 죽은 턴이 계속 도는 것으로 보이지 않게 한다.
    */
-  private async findRunningElsewhere(threads: readonly Thread[], generation: number): Promise<void> {
+  private async findRunningElsewhere(threads: readonly Thread[]): Promise<void> {
     const since = Date.now() / 1000 - ELSEWHERE_QUIET_S;
-    const running = new Map<string, boolean>();
-    await Promise.all(threads.map(async ({ id, status, updatedAt }) => {
-      const candidate = updatedAt >= since && status.type === "notLoaded";
-      // 읽지 못한 스레드는 적지 않는다. 전에 알던 것이 그대로 남는다.
-      await (candidate ? this.readLastTurnState(id) : Promise.resolve(undefined)).then((last) => running.set(id, runsElsewhere(last)), () => undefined);
-    }));
-    if (generation === this.listGeneration && this.connected) this.store.syncElsewhere(running);
+    const recent = (thread: Thread) => thread.updatedAt >= since && thread.status.type === "notLoaded";
+    const listed = new Map(threads.map((thread) => [thread.id, thread]));
+    const ids = new Set([...this.store.getElsewhereThreadIds(), ...threads.filter(recent).map(({ id }) => id)]);
+    // 읽지 못한 스레드는 적지 않는다. 전에 알던 것이 그대로 남는다.
+    await Promise.all([...ids].map((id) => this.askElsewhere(id, async () => {
+      const thread = listed.get(id) ?? await this.readUnlisted(id);
+      return thread !== null && recent(thread) && runsElsewhere(await this.readLastTurnState(id));
+    }).catch(() => undefined)));
+  }
+
+  /** 도는 것으로 알던 스레드가 최근 목록에 없다. 다른 앱이 보관했거나 오래된 것이다. 서버가 모르는 스레드이면 null 이다. */
+  private async readUnlisted(threadId: string): Promise<Thread | null> {
+    try {
+      return (await this.client.requestBounded<ThreadReadResponse>("thread/read", { threadId, includeTurns: false }, RECENT_READ_TIMEOUT_MS)).thread;
+    } catch (error) {
+      if (error instanceof JsonRpcError) return null;
+      throw error;
+    }
+  }
+
+  /** 한 스레드의 답만 바로 적는다. 목록과 화면의 따라 읽기가 함께 묻는다. 나중에 물은 것이 있으면 앞의 답은 버린다. */
+  private async askElsewhere(threadId: string, ask: () => Promise<boolean>): Promise<void> {
+    const generation = this.listGeneration, asked = Symbol();
+    this.elsewhereAsks.set(threadId, asked);
+    const running = await ask();
+    if (generation === this.listGeneration && this.connected && this.elsewhereAsks.get(threadId) === asked) this.store.setElsewhere(threadId, running);
   }
 
   private async readLastTurnState(threadId: string): Promise<ProtocolTurn | undefined> {
@@ -2027,10 +2048,12 @@ export class DesktopSession {
     const read = this.followed;
     if (read?.threadId === threadId && read.updatedAt === updatedAt && read.at > updatedAt + 1) return;
     const at = Date.now() / 1000;
-    await this.readNewTurns();
-    if (this.conversationGeneration !== generation) return;
-    this.followed = { threadId, updatedAt, at };
-    this.store.syncElsewhere(new Map([[threadId, runsElsewhere(this.store.getTranscript()?.turns.at(-1))]]));
+    await this.askElsewhere(threadId, async () => {
+      await this.readNewTurns();
+      if (this.conversationGeneration !== generation) throw new Error("다른 대화로 옮겼습니다.");
+      this.followed = { threadId, updatedAt, at };
+      return runsElsewhere(this.store.getTranscript()?.turns.at(-1));
+    });
   }
 
   /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */

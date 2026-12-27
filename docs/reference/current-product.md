@@ -1773,7 +1773,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   The same read asks for the last turn of each listed thread that this app-server has not loaded and that changed in the last 10
   minutes. A turn that runs there marks the thread as running ("다른 앱에서 작업 중"), blocks its archive, and blocks checkout, reset,
   and pull in its worktree like a turn of Desktop. The mark can be up to a minute late. A turn that writes nothing for 10 minutes
-  loses the mark.
+  loses the mark. A marked thread that left the list is read on its own.
   Unread marks follow the durable read state of Codex (`readStates` of `thread/list`), which the Codex app shares: an answer that
   nobody read is unread here too, also after a restart, and reading it there removes the mark here. Desktop does not write that
   state, because the request is experimental; a thread that the user read here stays unread in the Codex app. Desktop remembers the

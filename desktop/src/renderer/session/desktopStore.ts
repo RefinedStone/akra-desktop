@@ -267,8 +267,8 @@ export interface DesktopState {
   markThreadUnread(threadId: string): void;
   /** Codex 가 저장한 읽음 기록을 표시에 옮긴다. 화면에 있는 대화는 표시하지 않는다. */
   syncUnread(unread: readonly string[], read: readonly string[]): void;
-  /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. 말하지 않은 스레드는 그대로 둔다. */
-  syncElsewhere(running: ReadonlyMap<string, boolean>): void;
+  /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. */
+  setElsewhere(threadId: string, running: boolean): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
@@ -386,10 +386,9 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
       receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added] };
   }),
-  syncElsewhere: (running) => set((state) => {
-    const ids = [...state.elsewhereThreadIds.filter((id) => running.get(id) !== false),
-      ...[...running].flatMap(([id, runs]) => runs && !state.elsewhereThreadIds.includes(id) ? [id] : [])];
-    return ids.length === state.elsewhereThreadIds.length && ids.every((id, index) => id === state.elsewhereThreadIds[index]) ? {} : { elsewhereThreadIds: ids };
+  setElsewhere: (threadId, running) => set((state) => {
+    if (state.elsewhereThreadIds.includes(threadId) === running) return {};
+    return { elsewhereThreadIds: running ? [...state.elsewhereThreadIds, threadId] : state.elsewhereThreadIds.filter((id) => id !== threadId) };
   }),
   readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
@@ -508,7 +507,7 @@ export type SessionStore = Pick<
   | "setSessionError"
   | "setThreadActive"
   | "syncUnread"
-  | "syncElsewhere"
+  | "setElsewhere"
   | "setActiveThreads"
   | "setThreadFailed"
   | "updateQuestions"
@@ -533,6 +532,7 @@ export type SessionStore = Pick<
   getOpenThreadId(): string | null;
   getWorkspaceThread(threadId: string): WorkspaceThread | undefined;
   getActiveThreadIds(): readonly string[];
+  getElsewhereThreadIds(): readonly string[];
   getTranscript(): Transcript | null;
   getKernel(): KernelView;
   /** 사용자에게 짧게 알린다. 시험용 저장소는 생략할 수 있다. */
@@ -549,7 +549,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,
     syncUnread: state.syncUnread,
-    syncElsewhere: state.syncElsewhere,
+    setElsewhere: state.setElsewhere,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
     updateQuestions: state.updateQuestions,
@@ -574,6 +574,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     getOpenThreadId: () => store.getState().openThreadId,
     getWorkspaceThread: (threadId) => store.getState().folders.flatMap(folder => folder.threads).find(thread => thread.id === threadId),
     getActiveThreadIds: () => store.getState().activeThreadIds,
+    getElsewhereThreadIds: () => store.getState().elsewhereThreadIds,
     getTranscript: () => store.getState().transcript,
   };
 }
