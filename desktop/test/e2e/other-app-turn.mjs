@@ -46,8 +46,12 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
   // 진짜 Codex 앱을 열지 않는다. 앱이 있는지는 화면이 뜰 때 한 번 묻는다.
-  await app.evaluate(({ app: main, shell }) => {
+  await app.evaluate(({ app: main, ipcMain, shell }) => {
     globalThis.opened = [];
+    // 그 턴이 파일을 바꾼다. 화면은 턴이 끝난 뒤에 다시 읽어야 안다.
+    globalThis.added = 1;
+    ipcMain.removeHandler("akra:git-status");
+    ipcMain.handle("akra:git-status", () => ({ ok: true, branch: "feat/deploy", truncated: false, files: [{ path: "deploy.sh", originalPath: null, status: " M", untracked: false, directory: false, added: globalThis.added, removed: 0 }] }));
     main.getApplicationNameForProtocol = (url) => (url === "codex://" ? "Codex" : "");
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
   });
@@ -81,11 +85,15 @@ try {
   await page.getByText("시험을 돌립니다").waitFor();
   assert.equal(await page.getByTestId("turn-ending").count(), 0);
 
+  const added = page.locator(".counts .count-add");
+  await added.getByText("+1", { exact: true }).waitFor();
+  await app.evaluate(() => { globalThis.added = 7; });
   turn = { ...turn, status: "completed", completedAt: seconds(), durationMs: 61_000, items: [...turn.items, say("done", "두 곳을 고쳤습니다", "final_answer")] };
   updatedAt = seconds();
   await page.getByText("두 곳을 고쳤습니다").waitFor();
   assert.equal(await status(), "completed");
   await running.waitFor({ state: "detached" });
+  await added.getByText("+7", { exact: true }).waitFor();
   console.log("PASS a turn of another app shows as running and is followed to its end");
 
   // 그 앱에서 사람이 멈춘 턴에는 걸린 시간이 있다.

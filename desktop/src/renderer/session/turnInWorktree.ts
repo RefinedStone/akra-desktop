@@ -1,7 +1,12 @@
-import { isTurnInProgress } from "../conversation/transcript";
+import { isTurnInProgress, runsElsewhere } from "../conversation/transcript";
 import { type GitWorktree, threadIdsInWorktreeOf } from "../git/gitGraph";
+import { terminalOfOpenThread } from "./claudeTerminals";
 import { CLAUDE_HOST } from "./desktopSession";
 import { type DesktopState, remoteHostStore, useDesktopStore } from "./desktopStore";
+
+/** 열린 대화에서 턴이 돈다. 다른 Codex 앱이나 터미널의 Claude 가 돌리는 턴은 기록에 `inProgress` 로 오지 않는다. */
+export const openThreadWorks = (state: DesktopState): boolean => isTurnInProgress(state.transcript)
+  || (state.writerElsewhere && runsElsewhere(state.transcript?.turns.at(-1))) || (terminalOfOpenThread(state) ?? "open") !== "open";
 
 type Worktrees = readonly Pick<GitWorktree, "path">[] | null;
 
