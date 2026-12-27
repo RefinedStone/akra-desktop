@@ -1189,12 +1189,24 @@ export function App() {
         if (kind === "finished") store.setState({ showAnswer: true });
       }, `akra:${kind}:${threadId}`);
     };
-    const notifyThreads = (store: DesktopStore, open: (threadId: string) => void) => store.subscribe((state, previous) => {
-      for (const event of attentionEvents(previous, state)) notify(store, open, event, ATTENTION_TEXT[event.kind]);
+    // 턴이 끝나기 전에 떠난 대화의 PR 은 화면이 읽지 않는다. 그 폴더를 한 번 읽어서 CI 를 기다린다.
+    const watchChecks = (store: DesktopStore, entry: NavEntry & { threadId: string }) => {
+      const { folders, openThreadId } = store.getState();
+      const cwd = folders.find((folder) => folder.threads.some((thread) => thread.id === entry.threadId))?.cwd;
+      // 보고 있는 대화의 턴이 끝나면 변경 패널이 읽는다.
+      if (!cwd || (cwd === shownTree.current && openThreadId === entry.threadId)) return;
+      window.akra.gitBranchSummary(cwd, true).then((summary) => checks.current?.show(cwd, summary, { entry, reviewFolder: null }), () => undefined);
+    };
+    const notifyThreads = (store: DesktopStore, open: (threadId: string) => void, entryOf: (threadId: string) => NavEntry & { threadId: string }) => store.subscribe((state, previous) => {
+      for (const event of attentionEvents(previous, state)) {
+        notify(store, open, event, ATTENTION_TEXT[event.kind]);
+        if (event.kind === "finished" || event.kind === "failed") watchChecks(store, entryOf(event.threadId));
+      }
     });
     const claude = remoteHostStore(CLAUDE_HOST);
     const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);
-    const stops = [notifyThreads(useDesktopStore, openThread), notifyThreads(claude, openClaude),
+    const stops = [notifyThreads(useDesktopStore, openThread, (threadId) => ({ view: "thread", threadId })),
+      notifyThreads(claude, openClaude, (threadId) => ({ view: "remote", host: CLAUDE_HOST, threadId })),
       claude.subscribe(({ terminals }, before) => { if (terminals !== before.terminals) forgetEnded(terminals); })];
     if (claudeConnected) stops.push(watchClaudeTerminals(claude, () => remoteSessions.current.get(CLAUDE_HOST),
       (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
