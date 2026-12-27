@@ -2141,9 +2141,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
-  The panel also counts the new commits of the base branch, as `origin` was last fetched. It tries the merge in memory (`git merge-tree`, Git 2.38 or
-  later) and names the files that would conflict, before a PR exists. The folder, the index, and the branches do not change. It does not try the merge
-  when Git has a merge program configured. "충돌 고치기를 초안에 넣기" writes the request in the draft.
+  The panel also counts the new commits of the base branch, as `origin` was last fetched. It tries the merge (`git merge-tree`, Git 2.38 or
+  later) and names the files that would conflict, before a PR exists. The result goes to a temporary folder, so the repository does not change. It does
+  not try the merge when Git has a merge program configured. "충돌 고치기를 초안에 넣기" writes the request in the draft.
   When a push, a fetch, or a PR creation fails, the reason stays below the button until the next try or the next commit. It includes what a `pre-push`
   hook printed (the last 8,000 characters). "오류 고치기를 초안에 넣기" puts the reason of a failed commit, push, or PR creation in the draft of the open conversation and sends nothing.
   The form of a new PR starts with the subject of the oldest commit and the pull request template of the base branch (`.github/`, the top folder, or `docs/`).

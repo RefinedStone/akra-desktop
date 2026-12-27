@@ -532,7 +532,7 @@ export type GitBranchSummary =
       /** 커밋을 비교한 기준이다 (예: `origin/main`). 찾지 못했으면 null 이고 커밋 목록은 비어 있다. */
       base: string | null;
       /** 마지막으로 가져온 기준 브랜치에 있고 이 브랜치에 없는 커밋이다. 없으면 빠진다. */
-      behind?: { count: number; /** 합치면 충돌할 파일이다. 합쳐 보지 못했으면 비어 있다. */ conflicts: string[] };
+      behind?: { count: number; /** 합치면 충돌할 때 있다. 폴더 이름이 엇갈린 충돌에는 파일이 없다. */ conflicts?: string[] };
       /** 최근 것부터이다. */
       commits: GitCommit[];
       truncated: boolean;
