@@ -1404,11 +1404,16 @@ export function App() {
   useEffect(() => view === "thread" && writerElsewhere
     ? keepReading(async () => { if (!document.hidden) await session.current?.followOtherWriter(); })
     : undefined, [view, writerElsewhere, openThreadId]);
-  // 화면에 있는 대화의 마지막 결과를 보았다. 다시 켜거나 목록을 다시 읽어도 읽지 않음으로 돌아가지 않게 적는다.
+  // 화면에 있는 대화의 마지막 결과를 보았다. 다시 켜거나 목록을 다시 읽어도 읽지 않음으로 돌아가지 않게 적는다. 창이 뒤에 있는
+  // 동안 나온 결과는 창으로 돌아온 때에 본 것이다.
   const seenTurn = useDesktopStore((state) => state.threadVisible ? state.transcript?.turns.at(-1)?.id : undefined);
   const seenStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status);
   useEffect(() => {
-    if (openThreadId && seenTurn && seenStatus && seenStatus !== "inProgress") void session.current?.markSeen(openThreadId, { id: seenTurn, status: seenStatus }).catch(() => undefined);
+    if (!openThreadId || !seenTurn || !seenStatus || seenStatus === "inProgress") return;
+    const see = () => void session.current?.markSeen(openThreadId, { id: seenTurn, status: seenStatus }).catch(() => undefined);
+    if (document.hasFocus()) { see(); return; }
+    window.addEventListener("focus", see, { once: true });
+    return () => window.removeEventListener("focus", see);
   }, [openThreadId, seenTurn, seenStatus]);
 
   /** 열린 대화에 입력창이 있다. */

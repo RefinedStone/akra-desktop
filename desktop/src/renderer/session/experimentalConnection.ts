@@ -1,5 +1,5 @@
-// 실험 API 를 켠 둘째 Gateway 접속이다. 창의 접속은 안정 API 를 유지한다 (plan 17 D-16). 실험 API 에만 있는 두 가지에 쓴다:
-// 대화 내용 찾기(`thread/search`, plan 26 N2)와 그림 없이 기록 읽기(`turnPages.ts`). 턴은 보내지 않는다.
+// 실험 API 를 켠 둘째 Gateway 접속이다. 창의 접속은 안정 API 를 유지한다 (plan 17 D-16). 실험 API 에만 있는 것에 쓴다:
+// 대화 내용 찾기(`thread/search`, plan 26 N2), 그림 없이 기록 읽기(`turnPages.ts`), 읽은 대화 적기(`markSeen`). 턴은 보내지 않는다.
 import type { RemoteHostBridge } from "../../shared/bridge";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { JsonRpcClient, NO_RESPONSE } from "../rpc/jsonRpcClient";
