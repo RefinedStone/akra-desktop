@@ -278,6 +278,8 @@ export interface DesktopState {
   markThreadUnread(threadId: string): void;
   /** Codex 가 저장한 읽음 기록을 표시에 옮긴다. 화면에 있는 대화는 표시하지 않는다. */
   syncUnread(unread: readonly string[], read: readonly string[]): void;
+  /** 사람이 붙인 표시를 Codex 에 적었다. 그 사이에 지운 표시는 되살리지 않는다. */
+  shareUnread(threadId: string): void;
   /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. */
   setElsewhere(threadId: string, running: boolean): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
@@ -402,6 +404,8 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
       receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added, ...shared] };
   }),
+  shareUnread: (threadId) => set((state) => state.unreadThreadIds.includes(threadId) && !state.receiptUnreadIds.includes(threadId)
+    ? { receiptUnreadIds: [...state.receiptUnreadIds, threadId] } : {}),
   setElsewhere: (threadId, running) => set((state) => {
     if (state.elsewhereThreadIds.includes(threadId) === running) return {};
     return { elsewhereThreadIds: running ? [...state.elsewhereThreadIds, threadId] : state.elsewhereThreadIds.filter((id) => id !== threadId) };
@@ -525,6 +529,7 @@ export type SessionStore = Pick<
   | "setSessionError"
   | "setThreadActive"
   | "syncUnread"
+  | "shareUnread"
   | "setElsewhere"
   | "setActiveThreads"
   | "setThreadFailed"
@@ -569,6 +574,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,
     syncUnread: state.syncUnread,
+    shareUnread: state.shareUnread,
     setElsewhere: state.setElsewhere,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
