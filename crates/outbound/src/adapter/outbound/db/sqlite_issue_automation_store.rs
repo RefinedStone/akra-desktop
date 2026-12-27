@@ -57,6 +57,7 @@ mod execution_answers;
 mod feedback;
 mod intervention;
 mod private_store;
+pub(super) use private_store::DATABASE_NAME;
 mod quota;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
