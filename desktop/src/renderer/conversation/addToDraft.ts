@@ -8,11 +8,12 @@ import { changeImages, useImageDrafts } from "./imageAttachments";
 import { threadDraftKey } from "./threadDraftKey";
 
 /**
- * 입력창으로 간다. 좁은 창에서는 변경 패널이 대화를 덮는다. 그때는 나란히 놓아서 붙인 글이 보이게 한다. 대화를 보려고 숨긴 패널은
+ * 입력창으로 간다. 최대화한 패널은 대화를 가리므로 되돌린다. 좁은 창에서는 변경 패널이 대화를 덮는다. 그때는 나란히 놓아서 붙인 글이 보이게 한다. 대화를 보려고 숨긴 패널은
  * 다시 열지 않는다. `isCurrent` 는 다음 프레임에도 같은 대화를 보는지 답한다.
  */
 export function focusComposer(isCurrent: () => boolean = () => true): void {
   const { panel, reviewLayout } = useUiStore.getState();
+  useUiStore.setState({ panelMaximized: false });
   if (panel === "review" && reviewLayout === "auto") useUiStore.setState({ reviewLayout: "split" });
   requestAnimationFrame(() => {
     if (isCurrent()) document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.focus();

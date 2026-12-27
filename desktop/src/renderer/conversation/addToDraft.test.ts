@@ -13,9 +13,9 @@ describe("going to the composer", () => {
     const { useUiStore } = await import("../session/uiStore");
     const { focusComposer } = await import("./addToDraft");
     for (const [panel, before, after] of [["review", "auto", "split"], ["review", "conversation", "conversation"], ["graph", "auto", "auto"]] as const) {
-      useUiStore.setState({ panel, reviewLayout: before });
+      useUiStore.setState({ panel, reviewLayout: before, panelMaximized: true });
       focusComposer();
-      expect(useUiStore.getState().reviewLayout).toBe(after);
+      expect(useUiStore.getState()).toMatchObject({ reviewLayout: after, panelMaximized: false });
     }
     expect(focus).toHaveBeenCalledTimes(3);
     focusComposer(() => false);
