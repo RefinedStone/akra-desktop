@@ -15,6 +15,7 @@ import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
 import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
+import type { ThreadImageRef } from "../session/turnPages";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { openReview, useUiStore } from "../session/uiStore";
@@ -44,6 +45,7 @@ import { SeenPictures } from "./SeenPictures";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
+import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
 import { CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
@@ -666,6 +668,8 @@ interface ConversationViewProps {
   onFork?(from?: ForkFrom): void;
   /** 하위 작업의 마지막 턴을 읽는다. 읽을 수 없는 대화(원격)에는 주지 않는다. */
   onReadAgent?: ReadLastTurn | undefined;
+  /** 기록에서 번호만 받은 그림을 읽는다. */
+  onReadImage?(threadId: string, image: ThreadImageRef): Promise<string>;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
   /** 답의 파일 링크와 그림을 다룬다. 파일이 이 PC 에 없는 대화(원격)에는 주지 않는다. */
@@ -687,12 +691,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onReadAgent={onReadAgent} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -738,7 +742,8 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+  const readImage = useMemo(() => onReadImage && ((image: ThreadImageRef) => onReadImage(threadId, image)), [onReadImage, threadId]);
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -1284,6 +1289,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           <AgentAnswerContext.Provider value={answerChannel}>
           <AnswerFilesContext.Provider value={localFiles}>
           <ReadAgentContext.Provider value={onReadAgent}>
+          <ReadImageContext.Provider value={readImage}>
           <div className="turn-list" style={{ height: totalSize }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -1295,6 +1301,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               ) : null;
             })}
           </div>
+          </ReadImageContext.Provider>
           </ReadAgentContext.Provider>
           </AnswerFilesContext.Provider>
           </AgentAnswerContext.Provider>

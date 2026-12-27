@@ -986,6 +986,10 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   max-height: 160px;
 }
 
+.picture-waiting .picture img {
+  background: var(--bg-sunken);
+}
+
 .turn-pictures {
   display: flex;
   flex-wrap: wrap;
