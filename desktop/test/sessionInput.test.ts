@@ -1374,6 +1374,72 @@ describe("a thread whose writer lock another Codex process holds", () => {
     await flush();
     expect(sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
   });
+
+  it("follows a locked thread without touching another one, and keeps its text when a read fails", async () => {
+    const { session, sent, state, receive, replyTo, emitState } = harness();
+    emitState("connected");
+    const page = (...ids: string[]) => ({ data: ids.map((id) => turn(id)), nextCursor: null, backwardsCursor: null });
+    const shown = () => state.transcript?.turns.map((item) => item.id);
+    const asked = (method: string) => sent.filter((message) => message.method === method).length;
+    const refuse = (method: string, message: string) => receive({ jsonrpc: "2.0", id: lastId(sent, method), error: { code: -32603, message } });
+    const openLocked = async () => {
+      const opened = session.openThread("locked");
+      await flush();
+      refuse("thread/resume", "thread locked already has an active writer");
+      await flush();
+      replyTo("thread/read", { thread: { ...thread("locked"), updatedAt: 1 } });
+      await flush();
+      replyTo("thread/turns/list", page("t1"));
+      await opened;
+    };
+    await openLocked();
+
+    // 그 대화를 묻는 동안 다른 대화를 열었다. 늦은 답은 새 대화의 기록을 읽게 하지 않는다.
+    const late = session.followOtherWriter();
+    await flush();
+    const lateId = lastId(sent, "thread/read");
+    const other = session.openThread("other");
+    await flush();
+    replyTo("thread/resume", { thread: thread("other") });
+    await flush();
+    replyTo("thread/turns/list", page("o1"));
+    await other;
+    const lists = asked("thread/turns/list");
+    receive({ jsonrpc: "2.0", id: lateId, result: { thread: { ...thread("locked"), updatedAt: 9 } } });
+    await late;
+    expect(asked("thread/turns/list")).toBe(lists);
+    expect(shown()).toEqual(["o1"]);
+
+    // 턴이 여러 개 지나갔고 최근 쪽을 한 번 읽지 못했다. 글은 남고, 다음에 다시 읽는다.
+    await openLocked();
+    const follow = async (updatedAt: number) => {
+      const read = session.followOtherWriter();
+      await flush();
+      replyTo("thread/read", { thread: { ...thread("locked"), updatedAt } });
+      await flush();
+      return read;
+    };
+    const failed = follow(9);
+    await flush();
+    await flush();
+    replyTo("thread/turns/list", page("t5", "t4"));
+    await flush();
+    refuse("thread/turns/list", "history is busy");
+    await expect(failed).rejects.toThrow("history is busy");
+    expect(shown()).toEqual(["t1"]);
+    const again = follow(9);
+    await flush();
+    await flush();
+    replyTo("thread/turns/list", page("t5", "t4"));
+    await flush();
+    replyTo("thread/turns/list", page("t5", "t4", "t3", "t2", "t1"));
+    await again;
+    expect(shown()).toEqual(["t1", "t2", "t3", "t4", "t5"]);
+    const done = asked("thread/turns/list");
+    await follow(9);
+    expect(asked("thread/turns/list")).toBe(done); // 바뀐 것이 없다.
+    expect(asked("thread/resume")).toBe(3);
+  });
 });
 
 describe("status changes while listing threads", () => {
