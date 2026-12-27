@@ -66,10 +66,6 @@ function ViewedImage({ path }: { path: string }) {
   return local && <div className="step-image"><AnswerImage folder={local.folder} files={local.files} path={path} alt={path.split(/[\\/]/).at(-1) ?? path}>{null}</AnswerImage></div>;
 }
 
-/** 상자에 모두 보이는 줄의 수이다. app.css 의 `.step-output` 과 `.step-command` 의 높이에서 나온다. */
-const OUTPUT_LINES = 11;
-const COMMAND_LINES = 4;
-
 /** 단계의 명령, 코드, 출력이다. 길면 상자 안에서 스크롤하고, 단추로 상자를 글의 길이만큼 키운다.
  * `atEnd` 이면 끝을 보인다. 실패했거나 진행 중인 명령의 오류와 새 줄은 대개 끝에 있다.
  * 진행 중에 펼쳤으면 성공으로 끝나도 마지막 줄까지 따라간다. 사람이 위로 올리면 따라가지 않는다. */
@@ -78,7 +74,19 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
   const follow = useRef(true);
   const [openedAtEnd] = useState(atEnd);
   const [whole, setWhole] = useState(false);
+  /** 글이 상자보다 길다. 긴 줄은 접혀서 여러 줄이 되므로 줄의 수로는 모른다. */
+  const [long, setLong] = useState(false);
   const lines = text.split("\n").length;
+  useLayoutEffect(() => {
+    const pre = box.current;
+    if (!pre || whole) return;
+    const measure = () => setLong(pre.scrollHeight > pre.clientHeight);
+    measure();
+    // 패널을 열어 상자가 좁아지면 줄이 더 접힌다.
+    const observer = new ResizeObserver(measure);
+    observer.observe(pre);
+    return () => observer.disconnect();
+  }, [text, whole]);
   useLayoutEffect(() => {
     if ((atEnd || openedAtEnd) && follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [text, atEnd, openedAtEnd, whole]);
@@ -87,7 +95,7 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
       onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
         follow.current = scrollHeight - scrollTop - clientHeight < 8;
       }}>{command && <><span className="prompt">$</span>{" "}</>}{text}</pre>
-    {lines > (command ? COMMAND_LINES : OUTPUT_LINES) && <button type="button" className="ghost step-more" aria-expanded={whole} data-testid="step-more" onClick={() => {
+    {(long || whole) && <button type="button" className="ghost step-more" aria-expanded={whole} data-testid="step-more" onClick={() => {
       const pre = box.current!, above = pre.scrollTop;
       flushSync(() => setWhole(!whole));
       // 접으면 이 단추가 위로 간다. 상자의 앞이 화면 밖이면 그리로 간다.
@@ -98,7 +106,7 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
         pre.closest(".conversation")!.scrollTop += above;
       });
       measured.observe(pre);
-    }}>{whole ? "접기" : `모두 보기 · ${lines.toLocaleString()}줄`}</button>}
+    }}>{whole ? "접기" : `모두 보기 · ${lines > 1 ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>}
   </>;
 }
 
