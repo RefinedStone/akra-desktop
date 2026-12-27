@@ -78,8 +78,11 @@ try {
   await shown.click({ button: "right" });
   assert.equal(await page.getByRole("menuitem", { name: "코드 복사" }).count(), 0);
   await page.keyboard.press("Escape");
-  assert.equal((await shown.evaluate((element) => { getSelection().selectAllChildren(element); return getSelection().toString(); })).trim().slice(0, 2), "@'", "a selection leaves the prompt sign out");
+  assert.equal((await shown.evaluate((element) => { getSelection().selectAllChildren(element); return getSelection().toString(); })).trim().replaceAll("\r", ""), script.replaceAll("\r", ""), "a selection leaves the prompt sign out");
   await page.evaluate(() => getSelection().removeAllRanges());
+  // 셸까지 전체 명령에서는 그 글을 준다.
+  await command.getByTestId("full-command").locator("summary").click();
+  assert.equal(await copy(command.getByTestId("full-command").locator("pre"), "명령 복사"), "pwsh");
   await line.click();
   console.log("PASS a command is copied without the prompt sign");
 
