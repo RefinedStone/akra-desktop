@@ -85,6 +85,25 @@ export function parsePullRequest(output: string): GitPullRequest | null {
   };
 }
 
+const OPEN_COMMENTS_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: OPEN, last: 5) { nodes { number reviewThreads(last: 100) { nodes { isResolved } } } }
+  }
+}`;
+
+/** 브랜치의 열린 PR 마다 해결하지 않은 의견의 수이다. `gh pr list` 는 이것을 주지 않는다. 읽지 못해도 PR 은 보인다. */
+async function readOpenComments(repository: string, branch: string, run: GhRunner): Promise<ReadonlyMap<number, number>> {
+  const [owner, name] = repository.split("/");
+  try {
+    const answer = JSON.parse(await run(["api", "graphql", "-f", `query=${OPEN_COMMENTS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `branch=${branch}`])) as {
+      data: { repository: { pullRequests: { nodes: Array<{ number: number; reviewThreads: { nodes: Array<{ isResolved: boolean }> } }> } } };
+    };
+    return new Map(answer.data.repository.pullRequests.nodes.map((pull) => [pull.number, pull.reviewThreads.nodes.filter((thread) => !thread.isResolved).length]));
+  } catch {
+    return new Map();
+  }
+}
+
 const pullRequestCache = new Map<string, { at: number; read: number; pullRequest: GitPullRequest | null }>();
 /** 읽기를 시작한 차례이다. 먼저 시작해서 늦게 끝난 답과, 저장한 것을 지우기 전에 시작한 답은 저장하지 않는다. */
 let pullRequestReads = 0;
@@ -108,7 +127,13 @@ async function readPullRequest(repository: string, branch: string, fresh: boolea
     return cached.pullRequest;
   }
   const read = ++pullRequestReads;
-  const pullRequest = parsePullRequest(await run(["pr", "list", "--repo", repository, `--head=${branch}`, "--state", "all", "--limit", "5", "--json", PULL_REQUEST_FIELDS]));
+  // 나란히 물어서 PR 이 늦게 보이지 않게 한다.
+  const [listed, comments] = await Promise.all([
+    run(["pr", "list", "--repo", repository, `--head=${branch}`, "--state", "all", "--limit", "5", "--json", PULL_REQUEST_FIELDS]),
+    readOpenComments(repository, branch, run),
+  ]);
+  const found = parsePullRequest(listed), openComments = found?.state === "OPEN" ? comments.get(found.number) : 0;
+  const pullRequest = found && openComments ? { ...found, openComments } : found;
   if (read > Math.max(clearedReads, pullRequestCache.get(key)?.read ?? 0)) pullRequestCache.set(key, { at: Date.now(), read, pullRequest });
   return pullRequest;
 }

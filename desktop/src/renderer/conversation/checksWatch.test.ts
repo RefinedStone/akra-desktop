@@ -28,7 +28,7 @@ it("tells once that the checks failed, with the place that showed them last", as
   expect(done).not.toHaveBeenCalled();
   now = summary(pr({ checks: "FAILURE" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS * 5);
-  expect(done.mock.calls).toEqual([[{ cwd: "/a", root: "/a", number: 7, passed: false, place: "second" }]]);
+  expect(done.mock.calls).toMatchObject([[{ cwd: "/a", root: "/a", pr: { number: 7 }, passed: false, place: "second" }]]);
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -42,7 +42,7 @@ it("reads once more before it tells that the checks passed", async () => {
   expect(done).not.toHaveBeenCalled();
   now = summary(pr({ checks: "SUCCESS" }));
   await vi.advanceTimersByTimeAsync(CHECKS_RECHECK_MS + CHECKS_CONFIRM_MS);
-  expect(done.mock.calls).toEqual([[{ cwd: "/a", root: "/", number: 7, passed: true, place: "place" }]]);
+  expect(done.mock.calls).toMatchObject([[{ cwd: "/a", root: "/", pr: { number: 7 }, passed: true, place: "place" }]]);
   expect(read.mock.calls.at(-1)).toEqual(["/a", true]);
 });
 

@@ -2,7 +2,7 @@ import { isConflictStatus } from "../../shared/gitChange";
 import { canCreatePullRequest, canPush } from "./branchPublish";
 import type { WorkingTree } from "./WorkingTreePanel";
 
-const LABELS = { review: "검토", branch: "브랜치", commit: "커밋", push: "push", pr: "PR", checks: "CI", merge: "병합" } as const;
+const LABELS = { review: "검토", branch: "브랜치", commit: "커밋", push: "push", pr: "PR", comments: "의견", checks: "CI", merge: "병합" } as const;
 type DeliveryStepId = keyof typeof LABELS;
 type Step = { readonly id: DeliveryStepId; readonly label: string; readonly state: "done" | "active" | "blocked" | "todo" };
 
@@ -32,16 +32,19 @@ export function deliveryProgress(tree: WorkingTree) {
   // 다른 곳에서 올린 커밋을 먼저 받아야 그 위에서 고친다. 버린 커밋이 섞였으면 받기 단추가 없다.
   const ahead = summary?.remoteAhead;
   const receiveFirst = conflict && !sameHead && !!ahead && (ahead.kind === "unfetched" || ahead.dropped === 0);
+  // CI 를 기다리는 동안에도 할 수 있는 일이다. 모두 해결하면 단계가 사라진다.
+  const openComments = pr?.state === "OPEN" ? pr.openComments : 0;
   const done: Record<DeliveryStepId, boolean> = {
     review: !truncated && reviewed === count,
     branch: !needsBranch,
     commit: !dirty,
     push: merged || pushed,
     pr: Boolean(pr),
+    comments: !openComments,
     checks: merged || checks === "SUCCESS",
     merge: merged,
   };
-  const ids = (Object.keys(LABELS) as DeliveryStepId[]).filter(id => id === "branch" ? needsBranch : id !== "checks" || !(sameHead && pr?.withoutChecks));
+  const ids = (Object.keys(LABELS) as DeliveryStepId[]).filter(id => id === "branch" ? needsBranch : id === "comments" ? !!openComments : id !== "checks" || !(sameHead && pr?.withoutChecks));
   // 충돌하기 전의 검사는 지금 할 일이 아니다. 충돌을 고치는 중에도 그렇다.
   const failed = !merged && checks === "FAILURE" && !pr?.conflict;
   // 합치다가 멈췄다. 충돌한 파일은 본 것으로 표시할 수 없으므로 검토를 기다리면 끝나지 않는다.
@@ -50,7 +53,7 @@ export function deliveryProgress(tree: WorkingTree) {
   const steps = ids.map((id): Step => ({
     id,
     label: id === "review" && count > 0 ? `검토 ${reviewed}/${count}${truncated ? "+" : ""}` :
-      id === "pr" && pr ? `PR #${pr.number}` : id === "checks" && failed ? "CI 실패" : (id === "merge" && conflict) || (id === "commit" && unmerged) ? "충돌" : LABELS[id],
+      id === "pr" && pr ? `PR #${pr.number}` : id === "comments" ? `의견 ${openComments}` : id === "checks" && failed ? "CI 실패" : (id === "merge" && conflict) || (id === "commit" && unmerged) ? "충돌" : LABELS[id],
     state: done[id] ? "done" : id !== nextId ? "todo" : unmerged || conflict || failed ? "blocked" : "active",
   }));
   return {

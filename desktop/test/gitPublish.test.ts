@@ -409,7 +409,7 @@ describe("push and create a PR", () => {
     const slow = await executePullRequest(planned.plan, async () => { throw new GhTimeoutError("gh 가 120초 안에 끝나지 않았습니다."); });
     expect(slow).toEqual({ ok: false, unconfirmed: true, message: expect.stringContaining("GitHub 에서 확인") });
     await readBranchSummary(root, false, list);
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls.filter(([args]) => args[0] === "pr")).toHaveLength(2);
   });
 });
 

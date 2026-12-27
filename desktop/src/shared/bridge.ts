@@ -460,6 +460,8 @@ export interface GitPullRequest {
   withoutChecks?: boolean;
   /** 대상 브랜치와 충돌한다. GitHub 는 충돌한 PR 의 검사를 시작하지 않는다. */
   conflict?: boolean;
+  /** 코드에 남긴 의견 가운데 해결하지 않은 것의 수이다. 없거나 읽지 못했으면 빠진다. */
+  openComments?: number;
 }
 
 /**
