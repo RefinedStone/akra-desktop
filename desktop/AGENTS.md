@@ -37,6 +37,8 @@ npm test               # vitest, including the fake Gateway over a unix socket o
 npm run build          # electron-vite bundle into out/
 npm run dev            # fetch a missing Electron binary, cargo build akra-gateway, then open the app
                        # (starts the newer of ../target/{release,debug}/akra-gateway if none is running)
+                       # cargo comes from PATH or the rustup folders; an idle older Gateway stops first. Without cargo it
+                       # stops when the built Gateway is older than the Rust sources
 npm run blueprint      # open the UX blueprint screen (src/renderer/blueprint): mock data only, no gateway, no codex
 npm run e2e            # build, then drive the app against the fake gateway (CI runs it under xvfb-run)
                        # runs every test/e2e/*.mjs except the manual ones in scripts/e2e-specs.mjs
