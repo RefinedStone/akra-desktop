@@ -157,7 +157,7 @@ try {
     ipcMain.handle("akra:git-push", async () => {
       if (++pushAttempts === 1) {
         await new Promise((release) => { globalThis.__releasePush = release; });
-        return { ok: false, message: "fixture push denied" };
+        return { ok: false, message: globalThis.__pushDenied };
       }
       pushed = true;
       return { ok: true, url: null };
@@ -212,12 +212,27 @@ try {
   await page.getByTestId("review-toggle").click();
   await pushing.waitFor();
   assert.equal(await pushing.isDisabled(), true, "a running push cannot be started again");
-  await app.evaluate(() => globalThis.__releasePush());
-  await page.getByText("push 실패: fixture push denied", { exact: true }).waitFor();
+  // hook 의 기록은 길다. 알림은 짧게 말하고, 까닭은 단추 아래에 남아서 고르거나 스레드에 넘길 수 있다.
+  const denied = [...Array.from({ length: 40 }, (_, i) => `ok ${i}`), "lint: cart.ts:1 is wrong"].join("\n");
+  await page.getByTestId("review-toggle").click();
+  await pushing.waitFor({ state: "detached" });
+  await app.evaluate((_, text) => { globalThis.__pushDenied = text; globalThis.__releasePush(); }, denied);
+  await page.getByText("push 실패 · 까닭은 변경 패널에 있습니다", { exact: true }).waitFor();
+  await page.getByTestId("review-toggle").click();
+  const why = page.getByTestId("git-failure");
+  await why.waitFor();
+  assert.equal(await why.locator("pre").textContent(), denied);
+  assert.ok(await why.locator("pre").evaluate((box) => box.scrollTop > 0 && box.scrollHeight - box.scrollTop - box.clientHeight < 2), "the end of the record, where the reason is, shows first");
+  await why.getByRole("button", { name: "오류 고치기를 초안에 넣기" }).click();
+  const asked = page.getByTestId("composer-input");
+  assert.match(await asked.inputValue(), /에서 push 에 실패했습니다\. [\s\S]*```\nok 0\n[\s\S]*lint: cart\.ts:1 is wrong\n```/);
+  await asked.fill("");
+  console.log("PASS the reason of a failed push stays in the panel and goes to the draft");
   assert.equal(await page.getByTestId("branch-push").innerText(), "push");
   await delivery.getByRole("button", { name: "push 버튼으로 이동", exact: true }).waitFor();
   await page.getByTestId("branch-push").click();
   await page.getByTestId("branch-pr-new").waitFor();
+  assert.equal(await why.count(), 0, "the reason goes away when the push works");
   await delivery.getByRole("button", { name: "PR 만들기 버튼으로 이동", exact: true }).click();
   assert.equal(await page.getByTestId("branch-pr-new").evaluate(button => document.activeElement === button), true);
   assert.equal(await page.getByTestId("branch-push").count(), 0);

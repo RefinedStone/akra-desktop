@@ -5,6 +5,7 @@ import { create } from "zustand";
 import type { AkraBridge, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { toast } from "../session/uiStore";
+import { GitFailure } from "./GitFailure";
 
 type Loaded = Extract<GitStatusResult, { ok: true }>;
 
@@ -58,7 +59,7 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
-      {error && <pre className="error" role="alert">{error}</pre>}
+      {error && <GitFailure cwd={cwd} action="커밋" text={error} />}
       <div className="publish-buttons">
         <button type="submit" className="button primary" disabled={!committable}>{running ? "실행하는 중…" : staged > 0 ? `스테이지한 ${staged}개 커밋` : "커밋"}</button>
         {(open > 0 || staged > 0) && <button type="button" className="button" disabled={!ready} data-testid="git-stage-all"

@@ -1,6 +1,6 @@
 // push 와 PR 만들기이다 (R10). 실제 git 저장소(로컬 bare 원격)와 가짜 gh 로 시험한다. 네트워크를 쓰지 않는다.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -51,6 +51,40 @@ describe("push and create a PR", () => {
     expect(summary).toMatchObject({ ok: true, remoteBranch: "origin/feat/x" });
     if (summary.ok) expect(summary.commits.map((item) => item.pushed)).toEqual([true]);
   });
+
+  // git 은 pre-push hook 의 표준 출력만 stderr 로 옮기지 않는다. lint 와 시험은 까닭을 거기에 쓴다.
+  it("shows what a refusing hook printed, and never takes a long output for a push", async () => {
+    const source = join(base, "hook.git"), mine = join(base, "hook-mine");
+    gitIn(base, "init", "-q", "--bare", "-b", "main", source);
+    gitIn(base, "clone", "-q", source, mine);
+    gitIn(mine, "checkout", "-q", "-b", "feat/hook");
+    gitIn(mine, "config", "core.hooksPath", ".git/hooks");
+    gitIn(mine, "commit", "-q", "--allow-empty", "-m", "one");
+    const hook = (body: string) => {
+      writeFileSync(join(mine, ".git/hooks/pre-push"), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(mine, ".git/hooks/pre-push"), 0o755);
+    };
+    const push = async () => {
+      const planned = await planPush(mine);
+      if (!planned.ok) throw new Error(planned.message);
+      return executePush(planned.plan);
+    };
+    const pushed = () => gitIn(source, "for-each-ref", "--format=%(refname:short)").trim();
+    const long = "i=0; while [ $i -lt 2000 ]; do echo '시험 하나가 통과했습니다 ........................................'; i=$((i+1)); done";
+
+    hook("echo 'lint: a.txt:1 is wrong'\nexit 1");
+    const refused = await push();
+    expect(refused).toMatchObject({ ok: false });
+    if (!refused.ok) expect(refused.message).toMatch(/^lint: a\.txt:1 is wrong\n[\s\S]*failed to push some refs/);
+    hook(`${long}\necho 'test: 1 failed'\nexit 1`);
+    const failed = await push();
+    expect(failed).toMatchObject({ ok: false });
+    if (!failed.ok) expect(failed.message).toMatch(/통과했습니다[\s\S]*test: 1 failed\n[\s\S]*failed to push some refs/);
+    expect(pushed()).toBe("");
+    hook(long);
+    expect(await push()).toEqual({ ok: true, url: null });
+    expect(pushed()).toBe("feat/hook");
+  }, 60_000);
 
   it("fetches only the remote branches of origin and says when that last succeeded", async () => {
     const source = join(base, "fetch.git"), other = join(base, "fetch-other"), mine = join(base, "fetch-mine"), space = join(base, "fetch-space");

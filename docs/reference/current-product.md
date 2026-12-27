@@ -2141,6 +2141,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.
+  When a push, a fetch, or a PR creation fails, the reason stays below the button until the next try or the next commit. It includes what a `pre-push`
+  hook printed (the last 8,000 characters). "오류 고치기를 초안에 넣기" puts the reason of a failed commit, push, or PR creation in the draft of the open conversation and sends nothing.
   While a push, a fetch, a PR creation, or the return to the base branch runs, its button says so. This state and the text of an unsent PR stay per folder when the panel closes or another thread opens, until the app closes.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
   Open files stay open and show their new content. When the PR cannot be read, the panel keeps the last PR and says so. During a

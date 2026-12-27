@@ -12,6 +12,7 @@ import { addToDraft } from "./addToDraft";
 import { canCreatePullRequest, canPush, initialPullRequestDraft, type LoadedSummary } from "./branchPublish";
 import { type DiffFile, parseGitDiff } from "./diff";
 import { DiffFileList } from "./DiffView";
+import { GitFailure } from "./GitFailure";
 import { appendText } from "./quote";
 
 export type BranchState = { phase: "idle" } | { phase: "loading" } | { phase: "loaded"; summary: GitBranchSummary } | { phase: "failed"; message: string };
@@ -35,14 +36,25 @@ interface PullRequestForm { title: string; body: string; base: string; draft: bo
 /** 폴더와 브랜치마다 쓰던 PR 글이다. 다른 탭이나 대화에 다녀와도 남는다. 앱을 끄면 사라진다. */
 const usePullRequestForms = create<Readonly<Record<string, PullRequestForm | null>>>(() => ({}));
 
+interface PublishFailure { readonly action: string; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
+/** 폴더와 브랜치마다 마지막으로 실패한 까닭이다. push 는 몇 분 걸려서 패널을 닫은 뒤에 실패할 수 있다. */
+const usePublishFailures = create<Readonly<Record<string, PublishFailure | null>>>(() => ({}));
+const branchKey = (cwd: string, { branch }: LoadedSummary) => `${cwd}\n${branch}`;
+const reportFailure = (cwd: string, summary: LoadedSummary, action: string, text: string) => {
+  usePublishFailures.setState({ [branchKey(cwd, summary)]: { action, text, headOid: summary.headOid ?? null } });
+  toast(`${action} 실패${text.length > 200 || text.includes("\n") ? ` · 까닭은 변경 패널에 있습니다` : `: ${text}`}`);
+};
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 /** 원격 브랜치에 이 브랜치에 없는 커밋이 있을 때, 그 수와 다음에 할 일이다. */
 function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void }) {
   const { branch, remoteBranch, remoteAhead: ahead } = summary;
   if (!ahead) return null;
   const run = (label: string, action: Promise<GitActionResult>) => {
     lock.setBusy(true, label);
+    usePublishFailures.setState({ [branchKey(cwd, summary)]: null });
     action
-      .then((result) => { if (!result.ok) toast(`${label} 실패: ${result.message}`); }, (error: unknown) => toast(`${label} 실패: ${error instanceof Error ? error.message : String(error)}`))
+      .then((result) => { if (!result.ok) reportFailure(cwd, summary, label, result.message); }, (error: unknown) => reportFailure(cwd, summary, label, errorText(error)))
       .finally(() => { lock.setBusy(false); onChanged(); });
   };
   return (
@@ -65,11 +77,13 @@ function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; 
 
 /** push 버튼과 PR 만들기 양식이다. 둘 다 main 이 확인 창을 띄운 뒤에 실행한다. */
 function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void; onOpenUrl(url: string): void }) {
-  const formKey = `${cwd}\n${summary.branch}`;
+  const formKey = branchKey(cwd, summary);
+  const failure = usePublishFailures((all) => all[formKey]);
   const form = usePullRequestForms((all) => all[formKey]) ?? null;
   const setForm = (next: PullRequestForm | null) => usePullRequestForms.setState({ [formKey]: next });
   const run = (label: string, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
     lock.setBusy(true, label);
+    usePublishFailures.setState({ [formKey]: null });
     action
       .then(
         (result) => {
@@ -80,18 +94,21 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             toast(`${label} 결과 미확인: ${result.message}`);
             onChanged();
           } else if (!result.cancelled) {
-            toast(`${label} 실패: ${result.message}`);
+            reportFailure(cwd, summary, label, result.message);
             // 거절된 까닭이 저장소에 있을 수 있다: 원격이 앞섰거나 브랜치가 바뀌었다.
             onChanged();
           }
         },
-        (error: unknown) => toast(`${label} 실패: ${error instanceof Error ? error.message : String(error)}`),
+        (error: unknown) => reportFailure(cwd, summary, label, errorText(error)),
       )
       .finally(() => lock.setBusy(false));
   };
   const pushable = canPush(summary);
   const creatable = canCreatePullRequest(summary);
   if (!summary.branch) return null;
+  // 원격이 앞서 있으면 위의 줄이 까닭과 다음 일을 말한다.
+  const why = failure && failure.headOid === (summary.headOid ?? null) && !(failure.action === "push" && summary.remoteAhead)
+    ? <GitFailure cwd={cwd} action={failure.action} text={failure.text} /> : null;
   return (
     <div className="publish">
       <div className="publish-buttons">
@@ -107,6 +124,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           </button>
         )}
       </div>
+      {failure?.action !== "PR 만들기" && why}
       <ProtectedPush key={`${cwd}:${summary.branch}`} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
       {creatable && form && (
         <form
@@ -137,6 +155,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked })} />
             초안으로 만들기
           </label>
+          {failure?.action === "PR 만들기" && why}
           <div className="publish-buttons">
             <button type="submit" className="button primary" disabled={lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
               {lock.running === "PR 만들기" ? "PR 만드는 중…" : "PR 만들기"}

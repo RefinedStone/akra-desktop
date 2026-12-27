@@ -64,7 +64,7 @@ export async function commitStaged(cwd: unknown, messageInput: unknown, stagedId
   if (!repository.files.some((file) => stageState(file).staged)) return refuse("스테이지한 변경이 없습니다.");
   if (!repository.stagedId || stagedId !== repository.stagedId) return refuse("스테이지한 내용이 화면과 다릅니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
   const output = await runGit(repository.root, ["commit", "-q", "-F", "-"], 1 << 16, {
-    userSettings: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
+    userSettings: true, hookLog: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   });
   if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, "git commit 이 실패했습니다."));
   const head = await runGit(repository.root, ["rev-parse", "--short", "HEAD"], 256);
