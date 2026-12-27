@@ -49,7 +49,7 @@ function IssueRow({ issue, jira, onEdit, onHandOff }: { issue: JiraIssue; jira: 
         {issue.issueType && <span className="muted">{issue.issueType}</span>}
         {issue.priority && <span className="muted">· {issue.priority}</span>}
         <button type="button" onClick={() => void run(() => onHandOff(issue))} disabled={busy} data-testid="jira-hand-off">{busy ? "읽는 중…" : "스레드로 넘기기"}</button>
-        {onEdit && <button type="button" disabled={busy} onClick={() => void run(() => onEdit(issue))} data-testid="jira-edit">수정</button>}
+        {onEdit && <button type="button" disabled={busy} onClick={() => void run(() => onEdit(issue))}>수정</button>}
       </div>
       {error && <div className="error">{error}</div>}
     </li>
