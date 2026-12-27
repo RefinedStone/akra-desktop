@@ -509,20 +509,23 @@
 
 .branch-pr {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-half);
   padding: var(--space-1) var(--space-2-half);
   font-size: var(--text-s);
 }
 
-.branch-pr-title,
+/* 배지와 단추 옆에는 제목의 자리가 거의 없다. 아래 줄에 모두 쓴다. */
+.branch-pr-title {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
 .commit-subject {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.commit-subject {
   flex: 1;
   min-width: 0;
 }
