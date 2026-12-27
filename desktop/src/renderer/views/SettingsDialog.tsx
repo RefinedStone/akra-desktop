@@ -234,7 +234,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       group: "screen",
       label: "확대",
       hint: "영역마다 배율이 따로 있습니다.",
-      detail: `${MOD_KEY}+ · ${MOD_KEY}− · ${MOD_KEY}0 은 포커스한 영역을, ${MOD_KEY}휠은 포인터 아래 영역을 바꾼다. 사이드바와 위 막대는 여기서만 바꾼다`,
+      detail: `${MOD_KEY}+ · ${MOD_KEY}− · ${MOD_KEY}0 은 포커스한 영역을, ${MOD_KEY}휠은 포인터 아래 영역을 바꿉니다. 사이드바와 위 막대는 여기서만 바꿉니다.`,
       control: <ZoomControl />,
     },
     ...fontRows,
@@ -294,7 +294,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       group: "notify",
       label: "운영체제 알림",
       hint: "턴 완료, 실패, 승인 요청, dot 의 답을 알립니다.",
-      detail: "터미널에서 연 Claude Code 는 1분 동안 답이 없을 때 한 번 알린다.",
+      detail: "터미널에서 연 Claude Code 는 1분 동안 답이 없을 때 한 번 알립니다.",
       control: <Segmented value={settings.notifications.mode} options={NOTIFICATION_MODES} onChange={(mode) => updateSettings({ notifications: { mode } })} testId="settings-notify-mode" />,
     },
     {
