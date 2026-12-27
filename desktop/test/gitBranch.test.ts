@@ -1,6 +1,6 @@
 // 브랜치의 커밋과 PR 읽기이다 (R10). 실제 git 저장소와 가짜 gh 로 시험한다. 네트워크를 쓰지 않는다.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -162,17 +162,35 @@ describe("branch summary in a real repository", () => {
     write("other.txt", "two\n");
     run("update-ref", "refs/remotes/origin/main", "HEAD");
     run("checkout", "-q", "feat/x");
-    expect(await behind()).toEqual({ count: 1, conflicts: [] });
+    expect(await behind()).toEqual({ count: 1 });
     run("checkout", "-q", "main");
     write("같은 파일.txt", "theirs\n");
     run("update-ref", "refs/remotes/origin/main", "HEAD");
     run("checkout", "-q", "feat/x");
     run("config", "merge.custom.driver", "exit 1");
-    expect(await behind(), "a merge program of the repository does not run").toEqual({ count: 2, conflicts: [] });
+    expect(await behind(), "a merge program of the repository does not run").toEqual({ count: 2 });
     run("config", "--unset", "merge.custom.driver");
-    const before = run("status", "--porcelain=v2", "--branch");
+    // 합쳐 보다가 실패했다. 다음에 다시 합쳐 본다.
+    const tree = run("rev-parse", "origin/main^{tree}").trim(), object = join(own, ".git", "objects", tree.slice(0, 2), tree.slice(2));
+    renameSync(object, `${object}.away`);
+    expect(await behind()).toEqual({ count: 2 });
+    renameSync(`${object}.away`, object);
+    const state = () => run("status", "--porcelain=v2", "--branch") + run("count-objects");
+    const before = state();
     expect(await behind()).toEqual({ count: 2, conflicts: ["같은 파일.txt"] });
-    expect(run("status", "--porcelain=v2", "--branch")).toBe(before);
+    expect(state(), "the try leaves nothing in the repository").toBe(before);
+    // 폴더의 이름이 두 갈래로 바뀌었다. 이 충돌에는 파일이 없다.
+    run("checkout", "-q", "main");
+    mkdirSync(join(own, "d"));
+    for (const name of ["d/1", "d/2"]) write(name, `${name} ${"text ".repeat(40)}\n`);
+    run("checkout", "-q", "-b", "feat/y");
+    write("d/new", "new\n");
+    run("checkout", "-q", "main");
+    for (const [from, to] of [["d/1", "x"], ["d/2", "y"]] as const) { mkdirSync(join(own, to)); run("mv", from, to); }
+    run("commit", "-q", "-m", "split");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("checkout", "-q", "feat/y");
+    expect(await behind()).toEqual({ count: 1, conflicts: [] });
     const local = await readBranchSummary(own, false, noPullRequest, true);
     expect(local.ok && local.behind, "a local-only read writes nothing").toBeUndefined();
   });

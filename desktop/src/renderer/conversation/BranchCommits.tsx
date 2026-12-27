@@ -78,12 +78,13 @@ function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; 
 /** PR 을 만들기 전에 충돌을 말한다. 열린 PR 이 이미 충돌이면 위의 다음 일이 말한다. */
 function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummary }) {
   const { branch, base, behind, pullRequest } = summary;
-  if (!behind?.conflicts.length || summary.remoteAhead || (pullRequest?.state === "OPEN" && pullRequest.conflict)) return null;
+  if (!behind?.conflicts || summary.remoteAhead || (pullRequest?.state === "OPEN" && pullRequest.conflict)) return null;
   const { conflicts } = behind, names = conflicts.slice(0, 3).join(", ") + (conflicts.length > 3 ? ` 외 ${conflicts.length - 3}개` : "");
+  const what = conflicts.length > 0 ? `파일 ${conflicts.length}개가 충돌합니다: ${names}` : "충돌합니다";
   return (
     <div className="remote-ahead" role="status" data-testid="base-conflict">
-      <span>지금 {base} 와 합치면 파일 {conflicts.length}개가 충돌합니다: {names}</span>
-      <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch ?? "지금"} 브랜치를 ${base} 와 합치면 파일 ${conflicts.length}개가 충돌합니다: ${names}. 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>
+      <span>지금 {base} 와 합치면 {what}</span>
+      <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch ?? "지금"} 브랜치를 ${base} 와 합치면 ${what}. 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>
     </div>
   );
 }
