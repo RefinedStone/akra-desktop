@@ -69,7 +69,7 @@ const LONG_TURN_MS = 60_000;
 export type TerminalWait = "approval" | "question" | "finished";
 
 /** 터미널이 사람을 기다린 지 오래된 때를 찾는다. 같은 기다림은 한 번만 준다. 처음 본 때부터 잰다. */
-export function terminalWaits(): (terminals: readonly Terminal[], at: number) => [threadId: string, wait: TerminalWait][] {
+export function terminalWaits(answerSeen: (terminal: Terminal) => boolean = () => false): (terminals: readonly Terminal[], at: number) => [threadId: string, wait: TerminalWait][] {
   const seen = new Map<string, { state: TerminalState; statusAtMs: unknown; since: number; turnStart: number | null; told: boolean }>();
   return (terminals, at) => {
     for (const id of seen.keys()) if (!terminals.some(({ threadId }) => threadId === id)) seen.delete(id);
@@ -85,6 +85,7 @@ export function terminalWaits(): (terminals: readonly Terminal[], at: number) =>
       // 명령만 남은 때의 길이는 턴의 길이가 아니다. 그때에는 상태가 바뀐 때에 턴이 끝났다.
       const worked = state === "shell" ? Number(statusAtMs) - Number(promptedAtMs) : current.since - (current.turnStart ?? 0);
       if (!turnRuns(state) && (current.turnStart === null || worked < LONG_TURN_MS)) return [];
+      if (state === "shell" && answerSeen(terminal)) return [];
       current.told = true;
       return [[id, turnRuns(state) ? state : "finished"] satisfies [string, TerminalWait]];
     });
@@ -122,7 +123,10 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   tell: (threadId: string, wait: TerminalWait) => void): () => void {
   let stopped = false;
   const asked = new Set<string>();
-  const waits = terminalWaits();
+  /** 백그라운드 명령만 남은 동안 사람이 여기서 본 답이다. 15분이 지나도 다시 알리지 않는다. */
+  const looked = new Set<string>(), answerOf = ({ threadId, statusAtMs }: Terminal) => `${threadId} ${statusAtMs}`;
+  const waits = terminalWaits((terminal) => looked.has(answerOf(terminal)));
+  let failures = 0;
   /** 앞서 읽은 답이다. 5초 안에 끝난 턴은 상태가 같고, 기록이 바뀐 때(`recordedAtMs`)만 다르다. */
   let before: Record<string, string> | null = null;
   /** 터미널마다 사람이 마지막으로 글을 보낸 때와, 바로 앞의 답에서 빠진 터미널이다. */
@@ -134,7 +138,12 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     const response = await session()?.readLoaded();
     if (stopped) return;
     const terminals = terminalsIn(response);
-    const now = terminalStates(response);
+    failures = 0;
+    const asking = new Map(terminals.map((entry) => [entry.threadId, Number(entry.promptedAtMs ?? 0)]));
+    // Claude 가 세션 파일을 쓰는 동안 읽으면 한 번 빠질 수 있다. 두 번 이어서 빠져야 닫은 것이다. 그때까지는 앞의 상태이다.
+    const missedNow = new Set([...prompts.keys()].filter((id) => !asking.has(id) && !missed.has(id)));
+    const held = Object.entries(store.getState().terminals ?? {}).filter(([id]) => missedNow.has(id));
+    const now = { ...terminalStates(response), ...Object.fromEntries(held) };
     const said = Object.fromEntries(terminals.map((entry) => [entry.threadId, JSON.stringify(entry)]));
     const known = before ?? said;
     // 글을 먼저 읽는다: 상태가 먼저 바뀌면 앞의 턴이 잠깐 일하는 것으로 보인다.
@@ -143,11 +152,15 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (stopped) return;
     if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
     // 글을 보냈거나 터미널을 닫은 사람은 그 답을 이미 보았다.
-    const asking = new Map(terminals.map((entry) => [entry.threadId, Number(entry.promptedAtMs ?? 0)]));
     const present = [...prompts].filter(([id, at]) => asking.has(id) ? asking.get(id)! > at : missed.has(id)).map(([id]) => id);
-    // Claude 가 세션 파일을 쓰는 동안 읽으면 한 번 빠질 수 있다. 두 번 이어서 빠져야 닫은 것이다.
-    missed = new Set([...prompts.keys()].filter((id) => !asking.has(id) && !missed.has(id)));
+    missed = missedNow;
     prompts = new Map([...prompts].filter(([id]) => missed.has(id)).concat([...asking]));
+    const { openThreadId, threadVisible } = store.getState();
+    for (const entry of terminals) {
+      if (entry.status !== "shell") continue;
+      const known = !met.has(entry.threadId) && lastTime?.[entry.threadId]?.[1] === entry.statusAtMs;
+      if (known || (threadVisible && openThreadId === entry.threadId)) looked.add(answerOf(entry));
+    }
     const waiting = waits(terminals, performance.now());
     const away = (kind: "left" | "present") => !lastTime ? [] : terminals.filter((entry) => !met.has(entry.threadId)
       && whileAway(entry, lastTime[entry.threadId] ?? [0, 0, 0]) === kind).map(({ threadId }) => threadId);
@@ -157,8 +170,13 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     present.push(...away("present"));
     if (left.length + present.length > 0) store.getState().syncUnread(left, present);
     terminals.forEach(({ threadId }) => met.add(threadId));
-    const times: Seen = Object.fromEntries(terminals.map(({ threadId, promptedAtMs, statusAtMs, recordedAtMs }) =>
-      [threadId, [Number(promptedAtMs ?? 0), Number(statusAtMs ?? 0), Number(recordedAtMs ?? 0)]]));
+    const times: Seen = Object.fromEntries(terminals.map((entry) => {
+      const { threadId, status, promptedAtMs, statusAtMs, recordedAtMs } = entry;
+      // 답을 마쳤지만 아직 말하지 않았다. 지금 끄면 다음에 켤 때 말한다.
+      const untold = status === "shell" && now[threadId] === "running" && !looked.has(answerOf(entry));
+      const [, changed, recorded] = untold ? seen[threadId] ?? [0, 0, 0] : [0, Number(statusAtMs ?? 0), Number(recordedAtMs ?? 0)];
+      return [threadId, [Number(promptedAtMs ?? 0), changed, recorded]];
+    }));
     seen = Object.fromEntries([...Object.entries(seen).filter(([id]) => !times[id]), ...Object.entries(times)].slice(-SEEN_LIMIT));
     if (JSON.stringify(seen) !== written) {
       written = JSON.stringify(seen);
@@ -174,7 +192,8 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (started.length > 0 || ended) await session()?.reloadThreads();
     before = said;
   };
-  const stop = keepReading(() => read().catch(() => { if (!stopped) store.setState({ terminals: null }); }));
+  // 한 번 읽지 못한 것으로 일하던 터미널을 모른다고 하지 않는다. 그 폴더의 Git 을 바꾸지 못하게 막고 있을 수 있다.
+  const stop = keepReading(() => read().catch(() => { if (!stopped && ++failures > 1) store.setState({ terminals: null }); }));
   return () => {
     stopped = true;
     stop();
