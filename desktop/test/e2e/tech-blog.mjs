@@ -249,6 +249,7 @@ try {
   assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");
   await panel.getByRole("button",{name:"저장"}).click();
   await panel.getByText("최신 글을 확인하세요.", {exact: false}).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Error:/, "an error shows its sentence without its name");
   assert.equal(requests.filter(request => request.params.action === "save").at(-1).params.input.revision, startedFrom);
   assert.equal(article.draft, "# 다른 창의 글");
   assert.equal(await editor.inputValue(), "# 이 창에서 쓰던 글");

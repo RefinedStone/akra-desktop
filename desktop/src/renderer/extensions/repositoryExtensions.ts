@@ -77,7 +77,7 @@ export function useLocalUserExtensions(request: GatewayRequest, subscribe: Chang
       attached = value.kernel;
       if (active) setAttachment({ ...value, endpoint });
       else void request("akra/kernel/extensions/detach", { kernel: value.kernel }).catch(() => undefined);
-    }).catch(failure => { if (active) setError(String(failure)); });
+    }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => {
       active = false;
       if (attached) void request("akra/kernel/extensions/detach", { kernel: attached }).catch(() => undefined);

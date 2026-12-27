@@ -323,7 +323,7 @@ function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { 
     <div className="segmented">
       <button disabled={!extensions.ready || (!compatible && !enabled) || extensions.pending.includes(id) || lifecycle === "disabling"} aria-pressed={enabled} onClick={async () => {
         setError("");
-        try { await extensions.configure(id, !enabled); } catch (failure) { setError(String(failure)); }
+        try { await extensions.configure(id, !enabled); } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
       }}>{extensions.pending.includes(id) ? "상태 변경 중…" : lifecycle === "disabling" ? "끄는 중…" : enabled ? "끄기" : "켜기"}</button>
       {enabled && lifecycle === "enabled" && extensions.enabledIds.includes(id) && panel && <button onClick={() => openPanel(panel.id)}>열기</button>}
     </div>

@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { StorageNode } from "./storageTypes";
 import { formatBytes, treemapTiles } from "./storageNumbers";
 export function StorageTreemap({ parent, nodes, selectedId, onSelect }: { parent: StorageNode; nodes: StorageNode[]; selectedId: string | null; onSelect(node: StorageNode): void }) {
-  const result = useMemo(() => { try { return { tiles: treemapTiles(parent, nodes), error: "" }; } catch (error) { return { tiles: [], error: String(error) }; } }, [parent, nodes]);
+  const result = useMemo(() => { try { return { tiles: treemapTiles(parent, nodes), error: "" }; } catch (error) { return { tiles: [], error: error instanceof Error ? error.message : String(error) }; } }, [parent, nodes]);
   const container = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const hasTiles = result.tiles.length > 0;
