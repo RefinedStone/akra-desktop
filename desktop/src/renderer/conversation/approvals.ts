@@ -114,12 +114,15 @@ function paramText(value: unknown): string {
 function toMcpToolCall(value: unknown, { serverName, message, fields }: ElicitationRequest): McpToolCall | null {
   const meta = record(value);
   if (meta?.codex_approval_kind !== "mcp_tool_call" || fields?.length !== 0) return null;
-  const shown = Array.isArray(meta.tool_params_display) ? meta.tool_params_display.flatMap((item) => {
+  const listed = Array.isArray(meta.tool_params_display) ? meta.tool_params_display : [];
+  const shown = listed.flatMap((item) => {
     const param = record(item);
     const name = optionalString(param?.display_name) ?? optionalString(param?.name);
-    return param && name ? [[name, param.value] as const] : [];
-  }) : [];
-  const params = shown.length > 0 ? shown : Object.entries(record(meta.tool_params) ?? {});
+    return param && name && param.value !== undefined ? [[name, param.value] as const] : [];
+  });
+  // 읽지 못한 값이 하나라도 있으면 도구에 보낼 값을 그대로 보인다. 일부만 보이고 묻지 않는다.
+  const raw = record(meta.tool_params);
+  const params = raw && shown.length < Math.max(listed.length, 1) ? Object.entries(raw) : shown;
   // 옛 Codex 는 도구의 이름을 글에만 넣는다.
   const tool = optionalString(meta.tool_title) ?? optionalString(meta.tool_name) ?? /run tool "([^"]+)"/.exec(message)?.[1];
   return {
