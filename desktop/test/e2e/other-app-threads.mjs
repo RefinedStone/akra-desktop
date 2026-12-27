@@ -140,21 +140,24 @@ try {
   // 열지 않은 대화의 턴이 Codex 앱에서 돈다. 목록이 말하고, 보관을 막고, 끝나면 읽을 것이 된다.
   live = "second";
   const startedAt = Math.floor(Date.now() / 1000) - 46 * 60;
-  listing = [{ ...thread("second", startedAt + 46 * 60), recencyAt: startedAt }, ...listing.filter(({ id }) => id !== "second")];
+  listing = [{ ...thread("second", startedAt + 46 * 60), recencyAt: startedAt }, thread("first", startedAt + 10 * 60), ...listing.filter(({ id }) => id !== "second" && id !== "first")];
   await comeBack();
   const second = entries.filter({ hasText: "second" });
+  const order = async () => (await entries.allInnerTexts()).map((text) => /first|second/.exec(text)?.[0]).filter(Boolean);
   await second.getByLabel("진행 중").waitFor();
   await second.click({ button: "right" });
   assert.ok(await page.getByTestId("thread-menu-archive").isDisabled());
   await page.keyboard.press("Escape");
   await page.mouse.move(900, 400);
   await second.locator(".thread-age").filter({ hasText: "46분" }).waitFor();
+  assert.deepEqual(await order(), ["first", "second"], "a turn that started later is above while the long one runs");
   live = null;
   ran = [startedAt, 46 * 60];
   readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s4" }, revision: "s4" } };
   await comeBack();
   await unread("second").waitFor();
   await second.locator(".thread-age").filter({ hasText: "방금" }).waitFor();
+  assert.deepEqual(await order(), ["second", "first"], "the turn that ended last is on top");
   console.log("PASS a turn that runs in the Codex app marks its conversation until it ends");
 
   // 창이 뒤에 있는 동안에는 화면에 있어도 본 것이 아니다. Codex 앱의 표시를 지우지 않는다.
