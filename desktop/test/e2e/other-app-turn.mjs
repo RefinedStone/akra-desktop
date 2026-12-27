@@ -23,13 +23,15 @@ let updatedAt = seconds() - 60;
 let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null, items: [ask, say("one", "파일을 읽습니다", "commentary")] };
 let turnReads = 0;
 let locked = true;
+/** Codex 앱의 링크는 스레드의 UUID 만 받는다. */
+const HELD = "01a2b3c4-d5e6-7f80-9a1b-2c3d4e5f6071";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: "held", name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: HELD, name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume") return locked ? { error: { code: -32603, message: "thread held already has an active writer" } }
-      : { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
-    if (method === "thread/fork") return { result: { thread: { ...listed, id: "fork", name: "fork", forkedFromId: "held", updatedAt, turns: [], status: { type: "idle" } }, cwd: listed.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
-    if (method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, name: params.threadId, updatedAt, turns: [] } } };
+      : { result: { thread: { ...listed, id: HELD, name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
+    if (method === "thread/fork") return { result: { thread: { ...listed, id: "fork", name: "fork", forkedFromId: HELD, updatedAt, turns: [], status: { type: "idle" } }, cwd: listed.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
+    if (method === "thread/read") return { result: { thread: { ...listed, id: params.threadId, name: params.threadId === HELD ? "held" : params.threadId, updatedAt, turns: [] } } };
     if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
   },
 });
@@ -41,6 +43,14 @@ try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
+  // 진짜 Codex 앱을 열지 않는다. 앱이 있는지는 화면이 뜰 때 한 번 묻는다.
+  await app.evaluate(({ app: main, shell }) => {
+    globalThis.opened = [];
+    main.getApplicationNameForProtocol = (url) => (url === "codex://" ? "Codex" : "");
+    shell.openExternal = async (url) => { globalThis.opened.push(url); };
+  });
+  await page.reload();
+  await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => { window.copied.push(text); }; });
   await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ timeout: 30_000 });
   await page.getByTestId("writer-elsewhere-card").waitFor();
   await page.getByText("파일을 읽습니다").waitFor();
@@ -88,6 +98,18 @@ try {
   assert.equal(await input.inputValue(), "이어서 해 줘");
   assert.equal(resumes(), 1, "a locked conversation is not asked for each letter");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "locked-elsewhere.png") });
+  // 같은 대화를 이어 쓸 곳은 그 앱이다. 링크는 글을 받지 않으므로 써 둔 글을 복사한다.
+  await card.getByTestId("writer-elsewhere-codex-app").click();
+  await page.getByText("써 둔 글을 복사했습니다. Codex 앱의 입력창에 붙여 넣으세요.").first().waitFor();
+  assert.deepEqual([await app.evaluate(() => globalThis.opened), await page.evaluate(() => window.copied)], [[`codex://threads/${HELD}`], ["이어서 해 줘"]]);
+  assert.equal(await input.inputValue(), "이어서 해 줘", "the text also stays here");
+  await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ button: "right" });
+  await page.getByTestId("thread-menu-codex-app").click();
+  for (let waited = 0; (await app.evaluate(() => globalThis.opened.length)) < 2 && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), Array(2).fill(`codex://threads/${HELD}`));
+  assert.equal(await page.evaluate(() => window.copied.length), 1, "the menu copies nothing");
+  assert.equal(await page.evaluate(() => window.akra.openCodexThread("../settings")), false);
+  console.log("PASS a conversation of the Codex app opens there with the written text on the clipboard");
   await page.getByTestId("composer-send").click();
   await page.getByText("다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다.").first().waitFor();
   assert.equal(await input.inputValue(), "이어서 해 줘", "the text stays when it is not sent");

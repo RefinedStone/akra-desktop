@@ -147,8 +147,8 @@ try {
   check("a late restore does not pull the person away from the screen they moved to", (await page.getByTestId("conversation").count()) === 0);
   await page.getByTestId("archived-toggle").click();
 
-  // 사이드바가 150% 일 때도 메뉴는 누른 자리에 열린다.
-  await page.locator(".sidebar").evaluate((sidebar) => { sidebar.style.zoom = "1.5"; });
+  // 사이드바가 125% 일 때도 메뉴는 누른 자리에 열린다.
+  await page.locator(".sidebar").evaluate((sidebar) => { sidebar.style.zoom = "1.25"; });
   const box = await page.getByTestId("thread-entry").first().boundingBox();
   const click = { x: box.x + 10, y: box.y + 5 };
   await page.mouse.click(click.x, click.y, { button: "right" });

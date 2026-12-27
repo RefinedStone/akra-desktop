@@ -1770,7 +1770,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   `desktop/src/renderer/session/desktopSession.ts`). Until then the permission chip says "권한" and the context meter is absent.
   When another Codex process (for example the Codex app) holds the lock, `thread/resume` fails with `already has an active writer`.
   The Codex app keeps the lock of every thread that it opened, also after the turn ends and the user goes to another thread, until the
-  app closes (measured on 2026-12-28). Desktop then shows a lock card above the input. The text stays, and a send tries `thread/resume` again, as "다시 시도" does. While a
+  app closes (measured on 2026-12-28). Desktop then shows a lock card above the input. The text stays, and a send tries `thread/resume` again, as "다시 시도" does.
+  When this computer has an app for `codex://` links, the card also has "Codex 앱에서 열기", and so has the menu of a local Codex
+  thread: it opens `codex://threads/<id>`, the documented link of the Codex app. The link takes no text, so the card first copies the
+  draft and the line comments as readable text for the person to paste; the draft stays here. Images are not copied. While a
   turn runs in the other process, the card takes the place of the input; the draft stays stored and returns when that turn ends.
   Desktop follows a thread that it only reads while it is on the screen: every 5 seconds it asks for the update time of
   the thread, and when that changed it reads the last two turns, or the newest page when more turns passed. The app-server reports a

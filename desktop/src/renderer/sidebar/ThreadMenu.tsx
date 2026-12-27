@@ -1,6 +1,7 @@
 // 사이드바 스레드의 오른쪽 클릭 메뉴와 이름 바꾸기 칸이다 (#2841). 로컬 스레드와 Claude 대화에 쓴다. 다른 원격·dot 스레드는 읽기 전용이다.
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { openInCodexApp, useCodexApp } from "../session/codexApp";
 import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 import { useMenuDismissal } from "../views/menuDismissal";
 import { useFittedMenuPosition } from "../views/menuPosition";
@@ -51,6 +52,7 @@ function copy(text: string): void {
 
 export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onCopyId, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
+  const codexApp = useCodexApp((state) => state.installed);
   const fitted = useFittedMenuPosition(menu, position);
   useMenuDismissal(menu, onClose);
   useEffect(() => { menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, []);
@@ -77,6 +79,7 @@ export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMa
           : { disabled: true, title: "이 창에서 보낸 마지막 턴이 끝난 뒤에 한 번 쓸 수 있습니다.", testId: "thread-menu-suggest-title" })}
         {archive}
         {item("여러 개 고르기", codex.onChoose, { testId: "thread-menu-choose" })}
+        {codexApp && item("Codex 앱에서 열기", () => void openInCodexApp(thread.id), { testId: "thread-menu-codex-app" })}
       </>}
       {item("폴더 열기", onOpenFolder, { testId: "thread-menu-open-folder" })}
       {item("경로 복사", () => copy(folder), { testId: "thread-menu-copy-path" })}

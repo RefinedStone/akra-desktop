@@ -1318,6 +1318,14 @@ ipcMain.handle(IPC_CHANNELS.openFolder, async (_event, path: unknown) => {
   return (await shell.openPath(path)) === "";
 });
 
+// Codex 앱의 공식 링크이다. 처리기가 없으면 OS 가 앱 선택 창을 띄우므로 먼저 본다 (`openInEditor` 와 같다).
+const codexAppInstalled = () => app.getApplicationNameForProtocol("codex://") !== "";
+ipcMain.handle(IPC_CHANNELS.codexAppInstalled, () => codexAppInstalled());
+ipcMain.handle(IPC_CHANNELS.openCodexThread, async (_event, threadId: unknown) => {
+  if (typeof threadId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId) || !codexAppInstalled()) return false;
+  return shell.openExternal(`codex://threads/${threadId}`).then(() => true, () => false);
+});
+
 /**
  * 앱 메뉴이다. "새 창" 은 창을 하나 더 열고, 그 창은 자기 Gateway 접속을 가진다 (04 §4). 같은 스레드를 여러 창에서
  * 열면 승인 요청은 모든 창에 오고, 한 창이 답하면 나머지 창에서는 `serverRequest/resolved` 로 사라진다.

@@ -53,6 +53,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     folderExists: async () => false,
     filePath: async () => "",
     openFolder: async () => false,
+    codexAppInstalled: async () => false,
+    openCodexThread: async () => false,
     gitStatus: async () => ({ ok: false, message: "not used" }),
     gitRoots: async () => [],
     gitFileDiff: async () => ({ kind: "binary" }),
