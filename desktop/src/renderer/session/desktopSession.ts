@@ -2195,18 +2195,17 @@ export class DesktopSession {
   async followOtherWriter(): Promise<void> {
     const threadId = this.viewedThreadId;
     if (!threadId || !this.connected || !this.store.getTranscript()) return;
-    // 읽는 동안 다른 대화로 옮겼으면 그 대화의 기록을 건드리지 않는다.
+    // 읽는 동안 다른 대화로 옮겼으면 그 대화의 기록을 건드리지 않는다. 이 대화에 연결했으면 알림이 오므로 이 답으로 판단하지 않는다.
     const generation = this.conversationGeneration;
+    const isFollowing = () => this.conversationGeneration === generation && this.viewedThreadId === threadId && this.loading === null;
     const { updatedAt } = await this.readThread(threadId);
-    if (this.conversationGeneration !== generation || this.loading !== null) return;
+    if (!isFollowing()) return;
     const read = this.followed;
     if (read?.threadId === threadId && read.updatedAt === updatedAt && read.at > updatedAt + 1) return;
     const at = Date.now() / 1000;
     await this.askElsewhere(threadId, async () => {
       await this.readNewTurns();
-      if (this.conversationGeneration !== generation) throw new Error("다른 대화로 옮겼습니다.");
-      // 읽는 동안 이 대화에 연결했다. 이제 알림이 오므로 이 답으로 판단하지 않는다.
-      if (this.viewedThreadId !== threadId || this.loading !== null) throw new Error("대화에 연결했습니다.");
+      if (!isFollowing()) throw new Error("다른 대화로 옮겼거나 연결했습니다.");
       this.followed = { threadId, updatedAt, at };
       const running = runsElsewhere(this.store.getTranscript()?.turns.at(-1));
       // 턴이 끝나면 다시 쓸 수 있는지는 글을 쓰기 시작할 때 안다.
