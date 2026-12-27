@@ -588,9 +588,20 @@
   overflow-wrap: anywhere;
 }
 
+/* 글의 길이만큼 커진다: 저장소의 양식은 17~43줄이다. field-sizing 은 rows 를 쓰지 않으므로 처음 높이를 따로 정한다. */
 .publish-form textarea,
 .commit-form textarea {
+  field-sizing: content;
+  max-height: 50vh;
   resize: vertical;
+}
+
+.publish-form textarea {
+  min-height: 8lh;
+}
+
+.commit-form textarea {
+  min-height: calc(2lh + var(--space-2-half));
 }
 
 .publish-form .publish-check {

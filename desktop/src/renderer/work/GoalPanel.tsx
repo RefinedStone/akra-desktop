@@ -163,17 +163,17 @@ function PlanEditor({ goal, send, close }: { goal: Goal; send: Send; close(): vo
         <input value={task.title} onChange={event => change(i, { title: event.target.value })} />
       </label>
       <label>{task.id} · 작업 범위
-        <textarea rows={2} value={task.scope ?? ""} onChange={event => change(i, { scope: event.target.value })} />
+        <textarea value={task.scope ?? ""} onChange={event => change(i, { scope: event.target.value })} />
       </label>
       <label>선행 작업 ID · 쉼표로 구분
         <input value={task.dependsOn.join(",")} onChange={event => change(i, { dependsOn: event.target.value.split(",") })} />
       </label>
       <label>{task.id} · 산출물 · 한 줄에 하나
-        <textarea rows={2} value={(task.deliverables ?? []).join("\n")}
+        <textarea value={(task.deliverables ?? []).join("\n")}
           onChange={event => change(i, { deliverables: event.target.value.split("\n") })} />
       </label>
       <label>완료 기준 · 한 줄에 하나
-        <textarea rows={3} value={task.acceptanceCriteria.join("\n")}
+        <textarea value={task.acceptanceCriteria.join("\n")}
           onChange={event => change(i, { acceptanceCriteria: event.target.value.split("\n") })} />
       </label>
       {i >= completed && <div className="goal-actions">
@@ -281,7 +281,7 @@ function GoalDecision({ goal, send, ready }: { goal: Goal; send: Send; ready: bo
       .then(ok => { if (ok && useUiStore.getState().drafts[key] === answer) setDraft(key, ""); });
   }}>
     <label><strong>{goal.decisionQuestion}</strong>
-      <textarea aria-label="목표 결정 답변" rows={2} value={answer} maxLength={1000}
+      <textarea aria-label="목표 결정 답변" value={answer} maxLength={1000}
         placeholder="진행 범위나 선택한 대안을 입력하세요" onChange={event => setDraft(key, event.currentTarget.value)} />
     </label>
     <span>이 목표의 남은 단계에 적용합니다. 비밀번호나 키는 입력하지 마세요.</span>
@@ -599,7 +599,7 @@ export function GoalEditor({ session, draftKey, threadId, backendId, mode, newGo
     {error && <p role="alert">{error}</p>}
     {memoryOnly && <p role="alert">저장 공간이나 글자 수 제한으로 이 창에서만 보관합니다.</p>}
     {tooLong && <p role="alert">목표를 16,000바이트 이내로 줄여 주세요.</p>}
-    <textarea ref={input} aria-label="목표 초안" rows={2} value={draft} disabled={busy}
+    <textarea ref={input} aria-label="목표 초안" value={draft} disabled={busy}
       placeholder="달성할 목표와 완료 기준을 입력하세요" data-testid="goal-input"
       onChange={event => { request.current = null; setError(""); setDraft(draftKey, event.currentTarget.value); }}
       onKeyDown={event => {

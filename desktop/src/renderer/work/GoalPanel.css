@@ -17,7 +17,7 @@
 .goal-panel button.goal-danger { margin-inline-start: auto; border-color: transparent; color: var(--bad); }
 .goal-panel button.goal-danger:hover:enabled { background: var(--bad-bg); }
 .goal-panel button.goal-link { border-color: transparent; color: var(--text-2); background: none; }
-.goal-panel textarea { width: 100%; line-height: 1.5; resize: vertical; }
+.goal-panel textarea { width: 100%; min-height: calc(2lh + var(--space-2-half)); field-sizing: content; line-height: 1.5; resize: vertical; }
 .goal-panel pre { max-height: 24vh; margin: 0; padding: var(--space-2); overflow: auto; border-radius: var(--radius-s); background: var(--bg-sunken); white-space: pre-wrap; }
 .goal-panel [role="alert"] { color: var(--bad); }
 .goal-panel small { color: var(--text-2); }

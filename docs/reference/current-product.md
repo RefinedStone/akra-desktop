@@ -2144,6 +2144,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   When a push, a fetch, or a PR creation fails, the reason stays below the button until the next try or the next commit. It includes what a `pre-push`
   hook printed (the last 8,000 characters). "오류 고치기를 초안에 넣기" puts the reason of a failed commit, push, or PR creation in the draft of the open conversation and sends nothing.
   The form of a new PR starts with the subject of the oldest commit and the pull request template of the base branch (`.github/`, the top folder, or `docs/`).
+  The body field and the commit message field grow with their text, up to half of the window.
   Without a template it starts with the body of the only commit, or with the list of the commits.
   While a push, a fetch, a PR creation, or the return to the base branch runs, its button says so. This state and the text of an unsent PR stay per folder when the panel closes or another thread opens, until the app closes.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
