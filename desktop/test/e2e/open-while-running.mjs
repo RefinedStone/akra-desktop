@@ -18,9 +18,11 @@ const shell = "'C:\\Program Files\\WindowsApps\\Example.Runtime.v26-1218-836-0_2
 const command = { type: "commandExecution", id: "run", command: shell, cwd: "/work", processId: null, source: "agent", status: "inProgress",
   commandActions: [{ type: "unknown", command: script }], aggregatedOutput: Array.from({ length: 200 }, (_, line) => `output ${line}`).join("\n"), exitCode: null, durationMs: null };
 const ended = (id, status, exitCode) => ({ ...command, id, command: `echo ${id}`, commandActions: [], status, exitCode, aggregatedOutput: Array.from({ length: 200 }, (_, line) => `${id} ${line}`).join("\n") + "\n" });
+const wideCommand = `echo wide ${"word ".repeat(200)}end`;
 const turn = { id: "turn-1", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [
   { type: "userMessage", id: "ask", content: [{ type: "text", text: "시험을 돌려 줘", text_elements: [] }] },
-  { type: "agentMessage", id: "say", phase: "commentary", text: Array.from({ length: 30 }, (_, line) => `앞의 글 ${line}`).join("\n\n") }, command, ended("broken", "failed", 1), ended("good", "completed", 0)] };
+  { type: "agentMessage", id: "say", phase: "commentary", text: Array.from({ length: 30 }, (_, line) => `앞의 글 ${line}`).join("\n\n") }, command, ended("broken", "failed", 1), ended("good", "completed", 0),
+  { ...ended("wide", "completed", 0), command: wideCommand, aggregatedOutput: "ok" }] };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, status: { type: "active", activeFlags: [] }, turns: [] } } };
@@ -125,27 +127,44 @@ try {
 
   // 긴 출력은 모두 펼 수 있다. 상자에서 보던 줄은 제자리에 있다. 접으면 상자가 화면에 보인다.
   const failed = card("echo broken"), box = failed.locator(".step-output:not(.step-command)"), more = failed.getByTestId("step-more");
-  /** `broken 199` 줄의 자리이다. */
-  const lastLine = () => box.evaluate((element) => {
-    const range = document.createRange(), text = element.lastChild;
-    range.setStart(text, text.length - 3); range.setEnd(text, text.length);
+  /** 출력의 `words` 가 있는 줄의 자리이다. */
+  const lineAt = (words) => box.evaluate((element, words) => {
+    const range = document.createRange(), text = element.lastChild, at = text.data.indexOf(words);
+    range.setStart(text, at); range.setEnd(text, at + words.length);
     return range.getBoundingClientRect().top;
-  });
+  }, words);
   assert.equal(await more.innerText(), "모두 보기 · 200줄");
   await more.scrollIntoViewIfNeeded();
   await frames(3);
-  const reading = await lastLine();
-  await more.click();
-  await frames(6);
-  assert.ok((await place(box)).height > 3_000, "the box is as tall as its text");
-  assert.ok(Math.abs(await lastLine() - reading) <= 2, `the line that the person reads stays: ${reading} -> ${await lastLine()}`);
-  await more.filter({ hasText: "접기" }).click();
-  await frames(6);
+  for (const [words, scroll] of [["broken 60", 60 / 200], ["broken 199", 1]]) {
+    await box.evaluate((element, part) => { element.scrollTop = element.scrollHeight * part; }, scroll);
+    await frames(3);
+    const reading = await lineAt(words);
+    await more.click();
+    await frames(6);
+    const { top, left } = await place(box);
+    assert.ok(top + left <= 2, "the box shows all of its text");
+    assert.ok(Math.abs(await lineAt(words) - reading) <= 2, `the line that the person reads stays: ${reading} -> ${await lineAt(words)}`);
+    await more.filter({ hasText: "접기" }).click();
+    await frames(6);
+  }
   assert.ok((await place(box)).height <= 240);
   assert.ok((await place(box)).left <= 2, "a folded box shows the end again");
   const seen = await box.evaluate((element) => { const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), at = element.getBoundingClientRect(); return at.top >= view.top - 1 && at.bottom <= view.bottom + 1; });
   assert.ok(seen, "the folded box is on the screen");
   console.log("PASS a long output opens to its full length and folds again");
+
+  // 한 줄이 긴 명령은 터미널처럼 줄을 바꾼다. 그래도 상자보다 길면 모두 펼 수 있다.
+  const wide = card("echo wide");
+  await wide.getByRole("button").first().click();
+  const written = wide.locator(".step-command").first(), all = wide.getByTestId("step-more");
+  assert.ok(await written.evaluate((element) => element.scrollWidth <= element.clientWidth), "no part of the command is cut at the side");
+  assert.equal(await all.innerText(), `모두 보기 · ${wideCommand.length.toLocaleString("ko")}자`);
+  await all.click();
+  await frames(3);
+  assert.ok(await written.evaluate((element) => element.scrollHeight <= element.clientHeight));
+  assert.equal(await card("echo good").locator(".step-command").first().evaluate((element) => element.nextElementSibling.dataset.testid), undefined, "a short command has no button");
+  console.log("PASS a long line wraps");
 } finally {
   await app?.close();
   await gateway.close();

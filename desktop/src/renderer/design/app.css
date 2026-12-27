@@ -1580,6 +1580,9 @@ a {
   background: var(--bg-sunken);
   color: var(--text-2);
   font-size: var(--text-code);
+  /* 터미널처럼 줄을 바꾼다. 명령은 대개 한 줄이 길어서 끝이 가려진다. */
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* 웹에서 찾은 페이지이다. 명령의 출력과 같은 자리에 글로 쓴다. */
@@ -1598,8 +1601,6 @@ a {
 
 .step-request {
   color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* 긴 명령이 출력을 밀어내지 않는다. */
@@ -1608,7 +1609,7 @@ a {
   color: var(--text);
 }
 
-/* 사람이 모두 보기를 눌렀다. 가로로 긴 줄은 그대로 상자 안에서 스크롤한다. */
+/* 사람이 모두 보기를 눌렀다. */
 .step-output.step-whole {
   max-height: none;
 }
