@@ -71,4 +71,7 @@ it("writes the draft and the line comments as text for another app", () => {
     "두 곳을 고쳐 줘", "", "src/a.ts 3–4번째 줄 (변경 후)", "```", "a", "b", "```", "", "이름을 바꿔 주세요.", "", "src/a.ts 9번째 줄 (변경 전)", "```", "c", "```",
   ].join("\n"));
   expect(handoffText("", [file({ sourceKind: "worktree_file", feedback: "" })])).toMatch(/^src\/a\.ts 3–4번째 줄\n/);
+  // 바뀐 코드에 대한 의견이다. 보내기 전에 묻던 것이 글에 남는다.
+  expect(handoffText("", [file({ staleReason: "바뀌었습니다." })])).toMatch(/^src\/a\.ts 3–4번째 줄 \(변경 후, 고른 뒤에 바뀐 코드\)\n/);
+  expect(handoffText("", [file({ sourceKind: "worktree_file", staleReason: "바뀌었습니다." })])).toMatch(/^src\/a\.ts 3–4번째 줄 \(고른 뒤에 바뀐 코드\)\n/);
 });
