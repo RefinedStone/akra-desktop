@@ -138,6 +138,18 @@ try {
   console.log("PASS read marks follow the receipts of Codex and what the person read here");
 
   // 열지 않은 대화의 턴이 Codex 앱에서 돈다. 목록이 말하고, 보관을 막고, 끝나면 읽을 것이 된다.
+  // "일할 때만 잠자기 방지"는 그 앱의 일도 센다.
+  await app.evaluate(({ powerSaveBlocker }) => {
+    globalThis.awake = 0;
+    powerSaveBlocker.start = () => ++globalThis.awake;
+    powerSaveBlocker.stop = () => { globalThis.awake -= 1; };
+  });
+  await page.evaluate(() => window.akra.settings.set({ keepAwake: "working" }));
+  const awake = async (expected) => {
+    for (let waited = 0; await app.evaluate(() => globalThis.awake) !== expected && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+    assert.equal(await app.evaluate(() => globalThis.awake), expected);
+  };
+  await awake(0);
   live = "second";
   const startedAt = Math.floor(Date.now() / 1000) - 46 * 60;
   listing = [{ ...thread("second", startedAt + 46 * 60), recencyAt: startedAt }, thread("first", startedAt + 10 * 60), ...listing.filter(({ id }) => id !== "second" && id !== "first")];
@@ -145,6 +157,7 @@ try {
   const second = entries.filter({ hasText: "second" });
   const order = async () => (await entries.allInnerTexts()).map((text) => /first|second/.exec(text)?.[0]).filter(Boolean);
   await second.getByLabel("진행 중").waitFor();
+  await awake(1);
   await second.click({ button: "right" });
   assert.ok(await page.getByTestId("thread-menu-archive").isDisabled());
   await page.keyboard.press("Escape");
@@ -157,6 +170,7 @@ try {
   await comeBack();
   await unread("second").waitFor();
   await second.locator(".thread-age").filter({ hasText: "방금" }).waitFor();
+  await awake(0);
   assert.deepEqual(await order(), ["second", "first"], "the turn that ended last is on top");
   console.log("PASS a turn that runs in the Codex app marks its conversation until it ends");
 

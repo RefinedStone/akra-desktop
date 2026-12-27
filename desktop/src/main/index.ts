@@ -195,6 +195,8 @@ let agentUiSettingsRevision = 0;
 
 /** 실행 중인 턴이 있다고 알린 창(webContents id)이다. */
 const workingWindows = new Map<number, ReadonlySet<string> | null>();
+/** 터미널이나 Codex 앱의 에이전트가 일한다고 알린 창이다. 잠자기만 막는다. */
+const elsewhereWindows = new Set<number>();
 const queuedByWindow = new Map<number, number>();
 /** 저장하지 않은 이슈 글이 있다고 알린 창(webContents id)이다. 글은 받지 않는다. */
 const unsavedWindows = new Set<number>();
@@ -210,7 +212,7 @@ let keepAwakeId: number | null = null;
 
 /** 설정과 창들의 상태에 맞춰 잠자기 방지를 켜거나 끈다 (plan 26 W5). 화면은 꺼질 수 있고, 시스템만 깨어 있다. */
 function updateKeepAwake(): void {
-  const wanted = shouldKeepAwake(appSettings.keepAwake, workingWindows.size > 0);
+  const wanted = shouldKeepAwake(appSettings.keepAwake, workingWindows.size + elsewhereWindows.size > 0);
   if (wanted && keepAwakeId === null) {
     keepAwakeId = powerSaveBlocker.start("prevent-app-suspension");
   } else if (!wanted && keepAwakeId !== null) {
@@ -783,6 +785,7 @@ function closeRendererResources(contentsId: number): void {
   queuedByWindow.delete(contentsId);
   unsavedWindows.delete(contentsId);
   workingWindows.delete(contentsId);
+  elsewhereWindows.delete(contentsId);
   updateKeepAwake();
 }
 
@@ -1218,7 +1221,7 @@ ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, unsaved: unknown) => {
   if (unsaved === true) unsavedWindows.add(event.sender.id);
   else unsavedWindows.delete(event.sender.id);
 });
-ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown) => {
+ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown, elsewhere: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
       !isAppUrl(event.sender.getURL(), event.sender)) return;
@@ -1231,6 +1234,8 @@ ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknow
   } else {
     workingWindows.delete(event.sender.id);
   }
+  if (elsewhere === true) elsewhereWindows.add(event.sender.id);
+  else elsewhereWindows.delete(event.sender.id);
   updateKeepAwake();
 });
 

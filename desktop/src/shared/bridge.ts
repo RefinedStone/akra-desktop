@@ -734,8 +734,8 @@ interface SettingsBridge {
   onChanged(listener: (settings: AppSettings) => void): () => void;
   /** 앱 메뉴의 "설정…" 을 고르면 부른다. */
   onOpen(listener: () => void): () => void;
-  /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. */
-  reportWorking(working: boolean, activeThreadIds: readonly string[] | null): void;
+  /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. `elsewhere` 는 터미널이나 Codex 앱이 일하는 것이고, 잠자기에만 쓴다. */
+  reportWorking(working: boolean, activeThreadIds: readonly string[] | null, elsewhere: boolean): void;
   reportReservations(count: number): void;
   /** 이 창에 저장하지 않은 이슈 글이 있는지 알린다. main 이 창 닫기, 종료, 새로 고침 전에 묻는다. */
   reportUnsaved(unsaved: boolean): void;
