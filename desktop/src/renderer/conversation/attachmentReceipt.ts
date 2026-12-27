@@ -77,6 +77,12 @@ if (typeof window !== "undefined") window.addEventListener("storage", (event) =>
   if (event.key === null || event.key.startsWith(prefix)) useAttachmentReceipts.setState({ records: readReceipts() });
 });
 
+/** 결과를 모르거나 거절된 요청을 사람이 확인했다. */
+export function forgetReceipt(key: string): void {
+  window.localStorage.removeItem(key);
+  useAttachmentReceipts.setState(({ records }) => ({ records: records.filter(record => record.key !== key) }));
+}
+
 /** The durable initial state is deliberately unknown. Only a correlated RPC result can replace it. */
 export function recordAttachmentRequest(batch: Readonly<{
   scope: string; files: readonly FileAttachment[]; draftRevision: number;

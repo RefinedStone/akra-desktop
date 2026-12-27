@@ -185,10 +185,10 @@ try {
       assert.equal((await git(["diff", "--cached"])).stdout, staged);
     });
     await windowScenario(async page => {
-      const acknowledgment = page.getByTestId("attachment-receipt").and(page.locator('[data-status="acknowledged"]'));
-      await acknowledgment.locator("summary").click();
-      assert.deepEqual(await acknowledgment.locator(":scope > p code, :scope > ul code").allTextContents(),
-        [String(requestIds[0]), sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]);
+      await page.getByTestId("sent-comments").locator("summary").filter({ hasText: "확인할 것 2개" }).waitFor();
+      assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:"))
+        .map(key => JSON.parse(localStorage.getItem(key))).map(({ requestId, turnId, manifestIds }) => [requestId, turnId, ...manifestIds])),
+      [[requestIds[0], sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]]);
       assert.equal(sent.length, 1);
 
       const excluded = page.getByTestId("file-attachment-card").filter({ hasText: "sample.txt:1–1" });
@@ -204,15 +204,14 @@ try {
       assert.deepEqual(JSON.parse(sent[1].input[0].text).quotedContext.map(item => item.manifestId), [sampleId]);
     });
     await windowScenario(async page => {
-      const receipts = page.getByTestId("attachment-receipt");
-      const unknown = receipts.and(page.locator('[data-status="unknown"]'));
-      await unknown.locator("summary").click();
-      assert.deepEqual(await unknown.locator("code").allTextContents(), [String(requestIds[1]), sampleId]);
-      assert.equal(await receipts.count(), 2);
+      const unknown = page.getByTestId("attachment-receipt");
+      await unknown.filter({ hasText: "첨부가 갔는지 확인하지 못했습니다." }).waitFor();
+      assert.equal(await unknown.count(), 1);
       assert.equal(await page.getByTestId("composer-input").inputValue(), "do not replay this");
       const stored = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("akra.attachment-receipt.v1:"))
         .map(key => JSON.parse(localStorage.getItem(key))));
       assert.equal(stored.length, 2);
+      assert.deepEqual(stored.filter(({ turnId }) => turnId === null).map(({ requestId, manifestIds }) => [requestId, ...manifestIds]), [[requestIds[1], sampleId]]);
       for (const receipt of stored) {
         assert.deepEqual(Object.keys(receipt).sort(), [
           "draftRevision", ...(receipt.turnId ? ["feedback"] : []), "manifestIds", "rejected", "requestId", "scope", "turnId",
@@ -222,6 +221,9 @@ try {
             "side", "snapshotId", "sourceKind", "startLine", "worktreeId"]);
         }
       }
+      // 결과를 모르는 요청은 사람이 확인하면 사라진다.
+      await unknown.getByRole("button", { name: "확인함" }).click();
+      await unknown.waitFor({ state: "detached" });
       assert.equal(sent.length, 2);
     });
     console.log("PASS Electron scoped restart, stale/excluded/unverified ledger, byte-identical payload, ack and unknown receipts, no replay");

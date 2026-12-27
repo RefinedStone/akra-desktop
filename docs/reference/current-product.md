@@ -1241,6 +1241,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
   An unsent answer of a form and an unsent line comment ("AI에게 피드백") stay in the memory of the window while the user looks at another thread, until the connection drops; a secret answer does not stay.
+  After a line comment is sent, one line above the input says how many sent comments are not checked yet. The opened list shows the current code of a comment,
+  puts it in the draft again ("다시 부탁하기"), or takes it off ("확인함", with undo). A changed line is not proof that the comment was followed, so only the user takes it off.
+  A request whose result is not known, or that the server refused, has its own line until the user confirms it.
 - The change panel lists each file of a new folder with its added lines, and each file counts in the review steps. A new folder
   with more than 200 files, and another Git repository in the folder, stay one row. Ignored files are not shown.
 - A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line
