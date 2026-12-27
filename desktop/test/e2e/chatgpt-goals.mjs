@@ -362,6 +362,8 @@ try {
   await panel.getByLabel("T4 · 작업명").fill("중간 검토");
   await pickStep.selectOption("T1");
   await panel.getByLabel("T1 · 작업명").fill("테스트 준비");
+  await panel.getByLabel("T1 · 작업 범위").fill("한 줄\n".repeat(8));
+  assert.ok(await panel.getByLabel("T1 · 작업 범위").evaluate((box) => box.scrollHeight - box.clientHeight <= 1), "the field grows with its text");
   await panel.getByLabel("T1 · 작업 범위").fill("Diff 렌더링 조사");
   await panel.getByLabel("계획 변경 이유").fill("조사 범위를 Diff 렌더링으로 좁힘");
   await click("수정 저장");

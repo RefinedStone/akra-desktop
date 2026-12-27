@@ -246,6 +246,14 @@ try {
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
   assert.equal(await form.getByLabel("본문").inputValue(), "## 까닭\n\n## 확인", "the form starts with the template of the repository");
+  // 실제 저장소의 양식은 17~43줄이다. 칸이 글만큼 커지고, 아주 길면 창의 절반에서 멈춘다.
+  const bodyBox = async (lines) => {
+    await form.getByLabel("본문").fill(Array.from({ length: lines }, (_, i) => `- [ ] item ${i}`).join("\n"));
+    return form.getByLabel("본문").evaluate((box) => ({ hidden: box.scrollHeight - box.clientHeight, height: box.offsetHeight / innerHeight }));
+  };
+  assert.ok((await bodyBox(17)).hidden <= 1, "the body shows all lines of a template");
+  const longBody = await bodyBox(80);
+  assert.ok(longBody.hidden > 0 && longBody.height <= 0.51, `a long body leaves room for the buttons: ${JSON.stringify(longBody)}`);
   await form.getByLabel("본문").fill("written before looking elsewhere");
   await page.getByTestId("review-toggle").click();
   await form.waitFor({ state: "detached" });

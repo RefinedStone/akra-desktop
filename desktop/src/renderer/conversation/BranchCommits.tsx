@@ -145,7 +145,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           </label>
           <label>
             본문
-            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} rows={6} />
+            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} />
           </label>
           <label>
             대상 브랜치

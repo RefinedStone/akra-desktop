@@ -55,7 +55,7 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
   });
   return (
     <form className="work-form commit-form" data-testid="commit-form" onSubmit={(event) => { event.preventDefault(); commit(); }}>
-      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" rows={2} value={message} readOnly={busy} data-delivery-action="commit"
+      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" value={message} readOnly={busy} data-delivery-action="commit"
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
