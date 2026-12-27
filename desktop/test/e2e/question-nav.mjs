@@ -170,6 +170,27 @@ try {
   await page.keyboard.press("Escape");
   await page.getByTestId("find-bar").waitFor({ state: "detached" });
 
+  // 단추가 여는 메뉴는 그 단추의 배율을 따르고, 창 안에서 단추에 붙는다.
+  const zoomTo = async (direction, factor) => {
+    await page.evaluate((direction) => { for (let step = 0; step < 5; step += 1) for (const scope of ["thread", "topbar"]) window.akra.zoom.step(scope, direction); }, direction);
+    await page.waitForFunction((factor) => [".main-view", ".top-bar"].every((area) => document.querySelector(area).currentCSSZoom === factor), factor);
+  };
+  await zoomTo("in", 2);
+  for (const opener of [list, page.getByTestId("tools-more")]) {
+    await opener.click();
+    const id = await opener.getAttribute("popovertarget");
+    // 자리는 메뉴가 열린 뒤에 정해진다.
+    await page.waitForFunction((id) => document.getElementById(id).currentCSSZoom === 2, id);
+    const place = await opener.evaluate((button, id) => {
+      const from = button.getBoundingClientRect(), box = document.getElementById(id).getBoundingClientRect();
+      return { inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, side: Math.round(from.right - box.right), gap: Math.round(box.top - from.bottom) };
+    }, id);
+    assert.ok(place.inside && place.side === 0 && place.gap >= 0 && place.gap <= 8, JSON.stringify(place));
+    await page.keyboard.press("Escape");
+  }
+  await zoomTo("reset", 1);
+  console.log("PASS a menu has the text size of the button that opens it, and stays in the window");
+
   // 아직 읽지 않은 질문은 목록에서 더 읽는다. 목록은 열린 채이다.
   await list.click();
   assert.equal(await page.getByTestId("question").count(), 12);

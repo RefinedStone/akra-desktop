@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../design/icons";
+import { matchZoom } from "../design/matchZoom";
 import { isPanelId, type Panel, panelGroups, type PanelId } from "../extensions/panelDefinitions";
 import { openSettings, togglePanel, useUiStore } from "../session/uiStore";
 
@@ -45,9 +46,9 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
     {createPortal(<div className="tool-menu" role="dialog" aria-label={name} ref={popup}
       id={id} popover="auto" onBeforeToggle={event => {
         // 누른 단추의 바로 아래에 연다. 창의 왼쪽 끝을 넘지 않는다.
-        const from = opener.current!.getBoundingClientRect();
-        const right = Math.min(window.innerWidth - from.right, window.innerWidth - MENU_WIDTH_PX - EDGE_PX);
-        Object.assign(event.currentTarget.style, { top: `${from.bottom + 6}px`, right: `${Math.max(EDGE_PX, right)}px` });
+        const zoom = matchZoom(event.currentTarget, opener.current!), from = opener.current!.getBoundingClientRect();
+        const right = Math.min(window.innerWidth - from.right, window.innerWidth - MENU_WIDTH_PX * zoom - EDGE_PX);
+        Object.assign(event.currentTarget.style, { top: `${(from.bottom + 6) / zoom}px`, right: `${Math.max(EDGE_PX, right) / zoom}px` });
       }} onToggle={event => {
         if (event.currentTarget.matches(":popover-open")) event.currentTarget.querySelector("input")?.focus();
         else search("");
