@@ -181,7 +181,6 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   claude: ClaudeSearch | null; clientVersion: string; panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
   const live = useResumeThreads();
-  const parents = useFolderParents();
   // 명령 창이 열려 있는 동안은 순서를 지킨다. 상태가 바뀌어 줄이 움직이면 Enter 가 다른 스레드를 연다.
   const [order] = useState(() => live.map(({ thread }) => thread.id));
   const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark, place }) => ({
@@ -206,6 +205,8 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   };
   const term = query.trim();
   const { searching, hits, missed } = useConversationSearch(term, clientVersion, claude);
+  // 찾은 대화는 사이드바의 목록에 없을 수 있다.
+  const parents = useFolderParents(useMemo(() => hits.map(({ thread }) => thread), [hits]));
   const named = useMemo(() => {
     const start = claude?.start;
     const chat: PaletteEntry[] = [

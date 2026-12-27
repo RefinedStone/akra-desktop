@@ -74,6 +74,9 @@ describe("folders with the same name", () => {
   it("are not two spellings of one folder, and not an isolated space or a chat without a project", () => {
     expect(folderParents(["C:\\work\\app", "c:/work/app/", "/x/app"]).get("c:/work/app/")).toBe("work");
     expect(folderParents(["C:\\work\\app", "c:/work/app/"]).size).toBe(0);
+    expect([...folderParents(["C:\\work\\App", "c:/work/app", "C:\\home\\App"]).values()]).toEqual(["work", "work", "home"]);
+    expect(folderParents(["\\\\NAS\\share\\app", "\\\\nas\\share\\app"]).size).toBe(0);
+    expect(folderParents(["/work/App", "/home/app"]).size).toBe(0);
     expect(folderParents(["C:\\w\\my-app", `C:\\Users\\u\\.akra\\projects\\my-app-${"0a".repeat(16)}\\runtime\\conversation-workspaces\\${"b".repeat(64)}`]).size).toBe(0);
     expect(folderParents(["C:\\Users\\u\\Documents\\Codex\\2026-12-01\\hello", "C:\\w\\hello"]).size).toBe(0);
   });

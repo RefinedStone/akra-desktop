@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../design/icons";
 import { toast, useUiStore } from "../session/uiStore";
 import type { ThreadActions } from "./ThreadMenu";
-import { allThreads, folderName, type ListedThread, relativeAge } from "./threadStatus";
+import { useFolderParents } from "./resumeThreads";
+import { allThreads, type ListedThread, placeName, relativeAge } from "./threadStatus";
 
 function failure(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -17,6 +18,7 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; from: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const parents = useFolderParents(threads ?? undefined);
   const reading = useRef(0);
 
   const read = async (from: string | null) => {
@@ -78,7 +80,7 @@ export function ArchivedThreads({ actions, listed, onOpenThread }: { actions: Th
             <span className="status-mark" aria-hidden="true" />
             <span className="thread-text">
               <span className="thread-title" title={thread.title}>{thread.title}</span>
-              <span className="thread-sub" title={thread.cwd}>{folderName(thread.cwd)} · {relativeAge(thread.updatedAt, Date.now())}</span>
+              <span className="thread-sub" title={thread.cwd}>{placeName(thread.cwd, parents)} · {relativeAge(thread.updatedAt, Date.now())}</span>
             </span>
             <button type="button" className="button" disabled={busy} title="목록에 되돌리고 엽니다" aria-label={`‘${thread.title}’ 되돌리기`} onClick={() => void restore(thread)}>되돌리기</button>
           </li>

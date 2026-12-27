@@ -16,9 +16,12 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const now = Math.floor(Date.now() / 1000);
 const folders = { shop: "/work/shop", "work app": "/work/app", "home app": "/home/u/projects/a-very-long-customer-project-name-2026/app" };
 const data = Object.entries(folders).map(([name, cwd], index) => ({ ...listed, id: name, name: `${name} 의 작업`, cwd, updatedAt: now - index * 60, recencyAt: now - index * 60, status: { type: "idle" } }));
+// 목록에 없는 대화이다: 보관했거나 오래되었다.
+const unlisted = ["/a/shop", "/b/tool", "/c/tool"].map((cwd) => ({ ...data[0], id: cwd, name: `${cwd} 의 옛 작업`, cwd }));
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : data, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? unlisted.slice(0, 1) : data, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/search") return { result: { data: unlisted.map((thread) => ({ thread, snippet: "... 옛 글" })), nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...data.find(({ id }) => id === params.threadId), turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
   },
@@ -50,6 +53,12 @@ try {
   const found = page.getByTestId("palette").locator("li button");
   await found.filter({ hasText: "home app 의 작업" }).waitFor();
   assert.equal(await found.filter({ hasText: "work app 의 작업" }).count(), 0, "the folder above finds the conversation");
+  await page.getByTestId("palette").locator("input").fill("옛 글");
+  const hint = (cwd) => found.filter({ hasText: `${cwd} 의 옛 작업` }).locator(".palette-hint").innerText();
+  assert.deepEqual([await hint("/a/shop"), await hint("/b/tool"), await hint("/c/tool")], ["shop (a)", "tool (b)", "tool (c)"], "found conversations count too");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("archived-toggle").click();
+  assert.match(await page.getByTestId("archived-thread").locator(".thread-sub").innerText(), /^shop \(a\) · /);
   console.log("PASS folders with the same name are told apart by the folder above");
 } finally {
   await app?.close().catch(() => undefined);

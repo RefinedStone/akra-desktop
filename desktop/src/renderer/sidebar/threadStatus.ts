@@ -55,12 +55,12 @@ export function folderName(cwd: string): string {
 export function folderParents(cwds: readonly string[]): ReadonlyMap<string, string> {
   const paths = cwds.filter((cwd) => !isProjectless(cwd) && !isIsolatedSpace(cwd)).map((cwd) => {
     const parts = cwd.split(/[\\/]/).filter(Boolean);
-    // Windows 는 대소문자가 다른 경로도 같은 폴더이다.
-    return { cwd, parts, key: /^[a-z]:/i.test(cwd) ? parts.map((part) => part.toLowerCase()) : parts };
+    // Windows 는 대소문자가 다른 경로도 같은 폴더이다. 공유 폴더(`\\\\nas\\share`)도 그렇다.
+    return { cwd, parts, key: /^([a-z]:|\\\\)/i.test(cwd) ? parts.map((part) => part.toLowerCase()) : parts };
   });
   const parents = new Map<string, string>();
   for (const { cwd, parts, key } of paths) {
-    const others = paths.filter((other) => other.parts.at(-1) === parts.at(-1) && other.key.join("/") !== key.join("/"));
+    const others = paths.filter((other) => other.key.at(-1) === key.at(-1) && other.key.join("/") !== key.join("/"));
     if (others.length === 0) continue;
     const tail = (names: readonly string[], depth: number) => names.slice(-1 - depth).join("/");
     let depth = 1;
