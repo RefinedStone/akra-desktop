@@ -21,6 +21,8 @@ export interface CompactionContext {
   knownTurnIds: readonly string[];
 }
 interface CompactionRuntime {
+  /** 보기만 하던 대화이면 먼저 연결한다. 연결하지 못하면 던진다. */
+  prepare(): Promise<void>;
   request<T>(method: string, params: unknown): Promise<T>;
   context(): CompactionContext;
   reload(threadId: string, turnId: string, status: string): Promise<boolean>;
@@ -77,6 +79,9 @@ export class ThreadCompactionController {
     if (!context.knownTurnIds.length) return "완료된 대화가 생긴 뒤 압축할 수 있습니다.";
     return null;
   }
+
+  /** 압축을 요청하기 전에 부른다. 여기서 실패하면 요청하지 않은 것이라서 결과를 기다리지 않는다. */
+  prepare(): Promise<void> { return this.runtime.prepare(); }
 
   start(threadId: string): void {
     const reason = this.unavailableReason(threadId);

@@ -1669,6 +1669,51 @@ describe("a thread that no one has open", () => {
     expect(asked("turn/start")).toBe(0);
   });
 
+  it("keeps a turn that ended while the history was read, and sends only after that", async () => {
+    const { session, state, receive, replyTo, asked } = await viewed();
+    const holding = session.hold();
+    await flush();
+    replyTo("thread/resume", { thread: thread(5, "idle") });
+    await flush();
+    const sending = session.sendMessage("다음");
+    receive({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "old", turn: turn("t2") } });
+    await flush();
+    expect(asked("turn/start") + asked("turn/steer")).toBe(0);
+    replyTo("thread/turns/list", page([turn("t2", "inProgress", null), turn("t1")])); // 끝나기 전에 읽은 기록이 늦게 왔다.
+    await holding;
+    await flush();
+    expect(state.transcript?.turns.map(({ id, status }) => [id, status])).toEqual([["t1", "completed"], ["t2", "completed"]]);
+    expect(asked("turn/start")).toBe(1);
+    replyTo("turn/start", { turn: { id: "t3", items: [], status: "inProgress" } });
+    await sending;
+  });
+
+  it("gives the lock back when the person left while the history was read", async () => {
+    const { session, sent, replyTo } = await viewed();
+    const holding = session.hold();
+    holding.catch(() => undefined);
+    await flush();
+    replyTo("thread/resume", { thread: thread(5, "idle") });
+    await flush();
+    void session.openThread("other");
+    expect(sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+    replyTo("thread/turns/list", page([turn("t1")]));
+    await expect(holding).rejects.toThrow("대화를 옮겨서");
+    expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+  });
+
+  it("does not wait for a compaction that it could not ask for", async () => {
+    const { session, replyTo, refuse, asked } = await viewed();
+    const asking = session.compaction.prepare();
+    await flush();
+    refuse("thread/resume", "thread old already has an active writer");
+    await flush();
+    replyTo("thread/read", { thread: thread(5) });
+    await expect(asking).rejects.toThrow("다른 Codex 앱");
+    expect(asked("thread/compact/start")).toBe(0);
+    expect(session.compaction.isBlocking("old")).toBe(false);
+  });
+
   it("shows the lock card at once while another app runs a turn, and frees the input when it ends", async () => {
     const now = Math.floor(Date.now() / 1000);
     const { session, state, replyTo, asked } = await viewed(now, [turn("t1", "interrupted", null)]);

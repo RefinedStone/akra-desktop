@@ -325,7 +325,7 @@ export class DesktopSession {
   private writerElsewhereThreadId: string | null = null;
   /** 구독하지 않고 읽기만 하는 열린 대화이다. 쓰기 잠금이 없으므로 다른 앱이 이어 갈 수 있다. `hold` 가 구독한다. */
   private viewedThreadId: string | null = null;
-  private holding: { threadId: string; done: Promise<void> } | null = null;
+  private holding: { generation: number; done: Promise<void> } | null = null;
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
   private followed: { threadId: string; updatedAt: number; at: number } | null = null;
@@ -406,8 +406,8 @@ export class DesktopSession {
       && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId,
       (threadId) => this.nextTurnSettings.validationReason(threadId));
     this.compaction = new ThreadCompactionController({
-      request: (method, params) => method === "thread/compact/start" && this.viewedThreadId !== null
-        ? this.hold().then(() => this.client.request(method, params)) : this.client.request(method, params),
+      prepare: () => this.hold(),
+      request: (method, params) => this.client.request(method, params),
       reload: async (threadId, turnId, status) => {
         if (!this.connected || this.store.getOpenThreadId() !== threadId) return false;
         const generation = this.conversationGeneration + 1;
@@ -1364,8 +1364,9 @@ export class DesktopSession {
    */
   async hold(): Promise<void> {
     const threadId = this.viewedThreadId;
-    if (!threadId || !this.connected || this.store.getOpenThreadId() !== threadId) return;
-    if (this.holding?.threadId !== threadId) this.holding = { threadId, done: this.subscribeViewed(threadId) };
+    if (!threadId || !this.connected || !this.canSend() || this.store.getOpenThreadId() !== threadId) return;
+    const generation = this.conversationGeneration;
+    if (this.holding?.generation !== generation) this.holding = { generation, done: this.subscribeViewed(threadId) };
     const holding = this.holding;
     try { await holding.done; } finally { if (this.holding === holding) this.holding = null; }
     if (this.store.getOpenThreadId() !== threadId) throw new Error("대화를 옮겨서 보내지 않았습니다.");
@@ -1378,13 +1379,23 @@ export class DesktopSession {
     const settingsRevision = this.nextTurnSettings.snapshot(threadId).currentRevision;
     const claim = this.usesAgentUi() ? await this.claimUi(threadId) : null;
     let kept = false;
+    // 구독하면 알림이 온다. 기록보다 먼저 온 알림을 옛 기록이 덮지 않도록 모았다가 기록 뒤에 반영한다. 처음 읽는 중이면 그쪽이 모은다.
+    const loading: ResumeLoading | null = this.loading ? null : { threadId, buffer: [] };
+    const flush = () => {
+      if (!loading || this.loading !== loading) return;
+      this.loading = null;
+      this.store.updateTranscript((current) => current.threadId === threadId ? applyNotifications(current, loading.buffer) : current);
+    };
+    // 연결하는 동안 떠난 대화의 잠금을 돌려준다. 떠날 때에는 아직 보기만 한 대화라서 구독을 끝내지 않았다.
+    const giveBack = () => {
+      if (this.connected && this.store.getOpenThreadId() !== threadId) void this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
+    };
     try {
       if (!isCurrent()) return;
+      if (loading) this.loading = loading;
       const opened = await this.subscribeOrRead(threadId, claim);
       if (!isCurrent()) {
-        if (this.connected && !opened.writerElsewhere && this.store.getOpenThreadId() !== threadId) {
-          void this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
-        }
+        if (!opened.writerElsewhere) giveBack();
         return;
       }
       if (opened.writerElsewhere) {
@@ -1393,12 +1404,16 @@ export class DesktopSession {
       }
       this.setWriterElsewhere(null);
       this.store.setLockedElsewhere(false);
-      this.viewedThreadId = null;
       this.nextTurnSettings.observeSnapshot(threadId, opened.model, opened.effort, settingsRevision, { approvalPolicy: opened.approvalPolicy, sandbox: opened.sandbox });
       // 보는 동안 다른 앱이 이어 갔을 수 있다. 읽지 못해도 구독은 되었다.
-      await this.readNewTurns().catch(() => undefined);
-      if (claim && isCurrent()) kept = await this.commitUi(threadId, claim);
+      await this.readNewTurns(loading).catch(() => undefined);
+      if (!isCurrent()) { giveBack(); return; }
+      flush();
+      // 새 글까지 읽은 뒤에 보낸다. 그 전에 보내는 것은 이 연결을 기다린다.
+      this.viewedThreadId = null;
+      if (claim) kept = await this.commitUi(threadId, claim);
     } finally {
+      flush();
       if (claim && !kept) await this.releaseUi(claim);
     }
   }
@@ -2151,10 +2166,10 @@ export class DesktopSession {
   }
 
   /** 다른 프로그램이 이어 가는 대화의 새 글을 읽는다. 대화를 다시 열지 않으므로 화면의 자리와 펼친 것이 남는다. */
-  async readNewTurns(): Promise<void> {
+  async readNewTurns(loading: ResumeLoading | null = null): Promise<void> {
     const transcript = this.store.getTranscript();
     const generation = this.conversationGeneration;
-    if (!transcript || transcript.summaryOnly || this.loading !== null) return;
+    if (!transcript || transcript.summaryOnly || this.loading !== loading) return;
     const { threadId } = transcript;
     const page = await this.readWholeTurns({ threadId, limit: 2 }, transcript.turns.at(-1));
     const current = this.store.getTranscript();
