@@ -42,6 +42,7 @@ import { linkVerificationTask, readVerificationTask, threadVerification, type Th
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
 import { MergedThreadOffer, mergedPullRequest, mergedThreadPullRequest } from "./conversation/MergedThreadOffer";
+import { ChecksWatch } from "./conversation/checksWatch";
 import { returnToBase, useReturnBase } from "./conversation/returnToBase";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
@@ -70,8 +71,9 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
+import { turnInWorktree } from "./session/turnInWorktree";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { branchLabel, folderName } from "./sidebar/threadStatus";
@@ -628,7 +630,14 @@ export function App() {
   const shownFolder = useShownFolder();
   const threadLoaded = useDesktopStore((state) => state.transcript !== null && state.transcript.threadId === state.openThreadId);
   const localReview = useUiStore((state) => state.panel === "review" && state.reviewMode === "local");
-  const tree = useWorkingTree(window.akra, localReview);
+  const checks = useRef<ChecksWatch<{ entry: NavEntry; reviewFolder: ReviewFolder | null }> | null>(null);
+  const tree = useWorkingTree(window.akra, localReview, (cwd, summary) => {
+    const { nav, reviewFolder } = useUiStore.getState();
+    const entry = nav.entries[nav.index];
+    if (entry) checks.current?.show(cwd, summary, { entry, reviewFolder });
+  });
+  const shownTree = useRef(tree.cwd);
+  shownTree.current = tree.cwd;
   useZoom(currentBodyScope);
   useAppSettings();
   const bodyZoom = useZoomFactor(view);
@@ -1190,6 +1199,27 @@ export function App() {
       (threadId, kind) => notify(claude, openClaude, { threadId, kind }, TERMINAL_WAIT[kind])));
     return () => stops.forEach((stop) => stop());
   }, [openThread, openRemoteThread, claudeConnected]);
+
+  // 기다리던 CI 가 끝나면 알린다. 누르면 그 폴더의 변경 패널을 연다. 턴이 도는 폴더는 에이전트가 이어서 하고, 턴의 끝을 따로 알린다.
+  useEffect(() => {
+    const watch = new ChecksWatch<{ entry: NavEntry; reviewFolder: ReviewFolder | null }>(
+      (cwd, fresh) => window.akra.gitBranchSummary(cwd, fresh),
+      (cwd, number, passed, { entry, reviewFolder }) => {
+        if (turnInWorktree(cwd, [{ path: cwd }])) return;
+        const text = passed ? `PR #${number}의 CI가 모두 통과했습니다.` : `PR #${number}의 CI가 실패했습니다.`;
+        const open = () => {
+          if (entry.view === "thread") openThread(entry.threadId);
+          else if (entry.view === "remote") openRemoteThread(entry.host, entry.threadId);
+          else showHome(cwd);
+          openReview(reviewFolder);
+        };
+        // 그 폴더의 변경 패널을 보고 있으면 화면이 바뀐다.
+        if (useUiStore.getState().panel !== "review" || shownTree.current !== cwd) toast(text, open, "보기");
+        notifyOs("Akra", text, open, `akra:checks:${cwd}:${number}`);
+      });
+    checks.current = watch;
+    return () => watch.stop();
+  }, [openThread, openRemoteThread]);
 
   // 대화가 화면에 있는지 저장소에 알린다. 다른 보기에 있는 동안 끝난 턴은 읽지 않음이 된다. 대화로 돌아오면 지운다.
   useEffect(() => {

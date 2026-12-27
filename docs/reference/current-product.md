@@ -2151,6 +2151,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   The body field and the commit message field grow with their text, up to half of the window.
   While a push, a fetch, a PR creation, or the return to the base branch runs, its button says so. This state and the text of an unsent PR stay per folder when the panel closes or another thread opens, until the app closes.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
+  When the user leaves that conversation or folder, Desktop keeps asking about the PR every minute until its checks end, for at most two hours and
+  five folders. Then a notice and an OS notification say "PR #7의 CI가 모두 통과했습니다." or "PR #7의 CI가 실패했습니다."; a click opens the changes
+  panel of that conversation. A pass is read again after 15 seconds, because a later job can start. While a turn runs in that folder, Desktop says
+  nothing about the checks: the agent goes on, and the end of the turn has its own notice.
   Open files stay open and show their new content. When the PR cannot be read, the panel keeps the last PR and says so. During a
   turn the panel waits for the end of the turn. A PR that GitHub can merge and that has no check two minutes after its last update has no CI step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the

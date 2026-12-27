@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from "react-dom";
 import { create } from "zustand";
 
-import type { GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
+import type { GitBranchSummary, GitChangedFile, GitDiffSource, GitStatusResult } from "../../shared/bridge";
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentReviewItem } from "../../shared/desktopAgent";
 import { registerReviewNavigation, type ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { folderName } from "../sidebar/threadStatus";
@@ -18,6 +18,7 @@ import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
 import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
 import { type ChangedLine, useChangeSearch } from "./changeSearch";
+import { awaitsChecks, CHECKS_RECHECK_MS } from "./checksWatch";
 import { CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
 import { setDiffStyle, useDiffStyle } from "./diffStyle";
@@ -65,13 +66,11 @@ export interface WorkingTree {
   refresh(fresh?: boolean): void;
 }
 
-/** CI 가 도는 동안 PR 을 다시 읽는 간격이다. */
-const CHECKS_RECHECK_MS = 60_000;
 /** 창을 자주 오가도 이보다 자주 읽지 않는다. */
 const FOCUS_RECHECK_MS = 15_000;
 
 /** 열린 스레드의 폴더나 새 스레드 화면에서 고른 폴더의 작업 트리를 읽는다. 폴더가 바뀔 때와 턴이 끝날 때 다시 읽는다. */
-export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
+export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cwd: string, summary: GitBranchSummary) => void): WorkingTree {
   // The local store keeps its last transcript while another view owns the screen.
   const inThread = useUiStore(showsLocalConversation);
   const useStore = useLocalStore();
@@ -108,6 +107,12 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   const reviewStatus = useMemo(() => panel.phase === "loaded" && panel.cwd === cwd && panel.result.ok
     ? { cwd: panel.cwd, files: panel.result.files, truncated: panel.result.truncated, generation: panel.revision } : null, [panel, cwd]);
   const review = useReviewedFiles(reviewScope, reviewStatus, git);
+  const branchRead = useRef(onBranch);
+  branchRead.current = onBranch;
+  const showBranch = (folder: string, summary: GitBranchSummary) => {
+    setBranch({ phase: "loaded", summary });
+    if (!localOnly) branchRead.current?.(folder, summary);
+  };
 
   const refresh = (target: string, fresh: boolean) => {
     // A file action may finish after its panel has been replaced.
@@ -131,7 +136,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
     setBranch((previous) => (previous.phase === "loaded" ? previous : { phase: "loading" }));
     git.gitBranchSummary(target, fresh, localOnly).then(
       (summary) => {
-        if (request === requestCounter.current && latestBranch()) setBranch({ phase: "loaded", summary });
+        if (request === requestCounter.current && latestBranch()) showBranch(target, summary);
       },
       (error: unknown) => {
         if (request === requestCounter.current && latestBranch()) {
@@ -157,7 +162,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
   // 실패하면 보이던 것을 그대로 둔다. 턴이 도는 동안은 턴의 끝을 기다린다.
   const pullRequest = branch.phase === "loaded" && branch.summary.ok ? branch.summary.pullRequest : null;
   const turnRunning = lastTurnStatus === "inProgress";
-  const awaitingChecks = pullRequest?.state === "OPEN" && !pullRequest.conflict && !pullRequest.withoutChecks && (pullRequest.checks ?? "PENDING") === "PENDING";
+  const awaitingChecks = awaitsChecks(pullRequest);
   useEffect(() => {
     if (!cwd || localOnly || turnRunning) return;
     let readAt = Date.now(), returned: number | undefined;
@@ -168,7 +173,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false): WorkingTree {
         if (result.ok && latestFiles()) showFiles(cwd, result);
       }, () => undefined);
       git.gitBranchSummary(cwd, true).then((summary) => {
-        if (summary.ok && latestBranch()) setBranch({ phase: "loaded", summary });
+        if (summary.ok && latestBranch()) showBranch(cwd, summary);
       }, () => undefined);
     };
     // 방금 읽었으면 남은 시간 뒤에 한 번 읽는다. 버리면 그 사이의 병합을 다음에 돌아올 때까지 모른다.

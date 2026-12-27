@@ -1,0 +1,54 @@
+// 화면 시험: 다른 대화로 간 뒤에 PR 의 CI 가 끝나면 알리고, 누르면 그 대화의 변경 패널을 연다. PR 의 상태는 가짜이고 시계를 빨리 돌린다. 모델은 부르지 않는다.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { closeApp } from "./fixtures/closeApp.mjs";
+
+const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const userData = await mkdtemp(join(tmpdir(), "akra-checks-notice-"));
+const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING]);
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.checks = "PENDING";
+    ipcMain.removeHandler("akra:git-branch-summary");
+    ipcMain.handle("akra:git-branch-summary", () => ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
+      pullRequest: { number: 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks }, pullRequestError: null }));
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await page.evaluate(() => {
+    globalThis.notices = [];
+    globalThis.Notification = class { static permission = "granted"; constructor(title, { body }) { globalThis.notices.push(`${title}: ${body}`); } close() {} };
+  });
+  await page.clock.install();
+  const thread = page.getByTestId("thread-entry").first(), toast = page.locator(".toast").filter({ hasText: "PR #7" });
+  await thread.click();
+  await page.getByTestId("top-pr").filter({ hasText: "PR #7" }).waitFor();
+  await page.getByTestId("fleet-open").click();
+  await page.getByTestId("fleet").waitFor();
+  await app.evaluate(() => { globalThis.checks = "FAILURE"; });
+  await page.clock.fastForward(61_000);
+  await toast.filter({ hasText: "PR #7의 CI가 실패했습니다." }).waitFor();
+  assert.deepEqual(await page.evaluate(() => globalThis.notices), ["Akra: PR #7의 CI가 실패했습니다."]);
+  await toast.getByRole("button", { name: "보기" }).click();
+  await page.locator(".thread.selected[data-thread-id]").waitFor();
+  await page.getByTestId("working-tree").waitFor();
+  console.log("PASS checks that end after the user left are told, and the notice opens the changes of that conversation");
+} finally {
+  if (app) await closeApp(app);
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5 });
+}
