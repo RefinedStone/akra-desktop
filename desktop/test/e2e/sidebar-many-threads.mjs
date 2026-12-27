@@ -180,8 +180,8 @@ try {
   await page.mouse.move(900, 400);
   assert.deepEqual((await projects.allInnerTexts()).slice(-2), ["old-12", "old-13"], "the project of the open thread stays");
   assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (4)");
-  // 최근에 쓴 것이 고정한 스레드뿐인 프로젝트도 최근에 쓴 프로젝트이다.
-  data.push({ ...data.at(-2), id: "old-12-new", name: "고정한 작업", updatedAt: now - 5 * 86_400, status: { type: "idle" } });
+  // 최근에 쓴 것이 고정한 스레드뿐인 프로젝트도 최근에 쓴 프로젝트이다. 앞의 10개에 들지 않을 만큼 오래된 것으로 한다.
+  data.push({ ...data.at(-2), id: "old-12-new", name: "고정한 작업", updatedAt: now - 25 * 86_400, status: { type: "idle" } });
   data.at(-3).status = { type: "idle" };
   await page.reload();
   await folder("old-12").waitFor({ timeout: 30_000 });
