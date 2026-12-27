@@ -86,6 +86,22 @@ try {
   assert.equal(await page.evaluate(() => window.copied[0]), "review.txt 2번째 줄 (변경 후)\n```\ncandidate\n```\n\n이름을 더 짧게 바꿔 주세요");
   console.log("PASS a line comment is collected while another app works, and goes to that app as text");
 
+  // 그 앱에 붙여 넣고 돌아왔다. 알림에서 여기의 초안을 지운다. 그 사이에 고친 초안은 지우지 않는다.
+  const note = cards.getByLabel("담은 의견"), forget = page.locator(".toast").getByRole("button", { name: "여기서 지우기" });
+  await note.fill("이름을 줄여 주세요");
+  await forget.click();
+  await page.locator(".toast").filter({ hasText: "복사한 뒤에 바뀐 초안이라 지우지 않았습니다." }).waitFor();
+  assert.equal(await note.inputValue(), "이름을 줄여 주세요");
+  await page.getByTestId("writer-elsewhere-codex-app").click();
+  await forget.click();
+  await cards.waitFor({ state: "detached" });
+  await file.getByTestId("pending-comment").waitFor({ state: "detached" });
+  console.log("PASS the copied comment is cleared here on request, but not one that changed after the copy");
+  await file.getByRole("button", { name: "AI에게 피드백" }).click();
+  await page.getByLabel("AI에게 보낼 의견").fill("이름을 더 짧게 바꿔 주세요");
+  await page.getByRole("button", { name: "초안에 담기" }).click();
+  await note.waitFor();
+
   turn = { ...turn, status: "completed", completedAt: now, durationMs: 60_000 };
   updatedAt = now;
   await input.waitFor();

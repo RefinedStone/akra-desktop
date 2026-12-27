@@ -73,7 +73,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, setFileList, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -540,8 +540,15 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
   const openThere = () => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId) return;
-    const key = threadDraftKey(threadId), { drafts, fileLists } = useUiStore.getState();
-    void openInCodexApp(threadId, handoffText(drafts[key] ?? "", fileLists[key] ?? []), hasImages(threadId));
+    const key = threadDraftKey(threadId);
+    const files = () => useUiStore.getState().fileLists[key] ?? [];
+    const written = () => handoffText(useUiStore.getState().drafts[key] ?? "", files());
+    const copied = written();
+    void openInCodexApp(threadId, copied, hasImages(threadId), () => {
+      if (written() !== copied) { toast("복사한 뒤에 바뀐 초안이라 지우지 않았습니다."); return; }
+      setDraft(key, "");
+      setFileList(key, files().filter((file) => !file.included));
+    });
   };
   const reconnect = () => {
     setReconnecting(true);
