@@ -25,8 +25,8 @@ pub(crate) struct FleetAttentionRequest {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct FleetAttention {
-    /// `null` when no kernel ever ran for this folder: it is gone, it is outside Git, or its repository has no
-    /// identity. Then `items` is empty because nothing can wait. A stopped kernel is an error and not `null`.
+    /// `null` when no kernel ever ran for this folder: it is gone, its repository has no identity, or
+    /// it is outside Git and has no runtime directory. Then `items` is empty because nothing can wait. A stopped kernel is an error and not `null`.
     pub kernel: Option<String>,
     pub items: Vec<AttentionItem>,
 }

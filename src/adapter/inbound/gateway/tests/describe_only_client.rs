@@ -123,6 +123,21 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
         stopped["error"]["code"], -32012,
         "a stopped kernel is unknown and not empty: {stopped}"
     );
+    // A folder outside Git can have a kernel too.
+    let folder = json!({"workspace": outside_git.workspace()});
+    let kernel = attach_transient(&mut foreground, &outside_git.workspace()).await;
+    let running = kernel_request(&mut other, "folder-running", method, folder.clone()).await;
+    assert_eq!(running["result"]["kernel"], kernel, "{running}");
+    kernel_request(
+        &mut foreground,
+        "folder-detach",
+        "akra/kernel/detach",
+        json!({}),
+    )
+    .await;
+    wait_until(|| kernels.unload_idle_kernels(std::time::Instant::now()) == [kernel.clone()]).await;
+    let stopped = kernel_request(&mut other, "folder-stopped", method, folder).await;
+    assert_eq!(stopped["error"]["code"], -32012, "{stopped}");
 }
 
 async fn wait_until(condition: impl Fn() -> bool) {
