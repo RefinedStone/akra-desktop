@@ -170,6 +170,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setThreadActive: () => undefined,
     setThreadFailed: () => undefined,
     updateQuestions: () => undefined,
+    shareUnread: () => undefined,
     syncUnread: (unread, read) => {
       state.unreadThreadIds = [...new Set([...(state.unreadThreadIds ?? []).filter((id) => !read.includes(id)), ...unread])];
     },

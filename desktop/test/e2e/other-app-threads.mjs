@@ -93,13 +93,14 @@ try {
   await entries.filter({ hasText: "second" }).click();
   await page.getByText("second 의 답").waitFor();
   await page.waitForTimeout(500);
+  await entries.filter({ hasText: "first" }).click();
+  await page.getByText("first 의 답").waitFor();
   held.resolve();
   await page.waitForTimeout(300);
   for (let waited = 0; readStates.second.firstUnread !== null && waited < 5_000; waited += 50) await page.waitForTimeout(50);
   assert.deepEqual(told.slice(-2).map(({ operation }) => operation.type), ["unread", "read"], "opening a conversation after the mark is what stays");
+  assert.equal(await unread("second").count(), 0, "a late answer does not bring back a mark that the person cleared");
   held = undefined;
-  await entries.filter({ hasText: "first" }).click();
-  await page.getByText("first 의 답").waitFor();
   console.log("PASS the last thing that the person did with a conversation stays");
   await page.reload();
   await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
