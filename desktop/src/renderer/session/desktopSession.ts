@@ -43,6 +43,7 @@ import {
   notificationThreadId,
   appendNewerTurns,
   prependOlderTurns,
+  runsElsewhere,
   transcriptFromThread,
   type Transcript,
 } from "../conversation/transcript";
@@ -109,6 +110,8 @@ const THREAD_LIST_MAX_PAGES = 50;
 type ListedThreads = ThreadListResponse & { readStates?: Readonly<Record<string, ReadState>> | null };
 /** 답이 하나 오지 않아도 다음 읽기를 막지 않는다. */
 const RECENT_READ_TIMEOUT_MS = 10_000;
+/** 다른 앱의 턴이 이만큼 조용하면 끝난 것으로 본다. 실제 기록 13만 개에서 턴 안의 간격이 이보다 긴 것은 하나였다. */
+const ELSEWHERE_QUIET_S = 600;
 
 interface ResumeLoading {
   threadId: string;
@@ -1448,6 +1451,7 @@ export class DesktopSession {
       // 원격 호스트는 목록을 한 번만 읽는다 (plan 25 §8).
       if (!this.readOnly) {
         void this.addThreadsFromRolloutScan(generation, titleReadRevision);
+        void this.findRunningElsewhere(threads, generation);
         void this.addLoadedCliThreads(generation, titleReadRevision, new Set(threads.map(thread => thread.id)));
         void this.readAccountLimits();
         // 앞 접속에서 연 로그인의 결과는 이 접속에 오지 않는다.
@@ -1599,11 +1603,32 @@ export class DesktopSession {
         return !listed || thread.updatedAt > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
       });
       if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
+      await this.findRunningElsewhere(data, generation);
     } catch {
       // 지금 목록은 그대로 보인다. 다음에 돌아올 때 다시 읽는다.
     } finally {
       this.readingRecent = false;
     }
+  }
+
+  /**
+   * 다른 앱이 지금 돌리는 스레드를 찾는다. 도는 턴은 `updatedAt` 을 계속 바꾼다. 이 접속이 열지 않았고 방금 바뀐 것만 마지막 턴을 묻는다.
+   * shortcut: 10분 넘게 아무것도 적지 않는 턴은 끝난 것으로 본다. 그 앱이 죽은 턴이 계속 도는 것으로 보이지 않게 한다.
+   */
+  private async findRunningElsewhere(threads: readonly Thread[], generation: number): Promise<void> {
+    const since = Date.now() / 1000 - ELSEWHERE_QUIET_S;
+    const running = new Map<string, boolean>();
+    await Promise.all(threads.map(async ({ id, status, updatedAt }) => {
+      const candidate = updatedAt >= since && status.type === "notLoaded";
+      // 읽지 못한 스레드는 적지 않는다. 전에 알던 것이 그대로 남는다.
+      await (candidate ? this.readLastTurnState(id) : Promise.resolve(undefined)).then((last) => running.set(id, runsElsewhere(last)), () => undefined);
+    }));
+    if (generation === this.listGeneration && this.connected) this.store.syncElsewhere(running);
+  }
+
+  private async readLastTurnState(threadId: string): Promise<ProtocolTurn | undefined> {
+    const { data } = await this.client.requestBounded<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded" }, RECENT_READ_TIMEOUT_MS);
+    return data[0];
   }
 
   private syncReceipts(states: ListedThreads["readStates"]): void {
@@ -1620,7 +1645,7 @@ export class DesktopSession {
     if (!this.receipts.known || !this.connected) return;
     const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
     if (!readState || readState.firstUnread === null) return;
-    const { data: [last] } = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded" });
+    const last = await this.readLastTurnState(threadId);
     if (last?.id === turn.id && last.status === turn.status) this.receipts.seen(threadId, readState.revision);
   }
 
@@ -2003,7 +2028,9 @@ export class DesktopSession {
     if (read?.threadId === threadId && read.updatedAt === updatedAt && read.at > updatedAt + 1) return;
     const at = Date.now() / 1000;
     await this.readNewTurns();
-    if (this.conversationGeneration === generation) this.followed = { threadId, updatedAt, at };
+    if (this.conversationGeneration !== generation) return;
+    this.followed = { threadId, updatedAt, at };
+    this.store.syncElsewhere(new Map([[threadId, runsElsewhere(this.store.getTranscript()?.turns.at(-1))]]));
   }
 
   /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */

@@ -61,6 +61,7 @@ export function attentionThreads(
     }
     if (reason) return { thread, mark, group: "mine", reason };
     if (marks.terminals?.[thread.id] === mark) return { thread, mark, ...fallback, reason: IN_TERMINAL[mark]! };
+    if (mark === "running" && marks.elsewhereThreadIds?.includes(thread.id)) return { thread, mark, ...fallback, reason: "다른 앱에서 작업 중" };
     const recap = mark === "idle" || mark === "unread" ? thread.recap : undefined;
     return { thread, mark, ...fallback, ...(recap ? { reason: recap } : {}) };
   });

@@ -13,7 +13,8 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-other-turn-"));
-const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+// 이 접속의 app-server 가 열지 않은 대화는 `notLoaded` 이다.
+const listed = { ...fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0], status: { type: "notLoaded" } };
 const seconds = () => Math.floor(Date.now() / 1000);
 const ask = { type: "userMessage", id: "ask", content: [{ type: "text", text: "배포 스크립트를 고쳐 줘", text_elements: [] }] };
 const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
@@ -42,6 +43,9 @@ try {
   const status = () => page.getByTestId("turn").getAttribute("data-status");
   assert.equal(await page.getByTestId("turn-ending").count(), 0, "a turn that runs in another app has not stopped");
   assert.equal(await status(), "inProgress");
+  // 목록도 도는 것으로 보인다. 열지 않아도 안다.
+  const running = page.getByTestId("thread-entry").filter({ hasText: "held" }).getByLabel("진행 중");
+  await running.waitFor();
 
   // 기록이 바뀌지 않으면 다시 읽지 않는다.
   const reads = turnReads;
@@ -57,6 +61,7 @@ try {
   updatedAt = seconds();
   await page.getByText("두 곳을 고쳤습니다").waitFor();
   assert.equal(await status(), "completed");
+  await running.waitFor({ state: "detached" });
   console.log("PASS a turn of another app shows as running and is followed to its end");
 
   // 그 앱에서 사람이 멈춘 턴에는 걸린 시간이 있다.

@@ -4,7 +4,7 @@ import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/
 
 export type ThreadMark = "approval" | "question" | "running" | "failed" | "unread" | "idle";
 
-export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & Partial<Pick<DesktopState, "askThreadIds" | "questionIds" | "terminals">>;
+export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThreadIds" | "pendingApprovals"> & Partial<Pick<DesktopState, "elsewhereThreadIds" | "askThreadIds" | "questionIds" | "terminals">>;
 
 /** 모델이 물었고 아직 답하지 않았다. */
 export function asksPerson(threadId: string, source: ThreadMarkSource): boolean {
@@ -16,7 +16,7 @@ export function asksPerson(threadId: string, source: ThreadMarkSource): boolean 
 export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): ThreadMark {
   if (source.pendingApprovals.some((approval) => approval.threadId === thread.id && asksPermission(approval))) return "approval";
   if (asksPerson(thread.id, source)) return "question";
-  if (source.activeThreadIds.includes(thread.id)) return "running";
+  if (archiveBlocked(thread.id, source)) return "running";
   const terminal = source.terminals?.[thread.id];
   if (terminal && terminal !== "open") return terminal;
   if (thread.failed) return "failed";
@@ -24,9 +24,9 @@ export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): T
   return "idle";
 }
 
-/** 보관은 표시 상태가 아니라 진행 중인 턴으로 막는다. 승인을 기다리는 턴도 진행 중이다. */
-export function archiveBlocked(threadId: string, source: Pick<ThreadMarkSource, "activeThreadIds">): boolean {
-  return source.activeThreadIds.includes(threadId);
+/** 보관은 표시 상태가 아니라 진행 중인 턴으로 막는다. 승인을 기다리는 턴도, 다른 앱이 돌리는 턴도 진행 중이다. */
+export function archiveBlocked(threadId: string, source: Pick<ThreadMarkSource, "activeThreadIds" | "elsewhereThreadIds">): boolean {
+  return source.activeThreadIds.includes(threadId) || !!source.elsewhereThreadIds?.includes(threadId);
 }
 
 /** 격리 공간의 폴더 이름은 해시이다. 저장소의 이름은 그 위의 `projects/<이름>-<해시>` 에 있다 (docs/reference/conversation-workspace.md). 같은 경로에 저장소를 다시 만들었으면 해시가 둘이다. */

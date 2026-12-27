@@ -173,6 +173,9 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     syncUnread: (unread, read) => {
       state.unreadThreadIds = [...new Set([...(state.unreadThreadIds ?? []).filter((id) => !read.includes(id)), ...unread])];
     },
+    syncElsewhere: (running) => {
+      state.elsewhereThreadIds = [...new Set([...(state.elsewhereThreadIds ?? []), ...running.keys()])].filter((id) => running.get(id) ?? true);
+    },
     setActiveThreads: (threadIds) => Object.assign(state, { activeThreadIds: threadIds }),
     setOpenThread: (openThreadId) => Object.assign(state, { openThreadId, transcript: null, writerElsewhere: false }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),
@@ -1214,6 +1217,45 @@ describe("review follow-ups", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("marks a thread that another app runs, and asks only about threads that changed just now", async () => {
+    const { session, sent, state, receive, replyTo, emitState } = harness();
+    emitState("connected");
+    await flush();
+    replyTo("initialize", {});
+    await flush();
+    replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.180.0", startedAt: "", upstreamRestarts: 0 });
+    await flush();
+    const now = Date.now() / 1000;
+    const thread = (id: string, updatedAt: number, type = "notLoaded") => ({ id, name: id, preview: "", cwd: "/w", createdAt: 1, updatedAt, status: { type }, turns: [] });
+    const page = (data: object[]) => ({ data, nextCursor: null, backwardsCursor: null });
+    replyTo("thread/list", page([thread("busy", now - 5), thread("own", now - 5, "idle"), thread("crashed", now - 3600)]));
+    await flush();
+    const asked = () => sent.filter((message) => message.method === "thread/turns/list").map((message) => (message.params as { threadId: string }).threadId);
+    expect(asked()).toEqual(["busy"]);
+    const turn = (status: string, durationMs: number | null) => ({ id: "t", items: [], itemsView: "notLoaded", status, error: null, startedAt: 1, completedAt: null, durationMs });
+    replyTo("thread/turns/list", page([turn("interrupted", null)]));
+    await flush();
+    expect(state.elsewhereThreadIds).toEqual(["busy"]);
+
+    // 사람이 멈춘 턴에는 걸린 시간이 있다.
+    const again = session.addRecentThreads();
+    replyTo("thread/list", page([thread("busy", now)]));
+    await flush();
+    replyTo("thread/turns/list", page([turn("interrupted", 900)]));
+    await again;
+    expect(state.elsewhereThreadIds).toEqual([]);
+
+    // 읽지 못하면 전에 알던 것이 남는다.
+    state.elsewhereThreadIds = ["busy"];
+    const failed = session.addRecentThreads();
+    replyTo("thread/list", page([thread("busy", now)]));
+    await flush();
+    const ask = [...sent].reverse().find((message) => message.method === "thread/turns/list");
+    receive({ jsonrpc: "2.0", id: ask?.id, error: { code: -32603, message: "busy" } });
+    await failed;
+    expect(state.elsewhereThreadIds).toEqual(["busy"]);
   });
 
   it("keeps notifications for the newly opened thread when an older resume finishes first", async () => {

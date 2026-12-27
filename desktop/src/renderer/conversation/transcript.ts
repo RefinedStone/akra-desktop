@@ -117,8 +117,11 @@ export function turnsWithTerminal(turns: readonly TurnView[], terminal: Terminal
  */
 export function turnsWithOtherWriter(turns: readonly TurnView[], writerElsewhere: boolean): readonly TurnView[] {
   const last = turns.at(-1);
-  if (!writerElsewhere || last?.status !== "interrupted" || last.durationMs !== null) return turns;
-  return [...turns.slice(0, -1), { ...last, status: "inProgress" }];
+  return writerElsewhere && last && runsElsewhere(last) ? [...turns.slice(0, -1), { ...last, status: "inProgress" }] : turns;
+}
+
+export function runsElsewhere(last: Pick<Turn, "status" | "durationMs"> | undefined): boolean {
+  return last?.status === "interrupted" && last.durationMs === null;
 }
 
 function turnView(turn: Turn): TurnView {

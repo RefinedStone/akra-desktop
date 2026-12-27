@@ -30,7 +30,7 @@ function joinThreads(codex: Threads, claude: Threads): PcThreads {
     folders: [...codex.folders, ...claude.folders],
     marks: {
       activeThreadIds: both("activeThreadIds"), unreadThreadIds: both("unreadThreadIds"), pendingApprovals: both("pendingApprovals"), askThreadIds: both("askThreadIds"),
-      questionIds: { ...codex.marks.questionIds, ...claude.marks.questionIds }, terminals: claude.marks.terminals,
+      questionIds: { ...codex.marks.questionIds, ...claude.marks.questionIds }, terminals: claude.marks.terminals, elsewhereThreadIds: codex.marks.elsewhereThreadIds,
     },
     // host 는 한 접속의 요청에 차례로 답한다. 터미널의 상태가 왔으면 그 앞에 물은 목록도 왔다.
     claudeUnknown: !claude.marks.terminals,

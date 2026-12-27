@@ -225,6 +225,8 @@ export interface DesktopState {
   sessionError: string | null;
   /** 진행 중인 턴이 있는 스레드 id (사이드바 표시용) */
   activeThreadIds: string[];
+  /** 다른 앱(Codex 앱, 터미널)이 턴을 돌리는 스레드이다. 알림이 오지 않아서 목록을 다시 읽을 때 안다. */
+  elsewhereThreadIds: string[];
   /** `setActiveThreads` 로 진행 중 표시를 통째로 다시 채운 횟수이다. 그때 사라진 표시는 지금 끝난 턴이 아닐 수 있다. */
   activeRefills: number;
   /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
@@ -265,6 +267,8 @@ export interface DesktopState {
   markThreadUnread(threadId: string): void;
   /** Codex 가 저장한 읽음 기록을 표시에 옮긴다. 화면에 있는 대화는 표시하지 않는다. */
   syncUnread(unread: readonly string[], read: readonly string[]): void;
+  /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. 말하지 않은 스레드는 그대로 둔다. */
+  syncElsewhere(running: ReadonlyMap<string, boolean>): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
@@ -335,6 +339,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   folders: [],
   sessionError: null,
   activeThreadIds: [],
+  elsewhereThreadIds: [],
   activeRefills: 0,
   unreadThreadIds: [],
   receiptUnreadIds: [],
@@ -380,6 +385,11 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
     if (added.length + cleared.length === 0) return {};
     return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
       receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added] };
+  }),
+  syncElsewhere: (running) => set((state) => {
+    const ids = [...state.elsewhereThreadIds.filter((id) => running.get(id) !== false),
+      ...[...running].flatMap(([id, runs]) => runs && !state.elsewhereThreadIds.includes(id) ? [id] : [])];
+    return ids.length === state.elsewhereThreadIds.length && ids.every((id, index) => id === state.elsewhereThreadIds[index]) ? {} : { elsewhereThreadIds: ids };
   }),
   readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
@@ -498,6 +508,7 @@ export type SessionStore = Pick<
   | "setSessionError"
   | "setThreadActive"
   | "syncUnread"
+  | "syncElsewhere"
   | "setActiveThreads"
   | "setThreadFailed"
   | "updateQuestions"
@@ -538,6 +549,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,
     syncUnread: state.syncUnread,
+    syncElsewhere: state.syncElsewhere,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
     updateQuestions: state.updateQuestions,
