@@ -14,8 +14,10 @@ export function keepUnread(store: DesktopStore, name: "codex" | "claude"): () =>
   } catch { /* 읽지 못하면 표시 없이 시작한다. */ }
   return store.subscribe(({ unreadThreadIds, receiptUnreadIds }, before) => {
     if (unreadThreadIds === before.unreadThreadIds && receiptUnreadIds === before.receiptUnreadIds) return;
+    // 읽은 대화도 receiptUnreadIds 에 남아 있다. 남길 표시의 것만 적어야 구별이 잘리지 않는다.
+    const unread = unreadThreadIds.slice(-LIMIT), kept = new Set(unread);
     try {
-      localStorage.setItem(key, JSON.stringify({ unread: unreadThreadIds.slice(-LIMIT), receipts: receiptUnreadIds.slice(-LIMIT) }));
+      localStorage.setItem(key, JSON.stringify({ unread, receipts: receiptUnreadIds.filter((id) => kept.has(id)) }));
     } catch { /* 저장하지 못하면 이번에만 보인다. */ }
   });
 }
