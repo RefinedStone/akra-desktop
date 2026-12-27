@@ -1,4 +1,5 @@
 // 화면 시험: 다른 Codex 앱이 쓰는 대화는 알림이 오지 않고, 도는 턴이 `interrupted` 로 온다. 도는 것으로 그리고 끝까지 따라간다.
+// 보기만 하면 대화를 잠그지 않는다. 글을 쓰기 시작할 때 연결한다.
 // 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,10 +22,12 @@ const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
 let updatedAt = seconds() - 60;
 let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null, items: [ask, say("one", "파일을 읽습니다", "commentary")] };
 let turnReads = 0;
+let locked = true;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: "held", name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
-    if (method === "thread/resume") return { error: { code: -32603, message: "thread held already has an active writer" } };
+    if (method === "thread/resume") return locked ? { error: { code: -32603, message: "thread held already has an active writer" } }
+      : { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [], status: { type: "idle" } }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
     if (method === "thread/read") return { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [] } } };
     if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
   },
@@ -69,6 +72,39 @@ try {
   updatedAt = seconds() + 1;
   await page.getByTestId("turn-ending").waitFor();
   console.log("PASS a turn that the person stopped there shows as stopped");
+
+  // 턴이 끝났으니 입력창이 있다. 여기까지 보기만 했으므로 그 앱의 잠금을 건드리지 않았다.
+  const input = page.getByTestId("composer-input"), card = page.getByTestId("writer-elsewhere-card"), policy = page.getByTestId("next-turn-policy");
+  const resumes = () => gateway.receivedMethods.filter((method) => method === "thread/resume").length;
+  await input.waitFor();
+  assert.equal(await policy.innerText(), "권한");
+  assert.equal(resumes(), 0, "looking at a conversation does not lock it");
+
+  // 첫 글자에 연결한다. 그 앱이 아직 잠그고 있으면 카드가 입력창 위에 나온다. 치던 글은 끊기지 않는다.
+  await input.pressSequentially("이어서");
+  await card.waitFor();
+  await input.pressSequentially(" 해 줘");
+  assert.equal(await input.inputValue(), "이어서 해 줘");
+  assert.equal(resumes(), 1, "a locked conversation is not asked for each letter");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "locked-elsewhere.png") });
+  await page.getByTestId("composer-send").click();
+  await page.getByText("다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다.").first().waitFor();
+  assert.equal(await input.inputValue(), "이어서 해 줘", "the text stays when it is not sent");
+  assert.equal(resumes(), 2);
+  assert.ok(!gateway.receivedMethods.includes("turn/start"));
+
+  await card.getByRole("button", { name: "다시 시도" }).click();
+  await card.getByText("아직 다른 앱에서 열려 있습니다").waitFor();
+  locked = false;
+  await card.getByRole("button", { name: "다시 시도" }).click();
+  await card.waitFor({ state: "detached" });
+  assert.equal(resumes(), 4);
+  assert.equal(await policy.innerText(), "전체 접근 · 승인 없음");
+  await input.press("End");
+  await input.pressSequentially("요");
+  assert.equal(await input.inputValue(), "이어서 해 줘요");
+  assert.equal(resumes(), 4, "a connected conversation is not connected again");
+  console.log("PASS a conversation is connected when the person starts to write");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();

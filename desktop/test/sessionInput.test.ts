@@ -180,6 +180,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setOpenThread: (openThreadId) => Object.assign(state, { openThreadId, transcript: null, writerElsewhere: false }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),
     setWriterElsewhere: (writerElsewhere) => Object.assign(state, { writerElsewhere }),
+    setLockedElsewhere: (lockedElsewhere) => Object.assign(state, { lockedElsewhere }),
     updateTranscript: (update) => {
       if (state.transcript) state.transcript = update(state.transcript);
     },
@@ -1580,6 +1581,113 @@ describe("a thread whose writer lock another Codex process holds", () => {
     await listing;
     expect(state.elsewhereThreadIds).toEqual(["locked"]);
     expect(asked("thread/resume")).toBe(3);
+  });
+});
+
+describe("a thread that no one has open", () => {
+  const thread = (updatedAt: number, type = "notLoaded") => ({ id: "old", name: "old", preview: "", cwd: "/w", createdAt: 1, updatedAt, model: "m1", reasoningEffort: "low", status: { type }, turns: [] });
+  const page = (data: object[]) => ({ data, nextCursor: null, backwardsCursor: null });
+  const turn = (id: string, status = "completed", durationMs: number | null = 1) => ({ id, items: [], itemsView: "full", status, error: null, startedAt: 1, completedAt: 2, durationMs });
+  async function viewed(updatedAt = 5, turns = [turn("t1")]) {
+    const h = harness();
+    const asked = (method: string) => h.sent.filter((message) => message.method === method).length;
+    const refuse = (method: string, message: string) => h.receive({ jsonrpc: "2.0", id: [...h.sent].reverse().find((entry) => entry.method === method)?.id, error: { code: -32600, message } });
+    h.emitState("connected");
+    await flush();
+    h.replyTo("initialize", {});
+    await flush();
+    h.replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.180.0", startedAt: "", upstreamRestarts: 0 });
+    await flush();
+    h.replyTo("thread/list", page([thread(5)]));
+    await flush();
+    const opened = h.session.openThread("old");
+    h.replyTo("thread/read", { thread: thread(updatedAt) });
+    await flush();
+    h.replyTo("thread/turns/list", page(turns));
+    await opened;
+    return { ...h, asked, refuse };
+  }
+
+  it("is read without the writer lock, and is subscribed once when the person writes", async () => {
+    const { session, sent, state, replyTo, asked } = await viewed();
+    expect(state.transcript?.turns.map(({ id }) => id)).toEqual(["t1"]);
+    expect(state.writerElsewhere).toBe(false);
+    expect(asked("thread/resume")).toBe(0);
+
+    // 첫 글자와 보내기가 함께 물어도 한 번만 구독한다. 턴은 구독한 뒤에 보낸다.
+    const typed = session.hold();
+    const sending = session.sendMessage("계속해 줘");
+    await flush();
+    expect(asked("thread/resume")).toBe(1);
+    expect(asked("turn/start")).toBe(0);
+    replyTo("thread/resume", { thread: thread(5, "idle"), model: "m1", reasoningEffort: "low" });
+    await flush();
+    replyTo("thread/turns/list", page([turn("t2"), turn("t1")])); // 보는 동안 다른 앱이 한 턴을 더 했다.
+    await typed;
+    await flush();
+    expect(state.transcript?.turns.map(({ id }) => id)).toEqual(["t1", "t2"]);
+    expect(sent.find((message) => message.method === "turn/start")?.params).toMatchObject({ threadId: "old" });
+    replyTo("turn/start", { turn: { id: "t3", items: [], status: "inProgress" } });
+    await sending;
+    await session.hold();
+    expect(asked("thread/resume")).toBe(1);
+  });
+
+  it("does not send when another app took the lock, keeps the text on the screen, and can try again", async () => {
+    const { session, state, replyTo, refuse, asked } = await viewed();
+    const sending = session.sendMessage("계속해 줘");
+    await flush();
+    refuse("thread/resume", "thread old already has an active writer");
+    await flush();
+    replyTo("thread/read", { thread: thread(5) });
+    await expect(sending).rejects.toThrow("다른 Codex 앱");
+    expect(asked("turn/start")).toBe(0);
+    // 도는 턴이 없으므로 입력창은 남는다. 보내기는 다시 연결한다.
+    expect(state).toMatchObject({ writerElsewhere: false, lockedElsewhere: true });
+    expect(state.transcript?.turns.map(({ id }) => id)).toEqual(["t1"]);
+    const again = session.hold();
+    await flush();
+    replyTo("thread/resume", { thread: thread(5, "idle") });
+    await flush();
+    replyTo("thread/turns/list", page([turn("t1")]));
+    await again;
+    expect(state).toMatchObject({ writerElsewhere: false, lockedElsewhere: false });
+  });
+
+  it("gives the lock back when the person left before the subscription, and does not send there", async () => {
+    const { session, sent, receive, asked } = await viewed();
+    const sending = session.sendMessage("계속해 줘");
+    sending.catch(() => undefined);
+    await flush();
+    void session.openThread("other");
+    expect(asked("thread/unsubscribe")).toBe(0);
+    const resume = sent.find((message) => message.method === "thread/resume" && (message.params as { threadId: string }).threadId === "old");
+    expect(resume).toBeDefined();
+    receive({ jsonrpc: "2.0", id: resume?.id, result: { thread: thread(5, "idle") } });
+    await expect(sending).rejects.toThrow("대화를 옮겨서");
+    expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    expect(asked("turn/start")).toBe(0);
+  });
+
+  it("shows the lock card at once while another app runs a turn, and frees the input when it ends", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { session, state, replyTo, asked } = await viewed(now, [turn("t1", "interrupted", null)]);
+    expect(state.writerElsewhere).toBe(true);
+    const follow = session.followOtherWriter();
+    await flush();
+    replyTo("thread/read", { thread: thread(now + 5) });
+    await flush();
+    replyTo("thread/turns/list", page([turn("t1")]));
+    await follow;
+    expect(state.writerElsewhere).toBe(false);
+    expect(asked("thread/resume")).toBe(0);
+  });
+
+  it("is subscribed when another client of this server starts a turn in it", async () => {
+    const { receive, asked } = await viewed();
+    receive({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: "old", status: { type: "active", activeFlags: [] } } });
+    await flush();
+    expect(asked("thread/resume")).toBe(1);
   });
 });
 

@@ -405,7 +405,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const opened = useDesktopStore((state) => state.transcript !== null);
   /** Claude 대화는 분기하지 못한다. */
   const canFork = useUiStore((state) => state.view === "thread");
-  const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
+  const elsewhere = useDesktopStore((state) => state.writerElsewhere || state.lockedElsewhere);
   const cwd = useStore(openThreadCwd);
   // 창이 여럿이면 작업 표시줄과 창 전환 화면에서 이 제목으로 구별한다.
   const windowTitle = [inThread && title, inThread && title && cwd && folderName(cwd), "Akra ADE"].filter(Boolean).join(" - ");
@@ -455,8 +455,8 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
               PR #{pullRequest.number}
             </span>
           )}
-          {/* 잠긴 대화에서는 입력창 자리의 카드에 이 단추를 둔다. */}
-          {canFork && opened && !writerElsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
+          {/* 잠긴 대화에서는 잠금 카드에 이 단추를 둔다. */}
+          {canFork && opened && !elsewhere && <ThreadForkButton onFork={onFork} testId="thread-fork" />}
         </div>
       )}
       <span className="bar-spacer" />
@@ -523,21 +523,22 @@ function SessionBanner() {
 }
 
 /**
- * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있어서 읽기만 했을 때 입력창 자리에 보인다. "다시 시도"는 다시
- * 구독을 시도하고, 잠금이 아직 있으면 최신 기록을 다시 읽는다.
+ * 다른 Codex 앱이 열린 스레드의 쓰기 잠금을 가지고 있을 때 보인다. 그 앱에서 턴이 도는 동안은 입력창 자리에, 아니면 입력창 위에
+ * 있다. "다시 시도"는 다시 구독을 시도한다.
  */
 function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
   const [reconnecting, setReconnecting] = useState(false);
+  const [refused, setRefused] = useState(false);
   const reconnect = () => {
     setReconnecting(true);
-    void onReconnect().finally(() => setReconnecting(false));
+    void onReconnect().catch(() => setRefused(true)).finally(() => setReconnecting(false));
   };
   return (
     <div className="composer composer-locked" role="group" aria-label="다른 앱에서 열려 있습니다" data-testid="writer-elsewhere-card">
       <Icon name="lock" size={18} />
       <div className="composer-locked-text">
-        <strong>다른 앱에서 열려 있습니다</strong>
-        <span className="muted">여기서 계속하려면 해당 위치에서 닫으세요. 채팅 브랜치는 마지막으로 끝난 턴까지 복사하고 같은 작업 폴더를 씁니다.</span>
+        <strong role="status">{refused ? "아직 다른 앱에서 열려 있습니다" : "다른 앱에서 열려 있습니다"}</strong>
+        <span className="muted">여기서 계속하려면 그 앱에서 닫으세요. 닫은 뒤에도 1분쯤 잠겨 있을 수 있습니다. 채팅 브랜치는 마지막으로 끝난 턴까지 복사하고 같은 작업 폴더를 씁니다.</span>
       </div>
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
         {reconnecting ? "연결하는 중…" : "다시 시도"}
@@ -1400,10 +1401,11 @@ export function App() {
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
-  // 다른 앱이 쓰는 대화는 알림이 오지 않는다. 화면에 있는 동안 따라간다.
-  useEffect(() => view === "thread" && writerElsewhere
+  const lockedElsewhere = useDesktopStore((state) => state.lockedElsewhere);
+  // 구독하지 않고 보기만 하는 대화는 알림이 오지 않는다. 화면에 있는 동안 따라간다. 구독한 대화이면 아무것도 묻지 않는다.
+  useEffect(() => view === "thread"
     ? keepReading(async () => { if (!document.hidden) await session.current?.followOtherWriter(); })
-    : undefined, [view, writerElsewhere, openThreadId]);
+    : undefined, [view, openThreadId]);
   // 화면에 있는 대화의 마지막 결과를 보았다. 다시 켜거나 목록을 다시 읽어도 읽지 않음으로 돌아가지 않게 적는다. 창이 뒤에 있는
   // 동안 나온 결과는 창으로 돌아온 때에 본 것이다.
   const seenTurn = useDesktopStore((state) => state.threadVisible ? state.transcript?.turns.at(-1)?.id : undefined);
@@ -1594,6 +1596,7 @@ export function App() {
     }
     return true;
   };
+  const writerCard = <WriterElsewhereCard onReconnect={async () => session.current?.hold()} onFork={forkOpenThread} />;
   const composerActions: ComposerActions = {
     manifestRequest: gatewayRequest,
     runCommand: (id) => commandHandlers(undefined, resumeThread)[id]?.(),
@@ -1602,6 +1605,8 @@ export function App() {
       const cwd = view === "home" ? useUiStore.getState().homeCwd : localThreadCwd();
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
+    // 잠긴 것을 알면 글자마다 묻지 않는다. 보낼 때 다시 연결한다.
+    onWrite: () => { if (!useDesktopStore.getState().lockedElsewhere) void session.current?.hold().catch(() => undefined); },
     modelSettings: session.current?.nextTurnSettings,
     compaction: session.current?.compaction,
     nextPrompt: session.current?.nextPrompt,
@@ -1706,7 +1711,7 @@ export function App() {
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">
                 <Composer key={openThreadId ?? ""} actions={composerActions}
-                  editor={writerElsewhere && <WriterElsewhereCard onReconnect={async () => session.current?.reopenThread()} onFork={forkOpenThread} />}
+                  editor={writerElsewhere && writerCard}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
@@ -1719,6 +1724,7 @@ export function App() {
                   <AsyncQuestionCards onAnswer={answerAgent} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
                     onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
+                  {lockedElsewhere && !writerElsewhere && writerCard}
                 </>} />
                 </Slot>
               </>

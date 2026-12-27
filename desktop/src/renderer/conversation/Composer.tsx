@@ -55,6 +55,8 @@ export interface ComposerActions {
   runCommand?(id: CommandId): void;
   /** 대화 폴더의 파일을 찾는다 (#2837). 없으면 `@` 후보를 보이지 않는다. */
   searchFiles?(query: string): Promise<string[]>;
+  /** 글을 쓰기 시작했다. 보기만 하던 대화이면 이때 연결한다. */
+  onWrite?(): void;
   modelSettings?: NextTurnSettingsController;
   /** 수동 문맥 압축이다. 로컬 대화에만 있다. */
   compaction?: ThreadCompactionController;
@@ -769,6 +771,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             onCompositionStart={() => { ime.props.onCompositionStart(); prediction?.invalidate(); }}
             onChange={(event) => {
               prediction?.invalidate();
+              if (!home) actions.onWrite?.();
               setDraft(event.target.value);
               if (isAgentFilling()) {
                 // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
@@ -833,7 +836,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                   propose={actions.proposeTurnContext} send={send} /> : null,
               }} />
             </div>}
-            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={actions.policySettings !== false} /></div>}
+            {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={actions.policySettings !== false} onOpen={home ? undefined : actions.onWrite} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && waitingFor && <button type="button" className="subtle-button" data-agent-deny
               onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>(waitingFor === "approval" ? "[data-approval-decisions], .approval-card .approval-form button"
