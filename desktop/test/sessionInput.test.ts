@@ -1137,6 +1137,33 @@ describe("review follow-ups", () => {
     replyTo("thread/list", page(thread("new", 5), thread("b", 4), thread("a", 3)));
     await flush();
     expect(state.folders).toBe(before); // 바뀐 것이 없으면 다시 그리지 않는다.
+
+    // 여기서 보관한 대화는 늦게 온 목록에 있어도 다시 보이지 않는다. 그 뒤의 목록에 있으면 다른 앱이 보관을 푼 것이다.
+    void session.addRecentThreads();
+    void session.archiveThread("b");
+    replyTo("thread/archive", {});
+    await flush();
+    replyTo("thread/list", page(thread("new", 5), thread("b", 4), thread("a", 3)));
+    await flush();
+    expect(shown()).toEqual(["new", "a"]);
+    void session.addRecentThreads();
+    replyTo("thread/list", page(thread("b", 6), thread("new", 5), thread("a", 3)));
+    await flush();
+    expect(shown()).toEqual(["b", "new", "a"]);
+
+    vi.useFakeTimers();
+    try {
+      const asked = recent().length;
+      void session.addRecentThreads();
+      await vi.advanceTimersByTimeAsync(9_000);
+      void session.addRecentThreads();
+      expect(recent()).toHaveLength(asked + 1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      void session.addRecentThreads();
+      expect(recent()).toHaveLength(asked + 2); // 답이 오지 않은 읽기가 다음 읽기를 막지 않는다.
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps notifications for the newly opened thread when an older resume finishes first", async () => {

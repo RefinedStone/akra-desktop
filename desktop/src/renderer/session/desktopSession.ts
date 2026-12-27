@@ -105,6 +105,8 @@ export const FORK_RESPONSE_TIMEOUT_MS = 20_000;
 const FORK_TIMED_OUT = Symbol("fork timed out");
 /** shortcut: 최대 50 페이지(5,000 스레드)까지만 읽는다. 더 많으면 사이드바를 필요할 때 더 읽는 방식으로 바꾼다. */
 const THREAD_LIST_MAX_PAGES = 50;
+/** 답이 하나 오지 않아도 다음 읽기를 막지 않는다. */
+const RECENT_READ_TIMEOUT_MS = 10_000;
 
 interface ResumeLoading {
   threadId: string;
@@ -1576,11 +1578,14 @@ export class DesktopSession {
    */
   async addRecentThreads(): Promise<void> {
     if (!this.connected || this.readOnly || this.statusChangesWhileListing || this.readingRecent) return;
-    const generation = this.listGeneration, titleReadRevision = this.titleRevision;
+    const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds);
     this.readingRecent = true;
     try {
-      const { data } = await this.client.request<ThreadListResponse>("thread/list", { limit: THREAD_LIST_LIMIT, sortKey: "updated_at", useStateDbOnly: true });
+      const { data } = await this.client.requestBounded<ThreadListResponse>("thread/list",
+        { limit: THREAD_LIST_LIMIT, sortKey: "updated_at", useStateDbOnly: true }, RECENT_READ_TIMEOUT_MS);
       if (generation !== this.listGeneration || !this.connected) return;
+      // 서버가 보관한 뒤에 물은 목록에 있으면 다른 앱이 보관을 푼 것이다. 읽는 동안 보관한 것은 그대로 뺀다.
+      for (const { id } of data) if (archivedBefore.has(id)) this.removedThreadIds.delete(id);
       const changed = data.filter((thread) => {
         const listed = this.store.getWorkspaceThread(thread.id);
         return !listed || thread.updatedAt > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
