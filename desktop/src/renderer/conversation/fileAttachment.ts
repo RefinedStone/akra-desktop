@@ -94,11 +94,11 @@ export function fileMessage(instruction: string, items: readonly FileAttachment[
   return JSON.stringify({ instruction, ...(quotedContext.length ? { quotedContext } : {}), ...(viewing ? { viewing } : {}) }, null, 2);
 }
 
-/** 다른 앱에 붙여 넣을 글이다. 줄 의견은 자리, 고른 코드, 의견의 차례로 적는다. */
+/** 다른 앱에 붙여 넣을 글이다. 줄 의견은 자리, 고른 코드, 의견의 차례로 적는다. 고른 뒤에 바뀐 코드이면 그렇게 적는다: 글에는 확인하는 칸이 없다. */
 export function handoffText(draft: string, files: readonly FileAttachment[]): string {
   return files.filter(({ included }) => included).reduce((text, file) => {
-    const side = file.sourceKind === "worktree_file" ? "" : ` (변경 ${file.side === "old" ? "전" : "후"})`;
-    return appendText(appendCode(`${file.filePath} ${lineSpan(file.startLine, file.endLine)}번째 줄${side}`, "", text, file.selected), file.feedback.trim());
+    const notes = [file.sourceKind !== "worktree_file" && `변경 ${file.side === "old" ? "전" : "후"}`, file.staleReason && "고른 뒤에 바뀐 코드"].filter(Boolean).join(", ");
+    return appendText(appendCode(`${file.filePath} ${lineSpan(file.startLine, file.endLine)}번째 줄${notes && ` (${notes})`}`, "", text, file.selected), file.feedback.trim());
   }, draft).trim();
 }
 
