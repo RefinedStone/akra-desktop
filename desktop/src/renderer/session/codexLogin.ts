@@ -16,29 +16,33 @@ export interface CodexLogin {
   signedInAt: number;
 }
 
-const UNKNOWN: Omit<CodexLogin, "signedInAt"> = { state: "unknown", method: null, loginId: null, error: null };
-export const useCodexLogin = create<CodexLogin>(() => ({ ...UNKNOWN, signedInAt: 0 }));
+export const useCodexLogin = create<CodexLogin>(() => ({ state: "unknown", method: null, loginId: null, error: null, signedInAt: 0 }));
 
 const METHODS: Partial<Record<string, string>> = { chatgpt: "ChatGPT 계정", apiKey: "API 키" } satisfies Partial<Record<Account["type"], string>>;
 
-/** `account/read` 의 답을 반영한다. 모양이 맞지 않으면 "모름" 이다. */
+/**
+ * `account/read` 의 답을 반영한다. 모양이 맞지 않으면 "모름" 이다. 토큰이 취소되어도 로그인되어 있다고 답하므로, 진행 중인
+ * 로그인과 그 실패는 지우지 않는다.
+ */
 export function applyAccountRead(response: unknown): void {
   const read = response as { account?: { type?: unknown } | null; requiresOpenaiAuth?: unknown } | null | undefined;
   if (typeof read?.requiresOpenaiAuth !== "boolean" || read.account === undefined) {
-    useCodexLogin.setState(UNKNOWN);
+    useCodexLogin.setState({ state: "unknown", method: null });
   } else if (read.account === null && read.requiresOpenaiAuth) {
-    useCodexLogin.setState({ state: "out", method: null });
+    useCodexLogin.setState({ state: "out", method: null, signedInAt: 0 });
   } else {
-    useCodexLogin.setState({ ...UNKNOWN, state: "in", method: METHODS[String(read.account?.type)] ?? "로그인이 필요 없는 설정" });
+    useCodexLogin.setState((before) => ({ state: "in", method: METHODS[String(read.account?.type)] ?? "로그인이 필요 없는 설정", ...(before.state === "out" && { loginId: null, error: null }) }));
   }
 }
 
 export const loginButton = ({ loginId, error }: CodexLogin): string => loginId ? "브라우저 다시 열기" : error ? "다시 시도" : "로그인";
 
 /** 인증이 거절된 턴에서 사람이 할 일이다. `button` 이 없으면 앱에서 로그인할 것이 없다. */
-export function loginStep(login: CodexLogin, /** Unix 초 */ startedAt: number | null): { text: string; button: string | null } {
-  if (login.signedInAt > (startedAt ?? 0) * 1000) return { text: "이제 로그인했습니다. 이어서 하세요.", button: null };
-  if (login.state === "in" && login.method !== METHODS.chatgpt) return { text: "서버가 인증을 거절했습니다. Codex 의 API 키와 설정을 확인하세요.", button: null };
+export function loginStep(login: CodexLogin, { startedAt, durationMs }: { /** Unix 초 */ startedAt: number | null; durationMs: number | null }): { text: string; button: string | null } {
+  // 시작한 때는 초까지만 안다. 턴이 끝난 뒤의 로그인이 분명할 때만 이어서 하라고 한다.
+  const ended = startedAt === null ? Infinity : (startedAt + 1) * 1000 + (durationMs ?? 0);
+  if (login.state === "in" && login.signedInAt > ended) return { text: "이제 로그인했습니다. 이어서 하세요.", button: null };
+  if (login.state === "unknown" || (login.state === "in" && login.method !== METHODS.chatgpt)) return { text: "서버가 인증을 거절했습니다. Codex 의 로그인과 API 키 설정을 확인하세요.", button: null };
   return { text: login.error ?? (login.loginId ? "브라우저에서 로그인을 끝내세요. 창을 닫았으면 다시 여세요." : "Codex 로그인이 없거나 풀렸습니다. 다시 로그인한 뒤 이어서 하세요."), button: loginButton(login) };
 }
 

@@ -67,14 +67,37 @@ it("ignores the cancelled first login when a second one is open", () => {
 
 it("offers the login only when it can help the refused turn", () => {
   const chatgpt = { method: "ChatGPT 계정" };
-  expect(loginStep(login("out"), 100).button).toBe("로그인");
+  const failed = { startedAt: 100, durationMs: 500 };
+  const button = (turn: Parameters<typeof loginStep>[1] = failed) => loginStep(useCodexLogin.getState(), turn).button;
+  expect(loginStep(login("out"), failed).button).toBe("로그인");
   // 토큰이 취소되어도 app-server 는 로그인되어 있다고 답한다.
-  expect(loginStep(login("in", chatgpt), 100).button).toBe("로그인");
-  expect(loginStep(login("in", { ...chatgpt, loginId: "a" }), 100).button).toBe("브라우저 다시 열기");
-  expect(loginStep(login("in", { method: "API 키" }), 100)).toEqual({ text: expect.stringContaining("API 키"), button: null });
+  expect(loginStep(login("in", chatgpt), failed).button).toBe("로그인");
+  expect(loginStep(login("in", { ...chatgpt, loginId: "a" }), failed).button).toBe("브라우저 다시 열기");
+  for (const other of [login("in", { method: "API 키" }), login("unknown")]) expect(loginStep(other, failed)).toEqual({ text: expect.stringContaining("API 키"), button: null });
+
+  const account = { account: { type: "chatgpt" }, requiresOpenaiAuth: true };
+  applyAccountRead(account);
   applyLoginNotification("account/login/completed", { loginId: "other", success: true, error: null });
-  expect(loginStep(useCodexLogin.getState(), 100)).toEqual({ text: expect.stringContaining("이어서 하세요"), button: null });
-  expect(loginStep(useCodexLogin.getState(), Date.now() / 1000 + 60).button).toBe("로그인");
+  expect(loginStep(useCodexLogin.getState(), failed)).toEqual({ text: expect.stringContaining("이어서 하세요"), button: null });
+  // 로그인하기 전에 끝난 것이 분명하지 않은 턴은 다시 로그인할 수 있다.
+  for (const turn of [{ startedAt: Math.floor(Date.now() / 1000), durationMs: null }, { startedAt: 100, durationMs: Date.now() }, { startedAt: null, durationMs: null }]) expect(button(turn)).toBe("로그인");
+  // 다시 로그아웃하면 앞의 로그인은 끝난 것이다.
+  applyAccountRead({ account: null, requiresOpenaiAuth: true });
+  expect(button()).toBe("로그인");
+  applyAccountRead(account);
+  expect(button()).toBe("로그인");
+});
+
+it("keeps the running login and its failure when the account is read again", () => {
+  const account = { account: { type: "chatgpt" }, requiresOpenaiAuth: true };
+  applyAccountRead(account);
+  useCodexLogin.setState({ loginId: "second" });
+  applyLoginNotification("account/login/completed", { loginId: "first", success: false, error: "Login cancelled" });
+  applyAccountRead(account);
+  expect(useCodexLogin.getState()).toMatchObject({ loginId: "second", error: null });
+  applyLoginNotification("account/login/completed", { loginId: "second", success: false, error: "denied" });
+  applyAccountRead(account);
+  expect(loginStep(useCodexLogin.getState(), { startedAt: 100, durationMs: 1 })).toEqual({ text: "로그인하지 못했습니다: denied", button: "다시 시도" });
 });
 
 it("opens only the official login page", () => {
