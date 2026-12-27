@@ -88,29 +88,45 @@ it("reads the words of the open conversation when its record changes", async () 
 
 it("marks at the start what happened while the app was closed", async () => {
   const closedAt = 1_000_000, long = 90_000;
-  const stored = new Map([["akra.desktop.terminals-read-at", String(closedAt)]]);
+  const stored = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
-  vi.setSystemTime(closedAt + 3_600_000);
-  const idle = (threadId: string, promptedAtMs: number, statusAtMs: number, recordedAtMs = statusAtMs) => ({ threadId, status: "idle", promptedAtMs, statusAtMs, recordedAtMs });
-  const akraTerminals = [
-    idle("ended", closedAt - 1_000, closedAt + long), idle("short", closedAt + 1_000, closedAt + 5_000), idle("old", closedAt - 2 * long, closedAt - 1_000),
-    // 닫은 메뉴는 턴이 아니다. 답한 대화와, 답한 뒤에 다시 긴 답이 온 대화이다.
-    idle("menu", closedAt - 2 * long, closedAt + long, closedAt - 1_000), idle("answered", closedAt + 1_000, closedAt + 5_000), idle("again", closedAt + 1_000, closedAt + 1_000 + long),
-    { ...idle("busy", closedAt + 1_000, closedAt + 1_000), status: "busy" }];
-  const start = async (unread: string[]) => {
+  type Entry = { threadId: string; status: string; promptedAtMs: number; statusAtMs: number; recordedAtMs: number };
+  const entry = (threadId: string, status: string, promptedAtMs: number, statusAtMs: number, recordedAtMs = statusAtMs): Entry => ({ threadId, status, promptedAtMs, statusAtMs, recordedAtMs });
+  /** 켜고, 답을 차례로 읽고, 끈다. */
+  const run = async (unread: string[], ...answers: Entry[][]) => {
     useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: ["mine", ...unread], receiptUnreadIds: unread });
     const tell = vi.fn();
-    const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
-    await vi.advanceTimersByTimeAsync(10_000);
+    let read = 0;
+    const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: answers[Math.min(read++, answers.length - 1)] }), readNewTurns: async () => undefined,
+      reloadThreads: async () => undefined }), tell);
+    await vi.advanceTimersByTimeAsync(5_000 * answers.length - 1_000);
     stop();
     expect(tell).not.toHaveBeenCalled();
     return useDesktopStore.getState().unreadThreadIds;
   };
-  expect(await start(["answered", "again", "busy", "old"])).toEqual(["mine", "again", "old", "ended"]);
-  // 읽은 때를 적었으므로 곧 다시 켜면 같은 답을 두 번 표시하지 않는다.
-  expect(await start([])).toEqual(["mine"]);
+  const names = ["ended", "short", "old", "menu", "answered", "again", "busy"];
+  const earlier = names.map((id) => id === "ended" ? entry(id, "busy", closedAt - 1_000, closedAt - 1_000) : entry(id, "idle", closedAt - 2 * long, closedAt - 1_000));
+  // 처음 켰을 때에는 그 전의 답을 말하지 않는다.
+  expect(await run([], earlier)).toEqual(["mine"]);
+  const later = [
+    entry("ended", "idle", closedAt - 1_000, closedAt + long), entry("short", "idle", closedAt + 1_000, closedAt + 5_000), earlier[2]!,
+    // 닫은 메뉴는 턴이 아니다. 답한 대화와, 답한 뒤에 다시 긴 답이 온 대화이다.
+    entry("menu", "idle", closedAt - 2 * long, closedAt + long, closedAt - 1_000), entry("answered", "idle", closedAt + 1_000, closedAt + 5_000),
+    entry("again", "idle", closedAt + 1_000, closedAt + 1_000 + long), entry("busy", "busy", closedAt + 1_000, closedAt + 1_000),
+    entry("new", "idle", closedAt + 1_000, closedAt + 1_000 + long)];
+  const before = new Map(stored);
+  expect(await run(["answered", "again", "busy", "old"], later)).toEqual(["mine", "again", "old", "ended", "new"]);
+  // 본 것은 다시 켜도 같은 답이다. 그 사이에 읽었으면 표시가 돌아오지 않는다.
+  expect(await run([], later)).toEqual(["mine"]);
+  // Claude 가 세션 파일을 쓰는 동안 처음 읽었다. 빠진 터미널은 다음에 볼 때 견준다.
   stored.clear();
-  expect(await start([])).toEqual(["mine"]);
+  before.forEach((value, key) => stored.set(key, value));
+  expect(await run(["answered"], [], later.slice(0, 2), later)).toEqual(["mine", "ended", "again", "new"]);
+  // 켜져 있는 동안 끝난 답을 읽고 곧바로 껐다.
+  stored.clear();
+  const live = [entry("live", "busy", closedAt, closedAt)], done = [entry("live", "idle", closedAt, closedAt + long)];
+  expect(await run([], live, done)).toEqual(["mine"]);
+  expect(await run([], done)).toEqual(["mine"]);
   vi.unstubAllGlobals();
 });
 
