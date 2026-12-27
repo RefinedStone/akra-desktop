@@ -1843,6 +1843,15 @@ export class DesktopSession {
     if (history && await history.ready()) await history.request("thread/readState/update", { threadId, operation: { type: "read" }, expectedRevision: readState.revision });
   }
 
+  /** 사람이 읽지 않음으로 표시했다. Codex 에도 적어서 Codex 앱에서도 보이게 한다. 적지 못하는 Codex 이면 이 PC 의 표시만 남는다. */
+  async markUnread(threadId: string): Promise<void> {
+    if (!this.receipts.known || !this.connected) return;
+    const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
+    if (!readState || readState.firstUnread !== null) return;
+    const history = this.history?.();
+    if (history && await history.ready()) await history.request("thread/readState/update", { threadId, operation: { type: "unread" }, expectedRevision: readState.revision });
+  }
+
   async reloadChats(): Promise<void> {
     if (this.connected) await this.chatHistory?.reload();
   }

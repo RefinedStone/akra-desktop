@@ -396,9 +396,11 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   syncUnread: (unread, read) => set((state) => {
     const added = unread.filter((id) => !state.unreadThreadIds.includes(id) && !(state.threadVisible && state.openThreadId === id));
     const cleared = state.receiptUnreadIds.filter((id) => read.includes(id));
-    if (added.length + cleared.length === 0) return {};
+    // 사람이 붙인 표시가 Codex 에도 있다. 이제 Codex 의 표시이므로, 그쪽에서 읽으면 여기서도 지운다.
+    const shared = unread.filter((id) => state.unreadThreadIds.includes(id) && !state.receiptUnreadIds.includes(id));
+    if (added.length + cleared.length + shared.length === 0) return {};
     return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
-      receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added] };
+      receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added, ...shared] };
   }),
   setElsewhere: (threadId, running) => set((state) => {
     if (state.elsewhereThreadIds.includes(threadId) === running) return {};

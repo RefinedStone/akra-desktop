@@ -318,21 +318,21 @@ describe("unread marks from the read state of Codex", () => {
   beforeEach(() => useDesktopStore.setState({ activeThreadIds: [], unreadThreadIds: [], receiptUnreadIds: [], openThreadId: null, threadVisible: true, folders: [] }));
   const unread = () => useDesktopStore.getState().unreadThreadIds;
 
-  it("clears only its own marks", () => {
+  it("clears the marks that Codex has too, and keeps the others", () => {
     const store = useDesktopStore.getState();
     store.syncUnread(["a", "b", "c"], []);
     store.markThreadUnread("b"); // 사용자가 그 위에 직접 표시했다.
     store.setThreadActive("c", true);
     store.setThreadActive("c", false);
     store.markThreadUnread("d");
-    store.syncUnread(["d"], []);
+    store.syncUnread(["d"], []); // 사용자의 표시가 Codex 에도 적혔다. 이제 그쪽에서 읽으면 지운다.
     store.setThreadActive("d", true);
     store.setThreadActive("d", false);
     store.setThreadActive("e", true);
     store.setThreadActive("e", false); // 이 창에서 끝난 답을 다른 앱에서 읽었다.
     expect(unread()).toEqual(["a", "b", "c", "d", "e"]);
     store.syncUnread([], ["a", "b", "c", "d", "e"]);
-    expect(unread()).toEqual(["b", "d"]);
+    expect(unread()).toEqual(["b"]);
   });
 
   it("does not mark the conversation on the screen, and opening clears every mark", () => {
