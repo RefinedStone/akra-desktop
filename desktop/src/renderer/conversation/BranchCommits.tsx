@@ -186,7 +186,6 @@ function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullReque
     <div className="branch-pr" data-testid="branch-pr">
       <Icon name="pullRequest" size={14} />
       <span className={pullRequestBadgeClass(pullRequest)}>PR #{pullRequest.number}</span>
-      <span className="branch-pr-title">{pullRequest.title}</span>
       <span className="badge">{pullRequest.isDraft && pullRequest.state === "OPEN" ? "초안" : PR_STATE_LABEL[pullRequest.state]}</span>
       {pullRequest.state === "OPEN" && pullRequest.conflict && <span className="badge badge-bad" title={`${pullRequest.baseBranch} 와 충돌합니다. 고칠 때까지 GitHub 가 검사를 시작하지 않습니다`}>충돌</span>}
       {pullRequest.checks && <span className={`badge ${CHECKS_BADGE[pullRequest.checks]}`}>{CHECKS_LABEL[pullRequest.checks]}</span>}
@@ -194,6 +193,7 @@ function PullRequestLine({ pullRequest, onOpenUrl }: { pullRequest: GitPullReque
       <button type="button" className="button" onClick={() => onOpenUrl(pullRequest.url)}>
         GitHub 에서 열기
       </button>
+      <span className="branch-pr-title">{pullRequest.title}</span>
     </div>
   );
 }

@@ -137,7 +137,7 @@ try {
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
       repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: globalThis.handoffFixture.root } } : {}), pullRequestError: offline ? "fixture network down" : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
-      pullRequest: created ? { number: prNumber, title: "Add example", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
+      pullRequest: created ? { number: prNumber, title: "feat(example): 명령과 출력의 긴 줄을 자르지 않고, 긴 글을 모두 편다", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
         : { number: 8, title: "Previous PR", url: "https://github.com/sample/widgets/pull/8", state: "MERGED", isDraft: false, baseBranch: "main", headOid: "b".repeat(40), checks: "SUCCESS" },
     });
     const policy = { reviewed: false, rules: [], disabled_automatic: [] };
@@ -263,6 +263,7 @@ try {
   await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
   await page.getByTestId("branch-pr").waitFor();
   assert.equal(await page.getByTestId("git-failure").count(), 0);
+  assert.ok(await page.getByTestId("branch-pr").getByText("긴 글을 모두 편다").evaluate((title) => title.scrollWidth <= title.clientWidth), "the title of the PR shows to its end");
   await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
