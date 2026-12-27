@@ -1106,6 +1106,39 @@ describe("review follow-ups", () => {
     ]);
   });
 
+  it("adds the conversations that another program made after the list was read", async () => {
+    const { session, sent, state, replyTo, emitState } = harness();
+    emitState("connected");
+    await flush();
+    replyTo("initialize", {});
+    await flush();
+    replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.159.0", startedAt: "", upstreamRestarts: 0 });
+    await flush();
+    const thread = (id: string, updatedAt: number) => ({ id, cwd: "/one", name: id, preview: "", updatedAt, status: { type: "idle" } });
+    const page = (...data: object[]) => ({ data, nextCursor: null, backwardsCursor: null });
+    const recent = () => sent.filter((message) => message.method === "thread/list" && (message.params as { sortKey?: string }).sortKey === "updated_at");
+    const shown = () => state.folders?.flatMap((folder) => folder.threads.map((item) => item.id));
+    void session.addRecentThreads();
+    expect(recent()).toHaveLength(0); // 처음 목록을 읽는 동안에는 두 번 읽지 않는다.
+    replyTo("thread/list", page(thread("a", 3), thread("b", 2)));
+    await flush();
+    replyTo("thread/list", page(thread("a", 3), thread("b", 2)));
+    await flush();
+
+    void session.addRecentThreads();
+    void session.addRecentThreads();
+    expect(recent().map(({ params }) => params)).toEqual([{ limit: 100, sortKey: "updated_at", useStateDbOnly: true }]);
+    replyTo("thread/list", page(thread("new", 5), thread("b", 4), thread("a", 3)));
+    await flush();
+    expect(shown()).toEqual(["new", "b", "a"]);
+
+    const before = state.folders;
+    void session.addRecentThreads();
+    replyTo("thread/list", page(thread("new", 5), thread("b", 4), thread("a", 3)));
+    await flush();
+    expect(state.folders).toBe(before); // 바뀐 것이 없으면 다시 그리지 않는다.
+  });
+
   it("keeps notifications for the newly opened thread when an older resume finishes first", async () => {
     const { session, sent, state, receive, emitState } = harness();
     emitState("connected");
