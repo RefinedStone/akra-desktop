@@ -1039,19 +1039,25 @@ describe("account usage limits (#2821)", () => {
     expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(91);
   });
 
+  /** 첫 읽기에만 곧 초기화될 한도를 답한다. 연결이 느려도 되게 답할 때의 시각을 쓴다. */
+  const fullOnce = (then: LimitsReply) => {
+    let asked = false;
+    return (): LimitsReply => {
+      if (asked) return then;
+      asked = true;
+      return { result: { rateLimits: { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } } } };
+    };
+  };
+
   it("reads the limits again when a used-up window resets", async () => {
-    const full = { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } };
-    const replies: LimitsReply[] = [{ result: { rateLimits: full } }];
-    const { fake, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { result: { rateLimits: snapshot } });
+    const { fake, useAccountLimits } = await connectWithLimits(fullOnce({ result: { rateLimits: snapshot } }));
     expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(100);
     await waitFor(() => useAccountLimits.getState().snapshot?.primary?.usedPercent === 42.4);
     expect(fake.receivedMethods.filter((method) => method === "account/rateLimits/read")).toHaveLength(2);
   });
 
   it("keeps the last limits when the read after a reset fails", async () => {
-    const full = { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } };
-    const replies: LimitsReply[] = [{ result: { rateLimits: full } }];
-    const { fake, useAccountLimits } = await connectWithLimits(() => replies.shift() ?? { error: { code: -32000, message: "temporary" } });
+    const { fake, useAccountLimits } = await connectWithLimits(fullOnce({ error: { code: -32000, message: "temporary" } }));
     await waitFor(() => fake.receivedMethods.filter((method) => method === "account/rateLimits/read").length === 2);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(useAccountLimits.getState()).toMatchObject({ status: "ready", snapshot: { primary: { usedPercent: 100 } } });
