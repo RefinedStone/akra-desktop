@@ -12,6 +12,7 @@ import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
+import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
@@ -44,7 +45,7 @@ import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithTerminal } from "./transcript";
-import { CONTINUE_PROMPT, turnImages, turnInput, turnProblem } from "./turnEnding";
+import { CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
@@ -492,12 +493,14 @@ function copyAnswer(turn: TurnView): void {
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
-function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain | undefined }) {
+function TurnEnding({ turn, onDraft, onLogin }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined }) {
   const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
   // 사용 한도는 이 PC 의 Codex 계정 것이다.
   const ownAccount = useConversationStore((state) => state.sourceHost === null);
   const release = useAccountLimits((state) => last && ownAccount ? limitReleaseLabel(state.snapshot) : null);
-  const problem = turnProblem(turn.errorInfo, release);
+  const login = useCodexLogin();
+  const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn.startedAt) : null;
+  const problem = step?.text ?? turnProblem(turn.errorInfo, release);
   const input = turnInput(turn);
   const images = turnImages(turn);
   return (
@@ -505,6 +508,7 @@ function TurnEnding({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain | 
       <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
       {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
       {last && onDraft && <div className="turn-ending-actions">
+        {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
         <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
         {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
       </div>}
@@ -534,7 +538,7 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
   });
 }
 
-const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
+const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
   const question = useMemo(() => {
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
@@ -566,7 +570,7 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
       <TurnChanges turn={turn} />
       <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
-      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} />}
+      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
@@ -620,6 +624,8 @@ interface ConversationViewProps {
   onQuote?(text: string): void;
   /** 글과 보냈던 이미지를 입력창 초안에 그대로 붙인다. 보내지 않는다. 보낼 수 없는 대화에는 주지 않는다. */
   onDraft?: DraftAgain | undefined;
+  /** 이 PC 의 Codex 에 로그인한다. 다른 곳에서 실행하는 대화에는 주지 않는다. */
+  onLogin?: (() => void) | undefined;
   /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(from?: ForkFrom): void;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
@@ -643,12 +649,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -694,7 +700,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -1244,7 +1250,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
-                  <Turn turn={turn} onDraft={onDraft} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
+                  <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
                 </div>
               ) : null;
             })}

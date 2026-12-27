@@ -1,7 +1,7 @@
 // 첫 부탁을 보내기 전에 필요한 것의 목록이다 (plan 57 시안 A). 막힌 것도 할 일도 없으면 그리지 않는다.
 import { copyText } from "../conversation/copyText";
 import { Icon } from "../design/icons";
-import { useCodexLogin } from "../session/codexLogin";
+import { loginButton, useCodexLogin } from "../session/codexLogin";
 import { useDesktopStore } from "../session/desktopStore";
 import { startChecks, type StartCheck } from "../session/startChecks";
 import { useUiStore } from "../session/uiStore";
@@ -21,7 +21,7 @@ export function StartChecks({ onLogin, onChooseFolder }: { onLogin(): void; onCh
   const action = (check: StartCheck) => {
     if (check.state !== "todo") return null;
     const [text, run] = check.id === "folder" ? ["폴더 고르기", onChooseFolder] as const
-      : [login.loginId ? "브라우저 다시 열기" : login.error ? "다시 시도" : "로그인", onLogin] as const;
+      : [loginButton(login), onLogin] as const;
     return <button type="button" className={check === next ? "button primary" : "button"} data-testid={`start-${check.id}-action`} onClick={run}>{text}</button>;
   };
   return (

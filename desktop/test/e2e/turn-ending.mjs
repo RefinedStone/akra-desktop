@@ -27,9 +27,12 @@ const sent = [];
 const windowOf = (usedPercent, seconds) => ({ usedPercent, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + seconds });
 const snapshot = (primary) => ({ limitId: "codex", limitName: null, normalModelSlug: null, primary, secondary: null, credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null });
 let limits = snapshot(windowOf(90, 18_000));
+const account = { type: "chatgpt", email: "person@example.com", planType: "plus", workspaceName: null };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method) {
     if (method.startsWith("turn/")) sent.push(method);
+    if (method === "account/read") return { result: { account, userId: null, requiresOpenaiAuth: true } };
+    if (method === "account/login/start") return { result: { type: "chatgpt", loginId: "login", authUrl: "https://auth.openai.com/oauth/authorize?state=1" } };
     if (method === "account/rateLimits/read") return { result: { rateLimits: limits, ordinaryUsageAllowed: limits.primary.usedPercent < 100, accountId: "account" } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
@@ -95,6 +98,23 @@ try {
   await page.getByText("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByTestId("account-limits").getByText("5시간 0%", { exact: false }).waitFor();
   console.log("PASS a turn that used up the limit names the time, and the reset is shown");
+
+  // 로그인이 풀린 턴은 네트워크를 말하지 않고, 그 자리에서 로그인하게 한다.
+  await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (url) => { globalThis.opened.push(url); }; });
+  const startedAt = Math.floor(Date.now() / 1000) - 5;
+  notify("turn/started", { turn: { ...turn("fourth", "inProgress", []), startedAt } });
+  notify("turn/completed", { turn: { ...turn("fourth", "failed", [], { message: "unexpected status 401 Unauthorized", codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } }, additionalDetails: null, misalignment: null }), startedAt } });
+  const refused = page.getByTestId("turn-ending").last();
+  await refused.getByText("실패했습니다. Codex 로그인이 없거나 풀렸습니다. 다시 로그인한 뒤 이어서 하세요.", { exact: true }).waitFor();
+  await refused.getByTestId("turn-login").click();
+  await refused.getByTestId("turn-login").filter({ hasText: "브라우저 다시 열기" }).waitFor();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://auth.openai.com/oauth/authorize?state=1"]);
+  gateway.sendAppServerNotification("account/login/completed", { loginId: "login", success: true, error: null, onboardingEntrypoint: null });
+  await refused.getByText("실패했습니다. 이제 로그인했습니다. 이어서 하세요.", { exact: true }).waitFor();
+  assert.equal(await refused.getByTestId("turn-login").count(), 0);
+  await refused.getByRole("button", { name: "이어서 하기" }).waitFor();
+  console.log("PASS a turn that the server refused for its login offers the login");
   assert.deepEqual(sent, [], "nothing is sent to the model");
 } finally {
   await app?.close();

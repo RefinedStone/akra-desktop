@@ -12,10 +12,12 @@ export interface CodexLogin {
   /** 브라우저로 열고 결과를 기다리는 로그인이다. 다시 누르면 app-server 가 앞 로그인을 취소하고 그 실패를 알린다. */
   loginId: string | null;
   error: string | null;
+  /** 이 창이 로그인을 본 때이다 (ms). 그 앞에 실패한 턴은 이제 이어서 할 수 있다. */
+  signedInAt: number;
 }
 
-const UNKNOWN: CodexLogin = { state: "unknown", method: null, loginId: null, error: null };
-export const useCodexLogin = create<CodexLogin>(() => UNKNOWN);
+const UNKNOWN: Omit<CodexLogin, "signedInAt"> = { state: "unknown", method: null, loginId: null, error: null };
+export const useCodexLogin = create<CodexLogin>(() => ({ ...UNKNOWN, signedInAt: 0 }));
 
 const METHODS: Partial<Record<string, string>> = { chatgpt: "ChatGPT 계정", apiKey: "API 키" } satisfies Partial<Record<Account["type"], string>>;
 
@@ -31,10 +33,20 @@ export function applyAccountRead(response: unknown): void {
   }
 }
 
+export const loginButton = ({ loginId, error }: CodexLogin): string => loginId ? "브라우저 다시 열기" : error ? "다시 시도" : "로그인";
+
+/** 인증이 거절된 턴에서 사람이 할 일이다. `button` 이 없으면 앱에서 로그인할 것이 없다. */
+export function loginStep(login: CodexLogin, /** Unix 초 */ startedAt: number | null): { text: string; button: string | null } {
+  if (login.signedInAt > (startedAt ?? 0) * 1000) return { text: "이제 로그인했습니다. 이어서 하세요.", button: null };
+  if (login.state === "in" && login.method !== METHODS.chatgpt) return { text: "서버가 인증을 거절했습니다. Codex 의 API 키와 설정을 확인하세요.", button: null };
+  return { text: login.error ?? (login.loginId ? "브라우저에서 로그인을 끝내세요. 창을 닫았으면 다시 여세요." : "Codex 로그인이 없거나 풀렸습니다. 다시 로그인한 뒤 이어서 하세요."), button: loginButton(login) };
+}
+
 /** 로그인에 관한 알림을 반영한다. 계정을 다시 읽어야 하는 알림이면 true 이다. */
 export function applyLoginNotification(method: string, params: unknown): boolean {
   if (method === "account/login/completed") {
     const { loginId, success, error } = (params ?? {}) as { loginId?: unknown; success?: unknown; error?: unknown };
+    if (success === true) useCodexLogin.setState({ signedInAt: Date.now() });
     if (loginId === useCodexLogin.getState().loginId) {
       useCodexLogin.setState({ loginId: null, error: success === true ? null : `로그인하지 못했습니다${typeof error === "string" && error ? `: ${error}` : "."}` });
     }
