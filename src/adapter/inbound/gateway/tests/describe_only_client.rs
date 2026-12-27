@@ -66,7 +66,22 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
         json!({"workspace":b.workspace()}),
     )
     .await;
-    assert!(inactive["error"].is_object(), "{inactive}");
+    let nothing = json!({"kernel": null, "items": []});
+    assert_eq!(
+        inactive["result"], nothing,
+        "a repository without an identity has nothing that waits"
+    );
+    let outside_git = KernelTestFolder::new("fleet-outside-git");
+    for folder in [a.path.join("deleted-worktree"), outside_git.path.clone()] {
+        let answer = kernel_request(
+            &mut foreground,
+            "none",
+            method,
+            json!({"workspace": folder}),
+        )
+        .await;
+        assert_eq!(answer["result"], nothing, "{}: {answer}", folder.display());
+    }
     assert!(
         turns.lock().unwrap().is_empty(),
         "passive read created a runtime"
@@ -97,6 +112,17 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
     wait_until(|| kernels.unload_idle_kernels(std::time::Instant::now()) == [kernel_a.clone()])
         .await;
     assert_eq!(turns.lock().unwrap().len(), 2);
+    let stopped = kernel_request(
+        &mut other,
+        "stopped",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(
+        stopped["error"]["code"], -32012,
+        "a stopped kernel is unknown and not empty: {stopped}"
+    );
 }
 
 async fn wait_until(condition: impl Fn() -> bool) {
@@ -396,7 +422,7 @@ async fn control_inspections_never_open_upstream_or_attach_and_only_allow_scoped
     let fleet = "akra/kernel/fleet_attention";
     let query = json!({"workspace":workspace});
     let missing = kernel_request(&mut control, "missing", fleet, query.clone()).await;
-    assert_eq!(missing["error"]["code"], -32012, "{missing}");
+    assert_eq!(missing["result"]["kernel"], Value::Null, "{missing}");
     assert!(runtimes.lock().unwrap().is_empty());
     let mut owner = connect_kernel_client(kernels.clone()).await;
     let key = attach_transient(&mut owner, &workspace).await;

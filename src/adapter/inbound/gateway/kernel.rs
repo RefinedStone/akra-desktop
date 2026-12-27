@@ -291,7 +291,12 @@ impl KernelSession {
         }
         let kernels = self.kernels.clone();
         let result = blocking(move || {
-            let sources = kernels.fleet_attention_sources(&request.workspace)?;
+            let Some(sources) = kernels.fleet_attention_sources(&request.workspace)? else {
+                return Ok(FleetAttention {
+                    kernel: None,
+                    items: Vec::new(),
+                });
+            };
             let mut items = snapshot_attention(
                 &sources.planning,
                 &sources.thread_activity,
@@ -308,7 +313,7 @@ impl KernelSession {
                 sources.recent_turns,
             )?);
             Ok::<_, anyhow::Error>(FleetAttention {
-                kernel: sources.repository_key,
+                kernel: Some(sources.repository_key),
                 items,
             })
         })

@@ -19,7 +19,9 @@ const [a,b] = await Promise.all(["first", "second"].map(async name => {
 const records = (await readFile(APPROVAL_THREAD_LIST_RECORDING,"utf8")).trim().split("\n").map(line => JSON.parse(line));
 const reply = JSON.parse(records.at(-1).text);
 const thread = reply.result.data[0];
-reply.result.data = [{...thread,cwd:a},{...thread,cwd:b,id:"other-thread"}];
+// 셋째 폴더에는 커널이 있었던 적이 없다. 모르는 저장소로 세지 않는다.
+const never = join(root,"never");
+reply.result.data = [{...thread,cwd:a},{...thread,cwd:b,id:"other-thread"},{...thread,cwd:never,id:"never-thread"}];
 records.at(-1).text = JSON.stringify(reply);
 const listing = join(root,"listing.jsonl");
 await writeFile(listing,records.map(record => JSON.stringify(record)).join("\n")+"\n");
@@ -35,6 +37,7 @@ const gateway = await startFakeGateway(endpoint,[listing,INTERRUPTED_TURN_RECORD
     return {result:{protocol_version:1,client_id:"1",kernel:key(active)}};
   }
   if (method === "akra/kernel/fleet_attention") {
+    if (params.workspace === never) return {result:{kernel:null,items:[]}};
     assert([a,b].includes(params.workspace));
     return (failed && params.workspace === b) || (aSilent && params.workspace === a) ? {error:{code:-32013,message:"unavailable"}} :
       {result:{kernel:key(params.workspace),items:bDone && params.workspace === b ? [] : [item(params.workspace)]}};
@@ -93,7 +96,7 @@ try {
   await page.getByRole("button",{name:"전체 2"}).waitFor();
   failed = changed = true;
   await page.getByRole("button",{name:"새로 고침",exact:true}).click();
-  await unknown.getByText("second 의 할 일은 모릅니다. 커널이 답하지 않습니다.").waitFor();
+  await unknown.getByText("second 의 할 일은 모릅니다. 연결하면 읽습니다.").waitFor();
   await total.getByText("할 일 1개").waitFor();
   await badge.filter({hasText:/^1$/}).waitFor();
   assert.equal(await other.count(),0,"an unanswered repository is unknown, not an old list");

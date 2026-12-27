@@ -190,7 +190,7 @@ export type Fallback = { readonly "at": number; readonly "from": string; readonl
 
 export type Finding = { readonly "body": string; readonly "line": number; readonly "path": string; readonly "severity": Severity; };
 
-export type FleetAttention = { readonly "items": Array<AttentionItem>; readonly "kernel": string; };
+export type FleetAttention = { readonly "items": Array<AttentionItem>; readonly "kernel"?: (string | null); };
 
 export type FleetAttentionRequest = { readonly "workspace": string; };
 

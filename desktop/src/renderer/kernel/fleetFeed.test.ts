@@ -51,6 +51,21 @@ test("모든 폴더를 읽고, 보이는 동안 정해진 간격으로 다시 �
   expect(reads()).toHaveLength(6);
 });
 
+test("커널이 있었던 적이 없는 폴더는 모르는 것이 아니라 할 일이 없는 것이고, 간격마다 묻지 않는다", async () => {
+  const asked: string[] = [];
+  stop = observeFleet((async (_: string, { workspace }: { workspace: string }) => {
+    asked.push(workspace);
+    return workspace === "/a" ? { kernel: null, items: [] } : { kernel: "k", items: [] };
+  }) as never);
+  await settle();
+  expect(known()).toEqual({ "/a": [], "/b": [] });
+  await vi.advanceTimersByTimeAsync(FLEET_READ_MS);
+  expect(asked).toEqual(["/a", "/b", "/b"]);
+  refreshFleet();
+  await settle();
+  expect(asked).toEqual(["/a", "/b", "/b", "/a", "/b"]);
+});
+
 test("연결된 저장소는 커널이 알린 값을 쓰고, 연결을 옮겨도 그 값이 남는다", async () => {
   kernel("/a", "attached", [item("live")]);
   stop = observeFleet(request as never);

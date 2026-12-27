@@ -9118,11 +9118,13 @@
           "type": "array"
         },
         "kernel": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "kernel",
         "items"
       ],
       "type": "object"

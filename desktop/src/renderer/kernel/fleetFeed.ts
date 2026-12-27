@@ -15,7 +15,7 @@ import { KERNEL_METHOD, type FleetAttention } from "./protocol";
 export const FLEET_READ_MS = 60_000;
 
 interface Feed {
-  /** 값이 없으면 아직 읽지 않았고, null 이면 커널이 답하지 않았다. */
+  /** 값이 없으면 아직 읽지 않았고, null 이면 커널이 답하지 않았다. `kernel` 이 null 이면 커널이 있었던 적이 없어서 할 일도 없다. */
   reads: ReadonlyMap<string, FleetAttention | null>;
   /** 처음 읽거나 사용자가 시킨 읽기이다. 정해진 간격의 읽기는 알리지 않는다. */
   reading: boolean;
@@ -63,7 +63,7 @@ export function observeFleet(request: GatewayRequest): () => void {
       let read: FleetAttention | null = null;
       try {
         const answer = await request<FleetAttention>(KERNEL_METHOD.fleet_attention, { workspace: path });
-        if (answer && typeof answer.kernel === "string" && answer.kernel && Array.isArray(answer.items)) read = answer;
+        if (answer && (answer.kernel === null || (typeof answer.kernel === "string" && answer.kernel)) && Array.isArray(answer.items)) read = answer;
       } catch { /* 멈춘 커널이나 옛 Gateway 는 할 일이 없다고 확인해 주지 못한다. */ }
       if (run !== epoch) return;
       if (!isLive(path)) put(path, read);
@@ -81,7 +81,9 @@ export function observeFleet(request: GatewayRequest): () => void {
     const state = useDesktopStore.getState();
     if (!connected(state)) return;
     lastAll = Date.now();
-    read(paths(state.folders), shown);
+    const { reads } = useFleetFeed.getState();
+    // shortcut: 커널이 있었던 적이 없는 폴더(목록의 대부분이다)는 간격마다 묻지 않는다. 다른 창이 그 저장소의 첫 커널을 켜면 현황판을 열거나 다시 읽을 때 안다.
+    read(paths(state.folders).filter((path) => shown || reads.get(path)?.kernel !== null), shown);
   };
   const unread = (state: DesktopState) => read(paths(state.folders).filter((path) => !useFleetFeed.getState().reads.has(path) && !pending.has(path)), true);
   const mirror = ({ kernel }: DesktopState) => {
@@ -123,7 +125,7 @@ export interface FleetRow { demand: FleetDemand; pinned: boolean; snoozed: boole
 /** 답을 읽은 저장소이다. 연결된 저장소가 앞이다. */
 function readRepositories(attached: string | null, folders: readonly WorkspaceFolder[], reads: Feed["reads"]): RepositoryItems[] {
   return [...new Set([...(attached ? [attached] : []), ...paths(folders)])]
-    .flatMap((workspace) => { const read = reads.get(workspace); return read ? [{ ...read, workspace }] : []; });
+    .flatMap((workspace) => { const read = reads.get(workspace); return read?.kernel ? [{ workspace, kernel: read.kernel, items: read.items }] : []; });
 }
 
 function useRepositories(): RepositoryItems[] {
