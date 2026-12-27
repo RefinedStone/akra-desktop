@@ -77,7 +77,7 @@ import { watchUnsaved } from "./session/unsavedEdits";
 import { turnInWorktree } from "./session/turnInWorktree";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
-import { branchLabel, folderName } from "./sidebar/threadStatus";
+import { archiveBlocked, branchLabel, folderName } from "./sidebar/threadStatus";
 import { copyText } from "./conversation/copyText";
 import { rememberPrompt } from "./conversation/promptHistory";
 import { conversationTerminals, forgetEnded } from "./terminal/conversationTerminals";
@@ -1424,7 +1424,7 @@ export function App() {
   const turnInProgress = useDesktopStore((state) => isTurnInProgress(state.transcript));
   const cleanupScope = useDesktopStore(state => state.connection?.phase === "connected" && state.transcript &&
     !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
-    && !state.activeThreadIds.includes(state.openThreadId) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
+    && !archiveBlocked(state.openThreadId, state) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
     ? targetKey({hostId: state.connection.endpoint, worktree: state.transcript.cwd, threadId: state.openThreadId}) : null);
   /** 폴더는 되돌렸고 스레드는 아직 보관하지 못했다. 폴더는 이미 다른 브랜치이므로 병합된 PR 을 기억한다. */
   const [returned, setReturned] = useState<{ threadId: string; pr: GitPullRequest; text: string; root: string } | null>(null);

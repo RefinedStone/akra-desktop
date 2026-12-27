@@ -12,17 +12,19 @@ import { _electron as electron } from "playwright-core";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(new URL("../fake-gateway/fakeGateway.ts", import.meta.url).href);
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-other-app-"));
-const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+// 이 접속의 app-server 가 열지 않은 대화는 `notLoaded` 이다.
+const listed = { ...fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0], status: { type: "notLoaded" } };
 const thread = (id, updatedAt) => ({ ...listed, id, name: id, updatedAt });
 let listing = [thread("first", 200), thread("second", 100)];
 /** Codex 가 저장한 읽음 기록이다. */
 let readStates = { first: { firstUnread: null, revision: "f1" }, second: { firstUnread: { type: "turn", turnId: "s" }, revision: "s1" } };
+let live = null;
 const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...thread(params.threadId, 100), turns: [] }, readState: readStates[params.threadId] ?? null } };
-    if (method === "thread/turns/list") return { result: { data: [answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/turns/list") return { result: { data: [params.threadId === live ? { ...answered(live), status: "interrupted", completedAt: null, durationMs: null, items: [] } : answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -67,6 +69,21 @@ try {
   await comeBack();
   await unread("second").waitFor({ state: "detached" });
   console.log("PASS read marks follow the receipts of Codex and what the person read here");
+
+  // 열지 않은 대화의 턴이 Codex 앱에서 돈다. 목록이 말하고, 보관을 막고, 끝나면 읽을 것이 된다.
+  live = "second";
+  listing = [thread("second", Math.floor(Date.now() / 1000)), ...listing.filter(({ id }) => id !== "second")];
+  await comeBack();
+  const second = entries.filter({ hasText: "second" });
+  await second.getByLabel("진행 중").waitFor();
+  await second.click({ button: "right" });
+  assert.ok(await page.getByTestId("thread-menu-archive").isDisabled());
+  await page.keyboard.press("Escape");
+  live = null;
+  readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s4" }, revision: "s4" } };
+  await comeBack();
+  await unread("second").waitFor();
+  console.log("PASS a turn that runs in the Codex app marks its conversation until it ends");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();

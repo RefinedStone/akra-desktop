@@ -6,7 +6,9 @@ import { findTurns } from "../src/renderer/conversation/find";
 import { applyNotification, contextPercent, type Transcript } from "../src/renderer/conversation/transcript";
 import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, stepLabel, stepStatus, stepSummary, webResults, stepTestId, type StepItem, turnBlocks, writtenText } from "../src/renderer/conversation/turnBlocks";
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
-import { allThreads, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
+import { turnInWorktree } from "../src/renderer/session/turnInWorktree";
+import { attentionThreads } from "../src/renderer/sidebar/threadAttention";
+import { allThreads, archiveBlocked, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
 
 const item = (fields: Record<string, unknown>) => fields as unknown as ThreadItem;
@@ -290,6 +292,24 @@ describe("unread threads", () => {
     store.setThreadActive("t1", false);
     store.setThreadActive("t2", false);
     expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  });
+});
+
+describe("a thread that another app runs", () => {
+  it("is running in every list, blocks its folder and its archive, and says where", () => {
+    useDesktopStore.setState({ activeThreadIds: [], elsewhereThreadIds: [], unreadThreadIds: [], openThreadId: null, transcript: null,
+      folders: [{ cwd: "/w", threads: [{ id: "a", title: "a", updatedAt: 1 } as never] }] });
+    const store = useDesktopStore.getState();
+    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
+    store.syncElsewhere(new Map([["a", true], ["b", false]]));
+    const state = useDesktopStore.getState();
+    expect(attentionThreads(state.folders, state, [])).toMatchObject([{ mark: "running", group: "working", reason: "다른 앱에서 작업 중" }]);
+    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
+    expect(archiveBlocked("a", state)).toBe(true);
+    store.syncElsewhere(new Map([["b", false]]));
+    expect(useDesktopStore.getState().elsewhereThreadIds).toBe(state.elsewhereThreadIds);
+    store.syncElsewhere(new Map([["a", false]]));
+    expect(useDesktopStore.getState().elsewhereThreadIds).toEqual([]);
   });
 });
 
