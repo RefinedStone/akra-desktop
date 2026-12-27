@@ -1273,14 +1273,16 @@ describe("review follow-ups", () => {
     expect(state.elsewhereThreadIds).toEqual(["slow"]);
 
     // 다른 앱이 보관해서 목록에서 빠졌다. 따로 읽어서 끝난 것을 안다.
-    const gone = session.addRecentThreads();
-    replyTo("thread/list", page([]));
-    await flush();
-    const read = [...sent].reverse().find((message) => message.method === "thread/read");
-    expect(read?.params).toMatchObject({ threadId: "slow" });
-    receive({ jsonrpc: "2.0", id: read?.id, error: { code: -32600, message: "thread not found" } });
-    await gone;
-    expect(state.elsewhereThreadIds).toEqual([]);
+    for (const [code, left] of [[-32603, ["slow"]], [-32600, []]] as const) {
+      const gone = session.addRecentThreads();
+      replyTo("thread/list", page([]));
+      await flush();
+      const read = [...sent].reverse().find((message) => message.method === "thread/read");
+      expect(read?.params).toMatchObject({ threadId: "slow" });
+      receive({ jsonrpc: "2.0", id: read?.id, error: { code, message: "no answer" } });
+      await gone;
+      expect(state.elsewhereThreadIds).toEqual(left);
+    }
   });
 
   it("keeps notifications for the newly opened thread when an older resume finishes first", async () => {
