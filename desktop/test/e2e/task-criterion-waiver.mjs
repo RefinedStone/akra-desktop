@@ -150,6 +150,26 @@ try {
   assert.equal(text.includes("private-session"), false);
   assert.equal(text.includes("현재 범위의 면제 사유"), false);
   console.log("PASS the current exact scope is waived through native proof and requery; renderer displays no proof, raw reason or invented host pass");
+
+  const stored = (reason) => page.evaluate((reason) => Object.values(localStorage).some((value) => value.includes(reason)), reason);
+  await until(async () => !await stored("현재 범위의 면제 사유"));
+  // 이 창이 답을 받지 못한 면제가 끝난 것을 다음 조회에서 안다.
+  const showScope = (state) => {
+    entry.state = state;
+    snapshot.planning_revision++;
+    kernel.queries.planning.revision = snapshot.planning_revision;
+    gateway.sendKernelEvent(kernel.queries.planning);
+  };
+  task.scope = { ...task.scope, scope_id: "7".repeat(64), acceptance_revision: 5, criteria_sha256: "6".repeat(64) };
+  showScope("stale");
+  await form.locator("summary").first().click();
+  await form.getByTestId("task-waiver-reason").fill("답을 받지 못한 사유");
+  await until(() => stored("답을 받지 못한 사유"));
+  entry.waiver = { ...entry.waiver, waiver: { ...entry.waiver.waiver, scope: structuredClone(task.scope) } };
+  showScope("waived");
+  await form.waitFor({ state: "detached" });
+  await until(async () => !await stored("답을 받지 못한 사유"));
+  console.log("PASS no raw reason stays in the storage of the window after the waiver, also when its answer was lost");
 } finally {
   if (app && appProcess && appProcess.exitCode === null) {
     const exited = new Promise((resolve) => appProcess.once("exit", resolve));
