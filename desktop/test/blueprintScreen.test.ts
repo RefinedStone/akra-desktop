@@ -293,6 +293,33 @@ describe("unread threads", () => {
   });
 });
 
+describe("unread marks from the read state of Codex", () => {
+  beforeEach(() => useDesktopStore.setState({ activeThreadIds: [], unreadThreadIds: [], receiptUnreadIds: [], openThreadId: null, threadVisible: true, folders: [] }));
+  const unread = () => useDesktopStore.getState().unreadThreadIds;
+
+  it("clears only its own marks", () => {
+    const store = useDesktopStore.getState();
+    store.syncUnread(["a", "b", "c"], []);
+    store.markThreadUnread("b"); // 사용자가 그 위에 직접 표시했다.
+    store.setThreadActive("c", true);
+    store.setThreadActive("c", false); // 이 창이 새 완료를 보았다. 늦게 온 옛 기록이 지우면 안 된다.
+    store.markThreadUnread("d");
+    store.syncUnread(["d"], []);
+    store.syncUnread([], ["a", "b", "c", "d"]);
+    expect(unread()).toEqual(["b", "c", "d"]);
+  });
+
+  it("does not mark the conversation on the screen, and opening clears every mark", () => {
+    const store = useDesktopStore.getState();
+    store.setOpenThread("a");
+    store.syncUnread(["a", "b"], []);
+    expect(unread()).toEqual(["b"]);
+    store.setOpenThread("b");
+    expect(unread()).toEqual([]);
+    expect(useDesktopStore.getState().showAnswer).toBe(true);
+  });
+});
+
 describe("store values the review fixes added", () => {
   beforeEach(() => useDesktopStore.setState({ activeThreadIds: [], unreadThreadIds: [], openThreadId: null, threadVisible: true, folders: [] }));
 

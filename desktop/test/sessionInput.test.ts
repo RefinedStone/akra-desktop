@@ -170,6 +170,9 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setThreadActive: () => undefined,
     setThreadFailed: () => undefined,
     updateQuestions: () => undefined,
+    syncUnread: (unread, read) => {
+      state.unreadThreadIds = [...new Set([...(state.unreadThreadIds ?? []).filter((id) => !read.includes(id)), ...unread])];
+    },
     setActiveThreads: (threadIds) => Object.assign(state, { activeThreadIds: threadIds }),
     setOpenThread: (openThreadId) => Object.assign(state, { openThreadId, transcript: null, writerElsewhere: false }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),
@@ -1163,6 +1166,40 @@ describe("review follow-ups", () => {
       expect(recent()).toHaveLength(asked + 2); // 답이 오지 않은 읽기가 다음 읽기를 막지 않는다.
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("remembers a result as read only when it is still the newest one", async () => {
+    const { session, sent, state, replyTo, emitState } = harness();
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) });
+    try {
+      emitState("connected");
+      await flush();
+      await session.markSeen("a", { id: "t1", status: "completed" });
+      expect(sent.some((message) => message.method === "thread/read")).toBe(false); // 기록을 주지 않는 Codex 에는 묻지 않는다.
+      replyTo("initialize", {});
+      await flush();
+      replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.180.0", startedAt: "", upstreamRestarts: 0 });
+      await flush();
+      const unread = (revision: string) => ({ firstUnread: { type: "turn", turnId: "t1" }, revision });
+      replyTo("thread/list", { data: [], readStates: { a: unread("r1") }, nextCursor: null, backwardsCursor: null });
+      await flush();
+      expect(state.unreadThreadIds).toEqual(["a"]);
+      const see = async (revision: string, newest: object) => {
+        const seen = session.markSeen("a", { id: "t1", status: "completed" });
+        replyTo("thread/read", { thread: { id: "a" }, readState: unread(revision) });
+        await flush();
+        replyTo("thread/turns/list", { data: [newest], nextCursor: null, backwardsCursor: null });
+        await seen;
+        return saved.get("akra.desktop.readRevisions");
+      };
+      // 화면은 t1 까지 보였는데 다른 앱이 t2 를 끝냈다.
+      expect(await see("r2", { id: "t2", status: "completed" })).toBeUndefined();
+      expect(await see("r2", { id: "t1", status: "interrupted" })).toBeUndefined();
+      expect(await see("r1", { id: "t1", status: "completed" })).toBe('{"a":"r1"}');
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

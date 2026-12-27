@@ -1397,6 +1397,13 @@ export function App() {
   useEffect(() => view === "thread" && writerElsewhere
     ? keepReading(async () => { if (!document.hidden) await session.current?.followOtherWriter(); })
     : undefined, [view, writerElsewhere, openThreadId]);
+  // 화면에 있는 대화의 마지막 결과를 보았다. 다시 켜거나 목록을 다시 읽어도 읽지 않음으로 돌아가지 않게 적는다.
+  const seenTurn = useDesktopStore((state) => state.threadVisible ? state.transcript?.turns.at(-1)?.id : undefined);
+  const seenStatus = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status);
+  useEffect(() => {
+    if (openThreadId && seenTurn && seenStatus && seenStatus !== "inProgress") void session.current?.markSeen(openThreadId, { id: seenTurn, status: seenStatus }).catch(() => undefined);
+  }, [openThreadId, seenTurn, seenStatus]);
+
   /** 열린 대화에 입력창이 있다. */
   const canQuote = view === "remote" ? remoteHost === CLAUDE_HOST && remoteWritable : view === "thread" && threadLoaded && !writerElsewhere;
   // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.
