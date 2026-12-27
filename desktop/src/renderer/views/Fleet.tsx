@@ -19,7 +19,8 @@ import { openNewThread } from "../session/newThread";
 import { toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { isClaudeThread, usePcThreads } from "../sidebar/pcThreads";
-import { folderName, inOrder, relativeAge, type ListedThread } from "../sidebar/threadStatus";
+import { claudePlace, useFolderParents } from "../sidebar/resumeThreads";
+import { folderName, inOrder, placeName, relativeAge, type ListedThread } from "../sidebar/threadStatus";
 import { FleetApproval, FleetFailure, useFailureReader, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
 /** shortcut: 작업 중과 읽을 것은 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. */
@@ -60,14 +61,14 @@ function words(demand: FleetDemand): { title: string; text: string } {
 }
 
 /** 같은 폴더에서 두 앱이 일할 수 있다. */
-const place = (cwd: string, threadId: string | undefined) => threadId && isClaudeThread(threadId) ? `${folderName(cwd)} · Claude` : folderName(cwd);
+const place = (cwd: string, threadId: string | undefined, parents: ReadonlyMap<string, string>) => threadId && isClaudeThread(threadId) ? claudePlace(cwd, parents) : placeName(cwd, parents);
 
 /** 저장소, 대화, 지난 시간이다. 커널이 시각을 주지 않은 것에는 적지 않는다. */
-function where(demand: FleetDemand, title: string): string[] {
+function where(demand: FleetDemand, title: string, parents: ReadonlyMap<string, string>): string[] {
   if (demand.kind === "goal") return [demand.goal.host];
   const at = demand.kind === "item" ? Date.parse(demand.item.updated_at ?? "") / 1000 : demand.thread.updatedAt;
   const age = relativeAge(at, Date.now());
-  return [place(demand.workspace, demand.thread?.id), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
+  return [place(demand.workspace, demand.thread?.id, parents), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
 }
 
 function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }: {
@@ -76,6 +77,7 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
   const failed = demand.kind === "item" && attached && attentionFailureTurn(demand.item) !== null ? demand.item : null;
   const reader = useFailureReader(failed, actions.onReadFailure);
   const { title, text } = words(demand);
+  const parents = useFolderParents();
   const open = () => demand.kind === "item" ? actions.openItem(demand) : demand.kind === "goal" ? actions.onOpenGoal(demand.goal) : actions.onOpenThread(demand.thread.id);
   const button = (label: string, run: () => void) => <button type="button" className="button" onClick={run}>{label}</button>;
   let main: ReactNode;
@@ -93,7 +95,7 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
       <span className="fleet-dot" aria-hidden />
       <div className="fleet-text">
         <button type="button" className="fleet-title" onClick={open}>{title}</button>
-        <p title={demand.workspace ?? undefined}>{[pinned && "고정", text.replace(/\.$/, ""), ...where(demand, title)].filter(Boolean).join(" · ")}</p>
+        <p title={demand.workspace ?? undefined}>{[pinned && "고정", text.replace(/\.$/, ""), ...where(demand, title, parents)].filter(Boolean).join(" · ")}</p>
         {demand.kind === "approval" && <FleetApproval approval={demand.approval} cwd={demand.thread.cwd} />}
         {failed && <FleetFailure reader={reader} />}
       </div>
@@ -111,13 +113,14 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
 }
 
 function Follows({ title, mark, threads, onOpenThread }: { title: string; mark: "running" | "unread"; threads: readonly ListedThread[]; onOpenThread(threadId: string): void }) {
+  const parents = useFolderParents();
   if (threads.length === 0) return null;
   return <section aria-label={title} data-testid={`fleet-${mark}`}>
     <h2>{title} <span className="muted">{threads.length}</span></h2>
     <ul className="fleet-follows">{threads.slice(0, FOLLOW_LIMIT).map((thread) => <li key={thread.id}>
       <StatusMark mark={mark} />
       <button type="button" className="fleet-title" onClick={() => onOpenThread(thread.id)}>{thread.title}</button>
-      <span className="muted">{place(thread.cwd, thread.id)} · {relativeAge(thread.updatedAt, Date.now())}</span>
+      <span className="muted">{place(thread.cwd, thread.id, parents)} · {relativeAge(thread.updatedAt, Date.now())}</span>
     </li>)}</ul>
   </section>;
 }

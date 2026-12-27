@@ -1810,6 +1810,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
   The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one
   folder "프로젝트 없음", and the new-thread screen does not offer their folders.
+  When two folders in the list have the same name, the lists add the nearest folder above that tells them apart: `app` with "work" beside
+  it in the sidebar, and `app (work)` in the rows, the top bar, the palette, "이어서 하기", and the fleet view.
   Archiving many threads: Ctrl (⌘) + click adds a thread to the choice or removes it, Shift + click takes the visible rows between, and
   "여러 개 고르기" in the menu of a thread starts a choice. A line below the list shows how many are chosen and archives them; threads
   with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its

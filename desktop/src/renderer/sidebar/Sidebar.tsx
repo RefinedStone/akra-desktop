@@ -18,11 +18,11 @@ import { ArchivedThreads } from "./ArchivedThreads";
 import { CHOOSE_KEYS, useThreadChoice } from "./threadChoice";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
-import { claudePlace, useClaudeRows } from "./resumeThreads";
+import { claudePlace, useClaudeRows, useFolderParents } from "./resumeThreads";
 import { useThreadMarks } from "./threadMarks";
 import { useThreadPins } from "./threadPins";
 import { useFleetItems, useFleetRows } from "../kernel/fleetFeed";
-import { archiveBlocked, branchLabel, folderName, inOrder, type ProjectSection, projectSections, relativeAge, threadMark, type ThreadMark, usualBranch } from "./threadStatus";
+import { archiveBlocked, branchLabel, folderName, inOrder, placeName, type ProjectSection, projectSections, relativeAge, threadMark, type ThreadMark, usualBranch } from "./threadStatus";
 
 export type { ThreadActions } from "./ThreadMenu";
 
@@ -64,11 +64,11 @@ function needsSecondLine({ thread, group }: AttentionThread, usual: string | nul
   return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
 }
 
-function ThreadRow({ thread, folder, showFolder, secondLine, usual, renaming, onRenaming, row, pinned, onTogglePin, actions, chosen, many, onChoose, onArchive, onOpenThread }: {
+function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenaming, row, pinned, onTogglePin, actions, chosen, many, onChoose, onArchive, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
-  /** 폴더로 묶지 않은 목록에서는 줄에 폴더 이름을 쓴다. */
-  showFolder: boolean;
+  /** 폴더로 묶지 않은 목록에서 줄에 쓰는 폴더 이름이다. */
+  place: string | null;
   /** 둘째 줄의 자리이다. 포인터가 목록 위에 있는 동안은 내용이 바뀌어도 자리를 지킨다. */
   secondLine: boolean;
   /** 폴더의 흔한 브랜치이다. 같은 것은 줄에 쓰지 않는다. */
@@ -138,7 +138,7 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, renaming, on
           </span>
           {secondLine && (
             <span className="thread-sub">
-              {showFolder && <span className="thread-folder">{folderName(folder)}</span>}
+              {place && <span className="thread-folder">{place}</span>}
               {reason && <span className="thread-reason" title={reason} data-testid="thread-reason">{reason}</span>}
               {branch && <><Icon name="branch" size={11} /><span className="thread-branch">{branchLabel(branch)}</span></>}
             </span>
@@ -241,8 +241,10 @@ function useFolded(cwd: string): [boolean, () => void] {
   }];
 }
 
-function FolderSection({ section, rows, count, connected, recentRows, render }: {
+function FolderSection({ section, parent, rows, count, connected, recentRows, render }: {
   section: ProjectSection;
+  /** 이름이 같은 묶음이 또 있을 때 그것과 구별하는 위 폴더이다. */
+  parent: string | undefined;
   rows: readonly AttentionThread[];
   count: number;
   connected: boolean;
@@ -259,6 +261,7 @@ function FolderSection({ section, rows, count, connected, recentRows, render }: 
           <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
           <Icon name="folder" size={14} />
           <span>{folderName(section.cwd)}</span>
+          {parent && <span className="project-parent">{parent}</span>}
           {folded && mine > 0 && <span className="badge badge-warn" title={`내 차례인 스레드 ${mine}개`}>{mine}</span>}
         </button>
         {section.startCwd !== null && <button type="button" className="icon-button" title="이 폴더에서 새 스레드" onClick={() => showHome(section.startCwd!)} disabled={!connected} data-testid="new-thread">
@@ -312,8 +315,8 @@ function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, titl
 type Pins = ReturnType<typeof useThreadPins>;
 
 /** Claude Code 의 대화이다. `mixed` 이면 Codex 의 대화와 함께 놓은 줄이다: 앱의 이름과, 사람이 볼 이유를 쓴다. */
-function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, pins, onOpenThread, onReadSessionId }: {
-  row: AttentionThread; mixed?: boolean; pins: Pins; onOpenThread(host: string, threadId: string): void; onReadSessionId: ReadSessionId;
+function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, pins, parents, onOpenThread, onReadSessionId }: {
+  row: AttentionThread; mixed?: boolean; pins: Pins; parents: ReadonlyMap<string, string>; onOpenThread(host: string, threadId: string): void; onReadSessionId: ReadSessionId;
 }) {
   const useStore = remoteHostStore(CLAUDE_HOST);
   const open = useStore((state) => state.openThreadId === thread.id);
@@ -323,7 +326,7 @@ function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, 
   // "터미널에서 승인 대기" 는 Claude 에만 있으므로 앱의 이름을 쓰지 않는다. 답할 곳이므로 자르지 않는다.
   const inTerminal = useStore((state) => state.terminals?.[thread.id] === mark) && shownReason !== null;
   return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry"
-    folder={mixed && !inTerminal ? claudePlace(thread.cwd) : folderName(thread.cwd)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
+    folder={mixed && !inTerminal ? claudePlace(thread.cwd, parents) : placeName(thread.cwd, parents)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
     menu={connected ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
       onCopyId: () => void onReadSessionId(CLAUDE_HOST, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(`ID 를 복사하지 못했습니다: ${failure(cause)}`)),
       onTogglePin: () => void pins.toggle(thread.id).catch((error: unknown) => toast(`고정을 바꾸지 못했습니다: ${failure(error)}`)) } : undefined} />;
@@ -518,7 +521,7 @@ function useToolHostChoice(host: string, connected: boolean, load?: LoadToolHost
 const REMOTE_THREADS_SHOWN = 5;
 
 /** Claude Code 구역의 줄이다. `mixed` 이면 상태로 묶은 목록에 놓였으므로 구역에는 머리줄만 남긴다. */
-interface ClaudeList { rows: readonly AttentionThread[]; pins: Pins; mixed: boolean }
+interface ClaudeList { rows: readonly AttentionThread[]; pins: Pins; parents: ReadonlyMap<string, string>; mixed: boolean }
 
 function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadToolHosts, onReload, onReadSessionId }: { host: string; claudeList?: ClaudeList | undefined; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void>; onReadSessionId: ReadSessionId }) {
   const { useStore, phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
@@ -536,7 +539,7 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
     <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry"
       title={onStartThread ? `원격 호스트 ${host} 의 대화 (제한된 쓰기)` : "사용자가 만든 클라우드 대화 (읽기 전용)"} />
   );
-  const rows = claudeList ? claudeList.rows.map((each) => ({ id: each.thread.id, node: <ClaudeThreadRow key={each.thread.id} row={each} pins={claudeList.pins} onOpenThread={onOpenThread} onReadSessionId={onReadSessionId} /> }))
+  const rows = claudeList ? claudeList.rows.map((each) => ({ id: each.thread.id, node: <ClaudeThreadRow key={each.thread.id} row={each} pins={claudeList.pins} parents={claudeList.parents} onOpenThread={onOpenThread} onReadSessionId={onReadSessionId} /> }))
     : groups.ungrouped.map((thread) => ({ id: thread.id, node: row(thread) }));
   const isPinned = ({ id }: { id: string }) => claudeList?.pins.pinned.has(id) ?? false;
   const others = rows.filter((each) => !isPinned(each));
@@ -653,6 +656,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const recent = useMemo(() => attentionThreads(listed, marks, items), [listed, marks, items]);
   // 상태로 묶으면 두 앱의 대화를 함께 놓는다. 할 일은 어느 앱의 것이든 같은 묶음에 있어야 한다.
   const claudeRows = useClaudeRows();
+  const parents = useFolderParents();
   const claudePins = useThreadPins(CLAUDE_HOST, claudeRows);
   const both = useMemo(() => [...recent, ...claudeRows].sort((left, right) => right.thread.updatedAt - left.thread.updatedAt), [recent, claudeRows]);
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다 (현황판과 같다).
@@ -707,8 +711,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const recentRows: RecentRows = { hold: frozen !== null, isRenaming: (id) => Boolean(renames[id]) };
   const usual = useMemo(() => new Map(listed.map((folder) => [folder.cwd, usualBranch(folder.threads)])), [listed]);
   const renderThread = (row: AttentionThread, showFolder = true) => claudeRows.includes(row)
-    ? <ClaudeThreadRow key={row.thread.id} row={row} mixed pins={claudePins} onOpenThread={onOpenRemoteThread} onReadSessionId={onReadSessionId} />
-    : <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} showFolder={showFolder}
+    ? <ClaudeThreadRow key={row.thread.id} row={row} mixed pins={claudePins} parents={parents} onOpenThread={onOpenRemoteThread} onReadSessionId={onReadSessionId} />
+    : <ThreadRow key={row.thread.id} thread={row.thread} folder={row.thread.cwd} place={showFolder ? placeName(row.thread.cwd, parents) : null}
       secondLine={showFolder || (frozen ? frozen.tall.has(row.thread.id) : needsSecondLine(row, usual.get(row.thread.cwd)))} usual={usual.get(row.thread.cwd) ?? null} row={row} renaming={renames[row.thread.id] ?? false} onRenaming={setRenaming} pinned={pinned.has(row.thread.id)}
       onTogglePin={togglePin} actions={connection?.phase === "connected" ? threadActions : undefined}
       chosen={chosen.has(row.thread.id)} many={chosen.has(row.thread.id) && chosenRows.length > 1 ? chosenRows.length - chosenRunning : null} onChoose={() => choose(row.thread.id)}
@@ -744,7 +748,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
-        {sectionHosts.map((host) => <RemoteSection key={host} host={host} claudeList={host === CLAUDE_HOST ? { rows: claudeRows, pins: claudePins, mixed } : undefined} onOpenThread={onOpenRemoteThread}
+        {sectionHosts.map((host) => <RemoteSection key={host} host={host} claudeList={host === CLAUDE_HOST ? { rows: claudeRows, pins: claudePins, parents, mixed } : undefined} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} onReadSessionId={onReadSessionId} />)}
         {(mixed ? both : folders).length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}
         {both.length > 0 && <div className="segmented sidebar-group" role="group" aria-label="목록 묶기">
@@ -758,7 +762,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
         {grouping === "project" ? sections.map(section => (
-          <FolderSection key={section.id} section={section} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)} render={(row) => renderThread(row, false)}
+          <FolderSection key={section.id} section={section} parent={parents.get(section.cwd)} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)} render={(row) => renderThread(row, false)}
             rows={rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))} />
         )) : ATTENTION_GROUPS.map(group => {
           const members = shownRows.filter(row => (frozen?.groups.get(row.thread.id) ?? row.group) === group.id && !isPinned(row));
