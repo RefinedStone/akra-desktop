@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 import { graphFixture } from "./fixtures/gitGraphGateway.mjs";
+import { refreshReview } from "./fixtures/reviewMenu.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -596,6 +597,34 @@ try {
 
   await clickTool(page, "review-toggle");
   await tree.locator('[data-git-path="a.txt"]').waitFor({ timeout: 10_000 });
+  await app.evaluate(({ ipcMain }) => {
+    const url = "https://github.com/acme/app/pull/8", read = ipcMain._invokeHandlers.get("akra:git-branch-summary");
+    for (const channel of ["akra:git-branch-summary", "akra:github-review-comments"]) ipcMain.removeHandler(channel);
+    ipcMain.handle("akra:git-branch-summary", async (...request) => {
+      const summary = await read(...request);
+      return { ...summary, pullRequestError: null, pullRequest: { number: 8, title: "Fix a.txt", url, state: "OPEN", isDraft: false, baseBranch: "main", headOid: "a".repeat(40), checks: "SUCCESS" } };
+    });
+    ipcMain.handle("akra:github-review-comments", () => ({ items: [{ url: `${url}#discussion_r1`, author: "reviewer", location: "a.txt:1", text: "Keep the first line" }], truncated: false }));
+  });
+  await refreshReview(page);
+  await page.getByTestId("github-handoff").getByRole("button", { name: "PR 리뷰 댓글 넘기기" }).click();
+  await page.getByRole("button", { name: "이 댓글을 초안에 추가" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("> Keep the first line"), null, { timeout: 10_000 });
+  check("a review comment goes into the draft of the Claude conversation", true);
+  await page.getByTestId("composer-input").fill("");
+  // 좁은 창에서는 Codex 대화처럼 변경이 넓게 보이고, 대화로 돌아갈 수 있다.
+  const resize = (width) => app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size, 800), width);
+  await page.getByTestId("review-toggle").click();
+  await tree.waitFor({ state: "detached" });
+  await resize(1000);
+  await page.getByTestId("review-toggle").click();
+  await page.locator('[data-testid="right-panel"][data-maximized="true"]').waitFor({ timeout: 10_000 });
+  await page.getByTestId("review-back").click();
+  await page.getByTestId("composer-input").waitFor({ timeout: 10_000 });
+  check("a narrow window shows the changes wide and goes back to the Claude conversation", !(await tree.isVisible()));
+  await resize(1200);
+  await page.getByTestId("review-toggle").click();
+  await tree.waitFor({ timeout: 10_000 });
   await page.getByTestId("thread-entry").first().click();
   await tree.locator('[data-git-path="a.txt"]').waitFor({ state: "detached", timeout: 10_000 });
   check("a Codex conversation shows its own folder again", !(await page.getByTestId("gateway-info").innerText()).includes("other-app"));

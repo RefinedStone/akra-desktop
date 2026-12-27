@@ -1,18 +1,20 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { GitHubFailedCheck, GitHubHandoffBridge, GitHubHandoffPage, GitHubReviewComment } from "../../shared/githubHandoff";
-import { useDesktopStore } from "../session/desktopStore";
-import { setDraft, toast, useUiStore } from "../session/uiStore";
-import { focusComposer } from "./addToDraft";
+import { localStoreOf, showsLocalConversation } from "../session/localConversation";
+import { toast, useUiStore } from "../session/uiStore";
+import { addToDraft } from "./addToDraft";
 import { Markdown } from "./Markdown";
 import { appendDraftQuote } from "./quote";
-import { threadDraftKey } from "./threadDraftKey";
 
 type Kind = "checks" | "reviews";
 type State =
   | { readonly status: "loading" | "failed"; readonly kind: Kind }
   | { readonly status: "ready"; readonly kind: "checks"; readonly page: GitHubHandoffPage<GitHubFailedCheck> }
   | { readonly status: "ready"; readonly kind: "reviews"; readonly page: GitHubHandoffPage<GitHubReviewComment> };
+
+const reviewQuote = (comment: GitHubReviewComment): string =>
+  [["PR 리뷰", comment.author, comment.location].filter(Boolean).join(" · "), comment.url, "", comment.text].join("\n");
 
 export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigationRevision, showChecks }: {
   readonly github: GitHubHandoffBridge;
@@ -25,32 +27,32 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
 }) {
   const [state, setState] = useState<State | null>(null);
   const [excerpt, setExcerpt] = useState<"idle" | "loading" | "failed">("idle");
+  /** 이미 초안에 넣은 댓글의 주소이다. 목록을 다시 열면 비운다. */
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const request = useRef(0);
   useLayoutEffect(() => () => { request.current++; }, []);
 
   const current = (id: number) => {
     const ui = useUiStore.getState();
-    const desktop = useDesktopStore.getState();
-    return request.current === id && ui.view === "thread" && ui.panel === "review" &&
+    const desktop = localStoreOf(ui).getState();
+    return request.current === id && showsLocalConversation(ui) && ui.panel === "review" &&
       ui.navigationRevision === navigationRevision && desktop.openThreadId === threadId &&
       desktop.transcript?.threadId === threadId && desktop.transcript?.cwd === cwd;
   };
 
-  const append = (id: number, text: string) => {
-    if (!current(id)) return;
-    const key = threadDraftKey(threadId);
-    const draft = useUiStore.getState().drafts[key] ?? "";
-    setDraft(key, appendDraftQuote(draft, text));
+  const append = (id: number, texts: readonly string[]): boolean => {
+    if (!current(id)) return false;
+    addToDraft((draft) => texts.reduce(appendDraftQuote, draft), "", () => current(id));
     setExcerpt("idle");
-    setState(null);
-    toast("입력 초안에 추가했습니다.");
-    focusComposer(() => current(id));
+    toast(texts.length > 1 ? `의견 ${texts.length}개를 입력 초안에 추가했습니다.` : "입력 초안에 추가했습니다.");
+    return true;
   };
 
   const open = async (kind: Kind) => {
     const id = ++request.current;
     if (!current(id)) return;
     setExcerpt("idle");
+    setAdded(new Set());
     if (state?.kind === kind && state.status !== "failed") {
       setState(null);
       return;
@@ -75,15 +77,19 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
     setExcerpt("loading");
     try {
       const log = await github.checkExcerpt(prUrl, headOid, checkId);
-      append(id, ["CI 실패 · " + log.name, log.url, "", log.text].join("\n"));
+      if (append(id, [["CI 실패 · " + log.name, log.url, "", log.text].join("\n")])) setState(null);
     } catch {
       if (current(id)) setExcerpt("failed");
     }
   };
 
-  const insertReview = (comment: GitHubReviewComment) => {
-    const heading = ["PR 리뷰", comment.author, comment.location].filter(Boolean).join(" · ");
-    append(++request.current, [heading, comment.url, "", comment.text].join("\n"));
+  const reviews = state?.status === "ready" && state.kind === "reviews" ? state.page.items.filter(({ url }) => !added.has(url)) : [];
+  const inCode = reviews.filter(({ location }) => location !== null);
+  // 하나씩 고를 수 있게, 넣지 않은 댓글이 있으면 목록을 열어 둔다.
+  const insertReviews = (comments: readonly GitHubReviewComment[]) => {
+    if (!append(++request.current, comments.map(reviewQuote))) return;
+    setAdded(new Set([...added, ...comments.map(({ url }) => url)]));
+    if (comments.length === reviews.length) setState(null);
   };
 
   return (
@@ -109,11 +115,12 @@ export function GitHubHandoff({ github, prUrl, headOid, threadId, cwd, navigatio
                 onClick={() => void insertCheck(check.id)}>{check.name}</button>{check.cancelled && <span className="muted"> 취소됨</span>}
             </li>)}
           </ul>}
+          {inCode.length > 1 && <button type="button" className="button" onClick={() => insertReviews(inCode)}>코드에 남긴 의견 {inCode.length}개 모두 추가</button>}
           {state.kind === "reviews" && <ul>
             {state.page.items.map(comment => <li key={comment.url} className="work-item">
               <div>{[comment.author, comment.location].filter(Boolean).join(" · ")}</div>
               <div className="handoff-text"><Markdown text={comment.text} images={false} internalLinks={false} tagless /></div>
-              <button type="button" className="button" onClick={() => insertReview(comment)}>이 댓글을 초안에 추가</button>
+              <button type="button" className="button" disabled={added.has(comment.url)} onClick={() => insertReviews([comment])}>{added.has(comment.url) ? "초안에 추가함" : "이 댓글을 초안에 추가"}</button>
             </li>)}
           </ul>}
         </>
