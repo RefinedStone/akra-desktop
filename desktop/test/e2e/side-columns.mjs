@@ -73,7 +73,7 @@ try {
 
   await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
-  for (const zoom of [0.9, 1.5]) {
+  for (const zoom of [0.9, 2]) {
     // 배율은 한 번에 한 단계씩 바뀐다.
     for (let at = await page.evaluate(() => document.querySelector(".composer").currentCSSZoom); Math.abs(at - zoom) > 0.01;) {
       await page.evaluate((direction) => window.akra.zoom.step("thread", direction), at < zoom ? "in" : "out");
