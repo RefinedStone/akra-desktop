@@ -17,7 +17,8 @@ function CompactionMenu({ controller, threadId, close }: CompactionProps & { clo
   const [failure, setFailure] = useState<string | null>(null);
   const unavailable = controller.unavailableReason(threadId);
   const submit = () => {
-    try { controller.start(threadId); close(); } catch (error) { setFailure(error instanceof Error ? error.message : "압축을 시작하지 못했습니다."); }
+    void controller.prepare().then(() => { controller.start(threadId); close(); })
+      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : "압축을 시작하지 못했습니다."));
   };
   return <>
     <p>{unavailable ?? "엔진이 앞 대화를 줄입니다. 모델 사용량이 발생할 수 있습니다."}</p>

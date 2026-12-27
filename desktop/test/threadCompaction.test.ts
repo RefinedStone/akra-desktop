@@ -12,7 +12,7 @@ function fixture(reload: (threadId: string, turnId: string, status: string) => P
   const context: CompactionContext = { threadId: "thread-a", connected: true, writable: true, loaded: true,
     turnInProgress: false, submissionInFlight: false, knownTurnIds: ["old-turn"] };
   const calls: Array<{ method: string; params: unknown; resolve(value: unknown): void; reject(error: unknown): void }> = [];
-  const controller = new ThreadCompactionController({ context: () => context, reload, request<T>(method: string, params: unknown) {
+  const controller = new ThreadCompactionController({ prepare: async () => undefined, context: () => context, reload, request<T>(method: string, params: unknown) {
     return new Promise<T>((resolve, reject) => calls.push({ method, params, resolve: value => resolve(value as T), reject }));
   } });
   controllers.push(controller);
