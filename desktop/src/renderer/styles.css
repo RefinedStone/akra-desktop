@@ -1395,10 +1395,6 @@
 }
 
 /* dot 대화의 스크롤 막대는 가늘게 둔다. 좁은 칸에서 굵은 막대가 말풍선보다 눈에 띄지 않게 한다. */
-.dot-chat {
-  scrollbar-color: var(--line-strong) transparent;
-}
-
 .dot-chat .dot-messages,
 .dot-chat pre,
 .dot-chat table {
