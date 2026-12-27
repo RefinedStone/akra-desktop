@@ -8,7 +8,7 @@ import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
-import { type DesktopState, mergeWorkspaceFolders, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
+import { type DesktopState, mergeWorkspaceFolders, pinWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
 
 interface Sent {
@@ -199,6 +199,9 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     },
     mergeFolders: (folders) => {
       state.folders = mergeWorkspaceFolders(state.folders ?? [], folders);
+    },
+    pinThread: (threadId, pinned) => {
+      state.folders = pinWorkspaceThread(state.folders ?? [], threadId, pinned);
     },
     renameThread: (threadId, title) => {
       state.folders = renameWorkspaceThread(state.folders ?? [], threadId, title);
@@ -1112,6 +1115,46 @@ describe("review follow-ups", () => {
       ["/three", ["c"]],
       ["/one", ["a", "old"]],
     ]);
+  });
+
+  it("keeps the pins of the server and drops a list that is older than a pin made here", async () => {
+    const { session, sent, state, replyTo, emitState, receive } = harness();
+    const pinnedSection = { id: "01984de2-8f74-7c91-a3b2-5c5e937cf318", name: "Pinned", appearance: null };
+    const thread = (id: string, section: object | null, updatedAt = 1) => ({ id, cwd: "/one", name: id, preview: "", updatedAt, section, status: { type: "idle" } });
+    const page = (...data: object[]) => ({ data, nextCursor: null, backwardsCursor: null });
+    const pins = () => state.folders?.flatMap((folder) => folder.threads.filter((item) => item.pinned).map((item) => item.id)).sort();
+    emitState("connected");
+    await flush();
+    replyTo("initialize", {});
+    await flush();
+    replyTo("akra/gateway/info", { gatewayVersion: "1", codexVersion: "codex-cli 0.159.0", startedAt: "", upstreamRestarts: 0 });
+    await flush();
+    for (let read = 0; read < 2; read += 1) {
+      replyTo("thread/list", page(thread("a", pinnedSection), thread("b", null), thread("custom", { ...pinnedSection, id: "other" })));
+      await flush();
+    }
+    expect(pins()).toEqual(["a"]);
+
+    // 새 대화는 묶음 없이 시작한다. 그 기록이 나중의 고정을 풀지 않아야 한다.
+    receive({ jsonrpc: "2.0", method: "thread/started", params: { thread: thread("made", null, 2) } });
+    await flush();
+    void session.addRecentThreads();
+    void session.pinThread("made", true);
+    expect(sent.at(-1)).toMatchObject({ method: "thread/section/move", params: { threadId: "made", sectionId: pinnedSection.id } });
+    replyTo("thread/section/move", {});
+    await flush();
+    replyTo("thread/list", page(thread("made", null, 2), thread("a", null), thread("b", null, 3)));
+    await flush();
+    expect(pins()).toEqual(["a", "made"]);
+
+    void session.addRecentThreads();
+    replyTo("thread/list", page(thread("made", pinnedSection, 2), thread("a", null), thread("b", null, 4)));
+    await flush();
+    expect(pins()).toEqual(["made"]);
+
+    receive({ jsonrpc: "2.0", method: "thread/section/changed", params: { threadId: "b", sectionId: pinnedSection.id } });
+    await flush();
+    expect(pins()).toEqual(["b", "made"]);
   });
 
   it("adds the conversations that another program made after the list was read", async () => {

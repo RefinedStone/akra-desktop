@@ -14,6 +14,7 @@ export interface ThreadActions {
   rename(threadId: string, name: string): Promise<void>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
+  pin(threadId: string, pinned: boolean): Promise<void>;
   /** 보관한 스레드의 한 쪽이다. 처음은 `null` 로 읽는다. */
   listArchived(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }>;
 }

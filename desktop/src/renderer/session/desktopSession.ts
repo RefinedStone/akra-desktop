@@ -153,14 +153,24 @@ export function lastUsedAt(thread: Thread): number {
   return thread.recencyAt ?? thread.updatedAt;
 }
 
+/** Codex 가 처음부터 가지고 있는 고정 묶음이다. Codex 앱의 "고정"이 이것이다 (2026-12-28 실측, codex 0.180.0 의 `threadSection/list`). */
+const PINNED_SECTION = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
+
+/** 묶음을 모르는 서버의 스레드이면 undefined 이다. */
+function pinnedOf(thread: Thread): boolean | undefined {
+  const section = thread.section as Thread["section"] | undefined;
+  return section === undefined ? undefined : section?.id === PINNED_SECTION;
+}
+
 /** 사이드바에 필요한 값만 고른다. */
 function workspaceThread(thread: Thread, title: string): WorkspaceThread {
-  const usedAt = lastUsedAt(thread);
+  const usedAt = lastUsedAt(thread), pinned = pinnedOf(thread);
   return {
     id: thread.id,
     title,
     updatedAt: usedAt,
     ...(usedAt === thread.updatedAt ? {} : { titleAt: thread.updatedAt }),
+    ...(pinned === undefined ? {} : { pinned }),
     branch: thread.gitInfo?.branch ?? null,
     ...(thread.gitInfo?.originUrl ? { origin: thread.gitInfo.originUrl } : {}),
     failed: thread.status?.type === "systemError",
@@ -319,6 +329,8 @@ export class DesktopSession {
   /** initialize 가 thread/list 를 읽는 동안 받은 진행 상태 변경이다 (스레드 id → 진행 중). */
   private statusChangesWhileListing: Map<string, boolean> | null = null;
   private readingRecent = false;
+  /** 고정이 바뀐 횟수이다. 그 전에 물은 목록의 고정은 옛것이다. */
+  private pinRevision = 0;
   private readonly receipts = new ReadReceipts();
   /** 목록을 읽는 동안 턴이 끝난 스레드이다. 그 답의 읽음 기록은 끝나기 전의 것일 수 있다. */
   private readonly endedWhileListing = new Set<string>();
@@ -1229,6 +1241,18 @@ export class DesktopSession {
     this.removeThreadProjection(threadId);
   }
 
+  /** 스레드를 고정하거나 푼다. Codex 앱의 고정과 같은 것이다. 다른 앱이 잠근 대화에도 된다. */
+  async pinThread(threadId: string, pinned: boolean): Promise<void> {
+    this.assertWritable("thread/section/move");
+    await this.client.request("thread/section/move", { threadId, sectionId: pinned ? PINNED_SECTION : null });
+    this.recordPin(threadId, pinned);
+  }
+
+  private recordPin(threadId: string, pinned: boolean): void {
+    this.pinRevision += 1;
+    this.store.pinThread(threadId, pinned);
+  }
+
   private removeThreadProjection(threadId: string): void {
     this.removedThreadIds.add(threadId);
     // Invalidate only the in-flight resume of the removed thread, even if it is
@@ -1726,7 +1750,7 @@ export class DesktopSession {
    */
   async addRecentThreads(): Promise<void> {
     if (!this.connected || this.readOnly || this.statusChangesWhileListing || this.readingRecent) return;
-    const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds);
+    const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds), pinRevision = this.pinRevision;
     this.readingRecent = true;
     this.endedWhileListing.clear();
     try {
@@ -1742,6 +1766,11 @@ export class DesktopSession {
         return !listed || lastUsedAt(thread) > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
       });
       if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
+      // 묻는 동안 여기서 고정을 바꿨으면 이 목록의 고정은 옛것이다. 다음 목록에서 읽는다.
+      if (pinRevision === this.pinRevision) for (const thread of data) {
+        const listed = this.store.getWorkspaceThread(thread.id), pinned = pinnedOf(thread);
+        if (listed && pinned !== undefined && pinned !== listed.pinned) this.recordPin(thread.id, pinned);
+      }
       await this.findRunningElsewhere(data);
     } catch {
       // 지금 목록은 그대로 보인다. 다음에 돌아올 때 다시 읽는다.
@@ -2372,6 +2401,10 @@ export class DesktopSession {
       if (name) this.recordThreadName(threadId, name);
       // The name was applied immediately to both projections. Do not batch it again:
       // a delayed frame could otherwise overwrite a newer manual rename.
+      return;
+    }
+    if (method === "thread/section/changed") {
+      this.recordPin(threadId, (params as { sectionId?: string | null }).sectionId === PINNED_SECTION);
       return;
     }
     if (method === "thread/archived" || method === "thread/deleted") {

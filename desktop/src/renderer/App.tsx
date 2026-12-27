@@ -879,6 +879,7 @@ export function App() {
         if (useUiStore.getState().view === "thread" && useDesktopStore.getState().openThreadId === threadId) openNewThread(folder);
       },
       unarchive: async (threadId) => live().unarchiveThread(threadId),
+      pin: async (threadId, pinned) => live().pinThread(threadId, pinned),
       listArchived: async (cursor) => live().listArchivedThreads(cursor),
     };
   }, []);

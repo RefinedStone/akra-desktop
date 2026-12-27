@@ -326,7 +326,7 @@ function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, 
     folder={mixed && !inTerminal ? claudePlace(thread.cwd) : folderName(thread.cwd)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
     menu={connected ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
       onCopyId: () => void onReadSessionId(CLAUDE_HOST, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(`ID 를 복사하지 못했습니다: ${failure(cause)}`)),
-      onTogglePin: () => { if (!pins.toggle(thread.id)) toast("대화의 고정 상태를 저장하지 못했습니다."); } } : undefined} />;
+      onTogglePin: () => void pins.toggle(thread.id).catch((error: unknown) => toast(`고정을 바꾸지 못했습니다: ${failure(error)}`)) } : undefined} />;
 }
 
 /** 원격 호스트의 저장소에서 사이드바의 두 구역이 쓰는 값을 읽는다. */
@@ -660,8 +660,8 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const folders = useMemo(() => (frozen ? [...listed].sort(inOrder(frozen.folders, folder => folder.cwd)) : listed), [frozen, listed]);
   const sections = useMemo(() => projectSections(folders), [folders]);
   const rows = useMemo(() => (frozen ? [...recent].sort(inOrder(frozen.threads, row => row.thread.id)) : recent), [frozen, recent]);
-  const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows);
-  const togglePin = (id: string) => { if (!toggle(id)) toast("스레드 고정 상태를 저장하지 못했습니다."); };
+  const { pinned, toggle } = useThreadPins(connection?.endpoint ?? null, rows, threadActions?.pin);
+  const togglePin = (id: string) => void toggle(id).catch((error: unknown) => toast(`고정을 바꾸지 못했습니다: ${failure(error)}`));
   const mixed = grouping === "status";
   const shownRows = useMemo(() => !mixed ? rows : frozen ? [...both].sort(inOrder(frozen.threads, row => row.thread.id)) : both, [mixed, rows, both, frozen]);
   const isPinned = ({ thread: { id } }: AttentionThread) => pinned.has(id) || claudePins.pinned.has(id);
