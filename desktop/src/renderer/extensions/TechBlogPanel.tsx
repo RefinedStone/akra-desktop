@@ -17,7 +17,7 @@ const FIGURE_FINDINGS: Record<string, string> = {
   capture_hash_mismatch: "그림이 등록한 뒤에 바뀌었습니다.", figure_not_in_draft: "그림이 원고에 없습니다.",
 };
 const short = (sha: string) => sha.slice(0, 8);
-const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 /** 서버(`targets`)가 받는 커밋 목록 크기의 최대값이다. */
 const MAX_TARGETS = 500;
 const REQUEST_EXAMPLES = ["더 짧게", "더 자세히", "처음 보는 사람도 읽게"];
