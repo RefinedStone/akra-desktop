@@ -34,7 +34,7 @@ import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
 import { TurnCommits } from "./TurnCommits";
-import { findNeedle, findTurns, findWork, oneLine, shownAnswer, stepText } from "./find";
+import { findNeedle, findTurns, findWork, foundLine, oneLine, shownAnswer, stepText } from "./find";
 import { findRanges, showInside } from "./findRanges";
 import { ItemView } from "./ItemView";
 import { SeenPictures } from "./SeenPictures";
@@ -111,8 +111,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || browserPage || pages.length > 0);
   const needle = useContext(FindWorkContext);
   const found = needle !== "" && stepText(step).includes(needle);
+  const line = found ? foundLine(step, needle) : stepSummary(step);
   // 한 줄에 없고 펼친 명령에만 있으면 펼친다.
-  const [inside, forgetInside] = useLastFound(needle, found && !oneLine(stepSummary(step)).toLowerCase().includes(needle));
+  const [inside, forgetInside] = useLastFound(needle, found && !oneLine(line).toLowerCase().includes(needle));
   const expanded = hasDetail && (open || inside);
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
@@ -127,7 +128,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       }} disabled={!hasDetail || (found && inside)} aria-expanded={expanded}>
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
-        <code>{stepSummary(step)}</code>
+        <code>{line}</code>
         {status === "running" && <span className="spinner" role="img" aria-label="실행 중" />}
         {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
@@ -190,9 +191,9 @@ function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatu
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const touch = useCallback((id: string) => setTouched((ids) => ids.has(id) ? ids : new Set(ids).add(id)), []);
   const needle = useContext(FindWorkContext);
-  const [found, forgetFound] = useLastFound(needle, needle === "" ? [] : steps.filter((step) => stepText(step).includes(needle)));
+  const [found, forgetFound] = useLastFound(needle, needle === "" ? [] : steps.filter((step) => stepText(step).includes(needle)).map(({ id }) => id));
   const all = override?.detailed === detailed ? override.open : detailed;
-  const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || found.includes(step) || (current && index >= steps.length - RECENT_STEPS));
+  const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || found.includes(step.id) || (current && index >= steps.length - RECENT_STEPS));
   return (
     <div className="activity" data-testid="item-activity">
       <SeenPictures steps={steps}>
