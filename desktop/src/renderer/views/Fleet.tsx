@@ -131,10 +131,10 @@ function Unknown({ paths, onWorkspace }: { paths: readonly string[]; onWorkspace
   const connect = (path: string) => <button type="button" className="button" aria-label={`${folderName(path)} 에 연결`} onClick={() => onWorkspace(path)}>연결</button>;
   const [only] = paths;
   if (paths.length === 1 && only) {
-    return <p className="fleet-unknown" data-testid="fleet-unknown"><Icon name="alert" size={14} /><span title={only}>{folderName(only)} 의 할 일은 모릅니다. 커널이 답하지 않습니다.</span>{connect(only)}</p>;
+    return <p className="fleet-unknown" data-testid="fleet-unknown"><Icon name="alert" size={14} /><span title={only}>{folderName(only)} 의 할 일은 모릅니다. 연결하면 읽습니다.</span>{connect(only)}</p>;
   }
   return <details className="fleet-unknown" data-testid="fleet-unknown">
-    <summary>저장소 {paths.length}개의 할 일은 모릅니다. 커널이 답하지 않습니다.</summary>
+    <summary>저장소 {paths.length}개의 할 일은 모릅니다. 연결하면 읽습니다.</summary>
     <ul>{paths.map((path) => <li key={path}><span title={path}>{folderName(path)}</span>{connect(path)}</li>)}</ul>
   </details>;
 }

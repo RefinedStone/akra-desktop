@@ -164,8 +164,11 @@ fn fleet(workspace: &str) -> Result<Value> {
     let mut snapshot: FleetAttention =
         serde_json::from_value(result).map_err(|_| anyhow!("invalid fleet response"))?;
     ensure!(
-        !snapshot.kernel.trim().is_empty(),
-        "missing fleet repository identity"
+        snapshot
+            .kernel
+            .as_deref()
+            .is_some_and(|kernel| !kernel.trim().is_empty()),
+        "missing fleet repository identity: no kernel ran for this folder"
     );
     // Approval command lines, task titles and PR failure text are not machine routing data.
     for item in &mut snapshot.items {

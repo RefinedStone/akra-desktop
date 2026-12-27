@@ -205,11 +205,19 @@ fn running_inbox(
 
 impl RepositoryKernelRegistry {
     /// Resolve existing authority only. A fleet read must never create an entry or retain a client.
+    /// `None` means that no kernel ever ran for this folder, so nothing can wait in it.
     pub(crate) fn fleet_attention_sources(
         &self,
         workspace: &str,
-    ) -> Result<RepositoryAttentionSources> {
-        let (target, entry) = self.running_entry(workspace)?;
+    ) -> Result<Option<RepositoryAttentionSources>> {
+        self.ensure_running()?;
+        let target = match production::issue_automation_restart_target(workspace) {
+            Ok(Some(target)) => target,
+            Ok(None) => return Ok(None),
+            Err(error) if is_permanently_invalid_restart_candidate(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let entry = self.running_entry_of(&target)?;
         // A person waits for this answer, so a busy entry is an error and not a wait.
         let reader = running_inbox(
             &*entry
@@ -218,7 +226,7 @@ impl RepositoryKernelRegistry {
                 .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?,
         )?;
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
-        Ok(RepositoryAttentionSources {
+        Ok(Some(RepositoryAttentionSources {
             repository_key: target.repository_key,
             workspace_root: target.workspace_root,
             planning: view.snapshot.planning_parallel.planning_runtime,
@@ -226,7 +234,7 @@ impl RepositoryKernelRegistry {
             pr_validation: view.parallel.supervisor.and_then(|s| s.pr_validation),
             decisions: live.decisions,
             recent_turns: live.recent_turns,
-        })
+        }))
     }
     /// Record a client turn end in an already running kernel (#2818). Never starts a kernel. Call it on a worker:
     /// it waits while another call holds the repository entry, because nothing repeats a dropped observation.
@@ -264,14 +272,20 @@ impl RepositoryKernelRegistry {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
-        let entry = self
-            .repositories
+        let entry = self.running_entry_of(&target)?;
+        Ok((target, entry))
+    }
+
+    fn running_entry_of(
+        &self,
+        target: &IssueAutomationRestartEntry,
+    ) -> Result<Arc<RepositoryKernelEntry>> {
+        self.repositories
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&target.repository_key)
             .cloned()
-            .context("repository kernel is not running")?;
-        Ok((target, entry))
+            .context("repository kernel is not running")
     }
 
     /// Restore one discovered repository without creating a client. The registry is only a locator.
@@ -1279,7 +1293,7 @@ pub(crate) mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let sources = loop {
             match registry.fleet_attention_sources(&repo) {
-                Ok(sources) => break sources,
+                Ok(sources) => break sources.expect("the kernel runs"),
                 Err(error) => assert!(std::time::Instant::now() < deadline, "{error:#}"),
             }
         };
