@@ -52,8 +52,6 @@ export interface UiState {
   /** 현재 패널이 작업 본문 영역을 채운다. 패널을 바꾸거나 닫으면 복원한다. */
   panelMaximized: boolean;
   reviewLayout: "auto" | "split" | "conversation";
-  /** 좁은 창에서 변경 패널을 대화 옆에 연다. 사용자가 마지막으로 고른 보기이다. */
-  reviewBeside: boolean;
   terminalOpen: boolean;
   /** 터미널을 보일 폴더의 요청이다. 터미널 영역이 한 번 따른다. */
   terminalRequest: { readonly folder: string | null; readonly command?: string; readonly threadId?: string } | null;
@@ -247,7 +245,6 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   reviewFolder: null,
   reviewMode: "normal",
   reviewLayout: "auto",
-  reviewBeside: storedFlag(REVIEW_BESIDE_KEY),
   panelMaximized: false,
   terminalOpen: false,
   terminalRequest: null,
@@ -470,10 +467,13 @@ export function openSettings(settingsGroup: SettingsGroupId | null = null): void
   set({ overlay: "settings", settingsGroup });
 }
 
+/** 좁은 창에서 변경 패널을 여는 모양이다. 다른 창에서 고른 값도 따르도록 열 때 읽는다. */
+const chosenReviewLayout = (): UiState["reviewLayout"] => (storedFlag(REVIEW_BESIDE_KEY) ? "split" : "auto");
+
 /** 오른쪽 패널을 연다. 패널을 여는 곳은 모두 이것을 쓴다: 좁은 창에서는 옆 칸을 닫아 자리를 만든다. */
 export function openPanel(panel: PanelId, reviewMode: UiState["reviewMode"] = "normal"): void {
   if (!isPanelId(panel)) { set({ panel: null, panelMaximized: false }); return; }
-  set((state) => ({ panel, reviewMode, reviewLayout: state.reviewBeside ? "split" : "auto", panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
+  set((state) => ({ panel, reviewMode, reviewLayout: chosenReviewLayout(), panelMaximized: false, overlay: null, dotDock: isNarrowWindow() ? null : state.dotDock, chatDock: isNarrowWindow() ? null : state.chatDock }));
 }
 
 /** 변경 패널에 볼 폴더를 고르고 연다. */
@@ -482,19 +482,19 @@ export function openReview(reviewFolder: ReviewFolder | null = null): void {
 }
 
 /** 좁은 창에서 변경 패널을 대화 옆에 둘지, 넓게 볼지 고른다. 다음에 열 때도 그렇게 연다. */
-export function chooseReviewBeside(reviewBeside: boolean): void {
+export function chooseReviewBeside(beside: boolean): void {
   try {
-    window.localStorage.setItem(REVIEW_BESIDE_KEY, reviewBeside ? "1" : "0");
+    window.localStorage.setItem(REVIEW_BESIDE_KEY, beside ? "1" : "0");
   } catch {
-    // 저장하지 못하면 이 창에서만 유지된다.
+    // 저장하지 못하면 지금 연 패널에만 쓴다.
   }
-  set({ reviewBeside, reviewLayout: reviewBeside ? "split" : "auto" });
+  set({ reviewLayout: beside ? "split" : "auto" });
 }
 
 export function togglePanel(panel: PanelId): void {
   const state = useUiStore.getState();
   if (panel === "review" && state.panel === panel && state.reviewLayout === "conversation") {
-    set({ reviewLayout: state.reviewBeside ? "split" : "auto" });
+    set({ reviewLayout: chosenReviewLayout() });
   } else if (state.panel === panel) {
     set({ panel: null, panelMaximized: false, overlay: null });
   } else {
