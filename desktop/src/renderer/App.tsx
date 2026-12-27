@@ -1736,6 +1736,8 @@ export function App() {
                     ? kernelMessage ?? "저장소 커널에 연결하는 중…"
                     : "위임을 읽거나 접수하려면 먼저 작업 폴더 또는 스레드를 선택하세요."}
                   retry={kernelPhase === "failed" ? () => void session.current?.refreshKernel() : undefined}
+                  onQuote={view === "remote" ? remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined
+                    : view === "thread" && threadLoaded && !writerElsewhere ? quoteIntoDraft : undefined}
                 />
               )}
               {panel === "review" && (

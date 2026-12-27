@@ -68,7 +68,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
             detailReads.push(params.query.id);
             return { replyAfter, result: { type: "delegation", delegation: records.get(params.query.id) ?? null } };
           case "delegation_result":
-            return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First line.\nSecond line." : null } };
+            return { result: { type: "delegation_result", text: params.query.id === finished.id ? "First **bold** line.\n\n- one\n- two" : null } };
           case "delegation_backends":
             return { replyAfter, result: { type: "delegation_backends",
               chatgpt_chat: migrationReason
@@ -336,7 +336,11 @@ try {
   assert.match(await panel.getByTestId(`delegation-job-${finished.id}`).innerText(), /Task of fixture-finished/, "a row shows the instruction, not the id");
   await panel.getByTestId(`delegation-job-${finished.id}`).click();
   await detail.getByTestId("delegation-result").waitFor();
-  assert.equal(await detail.getByTestId("delegation-result").textContent(), "First line.\nSecond line.");
+  assert.equal(await detail.getByTestId("delegation-result").locator("strong").innerText(), "bold", "the result shows its Markdown");
+  assert.equal(await detail.getByTestId("delegation-result").locator("li").count(), 2);
+  await detail.getByRole("button", { name: "대화에 인용" }).click();
+  assert.match(await page.getByTestId("composer-input").inputValue(), /^> First \*\*bold\*\* line\./, "the result goes to the draft of the open conversation");
+  await page.getByTestId("composer-input").fill("");
   assert.equal(await detail.getByRole("button", { name: "위임 취소" }).count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), []);
   await detail.getByTestId("delegation-trace").locator("> summary").click();

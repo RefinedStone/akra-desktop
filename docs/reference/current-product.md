@@ -1899,7 +1899,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   An instruction that was not submitted stays with its target for that working folder, also when another panel or thread opens.
   The upper half lists the jobs: the ones that wait for you first, each with the start of its instruction.
   The lower half shows the selected job, or the form for a new one (**새 위임**). The two halves scroll apart.
-  A job shows its status and result; **기록 정보** holds its id, attempts, fallbacks and observations.
+  A job shows its status and its result as Markdown; **기록 정보** holds its id, attempts, fallbacks and observations.
+  **대화에 인용** puts the result in the draft of the open conversation, and **결과 복사** copies it.
   The panel reads the ledger again when the kernel reports a change, so a finished job appears without **새로 고침**.
   Changes that arrive during a read cause one more read. The backend check starts a Codex process, so it runs only
   when the panel opens, on **새로 고침**, and after the login window closes.

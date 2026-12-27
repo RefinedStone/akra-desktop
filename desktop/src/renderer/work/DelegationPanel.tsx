@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { CHAT_CONVERSATION, type DelegatedChatSession } from "../../shared/delegatedChat";
+import { copyText } from "../conversation/copyText";
+import { Markdown } from "../conversation/Markdown";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { useAction } from "./useAction";
@@ -100,6 +102,7 @@ function DelegationDetailView({
   refresh,
   openLogin,
   select,
+  onQuote,
 }: {
   actions: DelegationActions;
   id: string;
@@ -110,6 +113,7 @@ function DelegationDetailView({
   refresh(): void;
   openLogin(): Promise<void>;
   select(id: string): void;
+  onQuote?: ((text: string) => void) | undefined;
 }) {
   const state = useRead(useCallback(() => actions.detail(id), [actions, id]), true, version);
   const cancelAction = useAction();
@@ -159,7 +163,11 @@ function DelegationDetailView({
       {task.result != null && (
         <>
           <h3>결과</h3>
-          <p className="delegation-text" data-testid="delegation-result">{task.result}</p>
+          <div data-testid="delegation-result"><Markdown text={task.result} images={false} internalLinks={false} /></div>
+          <div className="delegation-actions">
+            {onQuote && <button type="button" onClick={() => onQuote(task.result!)}>대화에 인용</button>}
+            <button type="button" onClick={() => copyText(task.result!, "결과를 복사했습니다")}>결과 복사</button>
+          </div>
         </>
       )}
       <details data-testid="delegation-trace">
@@ -207,8 +215,8 @@ async function submissionKey(id: string, text: string, target: string): Promise<
   return `${id}-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. `retry` 는 커널에 붙지 못했을 때만 있다. */
-export function DelegationPanel({ workspace, actions, changes, ready, message, retry }: { workspace: string | null; actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined }) {
+/** `changes` 는 커널이 위임이 바뀔 때마다 올리는 수이다. 바뀌면 목록과 고른 위임을 다시 읽는다. `retry` 는 커널에 붙지 못했을 때만 있다. `onQuote` 는 결과를 받을 입력창이 있을 때만 있다. */
+export function DelegationPanel({ workspace, actions, changes, ready, message, retry, onQuote }: { workspace: string | null; actions: DelegationActions; changes: number; ready: boolean; message: string; retry?: (() => void) | undefined; onQuote?: ((text: string) => void) | undefined }) {
   const draftKey = `delegation:${workspace ?? ""}`;
   // 접수한 뒤에도 고른 대상은 패널을 닫을 때까지 남는다.
   const [lastTarget, setLastTarget] = useState<DelegationTarget>({ mode: "new", chatUrl: "" });
@@ -307,7 +315,7 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
         </section>}
       </div>}
       <div className="delegation-lower" key={selected}>
-        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} openLogin={openLogin} select={setSelected} />
+        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} openLogin={openLogin} select={setSelected} onQuote={onQuote} />
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
               위임 지시
