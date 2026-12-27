@@ -1778,6 +1778,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   nobody read is unread here too, also after a restart, and reading it there removes the mark here. Desktop does not write that
   state, because the request is experimental; a thread that the user read here stays unread in the Codex app. Desktop remembers the
   revision that the user saw (`akra.desktop.readRevisions`, 500 threads), so the mark returns only with a new result.
+  Desktop also keeps the marks themselves on this device (`akra.desktop.unread.codex` and `.claude`), so a mark that the user made
+  and the marks of Claude threads stay after a restart. A Claude thread that a terminal finishes while Akra is closed gets no mark.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the

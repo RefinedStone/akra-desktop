@@ -75,6 +75,7 @@ import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { turnInWorktree } from "./session/turnInWorktree";
+import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { archiveBlocked, branchLabel, folderName } from "./sidebar/threadStatus";
@@ -656,6 +657,8 @@ export function App() {
     [activeThreads, claudeThreads]);
   useAttentionSignals();
   useEffect(keepFolder, []);
+  useEffect(() => keepUnread(useDesktopStore, "codex"), []);
+  useEffect(() => keepUnread(remoteHostStore(CLAUDE_HOST), "claude"), []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
 

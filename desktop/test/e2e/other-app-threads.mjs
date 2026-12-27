@@ -58,9 +58,13 @@ try {
   await page.waitForFunction(() => localStorage.getItem("akra.desktop.readRevisions")?.includes("s1"));
   await entries.filter({ hasText: "first" }).click();
   await page.getByText("first 의 답").waitFor();
+  await entries.filter({ hasText: "made elsewhere" }).click({ button: "right" });
+  await page.getByTestId("thread-menu-unread").click();
+  await unread("made elsewhere").waitFor();
   await page.reload();
   await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
+  assert.equal(await unread("made elsewhere").count(), 1, "a mark that the person made stays after a restart");
   assert.equal(await unread("second").count(), 0, "a conversation that the person read here stays read after a restart");
   readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s2" }, revision: "s2" } };
   await comeBack();
