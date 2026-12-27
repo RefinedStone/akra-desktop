@@ -67,19 +67,19 @@ async function readItems(request: Request, threadId: string, turnId: string, wan
 export async function readTurns(request: Request, params: TurnPageParams, wanted: () => boolean, known?: TurnView): Promise<ThreadTurnsListResponse> {
   const { threadId } = params;
   const list = (itemsView: TurnItemsView) => request<ThreadTurnsListResponse>("thread/turns/list", { ...params, sortDirection: "desc", itemsView });
-  const page = await list("notLoaded");
-  if (page.data.every((turn) => turn.itemsView !== "notLoaded")) return page;
-  const data: Turn[] = [];
   try {
+    const page = await list("notLoaded");
+    if (page.data.every((turn) => turn.itemsView !== "notLoaded")) return page;
+    const data: Turn[] = [];
     for (const turn of page.data) {
       const last = known?.id === turn.id && known.status === turn.status && known.durationMs === (turn.durationMs ?? null) ? known.items.at(-1) : undefined;
       const items = await readItems(request, threadId, turn.id, wanted, last?.id);
       data.push({ ...turn, itemsView: "full", items: last ? [...known!.items, ...items] : items });
     }
+    return { ...page, data };
   } catch (error) {
     // 옛 방식의 기록과 옛 Codex 는 아이템을 따로 주지 않는다.
     if (!(error instanceof JsonRpcError)) throw error;
     return list("full");
   }
-  return { ...page, data };
 }

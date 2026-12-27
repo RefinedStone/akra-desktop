@@ -57,9 +57,11 @@ it("takes the items that a server sends with the turns, and asks for full turns 
   const whole = server([{ ...shell("a"), itemsView: "full", items: [answer("a1")] } as never], {});
   expect((await readTurns(whole.request, { threadId: "t", limit: 10 }, always)).data[0]!.items).toHaveLength(1);
   expect(whole.calls).toHaveLength(1);
-  const old = server([shell("a")], {}, ([method, params]) => method === "thread/items/list" ? new JsonRpcError(-32600, "thread/items/list is not supported yet")
-    : params.itemsView === "full" ? { data: [{ id: "a", items: [answer("a1")] }], nextCursor: null } : undefined);
-  expect((await readTurns(old.request, { threadId: "t", limit: 10 }, always)).data[0]!.items).toHaveLength(1);
+  for (const refused of ["thread/items/list", "notLoaded"]) {
+    const old = server([shell("a")], {}, ([method, params]) => [method, params.itemsView].includes(refused) ? new JsonRpcError(-32600, "not supported")
+      : params.itemsView === "full" ? { data: [{ id: "a", items: [answer("a1")] }], nextCursor: null } : undefined);
+    expect((await readTurns(old.request, { threadId: "t", limit: 10 }, always)).data[0]!.items).toHaveLength(1);
+  }
   const lost = server([shell("a")], {}, ([method]) => method === "thread/items/list" ? new Error("Gateway 접속이 끊겼습니다.") : undefined);
   await expect(readTurns(lost.request, { threadId: "t", limit: 10 }, always)).rejects.toThrow("끊겼습니다");
 });
