@@ -75,7 +75,7 @@ import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDec
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
-import { openThreadWorks, turnInWorktree, useTurnEnds } from "./session/turnInWorktree";
+import { endedElsewhere, openThreadWorks, turnInWorktree, useTurnEnds } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
@@ -1262,6 +1262,8 @@ export function App() {
         notify(store, open, event, ATTENTION_TEXT[event.kind]);
         if (event.kind === "finished" || event.kind === "failed") watchChecks(store, entryOf(event.threadId));
       }
+      // 사람은 push 를 대개 그 앱에서 시킨다. 그 앱은 CI 가 끝난 것을 말하지 않는다.
+      for (const threadId of endedElsewhere(previous, state)) watchChecks(store, entryOf(threadId));
     });
     const claude = remoteHostStore(CLAUDE_HOST);
     const openClaude = (threadId: string) => openRemoteThread(CLAUDE_HOST, threadId);

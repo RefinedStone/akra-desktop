@@ -10,6 +10,16 @@ import { type DesktopState, type DesktopStore, remoteHostStore, useDesktopStore 
 export const openThreadWorks = (state: DesktopState): boolean =>
   turnsWithOtherWriter(turnsWithTerminal(state.transcript?.turns ?? [], terminalOfOpenThread(state)), state.writerElsewhere).at(-1)?.status === "inProgress";
 
+type OtherTurns = Pick<DesktopState, "elsewhereThreadIds" | "terminals">;
+
+/** Codex 앱이나 터미널의 Claude 가 돌리던 턴이 끝난 대화이다. */
+export function endedElsewhere(before: OtherTurns, now: OtherTurns): string[] {
+  if (before.elsewhereThreadIds === now.elsewhereThreadIds && before.terminals === now.terminals) return [];
+  const working = ({ elsewhereThreadIds, terminals }: OtherTurns) => [...elsewhereThreadIds, ...Object.keys(terminals ?? {}).filter((id) => turnRuns(terminals?.[id]))];
+  // 터미널의 상태를 읽지 못한 것(null)은 끝난 것이 아니다.
+  return working(now.terminals ? before : { ...before, terminals: null }).filter((id) => !working(now).includes(id));
+}
+
 /** 대화를 연 뒤에 턴이 끝난 횟수이다. 다른 앱의 짧은 턴은 두 번 읽는 사이에 끝나서 도는 것을 보지 못한다. 그래서 마지막 턴이 바뀐 것도 센다. */
 export function useTurnEnds(useStore: DesktopStore): number {
   const thread = useStore((state) => state.openThreadId);
