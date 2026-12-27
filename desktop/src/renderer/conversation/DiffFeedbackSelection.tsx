@@ -16,30 +16,49 @@ import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 
 type Range = { readonly side: GitDiffSide; readonly startLine: number; readonly endLine: number };
-type Offer = { readonly snapshot: GitDiffSnapshot; readonly range: Range; readonly target: DraftTarget;
+/** `view` 는 의견을 열었던 diff 이다. 같은 파일이 두 곳에 보일 수 있다. */
+type Offer = { readonly view: string; readonly snapshot: GitDiffSnapshot; readonly range: Range; readonly target: DraftTarget;
   readonly turnId: string | null; readonly diffExcerpt: string };
 // Only the open editor is transient. Committed feedback uses the existing scoped file draft.
 // `place` 는 고른 줄 밑의 칸이다. 그 diff 가 화면에 없으면 폼은 입력창 위에 있다.
 const useEditor = create<{ readonly offer: Offer | null; readonly feedback: string; readonly place: HTMLElement | null }>(() => ({ offer: null, feedback: "", place: null }));
 const setPlace = (place: HTMLElement | null) => useEditor.setState({ place });
 
+/** 열린 대화의 초안의 키이다. 로컬 Codex 대화가 아니면 null 이다. */
+function useOpenDraft(): string | null {
+  useUiStore(state => state.view);
+  return useDesktopStore(() => {
+    const target = currentFileTarget(false);
+    return target && targetKey(target);
+  });
+}
+
 /** 의견을 쓰는 폼이 입력창에 있다. 그때는 대화가 보여야 한다. */
 export function useFeedbackOpen() {
   const offer = useEditor(state => state.place ? null : state.offer);
-  const target = currentFileTarget(false);
-  return Boolean(offer && target && targetKey(offer.target) === targetKey(target));
+  const draft = useOpenDraft();
+  return offer !== null && targetKey(offer.target) === draft;
 }
+
+/** 이 diff 에서 의견을 쓰고 있는 줄이다. 그 줄 밑에 `FeedbackPlace` 를 둔다. */
+export function useWritingRange(view: string, snapshot: GitDiffSnapshot): Range | null {
+  const draft = useOpenDraft();
+  const offer = useEditor(state => state.offer);
+  return offer?.view === view && offer.snapshot.snapshotId === snapshot.snapshotId && targetKey(offer.target) === draft ? offer.range : null;
+}
+
+export const FeedbackPlace = () => <div ref={setPlace} />;
 
 /** 담았지만 아직 보내지 않은 의견이다. 고칠 때는 입력창의 카드에서 고친다. */
 export function usePendingComments(snapshot: GitDiffSnapshot): readonly FileAttachment[] {
-  const target = currentFileTarget(false);
-  const files = useUiStore(state => target ? state.fileLists[targetKey(target)] : undefined);
+  const draft = useOpenDraft();
+  const files = useUiStore(state => draft === null ? undefined : state.fileLists[draft]);
   return (files ?? []).filter(file => file.snapshotId === snapshot.snapshotId && file.filePath === snapshot.path && file.feedback.trim());
 }
 
-/** 고른 줄에 의견을 쓰는 단추이다. 쓰는 동안에는 그 자리에 폼이 있다. `children` 은 단추 옆에 둔다. */
-export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates, children }: {
-  readonly children?: ReactNode;
+/** 고른 줄에 의견을 쓰는 단추이다. `children` 은 단추 옆에 둔다. */
+export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates, children }: {
+  readonly view: string; readonly children?: ReactNode;
   readonly cwd: string; readonly snapshot: GitDiffSnapshot; readonly selection: Range;
   readonly coordinates: readonly { readonly hunk: boolean; readonly text: string; readonly oldLine: number | null; readonly newLine: number | null }[];
 }) {
@@ -47,16 +66,9 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates, chil
   const writable = useDesktopStore(s => s.connection?.phase === "connected" && !s.writerElsewhere &&
     s.openThreadId !== null && s.openThreadId === s.transcript?.threadId && openThreadCwd(s) === cwd);
   const own = useShownFolder();
-  const writing = useEditor(({ offer }) => offer !== null && offer.snapshot.snapshotId === snapshot.snapshotId && offer.snapshot.path === snapshot.path
-    && offer.range.side === selection.side && offer.range.startLine === selection.startLine && offer.range.endLine === selection.endLine);
-  const button = useRef<HTMLButtonElement>(null), wrote = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
   // 보이는 마지막 줄을 고르면 단추는 그 아래에 있다.
   useEffect(() => { button.current?.scrollIntoView({ block: "nearest" }); }, [selection]);
-  // 폼이 닫히면 그 자리에서 이어서 본다.
-  useEffect(() => {
-    if (wrote.current && !writing) button.current?.focus({ preventScroll: true });
-    wrote.current = writing;
-  }, [writing]);
   const excerptLines = () => coordinates.flatMap(row => {
     const line = selection.side === "old" ? row.oldLine : row.newLine;
     if (row.hunk || line === null || line < selection.startLine || line > selection.endLine) return [];
@@ -68,7 +80,7 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates, chil
     const diffExcerpt = excerptLines().join("\n");
     // 줄을 다시 고르는 동안 쓰던 글은 남긴다. 다른 대화에서 쓰던 글은 옮기지 않는다.
     useEditor.setState(({ offer, feedback }) => ({ feedback: offer && targetKey(offer.target) === targetKey(target) ? feedback : "",
-      offer: { snapshot, range: selection, target, diffExcerpt, turnId: state.transcript?.turns.at(-1)?.id ?? null } }));
+      offer: { view, snapshot, range: selection, target, diffExcerpt, turnId: state.transcript?.turns.at(-1)?.id ?? null } }));
   };
   const content = snapshot.contents?.[selection.side];
   const valid = content?.status === "complete" && selection.startLine >= 1 && selection.endLine <= content.lineCount &&
@@ -79,8 +91,7 @@ export function DiffFeedbackAction({ cwd, snapshot, selection, coordinates, chil
     const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
     addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
   }}>초안에 넣기</button>{children}</>;
-  if (writing) return <div ref={setPlace} />;
-  return <><button ref={button} type="button" className="button" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>{children}</>;
+  return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>{children}</>;
 }
 
 async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAttachment> {
@@ -121,8 +132,12 @@ function FeedbackForm({ offer, request, disabled, beside }: {
   const feedback = useEditor((state) => state.feedback);
   const setFeedback = (feedback: string) => useEditor.setState({ feedback });
   const [error, setError] = useState("");
-  const form = useRef<HTMLFieldSetElement>(null);
-  useEffect(() => { if (item && beside) form.current?.scrollIntoView({ block: "nearest" }); }, [item, beside]);
+  const form = useRef<HTMLFieldSetElement>(null), field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!item) return;
+    field.current?.focus();
+    if (beside) form.current?.scrollIntoView({ block: "nearest" });
+  }, [item, beside]);
   const addArmed = useArmedAction("diff-feedback/add");
   const key = targetKey(offer.target);
   useEffect(() => {
@@ -132,7 +147,12 @@ function FeedbackForm({ offer, request, disabled, beside }: {
       (cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { active = false; };
   }, [offer, request]);
-  const close = () => useEditor.setState({ offer: null, feedback: "" });
+  const close = () => {
+    const diff = form.current?.closest(".snapshot-diff");
+    useEditor.setState({ offer: null, feedback: "" });
+    // 그 자리에서 이어서 본다. 단추는 다음에 그린다.
+    requestAnimationFrame(() => diff?.querySelector<HTMLElement>('[data-testid="diff-comment"]')?.focus({ preventScroll: true }));
+  };
   const add = () => {
     const live = currentFileTarget();
     if (!item || !live || targetKey(live) !== key || disabled || useEditor.getState().offer !== offer) return;
@@ -151,7 +171,7 @@ function FeedbackForm({ offer, request, disabled, beside }: {
       <p>{offer.snapshot.path} · {offer.range.side === "old" ? "이전" : "이후"} {offer.range.startLine}–{offer.range.endLine}</p></>}
     {!item && !error && <p role="status">원래 코드 읽는 중…</p>}
     {item && <>{!beside && <pre data-testid="feedback-selection">{item.selected}</pre>}
-      <label>수정 지시<textarea autoFocus value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
+      <label>수정 지시<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && feedback.trim()) { event.preventDefault(); add(); } }} /></label>
       <AgentFillMark name="diff-feedback/instruction" /></>}
     {error && <p role="alert">{error}</p>}

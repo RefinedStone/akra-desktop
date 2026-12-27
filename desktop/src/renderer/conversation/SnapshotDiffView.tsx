@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SelectedLineRange } from "@pierre/diffs";
 import type { AkraBridge, GitDiffSnapshot } from "../../shared/bridge";
@@ -9,7 +9,7 @@ import { Icon } from "../design/icons";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
 import { DiffBody, type DiffLineNote, selectablePatch } from "./DiffView";
 import { CONTEXT_REASON, SnapshotContext } from "./SnapshotContext";
-import { DiffFeedbackAction, usePendingComments } from "./DiffFeedbackSelection";
+import { DiffFeedbackAction, FeedbackPlace, usePendingComments, useWritingRange } from "./DiffFeedbackSelection";
 import "./snapshotDiff.css";
 
 /** `@pierre/diffs` 가 diff 를 그리는 요소이다. 줄은 그 shadow root 에 있다. */
@@ -153,6 +153,8 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   } : mark, [selection, mark]);
   given.current = selectedLines;
   const pending = usePendingComments(snapshot);
+  const view = useId();
+  const writing = useWritingRange(view, snapshot);
   const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap }), [selectedLines, fromEngine, wrap]);
   const rangeIsValid = typeof start === "number" && typeof end === "number" &&
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
@@ -160,13 +162,15 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     selection.path !== snapshot.path)) {
     return <p role="status">다른 snapshot의 선택입니다. 원래 파일과 snapshot을 여십시오.</p>;
   }
-  const isDrawn = (lineSide: GitDiffSide, line: number) => coordinates.some((row) => !row.hunk && (lineSide === "old" ? row.oldLine : row.newLine) === line);
+  // 줄을 그대로 그리는 아주 큰 파일에는 줄 밑의 칸이 없다.
+  const isDrawn = (lineSide: GitDiffSide, line: number) => selectablePatch(file) !== null
+    && coordinates.some((row) => !row.hunk && (lineSide === "old" ? row.oldLine : row.newLine) === line);
   const contextShown = revealSelection || controlledSelection !== undefined;
-  const action = selection && <DiffFeedbackAction cwd={cwd} snapshot={snapshot} selection={selection} coordinates={coordinates}>
+  const action = selection && <DiffFeedbackAction view={view} cwd={cwd} snapshot={snapshot} selection={selection} coordinates={coordinates}>
     {!contextShown && <button type="button" className="button" onClick={() => setRevealSelection(true)}>앞뒤 줄 보기</button>}
   </DiffFeedbackAction>;
   const actionDrawn = selection !== null && isDrawn(selection.side, selection.endLine);
-  /** 줄마다 담은 의견을 먼저, 고른 줄의 단추나 폼을 그 뒤에 둔다. */
+  /** 줄마다 담은 의견, 쓰는 폼, 고른 줄의 단추의 차례이다. */
   const notes: (DiffLineNote & { readonly node: ReactNode[] })[] = [];
   const addNote = (key: string, noteSide: GitDiffSide, line: number, node: ReactNode) => {
     const box = <div key={key} className="line-note">{node}</div>;
@@ -176,7 +180,9 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   for (const comment of pending) if (isDrawn(comment.side, comment.endLine)) {
     addNote(comment.attachmentId, comment.side, comment.endLine, <p data-testid="pending-comment"><span className="muted">담은 의견</span> {comment.feedback}</p>);
   }
-  if (selection && actionDrawn) addNote("action", selection.side, selection.endLine, action);
+  if (writing && isDrawn(writing.side, writing.endLine)) addNote("form", writing.side, writing.endLine, <FeedbackPlace />);
+  const isWriting = selection && writing?.side === selection.side && writing.startLine === selection.startLine && writing.endLine === selection.endLine;
+  if (selection && actionDrawn && !isWriting) addNote("action", selection.side, selection.endLine, action);
   return <section ref={root} className="snapshot-diff" data-testid="snapshot-diff" data-source={snapshot.source}>
     {tools?.stepper && hunks.length > 1 && createPortal(<span className="diff-stepper" onClick={(event) => event.preventDefault()}>
       <button type="button" className="icon-button" title="이전 변경" aria-label="이전 변경" onClick={() => stepHunk(-1)}><Icon name="chevronLeft" size={14} /></button>
