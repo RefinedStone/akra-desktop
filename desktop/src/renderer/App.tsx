@@ -1204,8 +1204,8 @@ export function App() {
   useEffect(() => {
     const watch = new ChecksWatch<{ entry: NavEntry; reviewFolder: ReviewFolder | null }>(
       (cwd, fresh) => window.akra.gitBranchSummary(cwd, fresh),
-      (cwd, number, passed, { entry, reviewFolder }) => {
-        if (turnInWorktree(cwd, [{ path: cwd }])) return;
+      ({ cwd, root, number, passed, place: { entry, reviewFolder } }) => {
+        if (turnInWorktree(cwd, [{ path: root }])) return;
         const text = passed ? `PR #${number}의 CI가 모두 통과했습니다.` : `PR #${number}의 CI가 실패했습니다.`;
         const open = () => {
           if (entry.view === "thread") openThread(entry.threadId);
