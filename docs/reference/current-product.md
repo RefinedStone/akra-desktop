@@ -1778,7 +1778,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
   appear and changed threads move up. A thread that another program archived stays in the list until the next connection.
   Threads are ordered by `recencyAt` (the start of the last turn), as in the Codex app, and their age counts from it; a turn that this
-  window sees also counts when it ends. `updatedAt` is not used for this: the app-server sets it to now when a thread is only opened or
+  window sees also counts when it ends, and so does a turn of another app that ended in the last 10 minutes. `updatedAt` is not used for this: the app-server sets it to now when a thread is only opened or
   renamed. Claude threads have no `recencyAt` and use `updatedAt`.
   A pin of a Codex thread is the "Pinned" section that Codex keeps with its threads, so it is the same pin as in the Codex app. Desktop
   writes it with `thread/section/move`, which also works for a thread that another app-server holds, and reads it with the thread list.

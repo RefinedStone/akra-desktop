@@ -281,7 +281,8 @@ export interface DesktopState {
   /** 사람이 붙인 표시를 Codex 에 적었다. 그 사이에 지운 표시는 되살리지 않는다. */
   shareUnread(threadId: string): void;
   /** 다른 앱이 이 스레드의 턴을 돌리는지 적는다. */
-  setElsewhere(threadId: string, running: boolean): void;
+  /** `endedAt` 은 마지막 턴이 끝난 때이다. 서버의 목록은 턴이 시작한 때만 주므로, 긴 턴은 방금 끝났어도 오래된 것으로 보인다. */
+  setElsewhere(threadId: string, running: boolean, endedAt?: number | null): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
@@ -406,9 +407,12 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   }),
   shareUnread: (threadId) => set((state) => state.unreadThreadIds.includes(threadId) && !state.receiptUnreadIds.includes(threadId)
     ? { receiptUnreadIds: [...state.receiptUnreadIds, threadId] } : {}),
-  setElsewhere: (threadId, running) => set((state) => {
-    if (state.elsewhereThreadIds.includes(threadId) === running) return {};
-    return { elsewhereThreadIds: running ? [...state.elsewhereThreadIds, threadId] : state.elsewhereThreadIds.filter((id) => id !== threadId) };
+  setElsewhere: (threadId, running, endedAt) => set((state) => {
+    const later = (thread: WorkspaceThread) => thread.id === threadId && !!endedAt && endedAt > thread.updatedAt;
+    const folders = state.folders.some(({ threads }) => threads.some(later))
+      ? { folders: sortFolders(state.folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => later(thread) ? usedAt(thread, endedAt!) : thread) }))) } : {};
+    if (state.elsewhereThreadIds.includes(threadId) === running) return folders;
+    return { ...folders, elsewhereThreadIds: running ? [...state.elsewhereThreadIds, threadId] : state.elsewhereThreadIds.filter((id) => id !== threadId) };
   }),
   readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
