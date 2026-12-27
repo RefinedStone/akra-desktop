@@ -20,7 +20,7 @@ import { CommitActionsView, OperationLogView, useGitOperationLog } from "./GitOp
 import type { GitOperationPlan } from "./gitOperations";
 import { BranchCleanup } from "./BranchCleanup";
 import { GraphFilters } from "./GraphFilters";
-import { ALL_HISTORY, readGraphView, saveGraphView } from "./graphView";
+import { ALL_HISTORY, branchName, filterSummary, type GraphFilter, readGraphView, saveGraphView } from "./graphView";
 import { GIT_GRAPH_METHOD } from "./gitGraph";
 import { GraphRows } from "./GraphRows";
 import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGraph";
@@ -150,6 +150,10 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   // 스레드 목록의 폴더들이다. 작업 트리의 커밋에 스레드 배지를 붙이는 데 쓴다. 패널이 열려 있을 때만 구독한다.
   const folders = useDesktopStore((state) => state.folders);
   const [filter, setFilter] = useState(() => readGraphView(cwd, graphViewStorage));
+  const applyFilter = (value: GraphFilter) => { if (cwd) saveGraphView(cwd, value, graphViewStorage); setFilter(value); };
+  // 필터를 폼 밖에서 지우면 폼도 새로 그린다.
+  const [cleared, setCleared] = useState(0);
+  const applied = filterSummary(filter);
   const filteredRead = useCallback<GatewayRequest>((method, params) => request(method, method === GIT_GRAPH_METHOD && filter !== ALL_HISTORY && typeof params === "object" && params !== null ? { ...params, filter } : params), [request, filter]);
   const graph = useGitGraph(filteredRead, cwd);
   const { state, reload } = graph;
@@ -207,7 +211,13 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
         </span>
       </div>
       {cwd && cleaning && <BranchCleanup cwd={cwd} close={() => setCleaning(false)} onDeleted={graph.refresh} />}
-      {cwd && <GraphFilters cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={value => { saveGraphView(cwd, value, graphViewStorage); setFilter(value); }} />}
+      {cwd && <GraphFilters key={cleared} cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={applyFilter} />}
+      {applied && (
+        <div className="git-filter-strip" role="status" data-testid="git-filter-strip">
+          <span title={applied}>필터: {applied}</span>
+          <button type="button" onClick={() => { applyFilter(ALL_HISTORY); setCleared(cleared + 1); }}>필터 지우기</button>
+        </div>
+      )}
       {unfinished.length > 0 && (
         <div className="git-status-strip" role="status" data-testid="git-status-strip">
           {unfinished.join(" · ")}
@@ -216,6 +226,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
       {state.phase === "idle" && <p className="muted work-section">스레드를 열면 그 스레드의 저장소의 커밋 그래프를 보여 줍니다.</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="git-graph-error">
+          {filter.branch.kind === "branch" && <p>필터의 브랜치 {branchName(filter.branch.name)} 로 그래프를 읽지 못했습니다. 지운 브랜치이면 필터를 지우세요.</p>}
           {state.message}
         </div>
       )}
@@ -228,7 +239,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           {state.phase === "loaded" && state.repository && state.rows.length === 0 && (
             <>
               {uncommitted}
-              <p className="muted work-section">{filter.hide ? "필터에 맞는 커밋이 없습니다." : "이 저장소에는 아직 커밋이 없습니다."}</p>
+              <p className="muted work-section">{applied ? "필터에 맞는 커밋이 없습니다." : "이 저장소에는 아직 커밋이 없습니다."}</p>
             </>
           )}
           {state.phase === "loaded" && state.repository && state.rows.length > 0 && (

@@ -327,7 +327,27 @@ try {
   await page.getByTestId("git-graph-count").filter({hasText:/^2개$/}).waitFor();
   await page.getByText("그래프 필터", {exact:true}).click();
   check("reopening restores the applied form and server request", await page.getByLabel("작성자",{exact:true}).inputValue() === "needle" && await page.getByLabel("일치하지 않는 커밋 숨기기").isChecked() && graphRequests.at(-1).filter.author === "needle");
-  await page.getByRole("button",{name:"초기화",exact:true}).click();
+  // 필터는 다시 열어도 남으므로, 접혀 있어도 걸린 것이 보이고 한 번에 지운다.
+  const applied = page.getByTestId("git-filter-strip");
+  check("the applied filter shows outside the form", (await applied.locator("span").innerText()) === "필터: 작성자 needle · 맞는 커밋만");
+  await applied.getByRole("button", { name: "필터 지우기" }).click();
+  await applied.waitFor({ state: "detached" });
+  await page.getByTestId("git-graph-count").filter({ hasText: /^2개$/ }).waitFor({ state: "detached" });
+  check("clearing the filter reads the whole history and empties the form", graphRequests.at(-1).filter === undefined && await page.getByLabel("작성자", { exact: true }).inputValue() === "");
+  // 필터의 브랜치를 지운 뒤에도 그래프로 돌아올 수 있다.
+  await page.getByText("그래프 필터", { exact: true }).click();
+  await page.getByLabel("작성자", { exact: true }).fill("x");
+  await page.getByRole("button", { name: "필터 적용" }).click();
+  await applied.waitFor();
+  await page.evaluate((view) => { const key = Object.keys(localStorage).find((own) => own.startsWith("akra.git.graph-view.v1:")); localStorage.setItem(key, view); }, JSON.stringify({ branch: { kind: "branch", name: "refs/heads/gone" }, author: "", path: "", message: "", hide: false }));
+  await clickTool(page, "git-graph-toggle");
+  await clickTool(page, "git-graph-toggle");
+  await page.getByTestId("git-graph-error").filter({ hasText: "필터의 브랜치 gone 로" }).waitFor();
+  await page.getByText("그래프 필터", { exact: true }).click();
+  check("the form still names the missing branch", await page.getByLabel("브랜치 필터").inputValue() === "refs/heads/gone");
+  await applied.getByRole("button", { name: "필터 지우기" }).click();
+  await page.getByTestId("git-graph-row").first().waitFor();
+  check("a filter of a deleted branch does not hide the graph for good", (await page.getByTestId("git-graph-error").count()) === 0);
   // #2851 review: a real unborn repository with two changed files still has a clickable graph row.
   state.unborn = true;
   writeFileSync(join(workspace, "first.txt"), "first\n");

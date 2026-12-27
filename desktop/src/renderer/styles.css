@@ -1857,6 +1857,47 @@
 }
 
 /* 상태 띠는 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (plan 27 §7.4). 왼쪽 띠와 굵은 글로도 보인다. */
+.git-graph-filters form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half) var(--space-2);
+  padding-top: var(--space-1-half);
+}
+
+.git-graph-filters form > :is(input, select) {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.git-graph-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* 접힌 필터가 걸려 있음을 알린다. 이력의 일부만 보고 있기 때문이다. */
+.git-filter-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.git-filter-strip > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-filter-strip > button {
+  flex: none;
+}
+
 .git-status-strip {
   padding: var(--space-1) var(--space-3);
   overflow: hidden;
