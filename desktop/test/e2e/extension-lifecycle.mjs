@@ -59,7 +59,7 @@ try {
   await clickTool(page, "extensions-manage");
   await page.waitForFunction(() => document.querySelector(".settings-nav [aria-current]")?.textContent === "확장");
   await row(page).getByRole("button", { name: "켜기", exact: true }).click();
-  await row(page).getByRole("alert").filter({ hasText: "extension_store_failure" }).waitFor();
+  await row(page).getByRole("alert").filter({ hasText: /^extension_store_failure/ }).waitFor();
   assert.equal(await row(page).getByRole("button", { name: "켜기", exact: true }).getAttribute("aria-pressed"), "false");
   assert.equal(await page.getByTestId("storage-toggle").count(), 0);
   assert.equal(enabled, false);
