@@ -33,7 +33,8 @@ function terminalState(status: unknown, waitingFor: unknown): TerminalState {
   return waitingFor === "input needed" || waitingFor === "goal proposal" ? "question" : "open";
 }
 
-type Terminal = { threadId: string; status?: unknown; waitingFor?: unknown; /** 상태가 마지막으로 바뀐 때이다. */ statusAtMs?: unknown; recordedAtMs?: unknown };
+type Terminal = { threadId: string; status?: unknown; waitingFor?: unknown; /** 상태가 마지막으로 바뀐 때이다. */ statusAtMs?: unknown; recordedAtMs?: unknown;
+  /** 사람이 마지막으로 글을 보낸 때이다. 백그라운드 작업이 시작한 턴은 바꾸지 않는다 (Claude Code 2.1.358 실측). */ promptedAtMs?: unknown };
 
 function terminalsIn(response: unknown): Terminal[] {
   const listed = (response as { akraTerminals?: unknown } | null)?.akraTerminals;
@@ -85,6 +86,7 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   const waits = terminalWaits();
   /** 앞서 읽은 답이다. 5초 안에 끝난 턴은 상태가 같고, 기록이 바뀐 때(`recordedAtMs`)만 다르다. */
   let before: Record<string, string> | null = null;
+  let prompts = new Map<string, unknown>();
   const read = async () => {
     const response = await session()?.readLoaded();
     if (stopped) return;
@@ -97,7 +99,15 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (open && said[open] !== known[open]) await session()?.readNewTurns();
     if (stopped) return;
     if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
-    for (const [id, wait] of waits(terminals, performance.now())) tell(id, wait);
+    // 글을 보냈거나 터미널을 닫은 사람은 그 답을 이미 보았다.
+    const asking = new Map(terminals.map((entry) => [entry.threadId, entry.promptedAtMs]));
+    const present = [...prompts.keys()].filter((id) => !asking.has(id) || asking.get(id) !== prompts.get(id));
+    prompts = asking;
+    const waiting = waits(terminals, performance.now());
+    // 알림을 놓쳐도 목록에서 찾는다.
+    const left = waiting.filter(([, wait]) => wait === "finished").map(([id]) => id);
+    if (left.length + present.length > 0) store.getState().syncUnread(left, present);
+    for (const [id, wait] of waiting) tell(id, wait);
     const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
     const started = terminals.filter((entry) => typeof entry.recordedAtMs === "number").map((entry) => entry.threadId).filter((id) => !listed.has(id) && !asked.has(id));

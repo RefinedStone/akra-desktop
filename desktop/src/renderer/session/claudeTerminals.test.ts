@@ -87,16 +87,32 @@ it("reads the words of the open conversation when its record changes", async () 
 });
 
 it("tells the app about a long turn that ended and has no answer", async () => {
-  useDesktopStore.setState({ terminals: {}, folders: [] });
-  let status = "busy";
+  useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: [], receiptUnreadIds: [] });
+  let status = "busy", promptedAtMs = 1, open = true;
   const tell = vi.fn();
-  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: [{ threadId: "t", status }] }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
+  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: open ? [{ threadId: "t", status, promptedAtMs }] : [] }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
   await vi.advanceTimersByTimeAsync(90_000);
   status = "idle";
   await vi.advanceTimersByTimeAsync(55_000);
   expect(tell).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(tell.mock.calls).toEqual([["t", "finished"]]);
+  const unread = () => useDesktopStore.getState().unreadThreadIds;
+  expect(unread()).toEqual(["t"]);
+  // 백그라운드 작업이 시작한 턴은 사람이 읽었다는 뜻이 아니다.
+  status = "busy";
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unread()).toEqual(["t"]);
+  promptedAtMs = 2;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unread()).toEqual([]);
+  // 터미널을 닫아도 읽은 것이다. 사람이 붙인 표시는 남는다.
+  useDesktopStore.getState().syncUnread(["t"], []);
+  useDesktopStore.getState().markThreadUnread("mine");
+  open = false;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unread()).toEqual(["mine"]);
+  useDesktopStore.setState({ unreadThreadIds: [], receiptUnreadIds: [] });
   stop();
 });
 
