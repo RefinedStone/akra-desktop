@@ -882,6 +882,10 @@ export function App() {
       },
       unarchive: async (threadId) => live().unarchiveThread(threadId),
       pin: async (threadId, pinned) => live().pinThread(threadId, pinned),
+      markUnread: (threadId) => {
+        useDesktopStore.getState().markThreadUnread(threadId);
+        void session.current?.markUnread(threadId).catch(() => undefined);
+      },
       listArchived: async (cursor) => live().listArchivedThreads(cursor),
     };
   }, []);

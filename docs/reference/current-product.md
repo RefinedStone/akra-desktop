@@ -1793,8 +1793,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   nobody read is unread here too, also after a restart, and reading it there removes the mark here. Reading it
   here removes the mark there: Desktop writes the state (`thread/readState/update`) through the second Gateway connection of the
   window, with the revision that the user saw, so Codex refuses it when a newer result arrived. An answer that ends while the window
-  has no focus counts as read when the user comes back to the window. A mark that the user makes here ("읽지 않음으로 표시") stays on
-  this device. Desktop also remembers the seen revision (`akra.desktop.readRevisions`, 500 threads) for a Codex that refuses the
+  has no focus counts as read when the user comes back to the window. A mark that the user makes here ("읽지 않음으로 표시") is
+  also written to Codex, and then reading the thread in the Codex app removes it here. When Codex cannot store it, the mark stays on
+  this device only. Desktop also remembers the seen revision (`akra.desktop.readRevisions`, 500 threads) for a Codex that refuses the
   request, so the mark returns only with a new result.
   Desktop also keeps the marks themselves on this device (`akra.desktop.unread.codex` and `.claude`), so a mark that the user made
   and the marks of Claude threads stay after a restart. A Claude thread that a terminal finishes while Akra is closed gets no mark.

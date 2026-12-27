@@ -29,7 +29,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/readState/update") {
       told.push(params);
       if (params.expectedRevision !== readStates[params.threadId]?.revision) return { error: { code: -32600, message: "read state changed" } };
-      readStates = { ...readStates, [params.threadId]: { firstUnread: null, revision: `${params.expectedRevision}-read` } };
+      readStates = { ...readStates, [params.threadId]: { firstUnread: params.operation.type === "read" ? null : { type: "manual" }, revision: `${params.expectedRevision}-${params.operation.type}` } };
       return { result: { readState: readStates[params.threadId] } };
     }
     if (method === "thread/turns/list") return { result: { data: [params.threadId === live ? { ...answered(live), status: "interrupted", completedAt: null, durationMs: null, items: [] } : answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
@@ -68,9 +68,22 @@ try {
   assert.deepEqual(told, [{ threadId: "second", operation: { type: "read" }, expectedRevision: "s1" }], "a conversation that the person read here is read in the Codex app too");
   await entries.filter({ hasText: "first" }).click();
   await page.getByText("first 의 답").waitFor();
-  await entries.filter({ hasText: "made elsewhere" }).click({ button: "right" });
-  await page.getByTestId("thread-menu-unread").click();
-  await unread("made elsewhere").waitFor();
+  const markUnread = async (name) => {
+    await entries.filter({ hasText: name }).click({ button: "right" });
+    await page.getByTestId("thread-menu-unread").click();
+    await unread(name).waitFor();
+  };
+  // 읽음 기록이 없는 대화의 표시는 이 PC 에만 있다. 있는 대화의 표시는 Codex 앱에도 있고, 그쪽에서 읽으면 여기서도 지운다.
+  await markUnread("made elsewhere");
+  await markUnread("second");
+  for (let waited = 0; told.length < 2 && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  assert.deepEqual(told.splice(1), [{ threadId: "second", operation: { type: "unread" }, expectedRevision: "s1-read" }], "a mark that the person made here is in the Codex app too");
+  await comeBack();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("akra.desktop.unread.codex")).receipts.includes("second"));
+  readStates = { ...readStates, second: { firstUnread: null, revision: "s1-again" } };
+  await comeBack();
+  await unread("second").waitFor({ state: "detached" });
+  console.log("PASS a mark that the person made here is the mark of the Codex app");
   await page.reload();
   await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
