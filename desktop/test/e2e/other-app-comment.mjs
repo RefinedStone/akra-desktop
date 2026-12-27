@@ -92,6 +92,11 @@ try {
   await forget.click();
   await page.locator(".toast").filter({ hasText: "복사한 뒤에 바뀐 초안이라 지우지 않았습니다." }).waitFor();
   assert.equal(await note.inputValue(), "이름을 줄여 주세요");
+  // 복사하지 못했으면 지울 단추가 없다.
+  await page.evaluate(() => { const copy = navigator.clipboard.writeText; navigator.clipboard.writeText = async () => { navigator.clipboard.writeText = copy; throw new Error("no clipboard"); }; });
+  await page.getByTestId("writer-elsewhere-codex-app").click();
+  await page.locator(".toast").filter({ hasText: "써 둔 글을 복사하지 못했습니다." }).waitFor();
+  assert.equal(await forget.count(), 0);
   await page.getByTestId("writer-elsewhere-codex-app").click();
   await forget.click();
   await cards.waitFor({ state: "detached" });
