@@ -175,6 +175,8 @@ try {
       await addNote(page, "later note", false);
       await composer(page).fill("later body");
       assert.equal(starts.length, 0);
+      // 앞의 턴이 다른 것을 커밋했다. 고른 줄은 그대로이므로 예약한 의견이 간다.
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "another change", "--allow-empty");
       complete();
       const accepted = sentComments(page);
       await accepted.waitFor();
