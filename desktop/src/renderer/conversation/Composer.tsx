@@ -280,8 +280,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const prompt = useSyncExternalStore(prediction?.subscribe ?? noQueueSubscription, prediction?.snapshot ?? noPrompt);
   const revision = useUiStore(state => state.draftRevisions[draftKey] ?? 0);
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
-  const canFocusApproval = useConversationStore(state => state.pendingApprovals.some(approval =>
-    approval.threadId === state.openThreadId && answersWithDecision(approval.kind)));
+  const waitingFor = useConversationStore(state => {
+    const pending = state.pendingApprovals.filter(approval => approval.threadId === state.openThreadId);
+    return pending.length === 0 ? null : pending.some(({ kind }) => answersWithDecision(kind)) ? "approval" : "question";
+  });
   const threadVisible = useDesktopStore(state => state.threadVisible);
   const currentView = useUiStore(state => state.view);
   const queueHasItems = useSyncExternalStore(actions.queue?.subscribe ?? noQueueSubscription, () =>
@@ -833,9 +835,10 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             </div>}
             {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={actions.policySettings !== false} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
-            {!home && canFocusApproval && <button type="button" className="subtle-button" data-agent-deny
-              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>("[data-approval-decisions]")?.focus()}>
-              승인으로 이동
+            {!home && waitingFor && <button type="button" className="subtle-button" data-agent-deny
+              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>(waitingFor === "approval" ? "[data-approval-decisions]"
+                : ".approval-form :is(a.approval-url, input:checked, textarea, select, input:not([type=radio]), button)")?.focus()}>
+              {waitingFor === "approval" ? "승인으로 이동" : "질문으로 이동"}
             </button>}
             {canReserve && !sendReserves &&
               <button type="button" className="subtle-button" title={reserveProblem ?? `예약의 끝에 넣고, 진행 중인 턴이 끝나면 새 턴으로 보냅니다 (${MOD_KEY}⏎)`} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">

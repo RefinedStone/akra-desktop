@@ -135,8 +135,16 @@ const cases = [
     method: "item/tool/requestUserInput",
     params: { isBlocking: true, autoResolutionMs: null, questions: [{ id: "q1", header: "Branch", question: "Which branch?", isOther: true, isSecret: false, options: [{ label: "main", description: "default" }] }] },
     answer: async (card, page) => {
+      check("the first choice, which the model recommends, is chosen", await card.getByLabel("main").isChecked());
+      check("a question of the model does not say approval", await page.getByTestId("approval-badge").count() === 0
+        && await page.getByTestId("question-badge").count() === 1 && (await page.locator(".working").innerText()).startsWith("답을 기다리는 중"));
+      await page.mouse.move(700, 300);
+      await page.getByTestId("thread-reason").filter({ hasText: "답변 필요 · Which branch?" }).waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "질문으로 이동" }).click();
+      check("the keyboard goes to the question", await card.getByLabel("main").evaluate((input) => input === document.activeElement));
       // 답을 정하려고 다른 화면에 다녀온다.
       await card.getByLabel("직접 입력").check();
+      check("an empty answer cannot be sent", await card.getByTestId("user-input-submit").isDisabled());
       await card.getByTestId("user-input-text").fill("release/1.2");
       await lookElsewhere(card, page);
       check("a written answer stays while the user looks elsewhere", await card.getByTestId("user-input-text").inputValue() === "release/1.2");
@@ -158,6 +166,20 @@ const cases = [
       await card.getByTestId("elicitation-accept").click();
     },
     expected: { action: "accept", content: { page: "b", count: 3 }, _meta: null },
+  },
+  {
+    name: "MCP address",
+    method: "mcpServer/elicitation/request",
+    params: { serverName: "fixture", mode: "url", _meta: null, message: "Sign in", url: "https://example.invalid/sign-in?state=1", elicitationId: "e1" },
+    answer: async (card, page) => {
+      const link = card.getByTestId("elicitation-url");
+      check("the address is shown whole and opens in the browser", await link.innerText() === "https://example.invalid/sign-in?state=1"
+        && await link.getAttribute("href") === "https://example.invalid/sign-in?state=1" && await link.getAttribute("target") === "_blank");
+      await page.getByRole("button", { name: "질문으로 이동" }).click();
+      check("the keyboard goes to the address, not to the button that says it is done", await link.evaluate((element) => element === document.activeElement));
+      await card.getByTestId("elicitation-accept").click();
+    },
+    expected: { action: "accept", content: null, _meta: null },
   },
   {
     name: "constrained MCP elicitation",

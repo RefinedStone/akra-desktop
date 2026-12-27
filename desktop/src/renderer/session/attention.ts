@@ -1,5 +1,6 @@
 // 사용자에게 알릴 일을 저장소의 앞뒤 값에서 찾는다 (plan 26 A1): 턴이 끝났다, 승인 요청이 왔다.
 // shortcut: 지금 있는 스레드 상태 값으로 계산한다. plan 23 의 주의 항목 목록이 생기면 그 목록을 읽게 바꾼다.
+import { answersWithDecision } from "../conversation/approvals";
 import type { DesktopState } from "./desktopStore";
 import type { IssueDecisionAttention } from "../kernel/kernelConnection";
 
@@ -25,7 +26,7 @@ export function attentionEvents(previous: AttentionSource, next: AttentionSource
   const events: AttentionEvent[] = [];
   for (const approval of next.pendingApprovals) {
     if (!previous.pendingApprovals.some((known) => known.requestId === approval.requestId)) {
-      events.push({ kind: "approval", threadId: approval.threadId });
+      events.push({ kind: answersWithDecision(approval.kind) ? "approval" : "question", threadId: approval.threadId });
     }
   }
   for (const [threadId, waiting] of Object.entries(next.questionIds)) {

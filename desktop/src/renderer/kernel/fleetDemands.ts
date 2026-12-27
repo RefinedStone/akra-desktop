@@ -64,8 +64,7 @@ export function fleetDemands({ folders, marks, goals, repositories }: FleetSourc
     }
   }
   for (const thread of threads.values()) {
-    const asks = asksPerson(thread.id, marks)
-      || marks.pendingApprovals.some((approval) => approval.threadId === thread.id && !answersWithDecision(approval.kind));
+    const asks = asksPerson(thread.id, marks);
     const state = marks.terminals?.[thread.id];
     // 터미널의 Claude Code 가 기다린다. 답은 그 터미널에서만 한다.
     const terminal = state === "approval" || state === "question" ? state : undefined;

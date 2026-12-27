@@ -1244,6 +1244,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cancel. The content of a long command or file change scrolls inside its card. The title and the answer
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
+  A question or a form is not an approval: the sidebar, the notification and the conversation say that it waits for an answer.
+  A question starts with its first choice, which the model recommends. It cannot be sent while every question is empty, and it says how many questions have no answer.
   An unsent answer of a form and an unsent line comment ("AI에게 피드백") stay in the memory of the window while the user looks at another thread, until the connection drops; a secret answer does not stay.
   When the user selects lines of a change, "AI에게 피드백" is right under the last selected line, and the form opens there. Ctrl+Enter or "초안에 담기" adds
   the comment to the draft, the comment shows under its line until it is sent, and the focus stays there for the next line. If that line is not on the screen, the form is above the input.

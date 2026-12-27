@@ -11,6 +11,10 @@ it("says the recap of Claude where nothing else is to say", () => {
   expect(reason({ recap: undefined })).toBe("");
   expect(reason({ failed: true })).toBe("턴 실패");
   expect(reason({}, { activeThreadIds: ["a"] })).toBe("작업 진행 중");
+  // 모델의 질문은 승인이 아니다. 둘이 함께 있으면 승인이 먼저이다.
+  const question = { threadId: "a", kind: "userInput", questions: [{ question: "Which branch?" }] }, command = { threadId: "a", kind: "command", command: "git push" };
+  expect(reason({}, { pendingApprovals: [question] })).toBe("답변 필요 · Which branch?");
+  expect(reason({}, { pendingApprovals: [question, command] })).toBe("승인 필요 · git push");
 });
 
 it("keeps the recap of the newest list until a turn runs here", () => {
