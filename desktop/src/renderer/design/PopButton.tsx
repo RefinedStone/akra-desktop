@@ -38,8 +38,8 @@ export function PopButton({ label, title, testId, className = "chip-button", dis
   useLayoutEffect(() => {
     const bounds = panel.current?.closest(".composer")?.getBoundingClientRect();
     if (!open || !panel.current || !bounds) return;
-    const { style, currentCSSZoom } = panel.current, zoom = currentCSSZoom || 1;
-    style.maxWidth = `min(340px, ${(bounds.width - 2 * EDGE_PX) / zoom}px)`;
+    const { style, currentCSSZoom } = panel.current, zoom = currentCSSZoom || 1, room = `${(bounds.width - 2 * EDGE_PX) / zoom}px`;
+    Object.assign(style, { minWidth: `min(220px, ${room})`, maxWidth: `min(340px, ${room})` });
     const over = panel.current.getBoundingClientRect().right - (bounds.right - EDGE_PX);
     if (over > 0) style.left = `${-over / zoom}px`;
   }, [open]);
