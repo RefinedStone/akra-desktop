@@ -32,14 +32,17 @@ const now = Math.floor(Date.now() / 1000);
 let updatedAt = now - 60;
 let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null,
   items: [{ type: "userMessage", id: "ask", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }] };
-const thread = () => ({ ...recorded, id: ID, name: "held", cwd, updatedAt, turns: [], status: { type: "notLoaded" } });
+const turns = () => ({ data: [turn, ...earlier], nextCursor: null, backwardsCursor: null });
+let earlier = [];
+const thread = (id = ID) => ({ ...recorded, id, name: id === ID ? "held" : id, cwd, updatedAt, turns: [], status: { type: "notLoaded" } });
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "initialize") return { result: { userAgent: "codex_cli_rs/0.171.0", codexHome, platformFamily: "windows", platformOs: "windows" } };
     if (method === "thread/list") return { result: { data: params.archived ? [] : [thread()], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume") return { error: { code: -32600, message: `thread ${ID} already has an active writer` } };
-    if (method === "thread/read") return { result: { thread: thread() } };
-    if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/read") return { result: { thread: thread(params.threadId) } };
+    if (method === "thread/turns/list") return { result: turns() };
+    if (method === "thread/fork") return { result: { thread: { ...thread("fork"), forkedFromId: ID, status: { type: "idle" } }, cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
     if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
   },
 });
@@ -89,6 +92,18 @@ try {
   assert.equal(await cards.getByLabel("담은 의견").inputValue(), "이름을 더 짧게 바꿔 주세요");
   assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
   console.log("PASS the comment stays in the draft when that turn ends");
+
+  // 그 앱이 다음 턴을 시작했다. 글과 이미지 없이 의견만 있어도 갈래로 따라간다.
+  earlier = [turn];
+  turn = { ...turn, id: "next", status: "interrupted", startedAt: now + 1, completedAt: null, durationMs: null };
+  updatedAt = now + 1;
+  await page.getByTestId("writer-elsewhere-fork").click();
+  await page.getByTestId("forked-from-banner").waitFor();
+  assert.equal(await input.inputValue(), "review.txt 2번째 줄 (변경 후)\n```\ncandidate\n```\n\n이름을 더 짧게 바꿔 주세요");
+  await page.getByTestId("forked-from-open").click();
+  await page.getByTestId("writer-elsewhere-card").waitFor();
+  assert.equal(await cards.count(), 0, "the comment is not in two places");
+  console.log("PASS a fork takes a comment along without other text");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();
