@@ -80,7 +80,7 @@ it("offers the login only when it can help the refused turn", () => {
   applyLoginNotification("account/login/completed", { loginId: "other", success: true, error: null });
   expect(loginStep(useCodexLogin.getState(), failed)).toEqual({ text: expect.stringContaining("이어서 하세요"), button: null });
   // 로그인하기 전에 끝난 것이 분명하지 않은 턴은 다시 로그인할 수 있다.
-  for (const turn of [{ startedAt: Math.floor(Date.now() / 1000), durationMs: null }, { startedAt: 100, durationMs: Date.now() }, { startedAt: null, durationMs: null }]) expect(button(turn)).toBe("로그인");
+  for (const turn of [{ startedAt: Math.floor(Date.now() / 1000), durationMs: null }, { startedAt: 100, durationMs: Date.now() }, { startedAt: 100, durationMs: null }, { startedAt: null, durationMs: 500 }]) expect(button(turn)).toBe("로그인");
   // 다시 로그아웃하면 앞의 로그인은 끝난 것이다.
   applyAccountRead({ account: null, requiresOpenaiAuth: true });
   expect(button()).toBe("로그인");
