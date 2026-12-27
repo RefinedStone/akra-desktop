@@ -185,6 +185,24 @@ try {
   for (let waited = 0; told.at(-1).expectedRevision !== "f2" && waited < 5_000; waited += 50) await page.waitForTimeout(50);
   assert.equal(told.at(-1).expectedRevision, "f2");
   console.log("PASS an answer counts as read when the person comes back to the window");
+
+  // 턴이 도는 동안 창을 최소화했다. 끝나면 컴퓨터가 다시 잠들 수 있다.
+  await page.clock.install();
+  await page.reload();
+  await second.waitFor({ timeout: 30_000 });
+  live = "second";
+  const again = Math.floor(Date.now() / 1000);
+  listing = [{ ...thread("second", again), recencyAt: again }, ...listing.filter(({ id }) => id !== "second")];
+  await comeBack();
+  await awake(1);
+  await page.evaluate(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
+  await page.clock.fastForward(61_000);
+  await page.waitForTimeout(500);
+  await awake(1);
+  live = null;
+  await page.clock.fastForward(61_000);
+  await awake(0);
+  console.log("PASS a window that nobody sees knows when the turn of the Codex app ended");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();
