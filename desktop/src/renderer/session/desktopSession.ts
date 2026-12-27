@@ -325,6 +325,8 @@ export class DesktopSession {
   private writerElsewhereThreadId: string | null = null;
   /** 구독하지 않고 읽기만 하는 열린 대화이다. 쓰기 잠금이 없으므로 다른 앱이 이어 갈 수 있다. `hold` 가 구독한다. */
   private viewedThreadId: string | null = null;
+  /** 새 글을 읽은 차례이다. 나중에 시작한 읽기가 있으면 앞의 답은 옛 기록이라서 버린다. */
+  private newTurnsRead = 0;
   private holding: { generation: number; done: Promise<void> } | null = null;
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
@@ -2171,9 +2173,10 @@ export class DesktopSession {
     const generation = this.conversationGeneration;
     if (!transcript || transcript.summaryOnly || this.loading !== loading) return;
     const { threadId } = transcript;
+    const read = ++this.newTurnsRead;
     const page = await this.readWholeTurns({ threadId, limit: 2 }, transcript.turns.at(-1));
     const current = this.store.getTranscript();
-    if (this.conversationGeneration !== generation || current?.threadId !== threadId) return;
+    if (this.conversationGeneration !== generation || this.newTurnsRead !== read || current?.threadId !== threadId) return;
     const next = appendNewerTurns(current, page.data);
     if (next) {
       this.store.updateTranscript(() => next);
@@ -2181,7 +2184,7 @@ export class DesktopSession {
     }
     // 그 사이에 턴이 여러 개 지나갔다. 최근 쪽을 다 읽은 뒤에 바꾼다. 읽지 못하면 지금 글이 그대로 남는다.
     const latest = await this.readTurnPage(threadId, null);
-    if (this.conversationGeneration !== generation) return;
+    if (this.conversationGeneration !== generation || this.newTurnsRead !== read) return;
     this.store.updateTranscript((shown) => shown.threadId === threadId ? prependOlderTurns({ ...shown, turns: [] }, latest.data, latest.nextCursor) : shown);
   }
 
@@ -2202,6 +2205,8 @@ export class DesktopSession {
     await this.askElsewhere(threadId, async () => {
       await this.readNewTurns();
       if (this.conversationGeneration !== generation) throw new Error("다른 대화로 옮겼습니다.");
+      // 읽는 동안 이 대화에 연결했다. 이제 알림이 오므로 이 답으로 판단하지 않는다.
+      if (this.viewedThreadId !== threadId || this.loading !== null) throw new Error("대화에 연결했습니다.");
       this.followed = { threadId, updatedAt, at };
       const running = runsElsewhere(this.store.getTranscript()?.turns.at(-1));
       // 턴이 끝나면 다시 쓸 수 있는지는 글을 쓰기 시작할 때 안다.
