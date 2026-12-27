@@ -81,7 +81,8 @@ describe("push and create a PR", () => {
     expect(failed).toMatchObject({ ok: false });
     if (!failed.ok) expect(failed.message).toMatch(/통과했습니다[\s\S]*test: 1 failed\n[\s\S]*failed to push some refs/);
     expect(pushed()).toBe("");
-    hook(long);
+    // hook 의 시험이 git 의 거절 문구를 쓴다. git 의 답은 종료 코드이다.
+    hook(`${long}\necho ' ! [rejected] feat/hook -> feat/hook (non-fast-forward)'`);
     expect(await push()).toEqual({ ok: true, url: null });
     expect(pushed()).toBe("feat/hook");
   }, 60_000);

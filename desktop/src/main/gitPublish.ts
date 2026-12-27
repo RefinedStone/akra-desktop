@@ -211,7 +211,8 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   }
   // git 은 pre-push hook 의 표준 출력을 stderr 로 옮기지 않는다.
   const output = await runGit(plan.cwd, args, 1 << 16, { timeoutMs: PUSH_TIMEOUT_MS, env, hookLog: true });
-  if (/\[rejected\].*\((?:stale info|fetch first|non-fast-forward)\)/.test(output.stderr)) {
+  // hook 의 기록에도 같은 말이 있을 수 있다. 그래서 git 이 실패했을 때만, git 이 쓰는 줄의 모양으로 찾는다.
+  if (output.code !== 0 && /^ ! \[rejected\].*\((?:stale info|fetch first|non-fast-forward)\)/m.test(output.stderr)) {
     // 무엇이 앞서 있는지 알아야 다음 일을 할 수 있다. 사용자가 방금 이 원격에 쓰기로 했으므로 바로 가져온다.
     const fetched = await fetchOrigin(plan.cwd);
     return refuse(`origin 의 ${plan.branch} 에 이 브랜치에 없는 커밋이 있어서 올리지 않았습니다.${fetched.ok ? "" : ` 그 커밋을 가져오지도 못했습니다. ${fetched.message}`}`);
