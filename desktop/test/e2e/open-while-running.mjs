@@ -122,6 +122,30 @@ try {
     assert.ok((await place(box))[side] <= 2, `${name}: ${JSON.stringify(await place(box))}`);
   }
   console.log("PASS a failed command opens at the end of its output, and a good one at the start");
+
+  // 긴 출력은 모두 펼 수 있다. 상자에서 보던 줄은 제자리에 있다. 접으면 상자가 화면에 보인다.
+  const failed = card("echo broken"), box = failed.locator(".step-output:not(.step-command)"), more = failed.getByTestId("step-more");
+  /** `broken 199` 줄의 자리이다. */
+  const lastLine = () => box.evaluate((element) => {
+    const range = document.createRange(), text = element.lastChild;
+    range.setStart(text, text.length - 3); range.setEnd(text, text.length);
+    return range.getBoundingClientRect().top;
+  });
+  assert.equal(await more.innerText(), "모두 보기 · 200줄");
+  await more.scrollIntoViewIfNeeded();
+  await frames(3);
+  const reading = await lastLine();
+  await more.click();
+  await frames(6);
+  assert.ok((await place(box)).height > 3_000, "the box is as tall as its text");
+  assert.ok(Math.abs(await lastLine() - reading) <= 2, `the line that the person reads stays: ${reading} -> ${await lastLine()}`);
+  await more.filter({ hasText: "접기" }).click();
+  await frames(6);
+  assert.ok((await place(box)).height <= 240);
+  assert.ok((await place(box)).left <= 2, "a folded box shows the end again");
+  const seen = await box.evaluate((element) => { const view = document.querySelector("[data-testid=conversation]").getBoundingClientRect(), at = element.getBoundingClientRect(); return at.top >= view.top - 1 && at.bottom <= view.bottom + 1; });
+  assert.ok(seen, "the folded box is on the screen");
+  console.log("PASS a long output opens to its full length and folds again");
 } finally {
   await app?.close();
   await gateway.close();

@@ -66,18 +66,40 @@ function ViewedImage({ path }: { path: string }) {
   return local && <div className="step-image"><AnswerImage folder={local.folder} files={local.files} path={path} alt={path.split(/[\\/]/).at(-1) ?? path}>{null}</AnswerImage></div>;
 }
 
-/** 명령의 출력이다. 실패했거나 진행 중이면 끝을 보인다: 오류와 새 줄은 대개 끝에 있다.
+/** 상자에 모두 보이는 줄의 수이다. app.css 의 `.step-output` 과 `.step-command` 의 높이에서 나온다. */
+const OUTPUT_LINES = 11;
+const COMMAND_LINES = 4;
+
+/** 단계의 명령, 코드, 출력이다. 길면 상자 안에서 스크롤하고, 단추로 상자를 글의 길이만큼 키운다.
+ * `atEnd` 이면 끝을 보인다. 실패했거나 진행 중인 명령의 오류와 새 줄은 대개 끝에 있다.
  * 진행 중에 펼쳤으면 성공으로 끝나도 마지막 줄까지 따라간다. 사람이 위로 올리면 따라가지 않는다. */
-function CommandOutput({ text, atEnd }: { text: string; atEnd: boolean }) {
+function StepText({ text, atEnd = false, command = false, className, testId }: { text: string; atEnd?: boolean; command?: boolean; className?: string; testId?: string }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const [openedAtEnd] = useState(atEnd);
+  const [whole, setWhole] = useState(false);
+  const lines = text.split("\n").length;
   useLayoutEffect(() => {
     if ((atEnd || openedAtEnd) && follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [text, atEnd, openedAtEnd]);
-  return <pre ref={box} className="step-output" onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-    follow.current = scrollHeight - scrollTop - clientHeight < 8;
-  }}>{text}</pre>;
+  }, [text, atEnd, openedAtEnd, whole]);
+  return <>
+    <pre ref={box} className={["step-output", command && "step-command", className, whole && "step-whole"].filter(Boolean).join(" ")} data-testid={testId}
+      onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
+        follow.current = scrollHeight - scrollTop - clientHeight < 8;
+      }}>{command && <><span className="prompt">$</span>{" "}</>}{text}</pre>
+    {lines > (command ? COMMAND_LINES : OUTPUT_LINES) && <button type="button" className="ghost step-more" aria-expanded={whole} data-testid="step-more" onClick={() => {
+      const pre = box.current!, above = pre.scrollTop;
+      flushSync(() => setWhole(!whole));
+      // 접으면 이 단추가 위로 간다. 상자의 앞이 화면 밖이면 그리로 간다.
+      if (whole) { pre.scrollIntoView({ block: "nearest" }); return; }
+      // 펴면 상자에서 보던 줄을 제자리에 둔다. 대화 목록이 새 높이를 잰 다음이어야 한다. 먼저 옮기면 목록이 한 번 더 옮긴다.
+      const measured = new ResizeObserver(() => {
+        measured.disconnect();
+        pre.closest(".conversation")!.scrollTop += above;
+      });
+      measured.observe(pre);
+    }}>{whole ? "접기" : `모두 보기 · ${lines.toLocaleString()}줄`}</button>}
+  </>;
 }
 
 /** 대화 안에서 찾는 글이다 (소문자). 접힌 과정에 그 글이 있으면 편다. */
@@ -142,13 +164,12 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       {expanded && detail.error && <p className="step-error">{detail.error}</p>}
       {expanded && detail.note && <p className="step-note">{detail.note}</p>}
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
-      {expanded && code && <pre className="step-output" data-testid="step-code">{code}</pre>}
+      {expanded && code && <StepText text={code} testId="step-code" />}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
       {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={["이때의 페이지", browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
-      {expanded && detail.command && <pre className="step-output step-command"><span className="prompt">$</span> {detail.command}</pre>}
-      {expanded && detail.request && <pre className="step-output step-request" data-testid="step-request">{detail.request}</pre>}
-      {expanded && detail.output && (detail.command ? <CommandOutput text={detail.output} atEnd={status === "failed" || status === "running"} />
-        : <pre className="step-output">{detail.output}</pre>)}
+      {expanded && detail.command && <StepText text={detail.command} command />}
+      {expanded && detail.request && <StepText text={detail.request} className="step-request" testId="step-request" />}
+      {expanded && detail.output && <StepText text={detail.output} atEnd={detail.command !== undefined && (status === "failed" || status === "running")} />}
       {expanded && pages.length > 0 && <ul className="step-output step-pages" data-testid="step-pages">{pages.map(({ url, title, host, snippet }) => (
         <li key={url}><a href={url} target="_blank" rel="noreferrer" title={url}>{title}</a>{title !== url && <span> · {host}</span>}{snippet && <p>{snippet}</p>}</li>
       ))}</ul>}
