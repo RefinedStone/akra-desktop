@@ -298,6 +298,8 @@ export class DesktopSession {
   private statusChangesWhileListing: Map<string, boolean> | null = null;
   private readingRecent = false;
   private readonly receipts = new ReadReceipts();
+  /** 목록을 읽는 동안 턴이 끝난 스레드이다. 그 답의 읽음 기록은 끝나기 전의 것일 수 있다. */
+  private readonly endedWhileListing = new Set<string>();
   private connected = false;
   private forkConnectionEpoch = 0;
   private providerVersionScope = "";
@@ -1584,6 +1586,7 @@ export class DesktopSession {
     if (!this.connected || this.readOnly || this.statusChangesWhileListing || this.readingRecent) return;
     const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds);
     this.readingRecent = true;
+    this.endedWhileListing.clear();
     try {
       const { data, readStates } = await this.client.requestBounded<ListedThreads>("thread/list",
         { limit: THREAD_LIST_LIMIT, sortKey: "updated_at", useStateDbOnly: true }, RECENT_READ_TIMEOUT_MS);
@@ -1606,7 +1609,7 @@ export class DesktopSession {
   private syncReceipts(states: ListedThreads["readStates"]): void {
     if (this.readOnly) return;
     const { unread, read } = this.receipts.changes(states);
-    if (unread.length + read.length > 0) this.store.syncUnread(unread, read);
+    if (unread.length + read.length > 0) this.store.syncUnread(unread, read.filter((id) => !this.endedWhileListing.has(id)));
   }
 
   /**
@@ -1679,6 +1682,7 @@ export class DesktopSession {
   private async listAllThreads(stateDbOnly: boolean): Promise<Thread[]> {
     const threads: Thread[] = [];
     let cursor: string | null = null;
+    if (stateDbOnly) this.endedWhileListing.clear();
     for (let page = 0; page < THREAD_LIST_MAX_PAGES; page += 1) {
       const response: ListedThreads = await this.client.request<ListedThreads>("thread/list", {
         limit: THREAD_LIST_LIMIT,
@@ -2156,6 +2160,7 @@ export class DesktopSession {
       const status = (params as { status: ThreadStatus }).status.type;
       const active = status === "active";
       this.statusChangesWhileListing?.set(threadId, active);
+      if (!active) this.endedWhileListing.add(threadId);
       // 구독하지 않은 스레드는 `turn/started` 가 오지 않는다. 다른 앱에서 새 턴을 시작했으면 지나간 질문이다.
       if (active && !this.store.getActiveThreadIds().includes(threadId)) this.store.updateQuestions(threadId, () => []);
       // 실패를 먼저 적는다: "진행 중"이 끝나는 순간에 화면과 알림이 실패인지 안다.

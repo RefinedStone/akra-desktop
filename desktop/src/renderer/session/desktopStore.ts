@@ -229,7 +229,7 @@ export interface DesktopState {
   activeRefills: number;
   /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
-  /** `unreadThreadIds` 가운데 Codex 의 읽음 기록만으로 표시한 것이다. 기록이 읽음으로 바뀌면 이것만 지운다. */
+  /** `unreadThreadIds` 가운데 사용자가 직접 붙이지 않은 것이다. 다른 앱에서 읽었다는 기록이 오면 이것만 지운다. */
   receiptUnreadIds: string[];
   /** 열린 대화가 마지막 답의 시작을 보여야 한다. 읽지 않은 스레드를 열 때 켜지고, 대화가 보인 뒤에 끈다. */
   showAnswer: boolean;
@@ -368,7 +368,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       const unreadThreadIds = finishedUnseen && !state.unreadThreadIds.includes(threadId)
         ? [...state.unreadThreadIds, threadId]
         : state.unreadThreadIds;
-      const receiptUnreadIds = finishedUnseen ? state.receiptUnreadIds.filter((id) => id !== threadId) : state.receiptUnreadIds;
+      const receiptUnreadIds = unreadThreadIds === state.unreadThreadIds ? state.receiptUnreadIds : [...state.receiptUnreadIds.filter((id) => id !== threadId), threadId];
       return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, receiptUnreadIds, folders };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
