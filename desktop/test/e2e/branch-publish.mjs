@@ -334,6 +334,14 @@ try {
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
     writeFileSync(process.env.SHOT, Buffer.from(png, "base64"));
   }
+  // 코드에 남긴 의견은 한 번에 넣는다. PR 대화의 글은 남아서 목록이 열려 있다.
+  const beforeReviews = await input.inputValue();
+  await handoff.getByRole("button", { name: "코드에 남긴 의견 2개 모두 추가" }).click();
+  await page.waitForFunction(() => /> Leave this one out\n\n> PR 리뷰 · selected-reviewer[^]*> Explain the retry\n\n$/.test(document.querySelector('[data-testid="composer-input"]').value));
+  assert.equal(await selectedReview.getByRole("button", { name: "초안에 추가함" }).isDisabled(), true);
+  assert.equal(await long.getByRole("button", { name: "이 댓글을 초안에 추가" }).isEnabled(), true);
+  await input.fill(beforeReviews);
+  for (let i = 0; i < 2; i += 1) await handoff.getByRole("button", { name: "PR 리뷰 댓글 넘기기" }).click();
   await selectedReview.getByRole("button", { name: "이 댓글을 초안에 추가" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value.includes("Explain the retry"));
   const draft = await input.inputValue();

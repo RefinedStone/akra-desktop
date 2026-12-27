@@ -430,7 +430,7 @@ export const COMPACT_MAX_WIDTH = 1152;
 
 /** 좁은 창에서 오른쪽 칸이 자리를 쓴다. 대화로 돌아가려고 숨긴 변경 패널은 자리를 쓰지 않는다. */
 export const isCrowded = (state: UiState, compact: boolean): boolean => compact && (isDockOpen(state)
-  || (state.panel !== null && !(state.panel === "review" && state.view === "thread" && state.reviewLayout === "conversation")));
+  || (state.panel !== null && !(state.panel === "review" && state.reviewLayout === "conversation")));
 
 /** 사이드바는 오른쪽 칸에 자리를 내준다. 칸을 닫거나 창을 넓히면 돌아온다. */
 export const isSidebarShown = (state: UiState, compact: boolean): boolean =>

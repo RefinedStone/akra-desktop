@@ -12,7 +12,6 @@ import { Icon } from "../design/icons";
 import { MenuItem, PopMenu } from "../design/PopMenu";
 import { openAkraReference, usePendingReference } from "../session/akraReferences";
 import { isRemoteExecution } from "../session/akraExecution";
-import { useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
@@ -422,7 +421,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const returnTo = useReturnBase(tree);
   const view = useUiStore(state => state.view);
   const navigationRevision = useUiStore(state => state.navigationRevision);
-  const threadId = useDesktopStore(state => state.transcript?.threadId === state.openThreadId &&
+  const inThread = useUiStore(showsLocalConversation);
+  const threadId = useLocalStore()(state => state.transcript?.threadId === state.openThreadId &&
     !isRemoteExecution(state.transcript?.execution) && state.transcript?.cwd === cwd ? state.openThreadId : null);
   if (!cwd || !own) {
     return <p className="muted empty" role="status" data-testid="review-no-workspace">
@@ -442,7 +442,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const prUrl = progress?.pr?.url;
   const headOid = progress?.pr?.headOid;
   const conflicted = files?.some(file => isConflictStatus(file.status)) ?? false;
-  const canHandOff = view === "thread" && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
+  const canHandOff = inThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const goBack = (base: NonNullable<typeof returnTo>, from: string, oid: string) => {
     setBusy(true, "돌아가기");

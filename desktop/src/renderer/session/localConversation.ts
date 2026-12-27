@@ -9,7 +9,7 @@ export const hasLocalFiles = (sourceHost: string | null): boolean => sourceHost 
 export const showsClaude = ({ view, remoteHost }: Pick<UiState, "view" | "remoteHost">) => view === "remote" && remoteHost === CLAUDE_HOST;
 export const showsLocalConversation = (state: Pick<UiState, "view" | "remoteHost">): boolean => state.view === "thread" || showsClaude(state);
 
-const localStoreOf = (ui: Pick<UiState, "view" | "remoteHost">): DesktopStore => showsClaude(ui) ? remoteHostStore(CLAUDE_HOST) : useDesktopStore;
+export const localStoreOf = (ui: Pick<UiState, "view" | "remoteHost">): DesktopStore => showsClaude(ui) ? remoteHostStore(CLAUDE_HOST) : useDesktopStore;
 
 /** 화면에 있는 이 PC 의 대화가 사는 저장소이다. 대화가 화면에 없으면 마지막 Codex 대화의 저장소이다. */
 export function useLocalStore(): DesktopStore {

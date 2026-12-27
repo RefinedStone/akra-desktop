@@ -2167,7 +2167,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   conversation; adding text or diff feedback to the draft puts the two side by side and moves the focus to the composer.
   "PR 리뷰 댓글 넘기기" lists what is still to be answered: the open review threads with their replies, then what people
   wrote in reviews and in the PR conversation, newest first. It leaves out resolved threads and tells their number, and it
-  leaves out bot status posts. One button adds a chosen text to the draft (`desktop/src/main/githubHandoff.ts`).
+  leaves out bot status posts. One button adds a chosen text to the draft, and "코드에 남긴 의견 2개 모두 추가" adds all open threads at once.
+  The list stays open until every text is added (`desktop/src/main/githubHandoff.ts`). Both hand-offs and the wide changes panel of a narrow
+  window work in Codex conversations and in Claude conversations of this computer.
   For a normal `origin` tracking layout with the same fetch and push URL, the push dialog includes
   the last fetched destination SHA if known. Desktop checks that the reviewed source commit descends
   from that SHA and pushes the exact source OID with an explicit destination lease. A concurrent

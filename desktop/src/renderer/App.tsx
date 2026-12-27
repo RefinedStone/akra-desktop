@@ -552,8 +552,8 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
   // 목표는 대화를 읽으면서 본다. 다른 패널보다 좁게 시작하고 폭도 따로 둔다.
   const goal = useResizableWidth("goal", 400, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
   const [width, handle] = panel === "goal" ? goal : wide;
-  const thread = useUiStore(s => s.view === "thread");
-  const review = panel === "review" && thread;
+  const conversation = useUiStore(showsLocalConversation);
+  const review = panel === "review" && conversation;
   const layout = useUiStore(s => s.reviewLayout);
   const paused = review && layout === "conversation";
   const extension = panelForExtension(panel);
@@ -980,6 +980,7 @@ export function App() {
   }, [attachedWorkspace, kernelPhase]);
   const kernelMessage = useDesktopStore((state) => state.kernel.message);
   const reviewLayout = useUiStore(s => s.reviewLayout);
+  const inLocalConversation = useUiStore(showsLocalConversation);
   const terminalVisible = useUiStore(s => s.terminalOpen);
   const editingFeedback = useFeedbackOpen();
   const canExpandReview = !terminalVisible && !editingFeedback;
@@ -995,7 +996,7 @@ export function App() {
   const crowded = useUiStore((state) => isCrowded(state, compact));
   useEffect(() => { if (!crowded) useUiStore.setState({ sidebarKept: false }); }, [crowded]);
   const panelMaximized = useUiStore((state) => state.panelMaximized)
-    || (compact && panel === "review" && reviewLayout === "auto" && view === "thread" && canExpandReview);
+    || (compact && panel === "review" && reviewLayout === "auto" && inLocalConversation && canExpandReview);
   useEffect(() => {
     let current = true;
     const active = session.current;
