@@ -27,6 +27,10 @@ it("shows what a tool of an MCP server gets before the person allows it", () => 
   expect(ask({ ...kind, persist: "session", tool_title: "Create", connector_name: "Linear", tool_params: { team: "A" } }).tool)
     .toEqual({ name: "Linear · Create", session: true, params: [{ name: "team", value: "A" }] });
   expect(ask({ ...kind, persist: "always" }).tool).toMatchObject({ session: false, params: [] });
+  // 보일 목록이 깨졌으면 도구에 보낼 값을 그대로 보인다.
+  for (const display of [[{ name: "team" }], [{ name: "team", value: "A" }, { value: "x" }], "x"]) {
+    expect(ask({ ...kind, tool_params: { team: "A", size: null }, tool_params_display: display }).tool!.params).toEqual([{ name: "team", value: "A" }, { name: "size", value: "null" }]);
+  }
   // 다른 요청과 칸이 있는 양식은 그대로 양식으로 보인다.
   for (const other of [ask(null), ask({ codex_approval_kind: "tool_suggestion" }), ask(kind, { a: { type: "string" } })]) expect(other).toMatchObject({ kind: "elicitation", elicitation: { serverName: "linear" } });
   expect(["accept", "acceptForSession", "decline"].map((decision) => mcpToolResponse(decision as "accept"))).toEqual([

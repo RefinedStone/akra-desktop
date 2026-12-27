@@ -68,6 +68,7 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
       {approval.grantRoot && <li>이 세션 동안 쓰기: <code>{approval.grantRoot}</code></li>}
     </ul>}
     {approval.kind === "fileChange" && <ApprovalChanges threadId={approval.threadId} turnId={approval.turnId} itemId={approval.itemId} />}
+    {approval.tool && <p><code>{approval.tool.name}</code></p>}
     {approval.tool && (approval.tool.params.length === 0 ? <p>보낼 값 없이 부릅니다.</p> : <dl className="approval-params" data-testid="approval-params">
       {approval.tool.params.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
     </dl>)}
@@ -155,6 +156,7 @@ export function ApprovalPrompt({
                 {DECISION_KEY[decision] && <kbd>{DECISION_KEY[decision]}</kbd>}
               </button>
             ))}
+            {approval.tool?.session && <span className="muted">세션 동안 허용하면 보낼 값이 달라도 이 도구를 다시 묻지 않습니다.</span>}
           </div>}
         </div>
       ))}

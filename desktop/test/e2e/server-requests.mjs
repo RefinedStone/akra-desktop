@@ -174,6 +174,8 @@ const cases = [
       _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_params: { title: "주문 이력 조회가 느립니다", description: "첫 줄\n둘째 줄", labels: ["bug", "db"], priority: 2 } } },
     answer: async (card, page) => {
       const sent = await card.getByTestId("approval-params").innerText();
+      check("the card names the tool and says how far the session answer goes", await card.getByText("linear · create_issue", { exact: true }).count() === 1
+        && await card.getByText("보낼 값이 달라도 이 도구를 다시 묻지 않습니다", { exact: false }).count() === 1);
       check("the card shows every value that the tool gets", ["title", "주문 이력 조회가 느립니다", "첫 줄\n둘째 줄", '"bug"', "priority", "2"].every((text) => sent.includes(text)), sent);
       await page.mouse.move(700, 300);
       await page.getByTestId("thread-reason").filter({ hasText: "승인 필요 · linear · create_issue" }).waitFor({ timeout: 10_000 });
