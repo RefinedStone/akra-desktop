@@ -1394,6 +1394,11 @@
   background: var(--bg-sidebar);
 }
 
+/* 쓴 줄만큼 커진다. 가장 큰 높이는 `.composer textarea` 가 정한다. */
+.dot-chat .composer textarea {
+  field-sizing: content;
+}
+
 /* dot 대화의 스크롤 막대는 가늘게 둔다. 좁은 칸에서 굵은 막대가 말풍선보다 눈에 띄지 않게 한다. */
 .dot-chat .dot-messages,
 .dot-chat pre,

@@ -259,6 +259,8 @@ export async function startFakeGateway(
     dots?: unknown[];
     /** 원격 접속의 `akra/dots/messages` 답이다. 방 id 는 보지 않는다. */
     dotMessages?: unknown[];
+    /** 글이 있으면 `akra/dots/messages` 가 이 오류로 답한다. */
+    dotMessagesError?(): string | undefined;
     /** `akra/dots/send` 를 처리하기 전에 기다린다. 거절하면 오류로 답하고 방에 넣지 않는다. */
     beforeDotSend?(): Promise<void> | undefined;
   } & FakeChatOptions = {},
@@ -401,6 +403,11 @@ export async function startFakeGateway(
         return;
       }
       if (remote && hasId && options.dotMessages && message.method === "akra/dots/messages") {
+        const failure = options.dotMessagesError?.();
+        if (failure !== undefined) {
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: failure } }));
+          return;
+        }
         // dot 은 가장 새 내 글까지 읽었다고 답한다.
         const mine = (options.dotMessages as Array<{ fromDot?: boolean; createdAt?: string }>).filter((item) => item.fromDot === false);
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages, dotReadAt: mine.at(-1)?.createdAt ?? null } }));

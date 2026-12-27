@@ -33,6 +33,16 @@ export const REPLY_POLL_MS = 2_000;
 /** 답을 기다리는 가장 긴 시간이다. 지나면 멈추고, 사용자가 "새로 고침"으로 읽는다. 2026-11-14 실측한 답은 3~9초였다. */
 export const REPLY_WAIT_LIMIT_MS = 45_000;
 
+/** Gateway 가 읽는 최근 글의 수이다 (`cloud_dots.rs` 의 ROOM_MESSAGE_LIMIT). 이만큼 왔으면 앞의 글이 더 있을 수 있다. */
+export const ROOM_MESSAGE_LIMIT = 30;
+
+/** 보내기가 실패했을 때의 말이다. 서비스가 거절했거나 연결이 없었을 때만 보내지 않았다고 한다. 그 밖에는 접수됐는지 모른다. */
+export function sendFailure(reason: string): string {
+  return /\(HTTP 4\d\d\)|^Gateway 에 연결되어 있지 않습니다/.test(reason)
+    ? `보내지 못했습니다: ${reason}`
+    : `보냈는지 확인하지 못했습니다. 위의 대화에 글이 없으면 다시 보내세요: ${reason}`;
+}
+
 /** 말풍선 아래의 시각이다 (시:분). 읽을 수 없으면 빈 글자이다. */
 export function messageClock(createdAt: string): string {
   const time = new Date(createdAt);
