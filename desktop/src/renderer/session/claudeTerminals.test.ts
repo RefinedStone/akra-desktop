@@ -86,6 +86,34 @@ it("reads the words of the open conversation when its record changes", async () 
   useDesktopStore.setState({ openThreadId: null });
 });
 
+it("marks at the start what happened while the app was closed", async () => {
+  const closedAt = 1_000_000, long = 90_000;
+  const stored = new Map([["akra.desktop.terminals-read-at", String(closedAt)]]);
+  vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+  vi.setSystemTime(closedAt + 3_600_000);
+  const idle = (threadId: string, promptedAtMs: number, statusAtMs: number, recordedAtMs = statusAtMs) => ({ threadId, status: "idle", promptedAtMs, statusAtMs, recordedAtMs });
+  const akraTerminals = [
+    idle("ended", closedAt - 1_000, closedAt + long), idle("short", closedAt + 1_000, closedAt + 5_000), idle("old", closedAt - 2 * long, closedAt - 1_000),
+    // 닫은 메뉴는 턴이 아니다. 답한 대화와, 답한 뒤에 다시 긴 답이 온 대화이다.
+    idle("menu", closedAt - 2 * long, closedAt + long, closedAt - 1_000), idle("answered", closedAt + 1_000, closedAt + 5_000), idle("again", closedAt + 1_000, closedAt + 1_000 + long),
+    { ...idle("busy", closedAt + 1_000, closedAt + 1_000), status: "busy" }];
+  const start = async (unread: string[]) => {
+    useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: ["mine", ...unread], receiptUnreadIds: unread });
+    const tell = vi.fn();
+    const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
+    await vi.advanceTimersByTimeAsync(10_000);
+    stop();
+    expect(tell).not.toHaveBeenCalled();
+    return useDesktopStore.getState().unreadThreadIds;
+  };
+  expect(await start(["answered", "again", "busy", "old"])).toEqual(["mine", "again", "old", "ended"]);
+  // 읽은 때를 적었으므로 곧 다시 켜면 같은 답을 두 번 표시하지 않는다.
+  expect(await start([])).toEqual(["mine"]);
+  stored.clear();
+  expect(await start([])).toEqual(["mine"]);
+  vi.unstubAllGlobals();
+});
+
 it("tells the app about a long turn that ended and has no answer", async () => {
   useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: [], receiptUnreadIds: [] });
   let status = "busy", promptedAtMs = 1, open = true;
