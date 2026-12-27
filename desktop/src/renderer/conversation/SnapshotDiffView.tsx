@@ -160,7 +160,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
   if (selection && (selection.snapshotId !== snapshot.snapshotId || selection.source !== snapshot.source ||
     selection.path !== snapshot.path)) {
-    return <p role="status">고른 뒤에 파일이 바뀌었습니다. 파일을 접었다가 다시 펴세요.</p>;
+    return <p role="status">고른 뒤에 파일이나 비교하는 커밋이 바뀌었습니다. 파일을 접었다가 다시 펴세요.</p>;
   }
   // 줄을 그대로 그리는 아주 큰 파일에는 줄 밑의 칸이 없다.
   const isDrawn = (lineSide: GitDiffSide, line: number) => selectablePatch(file) !== null

@@ -66,6 +66,7 @@ try {
   const context = view.getByTestId("snapshot-context");
   await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
   const identity = await context.getAttribute("data-snapshot");
+  assert.match(identity ?? "", /^[a-f0-9]{64}$/);
   const header = page.getByTestId("gateway-info");
   const more = page.getByTestId("tools-more");
   const menu = page.getByRole("dialog", { name: "도구", exact: true });

@@ -50,7 +50,7 @@ function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean 
       {lines.length > INITIAL_LINE_LIMIT && <div className="review-toolbar">
         <button type="button" className="diff-more" disabled={offset === 0}
           onClick={() => setOffset((value) => Math.max(0, value - INITIAL_LINE_LIMIT))}>앞의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
-        <span>{offset + 1}–{offset + shown.length}/{lines.length}번째 줄 · 문법 색 없음</span>
+        <span>보이는 {lines.length.toLocaleString()}줄 가운데 {(offset + 1).toLocaleString()}–{(offset + shown.length).toLocaleString()} · 문법 색 없음</span>
         <button type="button" className="diff-more" disabled={offset + shown.length >= lines.length}
           onClick={() => setOffset((value) => value + INITIAL_LINE_LIMIT)}>뒤의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
       </div>}

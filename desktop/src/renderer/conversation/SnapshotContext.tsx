@@ -70,7 +70,7 @@ export function SnapshotContext({ cwd, snapshot, selection, git, whitespace, rev
     {error && <p role="alert">{error}</p>}
     {info?.status === "complete" && info.lineCount > 0 && state === null && !error && <p>앞뒤 줄을 읽는 중…</p>}
     {state?.status === "available" && <>
-      {!state.current && <p role="status">고른 뒤에 파일이 바뀌었습니다. 고를 때의 코드입니다.</p>}
+      {!state.current && <p role="status">고른 뒤에 파일이나 비교하는 커밋이 바뀌었습니다. 고를 때의 코드입니다.</p>}
       <pre>{lines.map((text, index) => {
         const line = state.startLine + index;
         return <div key={line} data-context-line={line} data-selected={line >= selection.startLine && line <= selection.endLine}>

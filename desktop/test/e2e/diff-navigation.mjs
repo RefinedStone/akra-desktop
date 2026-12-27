@@ -201,7 +201,7 @@ try {
   console.log("STEP screenshots");
   await writeFile(join(root, "context.ts"), content(context, true).replace("WORKTREE_40", "LATER_FILE"));
   await snippet.getByRole("button", { name: "앞뒤 10줄 더 보기" }).click();
-  await snippet.getByRole("status").filter({ hasText: "고른 뒤에 파일이 바뀌었습니다" }).waitFor();
+  await snippet.getByRole("status").filter({ hasText: "고른 뒤에 파일이나 비교하는 커밋이 바뀌었습니다" }).waitFor();
   assert.ok((await snippet.locator('[data-context-line="40"] code').textContent()).includes("INDEX_ONLY"));
   await page.getByRole("button", { name: "나란히 보기", exact: true }).click();
   // Switching comparison removes the old selection and its in-flight context.
