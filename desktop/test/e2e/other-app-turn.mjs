@@ -98,7 +98,7 @@ try {
   const images = page.getByTestId("attachments").locator("li");
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL;
-    FileReader.prototype.readAsDataURL = function (file) { setTimeout(() => read.call(this, file), 1500); };
+    FileReader.prototype.readAsDataURL = function (file) { setTimeout(() => read.call(this, file), 6000); };
     const data = new DataTransfer();
     data.items.add(new File([new Uint8Array(64)], "shot.png", { type: "image/png" }));
     document.querySelector("[data-testid=composer-input]").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
