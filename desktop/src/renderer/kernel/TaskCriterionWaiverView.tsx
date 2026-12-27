@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { setDraft, useUiStore } from "../session/uiStore";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import type { PlanningCriterionEvidenceState, PlanningState, TaskEvidenceTaskState } from "./protocol";
 import { verificationTarget, verificationTargetKey } from "./taskVerificationActions";
@@ -10,11 +11,12 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
   snapshot: NonNullable<PlanningState["task_evidence"]>;
   freshness: PlanningEvidenceFreshness;
 } & TaskCriterionWaiverActions) {
-  const [reason, setReason] = useState("");
+  const target = verificationTarget(task, entry.criterion.id);
+  const draftKey = "waiver:" + verificationTargetKey(target);
+  const reason = useUiStore((state) => state.drafts[draftKey]) ?? "";
   const [notice, setNotice] = useState<string | null>(null);
   // 지금 기준이 이미 면제되었으면 더 할 일이 없다. 면제의 기록은 위의 줄에 있다.
   if (!onWaiveCriterion || (entry.state === "waived" && freshness === "current" && !task.unavailable)) return null;
-  const target = verificationTarget(task, entry.criterion.id);
   const request = waiverRequests?.[verificationTargetKey(target)];
   const blocked = waiverBlockReason(snapshot, freshness, target);
   const confirming = request?.status === "confirming";
@@ -27,7 +29,7 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
       <p className="muted">확인하지 않고 넘어갑니다. 작업자의 보고와 Akra 의 확인 결과는 그대로 남습니다.</p>
       <label>면제 사유
         <textarea data-testid="task-waiver-reason" value={reason} disabled={disabled || unknown} rows={3}
-          onChange={(event) => { setReason(event.target.value); setNotice(null); }} />
+          onChange={(event) => { setDraft(draftKey, event.target.value); setNotice(null); }} />
       </label>
       <p className={tooLong ? "warning" : "muted"}>{tooLong ? "사유가 너무 깁니다. 최대 4,096바이트입니다." : "저장한 뒤에는 이 화면에서 사유의 원문을 볼 수 없습니다."}</p>
       <button type="button" className="button" data-testid="task-waiver-confirm" disabled={disabled || (!unknown && !waiverReasonValid(reason))}
@@ -35,7 +37,7 @@ export function TaskCriterionWaiverView({ task, entry, snapshot, freshness, waiv
           setNotice(null);
           void onWaiveCriterion(target, reason).then((outcome) => {
             if (outcome === "cancelled") setNotice("면제를 취소했습니다. 완료 기준은 바뀌지 않았습니다.");
-            if (outcome === "accepted") setReason("");
+            if (outcome === "accepted") setDraft(draftKey, "");
           });
         }}>
         {confirming ? "시스템 확인 중…" : unknown ? "같은 면제 요청 확인" : "면제하기…"}

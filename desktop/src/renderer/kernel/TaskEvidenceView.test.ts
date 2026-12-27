@@ -1,11 +1,13 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { taskEvidenceFixture } from "../../../test/fixtures/taskEvidence";
 import type { PlanningEvidenceFreshness } from "./kernelConnection";
 import { TaskEvidenceView } from "./TaskEvidenceView";
 import { isTaskEvidenceState } from "./taskEvidenceValidation";
+
+vi.mock("../session/uiStore", () => ({ setDraft: vi.fn(), useUiStore: (select: (state: object) => unknown) => select({ drafts: {} }) }));
 
 const fixture = () => structuredClone(taskEvidenceFixture());
 
