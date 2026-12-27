@@ -149,7 +149,8 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
   const text = turn ? answerText(turn.items) : "";
   const running = turn?.status === "inProgress";
   return <>
-    {running && <p className="step-note">아직 일하는 중입니다.{text && " 지금까지의 마지막 글입니다."}</p>}
+    {/* 같은 하위 작업의 줄이 여러 개이면 앞의 줄도 가장 새 글을 보인다. 그때의 답으로 읽지 않게 말한다. */}
+    {(running || text) && <p className="step-note">{running ? `아직 일하는 중입니다.${text && " 지금까지의 마지막 글입니다."}` : "이 하위 작업이 가장 나중에 쓴 글입니다."}</p>}
     {turn?.error && <p className="step-error">{turn.error.message}</p>}
     {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">하위 작업이 답을 남기지 않았습니다.</p>}
     {running && again}

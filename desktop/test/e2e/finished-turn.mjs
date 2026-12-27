@@ -80,6 +80,7 @@ try {
   await page.getByText("하위 작업의 답을 읽지 못했습니다: history is busy").waitFor();
   await helper("explorer · 끝남").getByTestId("agent-answer-again").click();
   await helper("explorer · 끝남").getByTestId("agent-answer").getByText("부르는 곳은 두 곳입니다").waitFor();
+  await helper("explorer · 끝남").getByText("이 하위 작업이 가장 나중에 쓴 글입니다.").waitFor();
   assert.deepEqual(agentReads[1], { threadId: "explorer", limit: 1, sortDirection: "desc", itemsView: "summary" });
   await helper("writer · 시작함").getByRole("button").click();
   await helper("writer · 시작함").getByText("아직 일하는 중입니다. 지금까지의 마지막 글입니다.").waitFor();
@@ -87,8 +88,14 @@ try {
   await helper("silent · 끝남").getByRole("button").click();
   await helper("silent · 끝남").getByText("하위 작업이 답을 남기지 않았습니다.").waitFor();
   assert.equal(await helper("하위 작업의 답").first().getByRole("button").first().isDisabled(), true, "a wait has nothing to open");
-  await steps.locator(".activity-summary").click();
-  await helper("explorer · 끝남").waitFor({ state: "detached" });
+  // 자세히 보기는 모든 줄을 펴지만, 하위 작업에는 사람이 펼 때만 묻는다.
+  const reads = agentReads.length;
+  await page.evaluate(() => window.akra.settings.set({ conversationDetail: "detailed" }));
+  await steps.getByText("output of marked-run-19").waitFor();
+  await helper("explorer · 끝남").waitFor();
+  assert.equal(agentReads.length, reads);
+  await page.evaluate(() => window.akra.settings.set({ conversationDetail: "normal" }));
+  await steps.getByText("output of marked-run-19").waitFor({ state: "detached" });
   await fold.click();
   await page.getByText("marked 단계 0 을 살핍니다").waitFor({ state: "detached" });
   // 접힌 과정 안의 브라우저 작업도 보이는 제목으로 찾는다.
