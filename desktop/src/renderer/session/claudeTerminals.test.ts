@@ -51,6 +51,32 @@ it("reads the list again when a new conversation starts and when a turn ends, an
   expect((await say(["known", "busy", 8]))[0]).toBeNull();
 });
 
+it("waits for the person when only a background command is left for a quarter of an hour", async () => {
+  const minute = 60_000, start = Date.now();
+  useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: [], receiptUnreadIds: [] });
+  let terminals: object[] = [];
+  const tell = vi.fn(), reloadThreads = vi.fn(async () => undefined);
+  const stop = watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: terminals }), readNewTurns: async () => undefined, reloadThreads }), tell);
+  /** 앞의 것은 3분, 뒤의 것은 5초 걸린 턴이다. */
+  const both = (status: string, at: number) => { terminals = [["long", 3 * minute], ["short", 5_000]].map(([threadId, took]) => ({ threadId, status, statusAtMs: at, promptedAtMs: at - Number(took) })); };
+  both("busy", start);
+  await vi.advanceTimersByTimeAsync(2 * minute);
+  const answered = start + 2 * minute;
+  both("shell", answered);
+  await vi.advanceTimersByTimeAsync(14 * minute);
+  // 대개 명령이 끝나면 이어서 일한다. 목록의 요약은 답이 온 때에 다시 읽는다.
+  expect([useDesktopStore.getState().terminals, tell.mock.calls, reloadThreads.mock.calls.length]).toEqual([{ long: "running", short: "running" }, [], 1]);
+  await vi.advanceTimersByTimeAsync(3 * minute);
+  expect(useDesktopStore.getState().terminals).toEqual({ long: "shell", short: "shell" });
+  expect([tell.mock.calls, useDesktopStore.getState().unreadThreadIds]).toEqual([[["long", "finished"]], ["long"]]);
+  // 명령만 끝났다. 같은 답을 두 번 알리지 않는다.
+  both("idle", Date.now());
+  await vi.advanceTimersByTimeAsync(3 * minute);
+  expect(tell).toHaveBeenCalledTimes(1);
+  stop();
+  useDesktopStore.setState({ unreadThreadIds: [], receiptUnreadIds: [] });
+});
+
 it("drops an answer that comes after the stop", async () => {
   useDesktopStore.setState({ terminals: {} });
   let answer!: (value: unknown) => void;

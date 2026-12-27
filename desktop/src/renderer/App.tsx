@@ -216,6 +216,7 @@ const TERMINAL_NOTE: Record<TerminalState, string> = {
   running: "터미널의 Claude Code 가 이 대화에서 일하고 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
   approval: "터미널의 Claude Code 가 승인을 기다립니다. 그 터미널에서 답하세요.",
   question: "터미널의 Claude Code 가 답을 기다립니다. 그 터미널에서 답하세요.",
+  shell: "이 대화의 터미널에서 백그라운드 명령이 돌고 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요. 그 명령도 끝납니다.",
   open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
 };
 
@@ -240,7 +241,7 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
   return <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}
     {" "}<span className="note-actions">
       {conversationTerminals.has(threadId) && <button type="button" className="button" onClick={() => conversationTerminals.get(threadId)?.show()} data-testid="claude-terminal-show">터미널 보기</button>}
-      {(terminal === "open" || terminal === "running") && draft.trim() && <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button>}
+      {terminal !== "approval" && terminal !== "question" && draft.trim() && <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button>}
     </span>
   </p>;
 }

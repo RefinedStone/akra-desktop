@@ -2,8 +2,11 @@
 import type { DesktopSession } from "./desktopSession";
 import type { DesktopState, DesktopStore } from "./desktopStore";
 
-/** `open` 은 열려 있지만 하는 일이 없는 것이다. 다른 값은 스레드의 표시와 같은 이름이다. */
-export type TerminalState = "approval" | "question" | "running" | "open";
+/** `open` 은 열려 있지만 하는 일이 없는 것이고, `shell` 은 답을 마친 지 오래고 백그라운드 명령만 도는 것이다. 다른 값은 스레드의 표시와 같은 이름이다. */
+export type TerminalState = "approval" | "question" | "running" | "shell" | "open";
+
+/** 턴이 돈다. 사람의 답을 기다리는 턴도 그렇다. */
+export const turnRuns = (state: TerminalState | undefined): state is Exclude<TerminalState, "shell" | "open"> => state !== undefined && state !== "open" && state !== "shell";
 
 /** 열린 대화의 상태이다. 터미널에 열려 있지 않으면 없다. */
 export const terminalOfOpenThread = (state: Pick<DesktopState, "openThreadId" | "terminals">): TerminalState | undefined => state.openThreadId ? state.terminals?.[state.openThreadId] : undefined;
@@ -25,9 +28,16 @@ export function keepReading(read: () => Promise<unknown>): () => void {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
+/**
+ * 답을 마치고 백그라운드 명령만 남은 Claude 는 대개 그 명령이 끝나면 이어서 일한다. 그래서 이만큼은 일하는 것으로 본다. 더 오래 도는 것은 개발 서버처럼
+ * 끝나지 않는 명령이거나 사람을 기다리는 것이다 (기록에서 잰 값: 15분을 넘긴 때에는 사람이 먼저 온 일이 더 많다).
+ */
+const SHELL_MS = 15 * 60_000;
+
 /** Claude Code 2.1.358 이 적는 값이다. `shell` 은 백그라운드 명령만 도는 때이다. 사용자가 연 메뉴(`dialog open`)는 사용자를 기다리는 일이 아니다. */
-function terminalState(status: unknown, waitingFor: unknown): TerminalState {
-  if (status === "busy" || status === "shell") return "running";
+function terminalState({ status, waitingFor, statusAtMs }: Omit<Terminal, "threadId">): TerminalState {
+  if (status === "busy") return "running";
+  if (status === "shell") return Date.now() - Number(statusAtMs) >= SHELL_MS ? "shell" : "running";
   if (status !== "waiting") return "open";
   if (waitingFor === "permission prompt" || waitingFor === "sandbox request" || waitingFor === "worker request") return "approval";
   return waitingFor === "input needed" || waitingFor === "goal proposal" ? "question" : "open";
@@ -42,7 +52,7 @@ function terminalsIn(response: unknown): Terminal[] {
 }
 
 export function terminalStates(response: unknown): Record<string, TerminalState> {
-  return Object.fromEntries(terminalsIn(response).map((entry) => [entry.threadId, terminalState(entry.status, entry.waitingFor)]));
+  return Object.fromEntries(terminalsIn(response).map((entry) => [entry.threadId, terminalState(entry)]));
 }
 
 /** 입력칸이 글을 받는다. 물음이나 메뉴가 떠 있으면 글이 그 답이 되고, 막 시작한 터미널(상태가 없다)은 폴더를 믿는지 묻고 있을 수 있다. */
@@ -63,17 +73,20 @@ export function terminalWaits(): (terminals: readonly Terminal[], at: number) =>
   const seen = new Map<string, { state: TerminalState; statusAtMs: unknown; since: number; turnStart: number | null; told: boolean }>();
   return (terminals, at) => {
     for (const id of seen.keys()) if (!terminals.some(({ threadId }) => threadId === id)) seen.delete(id);
-    return terminals.flatMap(({ threadId: id, status, waitingFor, statusAtMs }) => {
-      const state = terminalState(status, waitingFor);
+    return terminals.flatMap((terminal) => {
+      const { threadId: id, statusAtMs, promptedAtMs } = terminal;
+      const state = terminalState(terminal);
       const last = seen.get(id);
       // 쉬는 채로 때만 바뀌었으면 두 번 읽는 사이에 짧은 턴이 있었다. 앞의 긴 턴에는 이미 답했다.
-      const turnStart = last && last.state !== "open" ? last.turnStart : state === "open" ? null : at;
+      const turnStart = turnRuns(last?.state) ? last!.turnStart : turnRuns(state) ? at : null;
       const current = last?.state === state && last.statusAtMs === statusAtMs ? last : { state, statusAtMs, since: at, turnStart, told: false };
       seen.set(id, current);
       if (current.told || state === "running" || at - current.since < WAIT_MS) return [];
-      if (state === "open" && (current.turnStart === null || current.since - current.turnStart < LONG_TURN_MS)) return [];
+      // 명령만 남은 때의 길이는 턴의 길이가 아니다. 그때에는 상태가 바뀐 때에 턴이 끝났다.
+      const worked = state === "shell" ? Number(statusAtMs) - Number(promptedAtMs) : current.since - (current.turnStart ?? 0);
+      if (!turnRuns(state) && (current.turnStart === null || worked < LONG_TURN_MS)) return [];
       current.told = true;
-      return [[id, state === "open" ? "finished" : state] satisfies [string, TerminalWait]];
+      return [[id, turnRuns(state) ? state : "finished"] satisfies [string, TerminalWait]];
     });
   };
 }
@@ -94,11 +107,13 @@ function lastSeen(): Seen | null {
  * Akra 가 꺼져 있던 동안의 일이다. 사람이 마지막 글을 보내고 1분 넘게 지나서 끝난 답은 기다린다(`left`): 백그라운드 작업이 시작한 짧은 턴의
  * 답도 그렇다. 사람은 그 답이 올 줄 몰랐다. 사람이 글을 보냈으면 앞의 답을 이미 보았다(`present`).
  * 메뉴를 닫으면 상태의 때만 바뀌고, 요약은 턴이 끝난 뒤에 기록만 바꾼다. 둘 다 바뀌어야 턴이 있었던 것이고, 이른 것을 턴의 끝으로 본다.
+ * shortcut: 그 사이에 요약도 오고 메뉴도 여닫았으면 읽은 답이 한 번 더 표시된다. 거슬리면 host 가 파일의 때 대신 마지막 답의 때를 주게 한다.
  * shortcut: 끝난 것을 본 뒤 1분이 되기 전에 Akra 를 끄면 그 답은 표시하지 않는다. 자주 놓치면 표시를 마친 때만 적는다.
  */
-function whileAway({ status, statusAtMs, recordedAtMs, promptedAtMs }: Terminal, [prompted, changed, recorded]: Seen[string]): "left" | "present" | null {
+function whileAway(terminal: Terminal, [prompted, changed, recorded]: Seen[string]): "left" | "present" | null {
+  const { status, statusAtMs, recordedAtMs, promptedAtMs } = terminal;
   const worked = Number(statusAtMs) > changed && Number(recordedAtMs) > recorded;
-  if (status === "idle" && worked && Math.min(Number(statusAtMs), Number(recordedAtMs)) - Number(promptedAtMs) >= LONG_TURN_MS) return "left";
+  if ((status === "idle" || terminalState(terminal) === "shell") && worked && Math.min(Number(statusAtMs), Number(recordedAtMs)) - Number(promptedAtMs) >= LONG_TURN_MS) return "left";
   return Number(promptedAtMs) > prompted ? "present" : null;
 }
 
@@ -150,7 +165,8 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
       try { localStorage.setItem(SEEN_KEY, written); } catch { /* 다음에 켤 때 그동안의 일을 모른다. */ }
     }
     for (const [id, wait] of waiting) tell(id, wait);
-    const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
+    const working = new Set(terminals.filter(({ threadId, status }) => status !== "shell" && turnRuns(now[threadId])).map(({ threadId }) => threadId));
+    const ended = Object.keys(known).some((id) => said[id] !== known[id] && !working.has(id));
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));
     const started = terminals.filter((entry) => typeof entry.recordedAtMs === "number").map((entry) => entry.threadId).filter((id) => !listed.has(id) && !asked.has(id));
     started.forEach((id) => asked.add(id));
