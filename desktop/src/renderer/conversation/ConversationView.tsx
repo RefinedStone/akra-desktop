@@ -34,8 +34,8 @@ import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
 import { TurnChanges } from "./TurnChanges";
 import { TurnCommits } from "./TurnCommits";
-import { findNeedle, findTurns, shownAnswer } from "./find";
-import { findRanges, showSideways } from "./findRanges";
+import { findNeedle, findTurns, findWork, oneLine, shownAnswer, stepText } from "./find";
+import { findRanges, showInside } from "./findRanges";
 import { ItemView } from "./ItemView";
 import { SeenPictures } from "./SeenPictures";
 import { Slot } from "../slots";
@@ -80,6 +80,18 @@ function CommandOutput({ text, atEnd }: { text: string; atEnd: boolean }) {
   }}>{text}</pre>;
 }
 
+/** 대화 안에서 찾는 글이다 (소문자). 접힌 과정에 그 글이 있으면 편다. */
+const FindNeedleContext = createContext("");
+/** 작업 단계에서도 찾을 때만 있다. */
+const FindWorkContext = createContext("");
+/** 찾기를 닫아도 마지막에 찾은 것을 준다. 찾아서 편 것이 저절로 접히면 보던 글이 사라진다. 사람이 접으면 `forget` 을 부른다. */
+function useLastFound<T>(needle: string, found: T): [T, forget: () => void] {
+  const last = useRef(found);
+  const [, redraw] = useState({});
+  if (needle !== "") last.current = found;
+  return [last.current, () => { last.current = found; redraw({}); }];
+}
+
 /** 보존된 실행 출력과 오류를 보여 준다. */
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean; onTouch(id: string): void }) {
   const status = stepStatus(step, turnStatus);
@@ -97,17 +109,22 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const pages = webResults(step);
   const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
   const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || browserPage || pages.length > 0);
-  const expanded = hasDetail && open;
+  const needle = useContext(FindWorkContext);
+  const found = needle !== "" && stepText(step).includes(needle);
+  // 한 줄에 없고 펼친 명령에만 있으면 펼친다.
+  const [inside, forgetInside] = useLastFound(needle, found && !oneLine(stepSummary(step)).toLowerCase().includes(needle));
+  const expanded = hasDetail && (open || inside);
   const requestArgumentsVisible = revealedRequest === step;
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step && step.type !== "sleep" ? step.durationMs : null;
   return (
-    <li className={`step step-${status}`} data-testid={stepTestId(step)} data-status={status} onFocus={() => onTouch(step.id)}>
+    <li className={`step step-${status}${found ? " step-found" : ""}`} data-testid={stepTestId(step)} data-status={status} onFocus={() => onTouch(step.id)}>
       <button type="button" className="step-line" onClick={() => {
+        forgetInside();
         setOpen(!expanded);
         setRevealedRequest(null);
         onTouch(step.id);
-      }} disabled={!hasDetail} aria-expanded={expanded}>
+      }} disabled={!hasDetail || (found && inside)} aria-expanded={expanded}>
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{stepSummary(step)}</code>
@@ -162,7 +179,7 @@ const RECENT_STEPS = 3;
 
 /**
  * 이어진 단계이다. 머리 줄을 누르거나 자세히 보기이면 모두 보인다.
- * 아니면 실행 중이거나 실패한 단계, 사람이 누르거나 포커스를 둔 단계, 그리고 지금 일하는 묶음(`current`)의 최근 단계만 보인다.
+ * 아니면 실행 중이거나 실패한 단계, 사람이 누르거나 포커스를 두거나 찾은 단계, 그리고 지금 일하는 묶음(`current`)의 최근 단계만 보인다.
  * 실행 중인 것만 보고 여닫으면 안 된다. 명령은 1초도 안 걸리고 그 사이는 몇 초라서 묶음이 깜빡인다.
  */
 function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatus: TurnStatus; current: boolean }) {
@@ -172,12 +189,15 @@ function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatu
   const [override, setOverride] = useState<{detailed: boolean; open: boolean} | null>(null);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const touch = useCallback((id: string) => setTouched((ids) => ids.has(id) ? ids : new Set(ids).add(id)), []);
+  const needle = useContext(FindWorkContext);
+  const [found, forgetFound] = useLastFound(needle, needle === "" ? [] : steps.filter((step) => stepText(step).includes(needle)));
   const all = override?.detailed === detailed ? override.open : detailed;
-  const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || (current && index >= steps.length - RECENT_STEPS));
+  const shown = all ? steps : steps.filter((step, index) => statuses[index] === "running" || statuses[index] === "failed" || touched.has(step.id) || found.includes(step) || (current && index >= steps.length - RECENT_STEPS));
   return (
     <div className="activity" data-testid="item-activity">
       <SeenPictures steps={steps}>
         <button type="button" className="activity-summary" onClick={() => {
+          forgetFound();
           setOverride({detailed, open: !all});
           setTouched(new Set());
         }} aria-expanded={all}>
@@ -362,8 +382,6 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
   }
 }, sameBlock);
 
-/** 대화 안에서 찾는 글이다 (소문자). 접힌 과정에 그 글이 있으면 편다. */
-const FindNeedleContext = createContext("");
 /** 맨 아래를 보고 있는지이다. */
 const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
 
@@ -371,7 +389,10 @@ const FollowBottomContext = createContext<{ readonly current: boolean }>({ curre
 function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnStatus: TurnStatus; fold: boolean; children: ReactNode }) {
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
   const needle = useContext(FindNeedleContext);
-  const found = needle !== "" && block.blocks.some((each) => each.type === "agent" && shownAnswer(each.text).includes(needle));
+  const workNeedle = useContext(FindWorkContext);
+  const found = needle !== "" && block.blocks.some((each) => (each.type === "agent" && shownAnswer(each.text).includes(needle))
+    || (workNeedle !== "" && each.type === "activity" && each.steps.some((step) => stepText(step).includes(workNeedle))));
+  const [opened, forgetOpened] = useLastFound(needle, found);
   const [chosen, setChosen] = useState<{ detailed: boolean; open: boolean } | null>(null);
   // 위의 글을 읽는 중에 턴이 끝나면 편 채로 둔다. 읽던 글이 사라지면 안 된다.
   const followBottom = useContext(FollowBottomContext);
@@ -380,14 +401,14 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
     setWatched(false);
     if (!followBottom.current) setChosen({ detailed, open: true });
   }
-  const open = !fold || found || (chosen?.detailed === detailed ? chosen.open : detailed);
+  const open = !fold || opened || (chosen?.detailed === detailed ? chosen.open : detailed);
   const steps = useMemo(() => block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : [])), [block]);
   const failed = steps.filter((step) => stepStatus(step, turnStatus) === "failed").length;
   return (
     <div className={fold ? "turn-work" : "turn-work turn-work-flat"}>
       {fold && (
         <SeenPictures steps={steps}>
-          <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => setChosen({ detailed, open: !open })} data-testid="turn-work">
+          <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => { forgetOpened(); setChosen({ detailed, open: !open }); }} data-testid="turn-work">
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
             <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
           </button>
@@ -528,6 +549,9 @@ const Turn = memo(function Turn({ turn, onDraft, onEditQuestion }: { turn: TurnV
 const OLDER_READ_DISTANCE_PX = 400;
 const FIND_ALL = "akra-find";
 const FIND_CURRENT = "akra-find-current";
+/** 찾은 글에 표시하는 곳이다. 단계의 것은 find.ts 의 `stepText` 와 같은 글이다. 출력은 없다. */
+const MESSAGES = ".user-message, .agent-message";
+const STEPS = ".step-line > code, .step > .step-command, .step > .step-request, .step > [data-testid=step-code]";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
 const REVEAL_FRAMES = 30;
 
@@ -767,7 +791,15 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const [foundTurnId, setFoundTurnId] = useState<string | null>(null);
   /** 명령 창에서 온 글이면 처음이 아니라 가장 최근의 자리로 간다. */
   const seekLatest = useRef(false);
-  const matches = useMemo(() => (findOpen ? findTurns(turns, query) : []), [findOpen, turns, query]);
+  /** 작업 단계에서도 찾는다. 흔한 낱말은 명령에도 많아서, 사람이 켤 때만 찾는다. */
+  const [findInWork, setFindInWork] = useState(false);
+  const findInWorkRef = useRef(findInWork);
+  findInWorkRef.current = findInWork;
+  const work = useMemo(() => (findOpen ? findWork(turns, query) : []), [findOpen, turns, query]);
+  const matches = useMemo(() => {
+    const found = findOpen ? findTurns(turns, query) : [];
+    return findInWork ? [...new Set([...found, ...work])].sort((a, b) => a - b) : found;
+  }, [findOpen, turns, query, findInWork, work]);
   const matchCount = useRef(0);
   matchCount.current = matches.length;
   const matchAt = Math.max(0, matches.findIndex((index) => turns[index]?.id === foundTurnId));
@@ -821,7 +853,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   };
   /** 지금 자리의 표시가 화면 밖이면 가운데로 옮긴다. 문단은 화면보다 길 수 있으므로 문단이 아니라 글자를 본다. */
   const revealMatch = () => reveal(() => {
-    if (foundRange.current && scrollRef.current) showSideways(foundRange.current, scrollRef.current);
+    if (foundRange.current && scrollRef.current) showInside(foundRange.current, scrollRef.current);
     return foundRange.current?.getBoundingClientRect();
   },
     (rect, view) => (rect.top < view.top || rect.bottom > view.bottom ? rect.top - view.top - view.height / 2 : 0));
@@ -915,7 +947,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     seekLatest.current = false;
     if (latest && matchCount.current === 0) void findInOlderRef.current();
     else goToMatchRef.current(latest ? matchCount.current - 1 : 0);
-  }, [findOpen, query]);
+  }, [findOpen, query, findInWork]);
 
   // 그릴 때마다 표시를 다시 만든다: 스크롤하면 그려진 턴이 바뀐다. 찾기 막대가 열려 있을 때만 일한다.
   useLayoutEffect(() => {
@@ -931,7 +963,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     const others: Range[] = [];
     const current: Range[] = [];
     for (const row of root.querySelectorAll<HTMLElement>(".turn-row")) {
-      (Number(row.dataset.index) === currentTurn ? current : others).push(...findRanges(row.querySelectorAll(".user-message, .agent-message"), needle));
+      (Number(row.dataset.index) === currentTurn ? current : others).push(...findRanges(row.querySelectorAll(findInWork ? `${MESSAGES}, ${STEPS}` : MESSAGES), needle));
     }
     const found = current.at(Math.min(hit, current.length - 1));
     foundRange.current = found ?? null;
@@ -993,7 +1025,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         // 찾는 글만 바꾸었거나, 스레드가 바뀌었거나, 더 읽지 못했으면 그만둔다.
         if (!needle || needle !== olderNeedle.current || after?.threadId !== before.threadId || after.olderTurnsCursor === cursor) return;
         // 앞에 붙은 턴만 센다. 읽는 동안 온 새 답은 이전 턴이 아니다.
-        const added = findTurns(after.turns.slice(0, after.turns.findIndex((turn) => turn.id === before.turns[0]?.id)), needle).length;
+        const older = after.turns.slice(0, after.turns.findIndex((turn) => turn.id === before.turns[0]?.id));
+        const added = new Set([...findTurns(older, needle), ...(findInWorkRef.current ? findWork(older, needle) : [])]).size;
         if (added > 0) {
           // 새로 찾은 것 가운데 보던 자리에 가장 가까운 턴으로 간다.
           requestAnimationFrame(() => goToMatchRef.current(added - 1));
@@ -1077,15 +1110,25 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                if (matches.length === 0) void findInOlder();
+                if (matches.length === 0 && work.length > 0 && !unreadOlder) setFindInWork(true);
+                else if (matches.length === 0) void findInOlder();
                 else goToHit(event.shiftKey ? -1 : 1);
               }
             }}
             data-testid="find-input"
           />
           <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? `이 턴에 ${hits}개가 있습니다` : undefined}>
-            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}${hits > 1 ? ` · ${hitAt + 1}/${hits}` : ""}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? "없음" : ""}
+            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}${hits > 1 ? ` · ${hitAt + 1}/${hits}` : ""}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? (work.length > 0 ? "답에 없음" : "없음") : ""}
           </span>
+          {(work.length > 0 || (findInWork && query.trim())) && (
+            <button type="button" className="ghost" aria-pressed={findInWork} title="명령, 바꾼 파일, 도구 이름에서도 찾습니다. 출력에서는 찾지 않습니다." data-testid="find-work"
+              onClick={(event) => {
+                event.currentTarget.parentElement?.querySelector("input")?.focus();
+                setFindInWork(!findInWork);
+              }}>
+              작업 과정 {work.length}턴
+            </button>
+          )}
           {unreadOlder && (
             <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder} data-testid="find-older"
               onClick={(event) => {
@@ -1156,6 +1199,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           )}
           {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
           <FindNeedleContext.Provider value={findOpen ? findNeedle(query) : ""}>
+          <FindWorkContext.Provider value={findOpen && findInWork ? findNeedle(query) : ""}>
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
           <AnswerFilesContext.Provider value={localFiles}>
@@ -1173,6 +1217,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           </AnswerFilesContext.Provider>
           </AgentAnswerContext.Provider>
           </FollowBottomContext.Provider>
+          </FindWorkContext.Provider>
           </FindNeedleContext.Provider>
           <Slot name="conversation-end" />
         </div>

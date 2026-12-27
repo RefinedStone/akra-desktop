@@ -3,7 +3,7 @@ import { shownBlocks } from "./answerMarkdown";
 import type { TurnView } from "./transcript";
 import { HEARTBEAT_LABEL } from "../../shared/appRequest";
 import { heartbeatRequest } from "./heartbeat";
-import { shownAgentText, userAttachments, userText } from "./turnBlocks";
+import { codeCall, shownAgentText, stepDetail, stepSummary, turnBlocks, userAttachments, userText, type StepItem } from "./turnBlocks";
 
 type Item = TurnView["items"][number];
 
@@ -31,6 +31,35 @@ function itemText(item: Item, items: readonly Item[]): string {
       .map((part) => oneLine(part).toLowerCase()).join("\n") : heartbeatText(item);
   known.set(item, text);
   return text;
+}
+
+const knownSteps = new WeakMap<StepItem, string>();
+const knownWork = new WeakMap<TurnView["items"], string>();
+
+/** 작업 단계의 한 줄과, 펼치면 보이는 명령, 코드, 지시이다. 출력은 넣지 않는다. 소문자로 준다. */
+export function stepText(step: StepItem): string {
+  const before = knownSteps.get(step);
+  if (before !== undefined) return before;
+  const { command, request } = stepDetail(step);
+  const text = [stepSummary(step), command, codeCall(step)?.code, request].flatMap((part) => (part ? [oneLine(part).toLowerCase()] : [])).join("\n");
+  knownSteps.set(step, text);
+  return text;
+}
+
+/** 단계로 그린 아이템만 본다. 질문 카드나 그림이 된 도구 호출은 단계가 아니다. */
+function workText(items: TurnView["items"]): string {
+  const before = knownWork.get(items);
+  if (before !== undefined) return before;
+  const text = turnBlocks(items).flatMap((block) => (block.type === "activity" ? block.steps.map(stepText) : [])).join("\n");
+  knownWork.set(items, text);
+  return text;
+}
+
+/** 작업 단계에 `query` 가 있는 턴의 자리이다. */
+export function findWork(turns: readonly TurnView[], query: string): number[] {
+  const needle = findNeedle(query);
+  if (needle.length === 0) return [];
+  return turns.flatMap((turn, index) => (workText(turn.items).includes(needle) ? [index] : []));
 }
 
 /** 사용자 글이나 에이전트 답에 `query` 가 있는 턴의 자리이다. 대소문자를 가리지 않는다. 빈 글이면 없다. */

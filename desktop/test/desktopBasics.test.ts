@@ -10,7 +10,7 @@ import { contextMenuItems, type ContextTarget } from "../src/main/contextMenuIte
 import { loadWindowState, parseWindowState, saveWindowState, visibleBounds } from "../src/main/windowState";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { addPrompt, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
-import { findTurns, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
+import { findTurns, findWork, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
 import type { TurnView } from "../src/renderer/conversation/transcript";
 import { attentionEvents } from "../src/renderer/session/attention";
 import type { DesktopState } from "../src/renderer/session/desktopStore";
@@ -204,6 +204,17 @@ describe("find in conversation", () => {
     const answered = [turn([{ type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: answer, text_elements: [] }] }])];
     expect(findTurns(answered, "confirm: 예")).toEqual([0]);
     expect(findTurns(answered, "akra_answer")).toEqual([]);
+  });
+
+  it("finds a command, a changed file, and a tool in the work steps, but not their output or a question card", () => {
+    const work = turn([
+      { type: "commandExecution", id: "c", command: "cd /work\nnpm run Build:all", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "secret output", exitCode: 0, durationMs: 1 },
+      { type: "fileChange", id: "f", status: "completed", changes: [{ path: "/work/src/panel.tsx", kind: { type: "update", move_path: null }, diff: "+added line" }] },
+      { type: "mcpToolCall", id: "m", server: "tracker", tool: "search_issues", status: "completed", arguments: {}, result: null, error: null, durationMs: 1 },
+    ] as unknown as TurnView["items"]);
+    expect(["build:all", "panel.tsx", "search_issues"].map((query) => findWork([work], query))).toEqual([[0], [0], [0]]);
+    expect(["secret output", "added line", " "].map((query) => findWork([work], query))).toEqual([[], [], []]);
+    expect(findTurns([work], "build:all")).toEqual([]);
   });
 
   it("lists every start offset without overlap", () => {

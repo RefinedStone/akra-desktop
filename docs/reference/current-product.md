@@ -1779,7 +1779,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`## My request:`), and a scheduled job sends a `<heartbeat>` block. Desktop shows only the words, and the attached files as chips
   (`desktop/src/shared/appRequest.ts`). The titles, the question list, the search, and copying use the same text.
   The search covers the turns that Desktop has read. When older turns are not read yet, it says so, and Enter or
-  "이전 턴에서 찾기" reads them page by page until the text is found.
+  "이전 턴에서 찾기" reads them page by page until the text is found. It looks in the requests and the answers. When the text
+  is also in a command, a changed file name, or a tool call, the button "작업 과정 n턴" (or Enter, when no answer has the text)
+  searches the work steps too and opens only the steps that have it. They stay open after the search closes. Command
+  output is not searched.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
   in place. A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
   Desktop reads only the request and the answer of each turn, says so above the conversation, and offers "모두 읽기". After
