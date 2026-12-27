@@ -20,12 +20,12 @@ export function focusComposer(isCurrent: () => boolean = () => true): void {
   });
 }
 
-/** 쓰던 글과 이미지를 다른 앱의 새 대화로 옮긴다. 두 입력창 모두 글과 이미지만 담는다. */
-export function moveDraft(from: string, to: string): void {
-  const images = useImageDrafts.getState().images[from] ?? [];
+/** 쓰던 글과 이미지를 새 대화로 옮긴다. 붙인 파일은 옮기지 않는다. 로컬 대화의 이미지는 글과 다른 키에 있다. */
+export function moveDraft(from: string, to: string, imagesFrom = from): void {
+  const images = useImageDrafts.getState().images[imagesFrom] ?? [];
   setDraft(to, useUiStore.getState().drafts[from] ?? "");
   changeImages(to, () => images);
-  changeImages(from, () => []);
+  changeImages(imagesFrom, () => []);
   // 새 자리에 저장하지 못했으면 앱을 다시 열 때 돌아올 글을 남긴다.
   if (!useUiStore.getState().memoryOnly[to]) setDraft(from, "");
 }

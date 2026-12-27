@@ -87,6 +87,7 @@ try {
   const fork = requests.find((request) => request.method === "thread/fork");
   check("one thread/fork pins the newest finished turn", requests.filter((request) => request.method === "thread/fork").length === 1
     && fork?.params.lastTurnId === "turn-2" && fork.params.excludeTurns === true && fork.params.ephemeral === false, JSON.stringify(fork?.params));
+  check("the fork of an empty input has an empty input", await page.getByTestId("composer-input").inputValue() === "");
   check("the locked source gets no resume, turn, or unsubscribe after the fork",
     JSON.stringify(methodsFor(SOURCE).slice(methodsFor(SOURCE).indexOf("thread/fork") - 2)) === JSON.stringify(["thread/read", "thread/turns/list", "thread/fork"]), JSON.stringify(methodsFor(SOURCE)));
   check("the fork is not resumed again", !methodsFor(CHILD).includes("thread/resume"), JSON.stringify(methodsFor(CHILD)));

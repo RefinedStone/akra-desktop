@@ -538,12 +538,12 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
       <Icon name="lock" size={18} />
       <div className="composer-locked-text">
         <strong role="status">{refused ? "아직 다른 앱에서 열려 있습니다" : "다른 앱에서 열려 있습니다"}</strong>
-        <span className="muted">여기서 계속하려면 그 앱에서 닫으세요. 닫은 뒤에도 1분쯤 잠겨 있을 수 있습니다. 채팅 브랜치는 마지막으로 끝난 턴까지 복사하고 같은 작업 폴더를 씁니다.</span>
+        <span className="muted">채팅 브랜치에서 이어 갈 수 있습니다. 끝난 턴까지 복사하고, 써 둔 글을 옮기고, 같은 작업 폴더를 씁니다. 이 대화를 그대로 쓰려면 그 앱을 닫으세요. Codex 앱은 답이 끝나도 잠금을 놓지 않습니다.</span>
       </div>
+      <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
       <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
         {reconnecting ? "연결하는 중…" : "다시 시도"}
       </button>
-      <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
     </div>
   );
 }
@@ -1130,8 +1130,10 @@ export function App() {
   // 열린 로컬 대화를 분기한다 (#2625). 응답이 왔을 때 사용자가 그 사이 화면을 옮겼으면 새 대화를 열지 않는다.
   const forkOpenThread = useCallback(async (from?: ForkFrom) => {
     const current = session.current;
-    const sourceThreadId = useDesktopStore.getState().openThreadId;
+    const { openThreadId: sourceThreadId, lockedElsewhere, writerElsewhere } = useDesktopStore.getState();
     if (!current || !sourceThreadId) return;
+    // 잠긴 대화에는 보낼 수 없다. 거기에 써 둔 글을 이어 쓸 갈래로 옮긴다.
+    const stuckDraft = !from && (lockedElsewhere || writerElsewhere) ? threadDraftKey(sourceThreadId) : null;
     const approvedSnapshot = current.forkOutcomeSnapshot(sourceThreadId);
     if (approvedSnapshot === null) {
       toast("분기 결과 기록을 읽을 수 없어 요청을 보내지 않았습니다.");
@@ -1143,6 +1145,7 @@ export function App() {
       const ui = useUiStore.getState();
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
       visit({ view: "thread", threadId });
+      if (stuckDraft && (ui.drafts[stuckDraft] || hasImages(sourceThreadId))) moveDraft(stuckDraft, threadId, sourceThreadId);
       return true;
     }, approvedSnapshot, from?.lastTurnId, (threadId) => {
       // 응답보다 먼저 목록에서 연 갈래에 사용자가 쓴 글은 덮지 않는다.
