@@ -1292,6 +1292,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A conversation of the ChatGPT host has the same model and thinking-level buttons and an image button. It has no
   permission button: ChatGPT has no approval or sandbox policy.
   In the composer, Alt + , and Alt + . (⌥ on macOS) lower and raise the reasoning effort one level, as in the Codex CLI.
+  The folder list of the new-thread screen has a search field when it has more than 8 folders, and says when the chosen folder is not on this PC.
   The new-thread screen has the same model, reasoning effort, and permission buttons. They show the Codex defaults of
   the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is

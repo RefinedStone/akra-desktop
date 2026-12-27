@@ -231,7 +231,7 @@ try {
   });
   await page.getByTestId("new-folder-thread").click();
   await page.getByTestId("home").locator(".home-pickers button").first().click();
-  await page.getByRole("option", { name: "폴더 고르기…", exact: true }).click();
+  await page.locator(".home-pickers .menu > button").click();
   await until(async () => (await page.getByTestId("kernel-identity").getAttribute("data-kernel")) === "task-result-other-repository", "the other repository kernel");
   await page.getByRole("button", { name: "작업 편집", exact: true }).click();
   await openTask(page, "completed-task");

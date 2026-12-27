@@ -3032,6 +3032,7 @@ a {
 .home-pickers {
   position: relative;
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-1-half);
@@ -3078,12 +3079,42 @@ a {
   color: var(--text-3);
 }
 
+/* 긴 경로는 칸 전체를 쓰고, 짧은 것은 단추 줄의 가운데에 온다. */
 .home-pickers .menu {
   top: calc(100% + 6px);
+  right: 0;
   bottom: auto;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
   max-width: 100%;
   max-height: 50vh;
+  margin-inline: auto;
+}
+
+/* 찾는 동안 줄이 줄어도 칸의 폭은 그대로이다. */
+.home-pickers .menu:has(.palette-input) {
+  width: 520px;
+}
+
+.home-pickers .menu ul {
+  min-height: 0;
   overflow-y: auto;
+}
+
+.home-pickers .menu > button {
+  flex: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.menu .palette-input {
+  padding: var(--space-1-half) var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.menu .palette-input input {
+  font-size: var(--text-m);
 }
 
 .home .composer-area {

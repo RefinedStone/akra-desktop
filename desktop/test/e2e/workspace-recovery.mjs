@@ -97,10 +97,9 @@ try {
       };
     });
   });
-  const chooseFolder = folderPicker.getByRole("button", { name: "폴더 고르기…", exact: true });
+  const chooseFolder = folderPicker.locator(":scope > button");
   await chooseFolder.click();
-  const chooseOption = folderPicker.getByRole("option", { name: "폴더 고르기…", exact: true });
-  assert.equal(await chooseOption.getAttribute("aria-selected"), "true");
+  const chooseOption = folderPicker.locator(".menu > button");
   await chooseOption.click();
   const dialogCall = await app.evaluate(() => Promise.race([
     globalThis.folderDialogCall,
@@ -109,7 +108,7 @@ try {
   assert.deepEqual(dialogCall, { owned: true, properties: ["openDirectory"] });
   await chooseOption.waitFor({ state: "detached" });
   await chooseFolder.waitFor({ state: "visible" });
-  console.log("PASS selecting the checked placeholder opens an owned folder dialog and cancel leaves the folder unset");
+  console.log("PASS choosing another folder opens an owned folder dialog and cancel leaves the folder unset");
 
   await selectRepository();
   const rows = page.getByTestId("workspace-recovery-entry");
