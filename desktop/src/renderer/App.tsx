@@ -14,6 +14,7 @@ import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlog
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { panelForExtension, registeredPanel } from "./extensions/registry";
 import { useFeedbackOpen } from "./conversation/DiffFeedbackSelection";
+import { ConfigProblemBanner } from "./views/ConfigProblemBanner";
 import { PanelTabs } from "./views/PanelTabs";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { availablePanels, panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
@@ -1144,6 +1145,7 @@ export function App() {
   const signIn = useCallback(() => {
     void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
   }, []);
+  const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId || !reuseImages(threadId, images)) return false;
@@ -1606,6 +1608,7 @@ export function App() {
       <div className="workspace">
         <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(shownDocuments.phase === "loaded" ? shownDocuments.documents.length : 0) + fileCount} changedDocumentCount={shownDocuments.phase === "loaded" ? changedCount(shownDocuments.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
+        <ConfigProblemBanner recheck={recheckConfig} />
         <Toasts />
         <div className={panelMaximized ? "workspace-body with-maximized-panel" : "workspace-body"}>
           <main className="main">

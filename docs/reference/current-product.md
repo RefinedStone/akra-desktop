@@ -1841,6 +1841,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   receive or store a token (`desktop/src/renderer/session/startChecks.ts`, `codexLogin.ts`).
   The last failed turn offers the same login when the server refused it (`unauthorized` or HTTP 401) and Codex has no login or a
   ChatGPT login. A server answer of 429 or 5xx is named as such; only a request without an answer is called a network problem.
+  When Codex cannot read `config.toml`, it refuses every request that opens or starts a thread. Desktop then shows a banner with the file,
+  the line and the reason of Codex, "파일 열기" and "다시 확인". `configWarning` only starts the check, because app-server repeats the
+  warning of its own start on each connection. The answer of `experimentalFeature/list` tells the present file and line. Desktop asks
+  again when the person comes back to the window (`desktop/src/renderer/session/configProblem.ts`).
   Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
   The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just

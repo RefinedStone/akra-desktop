@@ -10,6 +10,30 @@
   font-size: var(--text-s);
 }
 
+.config-problem {
+  flex-wrap: nowrap;
+  align-items: center;
+  background: var(--warn-bg);
+}
+
+.config-problem > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.config-problem p {
+  margin: 0;
+  max-height: 6lh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.config-problem .button {
+  flex: none;
+}
+
 /* 한 줄이다. 폴더 이름은 남은 자리만 쓰고, 단추까지 들어가지 않을 만큼 좁으면 단추가 다음 줄로 간다. */
 .claude-banner {
   align-items: center;
