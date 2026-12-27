@@ -24,7 +24,7 @@ import type { TurnContextApproval, TurnContextProposal, TurnContextScope } from 
 import { blockedSendLabel, blockingGoal, GOAL_WORK_IN_PROGRESS, type Goal } from "../session/goalControl";
 import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { answersWithDecision } from "./approvals";
+import { asksPermission } from "./approvals";
 import { isSendKey, recallCursor } from "./composerKeys";
 import { InsertedText } from "./insertedText";
 import { useCompositionCommit } from "./useCompositionCommit";
@@ -282,7 +282,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const hasApproval = useConversationStore(state => state.pendingApprovals.length > 0);
   const waitingFor = useConversationStore(state => {
     const pending = state.pendingApprovals.filter(approval => approval.threadId === state.openThreadId);
-    return pending.length === 0 ? null : pending.some(({ kind }) => answersWithDecision(kind)) ? "approval" : "question";
+    return pending.length === 0 ? null : pending.some(asksPermission) ? "approval" : "question";
   });
   const threadVisible = useDesktopStore(state => state.threadVisible);
   const currentView = useUiStore(state => state.view);
@@ -836,8 +836,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             {nextTurn && <div data-agent-deny style={{ display: "contents" }}><NextTurnChips key={nextTurn.threadId} {...nextTurn} policy={actions.policySettings !== false} /></div>}
             {mode && <div data-agent-deny style={{ display: "contents" }}>{mode}</div>}
             {!home && waitingFor && <button type="button" className="subtle-button" data-agent-deny
-              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>(waitingFor === "approval" ? "[data-approval-decisions]"
-                : ".approval-form :is(a.approval-url, input:checked, textarea, select, input:not([type=radio]), button)")?.focus()}>
+              onClick={() => input.current?.closest(".composer-area")?.querySelector<HTMLElement>(waitingFor === "approval" ? "[data-approval-decisions], .approval-card .approval-form button"
+                // 질문의 글에 든 링크와 복사 단추가 아니라 답하는 자리로 간다.
+                : ".question-card .approval-form :is(a.approval-url, input:checked, textarea, select, input:not([type=radio]), button):not(.markdown *)")?.focus()}>
               {waitingFor === "approval" ? "승인으로 이동" : "질문으로 이동"}
             </button>}
             {canReserve && !sendReserves &&

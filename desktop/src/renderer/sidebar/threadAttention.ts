@@ -1,5 +1,5 @@
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
-import { answersWithDecision } from "../conversation/approvals";
+import { asksPermission } from "../conversation/approvals";
 import { withoutSetup } from "../conversation/commandText";
 import { allThreads, threadMark, type ListedThread, type ThreadMark, type ThreadMarkSource } from "./threadStatus";
 import type { WorkspaceFolder } from "../session/desktopStore";
@@ -44,7 +44,7 @@ export function attentionThreads(
   for (const approval of marks.pendingApprovals) {
     // 표시가 승인이면 이유도 승인의 것이다. 질문이 함께 있을 수 있다.
     const known = approvals.get(approval.threadId);
-    if (!known || (!answersWithDecision(known.kind) && answersWithDecision(approval.kind))) approvals.set(approval.threadId, approval);
+    if (!known || (!asksPermission(known) && asksPermission(approval))) approvals.set(approval.threadId, approval);
   }
   return allThreads(folders).map(thread => {
     const mark = threadMark(thread, marks);
@@ -55,7 +55,7 @@ export function attentionThreads(
       const asked = approval.questions?.[0]?.question ?? approval.elicitation?.message;
       const detail = asked ?? (approval.command ? withoutSetup(approval.command) : approval.reason);
       if (detail) {
-        const label = answersWithDecision(approval.kind) ? "승인 필요" : "답변 필요";
+        const label = asksPermission(approval) ? "승인 필요" : "답변 필요";
         return { thread, mark, group: "mine", reason: label + " · " + detail };
       }
     }

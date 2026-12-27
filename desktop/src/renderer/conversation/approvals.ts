@@ -23,6 +23,14 @@ export function answersWithDecision(kind: ApprovalKind): boolean {
   return kind === "command" || kind === "writeStdin" || kind === "fileChange" || kind === "permissions";
 }
 
+/**
+ * 사람이 허락하는 요청이다. 나머지는 사람이 답을 쓰는 질문이다. 칸도 주소도 없는 MCP 요청은 도구를 써도 되는지 묻는 것이다
+ * (ChatGPT 의 도구 승인, Codex 의 MCP 도구 승인).
+ */
+export function asksPermission({ kind, elicitation }: Pick<PendingApproval, "kind" | "elicitation">): boolean {
+  return answersWithDecision(kind) || (elicitation?.url === null && elicitation.fields?.length === 0);
+}
+
 export interface ElicitationRequest {
   serverName: string;
   message: string;

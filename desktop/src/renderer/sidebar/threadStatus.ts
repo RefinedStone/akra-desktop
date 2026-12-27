@@ -1,5 +1,5 @@
 // 사이드바와 현황판이 스레드 옆에 그리는 상태이다. 저장소의 값에서 계산한다.
-import { answersWithDecision } from "../conversation/approvals";
+import { asksPermission } from "../conversation/approvals";
 import type { DesktopState, WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 
 export type ThreadMark = "approval" | "question" | "running" | "failed" | "unread" | "idle";
@@ -9,12 +9,12 @@ export type ThreadMarkSource = Pick<DesktopState, "activeThreadIds" | "unreadThr
 /** 모델이 물었고 아직 답하지 않았다. */
 export function asksPerson(threadId: string, source: ThreadMarkSource): boolean {
   return !!source.askThreadIds?.includes(threadId) || !!source.questionIds?.[threadId]?.length
-    || source.pendingApprovals.some((approval) => approval.threadId === threadId && !answersWithDecision(approval.kind));
+    || source.pendingApprovals.some((approval) => approval.threadId === threadId && !asksPermission(approval));
 }
 
 /** 사용자가 먼저 봐야 하는 것이 앞이다: 승인 대기, 모델의 물음, 진행 중, 실패, 읽지 않음. */
 export function threadMark(thread: WorkspaceThread, source: ThreadMarkSource): ThreadMark {
-  if (source.pendingApprovals.some((approval) => approval.threadId === thread.id && answersWithDecision(approval.kind))) return "approval";
+  if (source.pendingApprovals.some((approval) => approval.threadId === thread.id && asksPermission(approval))) return "approval";
   if (asksPerson(thread.id, source)) return "question";
   if (source.activeThreadIds.includes(thread.id)) return "running";
   const terminal = source.terminals?.[thread.id];
