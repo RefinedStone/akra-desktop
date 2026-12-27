@@ -171,10 +171,12 @@ const themeOf = (choice: ThemeChoice): Theme => choice !== "system" ? choice : w
 /** 다른 창이 밝기를 바꾸거나 운영체제가 어두워지면 따라간다. 본 창과 dot 창이 함께 쓴다. */
 export function followTheme(): () => void {
   const dark = window.matchMedia("(prefers-color-scheme: dark)");
-  const follow = () => showTheme(themeChoice());
-  window.addEventListener("storage", follow);
-  dark.addEventListener("change", follow);
-  return () => { window.removeEventListener("storage", follow); dark.removeEventListener("change", follow); };
+  // 저장하지 못한 선택은 이 창에만 있다. 운영체제가 바뀔 때 저장소를 다시 읽으면 그 선택을 잃는다.
+  const onSystem = () => showTheme(useUiStore.getState().themeChoice);
+  const onStorage = ({ key }: StorageEvent) => { if (key === THEME_KEY) showTheme(themeChoice()); };
+  window.addEventListener("storage", onStorage);
+  dark.addEventListener("change", onSystem);
+  return () => { window.removeEventListener("storage", onStorage); dark.removeEventListener("change", onSystem); };
 }
 
 let discardAllowed = false;
@@ -578,5 +580,7 @@ export function setTheme(choice: ThemeChoice): void {
 
 function showTheme(choice: ThemeChoice): void {
   const current = useUiStore.getState(), theme = themeOf(choice);
-  set({ themeChoice: choice, ...(theme === current.theme ? {} : { theme, themeRevision: current.themeRevision + 1 }) });
+  if (choice === current.themeChoice && theme === current.theme) return;
+  // 색이 같아도 고른 것이 바뀌면, 그 전에 준비한 변경은 낡은 것이다.
+  set({ themeChoice: choice, theme, themeRevision: current.themeRevision + 1 });
 }
