@@ -224,6 +224,23 @@ try {
   await waitForAppliedProfile("default");
   check("a favorite switches to its profile and opens its address", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
 
+  // 가장 큰 배율과 가장 작은 창에서도 메뉴의 끝까지 스크롤해서 누를 수 있다.
+  const fullSize = await app.evaluate(({ BrowserWindow }) => { const own = BrowserWindow.getAllWindows()[0], size = own.getSize(); own.setSize(800, 600); return size; });
+  await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:browser", "in"); });
+  await page.waitForFunction(() => innerWidth <= 800 && document.querySelector(".panel-body").currentCSSZoom === 2);
+  await page.getByTestId("browser-menu").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="browser-menu-list"]').currentCSSZoom === 2);
+  const tall = await page.getByTestId("browser-menu-list").evaluate((menu) => {
+    menu.scrollTop = menu.scrollHeight;
+    const box = menu.getBoundingClientRect(), last = [...menu.querySelectorAll("button")].at(-1).getBoundingClientRect();
+    return { top: box.top, below: innerHeight - box.bottom, last: box.bottom - last.bottom, scrolls: menu.scrollHeight > menu.clientHeight };
+  });
+  check("a menu taller than the window scrolls to its last item", tall.top >= 0 && tall.below >= 0 && tall.last >= 0 && tall.scrolls, JSON.stringify(tall));
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.akra.zoom.step("panel:browser", "reset"));
+  await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setSize(width, height), fullSize);
+  await page.waitForFunction(() => innerWidth > 800 && document.querySelector(".panel-body").currentCSSZoom === 1);
+
   // 지운 프로필의 로그인은 같은 이름으로 다시 만들어도 돌아오지 않는다.
   await page.getByTestId("browser-menu").click();
   await page.getByTestId("browser-profile-remove").nth(1).click();
