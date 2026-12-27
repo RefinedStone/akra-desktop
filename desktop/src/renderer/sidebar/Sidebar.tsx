@@ -394,7 +394,7 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
           })}
           {agentThreads.length > 0 && (
             <li className="thread-row">
-              <button type="button" className="thread" onClick={() => setWorkOpen(!workOpen)} aria-expanded={workOpen} title="에이전트가 만든 작업 대화이다. 읽기 전용이다." data-testid="dot-work-toggle">
+              <button type="button" className="thread" onClick={() => setWorkOpen(!workOpen)} aria-expanded={workOpen} title="에이전트가 만든 작업 대화입니다. 읽기 전용입니다." data-testid="dot-work-toggle">
                 <Icon name={workOpen ? "chevronDown" : "chevronRight"} size={12} />
                 <span className="thread-text">
                   <span className="thread-title muted">작업 대화</span>

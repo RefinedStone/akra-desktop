@@ -1015,6 +1015,10 @@
   font-size: var(--text-s);
 }
 
+[data-testid="github-repository-group"] + .muted {
+  margin-top: var(--space-2);
+}
+
 [data-testid="github-repository-group"] > h4 {
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;

@@ -150,7 +150,7 @@ export function NotionPanel({
       )}
       {tools && (
         <div className="work-scroll">
-          <form className="work-section work-form" onSubmit={search} data-testid="notion-search">
+          <form className="work-section publish-buttons" onSubmit={search} data-testid="notion-search">
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Notion 검색" aria-label="Notion 검색" />
             <button type="submit" disabled={!query.trim() || list.phase === "loading"}>
               검색
