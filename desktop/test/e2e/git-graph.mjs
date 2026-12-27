@@ -328,8 +328,9 @@ try {
   await page.getByText("그래프 필터", {exact:true}).click();
   check("reopening restores the applied form and server request", await page.getByLabel("작성자",{exact:true}).inputValue() === "needle" && await page.getByLabel("일치하지 않는 커밋 숨기기").isChecked() && graphRequests.at(-1).filter.author === "needle");
   // 필터는 다시 열어도 남으므로, 접혀 있어도 걸린 것이 보이고 한 번에 지운다.
-  const applied = page.getByTestId("git-filter-strip");
-  check("the applied filter shows outside the form", (await applied.locator("span").innerText()) === "필터: 작성자 needle · 맞는 커밋만");
+  const applied = page.getByTestId("git-filter-strip"), form = page.locator(".git-graph-filters");
+  await form.locator("summary").click();
+  check("the applied filter shows while the form is closed", (await form.getAttribute("open")) === null && await applied.isVisible() && (await applied.locator("span").innerText()) === "필터: 작성자 needle · 맞는 커밋만");
   await applied.getByRole("button", { name: "필터 지우기" }).click();
   await applied.waitFor({ state: "detached" });
   await page.getByTestId("git-graph-count").filter({ hasText: /^2개$/ }).waitFor({ state: "detached" });
@@ -347,6 +348,7 @@ try {
   await page.getByTestId("git-graph-error").filter({ hasText: "필터의 브랜치 gone 로" }).waitFor();
   await page.getByText("그래프 필터", { exact: true }).click();
   check("the form still names the missing branch", await page.getByLabel("브랜치 필터").inputValue() === "refs/heads/gone");
+  await form.locator("summary").click();
   await applied.getByRole("button", { name: "필터 지우기" }).click();
   await page.getByTestId("git-graph-row").first().waitFor();
   check("a filter of a deleted branch does not hide the graph for good", (await page.getByTestId("git-graph-error").count()) === 0);
