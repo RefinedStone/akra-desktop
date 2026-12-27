@@ -1049,13 +1049,13 @@ describe("account usage limits (#2821)", () => {
     expect(useAccountLimits.getState().snapshot?.primary?.usedPercent).toBe(91);
   });
 
-  /** 첫 읽기에만 곧 초기화될 한도를 답한다. 연결이 느려도 되게 답할 때의 시각을 쓴다. */
+  /** 첫 읽기에만 1~2초 뒤에 다시 읽을 한도를 답한다. 연결이 느려도 되게 답할 때의 시각을 쓴다. 더 짧으면 첫 값을 보기 전에 다시 읽는다. */
   const fullOnce = (then: LimitsReply) => {
     let asked = false;
     return (): LimitsReply => {
       if (asked) return then;
       asked = true;
-      return { result: { rateLimits: { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1_000) - 1 } } } };
+      return { result: { rateLimits: { ...snapshot, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.ceil(Date.now() / 1_000) - 1 } } } };
     };
   };
 
