@@ -2063,7 +2063,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   the dot dock, the dot window, and the ChatGPT dock. The terminal multiplies its font size, and the browser
   panel's web page has its own factor (`browser-page`). The view menu and `Cmd/Ctrl` `+` `-` `0` change the
   focused area (the current body view when focus is elsewhere); `Cmd/Ctrl` + wheel and pinch change the area
-  under the pointer. The sidebar and the top bar change only from the settings dialog. The factors are saved
+  under the pointer. A menu has the zoom of the button that opens it. The sidebar and the top bar change only from the settings dialog. The factors are saved
   with the main window's size and position in `userData/window-state.json` (`zooms`); an old single `zoom`
   moves to the body views once. The command "새 기능" lists the Desktop features of the last 30 days. The build reads them from the
   `feat(desktop)` commit titles, so a build without Git history has an empty list. The first start of a build with newer features says so once. A saved window that the displays now show only partly opens moved and shrunk into the display it overlaps most. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title

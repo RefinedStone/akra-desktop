@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 import { createPortal, flushSync } from "react-dom";
 
 import { Icon, type IconName } from "./icons";
+import { matchZoom } from "./matchZoom";
 
 const GAP_PX = 4;
 
@@ -40,10 +41,11 @@ export function PopMenu({ name, label = false, icon, testId, children }: { name:
         onToggle={(event) => {
           if (event.newState !== "open" || !opener.current) return;
           // 단추의 오른쪽 끝에 맞춘다. 아래에 자리가 없으면 위에 연다.
+          const zoom = matchZoom(event.currentTarget, opener.current);
           const from = opener.current.getBoundingClientRect(), size = event.currentTarget.getBoundingClientRect();
           const below = from.bottom + GAP_PX;
           const top = below + size.height <= window.innerHeight ? below : Math.max(GAP_PX, from.top - GAP_PX - size.height);
-          Object.assign(event.currentTarget.style, { top: `${top}px`, left: `${Math.max(GAP_PX, from.right - size.width)}px`, visibility: "visible" });
+          Object.assign(event.currentTarget.style, { top: `${top / zoom}px`, left: `${Math.max(GAP_PX, from.right - size.width) / zoom}px`, visibility: "visible" });
           // 지금 있는 항목이 있으면 그 자리에서 연다.
           event.currentTarget.querySelector<HTMLElement>("[aria-current]")?.focus();
         }}>

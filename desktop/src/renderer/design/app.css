@@ -747,7 +747,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 
 .tool-menu {
   position: fixed; inset: auto; margin: 0; padding: var(--space-1-half);
-  width: min(300px, 92vw); max-height: min(74vh, 600px); overflow: auto;
+  width: min(300px, 92vw / var(--area-zoom, 1)); max-height: min(74vh / var(--area-zoom, 1), 600px); overflow: auto;
   color: var(--text); background: var(--bg-elevated); border: 1px solid var(--line);
   border-radius: var(--radius-l); box-shadow: var(--shadow); -webkit-app-region: no-drag;
 }
@@ -882,8 +882,8 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
 }
 
 .question-list {
-  width: min(420px, 80vw);
-  max-height: min(380px, 50vh);
+  width: min(420px, 80vw / var(--area-zoom, 1));
+  max-height: min(380px, 50vh / var(--area-zoom, 1));
   overflow-y: auto;
   /* 초점의 테두리가 잘리지 않게 한다. */
   padding: var(--space-half);
