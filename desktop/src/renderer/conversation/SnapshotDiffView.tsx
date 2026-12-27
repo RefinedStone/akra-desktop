@@ -68,7 +68,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       const info = snapshot.contents?.[value.side];
       if (info?.status !== "complete" || value.startLine < 1 || value.endLine > info.lineCount ||
         value.endLine - value.startLine >= 200) {
-        setNotice("확인 가능한 원문의 한 면에서 200행 이내로 선택하십시오.");
+        setNotice("이 줄은 고를 수 없습니다. 변경 전이나 변경 후의 한쪽에서 200줄까지 고르세요.");
         return;
       }
     }
@@ -143,7 +143,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const fromEngine = useCallback((range: SelectedLineRange | null) => {
     if (range === null) return choose(null, false);
     if (range === given.current) return;
-    if (range.endSide && range.side !== range.endSide) { setNotice("한 면의 연속 범위를 선택하십시오."); return; }
+    if (range.endSide && range.side !== range.endSide) { setNotice("변경 전과 변경 후를 함께 고를 수 없습니다. 한쪽에서 고르세요."); return; }
     choose(selectionAt(snapshot, { side: range.side === "deletions" ? "old" : "new",
       startLine: Math.min(range.start, range.end), endLine: Math.max(range.start, range.end) }), false);
   }, [snapshot, choose]);
@@ -160,7 +160,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
   if (selection && (selection.snapshotId !== snapshot.snapshotId || selection.source !== snapshot.source ||
     selection.path !== snapshot.path)) {
-    return <p role="status">다른 snapshot의 선택입니다. 원래 파일과 snapshot을 여십시오.</p>;
+    return <p role="status">고른 뒤에 파일이 바뀌었습니다. 파일을 접었다가 다시 펴세요.</p>;
   }
   // 줄을 그대로 그리는 아주 큰 파일에는 줄 밑의 칸이 없다.
   const isDrawn = (lineSide: GitDiffSide, line: number) => selectablePatch(file) !== null
@@ -191,33 +191,33 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
     </span>, tools.stepper)}
     <div className="review-toolbar snapshot-toolbar" hidden={tools && !tools.shown}>
       {!tools && <>
-        <button type="button" className="button" onClick={() => move("hunk", -1)} disabled={!hunks.length}>이전 hunk</button>
-        <button type="button" className="button" onClick={() => move("hunk", 1)} disabled={!hunks.length}>다음 hunk</button>
+        <button type="button" className="button" onClick={() => move("hunk", -1)} disabled={!hunks.length}>이전 변경</button>
+        <button type="button" className="button" onClick={() => move("hunk", 1)} disabled={!hunks.length}>다음 변경</button>
         <span>{hunkIndex + 1}/{hunks.length}</span>
       </>}
-      <input aria-label="읽은 파일 변경 내용 찾기" placeholder="읽은 파일 변경 내 찾기" value={query}
+      <input aria-label="이 파일의 변경에서 찾기" placeholder="이 파일의 변경에서 찾기" value={query}
         onChange={(event) => { setQuery(event.target.value); setMatchIndex(-1); }}
         onKeyDown={(event) => { if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault(); move("match", event.shiftKey ? -1 : 1); }} />
       <button type="button" className="button" onClick={() => move("match", -1)} disabled={!matches.length}>이전 결과</button>
       <button type="button" className="button" onClick={() => move("match", 1)} disabled={!matches.length}>다음 결과</button>
-      <span className="muted" title="이 파일의 읽은 patch만 검색 · Enter 다음, Shift+Enter 이전">{matches.length}개</span>
+      <span className="muted" title="바뀐 줄과 그 앞뒤에서 찾습니다 · Enter 다음, Shift+Enter 이전">{matches.length}개</span>
     </div>
     <div className="review-toolbar snapshot-toolbar" hidden={tools && !tools.shown}>
-      <label>면 <select aria-label="선택 면" value={side} onChange={(event) => {
+      <label>쪽 <select aria-label="고를 쪽" value={side} onChange={(event) => {
         const value = event.target.value; if (value === "old" || value === "new") setSide(value);
-      }}><option value="old">이전</option><option value="new">이후</option></select></label>
-      <label>시작 <input aria-label="선택 시작 행" type="number" min={1} value={start} onChange={(event) => setStart(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
-      <label>끝 <input aria-label="선택 끝 행" type="number" min={start || 1} value={end} onChange={(event) => setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
+      }}><option value="old">변경 전</option><option value="new">변경 후</option></select></label>
+      <label>첫 줄 <input aria-label="고를 첫 줄" type="number" min={1} value={start} onChange={(event) => setStart(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
+      <label>끝 줄 <input aria-label="고를 끝 줄" type="number" min={start || 1} value={end} onChange={(event) => setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
       <button type="button" className="button" disabled={!rangeIsValid}
-        onClick={() => { if (rangeIsValid) choose(selectionAt(snapshot, { side, startLine: start, endLine: end })); }}>원문 범위 보기</button>
+        onClick={() => { if (rangeIsValid) choose(selectionAt(snapshot, { side, startLine: start, endLine: end })); }}>이 줄 보기</button>
       {!tools && <label><input type="checkbox" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />줄바꿈</label>}
-      <label><input type="checkbox" checked={whitespace} onChange={(event) => setWhitespace(event.target.checked)} />원문 공백 표시</label>
+      <label><input type="checkbox" checked={whitespace} onChange={(event) => setWhitespace(event.target.checked)} />공백 표시</label>
     </div>
     {(["old", "new"] as const).map((contentSide) => {
       const info = snapshot.contents?.[contentSide];
       return info?.status === "unavailable" && <p key={contentSide} role="status">
-        {contentSide === "old" ? "이전" : "이후"} 원문 미제공: {CONTEXT_REASON[info.reason]}
+        변경 {contentSide === "old" ? "전" : "후"}의 줄은 고를 수 없습니다: {CONTEXT_REASON[info.reason]}.
       </p>;
     })}
     {notice && <p role="status">{notice}</p>}

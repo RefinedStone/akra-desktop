@@ -89,13 +89,13 @@ try {
 
     // Split selection survives unified mode and 150% review zoom, then the card keeps the same file row.
     await view.locator('[data-additions] [data-column-number="2"]').click();
-    assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+    assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "2");
     await pickView(page, "diff-style-toggle");
     await view.locator('[data-diff-style="unified"]').waitFor();
     await page.evaluate(() => { for (let i = 0; i < 3; i += 1) window.akra.zoom.step("panel:review", "in"); });
     await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-zoom-scope="panel:review"]')).zoom === "1.5");
-    assert.deepEqual([await view.getByLabel("선택 면").inputValue(), await view.getByLabel("선택 시작 행").inputValue(),
-      await view.getByLabel("선택 끝 행").inputValue()], ["new", "2", "2"]);
+    assert.deepEqual([await view.getByLabel("고를 쪽").inputValue(), await view.getByLabel("고를 첫 줄").inputValue(),
+      await view.getByLabel("고를 끝 줄").inputValue()], ["new", "2", "2"]);
     // 줄을 고르면 그 줄 밑에 단추가 있다. 앞뒤 줄은 부탁할 때만 읽는다.
     assert.equal(await view.getByTestId("snapshot-context").count(), 0);
     await view.getByRole("button", { name: "앞뒤 줄 보기" }).click();
@@ -111,14 +111,14 @@ try {
     await page.mouse.move(area.x + 90, area.y + 16, { steps: 4 });
     await page.mouse.up();
     assert.ok(await page.getByLabel("AI에게 보낼 의견").evaluate(field => field.selectionEnd > field.selectionStart), "the text is selected");
-    assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+    assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "2");
     await page.getByLabel("AI에게 보낼 의견").fill("mode note");
     // 좁은 창에서는 변경 패널이 대화를 덮는다. 담은 뒤에도 그 줄에서 이어서 보고, 입력창에 가는 길을 알림이 준다.
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.getByRole("button", { name: "초안에 담기" }).click();
     await view.getByTestId("pending-comment").filter({ hasText: "mode note" }).waitFor();
     await page.waitForFunction(() => document.activeElement?.textContent === "AI에게 피드백");
-    const modeCard = cards.filter({ hasText: "review.txt:2–2" });
+    const modeCard = cards.filter({ hasText: "review.txt:2" });
     await page.locator(".toast").filter({ hasText: "의견을 초안에 담았습니다." }).getByRole("button", { name: "입력창으로" }).click();
     await modeCard.waitFor();
     await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
@@ -139,14 +139,14 @@ try {
       assert.fail(`Tab did not reach ${name}`);
     };
     await openDiffTools(page, file);
-    await view.getByLabel("선택 면").focus();
+    await view.getByLabel("고를 쪽").focus();
     await page.keyboard.press("Tab");
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("3");
     await page.keyboard.press("Tab");
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("3");
-    await tabTo("원문 범위 보기");
+    await tabTo("이 줄 보기");
     await page.keyboard.press("Enter");
     await view.getByTestId("snapshot-context").locator('[data-context-line="3"][data-selected="true"]').waitFor();
     await tabTo("AI에게 피드백");
@@ -291,9 +291,9 @@ try {
     assert.equal(starts.length, 1, "the held request reached the Gateway once");
     await page.getByTestId("composer-send").click({ force: true });
     await page.getByTestId("composer-send").dispatchEvent("click");
-    await view.getByLabel("선택 시작 행").fill("1");
-    await view.getByLabel("선택 끝 행").fill("1");
-    await view.getByRole("button", { name: "원문 범위 보기" }).click();
+    await view.getByLabel("고를 첫 줄").fill("1");
+    await view.getByLabel("고를 끝 줄").fill("1");
+    await view.getByRole("button", { name: "이 줄 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
     await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill("in-flight note");
     await page.getByRole("button", { name: "초안에 담기" }).click();
@@ -340,10 +340,10 @@ try {
     await compare(page, "head_index");
     await file.locator('[data-testid="snapshot-diff"][data-source="head_index"]').waitFor();
     await openDiffTools(page, file);
-    await view.getByLabel("선택 면").selectOption("new");
-    await view.getByLabel("선택 시작 행").fill("2");
-    await view.getByLabel("선택 끝 행").fill("2");
-    await view.getByRole("button", { name: "원문 범위 보기" }).click();
+    await view.getByLabel("고를 쪽").selectOption("new");
+    await view.getByLabel("고를 첫 줄").fill("2");
+    await view.getByLabel("고를 끝 줄").fill("2");
+    await view.getByRole("button", { name: "이 줄 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
     await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill("rename note");
     await page.getByRole("button", { name: "초안에 담기" }).click();

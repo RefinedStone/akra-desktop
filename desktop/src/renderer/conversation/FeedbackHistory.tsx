@@ -5,7 +5,7 @@ import type { FeedbackReference } from "./attachmentReceipt";
 import { currentFileTarget } from "./attachmentSource";
 import { fileFromDiff } from "./diff";
 import type { Review } from "./feedbackReview";
-import { targetKey, type DraftTarget } from "./fileAttachment";
+import { lineSpan, targetKey, type DraftTarget } from "./fileAttachment";
 import { appendText, quoteText } from "./quote";
 import { SnapshotDiffView } from "./SnapshotDiffView";
 
@@ -34,7 +34,7 @@ export function FeedbackHistory({ item, review, target, onAskAgain, onDone }: {
     setBusy(true); setError(""); setFresh(null);
     read().then(setFresh, (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false));
   };
-  const place = `${item.filePath} ${item.startLine === item.endLine ? item.startLine : `${item.startLine}–${item.endLine}`}번째 줄${item.side === "old" ? " (변경 전)" : ""}`;
+  const place = `${item.filePath} ${lineSpan(item.startLine, item.endLine)}번째 줄${item.side === "old" ? " (변경 전)" : ""}`;
   const askAgain = () => {
     addToDraft(appendText, `앞에 보낸 의견을 다시 확인해 주세요. ${place}:\n${quoteText(item.feedback)}\n\n`);
     onAskAgain(fresh?.snapshot?.snapshotId ?? null);

@@ -99,10 +99,10 @@ try {
         const entry = page.getByTestId("git-file").filter({ has: page.locator(`summary > code[title="${path}"]`) });
         await entry.locator("summary").first().click();
         await openDiffTools(page, entry);
-        await entry.getByLabel("선택 면").selectOption(side);
-        await entry.getByLabel("선택 시작 행").fill("2");
-        await entry.getByLabel("선택 끝 행").fill("3");
-        await entry.getByRole("button", { name: "원문 범위 보기" }).click();
+        await entry.getByLabel("고를 쪽").selectOption(side);
+        await entry.getByLabel("고를 첫 줄").fill("2");
+        await entry.getByLabel("고를 끝 줄").fill("3");
+        await entry.getByRole("button", { name: "이 줄 보기" }).click();
         await entry.getByRole("button", { name: "AI에게 피드백" }).click();
         await entry.getByLabel("AI에게 보낼 의견").fill(`review ${side}`);
         await page.getByRole("button", { name: "초안에 담기" }).click();
@@ -120,11 +120,11 @@ try {
       assert.deepEqual(excluded.quotedContext.map(item => item.filePath), ["sample.txt", newPath]);
       // Keep an explicitly excluded fourth attachment through submission of the other three.
       await attachRange(page, "sample.txt", 1, 1);
-      await cards.filter({ hasText: "sample.txt:1–1" }).getByLabel("포함").uncheck();
+      await cards.filter({ hasText: "sample.txt:1" }).getByLabel("포함").uncheck();
       // 붙인 것을 빼면 카드가 없어진다.
       await attachRange(page, "sample.txt", 3, 3);
-      await cards.filter({ hasText: "sample.txt:3–3" }).getByRole("button", { name: "첨부 삭제" }).click();
-      assert.equal(await cards.filter({ hasText: "sample.txt:3–3" }).count(), 0);
+      await cards.filter({ hasText: "sample.txt:3" }).getByRole("button", { name: "첨부 삭제" }).click();
+      assert.equal(await cards.filter({ hasText: "sample.txt:3" }).count(), 0);
       // 잘못 지운 첨부는 쓴 피드백과 자리가 그대로 돌아온다.
       const order = await cards.locator(".file-attachment-name").allInnerTexts();
       await page.getByTitle("알림 닫기").last().click();
@@ -153,7 +153,7 @@ try {
       assert.equal(await page.getByTestId("composer-input").inputValue(), "review this");
       await oldCard.getByLabel("포함").check();
       await page.getByTestId("composer-send").click();
-      const sampleCard = cards.filter({ hasText: "sample.txt:2–2" });
+      const sampleCard = cards.filter({ hasText: "sample.txt:2" });
       const consent = sampleCard.getByLabel("고를 때의 코드로 보내기");
       await consent.waitFor();
       const originalLedger = sampleCard.getByTestId("attachment-ledger").filter({ hasText: "고를 때 이어진 문서" });
@@ -183,7 +183,7 @@ try {
       assert.equal(sent.length, 1);
       assert.equal(sent[0].input[0].text, preview);
       assert.equal(await cards.count(), 1);
-      assert.equal(await cards.filter({ hasText: "sample.txt:1–1" }).getByLabel("포함").isChecked(), false);
+      assert.equal(await cards.filter({ hasText: "sample.txt:1" }).getByLabel("포함").isChecked(), false);
       assert.equal((await git(["diff", "--cached"])).stdout, staged);
     });
     await windowScenario(async page => {
@@ -193,7 +193,7 @@ try {
       [[requestIds[0], sent[0].expectedTurnId ?? "received-turn", sampleId, newId, oldId]]);
       assert.equal(sent.length, 1);
 
-      const excluded = page.getByTestId("file-attachment-card").filter({ hasText: "sample.txt:1–1" });
+      const excluded = page.getByTestId("file-attachment-card").filter({ hasText: "sample.txt:1" });
       await excluded.getByLabel("포함").check();
       await page.getByTestId("composer-input").fill("do not replay this");
       await page.getByTestId("composer-send").click();

@@ -28,7 +28,7 @@ function TurnSource({ source, scope }: { source: TurnDiffFileSource; scope: Turn
   const [open, setOpen] = useState(false);
   return (
     <details className="diff-hint" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} data-testid="turn-source-toggle">
-      <summary className="muted">턴 원문의 줄 읽기</summary>
+      <summary className="muted">이 변경을 줄 번호로 읽기</summary>
       {open && <TurnDiffContext source={source} scope={scope} />}
     </details>
   );

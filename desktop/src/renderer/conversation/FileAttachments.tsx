@@ -4,7 +4,7 @@ import "./fileAttachments.css";
 import { putBackLater } from "../session/undoOrder";
 import { useUiStore, setFileList, toast } from "../session/uiStore";
 import { type ManifestRequest, staleText } from "./attachmentSource";
-import { fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { fileMessage, lineSpan, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import type { ManifestLedger } from "./attachmentManifest";
 import type { ViewingLocation } from "./viewingLabel";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
@@ -36,7 +36,7 @@ function AttachmentCard({ files, index, disabled, change, remove }: {
     if (item.staleReason) setOpen(true);
   }, [item.staleReason]);
   const update = (next: Partial<FileAttachment>) => change(files.map(a => a === item ? { ...a, ...next } : a));
-  const name = `${item.filePath}:${item.startLine}–${item.endLine}`;
+  const name = `${item.filePath}:${lineSpan(item.startLine, item.endLine)}`;
   return <div className="file-attachment-card" data-testid="file-attachment-card" data-open={open} data-agent-key={item.attachmentId}>
     <div className="file-attachment-head">
       <input type="checkbox" aria-label="포함" title="보낼 때 포함" checked={item.included} disabled={disabled} onChange={() => update({ included: !item.included })} />

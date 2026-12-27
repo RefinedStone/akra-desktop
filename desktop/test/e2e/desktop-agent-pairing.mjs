@@ -275,7 +275,7 @@ try {
     { item_id: loaded.item_id, line: 2, status: "selected" });
   const context = snapshot.getByTestId("snapshot-context");
   await context.getByText("private new content", { exact: true }).waitFor();
-  assert.equal(await snapshot.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.equal(await snapshot.getByLabel("고를 첫 줄").inputValue(), "2");
   assert.deepEqual(await readFile(index), beforeIndex, "CLI review leaves the Git index byte-for-byte intact");
 
   await pickFile(page, page.getByTestId("git-file"), "git-parts");

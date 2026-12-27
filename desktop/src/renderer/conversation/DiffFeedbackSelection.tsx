@@ -9,7 +9,7 @@ import { useShownFolder } from "../session/localConversation";
 import { addToDraft, focusComposer } from "./addToDraft";
 import { appendCode, quotedPath } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
-import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, lineSpan, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { splitPhysicalLines } from "./physicalLines";
 import { CONTEXT_REASON } from "./SnapshotContext";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
@@ -90,7 +90,7 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
   // Claude 대화의 초안은 파일 묶음을 받지 않는다. 위치와 고른 줄을 글로 넣는다.
   if (!threadView) return <><button type="button" className="button" disabled={!valid} data-testid="diff-quote" onClick={() => {
     const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
-    addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${selection.startLine}–${selection.endLine}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
+    addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${lineSpan(selection.startLine, selection.endLine)}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
   }}>초안에 넣기</button>{children}</>;
   return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>{children}</>;
 }
@@ -169,7 +169,7 @@ function FeedbackForm({ offer, request, disabled, beside }: {
   return <fieldset ref={form} className="diff-feedback-editor" aria-label="AI에게 피드백" disabled={disabled} data-agent-surface="diff-feedback"
     data-agent-target={`${offer.snapshot.snapshotId}:${offer.range.side}:${offer.range.startLine}-${offer.range.endLine}`}>
     {!beside && <><legend>AI에게 피드백</legend>
-      <p>{offer.snapshot.path} · {offer.range.side === "old" ? "이전" : "이후"} {offer.range.startLine}–{offer.range.endLine}</p></>}
+      <p>{offer.snapshot.path} · 변경 {offer.range.side === "old" ? "전" : "후"} {lineSpan(offer.range.startLine, offer.range.endLine)}번째 줄</p></>}
     {!item && !error && <p role="status">고른 줄을 읽는 중…</p>}
     {item && <>{!beside && <pre data-testid="feedback-selection">{item.selected}</pre>}
       <label>AI에게 보낼 의견<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
