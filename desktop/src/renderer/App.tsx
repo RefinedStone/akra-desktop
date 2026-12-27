@@ -1,5 +1,5 @@
 import { askConfirm } from "./design/askConfirm";
-import { observeFleet } from "./kernel/fleetFeed";
+import { FLEET_READ_MS, observeFleet } from "./kernel/fleetFeed";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
@@ -677,6 +677,14 @@ export function App() {
       unsubscribe();
       created.stop();
     };
+  }, []);
+
+  // Codex 앱에서 만든 대화를 찾는다. 창으로 돌아올 때와, 창이 보이는 동안 현황판과 같은 간격으로 읽는다.
+  useEffect(() => {
+    const read = () => void session.current?.addRecentThreads();
+    const timer = window.setInterval(() => { if (!document.hidden) read(); }, FLEET_READ_MS);
+    window.addEventListener("focus", read);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", read); };
   }, []);
 
   useEffect(() => watchUnsaved(window.akra.settings.reportUnsaved), []);

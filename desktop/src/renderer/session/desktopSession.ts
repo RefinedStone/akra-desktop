@@ -292,6 +292,7 @@ export class DesktopSession {
   private conversationGeneration = 0;
   /** initialize 가 thread/list 를 읽는 동안 받은 진행 상태 변경이다 (스레드 id → 진행 중). */
   private statusChangesWhileListing: Map<string, boolean> | null = null;
+  private readingRecent = false;
   private connected = false;
   private forkConnectionEpoch = 0;
   private providerVersionScope = "";
@@ -1567,6 +1568,29 @@ export class DesktopSession {
   /** 목록에 없던 대화를 더한다. 터미널의 Claude 대화는 알림 없이 생긴다 (plan 17 R7 C4). */
   async reloadThreads(): Promise<void> {
     if (this.connected) await this.addThreadsFromRolloutScan(this.listGeneration, this.titleRevision);
+  }
+
+  /**
+   * Codex 앱이나 터미널이 새로 만들거나 이어 간 대화를 목록에 더한다. 그쪽은 다른 app-server 라서 이 접속에 알림이 오지 않는다.
+   * 최근 순서의 첫 쪽을 상태 DB 에서만 읽는다. shortcut: 그 사이에 바뀐 대화가 한 쪽보다 많으면 나머지는 다시 연결할 때 읽는다.
+   */
+  async addRecentThreads(): Promise<void> {
+    if (!this.connected || this.readOnly || this.statusChangesWhileListing || this.readingRecent) return;
+    const generation = this.listGeneration, titleReadRevision = this.titleRevision;
+    this.readingRecent = true;
+    try {
+      const { data } = await this.client.request<ThreadListResponse>("thread/list", { limit: THREAD_LIST_LIMIT, sortKey: "updated_at", useStateDbOnly: true });
+      if (generation !== this.listGeneration || !this.connected) return;
+      const changed = data.filter((thread) => {
+        const listed = this.store.getWorkspaceThread(thread.id);
+        return !listed || thread.updatedAt > listed.updatedAt || (thread.name?.trim() && thread.name !== listed.title);
+      });
+      if (changed.length > 0) this.store.mergeFolders(groupThreadsByCwd(this.withLifecycleChanges(changed, titleReadRevision)));
+    } catch {
+      // 지금 목록은 그대로 보인다. 다음에 돌아올 때 다시 읽는다.
+    } finally {
+      this.readingRecent = false;
+    }
   }
 
   async reloadChats(): Promise<void> {

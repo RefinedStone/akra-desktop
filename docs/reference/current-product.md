@@ -1763,6 +1763,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
   draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
   (`desktop/src/renderer/session/desktopSession.ts`).
+  The Codex app and a terminal run their own app-server, so no notification of their threads arrives here. Desktop reads the 100
+  most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
+  appear and changed threads move up. A thread that another program archived stays in the list until the next connection.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
