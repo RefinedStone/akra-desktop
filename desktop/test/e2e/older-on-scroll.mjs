@@ -79,8 +79,9 @@ try {
   fail = true;
   await scrollUp(() => reads.length > 2);
   await page.getByText("읽기 실패").waitFor();
-  await scrollUp(() => false || reads.length > 3).catch(() => undefined);
-  assert.deepEqual(reads, [0, 10, 20], "a failed read is not repeated by scrolling");
+  // 거절된 읽기는 턴을 통째로 달라고 한 번 더 묻는다.
+  await scrollUp(() => reads.length > 4).catch(() => undefined);
+  assert.deepEqual(reads, [0, 10, 20, 20], "a failed read is not repeated by scrolling");
   fail = false;
   held = Promise.withResolvers();
   await page.getByTestId("load-older").click();
@@ -92,7 +93,7 @@ try {
   await page.getByTestId("load-older").waitFor({ state: "detached" });
   await page.waitForTimeout(400);
   const movedLast = Math.abs(await lastTop() - beforeLast);
-  assert.deepEqual(reads, [0, 10, 20, 20]);
+  assert.deepEqual(reads, [0, 10, 20, 20, 20]);
   assert.ok(movedLast <= 2, `the last page keeps the place too, also when the button goes away: moved ${movedLast}px`);
   console.log("PASS a failed read waits for the button");
 
