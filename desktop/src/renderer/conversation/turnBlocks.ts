@@ -255,8 +255,8 @@ export function stepKind(item: StepItem): StepKind {
   if (item.type === "fileChange") return "edit";
   if (item.type === "webSearch") return "web";
   if (item.type === "imageView") return "image";
-  if (item.type === "sleep") return "wait";
-  if (item.type === "subAgentActivity") return "agent";
+  if (item.type === "sleep" || (item.type === "collabAgentToolCall" && item.tool === "wait")) return "wait";
+  if (item.type === "subAgentActivity" || item.type === "collabAgentToolCall") return "agent";
   if (item.type === "dynamicToolCall" && !item.namespace) return CLAUDE_TOOL_KIND.get(item.tool) ?? "tool";
   if (item.type !== "commandExecution") return "tool";
   const [action, ...rest] = item.commandActions ?? [];
@@ -292,6 +292,9 @@ function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string 
 }
 
 const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: "시작함", interacted: "지시함", interrupted: "멈춤", completed: "끝남" };
+type AgentCall = Extract<StepItem, { type: "collabAgentToolCall" }>;
+const AGENT_CALL: Record<AgentCall["tool"], string> = { spawnAgent: "시작함", sendInput: "지시함", sendMessage: "지시함", followupTask: "지시함", resumeAgent: "다시 시작함",
+  wait: "하위 작업의 답", closeAgent: "닫음", interruptAgent: "멈춤", listAgents: "목록을 봄" };
 
 /** 모델이 코드를 실행하는 도구(`cua_repl.js`, `node_repl.js`)이다. 모델은 호출마다 사람이 읽을 제목을 쓴다. */
 export function codeCall(item: StepItem): { code: string; title: string | null } | null {
@@ -433,7 +436,7 @@ export function stepLabel(item: StepItem): string {
   if (item.type === "fileChange") return item.changes.map((change) => shortPath(change.path)).join(", ");
   if (item.type === "mcpToolCall") return toolLabel(item);
   if (item.type === "dynamicToolCall") return dynamicToolLabel(item);
-  if (item.type === "collabAgentToolCall") return item.tool;
+  if (item.type === "collabAgentToolCall") return AGENT_CALL[item.tool] ?? item.tool;
   // Claude 가 명령에 붙인 설명이다. 명령은 펼치면 보인다.
   const { akraTitle } = item as { akraTitle?: unknown };
   if (typeof akraTitle === "string" && akraTitle.trim()) return akraTitle;

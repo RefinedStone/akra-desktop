@@ -1145,6 +1145,7 @@ export function App() {
   const signIn = useCallback(() => {
     void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
   }, []);
+  const readLastTurn = useCallback(async (threadId: string) => await session.current?.readLastTurn(threadId) ?? null, []);
   const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
@@ -1668,7 +1669,7 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom} onReadAgent={readLastTurn}
                     onAnswer={answerAgent} />
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}

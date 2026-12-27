@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
+import type { Turn as ProtocolTurn } from "../../shared/protocol/generated/v2/Turn";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
@@ -124,10 +125,42 @@ function useLastFound<T>(needle: string, found: T): [T, forget: () => void] {
   return [last.current, () => { last.current = found; redraw({}); }];
 }
 
+type ReadLastTurn = (threadId: string) => Promise<ProtocolTurn | null>;
+const ReadAgentContext = createContext<ReadLastTurn | undefined>(undefined);
+
+/** 하위 작업이 마지막에 쓴 글이다. 단계의 기록에는 이름과 상태만 있어서, 펼칠 때 그 작업의 대화에서 읽는다. */
+function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn }) {
+  const [shown, setShown] = useState<{ turn: ProtocolTurn | null } | { failed: string } | null>(null);
+  const latest = useRef(0);
+  const load = useCallback(() => {
+    const request = ++latest.current;
+    setShown(null);
+    read(threadId).then((turn) => ({ turn }), (error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) }))
+      .then((result) => { if (latest.current === request) setShown(result); });
+  }, [read, threadId]);
+  useEffect(() => {
+    load();
+    return () => { latest.current += 1; };
+  }, [load]);
+  if (!shown) return <p className="step-note" role="status">하위 작업의 답을 읽는 중…</p>;
+  const again = <button type="button" className="ghost step-more" onClick={load} data-testid="agent-answer-again">다시 읽기</button>;
+  if ("failed" in shown) return <><p className="step-error">하위 작업의 답을 읽지 못했습니다: {shown.failed}</p>{again}</>;
+  const { turn } = shown;
+  const text = turn ? answerText(turn.items) : "";
+  const running = turn?.status === "inProgress";
+  return <>
+    {running && <p className="step-note">아직 일하는 중입니다.{text && " 지금까지의 마지막 글입니다."}</p>}
+    {turn?.error && <p className="step-error">{turn.error.message}</p>}
+    {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">하위 작업이 답을 남기지 않았습니다.</p>}
+    {running && again}
+  </>;
+}
+
 /** 보존된 실행 출력과 오류를 보여 준다. */
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean; onTouch(id: string): void }) {
   const status = stepStatus(step, turnStatus);
-  const [open, setOpen] = useState(defaultOpen);
+  // 자세히 보기는 모든 줄을 편다. 하위 작업의 줄은 펼 때마다 서버에 묻고, 한 턴에 수백 줄일 수 있다. 그래서 사람이 펼 때만 읽는다.
+  const [open, setOpen] = useState(defaultOpen && step.type !== "subAgentActivity");
   /** 파일이 이 PC 에 없는 대화는 변경 패널에서 볼 것이 없다. */
   const reviewable = useContext(AnswerFilesContext) !== null;
   const [revealedRequest, setRevealedRequest] = useState<StepItem | null>(null);
@@ -139,8 +172,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   // 도구가 그림을 돌려주었으면 그 그림이 같은 페이지이다.
   const browserPage = pictures.length === 0 ? stepPage(step) : null;
   const pages = webResults(step);
+  const readAgent = useContext(ReadAgentContext);
   const hasRequestArguments = (step.type === "mcpToolCall" || step.type === "dynamicToolCall") && step.arguments != null && !code && !detail.request && (unverified || JSON.stringify(step.arguments) !== "{}");
-  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || browserPage || pages.length > 0);
+  const hasDetail = step.type === "fileChange" ? step.changes.length > 0 : Boolean(detail.command || detail.request || detail.output || detail.error || detail.note || code || hasRequestArguments || pictures.length > 0 || browserPage || pages.length > 0 || (step.type === "subAgentActivity" && readAgent));
   const needle = useContext(FindWorkContext);
   const found = needle !== "" && stepText(step).includes(needle);
   const line = found ? foundLine(step, needle) : stepSummary(step);
@@ -174,6 +208,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       {expanded && detail.error && <p className="step-error">{detail.error}</p>}
       {expanded && detail.note && <p className="step-note">{detail.note}</p>}
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
+      {expanded && step.type === "subAgentActivity" && readAgent && <AgentAnswer threadId={step.agentThreadId} read={readAgent} />}
       {expanded && code && <StepText text={code} testId="step-code" />}
       {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
       {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={["이때의 페이지", browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
@@ -628,6 +663,8 @@ interface ConversationViewProps {
   onLogin?: (() => void) | undefined;
   /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(from?: ForkFrom): void;
+  /** 하위 작업의 마지막 턴을 읽는다. 읽을 수 없는 대화(원격)에는 주지 않는다. */
+  onReadAgent?: ReadLastTurn | undefined;
   /** 모델의 묻기에 답을 보낸다 (plan 36 §5.7). 보낼 수 없는 대화(원격)에는 주지 않는다. */
   onAnswer?(text: string): Promise<void>;
   /** 답의 파일 링크와 그림을 다룬다. 파일이 이 PC 에 없는 대화(원격)에는 주지 않는다. */
@@ -649,12 +686,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onReadAgent={onReadAgent} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -700,7 +737,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const conversationStore = useContext(ConversationStoreContext);
@@ -1244,6 +1281,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           <FollowBottomContext.Provider value={followBottom}>
           <AgentAnswerContext.Provider value={answerChannel}>
           <AnswerFilesContext.Provider value={localFiles}>
+          <ReadAgentContext.Provider value={onReadAgent}>
           <div className="turn-list" style={{ height: totalSize }}>
             {virtualizer.getVirtualItems().map((row) => {
               const turn = turns[row.index];
@@ -1255,6 +1293,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               ) : null;
             })}
           </div>
+          </ReadAgentContext.Provider>
           </AnswerFilesContext.Provider>
           </AgentAnswerContext.Provider>
           </FollowBottomContext.Provider>

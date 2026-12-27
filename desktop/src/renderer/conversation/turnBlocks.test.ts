@@ -60,6 +60,9 @@ describe("groupWork", () => {
     expect(activitySummary(activity.steps)).toBe("명령 2개 실행 · 도구 1회 · 하위 작업 1회 · 기다림 1회");
     expect(activity.steps.map(stepSummary)).toEqual(["ls", "45초", "explorer · 끝남", "docs.lookup", "ls"]);
     expect(activity.steps.map((step) => stepStatus(step, "completed"))).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+    const calls = ["wait", "sendMessage"].map((tool) => ({ type: "collabAgentToolCall", id: tool, tool, status: "completed" }) as unknown as StepItem);
+    expect(calls.map(stepSummary)).toEqual(["하위 작업의 답", "지시함"]);
+    expect(activitySummary(calls)).toBe("하위 작업 1회 · 기다림 1회");
     const inside = '설명 ::browser-complete{title="a"}';
     expect(shownAgentText(inside, [])).toBe(inside);
   });

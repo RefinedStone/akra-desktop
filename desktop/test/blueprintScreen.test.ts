@@ -114,7 +114,7 @@ describe("turnBlocks", () => {
     const dynamic = item({ type: "dynamicToolCall", id: "d", namespace: "akra", tool: "plan", status: "completed", contentItems: [{ type: "inputText", text: "ok" }] }) as StepItem;
     const collab = item({ type: "collabAgentToolCall", id: "a", tool: "spawnAgent", status: "inProgress" }) as StepItem;
     expect(turnBlocks([dynamic, collab])).toMatchObject([{ type: "activity", steps: [{ id: "d" }, { id: "a" }] }]);
-    expect([stepKind(dynamic), stepSummary(dynamic), stepKind(collab), stepSummary(collab)]).toEqual(["tool", "akra.plan", "tool", "spawnAgent"]);
+    expect([stepKind(dynamic), stepSummary(dynamic), stepKind(collab), stepSummary(collab)]).toEqual(["tool", "akra.plan", "agent", "시작함"]);
     expect(stepDetail(dynamic)).toEqual({ output: "ok", error: null });
   });
 
