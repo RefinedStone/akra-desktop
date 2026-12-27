@@ -453,5 +453,6 @@ describe("when the panel offers push and a new PR", () => {
   it("fills the form from the commits, oldest first", () => {
     expect(initialPullRequestDraft(summary({}))).toEqual({ title: "first", body: "- first\n- second", base: "main" });
     expect(initialPullRequestDraft(summary({ commits: [commit("only", true)], base: "origin/release/1.x" }))).toEqual({ title: "only", body: "", base: "release/1.x" });
+    expect(initialPullRequestDraft(summary({ newPullRequestBody: "## 까닭" })).body).toBe("## 까닭");
   });
 });

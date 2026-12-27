@@ -1,7 +1,7 @@
 // 스레드 cwd 의 브랜치가 기준 브랜치 뒤에 더한 커밋과 그 브랜치의 PR 을 읽는다 (R10). 모두 읽기 명령이다.
 // 에이전트가 커밋까지 하면 작업 트리 목록은 비어 보인다. 그때 무엇을 커밋했고 push 와 PR 이 어디까지 됐는지 보여 준다.
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
-import { branchFolder, failureMessage, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
+import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
 /** 한 번에 보여 주는 커밋 수이다. 더 많으면 최근 것만 보여 준다. */
@@ -12,6 +12,10 @@ const COMMIT_DIFF_LIMIT = 2 << 20;
 /** `-z` 와 함께 쓴다. 필드와 커밋이 모두 NUL 로 끝난다. 제목과 이름에는 NUL 이 들어갈 수 없다. */
 const LOG_FIELDS = 5;
 const LOG_FORMAT = "--format=%H%x00%h%x00%ct%x00%an%x00%s";
+/** GitHub 가 새 PR 의 본문에 넣는 양식의 자리이다. 앞의 것을 먼저 쓴다.
+ * shortcut: 대소문자를 섞은 이름, 양식이 여럿인 폴더, 조직의 `.github` 저장소는 보지 않는다. 필요하면 트리를 읽어서 고른다. */
+const PR_TEMPLATES = [".github/", "", "docs/"].flatMap((folder) => ["pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"].map((name) => folder + name));
+const PR_TEMPLATE_LIMIT = 1 << 16;
 /** 같은 브랜치의 PR 을 다시 묻지 않는 시간이다. 파일을 스테이지할 때마다 gh 를 부르지 않게 한다. */
 const PULL_REQUEST_CACHE_MS = 60_000;
 /** push 한 뒤 이만큼 지나도 검사가 하나도 없고 병합할 수 있으면, 검사를 돌리지 않는 저장소이다. */
@@ -143,6 +147,20 @@ async function readRemoteAhead(branch: string, head: string, git: GitLine): Prom
   return { kind: "commits", tip, count: missing, dropped: missing - fresh };
 }
 
+/** 새 PR 의 본문으로 쓸 글이다: 대상 브랜치의 양식, 없으면 하나뿐인 커밋의 본문. 둘 다 없으면 빈 글이다. */
+async function newPullRequestBody(cwd: string, base: string, commits: GitCommit[], options?: GitReadOptions): Promise<string> {
+  const found = await runGit(cwd, ["cat-file", "--batch"], PR_TEMPLATE_LIMIT, { ...options, stdin: PR_TEMPLATES.map((path) => `${base}:${path}\n`).join("") });
+  // 없는 자리는 `… missing` 한 줄이다. 처음 나오는 머리글이 먼저 쓸 양식이다.
+  const head = /^[0-9a-f]{40,64} blob (\d+)\n/m.exec(found.stdout);
+  if (head) {
+    const text = Buffer.from(found.stdout.slice(head.index + head[0].length)), size = Number(head[1]);
+    if (text.length >= size) return text.subarray(0, size).toString().replace(/\r\n/g, "\n").trim();
+  }
+  if (commits.length !== 1) return "";
+  const body = await runGit(cwd, ["show", "-s", "--format=%b", "--end-of-options", commits[0]!.sha], LOG_OUTPUT_LIMIT, options);
+  return body.code === 0 && !body.truncated ? body.stdout.replace(/^(?:co-authored-by|signed-off-by): .*$/gim, "").trim() : "";
+}
+
 /**
  * 브랜치의 커밋과 PR 을 읽는다. 기준 브랜치는 처음 찾은 것이다:
  * PR 의 대상 브랜치, 이 브랜치를 만든 원격 브랜치(upstream 이나 reflog 의 첫 줄), 이 저장소의 PR 이 많이 쓰는 대상,
@@ -239,7 +257,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const unknown = remoteBranch ? unpushed === null : branch === null || mergedHead;
   const hasUnpushedCommits = remoteBranch ? remoteHasUnpushed : unknown || parsed.length === 0 ? null : true;
   const commits = parsed.slice(0, COMMIT_LIMIT).map((commit) => ({ ...commit, pushed: unknown ? null : unpushed ? !unpushed.has(commit.sha) : false }));
-  return { ...shared, base, commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated };
+  const newBody = !localOnly && repository && commits.length > 0 && pullRequest?.state !== "OPEN" ? await newPullRequestBody(cwd, base, commits, options) : "";
+  return { ...shared, base, commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
 }
 
 /** 커밋 하나의 변경이다 (git diff 형식). 병합 커밋은 첫 부모와 비교한다. */
