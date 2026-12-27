@@ -338,8 +338,11 @@ try {
   await detail.getByTestId("delegation-result").waitFor();
   assert.equal(await detail.getByTestId("delegation-result").locator("strong").innerText(), "bold", "the result shows its Markdown");
   assert.equal(await detail.getByTestId("delegation-result").locator("li").count(), 2);
+  await page.getByTestId("composer-input").fill("쓰던 글");
+  await page.getByTestId("delegation-maximize").click();
   await detail.getByRole("button", { name: "대화에 인용" }).click();
-  assert.match(await page.getByTestId("composer-input").inputValue(), /^> First \*\*bold\*\* line\./, "the result goes to the draft of the open conversation");
+  await page.getByTestId("composer-input").waitFor();
+  assert.match(await page.getByTestId("composer-input").inputValue(), /^쓰던 글\n\n> First \*\*bold\*\* line\./, "the result goes to the draft of the open conversation");
   await page.getByTestId("composer-input").fill("");
   assert.equal(await detail.getByRole("button", { name: "위임 취소" }).count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.delegationManualOpens), []);

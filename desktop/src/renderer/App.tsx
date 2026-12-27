@@ -1379,6 +1379,8 @@ export function App() {
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
+  /** 열린 대화에 입력창이 있다. */
+  const canQuote = view === "remote" ? remoteHost === CLAUDE_HOST && remoteWritable : view === "thread" && threadLoaded && !writerElsewhere;
   // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.
   useDotJobsFeed(connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? dot : undefined,
     view === "thread" ? openThreadId : null, delegationsRevision);
@@ -1709,8 +1711,7 @@ export function App() {
             )}
             </Slot>
             </div>
-            <TerminalDock bridge={window.akra.terminal} onQuote={view === "remote" ? remoteHost === CLAUDE_HOST ? quoteTerminal : undefined
-              : view === "thread" && threadLoaded && !writerElsewhere ? quoteTerminal : undefined} />
+            <TerminalDock bridge={window.akra.terminal} onQuote={canQuote ? quoteTerminal : undefined} />
           </main>
           <Slot name="right-panel">
           {panel && (
@@ -1736,8 +1737,7 @@ export function App() {
                     ? kernelMessage ?? "저장소 커널에 연결하는 중…"
                     : "위임을 읽거나 접수하려면 먼저 작업 폴더 또는 스레드를 선택하세요."}
                   retry={kernelPhase === "failed" ? () => void session.current?.refreshKernel() : undefined}
-                  onQuote={view === "remote" ? remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined
-                    : view === "thread" && threadLoaded && !writerElsewhere ? quoteIntoDraft : undefined}
+                  onQuote={canQuote ? quoteIntoDraft : undefined}
                 />
               )}
               {panel === "review" && (
