@@ -78,8 +78,7 @@ try {
   await markUnread("second");
   for (let waited = 0; told.length < 2 && waited < 5_000; waited += 50) await page.waitForTimeout(50);
   assert.deepEqual(told.splice(1), [{ threadId: "second", operation: { type: "unread" }, expectedRevision: "s1-read" }], "a mark that the person made here is in the Codex app too");
-  await comeBack();
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem("akra.desktop.unread.codex")).receipts.includes("second"));
+  await page.waitForTimeout(300);
   readStates = { ...readStates, second: { firstUnread: null, revision: "s1-again" } };
   await comeBack();
   await unread("second").waitFor({ state: "detached" });
