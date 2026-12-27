@@ -119,7 +119,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
   const advisory = advisoryResult(step);
   const durationMs = advisory ? advisory.durationMs : !unverified && "durationMs" in step && step.type !== "sleep" ? step.durationMs : null;
   return (
-    <li className={`step step-${status}${found ? " step-found" : ""}`} data-testid={stepTestId(step)} data-status={status} onFocus={() => onTouch(step.id)}>
+    <li className={`step step-${status}${found ? " step-found" : ""}`} data-testid={stepTestId(step)} data-status={status} data-command={detail.command} onFocus={() => onTouch(step.id)}>
       <button type="button" className="step-line" onClick={() => {
         forgetInside();
         setOpen(!expanded);
