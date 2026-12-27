@@ -1770,6 +1770,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   The Codex app and a terminal run their own app-server, so no notification of their threads arrives here. Desktop reads the 100
   most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
   appear and changed threads move up. A thread that another program archived stays in the list until the next connection.
+  Unread marks follow the durable read state of Codex (`readStates` of `thread/list`), which the Codex app shares: an answer that
+  nobody read is unread here too, also after a restart, and reading it there removes the mark here. Desktop does not write that
+  state, because the request is experimental; a thread that the user read here stays unread in the Codex app. Desktop remembers the
+  revision that the user saw (`akra.desktop.readRevisions`, 500 threads), so the mark returns only with a new result.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the

@@ -229,6 +229,8 @@ export interface DesktopState {
   activeRefills: number;
   /** 사용자가 표시했거나 보지 않는 동안 턴이 끝난 스레드다. 이 창에서 다시 열면 빠진다. */
   unreadThreadIds: string[];
+  /** `unreadThreadIds` 가운데 Codex 의 읽음 기록만으로 표시한 것이다. 기록이 읽음으로 바뀌면 이것만 지운다. */
+  receiptUnreadIds: string[];
   /** 열린 대화가 마지막 답의 시작을 보여야 한다. 읽지 않은 스레드를 열 때 켜지고, 대화가 보인 뒤에 끈다. */
   showAnswer: boolean;
   /** 보이는 창이 없을 때 모델이 폼으로 물은 스레드 id 이다 (plan 36 §5.7). 이 창의 메모리에만 있다. 스레드를 열면 빠진다. */
@@ -261,6 +263,8 @@ export interface DesktopState {
   /** thread/list 의 상태로 진행 중 표시를 한 번에 채운다. */
   setActiveThreads(threadIds: string[]): void;
   markThreadUnread(threadId: string): void;
+  /** Codex 가 저장한 읽음 기록을 표시에 옮긴다. 화면에 있는 대화는 표시하지 않는다. */
+  syncUnread(unread: readonly string[], read: readonly string[]): void;
   /** 이미 열려 있던 스레드로 돌아왔다. 읽지 않음을 지운다. */
   readThread(threadId: string): void;
   setOpenThread(threadId: string | null): void;
@@ -333,6 +337,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   activeThreadIds: [],
   activeRefills: 0,
   unreadThreadIds: [],
+  receiptUnreadIds: [],
   showAnswer: false,
   askThreadIds: [],
   questionIds: {},
@@ -363,11 +368,19 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       const unreadThreadIds = finishedUnseen && !state.unreadThreadIds.includes(threadId)
         ? [...state.unreadThreadIds, threadId]
         : state.unreadThreadIds;
-      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, folders };
+      const receiptUnreadIds = finishedUnseen ? state.receiptUnreadIds.filter((id) => id !== threadId) : state.receiptUnreadIds;
+      return { activeThreadIds: active ? [...others, threadId] : others, unreadThreadIds, receiptUnreadIds, folders };
     }),
   setActiveThreads: (activeThreadIds) => set((state) => ({ activeThreadIds, activeRefills: state.activeRefills + 1 })),
-  markThreadUnread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
-    ? {} : { unreadThreadIds: [...state.unreadThreadIds, threadId] }),
+  markThreadUnread: (threadId) => set(state => ({ receiptUnreadIds: state.receiptUnreadIds.filter((id) => id !== threadId),
+    unreadThreadIds: state.unreadThreadIds.includes(threadId) ? state.unreadThreadIds : [...state.unreadThreadIds, threadId] })),
+  syncUnread: (unread, read) => set((state) => {
+    const added = unread.filter((id) => !state.unreadThreadIds.includes(id) && !(state.threadVisible && state.openThreadId === id));
+    const cleared = state.receiptUnreadIds.filter((id) => read.includes(id));
+    if (added.length + cleared.length === 0) return {};
+    return { unreadThreadIds: [...state.unreadThreadIds.filter((id) => !cleared.includes(id)), ...added],
+      receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !cleared.includes(id)), ...added] };
+  }),
   readThread: (threadId) => set(state => state.unreadThreadIds.includes(threadId)
     ? { unreadThreadIds: state.unreadThreadIds.filter((id) => id !== threadId), showAnswer: true } : {}),
   setThreadFailed: (threadId, failed) =>
@@ -484,6 +497,7 @@ export type SessionStore = Pick<
   | "setSession"
   | "setSessionError"
   | "setThreadActive"
+  | "syncUnread"
   | "setActiveThreads"
   | "setThreadFailed"
   | "updateQuestions"
@@ -523,6 +537,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setSession: state.setSession,
     setSessionError: state.setSessionError,
     setThreadActive: state.setThreadActive,
+    syncUnread: state.syncUnread,
     setActiveThreads: state.setActiveThreads,
     setThreadFailed: state.setThreadFailed,
     updateQuestions: state.updateQuestions,

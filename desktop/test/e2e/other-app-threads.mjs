@@ -15,9 +15,14 @@ const userData = mkdtempSync(join(tmpdir(), "akra-e2e-other-app-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const thread = (id, updatedAt) => ({ ...listed, id, name: id, updatedAt });
 let listing = [thread("first", 200), thread("second", 100)];
+/** Codex 가 저장한 읽음 기록이다. */
+let readStates = { first: { firstUnread: null, revision: "f1" }, second: { firstUnread: { type: "turn", turnId: "s" }, revision: "s1" } };
+const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...thread(params.threadId, 100), turns: [] }, readState: readStates[params.threadId] ?? null } };
+    if (method === "thread/turns/list") return { result: { data: [answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
   },
 });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
@@ -30,15 +35,38 @@ try {
   page.setDefaultTimeout(10_000);
   const entries = page.getByTestId("thread-entry");
   await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
+  const unread = (name) => entries.filter({ hasText: name }).getByLabel("읽지 않음");
+  const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const names = async () => (await entries.allInnerTexts()).map((text) => text.split("\n")[0]);
   assert.deepEqual(await names(), ["first", "second"]);
 
   // Codex 앱에서 새 대화를 만들고 옛 대화를 이어 갔다.
   listing = [thread("made elsewhere", 400), thread("second", 300), thread("first", 200)];
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await comeBack();
   await entries.filter({ hasText: "made elsewhere" }).waitFor();
   assert.deepEqual(await names(), ["made elsewhere", "second", "first"]);
   console.log("PASS a conversation of the Codex app shows when the person comes back");
+
+  // 어느 앱에서든 읽지 않은 대화를 표시한다. 여기서 읽은 것은 다시 켜도 읽은 것이다.
+  await unread("second").waitFor();
+  assert.equal(await unread("first").count(), 0);
+  await entries.filter({ hasText: "second" }).click();
+  await page.getByText("second 의 답").waitFor();
+  await unread("second").waitFor({ state: "detached" });
+  await page.waitForFunction(() => localStorage.getItem("akra.desktop.readRevisions")?.includes("s1"));
+  await entries.filter({ hasText: "first" }).click();
+  await page.getByText("first 의 답").waitFor();
+  await page.reload();
+  await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(500);
+  assert.equal(await unread("second").count(), 0, "a conversation that the person read here stays read after a restart");
+  readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s2" }, revision: "s2" } };
+  await comeBack();
+  await unread("second").waitFor();
+  readStates = { ...readStates, second: { firstUnread: null, revision: "s3" } };
+  await comeBack();
+  await unread("second").waitFor({ state: "detached" });
+  console.log("PASS read marks follow the receipts of Codex and what the person read here");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();

@@ -65,6 +65,7 @@ import { NextTurnSettingsController } from "./nextTurnSettings";
 import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
+import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
 import { ProvisionalThreadTitles, threadDisplayTitle, validTitleCandidate } from "./threadTitles";
 import { completedPromptSource, matchesPromptSource, NextPromptController, type PromptSource } from "./nextPrompt";
@@ -105,6 +106,7 @@ export const FORK_RESPONSE_TIMEOUT_MS = 20_000;
 const FORK_TIMED_OUT = Symbol("fork timed out");
 /** shortcut: 최대 50 페이지(5,000 스레드)까지만 읽는다. 더 많으면 사이드바를 필요할 때 더 읽는 방식으로 바꾼다. */
 const THREAD_LIST_MAX_PAGES = 50;
+type ListedThreads = ThreadListResponse & { readStates?: Readonly<Record<string, ReadState>> | null };
 /** 답이 하나 오지 않아도 다음 읽기를 막지 않는다. */
 const RECENT_READ_TIMEOUT_MS = 10_000;
 
@@ -295,6 +297,7 @@ export class DesktopSession {
   /** initialize 가 thread/list 를 읽는 동안 받은 진행 상태 변경이다 (스레드 id → 진행 중). */
   private statusChangesWhileListing: Map<string, boolean> | null = null;
   private readingRecent = false;
+  private readonly receipts = new ReadReceipts();
   private connected = false;
   private forkConnectionEpoch = 0;
   private providerVersionScope = "";
@@ -1582,9 +1585,10 @@ export class DesktopSession {
     const generation = this.listGeneration, titleReadRevision = this.titleRevision, archivedBefore = new Set(this.removedThreadIds);
     this.readingRecent = true;
     try {
-      const { data } = await this.client.requestBounded<ThreadListResponse>("thread/list",
+      const { data, readStates } = await this.client.requestBounded<ListedThreads>("thread/list",
         { limit: THREAD_LIST_LIMIT, sortKey: "updated_at", useStateDbOnly: true }, RECENT_READ_TIMEOUT_MS);
       if (generation !== this.listGeneration || !this.connected) return;
+      this.syncReceipts(readStates);
       // 서버가 보관한 뒤에 물은 목록에 있으면 다른 앱이 보관을 푼 것이다. 읽는 동안 보관한 것은 그대로 뺀다.
       for (const { id } of data) if (archivedBefore.has(id)) this.removedThreadIds.delete(id);
       const changed = data.filter((thread) => {
@@ -1597,6 +1601,24 @@ export class DesktopSession {
     } finally {
       this.readingRecent = false;
     }
+  }
+
+  private syncReceipts(states: ListedThreads["readStates"]): void {
+    if (this.readOnly) return;
+    const { unread, read } = this.receipts.changes(states);
+    if (unread.length + read.length > 0) this.store.syncUnread(unread, read);
+  }
+
+  /**
+   * 사용자가 이 턴의 끝까지 보았다. 지금의 읽음 기록을 물어서 적는다. 화면이 옛 기록일 수 있으므로, 기록을 받은 뒤에도 그 턴이
+   * 마지막 턴이고 상태가 같을 때만 적는다. 그 사이에 나온 결과를 읽었다고 하지 않는다.
+   */
+  async markSeen(threadId: string, turn: Pick<ProtocolTurn, "id" | "status">): Promise<void> {
+    if (!this.receipts.known || !this.connected) return;
+    const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
+    if (!readState || readState.firstUnread === null) return;
+    const { data: [last] } = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded" });
+    if (last?.id === turn.id && last.status === turn.status) this.receipts.seen(threadId, readState.revision);
   }
 
   async reloadChats(): Promise<void> {
@@ -1658,11 +1680,13 @@ export class DesktopSession {
     const threads: Thread[] = [];
     let cursor: string | null = null;
     for (let page = 0; page < THREAD_LIST_MAX_PAGES; page += 1) {
-      const response: ThreadListResponse = await this.client.request<ThreadListResponse>("thread/list", {
+      const response: ListedThreads = await this.client.request<ListedThreads>("thread/list", {
         limit: THREAD_LIST_LIMIT,
         useStateDbOnly: stateDbOnly,
         ...(cursor ? { cursor } : {}),
       });
+      // 전체 검사는 수십 초가 걸려서 그 사이에 읽은 대화의 옛 기록을 준다.
+      if (stateDbOnly) this.syncReceipts(response.readStates);
       threads.push(...response.data);
       cursor = response.nextCursor;
       if (!cursor) {
