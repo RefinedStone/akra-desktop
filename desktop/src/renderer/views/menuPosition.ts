@@ -13,12 +13,12 @@ export interface MenuSize {
 }
 
 function fitAxis(start: number, size: number, limit: number): number {
-  const flipped = start + size > limit ? start - size : start;
+  const flipped = start + size > limit && start >= size ? start - size : start;
   return Math.max(0, Math.min(flipped, limit - size));
 }
 
 /**
- * 메뉴의 `left`·`top` 이다. 넘치는 축은 반대쪽으로 열고, 그래도 넘치면 창 끝에 붙인다. `point`·`menu`·`viewport` 는 화면
+ * 메뉴의 `left`·`top` 이다. 넘치는 축은 반대쪽으로 열고, 그쪽도 좁으면 넘치던 창 끝에 붙인다. 그 끝이 누른 자리에서 가깝다. `point`·`menu`·`viewport` 는 화면
  * 좌표이고, 결과는 메뉴에 걸린 배율 `zoom` 의 좌표이다.
  */
 export function fitMenuPosition(point: MenuPoint, menu: MenuSize, viewport: MenuSize, zoom = 1): MenuPoint {

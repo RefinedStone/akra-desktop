@@ -43,6 +43,8 @@ export const IPC_CHANNELS = {
   chooseFolder: "akra:choose-folder",
   folderExists: "akra:folder-exists",
   openFolder: "akra:open-folder",
+  codexAppInstalled: "akra:codex-app-installed",
+  openCodexThread: "akra:open-codex-thread",
   gitStatus: "akra:git-status",
   gitRoots: "akra:git-roots",
   gitFileDiff: "akra:git-file-diff",
@@ -622,6 +624,10 @@ export interface AkraBridge {
   filePath(file: File): Promise<string>;
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */
   openFolder(path: string): Promise<boolean>;
+  /** 이 PC 에 `codex://` 링크를 여는 앱이 있는지이다. */
+  codexAppInstalled(): Promise<boolean>;
+  /** 이 PC 의 대화를 Codex 앱에서 연다. 앱이 없거나 스레드 id 가 아니면 false 이다. */
+  openCodexThread(threadId: string): Promise<boolean>;
   /** 작업 폴더의 바뀐 파일 목록을 읽는다 (R1). */
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 파일마다 그 파일이 있는 저장소(작업 트리)의 폴더이다. 저장소 밖이면 null 이다. */

@@ -52,6 +52,8 @@ export const BRIDGE_KINDS = {
   folderExists: "call",
   filePath: "call",
   openFolder: "call",
+  codexAppInstalled: "call",
+  openCodexThread: "call",
   gitStatus: "call",
   gitRoots: "call",
   gitFileDiff: "call",

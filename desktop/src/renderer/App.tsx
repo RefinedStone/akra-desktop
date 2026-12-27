@@ -38,7 +38,7 @@ import { addToDraft, moveDraft } from "./conversation/addToDraft";
 import { appendDraftQuote, appendQuote, appendTerminalOutput, appendText } from "./conversation/quote";
 import { attentionFailureTurn } from "./conversation/attentionFailure";
 import { currentFileTarget } from "./conversation/attachmentSource";
-import { targetKey } from "./conversation/fileAttachment";
+import { handoffText, targetKey } from "./conversation/fileAttachment";
 import { linkVerificationTask, readVerificationTask, threadVerification, type ThreadVerification, verificationLinkScope } from "./conversation/threadVerification";
 import { threadDraftKey } from "./conversation/threadDraftKey";
 import { McpWriteApprovals } from "./conversation/McpWriteApprovals";
@@ -83,6 +83,7 @@ import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { archiveBlocked, branchLabel, folderName, placeName } from "./sidebar/threadStatus";
 import { useFolderParents } from "./sidebar/resumeThreads";
 import { copyText } from "./conversation/copyText";
+import { findCodexApp, openInCodexApp, useCodexApp } from "./session/codexApp";
 import { rememberPrompt } from "./conversation/promptHistory";
 import { conversationTerminals, forgetEnded } from "./terminal/conversationTerminals";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -531,6 +532,13 @@ function SessionBanner() {
 function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<void>; onFork(): Promise<void> }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [refused, setRefused] = useState(false);
+  const codexApp = useCodexApp((state) => state.installed);
+  const openThere = () => {
+    const threadId = useDesktopStore.getState().openThreadId;
+    if (!threadId) return;
+    const key = threadDraftKey(threadId), { drafts, fileLists } = useUiStore.getState();
+    void openInCodexApp(threadId, handoffText(drafts[key] ?? "", fileLists[key] ?? []), hasImages(threadId));
+  };
   const reconnect = () => {
     setReconnecting(true);
     void onReconnect().catch(() => setRefused(true)).finally(() => setReconnecting(false));
@@ -540,12 +548,15 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
       <Icon name="lock" size={18} />
       <div className="composer-locked-text">
         <strong role="status">{refused ? "아직 다른 앱에서 열려 있습니다" : "다른 앱에서 열려 있습니다"}</strong>
-        <span className="muted">채팅 브랜치에서 이어 갈 수 있습니다. 끝난 턴까지 복사하고, 써 둔 글을 옮기고, 같은 작업 폴더를 씁니다. 이 대화를 그대로 쓰려면 그 앱을 닫으세요. Codex 앱은 답이 끝나도 잠금을 놓지 않습니다.</span>
+        <span className="muted">{codexApp && "Codex 앱에서 같은 대화를 이어 쓸 수 있습니다. 써 둔 글은 복사해 둡니다. "}채팅 브랜치는 끝난 턴까지 복사하고, 써 둔 글을 옮기고, 같은 작업 폴더를 씁니다. 여기서 그대로 쓰려면 그 앱을 닫으세요. Codex 앱은 답이 끝나도 잠금을 놓지 않습니다.</span>
+        <div className="composer-locked-actions">
+          {codexApp && <button type="button" className="chip-button selected" onClick={openThere} data-testid="writer-elsewhere-codex-app">Codex 앱에서 열기</button>}
+          <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
+          <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
+            {reconnecting ? "연결하는 중…" : "다시 시도"}
+          </button>
+        </div>
       </div>
-      <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
-      <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
-        {reconnecting ? "연결하는 중…" : "다시 시도"}
-      </button>
     </div>
   );
 }
@@ -627,6 +638,7 @@ export function App() {
   const written = useWrittenDocuments(shownStore, shownFiles, documentsRefresh);
   const fileCount = shownStore(({ transcript }) => transcript && shownFiles && !isRemoteExecution(transcript.execution) ? threadFiles(transcript.turns, transcript.cwd, written).length : 0);
   const overlay = useUiStore((state) => state.overlay);
+  useEffect(findCodexApp, []);
   useEffect(() => {
     // Replace the hidden panel without dismissing the settings the user is editing.
     if (delegationSettings && !delegationEnabled && panel === "delegation") {
