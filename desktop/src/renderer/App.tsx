@@ -68,6 +68,7 @@ import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
 import { keepReading, takesWords, terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
+import { experimentalConnection } from "./session/experimentalConnection";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
@@ -75,6 +76,7 @@ import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { turnInWorktree } from "./session/turnInWorktree";
+import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
@@ -670,6 +672,7 @@ export function App() {
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);
     created.agentUi = { enabled: () => useSettings.getState().agentUi };
+    created.history = () => experimentalConnection(window.akra.remote, CLIENT_VERSION);
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
     created.start();
     session.current = created;
@@ -1157,6 +1160,7 @@ export function App() {
     void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
   }, []);
   const readLastTurn = useCallback(async (threadId: string) => await session.current?.readLastTurn(threadId) ?? null, []);
+  const readImage = useCallback((threadId: string, image: ThreadImageRef) => session.current!.readImage(threadId, image), []);
   const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
@@ -1691,7 +1695,7 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom} onReadAgent={readLastTurn}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom} onReadAgent={readLastTurn} onReadImage={readImage}
                     onAnswer={answerAgent} />
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}

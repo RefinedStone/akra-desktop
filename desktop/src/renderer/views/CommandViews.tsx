@@ -9,7 +9,7 @@ import type { Panel } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
-import { type ConversationSearch, openConversationSearch } from "../session/conversationSearch";
+import { experimentalConnection } from "../session/experimentalConnection";
 import { CLAUDE_HOST, groupThreadsByCwd } from "../session/desktopSession";
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
@@ -139,10 +139,7 @@ function useSearchAnswer(wanted: string, search: SearchText | undefined): Thread
 /** 두 앱의 대화 내용에서 찾는다. 한쪽이 늦어도 다른 쪽의 결과는 보인다. */
 function useConversationSearch(term: string, clientVersion: string, claude: ClaudeSearch | null) {
   const wanted = term.length >= SEARCH_MIN_LENGTH ? term : "";
-  // 처음 찾을 때 접속을 열고, 명령 창을 닫을 때 닫는다.
-  const connection = useRef<ConversationSearch | null>(null);
-  useEffect(() => () => { connection.current?.close(); connection.current = null; }, []);
-  const searchCodex = useCallback<SearchText>((text) => (connection.current ??= openConversationSearch(window.akra.remote, clientVersion)).search(text), [clientVersion]);
+  const searchCodex = useCallback<SearchText>((text) => experimentalConnection(window.akra.remote, clientVersion).search(text), [clientVersion]);
   const codex = useSearchAnswer(wanted, searchCodex);
   const others = useSearchAnswer(wanted, claude?.search);
   const hits = useMemo(() => [...(codex ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude: null })), ...(others ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude }))]

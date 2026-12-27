@@ -1334,7 +1334,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   of the window with a button for the file manager; a sent image opens the same way. A video is a link that opens the
   player. An image over 20 MB and an image that cannot be read are links to the file manager. The app does not load web images; they are web links.
   An image that the model generated is drawn from the record of the conversation, so it shows without its file and in a
-  remote conversation. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  remote conversation. Desktop opens a local conversation without these images: it reads the turns and their items in pages
+  (`thread/items/list` with `deferImages`, `desktop/src/renderer/session/turnPages.ts`), keeps the place of each image, and reads an image
+  (`thread/images/read`) when it comes near the view. An image far from the view is released. The images that the user sent are
+  read with the conversation. When the installed Codex or an old conversation has no item pages, Desktop reads the full turns. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
   "그림 보기" next to the line of the work shows all pictures of that work in one place, 24 at a time: files that the model looked
   at (each file once, with its content of now), pictures in tool results, and pages of the browser tool. Files that no longer
   exist are only counted, and a file that cannot be read stays as a link. In the large view, the arrow keys go through the pictures of the same turn or of the same opened list.
@@ -1381,8 +1384,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Before the user types, the palette shows 6 threads above the commands: first the threads that wait for the user, then the unread,
   the running and the recent ones, without the open thread. Their order does not change while the palette is open, no thread is added, and the selected line stays selected. A thread is also
   found by the name of its folder.
-  This request needs the experimental app-server API, so Desktop opens a second Gateway connection for it while the
-  palette is open; the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands; when
+  This request needs the experimental app-server API, so each window has a second Gateway connection for it and for the images
+  of a conversation (`desktop/src/renderer/session/experimentalConnection.ts`); the connection of the window keeps that API off. When the search fails, the palette says so and still shows names and commands; when
   only Codex or only Claude Code fails, it names that one and shows the matches of the other. Each side has 15 seconds, and its
   matches appear when it answers; the selected line stays selected.
 - Desktop keyboard focus: when the command palette, the find bar, a sidebar thread menu, the thread name field, the right panel,

@@ -62,7 +62,7 @@ try {
   const hit = palette.getByRole("button", { name: /지난달 배포/ });
   await hit.filter({ hasText: "간격은 30초입니다" }).waitFor();
   assert.deepEqual(searches, ["결제 재시도"], "typing asks once, after it stops");
-  assert.deepEqual(experimental, [false, true], "only the search connection turns the experimental API on");
+  assert.deepEqual(experimental, [false, true], "only the second connection of the window turns the experimental API on");
   assert.equal(await hit.locator("mark").innerText(), "결제 재시도");
   assert.equal(await hit.locator(".palette-age").innerText(), "31일");
   if (process.env.SHOT) for (let shot = 0; shot < 3; shot += 1) {
@@ -111,7 +111,7 @@ try {
   await input.fill("no such word");
   await palette.getByText("대화 내용은 찾지 못했습니다").waitFor();
   assert.equal(await palette.getByText("결과가 없습니다").count(), 0, "a failed search does not say that nothing exists");
-  assert.deepEqual(experimental, [false, true, false, true, true, true], "one search connection serves one open palette");
+  assert.deepEqual(experimental, [false, true, false, true], "one second connection serves the window");
   await page.keyboard.press("Escape");
   assert.equal(await page.getByTestId("connection-phase").innerText(), "연결됨", "closing the search leaves the window connected");
   console.log("PASS a failed search is not shown as no result");

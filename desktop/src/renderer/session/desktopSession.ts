@@ -29,6 +29,7 @@ import type { ThreadStartResponse } from "../../shared/protocol/generated/v2/Thr
 import type { TurnStartResponse } from "../../shared/protocol/generated/v2/TurnStartResponse";
 import type { ThreadStatus } from "../../shared/protocol/generated/v2/ThreadStatus";
 import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2/ThreadTurnsListResponse";
+import type { TurnItemsView } from "../../shared/protocol/generated/v2/TurnItemsView";
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
 import type { Turn as ProtocolTurn } from "../../shared/protocol/generated/v2/Turn";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
@@ -46,6 +47,7 @@ import {
   runsElsewhere,
   transcriptFromThread,
   type Transcript,
+  type TurnView,
 } from "../conversation/transcript";
 import { KernelConnection, type IssueDecisionAttention, type KernelInterest } from "../kernel/kernelConnection";
 import { TaskAuthoringController } from "../kernel/taskAuthoring";
@@ -65,6 +67,8 @@ import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
 import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
+import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
+import type { ExperimentalConnection } from "./experimentalConnection";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
@@ -357,6 +361,8 @@ export class DesktopSession {
   private readonly kernel: KernelConnection;
   /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
   agentUi: { enabled(): boolean } | null = null;
+  /** 그림 없이 기록을 읽는 둘째 접속이다. 처음 부를 때 연다. 로컬 창의 세션만 App 이 넣는다. */
+  history: (() => Pick<ExperimentalConnection, "ready" | "request">) | null = null;
   /** 창이 성공적으로 연 대화의 UI 등록. 다른 창의 claim은 main이 따로 보유한다. */
   private readonly uiRegistrationClaims = new Map<string, string>();
   readonly taskAuthoring: TaskAuthoringController;
@@ -1421,6 +1427,8 @@ export class DesktopSession {
       const { codexHome } = await this.client.request<InitializeResponse>("initialize", initializeParams(this.clientVersion));
       this.store.clearBlock();
       this.client.notify("initialized");
+      // Gateway 가 떴다. 첫 대화를 열기 전에 둘째 접속을 연다.
+      void this.history?.().ready();
       // 승인 카드를 띄우는 이 창만 MCP hub 쓰기 승인을 받겠다고 밝힌다 (#2830). 이전 Gateway 는 모르는 method 로 답한다.
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
       this.nextTurnSettings.connectionChanged(true, settingsEpoch);
@@ -1963,7 +1971,7 @@ export class DesktopSession {
     return this.client.request("thread/loaded/list", { limit: 50 });
   }
 
-  /** 대화의 글에서 찾는다. Claude host 만 이 접속에서 답한다. Codex 는 따로 연 접속에서 찾는다 (`conversationSearch.ts`). */
+  /** 대화의 글에서 찾는다. Claude host 만 이 접속에서 답한다. Codex 는 따로 연 접속에서 찾는다 (`experimentalConnection.ts`). */
   async searchThreads(searchTerm: string): Promise<ThreadSearchResult[]> {
     const answer = await this.client.requestBounded<{ data: ThreadSearchResult[] }>("thread/search", { searchTerm, limit: 20, sortKey: "updated_at" }, 15_000);
     return answer.data;
@@ -1997,6 +2005,24 @@ export class DesktopSession {
     return page.data[0] ?? null;
   }
 
+  private listTurns(params: TurnPageParams, itemsView: TurnItemsView): Promise<ThreadTurnsListResponse> {
+    return this.client.request<ThreadTurnsListResponse>("thread/turns/list", { ...params, sortDirection: "desc", itemsView });
+  }
+
+  /** 턴과 그 아이템을 읽는다. 둘째 접속이 있으면 그림 없이 읽는다. `known` 은 이미 읽은 마지막 턴이다. */
+  private readWholeTurns(params: TurnPageParams, known?: TurnView): Promise<ThreadTurnsListResponse> {
+    const history = this.history?.();
+    if (!history) return this.listTurns(params, "full");
+    const generation = this.conversationGeneration;
+    return history.ready().then((ready) => ready
+      ? readTurns(history.request, params, () => this.conversationGeneration === generation, known) : this.listTurns(params, "full"));
+  }
+
+  /** 기록에서 번호만 받은 그림을 읽는다. */
+  readImage(threadId: string, image: ThreadImageRef): Promise<string> {
+    return this.history ? readThreadImage(this.history().request, threadId, image) : Promise.reject(new Error("그림을 읽을 수 없는 대화입니다."));
+  }
+
   /** 열린 스레드의 이전 턴을 한 페이지 더 읽어 앞에 붙인다. */
   async loadOlderTurns(): Promise<void> {
     const transcript = this.store.getTranscript();
@@ -2021,7 +2047,7 @@ export class DesktopSession {
     const generation = this.conversationGeneration;
     if (!transcript || transcript.summaryOnly || this.loading !== null) return;
     const { threadId } = transcript;
-    const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", { threadId, limit: 2, sortDirection: "desc", itemsView: "full" });
+    const page = await this.readWholeTurns({ threadId, limit: 2 }, transcript.turns.at(-1));
     const current = this.store.getTranscript();
     if (this.conversationGeneration !== generation || current?.threadId !== threadId) return;
     const next = appendNewerTurns(current, page.data);
@@ -2072,13 +2098,8 @@ export class DesktopSession {
       throw new Error("기록을 읽을 때마다 접속이 끊겨서 멈췄습니다. 기록이 너무 큰 대화일 수 있습니다.");
     }
     try {
-      const page = await this.client.request<ThreadTurnsListResponse>("thread/turns/list", {
-        threadId,
-        limit: TURN_PAGE_SIZE,
-        sortDirection: "desc",
-        itemsView: drops > 0 ? "summary" : "full",
-        ...(cursor ? { cursor } : {}),
-      });
+      const params = { threadId, limit: TURN_PAGE_SIZE, ...(cursor ? { cursor } : {}) };
+      const page = await (drops > 0 ? this.listTurns(params, "summary") : this.readWholeTurns(params));
       if (drops > 1) this.pageDrops.set(threadId, 1);
       return page;
     } catch (error) {
