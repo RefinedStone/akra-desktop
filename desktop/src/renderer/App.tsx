@@ -80,7 +80,8 @@ import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
-import { archiveBlocked, branchLabel, folderName } from "./sidebar/threadStatus";
+import { archiveBlocked, branchLabel, folderName, placeName } from "./sidebar/threadStatus";
+import { useFolderParents } from "./sidebar/resumeThreads";
 import { copyText } from "./conversation/copyText";
 import { rememberPrompt } from "./conversation/promptHistory";
 import { conversationTerminals, forgetEnded } from "./terminal/conversationTerminals";
@@ -407,6 +408,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const canFork = useUiStore((state) => state.view === "thread");
   const elsewhere = useDesktopStore((state) => state.writerElsewhere || state.lockedElsewhere);
   const cwd = useStore(openThreadCwd);
+  const parents = useFolderParents();
   // 창이 여럿이면 작업 표시줄과 창 전환 화면에서 이 제목으로 구별한다.
   const windowTitle = [inThread && title, inThread && title && cwd && folderName(cwd), "Akra ADE"].filter(Boolean).join(" - ");
   useEffect(() => { document.title = windowTitle; }, [windowTitle]);
@@ -440,7 +442,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
       {inThread && title && cwd && (
         <div className="top-title">
           <span className="muted" title={cwd}>
-            {folderName(cwd)}
+            {placeName(cwd, parents)}
           </span>
           <Icon name="chevronRight" size={12} />
           <strong title={title}>{title}</strong>

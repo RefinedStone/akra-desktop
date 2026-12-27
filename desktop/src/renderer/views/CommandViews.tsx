@@ -16,9 +16,9 @@ import { showsLocalConversation, useLocalStore } from "../session/localConversat
 import { openNewThread } from "../session/newThread";
 import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
-import { useResumeThreads } from "../sidebar/resumeThreads";
+import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
-import { folderName, inOrder, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
+import { inOrder, placeName, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
 import { scrollConversationByKey } from "./pageKeys";
 
 interface PaletteEntry {
@@ -151,10 +151,10 @@ function useConversationSearch(term: string, clientVersion: string, claude: Clau
 }
 
 /** 대화 내용에서 찾은 스레드 한 줄이다. 누르면 그 대화를 열고 찾은 자리로 간다. */
-function searchEntry({ thread, snippet, claude }: Hit, term: string, onOpenThread: (id: string) => void): PaletteEntry {
+function searchEntry({ thread, snippet, claude }: Hit, term: string, parents: ReadonlyMap<string, string>, onOpenThread: (id: string) => void): PaletteEntry {
   const folders = groupThreadsByCwd([thread]);
   return {
-    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), updatedAt: lastUsedAt(thread), snippet,
+    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: (claude ? claudePlace : placeName)(thread.cwd, parents), updatedAt: lastUsedAt(thread), snippet,
     run: () => {
       if (claude) claude.open(thread.id);
       else {
@@ -181,6 +181,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   claude: ClaudeSearch | null; clientVersion: string; panels: readonly Panel[]; onOpenThread(threadId: string): void; startChat(mode: "chat" | "goal"): void;
 }) {
   const live = useResumeThreads();
+  const parents = useFolderParents();
   // 명령 창이 열려 있는 동안은 순서를 지킨다. 상태가 바뀌어 줄이 움직이면 Enter 가 다른 스레드를 연다.
   const [order] = useState(() => live.map(({ thread }) => thread.id));
   const threads = useMemo(() => [...live].sort(inOrder(order, ({ thread }) => thread.id)).map<PaletteEntry>(({ thread, mark, place }) => ({
@@ -224,7 +225,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);
   // 이름은 대개 첫 글이다. 이름으로 찾은 스레드의 첫 글에서 찾은 줄은 다시 보이지 않는다.
-  const found = useMemo(() => hits.filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, onOpenThread)), [hits, named, term, onOpenThread]);
+  const found = useMemo(() => hits.filter((hit) => !named.some(({ id }) => id === hit.thread.id) || !inFirstMessage(hit)).map((hit) => searchEntry(hit, term, parents, onOpenThread)), [hits, named, term, parents, onOpenThread]);
   const entries = [...named, ...found];
   const cursor = Math.max(0, entries.findIndex(({ id }) => id === chosen));
   // 늦게 온 쪽의 결과가 위에 들어와도 고른 줄은 그대로이다. 바뀌면 Enter 가 다른 대화를 연다.

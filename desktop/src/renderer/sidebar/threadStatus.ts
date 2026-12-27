@@ -48,6 +48,34 @@ export function folderName(cwd: string): string {
   return ISOLATED_SPACE.exec(cwd)?.[2] ?? cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 }
 
+/**
+ * 이름이 같은 다른 폴더가 있는 폴더와, 그것을 구별하는 위 폴더이다. 위 폴더의 이름도 같으면 달라질 때까지 그 위를 붙인다.
+ * 격리 공간과 프로젝트 없는 대화의 이름은 폴더의 이름이 아니므로 세지 않는다.
+ */
+export function folderParents(cwds: readonly string[]): ReadonlyMap<string, string> {
+  const paths = cwds.filter((cwd) => !isProjectless(cwd) && !isIsolatedSpace(cwd)).map((cwd) => {
+    const parts = cwd.split(/[\\/]/).filter(Boolean);
+    // Windows 는 대소문자가 다른 경로도 같은 폴더이다.
+    return { cwd, parts, key: /^[a-z]:/i.test(cwd) ? parts.map((part) => part.toLowerCase()) : parts };
+  });
+  const parents = new Map<string, string>();
+  for (const { cwd, parts, key } of paths) {
+    const others = paths.filter((other) => other.parts.at(-1) === parts.at(-1) && other.key.join("/") !== key.join("/"));
+    if (others.length === 0) continue;
+    const tail = (names: readonly string[], depth: number) => names.slice(-1 - depth).join("/");
+    let depth = 1;
+    while (depth < parts.length - 1 && others.some((other) => tail(other.key, depth) === tail(key, depth))) depth += 1;
+    parents.set(cwd, parts.slice(-1 - depth, -1).join("/") || "/");
+  }
+  return parents;
+}
+
+/** 목록에 쓰는 폴더 이름이다. 이름이 겹치는 폴더에는 위 폴더를 붙인다: `app (work)`. */
+export function placeName(cwd: string, parents: ReadonlyMap<string, string>): string {
+  const parent = parents.get(cwd);
+  return parent ? `${folderName(cwd)} (${parent})` : folderName(cwd);
+}
+
 /** 격리 공간의 브랜치 이름도 해시이다. 사용자가 바꾼 이름은 그대로 쓴다. */
 export function branchLabel(branch: string): string {
   return /^akra-conversation\/[0-9a-f]{64}$/.test(branch) ? "격리 공간" : branch;

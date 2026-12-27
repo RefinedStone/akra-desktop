@@ -467,6 +467,17 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   white-space: nowrap;
 }
 
+/* 자리가 모자라면 위 폴더가 줄어든다. 폴더의 이름은 남는다. */
+.project-name > span:has(+ .project-parent) {
+  flex: none;
+  max-width: 70%;
+}
+
+.project-name > .project-parent {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
 .project-name {
   display: flex;
   flex: 1;
