@@ -38,9 +38,9 @@ export function protectionFrom(raw: string): Protection {
 /** Akra 의 명령이 거절한 이유이다. 아는 이유는 할 일까지 적고, 모르는 이유는 그대로 보인다. */
 export function protectionError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  if (message.includes("must review Akra branch protection")) return "보호 목록을 먼저 검토하십시오.";
+  if (message.includes("must review Akra branch protection")) return "보호 목록을 먼저 검토하세요.";
   const branch = /destination (\S+) (?:is automatically protected|matches a protected branch rule)/.exec(message)?.[1];
-  if (branch) return `${branch} 은(는) 보호 브랜치입니다. 덮어쓰려면 먼저 보호를 해제하십시오.`;
+  if (branch) return `${branch} 은(는) 보호 브랜치입니다. 덮어쓰려면 먼저 보호를 해제하세요.`;
   if (message.includes("operation cancelled or native confirmation unavailable")) return "확인 창에서 취소했거나 확인 창을 열지 못했습니다. 바꾼 것은 없습니다.";
   if (message.includes("invalid branch protection pattern")) return "브랜치 이름이나 패턴에 쓸 수 없는 글자가 있습니다.";
   return message;

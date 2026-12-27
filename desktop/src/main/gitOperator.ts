@@ -7,7 +7,7 @@ import type {GatewayLaunchContext} from "./gatewayEndpoint";
 const exec=promisify(execFile);
 export async function gitOperator(event:IpcMainInvokeEvent, launch:Pick<GatewayLaunchContext,"executable"|"env">, params:{cwd:unknown;action:unknown;branch:unknown}):Promise<string>{
  const owner=BrowserWindow.fromWebContents(event.sender);
- if(!owner || owner.webContents.mainFrame!==event.senderFrame)throw new Error("앱 기본 창에서 요청하십시오.");
+ if(!owner || owner.webContents.mainFrame!==event.senderFrame)throw new Error("앱 기본 창에서 요청하세요.");
  if(!isAbsolute(launch.executable))throw new Error("절대 경로의 Akra Gateway 설치가 필요합니다.");
  const {action,branch}=params; let args:string[];
  switch(action){case "list":case "review":args=["protect",action];break;
@@ -21,6 +21,6 @@ export async function gitOperator(event:IpcMainInvokeEvent, launch:Pick<GatewayL
  try{const {stdout}=await exec(launch.executable,["git-operator",...args],{cwd,env:launch.env,windowsHide:true,timeout:180000,maxBuffer:64*1024,signal:controller.signal});return stdout.trim();}
  catch(error){const {stderr,killed}=error as {stderr?:string;killed?:boolean};
   // execFile 의 글은 실행 파일의 경로와 인자로 시작한다. 화면에는 명령이 적은 이유만 보낸다.
-  throw killed?new Error("3분 안에 끝나지 않아서 멈췄습니다. 원격의 상태를 확인하십시오."):stderr?.trim()?new Error(stderr.trim()):error;}
+  throw killed?new Error("3분 안에 끝나지 않아서 멈췄습니다. 원격의 상태를 확인하세요."):stderr?.trim()?new Error(stderr.trim()):error;}
  finally{event.sender.removeListener("destroyed",cancel);event.sender.removeListener("did-start-navigation",cancel);}
 }

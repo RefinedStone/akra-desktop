@@ -345,7 +345,7 @@ export async function resolveGitFile(cwdInput: unknown, path: unknown): Promise<
 }
 
 const GIT_FILE_ACTIONS: readonly GitFileAction[] = ["stage", "unstage", "discard"];
-export const FILTER_MESSAGE = "필터(LFS 등)가 있는 파일입니다. 터미널에서 git 으로 처리하십시오.";
+export const FILTER_MESSAGE = "필터(LFS 등)가 있는 파일입니다. 터미널에서 git 으로 처리하세요.";
 /** 새 폴더를 파일로 나누거나 한 번에 스테이지하는 파일 수의 한도이다. */
 const FOLDER_FILE_LIMIT = 200;
 /** 한 번에 읽는 새 파일의 수이다. 파일 하나에 메모리를 1 MB 까지 쓴다. */
@@ -451,8 +451,8 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
   }
   const file = await repositoryFile(cwdInput, path);
   const change = await currentChange(file);
-  if (!change) return refuse("바뀐 파일 목록에 없습니다. 목록을 새로 고치십시오.");
-  if (isConflictStatus(change.status)) return refuse("충돌 상태의 파일입니다. 터미널에서 해결하십시오.");
+  if (!change) return refuse("바뀐 파일 목록에 없습니다. 목록을 새로 고치세요.");
+  if (isConflictStatus(change.status)) return refuse("충돌 상태의 파일입니다. 터미널에서 해결하세요.");
   const original = change.originalPath ? await repositoryFile(file.root, change.originalPath) : null;
   const plan = async (commands: string[][]): Promise<GitFilePlanResult> => ({
     ok: true,
@@ -476,9 +476,9 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
     return plan([head.code === 0 ? ["restore", "--staged", "--", ...specs] : ["rm", "--cached", "-f", "-q", "--", ...specs]]);
   }
   if (change.directory) {
-    if (action === "discard") return refuse("폴더는 한 번에 버리지 않습니다. 안의 파일을 터미널에서 지우십시오.");
+    if (action === "discard") return refuse("폴더는 한 번에 버리지 않습니다. 안의 파일을 터미널에서 지우세요.");
     const inside = await untrackedFilesIn(file);
-    if (!inside) return refuse(`폴더 안의 파일이 ${FOLDER_FILE_LIMIT}개보다 많습니다. 터미널에서 스테이지하십시오.`);
+    if (!inside) return refuse(`폴더 안의 파일이 ${FOLDER_FILE_LIMIT}개보다 많습니다. 터미널에서 스테이지하세요.`);
     if (await anyContentFilter(file.root, inside)) return refuse(FILTER_MESSAGE);
     return plan([["add", "-A", "--", file.pathspec]]);
   }
@@ -487,13 +487,13 @@ export async function planGitFileAction(cwdInput: unknown, action: unknown, path
   if (action === "stage") return plan([["add", change.untracked ? "-A" : "-u", "--", file.pathspec]]);
   // 이전 경로에 새 파일이 생겼으면 되살릴 때 그 파일을 덮어쓴다.
   if (change.status.includes("R") && original && (await pathFingerprint(original.target))) {
-    return refuse(`이전 경로(${change.originalPath})에 다른 파일이 있습니다. 그 파일을 옮긴 뒤에 다시 하십시오.`);
+    return refuse(`이전 경로(${change.originalPath})에 다른 파일이 있습니다. 그 파일을 옮긴 뒤에 다시 하세요.`);
   }
   return plan(discardCommands(change.status, file.pathspec, original?.pathspec ?? null));
 }
 
 /** 확인을 마친 동작을 실행한다. `discard` 는 되돌릴 수 없다. 부르는 쪽이 사용자에게 먼저 확인한다. */
-export const CHANGED_SINCE_CONFIRMATION = "파일 상태가 확인 중 변경되었습니다. 목록을 새로 고친 뒤 다시 시도하십시오.";
+export const CHANGED_SINCE_CONFIRMATION = "파일 상태가 확인 중 변경되었습니다. 목록을 새로 고친 뒤 다시 시도하세요.";
 
 async function pathFingerprint(path: string): Promise<string | null> {
   // lstat detects a symlink placed at a missing old name without following it.

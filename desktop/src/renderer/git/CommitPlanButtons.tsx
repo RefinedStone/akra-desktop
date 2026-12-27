@@ -54,7 +54,7 @@ export function CommitPlanButtons({ cwd, picks, commit, disabled, selectedStash,
         <p className="muted">고르면 계획을 먼저 보입니다. 저장소는 계획에서 "실행" 을 눌러야 바뀝니다.</p>
         <section>
           <h3>고른 커밋 {picks.length}개</h3>
-          <Choice note={picks.length === 0 ? "먼저 그래프의 체크 상자로 커밋을 고르십시오." : pickable ? "현재 브랜치에 차례로 다시 적용합니다." : `한 번에 ${PICK_LIMIT}개까지 할 수 있습니다.`}>
+          <Choice note={picks.length === 0 ? "먼저 그래프의 체크 상자로 커밋을 고르세요." : pickable ? "현재 브랜치에 차례로 다시 적용합니다." : `한 번에 ${PICK_LIMIT}개까지 할 수 있습니다.`}>
             <button type="button" disabled={disabled || !pickable} onClick={cherryPick} data-testid="git-action-cherry-pick">cherry-pick</button>
           </Choice>
         </section>

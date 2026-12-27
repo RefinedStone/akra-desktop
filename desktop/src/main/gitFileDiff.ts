@@ -58,7 +58,7 @@ async function readSourceDiff(file: RepositoryFile, sourceInput: unknown, option
     throw new Error("파일 상태가 변경되었거나 선택한 비교 기준을 사용할 수 없습니다.");
   }
   if (source === "worktree_file" && !before.indexEntries && !change?.untracked) {
-    throw new Error("추적하거나 변경 목록에 있는 파일을 선택하십시오.");
+    throw new Error("추적하거나 변경 목록에 있는 파일을 선택하세요.");
   }
   const capture = async () => {
     const stagedDeletion = change?.status[0] === "D" && !before.indexEntries;

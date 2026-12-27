@@ -130,7 +130,7 @@ describe("merged branches of this computer", () => {
     terminal.before["update-ref"] = () => writeFileSync(lock, "");
     const result = await deleteMergedBranches(app, all);
     rmSync(lock);
-    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`되돌리십시오:\ngit branch ${first.name} ${moved}$`)) });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`되돌리세요:\ngit branch ${first.name} ${moved}$`)) });
     expect(oid(all[1]!.name)).toBe(moved);
   });
 
