@@ -1868,6 +1868,10 @@ The Gateway records the external documents that a thread mentions, without a mod
   Proposed, not implemented: fork into a separate Git worktree (#2481 A07),
   lineage after restart, remote/dot/browser forks, and fork candidate lookup after an unknown result.
 - In the main Desktop window, **Tunnel** reads the installed runtime and control-plane connection independently.
+  It says two conclusions first, each with the next step: whether this PC's tools are connected, and whether work can be handed
+  to ChatGPT. The separate states and the time of the read are under **자세한 상태**. While it reads again the last state stays;
+  a failed read shows no old state. After **Tunnel 시작** it reads every 3 seconds until the connection is up, for at most one minute
+  (`desktop/src/renderer/work/tunnelVerdict.ts`).
   When delegation is enabled and the repository kernel is attached, the same panel can read the reported ChatGPT account status.
   **이미지 작업 보기** shows the current local user's persisted Tunnel image worker records across repositories.
   Selecting a validated result reads its hash-checked PNG, JPEG, or WebP cache. Refreshing only reads saved state.
