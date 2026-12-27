@@ -36,12 +36,25 @@ function itemText(item: Item, items: readonly Item[]): string {
 const knownSteps = new WeakMap<StepItem, string>();
 const knownWork = new WeakMap<TurnView["items"], string>();
 
-/** 작업 단계의 한 줄과, 펼치면 보이는 명령, 코드, 지시이다. 출력은 넣지 않는다. 소문자로 준다. */
+/** 바꾼 파일의 경로이다. Windows 의 경로는 `/` 로도 준다. */
+function changedPaths(step: StepItem, asWritten: boolean): string[] {
+  const paths = step.type === "fileChange" ? step.changes.flatMap(({ path, kind }) => (kind.type === "update" && kind.move_path ? [path, kind.move_path] : [path])) : [];
+  return asWritten ? paths : paths.map((path) => path.replaceAll("\\", "/"));
+}
+
+/** 찾은 단계의 한 줄이다. 파일 변경의 줄은 이름만 보이고 길면 잘리므로, 거기에 없는 파일은 전체 경로로 보인다. */
+export function foundLine(step: StepItem, needle: string): string {
+  const line = stepSummary(step), has = (text: string) => oneLine(text).toLowerCase().includes(needle);
+  if (step.type !== "fileChange" || (has(line) && !line.endsWith("…"))) return line;
+  return changedPaths(step, needle.includes("\\")).filter(has).join(", ") || line;
+}
+
+/** 작업 단계의 한 줄과, 바꾼 파일의 경로와, 펼치면 보이는 명령, 코드, 지시이다. 출력은 넣지 않는다. 소문자로 준다. */
 export function stepText(step: StepItem): string {
   const before = knownSteps.get(step);
   if (before !== undefined) return before;
   const { command, request } = stepDetail(step);
-  const text = [stepSummary(step), command, codeCall(step)?.code, request].flatMap((part) => (part ? [oneLine(part).toLowerCase()] : [])).join("\n");
+  const text = [stepSummary(step), ...changedPaths(step, true), ...changedPaths(step, false), command, codeCall(step)?.code, request].flatMap((part) => (part ? [oneLine(part).toLowerCase()] : [])).join("\n");
   knownSteps.set(step, text);
   return text;
 }

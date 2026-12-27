@@ -26,6 +26,7 @@ const turns = [
   { ...turn("과정", "끝났습니다."), items: [turn("과정", "").items[0],
     { type: "agentMessage", id: "과정-w", text: "먼저 `접힌()` **작업** 글을 봅니다.", phase: "commentary" },
     { type: "commandExecution", id: "과정-l", command: `cd /work\n${"echo 긴 명령\n".repeat(30)}node 숨은파일.mjs`, cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "출력에만", exitCode: 0, durationMs: 1 },
+    { type: "fileChange", id: "과정-f", status: "completed", changes: [...Array.from({ length: 12 }, (_, i) => `/work/src/screens/panel${i}.tsx`), "/work/src/deep/잘린파일.ts"].map((path) => ({ path, kind: { type: "update", move_path: null }, diff: "" })) },
     { type: "commandExecution", id: "과정-c", command: "rg x", cwd: "/work", processId: null, source: "agent", status: "completed", commandActions: [], aggregatedOutput: "x", exitCode: 0, durationMs: 1 },
     { type: "agentMessage", id: "과정-a", text: "끝났습니다.", phase: "final_answer" }] },
   turn("셋째", `바늘 끝\n\n${paragraphs(30)}\n\n- 먼저 **굵은 글**과 \`code()\` 를\n  [링크](https://example.com) 다음에 둔다.`),
@@ -108,9 +109,17 @@ try {
   await page.getByTestId("find-count").filter({ hasText: /^없음$/ }).waitFor();
   await find.fill("숨은파일");
   await seen("턴 1/1");
-  // 찾기를 닫아도 찾은 명령은 보이고, 다시 접을 수 있다.
+  // 한 줄에서 잘린 파일은 그 경로를 보인다.
+  await find.fill("잘린파일");
+  assert.equal(await seen("턴 1/1"), "파일.ts");
+  await find.fill("숨은파일");
+  await seen("턴 1/1");
+  // 찾기를 닫아도 찾은 명령은 보이고, 다시 접을 수 있다. 같은 단계의 기록이 새로 와도 그대로이다.
   await find.press("Escape");
   await find.waitFor({ state: "detached" });
+  const hidden = turns.find(({ id }) => id === "과정").items.find(({ id }) => id === "과정-l");
+  gateway.sendAppServerNotification("item/completed", { threadId: "find", turnId: "과정", completedAtMs: 1, item: { ...hidden, durationMs: 7_000 } });
+  await row.locator(".step-duration").filter({ hasText: "7.0초" }).waitFor();
   await row.locator(".step-command").filter({ hasText: "숨은파일.mjs" }).waitFor();
   await row.getByTestId("item-command").locator(".step-line").click();
   await row.locator(".step-command").waitFor({ state: "detached" });

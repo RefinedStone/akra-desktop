@@ -10,7 +10,7 @@ import { contextMenuItems, type ContextTarget } from "../src/main/contextMenuIte
 import { loadWindowState, parseWindowState, saveWindowState, visibleBounds } from "../src/main/windowState";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
 import { addPrompt, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
-import { findTurns, findWork, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
+import { findTurns, findWork, foundLine, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
 import type { TurnView } from "../src/renderer/conversation/transcript";
 import { attentionEvents } from "../src/renderer/session/attention";
 import type { DesktopState } from "../src/renderer/session/desktopStore";
@@ -215,6 +215,16 @@ describe("find in conversation", () => {
     expect(["build:all", "panel.tsx", "search_issues"].map((query) => findWork([work], query))).toEqual([[0], [0], [0]]);
     expect(["secret output", "added line", " "].map((query) => findWork([work], query))).toEqual([[], [], []]);
     expect(findTurns([work], "build:all")).toEqual([]);
+  });
+
+  it("finds a file that the line of a big change cuts off, and shows its path", () => {
+    const files = [...Array.from({ length: 12 }, (_, index) => `C:\\work\\src\\screens\\panel${index}.tsx`), "C:\\work\\src\\deep\\Needle.ts"];
+    const change = { type: "fileChange", id: "f", status: "completed", changes: files.map((path, index) => ({ path, kind: { type: "update", move_path: index === 0 ? "C:\\work\\src\\moved.tsx" : null }, diff: "" })) };
+    const step = change as unknown as Parameters<typeof foundLine>[0];
+    expect(["needle.ts", "src/deep/needle", "src\\deep\\needle", "moved.tsx", "missing.ts"].map((query) => findWork([turn([change])], query).length)).toEqual([1, 1, 1, 1, 0]);
+    expect(foundLine(step, "needle.ts")).toBe("C:/work/src/deep/Needle.ts");
+    expect(foundLine(step, "src\\deep")).toBe("C:\\work\\src\\deep\\Needle.ts");
+    expect(foundLine({ ...step, changes: change.changes.slice(1, 3) } as typeof step, "panel1")).toBe("screens/panel1.tsx, screens/panel2.tsx");
   });
 
   it("lists every start offset without overlap", () => {
