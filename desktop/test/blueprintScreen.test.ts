@@ -230,7 +230,7 @@ describe("turnBlocks", () => {
 
 describe("thread marks", () => {
   const thread = (id: string, fields: Partial<WorkspaceThread> = {}): WorkspaceThread => ({ id, title: id, updatedAt: 0, branch: null, failed: false, ...fields });
-  const approval = (threadId: string) => ({ threadId }) as PendingApproval;
+  const approval = (threadId: string) => ({ threadId, kind: "command" }) as PendingApproval;
 
   it("puts approval before running, failed and unread", () => {
     const all = { activeThreadIds: ["t"], unreadThreadIds: ["t"], pendingApprovals: [approval("t")] };

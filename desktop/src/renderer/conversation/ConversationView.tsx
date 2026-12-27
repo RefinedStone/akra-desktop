@@ -12,13 +12,14 @@ import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
-import { terminalOfOpenThread, type TerminalState } from "../session/claudeTerminals";
+import { terminalOfOpenThread } from "../session/claudeTerminals";
 import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
 import { openReview, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
+import { answersWithDecision } from "./approvals";
 import { AnswerImage } from "./AnswerImage";
 import { FullCommand } from "./ApprovalPrompt";
 import { GeneratedImage } from "./GeneratedImage";
@@ -458,9 +459,9 @@ function useElapsed(startedAtSeconds: number | null): string | null {
   return startedAtSeconds === null ? null : formatDuration(Math.max(0, Math.round(now / 1000 - startedAtSeconds)) * 1000);
 }
 
-function workingLabel(turn: TurnView, waitingForApproval: boolean, terminal: TerminalState | undefined): string {
-  if (waitingForApproval) return "승인을 기다리는 중";
-  if (terminal === "question") return "답을 기다리는 중";
+function workingLabel(turn: TurnView, waiting: "approval" | "question" | undefined): string {
+  if (waiting === "approval") return "승인을 기다리는 중";
+  if (waiting === "question") return "답을 기다리는 중";
   if (turn.retrying) return "서버에 다시 연결하는 중";
   const last = turn.items.at(-1);
   if (last?.type === "commandExecution" && last.status === "inProgress") return "명령을 실행하는 중";
@@ -470,12 +471,16 @@ function workingLabel(turn: TurnView, waitingForApproval: boolean, terminal: Ter
 
 function Working({ turn }: { turn: TurnView }) {
   const terminal = useConversationStore(terminalOfOpenThread);
-  const waiting = useConversationStore((state) => state.pendingApprovals.some((approval) => approval.turnId === turn.id)) || terminal === "approval";
+  const waiting = useConversationStore((state) => {
+    const pending = state.pendingApprovals.filter((approval) => approval.turnId === turn.id);
+    if (pending.length > 0) return pending.some(({ kind }) => answersWithDecision(kind)) ? "approval" : "question";
+    return terminal === "approval" || terminal === "question" ? terminal : undefined;
+  });
   const elapsed = useElapsed(turn.startedAt);
   return (
     <div className={waiting ? "working waiting" : "working"}>
       <span className="working-dot" />
-      <span className="shimmer">{workingLabel(turn, waiting, terminal)}</span>
+      <span className="shimmer">{workingLabel(turn, waiting)}</span>
       {elapsed && <span className="working-elapsed">{elapsed}</span>}
       {turn.retrying && !waiting && <span className="working-elapsed" data-testid="turn-retrying">{turn.retrying}</span>}
     </div>

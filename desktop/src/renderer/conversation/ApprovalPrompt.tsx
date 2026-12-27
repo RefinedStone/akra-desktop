@@ -18,7 +18,7 @@ export const APPROVAL_TITLE: Record<PendingApproval["kind"], string> = {
   writeStdin: "실행 중인 프로세스에 입력 보내기 승인",
   fileChange: "파일 변경 승인",
   permissions: "추가 권한 승인",
-  userInput: "도구가 묻는 질문",
+  userInput: "모델의 질문",
   elicitation: "MCP 서버의 입력 요청",
 };
 
@@ -125,9 +125,9 @@ export function ApprovalPrompt({
   return (
     <section className="approvals" data-testid="approvals">
       {approvals.map((approval) => (
-        <div key={String(approval.requestId)} className="approval-card" role="alertdialog" aria-label={APPROVAL_TITLE[approval.kind]} data-testid="approval">
+        <div key={String(approval.requestId)} className={approval.questions ? "question-card" : "approval-card"} role="alertdialog" aria-label={APPROVAL_TITLE[approval.kind]} data-testid="approval">
           <header>
-            <Icon name="alert" />
+            <Icon name={approval.questions ? "message" : "alert"} />
             <strong>{APPROVAL_TITLE[approval.kind]}</strong>
             {approval.cwd && <span className="approval-cwd">{approval.cwd}</span>}
           </header>

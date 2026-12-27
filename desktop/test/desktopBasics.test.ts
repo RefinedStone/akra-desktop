@@ -260,7 +260,7 @@ describe("attention events", () => {
   type Source = Parameters<typeof attentionEvents>[0];
   const connected = { phase: "connected", endpoint: "" } as DesktopState["connection"];
   const state = (fields: Partial<Source>): Source => ({ connection: connected, activeThreadIds: [], activeRefills: 0, pendingApprovals: [], questionIds: {}, folders: [], ...fields });
-  const approval = (requestId: number, threadId: string) => ({ requestId, threadId }) as unknown as PendingApproval;
+  const approval = (requestId: number, threadId: string) => ({ requestId, threadId, kind: "command" }) as unknown as PendingApproval;
 
   it("reports a finished turn, a failed turn and a new approval request", () => {
     const failedFolder = [{ cwd: "/w", threads: [{ id: "b", title: "B", updatedAt: 0, branch: null, failed: true }] }];
@@ -269,6 +269,7 @@ describe("attention events", () => {
       { kind: "failed", threadId: "b" },
     ]);
     expect(attentionEvents(state({ pendingApprovals: [approval(1, "a")] }), state({ pendingApprovals: [approval(1, "a"), approval(2, "b")] }))).toEqual([{ kind: "approval", threadId: "b" }]);
+    expect(attentionEvents(state({}), state({ pendingApprovals: [{ ...approval(3, "c"), kind: "userInput" }] }))).toEqual([{ kind: "question", threadId: "c" }]);
   });
 
   it("reports each question once, also in a thread that already has one", () => {

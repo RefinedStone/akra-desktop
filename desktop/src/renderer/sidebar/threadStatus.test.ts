@@ -7,7 +7,7 @@ const thread = { id: "t1", title: "작업" } as WorkspaceThread;
 
 describe("archiveBlocked", () => {
   it("blocks a running turn that waits for approval although the mark shows approval", () => {
-    const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [{ threadId: "t1" }] } as never;
+    const source = { activeThreadIds: ["t1"], unreadThreadIds: [], pendingApprovals: [{ threadId: "t1", kind: "command" }] } as never;
     expect(threadMark(thread, source)).toBe("approval");
     expect(archiveBlocked("t1", source)).toBe(true);
   });

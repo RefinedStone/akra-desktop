@@ -1,12 +1,14 @@
 // 승인 카드 안에 그리는 양식이다 (#2836): 추가 권한 내용, 도구의 사용자 입력, MCP elicitation.
 // 응답은 그 요청의 응답 형식으로 만들어 `onRespond` 로 보낸다.
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 
 import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSystemPath";
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
 import { type ElicitationField, type ElicitationRequest, elicitationResponse, keptAnswers, userInputResponse } from "./approvals";
 import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
+import { isSendKey } from "./composerKeys";
+import { Markdown } from "./Markdown";
 
 function permissionPath(path: FileSystemPath): string {
   if (path.type === "path") return path.path;
@@ -55,18 +57,17 @@ function QuestionInput({ question, value, onChange }: {
   onChange(value: string): void;
 }) {
   const options = question.options ?? [];
-  const [other, setOther] = useState(value !== "" && !options.some((option) => option.label === value));
-  const textType = question.isSecret ? "password" : "text";
+  const [other, setOther] = useState(options.length > 0 && !options.some((option) => option.label === value));
+  const title = useId();
+  const text = { className: "approval-text", "aria-label": question.question, value, "data-testid": "user-input-text" };
   return (
-    <fieldset className="approval-question" data-testid="user-input-question">
-      <legend>{question.header || question.question}</legend>
-      {question.header && <p>{question.question}</p>}
+    <div className="approval-question question-field" role={options.length > 0 ? "radiogroup" : "group"} aria-labelledby={title} data-testid="user-input-question">
+      <div id={title}><Markdown text={question.question} images={false} /></div>
       {options.map((option) => (
         <label key={option.label} className="approval-option">
           <input type="radio" name={question.id} checked={!other && value === option.label}
             onChange={() => { setOther(false); onChange(option.label); }} />
-          <span>{option.label}</span>
-          {option.description && <span className="muted"> — {option.description}</span>}
+          <span>{option.label}{option.description && <span className="muted"> — {option.description}</span>}</span>
         </label>
       ))}
       {question.isOther && options.length > 0 && (
@@ -75,11 +76,14 @@ function QuestionInput({ question, value, onChange }: {
           <span>직접 입력</span>
         </label>
       )}
-      {(options.length === 0 || other) && (
-        <input type={textType} className="approval-text" aria-label={question.question} value={value}
-          onChange={(event) => onChange(event.target.value)} data-testid="user-input-text" />
-      )}
-    </fieldset>
+      {(options.length === 0 || other) && (question.isSecret
+        ? <input type="password" {...text} onChange={(event) => onChange(event.target.value)} />
+        : <textarea rows={1} {...text} onChange={(event) => onChange(event.target.value)} onKeyDown={(event) => {
+          if (!isSendKey(event)) return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }} />)}
+    </div>
   );
 }
 
@@ -88,11 +92,13 @@ export function UserInputForm({ requestKey, questions, onRespond }: {
   questions: ToolRequestUserInputQuestion[];
   onRespond(result: unknown): void;
 }) {
-  const [answers, setAnswers, forget] = useKeptAnswers<string>(requestKey, {}, questions.filter((question) => question.isSecret).map(({ id }) => id));
+  // 모델은 추천하는 답을 맨 앞에 둔다. 일을 멈추지 않는 질문의 카드와 같다.
+  const [answers, setAnswers, forget] = useKeptAnswers<string>(requestKey, Object.fromEntries(questions.map(({ id, options }) => [id, options?.[0]?.label ?? ""])), questions.filter((question) => question.isSecret).map(({ id }) => id));
   const respond = (given: Answers<string>) => { forget(); onRespond(userInputResponse(given)); };
+  const left = questions.filter(({ id }) => !answers[id]?.trim()).length;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    respond(answers);
+    if (left < questions.length) respond(answers);
   };
   return (
     <form className="approval-form" onSubmit={submit} data-testid="user-input-form">
@@ -101,8 +107,9 @@ export function UserInputForm({ requestKey, questions, onRespond }: {
           onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))} />
       ))}
       <div className="approval-buttons">
-        <button type="submit" className="button primary" data-testid="user-input-submit">보내기</button>
+        <button type="submit" className="button primary" disabled={left === questions.length} data-testid="user-input-submit">답 보내기</button>
         <button type="button" className="button" onClick={() => respond({})} data-testid="user-input-skip">답하지 않기</button>
+        {left > 0 && left < questions.length && <span className="muted">질문 {left}개는 답 없이 보냅니다.</span>}
       </div>
     </form>
   );
@@ -200,7 +207,9 @@ export function ElicitationForm({ requestKey, request, onRespond: send }: { requ
       <p className="approval-server">MCP 서버 <code>{request.serverName}</code></p>
       <p>{request.message}</p>
       {request.url && (
-        <p>이 주소에서 진행한 뒤 완료를 누르세요: <code className="approval-url" data-testid="elicitation-url">{request.url}</code></p>
+        <p>이 주소를 브라우저에서 열어 진행한 뒤 완료를 누르세요: {/^https?:\/\//i.test(request.url)
+          ? <a className="approval-url" href={request.url} target="_blank" rel="noreferrer" data-testid="elicitation-url">{request.url}</a>
+          : <code className="approval-url" data-testid="elicitation-url">{request.url}</code>}</p>
       )}
       {fields && <ElicitationFieldList fields={fields} values={values} onChange={(name, value) => {
         setValues((current) => ({ ...current, [name]: value }));

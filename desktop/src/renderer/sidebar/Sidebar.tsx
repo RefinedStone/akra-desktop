@@ -149,6 +149,10 @@ function ThreadRow({ thread, folder, showFolder, secondLine, usual, renaming, on
             <span className="badge badge-warn" data-testid="approval-badge">
               승인
             </span>
+          ) : mark === "question" ? (
+            <span className="badge badge-warn" data-testid="question-badge">
+              답변
+            </span>
           ) : (
             relativeAge(thread.updatedAt, Date.now())
           )}
