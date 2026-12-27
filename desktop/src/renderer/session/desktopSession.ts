@@ -92,6 +92,11 @@ const NO_ROLLOUT_ERROR = /no rollout found/i;
  */
 const WRITER_ELSEWHERE_ERROR = /already has an active writer/i;
 const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 그 앱에서 닫은 뒤에 다시 보내세요.";
+/** 보관과 되돌리기도 쓰기 잠금이 있어야 한다. Codex 앱은 다른 대화로 옮긴 뒤에도 열었던 대화의 잠금을 오래 가지고 있다. */
+function archiveError(error: unknown): unknown {
+  return error instanceof JsonRpcError && WRITER_ELSEWHERE_ERROR.test(error.message)
+    ? new Error("다른 Codex 앱이 이 대화를 열고 있습니다. 그 앱에서 하거나, 그 앱을 닫은 뒤에 다시 하세요.") : error;
+}
 /** 대화 분기의 경계를 고를 때 읽는 가장 새 턴 수이다. 가장 새 턴이 진행 중이면 그 앞 턴이 경계이다. */
 const FORK_BOUNDARY_PAGE_SIZE = 2;
 /** 등록의 MCP 서버 설정이다. 서버 이름은 묶음과 무관하게 하나이다 (plan 36 §5.1). */
@@ -1209,7 +1214,7 @@ export class DesktopSession {
   async archiveThread(threadId: string): Promise<void> {
     this.assertWritable("thread/archive");
     if ([...this.store.getActiveThreadIds(), ...this.store.getElsewhereThreadIds()].includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
-    await this.client.request("thread/archive", { threadId });
+    await this.client.request("thread/archive", { threadId }).catch((error: unknown) => { throw archiveError(error); });
     this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
     this.removeThreadProjection(threadId);
   }
@@ -1233,7 +1238,7 @@ export class DesktopSession {
   /** 보관을 되돌린다. 응답의 스레드를 목록에 다시 넣는다. */
   async unarchiveThread(threadId: string): Promise<void> {
     this.assertWritable("thread/unarchive");
-    const response = await this.client.request<ThreadUnarchiveResponse>("thread/unarchive", { threadId });
+    const response = await this.client.request<ThreadUnarchiveResponse>("thread/unarchive", { threadId }).catch((error: unknown) => { throw archiveError(error); });
     this.removedThreadIds.delete(threadId);
     this.addedThreads.set(threadId, response.thread);
     this.store.mergeFolders(groupThreadsByCwd([response.thread]));
