@@ -136,6 +136,31 @@ try {
   await page.getByTestId("working-tree-empty").waitFor();
   await push.waitFor();
   console.log("PASS coming back to the window shows what happened outside and keeps the file list when it is still right");
+
+  // 기준 브랜치가 앞섰다. PR 을 만들기 전에 충돌할 파일을 말한다.
+  git(repository, "fetch", "-q");
+  git(repository, "reset", "-q", "--hard", "origin/feat/x");
+  const conflict = page.getByTestId("base-conflict"), baseText = page.getByTestId("branch-base");
+  git(other, "checkout", "-q", "-b", "main", git(other, "rev-list", "--max-parents=0", "HEAD"));
+  await save(other, "unrelated.txt", "clean");
+  git(other, "push", "-q", "-u", "origin", "main");
+  git(repository, "fetch", "-q");
+  await refreshReview(page);
+  await baseText.filter({ hasText: "기준 origin/main 에 새 커밋 1개" }).waitFor();
+  assert.equal(await conflict.count(), 0, "a clean merge needs no line");
+  const long = `components-${"with-a-long-name-".repeat(6)}total.tsx`;
+  for (const path of [long, "b.txt", "c.txt"]) await save(repository, path, "mine");
+  for (const path of ["shared.txt", long, "b.txt", "c.txt"]) await save(other, path, "theirs");
+  git(other, "push", "-q");
+  git(repository, "fetch", "-q");
+  await refreshReview(page);
+  await baseText.filter({ hasText: "기준 origin/main 에 새 커밋 5개" }).waitFor();
+  await conflict.filter({ hasText: `지금 origin/main 와 합치면 파일 4개가 충돌합니다: b.txt, c.txt, ${long} 외 1개` }).waitFor();
+  assert.equal(await conflict.evaluate((row) => row.scrollWidth <= row.clientWidth), true, "a long file name wraps");
+  assert.equal(git(repository, "status", "--porcelain"), "", "trying the merge does not touch the folder");
+  await conflict.getByRole("button", { name: "충돌 고치기를 초안에 넣기" }).click();
+  assert.match(await page.getByTestId("composer-input").inputValue(), /app 의 feat\/x 브랜치를 origin\/main 와 합치면 파일 4개가 충돌합니다: .* 합치고 충돌을 고쳐 주세요\. push 는 하지 마세요\./);
+  console.log("PASS the panel says how far the base moved and which files would conflict");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();

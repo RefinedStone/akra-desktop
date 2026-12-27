@@ -146,6 +146,37 @@ describe("branch summary in a real repository", () => {
     expect(await offered(open)).toBeUndefined();
   });
 
+  it("says how far the base moved and which files would conflict, without touching the folder", async () => {
+    const own = mkdtempSync(join(base, "behind-"));
+    const run = (...args: string[]) => gitIn(own, ...args);
+    const write = (path: string, text: string) => { writeFileSync(join(own, path), text); run("add", "."); run("commit", "-q", "-m", path); };
+    const behind = async () => { const summary = await readBranchSummary(own, false, noPullRequest); return summary.ok ? summary.behind : null; };
+    run("init", "-q", "-b", "main");
+    write("같은 파일.txt", "one\n");
+    write("other.txt", "one\n");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("checkout", "-q", "-b", "feat/x");
+    write("같은 파일.txt", "mine\n");
+    expect(await behind(), "the base did not move").toBeUndefined();
+    run("checkout", "-q", "main");
+    write("other.txt", "two\n");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("checkout", "-q", "feat/x");
+    expect(await behind()).toEqual({ count: 1, conflicts: [] });
+    run("checkout", "-q", "main");
+    write("같은 파일.txt", "theirs\n");
+    run("update-ref", "refs/remotes/origin/main", "HEAD");
+    run("checkout", "-q", "feat/x");
+    run("config", "merge.custom.driver", "exit 1");
+    expect(await behind(), "a merge program of the repository does not run").toEqual({ count: 2, conflicts: [] });
+    run("config", "--unset", "merge.custom.driver");
+    const before = run("status", "--porcelain=v2", "--branch");
+    expect(await behind()).toEqual({ count: 2, conflicts: ["같은 파일.txt"] });
+    expect(run("status", "--porcelain=v2", "--branch")).toBe(before);
+    const local = await readBranchSummary(own, false, noPullRequest, true);
+    expect(local.ok && local.behind, "a local-only read writes nothing").toBeUndefined();
+  });
+
   it("asks gh for the PR of the remote branch and compares against the PR base", async () => {
     git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
     git("update-ref", "refs/remotes/origin/release", "HEAD~1");
