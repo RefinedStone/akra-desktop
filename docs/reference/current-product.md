@@ -1782,7 +1782,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   renamed. Claude threads have no `recencyAt` and use `updatedAt`.
   A pin of a Codex thread is the "Pinned" section that Codex keeps with its threads, so it is the same pin as in the Codex app. Desktop
   writes it with `thread/section/move`, which also works for a thread that another app-server holds, and reads it with the thread list.
-  An older pin of this computer moves to Codex once. The pins of an app-server without sections, and of Claude, stay on this computer.
+  An older pin of this computer moves to Codex once. A thread that is in another section that the user made does not move, because a
+  thread can be in one section only; that pin stays on this computer. The pins of an app-server without sections, and of Claude,
+  also stay on this computer.
   The same read asks for the last turn of each listed thread that this app-server has not loaded and that changed in the last 10
   minutes. A turn that runs there marks the thread as running ("다른 앱에서 작업 중"), blocks its archive, and blocks checkout, reset,
   and pull in its worktree like a turn of Desktop. The mark can be up to a minute late. A turn that writes nothing for 10 minutes

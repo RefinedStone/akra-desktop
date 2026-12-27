@@ -70,7 +70,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   appServer(method, params, _id, host) {
     // 두 앱이 따로 답한다. Codex 가 답하지 않아도 Claude 에서 찾은 것은 보인다.
     if (method === "thread/search" && host !== HOST) return codexSearchFails ? { error: { code: -32600, message: "closed" } }
-      : { replyAfter: codexSearchHeld, result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", updatedAt: codexSearchHeld ? 9_999_999_999 : 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
+      : { replyAfter: codexSearchHeld, result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", recencyAt: codexSearchHeld ? 9_999_999_999 : 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/search") return { result: { data: [{ thread: terminalThreads[0], snippet: "... Changed a.txt" }], nextCursor: null, backwardsCursor: null } };
     if (method === "fuzzyFileSearch") return { result: { files: [{ root: params.roots[0], path: `found-in/${params.roots[0].split(/[\\/]/).at(-1)}.ts`, match_type: "file", file_name: "a.ts", score: 1, indices: null }] } };
     // 첫 목록은 녹화가 답한다. 다시 읽기에만 터미널 대화를 준다.

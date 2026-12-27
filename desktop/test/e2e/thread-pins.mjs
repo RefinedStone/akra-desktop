@@ -14,7 +14,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const fake = await import(new URL("../fake-gateway/fakeGateway.ts", import.meta.url).href);
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-pins-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
-const sections = { codex: PINNED, mine: null, before: null };
+const CUSTOM = { id: "01a2b83b-0000-7000-8000-000000000001", name: "Release", appearance: null };
+const sections = { codex: PINNED, mine: null, before: null, grouped: CUSTOM };
 const listing = () => Object.keys(sections).map((id, index) => ({ ...listed, id, name: id, updatedAt: 300 - index, status: { type: "notLoaded" }, section: sections[id] }));
 /** 서버에 적은 고정이다. */
 const moves = [];
@@ -71,13 +72,24 @@ try {
   console.log("PASS a refused pin says why and changes nothing");
 
   // 전에는 고정을 이 PC 에 적었다. 그 고정을 서버로 한 번 옮긴다.
-  await page.evaluate((endpoint) => localStorage.setItem(`akra:sidebar:thread-pin:${JSON.stringify(endpoint)}:before`, "true"), gateway.endpoint);
+  await page.evaluate((endpoint) => { for (const id of ["before", "grouped"]) localStorage.setItem(`akra:sidebar:thread-pin:${JSON.stringify(endpoint)}:${id}`, "true"); }, gateway.endpoint);
   await page.reload();
   await pinned.filter({ hasText: "before" }).waitFor({ timeout: 30_000 });
-  await page.waitForFunction(() => !Object.keys(localStorage).some((key) => key.startsWith("akra:sidebar:thread-pin:")));
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("akra:sidebar:thread-pin:")).map((key) => key.split(":").at(-1)));
+  await page.waitForFunction(() => !Object.keys(localStorage).some((key) => key.startsWith("akra:sidebar:thread-pin:") && key.endsWith(":before")));
   assert.deepEqual(moves, [{ threadId: "before", sectionId: PINNED.id }]);
   assert.equal(await pinned.filter({ hasText: "before" }).count(), 1);
   console.log("PASS an old pin of this PC moves to Codex once");
+
+  // 사람이 만든 다른 묶음에 있는 대화는 스스로 옮기지 않는다. 그 고정을 풀어도 묶음은 그대로이다.
+  assert.equal(await pinned.filter({ hasText: "grouped" }).count(), 1);
+  assert.deepEqual(await kept(), ["grouped"]);
+  await pin("grouped");
+  await pinned.filter({ hasText: "grouped" }).waitFor({ state: "detached" });
+  assert.deepEqual(await kept(), []);
+  assert.equal(moves.length, 1);
+  assert.equal(sections.grouped, CUSTOM);
+  console.log("PASS an old pin does not take a conversation out of a section that the person made");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();
