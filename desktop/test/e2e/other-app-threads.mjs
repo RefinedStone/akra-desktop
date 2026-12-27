@@ -19,7 +19,9 @@ let listing = [thread("first", 200), thread("second", 100)];
 /** Codex 가 저장한 읽음 기록이다. */
 let readStates = { first: { firstUnread: null, revision: "f1" }, second: { firstUnread: { type: "turn", turnId: "s" }, revision: "s1" } };
 let live = null;
-const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
+/** 턴이 돈 때이다: 시작한 때(초)와 걸린 시간(초). */
+let ran = [1, 1];
+const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: ran[0], completedAt: ran[0] + ran[1], durationMs: ran[1] * 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
 /** 여기서 읽었다고 Codex 에 적은 것이다. */
 const told = [];
 /** 서버가 이것이 끝난 뒤에야 읽음 기록을 바꾼다. */
@@ -137,17 +139,22 @@ try {
 
   // 열지 않은 대화의 턴이 Codex 앱에서 돈다. 목록이 말하고, 보관을 막고, 끝나면 읽을 것이 된다.
   live = "second";
-  listing = [thread("second", Math.floor(Date.now() / 1000)), ...listing.filter(({ id }) => id !== "second")];
+  const startedAt = Math.floor(Date.now() / 1000) - 46 * 60;
+  listing = [{ ...thread("second", startedAt + 46 * 60), recencyAt: startedAt }, ...listing.filter(({ id }) => id !== "second")];
   await comeBack();
   const second = entries.filter({ hasText: "second" });
   await second.getByLabel("진행 중").waitFor();
   await second.click({ button: "right" });
   assert.ok(await page.getByTestId("thread-menu-archive").isDisabled());
   await page.keyboard.press("Escape");
+  await page.mouse.move(900, 400);
+  await second.locator(".thread-age").filter({ hasText: "46분" }).waitFor();
   live = null;
+  ran = [startedAt, 46 * 60];
   readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s4" }, revision: "s4" } };
   await comeBack();
   await unread("second").waitFor();
+  await second.locator(".thread-age").filter({ hasText: "방금" }).waitFor();
   console.log("PASS a turn that runs in the Codex app marks its conversation until it ends");
 
   // 창이 뒤에 있는 동안에는 화면에 있어도 본 것이 아니다. Codex 앱의 표시를 지우지 않는다.

@@ -312,6 +312,17 @@ describe("a thread that another app runs", () => {
     store.setElsewhere("a", false);
     expect(useDesktopStore.getState().elsewhereThreadIds).toEqual([]);
   });
+
+  it("goes to the front with the time when its turn ended", () => {
+    const thread = (id: string, updatedAt: number) => ({ id, title: id, updatedAt }) as never;
+    useDesktopStore.setState({ elsewhereThreadIds: ["long"], folders: [{ cwd: "/w", threads: [thread("short", 500), thread("long", 100)] }] });
+    const times = () => useDesktopStore.getState().folders[0]?.threads.map(({ id, updatedAt }) => [id, updatedAt]);
+    useDesktopStore.getState().setElsewhere("long", false, 900);
+    expect([times(), useDesktopStore.getState().elsewhereThreadIds]).toEqual([[["long", 900], ["short", 500]], []]);
+    const before = useDesktopStore.getState().folders;
+    useDesktopStore.getState().setElsewhere("long", false, 900);
+    expect(useDesktopStore.getState().folders).toBe(before); // 같은 답이면 다시 그리지 않는다.
+  });
 });
 
 describe("unread marks from the read state of Codex", () => {

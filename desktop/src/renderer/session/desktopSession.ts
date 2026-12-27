@@ -1794,7 +1794,7 @@ export class DesktopSession {
     // 읽지 못한 스레드는 적지 않는다. 전에 알던 것이 그대로 남는다.
     await Promise.all([...ids].map((id) => this.askElsewhere(id, async () => {
       const thread = listed.get(id) ?? await this.readUnlisted(id);
-      return thread !== null && recent(thread) && runsElsewhere(await this.readLastTurnState(id));
+      return thread !== null && recent(thread) ? this.readLastTurnState(id) : undefined;
     }).catch(() => undefined)));
   }
 
@@ -1809,12 +1809,16 @@ export class DesktopSession {
     }
   }
 
-  /** 한 스레드의 답만 바로 적는다. 목록과 화면의 따라 읽기가 함께 묻는다. 나중에 물은 것이 있으면 앞의 답은 버린다. */
-  private async askElsewhere(threadId: string, ask: () => Promise<boolean>): Promise<void> {
+  /**
+   * 한 스레드의 마지막 턴을 물어서, 다른 앱에서 도는지와 끝난 때를 바로 적는다. 목록과 화면의 따라 읽기가 함께 묻는다. 나중에 물은 것이
+   * 있으면 앞의 답은 버린다.
+   */
+  private async askElsewhere(threadId: string, ask: () => Promise<Pick<ProtocolTurn, "status" | "startedAt" | "durationMs"> | undefined>): Promise<void> {
     const generation = this.listGeneration, asked = Symbol();
     this.elsewhereAsks.set(threadId, asked);
-    const running = await ask();
-    if (generation === this.listGeneration && this.connected && this.elsewhereAsks.get(threadId) === asked) this.store.setElsewhere(threadId, running);
+    const last = await ask();
+    const endedAt = last?.startedAt && last.durationMs ? Math.floor(last.startedAt + last.durationMs / 1_000) : null;
+    if (generation === this.listGeneration && this.connected && this.elsewhereAsks.get(threadId) === asked) this.store.setElsewhere(threadId, runsElsewhere(last), endedAt);
   }
 
   private async readLastTurnState(threadId: string): Promise<ProtocolTurn | undefined> {
@@ -2299,10 +2303,10 @@ export class DesktopSession {
       await this.readNewTurns();
       if (!isFollowing()) throw new Error("다른 대화로 옮겼거나 연결했습니다.");
       this.followed = { threadId, updatedAt, at };
-      const running = runsElsewhere(this.store.getTranscript()?.turns.at(-1));
+      const last = this.store.getTranscript()?.turns.at(-1);
       // 턴이 끝나면 다시 쓸 수 있는지는 글을 쓰기 시작할 때 안다.
-      if (this.viewedThreadId === threadId) this.setWriterElsewhere(running ? threadId : null);
-      return running;
+      if (this.viewedThreadId === threadId) this.setWriterElsewhere(runsElsewhere(last) ? threadId : null);
+      return last;
     });
   }
 
