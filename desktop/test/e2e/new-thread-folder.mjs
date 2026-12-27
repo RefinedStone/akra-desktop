@@ -174,6 +174,13 @@ try {
   assert.equal(await row.getByRole("textbox").count(), 0, "a short list has no search field");
   await row.getByRole("option").filter({ hasText: gone }).click();
   await missing.waitFor();
+  // 다른 앱에서 폴더를 되돌리고 오면 표시가 없어진다.
+  await mkdir(gone);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await missing.waitFor({ state: "detached" });
+  await rm(gone, { recursive: true });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await missing.waitFor();
   await chip.click();
   await row.getByRole("option").filter({ hasText: app2 }).click();
   await missing.waitFor({ state: "detached" });
@@ -187,9 +194,18 @@ try {
   await newThreadAfter("in-beta");
   await picked(app2);
   await chip.click();
+  const width = async () => (await row.locator(".menu").boundingBox()).width;
+  const wide = await width();
   await page.keyboard.type("MANY-1");
   assert.deepEqual(await row.locator(".menu .picker-name").allInnerTexts(), ["many-1", "many-10", "many-11"]);
+  assert.equal(await width(), wide, "the menu keeps its width while the user types");
+  await page.keyboard.type("zz");
+  await row.getByText("찾은 것이 없습니다.").waitFor();
   await row.locator(".menu").getByRole("button", { name: "폴더 고르기…" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
@@ -198,10 +214,10 @@ try {
   await page.keyboard.type(app2);
   await page.keyboard.press("Enter");
   await picked(app2);
-  const { left, width } = await chip.evaluate((element) => element.getBoundingClientRect().toJSON());
+  const button = await chip.boundingBox();
   await chip.click();
   const menu = await row.locator(".menu").boundingBox();
-  assert.ok(menu.x < left + width && left < menu.x + menu.width, "the menu opens under its button");
+  assert.ok(menu.x < button.x + button.width && button.x < menu.x + menu.width, "the menu opens under its button");
   await page.keyboard.press("Escape");
   listed.length = few;
   await page.reload();

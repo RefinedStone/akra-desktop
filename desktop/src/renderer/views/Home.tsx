@@ -57,8 +57,11 @@ function useMissingFolder(cwd: string | null): boolean {
   const [missing, setMissing] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    if (cwd) void window.akra.folderExists(cwd).then((exists) => { if (current) setMissing(exists ? null : cwd); });
-    return () => { current = false; };
+    const check = () => { if (cwd) void window.akra.folderExists(cwd).then((exists) => { if (current) setMissing(exists ? null : cwd); }); };
+    check();
+    // 다른 앱에서 폴더를 지우거나 되돌리고 왔을 수 있다.
+    window.addEventListener("focus", check);
+    return () => { current = false; window.removeEventListener("focus", check); };
   }, [cwd]);
   return cwd !== null && missing === cwd;
 }
@@ -211,7 +214,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
         <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
         <div className="home-pickers">
           <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} search="폴더 찾기" last={CHOOSE_FOLDER} />
-          {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">이 PC 에 없는 폴더입니다</span>}
+          {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">이 PC 에서 찾을 수 없는 폴더입니다</span>}
           <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">기존 폴더</option>
             <option value="isolated">격리 공간</option>
