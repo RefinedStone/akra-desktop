@@ -266,7 +266,15 @@ fn read_summary(path: &Path, (modified, length): Stamp) -> Option<RecordThread> 
             .and_then(|line| Some(line[name].as_str()?.to_string()))
     };
     let session_id = path.file_stem()?.to_str()?.to_string();
-    let updated_at = chrono::DateTime::<chrono::Utc>::from(modified).timestamp();
+    // 파일은 말이 없어도 바뀐다: 터미널을 열거나 닫을 때와 요약을 쓸 때이다. 목록은 마지막으로 말한 때로 놓는다.
+    let updated_at = json_lines(&tail)
+        .rev()
+        .find(is_said)
+        .and_then(|line| millis(&line))
+        .map_or_else(
+            || chrono::DateTime::<chrono::Utc>::from(modified).timestamp(),
+            |at| at / 1000,
+        );
     Some(RecordThread {
         thread: StoredThread {
             record: ThreadRecord {
@@ -674,6 +682,32 @@ mod tests {
         assert!(Arc::ptr_eq(&one, &records.outline("one").unwrap()));
         write("one", &["first", "one more"]);
         assert!(!Arc::ptr_eq(&one, &records.outline("one").unwrap()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_conversation_is_as_old_as_its_last_words() {
+        let root = std::env::temp_dir().join(format!("akra-age-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("s.jsonl");
+        let age = |lines: &[Value]| {
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(&path, text).unwrap();
+            let summary = read_summary(&path, stamp(&path).unwrap()).unwrap();
+            summary.thread.record.updated_at
+        };
+        let mut asked = user("u1", None, json!("list"));
+        asked["cwd"] = json!("/w");
+        // 때가 없는 기록은 파일이 바뀐 때로 놓는다.
+        assert!(age(std::slice::from_ref(&asked)) > 1_700_000_000);
+        asked["timestamp"] = json!("2026-01-01T00:00:00Z");
+        let mut answered = assistant("a1", "u1", json!({ "type": "text", "text": "done" }));
+        answered["timestamp"] = json!("2026-01-01T00:01:00Z");
+        let recap = json!({ "type": "system", "subtype": "away_summary", "content": "It is done", "timestamp": "2026-01-01T09:00:00Z" });
+        assert_eq!(
+            age(&[asked, answered, recap, json!({ "type": "mode" })]),
+            1_767_225_660
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
