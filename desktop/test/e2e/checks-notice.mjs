@@ -22,8 +22,9 @@ try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   await app.evaluate(({ ipcMain }) => {
     globalThis.checks = "PENDING";
+    globalThis.reads = 0;
     ipcMain.removeHandler("akra:git-branch-summary");
-    ipcMain.handle("akra:git-branch-summary", () => ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
+    ipcMain.handle("akra:git-branch-summary", () => ++globalThis.reads && ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
       pullRequest: { number: 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks, openComments: 2 }, pullRequestError: null }));
   });
   const page = await app.firstWindow();
@@ -47,6 +48,25 @@ try {
   await page.locator(".thread.selected[data-thread-id]").waitFor();
   await page.getByTestId("working-tree").waitFor();
   console.log("PASS checks that end after the user left are told, and the notice opens the changes of that conversation");
+
+  // 이번에는 대화를 보고 있지 않을 때 턴이 끝난다. 화면은 이 폴더를 읽지 않는다.
+  await page.getByTestId("fleet-open").click();
+  await page.getByTestId("fleet").waitFor();
+  const reads = () => app.evaluate(() => globalThis.reads), threadId = await thread.getAttribute("data-thread-id");
+  const readAfter = async (count) => { for (let i = 0; i < 100 && await reads() <= count; i += 1) await new Promise((done) => setTimeout(done, 100)); assert.ok(await reads() > count); };
+  await app.evaluate(() => { globalThis.checks = "PENDING"; });
+  let before = await reads();
+  gateway.sendAppServerNotification("thread/status/changed", { threadId, status: { type: "active", activeFlags: [] } });
+  await thread.getByRole("img", { name: "진행 중", exact: true }).waitFor();
+  gateway.sendAppServerNotification("thread/status/changed", { threadId, status: { type: "idle" } });
+  await readAfter(before);
+  await app.evaluate(() => { globalThis.checks = "SUCCESS"; });
+  before = await reads();
+  await page.clock.fastForward(61_000);
+  await readAfter(before);
+  await page.clock.fastForward(16_000);
+  await toast.filter({ hasText: "PR #7의 CI가 모두 통과했습니다." }).waitFor();
+  console.log("PASS the checks of a turn that ended while the user was elsewhere are told too");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();
