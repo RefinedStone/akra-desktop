@@ -1634,7 +1634,8 @@ export class DesktopSession {
     try {
       return (await this.client.requestBounded<ThreadReadResponse>("thread/read", { threadId, includeTurns: false }, RECENT_READ_TIMEOUT_MS)).thread;
     } catch (error) {
-      if (error instanceof JsonRpcError) return null;
+      // 없는 스레드의 답은 -32600 이다. 일시 오류이면 던져서 전에 알던 표시를 남긴다.
+      if (error instanceof JsonRpcError && error.code === -32600) return null;
       throw error;
     }
   }
