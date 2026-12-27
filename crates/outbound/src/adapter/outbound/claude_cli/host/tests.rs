@@ -1106,8 +1106,20 @@ async fn a_failed_turn_that_the_terminal_continued_is_not_failed_in_the_list() {
     start_turn(&mut client, &thread_id, "from Desktop").await;
     until_turn_ends(&mut client).await;
     host.write_record(SESSION, &lines);
+    // 터미널을 열기만 해도 기록이 바뀐다. 실패한 대화도 마지막으로 일한 때로 놓는다.
+    let record = format!("claude-config/projects/-work/{SESSION}.jsonl");
+    let file = std::fs::File::options()
+        .write(true)
+        .open(host.fixture.root.0.join(record))
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() + Duration::from_secs(7_200))
+        .unwrap();
     let list = request(&mut client, "thread/list", json!({})).await;
-    assert_eq!(list["result"]["data"][0]["status"]["type"], "systemError");
+    let failed = &list["result"]["data"][0];
+    assert_eq!(failed["status"]["type"], "systemError");
+    let now = chrono::Utc::now().timestamp();
+    assert!(failed["updatedAt"].as_i64().unwrap() > now);
+    assert!((now - 60..=now).contains(&failed["recencyAt"].as_i64().unwrap()));
 
     let mut next = user_line("u2", Some("u1"), "cli", "back in the terminal");
     let later = chrono::Utc::now() + chrono::Duration::hours(1);
