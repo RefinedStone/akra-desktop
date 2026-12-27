@@ -1813,7 +1813,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   this device only. Desktop also remembers the seen revision (`akra.desktop.readRevisions`, 500 threads) for a Codex that refuses the
   request, so the mark returns only with a new result.
   Desktop also keeps the marks themselves on this device (`akra.desktop.unread.codex` and `.claude`), so a mark that the user made
-  and the marks of Claude threads stay after a restart. A Claude thread that a terminal finishes while Akra is closed gets no mark.
+  and the marks of Claude threads stay after a restart. A Claude turn that ended while Akra was closed gets a mark only when it was long and its terminal is still open.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
@@ -2240,7 +2240,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   While a push, a fetch, a PR creation, or the return to the base branch runs, its button says so. This state and the text of an unsent PR stay per folder when the panel closes or another thread opens, until the app closes.
   The panel reads the branch and its PR again when the window gets the focus (at most every 15 seconds) and every minute while the checks run.
   When a turn ends in a conversation that the user does not look at, Desktop reads the PR of its folder once, so a PR that the agent opened there is known too.
-  This also holds for a turn that the Codex app or a Claude terminal ran (`endedElsewhere`), but not for a PR that the agent pushed from another folder.
+  This also holds for a turn that the Codex app or a Claude terminal ran (`watchEndsElsewhere`), but not for a PR that the agent pushed from another folder.
   When the user leaves that conversation or folder, Desktop keeps asking about the PR every minute until its checks end, for at most two hours and
   five folders. Then a notice and an OS notification say "PR #7의 CI가 모두 통과했습니다." or "PR #7의 CI가 실패했습니다."; a click opens the changes
   panel of that conversation. A pass is read again after 15 seconds, because a later job can start. While a turn runs in that folder, Desktop says
