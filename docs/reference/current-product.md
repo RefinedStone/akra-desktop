@@ -1779,7 +1779,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Desktop follows a thread that it only reads while it is on the screen: every 5 seconds it asks for the update time of
   the thread, and when that changed it reads the last two turns, or the newest page when more turns passed. The app-server reports a
   turn that another process runs as `interrupted` without a duration; Desktop draws it as running. A turn that a person stopped has a
-  duration and shows as stopped.
+  duration and shows as stopped. When such a turn ends, or the turn of a Claude terminal, Desktop reads the changes, the branch, and the
+  PR of the folder again, as for its own turns (`openThreadWorks`): the person can look at both windows, so the window gets no focus event.
   The Codex app and a terminal run their own app-server, so no notification of their threads arrives here. Desktop reads the 100
   most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
   appear and changed threads move up. A thread that another program archived stays in the list until the next connection.

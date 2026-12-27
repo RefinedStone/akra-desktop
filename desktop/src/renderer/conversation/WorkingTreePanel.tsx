@@ -29,7 +29,7 @@ import type { ThreadVerification } from "./threadVerification";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
 import { returnToBase, useReturnBase } from "./returnToBase";
-import { useTurnInWorktree } from "../session/turnInWorktree";
+import { openThreadWorks, useTurnInWorktree } from "../session/turnInWorktree";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
@@ -186,16 +186,18 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
     return () => { window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
   }, [cwd, localOnly, turnRunning, awaitingChecks]);
 
-  // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다.
-  const previousStatus = useRef(lastTurnStatus);
+  // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다. 다른 앱이 옆에서 돌린 턴도 그렇다: 그때는 창으로 돌아오는 일이 없다.
+  const threadWorks = useStore(openThreadWorks);
+  const working = home ? turnRunning : threadWorks;
+  const worked = useRef(working);
   useEffect(() => {
-    const finished = previousStatus.current === "inProgress" && lastTurnStatus !== "inProgress";
-    previousStatus.current = lastTurnStatus;
+    const finished = worked.current && !working;
+    worked.current = working;
     // 에이전트가 턴 안에서 push 하거나 PR 을 만들었을 수 있다. PR 도 다시 묻는다.
     if (finished && cwd) {
       refresh(cwd, true);
     }
-  }, [lastTurnStatus]); // 턴 상태가 바뀔 때만 본다.
+  }, [working]); // 턴 상태가 바뀔 때만 본다.
 
   return { cwd, own, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
     branch, review, generation, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };
