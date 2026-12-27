@@ -4,16 +4,24 @@ describe("a turn in the same worktree", () => {
   // 화면 저장소는 시작할 때 창의 저장소를 읽는다.
   beforeAll(() => { vi.stubGlobal("window", { localStorage: { getItem: () => null, setItem: () => undefined }, matchMedia: () => ({ matches: false }) }); });
   afterAll(() => vi.unstubAllGlobals());
-  const running = async (threadId: string | null) => {
+  const running = async (threadId: string | null, terminals = {}) => {
     const { useDesktopStore } = await import("./desktopStore");
     const folder = (cwd: string) => ({ cwd, threads: [{ id: cwd }] });
-    useDesktopStore.setState({ folders: ["/repo", "/repo/src", "/repo/docs", "/other"].map(folder) as never, activeThreadIds: threadId ? [threadId] : [] });
+    useDesktopStore.setState({ folders: ["/repo", "/repo/src", "/repo/docs", "/other"].map(folder) as never, activeThreadIds: threadId ? [threadId] : [], terminals });
   };
 
   it("counts the folders above and beside this one, up to the top of the repository", async () => {
     const { turnInWorktree } = await import("./turnInWorktree");
     for (const [active, expected] of [["/repo", true], ["/repo/src", true], ["/repo/docs", true], ["/other", false], [null, false]] as const) {
       await running(active);
+      expect(turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
+    }
+  });
+
+  it("counts the turn of a Claude in a terminal, also when it waits for the person", async () => {
+    const { turnInWorktree } = await import("./turnInWorktree");
+    for (const [terminals, expected] of [[{ "/repo/docs": "running" }, true], [{ "/repo/docs": "approval" }, true], [{ "/repo/docs": "shell" }, false], [{ "/repo/docs": "open" }, false], [{ "/other": "running" }, false]] as const) {
+      await running(null, terminals);
       expect(turnInWorktree("/repo/src", [{ path: "/repo" }])).toBe(expected);
     }
   });

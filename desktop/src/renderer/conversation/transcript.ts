@@ -1,7 +1,7 @@
 // 열린 스레드의 화면용 사본이다. 원본은 app-server 에 있다 (D-05).
 // `thread/resume` 결과로 시작하고, 그 스레드의 `turn/*`, `item/*` 알림을 순서대로 반영한다. 모두 순수 함수이다.
 import { akraExecution, type AkraExecution } from "../session/akraExecution";
-import type { TerminalState } from "../session/claudeTerminals";
+import { type TerminalState, turnRuns } from "../session/claudeTerminals";
 import { threadDisplayTitle } from "../session/threadTitles";
 import type { CodexErrorInfo } from "../../shared/protocol/generated/v2/CodexErrorInfo";
 import type { Thread } from "../../shared/protocol/generated/v2/Thread";
@@ -107,7 +107,7 @@ export function turnsWithTerminal(turns: readonly TurnView[], terminal: Terminal
   const end = last?.items.at(-1);
   // 백그라운드 명령만 남은 때에는 답이 이미 끝났다. 요약(`akraRecap`)도 끝난 뒤에만 적는다.
   const answered = (end?.type === "agentMessage" && end.phase === "final_answer") || (end as { type: string } | undefined)?.type === "akraRecap";
-  if (!terminal || terminal === "open" || last?.status !== "completed" || answered) return turns;
+  if (!turnRuns(terminal) || last?.status !== "completed" || answered) return turns;
   return [...turns.slice(0, -1), { ...last, status: "inProgress" }];
 }
 

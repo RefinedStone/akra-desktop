@@ -864,7 +864,10 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   permission, for an answer, or after a turn of at least one minute, an OS notification says so once; a click opens the
   conversation in Desktop. That finished turn is also marked unread, so a person who missed the notification finds it in "읽을 것". The
   mark goes when the user opens the conversation, writes in that terminal (Claude Code records the time as `promptedAt`), or
-  closes it. Desktop keeps what it last saw of each terminal, so at the next start it marks the long turns that ended in an open terminal
+  closes it. A Claude that ended its answer and has only background commands left counts as working for 15 minutes, because it mostly goes on
+  when they end. After that it waits for the person, as after a turn: a development server can run for days. While Claude works in a terminal,
+  the commit graph runs no operation in the worktree of its folder, and Desktop neither returns it to the base branch nor puts fetched
+  commits in it, as for the turns of Desktop. Desktop keeps what it last saw of each terminal, so at the next start it marks the long turns that ended in an open terminal
   meanwhile, without a notification, and removes the mark of a conversation that the user answered there. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
   is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
