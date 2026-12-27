@@ -2,6 +2,7 @@
 // "스레드로 넘기기" 는 충돌, 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드를 만들고 입력창만 채운다. 보내기는 사용자가 한다.
 import type { GitHubBridge, GitHubPullRequest } from "../../shared/bridge";
 import { relativeAge } from "../sidebar/threadStatus";
+import { GhLoginButton } from "./GhLoginButton";
 import { groupByRepository } from "./githubProjects";
 import { useAction } from "./useAction";
 import { useLastRead } from "./useLastRead";
@@ -94,7 +95,7 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
       {createAction.error && <div className="error work-section">{createAction.error}</div>}
       {failure !== null && (
         <div className="error work-section" data-testid="github-error">
-          GitHub 정보를 읽을 수 없습니다. gh 설치와 `gh auth login` 을 확인하세요. {summary && "아래는 마지막으로 읽은 목록입니다. "}{failure}
+          GitHub 정보를 읽을 수 없습니다. {summary && "아래는 마지막으로 읽은 목록입니다. "}{failure} <GhLoginButton failure={failure} />
         </div>
       )}
       {summary && (

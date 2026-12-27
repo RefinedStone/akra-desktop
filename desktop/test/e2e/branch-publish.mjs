@@ -135,7 +135,7 @@ try {
       repository: "sample/widgets", base: "origin/main", truncated: false, commits: [], pullRequest: null, pullRequestError: null } : ({
       ...(offline ? { read: ++offlineReads } : {}), ok: true, branch: "feat/example", remoteBranch: pushed ? "origin/feat/example" : null,
       headOid: behind ? "d".repeat(40) : head, hasUnpushedCommits: !pushed, ...(behind ? { remoteAhead: { kind: "commits", tip: head, count: 2, dropped: 0 } } : {}),
-      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: globalThis.handoffFixture.root } } : {}), pullRequestError: offline ? "fixture network down" : null,
+      repository: "sample/widgets", base: "origin/main", truncated: true, ...(created && prState === "MERGED" ? { returnTo: { name: "main", root: globalThis.handoffFixture.root } } : {}), pullRequestError: offline ? offline === true ? "fixture network down" : offline : null,
       commits: [{ sha: "abc1234", shortSha: "abc1234", subject: "Add example", author: "Tester", committedAt: 0, pushed }],
       newPullRequestBody: "## 까닭\n\n## 확인",
       pullRequest: created ? { number: prNumber, title: "feat(example): 명령과 출력의 긴 줄을 자르지 않고, 긴 글을 모두 편다", url: prUrl(), state: prState, isDraft: prState === "OPEN", baseBranch: "main", headOid: head, checks, conflict, withoutChecks }
@@ -397,6 +397,21 @@ try {
     reads = await app.evaluate(() => globalThis.handoffFixture.setOffline(true));
   }
   await page.getByTestId("branch-pr-old").filter({ hasText: "마지막으로 읽은 상태입니다. fixture network down" }).waitFor();
+  assert.equal(await page.getByTestId("gh-login").count(), 0, "a login does not help when the network is down");
+  // 로그인이 끝났으면 터미널을 열어 준다. 시험은 셸을 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.typed = "";
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => ({ ok: true, id: 1, cwd, shell: "fixture" }));
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+    ipcMain.on("akra:terminal-write", (_event, _id, text) => { globalThis.typed += text; });
+    globalThis.handoffFixture.setOffline("GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요.");
+  });
+  await page.getByTestId("gh-login").click();
+  for (let i = 0; i < 100 && !(await app.evaluate(() => globalThis.typed)); i += 1) await page.waitForTimeout(100);
+  assert.match(await app.evaluate(() => globalThis.typed), /gh auth login\r$/);
+  await page.getByTestId("terminal-toggle").click();
+  await app.evaluate(() => globalThis.handoffFixture.setOffline(true));
   // 그동안 편집기에서 바꾼 파일은 보인다.
   const editedFile = page.getByTestId("working-tree").getByText("from-editor.txt", { exact: true });
   await app.evaluate(() => globalThis.handoffFixture.setEdited(true));

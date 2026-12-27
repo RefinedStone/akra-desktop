@@ -2138,6 +2138,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   branch's GitHub PR with its CI state through `gh` (`desktop/src/main/gitBranch.ts`). It can push the branch
   to the remote branch of the same name (never a force push) and create a PR with `gh`; the main process asks
   before both and shows the target (`desktop/src/main/gitPublish.ts`).
+  When `gh` is not installed, has no login, or cannot reach GitHub, the panel says which one it is. For a missing or ended login it offers
+  "터미널에서 로그인", which opens the app terminal with `gh auth login`. The app never reads the token.
   The panel counts the commits that only the remote branch has. "받기" fast-forwards the branch to the shown commit when the branch has no
   commits of its own. When both sides have new commits, "합치기를 초안에 넣기" writes the request in the draft. The reflog shows which of these commits
   this branch dropped by a rebase, an amend, or a reset. The panel names them and offers no button, because a merge brings them back. A push that is refused for this reason fetches `origin`, so that the panel can show the count.

@@ -1,3 +1,6 @@
+/** 로그인이 필요하다는 오류에 있는 명령이다. 화면은 이 글이 있으면 터미널을 여는 단추를 보인다. */
+export const GH_LOGIN = "gh auth login";
+
 export interface GitHubHandoffPage<T> {
   readonly items: readonly T[];
   readonly truncated: boolean;
