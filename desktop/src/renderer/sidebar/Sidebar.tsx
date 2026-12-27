@@ -790,9 +790,9 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <header className="project-header"><span className="section-label">고정</span></header>
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
-        {grouping === "project" ? <RecentProjects sections={sections} recentRows={recentRows} rowsOf={section => rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))}
+        {grouping === "project" ? <RecentProjects sections={sections} recentRows={recentRows} rowsOf={section => rows.filter(row => section.members.includes(row.thread.cwd))}
           render={(section, own) => <FolderSection key={section.id} section={section} parent={parents.get(section.cwd)} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)}
-            render={(row) => renderThread(row, false)} rows={own} />} />
+            render={(row) => renderThread(row, false)} rows={own.filter(row => !pinned.has(row.thread.id))} />} />
           : ATTENTION_GROUPS.map(group => {
           const members = shownRows.filter(row => (frozen?.groups.get(row.thread.id) ?? row.group) === group.id && !isPinned(row));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>

@@ -143,8 +143,28 @@ try {
   assert.equal((await rows("shop")).length, 7);
   console.log("PASS a folded folder stays folded");
 
-  // 프로젝트가 많으면 30일 넘게 쓰지 않은 것을 한 줄로 모은다. 볼 일이 있거나 연 것은 남는다.
+  // 프로젝트가 많으면 30일 넘게 쓰지 않은 것을 한 줄로 모은다. 볼 일이 있거나 연 것은 남는다. 모두 오래되어도 10개는 보인다.
   const own = data.length;
+  const ages = data.map(({ updatedAt }) => updatedAt);
+  data.forEach((thread) => { thread.updatedAt -= 90 * 86_400; });
+  data.push(...Array.from({ length: 9 }, (_, index) => ({ ...listed, id: `quiet-${index}`, name: `쉰 작업 ${index}번`, cwd: `/work/quiet-${index}`,
+    updatedAt: now - 120 * 86_400 - index * 3_600, gitInfo: null, status: { type: "idle" } })));
+  await page.reload();
+  await page.getByTestId("projects-show-all").waitFor({ timeout: 30_000 });
+  assert.equal(await page.getByTestId("project-toggle").count(), 10, "ten projects stay when all of them are old");
+  assert.equal(await page.getByTestId("projects-show-all").innerText(), "오래된 프로젝트 보기 (2)");
+  // 포인터가 있는 동안 나타난 프로젝트는 포인터가 떠날 때 빠진다.
+  await page.getByTestId("projects-show-all").hover();
+  gateway.sendServerRequest("local", { id: "approval-2", method: "item/commandExecution/requestApproval",
+    params: { threadId: "quiet-8", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/quiet-8", reason: null } });
+  await folder("quiet-8").locator(".status-mark-approval").waitFor();
+  gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "quiet-8", requestId: "approval-2" });
+  await folder("quiet-8").locator(".status-mark-approval").waitFor({ state: "detached" });
+  assert.equal(await folder("quiet-8").count(), 1, "a project does not go away under the pointer");
+  await page.mouse.move(900, 400);
+  await folder("quiet-8").waitFor({ state: "detached" });
+  data.length = own;
+  data.forEach((thread, index) => { thread.updatedAt = ages[index]; });
   data.push(...Array.from({ length: 14 }, (_, index) => ({ ...listed, id: `old-${index}`, name: `옛 작업 ${index}번`, cwd: `/work/old-${index}`,
     updatedAt: now - (index < 8 ? 20 : 60) * 86_400 - index * 3_600, gitInfo: null, status: index === 12 ? { type: "active", activeFlags: [] } : { type: "idle" } })));
   await page.reload();
@@ -160,6 +180,16 @@ try {
   await page.mouse.move(900, 400);
   assert.deepEqual((await projects.allInnerTexts()).slice(-2), ["old-12", "old-13"], "the project of the open thread stays");
   assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (4)");
+  // 최근에 쓴 것이 고정한 스레드뿐인 프로젝트도 최근에 쓴 프로젝트이다.
+  data.push({ ...data.at(-2), id: "old-12-new", name: "고정한 작업", updatedAt: now - 5 * 86_400, status: { type: "idle" } });
+  data.at(-3).status = { type: "idle" };
+  await page.reload();
+  await folder("old-12").waitFor({ timeout: 30_000 });
+  await folder("old-12").getByTestId("thread-entry").filter({ hasText: "고정한 작업" }).click({ button: "right" });
+  await page.getByTestId("thread-menu-pin").click();
+  await page.getByTestId("pinned-threads").getByText("고정한 작업").waitFor();
+  await page.mouse.move(900, 400);
+  assert.deepEqual(await rows("old-12"), ["옛 작업 12번"], "a pinned thread keeps its project in the list");
   data.length = own;
   await page.reload();
   await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
