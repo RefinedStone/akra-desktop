@@ -2,7 +2,8 @@
 //! `thread/items/list` 를 새 것부터 읽는다. 이미 읽은 아이템을 만나면 멈춘다. 모델을 부르지 않는다.
 //!
 //! 사람과 AI 의 글, 실행한 명령, MCP 도구 인자만 읽는다. 명령 출력과 도구 결과는 읽지 않는다. 크고, 문서와
-//! 무관한 주소가 많기 때문이다.
+//! 무관한 주소가 많기 때문이다. 그림은 받지도 않는다(`deferImages`). 만든 그림 한 장이 몇 MB 라서, 그림이 수십 장인
+//! 대화의 한 쪽은 수백 MB 가 된다. 이 인자는 실험 API 라서 이 세션만 그것을 켠다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,7 +94,7 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
         "initialize",
         json!({
             "clientInfo": { "name": "akra-work-context", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "experimentalApi": false }
+            "capabilities": { "experimentalApi": true }
         }),
     )
     .await?;
@@ -176,8 +177,9 @@ async fn read_text_after(
     let mut newest_first: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = None;
     for page_index in 0..MAX_PAGES {
-        let mut params =
-            json!({ "threadId": thread_id, "limit": PAGE_LIMIT, "sortDirection": "desc" });
+        let mut params = json!({
+            "threadId": thread_id, "limit": PAGE_LIMIT, "sortDirection": "desc", "deferImages": true
+        });
         if let Some(cursor) = &cursor {
             params["cursor"] = json!(cursor);
         }
@@ -234,7 +236,7 @@ async fn read_completed_turn(
     let mut cursor: Option<String> = None;
     for page_index in 0..MAX_OBSERVED_TURN_PAGES {
         let mut params = json!({
-            "threadId": thread_id, "turnId": turn_id, "limit": PAGE_LIMIT, "sortDirection": "asc"
+            "threadId": thread_id, "turnId": turn_id, "limit": PAGE_LIMIT, "sortDirection": "asc", "deferImages": true
         });
         if let Some(cursor) = &cursor {
             params["cursor"] = json!(cursor);
@@ -409,6 +411,7 @@ async fn request(websocket: &mut Upstream, id: u64, method: &str, params: Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamSnapshot;
 
     #[test]
     fn context_turn_evidence_retains_completed_paths_without_patch_or_tool_output() {
@@ -510,5 +513,65 @@ mod tests {
     #[test]
     fn an_empty_thread_has_no_marker() {
         assert_eq!(text_page(Vec::new()), ThreadTextPage::default());
+    }
+
+    /// 실제 서버처럼 그림을 빼는 인자를 실험 API 를 켠 세션에서만 받는다.
+    struct PicturesUpstream;
+
+    impl GatewayUpstreamPort for PicturesUpstream {
+        fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
+                let mut experimental = false;
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let call: Value = serde_json::from_str(text.as_str()).unwrap();
+                    let params = &call["params"];
+                    let answer = match call["method"].as_str() {
+                        Some("initialize") => {
+                            experimental = params["capabilities"]["experimentalApi"] == true;
+                            json!({ "result": {} })
+                        }
+                        Some("thread/read") => {
+                            json!({ "result": { "thread": { "id": "t", "cwd": "/w" } } })
+                        }
+                        Some("thread/items/list")
+                            if experimental && params["deferImages"] == true =>
+                        {
+                            json!({ "result": { "nextCursor": null, "data": [
+                                entry(json!({ "type": "agentMessage", "id": "i1", "text": "글" }))
+                            ] } })
+                        }
+                        Some("thread/items/list") => json!({ "error": { "message": "refused" } }),
+                        _ => continue,
+                    };
+                    let mut response = json!({ "jsonrpc": "2.0", "id": call["id"] });
+                    response
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(answer.as_object().unwrap().clone());
+                    let _ = socket.send(Message::text(response.to_string())).await;
+                }
+            });
+            Ok(Box::new(client))
+        }
+        fn snapshot(&self) -> GatewayUpstreamSnapshot {
+            unreachable!()
+        }
+        fn generation(&self) -> tokio::sync::watch::Receiver<u64> {
+            tokio::sync::watch::channel(0).1
+        }
+        fn shutdown(&self) {}
+    }
+
+    #[test]
+    fn the_history_is_read_without_its_pictures() {
+        let transcript = AppServerThreadTranscript::new(Arc::new(PicturesUpstream));
+        assert_eq!(
+            transcript.text_after("t", None).unwrap().fragments[0].text,
+            "글"
+        );
+        let evidence = transcript.completed_turn_evidence("t", "turn-1").unwrap();
+        assert_eq!(evidence.fragments[0].text, "글");
     }
 }
