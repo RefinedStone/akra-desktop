@@ -206,7 +206,8 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   } else {
     // A lease alone can authorize a rewrite. Prove ancestry on the real objects, then send those exact OIDs.
     const ancestry = await runGit(plan.cwd, ["-c", "core.commitGraph=false", "merge-base", "--is-ancestor", expected, plan.commit], 4096, { env });
-    if (ancestry.code !== 0 || ancestry.timedOut) return refuse("원격 브랜치에 이 브랜치에 없는 커밋이 있습니다. 가져와서 합친 뒤에 다시 push 하세요.");
+    if (ancestry.timedOut || ancestry.code !== 0 && ancestry.code !== 1) return refuse("원격 브랜치와 비교하지 못해서 push 하지 않았습니다. 가져오기를 한 뒤에 다시 하세요.");
+    if (ancestry.code === 1) return refuse("원격 브랜치에 이 브랜치에 없는 커밋이 있습니다. 가져와서 합친 뒤에 다시 push 하세요.");
     args.push(`--force-with-lease=${ref}:${expected}`, "origin", `${plan.commit}:${ref}`);
   }
   // git 은 pre-push hook 의 표준 출력을 stderr 로 옮기지 않는다.

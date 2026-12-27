@@ -124,7 +124,7 @@ export async function planGitHunkAction(
     if (!current.hunks.some((hunk) => hunk.id === hunkId)) throw new Error(STALE_MESSAGE);
     if (action === "discard" && (current.worktreeEol === "mixed" ||
       (current.worktreeEol && ["lf", "crlf"].includes(current.attributeEol) && current.attributeEol !== current.worktreeEol))) {
-      throw new Error("줄바꿈이 섞여 있거나 저장소 속성과 다릅니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다.");
+      throw new Error("줄바꿈이 섞여 있거나 저장소 속성과 달라서 이 부분만 버릴 수 없습니다. 파일의 변경을 모두 버리는 것은 할 수 있습니다.");
     }
     const plan: GitHunkPlan = Object.freeze({ path: current.path, action });
     plans.set(plan, { snapshot: current, hunkId });
