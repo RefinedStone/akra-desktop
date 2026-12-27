@@ -11,12 +11,18 @@ import { acceptConfirms } from "./fixtures/confirm.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const answer = "PR 세 개를 확인했습니다.\n\n- `#1` 병합 가능\n- `#2` 병합 가능\n- `#3` 은 Windows 작업이 실패했습니다.\n\n다시 돌릴까요?";
+const ask = (i) => `PR 상태를 확인해 주세요. (${String(i).padStart(2, "0")})`;
 const dotMessages = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, createdAt: new Date(Date.UTC(2026, 10, 13, 1, i * 7)).toISOString(),
-  author: i % 3 ? "Mika" : "Me", fromDot: i % 3 !== 0, text: ["PR 상태를 확인해 주세요.", "확인해 볼게요.", answer][i % 3] }));
+  author: i % 3 ? "Mika" : "Me", fromDot: i % 3 !== 0, text: [ask(i), "확인해 볼게요.", answer][i % 3] }));
 const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }];
 let readError, sendError;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
-  hosts: ["cloud"], dots, dotMessages, chats: [], dotMessagesError: () => readError, beforeDotSend: () => sendError && Promise.reject(sendError),
+  hosts: ["cloud"], dots, dotMessages, chats: [], dotMessagesError: () => readError, beforeDotSend() {
+    if (!sendError) return;
+    // 접수했지만 답이 오지 않았다.
+    dotMessages.push({ id: "lost", createdAt: "2026-11-14T02:10:00Z", author: "Me", fromDot: false, text: "한 번 더요." });
+    return Promise.reject(sendError);
+  },
 });
 const userData = await mkdtemp(join(tmpdir(), "akra-dot-chat-"));
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_HOME: userData };
@@ -47,28 +53,43 @@ try {
   await page.getByTestId("dot-composer-send").click();
   await page.getByTestId("dot-typing").waitFor();
   await atEnd();
-  await chat.evaluate((view) => { view.scrollTop = 200; });
+  const reading = messages.filter({ hasText: ask(15) });
+  await reading.evaluate((row) => { row.scrollIntoView({ block: "start" }); });
+  const place = (await reading.boundingBox()).y;
   const toEnd = page.getByTestId("dot-view").getByRole("button", { name: "맨 아래로" });
   await toEnd.waitFor();
-  await messages.nth(32).waitFor({ timeout: 15_000 });
-  assert.equal(await chat.evaluate((view) => view.scrollTop), 200, "new messages leave the place that the person reads");
+  // 새 글이 온 만큼 앞의 글이 방에서 빠진다.
+  await messages.filter({ hasText: "On it." }).waitFor({ timeout: 15_000 });
+  assert.equal(await messages.filter({ hasText: ask(0) }).count(), 0);
+  assert.ok(Math.abs((await reading.boundingBox()).y - place) < 2, "new messages leave the place that the person reads");
   await toEnd.click();
   await atEnd();
   await toEnd.waitFor({ state: "detached" });
-  console.log("PASS new messages do not move the person who reads above");
+  // 빠진 글과 새 글의 높이가 같아서 대화의 크기가 그대로이다.
+  await page.getByTestId("dot-typing").waitFor({ state: "detached" });
+  gateway.setDotLiveState(true, true);
+  await page.getByTestId("dot-typing").waitFor();
+  dotMessages.push({ id: "same", createdAt: "2026-11-14T02:05:00Z", author: "Me", fromDot: false, text: ask(33) });
+  await messages.filter({ hasText: ask(33) }).waitFor({ timeout: 15_000 });
+  await atEnd();
+  gateway.setDotLiveState(true, false);
+  await page.getByTestId("dot-typing").waitFor({ state: "detached" });
+  console.log("PASS new messages do not move the person who reads above, and follow at the end");
 
+  // 답이 끝난 뒤의 두 번째 읽기가 지나간 다음에 실패하게 한다.
+  await page.waitForTimeout(2_000);
   readError = "the dots room messages request failed (HTTP 502)";
   sendError = "the dots send message request failed (exit code: 28)";
   await input.fill("한 번 더요.");
   await input.press("Enter");
-  await page.getByRole("alert").filter({ hasText: "보냈는지 확인하지 못했습니다. 위의 대화에 글이 없으면 다시 보내세요" }).waitFor();
+  await page.getByRole("alert").filter({ hasText: "보냈는지 확인하지 못했습니다. 접수됐으면 위의 대화에 나타납니다. 다시 보내면 같은 글이 두 번 갈 수 있습니다" }).waitFor();
   await page.getByTestId("dot-read-problem").filter({ hasText: "새 글을 읽지 못했습니다" }).waitFor();
-  assert.equal(await messages.count(), 33, "a failed read keeps the conversation");
+  assert.equal(await messages.count(), 30, "a failed read keeps the conversation");
   assert.equal(await input.inputValue(), "한 번 더요.");
   readError = undefined;
   await page.getByTestId("dot-refresh").click();
   await page.getByTestId("dot-read-problem").waitFor({ state: "detached" });
-  assert.equal(await messages.count(), 33);
+  await messages.filter({ hasText: "한 번 더요." }).waitFor();
   console.log("PASS a failed read or send keeps the conversation and the text");
 } finally {
   await app.close().catch(() => undefined);

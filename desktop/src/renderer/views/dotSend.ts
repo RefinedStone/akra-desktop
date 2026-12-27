@@ -40,7 +40,7 @@ export const ROOM_MESSAGE_LIMIT = 30;
 export function sendFailure(reason: string): string {
   return /\(HTTP 4\d\d\)|^Gateway 에 연결되어 있지 않습니다/.test(reason)
     ? `보내지 못했습니다: ${reason}`
-    : `보냈는지 확인하지 못했습니다. 위의 대화에 글이 없으면 다시 보내세요: ${reason}`;
+    : `보냈는지 확인하지 못했습니다. 접수됐으면 위의 대화에 나타납니다. 다시 보내면 같은 글이 두 번 갈 수 있습니다: ${reason}`;
 }
 
 /** 말풍선 아래의 시각이다 (시:분). 읽을 수 없으면 빈 글자이다. */

@@ -257,7 +257,7 @@ export async function startFakeGateway(
     hosts?: string[];
     /** 원격 접속의 `akra/dots/list` 답이다 (D-19). 없으면 모르는 method 로 답한다. */
     dots?: unknown[];
-    /** 원격 접속의 `akra/dots/messages` 답이다. 방 id 는 보지 않는다. */
+    /** 원격 접속의 `akra/dots/messages` 답이다. 진짜처럼 최근 30개만 준다. 방 id 는 보지 않는다. */
     dotMessages?: unknown[];
     /** 글이 있으면 `akra/dots/messages` 가 이 오류로 답한다. */
     dotMessagesError?(): string | undefined;
@@ -410,7 +410,7 @@ export async function startFakeGateway(
         }
         // dot 은 가장 새 내 글까지 읽었다고 답한다.
         const mine = (options.dotMessages as Array<{ fromDot?: boolean; createdAt?: string }>).filter((item) => item.fromDot === false);
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages, dotReadAt: mine.at(-1)?.createdAt ?? null } }));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages.slice(-30), dotReadAt: mine.at(-1)?.createdAt ?? null } }));
         return;
       }
       if (remote && hasId && options.dotMessages && message.method === "akra/dots/watch") {
