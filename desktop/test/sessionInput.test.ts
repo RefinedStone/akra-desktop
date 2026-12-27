@@ -1268,6 +1268,17 @@ describe("review follow-ups", () => {
     await expect(session.archiveThread("busy")).rejects.toThrow("진행 중인 턴이 있어");
     expect(sent.some((message) => message.method === "thread/archive")).toBe(false);
 
+    // 일하지 않아도 다른 앱이 열고 있으면 서버가 거절한다. 할 일을 말하고 목록에 남긴다.
+    state.elsewhereThreadIds = [];
+    for (const [method, send] of [["thread/archive", () => session.archiveThread("busy")], ["thread/unarchive", () => session.unarchiveThread("busy")]] as const) {
+      const refused = send();
+      const id = sent.find((message) => message.method === method)?.id;
+      receive({ jsonrpc: "2.0", id, error: { code: -32600, message: "thread busy already has an active writer" } });
+      await expect(refused).rejects.toThrow("다른 Codex 앱이 이 대화를 열고 있습니다.");
+    }
+    expect(state.folders?.flatMap(({ threads }) => threads).some(({ id }) => id === "busy")).toBe(true);
+    state.elsewhereThreadIds = ["busy"];
+
     const first = session.addRecentThreads();
     replyTo("thread/list", page([thread("busy", now), thread("slow", now)]));
     await flush();

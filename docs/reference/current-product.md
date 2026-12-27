@@ -1806,6 +1806,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its
   text and its composer and says why. The same place shows what was archived, and one "되돌리기" brings all of it back
   (`desktop/src/renderer/sidebar/threadChoice.ts`).
+  Codex refuses to archive or restore a thread that another Codex app holds, also when no turn runs. Desktop then keeps the thread
+  and tells the user to do it in that app or to close that app.
   Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
   official `thread/unarchive`, puts the thread back in the list and opens it.

@@ -31,7 +31,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null, backwardsCursor: null } };
     if (method !== "thread/archive" && method !== "thread/unarchive") return undefined;
     sent.push(`${method} ${params.threadId}`);
-    if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32000, message: "보관 오류" } };
+    if (method === "thread/archive" && params.threadId === refused) return { error: { code: -32600, message: `thread ${params.threadId} already has an active writer` } };
     const slow = method === "thread/unarchive" ? slowUndo : slowArchive;
     return { ...(slow ? { replyAfter: slow.promise } : {}), result: method === "thread/unarchive" ? { thread: threads.find(({ id }) => id === params.threadId) } : {} };
   },
@@ -94,7 +94,7 @@ try {
   await bar.getByText("1개 고름").waitFor();
   assert.deepEqual(sent, ["t1", "t2", "t4", "t5", "t6", "t7", "t8"].map((id) => `thread/archive ${id}`), "a running thread is not archived");
   assert.deepEqual(await chosen(), ["t5"], "the thread that failed is still chosen");
-  await page.getByText("보관하지 못했습니다: 보관 오류").waitFor();
+  await page.getByText("보관하지 못했습니다: 다른 Codex 앱이 이 대화를 열고 있습니다. 그 앱에서 하거나, 그 앱을 닫은 뒤에 다시 하세요.").waitFor();
   console.log("PASS one action archives the chosen threads and keeps the others");
 
   await row(9).click({ button: "right" });
