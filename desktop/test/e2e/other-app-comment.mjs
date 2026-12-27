@@ -1,0 +1,96 @@
+// 화면 시험: 다른 Codex 앱이 턴을 돌리는 동안 Akra 에서 변경을 읽고 줄에 의견을 단다. 의견은 그 앱으로 복사해 가거나, 턴이 끝난 뒤에
+// 여기서 보낸다. 실제 codex, 턴, 클립보드, 앱 열기는 쓰지 않는다. 저장소와 userData 는 임시 폴더이다.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+import { closeApp } from "./fixtures/closeApp.mjs";
+import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
+import { compare } from "./fixtures/reviewMenu.mjs";
+
+const root = await mkdtemp(join(tmpdir(), "akra-e2e-other-comment-"));
+const repo = join(root, "repo"), cwd = repo.replaceAll("\\", "/"), codexHome = join(root, "codex");
+const git = (...args) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", ...args],
+  { cwd: repo, windowsHide: true, env: isolatedGitEnvironment() });
+await mkdir(repo);
+git("init", "-q");
+await writeFile(join(repo, "review.txt"), "one\nbase\nend\n");
+git("add", "--", "review.txt");
+git("commit", "-qm", "base");
+await writeFile(join(repo, "review.txt"), "one\ncandidate\nend\n");
+
+const ID = "01a2b3c4-d5e6-7f80-9a1b-2c3d4e5f6072";
+const recorded = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const now = Math.floor(Date.now() / 1000);
+let updatedAt = now - 60;
+let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null,
+  items: [{ type: "userMessage", id: "ask", content: [{ type: "text", text: "고쳐 줘", text_elements: [] }] }] };
+const thread = () => ({ ...recorded, id: ID, name: "held", cwd, updatedAt, turns: [], status: { type: "notLoaded" } });
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "initialize") return { result: { userAgent: "codex_cli_rs/0.171.0", codexHome, platformFamily: "windows", platformOs: "windows" } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [thread()], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume") return { error: { code: -32600, message: `thread ${ID} already has an active writer` } };
+    if (method === "thread/read") return { result: { thread: thread() } };
+    if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
+    if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
+  },
+});
+const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "profile"), CODEX_HOME: codexHome };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [join(dirname(fileURLToPath(import.meta.url)), "../.."), ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  await app.evaluate(({ app: main, shell }) => {
+    main.getApplicationNameForProtocol = () => "Codex";
+    shell.openExternal = async () => undefined;
+  });
+  await page.reload();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => { window.copied = []; navigator.clipboard.writeText = async (text) => { window.copied.push(text); }; });
+  await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ timeout: 30_000 });
+  const input = page.getByTestId("composer-input"), cards = page.getByTestId("file-attachment-card");
+  await page.getByTestId("writer-elsewhere-card").waitFor();
+  assert.equal(await input.count(), 0, "the other app runs the turn");
+
+  await page.getByTestId("review-toggle").click();
+  await compare(page, "index_worktree");
+  const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
+  await file.locator("summary").first().click();
+  await file.locator('[data-additions] [data-column-number="2"]').click();
+  await file.getByRole("button", { name: "AI에게 피드백" }).click();
+  await page.getByLabel("AI에게 보낼 의견").fill("이름을 바꿔 주세요");
+  // 좁은 창에서는 변경 패널이 대화를 덮는다. 입력창이 없어도 담은 의견으로 가는 길이 있다.
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.getByRole("button", { name: "초안에 담기" }).click();
+  await file.getByTestId("pending-comment").filter({ hasText: "이름을 바꿔 주세요" }).waitFor();
+  await page.locator(".toast").filter({ hasText: "의견을 초안에 담았습니다." }).getByRole("button", { name: "대화로" }).click();
+  // 담은 의견은 잠금 카드 위에 있고 고칠 수 있다.
+  await cards.getByLabel("담은 의견").fill("이름을 더 짧게 바꿔 주세요");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "other-app-comment.png") });
+  await page.getByTestId("writer-elsewhere-codex-app").click();
+  await page.waitForFunction(() => window.copied.length === 1);
+  assert.equal(await page.evaluate(() => window.copied[0]), "review.txt 2번째 줄 (변경 후)\n```\ncandidate\n```\n\n이름을 더 짧게 바꿔 주세요");
+  console.log("PASS a line comment is collected while another app works, and goes to that app as text");
+
+  turn = { ...turn, status: "completed", completedAt: now, durationMs: 60_000 };
+  updatedAt = now;
+  await input.waitFor();
+  assert.equal(await cards.getByLabel("담은 의견").inputValue(), "이름을 더 짧게 바꿔 주세요");
+  assert.ok(!gateway.receivedMethods.some((method) => method === "turn/start" || method === "turn/steer"));
+  console.log("PASS the comment stays in the draft when that turn ends");
+} finally {
+  if (app) await closeApp(app);
+  await gateway.close();
+  await rm(root, { recursive: true, force: true, maxRetries: 5 });
+}

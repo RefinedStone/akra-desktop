@@ -653,7 +653,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const nextTurn = settingsFor && actions.modelSettings ? { controller: actions.modelSettings, threadId: settingsFor, disabled: !connected || writerElsewhere } : null;
   const compaction = threadId && actions.compaction ? { controller: actions.compaction, threadId } : null;
   // 목표를 고치는 동안에는 입력창이 없다. 변경 패널의 피드백을 계속 받도록 그 위에 보인다.
-  const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={readOnly} viewing={sentViewing} />;
+  const fileCards = target && actions.manifestRequest && <FileAttachments key={draftKey} target={target} request={actions.manifestRequest} disabled={!connected || !transcript} viewing={sentViewing} />;
   const canReserve = !home && !!actions.queueMessage && (inProgress || queueHasItems);
   // 진행 중인 턴에 글을 더할 수 없는 대화에서는 보내기가 예약이다.
   const sendReserves = steerBlocked && canReserve;

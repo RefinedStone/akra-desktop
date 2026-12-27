@@ -32,6 +32,6 @@
 .file-attachment-card details { margin-block: .25rem; }
 .file-attachment-card button, .diff-feedback-editor button { padding: .25rem .5rem; border-radius: .25rem; }
 .file-attachment-card mark { background: var(--line); color: var(--text); font-weight: 600; }
-.composer .file-attachments textarea { min-height: 3em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
+.composer-area .file-attachments textarea { width: 100%; min-height: 3em; padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line-strong); font-size: var(--text-s); background: var(--bg-elevated); resize: vertical; }
 .file-attachments .diff-feedback-editor { align-items: start; }
 .diff-feedback-editor pre, .diff-feedback-editor p { flex-basis: 100%; margin: 0; }

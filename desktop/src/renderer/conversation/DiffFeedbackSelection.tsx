@@ -64,8 +64,9 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
   readonly coordinates: readonly { readonly hunk: boolean; readonly text: string; readonly oldLine: number | null; readonly newLine: number | null }[];
 }) {
   const threadView = useUiStore(s => s.view === "thread");
-  const writable = useDesktopStore(s => s.connection?.phase === "connected" && !s.writerElsewhere &&
-    s.openThreadId !== null && s.openThreadId === s.transcript?.threadId && openThreadCwd(s) === cwd);
+  // 다른 앱이 턴을 돌리는 동안에도 의견을 모은다. 보내는 것만 막힌다.
+  const blocked = useDesktopStore(s => s.connection?.phase !== "connected" ? "연결된 뒤에 의견을 쓸 수 있습니다"
+    : s.openThreadId === null || s.openThreadId !== s.transcript?.threadId || openThreadCwd(s) !== cwd ? "이 대화의 작업 폴더에 있는 변경에만 의견을 쓸 수 있습니다" : undefined);
   const own = useShownFolder();
   const button = useRef<HTMLButtonElement>(null);
   // 보이는 마지막 줄을 고르면 단추는 그 아래에 있다.
@@ -77,7 +78,7 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
   });
   const offer = () => {
     const target = currentFileTarget(), state = useDesktopStore.getState();
-    if (!target || target.worktree !== cwd || state.writerElsewhere) return;
+    if (!target || target.worktree !== cwd) return;
     const diffExcerpt = excerptLines().join("\n");
     // 줄을 다시 고르는 동안 쓰던 글은 남긴다. 다른 대화에서 쓰던 글은 옮기지 않는다.
     useEditor.setState(({ offer, feedback }) => ({ feedback: offer && targetKey(offer.target) === targetKey(target) ? feedback : "",
@@ -87,12 +88,13 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
   const valid = content?.status === "complete" && selection.startLine >= 1 && selection.endLine <= content.lineCount &&
     selection.endLine >= selection.startLine && selection.endLine - selection.startLine < ATTACHMENT_LIMIT.lines &&
     snapshot.contentStatus !== "binary" && snapshot.contentStatus !== "truncated";
+  const unreadable = valid ? undefined : `끝까지 읽은 글 파일에서 ${ATTACHMENT_LIMIT.lines}줄까지 고를 수 있습니다`;
   // Claude 대화의 초안은 파일 묶음을 받지 않는다. 위치와 고른 줄을 글로 넣는다.
-  if (!threadView) return <><button type="button" className="button" disabled={!valid} data-testid="diff-quote" onClick={() => {
+  if (!threadView) return <><button type="button" className="button" disabled={!valid} title={unreadable} data-testid="diff-quote" onClick={() => {
     const lines = excerptLines(), partial = lines.length <= selection.endLine - selection.startLine;
     addToDraft((draft, text) => appendCode(`${quotedPath(own, snapshot.worktreeId ?? cwd, snapshot.path)} ${lineSpan(selection.startLine, selection.endLine)}번째 줄 (변경 ${selection.side === "old" ? "전" : "후"}${partial ? ", diff 에 있는 줄만" : ""}):`, "diff", draft, text), lines.join("\n"));
   }}>초안에 넣기</button>{children}</>;
-  return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !writable} onClick={offer}>AI에게 피드백</button>{children}</>;
+  return <><button ref={button} type="button" className="button" data-testid="diff-comment" disabled={!valid || !!blocked} title={unreadable ?? blocked} onClick={offer}>AI에게 피드백</button>{children}</>;
 }
 
 async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAttachment> {
@@ -161,8 +163,9 @@ function FeedbackForm({ offer, request, disabled, beside }: {
       setFileList(key, [...(useUiStore.getState().fileLists[key] ?? []), { ...item, feedback, draftRevision: Date.now() }]);
       close();
       if (!beside) focusComposer();
-      // 좁은 창에서는 변경 패널이 입력창을 덮는다.
-      else if (!document.querySelector<HTMLElement>('[data-testid="composer-input"]')?.offsetParent) toast("의견을 초안에 담았습니다.", focusComposer, "입력창으로");
+      // 좁은 창에서는 변경 패널이 입력창을 덮는다. 다른 앱이 턴을 돌리는 동안에는 입력창 대신 잠금 카드가 있다.
+      else if (!document.querySelector<HTMLElement>(".composer-area")?.offsetParent) toast("의견을 초안에 담았습니다.", focusComposer,
+        useDesktopStore.getState().writerElsewhere ? "대화로" : "입력창으로");
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
   // plan 36 §5.3: 의견은 이 폼의 상태만 바꾼다. 초안에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.
