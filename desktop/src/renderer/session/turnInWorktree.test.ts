@@ -41,13 +41,22 @@ describe("a turn in the same worktree", () => {
   });
 
   it("tells which turns of another app or a terminal ended", async () => {
-    const { endedElsewhere } = await import("./turnInWorktree");
+    const { watchEndsElsewhere } = await import("./turnInWorktree");
     const now = (elsewhereThreadIds: string[], terminals: Record<string, string> | null = {}) => ({ elsewhereThreadIds, terminals }) as never;
+    const endedElsewhere = (first: never, ...then: never[]) => { const ends = watchEndsElsewhere(first); return then.map(ends).at(-1); };
     expect(endedElsewhere(now(["a", "b"]), now(["b", "c"]))).toEqual(["a"]);
     expect(endedElsewhere(now([], { a: "running", b: "approval", c: "running", d: "open" }), now([], { a: "open", c: "approval", d: "open" }))).toEqual(["a", "b"]);
     // 백그라운드 명령만 오래 남은 것도 끝난 턴이다. 읽지 못한 것은 끝난 것이 아니다.
     expect(endedElsewhere(now([], { a: "running" }), now([], { a: "shell" }))).toEqual(["a"]);
-    expect(endedElsewhere(now([], { a: "running" }), now([], null))).toEqual([]);
+    const runs = now([], { a: "running" }), unread = now([], null);
+    expect(endedElsewhere(runs, unread)).toEqual([]);
+    // 읽지 못하는 동안 끝난 턴은 다시 읽을 때 한 번 안다.
+    for (const after of [{ a: "open" }, {}] as Record<string, string>[]) {
+      expect(endedElsewhere(runs, unread, now([], after))).toEqual(["a"]);
+      expect(endedElsewhere(runs, unread, now([], after), now([], { ...after }))).toEqual([]);
+    }
+    expect(endedElsewhere(runs, unread, now([], { a: "running" }))).toEqual([]);
+    expect(endedElsewhere(unread, now([], { a: "open" }))).toEqual([]);
   });
 
   it("does not leave the branch when a turn started during the fetch", async () => {
