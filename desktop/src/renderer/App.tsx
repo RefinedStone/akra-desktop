@@ -49,7 +49,7 @@ import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
-import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages } from "./conversation/imageAttachments";
+import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages, useImageDrafts } from "./conversation/imageAttachments";
 import { isTurnInProgress } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
@@ -1141,11 +1141,13 @@ export function App() {
     }
     if (approvedSnapshot !== "[]" && !await askConfirm(FORK_RETRY_WARNING, "다시 분기")) return;
     const revision = useUiStore.getState().navigationRevision;
+    if (stuckDraft) await imagesRead(sourceThreadId);
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
       visit({ view: "thread", threadId });
-      if (stuckDraft && (ui.drafts[stuckDraft] || hasImages(sourceThreadId))) moveDraft(stuckDraft, threadId, sourceThreadId);
+      // 분기하는 동안 또 붙인 이미지를 아직 읽고 있으면, 글과 이미지를 나누지 않고 원본에 남긴다.
+      if (stuckDraft && (ui.drafts[stuckDraft] || hasImages(sourceThreadId)) && !useImageDrafts.getState().reading[sourceThreadId]) moveDraft(stuckDraft, threadId, sourceThreadId);
       return true;
     }, approvedSnapshot, from?.lastTurnId, (threadId) => {
       // 응답보다 먼저 목록에서 연 갈래에 사용자가 쓴 글은 덮지 않는다.

@@ -94,14 +94,25 @@ try {
   assert.equal(resumes(), 2);
   assert.ok(!gateway.receivedMethods.includes("turn/start"));
 
-  // 갈래로 이어 가면 써 둔 글이 따라간다. 원본에는 남지 않는다.
+  // 갈래로 이어 가면 써 둔 글과 이미지가 따라간다. 아직 읽는 이미지는 기다린다. 원본에는 남지 않는다.
+  const images = page.getByTestId("attachments").locator("li");
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (file) { setTimeout(() => read.call(this, file), 1500); };
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(64)], "shot.png", { type: "image/png" }));
+    document.querySelector("[data-testid=composer-input]").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+  });
+  assert.equal(await images.count(), 0, "the image is still being read");
   await page.getByTestId("writer-elsewhere-fork").click();
   await page.getByTestId("forked-from-banner").waitFor();
   assert.equal(await input.inputValue(), "이어서 해 줘", "the text goes to the fork");
+  await images.waitFor();
   await page.getByTestId("forked-from-open").click();
   await page.getByTestId("forked-from-banner").waitFor({ state: "detached" });
   await page.getByText("두 곳을 고쳤습니다").waitFor();
   assert.equal(await input.inputValue(), "");
+  assert.equal(await images.count(), 0);
   const before = resumes();
   await input.pressSequentially("이어서 해 줘");
   await card.waitFor();
