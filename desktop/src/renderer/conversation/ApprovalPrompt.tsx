@@ -18,6 +18,7 @@ export const APPROVAL_TITLE: Record<PendingApproval["kind"], string> = {
   writeStdin: "실행 중인 프로세스에 입력 보내기 승인",
   fileChange: "파일 변경 승인",
   permissions: "추가 권한 승인",
+  mcpTool: "도구 사용 승인",
   userInput: "모델의 질문",
   elicitation: "MCP 서버의 입력 요청",
 };
@@ -67,6 +68,9 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
       {approval.grantRoot && <li>이 세션 동안 쓰기: <code>{approval.grantRoot}</code></li>}
     </ul>}
     {approval.kind === "fileChange" && <ApprovalChanges threadId={approval.threadId} turnId={approval.turnId} itemId={approval.itemId} />}
+    {approval.tool && (approval.tool.params.length === 0 ? <p>보낼 값 없이 부릅니다.</p> : <dl className="approval-params" data-testid="approval-params">
+      {approval.tool.params.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    </dl>)}
     {approval.permissions && <PermissionsDetail permissions={approval.permissions} />}
   </>;
 }
@@ -139,7 +143,7 @@ export function ApprovalPrompt({
           {approval.elicitation && <ElicitationForm requestKey={answerKey(approval)} request={approval.elicitation} onRespond={(result) => onRespond(approval.requestId, result)} />}
           {answersWithDecision(approval.kind) && <div className="approval-buttons" data-approval-decisions role="group" tabIndex={-1}
             aria-label={APPROVAL_TITLE[approval.kind]} onKeyDown={event => decide(event, approval)}>
-            {APPROVAL_DECISIONS.map((decision) => (
+            {APPROVAL_DECISIONS.filter((decision) => decision !== "acceptForSession" || approval.tool?.session !== false).map((decision) => (
               <button
                 key={decision}
                 type="button"

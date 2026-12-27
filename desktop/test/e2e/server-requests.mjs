@@ -168,6 +168,22 @@ const cases = [
     expected: { action: "accept", content: { page: "b", count: 3 }, _meta: null },
   },
   {
+    name: "MCP tool approval",
+    method: "mcpServer/elicitation/request",
+    params: { serverName: "linear", mode: "form", message: 'Allow the linear MCP server to run tool "create_issue"?', requestedSchema: { type: "object", properties: {} },
+      _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_params: { title: "주문 이력 조회가 느립니다", description: "첫 줄\n둘째 줄", labels: ["bug", "db"], priority: 2 } } },
+    answer: async (card, page) => {
+      const sent = await card.getByTestId("approval-params").innerText();
+      check("the card shows every value that the tool gets", ["title", "주문 이력 조회가 느립니다", "첫 줄\n둘째 줄", '"bug"', "priority", "2"].every((text) => sent.includes(text)), sent);
+      await page.mouse.move(700, 300);
+      await page.getByTestId("thread-reason").filter({ hasText: "승인 필요 · linear · create_issue" }).waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "승인으로 이동" }).click();
+      check("the keyboard goes to the decision", await card.locator("[data-approval-decisions]").evaluate((element) => element === document.activeElement));
+      await card.getByTestId("approval-acceptForSession").click();
+    },
+    expected: { action: "accept", content: null, _meta: { persist: "session" } },
+  },
+  {
     name: "MCP address",
     method: "mcpServer/elicitation/request",
     params: { serverName: "fixture", mode: "url", _meta: null, message: "Sign in", url: "https://example.invalid/sign-in?state=1", elicitationId: "e1" },

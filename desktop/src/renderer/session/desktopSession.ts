@@ -32,7 +32,7 @@ import type { ThreadTurnsListResponse } from "../../shared/protocol/generated/v2
 import type { ThreadUnarchiveResponse } from "../../shared/protocol/generated/v2/ThreadUnarchiveResponse";
 import type { UserInput } from "../../shared/protocol/generated/v2/UserInput";
 import { GENERATED_CODEX_VERSION } from "../../shared/protocol/version";
-import { answerKey, answersWithDecision, type ApprovalDecision, approvalKey, keptAnswers, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
+import { answerKey, answersWithDecision, type ApprovalDecision, approvalKey, keptAnswers, mcpToolResponse, type PendingApproval, permissionsResponse, toPendingApproval } from "../conversation/approvals";
 import { failedTurnDetails, type AttentionFailure } from "../conversation/attentionFailure";
 import { notedQuestions } from "../conversation/asyncQuestions";
 import { FrameBatcher, type FrameScheduler } from "../conversation/frameBatcher";
@@ -1219,8 +1219,8 @@ export class DesktopSession {
   /** 승인 요청에 답한다. 다른 창이 먼저 답했으면 이미 닫혀 있으므로 아무것도 하지 않는다. */
   answerApproval(requestId: JsonRpcId, decision: ApprovalDecision): void {
     const pending = this.approvalAnswers.get(approvalKey(requestId));
-    const permissions = pending?.approval.permissions;
-    this.answerServerRequest(requestId, permissions ? permissionsResponse(permissions, decision) : { decision });
+    const { permissions, tool } = pending?.approval ?? {};
+    this.answerServerRequest(requestId, permissions ? permissionsResponse(permissions, decision) : tool ? mcpToolResponse(decision) : { decision });
   }
 
   /** The dashboard can only answer the exact request it displayed on this connection. A session keeps only requests that it may answer. */

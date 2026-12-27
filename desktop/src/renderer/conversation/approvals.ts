@@ -15,12 +15,12 @@ export { elicitationFields } from "../../shared/elicitation";
 export type { ElicitationField } from "../../shared/elicitation";
 
 /** writeStdin 은 이미 실행 중인 프로세스(터미널)에 입력을 보내는 승인이다. 새 명령 실행과 구분해 보여 준다. */
-export type ApprovalKind = "command" | "writeStdin" | "fileChange" | "permissions" | "userInput" | "elicitation";
+export type ApprovalKind = "command" | "writeStdin" | "fileChange" | "permissions" | "mcpTool" | "userInput" | "elicitation";
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline";
 
 /** 허용·거부 버튼으로 답하는 요청이다. 나머지(사용자 입력, elicitation)는 자기 양식으로 답한다. */
 export function answersWithDecision(kind: ApprovalKind): boolean {
-  return kind === "command" || kind === "writeStdin" || kind === "fileChange" || kind === "permissions";
+  return kind === "command" || kind === "writeStdin" || kind === "fileChange" || kind === "permissions" || kind === "mcpTool";
 }
 
 /**
@@ -38,6 +38,16 @@ export interface ElicitationRequest {
   url: string | null;
   /** 양식 방식이면 칸 목록이다. 그릴 수 없는 스키마이면 null 이고, 수락 없이 거절·취소만 할 수 있다. */
   fields: ElicitationField[] | null;
+}
+
+/** Codex 가 MCP 도구를 부르기 전에 묻는 것이다. */
+export interface McpToolCall {
+  /** 서버와 도구의 이름이다. */
+  name: string;
+  /** 도구에 보낼 값이다. */
+  params: { name: string; value: string }[];
+  /** 이 세션 동안 다시 묻지 않게 할 수 있다. */
+  session: boolean;
 }
 
 export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = ["accept", "acceptForSession", "decline"];
@@ -61,6 +71,7 @@ export interface PendingApproval {
   permissions?: RequestPermissionProfile;
   questions?: ToolRequestUserInputQuestion[];
   elicitation?: ElicitationRequest;
+  tool?: McpToolCall;
 }
 
 const APPROVAL_METHODS: Record<string, ApprovalKind> = {
@@ -87,6 +98,34 @@ function toElicitation(fields: Record<string, unknown>): ElicitationRequest | nu
     message: fields.message,
     url,
     fields: url === null ? elicitationFields(fields.requestedSchema) : null,
+  };
+}
+
+function paramText(value: unknown): string {
+  if (typeof value === "string") return value;
+  const line = JSON.stringify(value);
+  return line.length <= 80 ? line : JSON.stringify(value, null, 2);
+}
+
+/**
+ * MCP 도구의 승인은 칸이 없는 양식이고 내용은 `_meta` 에 있다. 형식은 openai/codex 의 `core/src/mcp_tool_call.rs` 와
+ * `protocol/src/mcp_approval_meta.rs` 에서 확인했다 (2026-12-27).
+ */
+function toMcpToolCall(value: unknown, { serverName, message, fields }: ElicitationRequest): McpToolCall | null {
+  const meta = record(value);
+  if (meta?.codex_approval_kind !== "mcp_tool_call" || fields?.length !== 0) return null;
+  const shown = Array.isArray(meta.tool_params_display) ? meta.tool_params_display.flatMap((item) => {
+    const param = record(item);
+    const name = optionalString(param?.display_name) ?? optionalString(param?.name);
+    return param && name ? [[name, param.value] as const] : [];
+  }) : [];
+  const params = shown.length > 0 ? shown : Object.entries(record(meta.tool_params) ?? {});
+  // 옛 Codex 는 도구의 이름을 글에만 넣는다.
+  const tool = optionalString(meta.tool_title) ?? optionalString(meta.tool_name) ?? /run tool "([^"]+)"/.exec(message)?.[1];
+  return {
+    name: [optionalString(meta.connector_name) ?? serverName, tool].filter(Boolean).join(" · "),
+    params: params.map(([name, param]) => ({ name, value: paramText(param) })),
+    session: [meta.persist].flat().includes("session"),
   };
 }
 
@@ -128,7 +167,9 @@ export function toPendingApproval(method: string, params: unknown, requestId: Js
   }
   if (kind === "elicitation") {
     const elicitation = toElicitation(fields);
-    return elicitation ? { ...approval, elicitation } : null;
+    if (!elicitation) return null;
+    const tool = toMcpToolCall(fields._meta, elicitation);
+    return tool ? { ...approval, kind: "mcpTool", reason: elicitation.message, tool } : { ...approval, elicitation };
   }
   return approval;
 }
@@ -143,6 +184,11 @@ export function permissionsResponse(requested: RequestPermissionProfile, decisio
     },
     scope: decision === "acceptForSession" ? "session" : "turn",
   };
+}
+
+/** MCP 도구 승인의 응답이다. */
+export function mcpToolResponse(decision: ApprovalDecision): McpServerElicitationRequestResponse {
+  return { action: decision === "decline" ? "decline" : "accept", content: null, _meta: decision === "acceptForSession" ? { persist: "session" } : null };
 }
 
 /** 사용자 입력의 응답이다. 답하지 않은 질문은 넣지 않는다. */
