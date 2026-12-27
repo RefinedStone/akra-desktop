@@ -16,6 +16,9 @@ const userData = await mkdtemp(join(tmpdir(), "akra-search-bodies-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 // 사이드바의 목록에 없는 오래된 대화이다. 찾는 글은 최근 10턴 밖에 있다.
 const old = { ...listed, id: "old-thread", name: "지난달 배포", cwd: "/work/billing", updatedAt: Math.floor(Date.now() / 1000) - 31 * 86_400 };
+// 오늘 열기만 한 옛 대화와 어제 일한 대화이다. 서버의 `updatedAt` 은 열기만 해도 지금이 된다.
+const opened = { ...old, id: "opened-thread", name: "열기만 한 대화", recencyAt: old.updatedAt, updatedAt: Math.floor(Date.now() / 1000) };
+const worked = { ...old, id: "worked-thread", name: "어제 일한 대화", recencyAt: opened.updatedAt - 86_400, updatedAt: opened.updatedAt - 86_400 };
 const turns = Array.from({ length: 25 }, (_, index) => 25 - index).map((number) => ({
   id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
   items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: `${"앞의 글\n\n".repeat(20)}${number === 9 ? "결제 재시도 간격은 30초입니다." : number === 2 ? "마감 알림을 보냅니다." : `answer ${number}`}` }],
@@ -31,6 +34,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       searches.push(params.searchTerm);
       if (fail) return { error: { code: -32600, message: "thread/search requires experimentalApi capability" } };
       const hits = params.searchTerm === "결제 재시도" ? [{ thread: old, snippet: "... 앞의 글 결제 재시도 간격은 30초입니다." }]
+        : params.searchTerm === "릴리스 노트" ? [worked, opened].map((thread) => ({ thread, snippet: "... 릴리스 노트를 씁니다." }))
         : params.searchTerm === "마감 알림" ? [{ thread: old, snippet: "... 마감 알림을 보냅니다." }]
         : params.searchTerm === "Run node" ? [{ thread: { ...listed, preview: "Run node --version" }, snippet: "Run node --version" }]
         : params.searchTerm === "--version" ? [{ thread: { ...listed, preview: "Run node" }, snippet: "... the --version flag prints it" }] : [];
@@ -105,6 +109,9 @@ try {
   await input.fill("Run node");
   await palette.getByText("대화 내용에서 찾는 중…").waitFor({ state: "detached" });
   assert.equal(await palette.getByRole("button", { name: /Run node/ }).count(), 1, "a thread found by its name is shown once");
+  await input.fill("릴리스 노트");
+  await palette.getByRole("button", { name: /어제 일한 대화/ }).waitFor();
+  assert.deepEqual(await palette.locator(".palette-age").allInnerTexts(), ["1일", "31일"], "opening an old conversation does not make it a recent result");
   await input.fill("no such words");
   await palette.getByText("결과가 없습니다").waitFor();
   fail = true;

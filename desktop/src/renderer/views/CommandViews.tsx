@@ -10,7 +10,7 @@ import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
 import { experimentalConnection } from "../session/experimentalConnection";
-import { CLAUDE_HOST, groupThreadsByCwd } from "../session/desktopSession";
+import { CLAUDE_HOST, groupThreadsByCwd, lastUsedAt } from "../session/desktopSession";
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
@@ -143,7 +143,7 @@ function useConversationSearch(term: string, clientVersion: string, claude: Clau
   const codex = useSearchAnswer(wanted, searchCodex);
   const others = useSearchAnswer(wanted, claude?.search);
   const hits = useMemo(() => [...(codex ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude: null })), ...(others ?? NO_HITS).map<Hit>((hit) => ({ ...hit, claude }))]
-    .sort((left, right) => right.thread.updatedAt - left.thread.updatedAt), [codex, others, claude]);
+    .sort((left, right) => lastUsedAt(right.thread) - lastUsedAt(left.thread)), [codex, others, claude]);
   /** 답하지 않은 쪽을 말하는 글이다. */
   const missed = codex === null && (others === null || !claude) ? "대화 내용은 찾지 못했습니다. 이름과 명령만 찾았습니다."
     : codex === null || others === null ? `${codex === null ? "Codex" : "Claude Code"} 대화의 내용은 찾지 못했습니다.` : null;
@@ -154,7 +154,7 @@ function useConversationSearch(term: string, clientVersion: string, claude: Clau
 function searchEntry({ thread, snippet, claude }: Hit, term: string, onOpenThread: (id: string) => void): PaletteEntry {
   const folders = groupThreadsByCwd([thread]);
   return {
-    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), updatedAt: thread.updatedAt, snippet,
+    id: `found-${thread.id}`, icon: "message", label: folders[0]!.threads[0]!.title, hint: claude ? `${folderName(thread.cwd)} · Claude` : folderName(thread.cwd), updatedAt: lastUsedAt(thread), snippet,
     run: () => {
       if (claude) claude.open(thread.id);
       else {
