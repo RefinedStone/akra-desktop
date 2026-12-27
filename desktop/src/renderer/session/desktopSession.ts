@@ -1873,6 +1873,8 @@ export class DesktopSession {
       if (!history || !(await history.ready())) return;
       await history.request("thread/readState/update", { threadId, operation: { type: "unread" }, expectedRevision: readState.revision });
     } else this.receipts.forget(threadId);
+    // 적기 전에 물은 목록이 늦게 와서 방금 붙인 표시를 지우지 않게 한다.
+    this.endedWhileListing.add(threadId);
     // 다음 목록을 읽기 전에 그쪽에서 읽을 수 있다. 적은 때부터 함께 쓰는 표시이다.
     this.store.shareUnread(threadId);
   }

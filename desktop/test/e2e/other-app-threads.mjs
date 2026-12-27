@@ -24,9 +24,11 @@ const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, 
 const told = [];
 /** 서버가 이것이 끝난 뒤에야 읽음 기록을 바꾼다. */
 let held;
+/** 목록의 답이 이것이 끝난 뒤에 온다. 내용은 물은 때의 것이다. */
+let listHeld;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/list") return { replyAfter: listHeld?.promise, result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...thread(params.threadId, 100), turns: [] }, readState: readStates[params.threadId] ?? null } };
     if (method === "thread/readState/update") {
       told.push(params);
@@ -86,6 +88,22 @@ try {
   await comeBack();
   await unread("second").waitFor({ state: "detached" });
   console.log("PASS a mark that the person made here is the mark of the Codex app");
+
+  // 표시를 적기 전에 물은 목록이 늦게 온다.
+  listHeld = Promise.withResolvers();
+  await comeBack();
+  await page.waitForTimeout(300);
+  const before = told.length;
+  await markUnread("second");
+  for (let waited = 0; told.length === before && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  await page.waitForTimeout(300);
+  listHeld.resolve();
+  listHeld = undefined;
+  await page.waitForTimeout(500);
+  assert.equal(await unread("second").count(), 1, "a list that was asked before the mark does not clear it");
+  readStates = { ...readStates, second: { firstUnread: null, revision: "s1-more" } };
+  await comeBack();
+  await unread("second").waitFor({ state: "detached" });
 
   // 표시를 적는 답이 오기 전에 그 대화를 열어 보았다. 나중에 한 일이 남는다.
   held = Promise.withResolvers();
