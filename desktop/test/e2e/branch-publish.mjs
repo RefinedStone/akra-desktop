@@ -162,9 +162,11 @@ try {
       pushed = true;
       return { ok: true, url: null };
     });
+    let createAttempts = 0;
     ipcMain.handle("akra:git-create-pull-request", (_event, _cwd, draft) => {
       if (draft.body !== "written before looking elsewhere") throw new Error("the body differs from the form");
       if (draft.title !== "Add example" || draft.base !== "main" || draft.draft !== true) throw new Error("Unexpected PR draft");
+      if (++createAttempts === 1) return { ok: false, message: "GraphQL: fixture says no\n(createPullRequest)" };
       created = true;
       return { ok: true, url: null };
     });
@@ -254,7 +256,13 @@ try {
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
   }
   await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
+  // 실패하면 까닭이 양식 안에 남고, 쓴 글도 그대로이다.
+  await form.getByTestId("git-failure").getByText("GraphQL: fixture says no").waitFor();
+  assert.equal(await page.getByTestId("git-failure").count(), 1);
+  assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere");
+  await form.getByRole("button", { name: "PR 만들기", exact: true }).click();
   await page.getByTestId("branch-pr").waitFor();
+  assert.equal(await page.getByTestId("git-failure").count(), 0);
   await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
