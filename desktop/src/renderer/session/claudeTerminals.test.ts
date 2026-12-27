@@ -106,12 +106,26 @@ it("tells the app about a long turn that ended and has no answer", async () => {
   promptedAtMs = 2;
   await vi.advanceTimersByTimeAsync(10_000);
   expect(unread()).toEqual([]);
-  // 터미널을 닫아도 읽은 것이다. 사람이 붙인 표시는 남는다.
+  // 터미널을 닫아도 읽은 것이다. 파일을 쓰는 동안 한 번 빠진 것은 닫은 것이 아니다.
   useDesktopStore.getState().syncUnread(["t"], []);
-  useDesktopStore.getState().markThreadUnread("mine");
+  open = false;
+  await vi.advanceTimersByTimeAsync(5_000);
+  open = true;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unread()).toEqual(["t"]);
   open = false;
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(unread()).toEqual(["mine"]);
+  expect(unread()).toEqual([]);
+  // 사람이 붙인 표시는 긴 턴이 끝나도 사람의 것이다.
+  open = true;
+  await vi.advanceTimersByTimeAsync(70_000);
+  useDesktopStore.getState().markThreadUnread("t");
+  status = "idle";
+  await vi.advanceTimersByTimeAsync(70_000);
+  expect(tell).toHaveBeenCalledTimes(2);
+  promptedAtMs = 3;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(unread()).toEqual(["t"]);
   useDesktopStore.setState({ unreadThreadIds: [], receiptUnreadIds: [] });
   stop();
 });
