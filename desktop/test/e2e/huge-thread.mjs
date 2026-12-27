@@ -22,7 +22,7 @@ const compacted = { ...turn("압축"), items: [] };
 let compacting = false;
 /** 큰 대화에 청한 보기이다. */
 const asked = [];
-let breaks = (view) => view === "full";
+let breaks = (view) => view === "notLoaded";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
@@ -33,7 +33,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (params.threadId === "큰 대화") {
       asked.push(params.itemsView);
       if (breaks(params.itemsView)) {
-        setTimeout(() => gateway.disconnectClients(), 500);
+        // 요약이 아닌 기록은 둘째 접속으로 읽는다. 그 접속만 끊긴다.
+        setTimeout(() => gateway.disconnectClients(params.itemsView === "summary" ? undefined : "experimental"), 500);
         return { result: {}, replyAfter: new Promise(() => {}) };
       }
     }
@@ -57,7 +58,7 @@ try {
   await page.getByText("큰 대화 답", { exact: true }).waitFor();
   await notice.waitFor();
   await page.waitForTimeout(3_000);
-  assert.deepEqual(asked, ["full", "summary"], "the app does not ask for the same page again");
+  assert.deepEqual(asked, ["notLoaded", "summary"], "the app does not ask for the same page again");
   assert.equal(await connected.count(), 1);
   console.log("PASS a thread that is too large opens as a summary");
 
@@ -74,7 +75,7 @@ try {
   await page.getByTestId("compact-refresh").click();
   await page.locator('[data-testid="compact-status"][data-phase="completed"]').waitFor();
   assert.deepEqual([...new Set(asked.splice(0))], ["summary"]);
-  asked.push("full", "summary");
+  asked.push("notLoaded", "summary");
   compacting = false;
   console.log("PASS the result of a compaction is found without the whole thread");
 
@@ -84,13 +85,13 @@ try {
   assert.equal(await page.getByText("큰 대화 답", { exact: true }).count(), 1);
   const until = Date.now() + 15_000;
   while (asked.length < 4 && Date.now() < until) await page.waitForTimeout(100);
-  assert.deepEqual(asked.splice(0), ["full", "summary", "full", "summary"]);
+  assert.deepEqual(asked.splice(0), ["notLoaded", "summary", "notLoaded", "summary"]);
   await connected.waitFor();
   breaks = () => false;
   await notice.getByRole("button", { name: "모두 읽기" }).click();
   await notice.waitFor({ state: "detached" });
   await page.getByText("큰 대화 답", { exact: true }).waitFor();
-  assert.deepEqual(asked.splice(0), ["full"]);
+  assert.deepEqual(asked.splice(0), ["notLoaded"]);
   console.log("PASS the whole thread can be read again");
 
   // 요약도 읽지 못하면 멈추고 까닭을 말한다. 접속은 남고 다른 대화는 열린다.
@@ -100,7 +101,7 @@ try {
   assert.equal(await notice.count(), 0);
   await open("큰 대화");
   await page.getByTestId("thread-open-error").filter({ hasText: "기록이 너무 큰 대화" }).waitFor({ timeout: 40_000 });
-  assert.deepEqual(asked, ["full", "summary", "summary", "summary"]);
+  assert.deepEqual(asked, ["notLoaded", "summary", "summary", "summary"]);
   await connected.waitFor();
   await open("작은 대화");
   await page.getByText("작은 대화 답", { exact: true }).waitFor();

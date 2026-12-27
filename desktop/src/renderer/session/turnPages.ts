@@ -35,11 +35,11 @@ export async function readThreadImage(request: Request, threadId: string, { turn
 }
 
 /** 사용자가 보낸 그림은 적고 작다. 다시 보내기와 고쳐 쓰기가 쓰므로 바로 되돌린다. */
-async function withSentImages(request: Request, threadId: string, item: ThreadItem & { type: "userMessage" }): Promise<ThreadItem> {
+async function withSentImages(request: Request, threadId: string, item: ThreadItem & { type: "userMessage" }, wanted: () => boolean): Promise<ThreadItem> {
   const content: UserInput[] = [];
   for (const part of item.content) {
     const ref = (part as { imageRef?: ThreadImageRef }).imageRef;
-    if (!ref) { content.push(part); continue; }
+    if (!ref || !wanted()) { content.push(part); continue; }
     try { content.push({ type: "image", url: await readThreadImage(request, threadId, ref) }); }
     catch (error) {
       if (!(error instanceof JsonRpcError)) throw error;
@@ -51,18 +51,18 @@ async function withSentImages(request: Request, threadId: string, item: ThreadIt
 
 async function readItems(request: Request, threadId: string, turnId: string, wanted: () => boolean, after?: string): Promise<ThreadItem[]> {
   const items: ThreadItem[] = [];
-  let cursor: ThreadItemsListCursor | null = after ? { type: "item", itemId: after } : null;
-  do {
+  let cursor: ThreadItemsListCursor | null | undefined = after ? { type: "item", itemId: after } : undefined;
+  while (cursor !== null && wanted()) {
     const page: ThreadItemsListResponse = await request("thread/items/list", { threadId, turnId, limit: ITEMS_PER_PAGE, deferImages: true, ...(cursor ? { cursor } : {}) });
-    for (const { item } of page.data) items.push(item.type === "userMessage" ? await withSentImages(request, threadId, item) : item);
+    for (const { item } of page.data) items.push(item.type === "userMessage" ? await withSentImages(request, threadId, item, wanted) : item);
     cursor = page.nextCursor;
-  } while (cursor && wanted());
+  }
   return items;
 }
 
 /**
  * 최신순으로 턴의 한 쪽을 읽는다. `wanted` 가 거짓이 되면 더 읽지 않는다. `known` 은 이미 읽은 마지막 턴이다. 그 턴이 아직
- * 그대로이면 새 아이템만 읽는다.
+ * 그대로이면 새 아이템만 읽는다: Codex 는 끝난 아이템만 기록하고, 기록한 것을 고치지 않는다.
  */
 export async function readTurns(request: Request, params: TurnPageParams, wanted: () => boolean, known?: TurnView): Promise<ThreadTurnsListResponse> {
   const { threadId } = params;

@@ -35,13 +35,15 @@ async function until(name, condition) {
 }
 const initializations = () => gateway.receivedMethods.filter(method => method === "initialize").length;
 const count = () => gateway.activeConnectionCount();
+/** 창마다 안정 API 접속과, 기록을 읽고 대화를 찾는 실험 API 접속이 하나씩이다. */
+const PER_WINDOW = 2;
 const connected = page => page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
 let app;
 try {
   app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const first = await app.firstWindow();
   await connected(first);
-  await until("main window initializes on one transport", () => count() === 1 && initializations() === 1);
+  await until("main window initializes once on each of its transports", () => count() === PER_WINDOW && initializations() === PER_WINDOW);
 
   const beforeReload = initializations();
   const firstOwner = await app.browserWindow(first);
@@ -71,26 +73,26 @@ try {
     return resumed;
   }), true, "the module request was held");
   await connected(first);
-  await until("reload replaces the owned connection exactly once", () => count() === 1 && initializations() === beforeReload + 1);
+  await until("reload replaces the owned connections exactly once", () => count() === PER_WINDOW && initializations() === beforeReload + PER_WINDOW);
 
   const beforeSecond = initializations();
   const another = app.waitForEvent("window");
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click());
   const second = await another;
   await connected(second);
-  await until("two app windows own two transports", () => count() === 2 && initializations() === beforeSecond + 1);
+  await until("two app windows own their own transports", () => count() === 2 * PER_WINDOW && initializations() === beforeSecond + PER_WINDOW);
 
   // Crash only the isolated newly created renderer. The first window must remain functional.
   const secondWindow = await app.browserWindow(second);
   await secondWindow.evaluate(win => win.webContents.forcefullyCrashRenderer());
-  await until("renderer crash releases only that window's transport", () => count() === 1);
+  await until("renderer crash releases only that window's transports", () => count() === PER_WINDOW);
   await connected(first);
-  assert.equal(initializations(), beforeSecond + 1);
+  assert.equal(initializations(), beforeSecond + PER_WINDOW);
 
   await secondWindow.evaluate(win => win.destroy());
   const beforeReconnect = initializations();
   gateway.disconnectClients();
-  await until("the surviving window reconnects", () => count() === 1 && initializations() === beforeReconnect + 1);
+  await until("the surviving window reconnects", () => count() === PER_WINDOW && initializations() === beforeReconnect + PER_WINDOW);
   await connected(first);
 
   const beforeDot = initializations();
@@ -101,14 +103,14 @@ try {
   await dot.getByTestId("dot-view").getByText("Fixture", { exact: true }).waitFor({ timeout: 15_000 });
   await dot.getByTestId("dot-message").getByText("Synthetic Dot reply").waitFor({ timeout: 15_000 });
   await until("a detached Dot initializes and renders only through its named host", () =>
-    gateway.activeConnectionCount("cloud") === 1 && count() === 1 && initializations() === beforeDot &&
+    gateway.activeConnectionCount("cloud") === 1 && count() === PER_WINDOW && initializations() === beforeDot &&
     gateway.remoteReceivedMethods.filter(method => method === "initialize").length === beforeRemote + 1);
   await dot.close();
-  await until("closing a detached Dot leaves the main connection alone", () =>
-    gateway.activeConnectionCount("cloud") === 0 && count() === 1);
+  await until("closing a detached Dot leaves the main window's connections alone", () =>
+    gateway.activeConnectionCount("cloud") === 0 && count() === PER_WINDOW);
   assert.ok(![...gateway.receivedMethods, ...gateway.remoteReceivedMethods].some(method => method === "turn/start" || method === "turn/steer"));
   await first.close();
-  await until("window close releases the final transport", () => count() === 0);
+  await until("window close releases the final transports", () => count() === 0);
 } finally {
   try { await app?.close(); }
   finally {

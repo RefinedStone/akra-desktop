@@ -37,6 +37,8 @@ const items = {
 };
 const shell = (id) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, itemsView: "notLoaded", items: [] });
 const views = [], reads = [];
+/** 채워지면 그림 요청에 답하지 않고 번호만 적는다. */
+let unanswered = null;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] }, cwd: listed.cwd } };
@@ -49,6 +51,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { data: all.slice(from, to).map((item) => ({ turnId: params.turnId, item, startedAtMs: 1, completedAtMs: 2 })), nextCursor: to < all.length ? String(to) : null, backwardsCursor: null } };
     }
     if (method !== "thread/images/read") return undefined;
+    if (unanswered) { unanswered.push(params.itemId); return null; }
     reads.push(params.itemId);
     if (params.itemId === "u1") return { result: { url: `data:image/png;base64,${png(77)}` } };
     const index = Number(params.itemId.slice(1));
@@ -87,11 +90,29 @@ try {
   await pictures.first().click();
   const large = page.getByTestId("picture-view");
   await large.locator("output").filter({ hasText: `1 / ${PICTURES - 1}` }).waitFor();
-  for (const width of [101, 102]) {
-    await page.keyboard.press("ArrowRight");
-    await page.waitForFunction((wanted) => document.querySelector('[data-testid="picture-view"] > img')?.naturalWidth === wanted, width);
-  }
+  const opened = (width) => page.waitForFunction((wanted) => document.querySelector('[data-testid="picture-view"] > img')?.naturalWidth === wanted, width);
+  await page.keyboard.press("ArrowRight");
+  await opened(101);
+  // 아직 읽지 않은 먼 그림으로 가면 그때 읽는다.
+  assert.ok(!reads.includes("p90"));
+  for (let at = 1; at < 90; at += 1) await page.keyboard.press("ArrowRight");
+  await large.locator("output").filter({ hasText: `91 / ${PICTURES - 1}` }).waitFor();
+  await opened(190);
   await large.getByTestId("picture-close").click();
+  // 닫으면 포커스가 마지막에 본 그림으로 가면서 대화를 그 자리로 옮긴다.
+  await large.waitFor({ state: "detached" });
+
+  // 읽는 동안 접속이 끊겨도 "그림이 없다"고 하지 않는다. 다시 이어지면 읽는다.
+  const lost = unanswered = [];
+  await page.locator('[data-testid="generated-image"] img[style*="350 / 200"]').evaluate((element) => { element.scrollIntoView(); });
+  for (let waited = 0; !lost.includes("p250"); waited += 50) {
+    assert.ok(waited < 30_000, `the picture in view is asked for: ${lost.join()}`);
+    await page.waitForTimeout(50);
+  }
+  gateway.disconnectClients("experimental");
+  unanswered = null;
+  await page.waitForFunction(() => document.querySelector('[data-testid="generated-image"] img[src^="data:image/png"][style*="350 / 200"]'), undefined, { timeout: 30_000 });
+  assert.equal(await page.getByText("기록에 그림이 없습니다.").count(), 1, "only the picture that the server refused is missing");
   console.log("PASS a conversation with 300 pictures opens without them and reads the ones in view");
 } finally {
   await app?.close();
