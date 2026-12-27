@@ -46,7 +46,8 @@ export async function readManifest(request: ManifestRequest, target: DraftTarget
 async function sameCode({ snapshot }: GitFileDiff, { origin, side, startLine, endLine, selected }: FileAttachment): Promise<boolean> {
   if (!snapshot || side === "old") return false;
   const now = await window.akra.gitDiffContext(origin.worktree, { snapshotId: snapshot.snapshotId, source: snapshot.source, side, startLine, endLine });
-  return now.status === "available" && now.text === selected;
+  // 앱은 읽은 판을 잠시 둔다. 그 사이에 파일이 또 바뀌었으면 같은 글이어도 지금의 코드가 아니다.
+  return now.status === "available" && now.current && now.text === selected;
 }
 
 /** 다른 대화에서 고른 줄이다. 그 폴더의 코드이므로 보내기 전에 사람이 정한다. */
