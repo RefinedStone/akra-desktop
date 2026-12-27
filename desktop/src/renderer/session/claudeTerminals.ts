@@ -80,8 +80,8 @@ export function terminalWaits(): (terminals: readonly Terminal[], at: number) =>
 
 const SEEN_KEY = "akra.desktop.terminals-seen";
 const SEEN_LIMIT = 200;
-/** 대화마다 마지막으로 본 `promptedAtMs` 와 `statusAtMs` 이다. */
-type Seen = Record<string, readonly [promptedAtMs: number, statusAtMs: number]>;
+/** 대화마다 마지막으로 본 때이다. */
+type Seen = Record<string, readonly [promptedAtMs: number, statusAtMs: number, recordedAtMs: number]>;
 
 function lastSeen(): Seen | null {
   try {
@@ -92,12 +92,12 @@ function lastSeen(): Seen | null {
 
 /**
  * Akra 가 꺼져 있던 동안의 일이다. 긴 턴이 끝났으면 그 답이 기다리고(`left`), 사람이 글을 보냈으면 앞의 답을 이미 보았다(`present`).
- * 메뉴를 닫아도 상태의 때가 바뀌므로, 기록을 마지막으로 쓴 때와 견주어 이른 것을 턴의 끝으로 본다.
+ * 메뉴를 닫으면 상태의 때만 바뀌고, 요약은 턴이 끝난 뒤에 기록만 바꾼다. 둘 다 바뀌어야 턴이 있었던 것이고, 이른 것을 턴의 끝으로 본다.
  * shortcut: 끝난 것을 본 뒤 1분이 되기 전에 Akra 를 끄면 그 답은 표시하지 않는다. 자주 놓치면 표시를 마친 때만 적는다.
  */
-function whileAway({ status, statusAtMs, recordedAtMs, promptedAtMs }: Terminal, [prompted, changed]: Seen[string]): "left" | "present" | null {
-  const ended = Math.min(Number(statusAtMs), Number(recordedAtMs));
-  if (status === "idle" && ended > changed && ended - Number(promptedAtMs) >= LONG_TURN_MS) return "left";
+function whileAway({ status, statusAtMs, recordedAtMs, promptedAtMs }: Terminal, [prompted, changed, recorded]: Seen[string]): "left" | "present" | null {
+  const worked = Number(statusAtMs) > changed && Number(recordedAtMs) > recorded;
+  if (status === "idle" && worked && Math.min(Number(statusAtMs), Number(recordedAtMs)) - Number(promptedAtMs) >= LONG_TURN_MS) return "left";
   return Number(promptedAtMs) > prompted ? "present" : null;
 }
 
@@ -134,14 +134,15 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     prompts = new Map([...prompts].filter(([id]) => missed.has(id)).concat([...asking]));
     const waiting = waits(terminals, performance.now());
     const away = (kind: "left" | "present") => !lastTime ? [] : terminals.filter((entry) => !met.has(entry.threadId)
-      && whileAway(entry, lastTime[entry.threadId] ?? [0, 0]) === kind).map(({ threadId }) => threadId);
+      && whileAway(entry, lastTime[entry.threadId] ?? [0, 0, 0]) === kind).map(({ threadId }) => threadId);
     // 알림을 놓쳐도 목록에서 찾는다. 사람이 이미 붙인 표시는 사람의 것으로 둔다.
     const { unreadThreadIds } = store.getState();
     const left = waiting.filter(([, wait]) => wait === "finished").map(([id]) => id).concat(away("left")).filter((id) => !unreadThreadIds.includes(id));
     present.push(...away("present"));
     if (left.length + present.length > 0) store.getState().syncUnread(left, present);
     terminals.forEach(({ threadId }) => met.add(threadId));
-    const times: Seen = Object.fromEntries(terminals.map(({ threadId, promptedAtMs, statusAtMs }) => [threadId, [Number(promptedAtMs ?? 0), Number(statusAtMs ?? 0)]]));
+    const times: Seen = Object.fromEntries(terminals.map(({ threadId, promptedAtMs, statusAtMs, recordedAtMs }) =>
+      [threadId, [Number(promptedAtMs ?? 0), Number(statusAtMs ?? 0), Number(recordedAtMs ?? 0)]]));
     seen = Object.fromEntries([...Object.entries(seen).filter(([id]) => !times[id]), ...Object.entries(times)].slice(-SEEN_LIMIT));
     if (JSON.stringify(seen) !== written) {
       written = JSON.stringify(seen);
