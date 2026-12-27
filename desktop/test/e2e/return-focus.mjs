@@ -244,8 +244,13 @@ try {
   const newer = listed.filter((at) => at > listed.at(-1));
   const fresh = newFeatures.locator("section").filter({ hasText: "지난번 빌드 뒤로" }).locator("li");
   assert.equal(await fresh.count(), 0);
+  assert.equal(await newFeatures.evaluate((element) => getComputedStyle(element).outlineStyle), "none", "no ring around a whole dialog");
   await page.keyboard.press("Escape");
   await focused(composer, "closing the new features");
+  // 단추가 아닌 것의 포커스도 앱의 색이다.
+  await page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", '<a id="ring" href="#x">x</a>'); document.getElementById("ring").focus({ focusVisible: true }); });
+  assert.deepEqual(await page.locator("#ring").evaluate((element) => { const { outlineStyle, outlineWidth } = getComputedStyle(element); element.remove(); return [outlineStyle, outlineWidth]; }), ["solid", "2px"]);
+  await composer.focus();
   // 커밋 하나만 받은 곳(prerelease CI)에서 만든 빌드에는 목록이 없다. 알리는 동작은 newFeatures.test.ts 도 본다.
   if (newer.length === 0) {
     console.log("SKIP the notice of new features: this build has no Git history");

@@ -54,6 +54,12 @@ button:disabled {
   align-content: center;
 }
 
+/* 링크, 펼침 줄과 스크롤 영역도 운영체제의 색이 아니라 앱의 색을 쓴다. 자리마다 정한 모양이 이긴다. */
+:where(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -3577,6 +3583,8 @@ p.fleet-unknown,
 .overlay > .dialog {
   max-height: calc(100% - var(--space-5));
   overflow-y: auto;
+  /* 내용이 길면 열 때 창 자체가 포커스를 받는다 (화살표 키로 스크롤한다). 뒤가 막혀 있으므로 둘레를 표시하지 않는다. */
+  outline: none;
 }
 
 .overlay > .dialog > header {
