@@ -110,6 +110,8 @@ try {
   readStates = { ...readStates, second: { firstUnread: { type: "turn", turnId: "s2" }, revision: "s2" } };
   await comeBack();
   await unread("second").waitFor();
+  await markUnread("second"); // Codex 에 이미 있는 표시이다. 다시 붙여도 그쪽에서 읽으면 지운다.
+  await page.waitForTimeout(500);
   readStates = { ...readStates, second: { firstUnread: null, revision: "s3" } };
   await comeBack();
   await unread("second").waitFor({ state: "detached" });

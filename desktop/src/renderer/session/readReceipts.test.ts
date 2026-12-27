@@ -18,6 +18,14 @@ it("follows what the Codex app read", () => {
   expect(receipts.known).toBe(true);
 });
 
+it("shows a result again when the person marks it unread", () => {
+  const receipts = new ReadReceipts(), states = { a: { firstUnread: { type: "turn" }, revision: "r1" } };
+  receipts.seen("a", "r1");
+  expect(receipts.changes(states)).toEqual({ unread: [], read: ["a"] });
+  receipts.forget("a");
+  expect(receipts.changes(states)).toEqual({ unread: ["a"], read: [] });
+});
+
 it("remembers after a restart what the person saw here, until a new result comes", () => {
   const before = new ReadReceipts();
   before.changes({ a: turn("1") });
