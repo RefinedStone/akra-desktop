@@ -1761,12 +1761,15 @@ The Gateway records the external documents that a thread mentions, without a mod
   model-filled `@` does not start the file search; the user's typing still does. The next-turn settings sit under
   `data-agent-deny`; image attachments, the viewing chip, reservation and interrupt are not exposed. A prepared
   button also binds the fields of surfaces nested inside its surface, so preparing `send` locks the attachment cards.
-  Codex allows one writer process per thread. When another Codex process (for example the Codex app) holds the
-  thread's writer lock, `thread/resume` fails with `already has an active writer`. Desktop then opens the thread
-  read-only with `thread/read` and `thread/turns/list`, and shows a lock card in place of the composer input. A saved
-  draft stays stored and returns with the input. The card's "다시 시도" tries `thread/resume` again and reads the newest history when the lock is still held
-  (`desktop/src/renderer/session/desktopSession.ts`).
-  Desktop follows a thread that is open in another program while it is on the screen: every 5 seconds it asks for the update time of
+  Codex allows one writer process per thread. `thread/resume` takes the writer lock, and the app-server keeps it for one minute after
+  the last client leaves. So Desktop opens a thread that this app-server has not loaded with `thread/read` and its history only: the
+  Codex app and a terminal can still continue it, and its MCP servers do not start. Desktop resumes the thread when the user
+  types, opens a next-turn setting, compacts, or sends, and when another client of this Gateway starts a turn in it (`hold` in
+  `desktop/src/renderer/session/desktopSession.ts`). Until then the permission chip says "권한" and the context meter is absent.
+  When another Codex process (for example the Codex app) holds the lock, `thread/resume` fails with `already has an active writer`.
+  Desktop then shows a lock card above the input. The text stays, and a send tries `thread/resume` again, as "다시 시도" does. While a
+  turn runs in the other process, the card takes the place of the input; the draft stays stored and returns when that turn ends.
+  Desktop follows a thread that it only reads while it is on the screen: every 5 seconds it asks for the update time of
   the thread, and when that changed it reads the last two turns, or the newest page when more turns passed. The app-server reports a
   turn that another process runs as `interrupted` without a duration; Desktop draws it as running. A turn that a person stopped has a
   duration and shows as stopped.

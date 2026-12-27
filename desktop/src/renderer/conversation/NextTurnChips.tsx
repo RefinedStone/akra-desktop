@@ -58,8 +58,11 @@ function Options({ label, options, selected, current, mark, disabled, onPick }: 
 
 interface NextTurnProps { controller: NextTurnSettingsController; threadId: string; disabled: boolean }
 
-/** ChatGPT 와 Claude 대화는 승인과 sandbox 정책을 고르지 못한다. 그때 `policy` 는 거짓이다. */
-export function NextTurnChips({ controller, threadId, disabled, policy }: NextTurnProps & { policy: boolean }) {
+/**
+ * ChatGPT 와 Claude 대화는 승인과 sandbox 정책을 고르지 못한다. 그때 `policy` 는 거짓이다. 읽기만 한 대화는 권한을 모른다. `onOpen` 이
+ * 대화에 연결하면 값이 온다.
+ */
+export function NextTurnChips({ controller, threadId, disabled, policy, onOpen }: NextTurnProps & { policy: boolean; onOpen?: (() => void) | undefined }) {
   const catalog = useSyncExternalStore(controller.subscribe, controller.catalogSnapshot);
   const state = useSyncExternalStore(controller.subscribe, () => controller.snapshot(threadId));
   const [error, setError] = useState<string | null>(null);
@@ -107,20 +110,20 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
   const chip = (pending: boolean, className = "chip-pending") => (pending ? `chip-button ${className}` : "chip-button");
   const modelName = choice?.name ?? model ?? (fresh ? "기본 모델" : "모델 미확인");
   const effortName = effort ?? "추론 기본값";
-  const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : fresh ? "기본 권한" : "권한 미확인";
-  const policyName = policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
+  const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : fresh ? "기본 권한" : null;
+  const policyName = sandbox && policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
   const unavailable = disabled || catalog.phase !== "ready";
   const turn = fresh ? "첫 턴" : "다음 턴";
   return (
     <span className="next-turn-chips" data-testid="next-turn-settings">
-      <PopButton testId="next-turn-model" title={`${turn} 모델: ${modelName}`} className={chip(draft.model !== null)} label={<><span className="chip-label">{modelName}</span>{chevron}</>}>
+      <PopButton onOpen={onOpen} testId="next-turn-model" title={`${turn} 모델: ${modelName}`} className={chip(draft.model !== null)} label={<><span className="chip-label">{modelName}</span>{chevron}</>}>
         {() => <>
           <h4>모델</h4>
           <Options mark={mark} label={`${turn} 모델`} options={catalog.models.map((entry) => ({ value: entry.model, label: entry.name, hint: "" }))} selected={model} current={currentModel} disabled={unavailable} onPick={pickModel} />
           {notes}
         </>}
       </PopButton>
-      <PopButton testId="next-turn-effort" title={`${turn} 추론 수준: ${effortName} (입력창에서 ${EFFORT_KEYS})`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
+      <PopButton onOpen={onOpen} testId="next-turn-effort" title={`${turn} 추론 수준: ${effortName} (입력창에서 ${EFFORT_KEYS})`} className={chip(draft.effort !== null)} label={<><Icon name="sparkle" size={12} />{effortName}{chevron}</>}>
         {() => <>
           <h4>추론 수준</h4>
           {catalog.phase === "ready" && !choice?.efforts.length && <p>{model === null ? "모델을 먼저 고르세요." : "이 모델에는 고를 추론 수준이 없습니다."}</p>}
@@ -128,7 +131,7 @@ export function NextTurnChips({ controller, threadId, disabled, policy }: NextTu
           {notes}
         </>}
       </PopButton>
-      {policy && <PopButton testId="next-turn-policy" title={`${turn} 권한: ${policyName}`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName}{chevron}</>}>
+      {policy && <PopButton onOpen={onOpen} testId="next-turn-policy" title={policyName ? `${turn} 권한: ${policyName}` : `${turn} 권한`} className={chip(policyChanged, "chip-policy")} label={<><Icon name="eye" size={12} />{policyName ?? "권한"}{chevron}</>}>
         {() => <>
           <p className="muted" data-testid="next-turn-policy-current">{fresh
             ? currentPolicy.approvalPolicy === null && currentPolicy.sandbox === null ? "기본값: Codex 가 폴더의 신뢰 설정에 따라 정합니다."

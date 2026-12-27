@@ -251,6 +251,8 @@ export interface DesktopState {
    * 보내기를 막고, 새 내용은 다시 읽어야 보인다.
    */
   writerElsewhere: boolean;
+  /** 글을 쓰려고 연결했는데 다른 Codex 프로세스가 잠그고 있었다. 도는 턴은 없다. 입력은 두고, 보낼 때 다시 연결한다. */
+  lockedElsewhere: boolean;
   /** 답을 기다리는 승인 요청이다. 모든 스레드의 것을 모으고, 화면은 스레드별로 골라 보여 준다. */
   pendingApprovals: PendingApproval[];
   /** 이 창이 진행 중인 턴에 보낸 추가 지시이다. 기록에 있는 것은 `waitingSteers` 가 뺀다. */
@@ -277,6 +279,7 @@ export interface DesktopState {
   setTranscript(transcript: Transcript | null, error?: string | null): void;
   updateTranscript(update: (transcript: Transcript) => Transcript): void;
   setWriterElsewhere(writerElsewhere: boolean): void;
+  setLockedElsewhere(lockedElsewhere: boolean): void;
   addApproval(approval: PendingApproval): void;
   removeApproval(requestId: PendingApproval["requestId"]): void;
   clearApprovals(): void;
@@ -352,6 +355,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   transcript: null,
   transcriptError: null,
   writerElsewhere: false,
+  lockedElsewhere: false,
   pendingApprovals: [],
   steers: [],
   setConnection: (connection) => set((state) => ({ connection,
@@ -399,7 +403,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
       return { folders: state.folders.map((folder) => ({ ...folder, threads: folder.threads.map((thread) => (thread.id === threadId ? { ...thread, failed } : thread)) })) };
     }),
   setOpenThread: (openThreadId) =>
-    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
+    set((state) => ({ openThreadId, transcript: null, transcriptError: null, writerElsewhere: false, lockedElsewhere: false, unreadThreadIds: state.unreadThreadIds.filter((id) => id !== openThreadId),
       showAnswer: openThreadId !== null && state.unreadThreadIds.includes(openThreadId),
       askThreadIds: state.askThreadIds.filter((id) => id !== openThreadId) })),
   markAsked: (threadId) =>
@@ -419,6 +423,7 @@ const createDesktopStore = (sourceHost: string | null) => create<DesktopState>((
   updateTranscript: (update) =>
     set((state) => (state.transcript ? { transcript: update(state.transcript) } : {})),
   setWriterElsewhere: (writerElsewhere) => set({ writerElsewhere }),
+  setLockedElsewhere: (lockedElsewhere) => set({ lockedElsewhere }),
   addApproval: (approval) =>
     set((state) => ({
       pendingApprovals: [
@@ -515,6 +520,7 @@ export type SessionStore = Pick<
   | "setTranscript"
   | "updateTranscript"
   | "setWriterElsewhere"
+  | "setLockedElsewhere"
   | "addApproval"
   | "removeApproval"
   | "clearApprovals"
@@ -557,6 +563,7 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     setTranscript: state.setTranscript,
     updateTranscript: state.updateTranscript,
     setWriterElsewhere: state.setWriterElsewhere,
+    setLockedElsewhere: state.setLockedElsewhere,
     addApproval: state.addApproval,
     removeApproval: state.removeApproval,
     clearApprovals: state.clearApprovals,

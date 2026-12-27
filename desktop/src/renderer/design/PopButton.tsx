@@ -5,8 +5,8 @@ const EDGE_PX = 8;
 /** `.pop-panel` 이 단추에서 떨어진 거리이다. */
 const GAP_PX = 6;
 
-export function PopButton({ label, title, testId, className = "chip-button", disabled, children }: {
-  label: ReactNode; title: string; testId: string; className?: string; disabled?: boolean; children(close: () => void): ReactNode;
+export function PopButton({ label, title, testId, className = "chip-button", disabled, onOpen, children }: {
+  label: ReactNode; title: string; testId: string; className?: string; disabled?: boolean; onOpen?: (() => void) | undefined; children(close: () => void): ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
@@ -59,7 +59,7 @@ export function PopButton({ label, title, testId, className = "chip-button", dis
       event.stopPropagation();
       close();
     }}>
-      <button ref={button} type="button" className={className} title={title} aria-label={title} aria-expanded={open} disabled={disabled} data-testid={testId} onClick={() => setOpen(!open)}>{label}</button>
+      <button ref={button} type="button" className={className} title={title} aria-label={title} aria-expanded={open} disabled={disabled} data-testid={testId} onClick={() => { if (!open) onOpen?.(); setOpen(!open); }}>{label}</button>
       {open && <div ref={panel} className="pop-panel" role="group" aria-label={title} data-testid={`${testId}-pop`}>{children(close)}</div>}
     </span>
   );

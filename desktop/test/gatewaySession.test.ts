@@ -233,6 +233,7 @@ function sessionStore() {
     },
     setOpenThread: (openThreadId) => Object.assign(snapshot, { openThreadId, transcript: null, transcriptError: null, writerElsewhere: false }),
     setWriterElsewhere: (writerElsewhere) => Object.assign(snapshot, { writerElsewhere }),
+    setLockedElsewhere: (lockedElsewhere) => Object.assign(snapshot, { lockedElsewhere }),
     setTranscript: (transcript, transcriptError = null) => Object.assign(snapshot, { transcript, transcriptError }),
     updateTranscript: (update) => {
       if (snapshot.transcript) {
