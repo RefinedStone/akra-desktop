@@ -882,7 +882,11 @@ fn describe(thread: &mut StoredThread, record: &StoredThread) {
     thread.recap = record.recap.clone();
     thread.record.preview = record.record.preview.clone();
     // 이 host 의 턴은 기록에 말을 남기기 전에 실패할 수 있다.
-    thread.said_at = record.said_at.map(|at| at.max(thread.record.updated_at));
+    let started = thread
+        .turns
+        .last()
+        .map(|turn| turn.record.started_at_ms / 1000);
+    thread.said_at = record.said_at.max(started);
     thread.record.updated_at = thread.record.updated_at.max(record.record.updated_at);
 }
 
