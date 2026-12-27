@@ -148,6 +148,24 @@ async function readRemoteAhead(branch: string, head: string, git: GitLine): Prom
   return { kind: "commits", tip, count: missing, dropped: missing - fresh };
 }
 
+/** 폴더마다 마지막으로 합쳐 본 두 커밋과 그 결과이다. 커밋이 같으면 결과도 같다. */
+const mergeTries = new Map<string, { key: string; conflicts: string[] }>();
+
+/** 기준 브랜치가 앞선 만큼과 합치면 충돌할 파일을 읽는다. 메모리에서 합치므로 작업 폴더, index, 브랜치는 바뀌지 않는다. */
+async function readBehind(cwd: string, base: string, head: string, git: GitLine): Promise<{ count: number; conflicts: string[] } | null> {
+  const count = Number(await git("rev-list", "--count", "--end-of-options", `${head}..${base}`));
+  if (!count) return null;
+  const key = `${head} ${await git("rev-parse", base)}`, known = mergeTries.get(cwd);
+  if (known?.key === key) return { count, conflicts: known.conflicts };
+  // 저장소가 정한 병합 프로그램은 읽는 화면에서 실행하지 않는다.
+  if ((await git("config", "--get-regexp", "^merge\\..*\\.driver$")) !== null) return { count, conflicts: [] };
+  const merged = await runGit(cwd, ["-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", ...key.split(" ")], LOG_OUTPUT_LIMIT);
+  // 0 은 깨끗한 병합, 1 은 충돌이다. 다른 값은 이 명령이 없는 git (2.38 전) 이나 실패이다. 첫 칸은 tree 의 id 이다.
+  const conflicts = merged.code === 1 && !merged.truncated ? merged.stdout.split("\0").slice(1).filter(Boolean) : [];
+  mergeTries.set(cwd, { key, conflicts });
+  return { count, conflicts };
+}
+
 /** 새 PR 의 본문으로 쓸 글이다: 대상 브랜치의 양식, 없으면 하나뿐인 커밋의 본문. 둘 다 없으면 빈 글이다. */
 async function newPullRequestBody(cwd: string, base: string, commits: GitCommit[], options?: GitReadOptions): Promise<string> {
   const found = await runGit(cwd, ["cat-file", "--batch"], PR_BODY_LIMIT, { ...options, stdin: PR_TEMPLATES.map((path) => `${base}:${path}\n`).join("") });
@@ -259,7 +277,8 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const hasUnpushedCommits = remoteBranch ? remoteHasUnpushed : unknown || parsed.length === 0 ? null : true;
   const commits = parsed.slice(0, COMMIT_LIMIT).map((commit) => ({ ...commit, pushed: unknown ? null : unpushed ? !unpushed.has(commit.sha) : false }));
   const newBody = !localOnly && repository && commits.length > 0 && pullRequest?.state !== "OPEN" ? await newPullRequestBody(cwd, base, commits, options) : "";
-  return { ...shared, base, commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
+  const behind = localOnly || landing || mergedHead || commits.length === 0 ? null : await readBehind(cwd, base, headOid, git);
+  return { ...shared, base, ...(behind ? { behind } : {}), commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
 }
 
 /** 커밋 하나의 변경이다 (git diff 형식). 병합 커밋은 첫 부모와 비교한다. */

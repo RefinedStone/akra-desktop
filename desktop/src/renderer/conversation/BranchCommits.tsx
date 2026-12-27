@@ -75,6 +75,19 @@ function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; 
   );
 }
 
+/** PR 을 만들기 전에 충돌을 말한다. 열린 PR 이 이미 충돌이면 위의 다음 일이 말한다. */
+function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummary }) {
+  const { branch, base, behind, pullRequest } = summary;
+  if (!behind?.conflicts.length || summary.remoteAhead || (pullRequest?.state === "OPEN" && pullRequest.conflict)) return null;
+  const { conflicts } = behind, names = conflicts.slice(0, 3).join(", ") + (conflicts.length > 3 ? ` 외 ${conflicts.length - 3}개` : "");
+  return (
+    <div className="remote-ahead" role="status" data-testid="base-conflict">
+      <span>지금 {base} 와 합치면 파일 {conflicts.length}개가 충돌합니다: {names}</span>
+      <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch ?? "지금"} 브랜치를 ${base} 와 합치면 파일 ${conflicts.length}개가 충돌합니다: ${names}. 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>
+    </div>
+  );
+}
+
 /** push 버튼과 PR 만들기 양식이다. 둘 다 main 이 확인 창을 띄운 뒤에 실행한다. */
 function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void; onOpenUrl(url: string): void }) {
   const formKey = branchKey(cwd, summary);
@@ -270,7 +283,7 @@ export function BranchCommits({
     <section className="branch-commits" data-testid="branch-commits">
       <header className="review-toolbar">
         <strong>커밋 {summary.commits.length}개{summary.truncated && " 이상"}</strong>
-        {summary.base ? <span className="muted">기준 {summary.base}</span> : <span className="muted">기준 브랜치를 찾지 못했습니다.</span>}
+        {summary.base ? <span className="muted" title={summary.behind && `마지막으로 가져온 ${summary.base} 에 이 브랜치에 없는 커밋이 ${summary.behind.count}개 있습니다.`} data-testid="branch-base">기준 {summary.base}{summary.behind && ` 에 새 커밋 ${summary.behind.count}개`}</span> : <span className="muted">기준 브랜치를 찾지 못했습니다.</span>}
         {summary.base && unpushed > 0 && <span className="badge badge-warn">push 전 {unpushed}</span>}
         {summary.base && !summary.remoteBranch && summary.branch && summary.pullRequest?.state !== "MERGED" && <span className="muted">원격 브랜치 없음</span>}
       </header>
@@ -285,6 +298,7 @@ export function BranchCommits({
         </div>
       )}
       <RemoteAheadLine cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} />
+      <BaseConflictLine cwd={cwd} summary={summary} />
       <PublishActions cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} onOpenUrl={onOpenUrl} />
       {summary.commits.length > 0 && (
         <div className="working-tree-files diff-file-list">
