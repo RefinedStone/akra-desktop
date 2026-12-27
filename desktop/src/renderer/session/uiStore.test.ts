@@ -26,6 +26,59 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+describe("theme", () => {
+  const stored = new Map<string, string>();
+  const system = { matches: false, listener: () => {} };
+  let onStorage: (event: { key: string }) => void, stop: () => void, writable = true;
+  const turnSystem = (dark: boolean) => { system.matches = dark; system.listener(); };
+  const now = () => { const { theme, themeChoice, themeRevision } = ui.useUiStore.getState(); return { theme, themeChoice, themeRevision }; };
+  beforeEach(() => {
+    stored.clear();
+    writable = true;
+    Object.assign(window, {
+      localStorage: { getItem: (key: string) => stored.get(key) ?? null, removeItem: (key: string) => stored.delete(key),
+        setItem: (key: string, value: string) => { if (!writable) throw new Error("full"); stored.set(key, value); } },
+      matchMedia: () => ({ matches: system.matches, addEventListener: (_: string, run: () => void) => { system.listener = run; }, removeEventListener: () => { system.listener = () => {}; } }),
+      addEventListener: (_: string, run: typeof onStorage) => { onStorage = run; }, removeEventListener: () => {},
+    });
+    system.matches = false;
+    stop = ui.followTheme();
+  });
+  afterEach(() => { stop(); Object.assign(window, { localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) }); });
+
+  it("follows the system until the person picks, and again after the person goes back", () => {
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    ui.setTheme("light");
+    turnSystem(false);
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    ui.setTheme("system");
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "system" });
+    expect(stored.size).toBe(0);
+  });
+
+  it("counts a new choice of the same colour, so that an older prepared change is refused", () => {
+    ui.setTheme("light");
+    const before = now().themeRevision;
+    ui.setTheme("light");
+    expect(now().themeRevision).toBe(before);
+    ui.setTheme("system");
+    expect(now()).toEqual({ theme: "light", themeChoice: "system", themeRevision: before + 1 });
+  });
+
+  it("keeps a choice that could not be saved, and takes the choice of another window", () => {
+    writable = false;
+    ui.setTheme("light");
+    onStorage({ key: "akra.other" });
+    turnSystem(true);
+    expect(now()).toMatchObject({ theme: "light", themeChoice: "light" });
+    stored.set("akra.theme", "dark");
+    onStorage({ key: "akra.theme" });
+    expect(now()).toMatchObject({ theme: "dark", themeChoice: "dark" });
+  });
+});
+
 describe("notices", () => {
   const focus = { hasFocus: () => true };
   const shown = () => ui.useUiStore.getState().toasts.map(({ text }) => text);
