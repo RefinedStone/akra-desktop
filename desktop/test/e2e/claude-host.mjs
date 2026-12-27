@@ -496,9 +496,9 @@ try {
   await fleetRow.getByRole("button", { name: "대화 열기" }).click();
   await terminalNote.waitFor({ timeout: 10_000 });
   check("the next demand and the row open the Claude conversation", true);
-  // 긴 턴이 터미널에서 끝나고 1분 동안 답이 없으면 읽을 것이다. 그 터미널에 글을 쓰면 읽은 것이다.
+  // 긴 턴이 터미널에서 끝나고 1분 동안 답이 없으면 읽을 것이다. 그 터미널에 글을 쓰면 읽은 것이다. 개발 서버가 오래 돌아도 턴은 끝났다.
   const terminal2 = (name) => claudeRow("Terminal 2").getByRole("img", { name });
-  terminals = [terminals[0], { ...terminals[1], status: "idle", promptedAtMs: 1 }];
+  terminals = [terminals[0], { ...terminals[1], status: "shell", statusAtMs: Date.now() - 16 * 60_000, promptedAtMs: 1 }];
   await terminal2("진행 중").waitFor({ state: "detached", timeout: 15_000 });
   check("an answer that just came in a terminal is not unread yet", (await terminal2("읽지 않음").count()) === 0);
   await page.evaluate(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60_000; });
