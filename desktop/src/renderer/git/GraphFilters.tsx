@@ -10,7 +10,11 @@ export function GraphFilters({ cwd, refs, applied, apply }: { cwd: string; refs:
   const applyArmed = useArmedAction("git-graph/apply");
   const resetArmed = useArmedAction("git-graph/reset");
   const scope = value.branch.kind === "branch" ? value.branch.name : value.branch.kind;
-  const submit = (event: FormEvent) => { event.preventDefault(); apply(value); };
+  const submit = (event: FormEvent) => { event.preventDefault();
+    // Gateway 는 `/` 로 나눈 저장소 상대 경로만 받는다. Windows 의 `src\a` 와 `./src` 도 쓸 수 있게 한다.
+    const next = { ...value, path: value.path.trim().replaceAll("\\", "/").replace(/^\.?\/+/, "") };
+    set(next); apply(next);
+  };
   // 칸은 이 폼의 상태만 바꾼다. 그래프를 다시 읽는 것은 "필터 적용"과 "초기화"뿐이라 둘은 commit 이다 (plan 36 §5.3).
   const branches = refs.filter(r => r.kind === "local_branch" || r.kind === "remote_branch").map(r => (r.kind === "local_branch" ? "refs/heads/" : "refs/remotes/") + r.name);
   return <details className="work-section git-graph-filters" data-agent-surface="git-graph" data-agent-target={cwd}><summary data-agent-action="filters" data-agent-class="local">그래프 필터</summary><form onSubmit={submit}>

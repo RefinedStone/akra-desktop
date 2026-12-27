@@ -336,9 +336,11 @@ try {
   check("clearing the filter reads the whole history and empties the form", graphRequests.at(-1).filter === undefined && await page.getByLabel("작성자", { exact: true }).inputValue() === "");
   // 필터의 브랜치를 지운 뒤에도 그래프로 돌아올 수 있다.
   await page.getByText("그래프 필터", { exact: true }).click();
-  await page.getByLabel("작성자", { exact: true }).fill("x");
+  await page.getByLabel("저장소 경로", { exact: true }).fill(".\\src\\app");
   await page.getByRole("button", { name: "필터 적용" }).click();
   await applied.waitFor();
+  for (let tries = 0; tries < 50 && !graphRequests.at(-1).filter; tries += 1) await page.waitForTimeout(100);
+  check("a Windows path becomes a repository path", (await applied.locator("span").innerText()) === "필터: 경로 src/app" && graphRequests.at(-1).filter?.path === "src/app");
   await page.evaluate((view) => { const key = Object.keys(localStorage).find((own) => own.startsWith("akra.git.graph-view.v1:")); localStorage.setItem(key, view); }, JSON.stringify({ branch: { kind: "branch", name: "refs/heads/gone" }, author: "", path: "", message: "", hide: false }));
   await clickTool(page, "git-graph-toggle");
   await clickTool(page, "git-graph-toggle");
