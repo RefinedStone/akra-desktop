@@ -45,7 +45,7 @@ import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
 import { Markdown } from "./Markdown";
 import { waitingSteers } from "./steers";
-import { type TurnView, turnMoment, turnsWithTerminal } from "./transcript";
+import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
 import { CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
@@ -788,7 +788,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const [olderError, setOlderError] = useState<string | null>(null);
   const lastScrollTop = useRef(0);
   const terminal = useConversationStore(terminalOfOpenThread);
-  const turns = useMemo(() => turnsWithTerminal(transcript?.turns ?? [], terminal), [transcript?.turns, terminal]);
+  const writerElsewhere = useConversationStore((state) => state.writerElsewhere);
+  const turns = useMemo(() => turnsWithOtherWriter(turnsWithTerminal(transcript?.turns ?? [], terminal), writerElsewhere), [transcript?.turns, terminal, writerElsewhere]);
   const answerChannel = useMemo(() => ({
     answered: answeredAskIds(turns), answeredViews: answeredAgentIds(turns, "view"), latestView: latestViewId(turns), send: onAnswer ?? null,
   }), [turns, onAnswer]);

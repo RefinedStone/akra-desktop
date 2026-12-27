@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { FrameBatcher } from "../src/renderer/conversation/frameBatcher";
-import { appendNewerTurns, applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromThread, turnsWithTerminal } from "../src/renderer/conversation/transcript";
+import { appendNewerTurns, applyNotifications, isTurnInProgress, prependOlderTurns, transcriptFromThread, turnsWithOtherWriter, turnsWithTerminal, type TurnView } from "../src/renderer/conversation/transcript";
 import type { TerminalState } from "../src/renderer/session/claudeTerminals";
 import type { Turn } from "../src/shared/protocol/generated/v2/Turn";
 import type { ThreadResumeResponse } from "../src/shared/protocol/generated/v2/ThreadResumeResponse";
@@ -35,6 +35,15 @@ function loadConversation(path: string) {
     .map((line) => ({ method: line.message.method!, params: line.message.params }));
   return { resume, notifications };
 }
+
+it("draws a turn that another app runs as running, and keeps a turn that a person stopped", () => {
+  const turn = (status: string, durationMs: number | null) => ({ id: "t", status, durationMs, items: [] }) as unknown as TurnView;
+  const shown = (status: string, durationMs: number | null, elsewhere = true) => turnsWithOtherWriter([turn("completed", 1), turn(status, durationMs)], elsewhere).map((each) => each.status);
+  expect(shown("interrupted", null)).toEqual(["completed", "inProgress"]);
+  expect(shown("interrupted", 5_000)).toEqual(["completed", "interrupted"]);
+  expect(shown("interrupted", null, false)).toEqual(["completed", "interrupted"]);
+  expect(shown("completed", null)).toEqual(["completed", "completed"]);
+});
 
 describe("transcript from recorded conversations", () => {
   it("streams the approval turn: command output, agent text and completion", () => {

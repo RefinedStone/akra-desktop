@@ -111,6 +111,16 @@ export function turnsWithTerminal(turns: readonly TurnView[], terminal: Terminal
   return [...turns.slice(0, -1), { ...last, status: "inProgress" }];
 }
 
+/**
+ * 다른 앱이 쓰는 대화에서 도는 턴이다. 이 접속의 app-server 는 자기가 돌리지 않는 턴을 `interrupted` 로 고쳐서 준다. 정말로 멈춘 턴에는
+ * 걸린 시간이 있다. 화면에만 도는 것으로 그린다. shortcut: 그 앱이 죽었다가 같은 대화를 다시 열었으면 끝난 턴도 도는 것으로 보인다.
+ */
+export function turnsWithOtherWriter(turns: readonly TurnView[], writerElsewhere: boolean): readonly TurnView[] {
+  const last = turns.at(-1);
+  if (!writerElsewhere || last?.status !== "interrupted" || last.durationMs !== null) return turns;
+  return [...turns.slice(0, -1), { ...last, status: "inProgress" }];
+}
+
 function turnView(turn: Turn): TurnView {
   return {
     id: turn.id,

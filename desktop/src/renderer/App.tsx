@@ -66,7 +66,7 @@ import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
 import { reconcileRemoteSessions } from "./session/remoteSessions";
 import { goalDraftKey, remoteComposerKey } from "./conversation/composerAction";
-import { takesWords, terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
+import { keepReading, takesWords, terminalOfOpenThread, type TerminalState, type TerminalWait, watchClaudeTerminals } from "./session/claudeTerminals";
 import { localThreadCwd, showsClaude, showsLocalConversation, useLocalStore, useShownFolder } from "./session/localConversation";
 import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openThreadCwd, openThreadTitle, remoteHostKey, remoteHostStore, useConversationStore, useDesktopStore } from "./session/desktopStore";
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
@@ -1393,6 +1393,10 @@ export function App() {
   }, []);
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const writerElsewhere = useDesktopStore((state) => state.writerElsewhere);
+  // 다른 앱이 쓰는 대화는 알림이 오지 않는다. 화면에 있는 동안 따라간다.
+  useEffect(() => view === "thread" && writerElsewhere
+    ? keepReading(async () => { if (!document.hidden) await session.current?.followOtherWriter(); })
+    : undefined, [view, writerElsewhere, openThreadId]);
   /** 열린 대화에 입력창이 있다. */
   const canQuote = view === "remote" ? remoteHost === CLAUDE_HOST && remoteWritable : view === "thread" && threadLoaded && !writerElsewhere;
   // 열린 대화의 dot 일이다 (plan 45). 붙은 kernel 이 그 대화의 작업공간일 때만 읽는다.

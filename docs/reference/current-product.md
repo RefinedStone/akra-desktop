@@ -1766,6 +1766,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   The Codex app and a terminal run their own app-server, so no notification of their threads arrives here. Desktop reads the 100
   most recent threads from the state database when the window gets the focus, and every minute while the window is visible. New threads
   appear and changed threads move up. A thread that another program archived stays in the list until the next connection.
+  Desktop follows such a thread while it is on the screen: every 5 seconds it asks for the update time of the thread, and when that
+  changed it reads the last two turns. The app-server reports a turn that another process runs as `interrupted` without a duration;
+  Desktop draws it as running. A turn that a person stopped has a duration and shows as stopped.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the

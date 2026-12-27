@@ -1,0 +1,71 @@
+// 화면 시험: 다른 Codex 앱이 쓰는 대화는 알림이 오지 않고, 도는 턴이 `interrupted` 로 온다. 도는 것으로 그리고 끝까지 따라간다.
+// 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = mkdtempSync(join(tmpdir(), "akra-e2e-other-turn-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const seconds = () => Math.floor(Date.now() / 1000);
+const ask = { type: "userMessage", id: "ask", content: [{ type: "text", text: "배포 스크립트를 고쳐 줘", text_elements: [] }] };
+const say = (id, text, phase) => ({ type: "agentMessage", id, text, phase });
+let updatedAt = seconds() - 60;
+let turn = { id: "live", status: "interrupted", error: null, startedAt: updatedAt, completedAt: null, durationMs: null, items: [ask, say("one", "파일을 읽습니다", "commentary")] };
+let turnReads = 0;
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [{ ...listed, id: "held", name: "held", updatedAt }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume") return { error: { code: -32603, message: "thread held already has an active writer" } };
+    if (method === "thread/read") return { result: { thread: { ...listed, id: "held", name: "held", updatedAt, turns: [] } } };
+    if (method === "thread/turns/list") { turnReads += 1; return { result: { data: [turn], nextCursor: null, backwardsCursor: null } }; }
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  await page.getByTestId("thread-entry").filter({ hasText: "held" }).click({ timeout: 30_000 });
+  await page.getByTestId("writer-elsewhere-card").waitFor();
+  await page.getByText("파일을 읽습니다").waitFor();
+  const status = () => page.getByTestId("turn").getAttribute("data-status");
+  assert.equal(await page.getByTestId("turn-ending").count(), 0, "a turn that runs in another app has not stopped");
+  assert.equal(await status(), "inProgress");
+
+  // 기록이 바뀌지 않으면 다시 읽지 않는다.
+  const reads = turnReads;
+  await page.waitForTimeout(6_000);
+  assert.equal(turnReads, reads);
+
+  turn = { ...turn, items: [...turn.items, say("two", "시험을 돌립니다", "commentary")] };
+  updatedAt = seconds();
+  await page.getByText("시험을 돌립니다").waitFor();
+  assert.equal(await page.getByTestId("turn-ending").count(), 0);
+
+  turn = { ...turn, status: "completed", completedAt: seconds(), durationMs: 61_000, items: [...turn.items, say("done", "두 곳을 고쳤습니다", "final_answer")] };
+  updatedAt = seconds();
+  await page.getByText("두 곳을 고쳤습니다").waitFor();
+  assert.equal(await status(), "completed");
+  console.log("PASS a turn of another app shows as running and is followed to its end");
+
+  // 그 앱에서 사람이 멈춘 턴에는 걸린 시간이 있다.
+  turn = { ...turn, status: "interrupted" };
+  updatedAt = seconds() + 1;
+  await page.getByTestId("turn-ending").waitFor();
+  console.log("PASS a turn that the person stopped there shows as stopped");
+} finally {
+  await app?.close().catch(() => undefined);
+  await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 3 });
+}

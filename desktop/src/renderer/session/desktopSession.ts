@@ -309,6 +309,7 @@ export class DesktopSession {
   private limitedApprovals: ReadonlySet<string> = new Set();
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
+  private followed: { threadId: string; updatedAt: number; at: number } | null = null;
   /** 접속마다 늘어난다. 이전 접속에서 늦게 끝난 전체 검사는 반영하지 않는다. */
   private listGeneration = 0;
   private readonly chatHistory: ChatHistory | undefined;
@@ -1763,6 +1764,7 @@ export class DesktopSession {
       }
       this.writerElsewhereThreadId = opened.writerElsewhere ? threadId : null;
       this.store.setWriterElsewhere(opened.writerElsewhere);
+      if (opened.writerElsewhere) this.followed = { threadId, updatedAt: opened.thread.updatedAt, at: Date.now() / 1000 };
       this.nextTurnSettings.observeSnapshot(threadId, opened.model ?? opened.thread.model,
         opened.effort ?? opened.thread.reasoningEffort, settingsRevision, { approvalPolicy: opened.approvalPolicy, sandbox: opened.sandbox });
       if (opened.writerElsewhere) this.provisionalTitles.forget(threadId);
@@ -1950,6 +1952,21 @@ export class DesktopSession {
     const next = appendNewerTurns(current, page.data);
     if (next) this.store.updateTranscript(() => next);
     else await this.resumeOpenThread();
+  }
+
+  /**
+   * 다른 앱이 쓰는 대화의 기록이 바뀌었으면 새 글을 읽는다. 알림이 오지 않으므로 화면이 되풀이해서 부른다. 쓰는 앱은 도는 동안
+   * `updatedAt` 을 몇 초마다 새로 쓴다. 단위가 초라서, 읽은 때와 같은 초에 바뀐 기록은 한 번 더 읽는다.
+   */
+  async followOtherWriter(): Promise<void> {
+    const threadId = this.writerElsewhereThreadId;
+    if (!threadId || !this.connected || this.loading !== null || this.store.getOpenThreadId() !== threadId) return;
+    const { updatedAt } = await this.readThread(threadId);
+    const read = this.followed;
+    if (read?.threadId === threadId && read.updatedAt === updatedAt && read.at > updatedAt + 1) return;
+    const at = Date.now() / 1000;
+    await this.readNewTurns();
+    this.followed = { threadId, updatedAt, at };
   }
 
   /** 요약만 읽은 대화를 처음부터 모두 읽는다. 다시 끊기면 요약으로 돌아온다. */

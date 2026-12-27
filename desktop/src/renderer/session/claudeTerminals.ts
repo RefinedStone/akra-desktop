@@ -10,6 +10,21 @@ export const terminalOfOpenThread = (state: Pick<DesktopState, "openThreadId" | 
 
 const READ_MS = 5_000;
 
+/** 알림이 없는 기록을 되풀이해서 읽는다. 끄는 함수를 돌려준다. */
+export function keepReading(read: () => Promise<unknown>): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const loop = () => {
+    const from = performance.now();
+    void read().catch(() => undefined).finally(() => {
+      // 기록이 200 MB 인 대화도 있다. host 는 읽는 동안 다른 요청에 답하지 못하므로 읽은 시간의 10배를 쉰다.
+      if (!stopped) timer = setTimeout(loop, Math.max(READ_MS, 10 * (performance.now() - from)));
+    });
+  };
+  loop();
+  return () => { stopped = true; clearTimeout(timer); };
+}
+
 /** Claude Code 2.1.358 이 적는 값이다. `shell` 은 백그라운드 명령만 도는 때이다. 사용자가 연 메뉴(`dialog open`)는 사용자를 기다리는 일이 아니다. */
 function terminalState(status: unknown, waitingFor: unknown): TerminalState {
   if (status === "busy" || status === "shell") return "running";
@@ -91,18 +106,10 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (started.length > 0 || ended) await session()?.reloadThreads();
     before = said;
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const loop = () => {
-    const from = performance.now();
-    void read().catch(() => { if (!stopped) store.setState({ terminals: null }); }).finally(() => {
-      // 기록이 200 MB 인 대화도 있다. host 는 읽는 동안 다른 요청에 답하지 못하므로 읽은 시간의 10배를 쉰다.
-      if (!stopped) timer = setTimeout(loop, Math.max(READ_MS, 10 * (performance.now() - from)));
-    });
-  };
-  loop();
+  const stop = keepReading(() => read().catch(() => { if (!stopped) store.setState({ terminals: null }); }));
   return () => {
     stopped = true;
-    clearTimeout(timer);
+    stop();
     store.setState({ terminals: null });
   };
 }
