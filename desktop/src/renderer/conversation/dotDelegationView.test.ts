@@ -83,7 +83,7 @@ describe("dot jobs of a conversation (plan 45 variant B)", () => {
     expect(interleaved).toMatchObject({ tone: "blocked", badge: "확인 필요" });
     expect(interleaved.message).toContain("결과를 받지 않았습니다");
     expect(seoul(job({ state: "failed", reason: "dot_room_missing", can_retry: true }))).toMatchObject({ tone: "ended", badge: "실패", canRetry: true });
-    expect(usageText({ points: null })).toBe("계정 사용량 변화를 잴 수 없었습니다");
+    expect(usageText({ points: null })).toBe("계정 사용량 변화 모름");
   });
 
   it("keeps reading a success until its usage is recorded and an unusable dot until it recovers", () => {

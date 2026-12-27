@@ -36,6 +36,15 @@ export const REPLY_WAIT_LIMIT_MS = 45_000;
 /** Gateway 가 읽는 최근 글의 수이다 (`cloud_dots.rs` 의 ROOM_MESSAGE_LIMIT). 이만큼 왔으면 앞의 글이 더 있을 수 있다. */
 export const ROOM_MESSAGE_LIMIT = 30;
 
+/** 한 번에 보내는 글의 상한이다 (`cloud_dots.rs` 의 MAX_MESSAGE_CHARS). Gateway 도 앞뒤의 빈 칸을 빼고 글자를 센다. */
+export const MESSAGE_CHAR_LIMIT = 8_000;
+
+/** 글이 상한을 넘으면 얼마나 줄여야 하는지 말한다. 넘지 않으면 null 이다. */
+export function tooLong(draft: string): string | null {
+  const length = [...draft.trim()].length;
+  return length > MESSAGE_CHAR_LIMIT ? `한 번에 ${MESSAGE_CHAR_LIMIT.toLocaleString("ko-KR")}자까지 보냅니다. ${(length - MESSAGE_CHAR_LIMIT).toLocaleString("ko-KR")}자를 줄이거나 나누어 보내세요.` : null;
+}
+
 /** 보내기가 실패했을 때의 말이다. 서비스가 거절했거나 연결이 없었을 때만 보내지 않았다고 한다. 그 밖에는 접수됐는지 모른다. */
 export function sendFailure(reason: string): string {
   return /\(HTTP 4\d\d\)|^Gateway 에 연결되어 있지 않습니다/.test(reason)
