@@ -40,6 +40,16 @@ describe("a turn in the same worktree", () => {
     expect(works("completed", 5, { terminals: { a: "running" } }, [{ type: "agentMessage", phase: "final_answer" }])).toBe(false);
   });
 
+  it("tells which turns of another app or a terminal ended", async () => {
+    const { endedElsewhere } = await import("./turnInWorktree");
+    const now = (elsewhereThreadIds: string[], terminals: Record<string, string> | null = {}) => ({ elsewhereThreadIds, terminals }) as never;
+    expect(endedElsewhere(now(["a", "b"]), now(["b", "c"]))).toEqual(["a"]);
+    expect(endedElsewhere(now([], { a: "running", b: "approval", c: "running", d: "open" }), now([], { a: "open", c: "approval", d: "open" }))).toEqual(["a", "b"]);
+    // 백그라운드 명령만 오래 남은 것도 끝난 턴이다. 읽지 못한 것은 끝난 것이 아니다.
+    expect(endedElsewhere(now([], { a: "running" }), now([], { a: "shell" }))).toEqual(["a"]);
+    expect(endedElsewhere(now([], { a: "running" }), now([], null))).toEqual([]);
+  });
+
   it("does not leave the branch when a turn started during the fetch", async () => {
     const { returnToBase } = await import("../conversation/returnToBase");
     await running(null);

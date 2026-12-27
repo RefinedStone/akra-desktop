@@ -8,12 +8,21 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
-import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, loadReplayTable, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 import { closeApp } from "./fixtures/closeApp.mjs";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const userData = await mkdtemp(join(tmpdir(), "akra-checks-notice-"));
-const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING]);
+/** Codex 앱이 돌리는 턴이다. 이 app-server 는 그 대화를 열지 않았다. */
+let other = null;
+const listed = loadReplayTable(APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list" && other && !params.archived) return { result: { data: [{ ...listed, id: "other", name: "other app", status: { type: "notLoaded" }, updatedAt: other.at }], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/turns/list" && params.threadId === "other") return { result: { nextCursor: null, backwardsCursor: null,
+      data: [{ id: "t", error: null, items: [], startedAt: other.at, ...(other.runs ? { status: "interrupted", completedAt: null, durationMs: null } : { status: "completed", completedAt: other.at + 5, durationMs: 5_000 }) }] } };
+  },
+});
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -67,6 +76,26 @@ try {
   await page.clock.fastForward(16_000);
   await toast.filter({ hasText: "PR #7의 CI가 모두 통과했습니다." }).waitFor();
   console.log("PASS the checks of a turn that ended while the user was elsewhere are told too");
+
+  // Codex 앱이 PR 을 올리고 턴을 끝냈다. 그 대화는 Akra 에서 연 적이 없다.
+  await toast.first().waitFor({ state: "detached", timeout: 60_000 });
+  const row = page.getByTestId("thread-entry").filter({ hasText: "other app" });
+  // 목록을 읽는 타이머는 시계를 바꾸기 전에 시작했다. 창으로 돌아와도 읽는다.
+  const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  other = { at: Math.floor(await page.evaluate(() => Date.now()) / 1_000), runs: true };
+  await comeBack();
+  await row.getByRole("img", { name: "진행 중", exact: true }).waitFor();
+  await app.evaluate(() => { globalThis.checks = "PENDING"; });
+  other = { at: other.at + 1, runs: false };
+  before = await reads();
+  await comeBack();
+  await row.getByRole("img", { name: "진행 중", exact: true }).waitFor({ state: "detached" });
+  await readAfter(before);
+  await app.evaluate(() => { globalThis.checks = "FAILURE"; });
+  await page.clock.fastForward(61_000);
+  await toast.filter({ hasText: "PR #7의 CI가 실패했습니다." }).getByRole("button", { name: "보기" }).click();
+  await page.locator('.thread.selected[data-thread-id="other"]').waitFor();
+  console.log("PASS the checks of a turn that the Codex app ran are told too");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();
