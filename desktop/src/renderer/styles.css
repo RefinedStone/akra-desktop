@@ -312,6 +312,29 @@
   font-size: var(--text-s);
 }
 
+.approval-params {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-2-half);
+  border-radius: var(--radius-s);
+  background: var(--bg-sunken);
+}
+
+.approval-params dt {
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.approval-params dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.approval-params > div + div {
+  margin-top: var(--space-2);
+}
+
 .approval-url {
   overflow-wrap: anywhere;
   user-select: text;

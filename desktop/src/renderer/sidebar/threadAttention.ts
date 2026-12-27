@@ -53,7 +53,7 @@ export function attentionThreads(
     const fallback = FALLBACK[mark];
     if (approval) {
       const asked = approval.questions?.[0]?.question ?? approval.elicitation?.message;
-      const detail = asked ?? (approval.command ? withoutSetup(approval.command) : approval.reason);
+      const detail = asked ?? (approval.command ? withoutSetup(approval.command) : approval.tool?.name ?? approval.reason);
       if (detail) {
         const label = asksPermission(approval) ? "승인 필요" : "답변 필요";
         return { thread, mark, group: "mine", reason: label + " · " + detail };
