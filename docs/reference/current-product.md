@@ -1776,6 +1776,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   thread: it opens `codex://threads/<id>`, the documented link of the Codex app. The link takes no text, so the card first copies the
   draft and the line comments as readable text for the person to paste; the draft stays here. Images are not copied. While a
   turn runs in the other process, the card takes the place of the input; the draft stays stored and returns when that turn ends.
+  Line comments can be added meanwhile ("AI에게 피드백"); they show above the card, and "Codex 앱에서 열기" copies them.
   Desktop follows a thread that it only reads while it is on the screen: every 5 seconds it asks for the update time of
   the thread, and when that changed it reads the last two turns, or the newest page when more turns passed. The app-server reports a
   turn that another process runs as `interrupted` without a duration; Desktop draws it as running. A turn that a person stopped has a
