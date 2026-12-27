@@ -6,7 +6,9 @@ import { create } from "zustand";
 import type { Delegation, DotBackendStatus, DotSettings } from "../../shared/kernel-protocol/generated";
 import { openPanel } from "../session/uiStore";
 import type { ComposerDraft } from "./Composer";
+import { copyText } from "./copyText";
 import { type DotActions, DOT_JOBS_PAGE, dotCardView, readJobs, dotCountText, dotSendView, failureText, unusable, watching } from "./dotDelegationView";
+import { Markdown } from "./Markdown";
 
 /** 끝나지 않은 일이 있을 때 목록을 다시 읽는 간격이다. 위임 변경 이벤트가 없는 옛 Gateway 를 위한 것이다. */
 const POLL_MS = 5000;
@@ -198,7 +200,8 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
         <>
           {read?.error
             ? <p className="error" role="alert">결과를 읽지 못했습니다. {read.error}</p>
-            : <p className="delegation-text dot-job-result" data-testid="dot-job-result">{!read ? "결과를 읽는 중…" : result || "결과 글이 없습니다."}</p>}
+            : <div data-testid="dot-job-result">{result ? <Markdown text={result} images={false} internalLinks={false} />
+              : <p className="muted">{read ? "결과 글이 없습니다." : "결과를 읽는 중…"}</p>}</div>}
           {view.usage && <p className="muted">{view.usage}</p>}
         </>
       )}
@@ -206,7 +209,7 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
         {read?.error && <button type="button" className="button" onClick={() => setReads((count) => count + 1)}>다시 시도</button>}
         {done && result && <button type="button" className="button primary" data-testid="dot-handoff" disabled={!onQuote}
           title={onQuote ? undefined : "다른 앱에서 열려 있는 동안 넘길 수 없습니다"} onClick={() => onQuote?.(result)}>Codex 에 넘기기</button>}
-        {done && result && <button type="button" className="button" onClick={() => void navigator.clipboard.writeText(result)}>복사</button>}
+        {done && result && <button type="button" className="button" onClick={() => copyText(result, "결과를 복사했습니다")}>복사</button>}
         {view.canCancel && (
           <button type="button" className="button" data-testid="dot-cancel" disabled={busy}
             onClick={() => void act(async () => (await actions.cancel(job.id)).refused)}>취소 (보내지 않음)</button>
