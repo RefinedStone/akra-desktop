@@ -86,7 +86,8 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   const waits = terminalWaits();
   /** 앞서 읽은 답이다. 5초 안에 끝난 턴은 상태가 같고, 기록이 바뀐 때(`recordedAtMs`)만 다르다. */
   let before: Record<string, string> | null = null;
-  let prompts = new Map<string, unknown>();
+  /** 터미널마다 사람이 마지막으로 글을 보낸 때와, 바로 앞의 답에서 빠진 터미널이다. */
+  let prompts = new Map<string, number>(), missed = new Set<string>();
   const read = async () => {
     const response = await session()?.readLoaded();
     if (stopped) return;
@@ -100,12 +101,15 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     if (stopped) return;
     if (JSON.stringify(now) !== JSON.stringify(store.getState().terminals)) store.setState({ terminals: now });
     // 글을 보냈거나 터미널을 닫은 사람은 그 답을 이미 보았다.
-    const asking = new Map(terminals.map((entry) => [entry.threadId, entry.promptedAtMs]));
-    const present = [...prompts.keys()].filter((id) => !asking.has(id) || asking.get(id) !== prompts.get(id));
-    prompts = asking;
+    const asking = new Map(terminals.map((entry) => [entry.threadId, Number(entry.promptedAtMs ?? 0)]));
+    const present = [...prompts].filter(([id, at]) => asking.has(id) ? asking.get(id)! > at : missed.has(id)).map(([id]) => id);
+    // Claude 가 세션 파일을 쓰는 동안 읽으면 한 번 빠질 수 있다. 두 번 이어서 빠져야 닫은 것이다.
+    missed = new Set([...prompts.keys()].filter((id) => !asking.has(id) && !missed.has(id)));
+    prompts = new Map([...prompts].filter(([id]) => missed.has(id)).concat([...asking]));
     const waiting = waits(terminals, performance.now());
-    // 알림을 놓쳐도 목록에서 찾는다.
-    const left = waiting.filter(([, wait]) => wait === "finished").map(([id]) => id);
+    // 알림을 놓쳐도 목록에서 찾는다. 사람이 이미 붙인 표시는 사람의 것으로 둔다.
+    const { unreadThreadIds } = store.getState();
+    const left = waiting.filter(([id, wait]) => wait === "finished" && !unreadThreadIds.includes(id)).map(([id]) => id);
     if (left.length + present.length > 0) store.getState().syncUnread(left, present);
     for (const [id, wait] of waiting) tell(id, wait);
     const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
