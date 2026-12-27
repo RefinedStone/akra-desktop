@@ -1170,7 +1170,7 @@ describe("review follow-ups", () => {
   });
 
   it("remembers a result as read only when it is still the newest one", async () => {
-    const { session, sent, state, replyTo, emitState } = harness();
+    const { session, sent, state, receive, replyTo, emitState } = harness();
     const saved = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) });
     try {
@@ -1198,6 +1198,19 @@ describe("review follow-ups", () => {
       expect(await see("r2", { id: "t2", status: "completed" })).toBeUndefined();
       expect(await see("r2", { id: "t1", status: "interrupted" })).toBeUndefined();
       expect(await see("r1", { id: "t1", status: "completed" })).toBe('{"a":"r1"}');
+
+      // 목록을 읽는 동안 턴이 끝났다. 그 답의 읽음은 끝나기 전의 것일 수 있으므로 다음 답부터 믿는다.
+      state.unreadThreadIds = ["b"];
+      const read = { data: [], readStates: { b: { firstUnread: null, revision: "r3" } }, nextCursor: null, backwardsCursor: null };
+      const listed = session.addRecentThreads();
+      receive({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: "b", status: { type: "idle" } } });
+      replyTo("thread/list", read);
+      await listed;
+      expect(state.unreadThreadIds).toEqual(["b"]);
+      const again = session.addRecentThreads();
+      replyTo("thread/list", read);
+      await again;
+      expect(state.unreadThreadIds).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

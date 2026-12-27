@@ -302,11 +302,16 @@ describe("unread marks from the read state of Codex", () => {
     store.syncUnread(["a", "b", "c"], []);
     store.markThreadUnread("b"); // 사용자가 그 위에 직접 표시했다.
     store.setThreadActive("c", true);
-    store.setThreadActive("c", false); // 이 창이 새 완료를 보았다. 늦게 온 옛 기록이 지우면 안 된다.
+    store.setThreadActive("c", false);
     store.markThreadUnread("d");
     store.syncUnread(["d"], []);
-    store.syncUnread([], ["a", "b", "c", "d"]);
-    expect(unread()).toEqual(["b", "c", "d"]);
+    store.setThreadActive("d", true);
+    store.setThreadActive("d", false);
+    store.setThreadActive("e", true);
+    store.setThreadActive("e", false); // 이 창에서 끝난 답을 다른 앱에서 읽었다.
+    expect(unread()).toEqual(["a", "b", "c", "d", "e"]);
+    store.syncUnread([], ["a", "b", "c", "d", "e"]);
+    expect(unread()).toEqual(["b", "d"]);
   });
 
   it("does not mark the conversation on the screen, and opening clears every mark", () => {
