@@ -877,7 +877,7 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
 - When this app opened that terminal, "터미널 보기" shows its tab, and closing the tab during a turn of Claude asks first.
 - While a terminal holds the conversation, "쓰던 글을 터미널로" above the input puts the draft in the input of the Claude Code that this
   app opened. The user presses Enter there. A question or a menu in the terminal gets no words. For another terminal the draft goes to
-  the clipboard and stays in the input.
+  the clipboard and stays in the input until "여기서 지우기" on that notice. The notice says so when images stay behind.
 - "터미널에서 이어 가기" opens a new terminal in the app, in the folder of the conversation, and runs `claude --resume` there.
   A conversation without a session file starts with `claude --session-id` and its own id, so what the user does in the terminal comes
   to the same conversation, and Desktop can go on with it later. The terminal follows the settings of
