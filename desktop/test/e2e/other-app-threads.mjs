@@ -20,10 +20,18 @@ let listing = [thread("first", 200), thread("second", 100)];
 let readStates = { first: { firstUnread: null, revision: "f1" }, second: { firstUnread: { type: "turn", turnId: "s" }, revision: "s1" } };
 let live = null;
 const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
+/** 여기서 읽었다고 Codex 에 적은 것이다. */
+const told = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...thread(params.threadId, 100), turns: [] }, readState: readStates[params.threadId] ?? null } };
+    if (method === "thread/readState/update") {
+      told.push(params);
+      if (params.expectedRevision !== readStates[params.threadId]?.revision) return { error: { code: -32600, message: "read state changed" } };
+      readStates = { ...readStates, [params.threadId]: { firstUnread: null, revision: `${params.expectedRevision}-read` } };
+      return { result: { readState: readStates[params.threadId] } };
+    }
     if (method === "thread/turns/list") return { result: { data: [params.threadId === live ? { ...answered(live), status: "interrupted", completedAt: null, durationMs: null, items: [] } : answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
   },
 });
@@ -56,6 +64,8 @@ try {
   await page.getByText("second 의 답").waitFor();
   await unread("second").waitFor({ state: "detached" });
   await page.waitForFunction(() => localStorage.getItem("akra.desktop.readRevisions")?.includes("s1"));
+  for (let waited = 0; told.length === 0 && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  assert.deepEqual(told, [{ threadId: "second", operation: { type: "read" }, expectedRevision: "s1" }], "a conversation that the person read here is read in the Codex app too");
   await entries.filter({ hasText: "first" }).click();
   await page.getByText("first 의 답").waitFor();
   await entries.filter({ hasText: "made elsewhere" }).click({ button: "right" });
@@ -88,6 +98,18 @@ try {
   await comeBack();
   await unread("second").waitFor();
   console.log("PASS a turn that runs in the Codex app marks its conversation until it ends");
+
+  // 창이 뒤에 있는 동안에는 화면에 있어도 본 것이 아니다. Codex 앱의 표시를 지우지 않는다.
+  readStates = { ...readStates, first: { firstUnread: { type: "turn", turnId: "f" }, revision: "f2" } };
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await entries.filter({ hasText: "first" }).click();
+  await page.getByText("first 의 답").waitFor();
+  await page.waitForTimeout(1_000);
+  assert.ok(told.every(({ expectedRevision }) => expectedRevision !== "f2"));
+  await comeBack();
+  for (let waited = 0; told.at(-1).expectedRevision !== "f2" && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  assert.equal(told.at(-1).expectedRevision, "f2");
+  console.log("PASS an answer counts as read when the person comes back to the window");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();

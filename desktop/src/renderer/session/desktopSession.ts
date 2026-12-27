@@ -1669,14 +1669,18 @@ export class DesktopSession {
 
   /**
    * 사용자가 이 턴의 끝까지 보았다. 지금의 읽음 기록을 물어서 적는다. 화면이 옛 기록일 수 있으므로, 기록을 받은 뒤에도 그 턴이
-   * 마지막 턴이고 상태가 같을 때만 적는다. 그 사이에 나온 결과를 읽었다고 하지 않는다.
+   * 마지막 턴이고 상태가 같을 때만 적는다. 그 사이에 나온 결과를 읽었다고 하지 않는다. Codex 에도 적어서 Codex 앱의 표시를 지운다.
+   * 묻고 적는 사이에 기록이 바뀌었으면 서버가 거절한다.
    */
   async markSeen(threadId: string, turn: Pick<ProtocolTurn, "id" | "status">): Promise<void> {
     if (!this.receipts.known || !this.connected) return;
     const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
     if (!readState || readState.firstUnread === null) return;
     const last = await this.readLastTurnState(threadId);
-    if (last?.id === turn.id && last.status === turn.status) this.receipts.seen(threadId, readState.revision);
+    if (last?.id !== turn.id || last.status !== turn.status) return;
+    this.receipts.seen(threadId, readState.revision);
+    const history = this.history?.();
+    if (history && await history.ready()) await history.request("thread/readState/update", { threadId, operation: { type: "read" }, expectedRevision: readState.revision });
   }
 
   async reloadChats(): Promise<void> {

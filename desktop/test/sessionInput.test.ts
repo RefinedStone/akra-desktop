@@ -1201,7 +1201,14 @@ describe("review follow-ups", () => {
       // 화면은 t1 까지 보였는데 다른 앱이 t2 를 끝냈다.
       expect(await see("r2", { id: "t2", status: "completed" })).toBeUndefined();
       expect(await see("r2", { id: "t1", status: "interrupted" })).toBeUndefined();
+      const told: unknown[] = [];
+      session.history = () => ({ ready: async () => true, request: async (method, params) => { told.push(method, params); return {} as never; } });
+      expect(await see("r1", { id: "t2", status: "completed" })).toBeUndefined();
+      expect(told).toEqual([]);
       expect(await see("r1", { id: "t1", status: "completed" })).toBe('{"a":"r1"}');
+      // Codex 앱에도 읽은 것이다. 그 사이에 바뀐 기록이면 서버가 거절하도록 본 revision 을 함께 보낸다.
+      expect(told).toEqual(["thread/readState/update", { threadId: "a", operation: { type: "read" }, expectedRevision: "r1" }]);
+      session.history = null;
 
       // 목록을 읽는 동안 턴이 끝났다. 그 답의 읽음은 끝나기 전의 것일 수 있으므로 다음 답부터 믿는다.
       state.unreadThreadIds = ["b"];
