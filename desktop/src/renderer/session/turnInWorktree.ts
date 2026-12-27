@@ -1,12 +1,28 @@
-import { isTurnInProgress, runsElsewhere } from "../conversation/transcript";
+import { useEffect, useRef, useState } from "react";
+
+import { isTurnInProgress, turnsWithOtherWriter, turnsWithTerminal } from "../conversation/transcript";
 import { type GitWorktree, threadIdsInWorktreeOf } from "../git/gitGraph";
 import { terminalOfOpenThread } from "./claudeTerminals";
 import { CLAUDE_HOST } from "./desktopSession";
-import { type DesktopState, remoteHostStore, useDesktopStore } from "./desktopStore";
+import { type DesktopState, type DesktopStore, remoteHostStore, useDesktopStore } from "./desktopStore";
 
-/** 열린 대화에서 턴이 돈다. 다른 Codex 앱이나 터미널의 Claude 가 돌리는 턴은 기록에 `inProgress` 로 오지 않는다. */
-export const openThreadWorks = (state: DesktopState): boolean => isTurnInProgress(state.transcript)
-  || (state.writerElsewhere && runsElsewhere(state.transcript?.turns.at(-1))) || (terminalOfOpenThread(state) ?? "open") !== "open";
+/** 열린 대화에서 턴이 돈다. 다른 Codex 앱이나 터미널의 Claude 가 돌리는 턴은 기록에 `inProgress` 로 오지 않으므로, 화면이 그리는 것과 같이 본다. */
+export const openThreadWorks = (state: DesktopState): boolean =>
+  turnsWithOtherWriter(turnsWithTerminal(state.transcript?.turns ?? [], terminalOfOpenThread(state)), state.writerElsewhere).at(-1)?.status === "inProgress";
+
+/** 대화를 연 뒤에 턴이 끝난 횟수이다. 다른 앱의 짧은 턴은 두 번 읽는 사이에 끝나서 도는 것을 보지 못한다. 그래서 마지막 턴이 바뀐 것도 센다. */
+export function useTurnEnds(useStore: DesktopStore): number {
+  const thread = useStore((state) => state.openThreadId);
+  const settled = useStore((state) => openThreadWorks(state) ? "" : state.transcript?.turns.at(-1)?.id);
+  const last = useRef({ thread, settled });
+  const [ends, setEnds] = useState(0);
+  useEffect(() => {
+    const before = last.current;
+    last.current = { thread, settled };
+    if (settled && before.thread === thread && before.settled !== undefined && before.settled !== settled) setEnds((count) => count + 1);
+  }, [thread, settled]);
+  return ends;
+}
 
 type Worktrees = readonly Pick<GitWorktree, "path">[] | null;
 

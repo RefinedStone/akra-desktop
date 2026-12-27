@@ -26,10 +26,11 @@ import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
 import { appendText } from "./quote";
 import type { ThreadVerification } from "./threadVerification";
+import { isTurnInProgress } from "./transcript";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
 import { returnToBase, useReturnBase } from "./returnToBase";
-import { openThreadWorks, useTurnInWorktree } from "../session/turnInWorktree";
+import { useTurnEnds, useTurnInWorktree } from "../session/turnInWorktree";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
 import { useReviewedFiles } from "./useReviewedFiles";
@@ -87,8 +88,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
   const [branch, setBranch] = useState<BranchState>({ phase: "idle" });
   // 고른 폴더가 저장소의 하위 폴더여도, 저장소의 다른 폴더에서 도는 턴이 그 변경을 바꾼다.
   const turnAtHome = useTurnInWorktree(home, home ? [{ path: branch.phase === "loaded" && branch.summary.ok ? branch.summary.root ?? home : home }] : null);
-  const threadTurn = useStore((state) => state.transcript?.turns.at(-1)?.status ?? null);
-  const lastTurnStatus = home ? turnAtHome ? "inProgress" : null : threadTurn;
+  const threadTurn = useStore((state) => isTurnInProgress(state.transcript));
   /** 늦게 끝난 이전 요청이 새 결과를 덮지 않게 한다. */
   const requestCounter = useRef(0);
   /** 저절로도 읽는다. 먼저 시작해서 늦게 끝난 읽기가 나중에 시작한 읽기를 덮지 않게 한다. */
@@ -160,7 +160,7 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
   // 병합, CI, 편집기, 터미널은 앱 밖에서 끝난다. 창으로 돌아올 때와 CI 를 기다리는 동안에 조용히 다시 읽는다. 저절로 읽은 것이
   // 실패하면 보이던 것을 그대로 둔다. 턴이 도는 동안은 턴의 끝을 기다린다.
   const pullRequest = branch.phase === "loaded" && branch.summary.ok ? branch.summary.pullRequest : null;
-  const turnRunning = lastTurnStatus === "inProgress";
+  const turnRunning = home ? turnAtHome : threadTurn;
   const awaitingChecks = awaitsChecks(pullRequest);
   useEffect(() => {
     if (!cwd || localOnly || turnRunning) return;
@@ -187,17 +187,14 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
   }, [cwd, localOnly, turnRunning, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다. 다른 앱이 옆에서 돌린 턴도 그렇다: 그때는 창으로 돌아오는 일이 없다.
-  const threadWorks = useStore(openThreadWorks);
-  const working = home ? turnRunning : threadWorks;
-  const worked = useRef(working);
+  // 에이전트가 턴 안에서 push 하거나 PR 을 만들었을 수 있다. PR 도 다시 묻는다.
+  const turnEnds = useTurnEnds(useStore);
+  useEffect(() => { if (turnEnds > 0 && cwd && !home) refresh(cwd, true); }, [turnEnds]);
+  const homeWorked = useRef(turnAtHome);
   useEffect(() => {
-    const finished = worked.current && !working;
-    worked.current = working;
-    // 에이전트가 턴 안에서 push 하거나 PR 을 만들었을 수 있다. PR 도 다시 묻는다.
-    if (finished && cwd) {
-      refresh(cwd, true);
-    }
-  }, [working]); // 턴 상태가 바뀔 때만 본다.
+    if (homeWorked.current && !turnAtHome && home) refresh(home, true);
+    homeWorked.current = turnAtHome;
+  }, [turnAtHome]);
 
   return { cwd, own, panel: panel.phase === "loaded" && panel.cwd !== cwd ? { phase: "idle" } : panel,
     branch, review, generation, refresh: (fresh = true) => cwd && refresh(cwd, fresh) };

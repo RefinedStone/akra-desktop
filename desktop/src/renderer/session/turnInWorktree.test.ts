@@ -20,14 +20,16 @@ describe("a turn in the same worktree", () => {
 
   it("knows the turn of the open thread that another app or a terminal runs", async () => {
     const { openThreadWorks } = await import("./turnInWorktree");
-    const works = (status: string, durationMs: number | null, more = {}) => openThreadWorks({ openThreadId: "a", writerElsewhere: false, terminals: {},
-      transcript: { turns: [{ id: "1", status, durationMs }] }, ...more } as never);
+    const works = (status: string, durationMs: number | null, more = {}, items: object[] = []) => openThreadWorks({ openThreadId: "a", writerElsewhere: false, terminals: {},
+      transcript: { turns: [{ id: "1", status, durationMs, items }] }, ...more } as never);
     expect(works("inProgress", null)).toBe(true);
     expect(works("interrupted", null, { writerElsewhere: true })).toBe(true);
     expect(works("interrupted", null)).toBe(false);
     expect(works("interrupted", 5, { writerElsewhere: true })).toBe(false);
     expect(works("completed", 5, { terminals: { a: "running" } })).toBe(true);
     expect(works("completed", 5, { terminals: { a: "open", b: "running" } })).toBe(false);
+    // 답은 끝났고 백그라운드 명령만 남았다. 화면도 끝난 것으로 그린다.
+    expect(works("completed", 5, { terminals: { a: "running" } }, [{ type: "agentMessage", phase: "final_answer" }])).toBe(false);
   });
 
   it("does not leave the branch when a turn started during the fetch", async () => {

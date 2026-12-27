@@ -75,7 +75,7 @@ import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDec
 import { type NavEntry, stepNav } from "./session/navHistory";
 import { accountServiceHost, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
-import { openThreadWorks, turnInWorktree } from "./session/turnInWorktree";
+import { openThreadWorks, turnInWorktree, useTurnEnds } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
@@ -1460,7 +1460,7 @@ export function App() {
   }), []);
   // 보이는 창이 없는 대화에서 모델이 물었다. 사이드바가 그 스레드를 응답 필요로 표시한다 (plan 36 §5.7).
   useEffect(() => window.akra.agentUi.onAsked((threadId) => useDesktopStore.getState().markAsked(threadId)), []);
-  const turnInProgress = useDesktopStore(openThreadWorks);
+  const turnInProgress = useDesktopStore(openThreadWorks), turnEnds = useTurnEnds(useDesktopStore);
   const cleanupScope = useDesktopStore(state => state.connection?.phase === "connected" && state.transcript &&
     !isRemoteExecution(state.transcript.execution) && state.transcript.threadId === state.openThreadId
     && !archiveBlocked(state.openThreadId, state) && !state.pendingApprovals.some(approval => approval.threadId === state.openThreadId)
@@ -1591,7 +1591,7 @@ export function App() {
     return () => {
       current = false;
     };
-  }, [openThreadId, connected, turnInProgress, documentsRefresh, gatewayRequest]);
+  }, [openThreadId, connected, turnEnds, documentsRefresh, gatewayRequest]);
   // 사용자가 바뀐 문서를 열었다. 실패하면 표시가 남고, 다음에 열 때 다시 한다.
   const markDocumentRead = (document: ThreadDocument) => {
     if (!openThreadId) return;
