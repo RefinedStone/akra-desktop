@@ -21,7 +21,7 @@ Codex app-server와 연결을 열거나 저장소 커널에 새 클라이언트�
 
 | 명령 | ADE와 같은 원본 | 출력과 경계 |
 | --- | --- | --- |
-| `fleet` | `useFleetAttention.ts`가 저장소마다 조회하는 `akra/kernel/fleet_attention` | 이미 실행 중인 저장소 하나의 `kernel`, `items`. 승인·작업·PR 등의 원인, 대상, 판과 다음 행동을 유지한다. 명령문·작업명·오류가 섞일 수 있는 `summary`와 `subject.issue.project_scope.workspace_dir`는 `[redacted]`로 바꾼다. 커널이 없으면 오류다. |
+| `fleet` | `useFleetAttention.ts`가 저장소마다 조회하는 `akra/kernel/fleet_attention` | 저장소 하나의 `kernel`, `items`. 커널을 켜지 않는다. 꺼진 커널은 저장소의 기록으로 답한다. 승인·작업·PR 등의 원인, 대상, 판과 다음 행동을 유지한다. 명령문·작업명·오류가 섞일 수 있는 `summary`와 `subject.issue.project_scope.workspace_dir`는 `[redacted]`로 바꾼다. 커널이 있었던 적이 없거나, 꺼진 커널에 끝나지 않은 작업·PR 검증·이슈 결정이 있으면 오류다. |
 | `issue-handoff` | `githubProjects.ts`의 `akra/issue/handoffCopy` | **GitHub를 조회한다.** 지정한 저장소의 설정에 따른 단일 GitHub HTTPS·SSH push 주소에서 대상 이름을 결정한다. 프로젝트 정책과 생성·게시 장부를 검사한 `sharedCopy.title`·`sharedCopy.body`만 반환한다. 승인 상태가 불명확하거나 기존 승인본과 다르면 인계하지 않는다. |
 
 `fleet`은 여러 경로를 자동 탐색하지 않는다. 필요한 저장소마다 호출하고 오류를 따로 표시한다.

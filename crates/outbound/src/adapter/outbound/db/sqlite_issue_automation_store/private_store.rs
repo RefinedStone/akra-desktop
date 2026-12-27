@@ -7,7 +7,7 @@ use anyhow::Result;
 use crate::private_sqlite::{DatabaseFiles, Synchronous};
 pub(super) use crate::private_sqlite::{PrivateConnection, PrivateStoreGuard};
 
-pub(super) const DATABASE_NAME: &str = "issue-automation.db";
+pub(in crate::adapter::outbound::db) const DATABASE_NAME: &str = "issue-automation.db";
 const ROLLBACK_JOURNAL_NAME: &str = "issue-automation.db-journal";
 const FILES: DatabaseFiles = DatabaseFiles::new(
     DATABASE_NAME,

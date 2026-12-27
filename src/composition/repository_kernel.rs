@@ -42,6 +42,7 @@ use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
+use crate::domain::planning::RuntimeProjection;
 use crate::kernel::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
 use crate::kernel::native_client_runtime::NativeClientRuntime;
 use crate::kernel::repository_observer::RepositoryObservation;
@@ -193,6 +194,25 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
     missing_workspace || replaced_repository
 }
 
+/// A stopped kernel changes nothing, so the stores are the complete answer unless they hold work that only a running
+/// kernel can judge.
+fn stopped_attention_sources(
+    target: IssueAutomationRestartEntry,
+) -> Result<RepositoryAttentionSources> {
+    if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&target.workspace_root)? {
+        bail!("repository kernel is not running");
+    }
+    Ok(RepositoryAttentionSources {
+        repository_key: target.repository_key,
+        workspace_root: target.workspace_root,
+        planning: Box::new(RuntimeProjection::uninitialized()),
+        thread_activity: Vec::new(),
+        pr_validation: None,
+        decisions: Vec::new(),
+        recent_turns: Vec::new(),
+    })
+}
+
 fn running_inbox(
     kernel: &Option<RepositoryKernel>,
 ) -> Result<crate::kernel::kernel_host::KernelInbox> {
@@ -221,14 +241,20 @@ impl RepositoryKernelRegistry {
             Err(error) if is_permanently_invalid_restart_candidate(&error) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let entry = self.running_entry_of(&target)?;
+        let entry = self.entry_of(&target);
         // A person waits for this answer, so a busy entry is an error and not a wait.
-        let reader = running_inbox(
-            &*entry
+        let reader = match &entry {
+            Some(entry) => entry
                 .kernel
                 .try_lock()
-                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?,
-        )?;
+                .map_err(|_| anyhow::anyhow!("repository kernel is transitioning"))?
+                .as_ref()
+                .map(|kernel| kernel.host.reader()),
+            None => None,
+        };
+        let Some(reader) = reader else {
+            return stopped_attention_sources(target).map(Some);
+        };
         let (view, live) = reader.attention_view(Duration::from_secs(2))?;
         Ok(Some(RepositoryAttentionSources {
             repository_key: target.repository_key,
@@ -276,20 +302,18 @@ impl RepositoryKernelRegistry {
         self.ensure_running()?;
         let target = production::issue_automation_restart_target(workspace)?
             .context("repository kernel identity unavailable")?;
-        let entry = self.running_entry_of(&target)?;
+        let entry = self
+            .entry_of(&target)
+            .context("repository kernel is not running")?;
         Ok((target, entry))
     }
 
-    fn running_entry_of(
-        &self,
-        target: &IssueAutomationRestartEntry,
-    ) -> Result<Arc<RepositoryKernelEntry>> {
+    fn entry_of(&self, target: &IssueAutomationRestartEntry) -> Option<Arc<RepositoryKernelEntry>> {
         self.repositories
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&target.repository_key)
             .cloned()
-            .context("repository kernel is not running")
     }
 
     /// Restore one discovered repository without creating a client. The registry is only a locator.

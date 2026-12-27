@@ -101,7 +101,7 @@
       {
         "command": "akra kernel inspect fleet --workspace <path>",
         "method": "akra/kernel/fleet_attention",
-        "output": "Owner-local FleetAttention with item summaries and issue workspace paths redacted. Requires the local Gateway and a running repository kernel. An empty result is not evidence that every source is healthy."
+        "output": "Owner-local FleetAttention with item summaries and issue workspace paths redacted. Requires the local Gateway; never starts a kernel. A stopped kernel answers from its stores, or fails when they hold work that only a running kernel can judge. An empty result is not evidence that every source is healthy."
       },
       {
         "command": "akra kernel inspect issue-handoff --workspace <repository> --repository <owner/name> --number <issue>",

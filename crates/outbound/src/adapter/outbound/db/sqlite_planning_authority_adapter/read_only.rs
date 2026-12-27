@@ -72,7 +72,26 @@ fn runtime_anchors(parent: &Path) -> Result<Vec<File>> {
 }
 
 pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOnlyStore>> {
-    let path = Path::new(&location.authority_store_path);
+    open_file(Path::new(&location.authority_store_path), |connection| {
+        authority::validate_authority_store_schema(connection, location)
+    })
+}
+
+/// Open another rollback-journal store of the same runtime directory with the same checks. Its schema is its own.
+pub(super) fn open_sibling(
+    location: &PlanningAuthorityLocation,
+    file_name: &str,
+) -> Result<Option<ReadOnlyStore>> {
+    open_file(
+        &Path::new(&location.runtime_dir).join(file_name),
+        |_| Ok(()),
+    )
+}
+
+fn open_file(
+    path: &Path,
+    validate_schema: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Option<ReadOnlyStore>> {
     let length = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata.len(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -107,7 +126,7 @@ pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOn
         bail!("issue timeline store journal mode changed");
     }
     authority::validate_authority_store_path_identity(path, &store)?;
-    authority::validate_authority_store_schema(&connection, location)?;
+    validate_schema(&connection)?;
     anchor_sidecars(path, &mut anchors)?;
     Ok(Some(ReadOnlyStore {
         connection,
