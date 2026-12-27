@@ -1146,6 +1146,20 @@ describe("review follow-ups", () => {
     await flush();
     expect(state.folders).toBe(before); // 바뀐 것이 없으면 다시 그리지 않는다.
 
+    // 다른 앱이 열기만 하면 updatedAt 이 지금이 된다. 마지막 턴은 그대로이므로 자리와 시각이 그대로이다.
+    void session.addRecentThreads();
+    replyTo("thread/list", page({ ...thread("a", 9), recencyAt: 3 }, thread("new", 5), thread("b", 4)));
+    await flush();
+    expect(state.folders).toBe(before);
+    void session.addRecentThreads();
+    replyTo("thread/list", page({ ...thread("opened", 9), recencyAt: 1 }, thread("new", 5), thread("b", 4), thread("a", 3)));
+    await flush();
+    expect(shown()).toEqual(["new", "b", "a", "opened"]);
+    expect(state.folders?.[0]?.threads.at(-1)).toMatchObject({ updatedAt: 1, titleAt: 9 });
+    void session.archiveThread("opened");
+    replyTo("thread/archive", {});
+    await flush();
+
     // 여기서 보관한 대화는 늦게 온 목록에 있어도 다시 보이지 않는다. 그 뒤의 목록에 있으면 다른 앱이 보관을 푼 것이다.
     void session.addRecentThreads();
     void session.archiveThread("b");

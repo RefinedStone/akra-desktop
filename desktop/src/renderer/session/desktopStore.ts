@@ -127,7 +127,7 @@ export interface WorkspaceThread {
   title: string;
   /** 마지막으로 일한 때이다 (Unix 초). 서버의 목록이 주고, 그 뒤에 이 창이 본 턴의 시작과 끝이 새로 쓴다. */
   updatedAt: number;
-  /** 제목을 읽은 목록에서의 `updatedAt` 이다. 그 뒤에 `updatedAt` 만 새로 썼을 때 있다. */
+  /** 제목을 읽은 목록에서 서버가 준 `updatedAt` 이다. 위의 값과 다를 때 있다. */
   titleAt?: number;
   /** 스레드를 만들 때의 git 브랜치이다. 없으면 null 이다. */
   branch: string | null;
