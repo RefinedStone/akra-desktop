@@ -1688,6 +1688,26 @@ describe("a thread that no one has open", () => {
     await sending;
   });
 
+  it("connects only after the first read, which then cannot bring the lock card back", async () => {
+    const { session, state, receive, replyTo, asked } = await viewed();
+    const now = Math.floor(Date.now() / 1000);
+    const opening = session.reopenThread();
+    await flush();
+    replyTo("thread/read", { thread: thread(now) });
+    await flush();
+    receive({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: "old", status: { type: "active", activeFlags: [] } } });
+    await flush();
+    expect(asked("thread/resume")).toBe(0);
+    replyTo("thread/turns/list", page([turn("t2", "inProgress", null), turn("t1")]));
+    await opening;
+    await flush();
+    replyTo("thread/resume", { thread: thread(now, "active") });
+    await flush();
+    replyTo("thread/turns/list", page([turn("t2", "inProgress", null), turn("t1")]));
+    await flush();
+    expect(state.writerElsewhere).toBe(false);
+  });
+
   it("drops a follow read that began before the subscription", async () => {
     const { session, state, sent, receive, replyTo } = await viewed();
     const following = session.followOtherWriter();

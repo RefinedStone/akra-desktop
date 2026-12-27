@@ -325,6 +325,8 @@ export class DesktopSession {
   private writerElsewhereThreadId: string | null = null;
   /** 구독하지 않고 읽기만 하는 열린 대화이다. 쓰기 잠금이 없으므로 다른 앱이 이어 갈 수 있다. `hold` 가 구독한다. */
   private viewedThreadId: string | null = null;
+  /** 대화를 여는 처음 읽기이다. 연결은 이것이 끝난 뒤에 한다. */
+  private opening: Promise<void> = Promise.resolve();
   /** 새 글을 읽은 차례이다. 나중에 시작한 읽기가 있으면 앞의 답은 옛 기록이라서 버린다. */
   private newTurnsRead = 0;
   private holding: { generation: number; done: Promise<void> } | null = null;
@@ -1378,13 +1380,16 @@ export class DesktopSession {
   private async subscribeViewed(threadId: string): Promise<void> {
     const generation = this.conversationGeneration;
     const isCurrent = () => this.connected && this.conversationGeneration === generation && this.store.getOpenThreadId() === threadId;
+    // 처음 읽은 옛 기록이 연결한 뒤의 기록과 상태를 덮지 않게 한다.
+    await this.opening.catch(() => undefined);
+    if (!isCurrent()) return;
     const settingsRevision = this.nextTurnSettings.snapshot(threadId).currentRevision;
     const claim = this.usesAgentUi() ? await this.claimUi(threadId) : null;
     let kept = false;
-    // 구독하면 알림이 온다. 기록보다 먼저 온 알림을 옛 기록이 덮지 않도록 모았다가 기록 뒤에 반영한다. 처음 읽는 중이면 그쪽이 모은다.
-    const loading: ResumeLoading | null = this.loading ? null : { threadId, buffer: [] };
+    // 구독하면 알림이 온다. 기록보다 먼저 온 알림을 옛 기록이 덮지 않도록 모았다가 기록 뒤에 반영한다.
+    const loading: ResumeLoading = { threadId, buffer: [] };
     const flush = () => {
-      if (!loading || this.loading !== loading) return;
+      if (this.loading !== loading) return;
       this.loading = null;
       this.store.updateTranscript((current) => current.threadId === threadId ? applyNotifications(current, loading.buffer) : current);
     };
@@ -1394,7 +1399,7 @@ export class DesktopSession {
     };
     try {
       if (!isCurrent()) return;
-      if (loading) this.loading = loading;
+      this.loading = loading;
       const opened = await this.subscribeOrRead(threadId, claim);
       if (!isCurrent()) {
         if (!opened.writerElsewhere) giveBack();
@@ -1907,7 +1912,11 @@ export class DesktopSession {
   }
 
   /** `alreadyOpened` 는 이미 구독한 스레드(예: 방금 분기한 대화)이다. 그때는 resume 하지 않고 턴만 읽는다. */
-  private async resumeOpenThread(alreadyOpened?: OpenedThread): Promise<void> {
+  private resumeOpenThread(alreadyOpened?: OpenedThread): Promise<void> {
+    return this.opening = this.readOpenThread(alreadyOpened);
+  }
+
+  private async readOpenThread(alreadyOpened?: OpenedThread): Promise<void> {
     const generation = this.invalidateConversation();
     const threadId = this.store.getOpenThreadId();
     if (!threadId || !this.connected) {
