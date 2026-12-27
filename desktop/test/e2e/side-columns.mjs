@@ -1,4 +1,5 @@
 // 화면 시험: 좁은 창에서 오른쪽 칸을 열면 사이드바가 자리를 내주고, 바꾼 칸의 폭이 남는다. 모델은 부르지 않는다 (가짜 Gateway).
+import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { closePop, openPop } from "./fixtures/composerBar.mjs";
 import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -71,6 +73,22 @@ try {
 
   await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
+  for (const zoom of [0.9, 1.5]) {
+    // 배율은 한 번에 한 단계씩 바뀐다.
+    for (let at = await page.evaluate(() => document.querySelector(".composer").currentCSSZoom); Math.abs(at - zoom) > 0.01;) {
+      await page.evaluate((direction) => window.akra.zoom.step("thread", direction), at < zoom ? "in" : "out");
+      at = await page.waitForFunction((before) => { const now = document.querySelector(".composer").currentCSSZoom; return now !== before && now; }, at).then((next) => next.jsonValue());
+    }
+    for (const testId of ["composer-add", "next-turn-model", "next-turn-effort", "next-turn-policy", "thread-compaction"]) {
+      const pop = await openPop(page, testId);
+      const [left, right] = await pop.evaluate((box) => { const shown = box.getBoundingClientRect(), bounds = box.closest(".composer").getBoundingClientRect(); return [shown.left - bounds.left, bounds.right - shown.right]; });
+      assert.ok(left >= 0 && right >= 0, `${testId} leaves the composer at ${zoom}: ${left}, ${right}`);
+      await closePop(page, testId);
+    }
+  }
+  await page.evaluate(() => window.akra.zoom.step("thread", "reset"));
+  console.log("PASS the popups of the composer stay inside it at a small and a large text size");
+
   await resize(1440);
   await sidebar.waitFor();
   await widthIs(".right-panel", 520);
