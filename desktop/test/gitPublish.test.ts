@@ -279,7 +279,10 @@ describe("push and create a PR", () => {
     const diverged = await planPush(work);
     if (!diverged.ok) throw new Error(diverged.message);
     expect(diverged.plan.observedRemoteCommit).toBe(plan.plan.commit);
-    expect((await executePush(diverged.plan)).ok).toBe(false);
+    expect(await executePush(diverged.plan)).toMatchObject({ ok: false, message: expect.stringContaining("이 브랜치에 없는 커밋이 있습니다") });
+    // 확인한 커밋이 이 PC 에 없으면 비교하지 못한다. 원격에 다른 커밋이 있다고 하지 않는다.
+    const unknown = { ...diverged.plan, observedRemoteCommit: "1".repeat(40) };
+    expect(await executePush(unknown)).toMatchObject({ ok: false, message: expect.stringContaining("비교하지 못해서") });
     expect(gitIn(destination, "rev-parse", branch).trim()).toBe(plan.plan.commit);
   });
 

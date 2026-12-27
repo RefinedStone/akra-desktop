@@ -111,7 +111,9 @@ describe("Git hunk actions", () => {
 
     const planned = await planGitHunkAction(repo.root, "discard", "a.txt", diff.hunks[0]?.id);
 
-    expect(planned.ok).toBe(false);
+    expect(planned).toMatchObject({ ok: false, message: expect.stringContaining("이 부분만 버릴 수 없습니다") });
+    // 스테이지는 할 수 있다. 안내도 버리기만 막는다고 한다.
+    expect((await planGitHunkAction(repo.root, "stage", "a.txt", diff.hunks[0]?.id)).ok).toBe(true);
     expect(repo.text()).toBe(content);
     expect(repo.git("show", ":a.txt")).toBe(repo.content);
   });
