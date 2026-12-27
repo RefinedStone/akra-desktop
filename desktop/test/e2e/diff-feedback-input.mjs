@@ -17,7 +17,7 @@ const root = await mkdtemp(join(tmpdir(), "akra-feedback-input-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const repoA = join(root, "repo-a"), repoB = join(root, "repo-b");
 const cwdA = repoA.replaceAll("\\", "/"), cwdB = repoB.replaceAll("\\", "/");
-const threadA = "01a1abfb-8f0a-7581-a8e4-c2953347f470", threadB = "01a1abfb-8f0a-7581-a8e4-c2953347f471";
+const threadA = "01a1abfb-8f0a-7581-a8e4-c2953347f470", threadB = "01a1abfb-8f0a-7581-a8e4-c2953347f471", threadC = "01a1abfb-8f0a-7581-a8e4-c2953347f472";
 const gitEnv = { ...isolatedGitEnvironment(), GIT_MASTER: "1" };
 const git = (cwd, ...args) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.name=Fixture",
   "-c", "user.email=fixture@localhost.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true, env: gitEnv });
@@ -42,6 +42,7 @@ try {
   const resumeId = frames.find(frame => frame.method === "thread/resume").id;
   const resumeA = frames.find(frame => frame.id === resumeId && frame.result).result;
   const resumeB = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadB).replaceAll(cwdA, cwdB));
+  const resumeC = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadC));
   // 가짜 gh 는 받은 인자를 적고 실패한다. Windows 는 셸 스크립트를 실행하지 않으므로 Gateway 요청만 본다.
   const ghLog = join(root, "gh.log");
   await mkdir(join(root, "bin"));
@@ -54,8 +55,10 @@ try {
     if (method === "thread/list") return { result: { data: [
       { id: threadA, name: "Feedback A", preview: "Feedback A", cwd: cwdA, updatedAt: 1762350899 },
       { id: threadB, name: "Feedback B", preview: "Feedback B", cwd: cwdB, updatedAt: 1762350898 },
+      { id: threadC, name: "Feedback C", preview: "Feedback C", cwd: cwdA, updatedAt: 1762350897 },
     ], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" && params.threadId === threadB) return { result: resumeB };
+    if (method === "thread/resume" && params.threadId === threadC) return { result: resumeC };
     if (method === "akra/context/manifest") return { result: { manifest: { id: "a".repeat(64), entries: [] }, changed: false, unverifiedCount: 0 } };
     if (method !== "turn/start" && method !== "turn/steer") return;
     starts.push({ id, params });
@@ -239,6 +242,41 @@ try {
     assert.equal(await cards.count(), 0);
     await entry("Feedback A").click();
     await cards.nth(1).waitFor();
+
+    // 쓰는 중에 다른 줄을 골라도 폼은 그 줄에 있다. 같은 폴더의 다른 대화에는 폼이 없고, 같은 줄의 단추가 있다.
+    const shown = async () => {
+      if (await page.getByTestId("review-comparison").count() === 0) await compare(page, "index_worktree");
+      if (await view.count() === 0) await file.locator("summary").first().click();
+      await view.locator('[data-diff-style="split"]').waitFor();
+    };
+    const line = number => view.locator(`[data-additions] [data-column-number="${number}"]`);
+    await shown();
+    await line(2).click();
+    await file.getByRole("button", { name: "AI에게 피드백" }).click();
+    await view.getByLabel("수정 지시").fill("still open");
+    await line(1).click();
+    await file.getByRole("button", { name: "AI에게 피드백" }).waitFor();
+    assert.equal(await view.getByLabel("수정 지시").inputValue(), "still open");
+    await entry("Feedback C").click();
+    await page.getByLabel("수정 지시").waitFor({ state: "detached" });
+    await shown();
+    await line(3).click();
+    await line(2).click();
+    await file.getByRole("button", { name: "AI에게 피드백" }).waitFor();
+    assert.equal(await view.getByTestId("pending-comment").count(), 0, "the drafts of another conversation do not show");
+    await entry("Feedback A").click();
+    await page.getByLabel("수정 지시").waitFor();
+    assert.equal(await page.getByLabel("수정 지시").inputValue(), "still open");
+    // Ctrl+Enter 는 담기만 한다. 빈 글은 담지 않는다.
+    await page.getByLabel("수정 지시").fill(" ");
+    await page.getByLabel("수정 지시").press("ControlOrMeta+Enter");
+    assert.equal(await cards.count(), 2);
+    await page.getByLabel("수정 지시").fill("by the keyboard");
+    await page.getByLabel("수정 지시").press("ControlOrMeta+Enter");
+    await cards.nth(2).waitFor();
+    assert.equal(starts.length, 0, "Ctrl+Enter in the form does not send");
+    await cards.nth(2).getByRole("button", { name: "첨부 삭제" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-attachment-card"]').length === 2);
 
     // A double click and clicks during the held request send once; a note added in flight stays in the draft.
     await page.getByText("보낼 정확한 내용 미리보기").click();
