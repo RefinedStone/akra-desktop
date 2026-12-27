@@ -127,6 +127,12 @@ it("marks at the start what happened while the app was closed", async () => {
   const live = [entry("live", "busy", closedAt, closedAt)], done = [entry("live", "idle", closedAt, closedAt + long)];
   expect(await run([], live, done)).toEqual(["mine"]);
   expect(await run([], done)).toEqual(["mine"]);
+  // 기록은 상태보다 늦게 쓰일 수 있다. 그 뒤에 메뉴만 닫았거나 요약만 왔으면 새 답이 아니다.
+  const read = (statusAtMs: number, recordedAtMs: number) => [entry("live", "idle", closedAt, closedAt + long + statusAtMs, closedAt + long + recordedAtMs)];
+  expect(await run([], read(0, 100))).toEqual(["mine"]);
+  expect(await run([], read(5_000, 100))).toEqual(["mine"]);
+  expect(await run([], read(5_000, 9_000))).toEqual(["mine"]);
+  expect(await run([], read(99_000, 99_000))).toEqual(["mine", "live"]);
   vi.unstubAllGlobals();
 });
 
