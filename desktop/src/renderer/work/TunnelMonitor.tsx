@@ -28,15 +28,17 @@ function VerdictLine({ warn, text, next }: Verdict) {
   return <p role="status" className={warn ? "warning" : undefined}><strong>{text}</strong>{next && <> {next}</>}</p>;
 }
 
-function Preview({ bridge, job }: { bridge: TunnelMonitorBridge; job: TunnelImageJob }) {
+/** 기록을 다시 읽으면(`revision`) 결과도 다시 읽는다. 그동안 앞의 그림을 둔다. */
+function Preview({ bridge, job, revision }: { bridge: TunnelMonitorBridge; job: TunnelImageJob; revision: number }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let current = true;
+    setFailed(false);
     bridge.preview(job.id).then(value => { if (current) setUrl(value); },
       () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [bridge, job.id]);
+  }, [bridge, job.id, revision]);
   if (failed) return <p role="alert">보관된 결과를 열 수 없습니다. 작업 기록을 다시 읽으세요.</p>;
   return url ? <img className="tunnel-preview" src={url} alt={job.requestId + " 이미지 결과"} onError={() => setFailed(true)} />
     : <p role="status">결과 읽는 중…</p>;
@@ -66,13 +68,13 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
           <div className="work-meta muted" title={job.id}>{new Date(job.updatedAt).toLocaleString()}</div>
           {job.hasPreview && <button type="button" aria-expanded={selected === job.id}
             onClick={() => select(selected === job.id ? null : job.id)}>{selected === job.id ? "미리보기 닫기" : "결과 미리보기"}</button>}
-          {selected === job.id && job.hasPreview && <Preview bridge={bridge} job={job} />}
+          {selected === job.id && job.hasPreview && <Preview bridge={bridge} job={job} revision={revision} />}
         </li>)}</ul>
       </>}
   </section>;
 }
 
-function TunnelControls({ bridge, connected, refresh, onStarted }: { bridge: TunnelMonitorBridge; connected: boolean; refresh: () => void; onStarted: () => void }) {
+function TunnelControls({ bridge, connected, refresh, onStarted }: { bridge: TunnelMonitorBridge; connected: boolean; refresh: () => void; onStarted: (started: boolean) => void }) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -84,7 +86,7 @@ function TunnelControls({ bridge, connected, refresh, onStarted }: { bridge: Tun
       const result = await bridge.control(request);
       if (result.status === "ok") {
         if (request.operation === "configure") setConfigured(true);
-        if (request.operation === "start") onStarted();
+        if (request.operation === "start" || request.operation === "stop") onStarted(request.operation === "start");
         if (request.operation === "configuration") setConfigured(result.configured === true);
       } else {
         setFeedback(result.status === "busy" ? "다른 Tunnel 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요."
@@ -182,14 +184,13 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
   /** 마지막으로 읽은 상태이다. 읽지 못했으면 옛 값을 지금의 것으로 보이지 않는다. */
   const seen = failed ? null : observation;
   const connected = seen?.connection === "connected";
+  // 읽기가 끝난 뒤에 다음 읽기를 정한다. 읽는 중에 다시 부르면 지금 읽는 답을 버린다.
   useEffect(() => {
-    if (startedAt === null || connected) return;
-    const timer = window.setInterval(() => {
-      if (Date.now() - startedAt > START_WAIT_MS) setStartedAt(null);
-      else refreshRef.current?.();
-    }, START_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [startedAt, connected]);
+    if (startedAt === null || loading) return;
+    if (connected || Date.now() - startedAt > START_WAIT_MS) return setStartedAt(null);
+    const timer = window.setTimeout(() => refreshRef.current?.(), START_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [startedAt, connected, loading]);
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
       <button type="button" disabled={loading} onClick={() => refreshRef.current?.()}>연결 상태 새로 고침</button></div>
@@ -204,7 +205,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
         {installation === "failed" && <p role="alert">Tunnel 설치에 실패했습니다. 다시 시도하세요.</p>}
         {seen?.managedInstall === "invalid" && <p role="alert">Desktop의 Tunnel 설치본을 확인할 수 없습니다.</p>}
         {observation?.managedControl && <TunnelControls bridge={bridge} connected={connected}
-          refresh={() => refreshRef.current?.()} onStarted={() => setStartedAt(Date.now())} />}
+          refresh={() => refreshRef.current?.()} onStarted={(started) => setStartedAt(started ? Date.now() : null)} />}
       </section>
       <section className="work-section" aria-label="ChatGPT 에 일 맡기기">
         <h3>ChatGPT 에 일 맡기기</h3>
