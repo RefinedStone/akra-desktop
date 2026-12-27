@@ -137,6 +137,8 @@ try {
 
   await clickTool(page, "tunnel-toggle");
   const monitor = page.getByRole("region", { name: "Tunnel 연결 상태" });
+  await monitor.getByRole("status").filter({ hasText: "Tunnel 이 설치되지 않았습니다." }).waitFor();
+  await monitor.getByTestId("tunnel-facts").locator("summary").click();
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
   if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
     await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
@@ -207,12 +209,46 @@ try {
   await tunnelId.fill(fixtureId);
   await runtimeApiKey.fill(fixtureKey);
   await saveTunnel.click();
-  await monitor.getByRole("button", { name: "Tunnel 시작", exact: true }).waitFor();
+  const start = monitor.getByRole("button", { name: "Tunnel 시작", exact: true });
+  await start.waitFor();
   assert.equal(await runtimeApiKey.count(), 0);
   assert.deepEqual(await app.evaluate(() => globalThis.tunnelConfigureAttempts),
     Array(3).fill({ operation: "configure", tunnelId: fixtureId, runtimeApiKey: fixtureKey }));
   await clickTool(page, "tunnel-toggle");
   console.log("PASS busy Tunnel configuration keeps the form available for retry");
+
+  // 시작한 뒤에는 이어질 때까지 저절로 다시 확인한다. 창으로 돌아와서 다시 읽는 동안에는 앞의 상태를 둔다.
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.tunnelState = { connection: "offline", reason: "runtime_stopped" };
+    ipcMain.removeHandler("akra:tunnel-observe");
+    ipcMain.handle("akra:tunnel-observe", async () => {
+      await globalThis.tunnelHeld;
+      if (globalThis.tunnelState === null) throw new Error("fixture");
+      return { install: "ready", managedInstall: "installed", managedControl: true, chatLogin: "off", delegation: "off", checkedAt: new Date().toISOString(), ...globalThis.tunnelState };
+    });
+    ipcMain.removeHandler("akra:tunnel-control");
+    ipcMain.handle("akra:tunnel-control", (_event, request) => {
+      if (request.operation === "start") globalThis.tunnelState = { connection: "offline", reason: "runtime_unready" };
+      return { status: "ok", configured: true };
+    });
+  });
+  await clickTool(page, "tunnel-toggle");
+  const verdict = (text) => monitor.getByRole("status").filter({ hasText: text });
+  await verdict("Tunnel 이 꺼져 있습니다. 아래에서 시작하세요.").waitFor();
+  await start.click();
+  await verdict("Tunnel 이 아직 준비되지 않았습니다.").waitFor();
+  await app.evaluate(() => { globalThis.tunnelState = { connection: "connected", pollAgeSeconds: 4 }; });
+  await verdict("연결되어 있습니다.").waitFor({ timeout: 10_000 });
+  await app.evaluate(() => { globalThis.tunnelHeld = new Promise((resolve) => { globalThis.tunnelRelease = resolve; }); });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await monitor.locator("button:disabled", { hasText: "연결 상태 새로 고침" }).waitFor();
+  assert.equal(await verdict("연결되어 있습니다.").count(), 1, "reading again keeps the last state");
+  await app.evaluate(() => { globalThis.tunnelState = null; globalThis.tunnelRelease(); globalThis.tunnelHeld = undefined; });
+  await monitor.getByRole("alert").filter({ hasText: "지금 상태를 읽지 못했습니다." }).waitFor();
+  assert.equal(await verdict("연결되어 있습니다.").count(), 0, "a failed read does not show the old state as the present one");
+  await app.evaluate(() => { globalThis.tunnelState = { connection: "offline", reason: "runtime_stopped" }; });
+  await clickTool(page, "tunnel-toggle");
+  console.log("PASS the Tunnel panel says its conclusion, follows a start, and keeps the state while it reads");
 
   // Replace the login handler in this Electron test process before reloading the renderer.
   // This uses the real renderer and sandboxed preload bridge without creating a ChatGPT view.
@@ -242,8 +278,8 @@ try {
   console.log("PASS the delegation panel attaches again after a refused attach");
 
   await clickTool(page, "tunnel-toggle");
-  await monitor.getByText("로그인 필요", { exact: true }).waitFor();
-  await monitor.getByRole("button", { name: "위임에서 계정 확인" }).click();
+  await verdict("ChatGPT 에 로그인해야 합니다.").waitFor();
+  await monitor.getByRole("button", { name: "위임 열기" }).click();
   const detail = panel.getByTestId("delegation-detail");
   const input = panel.getByLabel("위임 지시");
   const submit = panel.getByRole("button", { name: "텍스트 위임" });

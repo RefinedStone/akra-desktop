@@ -1,14 +1,14 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createTunnelRefresh } from "./tunnelRefresh";
+import { connectionVerdict, delegationVerdict, type Verdict } from "./tunnelVerdict";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
 import { openSettings } from "../session/uiStore";
-import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
 import type { TunnelControlRequest, TunnelImageJob, TunnelMonitorBridge, TunnelObservation } from "../../shared/tunnelMonitor";
 
 const installs = { ready: "설치됨", missing: "설치 파일 없음", invalid: "설치 확인 필요" };
-const connections = { connected: "연결됨", offline: "오프라인", unknown: "미확인" };
-const reasons = { config_missing: "설정 없음", config_invalid: "설정 파일 오류", runtime_stopped: "런타임 꺼짐", runtime_unready: "런타임 준비 안 됨", stale: "poll 지연", failed: "확인 실패" };
-const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 사용 중", waiting: "대기", off: "꺼짐", unknown: "확인 실패" };
+const connections = { connected: "연결됨", offline: "연결 안 됨", unknown: "미확인" };
+const reasons = { config_missing: "설정 없음", config_invalid: "설정 파일 오류", runtime_stopped: "꺼짐", runtime_unready: "준비 안 됨", stale: "연락 끊김", failed: "확인 실패" };
+const delegations = { this_app: "이 앱이 실행 중", other_app: "다른 앱이 실행 중", waiting: "대기", off: "꺼짐", unknown: "확인 실패" };
 const logins = { ready: "로그인됨", login_required: "로그인 필요", challenge: "확인 필요", unknown: "미확인", off: "위임 꺼짐" };
 const imageStates: Record<string, string> = {
   queued: "대기", starting: "시작 중", attaching: "첨부 중", attached: "첨부 완료",
@@ -17,8 +17,15 @@ const imageStates: Record<string, string> = {
 };
 
 function evidence({ connection, reason, pollAgeSeconds }: TunnelObservation) {
-  if (connection === "connected") return pollAgeSeconds === undefined ? "" : `마지막 poll ${pollAgeSeconds}초 전`;
+  if (connection === "connected") return pollAgeSeconds === undefined ? "" : `마지막 연락 ${pollAgeSeconds}초 전`;
   return reasons[reason ?? "failed"];
+}
+
+/** 시작한 뒤 이어질 때까지 다시 확인하는 간격과 가장 긴 시간이다. */
+const START_POLL_MS = 3_000, START_WAIT_MS = 60_000;
+
+function VerdictLine({ warn, text, next }: Verdict) {
+  return <p role="status" className={warn ? "warning" : undefined}><strong>{text}</strong>{next && <> {next}</>}</p>;
 }
 
 function Preview({ bridge, job }: { bridge: TunnelMonitorBridge; job: TunnelImageJob }) {
@@ -43,7 +50,6 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
   useEffect(() => {
     let current = true;
     setFailed(false);
-    setList(null);
     bridge.images().then(value => { if (current) setList(value); }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [bridge, revision]);
@@ -57,7 +63,7 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
         {!list.jobs.length && <p>표시할 이미지 작업이 없습니다.</p>}
         <ul>{list.jobs.map(job => <li className="work-item" key={job.id}>
           <strong>{job.requestId}</strong> · {imageStates[job.state] ?? "미확인"}
-          <div className="work-meta muted"><code>{job.id}</code> · {new Date(job.updatedAt).toLocaleString()}</div>
+          <div className="work-meta muted" title={job.id}>{new Date(job.updatedAt).toLocaleString()}</div>
           {job.hasPreview && <button type="button" aria-expanded={selected === job.id}
             onClick={() => select(selected === job.id ? null : job.id)}>{selected === job.id ? "미리보기 닫기" : "결과 미리보기"}</button>}
           {selected === job.id && job.hasPreview && <Preview bridge={bridge} job={job} />}
@@ -66,7 +72,7 @@ function ImageJobs({ bridge }: { bridge: TunnelMonitorBridge }) {
   </section>;
 }
 
-function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorBridge; connected: boolean; refresh: () => void }) {
+function TunnelControls({ bridge, connected, refresh, onStarted }: { bridge: TunnelMonitorBridge; connected: boolean; refresh: () => void; onStarted: () => void }) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -78,9 +84,11 @@ function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorB
       const result = await bridge.control(request);
       if (result.status === "ok") {
         if (request.operation === "configure") setConfigured(true);
+        if (request.operation === "start") onStarted();
         if (request.operation === "configuration") setConfigured(result.configured === true);
       } else {
-        setFeedback(result.status === "busy" ? "다른 Tunnel 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요." : "Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
+        setFeedback(result.status === "busy" ? "다른 Tunnel 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요."
+          : result.status === "external" ? "Akra 가 켜지 않은 Tunnel 입니다. 켠 앱에서 관리하세요." : "Tunnel 관리 작업에 실패했습니다. 다시 시도하세요.");
       }
       return result.status;
     } catch {
@@ -112,7 +120,7 @@ function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorB
     if (status !== "busy") form.reset();
   }
 
-  return <section className="work-section" aria-label="Desktop Tunnel 관리">
+  return <div>
     {configured === null && (feedback ? <button type="button" disabled={busy}
       onClick={() => void run({ operation: "configuration" })}>설정 상태 다시 확인</button> : <p role="status">Tunnel 설정 확인 중…</p>)}
     {configured === false && <form className="work-form" onSubmit={save}>
@@ -120,34 +128,36 @@ function TunnelControls({ bridge, connected, refresh }: { bridge: TunnelMonitorB
       <label>Runtime API 키<input name="runtimeApiKey" type="password" required maxLength={4096} autoComplete="off" disabled={busy} /></label>
       <button type="submit" disabled={busy}>Tunnel 설정 저장</button>
     </form>}
-    {configured && <>
+    {configured && <div className="work-actions">
       <button type="button" disabled={busy || connected} onClick={() => void run({ operation: "start" })}>Tunnel 시작</button>
       <button type="button" disabled={busy} onClick={() => void run({ operation: "stop" })}>Tunnel 중지</button>
-    </>}
+    </div>}
     {busy && <p role="status">Tunnel 작업 중…</p>}
     {feedback && <p role="alert">{feedback}</p>}
-  </section>;
+  </div>;
 }
 
 export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string>; delegationSettings?: DelegatedChatSettingsState | null }) {
   const [observation, setObservation] = useState<TunnelObservation | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
   const [installation, setInstallation] = useState<"idle" | "working" | "failed">("idle");
   const [imagesOpen, setImagesOpen] = useState(false);
-  const [account, setAccount] = useState("미확인");
+  const [account, setAccount] = useState<string | null>(null);
   const [toolHosts, setToolHosts] = useState<Awaited<ReturnType<TunnelMonitorBridge["toolHosts"]>> | null>(null);
   const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let current = true;
     bridge.toolHosts().then(value => { if (current) setToolHosts(value); }, () => { if (current) setToolHosts({ status: "invalid", version: null, defaultToolHost: null, hosts: [] }); });
     const reader = createTunnelRefresh(bridge, readAccount, state => {
-      setPhase(state.phase);
-      if (state.phase === "ready") {
-        setObservation(state.observation);
-        setAccount(state.account);
-      } else {
-        setAccount("미확인");
-      }
+      // 창으로 돌아올 때마다 다시 읽는다. 새 답이 올 때까지 앞의 값을 둔다.
+      setLoading(state.phase === "loading");
+      if (state.phase === "failed") setFailed(true);
+      if (state.phase !== "ready") return;
+      setFailed(false);
+      setObservation(state.observation);
+      setAccount(state.account);
     });
     refreshRef.current = reader.refresh;
     window.addEventListener("focus", reader.refresh);
@@ -169,48 +179,69 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
       setInstallation("failed");
     }
   }
-  const loading = phase === "loading";
+  /** 마지막으로 읽은 상태이다. 읽지 못했으면 옛 값을 지금의 것으로 보이지 않는다. */
+  const seen = failed ? null : observation;
+  const connected = seen?.connection === "connected";
+  useEffect(() => {
+    if (startedAt === null || connected) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() - startedAt > START_WAIT_MS) setStartedAt(null);
+      else refreshRef.current?.();
+    }, START_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [startedAt, connected]);
   return <section className="work-panel" aria-label="Tunnel 연결 상태">
     <div className="work-header"><strong>Tunnel 연결 상태</strong>
       <button type="button" disabled={loading} onClick={() => refreshRef.current?.()}>연결 상태 새로 고침</button></div>
-    <div className="work-scroll"><section className="work-section">
-      {phase === "loading" && <p role="status">상태 확인 중…</p>}
-      {phase === "failed" && <p role="alert">현재 상태를 읽을 수 없습니다. Tunnel Launcher에서 연결을 확인하세요.</p>}
-      {observation && <p className="muted">마지막 조회 · {new Date(observation.checkedAt).toLocaleString()}</p>}
-      <dl className="task-result-facts">
-        <dt>Tunnel 설치</dt><dd>{phase === "ready" && observation ? installs[observation.install] : "미확인"}
-          {phase === "ready" && observation?.managedInstall === "installed" && <div className="work-meta muted">Desktop에서 설치</div>}</dd>
-        <dt>컨트롤 플레인 연결</dt><dd>{phase === "ready" && observation ? connections[observation.connection] : "미확인"}
-          {phase === "ready" && observation && <div className="work-meta muted">{evidence(observation)}</div>}</dd>
-        <dt>ChatGPT 로그인</dt><dd>{phase === "ready" && observation ? logins[observation.chatLogin] : "미확인"}</dd>
-        <dt>Codex 계정 일치</dt><dd>{readAccount ? account : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
-        <dt>ChatGPT 위임</dt><dd>{delegationSettings ? delegatedChatSettingsText(delegationSettings) : openDelegation ? "활성화됨" : "이 환경에서 꺼짐"}</dd>
-        <dt>위임 실행기</dt><dd>{phase === "ready" && observation ? delegations[observation.delegation] : "미확인"}</dd>
-      </dl>
-      {phase === "ready" && observation?.managedInstall === "available" && <button type="button" disabled={installation === "working"}
-        onClick={() => void installTunnel()}>Tunnel 설치</button>}
-      {installation === "working" && <p role="status">Tunnel 설치본을 읽고 검증하는 중…</p>}
-      {installation === "failed" && <p role="alert">Tunnel 설치에 실패했습니다. 다시 시도하세요.</p>}
-      {phase === "ready" && observation?.managedInstall === "invalid" && <p role="alert">Desktop의 Tunnel 설치본을 확인할 수 없습니다.</p>}
-      {observation?.managedControl && <TunnelControls bridge={bridge} connected={observation.connection === "connected"}
-        refresh={() => refreshRef.current?.()} />}
-      {phase === "ready" && observation?.connection !== "connected" && !observation?.managedControl && <p className="muted">Tunnel Launcher에서 상태를 확인한 뒤 다시 조회하세요.</p>}
+    <div className="work-scroll">
+      <section className="work-section" aria-label="이 PC 의 도구 연결">
+        <h3>이 PC 의 도구 연결</h3>
+        {seen ? <VerdictLine {...connectionVerdict(seen)} />
+          : failed ? <p role="alert">지금 상태를 읽지 못했습니다. Tunnel Launcher 에서 연결을 확인하세요.</p> : <p role="status">상태 확인 중…</p>}
+        {seen?.managedInstall === "available" && <button type="button" disabled={installation === "working"}
+          onClick={() => void installTunnel()}>Tunnel 설치</button>}
+        {installation === "working" && <p role="status">Tunnel 설치본을 읽고 검증하는 중…</p>}
+        {installation === "failed" && <p role="alert">Tunnel 설치에 실패했습니다. 다시 시도하세요.</p>}
+        {seen?.managedInstall === "invalid" && <p role="alert">Desktop의 Tunnel 설치본을 확인할 수 없습니다.</p>}
+        {observation?.managedControl && <TunnelControls bridge={bridge} connected={connected}
+          refresh={() => refreshRef.current?.()} onStarted={() => setStartedAt(Date.now())} />}
+      </section>
+      <section className="work-section" aria-label="ChatGPT 에 일 맡기기">
+        <h3>ChatGPT 에 일 맡기기</h3>
+        <VerdictLine {...delegationVerdict(delegationSettings, openDelegation !== undefined, seen, account)} />
+        <div className="work-actions">
+          {openDelegation && <button type="button" onClick={openDelegation}>위임 열기</button>}
+          <button type="button" onClick={() => openSettings("connect")}>ChatGPT 위임 설정</button>
+        </div>
+      </section>
+      <details className="work-section" data-testid="tunnel-facts">
+        <summary>자세한 상태</summary>
+        <dl className="task-result-facts">
+          <dt>Tunnel 설치</dt><dd>{seen ? installs[seen.install] : "미확인"}
+            {seen?.managedInstall === "installed" && <div className="work-meta muted">Desktop에서 설치</div>}</dd>
+          <dt>서버 연결</dt><dd>{seen ? connections[seen.connection] : "미확인"}
+            {seen && <div className="work-meta muted">{evidence(seen)}</div>}</dd>
+          <dt>ChatGPT 로그인</dt><dd>{seen ? logins[seen.chatLogin] : "미확인"}</dd>
+          <dt>Codex 계정 일치</dt><dd>{readAccount ? (seen && account) || "미확인" : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
+          <dt>위임 실행기</dt><dd>{seen ? delegations[seen.delegation] : "미확인"}</dd>
+          <dt>확인한 시각</dt><dd>{observation ? new Date(observation.checkedAt).toLocaleString() : "없음"}</dd>
+        </dl>
+      </details>
       <section className="work-section" aria-label="ChatGPT 도구 실행 위치">
         <h3>ChatGPT 도구 실행 위치</h3>
-        {!toolHosts ? <p role="status">도구 host 설정 읽는 중…</p>
-          : toolHosts.status === "missing" ? <p className="muted">tools.json이 없습니다. Gateway가 ChatGPT 계정에 연결된 Tunnel connector를 원격 host로 찾아 새 대화의 선택지에 보입니다.</p>
-          : toolHosts.status === "invalid" ? <p className="warning" role="status">도구 host 설정을 읽을 수 없습니다. Gateway의 tools.json을 확인하세요. 안전을 위해 목록을 표시하지 않습니다.</p>
-          : toolHosts.hosts.length === 0 ? <p className="muted">등록된 도구 host가 없습니다. 새 대화는 도구 없이 시작합니다.</p>
+        {!toolHosts ? <p role="status">읽는 중…</p>
+          : toolHosts.status === "missing" ? <p className="muted">따로 정한 위치가 없습니다. ChatGPT 계정에 연결한 Tunnel 을 찾아서 새 대화의 선택지에 보입니다.</p>
+          : toolHosts.status === "invalid" ? <p className="warning" role="status">설정 파일(tools.json)을 읽지 못했습니다. 파일을 고칠 때까지 목록을 보이지 않습니다.</p>
+          : toolHosts.hosts.length === 0 ? <p className="muted">등록한 위치가 없습니다. 새 대화는 도구 없이 시작합니다.</p>
           : <ul>{toolHosts.hosts.map(host => <li className="work-item" key={host.id}>
               <strong>{host.label}</strong>{host.id === toolHosts.defaultToolHost && <span className="muted"> · 기본값</span>}
-              <div className="work-meta muted">{host.name} · {host.location === "local" ? "이 PC" : "원격"}</div>
-              <div>{host.location === "local" ? (phase === "ready" && observation ? installs[observation.install] + " · " + connections[observation.connection] : "이 PC 상태 미확인") : "원격 · 확인 안 함"}</div>
+              <div className="work-meta muted">{host.name} · {host.location === "remote" ? "원격" : seen ? `이 PC · ${connections[seen.connection]}` : "이 PC"}</div>
             </li>)}</ul>}
       </section>
-      {openDelegation && <button type="button" onClick={openDelegation}>위임에서 계정 확인</button>}
-      <button type="button" onClick={() => openSettings("connect")}>ChatGPT 위임 설정</button>
-    </section><section className="work-section">
-      <button type="button" aria-expanded={imagesOpen} onClick={() => setImagesOpen(!imagesOpen)}>{imagesOpen ? "이미지 작업 닫기" : "이미지 작업 보기"}</button>
-    </section>{imagesOpen && <ImageJobs bridge={bridge} />}</div>
+      <section className="work-section">
+        <button type="button" aria-expanded={imagesOpen} onClick={() => setImagesOpen(!imagesOpen)}>{imagesOpen ? "이미지 작업 닫기" : "이미지 작업 보기"}</button>
+      </section>
+      {imagesOpen && <ImageJobs bridge={bridge} />}
+    </div>
   </section>;
 }
