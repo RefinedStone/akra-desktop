@@ -40,9 +40,15 @@ it("reads the list again when a new conversation starts and when a turn ends, an
   expect(await say(["known", "idle", 4], ["new", "idle", 5])).toEqual([{ known: "open", new: "open" }, 3]);
   // 목록에 끝내 나오지 않는 대화를 5초마다 찾지 않는다.
   expect(await say(["known", "idle", 4], ["new", "idle", 5])).toEqual([{ known: "open", new: "open" }, 3]);
+  // 세션 파일을 쓰는 동안 한 번 빠져도 일하고 있다. 두 번 이어서 빠지면 닫은 것이다.
+  await say(["known", "busy", 6]);
+  expect((await say())[0]).toEqual({ known: "running" });
+  expect((await say())[0]).toEqual({});
   // 한 번 읽지 못한 사이에 끝난 턴이다.
   await say(["known", "busy", 6]);
   const reloads = reloadThreads.mock.calls.length;
+  await fail();
+  expect(useDesktopStore.getState().terminals).toMatchObject({ known: "running" });
   await fail();
   expect(useDesktopStore.getState().terminals).toBeNull();
   expect(await say(["known", "idle", 7])).toEqual([{ known: "open" }, reloads + 1]);
@@ -75,6 +81,44 @@ it("waits for the person when only a background command is left for a quarter of
   expect(tell).toHaveBeenCalledTimes(1);
   stop();
   useDesktopStore.setState({ unreadThreadIds: [], receiptUnreadIds: [] });
+});
+
+it("tells an answer with a running command after a restart, but not one that the person saw here", async () => {
+  const minute = 60_000, stored = new Map<string, string>([["akra.desktop.terminals-seen", "{}"]]);
+  vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+  useDesktopStore.setState({ terminals: {}, folders: [], unreadThreadIds: [], receiptUnreadIds: [], openThreadId: null });
+  const answered = Date.now() + 2 * minute;
+  const at = (threadId: string, status: string) => ({ threadId, status, statusAtMs: status === "busy" ? answered - 2 * minute : answered, promptedAtMs: answered - 2 * minute, recordedAtMs: status === "busy" ? answered - minute : answered });
+  let status = "busy";
+  const tell = vi.fn();
+  const start = () => watchClaudeTerminals(useDesktopStore, () => ({ readLoaded: async () => ({ akraTerminals: ["left", "seen"].map((id) => at(id, status)) }), readNewTurns: async () => undefined, reloadThreads: async () => undefined }), tell);
+  const unread = () => useDesktopStore.getState().unreadThreadIds;
+  let stop = start();
+  await vi.advanceTimersByTimeAsync(2 * minute);
+  status = "shell";
+  // 답이 온 뒤에 하나만 열어 보고 앱을 끈다.
+  useDesktopStore.setState({ openThreadId: "seen" });
+  await vi.advanceTimersByTimeAsync(minute);
+  useDesktopStore.setState({ openThreadId: null });
+  await vi.advanceTimersByTimeAsync(minute);
+  stop();
+  const closed = new Map(stored);
+  // 15분이 되기 전에 다시 켰다.
+  stop = start();
+  await vi.advanceTimersByTimeAsync(20 * minute);
+  expect([tell.mock.calls, unread()]).toEqual([[["left", "finished"]], ["left"]]);
+  stop();
+  // 15분이 지난 뒤에 켰다. 그 답을 읽은 뒤에는 다시 켜도 말하지 않는다.
+  tell.mockClear();
+  closed.forEach((value, key) => stored.set(key, value));
+  for (const expected of [["left"], []]) {
+    useDesktopStore.setState({ terminals: {}, unreadThreadIds: [], receiptUnreadIds: [] });
+    stop = start();
+    await vi.advanceTimersByTimeAsync(3 * minute);
+    expect([tell.mock.calls, unread()]).toEqual([[], expected]);
+    stop();
+  }
+  vi.unstubAllGlobals();
 });
 
 it("drops an answer that comes after the stop", async () => {
