@@ -56,6 +56,7 @@ import { isCodexLoginUrl } from "../../shared/providerLinks";
 import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
+import { configProblem, useConfigProblem } from "./configProblem";
 import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
@@ -429,6 +430,8 @@ export class DesktopSession {
         this.providerVersionScope = "";
         this.store.setConnection(state);
         this.connected = state.phase === "connected";
+        // 새 접속은 남은 문제를 다시 알린다.
+        if (!this.readOnly) useConfigProblem.setState({ problem: null });
         this.auxiliaryCapabilities = undefined;
         this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
@@ -1486,6 +1489,24 @@ export class DesktopSession {
     if (before === "out" && useCodexLogin.getState().state === "in") void this.readAccountLimits();
   }
 
+  private configChecks = 0;
+
+  /**
+   * 설정 파일을 지금 다시 읽게 한다. 이번에 문제가 없어졌으면 true, 묻지 못했으면 null 이다. `experimentalFeature/list` 는 요청마다
+   * 파일을 읽고 오류의 파일과 줄을 준다. `config/read` 는 줄을 주지 않는다.
+   */
+  async checkConfig(): Promise<boolean | null> {
+    const check = ++this.configChecks;
+    const found = await this.client.request("experimentalFeature/list", { limit: 1 })
+      .then(() => null, (error: unknown) => error instanceof JsonRpcError ? configProblem(error.message) : undefined);
+    // 더 새로 확인한 것이 있으면 이 답은 옛 파일의 것이다.
+    if (check !== this.configChecks) return false;
+    if (found === undefined) return null;
+    const repaired = found === null && useConfigProblem.getState().problem !== null;
+    useConfigProblem.setState({ problem: found });
+    return repaired;
+  }
+
   /** 공식 ChatGPT 로그인을 시작하고 브라우저로 열 주소를 준다. 실패하면 까닭을 상태에 적고 null 이다. 사람이 누를 때만 부른다. */
   async startCodexLogin(): Promise<string | null> {
     try {
@@ -1951,6 +1972,11 @@ export class DesktopSession {
     }
     if (!this.readOnly && applyLoginNotification(method, params)) {
       void this.readCodexLogin();
+      return;
+    }
+    if (!this.readOnly && method === "configWarning") {
+      // app-server 는 켤 때 본 문제를 접속마다 알린다. 그 뒤에 고쳤을 수 있으므로 알림의 내용이 아니라 지금의 파일을 본다.
+      void this.checkConfig();
       return;
     }
     // MCP hub 쓰기 승인은 이 기기의 Gateway(local 접속)만 보낸다 (#2830).
