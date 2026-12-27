@@ -19,6 +19,6 @@ export async function pickFile(page, row, item) {
 /** 찾기와 줄 범위의 줄을 보인다. 이미 보이면 그대로 둔다. */
 export async function openDiffTools(page, row) {
   await row.getByTestId("snapshot-diff").waitFor();
-  if (!await row.getByLabel("선택 면").isVisible()) await pickFile(page, row, "git-diff-tools");
-  await row.getByLabel("선택 면").waitFor();
+  if (!await row.getByLabel("고를 쪽").isVisible()) await pickFile(page, row, "git-diff-tools");
+  await row.getByLabel("고를 쪽").waitFor();
 }

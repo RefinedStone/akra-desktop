@@ -87,9 +87,9 @@ async function addNote(page, note, first = true) {
     const file = page.getByTestId("git-file").filter({ has: page.locator('summary > code[title="review.txt"]') });
     await file.locator("summary").first().click();
     await openDiffTools(page, file);
-    await file.getByLabel("선택 시작 행").fill("2");
-    await file.getByLabel("선택 끝 행").fill("2");
-    await file.getByRole("button", { name: "원문 범위 보기" }).click();
+    await file.getByLabel("고를 첫 줄").fill("2");
+    await file.getByLabel("고를 끝 줄").fill("2");
+    await file.getByRole("button", { name: "이 줄 보기" }).click();
   }
   await page.getByTestId("git-file").getByRole("button", { name: "AI에게 피드백" }).click();
   await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill(note);

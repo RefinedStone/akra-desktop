@@ -370,7 +370,7 @@ try {
   // 고른 줄과 답변의 글은 Claude 대화의 초안에 들어간다. 보내지 않는다.
   await tree.locator('[data-additions] [data-column-number="1"]').click();
   await tree.getByTestId("diff-quote").click();
-  const quoted = "a.txt 1–1번째 줄 (변경 후):\n```diff\n+two\n```\n\n";
+  const quoted = "a.txt 1번째 줄 (변경 후):\n```diff\n+two\n```\n\n";
   // 포커스는 다음 프레임에 온다. 그 전에 글을 고르면 고른 것이 풀린다.
   const inputFocused = () => page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
   await inputFocused();

@@ -83,16 +83,16 @@ try {
   // 한 부분을 스테이지해도 파일과 남은 부분이 그대로 있다. 이어서 고를 수 있게 다음 부분의 단추로 간다.
   const diff = entry.getByTestId("snapshot-diff");
   await openDiffTools(page, entry);
-  await entry.getByLabel("선택 시작 행").fill("16");
-  await entry.getByLabel("선택 끝 행").fill("16");
-  await entry.getByRole("button", { name: "원문 범위 보기" }).click();
+  await entry.getByLabel("고를 첫 줄").fill("16");
+  await entry.getByLabel("고를 끝 줄").fill("16");
+  await entry.getByRole("button", { name: "이 줄 보기" }).click();
   await entry.getByTestId("snapshot-context").waitFor();
   await diff.evaluate((element) => { element.dataset.kept = "1"; });
   await page.getByTestId("git-hunk-stage").first().click();
   await page.getByText("스테이지 전 변경 · 1개", { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.dataset.testid === "git-hunk-stage");
   assert.equal(await diff.getAttribute("data-kept"), "1", "the same content keeps its place");
-  assert.equal(await entry.getByLabel("선택 시작 행").inputValue(), "16");
+  assert.equal(await entry.getByLabel("고를 첫 줄").inputValue(), "16");
   await entry.getByTestId("snapshot-context").waitFor();
   const staged = await git("diff", "--cached");
   assert.ok(staged.includes("+already staged"));

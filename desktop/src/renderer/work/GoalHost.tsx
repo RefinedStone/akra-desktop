@@ -78,7 +78,7 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
   const valid = /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
     && Number.isSafeInteger(Number(number)) && Number(number) > 0 && merge !== "" && review !== merge;
   async function connect() {
-    if (!valid || !await askConfirm(repo + "#" + number + " → " + base + "\n" + head + "\n머지 조건 · " + criteria[Number(merge)]
+    if (!valid || !await askConfirm(repo + "#" + number + " → " + base + "\n" + head + "\n병합 조건 · " + criteria[Number(merge)]
       + (review !== "" ? "\n독립 승인 조건 · " + criteria[Number(review)] : "")
       + "\n이 단계의 추가 전송을 중단하고 GitHub에서 확인합니다. 조건을 모두 충족하면 단계를 완료합니다.", "연결")) return;
     void send({ action: "linkPr", id: goal.id, revision: goal.revision, confirmed: true,
@@ -88,7 +88,7 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
   return <div className="goal-host">
     {previous && <div>
       <strong>{previous.taskId} · {previous.link.repository}#{previous.link.number} → {previous.link.base}</strong>
-      {receipt && <p>머지 확인 · {receipt.mergeCommit.slice(0, 12)} · {receipt.mergedBy} · {new Date(receipt.mergedAt).toLocaleString()}
+      {receipt && <p>병합 확인 · {receipt.mergeCommit.slice(0, 12)} · {receipt.mergedBy} · {new Date(receipt.mergedAt).toLocaleString()}
         {previous.link.reviewIndex != null && " · 독립 승인 " + (receipt.reviewer ?? "미확인")}</p>}
       {current && goal.phase === "blocked" && <small>추가 전송 중단 · 다음 조회 {new Date(current.nextCheckAt).toLocaleTimeString()}</small>}
     </div>}
@@ -99,7 +99,7 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
         <label>PR 번호 <input type="number" min={1} value={number} onChange={e => setNumber(e.target.value)} /></label>
         <label>대상 브랜치 <input value={base} onChange={e => setBase(e.target.value)} /></label>
         <label>검토한 head SHA <input value={head} maxLength={40} onChange={e => setHead(e.target.value)} /></label>
-        <label>머지 조건 <select value={merge} onChange={e => setMerge(e.target.value)}>
+        <label>병합 조건 <select value={merge} onChange={e => setMerge(e.target.value)}>
           <option value="">선택하세요</option>
           {choices.filter(x => !x.text.startsWith("pr-review:")).map(x => <option key={x.i} value={x.i}>{x.text}</option>)}
         </select></label>

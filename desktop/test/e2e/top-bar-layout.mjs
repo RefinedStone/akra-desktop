@@ -59,13 +59,13 @@ try {
   const view = file.getByTestId("snapshot-diff");
   await view.locator("[data-deletions]").waitFor();
   await openDiffTools(page, file);
-  await view.getByLabel("\uC120\uD0DD \uBA74").selectOption("old");
-  await view.getByLabel("\uC120\uD0DD \uC2DC\uC791 \uD589").fill("5");
-  await view.getByLabel("\uC120\uD0DD \uB05D \uD589").fill("6");
-  await view.getByRole("button", { name: "\uC6D0\uBB38 \uBC94\uC704 \uBCF4\uAE30" }).press("Enter");
+  await view.getByLabel("고를 쪽").selectOption("old");
+  await view.getByLabel("고를 첫 줄").fill("5");
+  await view.getByLabel("고를 끝 줄").fill("6");
+  await view.getByRole("button", { name: "이 줄 보기" }).press("Enter");
   const context = view.getByTestId("snapshot-context");
   await context.locator('[data-context-line="6"][data-selected="true"]').waitFor();
-  const identity = await context.locator(".muted").textContent();
+  const identity = await context.getAttribute("data-snapshot");
   const header = page.getByTestId("gateway-info");
   const more = page.getByTestId("tools-more");
   const menu = page.getByRole("dialog", { name: "도구", exact: true });
@@ -125,8 +125,8 @@ try {
       assert.equal(await buttons.nth(index).evaluate(button => button === document.activeElement), true, `${name}: focus order at ${labels[index]}`);
       if (index + 1 < labels.length) await page.keyboard.press("Tab");
     }
-    assert.equal(await context.locator(".muted").textContent(), identity);
-    assert.equal(await view.getByLabel("\uC120\uD0DD \uBA74").inputValue(), "old");
+    assert.equal(await context.getAttribute("data-snapshot"), identity);
+    assert.equal(await view.getByLabel("고를 쪽").inputValue(), "old");
     assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     // 폼은 고른 줄 밑에 있다. 패널이 줄지 않는다.

@@ -87,7 +87,7 @@ try {
   await history.getByRole("button", { name: "코드 접기" }).click();
   await history.getByRole("button", { name: open }).click();
   await fresh.getByText("의견을 보낸 뒤에 이 파일이 바뀌었습니다.").waitFor({ timeout: 5_000 });
-  await fresh.getByTestId("snapshot-diff").getByRole("button", { name: "원문 범위 보기" }).click();
+  await fresh.getByTestId("snapshot-diff").getByRole("button", { name: "이 줄 보기" }).click();
   await fresh.getByTestId("snapshot-context").getByText(current.trimEnd(), { exact: true }).waitFor();
   const preserved = await page.evaluate(async ({ cwd, scoped }) => ({
     receipt: localStorage.getItem(scoped.key),
@@ -118,7 +118,7 @@ try {
   await summary.filter({ hasText: "확인할 것 2개" }).waitFor();
   await review.filter({ hasText: "다시 부탁함" }).waitFor();
   await history.getByRole("button", { name: open }).click();
-  await fresh.getByRole("button", { name: "원문 범위 보기" }).click();
+  await fresh.getByRole("button", { name: "이 줄 보기" }).click();
   await fresh.getByRole("button", { name: "AI에게 피드백" }).click();
   await fresh.getByLabel("AI에게 보낼 의견", { exact: true }).fill("follow-up note");
   // 지시를 쓰다가 다른 화면에 다녀와도 쓰던 글이 남는다.

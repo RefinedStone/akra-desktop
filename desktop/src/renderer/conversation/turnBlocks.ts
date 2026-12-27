@@ -6,7 +6,7 @@ import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
 import { viewFromItem } from "./agentView";
 import { commandScript, commandTitle, foundNothing } from "./commandText";
-import { parseFileMessage } from "./fileAttachment";
+import { lineSpan, parseFileMessage } from "./fileAttachment";
 import { heartbeatRequest, withoutHeartbeat } from "./heartbeat";
 import { viewingLabel } from "./viewingLabel";
 
@@ -103,7 +103,7 @@ function fileMessageAttachments(text: string): UserAttachment[] {
   const message = parseFileMessage(text);
   if (!message) return [];
   const files = message.quotedContext.map(({ filePath, startLine, endLine, feedback }): UserAttachment => ({
-    label: `${fileName(filePath)}:${startLine === endLine ? startLine : `${startLine}–${endLine}`}`,
+    label: `${fileName(filePath)}:${lineSpan(startLine, endLine)}`,
     detail: filePath,
     ...(feedback.trim() && { note: feedback }),
   }));

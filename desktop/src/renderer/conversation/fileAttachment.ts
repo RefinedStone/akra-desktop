@@ -17,6 +17,11 @@ export type FileAttachment = Readonly<Selection & {
   currentLedger?: ManifestLedger;
 }>;
 
+/** "3" 이나 "3–8" 이다. */
+export function lineSpan(start: number, end: number): string {
+  return start === end ? String(start) : `${start}–${end}`;
+}
+
 export function targetKey(target: DraftTarget): string {
   return JSON.stringify(["file-draft-v1", target.hostId, target.worktree, target.threadId]);
 }

@@ -49,10 +49,10 @@ function DiffLines({ lines, wrap = false }: { lines: DiffLine[]; wrap?: boolean 
       ))}
       {lines.length > INITIAL_LINE_LIMIT && <div className="review-toolbar">
         <button type="button" className="diff-more" disabled={offset === 0}
-          onClick={() => setOffset((value) => Math.max(0, value - INITIAL_LINE_LIMIT))}>이전 표시 구간</button>
-        <span>{offset + 1}–{offset + shown.length}/{lines.length} 표시 행 · 문법 색 생략</span>
+          onClick={() => setOffset((value) => Math.max(0, value - INITIAL_LINE_LIMIT))}>앞의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
+        <span>{offset + 1}–{offset + shown.length}/{lines.length}번째 줄 · 문법 색 없음</span>
         <button type="button" className="diff-more" disabled={offset + shown.length >= lines.length}
-          onClick={() => setOffset((value) => value + INITIAL_LINE_LIMIT)}>다음 표시 구간</button>
+          onClick={() => setOffset((value) => value + INITIAL_LINE_LIMIT)}>뒤의 {INITIAL_LINE_LIMIT.toLocaleString()}줄</button>
       </div>}
     </div>
   );
@@ -83,7 +83,7 @@ export function selectablePatch(file: DiffFile): string | null {
 export function DiffBody({ file, interaction, notes = [] }: { file: DiffFile; interaction?: DiffInteraction; notes?: readonly DiffLineNote[] }) {
   const plain = <>
     {notes.map(({ side, line, node }) => <Fragment key={`${side}:${line}`}>{node}</Fragment>)}
-    {interaction && <p role="status">이 표시에서는 행을 직접 선택할 수 없습니다. 면과 행 번호를 사용하십시오.</p>}
+    {interaction && <p role="status">여기서는 줄을 눌러서 고를 수 없습니다. 줄 번호를 적어서 고르세요.</p>}
     <DiffLines key={file.path} lines={file.lines} wrap={interaction?.wrap} />
   </>;
   const patch = selectablePatch(file);

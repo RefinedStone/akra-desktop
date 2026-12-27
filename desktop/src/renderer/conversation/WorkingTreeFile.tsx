@@ -74,7 +74,7 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
         {diff && <MenuItem on={diff.tools} icon="search" testId="git-diff-tools" onClick={pick(diff.onTools)}>찾기와 줄 범위</MenuItem>}
         {!conflict && !file.directory && action("discard")}
         {diff?.snapshot && <p className="muted" data-testid="git-diff-snapshot">
-          {SOURCE_LABELS[diff.snapshot.source]} · {diff.snapshot.headOid?.slice(0, 8) ?? "첫 커밋 전"} · snapshot {diff.snapshot.snapshotId.slice(0, 12)}
+          {SOURCE_LABELS[diff.snapshot.source]} · {diff.snapshot.headOid?.slice(0, 8) ?? "첫 커밋 전"}
         </p>}
       </>;
     }}</PopMenu>
@@ -85,7 +85,7 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
 function partialNote({ contentStatus, contents }: GitDiffSnapshot): string | null {
   if (contentStatus === "truncated") return "부분 표시";
   if (contentStatus !== "patch_only") return null;
-  return contents ? "patch 먼저 표시 · 원문 범위 조회" : "변경 문맥만 제공";
+  return contents ? null : "바뀐 줄과 그 앞뒤만 읽었습니다.";
 }
 
 const SOURCE_LABELS: Record<GitDiffSource, string> = {
@@ -196,7 +196,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
       {open && state.phase === "loaded" && !shown && <div className="muted diff-hint">읽는 중…</div>}
       {shown && <>
         {shown.snapshot && partialNote(shown.snapshot) && <div className="muted diff-hint" data-testid="git-diff-partial">{partialNote(shown.snapshot)}</div>}
-        {conflict && <div className="muted diff-hint">충돌 파일 · 기본 비교</div>}
+        {conflict && <div className="muted diff-hint">충돌한 파일입니다. 어느 비교를 골라도 같은 내용을 보입니다.</div>}
         {shown.diff && (shown.snapshot
           ? <SnapshotDiffView key={shown.content} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
               tools={{ stepper, shown: tools, wrap }} />

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { setFileList, useUiStore } from "../session/uiStore";
 import { COPIED_SELECTION, readSource, type ManifestRequest } from "./attachmentSource";
-import { captureSelection, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
+import { captureSelection, lineSpan, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 
 export function FileRangeForm({ target, turnId, request, disabled, done }: {
   target: DraftTarget; turnId: string | null; request: ManifestRequest; disabled: boolean; done(): void;
@@ -42,7 +42,7 @@ export function FileRangeForm({ target, turnId, request, disabled, done }: {
     <p className="muted">첨부 8개 · 선택당 100줄/16 KiB · 전체 300줄/48 KiB. 초과하면 범위를 줄이거나 제외하세요.</p>
     {others.length > 0 && <details><summary>다른 대화의 초안에서 가져오기</summary>
       {others.map(({ k, item }) => <button key={k + item.attachmentId} type="button" className="pop-row" disabled={disabled} onClick={() => copy(item)}>
-        {item.filePath}:{item.startLine}–{item.endLine}<small className="muted">{item.origin.worktree}</small>
+        {item.filePath}:{lineSpan(item.startLine, item.endLine)}<small className="muted">{item.origin.worktree}</small>
       </button>)}
     </details>}
   </form>;

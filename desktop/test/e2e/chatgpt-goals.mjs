@@ -629,7 +629,7 @@ try {
   change({ capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
     pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
       nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
-  await restored.getByText(/머지 확인 · bbbbbbbbbbbb/).waitFor();
+  await restored.getByText(/병합 확인 · bbbbbbbbbbbb/).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
   await captureHost("missing-review");
   change({ pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",

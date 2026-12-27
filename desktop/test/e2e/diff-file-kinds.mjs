@@ -127,21 +127,21 @@ try {
   const view = keys.getByTestId("snapshot-diff");
   await view.waitFor();
   await openDiffTools(page, keys);
-  await view.getByLabel("선택 면").selectOption("old");
-  const search = view.getByLabel("읽은 파일 변경 내용 찾기");
+  await view.getByLabel("고를 쪽").selectOption("old");
+  const search = view.getByLabel("이 파일의 변경에서 찾기");
   await search.fill("line_");
   await search.press("Enter");
-  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "2");
   await search.press("Shift+Enter");
-  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "23");
+  assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "23");
   await search.fill("line_20 =");
   await search.press("Enter");
-  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "20");
+  assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "20");
   // An Enter that commits Korean IME composition must not move to another result.
   await search.fill("line_");
   await search.press("Enter");
   await search.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
-  assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
+  assert.equal(await view.getByLabel("고를 첫 줄").inputValue(), "2");
   // The stepper sits in the file head. Its keys move between hunks and do not fold the file.
   await keys.getByRole("button", { name: "다음 변경", exact: true }).focus();
   await page.keyboard.press("Enter");
@@ -172,9 +172,9 @@ try {
   await view.locator('[data-diff-style="unified"]').waitFor();
   await unifiedOld();
   await pickView(page, "diff-wrap-toggle");
-  await view.getByLabel("원문 공백 표시").press("Space");
+  await view.getByLabel("공백 표시").press("Space");
   await unifiedOld();
-  assert.equal(await view.getByLabel("선택 면").inputValue(), "old");
+  assert.equal(await view.getByLabel("고를 쪽").inputValue(), "old");
   await pickView(page, "diff-style-toggle");
   await view.locator('[data-diff-style="split"]').waitFor();
   await splitOld();
@@ -252,10 +252,10 @@ try {
     return entry;
   };
   const gone = await opened("gone.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
-  assert.equal(await gone.getByLabel("선택 면").inputValue(), "old");
+  assert.equal(await gone.getByLabel("고를 쪽").inputValue(), "old");
   await openDiffTools(page, gone);
-  await gone.getByLabel("읽은 파일 변경 내용 찾기").fill("gone_2");
-  await gone.getByLabel("읽은 파일 변경 내용 찾기").press("Enter");
+  await gone.getByLabel("이 파일의 변경에서 찾기").fill("gone_2");
+  await gone.getByLabel("이 파일의 변경에서 찾기").press("Enter");
   await gone.getByTestId("snapshot-context").locator('[data-context-line="2"][data-selected="true"]').waitFor();
   const note = async (path, text) => opened(path, entry => entry.getByText(text, { exact: true }).waitFor());
   for (const entry of [await note("image.bin", "바이너리 파일입니다."),
@@ -302,7 +302,7 @@ try {
   assert.deepEqual(await added.locator("figcaption").allInnerTexts(), ["새 그림 · 40×30"]);
   await opened("broken.png", entry => entry.getByText("그림을 읽지 못했습니다.").waitFor());
   const fresh = await opened("new.txt", entry => entry.getByTestId("snapshot-diff").waitFor());
-  assert.equal(await fresh.getByLabel("선택 면").inputValue(), "new");
+  assert.equal(await fresh.getByLabel("고를 쪽").inputValue(), "new");
   await fresh.locator("summary .diff-kind").filter({ hasText: "새 파일" }).waitFor();
   await gone.locator("summary .diff-kind").filter({ hasText: "삭제" }).waitFor();
   await gone.scrollIntoViewIfNeeded();
