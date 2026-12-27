@@ -87,6 +87,8 @@ pub(super) struct StoredThread {
     pub name: Option<String>,
     /// 사용자가 자리를 비운 사이에 Claude Code 가 쓴 한 줄 요약이다. 그 뒤에 일이 있었으면 없다. 파일에 쓰지 않는다.
     pub recap: Option<String>,
+    /// 사람이나 Claude 가 마지막으로 말한 때이다. `updated_at` 은 터미널을 열거나 닫을 때와 요약을 쓸 때에도 바뀐다. 파일에 쓰지 않는다.
+    pub said_at: Option<i64>,
     pub turns: Vec<StoredTurn>,
 }
 
@@ -165,6 +167,7 @@ impl ClaudeHostStore {
                     record,
                     name: None,
                     recap: None,
+                    said_at: None,
                     turns: Vec::new(),
                 }),
             },

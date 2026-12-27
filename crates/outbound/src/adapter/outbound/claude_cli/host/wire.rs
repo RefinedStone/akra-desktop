@@ -40,6 +40,7 @@ pub(super) fn thread(thread: &StoredThread, include_turns: bool) -> Value {
         "model": null,
         "createdAt": record.created_at,
         "updatedAt": record.updated_at,
+        "recencyAt": thread.said_at,
         "status": thread_status(thread),
         "cwd": record.cwd,
         "cliVersion": HOST_VERSION,
