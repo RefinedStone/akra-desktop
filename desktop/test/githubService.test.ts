@@ -287,11 +287,24 @@ describe("why gh failed", () => {
     ["error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", 1, "GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"],
     ["a pull request for branch \"feat/x\" already exists", 1, "a pull request for branch \"feat/x\" already exists"],
     ["", 2, "gh 가 실패했습니다 (종료 코드 2)."],
-  ])("says what to do: %s", (stderr, code, message) => expect(ghFailure(stderr, code)).toBe(message));
+  ])("says what to do: %s", (stderr, code, message) => expect(ghFailure(stderr, code, {})).toBe(message));
 
-  it("says that gh is missing", async () => {
-    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
-    spawn.mockReturnValueOnce(child);
+  it("names the variable of a token that ended, because gh refuses a login then", () => {
+    const ended = "HTTP 401: Bad credentials (https://api.github.com/graphql)";
+    expect(ghFailure(ended, 1, { GITHUB_TOKEN: "secret" })).toBe("환경 변수 GITHUB_TOKEN 의 GitHub 토큰을 쓸 수 없습니다. 토큰을 바꾸거나 변수를 지운 뒤 앱을 다시 여세요.");
+    expect(ghFailure(ended, 1, { GH_TOKEN: "secret", GITHUB_TOKEN: "other" })).toContain("환경 변수 GH_TOKEN 의");
+  });
+
+  it("says that gh is missing or has no login", async () => {
+    const start = () => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+      spawn.mockReturnValueOnce(child);
+      return child;
+    };
+    const locked = start(), refused = expect(runGh(["api", "user"])).rejects.toThrow("GitHub 로그인이 필요합니다.");
+    locked.emit("close", 4);
+    await refused;
+    const child = start();
     const read = expect(runGh(["api", "user"])).rejects.toThrow("GitHub CLI(gh)가 없습니다. https://cli.github.com 에서 설치한 뒤 앱을 다시 여세요.");
     child.emit("error", Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }));
     await read;

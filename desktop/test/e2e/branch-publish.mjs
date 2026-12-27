@@ -402,7 +402,7 @@ try {
   await app.evaluate(({ ipcMain }) => {
     globalThis.typed = "";
     ipcMain.removeHandler("akra:terminal-open");
-    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => ({ ok: true, id: 1, cwd, shell: "fixture" }));
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => ({ ok: true, id: 1, cwd: cwd ?? "/home/fixture", shell: "fixture" }));
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
     ipcMain.on("akra:terminal-write", (_event, _id, text) => { globalThis.typed += text; });
     globalThis.handoffFixture.setOffline("GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요.");
