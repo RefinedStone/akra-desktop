@@ -20,15 +20,25 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   flexUnavailable: BUSY,
   internalServerError: "서버에 오류가 났습니다. 잠시 뒤 이어서 하세요.",
   modelNotFound: "고른 모델을 쓸 수 없습니다. 입력창에서 다른 모델을 고르세요.",
-  unauthorized: "Codex 로그인이 풀렸습니다. Gateway 를 실행한 컴퓨터에서 Codex 에 다시 로그인하세요.",
+  unauthorized: "Codex 로그인이 없거나 풀렸습니다. Gateway 를 실행한 컴퓨터에서 Codex 에 로그인하세요.",
   httpConnectionFailed: CONNECTION,
   responseStreamConnectionFailed: CONNECTION,
   responseStreamDisconnected: CONNECTION,
   responseTooManyFailedAttempts: CONNECTION,
 };
 
+/** 서버가 HTTP 상태로 거절했으면 네트워크의 문제가 아니다. 로그인하지 않은 Codex 는 `httpConnectionFailed` 와 401 을 보낸다. */
+function problemCode(info: CodexErrorInfo | null | undefined): string | undefined {
+  const [code, detail] = typeof info === "string" ? [info] : Object.entries(info ?? {})[0] ?? [];
+  const status = (detail as { httpStatusCode?: unknown } | null | undefined)?.httpStatusCode;
+  if (typeof status !== "number" || status < 400) return code;
+  return status === 401 ? "unauthorized" : status === 429 ? "rateLimitExceeded" : status >= 500 ? "internalServerError" : undefined;
+}
+
+export const isUnauthorized = (info: CodexErrorInfo | null | undefined): boolean => problemCode(info) === "unauthorized";
+
 export function turnProblem(info: CodexErrorInfo | null | undefined, /** 다 쓴 한도가 풀리는 시각이다. */ release: string | null = null): string | null {
-  const code = typeof info === "string" ? info : Object.keys(info ?? {})[0];
+  const code = problemCode(info);
   if (code === "usageLimitExceeded" && release) return `사용 한도를 다 썼습니다. ${release}에 초기화됩니다. 그 뒤에 이어서 하세요.`;
   return code && Object.hasOwn(PROBLEMS, code) ? PROBLEMS[code]! : null;
 }

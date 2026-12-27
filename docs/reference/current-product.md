@@ -1839,6 +1839,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   neither a thread nor a chosen folder. Desktop reads the login with `account/read` (`refreshToken: false`). "로그인" sends the
   official `account/login/start` and opens only an `https://auth.openai.com` address in the default browser. Desktop does not
   receive or store a token (`desktop/src/renderer/session/startChecks.ts`, `codexLogin.ts`).
+  The last failed turn offers the same login when the server refused it (`unauthorized` or HTTP 401) and Codex has no login or a
+  ChatGPT login. A server answer of 429 or 5xx is named as such; only a request without an answer is called a network problem.
   Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
   The lock card explains that the fork shares the original working directory. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just

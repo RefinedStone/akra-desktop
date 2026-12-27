@@ -1141,6 +1141,9 @@ export function App() {
 
   // 대화에서 고른 글은 인용으로, 터미널의 출력은 코드 블록으로 붙인다.
   const quoteIntoDraft = useCallback((text: string) => addToDraft(appendQuote, text), []);
+  const signIn = useCallback(() => {
+    void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
+  }, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
     if (!threadId || !reuseImages(threadId, images)) return false;
@@ -1610,7 +1613,7 @@ export function App() {
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
             <Slot name="main">
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
-              onLogin={() => void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); })}
+              onLogin={signIn}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;
                 if (!active) throw new Error("Gateway 연결을 확인하세요.");
@@ -1662,7 +1665,7 @@ export function App() {
                 <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
-                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onFork={forkFrom}
+                    onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom}
                     onAnswer={answerAgent} />
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}

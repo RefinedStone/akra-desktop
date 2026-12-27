@@ -17,7 +17,13 @@ describe("turn ending", () => {
     expect(turnProblem("usageLimitExceeded")).toContain("사용 한도");
     expect(turnProblem("usageLimitExceeded", "오후 02:00")).toContain("오후 02:00에 초기화됩니다");
     expect(turnProblem("serverOverloaded", "오후 02:00")).not.toContain("오후 02:00");
-    expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("연결이 끊겼습니다");
+    expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: null } })).toContain("연결이 끊겼습니다");
+    expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 200 } })).toContain("연결이 끊겼습니다");
+    // 서버가 답했으면 네트워크를 확인하라고 하지 않는다.
+    expect(turnProblem({ httpConnectionFailed: { httpStatusCode: 401 } })).toContain("로그인");
+    expect(turnProblem({ responseTooManyFailedAttempts: { httpStatusCode: 429 } })).toContain("요청이 너무 많았습니다");
+    expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("서버에 오류가 났습니다");
+    expect(turnProblem({ httpConnectionFailed: { httpStatusCode: 403 } })).toBeNull();
     for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
   });
 
