@@ -200,6 +200,10 @@ describe("branch summary in a real repository", () => {
     git("update-ref", "refs/remotes/origin/release", "HEAD~1");
     const calls: string[][] = [];
     const run: GhRunner = async (args) => {
+      if (args[0] === "api") {
+        expect(args.slice(4)).toEqual(["-f", "owner=sample", "-f", "name=widgets", "-f", "branch=feat/x"]);
+        return JSON.stringify({ data: { repository: { pullRequests: { nodes: [{ number: 7, reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] } }] } } } });
+      }
       calls.push(args);
       return JSON.stringify([
         { number: 7, title: "Add x", url: "https://github.com/sample/widgets/pull/7", state: "OPEN", isDraft: true, baseRefName: "release", headRefOid: "a".repeat(40), statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }], mergeable: "CONFLICTING" },
@@ -213,7 +217,7 @@ describe("branch summary in a real repository", () => {
       repository: "sample/widgets",
       base: "origin/release",
       headOid: git("rev-parse", "HEAD").trim(),
-      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", headOid: "a".repeat(40), checks: "FAILURE", conflict: true },
+      pullRequest: { number: 7, title: "Add x", state: "OPEN", isDraft: true, baseBranch: "release", headOid: "a".repeat(40), checks: "FAILURE", conflict: true, openComments: 2 },
       pullRequestError: null,
     });
     if (!summary.ok) return;
@@ -237,7 +241,8 @@ describe("branch summary in a real repository", () => {
   it("remembers the PR of the read that started last, and nothing that started before the PR changed", async () => {
     git("remote", "set-url", "origin", "https://github.com/sample/widgets.git");
     const answers: Array<(conclusion: string) => void> = [];
-    const slow: GhRunner = () => new Promise((resolve) => answers.push((conclusion) => resolve(JSON.stringify([
+    // 의견의 수를 읽지 못해도 PR 은 보인다.
+    const slow: GhRunner = (args) => args[0] === "api" ? Promise.reject(new Error("no comments")) : new Promise((resolve) => answers.push((conclusion) => resolve(JSON.stringify([
       { number: 7, url: "https://github.com/sample/widgets/pull/7", state: "OPEN", baseRefName: "main", statusCheckRollup: [{ status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion }] }]))));
     const started = async (count: number) => { while (answers.length < count) await new Promise((resolve) => setTimeout(resolve, 5)); };
     const checks = async () => {

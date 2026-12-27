@@ -41,3 +41,12 @@ it("receives the commits of the PR first when only the remote branch moved", () 
   expect(next({ ...behind, remoteAhead: { kind: "commits", tip: HEAD, count: 2, dropped: 0 } })).toEqual(["충돌", true]);
   expect(next({ ...behind, remoteAhead: { kind: "commits", tip: HEAD, count: 2, dropped: 1 } })).toEqual(["충돌", false]);
 });
+
+it("answers the open comments of a PR before its merge, also while the checks run", () => {
+  const open = (pr: object) => next({ pr: { conflict: false, openComments: 2, ...pr } });
+  expect(open({ checks: "SUCCESS" })).toEqual(["의견 2", false]);
+  expect(open({ checks: "PENDING" })).toEqual(["의견 2", false]);
+  expect(open({ checks: "FAILURE" })).toEqual(["CI 실패", false]);
+  expect(open({ checks: "SUCCESS", openComments: undefined })).toEqual(["병합", false]);
+  expect(open({ checks: "SUCCESS", state: "MERGED" })).toEqual([undefined, false]);
+});

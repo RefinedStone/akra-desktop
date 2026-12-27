@@ -24,7 +24,7 @@ try {
     globalThis.checks = "PENDING";
     ipcMain.removeHandler("akra:git-branch-summary");
     ipcMain.handle("akra:git-branch-summary", () => ({ ok: true, branch: "feat/x", remoteBranch: "origin/feat/x", repository: "example/app", base: "origin/dev", commits: [], truncated: false,
-      pullRequest: { number: 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks }, pullRequestError: null }));
+      pullRequest: { number: 7, title: "Order", url: "https://github.com/example/app/pull/7", state: "OPEN", isDraft: false, baseBranch: "dev", checks: globalThis.checks, openComments: 2 }, pullRequestError: null }));
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -41,8 +41,8 @@ try {
   await page.getByTestId("fleet").waitFor();
   await app.evaluate(() => { globalThis.checks = "FAILURE"; });
   await page.clock.fastForward(61_000);
-  await toast.filter({ hasText: "PR #7의 CI가 실패했습니다." }).waitFor();
-  assert.deepEqual(await page.evaluate(() => globalThis.notices), ["Akra: PR #7의 CI가 실패했습니다."]);
+  await toast.filter({ hasText: "PR #7의 CI가 실패했습니다. 해결할 의견이 2개 있습니다." }).waitFor();
+  assert.deepEqual(await page.evaluate(() => globalThis.notices), ["Akra: PR #7의 CI가 실패했습니다. 해결할 의견이 2개 있습니다."]);
   await toast.getByRole("button", { name: "보기" }).click();
   await page.locator(".thread.selected[data-thread-id]").waitFor();
   await page.getByTestId("working-tree").waitFor();

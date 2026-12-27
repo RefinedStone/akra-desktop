@@ -474,7 +474,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     const { number, baseBranch } = progress.pr, { branch } = result;
     nextAction = <button type="button" className="button" onClick={() => addToDraft(appendText,
       `${cwd} 의 ${branch} 브랜치가 PR #${number} 의 대상 브랜치 ${baseBranch} 와 충돌합니다. origin 에서 ${baseBranch} 를 새로 가져와 합치고 충돌을 고쳐 주세요. push 는 하지 마세요.`)}>충돌 고치기를 초안에 넣기</button>;
-  } else if ((next?.id === "merge" || (next?.state === "blocked" && !canHandOff)) && prUrl) {
+  } else if ((next?.id === "merge" || ((next?.state === "blocked" || next?.id === "comments") && !canHandOff)) && prUrl) {
     nextAction = <button type="button" className="button" onClick={() => onOpenUrl(prUrl)}>GitHub에서 PR 열기</button>;
   }
   return (

@@ -15,7 +15,7 @@ export const awaitsChecks = (pr: GitPullRequest | null): boolean =>
 
 interface Watch<Place> { number: number; root: string; since: number; place: Place; passed: boolean; timer?: number }
 /** `root` 는 저장소의 맨 위 폴더이다. */
-export interface EndedChecks<Place> { cwd: string; root: string; number: number; passed: boolean; place: Place }
+export interface EndedChecks<Place> { cwd: string; root: string; pr: GitPullRequest; passed: boolean; place: Place }
 
 /** 폴더마다 PR 하나를 본다. `Place` 는 알림을 누르면 갈 곳이다. */
 export class ChecksWatch<Place> {
@@ -61,7 +61,7 @@ export class ChecksWatch<Place> {
       return;
     }
     this.forget(cwd);
-    if (passed || (mergeable && pr.checks === "FAILURE")) this.done({ cwd, root: watch.root, number: pr.number, passed, place: watch.place });
+    if (passed || (mergeable && pr.checks === "FAILURE")) this.done({ cwd, root: watch.root, pr, passed, place: watch.place });
   }
 
   private schedule(cwd: string, watch: Watch<Place>): void {

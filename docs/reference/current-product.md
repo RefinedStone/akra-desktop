@@ -2157,6 +2157,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   nothing about the checks: the agent goes on, and the end of the turn has its own notice.
   Open files stay open and show their new content. When the PR cannot be read, the panel keeps the last PR and says so. During a
   turn the panel waits for the end of the turn. A PR that GitHub can merge and that has no check two minutes after its last update has no CI step.
+  Review threads of the PR that nobody resolved are a step of their own ("의견 2") before the CI step, and the notice about the ended checks names
+  their number. The step goes away when all are resolved. The count comes from a second GitHub question beside the one for the PR; when it fails, the panel shows the PR without the step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the
   conflict for the draft, and the GitHub panel hands such a PR to a new thread.
   "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
