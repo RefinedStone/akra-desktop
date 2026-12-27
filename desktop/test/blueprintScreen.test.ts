@@ -301,14 +301,15 @@ describe("a thread that another app runs", () => {
       folders: [{ cwd: "/w", threads: [{ id: "a", title: "a", updatedAt: 1 } as never] }] });
     const store = useDesktopStore.getState();
     expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
-    store.syncElsewhere(new Map([["a", true], ["b", false]]));
+    store.setElsewhere("a", true);
+    store.setElsewhere("b", false);
     const state = useDesktopStore.getState();
     expect(attentionThreads(state.folders, state, [])).toMatchObject([{ mark: "running", group: "working", reason: "다른 앱에서 작업 중" }]);
     expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
     expect(archiveBlocked("a", state)).toBe(true);
-    store.syncElsewhere(new Map([["b", false]]));
+    store.setElsewhere("a", true);
     expect(useDesktopStore.getState().elsewhereThreadIds).toBe(state.elsewhereThreadIds);
-    store.syncElsewhere(new Map([["a", false]]));
+    store.setElsewhere("a", false);
     expect(useDesktopStore.getState().elsewhereThreadIds).toEqual([]);
   });
 });

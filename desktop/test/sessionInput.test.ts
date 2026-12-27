@@ -173,8 +173,8 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     syncUnread: (unread, read) => {
       state.unreadThreadIds = [...new Set([...(state.unreadThreadIds ?? []).filter((id) => !read.includes(id)), ...unread])];
     },
-    syncElsewhere: (running) => {
-      state.elsewhereThreadIds = [...new Set([...(state.elsewhereThreadIds ?? []), ...running.keys()])].filter((id) => running.get(id) ?? true);
+    setElsewhere: (threadId, running) => {
+      state.elsewhereThreadIds = [...(state.elsewhereThreadIds ?? []).filter((id) => id !== threadId), ...(running ? [threadId] : [])];
     },
     setActiveThreads: (threadIds) => Object.assign(state, { activeThreadIds: threadIds }),
     setOpenThread: (openThreadId) => Object.assign(state, { openThreadId, transcript: null, writerElsewhere: false }),
@@ -208,6 +208,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     getOpenThreadId: () => state.openThreadId ?? null,
     getWorkspaceThread: (threadId) => (state.folders ?? []).flatMap(folder => folder.threads).find(thread => thread.id === threadId),
     getActiveThreadIds: () => state.activeThreadIds ?? [],
+    getElsewhereThreadIds: () => state.elsewhereThreadIds ?? [],
     getTranscript: () => state.transcript ?? null,
     setKernel: (kernel) => Object.assign(state, { kernel }),
     setDots: (dots) => Object.assign(state, { dots }),
@@ -1256,6 +1257,30 @@ describe("review follow-ups", () => {
     receive({ jsonrpc: "2.0", id: ask?.id, error: { code: -32603, message: "busy" } });
     await failed;
     expect(state.elsewhereThreadIds).toEqual(["busy"]);
+    await expect(session.archiveThread("busy")).rejects.toThrow("진행 중인 턴이 있어");
+    expect(sent.some((message) => message.method === "thread/archive")).toBe(false);
+
+    const first = session.addRecentThreads();
+    replyTo("thread/list", page([thread("busy", now), thread("slow", now)]));
+    await flush();
+    const asks = sent.filter((message) => message.method === "thread/turns/list").slice(-2);
+    const answer = (id: unknown, status: string, durationMs: number | null) => receive({ jsonrpc: "2.0", id, result: page([turn(status, durationMs)]) });
+    answer(asks[0]?.id, "completed", 900);
+    await flush();
+    expect(state.elsewhereThreadIds).toEqual([]); // 다른 스레드의 답을 기다리지 않는다.
+    answer(asks[1]?.id, "interrupted", null);
+    await first;
+    expect(state.elsewhereThreadIds).toEqual(["slow"]);
+
+    // 다른 앱이 보관해서 목록에서 빠졌다. 따로 읽어서 끝난 것을 안다.
+    const gone = session.addRecentThreads();
+    replyTo("thread/list", page([]));
+    await flush();
+    const read = [...sent].reverse().find((message) => message.method === "thread/read");
+    expect(read?.params).toMatchObject({ threadId: "slow" });
+    receive({ jsonrpc: "2.0", id: read?.id, error: { code: -32600, message: "thread not found" } });
+    await gone;
+    expect(state.elsewhereThreadIds).toEqual([]);
   });
 
   it("keeps notifications for the newly opened thread when an older resume finishes first", async () => {
@@ -1530,6 +1555,21 @@ describe("a thread whose writer lock another Codex process holds", () => {
     const done = asked("thread/turns/list");
     await follow(9);
     expect(asked("thread/turns/list")).toBe(done); // 바뀐 것이 없다.
+
+    // 목록이 먼저 물은 답이 늦게 왔다. 그 뒤에 화면이 읽은 것을 덮지 않는다.
+    const listing = session.addRecentThreads();
+    replyTo("thread/list", { data: [{ ...thread("locked"), updatedAt: Date.now() / 1000, status: { type: "notLoaded" } }], nextCursor: null, backwardsCursor: null });
+    await flush();
+    const early = lastId(sent, "thread/turns/list");
+    const live = follow(10);
+    await flush();
+    await flush();
+    replyTo("thread/turns/list", { data: [{ ...turn("t6"), status: "interrupted" }, turn("t5")], nextCursor: null, backwardsCursor: null });
+    await live;
+    expect(state.elsewhereThreadIds).toEqual(["locked"]);
+    receive({ jsonrpc: "2.0", id: early, result: page("t5") });
+    await listing;
+    expect(state.elsewhereThreadIds).toEqual(["locked"]);
     expect(asked("thread/resume")).toBe(3);
   });
 });

@@ -226,7 +226,7 @@ function sessionStore() {
     setThreadFailed: () => undefined,
     updateQuestions: () => undefined,
     syncUnread: () => undefined,
-    syncElsewhere: () => undefined,
+    setElsewhere: () => undefined,
     setThreadActive: (threadId, active) => {
       const others = (snapshot.activeThreadIds ?? []).filter((id) => id !== threadId);
       snapshot.activeThreadIds = active ? [...others, threadId] : others;
@@ -266,6 +266,7 @@ function sessionStore() {
     getOpenThreadId: () => snapshot.openThreadId ?? null,
     getWorkspaceThread: (threadId) => (snapshot.folders ?? []).flatMap(folder => folder.threads).find(thread => thread.id === threadId),
     getActiveThreadIds: () => snapshot.activeThreadIds ?? [],
+    getElsewhereThreadIds: () => [],
     getTranscript: () => snapshot.transcript ?? null,
     setKernel: (kernel) => Object.assign(snapshot, { kernel }),
     setDots: (dots) => Object.assign(snapshot, { dots }),
