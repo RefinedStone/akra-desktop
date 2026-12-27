@@ -326,6 +326,7 @@ export class DesktopSession {
   /** initialize 가 thread/list 를 읽는 동안 받은 진행 상태 변경이다 (스레드 id → 진행 중). */
   private statusChangesWhileListing: Map<string, boolean> | null = null;
   private readingRecent = false;
+  private receiptWrites = new Map<string, Promise<void>>();
   /** 묶음(고정)이 바뀐 횟수이다. 그 전에 물은 목록의 묶음은 옛것이다. */
   private sectionRevision = 0;
   /** 이 접속에서 바뀐 묶음이다. 처음 목록을 읽는 동안 바뀐 것을 그 목록이 덮지 않게 한다. */
@@ -1833,7 +1834,23 @@ export class DesktopSession {
    * 묻고 적는 사이에 기록이 바뀌었으면 서버가 거절한다.
    */
   async markSeen(threadId: string, turn: Pick<ProtocolTurn, "id" | "status">): Promise<void> {
-    if (!this.receipts.known || !this.connected) return;
+    if (this.receipts.known && this.connected) await this.writeReceipt(threadId, () => this.writeSeen(threadId, turn));
+  }
+
+  /** 같은 대화의 읽음과 읽지 않음은 사람이 한 차례대로 적는다. 늦게 온 앞의 것이 나중에 한 일을 뒤집지 않게 한다. */
+  private async writeReceipt(threadId: string, write: () => Promise<void>): Promise<void> {
+    const before = this.receiptWrites.get(threadId);
+    const written = before ? before.then(write) : write();
+    const settled = written.catch(() => undefined);
+    this.receiptWrites.set(threadId, settled);
+    try {
+      await written;
+    } finally {
+      if (this.receiptWrites.get(threadId) === settled) this.receiptWrites.delete(threadId);
+    }
+  }
+
+  private async writeSeen(threadId: string, turn: Pick<ProtocolTurn, "id" | "status">): Promise<void> {
     const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
     if (!readState || readState.firstUnread === null) return;
     const last = await this.readLastTurnState(threadId);
@@ -1845,7 +1862,10 @@ export class DesktopSession {
 
   /** 사람이 읽지 않음으로 표시했다. Codex 에도 적어서 Codex 앱에서도 보이게 한다. 적지 못하는 Codex 이면 이 PC 의 표시만 남는다. */
   async markUnread(threadId: string): Promise<void> {
-    if (!this.receipts.known || !this.connected) return;
+    if (this.receipts.known && this.connected) await this.writeReceipt(threadId, () => this.writeUnread(threadId));
+  }
+
+  private async writeUnread(threadId: string): Promise<void> {
     const { readState } = await this.client.request<ThreadReadResponse & { readState?: ReadState | null }>("thread/read", { threadId, includeTurns: false });
     if (!readState || readState.firstUnread !== null) return;
     const history = this.history?.();
