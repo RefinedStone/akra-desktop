@@ -546,6 +546,19 @@ try {
   await page.getByText("그 터미널에 붙여 넣으세요").first().waitFor({ timeout: 10_000 });
   check("a terminal that would run each line gets a copy instead", (await page.evaluate((from) => window.copied.slice(from), copiedBefore)).join() === "first line\nsecond line"
     && (await input.inputValue()) === "first line\nsecond line" && !(await lastTyped()).includes("first line"));
+  // 붙여 넣고 돌아온 사람은 알림에서 지운다. 그 사이에 고친 글은 지우지 않는다. ↑ 로 되찾는다.
+  const forget = page.locator(".toast").getByRole("button", { name: "여기서 지우기" });
+  await input.fill("first line, changed");
+  await forget.click();
+  await page.locator(".toast").filter({ hasText: "복사한 뒤에 바뀐 초안이라 지우지 않았습니다." }).waitFor({ timeout: 10_000 });
+  const kept = await input.inputValue();
+  await input.fill("first line\nsecond line");
+  await hand.click();
+  await forget.click();
+  await hand.waitFor({ state: "detached", timeout: 10_000 });
+  check("a copied draft is cleared on request, but not one that changed after the copy", kept === "first line, changed" && (await input.inputValue()) === "");
+  await input.press("ArrowUp");
+  await hand.waitFor({ timeout: 10_000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((window) => window.webContents.send("akra:terminal-data", 3, "\u001b[?2004h")));
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="terminal-view"]')].some((view) => view.akraTerminal?.modes.bracketedPasteMode), null, { timeout: 10_000 });
   await hand.click();

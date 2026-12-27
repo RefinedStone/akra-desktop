@@ -226,12 +226,16 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
     // 화면의 상태는 5초까지 늦다. 그사이에 물음이 떴을 수 있다.
     if (!takesWords(await session()?.readLoaded(), threadId)) return toast("터미널의 Claude Code 가 지금 글을 받지 않습니다. 그 터미널의 물음이나 메뉴를 먼저 끝내세요.");
     if (useUiStore.getState().drafts[draftKey] !== draft) return;
+    const images = hasImages(draftKey) ? " 이미지는 넘기지 않았습니다." : "";
+    // 터미널이 받았는지는 답이 없다. ↑ 로 되찾을 수 있게 한다.
+    const forget = () => { rememberPrompt(draft); setDraft(draftKey, ""); };
     if (conversationTerminals.get(threadId)?.take(draft)) {
-      // 터미널이 받았는지는 답이 없다. ↑ 로 되찾을 수 있게 한다.
-      rememberPrompt(draft);
-      setDraft(draftKey, "");
-      toast("쓰던 글을 터미널에 넣었습니다. 그 터미널에서 Enter 로 보내세요.");
-    } else copyText(draft, "쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.");
+      forget();
+      toast(`쓰던 글을 터미널에 넣었습니다. 그 터미널에서 Enter 로 보내세요.${images}`);
+    } else copyText(draft, `쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.${images}`, () => {
+      if (useUiStore.getState().drafts[draftKey] === draft) forget();
+      else toast("복사한 뒤에 바뀐 초안이라 지우지 않았습니다.");
+    }, "여기서 지우기");
   };
   return <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}
     {" "}<span className="note-actions">
