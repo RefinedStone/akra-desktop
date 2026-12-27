@@ -11,6 +11,7 @@ import { appendCode, quotedPath } from "./quote";
 import { currentFileTarget, readManifest, type ManifestRequest } from "./attachmentSource";
 import { ATTACHMENT_LIMIT, AttachmentError, captureAttachment, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { splitPhysicalLines } from "./physicalLines";
+import { CONTEXT_REASON } from "./SnapshotContext";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
@@ -97,21 +98,21 @@ export function DiffFeedbackAction({ view, cwd, snapshot, selection, coordinates
 async function readQuote(offer: Offer, request: ManifestRequest): Promise<FileAttachment> {
   const { range, snapshot, target } = offer;
   const content = snapshot.contents?.[range.side];
-  if (content?.status !== "complete") throw new AttachmentError("선택한 면의 원문을 확인할 수 없습니다.");
+  if (content?.status !== "complete") throw new AttachmentError("고른 줄의 코드를 읽지 못했습니다.");
   const first = Math.max(1, range.startLine - 1), last = Math.min(content.lineCount, range.endLine + 1);
   const [result, manifest] = await Promise.all([
     window.akra.gitDiffContext(target.worktree, { source: snapshot.source, snapshotId: snapshot.snapshotId,
       side: range.side, startLine: first, endLine: last }),
     readManifest(request, target, { path: snapshot.path }),
   ]);
-  if (result.status !== "available") throw new AttachmentError(`원래 범위를 읽을 수 없습니다: ${result.reason}`);
+  if (result.status !== "available") throw new AttachmentError(`고른 줄의 코드를 읽지 못했습니다: ${CONTEXT_REASON[result.reason]}`);
   const lines = splitPhysicalLines(result.text);
   const selected = lines.slice(range.startLine - first, range.endLine - first + 1).join("");
   return captureAttachment(snapshot, { target, turnId: offer.turnId, manifestId: manifest.manifestLedger.id,
     manifestLedger: manifest.manifestLedger, draftRevision: Date.now() },
     { ...range, selected, before: first < range.startLine ? lines[0] ?? "" : "",
       after: last > range.endLine ? lines.at(-1) ?? "" : "", partial: range.startLine > 1 || range.endLine < content.lineCount,
-      diffExcerpt: offer.diffExcerpt, staleReason: result.current ? null : "선택 후 원본 변경" });
+      diffExcerpt: offer.diffExcerpt, staleReason: result.current ? null : "고른 뒤에 파일이 바뀌었습니다." });
 }
 
 export function DiffFeedbackEditor({ target, request, disabled }: {
@@ -164,20 +165,20 @@ function FeedbackForm({ offer, request, disabled, beside }: {
       else if (!document.querySelector<HTMLElement>('[data-testid="composer-input"]')?.offsetParent) toast("의견을 초안에 담았습니다.", focusComposer, "입력창으로");
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
-  // plan 36 §5.3: 수정 지시는 이 폼의 상태만 바꾼다. 지시에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.
+  // plan 36 §5.3: 의견은 이 폼의 상태만 바꾼다. 초안에 담기는 다음 메시지의 첨부를 바꾸므로 commit 이다.
   return <fieldset ref={form} className="diff-feedback-editor" aria-label="AI에게 피드백" disabled={disabled} data-agent-surface="diff-feedback"
     data-agent-target={`${offer.snapshot.snapshotId}:${offer.range.side}:${offer.range.startLine}-${offer.range.endLine}`}>
     {!beside && <><legend>AI에게 피드백</legend>
       <p>{offer.snapshot.path} · {offer.range.side === "old" ? "이전" : "이후"} {offer.range.startLine}–{offer.range.endLine}</p></>}
-    {!item && !error && <p role="status">원래 코드 읽는 중…</p>}
+    {!item && !error && <p role="status">고른 줄을 읽는 중…</p>}
     {item && <>{!beside && <pre data-testid="feedback-selection">{item.selected}</pre>}
-      <label>수정 지시<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
+      <label>AI에게 보낼 의견<textarea ref={field} value={feedback} data-agent-field="instruction" onChange={e => setFeedback(e.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && feedback.trim()) { event.preventDefault(); add(); } }} /></label>
       <AgentFillMark name="diff-feedback/instruction" /></>}
     {error && <p role="alert">{error}</p>}
     <button type="button" className={`button${addArmed ? " agent-armed" : ""}`} disabled={!item || !feedback.trim()} onClick={add}
-      data-agent-action="add" data-agent-class="commit">지시에 담기</button>
+      data-agent-action="add" data-agent-class="commit">초안에 담기</button>
     <AgentArmedMark name="diff-feedback/add" />
-    <button type="button" className="button" onClick={close}>피드백 취소</button>
+    <button type="button" className="button" onClick={close}>취소</button>
   </fieldset>;
 }

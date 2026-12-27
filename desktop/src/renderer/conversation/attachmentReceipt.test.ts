@@ -66,6 +66,6 @@ it("waits for the answer before it calls a request unknown, and forgets a refuse
   const full = send();
   vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
   expect(() => full.accepted("late")).toThrow("다시 보내기 전에");
-  expect(send).toThrow("초안을 보존했습니다");
+  expect(send).toThrow("초안은 그대로입니다");
   expect(useAttachmentReceipts.getState().waiting.size).toBe(0);
 });

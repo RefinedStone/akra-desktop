@@ -127,7 +127,7 @@ try {
     await button("review.txt").click();
     await file.locator('[data-context-line="2"][data-selected="true"]').waitFor({ timeout: 10_000 });
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await file.getByLabel("수정 지시").waitFor();
+    await file.getByLabel("AI에게 보낼 의견").waitFor();
     await page.getByTestId("review-back").click();
     await button("다른 대화").click();
     await page.getByText("Second conversation loaded", { exact: true }).waitFor({ timeout: 10_000 });
@@ -136,7 +136,7 @@ try {
     await page.setViewportSize({ width: 1024, height: 720 });
     await page.getByTestId("review-toggle").click();
     await file.waitFor({ timeout: 15_000 });
-    assert.equal(await page.getByLabel("수정 지시").count(), 0);
+    assert.equal(await page.getByLabel("AI에게 보낼 의견").count(), 0);
     assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), "true",
       "feedback for A does not constrain review in B");
     console.log("PASS Electron akra: reference buttons open panel, review file, commit, task and thread; unknown references stay text");

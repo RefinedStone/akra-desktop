@@ -1,7 +1,7 @@
 // 작업 파일의 줄 범위를 골라 초안에 붙이는 칸이다. 입력창의 "+" 안에 있다 (plan 47).
 import { useState } from "react";
 import { setFileList, useUiStore } from "../session/uiStore";
-import { readSource, type ManifestRequest } from "./attachmentSource";
+import { COPIED_SELECTION, readSource, type ManifestRequest } from "./attachmentSource";
 import { captureSelection, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 
 export function FileRangeForm({ target, turnId, request, disabled, done }: {
@@ -25,7 +25,7 @@ export function FileRangeForm({ target, turnId, request, disabled, done }: {
   };
   const copy = (item: FileAttachment) => {
     try { add({ ...item, attachmentId: crypto.randomUUID(), draftRevision: Date.now(), included: true,
-      staleReason: "다른 대상에 복사한 선택", useOriginal: false }); done(); }
+      staleReason: COPIED_SELECTION, useOriginal: false }); done(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   return <form className="pop-form" aria-label="파일과 줄 붙이기" onSubmit={event => { event.preventDefault(); void attach(); }}>
@@ -40,9 +40,9 @@ export function FileRangeForm({ target, turnId, request, disabled, done }: {
     </fieldset>
     {error && <p className="error" role="alert">{error}</p>}
     <p className="muted">첨부 8개 · 선택당 100줄/16 KiB · 전체 300줄/48 KiB. 초과하면 범위를 줄이거나 제외하세요.</p>
-    {others.length > 0 && <details><summary>다른 초안에서 선택 복사</summary>
+    {others.length > 0 && <details><summary>다른 대화의 초안에서 가져오기</summary>
       {others.map(({ k, item }) => <button key={k + item.attachmentId} type="button" className="pop-row" disabled={disabled} onClick={() => copy(item)}>
-        {item.origin.hostId} · {item.origin.worktree} · {item.origin.threadId}: {item.filePath}:{item.startLine}–{item.endLine} 복사
+        {item.filePath}:{item.startLine}–{item.endLine}<small className="muted">{item.origin.worktree}</small>
       </button>)}
     </details>}
   </form>;

@@ -1,6 +1,6 @@
 // 화면 시험 (plan 36 AU10, #3173): 검토 메모 표면. 시험이 MCP frame 을 직접 보낸다: 실제 broker(AKRA_GATEWAY_BIN) →
-// Desktop main → 숨긴 창의 renderer. 모델이 "AI에게 피드백" 폼의 수정 지시를 채우고 "지시에 담기"를 준비한다. 사람이 눌러야
-// 첨부 카드가 생긴다. 카드의 피드백 수정 칸도 모델이 채울 수 있다. 채우고 준비하는 동안 Gateway 에 쓰기 요청이 없다.
+// Desktop main → 숨긴 창의 renderer. 모델이 "AI에게 피드백" 폼의 AI에게 보낼 의견를 채우고 "초안에 담기"를 준비한다. 사람이 눌러야
+// 첨부 카드가 생긴다. 카드의 담은 의견 칸도 모델이 채울 수 있다. 채우고 준비하는 동안 Gateway 에 쓰기 요청이 없다.
 // 모델 턴은 쓰지 않는다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -115,7 +115,7 @@ try {
     && await cards.count() === 0, JSON.stringify(prepared));
   check("filling and preparing send no request", extra(mark).length === 0, extra(mark).join(","));
 
-  await page.getByRole("button", { name: "지시에 담기" }).click();
+  await page.getByRole("button", { name: "초안에 담기" }).click();
   await cards.first().waitFor({ timeout: 5_000 });
   const card = cards.first();
   const key = await card.getAttribute("data-agent-key");
