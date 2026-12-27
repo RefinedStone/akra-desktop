@@ -1122,6 +1122,25 @@ pub(crate) fn issue_automation_restart_target(
     }))
 }
 
+/// Git 밖의 폴더에 있었던 커널의 자리이다. 붙은 커널은 언제나 runtime 폴더를 남기므로, 그 폴더가 없으면 커널이 있었던 적이 없다.
+/// 아무것도 만들지 않는다.
+pub(crate) fn existing_folder_kernel_target(
+    workspace_dir: &str,
+) -> Result<Option<IssueAutomationRestartEntry>> {
+    let Some(location) =
+        SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(workspace_dir)?
+    else {
+        return Ok(None);
+    };
+    let existed = Path::new(&location.runtime_dir)
+        .try_exists()
+        .context("failed to inspect the runtime directory of the folder")?;
+    Ok(existed.then_some(IssueAutomationRestartEntry {
+        repository_key: location.repository_identity,
+        workspace_root: location.canonical_repo_root,
+    }))
+}
+
 mod gateway_startup;
 pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
 pub(crate) mod gateway_threads;

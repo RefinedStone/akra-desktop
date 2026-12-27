@@ -213,7 +213,11 @@ impl RepositoryKernelRegistry {
         self.ensure_running()?;
         let target = match production::issue_automation_restart_target(workspace) {
             Ok(Some(target)) => target,
-            Ok(None) => return Ok(None),
+            // Automatic restart covers Git repositories only, but a folder outside Git can have a kernel too.
+            Ok(None) => match production::existing_folder_kernel_target(workspace)? {
+                Some(target) => target,
+                None => return Ok(None),
+            },
             Err(error) if is_permanently_invalid_restart_candidate(&error) => return Ok(None),
             Err(error) => return Err(error),
         };

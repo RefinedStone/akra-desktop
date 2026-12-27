@@ -2103,7 +2103,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   window is visible, and on **새로 고침**, which also reads the attached kernel again. The Gateway reads only
   existing kernels: it does not attach, create a repository identity or start a kernel. Folders that share a kernel
   count once. A folder whose kernel does not answer is listed as unknown with **연결**, never as empty. A folder where no kernel
-  ever ran (it is gone, it is outside Git, or its repository has no Akra identity) has nothing that waits and is not listed.
+  ever ran (it is gone, its repository has no Akra identity, or it is outside Git and has no Akra runtime folder) has nothing that waits and is not listed.
   An approval row shows the command and reason and is answered in place. Failure details and the PR registration
   decision work only for the attached repository; a row of another repository offers to connect first. Opening an item
   selects that workspace and checks the kernel, item ID and revision against the attached kernel before navigating.
