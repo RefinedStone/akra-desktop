@@ -143,6 +143,29 @@ try {
   assert.equal((await rows("shop")).length, 7);
   console.log("PASS a folded folder stays folded");
 
+  // 프로젝트가 많으면 30일 넘게 쓰지 않은 것을 한 줄로 모은다. 볼 일이 있거나 연 것은 남는다.
+  const own = data.length;
+  data.push(...Array.from({ length: 14 }, (_, index) => ({ ...listed, id: `old-${index}`, name: `옛 작업 ${index}번`, cwd: `/work/old-${index}`,
+    updatedAt: now - (index < 8 ? 20 : 60) * 86_400 - index * 3_600, gitInfo: null, status: index === 12 ? { type: "active", activeFlags: [] } : { type: "idle" } })));
+  await page.reload();
+  const quiet = page.getByTestId("projects-show-all"), projects = page.getByTestId("project-toggle");
+  await quiet.waitFor({ timeout: 30_000 });
+  assert.deepEqual((await projects.allInnerTexts()).slice(3), [0, 1, 2, 3, 4, 5, 6, 7, 12].map((index) => `old-${index}`), "used in 30 days, or working");
+  assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (5)");
+  await quiet.click();
+  assert.equal(await projects.count(), 17);
+  await folder("old-13").getByTestId("thread-entry").click();
+  await folder("old-13").locator(".thread.selected").waitFor();
+  await quiet.click();
+  await page.mouse.move(900, 400);
+  assert.deepEqual((await projects.allInnerTexts()).slice(-2), ["old-12", "old-13"], "the project of the open thread stays");
+  assert.equal(await quiet.innerText(), "오래된 프로젝트 보기 (4)");
+  data.length = own;
+  await page.reload();
+  await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
+  assert.equal(await quiet.count(), 0);
+  console.log("PASS projects that were not used for 30 days are one row");
+
   await page.getByRole("button", { name: "상태", exact: true }).click();
   const rest = page.locator('[data-attention-group="rest"]');
   // 아래로 밀릴 폴더가 없으므로 더 많이 보인다.

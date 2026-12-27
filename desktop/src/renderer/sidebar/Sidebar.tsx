@@ -273,6 +273,35 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
   );
 }
 
+/** 이보다 뒤에 있고 30일 넘게 쓰지 않은 프로젝트는 한 줄로 모은다. */
+const PROJECTS_SHOWN = 10;
+const QUIET_SECONDS = 30 * 86_400;
+
+/** 최근에 쓴 프로젝트를 보인다. 볼 일이 있거나 연 스레드의 프로젝트는 오래되어도 보인다. `hold` 의 뜻은 `RecentThreads` 와 같다. */
+function RecentProjects({ sections, recentRows: { hold, isRenaming }, rowsOf, render }: {
+  sections: readonly ProjectSection[]; recentRows: RecentRows;
+  rowsOf(section: ProjectSection): AttentionThread[]; render(section: ProjectSection, rows: AttentionThread[]): ReactNode;
+}) {
+  const openThreadId = useDesktopStore((state) => state.openThreadId);
+  const [all, setAll] = useState(false);
+  const shown = useRef<ReadonlySet<string>>(new Set());
+  const since = Date.now() / 1000 - QUIET_SECONDS;
+  const listed = sections.map((section) => ({ section, rows: rowsOf(section) }));
+  const recent = listed.filter(({ section, rows }, index) => index < PROJECTS_SHOWN || (hold && shown.current.has(section.id))
+    || rows.some(({ thread, group }) => thread.updatedAt > since || group !== "rest" || thread.id === openThreadId || isRenaming(thread.id)));
+  useEffect(() => { shown.current = new Set(recent.map(({ section }) => section.id)); });
+  return (
+    <>
+      {(all ? listed : recent).map(({ section, rows }) => render(section, rows))}
+      {recent.length < listed.length && (
+        <button type="button" className="empty-row subtle-button project" title="30일 넘게 쓰지 않은 프로젝트입니다" aria-expanded={all} onClick={() => setAll(!all)} data-testid="projects-show-all">
+          {all ? "오래된 프로젝트 접기" : `오래된 프로젝트 보기 (${listed.length - recent.length})`}
+        </button>
+      )}
+    </>
+  );
+}
+
 type DotRow = { paused: boolean; status: string; messagingRoomId: string | null };
 
 /** dot 줄의 표시이다: 답을 만드는 중이면 진행, 안 본 답이 있으면 안 읽음이다. */
@@ -761,10 +790,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <header className="project-header"><span className="section-label">고정</span></header>
           <ul>{pinnedRows.map((row) => renderThread(row))}</ul>
         </section>}
-        {grouping === "project" ? sections.map(section => (
-          <FolderSection key={section.id} section={section} parent={parents.get(section.cwd)} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)} render={(row) => renderThread(row, false)}
-            rows={rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))} />
-        )) : ATTENTION_GROUPS.map(group => {
+        {grouping === "project" ? <RecentProjects sections={sections} recentRows={recentRows} rowsOf={section => rows.filter(row => section.members.includes(row.thread.cwd) && !pinned.has(row.thread.id))}
+          render={(section, own) => <FolderSection key={section.id} section={section} parent={parents.get(section.cwd)} connected={phase === "connected"} recentRows={recentRows} count={threadsShown(sections.length)}
+            render={(row) => renderThread(row, false)} rows={own} />} />
+          : ATTENTION_GROUPS.map(group => {
           const members = shownRows.filter(row => (frozen?.groups.get(row.thread.id) ?? row.group) === group.id && !isPinned(row));
           return members.length > 0 && <section key={group.id} className="project" data-attention-group={group.id}>
             <header className="project-header"><span className="section-label">{group.title}</span></header>
