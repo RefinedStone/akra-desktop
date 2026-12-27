@@ -76,7 +76,9 @@ try {
   // 마우스가 목록 위에 있는 동안에는 줄의 차례가 바뀌지 않는다.
   await page.mouse.move(0, 0);
   await page.getByTestId("fleet-row").first().and(other).waitFor();
-  await page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button",{name:/^first 1/}).click();
+  const chips = page.getByRole("group",{name:"저장소로 거르기"}).getByRole("button");
+  assert.deepEqual(await chips.allTextContents(),["전체 2","first 1","second 1"],"the filters keep their places when the work changes its order");
+  await chips.filter({hasText:/^first 1/}).click();
   assert.equal(await other.count(),0);
   // 거른 동안 다른 저장소의 할 일이 끝나도 거르기를 풀 수 있다.
   bDone = true;

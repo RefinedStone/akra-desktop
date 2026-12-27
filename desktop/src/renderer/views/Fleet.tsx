@@ -164,7 +164,9 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const open = rows.filter((row) => !row.snoozed), snoozed = rows.filter((row) => row.snoozed);
   open.sort((a, b) => Number(b.pinned) - Number(a.pinned));
   if (frozen) open.sort(inOrder(frozen, (row) => row.demand.key));
-  const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))];
+  // 할 일의 순서는 자주 바뀐다. 거르기 단추는 이름순으로 두어 누르는 순간에 움직이지 않게 한다.
+  const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))]
+    .sort((a, b) => folderName(a).localeCompare(folderName(b)) || a.localeCompare(b));
   const repo = picked !== null && repos.includes(picked) ? picked : null;
   // 거르기는 화면 전체에 적용한다: 할 일, 미룬 일, 읽을 것, 작업 중.
   const inRepo = (row: FleetRow) => repo === null || row.demand.workspace === repo;

@@ -430,7 +430,7 @@
   padding: 0 var(--space-1-half);
   border-radius: 4px;
   background: var(--bg-hover);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .diff-kind-add,
@@ -1123,7 +1123,7 @@
   justify-content: center;
   border-radius: 50%;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--text); /* 고른 줄과 포인터가 있는 줄에도 놓는다. 강조 색 글은 거기서 흐리다. */
   font-weight: 600;
   line-height: 1;
 }
@@ -1533,6 +1533,10 @@
 
 /* 찾기에 맞지 않는 줄과 백업에서만 닿는 커밋은 흐리다. 고른 줄은 흐리게 하지 않는다. */
 .git-row-dim:not(.git-row-selected) {
+  color: var(--text-3);
+}
+
+.git-row-dim:not(.git-row-selected) svg {
   opacity: 0.7;
 }
 
@@ -2782,6 +2786,7 @@ button.issues-title:hover {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
+.issues-decision-option:has(input:checked) .issues-recommended { background: none; }
 .issues-decision-option:has(input:disabled) { cursor: default; }
 .issues-decision-option input { flex: none; margin: var(--space-1) 0 0; accent-color: var(--accent); }
 .issues-decision-option > span { min-width: 0; }
