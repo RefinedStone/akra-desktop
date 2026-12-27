@@ -93,7 +93,7 @@ export function recordAttachmentRequest(batch: Readonly<{
   const { scope, draftRevision, files } = batch;
   const manifestIds = files.map(file => file.manifestId);
   if (!manifestIds.length || manifestIds.length > ATTACHMENT_LIMIT.count || !manifestIds.every(isManifestId)) {
-    throw new AttachmentError("첨부의 manifest ID를 확인할 수 없어 전송하지 않았습니다.");
+    throw new AttachmentError("첨부를 확인하지 못해 보내지 않았습니다. 첨부를 지우고 줄을 다시 고르세요.");
   }
   const key = `${prefix}${Date.now()}:${crypto.randomUUID()}`;
   const feedback = files.filter(item => item.feedback.trim()).map(
@@ -106,8 +106,8 @@ export function recordAttachmentRequest(batch: Readonly<{
     } catch (error) {
       if (!(error instanceof DOMException)) throw error;
       throw new AttachmentError(turnId === null
-        ? "첨부 접수 기록을 저장할 수 없어 전송하지 않았습니다. 초안을 보존했습니다."
-        : "턴이 접수됐지만 로컬 기록을 갱신하지 못했습니다. 다시 보내기 전에 대화 기록을 확인하세요.");
+        ? "저장 공간이 모자라 보내지 않았습니다. 초안은 그대로입니다."
+        : "보냈지만 기록을 저장하지 못했습니다. 다시 보내기 전에 대화를 확인하세요.");
     }
     const records = useAttachmentReceipts.getState().records;
     useAttachmentReceipts.setState({ records: [{ key, receipt }, ...records.filter(record => record.key !== key)] });

@@ -92,8 +92,8 @@ async function addNote(page, note, first = true) {
     await file.getByRole("button", { name: "원문 범위 보기" }).click();
   }
   await page.getByTestId("git-file").getByRole("button", { name: "AI에게 피드백" }).click();
-  await page.getByLabel("수정 지시", { exact: true }).fill(note);
-  await page.getByRole("button", { name: "지시에 담기" }).click();
+  await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill(note);
+  await page.getByRole("button", { name: "초안에 담기" }).click();
 }
 
 const queueBox = page => page.getByTestId("queued-inputs");
@@ -153,22 +153,22 @@ try {
     }, { quitWithReservation: true });
     await scenario(gateway, async page => {
       assert.equal(await composer(page).inputValue(), "original draft");
-      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "original note");
+      assert.equal(await page.getByLabel("담은 의견").inputValue(), "original note");
       assert.equal(await queueBox(page).count(), 0);
       await reserve(page);
       await writeFile(filepath, "one\nchanged while queued\nend\n");
       complete();
       await queueBox(page).getByRole("status").filter({ hasText: "초안을 보존했습니다" }).waitFor();
-      await page.getByLabel("이전 판 기준으로 보내기").waitFor();
+      await page.getByLabel("고를 때의 코드로 보내기").waitFor();
       assert.equal(starts.length, 0);
-      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "original note");
+      assert.equal(await page.getByLabel("담은 의견").inputValue(), "original note");
       assert.equal(await composer(page).inputValue(), "original draft");
       await page.getByRole("button", { name: "첨부 삭제" }).click();
     });
     await scenario(gateway, async page => {
       await composer(page).fill("frozen body");
       await addNote(page, "frozen note");
-      await page.getByText("보낼 정확한 내용 미리보기").click();
+      await page.getByText("보낼 내용 그대로 보기").click();
       const preview = await page.getByTestId("file-message-preview").innerText();
       await reserve(page);
       assert.ok(await page.getByTestId("composer-queue").isDisabled());
@@ -178,8 +178,8 @@ try {
       complete();
       const accepted = sentComments(page);
       await accepted.waitFor();
-      await page.getByTestId("file-attachment-card").getByLabel("피드백 수정").waitFor();
-      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "later note");
+      await page.getByTestId("file-attachment-card").getByLabel("담은 의견").waitFor();
+      assert.equal(await page.getByLabel("담은 의견").inputValue(), "later note");
       assert.equal(await composer(page).inputValue(), "later body");
       assert.equal(starts.length, 1);
       assert.equal(starts[0].params.threadId, threadId);
@@ -231,7 +231,7 @@ try {
       await reserve(page);
       complete();
       await receipt(page, "rejected").waitFor();
-      assert.equal(await page.getByLabel("피드백 수정").inputValue(), "rejected note");
+      assert.equal(await page.getByLabel("담은 의견").inputValue(), "rejected note");
       assert.equal(starts.length, 2);
     });
     await scenario(gateway, async page => {
@@ -254,14 +254,14 @@ try {
       assert.deepEqual((await storedIds(page))[0], [starts[2].id, null]);
       assert.equal(await queueBox(page).count(), 0);
       assert.equal(await composer(page).inputValue(), "draft edited in flight");
-      assert.deepEqual(await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value)), ["rejected note", "added in flight"]);
+      assert.deepEqual(await page.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value)), ["rejected note", "added in flight"]);
       complete();
       await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor();
       assert.equal(starts.length, 3, "unknown request must not replay after restart");
       assert.equal(git("diff", "--cached"), index);
     });
     await scenario(gateway, async page => {
-      const originalFiles = await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value));
+      const originalFiles = await page.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value));
       await reserve(page);
       const held = { entered: Promise.withResolvers(), reply: Promise.withResolvers() };
       holdManifest = held;
@@ -290,7 +290,7 @@ try {
       await queueBox(page).getByText("초안을 보존했습니다", { exact: false }).waitFor();
       assert.equal(starts.length, 5, "only explicit send and the new reservation reach the Gateway");
       assert.equal(await composer(page).inputValue(), "edited while preflight was pending");
-      assert.deepEqual(await page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value)), originalFiles);
+      assert.deepEqual(await page.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value)), originalFiles);
     });
     console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
   } finally { await gateway.close(); }

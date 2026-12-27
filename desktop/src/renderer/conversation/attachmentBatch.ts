@@ -14,7 +14,7 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   const files = (state.fileLists[scope] ?? []).filter(file => file.included);
   function assertScope() {
     const live = currentFileTarget();
-    if (!live || targetKey(live) !== scope) throw new AttachmentError("대상이 바뀌었습니다. 원래 대화에서 다시 검토하세요.");
+    if (!live || targetKey(live) !== scope) throw new AttachmentError("다른 대화로 옮겨서 보내지 않았습니다. 원래 대화에서 보내세요.");
   }
   function updateFiles(update: (current: readonly FileAttachment[]) => readonly FileAttachment[]) {
     const current = useUiStore.getState().fileLists[scope] ?? [];
@@ -24,21 +24,21 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   async function preflight(reserved: boolean, signal?: AbortSignal) {
     assertScope();
     if (reserved && files.some(file => targetKey(file.origin) !== scope || file.staleReason)) {
-      throw new AttachmentError("예약에는 현재 대상에서 확인한 새 선택만 사용할 수 있습니다.");
+      throw new AttachmentError("바뀐 첨부는 예약할 수 없습니다. 줄을 다시 고르거나, 턴이 끝난 뒤에 보내세요.");
     }
     const reviewed = await reviewFiles(request, files, target);
     signal?.throwIfAborted();
     assertScope();
     const live = useUiStore.getState();
     if (!files.every(file => live.fileLists[scope]?.includes(file))) {
-      throw new AttachmentError("선택한 첨부가 바뀌었습니다. 다시 검토하세요.");
+      throw new AttachmentError("그 사이에 첨부가 바뀌어 보내지 않았습니다. 다시 확인하세요.");
     }
     if (reviewed.some((file, i) => file !== files[i])) {
       updateFiles(current => current.map(file => reviewed[files.indexOf(file)] ?? file));
-      throw new AttachmentError("원래 선택을 보존했습니다. 변경 내용을 검토하세요.");
+      throw new AttachmentError("고른 뒤에 바뀐 것이 있어 보내지 않았습니다. 첨부 카드를 확인하세요.");
     }
     if (reviewed.some(file => file.staleReason && (reserved || !file.useOriginal))) {
-      throw new AttachmentError("새 범위를 선택하거나 이전 판 기준 전송을 확인하세요.");
+      throw new AttachmentError("바뀐 첨부가 있습니다. 카드에서 고를 때의 코드로 보낼지 정하거나, 줄을 다시 고르세요.");
     }
   }
   function assertUnchangedDraft() {

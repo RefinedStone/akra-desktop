@@ -130,13 +130,13 @@ try {
     assert.deepEqual(await context.locator('[data-selected="true"]').evaluateAll(rows => rows.map(row => Number(row.dataset.contextLine))), [5, 6]);
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     // 폼은 고른 줄 밑에 있다. 패널이 줄지 않는다.
-    await view.getByLabel("수정 지시").waitFor();
+    await view.getByLabel("AI에게 보낼 의견").waitFor();
     assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), String(width === 1000));
     const [line, form] = await view.evaluate(root => [root.querySelector("diffs-container").shadowRoot.querySelector('[data-selected-line][data-column-number="6"]'), root.querySelector(".diff-feedback-editor")]
       .map(item => item.getBoundingClientRect().toJSON()));
     assert.ok(form.top >= line.bottom - 1 && form.top - line.bottom < 40 && form.right <= width, `${name}: the form is right under the line ${JSON.stringify([line, form])}`);
-    await page.getByRole("button", { name: "\uD53C\uB4DC\uBC31 \uCDE8\uC18C" }).press("Enter");
-    await page.getByLabel("수정 지시").waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "취소", exact: true }).press("Enter");
+    await page.getByLabel("AI에게 보낼 의견").waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
     if (name === "narrow-split") {
       const panel = page.getByTestId("right-panel");

@@ -1,6 +1,6 @@
 // #2827 input regressions: keyboard-only feedback, composing Enter/Escape, split/unified and zoom rows,
 // thread/worktree round trip, and duplicate clicks or new notes while a send is in flight. No model turn.
-// A card made before a rename or an index-only change goes stale, and no step writes to GitHub.
+// A card whose code is still in its place goes out after staging or a commit; a rename asks first. No step writes to GitHub.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -78,7 +78,7 @@ try {
     await page.getByTestId("conversation").waitFor();
     const composer = page.getByTestId("composer-input");
     const cards = page.getByTestId("file-attachment-card");
-    const notes = () => page.getByLabel("피드백 수정").evaluateAll(list => list.map(note => note.value));
+    const notes = () => page.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value));
     await composer.fill("keep body");
     await page.getByTestId("review-toggle").click();
     await compare(page, "index_worktree");
@@ -102,28 +102,28 @@ try {
     await view.getByTestId("snapshot-context").locator('[data-context-line="2"][data-selected="true"] code')
       .filter({ hasText: "candidate" }).waitFor();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await view.getByLabel("수정 지시").waitFor();
+    await view.getByLabel("AI에게 보낼 의견").waitFor();
     // 폼에서 글을 끌어 골라도 고른 줄은 그대로이다.
-    await page.getByLabel("수정 지시").fill("drag inside the form");
-    const area = await page.getByLabel("수정 지시").boundingBox();
+    await page.getByLabel("AI에게 보낼 의견").fill("drag inside the form");
+    const area = await page.getByLabel("AI에게 보낼 의견").boundingBox();
     await page.mouse.move(area.x + 12, area.y + 16);
     await page.mouse.down();
     await page.mouse.move(area.x + 90, area.y + 16, { steps: 4 });
     await page.mouse.up();
-    assert.ok(await page.getByLabel("수정 지시").evaluate(field => field.selectionEnd > field.selectionStart), "the text is selected");
+    assert.ok(await page.getByLabel("AI에게 보낼 의견").evaluate(field => field.selectionEnd > field.selectionStart), "the text is selected");
     assert.equal(await view.getByLabel("선택 시작 행").inputValue(), "2");
-    await page.getByLabel("수정 지시").fill("mode note");
+    await page.getByLabel("AI에게 보낼 의견").fill("mode note");
     // 좁은 창에서는 변경 패널이 대화를 덮는다. 담은 뒤에도 그 줄에서 이어서 보고, 입력창에 가는 길을 알림이 준다.
     await page.setViewportSize({ width: 1000, height: 900 });
-    await page.getByRole("button", { name: "지시에 담기" }).click();
+    await page.getByRole("button", { name: "초안에 담기" }).click();
     await view.getByTestId("pending-comment").filter({ hasText: "mode note" }).waitFor();
     await page.waitForFunction(() => document.activeElement?.textContent === "AI에게 피드백");
-    const modeCard = cards.filter({ hasText: "review.txt:2–2 · 이후" });
+    const modeCard = cards.filter({ hasText: "review.txt:2–2" });
     await page.locator(".toast").filter({ hasText: "의견을 초안에 담았습니다." }).getByRole("button", { name: "입력창으로" }).click();
     await modeCard.waitFor();
     await page.waitForFunction(() => document.activeElement?.dataset.testid === "composer-input");
     await page.setViewportSize({ width: 1280, height: 900 });
-    await modeCard.locator("summary").filter({ hasText: "원래 선택 보기" }).click();
+    await modeCard.locator("summary").filter({ hasText: "고른 코드" }).click();
     assert.equal(await modeCard.locator("mark").textContent(), "candidate\n");
     await page.evaluate(() => window.akra.zoom.step("panel:review", "reset"));
     await pickView(page, "diff-style-toggle");
@@ -151,7 +151,7 @@ try {
     await view.getByTestId("snapshot-context").locator('[data-context-line="3"][data-selected="true"]').waitFor();
     await tabTo("AI에게 피드백");
     await page.keyboard.press("Enter");
-    await view.getByLabel("수정 지시").waitFor();
+    await view.getByLabel("AI에게 보낼 의견").waitFor();
     // The label's accessible name grows with the typed value, so address the editor field directly.
     const instruction = page.locator(".diff-feedback-editor textarea");
     assert.ok(await instruction.evaluate(element => element === document.activeElement), "the instruction field takes focus");
@@ -191,7 +191,7 @@ try {
       for (const key of ["Enter", "Escape"]) assert.ok(events.some(event =>
         event.type === "keydown" && event.trusted && event.composing && event.key === key),
       key + " reached Chromium as a trusted composing keydown");
-      assert.ok(await page.getByRole("button", { name: "지시에 담기" }).isEnabled(), "committed text reached the controlled editor");
+      assert.ok(await page.getByRole("button", { name: "초안에 담기" }).isEnabled(), "committed text reached the controlled editor");
       assert.equal(starts.length, 0, "composition never submits a turn");
       console.log("PASS Chromium Korean composition pipeline (not a physical OS IME)");
     } finally {
@@ -217,9 +217,9 @@ try {
     await page.keyboard.type("지시");
     assert.equal(await instruction.inputValue(), "키보드\n지시", "plain Enter inserts a line break");
     assert.equal(await cards.count(), 1, "plain Enter does not add a card");
-    await tabTo("지시에 담기");
+    await tabTo("초안에 담기");
     await page.keyboard.press("Enter");
-    await page.getByLabel("수정 지시").waitFor({ state: "detached" });
+    await page.getByLabel("AI에게 보낼 의견").waitFor({ state: "detached" });
     assert.deepEqual(await notes(), ["mode note", "키보드\n지시"]);
     // 담은 뒤에는 그 줄의 단추에 있다. 다음 줄을 이어서 본다.
     await page.waitForFunction(() => document.activeElement?.textContent === "AI에게 피드백");
@@ -253,33 +253,33 @@ try {
     await shown();
     await line(2).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await view.getByLabel("수정 지시").fill("still open");
+    await view.getByLabel("AI에게 보낼 의견").fill("still open");
     await line(1).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).waitFor();
-    assert.equal(await view.getByLabel("수정 지시").inputValue(), "still open");
+    assert.equal(await view.getByLabel("AI에게 보낼 의견").inputValue(), "still open");
     await entry("Feedback C").click();
-    await page.getByLabel("수정 지시").waitFor({ state: "detached" });
+    await page.getByLabel("AI에게 보낼 의견").waitFor({ state: "detached" });
     await shown();
     await line(3).click();
     await line(2).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).waitFor();
     assert.equal(await view.getByTestId("pending-comment").count(), 0, "the drafts of another conversation do not show");
     await entry("Feedback A").click();
-    await page.getByLabel("수정 지시").waitFor();
-    assert.equal(await page.getByLabel("수정 지시").inputValue(), "still open");
+    await page.getByLabel("AI에게 보낼 의견").waitFor();
+    assert.equal(await page.getByLabel("AI에게 보낼 의견").inputValue(), "still open");
     // Ctrl+Enter 는 담기만 한다. 빈 글은 담지 않는다.
-    await page.getByLabel("수정 지시").fill(" ");
-    await page.getByLabel("수정 지시").press("ControlOrMeta+Enter");
+    await page.getByLabel("AI에게 보낼 의견").fill(" ");
+    await page.getByLabel("AI에게 보낼 의견").press("ControlOrMeta+Enter");
     assert.equal(await cards.count(), 2);
-    await page.getByLabel("수정 지시").fill("by the keyboard");
-    await page.getByLabel("수정 지시").press("ControlOrMeta+Enter");
+    await page.getByLabel("AI에게 보낼 의견").fill("by the keyboard");
+    await page.getByLabel("AI에게 보낼 의견").press("ControlOrMeta+Enter");
     await cards.nth(2).waitFor();
     assert.equal(starts.length, 0, "Ctrl+Enter in the form does not send");
     await cards.nth(2).getByRole("button", { name: "첨부 삭제" }).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-attachment-card"]').length === 2);
 
     // A double click and clicks during the held request send once; a note added in flight stays in the draft.
-    await page.getByText("보낼 정확한 내용 미리보기").click();
+    await page.getByText("보낼 내용 그대로 보기").click();
     const preview = await page.getByTestId("file-message-preview").innerText();
     if (await page.getByTestId("review-comparison").count() === 0) await compare(page, "index_worktree");
     if (await view.count() === 0) await file.locator("summary").first().click();
@@ -295,8 +295,8 @@ try {
     await view.getByLabel("선택 끝 행").fill("1");
     await view.getByRole("button", { name: "원문 범위 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await page.getByLabel("수정 지시", { exact: true }).fill("in-flight note");
-    await page.getByRole("button", { name: "지시에 담기" }).click();
+    await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill("in-flight note");
+    await page.getByRole("button", { name: "초안에 담기" }).click();
     assert.equal(starts.length, 1, "duplicate clicks must not create another request");
     hold.resolve();
     await page.getByTestId("sent-comments").waitFor();
@@ -308,27 +308,34 @@ try {
     assert.equal(await composer.inputValue(), "");
     assert.equal(git(repoA, "diff", "--cached"), index);
 
-    // 선택 뒤 Git 상태가 바뀐 카드는 stale 로 막히고, 동의해야 이전 판으로만 보낸다.
-    const sendStale = async (change) => {
+    // 고른 자리의 코드가 바뀐 카드는 막히고, 동의해야 고를 때의 코드로 보낸다. 코드가 그대로이면 묻지 않는다.
+    const sendAfter = async (change, asks) => {
       const before = starts.length;
       change();
       await composer.fill("stale check");
       await page.getByTestId("composer-send").click();
-      const card = cards.first();
-      await card.getByRole("alert").filter({ hasText: "파일/index/ref" }).waitFor();
-      assert.equal(starts.length, before, "a stale card must not send");
-      await card.getByLabel("이전 판 기준으로 보내기").check();
-      await page.getByTestId("composer-send").click();
+      if (asks) {
+        const card = cards.first();
+        const reason = card.getByRole("alert");
+        await reason.filter({ hasText: "고른 뒤에 이 자리의 코드가 바뀌었습니다." }).waitFor();
+        assert.doesNotMatch(await reason.innerText(), /[0-9a-f]{12}/, "the reason does not show IDs");
+        assert.equal(starts.length, before, "a stale card must not send");
+        await card.getByLabel("고를 때의 코드로 보내기").check();
+        await page.getByTestId("composer-send").click();
+      }
       await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-attachment-card"]').length === 0);
       assert.equal(starts.length, before + 1);
       return JSON.parse(starts.at(-1).params.input[0].text).quotedContext;
     };
-    // index 만 바뀐다. 작업 파일의 바이트는 그대로이고 index 와 같다.
+    // 스테이지하고 다른 파일을 커밋한다. 고른 줄의 코드는 그대로이다.
     const worktreeBytes = await readFile(join(repoA, "review.txt"), "utf8");
-    const indexed = await sendStale(() => git(repoA, "add", "--", "review.txt"));
+    const indexed = await sendAfter(() => {
+      git(repoA, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "--only", "-m", "another commit");
+      git(repoA, "add", "--", "review.txt");
+    }, false);
     assert.equal(await readFile(join(repoA, "review.txt"), "utf8"), worktreeBytes);
     assert.equal(git(repoA, "diff"), "");
-    assert.deepEqual(indexed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "one\n", true]]);
+    assert.deepEqual(indexed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "one\n", false]]);
     // 이름을 바꾸면 이전 경로의 선택은 stale 이다.
     await compare(page, "head_index");
     await file.locator('[data-testid="snapshot-diff"][data-source="head_index"]').waitFor();
@@ -338,16 +345,16 @@ try {
     await view.getByLabel("선택 끝 행").fill("2");
     await view.getByRole("button", { name: "원문 범위 보기" }).click();
     await file.getByRole("button", { name: "AI에게 피드백" }).click();
-    await page.getByLabel("수정 지시", { exact: true }).fill("rename note");
-    await page.getByRole("button", { name: "지시에 담기" }).click();
-    const renamed = await sendStale(() => git(repoA, "mv", "review.txt", "renamed.txt"));
+    await page.getByLabel("AI에게 보낼 의견", { exact: true }).fill("rename note");
+    await page.getByRole("button", { name: "초안에 담기" }).click();
+    const renamed = await sendAfter(() => git(repoA, "mv", "review.txt", "renamed.txt"), true);
     assert.deepEqual(renamed.map(({ filePath, selected, useOriginal }) => [filePath, selected, useOriginal]), [["review.txt", "candidate\n", true]]);
 
     // 카드를 담고 보내는 동안 GitHub 쓰기 요청이나 gh 실행이 없다.
     const ghCalls = (await readFile(ghLog, "utf8").catch(() => "")).split("\n").filter(Boolean);
     assert.deepEqual(ghCalls.filter(args => /^(pr|issue|release|repo|gist|label) (create|comment|review|edit|merge|close|delete)|^api .*(-X|--method) ?(POST|PATCH|PUT|DELETE)|mutation/i.test(args)), []);
     assert.deepEqual(methods.filter(method => /github|pull|issue|comment|review|publish|push|git\/(execute|commit)/i.test(method)), []);
-    console.log("PASS stale after index-only change and rename; no GitHub write", JSON.stringify({ gh: ghCalls, methods: [...new Set(methods)] }));
+    console.log("PASS no question after staging and a commit, a question after a rename; no GitHub write", JSON.stringify({ gh: ghCalls, methods: [...new Set(methods)] }));
     console.log("PASS Electron keyboard-only feedback, composing Enter/Escape, split/unified and zoom rows, thread/worktree drafts, single send with in-flight note");
   } finally {
     const child = app.process();
