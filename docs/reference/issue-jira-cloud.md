@@ -232,7 +232,7 @@ PR에 기록한다. 이 문서는 실제 Jira 계정이나 모델을 호출한 �
 
 ### Jira Cloud masked drafts
 
-With an active work folder, open a Cloud issue in the Jira work panel and choose **마스킹 초안 열기**.
+With an active work folder, open a Cloud issue in the Jira work panel and choose **수정**.
 The Gateway resolves the display key to the current connection revision, tenant, project ID, and issue ID.
 The editor reuses the local masking preview and explicit publish approval. Jira edit metadata and the
 current target are part of the approval basis; an unsupported required field or unsupported ADF in

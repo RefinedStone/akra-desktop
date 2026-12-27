@@ -76,6 +76,7 @@ try {
   await page.getByTestId("notion-panel").waitFor({ timeout: 10_000 });
   await page.getByTestId("notion-page").first().waitFor({ timeout: 10_000 });
   check("the panel lists recently viewed pages", (await page.getByTestId("notion-page").count()) === 2);
+  check("a row names its kind in Korean", (await page.getByTestId("notion-page").locator(".muted").allTextContents()).join() === "페이지,데이터베이스");
   check("the panel asked the hub for the notion server", gateway.receivedMethods.includes("akra/mcp/statuses"));
 
   await page.getByLabel("Notion 검색").fill("spec");

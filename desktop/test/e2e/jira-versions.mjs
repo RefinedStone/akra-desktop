@@ -131,7 +131,7 @@ try {
   await page.getByTestId("jira-connect-submit").click();
   await connectedRefresh;
   await page.getByTestId("jira-issue").waitFor();
-  await page.getByRole("button",{name:"마스킹 초안 열기"}).click();
+  await page.getByTestId("jira-edit").click();
   const draft = page.getByTestId("issue-draft-panel");
   await draft.getByTestId("issue-draft-body").fill("## Steps\nfixture repro\n## Impact\nfixture only");
   const published = draft.getByTestId("issue-draft-publish");
@@ -158,7 +158,7 @@ try {
   twoIssues = true;
   await page.getByTestId("jira-refresh").click();
   await page.getByTestId("jira-issue").nth(1).waitFor();
-  const openDraft = page.getByRole("button",{name:"마스킹 초안 열기"});
+  const openDraft = page.getByTestId("jira-edit");
   await openDraft.nth(0).click();
   await openDraft.nth(1).click();
   await draft.getByRole("heading",{name:"이슈 고치기 ABC-124"}).waitFor();
