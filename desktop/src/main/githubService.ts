@@ -37,10 +37,14 @@ export const runGhTail: GhRunner = (args) => collectGh(args, undefined, 4 << 20)
 export class GhTimeoutError extends Error {}
 
 /** 사람이 할 일이 분명한 오류만 우리말로 바꾼다. 나머지는 gh 의 글이 가장 정확하다. */
-export function ghFailure(stderr: string, code: number | null): string {
+export function ghFailure(stderr: string, code: number | null, env: NodeJS.ProcessEnv): string {
   const text = stderr.trim();
+  const ended = /\bHTTP 401\b/.test(text);
+  // gh 는 저장한 로그인보다 환경 변수의 토큰을 먼저 쓰고, 그때에는 `gh auth login` 도 거절한다.
+  const variable = env.GH_TOKEN ? "GH_TOKEN" : env.GITHUB_TOKEN ? "GITHUB_TOKEN" : null;
+  if (ended && variable) return `환경 변수 ${variable} 의 GitHub 토큰을 쓸 수 없습니다. 토큰을 바꾸거나 변수를 지운 뒤 앱을 다시 여세요.`;
   // 종료 코드 4 는 로그인한 계정이 없는 것이고, 401 은 끝난 로그인이다.
-  if (code === 4 || /\bHTTP 401\b/.test(text)) return `GitHub 로그인이 필요합니다. 터미널에서 \`${GH_LOGIN}\` 을 실행한 뒤 새로 고치세요.`;
+  if (code === 4 || ended) return `GitHub 로그인이 필요합니다. 터미널에서 \`${GH_LOGIN}\` 을 실행한 뒤 새로 고치세요.`;
   if (/^error connecting to |\bdial tcp\b|\bi\/o timeout\b|\bTLS handshake\b/m.test(text)) return `GitHub 에 연결하지 못했습니다. 인터넷 연결을 확인하세요. ${text}`;
   return text || `gh 가 실패했습니다 (종료 코드 ${code}).`;
 }
@@ -83,7 +87,7 @@ function collectGh(args: string[], stdin?: string, tailBytes = 0, timeoutMs = GH
         resolve((tailBytes ? output.subarray(-tailBytes) : output).toString("utf8"));
       }
       else if (timedOut) reject(new GhTimeoutError(`gh 가 ${timeoutMs / 1000}초 안에 끝나지 않았습니다.`));
-      else reject(new Error(ghFailure(stderr, code)));
+      else reject(new Error(ghFailure(stderr, code, process.env)));
     });
     // gh 가 입력을 다 읽기 전에 끝날 수 있다. 실패는 종료 코드가 알린다.
     child.stdin.on("error", () => undefined);

@@ -172,7 +172,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       idRef.current = result.id;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
       // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
-      if (command && result.cwd === cwd) terminal.input(`${command}\r`);
+      if (command && (cwd === null || result.cwd === cwd)) terminal.input(`${command}\r`);
       else if (command) terminal.write(`폴더가 없어서 실행하지 않았습니다: ${cwd}\r\n`);
     });
 
