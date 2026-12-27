@@ -22,6 +22,8 @@ let live = null;
 const answered = (id) => ({ id: `${id}-turn`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [{ type: "agentMessage", id: `${id}-answer`, text: `${id} 의 답`, phase: "final_answer" }] });
 /** 여기서 읽었다고 Codex 에 적은 것이다. */
 const told = [];
+/** 서버가 이것이 끝난 뒤에야 읽음 기록을 바꾼다. */
+let held;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, readStates, nextCursor: null, backwardsCursor: null } };
@@ -29,8 +31,9 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/readState/update") {
       told.push(params);
       if (params.expectedRevision !== readStates[params.threadId]?.revision) return { error: { code: -32600, message: "read state changed" } };
-      readStates = { ...readStates, [params.threadId]: { firstUnread: params.operation.type === "read" ? null : { type: "manual" }, revision: `${params.expectedRevision}-${params.operation.type}` } };
-      return { result: { readState: readStates[params.threadId] } };
+      const readState = { firstUnread: params.operation.type === "read" ? null : { type: "manual" }, revision: `${params.expectedRevision}-${params.operation.type}` };
+      const store = () => { readStates = { ...readStates, [params.threadId]: readState }; };
+      return { result: { readState }, replyAfter: held ? held.promise.then(store) : store() };
     }
     if (method === "thread/turns/list") return { result: { data: [params.threadId === live ? { ...answered(live), status: "interrupted", completedAt: null, durationMs: null, items: [] } : answered(params.threadId)], nextCursor: null, backwardsCursor: null } };
   },
@@ -83,6 +86,21 @@ try {
   await comeBack();
   await unread("second").waitFor({ state: "detached" });
   console.log("PASS a mark that the person made here is the mark of the Codex app");
+
+  // 표시를 적는 답이 오기 전에 그 대화를 열어 보았다. 나중에 한 일이 남는다.
+  held = Promise.withResolvers();
+  await markUnread("second");
+  await entries.filter({ hasText: "second" }).click();
+  await page.getByText("second 의 답").waitFor();
+  await page.waitForTimeout(500);
+  held.resolve();
+  await page.waitForTimeout(300);
+  for (let waited = 0; readStates.second.firstUnread !== null && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  assert.deepEqual(told.slice(-2).map(({ operation }) => operation.type), ["unread", "read"], "opening a conversation after the mark is what stays");
+  held = undefined;
+  await entries.filter({ hasText: "first" }).click();
+  await page.getByText("first 의 답").waitFor();
+  console.log("PASS the last thing that the person did with a conversation stays");
   await page.reload();
   await entries.filter({ hasText: "second" }).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
