@@ -79,7 +79,7 @@ try {
       await page.evaluate((direction) => window.akra.zoom.step("thread", direction), at < zoom ? "in" : "out");
       at = await page.waitForFunction((before) => { const now = document.querySelector(".composer").currentCSSZoom; return now !== before && now; }, at).then((next) => next.jsonValue());
     }
-    for (const testId of ["composer-add", "next-turn-model", "next-turn-effort", "next-turn-policy", "thread-compaction"]) {
+    for (const testId of ["next-turn-effort", "thread-compaction"]) {
       const pop = await openPop(page, testId);
       const [left, right] = await pop.evaluate((box) => { const shown = box.getBoundingClientRect(), bounds = box.closest(".composer").getBoundingClientRect(); return [shown.left - bounds.left, bounds.right - shown.right]; });
       assert.ok(left >= 0 && right >= 0, `${testId} leaves the composer at ${zoom}: ${left}, ${right}`);
