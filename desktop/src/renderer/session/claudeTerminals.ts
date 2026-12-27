@@ -78,6 +78,26 @@ export function terminalWaits(): (terminals: readonly Terminal[], at: number) =>
   };
 }
 
+const READ_AT = "akra.desktop.terminals-read-at";
+const READ_AT_MS = 60_000;
+
+function lastRead(): number {
+  // 처음 켰으면 그 전의 답은 말하지 않는다.
+  try { return Number(localStorage.getItem(READ_AT)) || Infinity; } catch { return Infinity; }
+}
+
+/**
+ * Akra 가 꺼져 있던 동안의 일이다. 사람이 글을 보냈으면 앞의 답을 이미 보았다. 그 뒤에 긴 턴이 끝났으면 그 답이 기다린다.
+ * 메뉴를 닫아도 상태의 때가 바뀌므로, 기록을 마지막으로 쓴 때와 견주어 이른 것을 턴의 끝으로 본다.
+ */
+function whileAway(terminals: readonly Terminal[], readAt: number): { left: string[]; present: string[] } {
+  const left = terminals.filter(({ status, statusAtMs, recordedAtMs, promptedAtMs }) => {
+    const ended = Math.min(Number(statusAtMs), Number(recordedAtMs));
+    return status === "idle" && ended > readAt && ended - Number(promptedAtMs) >= LONG_TURN_MS;
+  }).map(({ threadId }) => threadId);
+  return { left, present: terminals.filter(({ threadId, promptedAtMs }) => Number(promptedAtMs) > readAt && !left.includes(threadId)).map(({ threadId }) => threadId) };
+}
+
 /** 끄는 함수를 돌려준다. */
 export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<DesktopSession, "readLoaded" | "readNewTurns" | "reloadThreads"> | undefined,
   tell: (threadId: string, wait: TerminalWait) => void): () => void {
@@ -88,6 +108,7 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
   let before: Record<string, string> | null = null;
   /** 터미널마다 사람이 마지막으로 글을 보낸 때와, 바로 앞의 답에서 빠진 터미널이다. */
   let prompts = new Map<string, number>(), missed = new Set<string>();
+  let savedAt = 0;
   const read = async () => {
     const response = await session()?.readLoaded();
     if (stopped) return;
@@ -107,10 +128,16 @@ export function watchClaudeTerminals(store: DesktopStore, session: () => Pick<De
     missed = new Set([...prompts.keys()].filter((id) => !asking.has(id) && !missed.has(id)));
     prompts = new Map([...prompts].filter(([id]) => missed.has(id)).concat([...asking]));
     const waiting = waits(terminals, performance.now());
+    const away = before ? null : whileAway(terminals, lastRead());
     // 알림을 놓쳐도 목록에서 찾는다. 사람이 이미 붙인 표시는 사람의 것으로 둔다.
     const { unreadThreadIds } = store.getState();
-    const left = waiting.filter(([id, wait]) => wait === "finished" && !unreadThreadIds.includes(id)).map(([id]) => id);
+    const left = waiting.filter(([, wait]) => wait === "finished").map(([id]) => id).concat(away?.left ?? []).filter((id) => !unreadThreadIds.includes(id));
+    present.push(...away?.present ?? []);
     if (left.length + present.length > 0) store.getState().syncUnread(left, present);
+    if (Date.now() - savedAt >= READ_AT_MS) {
+      savedAt = Date.now();
+      try { localStorage.setItem(READ_AT, String(savedAt)); } catch { /* 다음에 켤 때 그동안의 일을 모른다. */ }
+    }
     for (const [id, wait] of waiting) tell(id, wait);
     const ended = Object.keys(known).some((id) => said[id] !== known[id] && (now[id] ?? "open") === "open");
     const listed = new Set(store.getState().folders.flatMap((folder) => folder.threads.map((thread) => thread.id)));

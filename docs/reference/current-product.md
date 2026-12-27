@@ -864,7 +864,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   permission, for an answer, or after a turn of at least one minute, an OS notification says so once; a click opens the
   conversation in Desktop. That finished turn is also marked unread, so a person who missed the notification finds it in "읽을 것". The
   mark goes when the user opens the conversation, writes in that terminal (Claude Code records the time as `promptedAt`), or
-  closes it. The conversation on the screen follows its
+  closes it. Desktop keeps the time of its last read, so at the next start it marks the long turns that ended in an open terminal
+  meanwhile, without a notification, and removes the mark of a conversation that the user answered there. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
   is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
   5 seconds.
