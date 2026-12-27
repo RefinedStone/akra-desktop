@@ -66,7 +66,7 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
           onClick={() => void run(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(`스테이지하지 않은 폴더: ${skipped.join(", ")}`); })}>
           {open > 0 ? `모두 스테이지 ${open}개` : "모두 스테이지 취소"}</button>}
       </div>
-      {staged === 0 && <p className="muted">커밋할 파일을 먼저 스테이지하십시오.</p>}
+      {staged === 0 && <p className="muted">커밋할 파일을 먼저 스테이지하세요.</p>}
     </form>
   );
 }

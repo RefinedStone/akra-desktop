@@ -5,7 +5,7 @@ import { groupDestination, type GitOperation, type GroupDestination } from "./gi
 
 export const GROUP_DROP = "akra:group-base-drop";
 export const DRAG_BRANCH = "application/x-akra-current-branch";
-const LOCAL_ONLY = "base 다시 맞추기는 로컬만 바꿉니다. 원격에도 반영하려면 먼저 확인하십시오.";
+const LOCAL_ONLY = "base 다시 맞추기는 로컬만 바꿉니다. 원격에도 반영하려면 먼저 확인하세요.";
 /** Gateway 가 한 번에 받는 커밋의 최댓값이다. */
 export const PICK_LIMIT = 32;
 

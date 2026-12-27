@@ -52,7 +52,7 @@ async function gitLine(cwd: string, ...args: string[]): Promise<string | null> {
   return output.code === 0 ? output.stdout.trim() : null;
 }
 
-const MOVED = "그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하십시오.";
+const MOVED = "그 사이에 브랜치가 바뀌었습니다. 새로 읽은 목록을 확인하고 다시 하세요.";
 
 async function isAt(cwd: string, branch: unknown, headOid: unknown): Promise<boolean> {
   return (await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD")) === branch && typeof headOid === "string" && (await gitLine(cwd, "rev-parse", "HEAD")) === headOid;
@@ -65,7 +65,7 @@ async function switchTo(cwd: string, args: string[], branch: string, headOid: st
   const failure = output.code !== 0 || output.timedOut ? failureMessage(output, "git switch 가 실패했습니다.") : null;
   // hook 이 실패해도 브랜치는 바뀌어 있고, hook 이 다른 브랜치로 갈 수도 있다. 끝난 코드가 아니라 저장소를 본다.
   if ((await gitLine(cwd, "symbolic-ref", "-q", "HEAD")) !== `refs/heads/${branch}` || (await gitLine(cwd, "rev-parse", "HEAD")) !== headOid) {
-    return refuse(failure ?? `${branch} 브랜치로 간 뒤에 다른 곳으로 옮겨졌습니다. 새로 읽은 목록을 확인하십시오.`);
+    return refuse(failure ?? `${branch} 브랜치로 간 뒤에 다른 곳으로 옮겨졌습니다. 새로 읽은 목록을 확인하세요.`);
   }
   return failure === null ? { ok: true } : { ok: true, warning: failure };
 }
@@ -76,7 +76,7 @@ export async function fetchOrigin(cwdInput: unknown): Promise<GitActionResult> {
   const refspecs = ((await gitLine(cwd, "config", "--get-all", "remote.origin.fetch")) ?? "").split(/\r?\n/);
   // `^` 로 시작하는 것은 가져오지 않을 브랜치이다. 거울 저장소처럼 로컬 브랜치에 바로 쓰는 설정은 거절한다.
   if (!refspecs.every((refspec) => refspec.startsWith("^") || /^\+?[^:]+:refs\/remotes\/origin\//.test(refspec))) {
-    return refuse("이 저장소의 fetch 설정은 origin 의 원격 브랜치가 아닌 곳에 씁니다. 터미널에서 가져오십시오.");
+    return refuse("이 저장소의 fetch 설정은 origin 의 원격 브랜치가 아닌 곳에 씁니다. 터미널에서 가져오세요.");
   }
   const output = await runGit(cwd, ["fetch", "--quiet", "--no-tags", "--no-prune-tags", "--no-auto-maintenance", "--no-recurse-submodules", "origin"], 4096, { timeoutMs: FETCH_TIMEOUT_MS, env: NO_PROMPT_ENV });
   return output.code === 0 && !output.timedOut ? { ok: true } : refuse(failureMessage(output, "git fetch 가 실패했습니다."));
@@ -143,7 +143,7 @@ export async function returnToBase(cwdInput: unknown, targetInput: unknown): Pro
   if (local !== null && updated) {
     // 가기 전에 앞으로 옮긴다: 옛 `base` 의 파일을 쓰지 않는다. 이 fetch 는 그 사이에 커밋이 생긴 브랜치와 다른 폴더가 쓰는 브랜치를 거절한다.
     const moved = await runGit(cwd, ["fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-recurse-submodules", "--no-write-fetch-head", ".", `refs/remotes/origin/${base}:refs/heads/${base}`], 4096);
-    if (moved.code !== 0 || moved.timedOut) return refuse(failureMessage(moved, `${base} 브랜치가 그 사이에 바뀌어서 앞으로 옮기지 못했습니다. 다시 하십시오.`));
+    if (moved.code !== 0 || moved.timedOut) return refuse(failureMessage(moved, `${base} 브랜치가 그 사이에 바뀌어서 앞으로 옮기지 못했습니다. 다시 하세요.`));
   }
   const args = local === null ? ["-c", base, "--track", `origin/${base}`] : [base];
   const switched = await switchTo(cwd, args, base, updated ? tip : local, { userSettings: true, timeoutMs: PUSH_TIMEOUT_MS, env: { ...NO_PROMPT_ENV, ...ENGLISH } });
@@ -179,10 +179,10 @@ export async function readFetchedAt(cwdInput: unknown): Promise<number | "unknow
 export async function planPush(cwdInput: unknown): Promise<Planned<PushPlan>> {
   const cwd = await requireDirectory(cwdInput);
   const branch = await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD");
-  if (!branch) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 push 하십시오.");
+  if (!branch) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 push 하세요.");
   const remoteUrl = await gitLine(cwd, "remote", "get-url", "--push", "--all", "origin");
   if (!remoteUrl) return refuse("원격 저장소 origin 이 없습니다.");
-  if (remoteUrl.includes("\n")) return refuse("push 주소가 여러 개입니다. 터미널에서 대상 주소를 확인하십시오.");
+  if (remoteUrl.includes("\n")) return refuse("push 주소가 여러 개입니다. 터미널에서 대상 주소를 확인하세요.");
   const commit = await gitLine(cwd, "rev-parse", "--verify", "HEAD");
   if (!commit) return refuse("push 할 커밋이 없습니다.");
   const observedRemoteCommit = (await tracksPushTarget((...args) => gitLine(cwd, ...args))) ? await gitLine(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/origin/" + branch) : null;
@@ -194,7 +194,7 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   const current = await planPush(plan.cwd);
   if (!current.ok) return current;
   if (current.plan.branch !== plan.branch || current.plan.remoteUrl !== plan.remoteUrl || current.plan.commit !== plan.commit) {
-    return refuse("확인하는 동안 브랜치나 원격이 바뀌었습니다. 다시 확인하십시오.");
+    return refuse("확인하는 동안 브랜치나 원격이 바뀌었습니다. 다시 확인하세요.");
   }
   const ref = `refs/heads/${plan.branch}`;
   const expected = plan.observedRemoteCommit;
@@ -206,7 +206,7 @@ export async function executePush(plan: PushPlan): Promise<GitPublishResult> {
   } else {
     // A lease alone can authorize a rewrite. Prove ancestry on the real objects, then send those exact OIDs.
     const ancestry = await runGit(plan.cwd, ["-c", "core.commitGraph=false", "merge-base", "--is-ancestor", expected, plan.commit], 4096, { env });
-    if (ancestry.code !== 0 || ancestry.timedOut) return refuse("확인한 원격 커밋에서 fast-forward할 수 없습니다. fetch 후 다시 확인하십시오.");
+    if (ancestry.code !== 0 || ancestry.timedOut) return refuse("원격 브랜치에 이 브랜치에 없는 커밋이 있습니다. 가져와서 합친 뒤에 다시 push 하세요.");
     args.push(`--force-with-lease=${ref}:${expected}`, "origin", `${plan.commit}:${ref}`);
   }
   // git 은 pre-push hook 의 표준 출력을 stderr 로 옮기지 않는다.
@@ -239,7 +239,7 @@ function validDraft(input: unknown): PullRequestDraft | null {
 export async function planPullRequest(cwdInput: unknown, input: unknown, run: GhRunner = runGh): Promise<Planned<PullRequestPlan>> {
   const cwd = await requireDirectory(cwdInput);
   const draft = validDraft(input);
-  if (!draft) return refuse("제목(한 줄, 256자까지), 본문(60,000자까지), 대상 브랜치를 확인하십시오.");
+  if (!draft) return refuse("제목(한 줄, 256자까지), 본문(60,000자까지), 대상 브랜치를 확인하세요.");
   const branch = await gitLine(cwd, "symbolic-ref", "-q", "--short", "HEAD");
   if (!branch) return refuse("브랜치가 없습니다.");
   if (branch === draft.base) return refuse("대상 브랜치가 현재 브랜치와 같습니다.");
@@ -247,15 +247,15 @@ export async function planPullRequest(cwdInput: unknown, input: unknown, run: Gh
   if (!repository) return refuse("origin 이 GitHub 저장소가 아닙니다.");
   const remoteBranch = `refs/remotes/origin/${branch}`;
   const unpushed = await gitLine(cwd, "rev-list", "--count", "--end-of-options", `${remoteBranch}..HEAD`);
-  if (unpushed === null) return refuse("이 브랜치는 아직 push 하지 않았습니다. 먼저 push 하십시오.");
-  if (unpushed !== "0") return refuse(`push 하지 않은 커밋이 ${unpushed}개 있습니다. 먼저 push 하십시오.`);
+  if (unpushed === null) return refuse("이 브랜치는 아직 push 하지 않았습니다. 먼저 push 하세요.");
+  if (unpushed !== "0") return refuse(`push 하지 않은 커밋이 ${unpushed}개 있습니다. 먼저 push 하세요.`);
   let login: string;
   try {
     login = (await run(["api", "user", "--jq", ".login"])).trim();
   } catch (error) {
     return refuse(error instanceof Error ? error.message : String(error));
   }
-  if (!login) return refuse("gh 계정을 읽지 못했습니다. `gh auth login` 을 확인하십시오.");
+  if (!login) return refuse("GitHub 계정을 확인하지 못했습니다. 터미널에서 `gh auth login` 으로 로그인하세요.");
   return { ok: true, plan: { repository, branch, ...draft, login } };
 }
 
@@ -269,7 +269,7 @@ export async function executePullRequest(plan: PullRequestPlan, run: GhRunner = 
     return { ok: true, url };
   } catch (error) {
     if (error instanceof GhTimeoutError) {
-      return { ok: false, unconfirmed: true, message: "응답이 늦어 PR 이 만들어졌는지 모릅니다. GitHub 에서 확인한 뒤에 다시 시도하십시오." };
+      return { ok: false, unconfirmed: true, message: "응답이 늦어 PR 이 만들어졌는지 모릅니다. GitHub 에서 확인한 뒤에 다시 시도하세요." };
     }
     return refuse(error instanceof Error ? error.message : String(error));
   } finally {

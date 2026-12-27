@@ -261,7 +261,7 @@ try {
   // 남은 파일을 모두 스테이지했다가 취소할 수 있다.
   await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 2개" }).click();
   await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 취소" }).click();
-  await form.getByText("커밋할 파일을 먼저 스테이지하십시오.").waitFor();
+  await form.getByText("커밋할 파일을 먼저 스테이지하세요.").waitFor();
   assert.equal(staged(shop), "");
   await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 2개" }).click();
   await message.fill("fix: 합계");

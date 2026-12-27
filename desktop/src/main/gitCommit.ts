@@ -15,8 +15,8 @@ async function readRepository(cwdInput: unknown): Promise<Loaded | { ok: false; 
   const cwd = await requireDirectory(cwdInput);
   const status = await readGitStatus(cwd);
   if (!status.ok) return status;
-  if (status.truncated) return refuse("바뀐 파일이 많아 일부만 읽었습니다. 터미널에서 하십시오.");
-  if (status.files.some((file) => isConflictStatus(file.status))) return refuse("충돌 상태의 파일이 있습니다. 터미널에서 먼저 해결하십시오.");
+  if (status.truncated) return refuse("바뀐 파일이 많아 일부만 읽었습니다. 터미널에서 하세요.");
+  if (status.files.some((file) => isConflictStatus(file.status))) return refuse("충돌 상태의 파일이 있습니다. 터미널에서 먼저 해결하세요.");
   const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096);
   if (top.code !== 0) return refuse(failureMessage(top, "git 저장소가 아닙니다."));
   return { ...status, root: top.stdout.trim() };
@@ -60,9 +60,9 @@ export async function commitStaged(cwd: unknown, messageInput: unknown, stagedId
   if (message.length === 0 || message.length > MESSAGE_LIMIT) return refuse(`커밋 메시지는 1자부터 ${MESSAGE_LIMIT.toLocaleString()}자까지입니다.`);
   const repository = await readRepository(cwd);
   if (!repository.ok) return repository;
-  if (repository.branch === null) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 커밋하십시오.");
+  if (repository.branch === null) return refuse("브랜치가 없습니다. 브랜치를 만든 뒤에 커밋하세요.");
   if (!repository.files.some((file) => stageState(file).staged)) return refuse("스테이지한 변경이 없습니다.");
-  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse("스테이지한 내용이 화면과 다릅니다. 새로 읽은 목록을 확인하고 다시 하십시오.");
+  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse("스테이지한 내용이 화면과 다릅니다. 새로 읽은 목록을 확인하고 다시 하세요.");
   const output = await runGit(repository.root, ["commit", "-q", "-F", "-"], 1 << 16, {
     userSettings: true, hookLog: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   });

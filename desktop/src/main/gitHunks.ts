@@ -8,7 +8,7 @@ import type { GitHunkAction, GitHunkDiff } from "../shared/gitHunks";
 import { anyContentFilter, failureMessage, isOutsideRoot, parsePorcelainStatus, repositoryFile, runGit } from "./gitStatus";
 
 const DIFF_LIMIT = 1 << 20;
-const STALE_MESSAGE = "변경 내용이 달라졌습니다. 파일 변경을 새로 고치십시오.";
+const STALE_MESSAGE = "변경 내용이 달라졌습니다. 파일 변경을 새로 고치세요.";
 
 /** Only plans created in main can be executed. The renderer never supplies a patch. */
 export interface GitHunkPlan {
@@ -41,10 +41,10 @@ async function snapshot(cwdInput: unknown, pathInput: unknown): Promise<HunkSnap
   if (status.code !== 0 || status.truncated) throw new Error(failureMessage(status, "파일 상태를 모두 읽을 수 없습니다."));
   const change = parsePorcelainStatus(status.stdout).files.find((entry) => entry.path === file.relativePath);
   if (!change) throw new Error("스테이지하지 않은 변경이 없습니다.");
-  if (isConflictStatus(change.status)) throw new Error("충돌 상태의 파일입니다. 터미널에서 해결하십시오.");
-  if (change.untracked || change.directory) throw new Error("추적하지 않는 파일과 폴더는 파일 전체 동작을 사용하십시오.");
-  if (/[RC]/.test(change.status)) throw new Error("이름을 바꾸거나 복사한 파일은 파일 전체 동작을 사용하십시오.");
-  if (await anyContentFilter(file.root, [file.relativePath])) throw new Error("필터(LFS 등)가 있는 파일입니다. 터미널에서 git 으로 처리하십시오.");
+  if (isConflictStatus(change.status)) throw new Error("충돌 상태의 파일입니다. 터미널에서 해결하세요.");
+  if (change.untracked || change.directory) throw new Error("추적하지 않는 파일과 폴더는 파일째로만 스테이지하거나 버릴 수 있습니다.");
+  if (/[RC]/.test(change.status)) throw new Error("이름을 바꾸거나 복사한 파일은 파일째로만 스테이지하거나 버릴 수 있습니다.");
+  if (await anyContentFilter(file.root, [file.relativePath])) throw new Error("필터(LFS 등)가 있는 파일입니다. 터미널에서 git 으로 처리하세요.");
 
   const index = await runGit(file.root, ["ls-files", "--stage", "-z", "--", file.pathspec], 4096);
   if (index.code !== 0 || index.truncated || !/^100(644|755) [a-f0-9]+ 0\t[^\0]+\0$/.test(index.stdout)) {
@@ -55,7 +55,7 @@ async function snapshot(cwdInput: unknown, pathInput: unknown): Promise<HunkSnap
     throw error;
   });
   if (info && !info.isFile()) throw new Error("심볼릭 링크와 일반 파일이 아닌 경로는 부분 변경을 처리할 수 없습니다.");
-  if (info && info.size > DIFF_LIMIT) throw new Error("파일이 1 MB보다 큽니다. 파일 전체 동작을 사용하십시오.");
+  if (info && info.size > DIFF_LIMIT) throw new Error("파일이 1 MB보다 큽니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다.");
   // A regular file may still be reached through a symlinked parent directory.
   if (info) {
     const canonicalRoot = await realpath(file.root);
@@ -67,15 +67,15 @@ async function snapshot(cwdInput: unknown, pathInput: unknown): Promise<HunkSnap
     "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative",
     "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--inter-hunk-context=0", "--", file.pathspec,
   ], DIFF_LIMIT);
-  if (diff.code !== 0 || diff.truncated || diff.timedOut) throw new Error(failureMessage(diff, "변경 내용이 너무 크거나 읽을 수 없습니다. 파일 전체 동작을 사용하십시오."));
+  if (diff.code !== 0 || diff.truncated || diff.timedOut) throw new Error(failureMessage(diff, "변경 내용이 너무 크거나 읽을 수 없습니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다."));
   if (/^(Binary files |GIT binary patch|old mode |new mode )/m.test(diff.stdout)) {
-    throw new Error("바이너리 또는 파일 모드 변경은 파일 전체 동작을 사용하십시오.");
+    throw new Error("바이너리 또는 파일 모드 변경은 파일째로만 스테이지하거나 버릴 수 있습니다.");
   }
   // `runGit` 은 출력을 UTF-8 문자열로 바꾼다. UTF-8 이 아닌 바이트는 U+FFFD 가 되고, 그 문자열로 만든 패치를 적용하면
   // 파일 내용이 깨진다. shortcut: U+FFFD 가 보이면 거절한다. 그 글자를 실제로 쓰는 UTF-8 파일도 거절된다. 필요하면 패치를
   // 바이트로 보관한다.
   if (diff.stdout.includes("\uFFFD")) {
-    throw new Error("UTF-8 이 아닌 내용이 있습니다. 파일 전체 동작을 사용하십시오.");
+    throw new Error("UTF-8 이 아닌 내용이 있습니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다.");
   }
   const starts = [...diff.stdout.matchAll(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@.*\n/gm)].map((match) => match.index);
   if (starts.length === 0) throw new Error("스테이지하지 않은 텍스트 변경이 없습니다.");
@@ -124,7 +124,7 @@ export async function planGitHunkAction(
     if (!current.hunks.some((hunk) => hunk.id === hunkId)) throw new Error(STALE_MESSAGE);
     if (action === "discard" && (current.worktreeEol === "mixed" ||
       (current.worktreeEol && ["lf", "crlf"].includes(current.attributeEol) && current.attributeEol !== current.worktreeEol))) {
-      throw new Error("줄바꿈이 섞여 있거나 저장소 속성과 다릅니다. 파일 전체 동작을 사용하십시오.");
+      throw new Error("줄바꿈이 섞여 있거나 저장소 속성과 다릅니다. 이 파일은 파일째로만 스테이지하거나 버릴 수 있습니다.");
     }
     const plan: GitHunkPlan = Object.freeze({ path: current.path, action });
     plans.set(plan, { snapshot: current, hunkId });

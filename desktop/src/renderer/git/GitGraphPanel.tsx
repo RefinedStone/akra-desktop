@@ -176,7 +176,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   const repositoryCwd = state.phase === "loaded" && state.repository ? cwd : null;
   const log = useGitOperationLog(request, repositoryCwd, graph.refresh);
   const turnRunning = useTurnInWorktree(cwd, state.phase === "loaded" ? state.worktrees : null);
-  const busyReason = turnRunning ? "이 작업 트리에서 턴이 실행 중입니다. 턴이 끝난 뒤에 실행하십시오." : null;
+  const busyReason = turnRunning ? "이 작업 트리에서 턴이 실행 중입니다. 턴이 끝난 뒤에 실행하세요." : null;
   const current = state.phase === "loaded" ? headName(state.refs, state.head) : null;
   const unfinished = state.phase === "loaded" ? unfinishedWork(graph.progress, state.refs, state.head) : [];
   // 첫 커밋 전에도 보인다. 커밋이 있으면 줄 목록의 맨 위에 둔다.

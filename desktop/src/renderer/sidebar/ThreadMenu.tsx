@@ -59,7 +59,7 @@ export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMa
     </li>
   );
   const archive = codex && item(codex.many === null ? "보관" : `고른 스레드 ${codex.many}개 보관`, codex.onArchive, (codex.many === null ? codex.running : codex.many === 0)
-    ? { disabled: true, title: "진행 중인 턴이 있어 보관할 수 없습니다. 턴이 끝난 뒤에 하십시오.", testId: "thread-menu-archive" }
+    ? { disabled: true, title: "진행 중인 턴이 있어 보관할 수 없습니다. 턴이 끝난 뒤에 하세요.", testId: "thread-menu-archive" }
     : { testId: "thread-menu-archive" });
   if (codex && codex.many !== null) return (
     <ul ref={menu} className="thread-menu" role="menu" aria-label="고른 스레드 메뉴" style={{ left: fitted.x, top: fitted.y }} data-testid="thread-menu">{archive}</ul>

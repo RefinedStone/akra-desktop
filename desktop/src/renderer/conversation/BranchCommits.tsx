@@ -63,8 +63,8 @@ function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; 
       {ahead.kind === "unfetched" ? <>
         <span>PR 에 이 PC 에 없는 커밋이 있습니다.</span>
         <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("가져오기", git.gitFetch(cwd))}>{lock.running === "가져오기" ? "가져오는 중…" : "가져오기"}</button>
-      </> : ahead.dropped === ahead.count ? <span>이 브랜치가 버린 커밋 {ahead.count}개가 {remoteBranch} 에 남아 있습니다. 원격에서도 버리려면 아래의 강제 push 를 쓰십시오.</span>
-      : ahead.dropped > 0 ? <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 그 가운데 {ahead.dropped}개는 이 브랜치가 버린 것입니다. 합치면 되살아나므로 그래프에서 먼저 확인하십시오.</span>
+      </> : ahead.dropped === ahead.count ? <span>이 브랜치가 버린 커밋 {ahead.count}개가 {remoteBranch} 에 남아 있습니다. 원격에서도 버리려면 아래의 강제 push 를 쓰세요.</span>
+      : ahead.dropped > 0 ? <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 그 가운데 {ahead.dropped}개는 이 브랜치가 버린 것입니다. 합치면 되살아나므로 그래프에서 먼저 확인하세요.</span>
       : summary.hasUnpushedCommits === false && branch && summary.headOid ? <>
         <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다.</span>
         <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("받기", git.gitFastForward(cwd, { branch, headOid: summary.headOid!, tip: ahead.tip }))}>{lock.running === "받기" ? "받는 중…" : "받기"}</button>

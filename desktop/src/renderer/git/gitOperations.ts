@@ -288,16 +288,16 @@ export function planSummary(plan: GitOperationPlan): string[] {
 const BLOCKER_TEXT: Record<string, string> = {
   not_repository: "이 폴더는 git 저장소가 아닙니다.",
   no_commits: "이 저장소에는 아직 커밋이 없습니다.",
-  execution_config: "이 저장소는 Akra 가 고치지 않습니다. 파일이 필터(Git LFS 등)를 쓰거나, git 설정이 프로그램을 실행합니다. 터미널에서 git 으로 처리하십시오.",
-  operation_in_progress: "끝나지 않은 git 작업(merge, rebase, cherry-pick 등)이 있습니다. 먼저 끝내거나 중단하십시오.",
+  execution_config: "이 저장소는 Akra 가 고치지 않습니다. 파일이 필터(Git LFS 등)를 쓰거나, git 설정이 프로그램을 실행합니다. 터미널에서 git 으로 처리하세요.",
+  operation_in_progress: "끝나지 않은 git 작업(merge, rebase, cherry-pick 등)이 있습니다. 먼저 끝내거나 중단하세요.",
   unknown_commit: "저장소에 그 커밋이 없습니다.",
   unknown_branch: "그 이름의 로컬 브랜치가 없습니다.",
   detached_head: "지금 체크아웃한 브랜치가 없습니다. 옮길 현재 브랜치가 없습니다.",
-  uncommitted_changes: "커밋하지 않은 변경이 있습니다. 먼저 커밋하거나 stash 하십시오.",
+  uncommitted_changes: "커밋하지 않은 변경이 있습니다. 먼저 커밋하거나 stash 하세요.",
   nothing_to_do: "이미 그 자리입니다.",
-  branch_checked_out: "다른 작업 트리가 그 브랜치를 체크아웃했습니다. 그 작업 트리에서 하십시오.",
+  branch_checked_out: "다른 작업 트리가 그 브랜치를 체크아웃했습니다. 그 작업 트리에서 하세요.",
   agent_worktree: "병렬 작업 슬롯의 브랜치입니다. 병렬 런타임이 관리합니다.",
-  turn_running: "이 작업 트리에 폴더가 있는 스레드의 턴이 실행 중입니다. 턴이 끝난 뒤에 하십시오.",
+  turn_running: "이 작업 트리에 폴더가 있는 스레드의 턴이 실행 중입니다. 턴이 끝난 뒤에 하세요.",
 };
 
 /** 막는 이유를 한국어 한 문장으로 쓴다. 모르는 종류는 Gateway 의 글을 쓴다. */
@@ -331,10 +331,10 @@ export function noticeFrom(outcome: GitOperationOutcome, undo: boolean): Operati
   switch (outcome.status) {
     case "done":
       return { text: `${recordTitle(outcome.record)} · 완료`, failed: false, record: outcome.record };
-    case "paused": return { text: `${recordTitle(outcome.record)} · 중단됨. ${outcome.record.error ?? "작업 기록에서 이어 가십시오."}`, failed: false, record: outcome.record };
+    case "paused": return { text: `${recordTitle(outcome.record)} · 중단됨. ${outcome.record.error ?? "작업 기록에서 이어 가세요."}`, failed: false, record: outcome.record };
     case "failed":
       // git 이 파일을 쓰다가 멈췄을 수 있다 (다른 프로그램이 파일을 잡고 있었다). 작업 트리를 보게 한다.
-      return { text: `${recordTitle(outcome.record)} · 실패. ${outcome.record.error ?? ""} 터미널에서 git status 로 작업 트리를 확인하십시오.`.replace(/\s+/g, " "), failed: true, record: null };
+      return { text: `${recordTitle(outcome.record)} · 실패. ${outcome.record.error ?? ""} 터미널에서 git status 로 작업 트리를 확인하세요.`.replace(/\s+/g, " "), failed: true, record: null };
     case "stale":
       return { text: `${undo ? "되돌리지" : "실행하지"} 않았습니다. ${outcome.plan.blockers.map(blockerText).join(" ") || "저장소가 계획과 다릅니다."}`, failed: true, record: null };
     case "refused":

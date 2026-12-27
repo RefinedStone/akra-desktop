@@ -126,7 +126,7 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
 export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unknown): Promise<DeleteBranchesResult> {
   const cwd = await requireDirectory(cwdInput);
   const shown = offered.get(cwd);
-  if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하십시오." };
+  if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하세요." };
   const idle = new Set((await idleBranches(cwd)).map(({ name, oid }) => pairOf(name, oid)));
   const chosen = (chosenInput as Partial<MergedBranch>[]).filter((each) => shown.has(pairOf(each?.name, each?.oid)) && idle.has(pairOf(each?.name, each?.oid))) as MergedBranch[];
   const lost: string[] = [];
@@ -146,7 +146,7 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
       if (back.code !== 0 && (await runGit(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${name}`], 4096)).code !== 0) lost.push(`git branch ${name} ${last}`);
     }
   }
-  if (lost.length) return { ok: false, message: `그 사이에 바뀐 브랜치를 지웠고 되돌리지 못했습니다. 터미널에서 되돌리십시오:\n${lost.join("\n")}` };
+  if (lost.length) return { ok: false, message: `그 사이에 바뀐 브랜치를 지웠고 되돌리지 못했습니다. 터미널에서 되돌리세요:\n${lost.join("\n")}` };
   if (failure && !deleted) return { ok: false, message: failure };
   return { ok: true, deleted, kept: chosenInput.length - deleted };
 }

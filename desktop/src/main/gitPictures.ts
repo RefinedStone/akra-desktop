@@ -34,7 +34,7 @@ const isEmpty = (info: GitSnapshotContent): boolean => info.status === "complete
 /** diff 와 같은 상태의 그림을 읽는다. 그 뒤에 파일이나 스테이지가 바뀌었으면 거절한다. 목록이 곧 다시 읽는다. */
 export async function readGitPictures(cwd: unknown, snapshotId: unknown): Promise<GitPictures> {
   const cached = typeof snapshotId === "string" ? diffSnapshot(snapshotId) : undefined;
-  if (!cached || (await repositoryFile(cwd, cached.file.relativePath)).root !== cached.file.root) throw new Error("diff 를 다시 읽으십시오.");
+  if (!cached || (await repositoryFile(cwd, cached.file.relativePath)).root !== cached.file.root) throw new Error("변경 내용이 바뀌었습니다. 파일을 다시 여세요.");
   const { file, guard, snapshot: { source, originalPath } } = cached;
   const original = originalPath === null || !cached.original ? file : cached.original;
   const [before, after] = await Promise.all([

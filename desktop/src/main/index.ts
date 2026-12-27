@@ -845,7 +845,7 @@ ipcMain.handle(IPC_CHANNELS.gitHunkAction, async (event, cwd: unknown, action: u
 ipcMain.handle(IPC_CHANNELS.gitOperator, (event, cwd:unknown, action:unknown, branch:unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
-  if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error("앱 기본 창에서 요청하십시오.");
+  if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error("앱 기본 창에서 요청하세요.");
   return gitOperator(event,gatewayContext(),{cwd,action,branch});
 });
 ipcMain.handle(IPC_CHANNELS.gitStageAll, (_event, cwd: unknown, stage: unknown) => stageAll(cwd, stage));

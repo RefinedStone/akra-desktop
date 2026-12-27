@@ -362,10 +362,10 @@ describe("push and create a PR", () => {
     }
     expect(await planPullRequest(root, { ...draft, base: "feat/x" }, login)).toEqual({ ok: false, message: "대상 브랜치가 현재 브랜치와 같습니다." });
     // "feat: two" 는 원격이 거절해서 아직 push 하지 않았다.
-    expect(await planPullRequest(root, draft, login)).toEqual({ ok: false, message: "push 하지 않은 커밋이 1개 있습니다. 먼저 push 하십시오." });
+    expect(await planPullRequest(root, draft, login)).toEqual({ ok: false, message: "push 하지 않은 커밋이 1개 있습니다. 먼저 push 하세요." });
 
     git("checkout", "-q", "-b", "never-pushed");
-    expect(await planPullRequest(root, draft, login)).toEqual({ ok: false, message: "이 브랜치는 아직 push 하지 않았습니다. 먼저 push 하십시오." });
+    expect(await planPullRequest(root, draft, login)).toEqual({ ok: false, message: "이 브랜치는 아직 push 하지 않았습니다. 먼저 push 하세요." });
     git("checkout", "-q", "feat/x");
   });
 
