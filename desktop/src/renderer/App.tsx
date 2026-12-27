@@ -703,10 +703,11 @@ export function App() {
     };
   }, []);
 
-  // Codex 앱에서 만든 대화를 찾는다. 창으로 돌아올 때와, 창이 보이는 동안 현황판과 같은 간격으로 읽는다.
+  // Codex 앱에서 만든 대화를 찾는다. 창으로 돌아올 때와, 창이 보이는 동안 현황판과 같은 간격으로 읽는다. 그 앱에서 도는 턴을 알면
+  // 창이 보이지 않아도 읽는다: 끝난 것을 모르면 컴퓨터가 계속 잠들지 않는다.
   useEffect(() => {
     const read = () => void session.current?.addRecentThreads();
-    const timer = window.setInterval(() => { if (!document.hidden) read(); }, FLEET_READ_MS);
+    const timer = window.setInterval(() => { if (!document.hidden || useDesktopStore.getState().elsewhereThreadIds.length > 0) read(); }, FLEET_READ_MS);
     window.addEventListener("focus", read);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", read); };
   }, []);
