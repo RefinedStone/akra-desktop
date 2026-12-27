@@ -2173,6 +2173,8 @@ a {
   /* 처음 그릴 때의 위치와 상관없이 같은 크기를 잰다. */
   width: max-content;
   min-width: 200px;
+  max-height: calc(100vh / var(--area-zoom, 1) - 8px);
+  overflow-y: auto;
   margin: 0;
   padding: var(--space-1-half);
   color: var(--text);
