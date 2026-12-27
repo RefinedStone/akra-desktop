@@ -37,6 +37,9 @@ function Commands({ commands, note }: { commands: string[]; note: string }) {
   );
 }
 
+/** Notion MCP 가 주는 종류의 이름이다. 모르는 종류는 그대로 보인다. */
+const TYPE_LABEL: Record<string, string> = { page: "페이지", database: "데이터베이스" };
+
 function PageRow({
   page,
   notion,
@@ -54,7 +57,7 @@ function PageRow({
         {page.title}
       </button>
       <div className="work-meta">
-        {page.type && <span className="muted">{page.type}</span>}
+        {page.type && <span className="muted">{TYPE_LABEL[page.type] ?? page.type}</span>}
         <button type="button" onClick={() => void handOff()} disabled={busy} data-testid="notion-hand-off">
           {busy ? "읽는 중…" : "스레드로 넘기기"}
         </button>
