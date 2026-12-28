@@ -1331,7 +1331,9 @@ ipcMain.handle(IPC_CHANNELS.chooseFolder, async (event) => {
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
 
-ipcMain.handle(IPC_CHANNELS.freeSpace, (_event, path: unknown) => readFreeSpace([homedir(), path]));
+ipcMain.handle(IPC_CHANNELS.freeSpace, (_event, path: unknown) => readFreeSpace([
+  homedir(), app.getPath("userData"), process.env.AKRA_HOME, process.env.CODEX_HOME, path,
+]));
 
 ipcMain.handle(IPC_CHANNELS.folderExists, async (_event, path: unknown) =>
   typeof path === "string" && isAbsolute(path) && (await stat(path).catch(() => null))?.isDirectory() === true);
