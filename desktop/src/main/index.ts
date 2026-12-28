@@ -13,7 +13,7 @@ import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, 
 
 import { command } from "../shared/commands";
 import { language } from "../shared/i18n";
-import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
+import { type BrowserBounds, type BrowserSettingsChanged, type GatewayRestart, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
@@ -21,6 +21,7 @@ import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gatewayWindowEvents, isGatewayWindowSender, registerGatewayWindowIpc } from "./gatewayWindowIpc";
+import { restartGateway } from "./gatewayRestart";
 import { GatewayWindowSession } from "./gatewayWindowSession";
 import { addHomebrewPath } from "./gatewayExecutablePath";
 import { gitOperator } from "./gitOperator";
@@ -802,6 +803,17 @@ registerGatewayWindowIpc<IpcMainEvent>(
     return owned.session;
   },
 );
+
+/** 창 여럿이 눌러도 한 번만 다시 시작한다. */
+let gatewayRestarting: Promise<GatewayRestart> | undefined;
+ipcMain.handle(IPC_CHANNELS.gatewayRestart, (): Promise<GatewayRestart> => {
+  const launch = gatewayContext();
+  // 주소를 따로 받은 앱은 그 Gateway 를 띄우지 않았다. 끄면 다시 띄울 수 없다.
+  if (launch.env.AKRA_GATEWAY_ENDPOINT) return Promise.resolve("external");
+  return gatewayRestarting ??= restartGateway(launch.endpoint,
+    BrowserWindow.getAllWindows().flatMap(window => gatewaySessions.get(window.webContents)?.session ?? []),
+  ).finally(() => { gatewayRestarting = undefined; });
+});
 
 ipcMain.handle(IPC_CHANNELS.gitRoots, (_event, paths: unknown) => gitRoots(paths));
 ipcMain.handle(IPC_CHANNELS.realFolders, (_event, folders: unknown) => realFolders(folders));

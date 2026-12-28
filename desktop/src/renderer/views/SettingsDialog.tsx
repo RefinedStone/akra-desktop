@@ -5,6 +5,7 @@ import { locale, t } from "../../shared/i18n";
 import { T } from "../design/T";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
+import type { GatewayRestart } from "../../shared/bridge";
 import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
 import { Icon, type IconName } from "../design/icons";
 import { keepTabInside } from "../design/Overlay";
@@ -104,6 +105,29 @@ function ZoomControl() {
       <Stepper value={`${Math.round(factor * 100)}%`} label={t("views.zoomOf", { area: zoomTargetLabel(scope) })} onStep={(delta) => window.akra.zoom.step(scope, delta === 1 ? "in" : "out")} onReset={() => window.akra.zoom.step(scope, "reset")} canDecrease={nextZoom(factor, "out") !== factor} canIncrease={nextZoom(factor, "in") !== factor} testId="settings-zoom" />
     </div>
   );
+}
+
+/** 설정이나 Codex 를 바꾼 뒤 Gateway 를 새로 띄운다. */
+function GatewayControl() {
+  const connected = useDesktopStore((state) => state.connection?.phase === "connected");
+  const [result, setResult] = useState<GatewayRestart | "asking" | null>(null);
+  const [error, setError] = useState("");
+  const working = result === "asking" || (result === "restarted" && !connected);
+  const restart = async () => {
+    setError("");
+    setResult("asking");
+    try {
+      setResult(await window.akra.restartGateway());
+    } catch (failure) {
+      setResult(null);
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+  return <div>
+    <button type="button" disabled={working} onClick={() => void restart()} data-testid="settings-gateway-restart">{working ? t("views.gatewayRestarting") : t("views.gatewayRestart")}</button>
+    {!working && result && <p className="muted" role="status">{t(result === "restarted" ? "views.gatewayRestarted" : result === "busy" ? "views.gatewayBusy" : "views.gatewayExternal")}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }
 
 function DelegatedChatControl() {
@@ -276,6 +300,14 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       control: <AuxiliaryUsageControl read={readAuxiliaryUsage} />,
     },
     {
+      id: "gateway",
+      group: "connect",
+      label: "Akra Gateway",
+      hint: t("views.gatewayHint"),
+      detail: t("views.gatewayDetail"),
+      control: <GatewayControl />,
+    },
+    {
       id: "delegated-chat",
       group: "connect",
       label: t("views.delegation"),
@@ -405,7 +437,7 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
         <h3>{chatSetup.label}</h3>
         {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
           {t("views.chatgptMissing")}
-          <details><summary>{t("views.howToConnect")}</summary><T k="views.chatgptEnv" values={{ variable: <code>AKRA_CHATGPT_SHIM=1</code> }} /></details>
+          <details><summary>{t("views.howToConnect")}</summary><T k="views.chatgptEnv" values={{ variable: <code>AKRA_CHATGPT_SHIM=1</code>, file: <code>~/.akra/chatgpt-shim/enabled</code> }} /></details>
         </p> : !writeHosts.includes("chatgpt-poc")
           ? <p>{t("views.chatgptAllowWrites")}</p>
           : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>{t("views.choosePlace")}</button>

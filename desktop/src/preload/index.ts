@@ -48,6 +48,7 @@ const bridge: AkraBridge = {
     discard: (id) => invoke(IPC_CHANNELS.diagnosticsDiscard, id),
   },
   revealStoragePath: (request) => invoke(IPC_CHANNELS.storageReveal, request),
+  restartGateway: () => invoke(IPC_CHANNELS.gatewayRestart),
   send(text: string): void {
     ipcRenderer.send(IPC_CHANNELS.send, text);
   },

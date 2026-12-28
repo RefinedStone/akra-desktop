@@ -67,6 +67,7 @@ export const IPC_CHANNELS = {
   readAnswerDocument: "akra:read-answer-document",
   answerMediaUrl: "akra:answer-media-url",
   storageReveal: "akra:storage-reveal",
+  gatewayRestart: "akra:gateway-restart",
   issueAutomationPolicyOpenFile: "issueAutomationPolicy:openFile",
   confirmIssueDecision: "akra:confirm-issue-decision",
   confirmIssueAutomationMode: "akra:confirm-issue-automation-mode",
@@ -611,9 +612,14 @@ export interface IssueAutomationPolicyFileRequest {
   host: { kind: "local" } | { kind: "remote"; id: string };
 }
 
+/** `busy`: 일하는 중이거나 다른 프로그램이 붙어 있어 Gateway 가 거절했다. `external`: 앱이 띄운 Gateway 가 아니다. */
+export type GatewayRestart = "restarted" | "busy" | "external";
+
 export interface AkraBridge {
   readonly diagnostics: DiagnosticsBridge;
   revealStoragePath(request: { path: string; host: "local" }): Promise<void>;
+  /** Gateway 를 끄고 새로 띄운다. 앱은 스스로 다시 붙는다. */
+  restartGateway(): Promise<GatewayRestart>;
   /** JSON-RPC 메시지 한 개를 Gateway 로 보낸다. */
   send(text: string): void;
   onMessage(listener: (text: string) => void): () => void;

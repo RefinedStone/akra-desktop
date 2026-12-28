@@ -44,6 +44,7 @@ export type MemberAt<T, P extends string> = P extends `${infer Head}.${infer Res
 export const BRIDGE_KINDS = {
   diagnostics: { preview: "call", save: "call", discard: "call" },
   revealStoragePath: "call",
+  restartGateway: "call",
   send: "notify",
   onMessage: "subscribe",
   onConnectionState: "subscribe",

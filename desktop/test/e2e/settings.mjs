@@ -1,6 +1,6 @@
 // 화면 시험 (plan 26 U2): 설정 화면을 열고, 글자 크기·알림·잠자기 방지를 바꾸고, 저장과 적용을 확인한다.
 // 실제 codex 와 턴은 쓰지 않는다 (가짜 Gateway). userData 는 임시 폴더를 쓴다.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -89,6 +89,17 @@ try {
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("open-settings")?.click());
   await page.getByTestId("settings").waitFor({ timeout: 5_000 });
   check("the app menu opens the settings", true);
+  // 이 시험의 Gateway 는 앱이 시작한 것이 아니다. 끄면 다시 띄울 수 없으므로 끄지 않고 그렇게 말한다.
+  await page.getByTestId("settings-search").fill("Akra Gateway");
+  const gatewayRow = page.getByTestId("settings-row-gateway");
+  await gatewayRow.getByRole("button", { name: "다시 시작", exact: true }).click();
+  await gatewayRow.getByRole("status").filter({ hasText: "이 앱이 시작한 Gateway 가 아니라서 다시 시작하지 못합니다." }).waitFor();
+  check("a Gateway of someone else is not restarted, and its long answer fits the row",
+    await gatewayRow.evaluate((row) => row.scrollWidth <= row.clientWidth + 1 && row.firstElementChild.getBoundingClientRect().width > 200));
+  if (process.env.SHOT_GATEWAY) {
+    await page.waitForTimeout(6_000);
+    writeFileSync(process.env.SHOT_GATEWAY, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
+  }
   await page.getByTestId("settings-search").fill("다음 입력 예측");
   const prediction = page.getByTestId("settings-row-next-prompt");
   await prediction.waitFor();
