@@ -687,6 +687,7 @@ export interface AkraBridge {
   /** 답의 링크가 가리키는 파일을 연다. `folder` 는 대화의 작업 폴더이다. 없는 파일과 네트워크 경로는 거절한다. */
   openAnswerFile(folder: string, path: string, line: number | null): Promise<void>;
   /** 답이 코드로 적은 이름의 파일이다. 받은 차례대로 `openAnswerFile` 이 받는 경로를 주고, 없거나 여럿이면 null 이다. 한 번에 200개까지이다. */
+  /** 커밋의 해시에는 경로 대신 그 커밋의 전체 ID 를, `#123` 에는 GitHub 의 주소를 준다. */
   findAnswerFiles(folder: string, names: string[]): Promise<(string | null)[]>;
   /** 답에 있는 이 PC 의 그림(png, jpg, gif, webp)을 `data:` 주소로 읽는다. */
   readAnswerImage(folder: string, path: string): Promise<string>;

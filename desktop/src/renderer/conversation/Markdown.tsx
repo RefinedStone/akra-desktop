@@ -7,7 +7,7 @@ import { t } from "../../shared/i18n";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { answerFile, AnswerFilesContext } from "./answerFile";
-import { AnswerCode } from "./AnswerCode";
+import { AnswerCode, AnswerNumber } from "./AnswerCode";
 import { AnswerImage } from "./AnswerImage";
 import { FileLink } from "./AnswerMedia";
 import { koreanEmphasis } from "./koreanEmphasis";
@@ -44,6 +44,8 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
+const WRITTEN_NUMBER = /^#[1-9]\d{1,4}$/;
+
 const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
   panel: t("conversation.openPanel"), review: t("conversation.showChange"), commit: t("conversation.showCommit"), task: t("conversation.showTask"), thread: t("common.openConversation"),
 };
@@ -69,6 +71,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
     );
   }
   if (internal) return <>{children}</>;
+  if (href && WRITTEN_NUMBER.test(href)) return <AnswerNumber number={href}>{label}</AnswerNumber>;
   if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
   const file = answerFile(href);
   if (!file) return <>{children}</>;
@@ -109,9 +112,25 @@ const NO_INTERNAL_COMPONENTS: Components = {
   img: ({ src, alt }) => src?.startsWith("akra:") || isStorageReference(src) ? <>{alt}</> : <MarkdownImage src={src} alt={alt} />,
 };
 
-const REMARK_PLUGINS = [remarkGfm, koreanEmphasis];
+type MarkdownNode = { type: string; value?: string; url?: string; children?: MarkdownNode[] };
 
-type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+/**
+ * 글 안의 `#4420` 을 링크로 바꾼다. 링크와 코드 안은 그대로이다. 한 자리 수는 "#1 원인" 처럼 차례일 때가 많고, 여섯 자리와
+ * 0 으로 시작하는 것은 색일 때가 많아서 뺀다.
+ */
+function issueNumbers() {
+  return function walk(node: MarkdownNode): void {
+    if (node.type === "link" || node.type === "linkReference") return;
+    node.children = node.children?.flatMap((child) => {
+      if (child.type !== "text") { walk(child); return [child]; }
+      return child.value!.split(/((?<![\w/#&])#[1-9]\d{1,4}\b)/).flatMap((value, index): MarkdownNode[] =>
+        value === "" ? [] : index % 2 === 1 ? [{ type: "link", url: value, children: [{ type: "text", value }] }] : [{ type: "text", value }]);
+    });
+  };
+}
+
+const REMARK_PLUGINS = [remarkGfm, koreanEmphasis, issueNumbers];
+
 const BLOCK_PARENTS = new Set(["root", "blockquote", "listItem"]);
 
 /** HTML 의 태그를 떼고 안의 글은 남긴다. 코드는 HTML 이 아니므로 그대로이다. `DOMParser` 의 문서는 스크립트를 실행하지 않는다. */
@@ -124,7 +143,7 @@ function htmlToText() {
     });
   };
 }
-const TAGLESS_PLUGINS = [remarkGfm, koreanEmphasis, htmlToText];
+const TAGLESS_PLUGINS = [remarkGfm, koreanEmphasis, issueNumbers, htmlToText];
 
 /**
  * 같은 텍스트면 다시 그리지 않는다. 완료된 메시지는 한 번만 파싱되고, 스트리밍 중인 메시지만 다시 파싱된다.
