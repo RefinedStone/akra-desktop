@@ -35,6 +35,8 @@ write(join(home, ".claude", "skills", "cloned", ".git", "HEAD"), "ref: refs/head
 write(join(codexCaveman, "SKILL.md"), SKILL_V1);
 const notes = join(home, ".claude", "skills", "notes");
 write(join(pluginHelper, "SKILL.md"), "plugin helper\n");
+const twins = ["one", "two"].map((plugin) => join(home, ".codex", "plugins", plugin, "skills", "twin"));
+for (const [index, twin] of twins.entries()) write(join(twin, "SKILL.md"), `twin ${index + 1}\n`);
 if (process.platform !== "win32") {
   write(join(root, "dotfiles", "linked", "SKILL.md"), "linked\n");
   symlinkSync(join(root, "dotfiles", "linked"), join(home, ".claude", "skills", "linked"));
@@ -67,7 +69,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   skills: (params) => {
     skillsRequests.push(params);
     const skill = (name, path, pluginId) => ({ name, description: "", path: join(path, "SKILL.md"), scope: "user", enabled: true, pluginId });
-    return { data: [{ cwd: home, skills: [skill("caveman", codexCaveman, null), skill("helper", pluginHelper, "helper@market")], errors: [] }] };
+    return { data: [{ cwd: home, skills: [skill("caveman", codexCaveman, null), skill("helper", pluginHelper, "helper@market"), ...twins.map((twin, index) => skill("twin", twin, `twin${index}@market`))], errors: [] }] };
   },
 });
 const env = { ...process.env, HOME: home, USERPROFILE: home, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: join(root, "userData") };
@@ -123,7 +125,7 @@ try {
   await search.press("Escape");
   check("Escape clears the search and keeps the panel", (await names()).length === all && (await search.inputValue()) === "");
   await page.getByTestId("skills-place-given").click();
-  check("a place shows only its skills", (await names()).join() === "given:helper");
+  check("a place shows only its skills", (await names())[0] === "given:helper" && (await names()).length === 3);
   await page.getByTestId("skills-place-all").click();
 
   // 대화에 넣는다. 쓰던 글은 남고, 보내지 않는다.
@@ -134,6 +136,15 @@ try {
   check("two contents are different, so the button names the Codex copy", (await line("mine:caveman").getByTestId("skill-use").innerText()) === "Codex 의 것 넣기");
   await line("mine:caveman").getByTestId("skill-use").click();
   check("inserting keeps the draft and does not send it", (await composer.inputValue()) === "fix this $caveman ");
+  // 한 도구에 같은 이름이 둘이면 줄도 둘이고, 고른 것의 경로를 넣는다.
+  const second = page.getByTestId("skill-row").filter({ hasText: twins[1] });
+  await composer.fill("");
+  await second.getByTestId("skill-use").click();
+  check("the second skill with the same name can be inserted by its path", (await composer.inputValue()) === `[$twin](${join(twins[1], "SKILL.md")}) `);
+  await second.getByTestId("skill-open-twin").click();
+  await page.getByTestId("skill-text").filter({ hasText: "twin 2" }).waitFor({ timeout: 10_000 });
+  check("and it can be read", true);
+  await page.getByTestId("skill-back").click();
   check("a skill that only Claude Code has offers no insert button", (await line("mine:notes").getByTestId("skill-use").count()) === 0);
   await composer.fill("");
 

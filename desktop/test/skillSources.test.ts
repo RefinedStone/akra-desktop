@@ -490,6 +490,21 @@ describe("skill sources", () => {
       expect(service.read(null)).toMatchObject({ ok: false });
     });
 
+    it("keeps the list of each window", async () => {
+      const box = sandbox();
+      const github = fakeGitHub();
+      github.commit(CAVEMAN_V1, "heads/main");
+      box.install(box.project, ".claude", "caveman", LOCAL_V1);
+      const service = new SkillService({ dataDir: box.dataDir, home: box.home, fetcher: github.fetcher });
+      const first = {}, second = {};
+      const [row] = service.list({ cwd: box.project, codex: [] }, first);
+      expect(service.list({ cwd: null, codex: [] }, second)).toEqual([]);
+      expect(service.read(row!.identity, first)).toMatchObject({ ok: true });
+      expect(service.read(row!.identity, second)).toMatchObject({ ok: false });
+      expect(await service.find("sample/skills", first)).toMatchObject({ matches: [{ key: row!.key }] });
+      expect(await service.find("sample/skills", second)).toMatchObject({ matches: [] });
+    });
+
     it("reads a plugin skill, but no large file and no folder that Akra does not know", () => {
       const box = sandbox();
       const plugin = join(box.home, ".codex", "plugins", "market", "skills", "helper"), outside = join(box.root, "elsewhere", "helper");

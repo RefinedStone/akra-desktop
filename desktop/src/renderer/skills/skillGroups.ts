@@ -4,13 +4,15 @@ import type { SkillRow } from "../../shared/skills";
 /** `given` 은 플러그인, 시스템, 관리자가 준 것이다. */
 export type SkillPlace = "project" | "mine" | "given";
 
-/** 이름과 자리가 같은 설치들이다. Codex 와 Claude Code 에 같이 있는 스킬은 한 묶음이다. */
+/** 이름과 자리가 같은 설치들이다. Codex 와 Claude Code 에 하나씩 있는 스킬은 한 묶음이다. */
 export interface SkillGroup {
   id: string;
   name: string;
   description: string;
   place: SkillPlace;
   installs: SkillRow[];
+  /** 한 도구에 같은 이름의 설치가 여럿이면 설치마다 한 줄이고, 위치로 구별한다. */
+  path: string | null;
 }
 
 function placeOf({ identity, management }: SkillRow): SkillPlace {
@@ -19,15 +21,16 @@ function placeOf({ identity, management }: SkillRow): SkillPlace {
 }
 
 export function groupSkills(rows: readonly SkillRow[]): SkillGroup[] {
-  const groups = new Map<string, SkillGroup>();
+  const same = new Map<string, SkillRow[]>();
   for (const row of rows) {
-    const place = placeOf(row), id = `${place}:${row.name}`;
-    const group = groups.get(id) ?? { id, name: row.name, description: "", place, installs: [] };
-    group.installs.push(row);
-    group.description ||= row.description;
-    groups.set(id, group);
+    const id = `${placeOf(row)}:${row.name}`;
+    same.set(id, [...(same.get(id) ?? []), row]);
   }
-  return [...groups.values()].sort((left, right) => left.name.localeCompare(right.name));
+  const group = (id: string, installs: SkillRow[], path: string | null): SkillGroup =>
+    ({ id, name: installs[0]!.name, description: installs.find((row) => row.description)?.description ?? "", place: placeOf(installs[0]!), installs, path });
+  return [...same].flatMap(([id, installs]) =>
+    new Set(installs.map((row) => row.identity.runtime)).size === installs.length ? [group(id, installs, null)] : installs.map((row) => group(row.key, [row], row.identity.installPath)),
+  ).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 /** 설치마다 내용이 다르다. 읽지 않은 설치(읽기 전용)는 모르므로 견주지 않는다. */

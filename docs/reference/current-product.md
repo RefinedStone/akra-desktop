@@ -1428,13 +1428,14 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   or the terminal closes, the focus goes back to where it was before (`desktop/src/renderer/design/useReturnFocus.ts`). A click elsewhere keeps its own focus.
   The palette, the shortcut list, and the diagnostics are modal: `Tab` stays inside them (`desktop/src/renderer/design/Overlay.tsx`).
 - Desktop installed skills (#2383, plan 63): the "스킬" panel finds a skill, shows what it tells the agent to do, and puts it
-  in the conversation. One line holds the installs with the same name and place (this project, my skills, included);
+  in the conversation. One line holds the installs with the same name and place (this project, my skills, included); if one
+  tool has that name more than once, each install has its own line with its path;
   skills that the shown conversation can use come first. "넣기" adds `$name` to the draft of a Codex conversation and sends
   nothing. If two enabled Codex skills have that name, it adds `[$name](<path>/SKILL.md)`, because Codex ignores a plain
   name that is not unique. If the installs have different contents, the button says that it uses the Codex one. A Claude
   Code conversation of Akra has no such button: nobody has confirmed that skills work there (`--restricted`). A line opens
   the page of the skill: description, installs, the text of `SKILL.md`, and the file names. Main reads only a skill of
-  its last list, at most 256 KiB, and does not follow links. The search looks in names, descriptions, and paths.
+  the last list of that window, at most 256 KiB, and does not follow links. The search looks in names, descriptions, and paths.
   Each install is identified by runtime, host (`local` only), scope, and path. Codex installs come from `skills/list`;
   Claude Code installs come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
   real folder below `.claude/skills`, `.codex/skills`, or `.agents/skills` is writable. Plugin, system,

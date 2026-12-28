@@ -45,6 +45,7 @@ function SkillLine({ group, use, onOpen }: { group: SkillGroup; use: ReactNode; 
           {hasUpdate(group) && <span className="work-changed" data-testid="skill-update">{t("skills.updateAvailable")}</span>}
           {checkFailed(group) && <span className="work-changed">{t("skills.invalid")}</span>}
         </span>
+        {group.path && <span className="muted skill-path">{group.path}</span>}
         <span className="skills-about">{group.description || t("skills.noDescription")}</span>
       </button>
       {use}
@@ -195,7 +196,7 @@ export function SkillsPanel({
     const differs = contentDiffers(group.installs);
     const label = differs ? t("skills.useCodex") : t(whole ? "skills.useWhole" : "skills.use");
     return (
-      <button type="button" className={whole ? "primary" : undefined} aria-label={t("skills.useNamed", { label, name: group.name })} title={t("skills.useHint")} data-testid="skill-use"
+      <button type="button" className={whole ? "primary" : undefined} aria-label={t("skills.useNamed", { label, name: group.path ? `${group.name} (${group.path})` : group.name })} title={t("skills.useHint")} data-testid="skill-use"
         onClick={() => addToDraft(appendMention, skillMention(row, all))}>{label}</button>
     );
   };
@@ -231,7 +232,7 @@ export function SkillsPanel({
         {(checkingAll || notice) && (
           <div className="skills-notice" role="status" data-testid="skills-notice">
             <span>{checkingAll ? t("skills.checking") : notice}</span>
-            {!checkingAll && <button type="button" className="icon-button" aria-label={t("skills.closeNotice")} onClick={() => setNotice(null)}><Icon name="close" size={13} /></button>}
+            {!checkingAll && <button type="button" className="icon-button" aria-label={t("skills.closeNotice")} title={t("skills.closeNotice")} onClick={() => setNotice(null)}><Icon name="close" size={13} /></button>}
           </div>
         )}
         {linking && <SkillRepositoryForm rows={all} skills={skills} onClose={() => setLinking(false)} onLinked={(results) => { setLinking(false); setNotice(resultText("skills.linkedMany", results)); void load(false); }} />}

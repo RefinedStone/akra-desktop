@@ -120,8 +120,8 @@ export class SkillService {
   private readonly home: string;
   private readonly fetcher: SkillFetch;
   private readonly now: () => Date;
-  /** 마지막으로 돌려준 목록이다. 글 읽기와 저장소에서 찾기는 이 안의 설치만 다룬다. */
-  private listed: ReadonlyMap<string, SkillRow> = new Map();
+  /** 창마다 마지막으로 돌려준 목록이다. 글 읽기와 저장소에서 찾기는 그 창의 목록에 있는 설치만 다룬다. */
+  private readonly listed = new WeakMap<object, ReadonlyMap<string, SkillRow>>();
 
   constructor(options: SkillServiceOptions) {
     this.store = new SkillStore(options.dataDir, options.rename);
@@ -192,8 +192,8 @@ export class SkillService {
     };
   }
 
-  /** 설치된 스킬을 행 식별자마다 한 줄로 돌려준다. Codex 는 `skills/list` 의 결과를, Claude Code 는 디스크를 읽는다. */
-  list(raw: unknown): SkillRow[] {
+  /** 설치된 스킬을 행 식별자마다 한 줄로 돌려준다. Codex 는 `skills/list` 의 결과를, Claude Code 는 디스크를 읽는다. `viewer` 는 묻는 창이다. */
+  list(raw: unknown, viewer: object = this): SkillRow[] {
     this.recover();
     const request = (raw ?? {}) as Partial<SkillListRequest>;
     const cwd = typeof request.cwd === "string" ? request.cwd : null;
@@ -212,14 +212,14 @@ export class SkillService {
       const row = this.row({ runtime: "claude", name: found.name, description: found.description, installPath: found.installPath }, ledger);
       rows.set(row.key, row);
     }
-    this.listed = rows;
+    this.listed.set(viewer, rows);
     return [...rows.values()];
   }
 
   /** 마지막 목록에 있는 스킬의 글과 파일 목록을 읽는다. 링크이거나 아는 스킬 폴더 밖이면 읽지 않는다. */
-  read(rawIdentity: unknown): SkillReadResult {
+  read(rawIdentity: unknown, viewer: object = this): SkillReadResult {
     try {
-      const row = this.listed.get(skillKey((rawIdentity ?? {}) as SkillIdentity));
+      const row = this.listed.get(viewer)?.get(skillKey((rawIdentity ?? {}) as SkillIdentity));
       if (!row) throw new Error(t("main.skillNotListed"));
       if (row.management === "external") throw new Error(t("main.skillReadOutside"));
       const root = row.identity.installPath, file = join(root, "SKILL.md");
@@ -235,12 +235,12 @@ export class SkillService {
   }
 
   /** 공개 저장소 하나에서, 출처를 모르는 설치와 맞는 스킬을 찾는다. 파일을 받지 않고 git 의 해시로 견준다. */
-  async find(repository: unknown): Promise<SkillFindResult> {
+  async find(repository: unknown, viewer: object = this): Promise<SkillFindResult> {
     try {
       const found = await repositorySkills(this.fetcher, repository);
       const ledger = this.store.readLedger();
       const matches: SkillMatch[] = [];
-      for (const row of this.listed.values()) {
+      for (const row of this.listed.get(viewer)?.values() ?? []) {
         if (row.management !== "copy" || row.scanError !== null || ledger[row.key]) continue;
         let local: SkillFile[];
         try {

@@ -19,6 +19,14 @@ describe("skill groups", () => {
     expect(matchesSkill(groups[1]!, "deploy")).toBe(false);
   });
 
+  it("keeps two installs of one tool on their own lines, so that each can be read and inserted", () => {
+    const plugin = (market: string) => row("helper", "codex", { management: "plugin", key: market, identity: { runtime: "codex", host: "local", scope: "user", installPath: `/plugins/${market}/helper` } });
+    const rows = [plugin("one"), plugin("two")];
+    const groups = groupSkills(rows);
+    expect(groups.map(({ id, path }) => `${id} ${path}`)).toEqual(["one /plugins/one/helper", "two /plugins/two/helper"]);
+    expect(groups.map(({ installs }) => skillMention(installs[0]!, rows))).toEqual(["[$helper](/plugins/one/helper/SKILL.md)", "[$helper](/plugins/two/helper/SKILL.md)"]);
+  });
+
   it("compares only the contents that were read", () => {
     expect(contentDiffers([row("a", "codex"), row("a", "claude")])).toBe(false);
     expect(contentDiffers([row("a", "codex"), row("a", "claude", { localHash: "other" })])).toBe(true);
