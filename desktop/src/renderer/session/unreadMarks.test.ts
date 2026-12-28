@@ -59,6 +59,12 @@ it("does not mark the conversation on this screen, except when the person did", 
   useDesktopStore.setState({ openThreadId: "open", threadVisible: true });
   otherWrites(["open"], ["open"]);
   expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  // 다른 대화로 옮긴 뒤에 온 이벤트가 그 표시를 되살리지 않는다.
+  useDesktopStore.setState({ openThreadId: "next" });
+  otherWrites(["open", "more"], ["open", "more"]);
+  expect(useDesktopStore.getState().unreadThreadIds).toEqual(["more"]);
+  otherWrites(["open"], ["open"]);
+  useDesktopStore.setState({ openThreadId: "open" });
   // 자동 표시를 사람의 것으로 바꾸었다.
   otherWrites(["open"]);
   expect(useDesktopStore.getState().unreadThreadIds).toEqual(["open"]);
