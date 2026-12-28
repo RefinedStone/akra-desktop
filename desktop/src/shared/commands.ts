@@ -95,7 +95,12 @@ export const PALETTE_ORDER: readonly CommandId[] = [
 
 /** 팔레트와 입력창의 / 명령이 같이 쓰는 찾기이다. `needle` 은 소문자이다. */
 export function commandMatches(spec: CommandSpec, needle: string): boolean {
-  return spec.id.startsWith(needle) || [spec.title, spec.paletteTitle, spec.words].some((text) => text?.toLowerCase().includes(needle));
+  return spec.id.startsWith(needle) || commandText(spec).toLowerCase().includes(needle);
+}
+
+/** 명령을 찾는 글이다: 이름과 다른 말. */
+export function commandText(spec: CommandSpec): string {
+  return [spec.title, spec.paletteTitle, spec.words].filter(Boolean).join("\n");
 }
 
 export function command(id: CommandId): CommandSpec {
