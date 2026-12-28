@@ -64,8 +64,8 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
           step(event.shiftKey ? -1 : 1);
         }} />
       <span className="find-count" role="status">{count > 0 ? `${at + 1}/${count}` : query.trim() ? t("conversation.none") : ""}</span>
-      <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => step(-1)} disabled={count === 0}>{t("conversation.previous")}</button>
-      <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => step(1)} disabled={count === 0}>{t("conversation.next")}</button>
+      <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => step(-1)} data-find-step="-1" disabled={count === 0}>{t("conversation.previous")}</button>
+      <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => step(1)} data-find-step="1" disabled={count === 0}>{t("conversation.next")}</button>
       <button type="button" className="icon-button" title={t("conversation.closeKey")} onClick={onClose}><Icon name="close" /></button>
     </div>
   );

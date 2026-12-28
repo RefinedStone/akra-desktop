@@ -35,6 +35,8 @@ export const views = {
   "views.limitResetUnread": "지금의 사용 한도를 읽지 못해서 초기화하지 않았습니다.",
   "views.limitResetAccount": "그사이에 Codex 계정이 바뀌어서 초기화하지 않았습니다.",
   "views.limitResetUnknown": "한도를 초기화했는지 확인하지 못했습니다. 사이드바의 사용량을 확인한 뒤 다시 누르세요. ({reason})",
+  "views.keyRename": "포커스가 있는 스레드나 열린 스레드의 이름 바꾸기",
+  "views.keyFindNext": "찾은 글의 다음 자리 · 앞 자리",
   "views.keyChoose": "사이드바에서 스레드를 여러 개 골라 한 번에 보관하기",
   "views.keyClose": "대화 상자나 오른쪽 패널 닫기, 열린 것이 없으면 창 닫기",
   "views.configRead": "Codex 설정을 읽었습니다. 이제 대화를 열 수 있습니다.",

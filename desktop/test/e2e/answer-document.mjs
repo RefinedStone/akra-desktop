@@ -104,6 +104,10 @@ try {
   await doc.getByTestId("answer-document-find").click();
   await field.fill("주문");
   assert.equal(await count.innerText(), "1/2");
+  await body.press("F3");
+  assert.equal(await count.innerText(), "2/2", "F3 steps through the document that has the focus");
+  await body.press("Shift+F3");
+  assert.equal(await count.innerText(), "1/2");
   await body.evaluate((element) => { element.scrollTop = 120; });
   gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: turn("fourth", "inProgress", []) });
   await page.getByTestId("composer-interrupt").waitFor();

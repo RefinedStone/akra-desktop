@@ -2157,7 +2157,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   bar. A right-click menu gives the edit commands, spelling suggestions, "링크 복사", and "이미지 복사" in the app window and
   the browser panel. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
   the window switcher tell several windows apart. Each window keeps a navigation history of views and opened threads (top-bar buttons,
-  `Cmd/Ctrl` `[` `]`, mouse back and forward buttons; a deleted thread is skipped). `Cmd/Ctrl+L` goes to the input from any panel
+  `Cmd/Ctrl` `[` `]`, `Alt+←` / `Alt+→` except on macOS, mouse back and forward buttons; a deleted thread is skipped). `F2` renames the
+  focused thread of the sidebar, or the open one. `F3` / `Shift+F3` go to the next / previous match of the open find bar, and open it when it is closed. `Cmd/Ctrl+L` goes to the input from any panel
   and restores a maximized panel; in the terminal on Windows and Linux the key stays with the shell. `Cmd/Ctrl+W` closes the open dialog,
   then the right panel, and the window only when neither is open. In the page of the browser panel `F5` reads it again and
   `Alt+←` / `Alt+→` go back and forward (not on macOS). In the input, `Cmd/Ctrl+Z` also takes
