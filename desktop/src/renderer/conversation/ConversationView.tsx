@@ -48,7 +48,7 @@ import { Markdown } from "./Markdown";
 import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
-import { CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
+import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
@@ -538,7 +538,8 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
   const release = useAccountLimits((state) => last && ownAccount ? limitReleaseLabel(state.snapshot) : null);
   const login = useCodexLogin();
   const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn) : null;
-  const problem = step?.text ?? turnProblem(turn.errorInfo, release);
+  const chatgpt = chatgptProblem(turn.errorMessage);
+  const problem = step?.text ?? turnProblem(turn.errorInfo, release) ?? chatgpt?.text;
   const input = turnInput(turn);
   const images = turnImages(turn);
   const [moving, setMoving] = useState(false);
@@ -558,7 +559,7 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
         <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title="쓴 글을 입력창에 되돌리고, 앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 설정을 따릅니다." onClick={() => void move()}>터미널에서 이어 가기</button>
       </div> : last && onDraft && <div className="turn-ending-actions">
         {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
-        <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
+        {!chatgpt?.unsent && <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>}
         {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
       </div>}
     </div>
