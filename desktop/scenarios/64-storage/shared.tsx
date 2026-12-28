@@ -1,4 +1,4 @@
-// plan 64 의 시안 셋이 같이 쓰는 조각이다. 분석과 취소는 이 화면 안에서만 바뀐다. 파일을 지우는 단추는 없다.
+// plan 64 의 고른 시안 A 의 조각이다. 분석과 취소는 이 화면 안에서만 바뀐다. 파일을 지우는 단추는 없다.
 import { type ReactNode, useEffect, useState } from "react";
 
 import { addToDraft } from "../../src/renderer/conversation/addToDraft";
@@ -30,6 +30,8 @@ export function concerns(node: StorageNode): { repository: StorageNode | null; c
   const mine = repository?.id === node.id ? codes : codes.filter((code) => IN_USE.has(code));
   return { repository, checks: mine.map((code) => REASONS[code]!.title), others: codes.filter((code) => !mine.includes(code)).map((code) => REASONS[code]!.title) };
 }
+/** 확인하지 못한 점이다. 볼 점이 없다는 말과 섞지 않는다. */
+export const unknownsOf = (node: StorageNode): string[] => reasonGroups(node.protection).filter(({ kind }) => kind === "unknown").flatMap(({ reasons }) => reasons).map(({ code }) => REASONS[code]!.title);
 /** 폴더 하나만 있는 층은 건너뛴다: `Users \ minji`. */
 export function skipSingle(node: StorageNode): StorageNode {
   const [only, ...rest] = childrenOf(node.id);
@@ -60,7 +62,7 @@ function ago(at: number): string {
   return minutes < 1 ? "방금 분석" : minutes < 60 ? `${minutes}분 전 분석` : `${Math.floor(minutes / 60)}시간 전 분석`;
 }
 
-/** 패널의 머리이다: 디스크의 남은 공간과 분석의 상태. 셋이 같다. */
+/** 패널의 머리이다: 디스크의 남은 공간과 분석의 상태. */
 export function Frame({ analysis, children }: { analysis: Analysis; children: ReactNode }) {
   const { phase, at, start, cancel } = analysis;
   if (phase === "nodrive") return <section className="st" data-testid="storage-look"><div className="st-empty">
@@ -101,7 +103,7 @@ export function FolderFacts({ node, heading = true }: { node: StorageNode; headi
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => setSaid(null), [node.id]);
   const guess = guessOf(node), command = commandOf(node), { repository, checks, others } = concerns(node);
-  const own = repository?.id === node.id;
+  const own = repository?.id === node.id, unknowns = repository ? unknownsOf(repository) : [];
   return <div className="st-facts" data-testid="storage-facts">
     {heading && <div className="st-line"><strong className="st-grow st-ellipsis">{node.name}</strong><strong>{size(node)}</strong></div>}
     <code className="st-path">{pathOf(node.id)}</code>
@@ -110,7 +112,7 @@ export function FolderFacts({ node, heading = true }: { node: StorageNode; headi
       <span><strong>{own ? isWorktree(node) ? "Git worktree" : "Git 저장소" : `${repository.name} 안에 있습니다`}</strong> <span className="muted">{branchOf(repository)}</span></span>
       {checks.map((title) => <span key={title} className="st-warn">{title}</span>)}
       {others.length > 0 && <span className="muted">저장소에서 확인할 점: {others.join(", ")}</span>}
-      {own && checks.length === 0 && <span className="muted">올리지 않은 커밋과 Git 에 넣지 않은 파일을 찾지 못했습니다. 파일의 내용은 비교하지 않았습니다.</span>}
+      {unknowns.length > 0 && <span className="muted">확인하지 못한 점: {unknowns.join(", ")}</span>}
     </div>}
     <div className="st-line st-wrap">
       <button type="button" onClick={() => setSaid("제품에서는 탐색기가 이 폴더를 고른 채로 열립니다.")} data-testid="storage-reveal">탐색기에서 보기</button>
@@ -150,8 +152,8 @@ export function Level({ at, onOpen }: { at: StorageNode; onOpen(node: StorageNod
   </ul>;
 }
 
-/** 디스크가 쓰는 양과 분석이 본 양의 차이이다. 모르는 것을 숨기지 않는다. */
+/** 디스크가 쓰는 양과 분석이 센 양의 차이이다. 까닭은 여러 가지이므로 하나로 말하지 않는다. */
 export function Unseen() {
   const missing = BigInt(CAPACITY) - BigInt(FREE) - sizeOf(ROOT);
-  return <p className="muted st-note">디스크는 {formatBytes(missing.toString())} 를 더 쓰고 있습니다. 분석이 읽지 못한 곳입니다.</p>;
+  return <p className="muted st-note">디스크 사용량은 분석한 합계보다 {formatBytes(missing.toString())} 많습니다. 읽지 못한 폴더와 파일 시스템이 쓰는 공간이 들어 있을 수 있습니다.</p>;
 }

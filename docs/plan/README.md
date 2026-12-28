@@ -83,4 +83,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 61 | [61. Akra 패널에서 사람을 기다리는 것부터 보이기](61-akra-panel.md) | 완료 | 2026-12-28 |
 | 62 | [62. 커밋 그래프에서 내 브랜치의 자리부터 보이기](62-git-graph-branch-first.md) | 완료 | 2026-12-28 |
 | 63 | [63. 스킬 패널에서 찾고, 읽고, 대화에 넣기](63-skills-panel.md) | 완료 | 2026-12-28 |
-| 64 | [64. 저장 공간 패널에서 비울 것을 찾기](64-storage-panel.md) | 제안 | 2026-12-28 |
+| 64 | [64. 저장 공간 패널에서 비울 것을 찾기](64-storage-panel.md) | 결정됨 | 2026-12-28 |
