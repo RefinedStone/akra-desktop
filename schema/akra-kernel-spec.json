@@ -11697,7 +11697,7 @@
         "not_yet_observed",
         "held",
         "issue_changed",
-        "stale",
+        "triage_changed",
         "start_budget_wait",
         "remote_closed",
         "workflow",

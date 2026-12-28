@@ -28,5 +28,7 @@ it("names the limits that are used up, and tells them from a limit of 0", () => 
 
 it("shows the sent text when the Gateway is older or newer than this app", () => {
   expect(triageReasonText(budget)).toEqual({ summary: "sent", next: "sent next" });
-  expect(["workflow", "triage", "from_a_newer_gateway"].map((code) => issueReasonText({ code: code as "workflow", summary: "sent" }))).toEqual(["sent", "sent", "sent"]);
+  expect(triageReasonText({ ...budget, code: "from_a_newer_gateway" as "high_risk", exhausted_limits: ["running"] })).toEqual({ summary: "sent", next: "sent next" });
+  // 옛 Gateway 의 `stale` 은 이슈가 바뀐 것과 판정의 근거가 바뀐 것을 함께 뜻했다.
+  expect(["workflow", "triage", "stale", "from_a_newer_gateway"].map((code) => issueReasonText({ code: code as "workflow", summary: "sent" }))).toEqual(["sent", "sent", "sent", "sent"]);
 });

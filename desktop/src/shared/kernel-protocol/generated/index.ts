@@ -382,7 +382,7 @@ export type IssueListPresentation = { readonly "number"?: (number | null); reado
 
 export type IssueListReason = { readonly "code": IssueListReasonCode; readonly "summary": string; readonly "triage_code"?: (IssueTriageReasonCode | null); readonly "work_state"?: (IssueWorkState | null); };
 
-export type IssueListReasonCode = ("observed" | "source_read_failed" | "disclosure_confirmation_required" | "not_yet_observed" | "held" | "issue_changed" | "stale" | "start_budget_wait" | "remote_closed" | "workflow" | "triage" | "protected_path" | "diff_too_large" | "binary_diff");
+export type IssueListReasonCode = ("observed" | "source_read_failed" | "disclosure_confirmation_required" | "not_yet_observed" | "held" | "issue_changed" | "triage_changed" | "start_budget_wait" | "remote_closed" | "workflow" | "triage" | "protected_path" | "diff_too_large" | "binary_diff");
 
 export type IssueListStatus = { readonly "code": IssueListStatusCode; readonly "label": string; };
 

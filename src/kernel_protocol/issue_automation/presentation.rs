@@ -117,7 +117,7 @@ pub enum IssueListReasonCode {
     NotYetObserved,
     Held,
     IssueChanged,
-    Stale,
+    TriageChanged,
     StartBudgetWait,
     RemoteClosed,
     Workflow,
@@ -405,7 +405,7 @@ fn reason(item: &IssueCollectionItem) -> (IssueListReasonCode, &'static str) {
     }
     if item.triage.as_ref().is_some_and(|triage| triage.stale) {
         return (
-            IssueListReasonCode::Stale,
+            IssueListReasonCode::TriageChanged,
             "The basis of the assessment changed. Check it again.",
         );
     }

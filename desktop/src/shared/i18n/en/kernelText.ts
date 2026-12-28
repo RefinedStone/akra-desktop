@@ -29,7 +29,7 @@ export const kernelText = {
   "issueReason.disclosure_confirmation_required": "The user must confirm that the contents can be shared.",
   "issueReason.held": "The work is on hold.",
   "issueReason.issue_changed": "The issue changed. Check it again.",
-  "issueReason.stale": "The basis of the assessment changed. Check it again.",
+  "issueReason.triage_changed": "The basis of the assessment changed. Check it again.",
   "issueReason.remote_closed": "The remote issue is closed.",
   "issueReason.protected_path": "The result waits for approval, because it changes a protected path.",
   "issueReason.diff_too_large": "The result waits for approval, because the changes are larger than the limit.",

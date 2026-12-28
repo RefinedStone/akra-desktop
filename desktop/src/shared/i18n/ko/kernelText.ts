@@ -40,7 +40,7 @@ export const kernelText = {
   "issueReason.disclosure_confirmation_required": "내용 공개에 사용자 확인이 필요합니다.",
   "issueReason.held": "작업이 보류되어 있습니다.",
   "issueReason.issue_changed": "이슈 내용이 바뀌어 다시 확인해야 합니다.",
-  "issueReason.stale": "판정의 근거가 바뀌어 다시 확인해야 합니다.",
+  "issueReason.triage_changed": "판정의 근거가 바뀌어 다시 확인해야 합니다.",
   "issueReason.remote_closed": "원격 이슈가 닫혀 있습니다.",
   "issueReason.protected_path": "보호 경로 변경으로 결과 제출 승인을 기다립니다.",
   "issueReason.diff_too_large": "변경량 한도 초과로 결과 제출 승인을 기다립니다.",
