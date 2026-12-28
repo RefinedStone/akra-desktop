@@ -126,6 +126,8 @@ try {
   holdFork = new Promise((resolve) => { release = resolve; });
   await menuAt("둘째 질문");
   await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  const progress = page.locator(".toast").filter({ hasText: "분기하는 중…" });
+  await progress.waitFor();
   while (forks.length < 5) await new Promise((resolve) => setTimeout(resolve, 20));
   gateway.sendAppServerNotification("thread/started", { thread: thread("child-5", SOURCE) });
   await page.getByTestId("thread-entry").filter({ hasText: "갈래 child-5" }).click();
@@ -133,6 +135,7 @@ try {
   await composer.fill("먼저 쓴 글");
   release();
   await page.getByText("새 대화로 분기했습니다. 다른 화면으로 이동해서 사이드바에만 넣었습니다.").waitFor();
+  assert.equal(await progress.count(), 0, "the result takes the place of the progress");
   assert.equal(await composer.inputValue(), "먼저 쓴 글");
   console.log("PASS a late answer keeps what the person wrote in the fork");
   assert.deepEqual(modelCalls, [], "nothing is sent to the model");

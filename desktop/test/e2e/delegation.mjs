@@ -431,7 +431,9 @@ try {
   gateway.sendKernelEvent({ type: "delegations", revision: 31 });
   await panel.getByTestId("delegation-job-fixture-late").waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
+  assert.equal(await panel.locator(".work-header").getByRole("button", { name: "확인 중…" }).isDisabled(), true, "the button shows the check");
   releaseBackends();
+  await refresh.waitFor();
   await settle();
   // 상단의 로그인 창을 닫아도 상태를 한 번 다시 확인한다.
   await app.evaluate(() => { globalThis.delegationManualOpens.length = 0; });

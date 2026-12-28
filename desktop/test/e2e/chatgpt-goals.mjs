@@ -380,11 +380,18 @@ try {
   authState = "ready";
   await recheckAccount();
   await panel.getByTestId("goal-auth-readiness").waitFor({ state: "detached" });
-  await panel.getByRole("button", { name: "계획 승인 및 실행" }).evaluate(button => {
-    button.click();
-    button.click();
-  });
+  // 보내기 전의 계정 확인은 몇 초가 걸릴 수 있다. 그동안 버튼은 잠기고, 다시 눌러도 한 번만 보낸다.
+  const approve = panel.getByRole("button", { name: "계획 승인 및 실행" });
+  const beforeApproval = writes.length;
+  heldReadiness = Promise.withResolvers();
+  await approve.click();
+  await page.waitForFunction(button => button.matches(":disabled"), await approve.elementHandle(), { timeout: 3_000 });
+  await approve.evaluate(button => button.click());
+  assert.equal(writes.length, beforeApproval, "nothing is sent before the account is checked");
+  heldReadiness.resolve();
+  heldReadiness = null;
   await panel.getByTestId("goal-progress").filter({ hasText: "37.5%" }).waitFor();
+  assert.equal(writes.slice(beforeApproval).filter(({ action }) => action === "approve").length, 1);
   await panel.getByText("T4 · 중간 검토", { exact: true }).waitFor();
   assert.match(await panel.locator('.goal-steps [aria-current="step"]').innerText(), /T4 · 중간 검토/);
   assert.equal(await panel.locator(".goal-info, .goal-timeline").count(), 0);

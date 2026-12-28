@@ -74,8 +74,9 @@ function readError(cause: unknown): Extract<ReadState<never>, { phase: "failed" 
  * `version` 이 바뀔 때마다 읽는다. 읽는 중에 여러 번 바뀌면 끝난 뒤 한 번만 더 읽는다. Gateway 는 한 연결의 요청을 차례로
  * 처리하므로, 밀린 읽기가 사람의 취소를 늦추지 않게 한다. 다시 읽는 동안 앞의 값을 그대로 둔다.
  */
-function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): ReadState<T> {
+function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): ReadState<T> & { reading: boolean } {
   const [state, setState] = useState<ReadState<T>>({ phase: "loading" });
+  const [reading, setReading] = useState(false);
   const [finished, setFinished] = useState(0);
   const running = useRef(false);
   const readVersion = useRef<string | null>(null);
@@ -83,16 +84,18 @@ function useRead<T>(read: () => Promise<T>, enabled: boolean, version: string): 
     if (!enabled) readVersion.current = null;
     if (!enabled || running.current || readVersion.current === version) return;
     running.current = true;
+    setReading(true);
     readVersion.current = version;
     void read().then(
       (value) => setState({ phase: "ready", value }),
       (cause: unknown) => setState(readError(cause)),
     ).finally(() => {
       running.current = false;
+      setReading(false);
       setFinished((count) => count + 1);
     });
   }, [read, enabled, version, finished]);
-  return state;
+  return { ...state, reading };
 }
 
 function DelegationDetailView({
@@ -101,6 +104,7 @@ function DelegationDetailView({
   version,
   reload,
   refresh,
+  refreshing,
   openLogin,
   select,
   onQuote,
@@ -112,6 +116,7 @@ function DelegationDetailView({
   reload(): void;
   /** 장부와 백엔드의 상태를 다시 읽는다. */
   refresh(): void;
+  refreshing: boolean;
   openLogin(): Promise<void>;
   select(id: string): void;
   onQuote?: ((text: string) => void) | undefined;
@@ -137,7 +142,7 @@ function DelegationDetailView({
       <div className="delegation-actions">
         {task.loginRequired && <>
           <button type="button" disabled={login.busy} onClick={() => void login.run(openLogin)}>{t("work.checkAccount")}</button>
-          <button type="button" onClick={refresh}>{t("work.checkSame")}</button>
+          <button type="button" disabled={refreshing} onClick={refresh}>{refreshing ? t("common.checking") : t("work.checkSame")}</button>
         </>}
         {task.conversationUrl && (
           <button type="button" disabled={cancelAction.busy} onClick={() => void cancelAction.run(
@@ -277,7 +282,7 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
         <div className="work-actions">
           {selected && <button type="button" onClick={() => setSelected(null)}>{t("work.newDelegation")}</button>}
           {retry ? <button type="button" onClick={retry}>{t("common.retry")}</button>
-            : <button type="button" disabled={!ready || list.phase === "loading"} onClick={refresh}>{t("common.refresh")}</button>}
+            : <button type="button" disabled={!ready || list.phase === "loading" || status.reading} onClick={refresh}>{status.reading ? t("common.checking") : t("common.refresh")}</button>}
         </div>
       </div>
       {!ready && <p className="muted work-section" role="status">{message}</p>}
@@ -316,7 +321,7 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
         </section>}
       </div>}
       <div className="delegation-lower" key={selected}>
-        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} openLogin={openLogin} select={setSelected} onQuote={onQuote} />
+        {ready && selected ? <DelegationDetailView key={selected} actions={actions} id={selected} version={version} reload={reload} refresh={refresh} refreshing={status.reading} openLogin={openLogin} select={setSelected} onQuote={onQuote} />
           : <form className="work-section work-form delegation-form" onSubmit={submit}>
             <label>
               {t("work.instruction")}
