@@ -64,7 +64,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "settings", title: t("common.settings"), paletteTitle: t("commands.settings"), paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: t("commands.settingsWords") },
   { id: "back", title: t("commands.back"), keys: ["BracketLeft"], keyLabel: "[" },
   { id: "forward", title: t("commands.forward"), keys: ["BracketRight"], keyLabel: "]" },
-  { id: "find", title: t("commands.find"), keys: ["KeyF"], keyLabel: "F" },
+  { id: "find", title: t("commands.findInPlace"), keys: ["KeyF"], keyLabel: "F" },
   { id: "composer", title: t("commands.composer"), keys: ["KeyL"], keyLabel: "L" },
   { id: "zoom-in", title: t("commands.zoomIn"), accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
   { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },

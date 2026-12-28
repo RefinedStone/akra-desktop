@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
@@ -68,8 +69,12 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     find: () => {
       const { view, panelMaximized } = useUiStore.getState();
       const conversation = view === "thread" || view === "remote";
-      const field = (inPanel || panelMaximized || !conversation) && [...document.querySelectorAll<HTMLInputElement>(PANEL_FIND)].find((each) => each.checkVisibility());
-      if (field) return field.select();
+      const field = (inPanel || panelMaximized || !conversation) && [...document.querySelectorAll<HTMLInputElement>(PANEL_FIND)].find((each) => each.checkVisibility({ visibilityProperty: true }));
+      if (field) {
+        // 떠 있는 창이 닫힌 다음에야 그 뒤의 칸이 초점을 받는다.
+        flushSync(() => useUiStore.setState({ overlay: null }));
+        return field.select();
+      }
       if (!conversation) return;
       useUiStore.setState({ findOpen: true, overlay: null, panelMaximized: false });
       document.querySelector<HTMLInputElement>("[data-find-input]")?.select();
