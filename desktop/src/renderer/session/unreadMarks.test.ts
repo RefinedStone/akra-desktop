@@ -59,9 +59,22 @@ it("does not mark the conversation on this screen, except when the person did", 
   useDesktopStore.setState({ openThreadId: "open", threadVisible: true });
   otherWrites(["open"], ["open"]);
   expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
-  otherWrites([]);
+  // 자동 표시를 사람의 것으로 바꾸었다.
   otherWrites(["open"]);
   expect(useDesktopStore.getState().unreadThreadIds).toEqual(["open"]);
+  stop();
+});
+
+it("keeps a mark that the person made here before a late event of another window arrived", () => {
+  const stop = keepUnread(useDesktopStore, "codex");
+  otherWrites(["x"], ["x"]);
+  const oldValue = saved.get(KEY)!;
+  // 다른 창이 읽어서 지웠고, 그 이벤트가 오기 전에 여기서 표시했다.
+  saved.set(KEY, JSON.stringify({ unread: [], receipts: [] }));
+  useDesktopStore.getState().markThreadUnread("x");
+  listen({ key: KEY, oldValue, newValue: JSON.stringify({ unread: [], receipts: [] }) });
+  expect(useDesktopStore.getState().unreadThreadIds).toEqual(["x"]);
+  expect(JSON.parse(saved.get(KEY)!)).toEqual({ unread: ["x"], receipts: [] });
   stop();
 });
 
