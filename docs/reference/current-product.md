@@ -1382,6 +1382,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A command that still runs after its turn, such as a development server, shows above the message box: "실행 중인 명령 N개" opens the
   list, and "멈추기" stops one (`thread/backgroundTerminals/list` and `terminate`, `desktop/src/renderer/conversation/RunningCommands.tsx`). Its step says "아직 실행 중". While one runs, Desktop reads the list
   again every 10 seconds. The line does not show for remote and Claude conversations, and for a conversation that is open in another app.
+  Codex starts a queued message or an active goal by itself when a client subscribes to the conversation (`thread/resume`). Desktop opens
+  a conversation that nobody has loaded without a subscription, reads both (`thread/queue/list`, `thread/goal/get`), and shows them in a card above the message box
+  (`desktop/src/renderer/conversation/LeftoverCard.tsx`). Writing and sending do not subscribe until the person deletes the messages, pauses the goal, or presses "남은 일 시작하기".
+  When Desktop cannot read them, for example with an old Codex, it subscribes as before.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call
