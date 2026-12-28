@@ -1961,7 +1961,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
   `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
   Outside an input, `Cmd/Ctrl+A` selects the text that was pressed last (a message, a code block, one side of a diff, an open
-  document), and a second press selects the text around it. It never selects the whole window.
+  document), and a second press selects the text around it. A list or a panel without such text selects nothing.
   A code block has "줄 바꿈" next to "복사".
   Removing a code feedback, an image, a reservation without files, or a saved view shows "되돌리기" in the notice for ten seconds. It puts the item back at its
   place. A reservation that comes back after its turn ended waits for "예약 계속".

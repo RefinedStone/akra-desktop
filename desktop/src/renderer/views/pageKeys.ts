@@ -18,7 +18,7 @@ export function scrollConversationByKey(event: KeyboardEvent): void {
 }
 
 /** Ctrl+A 가 한 번에 고르는 글이다. 대화 전체는 없다: 긴 대화는 화면 근처의 턴만 그리므로 일부만 고르게 된다. `[data-code]` 는 변경 보기의 한쪽이다. */
-const TEXTS = "pre:not([data-diff]), [data-code], .markdown, .diff-lines, .user-message, .dot-bubble-me, .answer-document-text, .diff-file, .right-panel";
+const TEXTS = "pre:not([data-diff]), [data-code], .markdown, .diff-lines, .user-message, .dot-bubble-me, .answer-document-text, .diff-file";
 
 /** 마지막으로 누른 곳이다. 고른 글을 다시 누르면 선택이 없어져서 선택으로는 모른다. 변경 보기의 글은 shadow DOM 안에 있다. */
 let pressed: { target: EventTarget | null; inner: EventTarget | undefined } | null = null;
