@@ -3021,7 +3021,7 @@ impl PromptSubmissionState {
 
 /*
  * planning 큐이다 (K3-6). 커널 작업 공간(저장소의 대표 checkout)의 planning 투영을 보낸다. 커널이 아직 읽지 않았으면
- * `uninitialized` 이다. 클라이언트는 붙은 뒤 `refresh_planning` 을 보낸다.
+ * `uninitialized` 이다. 커널은 켜질 때 한 번 읽고, 그 뒤에는 `refresh_planning` 을 받으면 읽는다.
  */
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanningState {

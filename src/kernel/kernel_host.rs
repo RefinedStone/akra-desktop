@@ -804,6 +804,8 @@ impl KernelHostLoop {
     }
 
     fn run(mut self) {
+        // 저장된 계획을 먼저 읽는다. 읽지 않은 계획은 "할 일 없음" 으로 보인다.
+        self.refresh_planning();
         while self.run_once() {}
     }
 
@@ -1212,7 +1214,7 @@ impl KernelHostLoop {
     }
 
     /// 병렬 제어부가 그 작업 공간의 planning 투영을 다시 읽으라고 알렸다. TUI 는 화면을 위해 이것을 따른다. 커널은
-    /// 보는 클라이언트가 있을 때만 따른다. 클라이언트는 붙을 때 스스로 `refresh_planning` 을 보낸다.
+    /// 보는 클라이언트가 있을 때만 따른다. 새로 읽은 값이 필요한 클라이언트는 `refresh_planning` 을 보낸다.
     fn is_planning_refresh_request(
         &self,
         event: &ParallelModeControlPlanePresentationEvent,
@@ -1443,6 +1445,41 @@ mod tests {
             }
         }
         false
+    }
+
+    #[test]
+    fn a_kernel_reads_its_stored_plan_without_a_command() {
+        // 현황판은 붙기만 하고 `refresh_planning` 을 보내지 않는다. 읽지 않은 계획은 "할 일 없음" 으로 보였다.
+        struct SentEffects(Sender<crate::core::app::CoreEffect>);
+        impl crate::core::runtime::CoreEffectExecutor for SentEffects {
+            fn run_effect(&self, effect: crate::core::app::CoreEffect) -> Option<CoreInput> {
+                let _ = self.0.send(effect);
+                None
+            }
+        }
+        let planning = crate::test_utils::kernel_services::test_planning_services(Arc::new(
+            crate::adapter::outbound::filesystem::FilesystemPlanningWorkspaceAdapter::new(),
+        ));
+        let parallel =
+            crate::test_utils::kernel_services::test_parallel_mode_control_plane_composition(
+                planning,
+            );
+        let (sender, effects) = mpsc::channel();
+        let (mut runtime, _core_inputs) = NativeClientRuntime::new_with_effect_executor_for_test(
+            parallel,
+            Box::new(SentEffects(sender)),
+        );
+        runtime.bind_repository_workspace("/repo").unwrap();
+        let _host = KernelHost::start(runtime).expect("kernel host thread should start");
+        let effect = effects.recv_timeout(EVENT_TIMEOUT);
+        assert!(
+            matches!(
+                &effect,
+                Ok(crate::core::app::CoreEffect::LoadPlanningRuntime { correlation })
+                    if correlation.workspace_directory == "/repo"
+            ),
+            "{effect:?}"
+        );
     }
 
     #[test]
