@@ -1403,6 +1403,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`desktop/src/renderer/session/threadNotices.ts`). Codex sends these notifications when it loads the thread, so a
   window that opens a thread that is already loaded does not get them. Notices without a thread
   (`configWarning`) are not shown.
+  A Codex hook that fails shows there with its event, reason, and file until the same hook runs well (`hook/completed`). A message that a `UserPromptSubmit` hook
+  refuses does not stay in the conversation, so this line gives the reason each time, and ↑ in the empty message box gives the text back.
 - Desktop next-turn approval and sandbox policy (#2832): the permission button in the composer bar
   shows the thread's current `approvalPolicy` and sandbox policy and where Desktop read them (the
   `thread/start` or `thread/resume` response, or `thread/settings/updated`). A value Desktop cannot read
