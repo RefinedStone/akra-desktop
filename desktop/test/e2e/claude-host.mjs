@@ -104,7 +104,10 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "turn/start" && (known || params.threadId === thread?.id)) {
       turnInputs.push(params.input);
       turnSettings.push([params.model, params.effort].join());
-      return { result: { turn: { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] } } };
+      const turn = { id: `turn-${turnInputs.length}`, status: "inProgress", error: null, items: [] };
+      // 실제 host 는 답 바로 뒤에 시작을 알린다.
+      if (known) setImmediate(() => gateway.sendAppServerNotification("turn/started", { threadId: params.threadId, turn }, HOST));
+      return { result: { turn } };
     }
     return undefined;
   },
