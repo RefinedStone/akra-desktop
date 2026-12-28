@@ -22,7 +22,7 @@ export const commands = {
   "commands.fleet": "Open the overview",
   "commands.fleetWords": "todo dashboard board fleet",
   "commands.review": "Review changes panel",
-  "commands.reviewWords": "diff git",
+  "commands.reviewWords": "diff git push",
   "commands.graphActions": "Actions for the selected commit",
   "commands.graph": "Commit graph panel",
   "commands.graphWords": "git history clean up branches cleanup",
@@ -46,4 +46,6 @@ export const commands = {
   "commands.newFeaturesWords": "update changelog new features",
   "commands.theme": "Light screen / dark screen",
   "commands.themeWords": "theme dark light mode",
+  "commands.diagnosticsWords": "gateway log version status",
+  "commands.shortcutsWords": "keyboard help keys",
 } satisfies Record<keyof typeof ko, Entry>;

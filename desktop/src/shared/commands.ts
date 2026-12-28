@@ -28,6 +28,8 @@ export type CommandId =
   | "skills"
   | "new-features"
   | "theme"
+  | "shortcuts"
+  | "diagnostics"
   | "settings"
   | "new-window"
   | "zoom-in"
@@ -58,8 +60,8 @@ export interface CommandSpec {
 export const COMMANDS: readonly CommandSpec[] = [
   { id: "palette", title: t("common.palette"), keys: ["KeyK"], keyLabel: "K" },
   { id: "new-thread", title: t("common.newThread"), paletteIcon: "pencil", keys: ["KeyN"], keyLabel: "N", words: t("commands.newThreadWords") },
-  { id: "sidebar", title: t("commands.sidebar"), keys: ["KeyB"], keyLabel: "B" },
-  { id: "right-panel", title: t("commands.rightPanel"), keys: ["Backslash"], keyLabel: "\\" },
+  { id: "sidebar", title: t("commands.sidebar"), paletteIcon: "panel", keys: ["KeyB"], keyLabel: "B" },
+  { id: "right-panel", title: t("commands.rightPanel"), paletteIcon: "panel", keys: ["Backslash"], keyLabel: "\\" },
   { id: "terminal", title: t("commands.terminal"), paletteIcon: "terminal", keys: ["KeyJ", "Backquote"], keyLabel: "J", words: t("commands.terminalWords") },
   { id: "settings", title: t("common.settings"), paletteTitle: t("commands.settings"), paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: t("commands.settingsWords") },
   { id: "back", title: t("commands.back"), keys: ["BracketLeft"], keyLabel: "[" },
@@ -86,12 +88,17 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "skills", title: t("commands.skills"), paletteIcon: "stack", words: "skill" },
   { id: "new-features", title: t("commands.newFeatures"), paletteIcon: "sparkle", words: t("commands.newFeaturesWords") },
   { id: "theme", title: t("commands.theme"), paletteIcon: "sun", words: t("commands.themeWords") },
+  { id: "shortcuts", title: t("common.shortcuts"), paletteIcon: "keyboard", words: t("commands.shortcutsWords") },
+  { id: "diagnostics", title: t("sidebar.diagnostics"), paletteIcon: "globe", words: t("commands.diagnosticsWords") },
 ];
 
 /** 팔레트에 보이는 명령의 순서이다. 이전 팔레트와 같은 순서이다. */
 export const PALETTE_ORDER: readonly CommandId[] = [
   "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "new-features", "theme", "settings",
 ];
+
+/** 팔레트에서 글을 쳐야 나오는 명령이다. 처음 목록을 늘리지 않는다. */
+export const PALETTE_SEARCHED: readonly CommandId[] = ["shortcuts", "diagnostics", "sidebar", "right-panel"];
 
 /** 팔레트와 입력창의 / 명령이 같이 쓰는 찾기이다. `needle` 은 소문자이다. */
 export function commandMatches(spec: CommandSpec, needle: string): boolean {

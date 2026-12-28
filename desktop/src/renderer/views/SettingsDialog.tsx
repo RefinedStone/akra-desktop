@@ -41,6 +41,8 @@ interface SettingRow {
   label: string;
   hint: string;
   detail?: string;
+  /** 화면의 글에 없지만 사람이 찾을 때 쓰는 낱말이다. */
+  words?: string;
   control: ReactNode;
 }
 
@@ -236,6 +238,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       group: "screen",
       label,
       hint,
+      words: t("views.fontWords"),
       control: <Stepper value={`${size}px`} label={label} onStep={(delta) => setSize(size + delta)} onReset={() => setSize(DEFAULT_SETTINGS.fonts[area])} canDecrease={size > MIN_FONT_PX} canIncrease={size < MAX_FONT_PX} testId={`settings-font-${area}`} />,
     };
   });
@@ -245,6 +248,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       group: "screen",
       label: t("views.theme"),
       hint: t("views.themeHint"),
+      words: t("commands.themeWords"),
       control: (
         <Segmented
           value={theme}
@@ -264,6 +268,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       label: t("views.zoom"),
       hint: t("views.zoomHint"),
       detail: t("views.zoomDetail", { key: MOD_KEY }),
+      words: t("views.zoomWords"),
       control: <ZoomControl />,
     },
     ...fontRows,
@@ -290,6 +295,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       label: t("views.nextPrediction"),
       hint: t("views.nextPredictionHint"),
       detail: t("views.nextPredictionDetail"),
+      words: t("views.nextPredictionWords"),
       control: <AuxiliaryStatus kind="nextPrompt" />,
     },
     {
@@ -306,6 +312,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       label: "Akra Gateway",
       hint: t("views.gatewayHint"),
       detail: t("views.gatewayDetail"),
+      words: t("views.gatewayWords"),
       control: <GatewayControl />,
     },
     {
@@ -332,6 +339,7 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       label: t("views.osAlerts"),
       hint: t("views.osAlertsHint"),
       detail: t("views.osAlertsDetail"),
+      words: t("views.osAlertsWords"),
       control: <Segmented value={settings.notifications.mode} options={NOTIFICATION_MODES} onChange={(mode) => updateSettings({ notifications: { mode } })} testId="settings-notify-mode" />,
     },
     {
@@ -348,10 +356,14 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       group: "notify",
       label: t("views.keepAwake"),
       hint: t("views.keepAwakeHint"),
+      words: t("views.keepAwakeWords"),
       control: <Segmented value={settings.keepAwake} options={KEEP_AWAKE_MODES} onChange={(keepAwake) => updateSettings({ keepAwake })} testId="settings-keep-awake" />,
     },
   ];
 }
+
+/** 명령 창이 이름으로 찾는 설정이다. 값은 보이지 않으므로 기본값으로 만든다. 호스트와 확장의 항목은 연결마다 다르므로 없다. */
+export const findableSettings = (): readonly Omit<SettingRow, "control">[] => settingsRows(DEFAULT_SETTINGS, "system");
 
 function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { extensions: RepositoryExtensions; id: string; enabled: boolean; compatible: boolean; lifecycle: string }) {
   const [error, setError] = useState("");
@@ -428,7 +440,7 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
   useEffect(() => {
     if (setupVisible && !document.activeElement?.closest("dialog button, dialog input, dialog summary")) focusSetup(body.current!);
   }, [chatgptMissing]);
-  const texts = (row: SettingRow) => [SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""];
+  const texts = (row: SettingRow) => [SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? "", row.words ?? ""];
   const rows = setupVisible ? entries.filter(row => row.id === (chatgptMissing ? "gateway" : "remote-write-chatgpt-poc"))
     : typedFilter(entries, query, row => matchesSetting(texts(row), query), row => texts(row).join(" "));
   return <div className="settings-page">

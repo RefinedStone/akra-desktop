@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, type CommandSpec } from "../src/shared/commands";
+import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, PALETTE_SEARCHED, type CommandSpec } from "../src/shared/commands";
 import { availablePanels } from "../src/renderer/extensions/panelDefinitions";
 
 /**
@@ -27,8 +27,9 @@ describe("command table (#2840)", () => {
   });
 
   it("lists every palette command once with an icon", () => {
-    expect(new Set(PALETTE_ORDER).size).toBe(PALETTE_ORDER.length);
-    for (const id of PALETTE_ORDER) {
+    const listed = [...PALETTE_ORDER, ...PALETTE_SEARCHED];
+    expect(new Set(listed).size).toBe(listed.length);
+    for (const id of listed) {
       expect(COMMANDS.find((spec) => spec.id === id)?.paletteIcon, id).toBeTruthy();
     }
   });
