@@ -215,7 +215,7 @@ export const main = {
   "main.notFolders": "This is not a list of folders.",
   "main.notRepository": "This folder is not a Git repository.",
   "main.gitTimeout": "git did not end within the time limit.",
-  "main.gitMissing": "Cannot find the Git executable in an absolute PATH location.",
+  "main.gitMissing": "Git is not installed. Install it from https://git-scm.com, then open the app again.",
   "main.folderAbsolute": "The working folder must be an absolute path.",
   "main.folderMissing": "There is no working folder.",
   "main.filterUnreadable": "Could not check the local Git filter settings.",

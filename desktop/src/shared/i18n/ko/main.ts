@@ -212,7 +212,7 @@ export const main = {
   "main.notFolders": "폴더의 목록이 아닙니다.",
   "main.notRepository": "이 폴더는 Git 저장소가 아닙니다.",
   "main.gitTimeout": "git 이 제한 시간 안에 끝나지 않았습니다.",
-  "main.gitMissing": "Git 실행 파일을 절대 PATH 경로에서 찾을 수 없습니다.",
+  "main.gitMissing": "Git 이 없습니다. https://git-scm.com 에서 설치한 뒤 앱을 다시 여세요.",
   "main.folderAbsolute": "작업 폴더는 절대 경로여야 합니다.",
   "main.folderMissing": "작업 폴더가 없습니다.",
   "main.filterUnreadable": "로컬 Git 필터 설정을 확인하지 못했습니다.",
