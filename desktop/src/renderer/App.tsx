@@ -1955,7 +1955,11 @@ export function App() {
       <ZoomNotice />
       {taskEditor && session.current && <Slot name="task-editor"><TaskEditor key={taskEditor.workspace} initialTaskId={taskEditor.initialTaskId}
         workspace={taskEditor.workspace} source={taskEditor.source} controller={session.current.taskAuthoring}
-        onClose={() => setTaskEditor(null)} onSaved={(taskId, createdFromSource) => {
+        onClose={() => setTaskEditor(null)} onStart={(text) => {
+          setTaskEditor(null);
+          useUiStore.setState({ homeCwd: taskEditor.workspace });
+          handOffToNewThread(text);
+        }} onSaved={(taskId, createdFromSource) => {
           const source = taskEditor.source;
           const {connection, kernel} = useDesktopStore.getState();
           if (createdFromSource && source && connection?.phase === "connected" && kernel.phase === "attached"
