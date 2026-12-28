@@ -782,7 +782,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         <ClaudeOffer />
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} claudeList={host === CLAUDE_HOST ? { rows: claudeRows, pins: claudePins, parents, mixed } : undefined} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} onReadSessionId={onReadSessionId} />)}
-        {(mixed ? both : folders).length === 0 && <p className="empty-row">{t("sidebar.empty")}</p>}
+        {(mixed ? both : folders).length === 0 && <p className="empty-row">{t(claudeRows.length > 0 ? "sidebar.noCodex" : "sidebar.empty")}</p>}
         {both.length > 0 && <div className="segmented sidebar-group" role="group" aria-label={t("sidebar.groupBy")}>
           <button type="button" className={grouping === "project" ? "selected" : undefined}
             aria-pressed={grouping === "project"} onClick={() => groupBy("project")}>{t("common.project")}</button>

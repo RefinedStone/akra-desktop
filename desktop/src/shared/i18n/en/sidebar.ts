@@ -65,6 +65,7 @@ export const sidebar = {
   "sidebar.archiveFailedCount": { one: "Could not archive {count} thread", other: "Could not archive {count} threads" },
   "sidebar.archiveFailed": "Could not archive the thread",
   "sidebar.empty": "No threads yet. Choose a working folder in New thread.",
+  "sidebar.noCodex": "No Codex threads yet.",
   "sidebar.groupBy": "Group the list",
   "sidebar.chosen": "{count} selected",
   "sidebar.chosenRunning": "{count} running",

@@ -11,6 +11,7 @@ import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { openReview, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
+import { usePcThreads } from "../sidebar/pcThreads";
 import { useResumeThreads } from "../sidebar/resumeThreads";
 import { folderName, isIsolatedSpace, isProjectless, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
@@ -54,7 +55,7 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
 }
 
 /** 지워진 폴더(병합한 워크트리 등)인지이다. Codex 는 없는 폴더에도 스레드를 만들고, 그 스레드의 명령은 모두 실패한다. */
-function useMissingFolder(cwd: string | null): boolean {
+export function useMissingFolder(cwd: string | null): boolean {
   const [missing, setMissing] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
@@ -117,7 +118,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
-  const folders = useDesktopStore((state) => state.folders);
+  const { folders } = usePcThreads();
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
   const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd))])];
   const choose = (value: string) => {

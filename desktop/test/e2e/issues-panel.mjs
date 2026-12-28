@@ -615,7 +615,7 @@ try {
   gateway.sendKernelEvent(stateEvent());
   check("a collection failure is visible after a pushed state update", await until(async () => (
     await panel.getByTestId("issues-error").count()
-  ) > 0 && (await panel.getByTestId("issues-error").innerText()).includes("수집 오류: 이슈 공급자에 연결하지 못했습니다.")));
+  ) > 0 && (await panel.getByTestId("issues-error").innerText()).includes("수집 오류: 이슈 공급자에 연결하지 못했습니다. 인터넷 연결과 로그인")));
   check("a collection failure retains the last successful time", (await lastSuccess.innerText()).trim() === successText);
   automation.last_failure = null;
   automation.consecutive_failures = 0;

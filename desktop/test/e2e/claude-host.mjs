@@ -204,6 +204,11 @@ try {
   if (process.env.AKRA_QA_SCREENSHOT) await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT.replace(".png", "-pinned.png"), animations: "disabled" });
   await fromMenu("Terminal 3", "pin");
   await section.getByTestId("remote-pinned").waitFor({ state: "detached", timeout: 10_000 });
+  // 기록 속의 폴더는 이 PC 에 없다. 있는 것으로 답한다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:folder-exists");
+    ipcMain.handle("akra:folder-exists", () => !globalThis.foldersGone);
+  });
   await section.getByTestId("remote-new-thread").click();
   const source = page.getByTestId("remote-source");
   await source.waitFor({ timeout: 10_000 });
@@ -443,6 +448,16 @@ try {
 
   // 대화는 앱 안의 새 터미널에서 이어진다. 두 곳이 한 세션에 함께 쓰지 않게, 일하는 동안에는 열지 않는다.
   const terminal = page.getByTestId("claude-terminal");
+  // 지운 워크트리의 대화는 터미널에서 이을 수 없다. 폴더가 돌아오면 다시 이을 수 있다.
+  const folderGoes = async (gone) => {
+    await app.evaluate((_electron, value) => { globalThis.foldersGone = value; }, gone);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  };
+  await folderGoes(true);
+  await page.getByTestId("claude-folder-missing").filter({ hasText: "이 PC 에서 찾을 수 없는 폴더입니다" }).waitFor({ timeout: 10_000 });
+  check("a conversation whose folder is gone does not offer the terminal", (await terminal.count()) === 0);
+  await folderGoes(false);
+  await terminal.waitFor({ timeout: 10_000 });
   gateway.sendAppServerNotification("turn/started", working, HOST);
   await page.getByTitle("지금 턴이 끝난 뒤에 이어 갈 수 있습니다").waitFor({ timeout: 10_000 });
   check("a working conversation does not go on in a terminal", await terminal.isDisabled());
