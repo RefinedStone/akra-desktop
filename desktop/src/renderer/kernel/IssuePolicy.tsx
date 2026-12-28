@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { copyText } from "../conversation/copyText";
 import { Icon } from "../design/icons";
+import { ON_WINDOWS } from "../session/uiStore";
+import { onlyMineCommand } from "../terminal/shellPath";
 import type { IssueAutomationPolicyAnswer } from "./protocol";
 
 export type IssuePolicyFileScope = "user" | "project";
@@ -77,6 +80,7 @@ export function IssuePolicy({ policy, loading, error, onOpenFile, children }: Is
                   {file.path && file.open_target && <button type="button" className="issues-file-open" disabled={opening !== null} onClick={() => void openFile(file.open_target!, file.path!)} data-testid="issues-policy-file-open"><Icon name="popOut" size={13} />{opening === file.open_target ? "여는 중…" : "파일 열기"}</button>}
                 </div>
                 <code className="issues-policy-path" data-testid="issues-policy-path">{file.path ?? "파일 위치를 확인할 수 없습니다."}</code>
+                {file.scope === "user" && file.status === "unavailable" && <OnlyMine command={file.path && onlyMineCommand(file.path, ON_WINDOWS)} />}
               </li>
             ))}
           </ul>
@@ -84,5 +88,17 @@ export function IssuePolicy({ policy, loading, error, onOpenFile, children }: Is
         </section>
       )}
     </section>
+  );
+}
+
+/** 편집기로 새로 만든 파일은 다른 사용자도 읽을 수 있어서 Gateway 가 읽지 않는다. 앱은 파일의 권한을 바꾸지 않고 명령만 준다. */
+function OnlyMine({ command }: { command?: string | null }) {
+  if (!command) return null;
+  return (
+    <div data-testid="issues-policy-only-mine">
+      <p className="issues-section-description">이 파일은 나만 읽고 쓸 수 있어야 합니다. 편집기로 만든 파일이면 {ON_WINDOWS ? "PowerShell" : "터미널"} 에서 이 명령을 실행하고 새로 고침하세요.</p>
+      <code className="issues-policy-path">{command}</code>
+      <button type="button" className="button" onClick={() => copyText(command, "명령을 복사했습니다")}>명령 복사</button>
+    </div>
   );
 }

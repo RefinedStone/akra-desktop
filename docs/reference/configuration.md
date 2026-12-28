@@ -132,6 +132,8 @@ Issue automation policy lives in a separate `issue-automation.toml`. It declares
 | 사용자 | `$AKRA_HOME/issue-automation.toml` (기본 `~/.akra/issue-automation.toml`) |
 | 저장소 | `workspace/.akra/issue-automation.toml` |
 
+사용자 파일은 현재 사용자만 읽고 쓸 수 있어야 합니다. 편집기로 새로 만든 파일은 이 조건을 채우지 못해 읽지 않습니다. macOS 와 Linux 에서는 `chmod 600 <파일>`, Windows 의 PowerShell 에서는 `icacls <파일> /inheritance:r /grant:r "${env:USERNAME}:F"` 를 한 번 실행합니다. Desktop 의 이슈 패널은 읽지 못한 사용자 파일 아래에 이 명령을 보입니다.
+
 스키마는 [akra-issue-automation.schema.json](../../schema/akra-issue-automation.schema.json)이며, [사용자 예시](../../schema/akra-issue-automation.user.example.toml)와 [저장소 예시](../../schema/akra-issue-automation.project.example.toml)를 함께 제공합니다. 각 파일은 부분 설정입니다. `schema_version`을 생략하면 1이며, 나머지 값은 아래 병합 규칙을 따릅니다. 비어 있는 목록과 필드 생략은 서로 다른 뜻일 수 있습니다.
 
 ### 병합과 사용자 권한
