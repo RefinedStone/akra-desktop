@@ -14,7 +14,7 @@ import { ko } from "../src/shared/i18n/ko";
 
 /** 글을 표로 옮긴 폴더와 파일이다. 옮길 때마다 더한다. */
 const MOVED = [
-  "renderer/App.tsx", "renderer/agentUi", "renderer/browser", "renderer/conversation", "renderer/design", "renderer/extensions", "renderer/git", "renderer/kernel", "renderer/rpc", "renderer/savedViews", "renderer/session", "renderer/sidebar", "renderer/skills", "renderer/storage", "renderer/terminal", "renderer/vaultRestore", "renderer/views", "renderer/work",
+  "confirmation", "main", "renderer/App.tsx", "renderer/agentUi", "renderer/browser", "renderer/conversation", "renderer/design", "renderer/extensions", "renderer/git", "renderer/kernel", "renderer/rpc", "renderer/savedViews", "renderer/session", "renderer/sidebar", "renderer/skills", "renderer/storage", "renderer/terminal", "renderer/vaultRestore", "renderer/views", "renderer/work",
   "shared/agentAnswer.ts", "shared/appRequest.ts", "shared/commands.ts", "shared/elicitation.ts", "shared/providerCredentials.ts", "shared/vaultRestore.ts",
 ];
 const SRC = join(import.meta.dirname, "../src");

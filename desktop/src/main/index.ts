@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
-import { language } from "../shared/i18n";
+import { language, t } from "../shared/i18n";
 import { type BrowserBounds, type BrowserSettingsChanged, type GatewayRestart, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
@@ -129,7 +129,7 @@ const browserAgents = new BrowserAgentService({
   },
   automation: (owner, onPause) => {
     const view = browsers.forAgent(owner);
-    if (!view?.visible) throw new Error("브라우저 패널을 먼저 여세요.");
+    if (!view?.visible) throw new Error(t("main.openBrowserFirst"));
     return new BrowserAutomation(view.contents, onPause);
   },
   onViewChange: (listener) => browsers.onViewChange(listener),
@@ -311,11 +311,11 @@ function installContextMenu(contents: WebContents): void {
         case "suggestion":
           return { label: item.word, click: () => contents.replaceMisspelling(item.word) };
         case "learn":
-          return { label: "사전에 추가", click: () => contents.session.addWordToSpellCheckerDictionary(item.word) };
+          return { label: t("main.addToDictionary"), click: () => contents.session.addWordToSpellCheckerDictionary(item.word) };
         case "copyLink":
-          return { label: "링크 복사", click: () => clipboard.writeText(item.url) };
+          return { label: t("main.copyLink"), click: () => clipboard.writeText(item.url) };
         case "copyImage":
-          return { label: "이미지 복사", click: () => contents.copyImageAt(params.x, params.y) };
+          return { label: t("main.copyImage"), click: () => contents.copyImageAt(params.x, params.y) };
         case "edit":
           return { role: item.role, label: item.label, enabled: item.enabled };
       }
@@ -337,7 +337,7 @@ let gatewayLaunchError: unknown;
 
 function gatewayContext(): GatewayLaunchContext {
   if (gatewayLaunch) return gatewayLaunch;
-  throw gatewayLaunchError ?? new Error("Gateway 주소를 준비하지 못했습니다. 앱을 다시 시작하세요.");
+  throw gatewayLaunchError ?? new Error(t("main.endpointMissing"));
 }
 
 function createGatewaySession(contents: WebContents, dotHost?: string): GatewayWindowSession {
@@ -530,7 +530,7 @@ function requireMonitorWindow(event: IpcMainInvokeEvent) {
     if (["http:", "https:"].includes(page.protocol) && ["127.0.0.1", "localhost", "[::1]"].includes(page.hostname)
         && isMainFrameAt(event, page.href)) return;
   }
-  throw new Error("기본 Desktop 창에서 열어 주세요.");
+  throw new Error(t("main.useDefaultWindow"));
 }
 
 /** Login is per PC, so read it without a workspace. Account match still needs the Gateway account. */
@@ -571,8 +571,8 @@ ipcMain.handle(IPC_CHANNELS.tunnelObserve, async event => {
 });
 ipcMain.handle(IPC_CHANNELS.tunnelInstall, async event => {
   requireMonitorWindow(event);
-  if (!managedTunnel) throw new Error("이 Desktop 빌드에는 Tunnel 설치본이 없습니다.");
-  await managedTunnel.install().catch(() => { throw new Error("Tunnel 설치본을 검증하거나 설치할 수 없습니다."); });
+  if (!managedTunnel) throw new Error(t("main.tunnelMissing"));
+  await managedTunnel.install().catch(() => { throw new Error(t("main.tunnelInvalid")); });
 });
 ipcMain.handle(IPC_CHANNELS.tunnelControl, async (event, input: unknown): Promise<TunnelControlResult> => {
   requireMonitorWindow(event);
@@ -595,7 +595,7 @@ ipcMain.handle(IPC_CHANNELS.tunnelImages, event => {
 });
 ipcMain.handle(IPC_CHANNELS.tunnelPreview, (event, id: unknown) => {
   requireMonitorWindow(event);
-  return previewTunnelImage(imageWorkerHome(), id).catch(() => { throw new Error("이미지 결과를 열 수 없습니다."); });
+  return previewTunnelImage(imageWorkerHome(), id).catch(() => { throw new Error(t("main.imageResultFailed")); });
 });
 
 ipcMain.handle(IPC_CHANNELS.delegatedChatSettings, event => {
@@ -604,7 +604,7 @@ ipcMain.handle(IPC_CHANNELS.delegatedChatSettings, event => {
 });
 ipcMain.handle(IPC_CHANNELS.delegatedChatSetEnabled, async (event, enabled: unknown) => {
   requireMonitorWindow(event);
-  if (typeof enabled !== "boolean") throw new Error("위임 설정 값이 올바르지 않습니다.");
+  if (typeof enabled !== "boolean") throw new Error(t("main.delegationInvalid"));
   if (!enabled) return delegatedChatController.setEnabled(false);
   // The development monitor can read settings, but cannot authorize browser automation.
   if (!isDelegatedChatSender(event) || !delegatedChatAllowed()) return delegatedChatController.snapshot();
@@ -613,9 +613,9 @@ ipcMain.handle(IPC_CHANNELS.delegatedChatSetEnabled, async (event, enabled: unkn
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner) return state;
   const answer = await dialog.showMessageBox(owner, {
-    type: "warning", title: "ChatGPT 위임 켜기", message: "이 PC의 ChatGPT 계정으로 작업을 위임할까요?",
-    detail: "선택한 작업의 지시와 내용을 ChatGPT에 전송할 수 있습니다. 끄면 새 전송은 즉시 차단됩니다. 이미 보낸 작업은 ChatGPT에서 계속 실행될 수 있으며 자동으로 다시 보내지 않습니다.",
-    buttons: ["취소", "켜기"], defaultId: 0, cancelId: 0, noLink: true,
+    type: "warning", title: t("main.delegationTitle"), message: t("main.delegationAsk"),
+    detail: t("main.delegationDetail"),
+    buttons: [t("common.cancel"), t("common.turnOn")], defaultId: 0, cancelId: 0, noLink: true,
   });
   if (answer.response !== 1 || owner.isDestroyed() || !isDelegatedChatSender(event) || !delegatedChatAllowed()) {
     return delegatedChatController.snapshot();
@@ -829,12 +829,12 @@ ipcMain.handle(IPC_CHANNELS.gitFileDiff, (_event, cwd: unknown, path: unknown, u
 ipcMain.handle(IPC_CHANNELS.gitBranchSummary, (_event, cwd: unknown, fresh: unknown, localOnly: unknown) =>
   readBranchSummary(cwd, fresh, undefined, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitCommitDiff, (_event, cwd: unknown, sha: unknown) => readCommitDiff(cwd, sha));
-const CANCELLED = { ok: false as const, message: "취소했습니다.", cancelled: true };
+const CANCELLED = { ok: false as const, message: t("main.cancelled"), cancelled: true };
 
 /** 사용자에게 확인 창을 띄운다. 실행 버튼을 눌렀을 때만 true 이다. 기본 버튼은 취소이다. */
 async function confirmAction(sender: WebContents, type: "warning" | "question", message: string, detail: string, action: string): Promise<boolean> {
   const window = BrowserWindow.fromWebContents(sender);
-  const options = { type, message, detail, buttons: [action, "취소"], defaultId: 1, cancelId: 1 };
+  const options = { type, message, detail, buttons: [action, t("common.cancel")], defaultId: 1, cancelId: 1 };
   const answer = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
   return answer.response === 0;
 }
@@ -845,9 +845,9 @@ ipcMain.handle(IPC_CHANNELS.gitFileAction, async (event, cwd: unknown, action: u
   const planned = await planGitFileAction(cwd, action, path);
   if (!planned.ok) return planned;
   if (action === "discard") {
-    const restored = planned.plan.originalPath ? `\n이전 경로를 되살립니다: ${planned.plan.originalPath}` : "";
-    const detail = `${planned.plan.path}${restored}\n\n버린 변경은 되돌릴 수 없습니다. 새 파일은 지워집니다.`;
-    if (!(await confirmAction(event.sender, "warning", "이 파일의 변경을 버립니까?", detail, "변경 버리기"))) return CANCELLED;
+    const restored = planned.plan.originalPath ? `\n${t("main.discardRestores", { path: planned.plan.originalPath })}` : "";
+    const detail = t("main.discardFileDetail", { path: planned.plan.path, restored });
+    if (!(await confirmAction(event.sender, "warning", t("main.askDiscardFile"), detail, t("main.discardChanges")))) return CANCELLED;
   }
   return executeGitFilePlan(planned.plan);
 });
@@ -857,8 +857,8 @@ ipcMain.handle(IPC_CHANNELS.gitHunkAction, async (event, cwd: unknown, action: u
   const planned = await planGitHunkAction(cwd, action, path, hunkId);
   if (!planned.ok) return planned;
   if (planned.plan.action === "discard") {
-    const detail = `${planned.plan.path}\n\n선택한 변경 덩어리만 버립니다. 스테이지한 변경은 유지됩니다. 버린 변경은 되돌릴 수 없습니다.`;
-    if (!(await confirmAction(event.sender, "warning", "이 부분의 변경을 버립니까?", detail, "변경 버리기"))) return CANCELLED;
+    const detail = t("main.discardPartDetail", { path: planned.plan.path });
+    if (!(await confirmAction(event.sender, "warning", t("main.askDiscardPart"), detail, t("main.discardChanges")))) return CANCELLED;
   }
   return executeGitHunkPlan(planned.plan);
 });
@@ -867,7 +867,7 @@ ipcMain.handle(IPC_CHANNELS.gitHunkAction, async (event, cwd: unknown, action: u
 ipcMain.handle(IPC_CHANNELS.gitOperator, (event, cwd:unknown, action:unknown, branch:unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
-  if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error("앱 기본 창에서 요청하세요.");
+  if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url,event.sender)) throw new Error(t("main.askMainWindow"));
   return gitOperator(event,gatewayContext(),{cwd,action,branch});
 });
 ipcMain.handle(IPC_CHANNELS.gitStageAll, (_event, cwd: unknown, stage: unknown) => stageAll(cwd, stage));
@@ -876,8 +876,8 @@ ipcMain.handle(IPC_CHANNELS.gitPush, async (event, cwd: unknown) => {
   const planned = await planPush(cwd);
   if (!planned.ok) return planned;
   const { branch, remoteUrl, observedRemoteCommit } = planned.plan;
-  const detail = `브랜치: ${branch}\n원격: ${remoteUrl}\n마지막으로 확인한 원격 커밋: ${observedRemoteCommit ?? "확인하지 않음"}\n\n원격 저장소의 ${branch} 브랜치에 커밋을 올립니다. 강제로 덮어쓰지 않습니다.`;
-  if (!(await confirmAction(event.sender, "question", "이 브랜치를 push 합니까?", detail, "push"))) return CANCELLED;
+  const detail = t("main.pushDetail", { branch, remote: remoteUrl, commit: observedRemoteCommit ?? t("main.notSeen") });
+  if (!(await confirmAction(event.sender, "question", t("main.askPush"), detail, "push"))) return CANCELLED;
   return executePush(planned.plan);
 });
 ipcMain.handle(IPC_CHANNELS.gitFetch, (_event, cwd: unknown) => fetchOrigin(cwd));
@@ -891,8 +891,8 @@ ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, dr
   const planned = await planPullRequest(cwd, draft);
   if (!planned.ok) return planned;
   const { repository, branch, base, title, login } = planned.plan;
-  const detail = `저장소: ${repository}\n${branch} → ${base}\n제목: ${title}\ngh 계정: ${login}${planned.plan.draft ? "\n초안으로 만듭니다." : ""}`;
-  if (!(await confirmAction(event.sender, "question", "이 PR 을 만듭니까?", detail, "PR 만들기"))) return CANCELLED;
+  const detail = t("main.pullRequestDetail", { repository, branch, base, title, login, draft: planned.plan.draft ? `\n${t("main.pullRequestDraft")}` : "" });
+  if (!(await confirmAction(event.sender, "question", t("main.askPullRequestCreate"), detail, t("main.createPullRequest")))) return CANCELLED;
   return executePullRequest(planned.plan);
 });
 // `shell.openPath` 는 쓰지 않는다. Windows 에서 `.js`, `.bat` 같은 파일을 실행한다. 에이전트가 만든 파일일 수 있다.
@@ -932,7 +932,7 @@ function issueConfirmationOf(event: IpcMainInvokeEvent): IssueConfirmationServic
   const window = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
   if (!window || !mainWindows.has(window) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url, event.sender)) {
-    throw new Error("확인을 요청한 앱 창을 확인할 수 없습니다.");
+    throw new Error(t("main.confirmNoWindow"));
   }
   let service = issueConfirmations.get(event.sender.id);
   if (!service) {
@@ -950,7 +950,7 @@ function issueConfirmationOf(event: IpcMainInvokeEvent): IssueConfirmationServic
           type: "question",
           message: display.message,
           detail: display.detail,
-          buttons: [display.confirm_label, "취소"],
+          buttons: [display.confirm_label, t("common.cancel")],
           defaultId: 1,
           cancelId: 1,
           noLink: true,
@@ -973,7 +973,7 @@ ipcMain.handle(IPC_CHANNELS.confirmTaskCriterionWaiver, (event, request: unknown
 
 ipcMain.handle(IPC_CHANNELS.issueAutomationPolicyOpenFile, async (event, request: unknown) => {
   if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) {
-    throw new Error("정책 파일 열기 요청을 허용하지 않습니다.");
+    throw new Error(t("main.policyRefused"));
   }
   await openIssueAutomationPolicyFile(request, {
     platform: process.platform,
@@ -994,7 +994,7 @@ ipcMain.on(IPC_CHANNELS.terminalClose, (event, id: unknown) => terminals.close(e
 
 ipcMain.handle(IPC_CHANNELS.browserShow, (event, profileId: unknown, bounds: unknown, url: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender);
-  if (!window || typeof profileId !== "string") throw new Error("브라우저를 열 수 없습니다.");
+  if (!window || typeof profileId !== "string") throw new Error(t("main.browserFailed"));
   return browsers.show(event.sender.id, window, profileId, bounds as BrowserBounds, typeof url === "string" ? url : null);
 });
 ipcMain.on(IPC_CHANNELS.browserBounds, (event, bounds: unknown) => browsers.setBounds(event.sender.id, bounds as BrowserBounds));
@@ -1026,15 +1026,15 @@ ipcMain.handle(IPC_CHANNELS.browserRemoveProfile, async (_event, profileId: unkn
 });
 
 function browserAgentOwner(event: IpcMainInvokeEvent): number {
-  if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error("브라우저 제어 요청을 허용하지 않습니다.");
+  if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error(t("main.browserControlRefused"));
   return event.sender.id;
 }
 function browserIdentifier(value: unknown): string {
-  if (typeof value !== "string" || !value.trim() || value.length > 256) throw new Error("잘못된 브라우저 식별자입니다.");
+  if (typeof value !== "string" || !value.trim() || value.length > 256) throw new Error(t("main.browserIdInvalid"));
   return value;
 }
 ipcMain.handle(IPC_CHANNELS.browserAgentPrepare, (event, bundles: unknown) => {
-  if (bundles !== undefined && (!Array.isArray(bundles) || bundles.length > 2)) throw new Error("잘못된 도구 묶음입니다.");
+  if (bundles !== undefined && (!Array.isArray(bundles) || bundles.length > 2)) throw new Error(t("main.toolSetInvalid"));
   return browserAgents.prepare(browserAgentOwner(event), bundles as ToolBundle[] | undefined);
 });
 ipcMain.handle(IPC_CHANNELS.browserAgentClaimUi, async (event, thread: unknown) => {
@@ -1083,7 +1083,7 @@ ipcMain.handle(IPC_CHANNELS.agentUiThreadState, (event, thread: unknown) => {
 });
 ipcMain.handle(IPC_CHANNELS.agentUiSetEnabled, (event, thread: unknown, enabled: unknown) => {
   browserAgentOwner(event);
-  if (typeof enabled !== "boolean") throw new Error("잘못된 AI 화면 조작 값입니다.");
+  if (typeof enabled !== "boolean") throw new Error(t("main.screenValueInvalid"));
   return browserAgents.setUiEnabled(browserIdentifier(thread), enabled);
 });
 ipcMain.handle(IPC_CHANNELS.browserAgentBind, (event, id: unknown, thread: unknown) => browserAgents.bind(browserAgentOwner(event), browserIdentifier(id), browserIdentifier(thread)));
@@ -1111,7 +1111,7 @@ ipcMain.handle(IPC_CHANNELS.githubProject, (_event, project: unknown) => readPro
 ipcMain.handle(IPC_CHANNELS.githubRepository, (_event, cwd: unknown) => readGitHubRepository(cwd));
 function requireProviderSender(event: IpcMainInvokeEvent): number {
   if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame ||
-    !gatewaySessions.get(event.sender)?.session.hasLocalConnection()) throw new Error("연결 요청을 보낸 앱 창을 확인할 수 없습니다.");
+    !gatewaySessions.get(event.sender)?.session.hasLocalConnection()) throw new Error(t("main.connectNoWindow"));
   return event.sender.id;
 }
 async function providerAction<T>(event: IpcMainInvokeEvent, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -1137,7 +1137,7 @@ ipcMain.handle(IPC_CHANNELS.providerOpenExternal, (event, request: unknown) =>
   providerAction(event, signal => providerCredentials.openExternal(request, signal)));
 // 스킬 파일은 main 만 쓴다 (#2383). 적용과 롤백은 main 이 경로와 커밋을 보여 주고 확인한다. renderer 가 확인을 건너뛸 수 없다.
 function requireSkillSender(event: IpcMainInvokeEvent): void {
-  if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error("스킬 요청을 보낸 창을 확인할 수 없습니다.");
+  if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error(t("main.skillsNoWindow"));
 }
 ipcMain.handle(IPC_CHANNELS.skillsList, (event, request: unknown) => { requireSkillSender(event); return skills.list(request); });
 ipcMain.handle(IPC_CHANNELS.skillsLink, (event, identity: unknown, source: unknown) => { requireSkillSender(event); return skills.link(identity, source); });
@@ -1145,11 +1145,11 @@ ipcMain.handle(IPC_CHANNELS.skillsCheck, (event, identity: unknown) => { require
 ipcMain.handle(IPC_CHANNELS.skillsPreview, (event, identity: unknown) => { requireSkillSender(event); return skills.preview(identity); });
 ipcMain.handle(IPC_CHANNELS.skillsApply, (event, identity: unknown, approval: unknown) => {
   requireSkillSender(event);
-  return skills.apply(identity, approval, (message, detail) => confirmAction(event.sender, "warning", message, detail, "바꾸기"));
+  return skills.apply(identity, approval, (message, detail) => confirmAction(event.sender, "warning", message, detail, t("main.replace")));
 });
 ipcMain.handle(IPC_CHANNELS.skillsRollback, (event, identity: unknown, localHash: unknown) => {
   requireSkillSender(event);
-  return skills.rollback(identity, localHash, (message, detail) => confirmAction(event.sender, "warning", message, detail, "되돌리기"));
+  return skills.rollback(identity, localHash, (message, detail) => confirmAction(event.sender, "warning", message, detail, t("main.rollBack")));
 });
 ipcMain.handle(
   IPC_CHANNELS.dotsOpenWindow,
@@ -1282,8 +1282,8 @@ const vaultRestores = new VaultRestoreWindows({
 });
 ipcMain.handle(IPC_CHANNELS.vaultRestoreOpen, (event, target: unknown) => {
   const opener = BrowserWindow.fromWebContents(event.sender);
-  if (!opener || !mainWindows.has(opener) || event.senderFrame !== event.sender.mainFrame) throw new Error("복원본 요청을 보낸 창을 확인할 수 없습니다.");
-  if (!isVaultRestoreTarget(target)) throw new Error("현재 프로젝트와 GitHub 이슈 좌표를 확인할 수 없습니다.");
+  if (!opener || !mainWindows.has(opener) || event.senderFrame !== event.sender.mainFrame) throw new Error(t("main.restoreNoWindow"));
+  if (!isVaultRestoreTarget(target)) throw new Error(t("main.restoreNoIssue"));
   vaultRestores.open(opener, target);
 });
 ipcMain.on(IPC_CHANNELS.vaultRestoreProjectChanged, (event) => {
@@ -1297,7 +1297,7 @@ function diagnosticOwner(event: IpcMainInvokeEvent): BrowserWindow {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
   if (!owner || !mainWindows.has(owner) || !frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url, event.sender)) {
-    throw new Error("진단을 요청한 앱 창을 확인할 수 없습니다.");
+    throw new Error(t("main.diagNoWindow"));
   }
   return owner;
 }
@@ -1315,7 +1315,7 @@ ipcMain.handle(IPC_CHANNELS.diagnosticsSave, (event, id: unknown) => {
   const owner = diagnosticOwner(event);
   return diagnosticsFor(event.sender.id).save(id, async () => {
     const answer = await dialog.showSaveDialog(owner, {
-      title: "검토한 진단 묶음 저장", defaultPath: "akra-connection-diagnostic.json",
+      title: t("main.diagSaveTitle"), defaultPath: "akra-connection-diagnostic.json",
       filters: [{ name: "JSON", extensions: ["json"] }],
       properties: ["showOverwriteConfirmation"],
     });
@@ -1325,7 +1325,7 @@ ipcMain.handle(IPC_CHANNELS.diagnosticsSave, (event, id: unknown) => {
 
 ipcMain.handle(IPC_CHANNELS.chooseFolder, async (event) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
-  const options = { title: "작업 폴더 선택", properties: ["openDirectory" as const] };
+  const options = { title: t("main.chooseFolder"), properties: ["openDirectory" as const] };
   const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
@@ -1358,7 +1358,7 @@ function installApplicationMenu(): void {
   // 설정 화면은 renderer 가 그린다. 포커스가 있는 본 창에 열라고 알린다 (plan 26 S1).
   const openSettingsItem: MenuItemConstructorOptions = {
     id: "open-settings",
-    label: "설정…",
+    label: t("main.menuSettings"),
     accelerator: command("settings").accelerator,
     click: (_item, window) => {
       const target = window instanceof BrowserWindow && mainWindows.has(window) ? window : [...mainWindows][0];
@@ -1390,43 +1390,43 @@ function installApplicationMenu(): void {
         ]
       : []),
     {
-      label: "파일",
+      label: t("main.menuFile"),
       submenu: [
         ...(process.platform === "darwin" ? [] : [openSettingsItem, { type: "separator" as const }]),
         { id: "new-window", label: command("new-window").title, accelerator: command("new-window").accelerator, click: () => createWindow() },
         ...(process.platform === "win32" || process.platform === "darwin" ? [
           {
             id: "desktop-agent-pair",
-            label: "외부 CLI 연결…",
+            label: t("main.menuConnectCli"),
             click: (_item: Electron.MenuItem, window?: BaseWindow) => {
               if (!(window instanceof BrowserWindow) || !mainWindows.has(window)) return;
               try { desktopAgentPairing.start(window, gatewayContext()); }
-              catch { void dialog.showMessageBox(window, { message: "외부 CLI 연결을 시작하지 못했습니다." }); }
+              catch { void dialog.showMessageBox(window, { message: t("main.cliFailed") }); }
             },
           },
           {
             id: "desktop-agent-disconnect",
-            label: "외부 CLI 연결 끊기",
+            label: t("main.menuDisconnectCli"),
             click: (_item: Electron.MenuItem, window?: BaseWindow) => {
               if (window instanceof BrowserWindow && mainWindows.has(window)) desktopAgentPairing.stop(window.webContents.id);
             },
           },
         ] : []),
         { type: "separator" },
-        { role: "close", label: "창 닫기" },
+        { role: "close", label: t("main.closeWindow") },
       ],
     },
     { role: "editMenu" },
     {
-      label: "보기",
+      label: t("main.menuView"),
       submenu: [
-        { id: "zoom-in", label: "확대", accelerator: command("zoom-in").accelerator, click: (_item, window) => zoomFromMenu(window, "in") },
+        { id: "zoom-in", label: t("main.zoomIn"), accelerator: command("zoom-in").accelerator, click: (_item, window) => zoomFromMenu(window, "in") },
         // 미국 자판에서 Shift 없이 누르는 글쇠는 `=` 이다. 같은 동작을 숨긴 항목으로 한 번 더 건다.
-        { label: "확대", accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: (_item, window) => zoomFromMenu(window, "in") },
-        { id: "zoom-out", label: "축소", accelerator: command("zoom-out").accelerator, click: (_item, window) => zoomFromMenu(window, "out") },
-        { id: "zoom-reset", label: "실제 크기", accelerator: command("zoom-reset").accelerator, click: (_item, window) => zoomFromMenu(window, "reset") },
+        { label: t("main.zoomIn"), accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: (_item, window) => zoomFromMenu(window, "in") },
+        { id: "zoom-out", label: t("main.zoomOut"), accelerator: command("zoom-out").accelerator, click: (_item, window) => zoomFromMenu(window, "out") },
+        { id: "zoom-reset", label: t("main.zoomReset"), accelerator: command("zoom-reset").accelerator, click: (_item, window) => zoomFromMenu(window, "reset") },
         { type: "separator" },
-        { id: "reload", label: "새로 고침", accelerator: "CmdOrCtrl+R", click: (_item, window) => reloadFromMenu(window) },
+        { id: "reload", label: t("common.refresh"), accelerator: "CmdOrCtrl+R", click: (_item, window) => reloadFromMenu(window) },
         { role: "toggleDevTools" },
         { type: "separator" },
         { role: "togglefullscreen" },

@@ -2,6 +2,7 @@
 // 경로, 장부, 원본은 여기서 다시 읽고 검증한다. 받은 파일은 실행하지 않는다. 훅이나 스크립트도 돌리지 않는다.
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 
+import { t } from "../shared/i18n";
 import {
   classifySkill,
   type CodexSkillInput,
@@ -35,7 +36,7 @@ export interface SkillServiceOptions {
 /** 쓰기 전에 사용자에게 묻는다. main 이 확인 창을 띄운다. */
 export type SkillConfirm = (message: string, detail: string) => Promise<boolean>;
 
-const CANCELLED: SkillActionResult = { ok: false, message: "취소했습니다.", cancelled: true };
+const CANCELLED: SkillActionResult = { ok: false, message: t("main.cancelled"), cancelled: true };
 const TEXT_LIMIT = 256 * 1024;
 
 function failure(error: unknown): { ok: false; message: string } {
@@ -107,19 +108,19 @@ export class SkillService {
   private writableIdentity(raw: unknown): SkillIdentity {
     const value = (raw ?? {}) as Partial<SkillIdentity>;
     if (!RUNTIMES.includes(value.runtime as SkillRuntime) || value.host !== "local" || !SCOPES.includes(value.scope as SkillInstallScope) || typeof value.installPath !== "string") {
-      throw new Error("스킬 식별자가 올바르지 않습니다.");
+      throw new Error(t("main.skillIdInvalid"));
     }
     const identity: SkillIdentity = { runtime: value.runtime as SkillRuntime, host: "local", scope: value.scope as SkillInstallScope, installPath: value.installPath };
     const location = classifyInstall(identity.runtime, identity.installPath, this.home);
     if (location.management !== "copy" || location.scope !== identity.scope) {
-      throw new Error("이 설치는 Akra 가 바꾸지 않습니다 (플러그인·시스템 설치, 링크 또는 스킬 폴더 밖). 그 설치를 관리하는 도구에서 업데이트하세요.");
+      throw new Error(t("main.skillNotOurs"));
     }
     return identity;
   }
 
   private entryOf(key: string): SkillLedgerEntry {
     const entry = this.store.readLedger()[key];
-    if (!entry) throw new Error("출처가 연결되어 있지 않습니다. 먼저 출처를 연결하세요.");
+    if (!entry) throw new Error(t("main.skillLinkFirst"));
     return entry;
   }
 
@@ -232,7 +233,7 @@ export class SkillService {
     }
     // 기다리는 동안 출처가 바뀌었으면 결과를 버린다.
     const current = this.store.readLedger()[key];
-    if (!current || JSON.stringify(current.source) !== JSON.stringify(entry.source)) return { ok: false, message: "확인하는 동안 출처가 바뀌어 결과를 버렸습니다." };
+    if (!current || JSON.stringify(current.source) !== JSON.stringify(entry.source)) return { ok: false, message: t("main.skillSourceMoved") };
     let next: SkillLedgerEntry = { ...current, ...outcome };
     if ("lastSuccess" in outcome && outcome.lastSuccess && next.installedManifestHash === null) {
       const checked = outcome.lastSuccess;
@@ -252,9 +253,9 @@ export class SkillService {
       const identity = this.writableIdentity(rawIdentity);
       const entry = this.entryOf(skillKey(identity));
       const target = entry.lastSuccess;
-      if (!target || !classifySkill(entry, this.localHash(identity.installPath)).canReplace) return { ok: false, message: "바꿀 내용이 없습니다. 먼저 지금 확인하세요." };
+      if (!target || !classifySkill(entry, this.localHash(identity.installPath)).canReplace) return { ok: false, message: t("main.skillCheckFirst") };
       const files = await fetchBundle(this.fetcher, entry.source.repository, entry.source.subPath, target.commit);
-      if (manifestHash(files) !== target.manifestHash) return { ok: false, message: "원본이 확인 때와 다릅니다. 다시 확인하세요." };
+      if (manifestHash(files) !== target.manifestHash) return { ok: false, message: t("main.skillSourceDiffers") };
       const local = readSkillFiles(identity.installPath);
       return {
         ok: true,
@@ -282,29 +283,29 @@ export class SkillService {
       const identity = this.writableIdentity(rawIdentity);
       const approval = (rawApproval ?? {}) as Partial<SkillApproval>;
       const { commit, targetHash, localHash } = approval;
-      if (typeof commit !== "string" || typeof targetHash !== "string" || typeof localHash !== "string") throw new Error("승인 값이 올바르지 않습니다.");
+      if (typeof commit !== "string" || typeof targetHash !== "string" || typeof localHash !== "string") throw new Error(t("main.approvalInvalid"));
       const key = skillKey(identity);
       const approved = (entry: SkillLedgerEntry): boolean => entry.lastSuccess?.commit === commit && entry.lastSuccess.manifestHash === targetHash && entry.lastFailure === null;
       const entry = this.entryOf(key);
-      if (!approved(entry)) return { ok: false, message: "승인한 커밋이 마지막 확인과 다릅니다. 다시 검토하세요." };
-      if (this.localHash(identity.installPath) !== localHash) return { ok: false, message: "미리보기 뒤에 로컬 파일이 바뀌었습니다. 다시 검토하세요." };
-      if (!classifySkill(entry, localHash).canReplace) return { ok: false, message: "바꿀 내용이 없습니다." };
+      if (!approved(entry)) return { ok: false, message: t("main.skillCommitDiffers") };
+      if (this.localHash(identity.installPath) !== localHash) return { ok: false, message: t("main.skillLocalChanged") };
+      if (!classifySkill(entry, localHash).canReplace) return { ok: false, message: t("main.skillNothing") };
       const files = await fetchBundle(this.fetcher, entry.source.repository, entry.source.subPath, commit);
-      if (manifestHash(files) !== targetHash) return { ok: false, message: "받은 파일 묶음이 승인한 해시와 다릅니다. 다시 확인하세요." };
+      if (manifestHash(files) !== targetHash) return { ok: false, message: t("main.skillHashDiffers") };
       const modified = entry.installedManifestHash !== null && entry.installedManifestHash !== localHash;
       const detail = [
         `${identity.installPath}`,
-        `원본: ${entry.source.repository}${entry.source.subPath ? `/${entry.source.subPath}` : ""}`,
-        `커밋: ${entry.installedCommit?.slice(0, 12) ?? "미확인"} → ${commit.slice(0, 12)}`,
+        t("main.skillSource", { repository: entry.source.repository, path: entry.source.subPath ? `/${entry.source.subPath}` : "" }),
+        t("main.skillCommit", { from: entry.installedCommit?.slice(0, 12) ?? t("common.unknown"), to: commit.slice(0, 12) }),
         "",
-        modified ? "로컬 수정이 있습니다. 병합하지 않고 통째로 바꿉니다." : "설치 폴더의 파일을 통째로 바꿉니다.",
-        "이전 파일과 출처 기록은 스냅샷으로 남고, 롤백으로 되돌릴 수 있습니다. 받은 스크립트는 실행하지 않습니다.",
+        modified ? t("main.skillLocalLost") : t("main.skillWhole"),
+        t("main.skillSnapshotKept"),
       ].join("\n");
-      if (!(await confirm("이 스킬을 승인한 커밋의 파일로 바꿉니까?", detail))) return CANCELLED;
+      if (!(await confirm(t("main.askSkillReplace"), detail))) return CANCELLED;
       // 확인 창을 기다리는 동안 폴더가 링크로 바뀌었을 수 있다. 쓰기 직전에 다시 검증한다.
       this.writableIdentity(identity);
       this.store.replace({ key, installPath: identity.installPath, files, expectedLocalHash: localHash, at: this.now().toISOString() }, (previous) => {
-        if (!approved(previous) || JSON.stringify(previous.source) !== JSON.stringify(entry.source)) throw new Error("출처 상태가 바뀌었습니다. 다시 검토하세요.");
+        if (!approved(previous) || JSON.stringify(previous.source) !== JSON.stringify(entry.source)) throw new Error(t("main.skillSourceState"));
         return { ...previous, installedCommit: commit, installedManifestHash: targetHash };
       });
       return { ok: true };
@@ -322,20 +323,20 @@ export class SkillService {
       const identity = this.writableIdentity(rawIdentity);
       const key = skillKey(identity);
       const snapshot = this.store.latestSnapshot(key);
-      if (!snapshot) return { ok: false, message: "되돌릴 스냅샷이 없습니다." };
-      if (typeof localHash !== "string" || this.localHash(identity.installPath) !== localHash) return { ok: false, message: "화면을 읽은 뒤에 로컬 파일이 바뀌었습니다. 목록을 새로 읽고 다시 하세요." };
+      if (!snapshot) return { ok: false, message: t("main.noSnapshot") };
+      if (typeof localHash !== "string" || this.localHash(identity.installPath) !== localHash) return { ok: false, message: t("main.skillLocalChangedList") };
       const files = readSkillFiles(snapshot.filesPath);
-      if (manifestHash(files) !== snapshot.manifestHash) return { ok: false, message: "스냅샷이 기록과 다릅니다. 되돌리지 않았습니다." };
+      if (manifestHash(files) !== snapshot.manifestHash) return { ok: false, message: t("main.snapshotDiffers") };
       const entry = this.entryOf(key);
       const modified = entry.installedManifestHash !== null && entry.installedManifestHash !== localHash;
       const detail = [
         `${identity.installPath}`,
-        `스냅샷: ${snapshot.takenAt} (커밋 ${snapshot.entry.installedCommit?.slice(0, 12) ?? "미확인"})`,
+        t("main.snapshotAt", { time: snapshot.takenAt, commit: snapshot.entry.installedCommit?.slice(0, 12) ?? t("common.unknown") }),
         "",
-        modified ? "설치 뒤에 바뀐 로컬 파일이 있습니다. 지금 파일도 스냅샷으로 남깁니다." : "지금 파일도 스냅샷으로 남깁니다.",
-        "파일 묶음과 출처 기록을 함께 되돌립니다.",
+        modified ? t("main.rollbackLocalKept") : t("main.rollbackKept"),
+        t("main.rollbackBoth"),
       ].join("\n");
-      if (!(await confirm("이 스킬을 이전 스냅샷으로 되돌립니까?", detail))) return CANCELLED;
+      if (!(await confirm(t("main.askRollback"), detail))) return CANCELLED;
       this.writableIdentity(identity);
       this.store.replace({ key, installPath: identity.installPath, files, expectedLocalHash: localHash, at: this.now().toISOString() }, () => snapshot.entry);
       return { ok: true };

@@ -4,11 +4,12 @@ import { execFile, spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { join, posix, resolve, win32 } from "node:path";
 
+import { t } from "../shared/i18n";
 import { resolveGatewayExecutablePath } from "./gatewayExecutablePath";
 
 const ENDPOINT_TIMEOUT_MS = 5_000;
 const ENDPOINT_MAX_BYTES = 1_024;
-const ENDPOINT_UPDATE_REQUIRED = "현재 프로필의 Gateway 주소를 확인하지 못했습니다. Akra와 Gateway를 최신 버전으로 업데이트한 뒤 앱을 다시 시작하세요.";
+const ENDPOINT_UPDATE_REQUIRED = t("main.endpointUpdate");
 
 export interface GatewayLaunchContext {
   readonly executable: string;

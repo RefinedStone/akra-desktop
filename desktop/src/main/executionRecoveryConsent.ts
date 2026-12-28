@@ -1,5 +1,7 @@
 import type { BrowserWindow, MessageBoxOptions, MessageBoxReturnValue } from "electron";
 
+import { t } from "../shared/i18n";
+
 export const EXECUTION_RECOVERY_PURPOSE = "execution_metadata_after_disconnect_v1" as const;
 const MAX_APPROVAL_MS = 15 * 60_000;
 const MAX_PROMPT_MS = 2 * 60_000;
@@ -165,15 +167,15 @@ export class ExecutionRecoveryConsent {
       if (!this.owner.isCurrent()) return;
       return this.owner.show({
         type: "question",
-        message: "채팅이나 관찰이 끊긴 뒤에도 이 실행의 상태를 읽도록 허용할까요?",
+        message: t("main.recoveryAsk"),
         detail: [
-          `실행 ID 끝자리: ${shownLabel} (세대 ${prepared.generation})`,
-          `확인된 계정: …${prepared.accountHint} / 이 Windows 장치에 연결된 터널: …${prepared.pairedDeviceHint}`,
-          `이 허용은 지금부터 최대 ${minutes}분 내에 만료됩니다. 만료되거나 무효화되면 더 이상 조회할 수 없습니다.`,
-          "같은 계정과 장치가 확인되는 동안 상태, 마지막 활동 시각 및 종료 확인 정보만 읽을 수 있습니다.",
-          "실행 결과 본문, 파일 경로, 명령은 공유하지 않습니다. 새 실행, 취소 또는 재시도도 할 수 없습니다.",
+          t("main.recoveryRun", { id: shownLabel, generation: prepared.generation }),
+          t("main.recoveryAccount", { account: prepared.accountHint, tunnel: prepared.pairedDeviceHint }),
+          t("main.recoveryExpires", { minutes }),
+          t("main.recoveryScope"),
+          t("main.recoveryLimits"),
         ].join("\n"),
-        buttons: ["이 실행의 상태 읽기 허용", "취소"],
+        buttons: [t("main.recoveryAllow"), t("common.cancel")],
         defaultId: 1,
         cancelId: 1,
         noLink: true,

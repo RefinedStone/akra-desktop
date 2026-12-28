@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 
 import type { GitHubCheckExcerpt, GitHubFailedCheck, GitHubHandoffPage, GitHubReviewComment } from "../shared/githubHandoff";
+import { t } from "../shared/i18n";
 import { type GhRunner, isForReader, parsePullRequestUrl, type RawComment, REVIEW_CHARS, runGh, runGhTail, withoutMarkers } from "./githubService";
 
 const FAILED_CHECKS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
@@ -68,7 +69,7 @@ function handoffTarget(prUrl: unknown, headOid: unknown): Target {
   const target = parsePullRequestUrl(prUrl);
   if (!target || target.name === "." || target.name === ".." || !Number.isSafeInteger(target.number) || target.number < 1 ||
       typeof headOid !== "string" || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(headOid)) {
-    throw new Error("PR 주소 또는 검토할 커밋이 올바르지 않습니다.");
+    throw new Error(t("main.handoffInvalid"));
   }
   return { ...target, repo: target.owner + "/" + target.name, headOid };
 }
@@ -76,7 +77,7 @@ function handoffTarget(prUrl: unknown, headOid: unknown): Target {
 async function requirePrHead(target: Target, run: GhRunner): Promise<void> {
   const args = ["pr", "view", String(target.number), "--repo", target.repo, "--json", "headRefOid"];
   if ((JSON.parse(await run(args)) as { headRefOid?: string }).headRefOid !== target.headOid) {
-    throw new Error("PR의 커밋이 바뀌었습니다. 변경 패널을 새로 고치세요.");
+    throw new Error(t("main.pullRequestMoved"));
   }
 }
 
@@ -98,7 +99,7 @@ export async function readFailedChecks(prUrl: unknown, headOid: unknown, run: Gh
   await requirePrHead(target, run);
   const path = "repos/" + target.repo + "/commits/" + target.headOid + "/check-runs?per_page=" + CHECK_PAGE_SIZE;
   const data = JSON.parse(await run(["api", path])) as { total_count?: number; check_runs?: RawCheck[] };
-  if (!Array.isArray(data.check_runs)) throw new Error("검사 목록을 읽지 못했습니다.");
+  if (!Array.isArray(data.check_runs)) throw new Error(t("main.checksUnreadable"));
   const checks = data.check_runs.flatMap(raw => checkJob(raw, target) ?? []);
   // GitHub 는 최근 것부터 준다. 그러면 다른 작업의 결과만 모으는 마지막 작업("CI Gate")이 맨 위에 온다. 그 기록에는 원인이 없다.
   checks.sort((left, right) => left.id - right.id);
@@ -124,19 +125,19 @@ export function failureExcerpt(log: string): string {
   if (step.length <= LOG_CHARS) return step;
   // Node 의 시험(TAP)은 실패한 시험을 끝에 다시 적지 않는다.
   const failed = /^ *not ok .*(?:\n(?! *(?:not )?ok ).*){0,40}/m.exec(step);
-  const head = failed && failed.index < step.length - LOG_CHARS ? failed[0].slice(0, FAILED_TEST_CHARS).replace(/[\ud800-\udbff]$/, "") + "\n…(생략)\n" : "";
+  const head = failed && failed.index < step.length - LOG_CHARS ? failed[0].slice(0, FAILED_TEST_CHARS).replace(/[\ud800-\udbff]$/, "") + `\n${t("main.cutOff")}\n` : "";
   return head + end(LOG_CHARS - head.length);
 }
 
 export async function readCheckExcerpt(prUrl: unknown, headOid: unknown, id: unknown, run: GhRunner = runGh, tail: GhRunner = runGhTail): Promise<GitHubCheckExcerpt> {
   const target = handoffTarget(prUrl, headOid);
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error("검사 ID가 올바르지 않습니다.");
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error(t("main.checkIdInvalid"));
   const check = checkJob(JSON.parse(await run(["api", "repos/" + target.repo + "/check-runs/" + id])) as RawCheck, target);
-  if (!check || check.id !== id) throw new Error("이 커밋의 GitHub Actions 실패 기록을 찾지 못했습니다.");
+  if (!check || check.id !== id) throw new Error(t("main.checkLogMissing"));
   const raw = await tail(["run", "view", check.runId, "--repo", target.repo, "--job", check.jobId, "--log-failed"]);
   await requirePrHead(target, run);
   const text = failureExcerpt(raw);
-  if (!text) throw new Error("이 검사에서 읽을 수 있는 실패 로그가 없습니다.");
+  if (!text) throw new Error(t("main.checkLogEmpty"));
   return { id: check.id, name: check.name, url: check.url, text };
 }
 
@@ -148,14 +149,14 @@ function reviewComment(raw: RawComment, target: Target, location: string | null)
   const text = withoutMarkers(cleanText(raw.body));
   if (!text) return null;
   return { url: raw.url, author: raw.author?.login ?? "", location,
-    text: text.length > REVIEW_CHARS ? text.slice(0, REVIEW_CHARS) + "…(생략)" : text };
+    text: text.length > REVIEW_CHARS ? text.slice(0, REVIEW_CHARS) + t("main.cutOff") : text };
 }
 
 /** 스레드 하나는 한 묶음이다. 답글이 처음 의견을 고치거나 답할 수 있다. */
 function reviewThread(thread: RawReviewThread, target: Target): GitHubReviewComment | null {
   const location = thread.path ? thread.path + (thread.line ? ":" + thread.line : "") : null;
   const [first, ...replies] = (thread.comments?.nodes ?? []).flatMap(comment => reviewComment(comment, target, location) ?? []);
-  return first ? { ...first, text: [first.text, ...replies.map(reply => ["답글", reply.author].filter(Boolean).join(" · ") + "\n" + reply.text)].join("\n\n") } : null;
+  return first ? { ...first, text: [first.text, ...replies.map(reply => [t("main.reply"), reply.author].filter(Boolean).join(" · ") + "\n" + reply.text)].join("\n\n") } : null;
 }
 
 /** 지금 고칠 의견이다: 해결하지 않은 스레드, 그다음에 사람이 쓴 리뷰와 PR 대화의 글을 새것부터. */
@@ -168,8 +169,8 @@ export async function readReviewComments(prUrl: unknown, headOid: unknown, run: 
     data?: { repository?: { pullRequest?: { headRefOid?: string; reviews?: ReviewConnection<RawComment>; comments?: ReviewConnection<RawComment>; reviewThreads?: ReviewConnection<RawReviewThread> } } };
   };
   const pull = data.data?.repository?.pullRequest;
-  if (!pull || data.errors?.length) throw new Error("PR 리뷰를 읽지 못했습니다.");
-  if (pull.headRefOid !== target.headOid) throw new Error("PR의 커밋이 바뀌었습니다. 변경 패널을 새로 고치세요.");
+  if (!pull || data.errors?.length) throw new Error(t("main.reviewsUnreadable"));
+  if (pull.headRefOid !== target.headOid) throw new Error(t("main.pullRequestMoved"));
 
   const threads = pull.reviewThreads?.nodes ?? [];
   const open = threads.filter(thread => !thread.isResolved);

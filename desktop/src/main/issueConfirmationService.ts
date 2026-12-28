@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n";
 import type { CommandResponse } from "../shared/kernel-protocol/generated";
 import type { IssueConfirmationResponse } from "../shared/issueConfirmation";
 import type { ConfirmationControl, ConfirmationDisplay, ConfirmationKind } from "../shared/issueConfirmationProcess";
@@ -197,5 +198,5 @@ function text(value: unknown, max: number, empty = false): value is string {
   return typeof value === "string" && (empty || value.length > 0) && Buffer.byteLength(value, "utf8") <= max;
 }
 function failure(): Error {
-  return new Error("확인 요청을 완료하지 못했습니다. 상태를 다시 읽고 시도해 주세요.");
+  return new Error(t("main.confirmFailed"));
 }

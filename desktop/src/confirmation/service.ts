@@ -258,5 +258,6 @@ function containsSecret(value: unknown, secrets: readonly string[]): boolean {
 }
 
 function failure(): Error {
+  // 번역 안 함: 확인 프로세스 밖으로 나가지 않는 오류이다
   return new Error("확인 요청을 완료하지 못했습니다. 상태를 다시 읽고 시도해 주세요.");
 }

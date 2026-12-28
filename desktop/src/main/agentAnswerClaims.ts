@@ -2,6 +2,7 @@
 // A dispatched or uncertain reply is never unlocked for a second transmission.
 import { randomUUID } from "node:crypto";
 import { isAgentAnswerId, type AgentAnswerTarget } from "../shared/agentAnswer";
+import { t } from "../shared/i18n";
 
 const MAX_CLAIMS = 4096;
 type Claim = { readonly key: string; readonly owner: number };
@@ -13,12 +14,12 @@ export class AgentAnswerClaims {
   claim(owner: number, threadId: string, target: unknown): string | null {
     const answer = target as Partial<AgentAnswerTarget> | null;
     if (!answer || (answer.kind !== "ask" && answer.kind !== "view" && answer.kind !== "question") || !isAgentAnswerId(answer.id)) {
-      throw new Error("잘못된 답변 식별자입니다.");
+      throw new Error(t("main.answerIdInvalid"));
     }
     const key = JSON.stringify([threadId, answer.kind, answer.id]);
     if (this.claimed.has(key)) return null;
     // Fail closed rather than evict a receipt that may still be awaiting history.
-    if (this.claimed.size >= MAX_CLAIMS) throw new Error("답변 기록 한도에 도달했습니다. 대화 기록을 확인하세요.");
+    if (this.claimed.size >= MAX_CLAIMS) throw new Error(t("main.answerLimit"));
     const token = randomUUID();
     this.claimed.add(key);
     this.pending.set(token, { owner, key });

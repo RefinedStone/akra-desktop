@@ -4,6 +4,7 @@ import { readFile, readlink, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from "node:path";
 
 import { isMedia } from "../shared/answerMedia";
+import { t } from "../shared/i18n";
 import { requireDirectory, runGit } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
@@ -47,16 +48,16 @@ export async function leadsToNetwork(from: string, target: string, read: (path: 
 }
 
 export async function resolveAnswerFile(folder: unknown, path: unknown, line: unknown): Promise<AnswerFileTarget> {
-  if (typeof path !== "string" || path === "" || path.includes("\0")) throw new Error("파일 경로가 아닙니다.");
+  if (typeof path !== "string" || path === "" || path.includes("\0")) throw new Error(t("main.notFilePath"));
   // 네트워크 경로는 있는지 묻기만 해도 그 서버에 이 PC 의 로그인 정보가 간다.
-  const refused = new Error("네트워크 폴더의 파일은 열지 않습니다.");
+  const refused = new Error(t("main.networkFile"));
   if (/^[\\/]{2}/.test(path)) throw refused;
   // 작업 폴더는 사용자가 연 곳이라 네트워크(WSL 등)여도 된다. 상대 경로는 그 서버를 벗어나지 못한다.
   const target = isAbsolute(path) ? resolve(path) : resolve(await requireDirectory(folder), path);
   const work = typeof folder === "string" && isAbsolute(folder) ? resolve(folder) : null;
   if (await leadsToNetwork(work && target.startsWith(work + sep) ? work : parse(target).root, target)) throw refused;
   const info = await stat(target).catch(() => null);
-  if (!info) throw new Error("이 PC 에 없는 파일입니다.");
+  if (!info) throw new Error(t("main.fileNotHere"));
   const at = typeof line === "number" && Number.isSafeInteger(line) && line > 0 ? line : undefined;
   const text = info.isFile() && !IMAGE_NAME.test(target) && !isMedia(target) && !NOT_FOR_EDITOR.test(target);
   // macOS 는 링크가 가리키는 파일의 앱으로 연다. `a.html` 이 스크립트의 링크이면 터미널이 그것을 실행한다.
@@ -73,7 +74,7 @@ export const openablePath = (folder: string, target: string): string => NETWORK_
  * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다.
  */
 export async function findAnswerFiles(folder: unknown, names: unknown): Promise<(string | null)[]> {
-  if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error("파일 이름의 목록이 아닙니다.");
+  if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error(t("main.notFileNames"));
   const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : openablePath(String(folder), target), () => null);
   const found = await Promise.all((names as string[]).map((name) => file(folder, name)));
   if (found.every(Boolean)) return found;
@@ -112,18 +113,18 @@ export function imageUrl(bytes: Buffer): string | null {
 
 /** 답이 가리키는 마크다운 문서의 글이다. */
 export async function readAnswerDocument(folder: unknown, path: unknown): Promise<string> {
-  if (typeof path !== "string" || !DOCUMENT_NAME.test(path)) throw new Error("마크다운 문서가 아닙니다.");
+  if (typeof path !== "string" || !DOCUMENT_NAME.test(path)) throw new Error(t("main.notMarkdown"));
   const { target, size } = await resolveAnswerFile(folder, path, null);
-  if (size === null || size > DOCUMENT_LIMIT_BYTES) throw new Error("문서 파일이 아니거나 너무 큽니다.");
+  if (size === null || size > DOCUMENT_LIMIT_BYTES) throw new Error(t("main.documentInvalid"));
   return readFile(target, "utf8");
 }
 
 /** 답의 그림을 `data:` 주소로 준다. 화면은 이 PC 의 파일을 직접 읽지 못한다 (CSP). */
 export async function readAnswerImage(folder: unknown, path: unknown): Promise<string> {
-  if (typeof path !== "string" || !IMAGE_NAME.test(path)) throw new Error("그림이 아닙니다.");
+  if (typeof path !== "string" || !IMAGE_NAME.test(path)) throw new Error(t("main.notImage"));
   const { target, size } = await resolveAnswerFile(folder, path, null);
-  if (size === null || size > IMAGE_LIMIT_BYTES) throw new Error("그림 파일이 아니거나 너무 큽니다.");
+  if (size === null || size > IMAGE_LIMIT_BYTES) throw new Error(t("main.imageInvalid"));
   const url = imageUrl(await readFile(target));
-  if (!url) throw new Error("그림이 아닙니다.");
+  if (!url) throw new Error(t("main.notImage"));
   return url;
 }

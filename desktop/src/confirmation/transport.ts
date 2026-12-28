@@ -167,6 +167,7 @@ export class IssueConfirmationTransport implements ConfirmationHelper {
   }
 
   private failure(): Error {
+    // 번역 안 함: 확인 프로세스 밖으로 나가지 않는 오류이다
     return new Error("확인 증거를 준비할 수 없습니다.");
   }
 }
