@@ -358,6 +358,25 @@ describe("model settings on session input", () => {
 });
 
 describe("queued session input", () => {
+  it("sends the settings of the moment of sending when they change while plan mode is set", async () => {
+    const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
+    h.openWith(transcript("completed"));
+    let applied = () => undefined as void;
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: () => new Promise<never>((done) => { applied = () => done({} as never); }) });
+    const settings = h.session.nextTurnSettings;
+    settings.observeSnapshot("t1", "model-a", "low", undefined, { approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
+    settings.setPolicy("t1", "mode", "plan");
+    settings.setPolicy("t1", "sandbox", "readOnly");
+    const sending = h.session.sendMessage("plan it");
+    await vi.waitFor(() => { applied(); settings.setPolicy("t1", "sandbox", "workspaceWrite"); expect(h.sent.at(-1)!.method).toBe("turn/start"); });
+    expect(h.sent.at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "readOnly" } });
+    h.replyTo("turn/start", { turn: { id: "planned" } }); await sending;
+    // 기다리는 동안 고른 것은 다음 턴의 것이다.
+    expect(settings.snapshot("t1").policyDraft.sandbox).toBe("workspaceWrite");
+    expect(settings.snapshot("t1").currentPolicy).toMatchObject({ mode: "plan", sandbox: { type: "readOnly" } });
+    h.session.stop();
+  });
+
   it("keeps a reservation when plan mode cannot change", async () => {
     const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
     h.openWith(transcript("completed"));
