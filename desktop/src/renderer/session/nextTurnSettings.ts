@@ -374,7 +374,8 @@ export class NextTurnSettingsController {
     this.set(prepared.threadId, { ...state,
       current: apply ? current : state.current,
       currentPolicy: apply ? { approvalPolicy: approvalPolicy ?? state.currentPolicy.approvalPolicy, sandbox: sandboxPolicy ?? state.currentPolicy.sandbox } : state.currentPolicy,
-      currentSource: apply ? "accepted" : state.currentSource,
+      // 권한 창이 권한의 출처로 보인다. 권한을 보내지 않았으면 전의 출처가 맞다.
+      currentSource: apply && (approvalPolicy !== undefined || sandboxPolicy !== undefined) ? "accepted" : state.currentSource,
       currentRevision: state.currentRevision + (apply ? 1 : 0),
       draft: state.draftRevision === prepared.draftRevision ? { model: null, effort: null } : state.draft,
       policyDraft: state.draftRevision === prepared.draftRevision ? NO_POLICY_DRAFT : state.policyDraft,
