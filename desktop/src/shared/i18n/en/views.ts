@@ -127,6 +127,7 @@ export const views = {
   "views.folderMissing": "This PC does not have this folder",
   "views.place": "Where to work",
   "views.placeFolder": "Existing folder",
+  "views.spaceGitOnly": "Isolated space (only in a Git repository)",
   "views.baseBranch": "Base branch",
   "views.currentBranch": "Current branch",
   "views.currentCommit": "Current commit",
