@@ -885,6 +885,7 @@
 
 .work-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -900,6 +901,12 @@
   flex: none;
 }
 
+/* 설명은 남은 자리를 쓰며 줄을 바꾼다. 버튼은 글을 꺾지 않고, 자리가 모자라면 다음 줄로 간다. */
+.work-header > .muted {
+  flex: 1 1 0;
+  min-width: 8em;
+}
+
 .work-header button {
   white-space: nowrap;
 }
@@ -911,6 +918,7 @@
 
 .work-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1-half);
 }
 
@@ -2449,6 +2457,7 @@
 
 .issues-header {
   flex: none;
+  flex-wrap: wrap;
   justify-content: space-between;
   padding: var(--space-2) var(--space-4);
 }
@@ -2709,6 +2718,7 @@ button.issues-title:hover {
   display: flex;
   flex: none;
   flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--space-1);
 }
 
