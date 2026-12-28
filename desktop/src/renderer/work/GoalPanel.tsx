@@ -434,9 +434,11 @@ function RunInfo({ goal, now, openThread }: { goal: Goal; now: number; openThrea
 type Section = "info" | "log" | "evidence" | "linkPr" | "publish";
 
 /** 목표 하나이다. `head` 는 목표를 고르는 칸이고, `account` 는 계정에 문제가 있을 때의 안내이다. */
-function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, openThread, send, session, threadId, now, executionReady }: {
+function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, again, openThread, send, session, threadId, now, executionReady }: {
   goal: Goal; head: ReactNode; tail: ReactNode; account: ReactNode; accountItem(close: () => void): ReactNode; error: ReactNode;
   newGoal: { label: string; menu: boolean; start(): void };
+  /** 취소한 목표를 같은 글로 다시 시작한다. `here` 는 이 대화에 쓰던 목표가 있으면 없다. */
+  again: { here?: () => void; elsewhere(): void } | null;
   openThread(id: string): void; send: Send; session: DesktopSession; threadId: string; now: number; executionReady: boolean;
 }) {
   const { id, revision, phase } = goal;
@@ -546,8 +548,10 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, o
         {main === "answer" && <GoalDecision key={goal.index + "/" + goal.decisionQuestion} goal={goal} send={send} ready={executionReady} />}
         {!goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !pending &&
           <small>{t("work.handoffHow")}</small>}
-        {(main !== null && main !== "answer" || side.length > 0 || !newGoal.menu) && <div className="goal-actions goal-moves">
+        {(main !== null && main !== "answer" || side.length > 0 || again || !newGoal.menu) && <div className="goal-actions goal-moves">
           {main && button(main)}{side.map(button)}
+          {again?.here && <button type="button" title={t("work.goalAgainHint")} onClick={again.here}>{t("work.goalAgain")}</button>}
+          {again && <button type="button" title={t("work.goalAgainHint")} onClick={again.elsewhere}>{t("work.goalAgainNewChat")}</button>}
           {!newGoal.menu && <button type="button" onClick={newGoal.start}>{newGoal.label}</button>}
           {phase === "verify" && goal.report && <button type="button" className="goal-link" aria-expanded={report} onClick={() => setReport(!report)}>{report ? t("work.hideReport") : t("work.showReport")}</button>}
         </div>}
@@ -794,6 +798,8 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
         tail={tail} error={problems} account={account}
         accountItem={close => <MenuItem icon={ready ? "check" : "alert"} onClick={() => { close(); void readReadiness(); }}>
           {ready ? t("work.accountConfirmed") : t("work.accountCheckAgain")}</MenuItem>}
+        again={goal.phase === "cancelled" && !creating ? { elsewhere: () => newGoal(goal.goal),
+          ...(!current && !draft && { here: () => { setDraft(key, goal.goal); setCreating(true); } }) } : null}
         newGoal={current ? { label: t("work.goalInNewChat"), menu: true, start: () => newGoal(draft ?? "") }
           : { label: draft ? t("work.continueDraft") : t("work.newGoal"), menu: creating, start: () => setCreating(true) }} />
       : <>
