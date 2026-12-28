@@ -25,6 +25,8 @@ const goals = { goal: { threadId: "goal", objective: "모든 시험이 통과할
 const resumed = [], changes = [], sent = [];
 /** 참이면 다른 앱이 "held" 의 쓰기 잠금을 가지고 있다. */
 let locked = true;
+/** 참이면 서버가 예약한 말을 읽지 못한다. */
+let broken = false;
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
     const thread = listing.find(({ id }) => id === params?.threadId);
@@ -36,6 +38,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { thread: { ...thread, status: { type: "idle" }, turns: [] }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } };
     }
     if (method === "thread/turns/list") return { result: { data: [turn], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/queue/list" && broken) return { error: { code: -32603, message: "database is locked" } };
     if (method === "thread/queue/list") return { result: { data: queues[params.threadId] ?? [], nextCursor: null } };
     if (method === "thread/queue/delete") {
       changes.push(params.queuedSubmissionId);
@@ -77,6 +80,12 @@ try {
   await page.getByText("Codex 가 남겨 둔 일이 있습니다. 입력창 위에서 먼저 정하세요.").first().waitFor();
   assert.equal(await box.inputValue(), "다른 것을 물어봅니다", "a refused message stays in the box");
   assert.deepEqual([resumed, sent], [[], []], "nothing starts before the person decides");
+  // 다시 읽지 못했다고 남은 일이 없어진 것이 아니다.
+  broken = true;
+  await box.press("Enter");
+  await page.waitForTimeout(500);
+  assert.deepEqual([await card.count(), resumed, sent], [1, [], []], "a failed read does not count as nothing left");
+  broken = false;
   console.log("PASS writing in a conversation with queued messages does not start them");
 
   // 지우면 카드가 없어지고, 쓴 글만 보낸다.

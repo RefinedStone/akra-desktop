@@ -354,6 +354,7 @@ export class DesktopSession {
   private limitedApprovals: ReadonlySet<string> = new Set();
   /** 다른 Codex 프로세스가 쓰기 잠금을 가져서 구독하지 못하고 읽기만 한 스레드이다. 이 스레드에는 보내지 않는다. */
   private writerElsewhereThreadId: string | null = null;
+  private leftoverReads = 0;
   /** 구독하지 않고 읽기만 하는 열린 대화이다. 쓰기 잠금이 없으므로 다른 앱이 이어 갈 수 있다. `hold` 가 구독한다. */
   private viewedThreadId: string | null = null;
   /** 대화를 여는 처음 읽기이다. 연결은 이것이 끝난 뒤에 한다. */
@@ -1427,11 +1428,15 @@ export class DesktopSession {
    * 문제로 말을 걸지 못하면 안 된다.
    */
   private async findLeftover(threadId: string): Promise<boolean> {
+    const read = ++this.leftoverReads;
     const history = this.history?.();
+    // `undefined` 는 읽지 못한 것이다. 이미 보인 카드는 사람이 정하거나 다시 읽을 때까지 그대로 둔다.
     const leftover = history && await history.ready()
-      ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => null) : null;
-    if (this.store.getOpenThreadId() === threadId && this.viewedThreadId === threadId) this.store.setLeftover(leftover);
-    return leftover !== null;
+      ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => undefined) : undefined;
+    if (this.store.getOpenThreadId() !== threadId || this.viewedThreadId !== threadId) return false;
+    // 늦게 온 앞의 답이 새 답을 덮지 않는다.
+    if (leftover !== undefined && read === this.leftoverReads) this.store.setLeftover(leftover);
+    return (leftover === undefined ? this.store.getLeftover() : leftover) !== null;
   }
 
   /** Codex 앱에서 예약한 말을 지운다. */

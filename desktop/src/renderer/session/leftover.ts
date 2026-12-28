@@ -12,9 +12,12 @@ export interface Leftover {
 
 type Request = <T>(method: string, params: unknown) => Promise<T>;
 
-/** 옛 Codex 는 이 요청을 모른다. 그때는 남은 일도 없다. */
+/** JSON-RPC 의 내부 오류이다. 서버가 읽지 못한 것이므로 남은 일이 없다는 뜻이 아니다. */
+const INTERNAL_ERROR = -32603;
+
+/** 옛 Codex 는 이 요청을 모르고, 이 기능을 끈 Codex 는 거절한다. 그때는 남은 일도 없다. */
 function refused(error: unknown): null {
-  if (error instanceof JsonRpcError) return null;
+  if (error instanceof JsonRpcError && error.code !== INTERNAL_ERROR) return null;
   throw error;
 }
 

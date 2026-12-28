@@ -283,6 +283,7 @@ function sessionStore() {
     getActiveThreadIds: () => snapshot.activeThreadIds ?? [],
     getElsewhereThreadIds: () => [],
     getTranscript: () => snapshot.transcript ?? null,
+    getLeftover: () => snapshot.leftover ?? null,
     setKernel: (kernel) => Object.assign(snapshot, { kernel }),
     setDots: (dots) => Object.assign(snapshot, { dots }),
     setChats: (chats, chatsProblem) => Object.assign(snapshot, { chats, chatsProblem }),

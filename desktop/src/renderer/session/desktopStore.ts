@@ -570,6 +570,7 @@ export type SessionStore = Pick<
   getActiveThreadIds(): readonly string[];
   getElsewhereThreadIds(): readonly string[];
   getTranscript(): Transcript | null;
+  getLeftover(): Leftover | null;
   getKernel(): KernelView;
   /** 사용자에게 짧게 알린다. 시험용 저장소는 생략할 수 있다. */
   notice?(text: string): void;
@@ -616,5 +617,6 @@ export function desktopSessionStore(store: DesktopStore = useDesktopStore): Sess
     getActiveThreadIds: () => store.getState().activeThreadIds,
     getElsewhereThreadIds: () => store.getState().elsewhereThreadIds,
     getTranscript: () => store.getState().transcript,
+    getLeftover: () => store.getState().leftover,
   };
 }

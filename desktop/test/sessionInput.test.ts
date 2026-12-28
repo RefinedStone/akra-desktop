@@ -225,6 +225,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     getActiveThreadIds: () => state.activeThreadIds ?? [],
     getElsewhereThreadIds: () => state.elsewhereThreadIds ?? [],
     getTranscript: () => state.transcript ?? null,
+    getLeftover: () => state.leftover ?? null,
     setKernel: (kernel) => Object.assign(state, { kernel }),
     setDots: (dots) => Object.assign(state, { dots }),
     setChats: (chats, chatsProblem) => Object.assign(state, { chats, chatsProblem }),
