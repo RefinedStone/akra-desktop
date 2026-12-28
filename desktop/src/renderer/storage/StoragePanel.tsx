@@ -64,7 +64,11 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
   /** 누른 폴더이다. 다른 분석 결과로 바뀌면 맨 위 폴더로 돌아간다. */
   const [picked, setPicked] = useState<{ snapshotId: string; nodeId: string; opened: boolean } | null>(null);
   const place = snapshot && picked?.snapshotId === snapshot.id ? picked : null;
-  const opened = view === "free" && place?.opened === true;
+  const job = model.jobs[0] ?? null, active = isActiveJob(job);
+  const reading = volumes === null ? model.loading : !!job?.result && !snapshot && model.loading;
+  const shown = snapshot && root && snapshot.volume_id === volumeId && !active && !reading ? { snapshot, root } : null;
+  /** 목록을 덮은 폴더이다. 덮을 목록이 없으면 이것도 없다. */
+  const opened = shown !== null && view === "free" && place?.opened === true;
   const nodeId = place?.nodeId ?? snapshot?.root_node_id ?? null;
   const { cleanup, failure } = useCleanup(call, snapshot);
   const share = useStorageShare({ call, scopeKey, threadId, snapshot, nodeId: view === "folders" || opened ? nodeId : null, onError: setError });
@@ -103,22 +107,21 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     })().catch(error => { if (valid()) setError(storageErrorText(error)); });
   }, [evidence, snapshot, model.loading, call, scopeKey, threadId]);
 
-  const job = model.jobs[0] ?? null, active = isActiveJob(job);
   const progress = job?.progress && typeof job.progress === "object" ? job.progress as { files_scanned?: number; directories_scanned?: number; volume_id?: string } : null;
   const volume = volumes?.find(each => each.id === volumeId), missing = volumeId !== "" && volumes !== null && !volume;
   const locked = !enabled || model.busy || model.restoring || active;
-  const shown = snapshot && root && snapshot.volume_id === volumeId ? { snapshot, root } : null;
-  const reading = volumes === null ? model.loading : !!job?.result && !snapshot && model.loading;
   const scanButton = (label: string, primary: boolean) => <button type="button" className={primary ? "primary" : undefined} onClick={() => void model.scan()} disabled={locked || !volume?.supported} data-testid="storage-scan">
     {model.busy ? t("common.checking") : label}</button>;
   const page = (at: string, crumbs: boolean) => snapshot && <StorageFolderView call={call} snapshot={snapshot} nodeId={at} crumbs={crumbs} wantFocus={wantFocus} share={share} canShare={enabled && threadId !== null}
     rootPath={volume?.root_path ?? null} listed={cleanup ? [...cleanup.rebuildable.items, ...cleanup.worktrees.items].find(({ node }) => node.id === at) : undefined}
     onOpen={node => go(node, "folders")} onError={setError} />;
 
-  // 연 폴더가 목록을 덮으므로, 오류와 공유 해제는 덮은 화면에도 보인다.
+  const partlyKnown = shown?.root.protection.some(({ code }) => code === "runtime_candidates_partial");
+  // 연 폴더가 목록을 덮으므로, 오류와 공유 해제와 분석 전체의 한계는 덮은 화면에도 보인다.
   const notices = <>
     {model.error && <div className="storage-error" role="alert">{model.error}<button type="button" onClick={() => { setError(""); void model.refresh(); }}>{t("storage.refreshState")}</button></div>}
     {share.grant && <p className="storage-note" role="status">{t("storage.shareReady")} <button type="button" disabled={share.sharing} onClick={() => void share.revoke()}>{t("storage.stopSharing")}</button></p>}
+    {partlyKnown && <p className="storage-note muted" title={t("storage.akraPartlyNote")} data-testid="storage-partly-known">{t("storage.akraPartly")}</p>}
   </>;
   const soFar = t("storage.totalsSoFar", { files: (progress?.files_scanned ?? 0).toLocaleString(locale()), folders: (progress?.directories_scanned ?? 0).toLocaleString(locale()) });
   let body: ReactNode;
@@ -174,7 +177,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
         <Space volume={volume} />
       </div>
       <Meter volume={volume} />
-      {shown && !active && <div className="storage-line"><span className="storage-grow muted" title={shown.snapshot.finished_at === null ? undefined : new Date(shown.snapshot.finished_at).toLocaleString(locale())}>{ago(shown.snapshot.finished_at)}</span>
+      {shown && <div className="storage-line"><span className="storage-grow muted" title={shown.snapshot.finished_at === null ? undefined : new Date(shown.snapshot.finished_at).toLocaleString(locale())}>{ago(shown.snapshot.finished_at)}</span>
         {!missing && scanButton(t("storage.analyzeAgain"), false)}</div>}
     </header>}
     {!enabled && <p className="storage-note" role="status">{t("storage.extensionOff")}</p>}

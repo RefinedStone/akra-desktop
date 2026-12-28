@@ -52,7 +52,7 @@ fn request(id: &str) -> ScanRequest {
         options: ScanOptions { concurrency: 2 },
     }
 }
-fn run(adapter: &NativeStorageAnalysisAdapter, id: &str) -> StorageSnapshot {
+pub(super) fn run(adapter: &NativeStorageAnalysisAdapter, id: &str) -> StorageSnapshot {
     adapter
         .scan(&request(id), &AtomicBool::new(false), &|_| {})
         .unwrap()
