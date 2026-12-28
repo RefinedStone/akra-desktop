@@ -97,6 +97,14 @@ try {
   await closePop(page, "next-turn-effort");
   await option(await openPop(page, "next-turn-policy"), "dangerFullAccess").click();
   await closePop(page, "next-turn-policy");
+  // 기본값이 바뀌고 돌아와도 고른 값은 남는다. 보낼 때의 값은 아래에서 본다.
+  sandboxMode = "read-only";
+  const before = reads.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  for (let i = 0; reads.length === before; i += 1) { assert.ok(i < 100, "the defaults were not read again"); await page.waitForTimeout(50); }
+  await chip("model").filter({ hasText: "model-b" }).waitFor();
+  await chip("effort").filter({ hasText: "high" }).waitFor();
+  await chip("policy").filter({ hasText: "전체 접근" }).waitFor();
   await page.getByTestId("composer-input").fill("첫 메시지");
   await page.getByTestId("composer-send").click();
   await page.locator(".composer-area .error").waitFor();
