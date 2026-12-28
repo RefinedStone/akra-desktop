@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { t } from "../../shared/i18n";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { realFolder, useRealFolders } from "../session/realFolders";
 import { type BadgeFolder, findRows, GIT_GRAPH_PAGE_LIMIT_MAX, type LoadedGitGraph, nextMatch, refLabels, scrollTopAfterRowsChange, threadBadges } from "./gitGraph";
@@ -130,8 +131,8 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
         <input
           type="search"
           value={query}
-          placeholder="제목, 작성자, sha, 브랜치로 찾기"
-          aria-label="커밋 찾기"
+          placeholder={t("git.findPlaceholder")}
+          aria-label={t("git.findCommits")}
           data-testid="git-graph-find"
           onChange={(event) => setQuery(event.target.value)}
           {...ime.props}
@@ -144,14 +145,14 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
         {query.trim() !== "" && (
           <>
             <span className="muted" aria-live="polite" data-testid="git-graph-find-count">
-              {searching ? "찾는 중…" : matches.length === 0 ? "없음" : `${position >= 0 ? `${position + 1} / ` : ""}${matches.length}개`}
-              {!searching && state.next !== null && ` (읽은 ${state.rows.length}개에서)`}
+              {searching ? t("git.finding") : matches.length === 0 ? t("git.none") : position >= 0 ? t("git.matchPosition", { position: position + 1, count: matches.length }) : t("git.matchCount", { count: matches.length })}
+              {!searching && state.next !== null && ` ${t("git.ofRead", { count: state.rows.length })}`}
             </span>
             <button type="button" disabled={searching || matches.length === 0} onClick={() => void findNext(-1)} data-testid="git-graph-find-previous">
-              이전
+              {t("git.previous")}
             </button>
             <button type="button" disabled={searching || (matches.length === 0 && state.next === null)} onClick={() => void findNext(1)} data-testid="git-graph-find-next">
-              다음
+              {t("git.next")}
             </button>
           </>
         )}
@@ -162,7 +163,7 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
         ref={scrollRef}
         tabIndex={0}
         role="listbox"
-        aria-label="커밋"
+        aria-label={t("git.commits")}
         aria-activedescendant={selected !== null && selectedIndex >= 0 ? rowElementId(selected) : undefined}
         onKeyDown={onListKey}
         data-testid="git-graph-scroll"
@@ -196,12 +197,12 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
             );
           })}
         </div>
-        {state.loadingMore && <p className="muted work-section">더 읽는 중…</p>}
+        {state.loadingMore && <p className="muted work-section">{t("git.readingMore")}</p>}
         {state.moreError !== null && (
           <div className="error work-section" data-testid="git-graph-more-error">
             {state.moreError}{" "}
             <button type="button" onClick={() => void loadMore()}>
-              다시 시도
+              {t("common.retry")}
             </button>
           </div>
         )}

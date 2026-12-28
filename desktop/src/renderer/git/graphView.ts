@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 type ViewStorage = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -17,10 +19,10 @@ export const branchName = (ref: string): string => ref.replace(/^refs\/(heads|re
 
 /** 지금 걸린 필터를 한 줄로 쓴다. 커밋을 거르는 것이 없으면 null 이다. */
 export function filterSummary({ branch, author, path, message, hide }: GraphFilter): string | null {
-  const branches = { all: "", local: "내 브랜치", thread: "이 스레드의 브랜치" };
-  const parts = [branch.kind === "branch" ? `브랜치 ${branchName(branch.name)}` : branches[branch.kind],
-    path && `경로 ${path}`, author && `작성자 ${author}`, message && `메시지 ${message}`].filter(Boolean);
-  return parts.length === 0 ? null : [...parts, hide && "맞는 커밋만"].filter(Boolean).join(" · ");
+  const branches = { all: "", local: t("git.myBranches"), thread: t("git.threadBranch") };
+  const parts = [branch.kind === "branch" ? t("git.filterBranch", { branch: branchName(branch.name) }) : branches[branch.kind],
+    path && t("git.filterPath", { path }), author && t("git.filterAuthor", { author }), message && t("git.filterMessage", { message })].filter(Boolean);
+  return parts.length === 0 ? null : [...parts, hide && t("git.matchesOnly")].filter(Boolean).join(" · ");
 }
 
 const key = (cwd: string) => "akra.git.graph-view.v1:" + cwd;
