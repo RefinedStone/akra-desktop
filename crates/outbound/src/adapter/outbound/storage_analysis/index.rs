@@ -58,7 +58,9 @@ impl StorageIndex {
     pub fn create(dir: &Path, id: &str, volume: &StorageVolume) -> Result<Self> {
         let conn = Connection::open(dir.join("index.sqlite3"))?;
         conn.busy_timeout(std::time::Duration::from_millis(250))?;
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
+        // An unfinished index is never used, so a scan does not wait for the disk after each folder.
+        // `make_durable` writes the finished index to the disk.
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name TEXT NOT NULL,path TEXT NOT NULL,kind TEXT NOT NULL,
             logical TEXT NOT NULL,known TEXT NOT NULL,unknown INTEGER NOT NULL DEFAULT 0,
@@ -144,6 +146,11 @@ impl StorageIndex {
         )?;
         Ok(())
     }
+    /// The next commit flushes the whole index file.
+    pub fn make_durable(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA synchronous=FULL")?;
+        Ok(())
+    }
     pub fn finish(&mut self, state: StorageState, issue: Option<StorageIssue>) -> Result<()> {
         let mut s = self.snapshot()?;
         s.state = state;
@@ -179,8 +186,12 @@ impl StorageIndex {
             .identity
             .clone()
             .unwrap_or_else(|| format!("unknown:{}", rand::random::<u128>()));
-        let unknown =
-            o.issue.is_some() || (!o.directory && (o.allocated.is_none() || o.identity.is_none()));
+        // A symbolic link has its own known size. Only its target is not followed.
+        let unknown = o
+            .issue
+            .as_ref()
+            .is_some_and(|issue| issue.code != super::native::SYMLINK)
+            || (!o.directory && (o.allocated.is_none() || o.identity.is_none()));
         let issues = o.issue.into_iter().collect::<Vec<_>>();
         self.conn.execute("INSERT INTO nodes(parent,name,path,kind,logical,known,unknown,issues,object_key,pending)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![o.parent,o.name,o.path.to_string_lossy(),

@@ -143,8 +143,8 @@ fn untracked_paths(db: &StorageIndex, repository: i64, root: &Path) -> Result<Ve
              SELECT ?1,0 UNION ALL
              SELECT n.id,tree.excluded OR lower(n.name)='.git'
              FROM nodes n JOIN tree ON n.parent=tree.id WHERE n.kind IN ('file','directory'))
-         SELECT n.path FROM tree JOIN nodes n ON n.id=tree.id
-         JOIN git_observed_paths p ON p.node=n.id
+         SELECT n.path FROM tree CROSS JOIN nodes n ON n.id=tree.id
+         CROSS JOIN git_observed_paths p ON p.node=n.id
          WHERE tree.excluded=0 AND n.kind='file' AND n.unknown=0
            AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.path_key=p.path_key)
            AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.excluded=1

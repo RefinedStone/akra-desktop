@@ -1,6 +1,6 @@
 use super::*;
 use std::fs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const VOLUME_A: &str = r"\\?\Volume{00112233-4455-6677-8899-aabbccddeeff}\";
@@ -63,6 +63,7 @@ fn storage_analysis_fixture_volume_requires_explicit_test_binding() {
     let root = fs::canonicalize(&fixture.source).unwrap();
     let metadata = native::metadata(&root, &root, None).unwrap();
     let denied = native::verify_root_volume(
+        &root,
         &metadata,
         "fixture-volume",
         native::RootVolumeBinding::SelectedVolume,
@@ -70,8 +71,13 @@ fn storage_analysis_fixture_volume_requires_explicit_test_binding() {
     .unwrap_err();
     assert_eq!(denied.to_string(), "storage_volume_unverified");
     assert!(
-        native::verify_root_volume(&metadata, VOLUME_A, native::RootVolumeBinding::Fixture)
-            .is_err()
+        native::verify_root_volume(
+            &root,
+            &metadata,
+            VOLUME_A,
+            native::RootVolumeBinding::Fixture
+        )
+        .is_err()
     );
 
     let request = ScanRequest {
@@ -114,7 +120,7 @@ fn catalog_volume_for(fixture: &Fixture) -> StorageVolume {
     volume
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn scan_selected(
     fixture: &Fixture,
     volume: &StorageVolume,
@@ -259,10 +265,84 @@ fn storage_analysis_selected_volume_requires_the_original_open_handle() {
     // A valid serial and a still-resolvable path cannot replace the held handle.
     assert!(!metadata.volume.is_empty());
     let error = native::verify_root_volume(
+        root,
         &metadata,
         &selected.id,
         native::RootVolumeBinding::SelectedVolume,
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "storage_volume_unverified");
+}
+
+#[cfg(target_os = "macos")]
+fn macos_volume_for(fixture: &Fixture) -> StorageVolume {
+    let root = fs::canonicalize(&fixture.source).unwrap();
+    StorageVolume {
+        id: macos::volume_id(&fs::File::open(&root).unwrap()).unwrap(),
+        label: "volume identity fixture".into(),
+        root_path: root.to_string_lossy().into_owned(),
+        kind: "local".into(),
+        supported: true,
+        capacity_bytes: None,
+        available_bytes: None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn storage_analysis_macos_scan_counts_links_and_names_a_closed_folder() {
+    let fixture = Fixture::new();
+    std::os::unix::fs::symlink("sample.bin", fixture.source.join("link")).unwrap();
+    std::os::unix::fs::symlink("/", fixture.source.join("outside")).unwrap();
+    let (db, result, notifications) = scan_selected(&fixture, &macos_volume_for(&fixture), "links");
+    result.unwrap();
+    let snapshot = db.snapshot().unwrap();
+    assert_eq!(snapshot.state, StorageState::Complete);
+    assert_eq!(
+        (snapshot.files_scanned, snapshot.directories_scanned),
+        (3, 1)
+    );
+    assert!(notifications > 0);
+
+    let closed = fixture.source.join("Photos Library.photoslibrary");
+    fs::create_dir(&closed).unwrap();
+    fs::write(closed.join("photo.heic"), b"private").unwrap();
+    let (db, result, _) = scan_selected(&fixture, &macos_volume_for(&fixture), "closed");
+    result.unwrap();
+    let snapshot = db.snapshot().unwrap();
+    assert_eq!(snapshot.state, StorageState::Partial);
+    assert_eq!(snapshot.files_scanned, 3);
+    let issues: String = db
+        .conn
+        .query_row(
+            "SELECT issues FROM nodes WHERE name LIKE '%.photoslibrary'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(issues.contains(native::PRIVATE_FOLDER));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn storage_analysis_macos_rejects_another_volume_before_enumeration() {
+    let fixture = Fixture::new();
+    let selected = macos_volume_for(&fixture);
+    for (job, id, error) in [
+        (
+            "other",
+            format!("macos-volume-{:032x}", 1),
+            "storage_volume_changed",
+        ),
+        ("malformed", "/".to_owned(), "storage_volume_unverified"),
+    ] {
+        let volume = StorageVolume {
+            id,
+            ..selected.clone()
+        };
+        let (db, result, notifications) = scan_selected(&fixture, &volume, job);
+        assert_eq!(result.unwrap_err().to_string(), error);
+        assert_eq!(notifications, 0);
+        assert_eq!(db.identity("n1").unwrap(), None);
+    }
 }

@@ -189,6 +189,8 @@ fn synthetic(fixture: &Fixture, id: &str) -> StorageIndex {
         &dir,
         id,
         &StorageVolume {
+            capacity_bytes: None,
+            available_bytes: None,
             id: "fixture-volume".into(),
             label: "fixture".into(),
             root_path: fixture.source.to_string_lossy().into_owned(),

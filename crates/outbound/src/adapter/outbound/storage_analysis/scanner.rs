@@ -52,7 +52,7 @@ pub(super) fn scan(
     if root_meta.issue.is_some() || !root_meta.directory {
         return Err(anyhow!("storage_unverified_root"));
     }
-    native::verify_root_volume(&root_meta, &request.volume_id, root_volume_binding)?;
+    native::verify_root_volume(&root, &root_meta, &request.volume_id, root_volume_binding)?;
     db.conn.execute(
         "UPDATE nodes SET object_key=?1 WHERE id=1",
         [root_meta.identity.clone()],
@@ -206,6 +206,7 @@ pub(super) fn scan(
             "Some paths or allocations could not be verified; inspect node reasons",
         ));
     }
+    db.make_durable()?;
     db.save_snapshot(&snapshot)?;
     progress(ScanProgress {
         volume_id: request.volume_id.clone(),
@@ -276,11 +277,12 @@ fn enumerate(id: i64, path: PathBuf, context: EnumerationContext<'_>, tx: SyncSe
         };
         let child = entry.path();
         // Exclude the whole private index directory including journals, temporary files and other jobs.
-        if child == excluded || child.starts_with(excluded) {
+        if child == excluded || child.starts_with(excluded) || native::repeats_volume(&child) {
             continue;
         }
         let meta = match native::metadata(&child, root, Some(volume)) {
             Ok(meta) => meta,
+            Err(_) if native::is_mount_point(&child) => continue,
             Err(error) => {
                 let _ = tx.send(Event::Issue(id, native::classify_error(&error)));
                 continue;

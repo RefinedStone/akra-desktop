@@ -70,6 +70,10 @@ pub struct StorageVolume {
     pub root_path: String,
     pub kind: String,
     pub supported: bool,
+    /// None means that the system did not give the size. It does not mean zero.
+    pub capacity_bytes: Option<String>,
+    /// The space that this user can still write.
+    pub available_bytes: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct StorageRatio {

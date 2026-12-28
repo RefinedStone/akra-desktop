@@ -3,6 +3,8 @@
 mod evidence_tests;
 mod index;
 mod live;
+#[cfg(target_os = "macos")]
+mod macos;
 mod native;
 mod scanner;
 #[cfg(test)]
@@ -273,7 +275,10 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
                 bail!("storage_path_changed");
             }
             let observed = native::metadata(&path, &root, None)?;
-            if observed.issue.is_some()
+            // The scan does not open a private folder, but the user can see it in the file manager.
+            if observed
+                .issue
+                .is_some_and(|issue| issue.code != native::PRIVATE_FOLDER)
                 || observed.identity.is_none()
                 || observed.identity != db.identity(n)?
             {

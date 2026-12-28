@@ -2,7 +2,7 @@ import { kernelTextOf, t } from "../../shared/i18n";
 
 export const STORAGE_EXTENSION = "akra.storage-analysis";
 type ByteString = string;
-export interface StorageVolume { id: string; label: string; root_path: string; kind: string; supported: boolean; }
+export interface StorageVolume { id: string; label: string; root_path: string; kind: string; supported: boolean; capacity_bytes?: string | null; available_bytes?: string | null; }
 interface StorageIssue { code: string; message: string; count: number; }
 export interface StorageRatio { numerator_bytes: ByteString | null; denominator_bytes: ByteString | null; reason: string | null; provisional: boolean; }
 export interface StorageNode {
