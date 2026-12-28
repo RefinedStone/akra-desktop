@@ -1,5 +1,5 @@
 import { t } from "../../shared/i18n";
-import type { StorageNode, StorageRatio } from "./storageTypes";
+import { nodeName, type StorageNode, type StorageRatio } from "./storageTypes";
 export function bytes(value: string): bigint {
   if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(t("storage.sizeFormat"));
   return BigInt(value);
@@ -33,7 +33,7 @@ export interface TreemapTile { id: string | null; name: string; amount: string; 
 export function treemapTiles(parent: StorageNode, children: readonly StorageNode[]): TreemapTile[] {
   const total = bytes(parent.known_allocated_bytes);
   if (total === 0n || parent.state === "pending") return [];
-  const weighted = children.map(node => ({ id: node.id as string | null, name: node.name, amount: bytes(node.known_allocated_bytes) })).filter(node => node.amount > 0n);
+  const weighted = children.map(node => ({ id: node.id as string | null, name: nodeName(node), amount: bytes(node.known_allocated_bytes) })).filter(node => node.amount > 0n);
   const shown = weighted.reduce((sum, node) => sum + node.amount, 0n);
   if (shown > total) throw new Error(t("storage.childMismatch"));
   if (shown < total) weighted.push({ id: null, name: t("storage.remainder"), amount: total - shown });

@@ -7,7 +7,7 @@ import { setDraft, toast, useUiStore } from "../session/uiStore";
 import { clearStorageEvidence, useStorageEvidence } from "./storageEvidence";
 import { formatBytes, formatRatio } from "./storageNumbers";
 import { storageErrorText } from "./storageReasons";
-import { completenessLabels, isActiveJob, jobLabels, type SharePreview, type StorageEvidence, type StorageGrant, type StorageHotspot, type StorageNode, type StoragePage } from "./storageTypes";
+import { completenessLabels, isActiveJob, jobLabels, nodeName, sharedFieldText, type SharePreview, type StorageEvidence, type StorageGrant, type StorageHotspot, type StorageNode, type StoragePage } from "./storageTypes";
 import { sameSnapshot, useStorageExplorer } from "./useStorageExplorer";
 import { StorageTree } from "./StorageTree";
 import { StorageLiveTree } from "./StorageLiveTree";
@@ -239,13 +239,13 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       </nav>
       <div className="storage-list">{mode === "tree" ? <StorageTree model={model} focusRequest={focusRequest} /> : <div aria-label={t("storage.largeFolders")}>
         {summary?.items.map((item, index) => <button type="button" key={`${item.node.id}:${item.role}:${index}`} className="storage-summary-row" onClick={() => void selectNode(item.node)}>
-          <span>{item.node.name}{item.role === "remainder" ? ` · ${t("storage.restOfFolder")}` : ""}</span><strong>{formatBytes(item.included_bytes)}{item.provisional ? ` · ${t("storage.provisional")}` : ""}</strong><small>{item.reason}</small>
+          <span>{nodeName(item.node)}{item.role === "remainder" ? ` · ${t("storage.restOfFolder")}` : ""}</span><strong>{formatBytes(item.included_bytes)}{item.provisional ? ` · ${t("storage.provisional")}` : ""}</strong><small>{item.reason}</small>
         </button>)}
         {summary?.next_cursor && <button type="button" onClick={() => void moreSummary()}>{t("storage.summaryMore")}</button>}
       </div>}</div>
       {selected && <section key={selected.id} className="storage-details" aria-label={t("storage.selectedDetails")}>
         <div className="storage-details-head">
-          <h3>{selected.name}</h3>
+          <h3>{nodeName(selected)}</h3>
           {!aggregate && <div className="storage-actions">
             <button type="button" onClick={() => void reveal()} disabled={!enabled}>{t("storage.reveal")}</button>
             <button type="button" onClick={() => void previewShare()} disabled={!enabled || !threadId || sharing || selected.kind === "file"}>{t("storage.askAi")}</button>
@@ -268,8 +268,8 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
             : <p className="muted">{t("storage.ownerUnknown")}</p>}
         </div>}
         {!aggregate && preview && <section className="storage-share" aria-label={t("storage.sharePreview")}>
-          <h4>{t("storage.shareEvidence")}</h4><p>{t("storage.shareHint")}</p><p>{t("storage.shareScope", { name: preview.root.name })}</p>
-          <ul>{preview.shared_fields.map(field => <li key={field}>{field}</li>)}</ul>
+          <h4>{t("storage.shareEvidence")}</h4><p>{t("storage.shareHint")}</p><p>{t("storage.shareScope", { name: /[/\\:]/.test(selected.name) ? t("storage.sharedFolder") : preview.root.name })}</p>
+          <ul>{preview.shared_fields.map((field, index) => <li key={field}>{sharedFieldText(field, preview.shared_field_codes?.[index])}</li>)}</ul>
           <details><summary>{t("storage.shareAll")}</summary><pre>{JSON.stringify(preview.root, null, 2)}</pre></details>
           <p className="muted">{t("storage.shareRevokeHint")}</p>
           <button type="button" disabled={sharing} onClick={() => void createShare()}>{t("storage.shareToComposer")}</button>

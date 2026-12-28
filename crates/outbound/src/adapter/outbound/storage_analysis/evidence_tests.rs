@@ -64,6 +64,7 @@ fn storage_analysis_known_runtime_root_is_protected_without_git_discovery() {
             vec![StorageEvidence {
                 code: "active_session".into(),
                 detail: "fixture existing session".into(),
+                text: None,
                 observed_at: chrono::Utc::now().to_rfc3339(),
             }]
         }),
@@ -144,6 +145,7 @@ fn storage_analysis_windows_plain_volume_root_preserves_runtime_protection() {
             vec![StorageEvidence {
                 code: "active_session".into(),
                 detail: "existing fixture session".into(),
+                text: None,
                 observed_at: chrono::Utc::now().to_rfc3339(),
             }]
         }),

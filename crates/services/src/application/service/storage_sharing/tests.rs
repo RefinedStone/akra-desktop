@@ -438,6 +438,10 @@ fn response_budget_does_not_cut_identifiers_or_decimal_bytes() {
         value.protection.push(StorageEvidence {
             code: "git_locked".into(),
             detail: "C:/outside/private-repo".into(),
+            text: Some(StorageEvidenceText {
+                code: StorageEvidenceCode::RuntimeSlot,
+                values: vec!["C:/outside/slot".into()],
+            }),
             observed_at: "2026-11-23T00:00:00Z".into(),
         });
         nodes.push(value);

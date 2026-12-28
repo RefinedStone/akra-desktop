@@ -36,7 +36,7 @@ const protectionReasons = [
 const snapshot = () => ({ schema_version: 1, id: "scan-1", revision: snapshotRevision, volume_id: "volume-c-stable", root_node_id: "root", state: "complete", started_at: 1, finished_at: 2, files_scanned: 3 + snapshotRevision, directories_scanned: 6, issues: [] });
 const fixtureBytes = (id, amount) => id === "tiny" ? 1n : gib * BigInt(amount) - (id === "cache" || id === "cache-direct" ? 1n : 0n);
 const node = (id, amount, parent = "root", kind = "directory") => ({ snapshot_id: "scan-1", revision: snapshotRevision, id, parent_id: parent,
-  name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "직속 파일 합계", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "target 직속 파일", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
+  name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "Files in this folder", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "Files in this folder", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
   kind, allocated_bytes: fixtureBytes(id, amount).toString(), known_allocated_bytes: fixtureBytes(id, amount).toString(), logical_bytes: fixtureBytes(id, amount).toString(),
   ratio: { numerator_bytes: fixtureBytes(id, amount).toString(), denominator_bytes: parent ? fixtureBytes(parent, ({ root: 12, target: 9, assets: 2, cache: 2 })[parent] ?? 12).toString() : null, reason: parent ? null : "root", provisional: false },
   state: "complete", issues: [], protection: id === "root" ? [{ code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: id === "target" ? [{ kind: "candidate_target", evidence: "Sibling marker Cargo.toml and directory name target; this is classification, not deletion permission" }] : [],
@@ -199,7 +199,7 @@ try {
   await view.keyboard.press("ArrowLeft");
   await view.waitForFunction(() => document.querySelector('[data-node-id="target"]') === document.activeElement);
   await panel.getByLabel("선택 폴더 트리맵 표시").check();
-  await panel.getByRole("button", { name: "target 직속 파일, 9.0 GiB, 표에서 선택", exact: true }).waitFor();
+  await panel.getByRole("button", { name: "직속 파일, 9.0 GiB, 표에서 선택", exact: true }).waitFor();
   assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /huge-cache/ }).count(), 0, "revealed file detail is not counted again in the treemap");
   await panel.locator('[data-node-id="root"]').click();
   await panel.getByLabel("선택 폴더 트리맵 표시").check();

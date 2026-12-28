@@ -328,7 +328,7 @@ impl StorageIndex {
                         "direct_files"
                     };
                     self.conn.execute("INSERT INTO nodes(parent,name,path,kind,logical,known,unknown) SELECT ?1,?2,path,?3,?4,?5,?6 FROM nodes WHERE id=?1",
-                        params![id,if shared{"공유 파일"}else{"직속 파일"},kind,padded(own_logical),padded(own),missing])?;
+                        params![id,if shared{"Files with more than one path"}else{"Files in this folder"},kind,padded(own_logical),padded(own),missing])?;
                 }
                 known = add_bytes(known, own)?;
                 logical = add_bytes(logical, own_logical)?;

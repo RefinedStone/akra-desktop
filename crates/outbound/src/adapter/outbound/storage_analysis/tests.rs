@@ -676,6 +676,7 @@ fn storage_analysis_git_observation_preserves_index_and_protection_reasons() {
             vec![StorageEvidence {
                 code: "active_slot".into(),
                 detail: "fixture running slot".into(),
+                text: None,
                 observed_at: "fixture".into(),
             }]
         }),
