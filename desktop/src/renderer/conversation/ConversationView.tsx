@@ -50,7 +50,7 @@ import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
 import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
-import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
+import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, type GeneratedImageItem, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
 const BOTTOM_THRESHOLD_PX = 64;
@@ -320,7 +320,7 @@ function sameBlock(previous: BlockProps, next: BlockProps): boolean {
     return b.type === "activity" && previous.turnStatus === next.turnStatus && a.steps.length === b.steps.length && a.steps.every((step, index) => step === b.steps[index]);
   }
   if (a.type === "pictures") {
-    return b.type === "pictures" && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
+    return b.type === "pictures" && a.gathered === b.gathered && previous.turnStatus === next.turnStatus && a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]);
   }
   if (a.type === "other" || a.type === "ask" || a.type === "asked" || a.type === "view") {
     return b.type === a.type && a.item === (b as typeof a).item;
@@ -447,11 +447,32 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
     case "view":
       return <AgentViewCard item={block.item} />;
     case "pictures":
-      return <div className="turn-pictures" data-testid="item-pictures">{block.items.map((item) => <GeneratedImage key={item.id} item={item} turnStatus={turnStatus} />)}</div>;
+      return <Pictures items={block.items} turnStatus={turnStatus} most={block.gathered ? GATHERED_PICTURES : Infinity} />;
     case "other":
       return <ItemView item={block.item} />;
   }
 }, sameBlock);
+
+const GATHERED_PICTURES = 24;
+
+/** 모델이 만든 그림들이다. `most` 보다 많으면 마지막 것들만 먼저 보인다. */
+function Pictures({ items, turnStatus, most }: { items: readonly GeneratedImageItem[]; turnStatus: TurnStatus; most: number }) {
+  const [all, setAll] = useState(false);
+  const earlier = all ? 0 : Math.max(0, items.length - most);
+  const box = useRef<HTMLDivElement>(null);
+  // 보던 그림은 제자리에 있고 앞의 그림이 위로 붙는다.
+  const showAll = () => {
+    const first = box.current!.firstElementChild!, top = first.getBoundingClientRect().top;
+    flushSync(() => setAll(true));
+    first.closest(".conversation")!.scrollTop += first.getBoundingClientRect().top - top;
+  };
+  return (
+    <>
+      {earlier > 0 && <button type="button" className="subtle-button" onClick={showAll} data-testid="pictures-earlier">{t("conversation.earlierPictures", { count: earlier })}</button>}
+      <div ref={box} className="turn-pictures" data-testid="item-pictures">{items.slice(earlier).map((item) => <GeneratedImage key={item.id} item={item} turnStatus={turnStatus} />)}</div>
+    </>
+  );
+}
 
 /** 맨 아래를 보고 있는지이다. */
 const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
@@ -594,8 +615,14 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
   }, [turn, onEditQuestion]);
-  const blocks = useMemo(() => groupWork(turnBlocks(turn.items)), [turn.items]);
   const fold = foldsWork(turn);
+  const detailed = useSettings((state) => state.conversationDetail === "detailed");
+  // 위의 글을 읽는 중에 턴이 끝나면 그림의 자리를 그대로 둔다.
+  const followBottom = useContext(FollowBottomContext);
+  const [folded, setFolded] = useState({ fold, gather: fold });
+  if (folded.fold !== fold) setFolded({ fold, gather: fold && followBottom.current });
+  const gather = folded.gather && !detailed;
+  const blocks = useMemo(() => groupWork(turnBlocks(turn.items), gather), [turn.items, gather]);
   const last = blocks.at(-1);
   const current = turn.status !== "inProgress" ? undefined : last?.type === "work" ? last.blocks.at(-1) : last;
   const draw = (block: TurnBlock) => <Block key={block.id} block={block} turnStatus={turn.status} current={block === current} />;

@@ -37,7 +37,7 @@ export type TurnBlock =
   /** 모델이 그린 올바른 view 이다 (`ui_present`). 틀린 view 는 보통의 단계 줄로 남는다. */
   | { type: "view"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** 이어서 만든 그림이다. 한 줄에 나란히 그린다. */
-  | { type: "pictures"; id: string; items: GeneratedImageItem[] }
+  | { type: "pictures"; id: string; items: GeneratedImageItem[]; gathered?: true }
   /** 따로 모양을 정하지 않은 아이템이다. `ItemView` 가 그린다. */
   | { type: "other"; id: string; item: ThreadItem };
 
@@ -223,14 +223,22 @@ function isWork(block: TurnBlock): boolean {
     || (block.type === "other" && block.item.type === "contextCompaction");
 }
 
-/** 이어진 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 진행 중에도 같게 묶는다: 끝날 때 묶으면 펼친 출력이 다시 만들어지며 접힌다. */
-export function groupWork(blocks: readonly TurnBlock[]): (TurnBlock | WorkBlock)[] {
+/**
+ * 이어진 과정을 묶는다. 사람의 글, 답, 물음과 그림은 묶지 않는다. 진행 중에도 같게 묶는다: 끝날 때 묶으면 펼친 출력이 다시 만들어지며 접힌다.
+ * `gather` 이면 과정 사이에 흩어진 그림을 과정 뒤에 모은다. 한 장씩 만드는 턴에서 접은 과정과 그림이 번갈아 되풀이되지 않는다.
+ */
+export function groupWork(blocks: readonly TurnBlock[], gather = false): (TurnBlock | WorkBlock)[] {
   const shown: (TurnBlock | WorkBlock)[] = [];
   for (const block of blocks) {
     const last = shown.at(-1);
-    if (!isWork(block)) shown.push(block);
-    else if (last?.type === "work") last.blocks.push(block);
-    else shown.push({ type: "work", id: `work:${block.id}`, blocks: [block] });
+    const pictures = gather && last?.type === "pictures" ? last : undefined;
+    const work = pictures ? shown.at(-2) : last;
+    if (gather && block.type === "pictures") {
+      if (pictures) pictures.items.push(...block.items);
+      else shown.push({ ...block, items: [...block.items], gathered: true });
+    } else if (!isWork(block)) shown.push(block);
+    else if (work?.type === "work") work.blocks.push(block);
+    else shown.splice(shown.length - (pictures ? 1 : 0), 0, { type: "work", id: `work:${block.id}`, blocks: [block] });
   }
   return shown;
 }

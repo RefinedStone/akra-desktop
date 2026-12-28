@@ -399,6 +399,7 @@ export const conversation = {
   "conversation.searchedPartShort": "변경이 커서 일부에서만 찾았습니다",
   "conversation.removedLine": "지운 줄",
   "conversation.addedLine": "더한 줄",
+  "conversation.earlierPictures": "앞의 그림 {count}장 보기",
   "conversation.madePicture": "만든 그림",
   "conversation.madePictureMissing": "그림을 만들었지만 기록에 그림이 없습니다.",
   "conversation.madePictureLimit": "사용량 한도 때문에 그림을 만들지 못했습니다.",

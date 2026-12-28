@@ -402,6 +402,7 @@ export const conversation = {
   "conversation.searchedPartShort": "The changes are large, so only a part was searched",
   "conversation.removedLine": "Deleted line",
   "conversation.addedLine": "Added line",
+  "conversation.earlierPictures": "Show earlier images ({count})",
   "conversation.madePicture": "Generated picture",
   "conversation.madePictureMissing": "The picture was generated, but it is not in the history.",
   "conversation.madePictureLimit": "Could not generate the picture because of the usage limit.",

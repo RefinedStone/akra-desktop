@@ -1374,6 +1374,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`thread/items/list` with `deferImages`, `desktop/src/renderer/session/turnPages.ts`), keeps the place of each image, and reads an image
   (`thread/images/read`) when it comes near the view. An image far from the view is released. The images that the user sent are
   read with the conversation. When the installed Codex or an old conversation has no item pages, Desktop reads the full turns. An image that the model looked at is one step of the activity, "그림 N개 봄", and opens there.
+  In a finished turn with folded work, the generated images come together between the work and the answer. The last 24 show
+  first, and "앞의 그림 N장 보기" shows the rest above them. A running turn, the detail level "자세히", and a turn that ended while the person read above keep each image where it was made.
   "그림 보기" next to the line of the work shows all pictures of that work in one place, 24 at a time: files that the model looked
   at (each file once, with its content of now), pictures in tool results, and pages of the browser tool. Files that no longer
   exist are only counted, and a file that cannot be read stays as a link. In the large view, the arrow keys go through the pictures of the same turn or of the same opened list.

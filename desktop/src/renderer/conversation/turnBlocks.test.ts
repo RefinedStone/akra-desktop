@@ -48,6 +48,16 @@ describe("groupWork", () => {
     expect(pictures.items).toHaveLength(2);
   });
 
+  it("gathers the pictures that a finished turn made one by one, but not across an answer", () => {
+    const make = (id: string) => ({ type: "imageGeneration", id }) as unknown as ThreadItem;
+    const blocks = turnBlocks([run("r1"), make("m1"), run("r2"), say("c", "commentary"), make("m2"), make("m3"), run("r3"), say("answer", "final_answer"), make("m4")]);
+    const kinds = (gather: boolean) => groupWork(blocks, gather).map((block) => (block.type === "work" ? block.blocks.length : block.type === "pictures" ? block.items.map((item) => item.id).join() : block.type));
+    expect(kinds(false)).toEqual([1, "m1", 2, "m2,m3", 1, "agent", "m4"]);
+    expect(kinds(true)).toEqual([4, "m1,m2,m3", "agent", "m4"]);
+    expect(groupWork(turnBlocks([make("m1"), run("r1"), make("m2")]), true).map((block) => block.id), "the work comes first").toEqual(["work:r1", "m1"]);
+    expect(kinds(false), "the blocks of the turn do not change").toEqual([1, "m1", 2, "m2,m3", 1, "agent", "m4"]);
+  });
+
   it("does not split the work at a wait, a sub-agent, or the end of a browser task", () => {
     const steps = [run("r1"), { type: "sleep", id: "s", durationMs: 45_000 }, { type: "subAgentActivity", id: "g", kind: "completed", agentPath: "/root/explorer", agentThreadId: "t" },
       { type: "functionCallOutput", id: "f", name: "lookup", namespace: "docs", output: "found" }, run("r2")] as unknown as ThreadItem[];
