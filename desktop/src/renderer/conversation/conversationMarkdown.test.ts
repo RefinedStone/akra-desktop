@@ -17,6 +17,7 @@ describe("conversationMarkdown", () => {
 
   it("답이 없는 턴은 일하는 동안 쓴 글을 남기고, 말이 없는 턴은 뺀다", () => {
     expect(conversationMarkdown(null, [{ items: [said("w", "살펴봅니다", "commentary"), run] }, { items: [run] }])).toBe("**답**\n\n살펴봅니다\n");
+    expect(conversationMarkdown(null, [{ items: [said("w", "살펴봅니다", "commentary"), { type: "plan", id: "p", text: "" }] }])).toBe("**답**\n\n살펴봅니다\n");
   });
 
   it("그림만 보낸 질문은 그 이름을 쓴다", () => {

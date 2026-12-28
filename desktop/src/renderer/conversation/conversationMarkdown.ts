@@ -11,8 +11,8 @@ function question(block: Extract<TurnBlock, { type: "user" }>): string {
 
 function turnMarkdown({ items }: Pick<Turn, "items">): string {
   const blocks = turnBlocks(items);
-  // 답이 없는 턴은 일하는 동안 쓴 글이라도 남긴다 (`answerText` 와 같다).
-  const answered = blocks.some((block) => block.type === "agent" && !block.commentary);
+  // 답이 없는 턴은 일하는 동안 쓴 글이라도 남긴다. 멈춘 턴의 빈 계획은 답이 아니다 (`answerText` 와 같다).
+  const answered = blocks.some((block) => block.type === "agent" && !block.commentary && block.text.trim());
   const parts: string[] = [];
   let speaker = "";
   const say = (who: string, text: string) => {
