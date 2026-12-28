@@ -2019,6 +2019,22 @@ a {
   padding: 0 var(--space-5) var(--space-4);
 }
 
+/* 입력창 위에 여러 줄이 쌓여도 대화가 조금은 보인다. 그만큼 승인 카드가 줄어든다. */
+.main-view > .conversation-wrap {
+  min-height: calc(120px / var(--area-zoom, 1));
+}
+
+.main-view > .composer-area {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.main-view > .composer-area > .column {
+  min-height: 0;
+}
+
 .composer-area .column {
   display: grid;
   /* 줄이지 못하는 내용이 있어도 입력창과 보내기 단추는 창 안에 남는다. */
