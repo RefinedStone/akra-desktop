@@ -196,7 +196,13 @@ try {
   // 다른 창이 바로 다음 분석을 시작했다.
   earlier = [{ ...job, state: "completed", cleanup: "pending", result: { id: "done", volume_id: "stable-volume" } }];
   end({ id: "running-job-next", state: "running", created_at_ms: 3 });
-  await toast.filter({ hasText: "저장 공간 분석이 끝났습니다." }).waitFor();
+  // 그 분석의 진행은 쉬지 않고 온다. 앞 분석의 끝은 그래도 알린다.
+  const told = toast.filter({ hasText: "저장 공간 분석이 끝났습니다." });
+  for (let step = 0; step < 100 && await told.count() === 0; step++) {
+    end({ progress: { files_scanned: step } });
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(await told.count(), 1, "progress of the next analysis does not hold back the end of the last one");
   // 정리하지 못한 색인은 확장을 오류로 만든다. 패널은 열 수 없으므로 확장 설정으로 간다.
   job = { ...job, id: "running-job-uncleaned", state: "running", created_at_ms: 4, result: null };
   lifecycle = "error"; revision++;
