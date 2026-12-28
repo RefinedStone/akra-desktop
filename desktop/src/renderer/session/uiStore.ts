@@ -11,7 +11,7 @@ import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
 import type { ZoomFactors } from "../../shared/zoom";
-import { DOTS_CLOUD_HOST, isRemoteHostId } from "../../shared/bridge";
+import { CLAUDE_HOST, DOTS_CLOUD_HOST, isRemoteHostId } from "../../shared/bridge";
 export { DOTS_CLOUD_HOST } from "../../shared/bridge";
 
 export type View = "home" | "thread" | "fleet" | "remote";
@@ -22,6 +22,7 @@ export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics" | "ne
 
 /** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
 export const MOD_KEY = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+export const ON_WINDOWS = navigator.userAgent.includes("Windows");
 /** 입력창에서 추론 수준을 한 단계 낮추고 높이는 키이다. Codex CLI 와 같다. */
 export const EFFORT_KEYS = navigator.userAgent.includes("Mac") ? "⌥, · ⌥." : "Alt+, · Alt+.";
 
@@ -141,10 +142,13 @@ export function setRemoteHostWrites(host: string, allow: boolean): void {
   set({ remoteWriteHosts: next });
 }
 
-/** 세션과 사이드바가 다루는 원격 호스트이다. Dots 를 켰으면 Gateway 의 모든 원격 호스트, 아니면 쓰기를 허용한 것만이다. */
+/**
+ * 세션과 사이드바가 다루는 원격 호스트이다. Dots 를 켰으면 Gateway 의 모든 원격 호스트, 아니면 쓰기를 허용한 것만이다.
+ * 이 PC 의 Claude Code 대화는 Dots 와 관계가 없으므로 따로 켰을 때만 넣는다.
+ */
 export function shownRemoteHosts(remoteAgents: boolean, writeHosts: readonly string[], remoteHostKey: string): string[] {
   const hosts = remoteHostKey ? [...new Set(remoteHostKey.split(","))] : [];
-  return remoteAgents ? hosts : hosts.filter((host) => writeHosts.includes(host));
+  return hosts.filter((host) => (remoteAgents && host !== CLAUDE_HOST) || writeHosts.includes(host));
 }
 
 /** 계정 목록은 실행 호스트 수와 무관하게 cloud에서만 소비한다. */

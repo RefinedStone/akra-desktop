@@ -73,7 +73,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -182,7 +182,6 @@ async function claudeFolder(): Promise<string | null> {
   return shown ?? openThreadCwd(useDesktopStore.getState()) ?? homeCwd ?? await window.akra.chooseFolder();
 }
 
-const ON_WINDOWS = navigator.userAgent.includes("Windows");
 
 /** Claude Code 가 셸에서 떠서 세션을 열었다고 적을 때까지이다. 두 번 누르면 한 세션을 두 번 연다. */
 const CLAUDE_START_MS = 3000;

@@ -15,6 +15,7 @@ import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { ArchivedThreads } from "./ArchivedThreads";
+import { ClaudeOffer } from "./ClaudeOffer";
 import { CHOOSE_KEYS, useThreadChoice } from "./threadChoice";
 import { type ThreadActions, ThreadMenu, ThreadRenameInput } from "./ThreadMenu";
 import { ATTENTION_GROUPS, attentionThreads, type AttentionThread } from "./threadAttention";
@@ -777,6 +778,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
         {/* 원격 구역은 맨 위에 둔다. 로컬 스레드가 많으면 아래에 둔 구역은 스크롤해야 보여서 없는 것처럼 보인다. */}
         {accountHost && <DotsSection key={`dots:${accountHost}`} host={accountHost} onOpenThread={onOpenRemoteThread} />}
         {accountHost && <ChatsSection key={`chats:${accountHost}`} host={accountHost} onReload={onReloadChats} />}
+        <ClaudeOffer />
         {sectionHosts.map((host) => <RemoteSection key={host} host={host} claudeList={host === CLAUDE_HOST ? { rows: claudeRows, pins: claudePins, parents, mixed } : undefined} onOpenThread={onOpenRemoteThread}
           onStartThread={writeHosts.includes(host) ? onStartRemoteThread : undefined} onLoadToolHosts={onLoadToolHosts} onReload={onReloadRemoteThreads} onReadSessionId={onReadSessionId} />)}
         {(mixed ? both : folders).length === 0 && <p className="empty-row">아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.</p>}

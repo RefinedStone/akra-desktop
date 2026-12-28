@@ -8,7 +8,7 @@ import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWork
 // 다른 Codex 프로세스가 그 스레드의 쓰기 잠금을 가지고 있으면 resume 이 거절된다. 그때는 thread/read 로 읽기만 한다.
 // 입력(새 턴, steer, 중단, 새 스레드)과 승인 요청 응답도 여기서 보낸다 (P3 §6.2, §6.4). 턴을 만드는 요청은
 // 사용자가 보낸 메시지에서만 나간다.
-import { DOTS_CLOUD_HOST, type AkraBridge, type RemoteHostBridge } from "../../shared/bridge";
+import { CLAUDE_HOST, DOTS_CLOUD_HOST, type AkraBridge, type RemoteHostBridge } from "../../shared/bridge";
 import { AGENT_MCP_SERVER, TOOL_BUNDLES, type BrowserAgentBridge, type BrowserRegistration, type ToolBundle, type UiRegistrationClaim } from "../../shared/browserAgent";
 import type { ListMcpServerStatusResponse } from "../../shared/protocol/generated/v2/ListMcpServerStatusResponse";
 import type { ListMcpServerStatusParams } from "../../shared/protocol/generated/v2/ListMcpServerStatusParams";
@@ -283,8 +283,7 @@ const LIMITED_WRITE_METHODS: ReadonlySet<string> = new Set(["thread/start", "tur
 
 /** ChatGPT PoC shim 의 host id 이다 (Gateway `CHATGPT_SHIM_HOST_ID`). 이 host 만 도구 승인 카드에 답한다 (C3). */
 export const CHATGPT_POC_HOST = "chatgpt-poc";
-/** Claude Code host 의 id 이다 (plan 17 R7, Gateway `CLAUDE_HOST_ID`). 이 PC 의 작업 폴더에서 실행하므로 `cwd` 를 보낸다. */
-export const CLAUDE_HOST = "claude";
+export { CLAUDE_HOST };
 /** Claude host 가 끝난 턴 뒤에 보내는 다음 입력 제안이다 (#3392). 이름은 host 의 `suggest_prompt` 와 같아야 한다. */
 const CLAUDE_PROMPT_SUGGESTION = "akra/claude/promptSuggestion";
 /** shim 이 ChatGPT 도구 승인 카드를 보내는 서버 요청이다. 수락은 "Allow once", 거절과 취소는 "Deny" 이다. */

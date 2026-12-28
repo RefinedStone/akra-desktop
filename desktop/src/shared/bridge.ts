@@ -569,6 +569,8 @@ export interface GitCommitDiff {
   truncated: boolean;
 }
 
+/** Claude Code host 의 id 이다 (plan 17 R7, Gateway `CLAUDE_HOST_ID`). 이 PC 의 작업 폴더에서 실행하므로 `cwd` 를 보낸다. */
+export const CLAUDE_HOST = "claude";
 /** Gateway의 계정 단위 Dots 및 ChatGPT 기록을 소비하는 클라우드 호스트이다. */
 export const DOTS_CLOUD_HOST = "cloud";
 
