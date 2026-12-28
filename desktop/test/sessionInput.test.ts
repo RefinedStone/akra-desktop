@@ -2104,7 +2104,7 @@ describe("forking a conversation (#2625)", () => {
     expect(h.state.folders?.flatMap((folder) => folder.threads).find((item) => item.id === "child")?.forkedFromId).toBe("locked");
     // The source gets only reads; the fork is already subscribed, so it gets no resume.
     expect(sentFor(h.sent, "locked")).toEqual(["thread/read", "thread/turns/list", "thread/fork"]);
-    expect(sentFor(h.sent, "child")).toEqual(["thread/turns/list"]);
+    expect(sentFor(h.sent, "child")).toEqual(["thread/turns/list", "thread/goal/get"]);
 
     // A duplicate thread/started notification does not add the fork twice.
     h.receive({ jsonrpc: "2.0", method: "thread/started", params: { thread: thread("child", { forkedFromId: "locked" }) } });

@@ -1927,10 +1927,25 @@ a {
   white-space: nowrap;
 }
 
-.running-commands code {
+.running-commands code,
+.codex-goal-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.codex-goal-text {
+  color: var(--text-3);
+}
+
+.pop-panel .leftover-actions {
+  padding: 0 var(--space-1);
+}
+
+.codex-goal-objective {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
 }
 
 .running-commands ul {

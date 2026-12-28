@@ -113,6 +113,7 @@ import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
+import { CodexGoalLine } from "./conversation/CodexGoalLine";
 import { type LeftoverActions, LeftoverCard } from "./conversation/LeftoverCard";
 import { RunningCommandsLine } from "./conversation/RunningCommands";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
@@ -1236,7 +1237,7 @@ export function App() {
   const stopCommand = useCallback(async (threadId: string, processId: string) => session.current?.stopCommand(threadId, processId), []);
   const leftoverActions = useMemo<LeftoverActions>(() => ({
     clearQueued: async (ids) => session.current?.clearLeftoverQueue(ids),
-    pauseGoal: async () => session.current?.pauseLeftoverGoal(),
+    pauseGoal: async () => { const threadId = useDesktopStore.getState().openThreadId; if (threadId) await session.current?.changeCodexGoal(threadId, "paused"); },
     start: async () => session.current?.hold(true),
   }), []);
   const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
@@ -1801,6 +1802,7 @@ export function App() {
                   editor={writerElsewhere && writerCard}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
+                  <CodexGoalLine change={async (threadId, status) => session.current?.changeCodexGoal(threadId, status)} />
                   <RunningCommandsLine read={runningCommands} stop={stopCommand} />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
