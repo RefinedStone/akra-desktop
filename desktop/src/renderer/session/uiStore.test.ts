@@ -434,6 +434,12 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.shownRemoteHosts(true, [], "cloud,chatgpt-poc")).toEqual(["cloud", "chatgpt-poc"]);
   });
 
+  it("shows the Claude Code of this computer only after its own switch", () => {
+    expect(ui.shownRemoteHosts(true, [], "cloud,claude")).toEqual(["cloud"]);
+    expect(ui.shownRemoteHosts(true, ["claude"], "cloud,claude")).toEqual(["cloud", "claude"]);
+    expect(ui.shownRemoteHosts(false, ["claude"], "cloud,claude")).toEqual(["claude"]);
+  });
+
   it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {
     ui.setRemoteHostWrites("chatgpt-poc", true);
     ui.setRemoteHostWrites(ui.DOTS_CLOUD_HOST, true);

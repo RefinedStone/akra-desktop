@@ -138,6 +138,20 @@ try {
   await allow.waitFor({ timeout: 10_000 });
   check("the permission is off by default and names Claude Code",
     !(await allow.isChecked()) && (await page.getByTestId("settings").innerText()).includes("Claude Code 대화"));
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  // 처음 켤 때는 사이드바의 한 줄에서 켠다. 무엇이 달라지는지 먼저 말한다.
+  const offer = page.getByTestId("claude-offer"), confirm = page.getByTestId("confirm");
+  await page.getByTestId("claude-offer-open").click();
+  check("the offer says what turning on does", (await confirm.innerText()).includes("터미널에서 한 Claude Code 대화"));
+  await confirm.getByRole("button", { name: "취소" }).click();
+  check("a refused offer changes nothing", (await offer.count()) === 1 && (await page.getByTestId("remote-host").count()) === 0);
+  await page.getByTestId("claude-offer-open").click();
+  await confirm.getByRole("button", { name: "켜기" }).click();
+  await page.getByTestId("remote-host").waitFor();
+  await page.getByTestId("settings-open").click();
+  await allow.uncheck();
+  await page.getByTestId("remote-host").waitFor({ state: "detached" });
+  check("a user who turned it off is not asked again", (await offer.count()) === 0);
   await allow.check();
   await page.getByTestId("settings").getByTitle("닫기").click();
 

@@ -11,6 +11,7 @@ import { extensionPanels, panelForExtension } from "../extensions/registry";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { updateSettings, useSettings } from "../session/settingsStore";
 import { matchesSetting } from "../session/settingsView";
+import { CLAUDE_HINT } from "../sidebar/ClaudeOffer";
 import { DOTS_CLOUD_HOST, MOD_KEY, openPanel, type SettingsGroupId, setRemoteHostWrites, setTheme, type ThemeChoice, useUiStore } from "../session/uiStore";
 import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
@@ -450,8 +451,8 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
     entries.push({ id: `remote-write-${host}`, group: "connect",
       label: host === "chatgpt-poc" ? "ChatGPT 대화와 목표" : host === CLAUDE_HOST ? "Claude Code 대화" : `${host} 쓰기 허용`,
       ...(host === CLAUDE_HOST ? {
-        hint: "claude CLI 로 대화합니다. 그 계정의 사용량을 쓰고, 파일은 묻지 않고 고칩니다.",
-        detail: "이 PC 에 로그인한 claude CLI 를 씁니다. 명령은 작업 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. 밖에서 실행하기 전에는 묻습니다.",
+        hint: CLAUDE_HINT,
+        detail: "터미널에서 한 대화도 사이드바에 보입니다. 이 PC 에 로그인한 claude CLI 를 씁니다. 명령은 작업 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. 밖에서 실행하기 전에는 묻습니다.",
       } : host === "chatgpt-poc" ? {
         hint: "대화와 목표를 보냅니다. 도구는 Akra 의 승인과 sandbox 없이 실행됩니다.",
         detail: "chatgpt-poc 호스트의 쓰기 허용입니다. 대화 전송·중단과 목표 실행을 허용합니다. GitHub 이슈 발행은 미리보기 후 별도로 확인합니다.",

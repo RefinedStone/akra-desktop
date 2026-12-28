@@ -832,9 +832,13 @@ Claude Code 2.1.259 or later; the npm `claude.cmd` shim on Windows is not suppor
 
 Desktop can hold a conversation with the same `claude` CLI on this computer. Codex conversations do not change.
 
-- Off by default. The Gateway adds the host `claude` (`/host/claude`) at startup when `AKRA_CLAUDE_HOST` is
-  `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` exists. The user then turns on "Claude Code 대화 허용" in the
-  Desktop settings. The sidebar shows the section "Claude Code".
+- Off by default. On a computer with Claude Code conversations (the folder `projects` in its configuration folder), the
+  sidebar shows one line, "Claude Code 대화도 보기". It says what changes and turns the section "Claude Code" on. The line
+  does not come back after the user closes it or has turned the section on once; the switch "Claude Code 대화" in the
+  Desktop settings stays. Desktop does not connect to the host before that, and nothing reads the conversations. The
+  Dots switch does not show the section.
+- The Gateway decides at startup if it adds the host `claude` (`/host/claude`). `AKRA_CLAUDE_HOST` = `0`/`false` leaves it
+  out. `1`/`true` or the file `$AKRA_HOME/claude-host/enabled` adds it also without conversations.
 - A new conversation runs in the folder of the screen that is open; Desktop asks for a folder when there is none. The
   folder does not change later. The line above the conversation shows it, and its permission button tells what Claude
   may do without a question.

@@ -1,6 +1,9 @@
-//! Desktop 의 Claude host 를 등록한다 (plan 17 R7 C3). 기본은 꺼짐이다. Gateway 가 시작할 때 한 번 읽는다:
-//! 환경 변수 `AKRA_CLAUDE_HOST` 가 `1`/`true` 이거나, 플래그 파일 `$AKRA_HOME/claude-host/enabled` 가 있다.
-//! 다음 입력 제안(#3392)도 같은 방법으로 따로 켠다: `AKRA_CLAUDE_PROMPT_SUGGESTIONS`, `prompt-suggestions`.
+//! Desktop 의 Claude host 를 등록한다 (plan 17 R7 C3). 이 PC 에 Claude Code 의 대화 기록이 있으면 등록한다. Desktop 은
+//! 사용자가 켜기 전에는 이 host 에 접속하지 않는다. 그 전에는 기록을 읽지 않는다. Gateway 가 시작할 때 한 번 정한다:
+//! 환경 변수 `AKRA_CLAUDE_HOST` 가 `0`/`false` 이면 등록하지 않고, `1`/`true` 이거나 플래그 파일
+//! `$AKRA_HOME/claude-host/enabled` 가 있으면 기록이 없어도 등록한다.
+//! 다음 입력 제안(#3392)은 기본이 꺼짐이고 따로 켠다: `AKRA_CLAUDE_PROMPT_SUGGESTIONS`, `prompt-suggestions`.
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,20 +22,36 @@ pub(crate) fn build_host() -> Option<(String, Arc<dyn GatewayUpstreamPort>)> {
         .ok()?
         .join("claude-host");
     let enabled = |env: &str, file: &str| {
-        std::env::var_os(env).is_some_and(|value| value == "1" || value == "true")
-            || directory.join(file).exists()
+        chosen(std::env::var_os(env).as_deref()).unwrap_or(false) || directory.join(file).exists()
     };
-    if !enabled(ENABLE_ENV, "enabled") {
+    let config = claude_config_dir();
+    if chosen(std::env::var_os(ENABLE_ENV).as_deref()) == Some(false)
+        || !(enabled(ENABLE_ENV, "enabled") || has_conversations(&config))
+    {
         return None;
     }
     let suggestions = enabled(SUGGESTIONS_ENV, "prompt-suggestions");
-    match ClaudeGatewayUpstream::open(&directory, claude_config_dir(), suggestions) {
+    match ClaudeGatewayUpstream::open(&directory, config, suggestions) {
         Ok(host) => Some((CLAUDE_HOST_ID.to_string(), Arc::new(host))),
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "claude host is not available");
             None
         }
     }
+}
+
+/// 켜거나 끄는 값이 아니면 정하지 않은 것이다.
+fn chosen(value: Option<&OsStr>) -> Option<bool> {
+    match value?.to_str()? {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// 폴더를 모르면 빈 경로이다. 그때 지금 폴더의 `projects` 를 보지 않는다.
+fn has_conversations(claude_config_dir: &Path) -> bool {
+    claude_config_dir.is_absolute() && claude_config_dir.join("projects").is_dir()
 }
 
 /// Claude Code 가 hook 으로 실행한 이 프로그램이 사용자의 답을 stdout 으로 준다.
@@ -48,4 +67,25 @@ fn claude_config_dir() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os(home)?).join(".claude")))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_is_offered_where_claude_code_was_used() {
+        let config = crate::test_utils::platform_safe_temp_dir()
+            .join(format!("akra-claude-offer-{}", std::process::id()));
+        assert!(!has_conversations(&config));
+        std::fs::create_dir_all(config.join("projects")).unwrap();
+        assert!(has_conversations(&config));
+        std::fs::remove_dir_all(&config).unwrap();
+        assert!(!has_conversations(Path::new("")));
+        let chosen = |value: &str| super::chosen(Some(OsStr::new(value)));
+        assert_eq!(
+            [chosen("true"), chosen("0"), chosen("")],
+            [Some(true), Some(false), None]
+        );
+    }
 }
