@@ -1873,12 +1873,12 @@ export function App() {
                   onOpenThread={openThread}
                 />
               )}
-              {panel === "kernel" && <KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => session.current?.refreshKernel()}
+              {panel === "kernel" && <Slot name="kernel-panel"><KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => session.current?.refreshKernel()}
                 runReview={async (confirm) => session.current?.reviewKernelEvidence(confirm)}
                 onSetParallelEnabled={async (enabled) => session.current?.setParallelEnabled(enabled)} onOpenThread={openThread}
                 onEditTasks={(taskId) => openTaskEditor(undefined, taskId)}
                 onRequestVerification={async (target) => session.current?.requestTaskVerification(target)}
-                onWaiveCriterion={async (target, reason) => session.current?.waiveTaskCriterion(target, reason) ?? "rejected"} />}
+                onWaiveCriterion={async (target, reason) => session.current?.waiveTaskCriterion(target, reason) ?? "rejected"} /></Slot>}
               {panel === "issues" && (
                 <Slot name="issue-panel"><IssuePanel
                   key={kernelWorkspace}
