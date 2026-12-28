@@ -12,7 +12,8 @@
 | 대상 선택 | `volumes`가 반환한 안정적인 `volume_id`를 선택합니다. 임의 파일 경로를 분석 입력으로 받지 않습니다. Windows에서는 fixed/removable 로컬 볼륨이, macOS에서는 시작 볼륨(`/`)과 Finder에 보이는 쓸 수 있는 로컬 볼륨이 대상입니다. 그 밖의 OS에서는 목록이 빕니다. 볼륨마다 크기(`capacity_bytes`)와 남은 공간(`available_bytes`)을 줍니다. 읽지 못하면 `null`이며 0이 아닙니다. |
 | 명시적 실행 | `scan`이 작업을 접수합니다. 같은 볼륨·정규화된 옵션의 진행 중 요청은 같은 작업을 공유합니다. |
 | 재시도와 재분석 | 같은 `idempotency_key`의 재시도와 진행 중 조건 중복을 구분합니다. 완료 후 새 키로 요청한 재분석은 새로운 작업·스냅숏 ID를 만듭니다. |
-| 패널의 모양 | 위에 폴더 트리나 큰 폴더 요약을, 아래에 고른 폴더의 상세를 둡니다. 둘은 따로 스크롤합니다. 상세의 맨 위에 할 일(탐색기에서 보기, AI에 묻기)과 `protection`이 있습니다. `protection`은 한 줄로 접고, 이유를 "지우기 전에 확인할 점", "확인하지 못한 점", "관측한 사실"로 나눕니다. 분류는 `desktop/src/renderer/storage/storageReasons.ts`에 있습니다. 분석기에 새 이유를 더하면 그 파일에도 적습니다 (`storageReasons.test.ts`). |
+| 패널의 모양 | 맨 위에 디스크의 크기·남은 공간·분석한 때가 있습니다. "비울 만한 것"은 다시 만들 수 있어 보이는 폴더, Git worktree, 그 밖의 큰 폴더를 디스크 전체에서 크기 순으로 모읍니다. 폴더를 누르면 전체 경로, 할 일(탐색기나 Finder에서 보기, 대화에서 묻기), 이 폴더가 든 저장소의 `protection`이 나옵니다. "모든 폴더"는 한 층씩 내려가고, 파일 찾기와 트리맵이 그 안에 있습니다. `protection`은 "지우기 전에 확인할 점", "확인하지 못한 점", "관측한 사실"로 나눕니다. 저장소 안의 폴더에서는 지금 쓰는 중이라는 관측만 앞세웁니다. 분류는 `desktop/src/renderer/storage/storageReasons.ts`에 있습니다. 분석기에 새 이유를 더하면 그 파일에도 적습니다 (`storageReasons.test.ts`). |
+| 비우는 명령 | `target`에는 `cargo clean`, worktree에는 `git worktree remove`를 글로 보이고 복사만 합니다. Akra는 실행하지 않습니다. 경로에 셸이 바꿀 수 있는 글자(`"`, `$`, 백틱 등)가 있거나 공식 명령을 모르는 종류이면 명령을 보이지 않습니다 (`storagePaths.ts`). |
 | 창 닫기 | 패널 또는 클라이언트 연결을 닫아도 살아 있는 호스트의 작업은 계속됩니다. 다시 연결하면 `jobs`/`job`으로 상태를 읽습니다. |
 | 비활성화 | 신규 기능 호출을 막고 진행 중 작업의 취소를 요청합니다. 워커 종료와 색인 정리가 끝날 때까지 `disabling`입니다. |
 | 읽기 전용 범위 | 원본 파일 본문·파일 삭제·이동·worktree 정리를 제공하지 않습니다. 쓰기는 분석기 소유 색인과 호스트 상태에 한정됩니다. Git 근거를 위해 확인된 Git 메타데이터를 제한적으로 읽습니다. |
@@ -98,10 +99,13 @@ macOS에서는 볼륨 UUID가 `volume_id`입니다. 연 루트 폴더에서 UUID
 | `list_children` | `{snapshot_id, node_id, limit?, cursor?, sort?, name_filter?}` | 직속 폴더 및 합성 묶음의 페이지 |
 | `list_files` | 위 입력에 `extension_filter?, recursive?` | 직속 또는 하위 트리 파일의 페이지 |
 | `find_hotspots` | `{snapshot_id, node_id, thresholds?, limit?, cursor?}` | 최종 폴더·나머지의 페이지 |
+| `cleanup_candidates` | `{snapshot_id, limit?}` | 다시 만들 수 있어 보이는 폴더(`rebuildable`), 연결된 worktree(`worktrees`), 그 밖의 큰 폴더(`large`). 묶음마다 크기 순의 항목, 전체 개수, 합계 |
 | `ancestors` | `{snapshot_id, node_id}` | `{snapshot_id, node_id, ancestors: StorageNode[]}` |
 | `reveal_path` | `{snapshot_id, node_id}` | 현재 파일 ID와 경계를 재확인한 `{path, host_id, snapshot_id, node_id}` |
 
 일반 페이지 크기는 기본 10, 최대 100입니다. `list_children/list_files`의 정렬은 `allocated_desc` 또는 `name`이고 동률은 안정적인 노드 ID로 해소합니다. 이름·확장자 필터와 하위 파일 조회는 같은 SQLite 색인을 읽습니다. 완료 뒤 탐색·정렬·필터·임계값 변경이 원본 디스크 재순회를 시작하지 않습니다. `reveal_path`만 실제 경로가 교체되지 않았는지 다시 확인하며, 탐색기 열기는 Desktop 측 동작입니다.
+
+`cleanup_candidates`는 로컬 화면만 쓰는 조회입니다. 항목마다 전체 경로(`path`)와 가장 가까운 Git 폴더의 관측(`repository`)이 있으므로 AI 공유 조회에는 없습니다. 이름과 옆의 표식 파일로 분류한 폴더만 `rebuildable`에 들고, 그 안에 겹친 폴더는 바깥 폴더 하나로 셉니다. `worktrees`의 합계는 `rebuildable`이 센 크기를 뺀 값입니다. `large`는 다른 두 묶음 밖의 폴더이지만, 그 안에 작은 `rebuildable` 폴더가 들어 있을 수 있습니다. 256 MiB보다 작은 폴더는 `large`에 없습니다. `total_count`가 항목 수보다 크면 더 있는 것이고, `provisional`이면 합계는 최소값입니다. 이 목록은 관측이며 지워도 된다는 뜻이 아닙니다. 이전 버전이 만든 색인에는 목록이 없으므로 `storage_cleanup_unavailable`을 돌려줍니다.
 
 `find_hotspots`는 포함 바이트 내림차순 요약입니다. 이 호출에는 이름 필터나 이름 정렬을 사용하지 않습니다. 공통 입력 구조가 존재한다고 해서 모든 조회 옵션이 이 요약에도 적용되는 것은 아닙니다.
 

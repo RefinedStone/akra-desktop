@@ -100,12 +100,12 @@ export function StorageLiveTree({ call, epoch, jobId, rootName }: {
     }
   };
 
-  return <section aria-label={t("storage.liveBrowse")}>
+  return <section className="storage-live" aria-label={t("storage.liveBrowse")}>
     <h3>{t("storage.liveFound")}</h3>
     <p className="muted">{t("storage.liveHint")}</p>
     <p className="muted">{t("storage.liveNotFinal")}</p>
     {error && <p role="alert">{error}</p>}
-    <div className="storage-tree storage-live-tree" role="treegrid" aria-label={t("storage.liveList")} aria-colcount={2}>
+    <div className="storage-tree" role="treegrid" aria-label={t("storage.liveList")} aria-colcount={2}>
       <div role="row" className="storage-tree-header"><span role="columnheader">{t("storage.folder")}</span><span role="columnheader">{t("storage.liveState")}</span></div>
       {rows.map(({ node, depth }, index) => <div key={node.id} role="row" aria-level={depth} aria-expanded={expanded.has(node.id)}
         aria-selected={selectedId === node.id} tabIndex={selectedId === node.id ? 0 : -1} data-live-node-id={node.id}

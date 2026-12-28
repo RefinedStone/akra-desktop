@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareStorageNavigation, storageTreeRows, storageTreeTabStop, type StorageNavigationQuery } from "../src/renderer/storage/storageNavigation";
+import { appendPage, readStorageFolder, type StorageQuery } from "../src/renderer/storage/storageNavigation";
 import { treemapTiles } from "../src/renderer/storage/storageNumbers";
 import type { StorageNode, StoragePage, StorageSnapshot } from "../src/renderer/storage/storageTypes";
 
@@ -14,53 +14,38 @@ const root = node("root", null, "directory", "9"), folder = node("folder", "root
 const bucket = node("bucket", "folder", "direct_files", "9"), file = node("file", "folder", "file", "8");
 const page = (items: StorageNode[]): StoragePage => ({ snapshot_id: snapshot.id, revision: 1, items, total_count: items.length, next_cursor: null });
 const chain = [root, folder, file];
+const answers = (ancestors: StorageNode[], children: StoragePage, requests: string[] = []): StorageQuery => async <T,>(action: string) => {
+  requests.push(action);
+  return (action === "ancestors" ? { snapshot_id: snapshot.id, node_id: ancestors.at(-1)!.id, ancestors } : children) as T;
+};
 
-describe("canonical storage selection", () => {
-  it("reveals the file row without adding its bytes to a directory or treemap page", async () => {
-    const requests: { action: string; input: unknown }[] = [];
-    const call: StorageNavigationQuery = async <T,>(action: string, input?: unknown) => {
-      requests.push({ action, input });
-      const id = (input as { node_id: string }).node_id;
-      return (action === "ancestors" ? { snapshot_id: snapshot.id, node_id: file.id, ancestors: chain } : page(id === "root" ? [folder] : [bucket])) as T;
-    };
-    const navigation = (await prepareStorageNavigation(call, snapshot, file.id, () => true))!;
-    expect(requests[0]).toEqual({ action: "ancestors", input: { snapshot_id: "snapshot", node_id: "file" } });
-    expect(navigation.pages.get("folder")!.items).toEqual([bucket]);
-    const nodes = new Map([...chain, bucket].map(item => [item.id, item]));
-    const rows = storageTreeRows("root", nodes, navigation.pages, new Set(["root", "folder"]), chain.map(item => item.id));
-    expect(rows.map(row => [row.node.id, row.depth, row.detailOnly])).toEqual([
-      ["root", 1, false], ["folder", 2, false], ["bucket", 3, false], ["file", 3, true],
-    ]);
-    expect(storageTreeTabStop(rows, nodes, "file")).toBe("file");
-    const tiles = treemapTiles(folder, navigation.pages.get("folder")!.items);
-    expect(tiles.map(tile => [tile.id, tile.amount])).toEqual([["bucket", "9"]]);
+describe("one folder of the storage result", () => {
+  it("reads the place and the contents of a folder, and the parts add up", async () => {
+    const shown = (await readStorageFolder(answers([root, folder], page([bucket])), snapshot, "folder", () => true))!;
+    expect(shown.chain).toEqual([root, folder]);
+    expect(treemapTiles(folder, shown.children!.items).map(tile => [tile.id, tile.amount])).toEqual([["bucket", "9"]]);
   });
 
-  it("retains one reachable tree tab stop when the selected descendant is collapsed", () => {
-    const nodes = new Map([...chain, bucket].map(item => [item.id, item]));
-    const pages = new Map([["root", page([folder])], ["folder", page([bucket])]]);
-    const rows = storageTreeRows("root", nodes, pages, new Set(["root"]), chain.map(item => item.id));
-    expect(rows.map(row => row.node.id)).toEqual(["root", "folder"]);
-    expect(storageTreeTabStop(rows, nodes, "file")).toBe("folder");
-    expect(storageTreeTabStop(rows, nodes, "gone")).toBe("root");
-  });
-
-  it("drops a late path before it schedules child reads", async () => {
-    let resolve!: (value: unknown) => void, current = true;
+  it("does not read the contents of a file", async () => {
     const requests: string[] = [];
-    const call: StorageNavigationQuery = <T,>(action: string) => { requests.push(action); return new Promise<T>(done => { resolve = value => done(value as T); }); };
-    const pending = prepareStorageNavigation(call, snapshot, file.id, () => current);
-    current = false;
-    resolve({ snapshot_id: snapshot.id, node_id: file.id, ancestors: chain });
-    expect(await pending).toBeNull();
+    expect(await readStorageFolder(answers(chain, page([]), requests), snapshot, "file", () => true)).toEqual({ chain, children: null });
     expect(requests).toEqual(["ancestors"]);
   });
 
-  it("rejects a broken ancestry or a page from another observation", async () => {
-    const broken: StorageNavigationQuery = async <T,>() => ({ snapshot_id: snapshot.id, node_id: file.id, ancestors: [root, file] }) as T;
-    await expect(prepareStorageNavigation(broken, snapshot, file.id, () => true)).rejects.toThrow("경로");
-    const stale: StorageNavigationQuery = async <T,>(action: string) => (action === "ancestors"
-      ? { snapshot_id: snapshot.id, node_id: file.id, ancestors: chain } : { ...page([]), revision: 2 }) as T;
-    await expect(prepareStorageNavigation(stale, snapshot, file.id, () => true)).rejects.toThrow("바뀌었습니다");
+  it("drops a late place before it reads the contents", async () => {
+    const requests: string[] = [];
+    expect(await readStorageFolder(answers([root, folder], page([bucket]), requests), snapshot, "folder", () => false)).toBeNull();
+    expect(requests).toEqual(["ancestors"]);
+  });
+
+  it("rejects a broken place or contents of another observation", async () => {
+    await expect(readStorageFolder(answers([root, file], page([])), snapshot, "file", () => true)).rejects.toThrow("경로");
+    await expect(readStorageFolder(answers([root, folder], { ...page([]), revision: 2 }), snapshot, "folder", () => true)).rejects.toThrow("바뀌었습니다");
+    await expect(readStorageFolder(answers([root, folder], page([root])), snapshot, "folder", () => true)).rejects.toThrow("바뀌었습니다");
+  });
+
+  it("adds the next page and keeps one row for the same item", () => {
+    const next = { ...page([bucket, file]), next_cursor: "c2" };
+    expect(appendPage(page([bucket]), next)).toEqual({ ...next, items: [bucket, file] });
   });
 });

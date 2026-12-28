@@ -39,7 +39,8 @@ const launch = async directory => {
   await page.waitForFunction(() => { const input = document.querySelector('[data-testid="composer-input"]'); return input && !input.disabled; });
   await clickTool(page, "storage-toggle");
   const panel = page.getByRole("region", { name: "저장 공간 분석기", exact: true });
-  await panel.getByRole("treegrid").waitFor();
+  await panel.getByTestId("storage-view-folders").click();
+  await panel.locator(".storage-facts h3").waitFor();
   return { app, page, panel };
 };
 const calls = action => bridge.trace.filter(item => item.method === "akra/kernel/extensions/call" && item.params.action === action);
@@ -47,7 +48,7 @@ const fact = node => ({ snapshot_id: node.snapshot_id, revision: node.revision, 
   allocated_bytes: node.allocated_bytes, numerator_bytes: node.ratio.numerator_bytes, denominator_bytes: node.ratio.denominator_bytes });
 try {
   const first = await launch(userData[0]);
-  await first.panel.getByRole("row").filter({ hasText: "target" }).first().waitFor();
+  await first.panel.locator(".storage-level button").filter({ hasText: "target" }).first().waitFor();
   const pageReply = calls("list_children").find(item => item.params.input.node_id === info.snapshot.root_node_id && item.reply.result?.items?.some(node => node.name === "target"));
   assert.ok(pageReply, "Desktop must obtain the target through its real Gateway call adapter");
   const target = pageReply.reply.result.items.find(node => node.name === "target");
@@ -55,10 +56,11 @@ try {
   assert.deepEqual(desktop, { snapshot_id: info.snapshot.id, revision: info.snapshot.revision, node_id: target.id,
     allocated_bytes: "9663676416", numerator_bytes: "9663676416", denominator_bytes: "12884901888" });
   const targetRow = first.panel.locator('[data-node-id="' + target.id + '"]');
-  assert.match(await targetRow.innerText(), /75.0%/);
+  await targetRow.click();
+  await first.panel.locator(".storage-facts").getByText(/75\.0%/).waitFor();
   assert.equal(calls("scan").length, 0, "opening the existing seeded snapshot does not scan");
-  await first.panel.locator('[data-node-id="' + info.snapshot.root_node_id + '"]').click();
-  await first.panel.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).click();
+  await first.panel.getByRole("navigation", { name: "폴더의 자리", exact: true }).getByRole("button").first().click();
+  await first.panel.getByRole("button", { name: "대화에서 묻기", exact: true }).click();
   await first.panel.getByRole("region", { name: "폴더 공유 미리보기", exact: true }).waitFor();
   await first.panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
   await first.panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
@@ -87,15 +89,12 @@ try {
       text: "공유 범위의 target을 확인했습니다. [실제 서비스 target](" + tool.reference + ")",
       phase: "final_answer", memoryCitation: null, delivery: null, questions: null }] }];
   const second = await launch(userData[1]);
-  const secondTarget = second.panel.locator('[data-node-id="' + target.id + '"]');
-  assert.match(await secondTarget.innerText(), /75.0%/);
-  const before = await second.panel.locator('[aria-selected="true"][data-node-id]').getAttribute("data-node-id");
+  const before = await second.panel.locator(".storage-facts h3").getAttribute("data-node-id");
   assert.equal(before, info.snapshot.root_node_id, "an unclicked answer leaves the existing selection alone");
-  await second.page.getByRole("button", { name: "표에서 보기 · 실제 서비스 target", exact: true }).focus();
+  await second.page.getByRole("button", { name: "저장 공간에서 보기 · 실제 서비스 target", exact: true }).focus();
   await second.page.keyboard.press("Enter");
   await second.page.waitForFunction(id => document.activeElement?.getAttribute("data-node-id") === id, target.id);
-  assert.equal(await secondTarget.getAttribute("aria-selected"), "true");
-  assert.equal(await secondTarget.getAttribute("tabindex"), "0");
+  assert.match(await second.panel.locator(".storage-facts").innerText(), /75\.0%/);
   const resolved = calls("resolve_evidence").at(-1).reply.result;
   assert.equal(resolved.node_id, desktop.node_id);
   assert.equal(resolved.snapshot_id, desktop.snapshot_id);

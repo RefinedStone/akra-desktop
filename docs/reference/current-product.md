@@ -1208,6 +1208,13 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   covers again, and the panel opens next time as the person chose last. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
   click restores the first width. The changed width stays after a restart
   (`desktop/src/renderer/design/useResizableWidth.ts`).
+- Desktop storage panel (plan 64): the header shows the size of the disk, its free space, and the age of the analysis.
+  "비울 만한 것" collects folders of the whole disk by size: build results, installed packages and caches that look
+  rebuildable, linked Git worktrees, and other large folders. Nested folders count once. A folder opens with its full
+  path, the checks of its repository, a way to show it in Finder or Explorer, and a way to add it to the draft of the
+  open conversation. "모든 폴더" goes down one level at a time, with a file search and a treemap. The panel shows
+  `cargo clean` and `git worktree remove` as text to copy; Akra never runs them and never deletes a file. Windows and
+  macOS disks work. Details are in [storage analysis](storage-analysis.md) (`desktop/src/renderer/storage/`).
 - Dot window (D-19): the side chat's "따로 뜬 창으로 옮기기" moves the chat to a 440 by 680 window that
   shows only that dot, and closes the side chat. The window's "본 창의 옆 칸으로 옮기기" moves it back
   to the main window that opened it and closes the window. The main process keeps one window per dot;

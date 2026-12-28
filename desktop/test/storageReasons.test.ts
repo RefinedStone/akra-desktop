@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import { REASONS, reasonGroups, STORAGE_ERRORS, storageErrorText } from "../src/renderer/storage/storageReasons";
-import { evidenceText, nodeName, sharedFieldText } from "../src/renderer/storage/storageTypes";
+import { evidenceText, issueText, nodeName, sharedFieldText } from "../src/renderer/storage/storageTypes";
 import { setLanguage } from "../src/shared/i18n";
 import { storage as english } from "../src/shared/i18n/en/storage";
 import { storage as korean } from "../src/shared/i18n/ko/storage";
@@ -54,13 +54,22 @@ it("분석기가 내는 이유를 모두 분류한다", () => {
 });
 
 it("Gateway 가 내는 오류 코드의 뜻을 보인다", () => {
-  const sources = ["mod.rs", "index.rs", "live.rs", "native.rs"].map((name) => `crates/outbound/src/adapter/outbound/storage_analysis/${name}`)
+  const sources = ["mod.rs", "cleanup.rs", "index.rs", "live.rs", "native.rs"].map((name) => `crates/outbound/src/adapter/outbound/storage_analysis/${name}`)
     .concat("crates/services/src/application/service/storage_sharing/mod.rs").map((path) => readFileSync(join(repository, path), "utf8")).join("\n");
   for (const code of Object.keys(STORAGE_ERRORS)) expect(sources, code).toContain(`"${code}"`);
   expect(storageErrorText(new Error("storage_priority_queue_full"))).toBe("먼저 볼 폴더가 많이 밀려 있습니다. 잠시 뒤에 다시 하세요. (storage_priority_queue_full)");
   expect(storageErrorText(new Error("storage_response_too_large: use a smaller page"))).toBe("use a smaller page (storage_response_too_large)");
   expect(storageErrorText(new Error("storage_new_code"))).toBe("storage_new_code");
   expect(storageErrorText(new Error("이전 분석 결과입니다."))).toBe("이전 분석 결과입니다.");
+});
+
+it("분석기가 내는 문제의 글이 표에 모두 있다", () => {
+  const sources = ["mod.rs", "index.rs", "macos.rs", "native.rs", "scanner.rs"].map((name) => readFileSync(join(repository, `crates/outbound/src/adapter/outbound/storage_analysis/${name}`), "utf8")).join("\n");
+  const codes = Object.keys(korean).filter((key) => key.startsWith("storageIssue.")).map((key) => key.slice("storageIssue.".length));
+  expect(codes.length).toBeGreaterThan(0);
+  for (const code of codes) expect(sources, code).toContain(`"${code}"`);
+  expect(issueText({ code: "access_denied", message: "sent" })).toBe("읽을 권한이 없습니다");
+  expect(issueText({ code: "from_a_newer_gateway", message: "sent" })).toBe("sent");
 });
 
 it("볼 점, 확인하지 못한 점, 사실로 나누고, 모르는 이유는 볼 점으로 센다", () => {

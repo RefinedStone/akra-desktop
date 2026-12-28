@@ -139,7 +139,7 @@ try {
     await writeFile(process.env.AKRA_STORAGE_METRICS, JSON.stringify(report, null, 2) + "\n");
   }
   assert.equal(scans, 1); assert.equal(priorityCalls, 0, "mount and initial discovery do not submit priority requests");
-  assert.equal(await panel.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).count(), 0, "pending metadata cannot be shared");
+  assert.equal(await panel.getByRole("button", { name: "대화에서 묻기", exact: true }).count(), 0, "pending metadata cannot be shared");
   await live.getByRole("button", { name: "cache 펼치기", exact: true }).click();
   await live.getByRole("alert").filter({ hasText: "먼저 볼 폴더가 많이 밀려 있습니다. 잠시 뒤에 다시 하세요. (storage_priority_queue_full)" }).waitFor();
   assert.equal(priorityCalls, 1);
@@ -156,7 +156,7 @@ try {
   await live.locator('[data-live-node-id="n2"]').waitFor();
   assert.equal(scans, 1, "reopen reads the existing running job");
   assert.equal(await panel.getByLabel("분석할 드라이브").inputValue(), "stable-volume", "reopen selects the running job volume by stable id");
-  await panel.getByRole("button", { name: "공유 분석 취소", exact: true }).click();
+  await panel.getByRole("button", { name: "분석 취소", exact: true }).click();
   await live.waitFor({ state: "hidden" });
   assert.match(await panel.innerText(), /취소됨/);
   assert.equal(await panel.locator("[data-node-id]").count(), 0, "cancelled jobs without retained results do not invent snapshots");

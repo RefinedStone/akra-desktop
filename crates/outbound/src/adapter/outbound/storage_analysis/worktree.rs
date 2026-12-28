@@ -241,6 +241,7 @@ pub(super) fn annotate(
     cancelled: &AtomicBool,
     runtime_probe: Option<&super::StorageRuntimeProbe>,
 ) -> Result<()> {
+    super::cleanup::prepare(db)?;
     let Some(runtime_complete) = prepare_candidates(db, runtime_probe)? else {
         return classify(db);
     };
@@ -321,6 +322,12 @@ pub(super) fn annotate(
                                     .first()
                                     .is_some_and(|first| first.path != current.path)
                             {
+                                let main = &records[0].path;
+                                super::cleanup::record_worktree(
+                                    db,
+                                    id,
+                                    &String::from_utf8_lossy(main),
+                                )?;
                                 reasons.push(evidence(
                                     "linked_worktree",
                                     "Git registers this as a linked worktree",
@@ -461,8 +468,9 @@ fn prepare_candidates(
     }
     Ok(Some(known.complete))
 }
+/// A folder has a smaller row number than the folders in it, so an outer folder is recorded first.
 fn classify(db: &StorageIndex) -> Result<()> {
-    let mut stmt=db.conn.prepare("SELECT id,parent,name FROM nodes WHERE kind='directory' AND name IN ('target','node_modules','Library')")?;
+    let mut stmt=db.conn.prepare("SELECT id,parent,name FROM nodes WHERE kind='directory' AND name IN ('target','node_modules','Library') ORDER BY id")?;
     for row in stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
@@ -506,6 +514,9 @@ fn classify(db: &StorageIndex) -> Result<()> {
             "UPDATE nodes SET classification=?1 WHERE id=?2",
             params![serde_json::to_string(&vec![classification])?, id],
         )?;
+        if present {
+            super::cleanup::record_rebuildable(db, id)?;
+        }
     }
     Ok(())
 }

@@ -247,7 +247,7 @@ impl StorageIndex {
         }
         Ok(id)
     }
-    fn parent(&self, id: i64) -> Result<Option<i64>> {
+    pub(super) fn parent(&self, id: i64) -> Result<Option<i64>> {
         self.conn
             .query_row("SELECT parent FROM nodes WHERE id=?1", [id], |r| r.get(0))
             .map_err(Into::into)
