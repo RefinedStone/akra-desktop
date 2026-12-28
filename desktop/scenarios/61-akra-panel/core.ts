@@ -68,11 +68,10 @@ const CRITERIA = {
 const task = (rank: number, task_id: string, title: string, status: PlanningTaskStatus): PlanningTask => ({ rank, task_id, title, status, priority: 20, direction_title: "재고" });
 const TASKS = {
   lock: task(1, "task_lock", "재고를 한 트랜잭션에서 차감한다", "in_progress"),
-  reserve: task(2, "task_reserve", "모자라면 예약 주문을 받는다", "awaiting_user"),
-  page: task(3, "task_page", "주문 목록의 두 번째 쪽을 고친다", "in_progress"),
-  notice: task(4, "task_notice", "품절 안내에 남은 수량을 보인다", "in_progress"),
-  refund: task(5, "task_refund", "환불 금액의 1원 차이를 없앤다", "ready"),
-  memo: task(6, "task_memo", "배송 메모의 줄바꿈을 남긴다", "ready"),
+  page: task(2, "task_page", "주문 목록의 두 번째 쪽을 고친다", "in_progress"),
+  notice: task(3, "task_notice", "품절 안내에 남은 수량을 보인다", "in_progress"),
+  refund: task(4, "task_refund", "환불 금액의 1원 차이를 없앤다", "ready"),
+  memo: task(5, "task_memo", "배송 메모의 줄바꿈을 남긴다", "ready"),
 };
 
 const agent = (slot: number, thread_id: string, task_title: string, state: ParallelAgent["state"], duration: string, summary: string): ParallelAgent =>
@@ -83,19 +82,22 @@ const RUNNING = [
 ];
 const FAILED = agent(3, "thr_notice", TASKS.notice.title, "failed", "18분", "시험 2개가 실패해서 멈췄습니다.");
 
+/** 답을 기다리는 작업은 `active_tasks` 가 아니라 `skipped_tasks` 에서 온다 (`attention.rs`). */
+const RESERVE = "모자라면 예약 주문을 받는다", RETRY = "재고 알림의 재시도를 줄인다";
 const attention = (cause: AttentionCause, kind: AttentionSubjectKind, id: string, summary: string, minutes: number | null): AttentionItem =>
   ({ id: `${kind}:${id}:1`, revision: "1", cause, subject: { kind, id }, summary, updated_at: minutes === null ? null : at(minutes), next: [{ step: "ask_user" }] });
 const ATTENTION = [
   attention("approval_pending", "thread", "thr_migrate", "예약 재고 표를 옮기기", 4),
-  attention("task_awaiting_user", "task", "task_reserve", "재고가 모자라면 예약 주문을 받습니까?", 26),
+  attention("task_awaiting_user", "task", "task_reserve", RESERVE, null),
   attention("criteria_not_met", "task", "task_lock", TASKS.lock.title, 9),
+  attention("task_proposed", "task", "task_retry", RETRY, null),
   attention("pr_validation_blocked", "pull_request", "87", "PR #87 주문 취소가 재고를 한 번만 되돌린다", null),
 ];
 
 // 눌러 본 결과이다. 페이지를 다시 열면 처음으로 돌아간다.
 let enabled: boolean | null = null;
 
-/** `busy` 는 확인할 것이 다섯, `calm` 은 일만 도는 때, `off` 는 병렬 실행을 끄고 일도 없는 때이다. */
+/** `busy` 는 확인할 것이 다섯, `calm` 은 일만 도는 때, `unknown` 은 확인할 것을 읽지 못한 때, `off` 는 병렬 실행을 끄고 일도 없는 때이다. */
 export function answer(method: string, params: unknown, stage: string): GatewayAnswer | undefined {
   const busy = stage === "busy", off = stage === "off";
   if (method === "thread/list") return { result: { data: THREADS, nextCursor: null, backwardsCursor: null } };
@@ -112,6 +114,7 @@ export function answer(method: string, params: unknown, stage: string): GatewayA
   }
   if (method !== "akra/kernel/query") return undefined;
   const { query } = params as { query: { type: string } };
+  if (stage === "unknown" && query.type === "attention") return { error: { code: -32000, message: "확인 항목을 읽지 못했습니다." } };
   const on = enabled ?? !off;
   const active = off ? [TASKS.refund, TASKS.memo].map((each, index) => ({ ...each, rank: index + 1 }))
     : busy ? Object.values(TASKS) : [TASKS.lock, TASKS.page, TASKS.refund, TASKS.memo].map((each, index) => ({ ...each, rank: index + 1 }));
@@ -127,10 +130,10 @@ export function answer(method: string, params: unknown, stage: string): GatewayA
     ] }),
     auto_follow: () => ({ type: "auto_follow", max_turns: 3, paused: false }),
     planning: () => ({ type: "planning", status: "ready_with_task", revision: 12, active_tasks: active,
-      proposed_tasks: busy ? [task(7, "task_retry", "재고 알림의 재시도를 줄인다", "proposed")] : [],
-      skipped_tasks: off ? [] : [{ task_id: "task_pay", title: "결제 모듈을 바꾼다", status: "blocked", reason: "앞의 작업이 끝나지 않았습니다." }],
+      proposed_tasks: busy ? [task(6, "task_retry", RETRY, "proposed")] : [],
+      skipped_tasks: off ? [] : [...(busy ? [{ task_id: "task_reserve", title: RESERVE, status: "awaiting_user" as const, reason: "사용자의 답을 기다립니다." }] : []), { task_id: "task_pay", title: "결제 모듈을 바꾼다", status: "blocked", reason: "앞의 작업이 끝나지 않았습니다." }],
       task_evidence: { planning_revision: 12, evidence_revision: 4, truncated: false, tasks: [lock, CRITERIA.page, CRITERIA.refund] } }),
-    list_tasks: () => ({ type: "list_tasks", available: true, planning_revision: 12, tasks: active.map((each) => ({
+    list_tasks: () => ({ type: "list_tasks", available: true, planning_revision: 12, tasks: [...active, ...(busy ? [task(0, "task_reserve", RESERVE, "awaiting_user"), task(0, "task_retry", RETRY, "proposed")] : [])].map((each) => ({
       task_id: each.task_id, acceptance_revision: 2, updated_at: at(30), fields: { title: each.title, description: "", status: each.status, direction_id: "direction-1", acceptance: [] } })) }),
     parallel: () => !on ? { type: "parallel", enabled: false } : { type: "parallel", enabled: true, supervisor: {
       state: "supervise",
