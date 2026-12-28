@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { watchUnsaved } from "../session/unsavedEdits";
 import { changeImages, MAX_IMAGE_BYTES, MAX_IMAGES, reattachImages, refuseAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 
 describe("image attachments (#2838)", () => {
@@ -16,6 +17,17 @@ describe("image attachments (#2838)", () => {
     const sent = [image("a"), image("b")];
     expect(withoutSent([image("a"), image("b"), image("c")], sent).map((item) => item.id)).toEqual(["c"]);
     expect(withoutSent([image("b")], sent)).toEqual([]);
+  });
+
+  it("tells the app to ask before an exit while an image is read or waits, and no longer after it left", () => {
+    const told = vi.fn(), stop = watchUnsaved(told);
+    useImageDrafts.setState({ reading: { x: 1 } });
+    changeImages("x", () => [{ id: "a", name: "a.png", url: "data:a" }]);
+    useImageDrafts.setState({ reading: { x: 0 } });
+    expect(told.mock.calls).toEqual([[["image"]]]);
+    changeImages("x", () => []);
+    expect(told).toHaveBeenLastCalledWith([]);
+    stop();
   });
 
   it("puts sent images back up to the limit, and none when the draft has no room for them", () => {
