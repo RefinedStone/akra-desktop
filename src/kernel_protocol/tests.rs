@@ -1518,6 +1518,16 @@ fn parallel_state_carries_the_supervisor_board() {
         }]),
         "an agent without a lease identity has no task id"
     );
+    // An older kernel omits the id, and another client may send null. Both mean "not known".
+    for task_id in [None, Some(Value::Null)] {
+        let mut wire = supervisor["agents"][1].clone();
+        if let Some(task_id) = task_id {
+            wire["task_id"] = task_id;
+        }
+        let agent: ParallelAgent =
+            serde_json::from_value(wire).expect("an agent without a task id");
+        assert_eq!(agent.task_id, None);
+    }
     assert_eq!(supervisor["merge_head"], json!("head: task-2"));
     assert_eq!(
         supervisor["merge_queue"],

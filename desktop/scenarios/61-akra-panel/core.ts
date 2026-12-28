@@ -89,7 +89,7 @@ const attention = (cause: AttentionCause, kind: AttentionSubjectKind, id: string
 const ATTENTION = [
   attention("approval_pending", "thread", "thr_migrate", "npm run migrate:reserve -- --dry-run", 4),
   attention("task_awaiting_user", "task", "task_reserve", RESERVE, null),
-  attention("criteria_not_met", "task", "task_lock", TASKS.lock.title, 9),
+  attention("criteria_not_met", "task", "task_lock", "Delivery is waiting for unmet criteria.", 9),
   attention("task_proposed", "task", "task_retry", RETRY, null),
   attention("pr_validation_blocked", "pull_request", "87", "리뷰 의견 1개가 남았습니다.", null),
 ];

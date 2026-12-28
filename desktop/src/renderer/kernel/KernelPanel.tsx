@@ -71,7 +71,7 @@ function openTarget(target: LookTarget, { onOpenThread, onEditTasks, onOpenItem 
 function LookRow({ look, criteria, actions }: { look: AkraLook; criteria: CriteriaView; actions: PanelActions }) {
   const { taskId, target, title } = look;
   const summary = taskId ? criteriaSummary(criteria, taskId) : null;
-  const text = summary?.failed && look.source === "task" ? `완료 기준 ${summary.total}개 중 ${summary.failed}개 실패` : look.text;
+  const text = summary?.failed && look.unmet ? `완료 기준 ${summary.total}개 중 ${summary.failed}개 실패` : look.text;
   const edits = target?.kind === "task" || target?.kind === "tasks";
   const canOpen = target !== null && (!edits || actions.onEditTasks !== undefined);
   const open = () => { if (target) openTarget(target, actions); };
@@ -105,13 +105,13 @@ function Section({ title, count, children }: { title: string; count: number; chi
 /** 도는 일이다: 작업자, 대화, 병합, PR 검증. 작업자의 자리와 브랜치는 제목의 설명에 있다. */
 function WorkingRows({ work, threadTitle, criteria, onOpenThread }: { work: AkraWork; threadTitle(threadId: string): string; criteria: CriteriaView; onOpenThread(threadId: string): void }) {
   return <ul className="akra-rows">
-    {work.workers.map(({ agent_id, slot_id, branch, thread_id, task_id, task_title, state, duration, summary }) =>
-      <li key={`${agent_id}-${slot_id}`} data-testid="kernel-agent" data-task-id={task_id ?? undefined} tabIndex={-1} title={`${slot_id} · ${branch}`}>
+    {work.workers.map(({ taskId, agent: { agent_id, slot_id, branch, thread_id, task_title, state, duration, summary } }) =>
+      <li key={`${agent_id}-${slot_id}`} data-testid="kernel-agent" data-task-id={taskId} tabIndex={-1} title={`${slot_id} · ${branch}`}>
         {thread_id ? <button type="button" className="work-link" onClick={() => onOpenThread(thread_id)}>{task_title}</button> : <span>{task_title}</span>}
-        <span className="akra-facts"><CriteriaCount taskId={task_id} criteria={criteria} />
+        <span className="akra-facts"><CriteriaCount taskId={taskId} criteria={criteria} />
           <span>{state === "running" ? "" : `${WORKER_STEP[state] ?? state} · `}{duration}</span></span>
         {summary && <p className="muted">{summary}</p>}
-        <CriteriaBody taskId={task_id} criteria={criteria} />
+        <CriteriaBody taskId={taskId} criteria={criteria} />
       </li>)}
     {work.talks.map((activity) => <li key={activity.thread_id} data-testid="kernel-thread">
       <button type="button" className="work-link" onClick={() => onOpenThread(activity.thread_id)}>{threadTitle(activity.thread_id)}</button>
