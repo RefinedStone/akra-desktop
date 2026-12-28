@@ -121,6 +121,8 @@ const SLOT_REGIONS = {
   // 그래프 패널의 내용이다 (plan 62).
   "git-graph": '[data-slot="git-graph"]',
   "skills-panel": '[data-slot="skills-panel"]',
+  // 저장 공간 패널의 내용이다 (plan 64).
+  "storage-panel": '[data-slot="storage-panel"]',
 };
 
 /**
