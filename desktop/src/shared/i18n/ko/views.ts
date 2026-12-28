@@ -125,6 +125,7 @@ export const views = {
   "views.place": "작업 위치",
   "views.placeFolder": "기존 폴더",
   "views.spaceGitOnly": "격리 공간 (Git 저장소에서만)",
+  "views.spaceSkipped": "Git 저장소가 아니어서 이 폴더에서 바로 작업합니다.",
   "views.baseBranch": "기준 브랜치",
   "views.currentBranch": "현재 브랜치",
   "views.currentCommit": "현재 커밋",

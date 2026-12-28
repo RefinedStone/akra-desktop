@@ -273,8 +273,17 @@ try {
   await base.waitFor({ state: "detached" });
   assert.equal(await place.inputValue(), "existing");
   assert.equal(await place.locator("option[value=isolated]").evaluate((option) => option.disabled && option.text), "격리 공간 (Git 저장소에서만)");
+  const skipped = page.getByTestId("home-space-skipped");
+  await skipped.filter({ hasText: "이 폴더에서 바로 작업합니다." }).waitFor();
+  await input.fill("베타에서 할 일");
+  await page.getByTestId("composer-send").click();
+  await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
+  assert.deepEqual(starts.splice(0), [app2], "the thread starts in the folder itself");
+  await page.getByTestId("new-folder-thread").click();
   await choose(app1);
   await base.waitFor();
+  assert.equal(await place.inputValue(), "isolated");
+  assert.equal(await skipped.count(), 0);
   await place.selectOption("existing");
   console.log("PASS a folder without Git starts in the folder, and keeps the choice for a Git folder");
 

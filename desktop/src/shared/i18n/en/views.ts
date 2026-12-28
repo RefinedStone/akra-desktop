@@ -128,6 +128,7 @@ export const views = {
   "views.place": "Where to work",
   "views.placeFolder": "Existing folder",
   "views.spaceGitOnly": "Isolated space (only in a Git repository)",
+  "views.spaceSkipped": "This is not a Git repository, so the work happens in this folder.",
   "views.baseBranch": "Base branch",
   "views.currentBranch": "Current branch",
   "views.currentCommit": "Current commit",

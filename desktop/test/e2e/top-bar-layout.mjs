@@ -134,6 +134,7 @@ try {
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     // 폼은 고른 줄 밑에 있다. 패널이 줄지 않는다.
     await view.getByLabel("AI에게 보낼 의견").waitFor();
+    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), String(width === 1000));
     const [line, form] = await view.evaluate(root => [root.querySelector("diffs-container").shadowRoot.querySelector('[data-selected-line][data-column-number="6"]'), root.querySelector(".diff-feedback-editor")]
       .map(item => item.getBoundingClientRect().toJSON()));
     assert.ok(form.top >= line.bottom - 1 && form.top - line.bottom < 40 && form.right <= width, `${name}: the form is right under the line ${JSON.stringify([line, form])}`);

@@ -223,6 +223,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
             <option value="existing">{t("views.placeFolder")}</option>
             <option value="isolated" disabled={plainFolder}>{plainFolder ? t("views.spaceGitOnly") : t("common.isolatedSpace")}</option>
           </select></label>
+          {plainFolder && chosenMode === "isolated" && <span className="badge" role="status" data-testid="home-space-skipped">{t("views.spaceSkipped")}</span>}
           {homeCwd && !isolated && <FolderState tree={tree} />}
           {isolated && <label>{t("views.baseBranch")} <select aria-label={t("views.baseBranch")} value={chosen?.key ?? ""} disabled={!base?.graph?.head}
             onChange={event => {
