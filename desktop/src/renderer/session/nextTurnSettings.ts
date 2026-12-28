@@ -381,8 +381,10 @@ export class NextTurnSettingsController {
   modeApplied(prepared: PreparedTurnSettings): void {
     if (prepared.epoch !== this.epoch || !prepared.collaborationMode) return;
     const state = this.snapshot(prepared.threadId);
+    // 기다리는 동안 전의 방식을 다시 골랐으면 초안이 비어 있다. 이제 지금 값이 아니므로 다음 턴의 선택으로 적는다.
+    const mode = state.draftRevision === prepared.draftRevision ? null : state.policyDraft.mode ?? state.currentPolicy.mode;
     this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: prepared.collaborationMode.mode },
-      policyDraft: state.draftRevision === prepared.draftRevision ? { ...state.policyDraft, mode: null } : state.policyDraft });
+      policyDraft: { ...state.policyDraft, mode } });
   }
 
   /** 서버가 방식을 바꿨는지 모른다. 지금 방식을 미확인으로 두면 다음 전송이 고른 방식을 다시 보낸다. */
