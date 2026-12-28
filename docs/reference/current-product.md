@@ -1850,7 +1850,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   folder). The status list shows the 20 newest of "나머지". A thread that needs the user, is unread, is running, or is open
   shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
-  the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A folder that the user folds
+  the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A pencil in a row says that its composer holds an unsent message, line comment, or image; the open thread has none.
+  A folder whose threads are all pinned says so. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
   With more than 10 folders, the folders that were not used for 30 days are one row, "오래된 프로젝트 보기 (N)". A folder stays when one of
   its threads needs the user, is unread, is running, or is open.

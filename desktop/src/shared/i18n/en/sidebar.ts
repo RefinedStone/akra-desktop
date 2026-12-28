@@ -64,6 +64,8 @@ export const sidebar = {
   "sidebar.toolHostsFailed": "Could not read the list of tool hosts. New conversations start without tools.",
   "sidebar.archiveFailedCount": { one: "Could not archive {count} thread", other: "Could not archive {count} threads" },
   "sidebar.archiveFailed": "Could not archive the thread",
+  "sidebar.unsent": "Has an unsent message",
+  "sidebar.allPinned": "The threads of this folder are pinned above.",
   "sidebar.empty": "No threads yet. Choose a working folder in New thread.",
   "sidebar.noCodex": "No Codex threads yet.",
   "sidebar.groupBy": "Group the list",
