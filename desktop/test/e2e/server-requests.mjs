@@ -87,28 +87,31 @@ const cases = [
       await more.waitFor({ state: "hidden" });
       check("the end of the command is above the buttons after scrolling", await reachable() && await card.locator("p").evaluate((reason, button) => reason.getBoundingClientRect().bottom <= button.getBoundingClientRect().top, await allow.elementHandle()));
       // 긴 초안이 있어도 대화, 명령의 첫 줄, 답하는 단추, 보내기 단추가 함께 보인다. 확대하면 명령부터 줄지만 사라지지 않는다.
-      const page = card.page(), input = page.getByTestId("composer-input");
-      await input.fill(Array.from({ length: 20 }, (_, index) => `${index + 1}째 줄`).join("\n"));
+      const page = card.page(), input = page.getByTestId("composer-input"), draft = Array.from({ length: 20 }, (_, index) => `${index + 1}째 줄`).join("\n");
+      await box.evaluate((element) => { element.scrollTop = 0; });
+      await input.fill(draft);
       const room = () => page.evaluate(() => {
-        const box = (selector) => document.querySelector(selector).getBoundingClientRect();
-        return { conversation: box(".conversation-wrap").height, command: box(".approval-body").height, answered: box(".approvals").bottom - box(".approval-buttons").bottom,
-          below: box(".composer").bottom - box(".main-view").bottom };
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const seen = (selector) => { const { left, top, height } = rect(selector); return !!document.elementFromPoint(left + 12, top + Math.min(height, 40) / 2)?.closest(selector); };
+        return { zoom: document.querySelector(".main-view").currentCSSZoom, conversation: rect(".conversation-wrap").height, command: rect(".approval-body").height,
+          seen: [".approval-command", '[data-testid="approval-accept"]', '[data-testid="composer-send"]'].filter((selector) => !seen(selector)) };
       });
-      const fits = ({ conversation, command, answered, below }) => conversation >= 119 && command >= 40 && answered >= 0 && below <= 0;
-      const settled = async (step) => {
-        await page.evaluate((way) => window.akra.zoom.step("thread", way), step);
+      const fits = async (steps, zoom) => {
+        await page.evaluate((ways) => { for (const way of ways) window.akra.zoom.step("thread", way); }, steps);
         let now;
         for (let wait = 0; wait < 100; wait += 1) {
           now = await room();
-          if (fits(now)) return true;
+          if (now.zoom === zoom && now.conversation >= 119 && now.command >= 40 * zoom && now.seen.length === 0) return true;
           await page.waitForTimeout(50);
         }
-        console.log(step, JSON.stringify(now));
+        console.log(zoom, JSON.stringify(now));
         return false;
       };
-      check("a long draft leaves room for the conversation, the command, and the answer", await settled("reset") && await reachable());
-      check("a zoomed view keeps them", await settled("in") && await settled("in") && await reachable());
-      await settled("reset");
+      check("a long draft leaves room for the conversation, the command, and the answer", await fits(["reset"], 1));
+      check("the same at 125%", await fits(["in", "in"], 1.25));
+      check("the same at 150%", await fits(["in"], 1.5));
+      await page.evaluate(() => window.akra.zoom.step("thread", "reset"));
+      check("the draft is unchanged", await input.inputValue() === draft);
       await input.fill("");
       await allow.click();
     },
