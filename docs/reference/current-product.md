@@ -875,7 +875,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   commits in it, as for the turns of Desktop. Desktop keeps what it last saw of each terminal, so at the next start it marks the long turns that ended in an open terminal
   meanwhile, without a notification, and removes the mark of a conversation that the user answered there. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
-  is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
+  is drawn as running, and Desktop cannot stop it. A Claude that is not in a terminal (`claude -p`, an editor) is not followed:
+  choosing the open conversation again reads its new turns. After each read Desktop waits 10 times as long as the read took, and at least
   5 seconds. The host reads a record from its start once and then only the lines that Claude Code added, because the record of a
   conversation of several days can be hundreds of MB. It starts again when the user rewinds the conversation or the file is replaced.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The

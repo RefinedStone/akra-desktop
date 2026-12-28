@@ -919,6 +919,8 @@ export function App() {
     const state = remoteHostStore(host).getState();
     if (state.openThreadId === threadId && state.transcript?.threadId === threadId) {
       state.readThread(threadId);
+      // 터미널로 알 수 없는 `claude` (`claude -p`, 편집기)가 이어 썼을 수 있다. 여기서 도는 턴의 글은 알림으로 온다.
+      if (host === CLAUDE_HOST && !state.activeThreadIds.includes(threadId)) void remoteSessions.current.get(host)?.readNewTurns().catch(() => undefined);
       return;
     }
     void remoteSessions.current.get(host)?.openThread(threadId);
