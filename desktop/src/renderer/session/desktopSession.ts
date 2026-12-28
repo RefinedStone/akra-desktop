@@ -69,7 +69,7 @@ import { NextTurnSettingsController } from "./nextTurnSettings";
 import { parseTurnContextProposal, type TurnContextApproval, type TurnContextProposal, type TurnContextScope } from "./turnContext";
 import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
-import type { ExperimentalConnection } from "./experimentalConnection";
+import { type ExperimentalConnection, within } from "./experimentalConnection";
 import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
@@ -84,6 +84,7 @@ const THREAD_LIST_LIMIT = 100;
 const ARCHIVED_LIST_LIMIT = 30;
 /** 스레드를 열 때와 "이전 턴 더 보기" 한 번에 읽는 턴 수이다. 가장 큰 실측 스레드에서 10턴은 약 11 MB, 270ms 였다. */
 const TURN_PAGE_SIZE = 10;
+const COMMANDS_TIMEOUT_MS = 15_000;
 /** 기록의 요약을 읽다가 이만큼 이어서 끊기면 그만둔다. */
 const SUMMARY_DROP_LIMIT = 3;
 /** 첫 턴 전의 새 스레드에 대한 app-server 오류이다 (2026-11-05 실측: `no rollout found for thread id …`). */
@@ -1866,18 +1867,21 @@ export class DesktopSession {
     if (history && await history.ready()) await history.request("thread/readState/update", { threadId, operation: { type: "read" }, expectedRevision: readState.revision });
   }
 
-  /** 턴이 끝난 뒤에도 이 스레드에서 도는 명령이다. */
+  /** 턴이 끝난 뒤에도 이 스레드에서 도는 명령이다. 이 Codex 가 모르는 요청이거나 이 서버에 없는 스레드이면 `JsonRpcError` 로 던진다. */
   async runningCommands(threadId: string): Promise<RunningCommand[]> {
+    return (await this.askAboutCommands<{ data: RunningCommand[] }>("thread/backgroundTerminals/list", { threadId, limit: 100 })).data;
+  }
+
+  /** 답이 오지 않는 요청이 "멈추기" 와 다시 읽기를 막지 않게 한다. */
+  private async askAboutCommands<T>(method: string, params: unknown): Promise<T> {
     const history = this.history?.();
-    if (!history || !(await history.ready())) return [];
-    return (await history.request<{ data: RunningCommand[] }>("thread/backgroundTerminals/list", { threadId, limit: 100 })).data;
+    if (!history || !(await history.ready())) throw new Error(t("session.gatewayClosed"));
+    return within(COMMANDS_TIMEOUT_MS, history.request<T>(method, params), method);
   }
 
   /** 도는 명령을 멈춘다. 서버는 이미 끝난 명령에도 `terminated: false` 로 답한다. 그래서 아직 도는지 다시 읽는다. */
   async stopCommand(threadId: string, processId: string): Promise<void> {
-    const history = this.history?.();
-    if (!history || !(await history.ready())) throw new Error(t("session.gatewayClosed"));
-    const { terminated } = await history.request<{ terminated: boolean }>("thread/backgroundTerminals/terminate", { threadId, processId });
+    const { terminated } = await this.askAboutCommands<{ terminated: boolean }>("thread/backgroundTerminals/terminate", { threadId, processId });
     if (!terminated && (await this.runningCommands(threadId)).some((command) => command.processId === processId)) throw new Error(t("session.commandStillRuns"));
   }
 

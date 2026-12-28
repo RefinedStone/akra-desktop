@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
+import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { useDesktopStore } from "../session/desktopStore";
 import type { RunningCommand } from "../session/runningCommand";
 import { toast } from "../session/uiStore";
@@ -30,11 +31,11 @@ export function RunningCommandsLine({ read, stop }: { read(threadId: string): Pr
     if (!threadId || !connected || !status) return;
     let current = true, timer: number | undefined;
     const look = async () => {
-      // 이 Codex 가 모르는 요청이거나 스레드가 다른 앱에 열려 있으면 알릴 것이 없다.
-      const commands = await read(threadId).catch(() => []);
+      // 서버가 거절하면 알릴 것이 없다. 답을 받지 못했으면 앞의 목록을 두고 다시 묻는다.
+      const commands = await read(threadId).catch((error: unknown) => error instanceof JsonRpcError ? [] : null);
       if (!current) return;
-      useRunningCommands.setState({ commands });
-      if (commands.length > 0) timer = window.setTimeout(() => void look(), REREAD_MS);
+      if (commands) useRunningCommands.setState({ commands });
+      if (commands?.length !== 0) timer = window.setTimeout(() => void look(), REREAD_MS);
     };
     void look();
     return () => { current = false; window.clearTimeout(timer); };

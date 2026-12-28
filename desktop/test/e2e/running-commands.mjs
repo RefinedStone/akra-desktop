@@ -27,6 +27,8 @@ const running = {
   old: [terminal("4102", "older", "python -m http.server 8000 --bind 127.0.0.1 --directory C:/work/example-app/build/output/storybook-static/with-a-long-name"), terminal("4103", "watch", "npm run watch")],
 };
 const stops = [];
+/** 참이면 목록의 요청에 답하지 않는다. */
+let silent = false, asked = 0;
 /** 멈추지 못하는 명령이다. */
 let stubborn = "4103";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -34,6 +36,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: threads[params.threadId], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/backgroundTerminals/list" && silent) { asked += 1; return null; }
     if (method === "thread/backgroundTerminals/list") return running[params.threadId] ? { result: { data: running[params.threadId], nextCursor: null } } : { error: { code: -32600, message: `thread not found: ${params.threadId}` } };
     if (method === "thread/backgroundTerminals/terminate") {
       stops.push(params);
@@ -91,9 +94,22 @@ try {
   await list.getByRole("listitem").filter({ hasText: "npm run watch" }).getByRole("button").click();
   await list.getByRole("listitem").nth(1).waitFor({ state: "detached" });
   assert.equal(await list.getByRole("listitem").count(), 1);
-  await page.keyboard.press("Escape");
+
+  // 답을 받기 전에 접속이 끊기면 줄을 그대로 두고 다시 묻는다. 멈춘 명령은 그때 빠진다.
+  silent = true;
+  await list.getByRole("button", { name: "멈추기" }).click();
+  while (asked === 0) await page.waitForTimeout(50);
+  gateway.disconnectClients("experimental");
+  await page.waitForTimeout(500);
+  assert.equal(await line.count(), 1, "a lost connection does not hide the line");
+  silent = false;
+  await line.waitFor({ state: "detached", timeout: 30_000 });
+  running.old = [terminal("4104", "again", "npm run dev")];
 
   // 다른 앱에 열린 스레드는 이 서버에 없다. 앞 스레드의 줄도 남지 않는다.
+  await open("live");
+  await open("old");
+  await button.filter({ hasText: "npm run dev" }).waitFor();
   await open("elsewhere");
   await line.waitFor({ state: "detached" });
   console.log("PASS the list tells the truth about a command that did not stop");
