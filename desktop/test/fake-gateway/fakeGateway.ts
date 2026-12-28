@@ -281,7 +281,8 @@ export async function startFakeGateway(
   const segments = paths.flatMap((path) => loadReplaySegments(path));
   const receivedMethods: string[] = [];
   const remoteReceivedMethods: string[] = [];
-  const hostIds = ["local", ...(options.hosts ?? [])];
+  /** 시험이 `hosts` 를 바꾸고 접속을 끊으면, 호스트가 달라진 Gateway 로 다시 시작한 것과 같다. */
+  const hostIds = () => ["local", ...(options.hosts ?? [])];
   const answeredRequests: Array<{ requestId: string; result: unknown }> = [];
   const serverRequestReplies: FakeGateway["serverRequestReplies"] = [];
   const hostSockets = new Map<string, Set<WebSocket>>();
@@ -307,7 +308,7 @@ export async function startFakeGateway(
   sockets.on("connection", (socket, request) => {
     const path = request.url ?? "/";
     const host = path.startsWith("/host/") ? (path.slice("/host/".length).split("/")[0] ?? "") : "local";
-    if (!hostIds.includes(host)) {
+    if (!hostIds().includes(host)) {
       socket.close(1008, "unknown host");
       return;
     }
@@ -456,7 +457,7 @@ export async function startFakeGateway(
       }
       if (options.hosts && hasId && message.method === "akra/gateway/info") {
         const recorded = (table.get(message.method)?.result ?? {}) as object;
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ...recorded, host, hosts: hostIds.map((id) => ({ id })) } }));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { ...recorded, host, hosts: hostIds().map((id) => ({ id })) } }));
         return;
       }
       if (options.kernel && message.method.startsWith("akra/kernel/")) {

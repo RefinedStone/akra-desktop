@@ -14,7 +14,8 @@ const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fake
 
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-settings-"));
 const endpoint = fake.uniqueTestEndpoint();
-const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING]);
+const hosts = [];
+const gateway = await fake.startFakeGateway(endpoint, [fake.BASIC_RECORDING], { hosts });
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
 delete env.ELECTRON_RUN_AS_NODE;
 
@@ -273,6 +274,24 @@ try {
   await page.locator(".chat-setup").filter({ hasText: "Gateway에 ChatGPT가 없습니다." }).waitFor();
   check("the setup without ChatGPT keeps only the restart of the Gateway",
     (await page.locator('[data-testid^="settings-row-"]').evaluateAll((rows) => rows.map((row) => row.dataset.testid).join())) === "settings-row-gateway");
+  await page.getByTestId("settings-gateway-restart").click();
+  await page.getByTestId("settings-row-gateway").getByText("다시 시작하지 못합니다.").waitFor();
+  check("a refused restart stays in the setup", (await page.locator(".chat-setup").count()) === 1);
+  // 다시 시작한 Gateway 에 ChatGPT 가 있으면 같은 화면이 쓰기 허용으로 바뀐다. 허용은 사용자가 누른다.
+  hosts.push("chatgpt-poc");
+  gateway.disconnectClients();
+  const permission = page.getByTestId("settings-remote-write-chatgpt-poc");
+  await permission.waitFor({ timeout: 30_000 });
+  check("the setup goes on to the permission without giving it", !(await permission.isChecked()));
+  await page.waitForFunction(() => document.activeElement?.dataset.testid === "settings-remote-write-chatgpt-poc", null, { timeout: 5_000 });
+  await page.keyboard.press("Space");
+  await page.locator(".chat-setup").filter({ hasNotText: "아래에서 쓰기를 허용하면" }).waitFor();
+  check("the keyboard gives the permission in the same place", await permission.isChecked());
+  await permission.uncheck();
+  // 찾으면 보통 설정이다. 글을 지워도 돌아가지 않는다.
+  await page.getByTestId("settings-search").fill("테마");
+  await page.getByTestId("settings-search").fill("");
+  check("a search leaves the setup", (await page.locator(".chat-setup").count()) === 0 && (await page.getByTestId("settings-row-theme").count()) === 1);
   await page.keyboard.press("Escape");
 
   // 다시 실행하면 저장한 값으로 시작한다.
