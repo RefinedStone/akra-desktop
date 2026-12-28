@@ -10,9 +10,9 @@ use crate::domain::issue_automation::agent_question::{
 };
 use crate::domain::issue_automation::arbiter::IssueArbiterWaitReason;
 use crate::domain::issue_automation::decision::{
-    IssueDecisionKind, IssueDecisionSharedText, IssueDecisionState, IssueDecisionText,
-    IssueDecisionTimeout, MAX_ISSUE_DECISION_ID_BYTES, MAX_ISSUE_DECISION_NOTE_BYTES,
-    MAX_ISSUE_DECISION_OPTION_BYTES, MAX_ISSUE_DECISION_OPTIONS, StoredIssueDecision,
+    IssueDecisionKind, IssueDecisionState, IssueDecisionText, IssueDecisionTimeout,
+    MAX_ISSUE_DECISION_ID_BYTES, MAX_ISSUE_DECISION_NOTE_BYTES, MAX_ISSUE_DECISION_OPTION_BYTES,
+    MAX_ISSUE_DECISION_OPTIONS, StoredIssueDecision,
 };
 use crate::domain::issue_automation::delivery::{
     IssueDeliveryDiffVerdict, IssueDeliveryRiskReason,
@@ -91,18 +91,11 @@ impl From<&IssueDeliveryDiffVerdict> for IssueDeliveryReviewState {
     }
 }
 
-/// 커널이 만든 글은 code 와 영어로, 사람이나 에이전트가 쓴 글은 그대로 보낸다.
-fn sent(text: &IssueDecisionSharedText) -> (String, Option<IssueDecisionText>) {
-    let code = IssueDecisionText::of(text);
-    let sent = code.map_or(text.as_str(), |code| code.english());
-    (sent.to_owned(), code)
-}
-
 impl From<&StoredIssueDecision> for IssueDecisionRequestState {
     fn from(stored: &StoredIssueDecision) -> Self {
         let request = &stored.request;
         let definition = request.definition();
-        let (question, question_code) = sent(&definition.question);
+        let (question, question_code) = definition.sent_authored(&definition.question);
         Self {
             id: request.id().as_str().to_owned(),
             subject: (&definition.subject).into(),
@@ -115,8 +108,8 @@ impl From<&StoredIssueDecision> for IssueDecisionRequestState {
                 .options
                 .iter()
                 .map(|option| {
-                    let (label, label_code) = sent(&option.label);
-                    let (effect, effect_code) = sent(&option.effect);
+                    let (label, label_code) = definition.sent_authored(&option.label);
+                    let (effect, effect_code) = IssueDecisionText::sent(&option.effect);
                     IssueDecisionOptionState {
                         id: option.id.clone(),
                         label,

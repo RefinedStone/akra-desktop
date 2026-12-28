@@ -3,7 +3,8 @@
 //! 화면에는 저장한 글에서 찾은 code 와 영어를 보낸다. 옛 기록에도 code 가 붙는다.
 use crate::domain::kernel_text::kernel_texts;
 
-use super::{IssueDecisionError, IssueDecisionSharedText};
+use super::{IssueDecisionDefinition, IssueDecisionError, IssueDecisionSharedText};
+use crate::domain::issue_automation::agent_question::IssueAgentAsk;
 
 kernel_texts! {
     pub enum IssueDecisionText {
@@ -131,8 +132,15 @@ impl IssueDecisionText {
         IssueDecisionSharedText::new_shared(self.stored())
     }
 
-    /// 에이전트나 사람이 쓴 글이면 None 이다.
-    pub fn of(text: &IssueDecisionSharedText) -> Option<Self> {
+    /// 커널이 만든 글은 code 와 영어이고, 다른 글은 그대로이다.
+    /// 에이전트가 쓸 수 있는 칸에는 `IssueDecisionDefinition::sent_authored` 를 쓴다.
+    pub fn sent(text: &IssueDecisionSharedText) -> (String, Option<Self>) {
+        let code = Self::of(text);
+        let sent = code.map_or(text.as_str(), |code| code.english());
+        (sent.to_owned(), code)
+    }
+
+    fn of(text: &IssueDecisionSharedText) -> Option<Self> {
         Self::ALL
             .iter()
             .copied()
@@ -140,9 +148,37 @@ impl IssueDecisionText {
     }
 }
 
+impl IssueDecisionDefinition {
+    /// 질문과 선택지 이름이다. 에이전트가 연 질문이면 커널의 글과 똑같아도 에이전트의 글이므로 그대로 보낸다.
+    pub fn sent_authored(
+        &self,
+        text: &IssueDecisionSharedText,
+    ) -> (String, Option<IssueDecisionText>) {
+        if IssueAgentAsk::from_definition(self).is_some() {
+            return (text.as_str().to_owned(), None);
+        }
+        IssueDecisionText::sent(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// 이 값이 바뀌면 업데이트 전에 열려 있던 결정을 장부가 거절한다. 글을 더할 때만 고친다.
+    #[test]
+    fn the_stored_texts_do_not_change() {
+        let stored = IssueDecisionText::ALL
+            .iter()
+            .map(|text| text.stored())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            format!("{:x}", Sha256::digest(stored)),
+            "87f0e0d0b4134619e77827e402d23eb8b443b85716fca57cca0db37e99cb0852"
+        );
+    }
 
     #[test]
     fn a_stored_text_gives_back_its_own_code() {
