@@ -32,6 +32,10 @@ export interface ExtensionJob {
   result: StorageSnapshot | null; error: string | null; cleanup: string;
   created_at_ms: number; updated_at_ms: number;
 }
+/** 분석 작업을 새것부터 나열한다. */
+export function scanJobs(jobs: readonly ExtensionJob[]): ExtensionJob[] {
+  return jobs.filter(job => job.extension === STORAGE_EXTENSION && job.action === "scan").sort((a, b) => b.created_at_ms - a.created_at_ms || b.sequence - a.sequence);
+}
 export interface SharePreview {
   id: string; snapshot_id: string; revision: number; node_id: string; thread_id: string;
   root: StorageNode; shared_fields: string[]; shared_field_codes?: string[]; expires_at_ms: number;

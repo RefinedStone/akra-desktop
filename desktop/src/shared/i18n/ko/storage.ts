@@ -37,6 +37,7 @@ export const storage = {
   "storage.readOnlyHint": "폴더의 이름과 크기, Git 의 상태를 읽습니다. 파일의 내용은 읽지 않고, 파일을 바꾸거나 지우지 않습니다.",
   "storage.totals": "파일 {files}개 · 폴더 {folders}개",
   "storage.totalsSoFar": "확인한 파일 {files}개 · 폴더 {folders}개",
+  "storage.readSoFar": "디스크가 쓰는 {used} 가운데 {read}를 읽었습니다",
   "storage.interruptedHint": "이전 분석이 중단됐습니다. 다시 분석을 눌러 새 작업을 시작할 수 있습니다.",
   "storage.sharedHint": "다른 창도 같은 분석을 봅니다. 패널을 닫아도 분석은 계속되며, 취소하면 모든 창에 적용됩니다.",
   "storage.issueCount": "{message} · {number}개",

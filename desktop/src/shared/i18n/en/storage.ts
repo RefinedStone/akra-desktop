@@ -40,6 +40,7 @@ export const storage = {
   "storage.readOnlyHint": "It reads the names and sizes of folders and the state of Git. It does not read file contents, and it does not change or delete files.",
   "storage.totals": "Files: {files} · Folders: {folders}",
   "storage.totalsSoFar": "Checked so far: files {files}, folders {folders}",
+  "storage.readSoFar": "{read} read of the {used} that the disk uses",
   "storage.interruptedHint": "The earlier analysis was interrupted. Press Analyze again to start a new one.",
   "storage.sharedHint": "Other windows see the same analysis. It continues when you close the panel. If you cancel it, it stops in all windows.",
   "storage.issueCount": "{message} · {number}",

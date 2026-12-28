@@ -50,6 +50,18 @@ function Meter({ volume }: { volume: StorageVolume | undefined }) {
   return <div className="storage-meter" role="img" aria-label={t("storage.usedShare", { percent: used })}><span style={{ width: `${used}%` }} /></div>;
 }
 
+/** 분석이 지금까지 센 양이다. 읽지 못하는 파일이 있어서 끝까지 차지 않을 수 있으므로 남은 시간은 말하지 않는다. */
+function ReadSoFar({ volume, read }: { volume: StorageVolume | undefined; read: string | undefined }) {
+  if (!read || !volume?.capacity_bytes || !volume.available_bytes) return null;
+  const used = bytes(volume.capacity_bytes) - bytes(volume.available_bytes);
+  if (used <= 0n) return null;
+  const share = Math.min(100, Number(bytes(read) * 1000n / used) / 10);
+  return <div className="storage-read" data-testid="storage-read">
+    <p>{t("storage.readSoFar", { read: formatBytes(read), used: formatBytes(used.toString()) })}</p>
+    <div className="storage-meter reading"><span style={{ width: `${share}%` }} /></div>
+  </div>;
+}
+
 /** 디스크가 쓰는 양과 분석이 센 양의 차이이다. 까닭은 여러 가지이므로 하나로 말하지 않는다. */
 function Difference({ volume, root }: { volume: StorageVolume | undefined; root: StorageNode }) {
   if (!volume?.capacity_bytes || !volume.available_bytes) return null;
@@ -107,7 +119,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
     })().catch(error => { if (valid()) setError(storageErrorText(error)); });
   }, [evidence, snapshot, model.loading, call, scopeKey, threadId]);
 
-  const progress = job?.progress && typeof job.progress === "object" ? job.progress as { files_scanned?: number; directories_scanned?: number; volume_id?: string } : null;
+  const progress = job?.progress && typeof job.progress === "object" ? job.progress as { files_scanned?: number; directories_scanned?: number; known_allocated_bytes?: string; volume_id?: string } : null;
   const volume = volumes?.find(each => each.id === volumeId), missing = volumeId !== "" && volumes !== null && !volume;
   const locked = !enabled || model.busy || model.restoring || active;
   const scanButton = (label: string, primary: boolean) => <button type="button" className={primary ? "primary" : undefined} onClick={() => void model.scan()} disabled={locked || !volume?.supported} data-testid="storage-scan">
@@ -128,6 +140,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
   if (active) body = <div className="storage-scroll">
     <div className="storage-empty">
       <strong>{jobLabels[job!.state]}</strong>
+      <ReadSoFar volume={volume} read={progress?.known_allocated_bytes} />
       <p>{soFar}</p>
       <p className="muted">{t("storage.sharedHint")}</p>
       <button type="button" disabled={model.busy || job!.state === "cancelling"} onClick={() => void model.cancel()} data-testid="storage-cancel">{t("storage.cancelShared")}</button>
