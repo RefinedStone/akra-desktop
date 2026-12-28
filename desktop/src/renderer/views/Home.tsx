@@ -90,7 +90,10 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   readonly onStartIsolated: StartIsolated;
 }) {
   const homeCwd = useUiStore((state) => state.homeCwd);
-  const workspaceMode = useUiStore((state) => state.homeWorkspaceMode);
+  // Git 이 아닌 폴더에는 격리 공간을 만들 수 없다. 고른 값은 다음 Git 폴더를 위해 그대로 둔다.
+  const plainFolder = tree.panel.phase === "loaded" && !tree.panel.result.ok && !!tree.panel.result.outsideRepository;
+  const chosenMode = useUiStore((state) => state.homeWorkspaceMode);
+  const workspaceMode = plainFolder ? "existing" : chosenMode;
   const navigationRevision = useUiStore(state => state.navigationRevision);
   const connection = useDesktopStore(state => state.connection);
   useNewThreadDefaults(actions.modelSettings, homeCwd);
@@ -218,7 +221,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
           {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">{t("views.folderMissing")}</span>}
           <label>{t("views.place")} <select aria-label={t("views.place")} value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">{t("views.placeFolder")}</option>
-            <option value="isolated">{t("common.isolatedSpace")}</option>
+            <option value="isolated" disabled={plainFolder}>{plainFolder ? t("views.spaceGitOnly") : t("common.isolatedSpace")}</option>
           </select></label>
           {homeCwd && !isolated && <FolderState tree={tree} />}
           {isolated && <label>{t("views.baseBranch")} <select aria-label={t("views.baseBranch")} value={chosen?.key ?? ""} disabled={!base?.graph?.head}

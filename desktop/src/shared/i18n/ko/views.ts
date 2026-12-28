@@ -124,6 +124,7 @@ export const views = {
   "views.folderMissing": "이 PC 에서 찾을 수 없는 폴더입니다",
   "views.place": "작업 위치",
   "views.placeFolder": "기존 폴더",
+  "views.spaceGitOnly": "격리 공간 (Git 저장소에서만)",
   "views.baseBranch": "기준 브랜치",
   "views.currentBranch": "현재 브랜치",
   "views.currentCommit": "현재 커밋",

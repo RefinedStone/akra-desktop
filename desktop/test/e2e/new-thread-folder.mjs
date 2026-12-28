@@ -1,5 +1,6 @@
 // 화면 시험: "새 스레드" 가 보던 대화의 폴더를 고르고, 앱을 다시 열면 마지막에 고른 폴더를 고른다. 모델은 부르지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -259,6 +260,23 @@ try {
   await picked(app1);
   await input.fill("");
   console.log("PASS a late folder check does not move a new prompt");
+
+  // 격리 공간을 고른 채 Git 이 아닌 폴더로 가면 그 폴더에서 시작한다. Git 폴더로 돌아오면 고른 대로이다.
+  const place = page.getByLabel("작업 위치"), base = page.getByLabel("기준 브랜치");
+  const choose = async (folder) => { await chip.click(); await row.getByRole("option").filter({ hasText: folder }).click(); await picked(folder); };
+  await choose(app2);
+  execFileSync("git", ["init", "-q", app1], { windowsHide: true });
+  await choose(app1);
+  await place.selectOption("isolated");
+  await base.waitFor();
+  await choose(app2);
+  await base.waitFor({ state: "detached" });
+  assert.equal(await place.inputValue(), "existing");
+  assert.equal(await place.locator("option[value=isolated]").evaluate((option) => option.disabled && option.text), "격리 공간 (Git 저장소에서만)");
+  await choose(app1);
+  await base.waitFor();
+  await place.selectOption("existing");
+  console.log("PASS a folder without Git starts in the folder, and keeps the choice for a Git folder");
 
   await input.fill("알파에서 할 일");
   await newThreadAfter("in-beta");
