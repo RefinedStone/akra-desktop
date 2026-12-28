@@ -35,7 +35,7 @@ export const commands = {
   "commands.tunnel": "Tunnel panel (connect, turn on delegation)",
   "commands.tunnelWords": "remote",
   "commands.work": "Work panel (GitHub, Jira, Notion)",
-  "commands.workWords": "linear projects pr pull request review request issue",
+  "commands.workWords": "github jira linear projects pr pull request review request issue",
   "commands.delegation": "Delegation panel (opens Tunnel when it is off)",
   "commands.savedViews": "Saved views panel",
   "commands.savedViewsWords": "filter",

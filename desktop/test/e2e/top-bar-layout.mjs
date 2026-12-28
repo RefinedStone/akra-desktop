@@ -72,6 +72,9 @@ try {
   const menu = page.getByRole("dialog", { name: "도구", exact: true });
   assert.equal(await header.getByTestId("work-toggle").count(), 0);
   await more.click();
+  await menu.getByRole("textbox").fill("깃허브");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor();
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["업무"], "a tool is found by its other words");
   await menu.getByRole("textbox").fill("업무");
   await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
   await page.keyboard.press("Escape");
