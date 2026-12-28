@@ -205,6 +205,10 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         GatewayCommand::Run => {}
     }
     let akra_home = crate::configuration::akra_home_dir()?;
+    // 고치지 못해도 시작한다. 그때는 설정만 읽지 못하고, 화면이 그 이유를 보인다.
+    if let Err(error) = crate::configuration::prepare_akra_home(&akra_home) {
+        tracing::warn!(error = %format!("{error:#}"), "the Akra home could not be made private");
+    }
     let run_dir = akra_home.join(crate::gateway_endpoint::RUN_DIRECTORY_NAME);
     crate::private_directory::ensure_private_directory(&run_dir)?;
     let instance_lock = acquire_instance_lock(&run_dir)?;

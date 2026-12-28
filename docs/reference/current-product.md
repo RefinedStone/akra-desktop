@@ -93,7 +93,8 @@ auto-follow; unsupported commands are rejected by the kernel contract.
 endpoint. It returns the endpoint and a reuse flag. The daemon keeps running after this
 CLI invocation exits. It does not stay in the start folder: its working directory is
 `$AKRA_HOME/run`, so a worktree that started it can be deleted. A relative `CODEX_HOME` or
-`AKRA_CHATS_CODEX_HOME` therefore starts at `$AKRA_HOME/run`; use an absolute path. If the
+`AKRA_CHATS_CODEX_HOME` therefore starts at `$AKRA_HOME/run`; use an absolute path. At start the daemon makes
+`$AKRA_HOME` private to the user when the configuration reader would refuse the folder. If the
 previous Gateway is still stopping, the command waits for it and then starts a new one. A failed start returns a
 JSON error with a code, such as `access_denied`, `launch_failed`, `daemon_exited`, or
 `startup_timeout`.
