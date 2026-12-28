@@ -440,10 +440,13 @@ describe("remote host writes (plan 37 A2)", () => {
     expect(ui.shownRemoteHosts(false, ["claude"], "cloud,claude")).toEqual(["claude"]);
     // 사이드바가 닫힌 동안 설정에서 켜고 꺼도 다시 권하지 않는다.
     expect(ui.useUiStore.getState().claudeOfferDone).toBe(false);
+    const original = window.localStorage, stored = new Map<string, string>();
+    Object.assign(window, { localStorage: { setItem: (key: string, value: string) => stored.set(key, value) } });
     ui.setRemoteHostWrites("claude", true);
     ui.setRemoteHostWrites("claude", false);
+    Object.assign(window, { localStorage: original });
     expect(ui.useUiStore.getState().claudeOfferDone).toBe(true);
-    expect(window.localStorage.getItem("akra.claudeOffer")).toBe("1");
+    expect(stored.get("akra.claudeOffer")).toBe("1");
   });
 
   it("shows only the allowed host while Dots is off and never allows the Dots cloud host", () => {
