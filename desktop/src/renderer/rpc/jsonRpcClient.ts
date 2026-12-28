@@ -6,6 +6,9 @@ export type JsonRpcId = number | string;
 const JSON_RPC_METHOD_NOT_FOUND = -32601;
 const JSON_RPC_INTERNAL_ERROR = -32603;
 
+/** 요청을 보내지 않았다는 뜻이다. 보내기의 결과를 아는 데 쓰므로 모든 곳이 이 값을 쓴다. */
+export const GATEWAY_OFFLINE = "Gateway 에 연결되어 있지 않습니다.";
+
 export class JsonRpcError extends Error {
   constructor(
     readonly code: number,

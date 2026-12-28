@@ -1,4 +1,5 @@
 // dot 대화의 화면 밖 논리이다: 보내기 허락("세션 한 번 허용", D-19), 시각과 상태 표시, 읽음. React 에 의존하지 않는다.
+import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 
 export const DOT_SEND_WARNING =
   "이 에이전트에게 메시지를 보낼 수 있게 합니다. 보낸 메시지는 실계정의 대화에 남고 지울 수 없습니다. 에이전트가 답하면서 모델을 씁니다. 허용합니까?";
@@ -47,7 +48,7 @@ export function tooLong(draft: string): string | null {
 
 /** 보내기가 실패했을 때의 말이다. 서비스가 거절했거나 연결이 없었을 때만 보내지 않았다고 한다. 그 밖에는 접수됐는지 모른다. */
 export function sendFailure(reason: string): string {
-  return /\(HTTP 4\d\d\)|^Gateway 에 연결되어 있지 않습니다/.test(reason)
+  return reason === GATEWAY_OFFLINE || /\(HTTP 4\d\d\)/.test(reason)
     ? `보내지 못했습니다: ${reason}`
     : `보냈는지 확인하지 못했습니다. 접수됐으면 위의 대화에 나타납니다. 다시 보내면 같은 글이 두 번 갈 수 있습니다: ${reason}`;
 }

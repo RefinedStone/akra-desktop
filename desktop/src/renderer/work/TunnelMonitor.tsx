@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type AccountStatus, delegationWord } from "./delegationHints";
 import { createTunnelRefresh } from "./tunnelRefresh";
 import { connectionVerdict, delegationVerdict, type Verdict } from "./tunnelVerdict";
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
@@ -139,14 +140,14 @@ function TunnelControls({ bridge, connected, refresh, onStarted }: { bridge: Tun
   </div>;
 }
 
-export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<string>; delegationSettings?: DelegatedChatSettingsState | null }) {
+export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationSettings }: { bridge: TunnelMonitorBridge; openDelegation?: () => void; readAccount?: () => Promise<AccountStatus>; delegationSettings?: DelegatedChatSettingsState | null }) {
   const [observation, setObservation] = useState<TunnelObservation | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [installation, setInstallation] = useState<"idle" | "working" | "failed">("idle");
   const [imagesOpen, setImagesOpen] = useState(false);
-  const [account, setAccount] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountStatus | null>(null);
   const [toolHosts, setToolHosts] = useState<Awaited<ReturnType<TunnelMonitorBridge["toolHosts"]>> | null>(null);
   const refreshRef = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -223,7 +224,7 @@ export function TunnelMonitor({ bridge, openDelegation, readAccount, delegationS
           <dt>서버 연결</dt><dd>{seen ? connections[seen.connection] : "미확인"}
             {seen && <div className="work-meta muted">{evidence(seen)}</div>}</dd>
           <dt>ChatGPT 로그인</dt><dd>{seen ? logins[seen.chatLogin] : "미확인"}</dd>
-          <dt>Codex 계정 일치</dt><dd>{readAccount ? (seen && account) || "미확인" : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
+          <dt>Codex 계정 일치</dt><dd>{readAccount ? delegationWord((seen && account) || "unknown") : openDelegation ? "작업 폴더를 선택하면 확인" : "미확인"}</dd>
           <dt>위임 실행기</dt><dd>{seen ? delegations[seen.delegation] : "미확인"}</dd>
           <dt>확인한 시각</dt><dd>{observation ? new Date(observation.checkedAt).toLocaleString() : "없음"}</dd>
         </dl>

@@ -14,7 +14,7 @@ function deferred<T>() {
 test("lease observation follows account acquisition and focus during loading queues one fresh read", async () => {
   const account = deferred<string>();
   const first = deferred<TunnelObservation>();
-  const readAccount = vi.fn().mockReturnValueOnce(account.promise).mockResolvedValue("계정 일치");
+  const readAccount = vi.fn().mockReturnValueOnce(account.promise).mockResolvedValue("match");
   const observe = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(snapshot);
   const publish = vi.fn();
   const reader = createTunnelRefresh({ observe }, readAccount, publish);
@@ -25,9 +25,9 @@ test("lease observation follows account acquisition and focus during loading que
   reader.refresh();
   reader.refresh();
   first.resolve({ ...snapshot, chatLogin: "login_required", delegation: "waiting" });
-  await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "계정 일치" }));
+  await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "match" }));
   expect(observe).toHaveBeenCalledTimes(2);
-  expect(publish.mock.calls).toEqual([[{ phase: "loading" }], [{ phase: "ready", observation: snapshot, account: "계정 일치" }]]);
+  expect(publish.mock.calls).toEqual([[{ phase: "loading" }], [{ phase: "ready", observation: snapshot, account: "match" }]]);
   reader.dispose();
 });
 
@@ -44,6 +44,6 @@ test("disposal prevents late publication; account errors do not hide host eviden
   expect(publish.mock.calls).toEqual([[{ phase: "loading" }]]);
   const replacement = createTunnelRefresh({ observe }, async () => { throw new Error("account"); }, publish);
   replacement.refresh();
-  await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "미확인" }));
+  await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "unknown" }));
   replacement.dispose();
 });

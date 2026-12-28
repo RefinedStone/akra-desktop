@@ -22,6 +22,9 @@ const WORDS: Readonly<Record<string, string>> = {
 };
 
 /** 위임 백엔드가 준 값을 사용자가 읽을 말로 바꾼다. 모르는 값은 그대로 보인다. */
+/** ChatGPT 의 계정이 Codex 의 계정과 같은지이다. 화면의 글은 `delegationWord` 가 준다. */
+export type AccountStatus = "login_required" | "mismatch" | "match" | "unknown";
+
 export const delegationWord = (value: string): string => WORDS[value] ?? value;
 
 /** What the user can do about a backend reason. The Codex backend uses the Codex app's own login. */

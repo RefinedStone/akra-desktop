@@ -61,6 +61,7 @@ import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
 import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
 import { executionText, isRemoteExecution } from "./session/akraExecution";
+import { GATEWAY_OFFLINE } from "./rpc/jsonRpcClient";
 import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
 import type { Thread } from "../shared/protocol/generated/v2/Thread";
 import type { PromptSource } from "./session/nextPrompt";
@@ -900,7 +901,7 @@ export function App() {
   );
   const readSessionId = useCallback(async (host: string, threadId: string) => {
     const thread = await remoteSessions.current.get(host)?.readThread(threadId);
-    if (!thread) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+    if (!thread) throw new Error(GATEWAY_OFFLINE);
     if (!thread.preview) throw new Error("아직 보낸 글이 없어 Claude 세션이 없습니다.");
     return thread.sessionId;
   }, []);
@@ -909,7 +910,7 @@ export function App() {
   // 로컬 스레드의 이름 바꾸기와 보관은 열린 세션으로 보낸다 (#2841).
   const threadActions = useMemo<ThreadActions>(() => {
     const live = () => {
-      if (!session.current) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+      if (!session.current) throw new Error(GATEWAY_OFFLINE);
       return session.current;
     };
     return {
@@ -1732,7 +1733,7 @@ export function App() {
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure} onRefresh={() => session.current?.refreshAttention()}
               onDecidePrCreationOffer={async (item, decision) => {
                 const current = session.current;
-                if (!current) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+                if (!current) throw new Error(GATEWAY_OFFLINE);
                 return current.decidePrCreationOffer(item, decision);
               }} onWorkspace={path => {
               fleetWorkspaceRevision.current++;

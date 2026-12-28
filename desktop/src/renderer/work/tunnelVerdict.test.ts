@@ -18,14 +18,14 @@ it("says first whether ChatGPT reaches this PC, and names the next step where it
 });
 
 it("says that work can be handed over only when the login, the account, and the holder agree", () => {
-  expect(delegationVerdict(on, true, seen, "계정 일치")).toEqual({ warn: false, text: "일을 맡길 수 있습니다." });
-  expect(delegationVerdict(on, true, seen, "미확인").text).toBe("로그인되어 있습니다.");
+  expect(delegationVerdict(on, true, seen, "match")).toEqual({ warn: false, text: "일을 맡길 수 있습니다." });
+  expect(delegationVerdict(on, true, seen, "unknown").text).toBe("로그인되어 있습니다.");
   for (const [change, account, text] of [
-    [{ chatLogin: "login_required" }, null, "ChatGPT 에 로그인해야 합니다."], [{}, "로그인 필요", "ChatGPT 에 로그인해야 합니다."],
-    [{ chatLogin: "challenge" }, null, "ChatGPT 가 확인을 요청했습니다."], [{}, "계정 불일치", "ChatGPT 와 Codex 의 계정이 다릅니다."],
-    [{ delegation: "other_app" }, "계정 일치", "다른 앱이 위임을 실행하고 있습니다."], [{ chatLogin: "unknown" }, null, "로그인을 아직 확인하지 못했습니다."],
+    [{ chatLogin: "login_required" }, null, "ChatGPT 에 로그인해야 합니다."], [{}, "login_required", "ChatGPT 에 로그인해야 합니다."],
+    [{ chatLogin: "challenge" }, null, "ChatGPT 가 확인을 요청했습니다."], [{}, "mismatch", "ChatGPT 와 Codex 의 계정이 다릅니다."],
+    [{ delegation: "other_app" }, "match", "다른 앱이 위임을 실행하고 있습니다."], [{ chatLogin: "unknown" }, null, "로그인을 아직 확인하지 못했습니다."],
   ] as const) expect(delegationVerdict(on, true, { ...seen, ...change }, account)).toMatchObject({ warn: true, text });
-  expect(delegationVerdict(on, true, null, "계정 일치").text).not.toBe("일을 맡길 수 있습니다.");
+  expect(delegationVerdict(on, true, null, "match").text).not.toBe("일을 맡길 수 있습니다.");
   expect(delegationVerdict({ ...on, enabled: false, active: false, reason: "disabled" }, false, seen, null)).toEqual({ warn: false, text: "꺼짐 · 새 위임을 보내지 않습니다." });
   expect(delegationVerdict(null, false, seen, null)).toEqual({ warn: false, text: "꺼져 있습니다." });
 });

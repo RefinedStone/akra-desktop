@@ -6,7 +6,7 @@ import { Markdown } from "../conversation/Markdown";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { setFormDraft, useFormDraft, useUiStore } from "../session/uiStore";
 import { useAction } from "./useAction";
-import { delegationWord } from "./delegationHints";
+import { type AccountStatus, delegationWord } from "./delegationHints";
 
 export interface DelegationSummary {
   id: string;
@@ -48,7 +48,7 @@ export interface DelegationActions {
   /** Gateway 가 Codex 를 띄워 확인한다. 느리므로 패널을 열 때, 사람이 새로 고칠 때, 로그인 창을 닫을 때만 부른다. */
   backends(): Promise<readonly DelegationBackend[]>;
   onManualClosed(listener: () => void): () => void;
-  accountStatus(): Promise<string>;
+  accountStatus(): Promise<AccountStatus>;
   detail(id: string): Promise<DelegationDetail>;
   submit(text: string, session: DelegatedChatSession, key: string): Promise<string>;
   cancel(id: string): Promise<void>;

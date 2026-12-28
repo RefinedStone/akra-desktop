@@ -8,7 +8,7 @@ import { activitySummary, advisoryResult, formatDuration, stepDetail, stepKind, 
 import { useDesktopStore, type WorkspaceThread } from "../src/renderer/session/desktopStore";
 import { turnInWorktree } from "../src/renderer/session/turnInWorktree";
 import { attentionThreads } from "../src/renderer/sidebar/threadAttention";
-import { allThreads, archiveBlocked, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
+import { allThreads, archiveBlocked, isJustNow, relativeAge, threadMark } from "../src/renderer/sidebar/threadStatus";
 import type { ThreadItem } from "../src/shared/protocol/generated/v2/ThreadItem";
 
 const item = (fields: Record<string, unknown>) => fields as unknown as ThreadItem;
@@ -255,6 +255,7 @@ describe("thread marks", () => {
     const now = 1_000_000_000;
     const age = (secondsAgo: number) => relativeAge(now / 1000 - secondsAgo, now);
     expect([age(5), age(180), age(7200), age(3 * 86_400)]).toEqual(["방금", "3분", "2시간", "3일"]);
+    expect([0, 59, 60].map((secondsAgo) => isJustNow(now / 1000 - secondsAgo, now))).toEqual([true, true, false]);
   });
 });
 

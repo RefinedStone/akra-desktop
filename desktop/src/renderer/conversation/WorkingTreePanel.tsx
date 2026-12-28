@@ -15,7 +15,7 @@ import { isRemoteExecution } from "../session/akraExecution";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
 import { addToDraft } from "./addToDraft";
-import { type ActionLock, BranchCommits, type BranchState } from "./BranchCommits";
+import { type ActionLock, BranchCommits, type BranchState, type RunningAction } from "./BranchCommits";
 import { type ChangedLine, useChangeSearch } from "./changeSearch";
 import { awaitsChecks, CHECKS_RECHECK_MS } from "./checksWatch";
 import { CommitForm, useCommitRunning } from "./CommitForm";
@@ -402,7 +402,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
 }
 
 /** 폴더마다 지금 하는 일의 이름이다. 짧은 일은 이름이 없어서 빈 글이다. push 하는 동안 다른 탭이나 대화에 다녀와도 남는다. */
-const useActing = create<Readonly<Record<string, string | undefined>>>(() => ({}));
+const useActing = create<Readonly<Record<string, ActionLock["running"]>>>(() => ({}));
 
 export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification, onVerify }: {
   tree: WorkingTree; git: GitAccess; onOpenUrl(url: string): void; children?: React.ReactNode;
@@ -413,7 +413,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
   const [collapses, setCollapses] = useState(0);
   const running = useActing((all) => all[cwd ?? ""]);
-  const setBusy = (acting: boolean, name = "") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
+  const setBusy = (acting: boolean, name: RunningAction | "other" = "other") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
   const busy = useCommitRunning(cwd) || running !== undefined;
   const lock: ActionLock = { busy, running, setBusy };
   const section = useRef<HTMLElement>(null);
@@ -448,7 +448,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const canHandOff = inThread && threadId && prUrl && headOid && progress?.pr?.state === "OPEN";
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const goBack = (base: NonNullable<typeof returnTo>, from: string, oid: string) => {
-    setBusy(true, "돌아가기");
+    setBusy(true, "goBack");
     returnToBase(git, cwd, from, oid, base)
       .then(toast, (error: unknown) => toast(`돌아가기 실패: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => { setBusy(false); tree.refresh(); });
@@ -457,7 +457,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   if (progress && !next && returnTo && summary?.branch && summary.headOid) {
     const { branch, headOid: oid } = summary;
     nextAction = <button type="button" className="button" disabled={busy} title={`origin 에서 새 커밋을 가져온 뒤에 갑니다. ${branch} 브랜치는 남습니다.`}
-      onClick={() => goBack(returnTo, branch, oid)}>{running === "돌아가기" ? "돌아가는 중…" : `최신 ${returnTo.name} 브랜치로 돌아가기`}</button>;
+      onClick={() => goBack(returnTo, branch, oid)}>{running === "goBack" ? "돌아가는 중…" : `최신 ${returnTo.name} 브랜치로 돌아가기`}</button>;
   } else if (conflicted) {
     nextAction = <button type="button" className="button" onClick={() => openTerminal(cwd)}>충돌을 정리할 터미널 열기</button>;
   } else if (next?.id === "review" && unreviewed) {
