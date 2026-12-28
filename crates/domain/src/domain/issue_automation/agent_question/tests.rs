@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::issue_automation::decision::{
     IssueDecisionAnswerBy, IssueDecisionBasis, IssueDecisionOption, IssueDecisionSharedText,
-    IssueDecisionSubject, IssueDecisionTimeout,
+    IssueDecisionSubject, IssueDecisionText, IssueDecisionTimeout,
 };
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::issue_work::{IssueProjectScope, IssueProvider, IssueReference};
@@ -36,7 +36,7 @@ fn definition(evidence: Vec<String>) -> IssueDecisionDefinition {
         options: vec![IssueDecisionOption {
             id: "a".into(),
             label: shared("A"),
-            effect: shared(AGENT_QUESTION_OPTION_EFFECT),
+            effect: IssueDecisionText::AgentOptionEffect.shared().unwrap(),
         }],
         recommended: None,
         basis: IssueDecisionBasis {

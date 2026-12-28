@@ -1,5 +1,5 @@
 import { kernelReasonOf, kernelTextOf, language, t } from "../../shared/i18n";
-import type { IssueActionState, IssueAutomationPolicyProblemState, IssueAutomationPolicySettingState, IssueAutonomyChoiceState, IssueDecisionResolutionReasonState, IssueExecutionDetailState, IssueListReason, IssueTimelineEntryState, IssueTriageReasonState } from "./protocol";
+import type { IssueActionState, IssueAutomationPolicyProblemState, IssueAutomationPolicySettingState, IssueAutonomyChoiceState, IssueDecisionResolutionReasonState, IssueDecisionText, IssueExecutionDetailState, IssueListReason, IssueTimelineEntryState, IssueTriageReasonState } from "./protocol";
 
 /** 목록의 이유이다. 작업 상태나 판정 이유의 code 가 없으면 옛 Gateway 이므로 받은 글을 보인다. */
 export function issueReasonText({ code, summary, work_state, triage_code }: IssueListReason): string {
@@ -25,6 +25,10 @@ export const autonomyReasonText = ({ reason, reason_code }: IssueAutonomyChoiceS
 
 export const decisionEndText = (reason: IssueDecisionResolutionReasonState | null | undefined): string | undefined =>
   reason ? kernelTextOf(`issueDecisionEnd.${reason.code}`, reason.summary) : undefined;
+
+/** 결정의 질문과 선택지이다. 에이전트나 사람이 쓴 글에는 code 가 없다. */
+export const decisionText = (sent: string, code: IssueDecisionText | null | undefined): string =>
+  code ? kernelTextOf(`issueDecision.${code}`, sent) : sent;
 
 export function timelineText({ code, summary, attempts }: IssueTimelineEntryState): string {
   if (!code) return summary;

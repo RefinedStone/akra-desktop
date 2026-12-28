@@ -6,7 +6,7 @@ use crate::domain::issue_automation::closure::{close_decision_evidence, close_de
 use crate::domain::issue_automation::collection::IssueCollectionMode;
 use crate::domain::issue_automation::decision::{
     IssueDecisionBasis, IssueDecisionDefinition, IssueDecisionKind, IssueDecisionOption,
-    IssueDecisionSharedText, IssueDecisionSubject, IssueDecisionTimeout,
+    IssueDecisionSubject, IssueDecisionText, IssueDecisionTimeout,
 };
 use crate::domain::issue_automation::policy::IssueAutomationGate;
 use crate::domain::issue_automation::source::{IssueRemoteState, IssueSourceRead};
@@ -89,23 +89,22 @@ pub fn reconcile(
     )?;
     basis.authorization_epoch = epoch;
     let id = close_decision_id(&work, &record, &basis)?;
-    let text = |value: &str| IssueDecisionSharedText::new_shared(value);
     let definition = IssueDecisionDefinition {
         delivery_review: None,
         subject: IssueDecisionSubject::Issue(issue.clone()),
         gate: IssueAutomationGate::Close,
         kind: IssueDecisionKind::CloseApproval,
-        question: text("작업의 통합이 확인됐습니다. 외부 이슈도 닫을까요?")?,
+        question: IssueDecisionText::CloseQuestion.shared()?,
         options: vec![
             IssueDecisionOption {
                 id: "close".into(),
-                label: text("이슈 닫기")?,
-                effect: text("현재 공유본과 통합 근거를 다시 확인한 뒤 외부 이슈를 닫습니다.")?,
+                label: IssueDecisionText::CloseIssue.shared()?,
+                effect: IssueDecisionText::CloseIssueEffect.shared()?,
             },
             IssueDecisionOption {
                 id: "wait".into(),
-                label: text("열린 상태 유지")?,
-                effect: text("외부 이슈를 열어 둡니다. 완료된 작업은 다시 실행하지 않습니다.")?,
+                label: IssueDecisionText::KeepOpen.shared()?,
+                effect: IssueDecisionText::KeepOpenEffect.shared()?,
             },
         ],
         recommended: None,

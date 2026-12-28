@@ -1,7 +1,7 @@
 // 커널이 code 로 보내는 글이다 (plan 60 §4.3). key 의 끝은 전송 형식의 code 이다. code 가 늘거나 줄면 tsc 가 실패한다.
 import type {
   IssueAutomationPolicyFileScopeState, IssueAutomationPolicyOriginScopeState, IssueAutomationPolicyResolutionState,
-  IssueActionReason, IssueAutonomyReason, IssueDecisionResolutionCode, IssueExecutionRecoveryReasonState, IssueExecutionState, IssueListGroupId,
+  IssueActionReason, IssueAutonomyReason, IssueDecisionResolutionCode, IssueDecisionText, IssueExecutionRecoveryReasonState, IssueExecutionState, IssueListGroupId,
   IssueListReasonCode, IssueListStatusCode, IssueStartBudgetLimit, IssueTimelineCode, IssueTriageReasonCode, IssueWorkState,
 } from "../../kernel-protocol/generated";
 
@@ -19,6 +19,7 @@ type KernelTextKey =
   | `issueRun.${IssueExecutionState}`
   | `${"issueRecovery" | "issueRecoveryNext"}.${IssueExecutionRecoveryReasonState}`
   | `issueDecisionEnd.${IssueDecisionResolutionCode}`
+  | `issueDecision.${IssueDecisionText}`
   | `policyFile.${IssueAutomationPolicyFileScopeState}`
   | `policyOrigin.${IssueAutomationPolicyOriginScopeState}`
   | `policyResolution.${IssueAutomationPolicyResolutionState}`
@@ -348,4 +349,44 @@ export const kernelText = {
   "policyResolution.intersection": "내장·사용자 신뢰 목록과 저장소 목록에 함께 있는 행위자만 유지합니다.",
   "policyResolution.union": "내장 값에 사용자·저장소의 항목을 합치고 중복을 제거합니다.",
   "policyResolution.cap": "요청 수준을 유효한 자율 상한 이하로 제한합니다.",
+  "issueDecision.start_question": "이 이슈 작업을 시작할까요?",
+  "issueDecision.start_question_linear": "Linear에서 연결된 PR 유무를 확인할 수 없습니다. 직접 확인한 뒤 이 이슈 작업을 시작할까요?",
+  "issueDecision.start_question_jira": "Jira에서 연결된 PR 유무를 확인할 수 없습니다. 직접 확인한 뒤 이 이슈 작업을 시작할까요?",
+  "issueDecision.start": "시작",
+  "issueDecision.start_effect": "작업을 대기열에 등록하고 승인한 판의 실행 허가를 만듭니다. 통합에는 사람 리뷰가 필요합니다.",
+  "issueDecision.start_effect_after_check": "진행 중인 PR이나 중복 작업이 없는지 직접 확인한 후 시작을 승인합니다. 이 확인은 현재 이슈 판의 작업 시작에만 적용되며 자동 시작이나 자동 통합을 허용하지 않습니다.",
+  "issueDecision.do_not_start": "시작하지 않음",
+  "issueDecision.do_not_start_effect": "이 판의 작업을 등록하지 않습니다.",
+  "issueDecision.close_question": "작업의 통합이 확인됐습니다. 외부 이슈도 닫을까요?",
+  "issueDecision.close_issue": "이슈 닫기",
+  "issueDecision.close_issue_effect": "현재 공유본과 통합 근거를 다시 확인한 뒤 외부 이슈를 닫습니다.",
+  "issueDecision.keep_open": "열린 상태 유지",
+  "issueDecision.keep_open_effect": "외부 이슈를 열어 둡니다. 완료된 작업은 다시 실행하지 않습니다.",
+  "issueDecision.delivery_question": "이 변경 결과를 제출할까요?",
+  "issueDecision.deliver": "이 범위 제출 승인",
+  "issueDecision.deliver_effect": "표시된 고정 커밋 범위의 push와 PR 생성을 허용합니다. 통합에는 별도 사람 리뷰가 필요합니다.",
+  "issueDecision.hold_delivery": "제출 보류",
+  "issueDecision.hold_delivery_effect": "이 변경 결과의 push와 PR 생성을 허용하지 않습니다.",
+  "issueDecision.worker_question": "작업 대화에서 질문을 확인하고 답변을 입력해 주세요.",
+  "issueDecision.reply": "답변 전달",
+  "issueDecision.reply_effect": "같은 작업 대화에 이 답변을 한 번 전달합니다.",
+  "issueDecision.agent_option_effect": "같은 작업 대화에 이 선택을 한 번 전달합니다.",
+  "issueDecision.attempts_question": "구현 시도 한도에 도달했습니다. 작업을 어떻게 정리할까요?",
+  "issueDecision.inspect_attempts": "실패와 예산 확인",
+  "issueDecision.inspect_attempts_effect": "현재 실패와 실행 정책을 확인할 방향을 기록합니다. 자동으로 새 구현을 시작하지 않습니다.",
+  "issueDecision.closed_pull_request_question": "통합되지 않고 닫힌 PR을 어떻게 복구할까요?",
+  "issueDecision.reopen_pull_request": "기존 PR 다시 열기",
+  "issueDecision.reopen_pull_request_effect": "기존 PR을 다시 열기로 결정한 방향을 기록합니다. 해당 PR을 복구하면 기존 검증이 상태를 다시 확인합니다.",
+  "issueDecision.new_pull_request": "새 PR 연결",
+  "issueDecision.new_pull_request_effect": "검증 대상에 맞는 새 PR을 준비할 방향을 기록합니다. 이 선택만으로 PR이나 구현 작업을 만들지 않습니다.",
+  "issueDecision.identity_question": "작업과 검증 대상의 식별 정보가 달라 보류했습니다. 어떻게 처리할까요?",
+  "issueDecision.inspect_identity": "대상과 소유권 확인",
+  "issueDecision.inspect_identity_effect": "PR과 작업의 식별 정보를 확인합니다. 보류를 해제하기 전까지 자동 실행과 전달은 차단됩니다.",
+  "issueDecision.contract_question": "통합 증거 또는 필수 검증 설정을 확인해야 합니다. 어떻게 처리할까요?",
+  "issueDecision.inspect_contract": "검증 설정과 증거 확인",
+  "issueDecision.inspect_contract_effect": "기존 검증의 복구 안내에 따라 설정과 증거를 확인합니다. 이미 통합한 구현은 다시 실행하지 않습니다.",
+  "issueDecision.wait": "대기",
+  "issueDecision.wait_effect": "현재 결과를 유지하며 사람이 복구할 때까지 기다립니다.",
+  "issueDecision.cancel_work": "작업 취소",
+  "issueDecision.cancel_work_effect": "같은 작업 지시의 최초 작업과 모든 보완 작업의 자동 실행 및 전달을 취소합니다.",
 } as const satisfies Record<KernelTextKey, string>;

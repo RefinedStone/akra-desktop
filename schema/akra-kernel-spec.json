@@ -10784,11 +10784,31 @@
         "effect": {
           "type": "string"
         },
+        "effect_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
         "label": {
           "type": "string"
+        },
+        "label_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10867,6 +10887,16 @@
         },
         "question": {
           "type": "string"
+        },
+        "question_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "recommended": {
           "type": [
@@ -10955,6 +10985,51 @@
           "type": "object"
         }
       ]
+    },
+    "IssueDecisionText": {
+      "enum": [
+        "start_question",
+        "start_question_linear",
+        "start_question_jira",
+        "start",
+        "start_effect",
+        "start_effect_after_check",
+        "do_not_start",
+        "do_not_start_effect",
+        "close_question",
+        "close_issue",
+        "close_issue_effect",
+        "keep_open",
+        "keep_open_effect",
+        "delivery_question",
+        "deliver",
+        "deliver_effect",
+        "hold_delivery",
+        "hold_delivery_effect",
+        "worker_question",
+        "reply",
+        "reply_effect",
+        "agent_option_effect",
+        "attempts_question",
+        "inspect_attempts",
+        "inspect_attempts_effect",
+        "closed_pull_request_question",
+        "reopen_pull_request",
+        "reopen_pull_request_effect",
+        "new_pull_request",
+        "new_pull_request_effect",
+        "identity_question",
+        "inspect_identity",
+        "inspect_identity_effect",
+        "contract_question",
+        "inspect_contract",
+        "inspect_contract_effect",
+        "wait",
+        "wait_effect",
+        "cancel_work",
+        "cancel_work_effect"
+      ],
+      "type": "string"
     },
     "IssueDecisionTimeout": {
       "enum": [

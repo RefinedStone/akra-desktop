@@ -1,4 +1,5 @@
 import { locale, t } from "../../shared/i18n";
+import { decisionText } from "./kernelText";
 import type { IssueDecisionRequestState } from "./protocol";
 
 export interface IssueDecisionDeadlineDisplay {
@@ -15,9 +16,9 @@ export function issueDecisionDeadline(request: IssueDecisionRequestState, asOfUn
   if (!Number.isFinite(due)) return null;
   const asOf = typeof asOfUnixMs === "number" && Number.isSafeInteger(asOfUnixMs)
     && asOfUnixMs >= 0 && asOfUnixMs <= 8_640_000_000_000_000 ? asOfUnixMs : null;
-  const recommended = request.options.find((option) => option.id === request.recommended)?.label;
+  const recommended = request.options.find((option) => option.id === request.recommended);
   const afterDeadline = request.on_timeout === "default" && recommended
-    ? t("kernel.deadlineDefault", { choice: recommended })
+    ? t("kernel.deadlineDefault", { choice: decisionText(recommended.label, recommended.label_code) })
     : request.on_timeout === "wait"
       ? t("kernel.deadlineWaits")
       : request.on_timeout === "arbiter"

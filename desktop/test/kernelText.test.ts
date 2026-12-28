@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 
-import { actionReasonText, autonomyReasonText, issueReasonText, policyProblemText, policySettingText, recoveryText, timelineText, triageReasonText } from "../src/renderer/kernel/kernelText";
+import { actionReasonText, autonomyReasonText, decisionText, issueReasonText, policyProblemText, policySettingText, recoveryText, timelineText, triageReasonText } from "../src/renderer/kernel/kernelText";
 import type { IssueListReason, IssueTriageReasonState } from "../src/renderer/kernel/protocol";
 import { expectedGateText, readinessReasonText } from "../src/renderer/work/issueDraft";
 import { setLanguage } from "../src/shared/i18n";
@@ -64,6 +64,11 @@ it("explains why an action is off", () => {
   const auto = { level: "auto", enabled: false, requires_confirmation: false, reason: "sent" } as const;
   expect(autonomyReasonText({ ...auto, reason_code: "jira_limit" })).not.toBe("sent");
   expect(autonomyReasonText({ ...auto, reason_code: "from_a_newer_gateway" as "jira_limit" })).toBe("sent");
+});
+
+it("translates a decision of the kernel, and keeps the question of an agent as it was written", () => {
+  expect([decisionText("Sent", "start_question"), decisionText("어느 저장소에 넣을까요?", undefined)]).toEqual(["이 이슈 작업을 시작할까요?", "어느 저장소에 넣을까요?"]);
+  expect(decisionText("Sent", "from_a_newer_gateway" as "start")).toBe("Sent");
 });
 
 /** 전송 형식에 목록이 없는 code 는 커널의 파일에서 읽어 표와 맞춘다. */

@@ -21,6 +21,7 @@ const MOVED = [
 const MOVED_RUST = [
   "crates/domain/src/domain/issue_automation/execution/detail.rs", "crates/domain/src/domain/issue_automation/timeline.rs",
   "crates/services/src/application/service/issue_automation_policy/inspection.rs", "crates/services/src/application/service/issue_automation_policy/inspection/settings.rs", "crates/services/src/application/service/issue_draft/readiness.rs",
+  "crates/services/src/application/service/issue_coordinator.rs", "crates/services/src/application/service/issue_coordinator/closure.rs", "crates/services/src/application/service/issue_coordinator/delivery.rs", "crates/services/src/application/service/issue_coordinator/execution/decisions.rs", "crates/services/src/application/service/issue_coordinator/execution/recovery.rs",
   "crates/services/src/application/service/issue_interactions.rs", "crates/services/src/application/service/issue_timeline.rs",
   "src/kernel_protocol/issue_automation/presentation.rs", "src/kernel_protocol/issue_automation/timeline.rs", "src/kernel_protocol/issue_automation/triage.rs", "src/kernel_protocol/issue_interaction.rs",
 ];
