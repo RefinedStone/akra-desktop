@@ -24,6 +24,8 @@ import type { ThreadForkParams } from "../../shared/protocol/generated/v2/Thread
 import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/ThreadForkResponse";
 import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
+import type { ThreadGoalGetResponse } from "../../shared/protocol/generated/v2/ThreadGoalGetResponse";
+import type { ThreadGoalSetResponse } from "../../shared/protocol/generated/v2/ThreadGoalSetResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
 import type { ThreadResumeResponse } from "../../shared/protocol/generated/v2/ThreadResumeResponse";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
@@ -71,6 +73,7 @@ import { parseTurnContextProposal, type TurnContextApproval, type TurnContextPro
 import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
 import { type ExperimentalConnection, within } from "./experimentalConnection";
+import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
 import { readLeftover } from "./leftover";
 import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
@@ -892,6 +895,31 @@ export class DesktopSession {
       return;
     }
     await this.client.request("turn/interrupt", { threadId, turnId: turn.id });
+    // Codex 는 턴만 멈춘다. 켜진 목표는 다음 턴이 끝나면 스스로 이어 가므로, 공식 TUI 처럼 목표도 멈춘다.
+    const goal = useCodexGoal.getState();
+    if (goal.threadId === threadId && goal.goal?.status === "active") await this.changeCodexGoal(threadId, "paused");
+  }
+
+  /** 옛 Codex 는 이 요청을 모른다. 읽지 못하면 보일 목표가 없다. */
+  private async readCodexGoal(threadId: string): Promise<void> {
+    const before = useCodexGoal.getState();
+    const response = await this.client.requestBounded<ThreadGoalGetResponse>("thread/goal/get", { threadId }, EXPERIMENTAL_TIMEOUT_MS).catch(() => null);
+    // 기다리는 동안 온 알림이 더 새것이다.
+    if (this.store.getOpenThreadId() === threadId && useCodexGoal.getState() === before) showCodexGoal(threadId, response?.goal ?? null);
+  }
+
+  /** Codex 목표를 멈추거나, 이어 가거나, 지운다(`null`). */
+  async changeCodexGoal(threadId: string, status: "active" | "paused" | null): Promise<void> {
+    this.assertSubscribed(threadId);
+    const goal = status === null
+      ? await this.client.requestBounded<unknown>("thread/goal/clear", { threadId, origin: "user" }, EXPERIMENTAL_TIMEOUT_MS).then(() => null)
+      : (await this.client.requestBounded<ThreadGoalSetResponse>("thread/goal/set", { threadId, status, origin: "user" }, EXPERIMENTAL_TIMEOUT_MS)).goal;
+    if (this.store.getOpenThreadId() !== threadId) return;
+    showCodexGoal(threadId, goal);
+    if (this.viewedThreadId !== threadId) return;
+    // 구독하지 않은 대화의 목표는 구독해야 이어 간다.
+    if (status === "active") await this.hold(true);
+    else await this.findLeftover(threadId);
   }
 
   private requireGoalAccess(threadId?: string): void {
@@ -1446,13 +1474,6 @@ export class DesktopSession {
     const threadId = this.viewedThreadId;
     if (!threadId) return;
     for (const queuedSubmissionId of ids) await this.askExperimental("thread/queue/delete", { threadId, queuedSubmissionId });
-    await this.findLeftover(threadId);
-  }
-
-  async pauseLeftoverGoal(): Promise<void> {
-    const threadId = this.viewedThreadId;
-    if (!threadId) return;
-    await this.askExperimental("thread/goal/set", { threadId, status: "paused", origin: "user" });
     await this.findLeftover(threadId);
   }
 
@@ -2151,6 +2172,7 @@ export class DesktopSession {
       const resolvedTitle = authoritative ?? this.provisionalTitles.candidate(threadId) ?? title;
       this.store.setTranscript(resolvedTitle === undefined ? loaded : { ...loaded, title: resolvedTitle });
       if (viewed) void this.findLeftover(threadId);
+      if (!this.readOnly) void this.readCodexGoal(threadId);
     } catch (error) {
       if (isCurrent()) {
         this.store.setTranscript(null, errorMessage(error));
@@ -2480,6 +2502,7 @@ export class DesktopSession {
       return;
     }
     if (applyThreadNotice(threadId, method, params)) return;
+    if (!this.readOnly && applyCodexGoal(this.store.getOpenThreadId(), method, params)) return;
     this.store.updateQuestions(threadId, (waiting) => notedQuestions(waiting, method, params));
     if (method === "turn/started" && threadId
       && this.titleSources.get(threadId)?.turnId !== (params as { turn?: { id?: unknown } }).turn?.id) {
