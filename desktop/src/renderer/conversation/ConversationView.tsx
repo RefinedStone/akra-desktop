@@ -53,6 +53,7 @@ import { Markdown } from "./Markdown";
 import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
+import { dayBefore, endedAt } from "./turnTime";
 import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, type GeneratedImageItem, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
@@ -646,6 +647,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
   }, [turn, onEditQuestion]);
+  const ended = endedAt(turn);
   const fold = foldsWork(turn);
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
   const followBottom = useContext(FollowBottomContext);
@@ -682,7 +684,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
       {turn.status === "completed" && <ImplementPlan turn={turn} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
-          {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
+          {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}{ended && <> · <time dateTime={ended.iso} title={ended.full} data-testid="turn-ended-at">{ended.label}</time></>}</span>}
           {answerText(turn.items) && <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
             {t("common.copy")}
           </button>}
@@ -692,6 +694,11 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
     </article>
   );
 });
+
+/** 여기서 날이 바뀐다. */
+function DayLine({ day }: { day: string | null }) {
+  return day && <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
+}
 
 /** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
 const OLDER_READ_DISTANCE_PX = 400;
@@ -1391,6 +1398,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               const turn = turns[row.index];
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
+                  <DayLine day={dayBefore(turns, row.index)} />
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>{t("conversation.newContent")}</span></div>}
                   <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
                 </div>
