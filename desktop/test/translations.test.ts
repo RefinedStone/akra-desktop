@@ -22,22 +22,35 @@ const sources = readdirSync(SRC, { recursive: true, encoding: "utf8" }).map((pat
   .filter((path) => /\.tsx?$/.test(path) && !/\.test\.|\.d\.ts$|\/generated\/|^shared\/i18n\//.test(path));
 const read = (path: string) => readFileSync(join(SRC, path), "utf8");
 
-/** 주석 밖에 한글이 있는 줄이다. 그 줄이나 바로 앞 줄에 까닭을 적은 글은 뺀다. */
-function hangulLines(path: string, text: string): string[] {
+/** 코드의 글과 그 자리이다. 주석은 글이 아니다. */
+function writtenTexts(path: string, text: string): { written: string; start: number }[] {
   const { program, errors } = parseSync(path, text);
   if (errors.length > 0) throw new Error(`${path}: ${errors[0]!.message}`);
-  const lines = text.split("\n");
-  const found = new Set<number>();
+  const found: { written: string; start: number }[] = [];
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(visit);
     if (typeof node !== "object" || node === null) return;
     const { type, value, raw, start } = node as { type?: string; value?: unknown; raw?: string; start?: number };
     const written = type === "Literal" ? raw : type === "JSXText" ? String(value) : type === "TemplateElement" ? (value as { raw: string }).raw : undefined;
-    if (written && HANGUL.test(written)) found.add(text.slice(0, start! + text.slice(start).search(HANGUL)).split("\n").length);
+    if (written) found.push({ written, start: start! });
     Object.values(node).forEach(visit);
   };
   visit(program);
-  return [...found].filter((line) => !NOT_TRANSLATED.test(`${lines[line - 2] ?? ""}\n${lines[line - 1]}`)).map((line) => `${path}:${line}`);
+  return found;
+}
+
+/** 한글이 있는 줄이다. 그 줄이나 바로 앞 줄에 까닭을 적은 글은 뺀다. */
+function hangulLines(path: string, text: string): string[] {
+  const lines = text.split("\n");
+  const found = writtenTexts(path, text).filter(({ written }) => HANGUL.test(written))
+    .map(({ start }) => text.slice(0, start + text.slice(start).search(HANGUL)).split("\n").length);
+  return [...new Set(found)].filter((line) => !NOT_TRANSLATED.test(`${lines[line - 2] ?? ""}\n${lines[line - 1]}`)).map((line) => `${path}:${line}`);
+}
+
+/** 어느 파일도 쓰지 않는 key 이다. */
+function unusedKeys(keys: readonly string[], files: readonly { path: string; text: string }[]): string[] {
+  const used = new Set(files.flatMap(({ path, text }) => writtenTexts(path, text).map(({ written }) => written.slice(1, -1))));
+  return keys.filter((key) => !used.has(key));
 }
 
 const names = (entry: Entry) => (typeof entry === "string" ? [entry] : [entry.one, entry.other])
@@ -58,10 +71,13 @@ describe("translations", () => {
   });
 
   it("uses every key and the same values in both languages", () => {
-    const all = sources.map(read).join("\n");
     const keys = Object.keys(ko) as (keyof typeof ko)[];
-    expect(keys.filter((key) => !all.includes(`"${key}"`))).toEqual([]);
+    expect(unusedKeys(keys, sources.map((path) => ({ path, text: read(path) })))).toEqual([]);
     expect(keys.filter((key) => names(en[key]).some((each) => each !== names(ko[key])[0]))).toEqual([]);
+  });
+
+  it("does not count a key in a comment as used", () => {
+    expect(unusedKeys(["a.used", "a.old"], [{ path: "sample.ts", text: '// t("a.old")\nt("a.used");' }])).toEqual(["a.old"]);
   });
 
   it("follows the language of the screen, and Korean is the default", () => {
