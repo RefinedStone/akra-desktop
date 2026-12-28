@@ -52,7 +52,7 @@ export interface ModelCatalog {
 export interface ThreadModelSettings {
   /** 서버가 확인한 대화 설정이다. 실제 각 응답에서 쓴 모델의 telemetry는 아니다. */
   current: { model: string | null; effort: string | null } | null;
-  currentSource: "snapshot" | "notification" | null;
+  currentSource: "snapshot" | "notification" | "accepted" | null;
   currentRevision: number;
   draft: { model: string | null; effort: string | null };
   draftRevision: number;
@@ -363,14 +363,19 @@ export class NextTurnSettingsController {
   accepted(prepared: PreparedTurnSettings): void {
     if (prepared.epoch !== this.epoch || !Object.keys(prepared.params).length) return;
     const state = this.snapshot(prepared.threadId);
-    const invalidateCurrent = state.currentSource !== "notification" || state.currentRevision <= prepared.currentRevision;
-    // 성공한 전송의 설정은 이후 턴에 상속된다. 겹친 조회 응답은 적용 전 설정일 수 있으므로,
+    const apply = state.currentSource !== "notification" || state.currentRevision <= prepared.currentRevision;
+    // 성공한 전송의 설정은 이후 턴에 상속된다(`TurnStartParams`: "this turn and subsequent turns"). 창의 접속은 설정 알림을 받지 못한다:
+    // Codex 는 그 알림을 실험 API 에만 보낸다. 그래서 받아들여진 값을 지금 값으로 쓴다. 겹친 조회 응답은 적용 전 설정일 수 있으므로,
     // 전송 이후의 실제 설정 알림만 보존하고 다른 조회 토큰도 revision 증가로 폐기한다.
+    const { model, effort, approvalPolicy, sandboxPolicy } = prepared.params;
+    // 모델을 바꾸면 지금의 추론 수준은 이어지지 않는다.
+    const kept = model === undefined ? state.current?.effort ?? null : null;
+    const current = model === undefined && effort === undefined ? state.current : { model: model ?? state.current?.model ?? null, effort: effort ?? kept };
     this.set(prepared.threadId, { ...state,
-      current: invalidateCurrent ? null : state.current,
-      currentPolicy: invalidateCurrent ? UNKNOWN_POLICY : state.currentPolicy,
-      currentSource: invalidateCurrent ? null : state.currentSource,
-      currentRevision: state.currentRevision + (invalidateCurrent ? 1 : 0),
+      current: apply ? current : state.current,
+      currentPolicy: apply ? { approvalPolicy: approvalPolicy ?? state.currentPolicy.approvalPolicy, sandbox: sandboxPolicy ?? state.currentPolicy.sandbox } : state.currentPolicy,
+      currentSource: apply ? "accepted" : state.currentSource,
+      currentRevision: state.currentRevision + (apply ? 1 : 0),
       draft: state.draftRevision === prepared.draftRevision ? { model: null, effort: null } : state.draft,
       policyDraft: state.draftRevision === prepared.draftRevision ? NO_POLICY_DRAFT : state.policyDraft,
     });

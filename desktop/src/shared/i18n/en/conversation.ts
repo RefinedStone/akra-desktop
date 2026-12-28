@@ -508,6 +508,7 @@ export const conversation = {
   "conversation.effortLong": "Keeps working on long tasks",
   "conversation.sourceSnapshot": "answer when the conversation opened",
   "conversation.sourceNotification": "notice of a settings change",
+  "conversation.sourceAccepted": "the last settings you sent",
   "conversation.approvalGranular": "Detailed approval (granular)",
   "conversation.networkAllowed": "Network allowed",
   "conversation.extraFolders": "More folders {count}",

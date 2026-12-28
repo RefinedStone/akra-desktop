@@ -505,6 +505,7 @@ export const conversation = {
   "conversation.effortLong": "오래 걸리는 일을 이어서 합니다",
   "conversation.sourceSnapshot": "대화 열기 응답",
   "conversation.sourceNotification": "설정 변경 알림",
+  "conversation.sourceAccepted": "마지막으로 보낸 설정",
   "conversation.approvalGranular": "세부 승인 (granular)",
   "conversation.networkAllowed": "네트워크 허용",
   "conversation.extraFolders": "추가 폴더 {count}",

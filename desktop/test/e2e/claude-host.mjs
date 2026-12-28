@@ -243,7 +243,7 @@ try {
 
   await page.getByTestId("composer-input").fill("hello Claude");
   await page.getByTestId("composer-send").click();
-  await page.getByText("모델 미확인").first().waitFor({ timeout: 10_000 });
+  await page.locator('[data-testid="next-turn-model"]:not(.chip-pending)').filter({ hasText: "Sonnet" }).waitFor({ timeout: 10_000 });
   gateway.sendAppServerNotification("thread/settings/updated", { threadId: thread.id, threadSettings: { model: "sonnet", effort: "medium" } }, HOST);
   await chip("model").filter({ hasText: "Sonnet" }).waitFor({ timeout: 10_000 });
   check("the choice goes with the turn and stays", turnSettings.join(" ") === "sonnet,medium");

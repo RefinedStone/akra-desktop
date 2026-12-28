@@ -19,7 +19,7 @@ const EFFORT_HINTS: Record<string, string> = {
   "Maximum reasoning with automatic task delegation": t("conversation.effortUltra"),
   "Keep working on long-running tasks": t("conversation.effortLong"),
 };
-const CURRENT_SOURCE = { snapshot: t("conversation.sourceSnapshot"), notification: t("conversation.sourceNotification") };
+const CURRENT_SOURCE = { snapshot: t("conversation.sourceSnapshot"), notification: t("conversation.sourceNotification"), accepted: t("conversation.sourceAccepted") };
 
 function approvalText(value: ThreadPolicy["approvalPolicy"]): string {
   if (value === null) return t("common.unknown");
