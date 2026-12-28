@@ -33,6 +33,7 @@ interface SaveAttempt {
   running: Promise<TaskSaveOutcome> | null;
 }
 
+const LOCKED = "작업자가 이 작업을 가지고 있거나 작업 목록을 정리하는 중이라서 저장하지 않았습니다. 끝난 뒤에 다시 저장하세요. 에이전트가 물은 것이면 이슈 패널에서 답하세요.";
 const UNCERTAIN = "저장 결과를 확인하지 못했습니다. 같은 요청으로 결과를 다시 확인하세요.";
 const SCOPE_CHANGED = "저장소 연결이 바뀌었습니다. 원래 저장소에서 결과를 확인하세요.";
 
@@ -161,7 +162,7 @@ export class TaskAuthoringController {
         return await this.recoverOperation(attempt, opId);
       }
       const response = await this.bounded(this.rpc.request<CommandResponse>(KERNEL_METHOD.command, attempt.request));
-      if (response.rejection) return { kind: "rejected", message: response.rejection.message };
+      if (response.rejection) return { kind: "rejected", message: response.rejection.reason === "planning_locked" ? LOCKED : response.rejection.message };
       if (response.processed && response.operation) attempt.operationId = response.operation.op_id;
       const result = response.result;
       const expectedType = attempt.request.command.type === "create_task" ? "task_created" : "task_updated";

@@ -22,10 +22,11 @@ export function taskStatusChoices(saved: PlanningTaskStatus | null): PlanningTas
 /** 고른 상태로 저장하면 무엇이 되는지 말한다. */
 export function taskStatusNote(status: PlanningTaskStatus, saved: PlanningTaskStatus | null): string {
   if (status === "in_progress") return "";
-  if (status === "ready") return "병렬 실행이나 자동 후속이 켜져 있으면 곧 시작합니다. 꺼져 있으면 켤 때까지 기다립니다.";
-  if (status !== "done" && status !== "cancelled") return "실행하지 않습니다. 실행하려면 \"실행 대기\"로 바꾸세요."
-    + (saved === "awaiting_user" ? " 에이전트가 물은 것이면 이슈 패널에서 답하세요." : "");
-  return status === saved ? "끝난 작업의 상태는 바꿀 수 없습니다. 더 할 일은 새 작업으로 만드세요." : "저장하면 끝난 작업이 되고 다시 열 수 없습니다.";
+  // 작업자가 가진 작업은 커널이 저장을 거절한다. 질문의 답은 이 창에서 하지 않는다.
+  const question = saved === "awaiting_user" ? " 에이전트가 물은 것이면 이슈 패널에서 답하세요." : "";
+  if (status === "ready") return "병렬 실행(Akra 패널)이나 자동 후속이 켜져 있으면 차례가 될 때 시작합니다. 꺼져 있으면 켤 때까지 기다립니다." + question;
+  if (status !== "done" && status !== "cancelled") return "실행하지 않습니다. 실행하려면 \"실행 대기\"로 바꾸세요." + question;
+  return status === saved ? "끝난 작업의 상태는 바꿀 수 없습니다. 더 할 일은 새 작업으로 만드세요." : "저장하면 끝난 작업이 되고 다시 열 수 없습니다." + question;
 }
 
 /** 읽을 수 없는 시각은 받은 글 그대로 보인다. */

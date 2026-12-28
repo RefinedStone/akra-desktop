@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 import { exitAsk } from "./fixtures/exitAsk.mjs";
+import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
@@ -20,6 +21,7 @@ let revision = 7;
 let createdCount = 0;
 let dropNextCreate = true;
 let rejectNextUpdate = true;
+let lockNextUpdate = false;
 const fields = {
   direction_id: "dir-1", title: "Existing completed task", description: "Preserve description",
   acceptance: [{ id: "existing-criterion", scenario: "Old observable result", channel: "screen", essential: true }],
@@ -73,6 +75,10 @@ const kernel = {
       return { result: { processed: true, rejection: { reason: "planning_revision_stale", message: "다른 곳에서 작업을 수정했습니다. 최신 작업을 다시 읽으세요.", next: [] } } };
     }
     if (command.type === "update_task") assert.equal(command.expected_planning_revision, revision);
+    if (command.type === "update_task" && lockNextUpdate) {
+      lockNextUpdate = false;
+      return { result: { processed: true, rejection: { reason: "planning_locked", message: "planning task cannot be edited while slot `slot-1` is running", next: [] } } };
+    }
     revision++;
     const id = command.type === "create_task" ? "created-task-" + (++createdCount) : command.task_id;
     const task = { task_id: id, fields: structuredClone(command.task), acceptance_revision: 4, updated_at: "2026-11-25T00:01:00Z" };
@@ -193,7 +199,7 @@ try {
   await openTask(page, "created-task-1");
   assert.equal(await state.inputValue(), "awaiting_user");
   await state.selectOption({ label: "실행 대기" });
-  await note.filter({ hasText: "켜져 있으면 곧 시작합니다" }).waitFor();
+  await note.filter({ hasText: "차례가 될 때 시작합니다" }).waitFor();
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.equal(tasks.find((t) => t.task_id === "created-task-1").fields.status, "ready");
@@ -251,6 +257,26 @@ try {
   assert.doesNotMatch(await composer.inputValue(),/README contains the release marker/);
   assert.equal(requests.some(r => ["turn/start","turn/steer"].includes(r.method)),false);
   console.log("PASS persisted thread link and first current missing criterion are handed to the right draft");
+
+  await clickTool(page, "kernel-toggle");
+  await page.getByRole("button", { name: "작업 편집", exact: true }).click();
+  await taskListReady(page);
+  // 작업자가 가진 작업의 저장은 커널이 거절한다. 고른 상태는 남고, 이유를 사람의 말로 보인다.
+  await page.getByTestId("task-editor-new").click();
+  await page.locator("#task-editor-task-title").fill("Dropped task");
+  assert.deepEqual(await state.locator("option").allInnerTexts(), ["답 필요", "실행 대기"]);
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  await state.selectOption({ label: "취소" });
+  lockNextUpdate = true;
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-error").filter({ hasText: "작업자가 이 작업을 가지고" }).waitFor();
+  assert.equal(await state.inputValue(), "cancelled");
+  await page.getByTestId("task-editor-save").click();
+  await page.waitForFunction(() => document.querySelector("#task-editor-state")?.disabled === true);
+  assert.equal(tasks.find((t) => t.fields.title === "Dropped task").fields.status, "cancelled");
+  await page.getByTestId("task-editor-closed").filter({ hasText: "끝난 작업 2" }).waitFor();
+  console.log("PASS a task is cancelled, and a task that a worker holds says why it was not saved");
   console.log("PASS task authoring: selection, explicit confirmation, reply-loss recovery, CAS, preservation, active lock, no model turns");
 } finally {
   await app.close();
