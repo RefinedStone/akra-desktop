@@ -1303,7 +1303,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
   compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed.
   PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
-  memory of the window: moving to another thread keeps them, closing the app does not. The new-thread screen takes
+  memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
   "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
   new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
@@ -2218,7 +2218,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
   (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
   (not for a reload). The same dialog protects unsaved edits of the task window, a task save with an unknown result,
-  a commit message, and a changed pull request form, also when their panel is closed; it names each kind of text.
+  a commit message, a changed pull request form, images that were not sent, and a draft that could not be saved (for example over 20,000 characters),
+  also when their panel is closed; it names each kind.
   A changed pull request form stays visible when a pull request appears elsewhere, but it cannot be sent then. The renderer reports only the
   kinds, never the text (`desktop/src/renderer/session/unsavedEdits.ts`). When the result is unknown, the
   creation screen does not send again: it re-reads the record or checks GitHub, and a rewrite needs an explicit duplicate acknowledgement

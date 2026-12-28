@@ -11,6 +11,7 @@ import { _electron as electron } from "playwright-core";
 
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { pickOption } from "./fixtures/composerBar.mjs";
+import { exitAsk } from "./fixtures/exitAsk.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-image-drafts-"));
@@ -90,6 +91,14 @@ try {
   await shows(["b.png"]);
   assert.deepEqual(starts, []);
   console.log("PASS images wait in the draft of their thread");
+
+  // 글의 초안은 앱을 다시 켜도 남지만 이미지와 2만 자가 넘는 글은 남지 않는다.
+  for (const kind of ["close", "reload"]) assert.match(await exitAsk(app, kind), /보내지 않은 이미지(?!, 이 창에만 있는 초안)/);
+  await composer.fill("긴 기록 ".repeat(4_001));
+  assert.match(await exitAsk(app, "close"), /보내지 않은 이미지, 이 창에만 있는 초안/);
+  await composer.fill("");
+  assert.doesNotMatch(await exitAsk(app, "close"), /초안/);
+  console.log("PASS the app asks before images and a long draft are lost");
 
   // 이미지가 아닌 파일은 경로를 글에 넣는다. 작업 폴더 안의 파일은 그 폴더에서 시작하는 경로이다.
   const outside = join(await realpath(userData), "outside.log");

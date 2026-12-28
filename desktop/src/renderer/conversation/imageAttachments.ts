@@ -3,6 +3,7 @@
 import { create } from "zustand";
 
 import { t } from "../../shared/i18n";
+import { noteUnsavedText } from "../session/unsavedEdits";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGES = 4;
@@ -40,6 +41,10 @@ export function withoutSent(current: readonly ImageAttachment[], sent: readonly 
 // shortcut: 보내지 않은 이미지는 창을 닫을 때까지 메모리에 있다. 여러 스레드에 큰 이미지를 두어 메모리가 문제가 되면 전체 한도를 둔다.
 /** `reading` 은 읽는 중인 파일의 수이다. 읽는 중인 파일도 첨부 자리를 차지한다. */
 export const useImageDrafts = create<{ images: Record<string, readonly ImageAttachment[]>; reading: Record<string, number> }>(() => ({ images: {}, reading: {} }));
+
+// 앱을 끄면 이미지는 없어진다. 끄기 전에 main 이 묻는다.
+useImageDrafts.subscribe(({ images, reading }) =>
+  noteUnsavedText("image", Object.values(images).some((each) => each.length > 0) || Object.values(reading).some((count) => count > 0)));
 
 export function changeImages(key: string, change: (current: readonly ImageAttachment[]) => readonly ImageAttachment[]): void {
   useImageDrafts.setState(({ images }) => ({ images: { ...images, [key]: change(images[key] ?? []) } }));
