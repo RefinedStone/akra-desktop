@@ -391,6 +391,8 @@ function SettingItem({ row, full }: { row: SettingRow; full: boolean }) {
   );
 }
 
+const focusSetup = (within: HTMLElement) => within.querySelector<HTMLElement>(":is(input, button, summary)")?.focus();
+
 /** 왼쪽 목차와 모든 묶음이다. */
 function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries: readonly SettingRow[]; chatSetup?: ChatSetup | null; remoteHosts: string; writeHosts: readonly string[] }) {
   const start = useUiStore((state) => state.settingsGroup);
@@ -419,15 +421,19 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
     const now = atEnd ? shown.at(-1) : shown.filter((section) => section.getBoundingClientRect().top <= line).at(-1);
     if (now?.dataset.group) setCurrent(now.dataset.group);
   };
-  const setupVisible = chatSetup && setup && !query;
+  const setupVisible = chatSetup && setup;
   const chatgptMissing = !remoteHosts.split(",").includes("chatgpt-poc");
+  // Gateway 를 다시 시작하면 누른 단추가 없어지고 다음 단계가 나온다. 키보드가 그 자리에서 이어진다.
+  useEffect(() => {
+    if (setupVisible && !document.activeElement?.closest("dialog button, dialog input, dialog summary")) focusSetup(body.current!);
+  }, [chatgptMissing]);
   const rows = entries.filter(row => setupVisible ? row.id === (chatgptMissing ? "gateway" : "remote-write-chatgpt-poc")
     : matchesSetting([SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""], query));
   return <div className="settings-page">
     <nav className="settings-nav" aria-label={t("views.settingsGroups")}>
       <div className="palette-input">
         <Icon name="search" />
-        <input aria-label={t("views.findSettings")} value={query} placeholder={t("views.findSettings")} onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
+        <input aria-label={t("views.findSettings")} value={query} placeholder={t("views.findSettings")} onChange={(event) => { setQuery(event.target.value); setSetup(false); }} data-testid="settings-search" />
       </div>
       {SETTINGS_GROUPS.map(({ id, name, icon }) => (
         <button key={id} type="button" aria-current={!query && !setupVisible && id === current ? "true" : undefined} disabled={!!query} onClick={() => { flushSync(() => setSetup(false)); go(id); }} data-testid={`settings-nav-${id}`}>
@@ -476,7 +482,8 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
     const node = dialog.current!;
     const trigger = document.activeElement;
     node.showModal();
-    node.querySelector<HTMLElement>(chatSetup ? ".settings-body :is(input, button, summary)" : ".palette-input input")?.focus();
+    if (chatSetup) focusSetup(node.querySelector<HTMLElement>(".settings-body")!);
+    else node.querySelector<HTMLInputElement>(".palette-input input")?.focus();
     return () => {
       node.close();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
