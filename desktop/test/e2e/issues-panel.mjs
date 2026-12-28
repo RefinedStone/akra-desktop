@@ -561,6 +561,14 @@ try {
   check("a blocked policy shows the exact cause and next step", await until(async () => (await policy.getByTestId("issues-policy-blocked").count()) === 1) && (await policy.getByTestId("issues-policy-blocked-summary").innerText()) === policyAnswer().blocked.summary && (await policy.getByTestId("issues-policy-blocked-reason").innerText()) === policyAnswer().blocked.reason && (await policy.getByTestId("issues-policy-blocked-next").innerText()) === policyAnswer().blocked.next_summary);
   check("the blocked policy keeps the exact project file location", (await projectFile.getByTestId("issues-policy-path").innerText()) === policyFiles[1].path && (await projectFile.getAttribute("data-blocked")) === "true" && (await settings.count()) === 0);
   await captureVariant("policy-blocked");
+  const onlyMine = policy.getByTestId("issues-policy-only-mine");
+  check("a readable policy file has no access command", (await onlyMine.count()) === 0);
+  Object.assign(policyFiles[0], { status: "unavailable", open_target: null });
+  await panel.getByTestId("issues-refresh").click();
+  check("an unreadable user policy file shows the command that keeps it to its owner", await until(async () => (await onlyMine.count()) === 1)
+    && (await onlyMine.locator("code").innerText()).includes(policyFiles[0].path) && /^(icacls|chmod 600) /.test(await onlyMine.locator("code").innerText()));
+  await captureVariant("policy-only-mine");
+  Object.assign(policyFiles[0], { status: "readable", open_target: "user" });
   failNextPolicyQuery = true;
   await panel.getByTestId("issues-refresh").click();
   check("a failed policy refresh does not present earlier values or causes as current", await until(async () => (await policy.getByTestId("issues-policy-error").count()) === 1) && (await policy.getByTestId("issues-policy-blocked").count()) === 0 && (await settings.count()) === 0);
