@@ -964,10 +964,20 @@ try {
   await page.locator('[data-testid="home-claude"]:enabled').waitFor({ timeout: 10_000 });
   check("a place that is chosen meanwhile keeps the draft", (await input.inputValue()) === "written before the choice" && (await attached.count()) === 1);
   const startsBefore = starts.length;
+  // Git 이 아닌 폴더에서는 격리 공간을 고른 채로도 그 폴더에서 시작한다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:git-status");
+    ipcMain.handle("akra:git-status", () => ({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true }));
+  });
+  await page.getByLabel("작업 위치").selectOption("isolated");
+  await page.locator(".home-pickers .picker").first().locator(":scope > button").click();
+  await page.locator(".home-pickers .picker").first().getByRole("option").nth(1).click();
+  await page.getByTestId("home-space-skipped").waitFor({ timeout: 10_000 });
+  const plainFolder = await page.locator(".home-pickers .picker-path").first().innerText();
   await homeClaude.click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "written before the choice", null, { timeout: 10_000 });
-  check("the draft goes with its picture to a new Claude conversation of the chosen folder", starts.length === startsBefore + 1 && starts.at(-1).cwd === chosenFolder
+  check("the draft goes with its picture to a new Claude conversation of the chosen folder", starts.length === startsBefore + 1 && starts.at(-1).cwd === plainFolder && plainFolder !== chosenFolder
     && (await attached.count()) === 1 && sentTurns() === sentBefore + 2);
   await page.keyboard.press("ControlOrMeta+n");
   await homeClaude.waitFor({ timeout: 10_000 });

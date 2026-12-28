@@ -993,11 +993,11 @@ export function App() {
     try {
       const cwd = host === CLAUDE_HOST ? folder ?? await claudeFolder() : null;
       if (host === CLAUDE_HOST && !cwd) return;
-      const revision = useUiStore.getState().navigationRevision;
+      const { navigationRevision: revision, homeWorkspaceMode: mode } = useUiStore.getState();
       const stayed = () => {
         const { navigationRevision, homeCwd, homeWorkspaceMode } = useUiStore.getState();
         // 기다리는 동안 새 스레드 화면에서 다른 폴더나 격리 공간을 골랐으면 쓰던 글은 그곳의 것이다.
-        return navigationRevision === revision && (!folder || (homeCwd === folder && homeWorkspaceMode === "existing"));
+        return navigationRevision === revision && (!folder || (homeCwd === folder && homeWorkspaceMode === mode));
       };
       const threadId = await current.startThread(cwd, undefined, toolHost, stayed);
       if (folder) await imagesRead(HOME_DRAFT);
