@@ -1,6 +1,6 @@
 // 이슈 초안의 자료이다 (#2426). Gateway 의 이슈 초안 메서드가 정책과 템플릿을 읽고, 글을 가리고, 검사하고, 게시 의도를
 // 기록한 뒤 게시한다. 여기서는 답의 모양과, 화면이 쓰는 작은 규칙만 둔다. 로컬 글을 저장하거나 기록하지 않는다.
-import { t } from "../../shared/i18n";
+import { kernelReasonOf, kernelTextOf, t } from "../../shared/i18n";
 
 export const ISSUE_METHOD = {
   open: "akra/issue/open",
@@ -92,6 +92,8 @@ export type IssueDraftReadiness =
         expectedGates: {
           gate: "start" | "spec" | "plan" | "delivery" | "merge" | "close";
           action: "human" | "timeout_default" | "timeout_arbiter" | "auto";
+          /** 정책이 이 관문의 동작을 껐다. 옛 Gateway 는 말하지 않는다. */
+          off?: boolean;
           summary: string;
           actionSummary: string;
         }[];
@@ -109,6 +111,22 @@ export type IssueDraftReadiness =
       nextSummary: string;
       policyError: { scope: "user" | "project" | "effective"; field: string; reason: string } | null;
     };
+
+type ReadinessAssessment = Extract<IssueDraftReadiness, { status: "assessed" }>["assessment"];
+
+/** 관문의 이름과 예상 처리이다. 옛 Gateway 는 이슈 닫기가 꺼진 것을 글로만 말하므로 받은 글을 보인다. */
+export function expectedGateText({ gate, action, off, summary, actionSummary }: ReadinessAssessment["expectedGates"][number]): { gate: string; action: string } {
+  return {
+    gate: kernelTextOf(`policyGate.${gate === "spec" ? "criteria" : gate}`, summary),
+    action: gate === "close" && off === undefined ? actionSummary : kernelTextOf(`policyAction.${off ? "off" : action}`, actionSummary),
+  };
+}
+
+export const readinessModesText = ({ effectiveMode, assumedMode }: ReadinessAssessment): string =>
+  t("work.readinessModes", { effective: kernelTextOf(`policyMode.${effectiveMode}`, effectiveMode), assumed: kernelTextOf(`policyMode.${assumedMode}`, assumedMode) });
+
+export const readinessReasonText = ({ code, summary }: ReadinessAssessment["reasons"][number]): string =>
+  kernelReasonOf(`readinessReason.${code}` as "readinessReason.other", "readinessReason.other", summary);
 
 export type IssueReadinessDisplay = IssueDraftReadiness | { status: "pending" } | { status: "unavailable" };
 

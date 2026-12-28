@@ -79,8 +79,8 @@ fn file_view(
     IssueAutomationPolicyFile {
         scope,
         label: match scope {
-            IssueAutomationPolicyFileScope::User => "사용자 자동화 정책",
-            IssueAutomationPolicyFileScope::Project => "저장소 자동화 정책",
+            IssueAutomationPolicyFileScope::User => "User automation policy",
+            IssueAutomationPolicyFileScope::Project => "Repository automation policy",
         }
         .to_owned(),
         path,
@@ -91,38 +91,46 @@ fn file_view(
 
 fn blocked_view(error: IssueAutomationPolicyBlocked) -> IssueAutomationPolicyInspectionBlocked {
     let summary = match error.reason {
-        "source_unavailable" => "자동화 정책 파일을 안전하게 읽지 못했습니다.",
-        "invalid_toml_or_shape" => "자동화 정책의 TOML 문법이나 설정 구조가 올바르지 않습니다.",
-        "unsupported_version" => "지원하지 않는 자동화 정책 버전입니다.",
-        "must_precede_start" => "시작 전 알림 시간은 시작 제한 시간보다 짧아야 합니다.",
+        "source_unavailable" => "The automation policy file could not be read safely.",
+        "invalid_toml_or_shape" => {
+            "The TOML syntax or the structure of the automation policy is not correct."
+        }
+        "unsupported_version" => "This version of the automation policy is not supported.",
+        "must_precede_start" => {
+            "The reminder time before the start must be shorter than the start time limit."
+        }
         "integration_requires_transition" => {
-            "통합 뒤 닫기를 사용하려면 상태 전이 쓰기도 허용해야 합니다."
+            "To close after the merge, you must also permit writes of state transitions."
         }
         "action_not_allowed_for_gate_or_mode" => {
-            "해당 자율 수준이나 관문에서 사용할 수 없는 동작입니다."
+            "This action is not permitted for that autonomy level or gate."
         }
-        "canonical_encoding_failed" => "자동화 정책의 효과값을 읽기 전용 표시로 만들지 못했습니다.",
-        _ => "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다.",
+        "canonical_encoding_failed" => {
+            "The effective values of the automation policy could not be prepared for display."
+        }
+        _ => {
+            "A value of the automation policy does not have a supported format or is not in the limits."
+        }
     };
     let (next_summary, file_scopes) = match error.scope {
         IssueAutomationPolicyScope::User => (
             if error.reason == "source_unavailable" {
-                "사용자 자동화 정책의 위치와 파일 접근 조건을 확인한 뒤 다시 불러오세요."
+                "Check the location and the file access of the user automation policy, then load it again."
             } else {
-                "사용자 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요."
+                "Correct this setting in the user automation policy file, then load it again."
             },
             vec![IssueAutomationPolicyFileScope::User],
         ),
         IssueAutomationPolicyScope::Project => (
             if error.reason == "source_unavailable" {
-                "저장소 자동화 정책의 위치와 파일 접근 조건을 확인한 뒤 다시 불러오세요."
+                "Check the location and the file access of the repository automation policy, then load it again."
             } else {
-                "저장소 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요."
+                "Correct this setting in the repository automation policy file, then load it again."
             },
             vec![IssueAutomationPolicyFileScope::Project],
         ),
         IssueAutomationPolicyScope::Effective => (
-            "사용자·저장소 자동화 정책의 해당 설정과 상속된 값을 함께 확인한 뒤 다시 불러오세요.",
+            "Check this setting and the inherited values in the user policy and in the repository policy, then load them again.",
             vec![
                 IssueAutomationPolicyFileScope::User,
                 IssueAutomationPolicyFileScope::Project,

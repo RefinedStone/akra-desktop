@@ -53,3 +53,11 @@ export function t<K extends Key>(key: K, ...[values]: Values<K, string | number>
 export function kernelTextOf(key: Key, sent: string, values: Readonly<Record<string, string>> = {}): string {
   return Object.hasOwn(ko, key) ? fill(entryOf(key), values).join("") : sent;
 }
+
+/**
+ * 커널에 글이 따로 없는 code 는 일반 글과 함께 온다. 그 일반 글이면 `general` 로 옮긴다.
+ * 이 앱이 모르는 새 code 의 구체적인 글이면 받은 글을 그대로 보인다.
+ */
+export function kernelReasonOf(key: Key, general: Key, sent: string): string {
+  return kernelTextOf(!Object.hasOwn(ko, key) && sent === en[general] ? general : key, sent);
+}

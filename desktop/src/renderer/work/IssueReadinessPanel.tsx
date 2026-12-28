@@ -1,6 +1,6 @@
-import { t } from "../../shared/i18n";
+import { kernelTextOf, t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
-import { issueReadinessDisplay, validationErrorText, type IssueDraftReadiness } from "./issueDraft";
+import { expectedGateText, issueReadinessDisplay, readinessModesText, readinessReasonText, validationErrorText, type IssueDraftReadiness } from "./issueDraft";
 
 /** 자동화 예상이다. 한 줄로 답하고, 펼치면 관문과 예상 라벨이 있다. */
 export function IssueAutomationForecast({ label, ...props }: { label: string } & Parameters<typeof IssueReadinessPanel>[0]) {
@@ -14,7 +14,7 @@ function automationLine(result: IssueDraftReadiness | undefined, pending: boolea
   const display = issueReadinessDisplay(result, pending);
   if (display.status === "pending") return t("work.checkingNow");
   if (display.status === "unavailable") return t("work.noResult");
-  return display.status === "assessed" ? display.assessment.modeSummary : display.summary;
+  return display.status === "assessed" ? readinessModesText(display.assessment) : kernelTextOf(`readinessBlock.${display.reason}`, display.summary);
 }
 
 export function IssueReadinessPanel({
@@ -44,14 +44,14 @@ export function IssueReadinessPanel({
         : display.status === "unavailable" ? <p className="muted">{t("work.noReadiness")}</p>
         : display.status === "cannot_assess" ? (
           <div className="issue-draft-warning" role="status" data-testid="issue-draft-readiness-blocked" data-reason={display.reason}>
-            <strong>{display.summary}</strong>
-            <p>{display.nextSummary}</p>
+            <strong>{kernelTextOf(`readinessBlock.${display.reason}`, display.summary)}</strong>
+            <p>{kernelTextOf(`readinessBlockNext.${display.reason}`, display.nextSummary)}</p>
           </div>
         ) : (
           <div data-testid="issue-draft-readiness-assessed" data-readiness={display.assessment.readiness}>
-            <strong>{display.assessment.summary}</strong>
-            <p data-testid="issue-draft-readiness-risk">{t("work.expectedRisk", { risk: display.assessment.riskSummary })}</p>
-            <p className="muted">{display.assessment.modeSummary}</p>
+            <strong>{kernelTextOf(`readiness.${display.assessment.readiness}`, display.assessment.summary)}</strong>
+            <p data-testid="issue-draft-readiness-risk">{t("work.expectedRisk", { risk: kernelTextOf(`policyRisk.${display.assessment.riskClass}`, display.assessment.riskSummary) })}</p>
+            <p className="muted">{readinessModesText(display.assessment)}</p>
             {display.assessment.missingSections.length > 0 && (
               <div data-testid="issue-draft-readiness-missing">
                 <h4>{t("work.missingSections")}</h4>
@@ -64,15 +64,16 @@ export function IssueReadinessPanel({
               </ul>
             )}
             <ul data-testid="issue-draft-readiness-reasons">
-              {display.assessment.reasons.map((reason, index) => <li key={index}>{reason.summary}</li>)}
+              {display.assessment.reasons.map((reason, index) => <li key={index}>{readinessReasonText(reason)}</li>)}
             </ul>
             <h4>{t("work.expectedGates")}</h4>
             <p className="muted">{t("work.gatesHint")}</p>
             <table data-testid="issue-draft-readiness-gates">
               <thead><tr><th>{t("work.gate")}</th><th>{t("work.expectedHandling")}</th></tr></thead>
-              <tbody>{display.assessment.expectedGates.map((gate, index) => (
-                <tr key={index}><td>{gate.summary}</td><td>{gate.actionSummary}</td></tr>
-              ))}</tbody>
+              <tbody>{display.assessment.expectedGates.map((each, index) => {
+                const { gate, action } = expectedGateText(each);
+                return <tr key={index}><td>{gate}</td><td>{action}</td></tr>;
+              })}</tbody>
             </table>
           </div>
         )}

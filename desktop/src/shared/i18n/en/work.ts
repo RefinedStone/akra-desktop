@@ -793,4 +793,5 @@ export const work = {
   "work.isSignedIn": "You are signed in.",
   "work.accountCheckedLater": "Whether it is the same account as Codex is checked when you open a conversation in a working folder.",
   "work.connectionStateUnknown": "Cannot check the connection. Check it again.",
+  "work.readinessModes": "Gates use: {effective} · The observation report assumes: {assumed}",
 } satisfies Record<keyof typeof ko, Entry>;
