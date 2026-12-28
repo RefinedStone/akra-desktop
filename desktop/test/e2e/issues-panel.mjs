@@ -666,6 +666,14 @@ try {
       && calls[0]?.params.command.expected_revision === 4 && (await quotaRetry.count()) === 0;
   }));
 
+  // 원격이 없는 폴더는 고장이 아니다. 오류 대신 빈 목록 자리에 이유를 쓴다.
+  Object.assign(automation, { binding: null, last_failure: { kind: "origin_unavailable" }, consecutive_failures: 1, revision: automation.revision + 1 });
+  firstItems.length = serverOrder.length = 0;
+  gateway.sendKernelEvent(stateEvent());
+  await panel.getByTestId("issues-unconnected").waitFor({ timeout: 15_000 });
+  check("a folder without a remote shows a reason and no error", (await panel.getByTestId("issues-error").count()) === 0
+    && (await panel.innerText()).includes("연결된 저장소 없음"));
+
   console.log("--- issues panel text ---");
   console.log(await panel.innerText());
   console.log("-------------------------");

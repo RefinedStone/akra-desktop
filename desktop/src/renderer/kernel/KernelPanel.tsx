@@ -10,6 +10,7 @@ import { TaskEvidenceView, type TaskEvidenceViewProps, type TaskEvidenceActions 
 import { TASK_STATUS_LABEL } from "./taskList";
 import type { ParallelAgent, ParallelPrValidation, ParallelState, PlanningState, PlanningTask, ThreadActivity } from "./protocol";
 import { MERGE_STEP, PR_VALIDATION_PHASE, PR_VALIDATION_STATE, WORKER_STATUS_LABEL, WORKER_STEP, workerStatus, type WorkerStatus } from "./workerStatus";
+import { parallelNotice } from "./parallelNotice";
 import { folderName } from "../sidebar/threadStatus";
 import "./taskEditor.css";
 import "./kernelPanel.css";
@@ -155,6 +156,9 @@ function ParallelSection({ parallel, control, canControl, onSetEnabled, onOpenTh
     return <p className="muted">읽는 중…</p>;
   }
   const supervisor = parallel.supervisor;
+  const notice = supervisor?.notice ? parallelNotice(supervisor.notice) : null;
+  // 켜져 있으면 끌 수 있어야 한다.
+  if (notice?.outsideRepository && !parallel.enabled) return <p className="muted" data-testid="kernel-parallel-outside">{notice.text}</p>;
   const pool = supervisor?.pool;
   const counts = !pool ? [] : [`자리 ${pool.configured}개`, `실행 ${pool.running}`, `대기 ${pool.idle}`,
     ...(pool.awaiting_cleanup ? [`정리 대기 ${pool.awaiting_cleanup}`] : []), ...(pool.blocked ? [`막힘 ${pool.blocked}`] : [])];
@@ -182,7 +186,8 @@ function ParallelSection({ parallel, control, canControl, onSetEnabled, onOpenTh
       {parallel.status && <p className="muted" data-testid="kernel-parallel-status">{parallel.status}</p>}
       {supervisor && (
         <>
-          {supervisor.notice && <p className="warning">{supervisor.notice}</p>}
+          {notice && <p className="warning" data-testid="kernel-parallel-reason">{notice.text}</p>}
+          {notice?.detail && <details><summary className="muted">커널이 알린 이유</summary><p className="muted">{notice.detail}</p></details>}
           <ul>
             {[...supervisor.agents].sort((a, b) => Number(needsLook(b)) - Number(needsLook(a))).map((agent) => (
               <WorkerRow key={`${agent.agent_id}-${agent.slot_id}`} agent={agent} onOpenThread={onOpenThread} />

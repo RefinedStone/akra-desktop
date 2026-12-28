@@ -430,7 +430,10 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
     </p>;
   }
   const result = panel.phase === "loaded" ? panel.result : null;
-  const failure = panel.phase === "failed" ? panel.message : result && !result.ok ? result.message : null;
+  const outsideRepository = result !== null && !result.ok && result.outsideRepository === true;
+  const failure = panel.phase === "failed" ? panel.message : result && !result.ok && !outsideRepository ? result.message : null;
+  // 두 읽기가 같은 까닭으로 실패한다 (지운 폴더 등). 한 번만 말한다.
+  const branchFailed = tree.branch.phase === "failed" || (tree.branch.phase === "loaded" && !tree.branch.summary.ok);
   const files = result?.ok ? result.files : null;
   const reading = panel.phase === "loading" || (panel.phase === "loaded" && panel.rereading === true);
   const counts = workingTreeCounts(tree);
@@ -514,6 +517,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
           작업 트리를 읽을 수 없습니다. {failure} <button type="button" className="button" onClick={() => tree.refresh()}>다시 시도</button>
         </div>
       )}
+      {outsideRepository && <div className="muted diff-hint" data-testid="working-tree-outside">
+        이 폴더는 Git 저장소가 아니어서 비교할 커밋이 없습니다. 에이전트가 고친 파일은 대화의 "파일 n개 변경"에서 볼 수 있습니다.
+      </div>}
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">바뀐 파일이 없습니다.</div>}
       {panel.phase === "loaded" && files && files.length > 0 && (
         <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={lock} review={tree.review}
@@ -523,7 +529,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={lock} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
-      <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />
+      {!((outsideRepository || failure) && branchFailed) && <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />}
       {children}
     </section>
   );

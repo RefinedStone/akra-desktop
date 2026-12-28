@@ -227,7 +227,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="git-graph-error">
           {filter.branch.kind === "branch" && <p>필터의 브랜치 {branchName(filter.branch.name)} 로 그래프를 읽지 못했습니다. 지운 브랜치이면 필터를 지우세요.</p>}
-          {state.message}
+          {state.message.startsWith("the working folder does not exist") ? "작업 폴더가 없습니다." : state.message}
         </div>
       )}
       {/* 좁은 패널과 최대화가 같은 틀을 쓴다. 최대화를 바꿔도 그래프의 스크롤과 찾기가 남는다. */}
@@ -235,7 +235,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
         {maximized && state.phase === "loaded" && state.repository && <RefList refs={state.refs} worktrees={state.worktrees} selected={selected} onSelect={select} />}
         <div className="git-graph-main">
           {repositoryCwd !== null && <OperationLogView request={request} log={log} cwd={repositoryCwd} busyReason={busyReason} />}
-          {state.phase === "loaded" && !state.repository && <p className="muted work-section">이 폴더는 git 저장소가 아닙니다.</p>}
+          {state.phase === "loaded" && !state.repository && <p className="muted work-section">이 폴더는 Git 저장소가 아닙니다.</p>}
           {state.phase === "loaded" && state.repository && state.rows.length === 0 && (
             <>
               {uncommitted}

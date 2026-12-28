@@ -25,10 +25,15 @@ export interface GitOutput {
   stderr: string;
 }
 
+export const NOT_A_REPOSITORY = "이 폴더는 Git 저장소가 아닙니다.";
+/** git 은 사용자의 언어로 말한다. 다른 언어에서는 git 의 글이 그대로 보인다. */
+const OUTSIDE_REPOSITORY = /not a git repository|깃 저장소가 아닙니다/;
+
 export function failureMessage(output: GitOutput, fallback: string): string {
   if (output.timedOut) {
     return "git 이 제한 시간 안에 끝나지 않았습니다.";
   }
+  if (OUTSIDE_REPOSITORY.test(output.stderr)) return NOT_A_REPOSITORY;
   return output.stderr.trim() || fallback;
 }
 
@@ -294,7 +299,8 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   const submodules = localOnly ? ["--ignore-submodules=dirty"] : [];
   const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0) {
-    return { ok: false, message: failureMessage(status, "git 저장소가 아닙니다.") };
+    const message = failureMessage(status, NOT_A_REPOSITORY);
+    return { ok: false, message, ...(message === NOT_A_REPOSITORY ? { outsideRepository: true } : {}) };
   }
   const parsed = parsePorcelainStatus(status.stdout);
   // 첫 커밋 전에는 HEAD 가 없어서 실패한다. 그때는 줄 수 없이 목록만 보여 준다.

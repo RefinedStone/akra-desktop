@@ -164,6 +164,17 @@ try {
   await page.getByTestId("review-toggle").click();
   console.log("PASS a PR is handed to the folder of its branch, or to the thread whose isolated space has it");
 
+  // 저장소가 없는 폴더와 지운 폴더의 변경 패널은 이유를 한 번만 말한다.
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
+  await page.getByTestId("review-toggle").click();
+  await page.getByTestId("working-tree-outside").filter({ hasText: "Git 저장소가 아니어서" }).waitFor();
+  assert.equal(await page.getByTestId("working-tree-error").count() + await page.getByTestId("branch-error").count(), 0);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-gone" }).click();
+  await page.getByTestId("working-tree-error").filter({ hasText: "작업 폴더가 없습니다." }).waitFor();
+  assert.equal(await page.getByTestId("branch-error").count(), 0);
+  await page.getByTestId("review-toggle").click();
+  console.log("PASS the changes panel says once why a folder has no changes");
+
   await newThreadAfter("in-beta");
   await newThreadAfter("in-gone");
   await page.waitForTimeout(300);
