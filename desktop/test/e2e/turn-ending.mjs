@@ -175,6 +175,15 @@ try {
   await refused.getByRole("button", { name: "이어서 하기" }).waitFor();
   console.log("PASS a turn that the server refused for its login offers the login");
 
+  // 서버가 JSON 으로 거절한 턴은 사람이 읽을 글만 보이고, 뜻이 분명하면 할 일을 말한다.
+  notify("turn/started", { turn: turn("refused", "inProgress", []) });
+  notify("turn/completed", { turn: turn("refused", "failed", [], { codexErrorInfo: "other", additionalDetails: null, misalignment: null,
+    message: '{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}}' }) });
+  const unsupported = page.getByTestId("turn-ending").last();
+  await unsupported.getByText("실패했습니다. 고른 모델을 쓸 수 없습니다. 입력창에서 다른 모델을 고르세요.", { exact: true }).waitFor();
+  assert.equal(await unsupported.locator(".turn-ending-detail").textContent(), "The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
+  console.log("PASS a turn that the server refused with JSON shows its text and what to do");
+
   // ChatGPT 화면이 글을 받지 않은 턴이다. 이어서 할 것이 없으므로 쓴 글만 되돌린다.
   notify("turn/started", { turn: turn("fifth", "inProgress", []) });
   notify("turn/completed", { turn: turn("fifth", "failed", [user("u5", "모델을 바꿔 물어봐 줘")], { message: "the ChatGPT page did not send the message (chat_model_unavailable)" }) });

@@ -22,11 +22,33 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   internalServerError: t("conversation.problemServer"),
   modelNotFound: t("conversation.problemModel"),
   unauthorized: t("conversation.problemLogin"),
+  cyberPolicy: t("conversation.problemSafety"),
+  bioPolicy: t("conversation.problemSafety"),
   httpConnectionFailed: CONNECTION,
   responseStreamConnectionFailed: CONNECTION,
   responseStreamDisconnected: CONNECTION,
   responseTooManyFailedAttempts: CONNECTION,
 };
+
+/** 서버가 갈래 없이(`other`) 보내는 오류 가운데 뜻이 분명한 글이다. */
+const PROBLEM_TEXTS: readonly (readonly [RegExp, string])[] = [
+  [/model is not supported when using Codex/, t("conversation.problemModel")],
+  [/model requires a newer version of Codex/, t("conversation.problemOldCodex")],
+  [/encrypted content .*could not be verified/, t("conversation.problemEncrypted")],
+];
+
+/** 서버가 JSON 으로 보낸 오류에서 사람이 읽을 글만 꺼낸다. 앞에 붙은 말은 둔다. JSON 안에 JSON 이 또 있을 수 있다. */
+export function serverMessage(message: string): string {
+  const at = message.indexOf("{");
+  if (at < 0) return message;
+  try {
+    const { error, message: own, detail } = JSON.parse(message.slice(at)) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
+    const inner = [typeof error === "object" ? error?.message : error, own, detail].find((text) => typeof text === "string" && text !== "") as string | undefined;
+    return inner === undefined ? message : message.slice(0, at) + serverMessage(inner);
+  } catch {
+    return message;
+  }
+}
 
 /** 서버가 HTTP 상태로 거절했으면 네트워크의 문제가 아니다. 로그인하지 않은 Codex 는 `httpConnectionFailed` 와 401 을 보낸다. */
 function problemCode(info: CodexErrorInfo | null | undefined): string | undefined {
@@ -38,10 +60,11 @@ function problemCode(info: CodexErrorInfo | null | undefined): string | undefine
 
 export const isUnauthorized = (info: CodexErrorInfo | null | undefined): boolean => problemCode(info) === "unauthorized";
 
-export function turnProblem(info: CodexErrorInfo | null | undefined, /** 다 쓴 한도가 풀리는 시각이다. */ release: string | null = null): string | null {
+export function turnProblem(info: CodexErrorInfo | null | undefined, /** 다 쓴 한도가 풀리는 시각이다. */ release: string | null = null, message: string | null = null): string | null {
   const code = problemCode(info);
   if (code === "usageLimitExceeded" && release) return t("conversation.problemLimitUntil", { time: release });
-  return code && Object.hasOwn(PROBLEMS, code) ? PROBLEMS[code]! : null;
+  if (code && Object.hasOwn(PROBLEMS, code)) return PROBLEMS[code]!;
+  return PROBLEM_TEXTS.find(([text]) => message !== null && text.test(message))?.[1] ?? null;
 }
 
 /** 무슨 일인지와, 글이 가지 않았을 때 할 일이다. */

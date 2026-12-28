@@ -51,7 +51,7 @@ import { Markdown } from "./Markdown";
 import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
-import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, turnImages, turnInput, turnProblem } from "./turnEnding";
+import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, type GeneratedImageItem, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
 
 const ESTIMATED_TURN_HEIGHT = 320;
@@ -573,7 +573,7 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
   const login = useCodexLogin();
   const step = last && onLogin && isUnauthorized(turn.errorInfo) ? loginStep(login, turn) : null;
   const chatgpt = chatgptProblem(turn.errorMessage);
-  const problem = step?.text ?? turnProblem(turn.errorInfo, release) ?? chatgpt?.text;
+  const problem = step?.text ?? turnProblem(turn.errorInfo, release, turn.errorMessage) ?? chatgpt?.text;
   const input = turnInput(turn);
   const images = turnImages(turn);
   const [moving, setMoving] = useState(false);
@@ -587,7 +587,7 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
       <p>{turn.status === "failed" ? t("conversation.turnFailed") : t("conversation.turnStopped")}{problem && ` ${problem}`}</p>
-      {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
+      {turn.errorMessage && <p className="turn-ending-detail">{serverMessage(turn.errorMessage)}</p>}
       {/* 여기서는 다시 보내도 실행되지 않는다. */}
       {last && onDraft && onTerminal && turn.errorInfo === "sandboxError" ? <div className="turn-ending-actions">
         <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title={t("conversation.toTerminalHint")} onClick={() => void move()}>{t("app.claudeContinue")}</button>
