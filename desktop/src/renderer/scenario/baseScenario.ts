@@ -43,6 +43,7 @@ export const BASE_SCENARIO: ScenarioBase = {
     "settings.get": DEFAULT_SETTINGS,
     "zoom.get": {},
     isAppFocused: true,
+    realFolders: (folders) => [...folders],
     "dots.getEnabled": false,
     "delegatedChat.state": { enabled: false, active: false, reason: "disabled", revision: 0 },
     "delegatedChat.enabled": false,

@@ -91,6 +91,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     ready: () => undefined,
     chooseFolder: async () => null,
     folderExists: async () => false,
+    realFolders: async (folders) => [...folders],
     filePath: async () => "",
     openFolder: async () => false,
     codexAppKnows: async () => false,

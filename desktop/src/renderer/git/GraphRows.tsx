@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
+import { realFolder, useRealFolders } from "../session/realFolders";
 import { type BadgeFolder, findRows, GIT_GRAPH_PAGE_LIMIT_MAX, type LoadedGitGraph, nextMatch, refLabels, scrollTopAfterRowsChange, threadBadges } from "./gitGraph";
 import { type GitOperationPlan, operationTitle } from "./gitOperations";
 import { graphWidth, ROW_HEIGHT } from "./graphGeometry";
@@ -38,7 +39,9 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const labels = useMemo(() => refLabels(state.refs, state.head), [state.refs, state.head]);
-  const badges = useMemo(() => threadBadges(state.worktrees, folders), [state.worktrees, folders]);
+  const known = useRealFolders();
+  const badges = useMemo(() => threadBadges(
+    state.worktrees.map((worktree) => ({ ...worktree, path: realFolder(known, worktree.path) })), folders.map((folder) => ({ ...folder, cwd: realFolder(known, folder.cwd) }))), [state.worktrees, folders, known]);
   const width = useMemo(() => graphWidth(state.rows), [state.rows]);
   const matches = useMemo(() => findRows(state.rows, labels, query), [state.rows, labels, query]);
   const matched = useMemo(() => new Set(matches), [matches]);

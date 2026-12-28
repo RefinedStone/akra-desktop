@@ -1280,8 +1280,8 @@ export function App() {
   useEffect(() => {
     const watch = new ChecksWatch<{ entry: NavEntry; reviewFolder: ReviewFolder | null }>(
       (cwd, fresh) => window.akra.gitBranchSummary(cwd, fresh),
-      ({ cwd, root, pr: { number, openComments }, passed, place: { entry, reviewFolder } }) => {
-        if (turnInWorktree(cwd, [{ path: root }])) return;
+      ({ cwd, root, pr: { number, openComments }, passed, place: { entry, reviewFolder } }) => void turnInWorktree(cwd, [{ path: root }]).then((running) => {
+        if (running) return;
         const text = (passed ? `PR #${number}의 CI가 모두 통과했습니다.` : `PR #${number}의 CI가 실패했습니다.`)
           + (openComments ? ` 해결할 의견이 ${openComments}개 있습니다.` : "");
         const open = () => {
@@ -1293,7 +1293,7 @@ export function App() {
         // 그 폴더의 변경 패널을 보고 있으면 화면이 바뀐다.
         if (useUiStore.getState().panel !== "review" || shownTree.current !== cwd) toast(text, open, "보기");
         notifyOs("Akra", text, open, `akra:checks:${cwd}:${number}`);
-      });
+      }));
     checks.current = watch;
     return () => watch.stop();
   }, [openThread, openRemoteThread]);

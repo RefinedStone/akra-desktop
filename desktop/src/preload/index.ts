@@ -93,6 +93,9 @@ const bridge: AkraBridge = {
   gitRoots(paths: readonly string[]): Promise<(string | null)[]> {
     return invoke(IPC_CHANNELS.gitRoots, paths) as Promise<(string | null)[]>;
   },
+  realFolders(folders: readonly string[]): Promise<string[]> {
+    return invoke(IPC_CHANNELS.realFolders, folders) as Promise<string[]>;
+  },
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult> {
     return invoke(IPC_CHANNELS.gitStatus, cwd, localOnly) as Promise<GitStatusResult>;
   },

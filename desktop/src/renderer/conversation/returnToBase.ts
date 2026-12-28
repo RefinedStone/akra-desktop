@@ -17,7 +17,7 @@ export async function returnToBase(git: Pick<AkraBridge, "gitFetch" | "gitReturn
   const fetched = await git.gitFetch(cwd);
   if (!fetched.ok) throw new Error(fetched.message);
   // 가져오는 데 몇 분이 걸릴 수 있다. 그동안 새 턴을 시작했으면 에이전트 아래에서 파일을 바꾸지 않는다.
-  if (turnInWorktree(cwd, [{ path: base.root }])) throw new Error("이 저장소에서 턴이 시작되어 브랜치를 떠나지 않았습니다. 턴이 끝난 뒤에 다시 하세요.");
+  if (await turnInWorktree(cwd, [{ path: base.root }])) throw new Error("이 저장소에서 턴이 시작되어 브랜치를 떠나지 않았습니다. 턴이 끝난 뒤에 다시 하세요.");
   const result = await git.gitReturnToBase(cwd, { from, headOid, base: base.name });
   if (!result.ok) throw new Error(result.message);
   return returnedMessage(from, base.name, result);
