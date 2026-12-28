@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { t } from "../../shared/i18n";
 import type { ExtensionCall } from "../extensions/repositoryExtensions";
 import { storageErrorText } from "./storageReasons";
 
@@ -32,7 +33,7 @@ export function StorageLiveTree({ call, epoch, jobId, rootName }: {
       const result = await call<LivePage>("live_children", { job_id: jobId, node_id: nodeId, cursor, limit: 100 });
       if (!alive.current || sequence.current.get(nodeId) !== request) return;
       if (result.job_id !== jobId || result.revision !== 0 || result.node_id !== nodeId || result.root_node_id !== ROOT_ID) {
-        throw new Error("진행 중 폴더 목록의 작업이 일치하지 않습니다.");
+        throw new Error(t("storage.liveMismatch"));
       }
       setPages(previous => {
         const next = new Map(previous), old = next.get(nodeId);
@@ -99,29 +100,29 @@ export function StorageLiveTree({ call, epoch, jobId, rootName }: {
     }
   };
 
-  return <section aria-label="분석 중 폴더 탐색">
-    <h3>발견한 폴더</h3>
-    <p className="muted">폴더를 펼치면 먼저 분석하도록 요청합니다. 분석이 끝나면 확정 용량 표로 바뀝니다.</p>
-    <p className="muted">아래 목록은 아직 집계 중이며 용량·비율·AI 공유를 제공하지 않습니다.</p>
+  return <section aria-label={t("storage.liveBrowse")}>
+    <h3>{t("storage.liveFound")}</h3>
+    <p className="muted">{t("storage.liveHint")}</p>
+    <p className="muted">{t("storage.liveNotFinal")}</p>
     {error && <p role="alert">{error}</p>}
-    <div className="storage-tree storage-live-tree" role="treegrid" aria-label="분석 중 발견한 폴더" aria-colcount={2}>
-      <div role="row" className="storage-tree-header"><span role="columnheader">폴더</span><span role="columnheader">발견 상태</span></div>
+    <div className="storage-tree storage-live-tree" role="treegrid" aria-label={t("storage.liveList")} aria-colcount={2}>
+      <div role="row" className="storage-tree-header"><span role="columnheader">{t("storage.folder")}</span><span role="columnheader">{t("storage.liveState")}</span></div>
       {rows.map(({ node, depth }, index) => <div key={node.id} role="row" aria-level={depth} aria-expanded={expanded.has(node.id)}
         aria-selected={selectedId === node.id} tabIndex={selectedId === node.id ? 0 : -1} data-live-node-id={node.id}
         className={selectedId === node.id ? "storage-tree-row selected" : "storage-tree-row"}
         ref={element => { if (element) elements.current.set(node.id, element); else elements.current.delete(node.id); }}
         onFocus={() => setSelectedId(node.id)} onClick={() => focus(node.id)} onKeyDown={event => keyDown(event, index)}>
         <span role="gridcell" style={{ paddingInlineStart: (depth - 1) * 18 }}>
-          <button type="button" tabIndex={-1} aria-label={node.name + (expanded.has(node.id) ? " 접기" : " 펼치기")}
+          <button type="button" tabIndex={-1} aria-label={node.name + (expanded.has(node.id) ? ` ${t("common.collapse")}` : ` ${t("storage.expand")}`)}
             onClick={event => { event.stopPropagation(); toggle(node.id); }}>{expanded.has(node.id) ? "▾" : "▸"}</button>
           <span title={node.name}>{node.name}</span>
         </span>
-        <span role="gridcell">{prioritizing.has(node.id) ? "우선 분석 요청 중" : node.enumeration_complete ? "직속 폴더 발견 완료 · 집계 중" : "폴더 발견 중 · 집계 중"}</span>
+        <span role="gridcell">{prioritizing.has(node.id) ? t("storage.livePriority") : node.enumeration_complete ? t("storage.liveListed") : t("storage.liveListing")}</span>
       </div>)}
     </div>
     {[...expanded].map(id => {
       const page = pages.get(id), name = rows.find(row => row.node.id === id)?.node.name;
-      return page?.next_cursor ? <button type="button" key={id} onClick={() => void load(id, page.next_cursor)}>{name ?? "폴더"}의 다음 발견 항목</button> : null;
+      return page?.next_cursor ? <button type="button" key={id} onClick={() => void load(id, page.next_cursor)}>{t("storage.liveMore", { name: name ?? t("storage.thisFolder") })}</button> : null;
     })}
   </section>;
 }

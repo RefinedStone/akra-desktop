@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, type CommandSpec } from "../src/shared/commands";
 import { availablePanels } from "../src/renderer/extensions/panelDefinitions";
@@ -39,6 +39,16 @@ describe("command table (#2840)", () => {
     expect(found("linear")).toEqual(["work"]);
     expect(found("kern")).toEqual(["kernel"]);
     expect(found("없는 낱말")).toEqual([]);
+  });
+
+  it("finds the graph command by the English name of its button", async () => {
+    // 명령의 글은 모듈을 읽을 때 정한다. 영어로 시작한 앱처럼 새로 읽는다.
+    vi.resetModules();
+    const { setLanguage, t } = await import("../src/shared/i18n");
+    setLanguage("en");
+    const english = await import("../src/shared/commands");
+    expect(t("git.cleanup")).toBe("Clean up branches");
+    expect(english.PALETTE_ORDER.filter((id) => english.commandMatches(english.command(id), t("git.cleanup").toLowerCase()))).toEqual(["graph"]);
   });
 
   it("offers only the panels that are on", () => {

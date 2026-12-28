@@ -1,6 +1,7 @@
 // 설치된 스킬 패널이다 (#2383): 어디서 설치됐는지, 고른 채널에 업데이트가 있는지, 무엇이 바뀌는지, 적용과 롤백.
 // 목록의 Codex 행은 `skills/list` 에서, Claude Code 행은 main 이 디스크에서 읽는다. 파일은 main 만 쓴다.
 // 이름이나 날짜로 출처를 짐작하지 않는다: 사용자가 출처를 연결하기 전에는 "출처 연결" 단추만 있다.
+import { locale, t } from "../../shared/i18n";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { SkillsListResponse } from "../../shared/protocol/generated/v2/SkillsListResponse";
@@ -20,51 +21,51 @@ import type {
 const SkillFileDiff = lazy(() => import("./SkillFileDiff"));
 
 const MANAGEMENT_LABEL: Record<Exclude<SkillManagement, "copy">, string> = {
-  plugin: "플러그인·마켓플레이스 설치 (읽기 전용): 그 플러그인 관리자에서 업데이트하세요.",
-  system: "시스템 번들 (읽기 전용): 런타임과 함께 업데이트됩니다.",
-  admin: "관리자 설치 (읽기 전용): 관리자에게 문의하세요.",
-  symlink: "심볼릭 링크 (읽기 전용): Akra 는 링크를 고치거나 대체하지 않습니다. 링크를 만든 도구에서 업데이트하세요.",
-  git: "git 저장소 (읽기 전용): 그 폴더에서 git 으로 업데이트하세요.",
-  external: "Akra 가 아는 스킬 폴더 밖 (읽기 전용)",
+  plugin: t("skills.managedPlugin"),
+  system: t("skills.managedSystem"),
+  admin: t("skills.managedAdmin"),
+  symlink: t("skills.managedLink"),
+  git: t("skills.managedGit"),
+  external: t("skills.managedOutside"),
 };
-const SCOPE_LABEL = { user: "사용자", project: "프로젝트", system: "시스템", admin: "관리자" } as const;
+const SCOPE_LABEL = { user: t("skills.scopeUser"), project: t("common.project"), system: t("common.system"), admin: t("skills.scopeAdmin") } as const;
 const FAILURE_LABEL: Record<SkillCheckFailureKind, string> = {
-  offline: "확인 실패 (오프라인)",
-  rateLimited: "확인 실패 (요청 한도)",
-  moved: "원본 이동",
-  missing: "원본 삭제 또는 경로 없음",
-  noRelease: "안정 릴리스 없음",
-  invalid: "확인 실패",
+  offline: t("skills.offline"),
+  rateLimited: t("skills.rateLimited"),
+  moved: t("skills.moved"),
+  missing: t("skills.missing"),
+  noRelease: t("skills.noRelease"),
+  invalid: t("skills.invalid"),
 };
-const CHANGE_LABEL = { add: "추가", modify: "수정", delete: "삭제" } as const;
+const CHANGE_LABEL = { add: t("skills.fileAdded"), modify: t("skills.fileModified"), delete: t("skills.fileDeleted") } as const;
 
 function policyLabel(policy: SkillTrackingPolicy): string {
-  return policy.kind === "release" ? "안정 릴리스" : policy.kind === "branch" ? `브랜치 ${policy.branch}` : `고정 ${policy.ref.slice(0, 12)}`;
+  return policy.kind === "release" ? t("skills.stableRelease") : policy.kind === "branch" ? t("skills.branchNamed", { branch: policy.branch }) : t("skills.pinnedAt", { ref: policy.ref.slice(0, 12) });
 }
 
 function shortCommit(commit: string | null): string {
-  return commit ? commit.slice(0, 12) : "미확인";
+  return commit ? commit.slice(0, 12) : t("common.unknown");
 }
 
 /** 상태 표시이다. 가장 최근 확인이 실패했으면 "최신"이라고 하지 않는다. */
 function statusLabel(row: SkillRow): string {
-  if (row.management !== "copy") return "읽기 전용";
+  if (row.management !== "copy") return t("common.readOnly");
   const entry = row.entry;
   switch (row.state.status) {
     case "sourceUnknown":
-      return "출처 미확인";
+      return t("skills.sourceUnknown");
     case "notChecked":
-      return "확인 전";
+      return t("skills.notChecked");
     case "checkFailed":
       return FAILURE_LABEL[entry?.lastFailure?.kind ?? "invalid"];
     case "baselineUnknown":
-      return "설치 버전 미확인";
+      return t("skills.versionUnknown");
     case "pinned":
-      return "고정";
+      return t("skills.pinned");
     case "latest":
-      return `최신 (${entry ? policyLabel(entry.source.policy) : ""})`;
+      return t("skills.latest", { policy: entry ? policyLabel(entry.source.policy) : "" });
     case "updateAvailable":
-      return "업데이트 가능";
+      return t("skills.updateAvailable");
   }
 }
 
@@ -85,34 +86,34 @@ function LinkForm({ row, busy, onSubmit, onCancel }: { row: SkillRow; busy: bool
       }}
     >
       <label>
-        공개 GitHub 저장소 (owner/name 또는 주소)
+        {t("skills.repositoryField")}
         <input value={repository} onChange={(event) => setRepository(event.target.value)} placeholder="owner/name" data-testid="skill-link-repository" required />
       </label>
       <label>
-        저장소 안 스킬 폴더 (비우면 저장소의 루트)
+        {t("skills.folderField")}
         <input value={subPath} onChange={(event) => setSubPath(event.target.value)} placeholder="skills/name" data-testid="skill-link-subpath" />
       </label>
       <label>
-        추적 정책
+        {t("skills.policyField")}
         <select value={kind} onChange={(event) => setKind(event.target.value as SkillTrackingPolicy["kind"])} data-testid="skill-link-policy">
-          <option value="release">안정 릴리스 (prerelease 제외)</option>
-          <option value="branch">지정 브랜치</option>
-          <option value="pinned">고정 ref (올리지 않음)</option>
+          <option value="release">{t("skills.policyStable")}</option>
+          <option value="branch">{t("skills.policyBranch")}</option>
+          <option value="pinned">{t("skills.policyPinned")}</option>
         </select>
       </label>
       {kind !== "release" && (
         <label>
-          {kind === "branch" ? "브랜치" : "커밋, 태그 또는 브랜치"}
+          {kind === "branch" ? t("skills.branch") : t("skills.refField")}
           <input value={ref} onChange={(event) => setRef(event.target.value)} data-testid="skill-link-ref" required />
         </label>
       )}
-      <p className="muted">연결하면 원본을 한 번 확인합니다. 파일은 바꾸지 않습니다. 원본의 파일 묶음이 설치 파일과 같을 때만 설치 커밋을 적습니다.</p>
+      <p className="muted">{t("skills.linkHint")}</p>
       <span className="work-actions skill-actions">
         <button type="submit" disabled={busy} data-testid="skill-link-submit">
-          {busy ? "확인하는 중…" : "출처 연결"}
+          {busy ? t("skills.checking") : t("skills.link")}
         </button>
         <button type="button" onClick={onCancel}>
-          닫기
+          {t("common.close")}
         </button>
       </span>
     </form>
@@ -125,15 +126,15 @@ function PreviewFile({ file }: { file: SkillPreviewFile }) {
       <summary>
         <span className={`work-badge skill-change-${file.change}`}>{CHANGE_LABEL[file.change]}</span> {file.path}{" "}
         {file.behavior && (
-          <span className="work-badge work-changed" title="스크립트, 실행 파일 또는 SKILL.md 의 머리(도구 선언 등)가 바뀝니다." data-testid="skill-behavior">
-            동작 변경 가능
+          <span className="work-badge work-changed" title={t("skills.behaviorHint")} data-testid="skill-behavior">
+            {t("skills.behavior")}
           </span>
         )}
       </summary>
       {file.oldText === null || file.newText === null ? (
-        <p className="muted">바이너리이거나 큰 파일입니다. 글로 보일 수 없습니다.</p>
+        <p className="muted">{t("skills.binary")}</p>
       ) : (
-        <Suspense fallback={<p className="muted">차이를 읽는 중…</p>}>
+        <Suspense fallback={<p className="muted">{t("skills.readingDiff")}</p>}>
           <SkillFileDiff path={file.path} oldText={file.oldText} newText={file.newText} />
         </Suspense>
       )}
@@ -146,29 +147,28 @@ function PreviewView({ row, preview, busy, onApply, onClose }: { row: SkillRow; 
     <div className="skill-preview" data-testid="skill-preview">
       <div className="work-meta">
         <span>
-          원본 {preview.source.repository}
+          {t("skills.source", { repository: preview.source.repository })}
           {preview.source.subPath && `/${preview.source.subPath}`}
         </span>
         <span>
-          커밋 {shortCommit(preview.currentCommit)} → {shortCommit(preview.targetCommit)}
+          {t("skills.commitChange", { from: shortCommit(preview.currentCommit), to: shortCommit(preview.targetCommit) })}
         </span>
         <span>
-          대상 {row.identity.runtime === "codex" ? "Codex" : "Claude Code"} · {SCOPE_LABEL[row.identity.scope]}
+          {t("skills.target", { runtime: row.identity.runtime === "codex" ? "Codex" : "Claude Code", scope: SCOPE_LABEL[row.identity.scope] })}
         </span>
       </div>
       <p className="muted">
-        이 설치 폴더만 통째로 바꿉니다. 같은 저장소의 다른 스킬은 따라오지 않습니다. 로컬 수정은 병합하지 않고 스냅샷으로 남깁니다. 받은 파일은 실행하지 않습니다. 파일 일치 확인은 안전 인증이 아닙니다: 내용을
-        직접 검토하세요.
+        {t("skills.replaceHint")}
       </p>
       {preview.files.map((file) => (
         <PreviewFile key={file.path} file={file} />
       ))}
       <span className="work-actions skill-actions">
         <button type="button" onClick={onApply} disabled={busy} data-testid="skill-apply">
-          {busy ? "바꾸는 중…" : `커밋 ${shortCommit(preview.targetCommit)} 로 바꾸기`}
+          {busy ? t("skills.replacing") : t("skills.replaceWith", { commit: shortCommit(preview.targetCommit) })}
         </button>
         <button type="button" onClick={onClose}>
-          닫기
+          {t("common.close")}
         </button>
       </span>
     </div>
@@ -275,7 +275,7 @@ export function SkillsPanel({
     const view = open[row.key];
     const linkButton = (
       <button type="button" className="skill-link" onClick={() => show(row.key, view?.mode === "link" ? null : { mode: "link" })} disabled={isBusy} data-testid="skill-link">
-        {entry ? "출처 변경" : "출처 연결"}
+        {entry ? t("skills.changeSource") : t("skills.link")}
       </button>
     );
     return (
@@ -289,41 +289,43 @@ export function SkillsPanel({
           </span>}
           {row.state.localModified && (
             <span className="work-badge work-changed" data-testid="skill-modified">
-              로컬 수정
+              {t("skills.localModified")}
             </span>
           )}
-          {row.enabled === false && <span className="work-badge">Codex 에서 꺼짐</span>}
+          {row.enabled === false && <span className="work-badge">{t("skills.offInCodex")}</span>}
           {/* 이름이 같은 설치를 구별한다. 전체 경로는 설명을 펴면 보인다. */}
           <span className="muted" title={row.identity.installPath}>{row.identity.installPath.split(/[\\/]/).slice(-3, -1).join("/")}</span>
           {writable && !entry && linkButton}
         </div>
         <details className="skill-about">
-          <summary>{row.description || "설명이 없습니다."}</summary>
+          <summary>{row.description || t("skills.noDescription")}</summary>
           <div className="muted skill-path">{row.identity.installPath}</div>
         </details>
         {row.management !== "copy" && <div className="muted">{MANAGEMENT_LABEL[row.management]}</div>}
-        {row.scanError && <div className="error">Akra 가 업데이트할 수 없습니다: {row.scanError}</div>}
+        {row.scanError && <div className="error">{t("skills.scanError", { reason: row.scanError })}</div>}
         {entry && (
           <div className="muted" data-testid="skill-source">
             {entry.source.repository}
-            {entry.source.subPath && `/${entry.source.subPath}`} · {policyLabel(entry.source.policy)} · 설치 커밋 {shortCommit(entry.installedCommit)}
-            {entry.installedCommit && entry.installedManifestHash === row.localHash && " (파일 묶음 일치)"}
+            {entry.source.subPath && `/${entry.source.subPath}`}
+            {` · ${policyLabel(entry.source.policy)} · `}
+            {t("skills.installedCommit", { commit: shortCommit(entry.installedCommit) })}
+            {entry.installedCommit && entry.installedManifestHash === row.localHash && ` ${t("skills.bundleMatches")}`}
           </div>
         )}
         {entry?.lastSuccess && (
           <div className="muted">
-            {entry.lastFailure ? "마지막 성공 확인" : "확인"} {new Date(entry.lastSuccess.at).toLocaleString()} · {entry.lastSuccess.ref} → {shortCommit(entry.lastSuccess.commit)}
+            {entry.lastFailure ? t("skills.lastSuccess") : t("skills.checkedAt")} {new Date(entry.lastSuccess.at).toLocaleString(locale())} · {entry.lastSuccess.ref} → {shortCommit(entry.lastSuccess.commit)}
           </div>
         )}
         {entry?.lastFailure && (
           <div className="error" data-testid="skill-failure">
-            {new Date(entry.lastFailure.at).toLocaleString()} · {entry.lastFailure.message} 지금 최신인지 알 수 없습니다.
+            {t("skills.failureNote", { time: new Date(entry.lastFailure.at).toLocaleString(locale()), reason: entry.lastFailure.message })}
           </div>
         )}
-        {row.state.status === "baselineUnknown" && <div className="muted">원본의 파일 묶음이 설치 파일과 다릅니다. 설치 버전을 알 수 없습니다. 차이를 검토한 뒤에 원본의 묶음으로 바꿀 수 있습니다.</div>}
+        {row.state.status === "baselineUnknown" && <div className="muted">{t("skills.baselineUnknown")}</div>}
         {replaced.has(row.key) && (
           <div className="muted" data-testid="skill-reload-note">
-            디스크의 설치를 바꿨습니다. 진행 중인 세션에 반영됐는지는 확인할 수 없습니다: 새 세션을 시작하세요.
+            {t("skills.replaced")}
           </div>
         )}
         {messages[row.key] && (
@@ -336,17 +338,17 @@ export function SkillsPanel({
             {entry && linkButton}
             {entry && (
               <button type="button" onClick={() => void act(row, () => skills.check(row.identity))} disabled={isBusy} data-testid="skill-check">
-                {isBusy ? "확인하는 중…" : "지금 확인"}
+                {isBusy ? t("skills.checking") : t("skills.checkNow")}
               </button>
             )}
             {row.state.canReplace && (
               <button type="button" onClick={() => void showPreview(row)} disabled={isBusy} data-testid="skill-preview-open">
-                변경 미리보기
+                {t("skills.preview")}
               </button>
             )}
             {row.hasSnapshot && row.localHash && (
               <button type="button" onClick={() => void act(row, () => skills.rollback(row.identity, row.localHash ?? ""), true)} disabled={isBusy} data-testid="skill-rollback">
-                롤백
+                {t("skills.rollback")}
               </button>
             )}
           </span>
@@ -372,17 +374,17 @@ export function SkillsPanel({
   // 폼이나 미리보기를 편 줄은 찾는 말과 달라도 남긴다: 쓰던 글을 버리지 않는다.
   const shown = (rows ?? []).filter((row) => open[row.key] || words.every((word) => `${row.name} ${row.description} ${row.identity.installPath}`.toLowerCase().includes(word)));
   const sections = [
-    { title: "Codex", note: "Codex 가 찾은 스킬입니다.", rows: shown.filter((row) => row.identity.runtime === "codex") },
-    { title: "Claude Code", note: "디스크의 설치 현황입니다. 런타임에서 켜져 있는지는 보지 않습니다.", rows: shown.filter((row) => row.identity.runtime === "claude") },
+    { title: "Codex", note: t("skills.codexNote"), rows: shown.filter((row) => row.identity.runtime === "codex") },
+    { title: "Claude Code", note: t("skills.diskNote"), rows: shown.filter((row) => row.identity.runtime === "claude") },
   ].filter((section) => words.length === 0 || section.rows.length > 0);
   return (
     <aside className="work-panel" data-testid="skills-panel">
       <div className="work-header">
-        <strong>설치된 스킬</strong>
-        <span className="muted">출처와 업데이트</span>
+        <strong>{t("skills.title")}</strong>
+        <span className="muted">{t("skills.subtitle")}</span>
         <span className="work-actions">
           <button type="button" onClick={() => void load(true)} data-testid="skills-refresh">
-            새로 고침
+            {t("common.refresh")}
           </button>
         </span>
       </div>
@@ -393,12 +395,12 @@ export function SkillsPanel({
       )}
       {codexError && (
         <p className="muted work-section" data-testid="skills-codex-error">
-          Codex 의 스킬 목록을 읽지 못했습니다: {codexError}
+          {t("skills.codexUnreadable", { reason: codexError })}
         </p>
       )}
       {rows !== null && rows.length > 0 && (
         <div className="work-section">
-          <input type="search" className="skill-search" placeholder="이름이나 설명으로 찾기" aria-label="스킬 찾기" value={search} data-testid="skills-search"
+          <input type="search" className="skill-search" placeholder={t("skills.findPlaceholder")} aria-label={t("skills.find")} value={search} data-testid="skills-search"
             onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => {
               if (event.key !== "Escape" || !search || event.nativeEvent.isComposing) return;
               event.preventDefault();
@@ -408,8 +410,8 @@ export function SkillsPanel({
         </div>
       )}
       <div className="work-scroll">
-        {words.length > 0 && shown.length === 0 && <p className="muted work-section" data-testid="skills-none">찾는 스킬이 없습니다.</p>}
-        {rows === null && !error && <p className="muted work-section">읽는 중…</p>}
+        {words.length > 0 && shown.length === 0 && <p className="muted work-section" data-testid="skills-none">{t("skills.noMatch")}</p>}
+        {rows === null && !error && <p className="muted work-section">{t("common.loading")}</p>}
         {rows !== null &&
           sections.map((section) => (
             <section key={section.title} className="work-section" data-testid="skills-section">

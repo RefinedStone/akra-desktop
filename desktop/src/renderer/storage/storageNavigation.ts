@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { StorageNode, StoragePage, StorageSnapshot } from "./storageTypes";
 
 export type StorageNavigationQuery = <T>(action: string, input: unknown) => Promise<T>;
@@ -16,12 +17,12 @@ export async function prepareStorageNavigation(call: StorageNavigationQuery, bas
   if (result.snapshot_id !== basis.id || result.node_id !== nodeId || !chain.length || chain[0]!.id !== basis.root_node_id
     || chain.at(-1)!.id !== nodeId || new Set(chain.map(node => node.id)).size !== chain.length
     || chain.some((node, index) => !matches(node, basis) || index > 0 && node.parent_id !== chain[index - 1]!.id)) {
-    throw new Error("선택한 항목의 분석 경로가 일치하지 않습니다.");
+    throw new Error(t("storage.pathMismatch"));
   }
   const pages = await Promise.all(chain.filter(node => node.kind === "directory").map(async parent => {
     const page = await call<StoragePage>("list_children", { snapshot_id: basis.id, node_id: parent.id, limit: 100, sort: "allocated_desc" });
     if (!matches(page, basis) || page.items.some(node => !matches(node, basis) || node.parent_id !== parent.id)) {
-      throw new Error("탐색 중 분석 결과가 바뀌었습니다.");
+      throw new Error(t("storage.changedMeanwhile"));
     }
     return [parent.id, page] as const;
   }));

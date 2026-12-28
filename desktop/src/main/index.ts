@@ -1277,7 +1277,7 @@ const vaultRestores = new VaultRestoreWindows({
     }) ?? vaultRestorePowerHold(process.platform, () => powerMonitor.getSystemIdleState(1)),
   preloadPath: join(__dirname, "../preload/vaultRestore.js"),
   // 개발 서버의 화면은 프로필 검사가 보류한다. 그래서 여기서는 빌드한 파일만 읽는다.
-  loadPage: (window) => void window.loadFile(join(__dirname, "../renderer/vault-restore.html")),
+  loadPage: (window) => void window.loadFile(join(__dirname, "../renderer/vault-restore.html"), { query: { language: language() } }),
   hidden: HIDDEN_WINDOWS,
 });
 ipcMain.handle(IPC_CHANNELS.vaultRestoreOpen, (event, target: unknown) => {

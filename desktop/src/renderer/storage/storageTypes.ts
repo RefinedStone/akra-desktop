@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 export const STORAGE_EXTENSION = "akra.storage-analysis";
 type ByteString = string;
 export interface StorageVolume { id: string; label: string; root_path: string; kind: string; supported: boolean; }
@@ -38,10 +40,10 @@ export interface StorageEvidence {
   snapshot_id: string; revision: number; node_id: string; ancestors: StorageNode[]; node: StorageNode;
 }
 export const jobLabels: Record<ExtensionJob["state"], string> = {
-  queued: "대기", running: "분석 중", cancelling: "취소 중", completed: "분석 완료",
-  cancelled: "취소됨", failed: "실패", interrupted: "호스트 재시작으로 중단됨",
+  queued: t("storage.queued"), running: t("storage.analyzing"), cancelling: t("storage.cancelling"), completed: t("storage.analyzed"),
+  cancelled: t("common.cancelled"), failed: t("common.failed"), interrupted: t("storage.interrupted"),
 };
 export function isActiveJob(job: ExtensionJob | null): boolean {
   return !!job && ["queued", "running", "cancelling"].includes(job.state);
 }
-export const completenessLabels = { complete: "확인 완료", partial: "일부 확인", pending: "대기", running: "확인 중", cancelled: "일부 확인", failed: "일부 확인", interrupted: "일부 확인" } as const;
+export const completenessLabels = { complete: t("storage.complete"), partial: t("storage.partial"), pending: t("storage.queued"), running: t("storage.checkingNow"), cancelled: t("storage.partial"), failed: t("storage.partial"), interrupted: t("storage.partial") } as const;

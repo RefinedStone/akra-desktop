@@ -7,6 +7,7 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
@@ -78,7 +79,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       if (key === "copy") {
         event.preventDefault();
         if (event.type === "keydown") {
-          copyText(terminal.getSelection(), "고른 출력을 복사했습니다");
+          copyText(terminal.getSelection(), t("terminal.copied"));
           terminal.clearSelection();
         }
       }
@@ -143,7 +144,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     });
     const unsubscribeExit = bridge.onExit((id, exitCode) => {
       if (id !== idRef.current) return;
-      terminal.write(`\r\n[셸이 끝났습니다: 종료 코드 ${exitCode}]\r\n`);
+      terminal.write(`\r\n${t("terminal.shellEnded", { code: exitCode })}\r\n`);
       idRef.current = null;
       callbacks.current.onExited(exitCode);
     });
@@ -166,14 +167,14 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         return;
       }
       if (!result.ok) {
-        terminal.write(`셸을 열 수 없습니다: ${result.message}\r\n`);
+        terminal.write(`${t("terminal.shellFailed", { reason: result.message })}\r\n`);
         return;
       }
       idRef.current = result.id;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
       // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
       if (command && (cwd === null || result.cwd === cwd)) terminal.input(`${command}\r`);
-      else if (command) terminal.write(`폴더가 없어서 실행하지 않았습니다: ${cwd}\r\n`);
+      else if (command) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).

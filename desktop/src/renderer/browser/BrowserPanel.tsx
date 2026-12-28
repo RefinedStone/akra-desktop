@@ -4,7 +4,9 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "re
 
 import type { BrowserBridge, BrowserPreset, BrowserSettings, BrowserState } from "../../shared/bridge";
 import type { BrowserAgentState } from "../../shared/browserAgent";
+import { t } from "../../shared/i18n";
 import { MenuItem, PopMenu } from "../design/PopMenu";
+import { T } from "../design/T";
 import { profileIdFromName } from "./profileId";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
@@ -92,9 +94,9 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   const matchingAgent = threadId !== null && agent?.threadId === threadId;
   const canPause = matchingAgent && (agent?.phase === "active" || agent?.phase === "handoff");
   const canResume = matchingAgent && (agent?.phase === "paused" || agent?.phase === "handoff");
-  const agentLabel = !agent ? "브라우저 연결 확인 중" : !matchingAgent && agent.phase !== "unavailable"
-    ? "지금은 사람만 이 브라우저를 씁니다."
-    : ({ idle: "사람이 조작 중", active: "에이전트 제어", paused: "일시 정지", handoff: "사용자 입력 대기", unavailable: "브라우저 제어 사용 불가" } as const)[agent.phase];
+  const agentLabel = !agent ? t("browser.agentChecking") : !matchingAgent && agent.phase !== "unavailable"
+    ? t("browser.agentNotHere")
+    : ({ idle: t("browser.agentIdle"), active: t("browser.agentActive"), paused: t("browser.agentPaused"), handoff: t("browser.agentHandoff"), unavailable: t("browser.agentUnavailable") } as const)[agent.phase];
 
   const bounds = () => {
     const rect = slotRef.current?.getBoundingClientRect();
@@ -115,7 +117,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
         return;
       }
       setState(next);
-      if (next.error) setMessage(`페이지를 열 수 없습니다: ${next.error}`);
+      if (next.error) setMessage(t("browser.openFailed", { reason: next.error }));
     });
     return () => {
       unsubscribe();
@@ -160,7 +162,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
       setState(await bridge.show(targetProfile, bounds(), url));
       return;
     }
-    if (!(await bridge.navigate(url))) setMessage("http(s) 주소만 열 수 있습니다.");
+    if (!(await bridge.navigate(url))) setMessage(t("browser.onlyHttp"));
   };
 
   const submitAddress = (event: FormEvent) => {
@@ -175,7 +177,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
       setSettings(await bridge.saveSettings(change(await bridge.loadSettings())));
       return true;
     } catch (error) {
-      setMessage(`저장하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+      setMessage(t("browser.saveFailed", { reason: error instanceof Error ? error.message : String(error) }));
       return false;
     }
   };
@@ -200,7 +202,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
     try {
       await bridge.removeProfile(id);
     } catch (error) {
-      setMessage(`지우지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+      setMessage(t("browser.deleteFailed", { reason: error instanceof Error ? error.message : String(error) }));
     }
   };
   const profileName = (id: string) => settings?.profiles.find((profile) => profile.id === id)?.name ?? id;
@@ -215,16 +217,16 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   return (
     <aside className="browser-panel" data-testid="browser-panel">
       <div className="browser-toolbar">
-        {profileId !== settings?.profiles[0]?.id && <span className="chip" title="이 프로필의 쿠키와 로그인을 씁니다" data-testid="browser-profile">{profileName(profileId)}</span>}
+        {profileId !== settings?.profiles[0]?.id && <span className="chip" title={t("browser.profileHint")} data-testid="browser-profile">{profileName(profileId)}</span>}
       {/* 주소 칸은 입력만으로 이동하지 않는다. 이동은 "이동"(Enter)이라 commit 이다 (plan 36 §5.3). 뒤로·앞으로·새로 고침·프리셋·프로필은 바로 적용되므로 붙이지 않는다. */}
       <form className="browser-go" onSubmit={submitAddress} data-agent-surface="browser" data-agent-target={profileId}>
-        <button type="button" onClick={() => bridge.command("back")} disabled={!state?.canGoBack} aria-label="뒤로">
+        <button type="button" onClick={() => bridge.command("back")} disabled={!state?.canGoBack} aria-label={t("browser.back")}>
           ←
         </button>
-        <button type="button" onClick={() => bridge.command("forward")} disabled={!state?.canGoForward} aria-label="앞으로">
+        <button type="button" onClick={() => bridge.command("forward")} disabled={!state?.canGoForward} aria-label={t("browser.forward")}>
           →
         </button>
-        <button type="button" onClick={() => bridge.command(state?.loading ? "stop" : "reload")} aria-label={state?.loading ? "멈춤" : "새로 고침"}>
+        <button type="button" onClick={() => bridge.command(state?.loading ? "stop" : "reload")} aria-label={state?.loading ? t("browser.stop") : t("common.refresh")}>
           {state?.loading ? "×" : "↻"}
         </button>
         <input
@@ -236,71 +238,71 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
           }}
           // "이동"으로 옮겨 가는 포커스는 편집을 끝내지 않는다. 끝내면 submit 전에 주소가 지금 페이지로 되돌아간다.
           onBlur={(event) => { if (event.relatedTarget !== goRef.current) setEditingAddress(false); }}
-          placeholder="주소 (예: qa.example.com)"
-          aria-label="주소"
+          placeholder={t("browser.addressExample")}
+          aria-label={t("browser.address")}
           data-testid="browser-address"
           data-agent-field="address"
           data-agent-redact="url"
         />
         <AgentFillMark name="browser/address" />
-        <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">이동</button>
+        <button type="submit" ref={goRef} className={goArmed ? "agent-armed" : undefined} data-agent-action="go" data-agent-class="commit" data-testid="browser-go">{t("browser.go")}</button>
         <AgentArmedMark name="browser/go" />
       </form>
-        <button type="button" onClick={toggleFavorite} disabled={!pageUrl} aria-pressed={isFavorite} aria-label="즐겨찾기" title={isFavorite ? "즐겨찾기에서 빼기" : "즐겨찾기에 넣기"} data-testid="browser-favorite">{isFavorite ? "★" : "☆"}</button>
-        <PopMenu name="브라우저 메뉴" icon="more" testId="browser-menu">{(close) => <div className="browser-menu">
-          <h4>즐겨찾기</h4>
-          {settings?.presets.length === 0 && <p className="muted">☆ 를 누르면 지금 페이지가 여기에 남습니다.</p>}
+        <button type="button" onClick={toggleFavorite} disabled={!pageUrl} aria-pressed={isFavorite} aria-label={t("browser.favorites")} title={isFavorite ? t("browser.removeFavorite") : t("browser.addFavorite")} data-testid="browser-favorite">{isFavorite ? "★" : "☆"}</button>
+        <PopMenu name={t("browser.menu")} icon="more" testId="browser-menu">{(close) => <div className="browser-menu">
+          <h4>{t("browser.favorites")}</h4>
+          {settings?.presets.length === 0 && <p className="muted">{t("browser.favoritesHint")}</p>}
           {settings?.presets.map((preset) => (
             <div key={`${preset.profileId} ${preset.url}`} className="browser-menu-row">
               <MenuItem testId="browser-menu-favorite" onClick={() => { close(); void open(preset.url, preset.profileId); }}>{favorite(preset)}</MenuItem>
-              <button type="button" aria-label={`${preset.name} 즐겨찾기에서 빼기`} title="즐겨찾기에서 빼기" data-testid="browser-favorite-remove"
+              <button type="button" aria-label={t("browser.removeNamed", { name: preset.name })} title={t("browser.removeFavorite")} data-testid="browser-favorite-remove"
                 onClick={() => void save((saved) => ({ ...saved, presets: saved.presets.filter((other) => other.url !== preset.url || other.profileId !== preset.profileId) }))}>×</button>
             </div>
           ))}
           <hr />
-          <h4>프로필 · 쿠키와 로그인이 따로 있습니다</h4>
+          <h4>{t("browser.profiles")}</h4>
           {settings?.profiles.map((profile) => removing === profile.id ? (
-            <div key={profile.id} className="browser-menu-row" role="group" aria-label={`${profile.name} 프로필 지우기`}>
-              <p>{profile.name}: 로그인과 즐겨찾기도 지웁니다.</p>
-              <button type="button" autoFocus onClick={() => void removeProfile(profile.id)} data-testid="browser-profile-remove-confirm">지우기</button>
-              <button type="button" onClick={() => setRemoving(null)}>취소</button>
+            <div key={profile.id} className="browser-menu-row" role="group" aria-label={t("browser.deleteNamed", { name: profile.name })}>
+              <p>{t("browser.deleteHint", { name: profile.name })}</p>
+              <button type="button" autoFocus onClick={() => void removeProfile(profile.id)} data-testid="browser-profile-remove-confirm">{t("browser.delete")}</button>
+              <button type="button" onClick={() => setRemoving(null)}>{t("common.cancel")}</button>
             </div>
           ) : (
             <div key={profile.id} className="browser-menu-row">
               <MenuItem on={profile.id === profileId} testId="browser-menu-profile" onClick={() => { close(); setProfileId(profile.id); }}>{profile.name}</MenuItem>
-              {severalProfiles && <button type="button" aria-label={`${profile.name} 프로필 지우기`} title="프로필 지우기" onClick={() => setRemoving(profile.id)} data-testid="browser-profile-remove">×</button>}
+              {severalProfiles && <button type="button" aria-label={t("browser.deleteNamed", { name: profile.name })} title={t("browser.deleteProfile")} onClick={() => setRemoving(profile.id)} data-testid="browser-profile-remove">×</button>}
             </div>
           ))}
           {newProfile === null
-            ? <MenuItem icon="plus" testId="browser-add-profile" onClick={() => setNewProfile("")}>새 프로필</MenuItem>
+            ? <MenuItem icon="plus" testId="browser-add-profile" onClick={() => setNewProfile("")}>{t("browser.newProfile")}</MenuItem>
             : <form className="browser-menu-row" onSubmit={(event) => { event.preventDefault(); const name = newProfile.trim(); setNewProfile(null); if (name) { close(); void addProfile(name); } }}>
-              <input autoFocus value={newProfile} maxLength={MAX_NAME} onChange={(event) => setNewProfile(event.target.value)} placeholder="새 프로필 이름" aria-label="새 프로필 이름" data-testid="browser-profile-name" />
-              <button type="submit">만들기</button>
+              <input autoFocus value={newProfile} maxLength={MAX_NAME} onChange={(event) => setNewProfile(event.target.value)} placeholder={t("browser.newProfileName")} aria-label={t("browser.newProfileName")} data-testid="browser-profile-name" />
+              <button type="submit">{t("browser.create")}</button>
             </form>}
           <hr />
-          <MenuItem disabled={!pageUrl} onClick={() => { close(); window.open(pageUrl!, "_blank"); }}>기본 브라우저에서 열기</MenuItem>
-          <MenuItem disabled={agentBusy || !settings || !agent} testId="browser-menu-agent" onClick={() => { close(); startConversation(); }}>AI 가 조작하는 새 대화</MenuItem>
+          <MenuItem disabled={!pageUrl} onClick={() => { close(); window.open(pageUrl!, "_blank"); }}>{t("browser.openExternal")}</MenuItem>
+          <MenuItem disabled={agentBusy || !settings || !agent} testId="browser-menu-agent" onClick={() => { close(); startConversation(); }}>{t("browser.newAgentThread")}</MenuItem>
         </div>}</PopMenu>
       </div>
       {!pageUrl && !state?.loading && (
         <div className="browser-start" data-testid="browser-start">
           {settings?.presets.length ? <ul>{settings.presets.map((preset) => (
             <li key={`${preset.profileId} ${preset.url}`}><button type="button" className="ghost" onClick={() => void open(preset.url, preset.profileId)} data-testid="browser-start-favorite">{favorite(preset)}</button></li>
-          ))}</ul> : <p className="muted">주소를 넣으면 페이지가 여기에 열립니다. <code>localhost:5173</code> 도 됩니다.</p>}
+          ))}</ul> : <p className="muted"><T k="browser.startHint" values={{ example: <code>localhost:5173</code> }} /></p>}
         </div>
       )}
       {/* 이 대화가 브라우저를 조작할 때와 조작할 수 있는 대화를 만들 때만 보인다. 페이지만 보는 사람에게는 필요 없다. */}
       {(matchingAgent || agent?.phase === "unavailable" || !pageUrl) && <div className="browser-agent" aria-busy={agentBusy}>
         <div className="browser-toolbar">
           <span className="browser-agent-status" role="status" data-testid="browser-agent-status">{agentLabel}</span>
-          {canPause && <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.pause())} data-testid="browser-agent-pause">일시 정지</button>}
+          {canPause && <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.pause())} data-testid="browser-agent-pause">{t("browser.pause")}</button>}
           {canResume
-            ? <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.resume())} data-testid="browser-agent-resume">제어 재개</button>
-            : !canPause && <button type="button" disabled={agentBusy || !settings || !agent} onClick={startConversation} data-testid="browser-agent-new">AI 가 조작하는 새 대화</button>}
+            ? <button type="button" disabled={agentBusy} onClick={() => void agentAction(() => bridge.agent.resume())} data-testid="browser-agent-resume">{t("browser.resume")}</button>
+            : !canPause && <button type="button" disabled={agentBusy || !settings || !agent} onClick={startConversation} data-testid="browser-agent-new">{t("browser.newAgentThread")}</button>}
         </div>
         {(matchingAgent || agent?.phase === "unavailable") && (agent?.reason || agent?.lastAction) && <div className="browser-message browser-agent-detail">
           {agent.reason && <div>{agent.reason}</div>}
-          {agent.lastAction && <div>마지막 동작: {agent.lastAction}</div>}
+          {agent.lastAction && <div>{t("browser.lastAction", { action: agent.lastAction })}</div>}
         </div>}
       </div>}
       {message && (
