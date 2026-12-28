@@ -120,6 +120,7 @@ const SLOT_REGIONS = {
   "kernel-panel": '[data-slot="kernel-panel"]',
   // 그래프 패널의 내용이다 (plan 62).
   "git-graph": '[data-slot="git-graph"]',
+  "skills-panel": '[data-slot="skills-panel"]',
 };
 
 /**
