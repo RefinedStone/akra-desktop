@@ -12,13 +12,16 @@ impl GoalService {
         let mut view = json!({"goals": goals});
         for goal in view["goals"].as_array_mut().into_iter().flatten() {
             translate(goal, "reason");
-            // 사람이 쓴 이유는 그대로 보낸다. 이유를 쓰지 않았을 때의 글만 커널의 글이다.
+            // 사람이 쓴 이유와 host 의 이름은 그대로 보낸다. 값이 없을 때의 글만 커널의 글이다.
             // DB 는 누가 썼는지 저장하지 않으므로, 사람이 그 글을 똑같이 쓰면 함께 옮긴다. 뜻은 같다.
-            if let (_, Some(own)) =
-                GoalText::sent(goal["planChangeReason"].as_str().unwrap_or_default())
-                && own.code == GoalText::PlanEdited
-            {
-                translate(goal, "planChangeReason");
+            for (name, default) in [
+                ("planChangeReason", GoalText::PlanEdited),
+                ("host", GoalText::NoToolHost),
+            ] {
+                let own = GoalText::sent(goal[name].as_str().unwrap_or_default()).1;
+                if own.is_some_and(|own| own.code == default) {
+                    translate(goal, name);
+                }
             }
             for event in goal["events"].as_array_mut().into_iter().flatten() {
                 translate(event, "message");

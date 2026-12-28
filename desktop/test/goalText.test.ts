@@ -26,8 +26,8 @@ const NOT_SHOWN = [
   "changes-only 기준은 바꿔도 되는 경로다", "changes-only:경로,경로 기준 하나로 쓴다", "이미 위임됐다. 승인 재확인만을",
   // 이 대화의 턴 오류이다. 목표에는 결과의 종류만 남는다.
   "원래 목표 실행 계정 확인 실패", "{} · 미전송 ({})",
-  // host 의 이름과 GitHub 에 게시할 내용이다. 화면에 보이는 부분은 L4c 에서 옮긴다.
-  "도구 없음", "Akra 실행 계획 · ", "이슈와 상하위·선행 관계를 등록합니다.", "본문 유지",
+  // GitHub 에 게시할 내용이다. 화면에 보이는 부분은 L4c 에서 옮긴다.
+  "Akra 실행 계획 · ", "이슈와 상하위·선행 관계를 등록합니다.", "본문 유지",
   // 다른 글의 값이다.
   "(이전 트리 {tree})", "기존 대화 이어가기", "재시작 후 요청 조회", "작업에 연결된 도구 관측", "도구 승인 확인", "실행 종료 확인",
 ];
@@ -48,7 +48,7 @@ describe("the texts of a goal", () => {
     const files = [
       `${folder}.rs`, `${domain}.rs`, "crates/ports/src/application/port/outbound/goal_port.rs",
       // 실행 host 의 오류와 저장소를 열지 못한 오류도 목표 요청의 답이 된다.
-      "crates/outbound/src/adapter/outbound/chatgpt_shim/host/goals.rs", "crates/outbound/src/adapter/outbound/github/goal_publish.rs", "src/composition/chatgpt_shim.rs",
+      "crates/outbound/src/adapter/outbound/chatgpt_shim/host/goals.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/admission/capacity.rs", "crates/outbound/src/adapter/outbound/github/goal_publish.rs", "src/composition/chatgpt_shim.rs",
       ...[folder, domain].flatMap((path) => readdirSync(join(ROOT, path)).filter((name) => /\.rs$/.test(name) && !/^(tests|text)\.rs$/.test(name)).map((name) => `${path}/${name}`)),
     ];
     const known = new Set(Object.values(slots(korean)));
@@ -77,11 +77,11 @@ describe("the texts of a goal", () => {
   it("reads the reason and the records of a goal, and leaves the words of the person", () => {
     const goal = {
       id: "goal-1", revision: 1, threadId: "thread-1", goal: "사용자 취소", phase: "paused", backend: "chatgpt-poc", host: "local", tasks: [], index: 0, resumes: 0, calls: 0,
-      available: true, startedAt: 1, progressAt: 1, reason: "Sent reason", reasonText: { code: "paused_by_user" }, planChangeReason: "순서를 바꿈",
+      available: true, startedAt: 1, progressAt: 1, reason: "Sent reason", reasonText: { code: "paused_by_user" }, hostText: { code: "no_tool_host" }, planChangeReason: "순서를 바꿈",
       events: [{ at: 1, message: "Sent record", messageText: { code: "goal_added" } }, { at: 2, message: "옛 기록" }],
     };
     const [shown] = parseGoalSnapshot({ goals: [goal] }).goals;
-    expect(shown).toMatchObject({ goal: "사용자 취소", reason: "사용자 일시정지 · 진행 중 요청은 유지", planChangeReason: "순서를 바꿈", events: [{ message: "목표 등록" }, { message: "옛 기록" }] });
+    expect(shown).toMatchObject({ goal: "사용자 취소", host: "도구 없음", reason: "사용자 일시정지 · 진행 중 요청은 유지", planChangeReason: "순서를 바꿈", events: [{ message: "목표 등록" }, { message: "옛 기록" }] });
     expect(shown).not.toHaveProperty("reasonText");
   });
 

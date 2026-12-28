@@ -2,6 +2,17 @@ import type { Entry } from "..";
 import type { goalText as ko } from "../ko/goalText";
 
 export const goalText = {
+  "goalText.capacity_setting_unverified": "Check the settings of the host.",
+  "goalText.capacity_out_of_range": "A limit must be a whole number from 1 to 1024.",
+  "goalText.capacity_store_unverified": "Check the store of the host.",
+  "goalText.capacity_host_changed": "The host changed · Check again",
+  "goalText.capacity_limit_unverified": "Check the limit settings.",
+  "goalText.capacity_changed_elsewhere": "This was changed in another window. Check the state of the host again.",
+  "goalText.capacity_order": "Set the limits in this order: conversation ≤ ADE ≤ host.",
+  "goalText.capacity_request_invalid": "Check the host control request.",
+  "goalText.capacity_host_replaced": "The host changed.",
+  "goalText.capacity_host_missing": "Check the host.",
+  "goalText.no_tool_host": "No tools",
   "goalText.store_unavailable": "The goal store is not available.",
   "goalText.account_checked": "The ChatGPT account is confirmed",
   "goalText.login_required": "Sign in to ChatGPT",

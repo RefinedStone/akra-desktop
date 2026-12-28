@@ -1,5 +1,16 @@
 // 목표의 까닭, 기록, 명령 오류의 글이다 (plan 60 §4.3). key 의 끝은 커널의 code 이고, 글은 커널이 저장하는 글과 같다 (`goal/text.rs`).
 export const goalText = {
+  "goalText.capacity_setting_unverified": "호스트 설정 확인 필요",
+  "goalText.capacity_out_of_range": "한도는 1~1024 사이의 정수입니다",
+  "goalText.capacity_store_unverified": "호스트 저장소 확인 필요",
+  "goalText.capacity_host_changed": "호스트 변경 · 다시 확인하세요",
+  "goalText.capacity_limit_unverified": "한도 설정 확인 필요",
+  "goalText.capacity_changed_elsewhere": "다른 창에서 변경됐습니다. 호스트 상태를 다시 확인하세요.",
+  "goalText.capacity_order": "대화 ≤ ADE ≤ 호스트 순서로 한도를 지정하세요",
+  "goalText.capacity_request_invalid": "호스트 제어 요청 확인 필요",
+  "goalText.capacity_host_replaced": "호스트 변경",
+  "goalText.capacity_host_missing": "호스트 확인 필요",
+  "goalText.no_tool_host": "도구 없음",
   "goalText.store_unavailable": "목표 실행 저장소를 사용할 수 없습니다.",
   "goalText.account_checked": "ChatGPT 계정 확인 완료",
   "goalText.login_required": "ChatGPT 로그인이 필요합니다",

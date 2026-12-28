@@ -256,6 +256,7 @@ fn the_reason_a_person_wrote_for_a_plan_change_is_sent_as_written() {
     let mut driver = Driver::default();
     let room = driver.room("conversation-A").unwrap();
     let mut goal = Goal::create("goal-A".into(), "목표".into(), room, 1000);
+    goal.host = "도구 없음".into();
     for (stored, sent, code) in [
         ("사용자 취소", "사용자 취소", json!(null)),
         (
@@ -275,5 +276,10 @@ fn the_reason_a_person_wrote_for_a_plan_change_is_sent_as_written() {
             .unwrap();
         assert_eq!(list["goals"][0]["planChangeReason"], sent);
         assert_eq!(list["goals"][0]["planChangeReasonText"], code);
+        assert_eq!(list["goals"][0]["host"], "No tools");
+        assert_eq!(
+            list["goals"][0]["hostText"],
+            json!({"code": "no_tool_host"})
+        );
     }
 }
