@@ -129,7 +129,7 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
         .unwrap()
         .runtime_dir;
     // A valid plan and a stored failure: the answer holds the failure without its kernel.
-    crate::composition::production::build_planning_services()
+    crate::composition::production::build_planning_services_for_workspace(&a.workspace())
         .runtime
         .load_runtime_projection_or_invalid(&a.workspace());
     let planning =
@@ -172,6 +172,26 @@ async fn fleet_attention_reads_only_running_kernels_without_switching_the_foregr
     .await;
     assert_eq!(invalid["error"]["code"], -32012, "{invalid}");
     planning.execute(&write, [valid]).unwrap();
+    // The answer cannot tell that no offer waits when the offers cannot be read.
+    let offers = std::path::Path::new(&runtime).join("pr-creation-offers.sqlite3");
+    std::fs::write(&offers, "not a store").unwrap();
+    let unreadable = kernel_request(
+        &mut other,
+        "stopped-with-unreadable-offers",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(unreadable["error"]["code"], -32012, "{unreadable}");
+    std::fs::remove_file(offers).unwrap();
+    let readable = kernel_request(
+        &mut other,
+        "stopped-with-readable-stores",
+        method,
+        json!({"workspace":a.workspace()}),
+    )
+    .await;
+    assert_eq!(readable["result"]["items"], failed["result"]["items"]);
     // An open decision needs the kernel's judgement too.
     rusqlite::Connection::open(std::path::Path::new(&runtime).join("issue-automation.db"))
         .unwrap()
