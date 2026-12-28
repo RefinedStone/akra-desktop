@@ -8,6 +8,7 @@ use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::collection::{
     IssueCollectionItem, IssueTriageObserveReport, IssueTriageProjection,
 };
+use crate::domain::issue_automation::coordinator::IssueStartBudgetLimit;
 use crate::domain::issue_automation::policy::{
     IssueAutomationGate, IssueAutomationGateAction, IssueAutomationRiskClass,
 };
@@ -73,11 +74,16 @@ pub struct IssueTriageObservationState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IssueTriageReasonState {
+    /// 화면은 이 code 로 자기 말의 글을 고른다. 아래의 글은 code 를 모르는 화면을 위한 영어이다 (plan 60).
+    #[schemars(with = "IssueTriageReasonCode")]
     pub code: ReasonCode,
     pub summary: String,
     /// 서버가 정한 다음 행동 설명이다. renderer가 reason code에서 추론하지 않는다.
     pub next_summary: String,
     pub next: Vec<NextStep>,
+    /// `budget_exhausted` 에만 있다. 비어 있으면 정책의 상한이 0 이고, 아니면 다 쓴 한도이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhausted_limits: Option<Vec<IssueStartBudgetLimit>>,
 }
 
 impl IssueTriageState {
@@ -88,25 +94,25 @@ impl IssueTriageState {
         if !projection.stale
             && let Some(wait) = &item.start_budget_wait
         {
-            use crate::domain::issue_automation::coordinator::IssueStartBudgetLimit;
             let limits = wait
                 .exhausted
                 .iter()
                 .map(|limit| match limit {
-                    IssueStartBudgetLimit::Running => "동시 작업",
-                    IssueStartBudgetLimit::StartedPerDay => "UTC 일일 시작",
-                    IssueStartBudgetLimit::Attempts => "이슈별 시도",
+                    IssueStartBudgetLimit::Running => "concurrent work",
+                    IssueStartBudgetLimit::StartedPerDay => "starts per UTC day",
+                    IssueStartBudgetLimit::Attempts => "attempts per issue",
                 })
                 .collect::<Vec<_>>()
-                .join("·");
+                .join(", ");
             state
                 .reasons
                 .retain(|reason| reason.code != ReasonCode::BudgetExhausted);
             state.reasons.insert(0, IssueTriageReasonState {
                 code: ReasonCode::BudgetExhausted,
-                summary: format!("{limits} 한도에 도달해 작업 시작을 기다립니다."),
-                next_summary: "진행 중인 작업이 끝나거나 UTC 날짜가 바뀌면 현재 정책과 한도를 다시 확인합니다.".into(),
+                summary: format!("The work waits to start, because a limit is reached: {limits}."),
+                next_summary: "When work in progress ends or the UTC date changes, the current policy and limits are checked again.".into(),
                 next: reason_next(ReasonCode::BudgetExhausted),
+                exhausted_limits: Some(wait.exhausted.clone()),
             });
             state.observation.disposition = IssueObservationDispositionState::Deferred;
         }
@@ -176,199 +182,211 @@ fn reason_parts(reason: IssueTriageReasonCode) -> (ReasonCode, &'static str) {
     match reason {
         IssueTriageReasonCode::NotYetObserved => (
             ReasonCode::NotYetObserved,
-            "아직 현재 이슈 정보를 읽지 않았습니다.",
+            "The current issue information is not read yet.",
         ),
         IssueTriageReasonCode::SourceUnavailable => (
             ReasonCode::SourceUnavailable,
-            "현재 이슈 정보를 읽지 못했습니다.",
+            "The current issue information could not be read.",
         ),
         IssueTriageReasonCode::MetadataIncomplete => (
             ReasonCode::MetadataIncomplete,
-            "판정에 필요한 메타데이터를 모두 확인하지 못했습니다.",
+            "Not all of the metadata that is necessary for the assessment could be checked.",
         ),
         IssueTriageReasonCode::DisclosurePolicyStale => (
             ReasonCode::DisclosurePolicyStale,
-            "공개 정책이 바뀌어 공유본을 다시 확인해야 합니다.",
+            "The sharing policy changed. The shared copy must be checked again.",
         ),
         IssueTriageReasonCode::SelectionNotMatched => (
             ReasonCode::SelectionNotMatched,
-            "설정한 이슈 선택 조건에 맞지 않습니다.",
+            "The issue does not match the selection conditions that are set.",
         ),
         IssueTriageReasonCode::IssueClosed => {
-            (ReasonCode::IssueClosed, "원격 이슈가 닫혀 있습니다.")
+            (ReasonCode::IssueClosed, "The remote issue is closed.")
         }
         IssueTriageReasonCode::UntrustedActor => (
             ReasonCode::UntrustedActor,
-            "신뢰하는 작성자나 현재 라벨 행위자를 확인하지 못했습니다.",
+            "A trusted author, or a trusted person who set the current label, could not be confirmed.",
         ),
         IssueTriageReasonCode::AlreadyClaimed => (
             ReasonCode::AlreadyClaimed,
-            "이미 담당자나 연결된 PR이 있습니다.",
+            "The issue already has an assignee or a linked PR.",
         ),
-        IssueTriageReasonCode::TitleMissing => {
-            (ReasonCode::TitleMissing, "공유본의 제목이 비어 있습니다.")
-        }
+        IssueTriageReasonCode::TitleMissing => (
+            ReasonCode::TitleMissing,
+            "The title of the shared copy is empty.",
+        ),
         IssueTriageReasonCode::RequiredSectionMissing => (
             ReasonCode::RequiredSectionMissing,
-            "공유본에 필수 섹션이 없거나 비어 있습니다.",
+            "A required section of the shared copy is missing or empty.",
         ),
         IssueTriageReasonCode::CriteriaMissing => {
-            (ReasonCode::CriteriaMissing, "완료 기준이 없습니다.")
+            (ReasonCode::CriteriaMissing, "There are no done criteria.")
         }
         IssueTriageReasonCode::CriteriaNotList => (
             ReasonCode::CriteriaNotList,
-            "완료 기준을 지원하는 Markdown 목록으로 읽을 수 없습니다.",
+            "The done criteria cannot be read as a supported Markdown list.",
         ),
         IssueTriageReasonCode::IssueTooLarge => (
             ReasonCode::IssueTooLarge,
-            "이슈 내용이 판정 크기 한도를 넘었습니다.",
+            "The issue is larger than the limit for an assessment.",
         ),
         IssueTriageReasonCode::UnsupportedContent => (
             ReasonCode::UnsupportedContent,
-            "현재 지원하지 않는 내용이 있어 자동으로 판정할 수 없습니다.",
+            "The issue has content that is not supported, so it cannot be assessed automatically.",
         ),
         IssueTriageReasonCode::DisclosureConfirmationRequired => (
             ReasonCode::DisclosureConfirmationRequired,
-            "내용 공개에 사용자 확인이 필요합니다.",
+            "The user must confirm that the contents can be shared.",
         ),
         IssueTriageReasonCode::MaskedContent => (
             ReasonCode::MaskedContent,
-            "마스킹된 부분 때문에 내용을 충분히 판정할 수 없습니다.",
+            "The contents cannot be fully assessed, because some parts are masked.",
         ),
         IssueTriageReasonCode::HighRisk => (
             ReasonCode::HighRisk,
-            "위험 등급이 높아 모든 관문에 사람 확인이 필요합니다.",
+            "The risk is high, so a person must confirm each gate.",
         ),
         IssueTriageReasonCode::HeldOrManual => (
             ReasonCode::HeldOrManual,
-            "보류 또는 수동 처리로 지정된 이슈입니다.",
+            "The issue is set to hold or to manual processing.",
         ),
         IssueTriageReasonCode::ProtectedPath => (
             ReasonCode::ProtectedPath,
-            "언급한 범위에 보호 경로가 포함되어 있습니다.",
+            "The scope that the issue mentions includes a protected path.",
         ),
         IssueTriageReasonCode::PolicyHumanRequired => (
             ReasonCode::PolicyHumanRequired,
-            "정책의 추가 규칙이 해당 관문에 사람 확인을 요구합니다.",
+            "An additional rule of the policy requires that a person confirms this gate.",
         ),
         IssueTriageReasonCode::HumanSelectionRequired => (
             ReasonCode::HumanSelectionRequired,
-            "사람이 선택 라벨을 적용한 근거가 필요합니다.",
+            "Evidence that a person set the selection label is necessary.",
         ),
         IssueTriageReasonCode::AutoRepositoryRestricted => (
             ReasonCode::AutoRepositoryRestricted,
-            "공개 저장소이거나 저장소의 공개 범위와 출처를 확인할 수 없어 제안 단계로 제한합니다.",
+            "The issue is limited to proposals, because the repository is public, or its visibility and source cannot be confirmed.",
         ),
         IssueTriageReasonCode::LinearPullRequestLookupUnsupported => (
             ReasonCode::LinearPullRequestLookupUnsupported,
-            "Linear 연결에서 관련 PR의 유무를 확인할 수 없어 자동으로 시작하지 않습니다.",
+            "The issue does not start automatically, because the Linear connection cannot tell whether there are related PRs.",
         ),
         IssueTriageReasonCode::JiraPullRequestLookupUnsupported => (
             ReasonCode::JiraPullRequestLookupUnsupported,
-            "Jira 연결에서 관련 PR의 유무를 확인할 수 없어 자동으로 시작하지 않습니다.",
+            "The issue does not start automatically, because the Jira connection cannot tell whether there are related PRs.",
         ),
         IssueTriageReasonCode::BoardUnavailable => (
             ReasonCode::BoardUnavailable,
-            "정책의 보드 열 조건을 확인하지 못했습니다.",
+            "The board column condition of the policy could not be checked.",
         ),
         IssueTriageReasonCode::BudgetExhausted => (
             ReasonCode::BudgetExhausted,
-            "예산 상한이 0이어서 자동 시작할 수 없습니다.",
+            "The issue cannot start automatically, because the budget limit is 0.",
         ),
-        IssueTriageReasonCode::ModeOff => {
-            (ReasonCode::ModeOff, "유효 자동화 수준이 꺼져 있습니다.")
-        }
+        IssueTriageReasonCode::ModeOff => (
+            ReasonCode::ModeOff,
+            "The effective automation level is off.",
+        ),
         IssueTriageReasonCode::ObservationOnly => (
             ReasonCode::ObservationOnly,
-            "관찰 결과이며 작업이나 실행 허가를 만들지 않습니다.",
+            "This is an observation. It does not create work or give permission to run.",
         ),
         IssueTriageReasonCode::ExecutionGrantRequired => (
             ReasonCode::ExecutionGrantRequired,
-            "실행 허가 연결 전이므로 판정만으로 작업을 시작할 수 없습니다.",
+            "The assessment alone cannot start the work, because no permission to run is connected yet.",
         ),
         IssueTriageReasonCode::CloseDisabled => (
             ReasonCode::CloseDisabled,
-            "이 판정에서 이슈 닫힘은 활성화되지 않습니다.",
+            "This assessment does not close the issue.",
         ),
     }
 }
 
 fn reason_next_summary(reason: IssueTriageReasonCode) -> &'static str {
     match reason {
-        IssueTriageReasonCode::NotYetObserved => "현재 이슈 정보를 동기화한 뒤 다시 확인하세요.",
+        IssueTriageReasonCode::NotYetObserved => {
+            "Synchronize the current issue information, then check again."
+        }
         IssueTriageReasonCode::SourceUnavailable => {
-            "공급자 연결과 접근 권한을 확인한 뒤 다시 동기화하세요."
+            "Check the provider connection and the access permission, then synchronize again."
         }
         IssueTriageReasonCode::MetadataIncomplete => {
-            "라벨, 담당자와 연결된 PR 정보를 모두 읽을 수 있는지 확인한 뒤 다시 동기화하세요."
+            "Check that the labels, the assignees, and the linked PRs can all be read, then synchronize again."
         }
         IssueTriageReasonCode::DisclosurePolicyStale => {
-            "현재 공개 정책으로 이슈를 다시 동기화한 뒤 판정을 확인하세요."
+            "Synchronize the issue again with the current sharing policy, then check the assessment."
         }
         IssueTriageReasonCode::SelectionNotMatched => {
-            "이슈의 라벨과 정책의 선택 조건을 확인하세요."
+            "Check the labels of the issue and the selection conditions of the policy."
         }
         IssueTriageReasonCode::IssueClosed => {
-            "원격 이슈의 현재 상태와 후속 작업이 필요한지 확인하세요."
+            "Check the current state of the remote issue and whether follow-up work is necessary."
         }
         IssueTriageReasonCode::UntrustedActor => {
-            "신뢰하는 작성자 또는 선택 라벨을 붙인 사람의 근거를 확인하세요."
+            "Check the evidence for the trusted author or for the person who set the selection label."
         }
         IssueTriageReasonCode::AlreadyClaimed => {
-            "기존 담당자나 연결된 PR의 진행 상황을 먼저 확인하세요."
+            "First check the progress of the assignee or of the linked PR."
         }
-        IssueTriageReasonCode::TitleMissing => "작업을 구별할 수 있는 제목을 보완하세요.",
+        IssueTriageReasonCode::TitleMissing => "Add a title that identifies the work.",
         IssueTriageReasonCode::RequiredSectionMissing => {
-            "이슈에 정책이 요구하는 필수 섹션을 보완하세요."
+            "Add the sections that the policy requires to the issue."
         }
         IssueTriageReasonCode::CriteriaMissing => {
-            "완료 여부를 확인할 수 있는 기준을 비어 있지 않은 목록으로 작성하세요."
+            "Write criteria that show when the work is done, as a list that is not empty."
         }
         IssueTriageReasonCode::CriteriaNotList => {
-            "완료 기준을 글머리표, 번호 또는 체크 목록으로 정리하세요."
+            "Write the done criteria as a bulleted, numbered, or check list."
         }
-        IssueTriageReasonCode::IssueTooLarge => "이슈를 검토할 수 있는 크기의 작업으로 나누세요.",
+        IssueTriageReasonCode::IssueTooLarge => {
+            "Divide the issue into tasks that are small enough to review."
+        }
         IssueTriageReasonCode::UnsupportedContent => {
-            "작업 내용을 지원하는 텍스트와 Markdown 형식으로 정리하세요."
+            "Write the contents of the work as supported text and Markdown."
         }
         IssueTriageReasonCode::DisclosureConfirmationRequired => {
-            "공개 범위를 사람이 확인한 뒤 다시 동기화하세요."
+            "A person must confirm the sharing scope. Then synchronize again."
         }
         IssueTriageReasonCode::MaskedContent => {
-            "가린 공유본으로 작업 범위를 이해할 수 있는지 사람이 확인하세요."
+            "A person must check that the masked shared copy is sufficient to understand the scope of the work."
         }
-        IssueTriageReasonCode::HighRisk => "작업의 위험과 변경 범위를 사람이 검토하세요.",
+        IssueTriageReasonCode::HighRisk => {
+            "A person must review the risk and the scope of the changes."
+        }
         IssueTriageReasonCode::HeldOrManual => {
-            "보류 또는 수동 처리 조건을 확인하고 사람의 결정을 기다리세요."
+            "Check the condition for the hold or for manual processing, and wait for the decision of a person."
         }
         IssueTriageReasonCode::ProtectedPath => {
-            "보호 경로의 변경 범위와 필요한 권한을 사람이 확인하세요."
+            "A person must check the changes to the protected path and the necessary permission."
         }
-        IssueTriageReasonCode::PolicyHumanRequired => "정책이 요구하는 사람의 확인을 기다리세요.",
+        IssueTriageReasonCode::PolicyHumanRequired => {
+            "Wait for the confirmation that the policy requires."
+        }
         IssueTriageReasonCode::HumanSelectionRequired => {
-            "신뢰하는 사람이 현재 이슈에 선택 라벨을 적용한 뒤 다시 동기화하세요."
+            "A trusted person must set the selection label on the current issue. Then synchronize again."
         }
         IssueTriageReasonCode::AutoRepositoryRestricted => {
-            "원본 저장소의 현재 공개 범위와 연결을 확인하고 제안된 작업을 사람이 검토하세요."
+            "Check the current visibility and the connection of the source repository. A person must review the proposed work."
         }
         IssueTriageReasonCode::JiraPullRequestLookupUnsupported
         | IssueTriageReasonCode::LinearPullRequestLookupUnsupported => {
-            "진행 중인 PR이나 중복 작업이 없는지 직접 확인하세요. 다른 준비 조건이 모두 충족되면 현재 이슈의 시작 결정을 Native 확인으로 승인할 수 있습니다."
+            "Check yourself that there is no PR in progress and no duplicate work. If all other conditions are satisfied, you can approve the start decision of the current issue in the native confirmation."
         }
         IssueTriageReasonCode::BoardUnavailable => {
-            "gh 로그인에 read:project 권한이 있는지와 보드 설정을 확인한 뒤 다시 동기화하세요."
+            "Check that the gh login has the read:project permission, and check the board settings. Then synchronize again."
         }
         IssueTriageReasonCode::BudgetExhausted => {
-            "예산과 시도 한도를 확인하고 사람의 검토를 기다리세요."
+            "Check the budget and the attempt limit, and wait for the review of a person."
         }
-        IssueTriageReasonCode::ModeOff => "관찰이 필요하면 정책의 동작 모드를 확인하세요.",
+        IssueTriageReasonCode::ModeOff => "If you want observations, check the mode of the policy.",
         IssueTriageReasonCode::ObservationOnly => {
-            "관찰 보고를 확인하고 진행 수준과 사람의 확인 조건을 검토하세요."
+            "Check the observation report. Review the level and the conditions for confirmation by a person."
         }
         IssueTriageReasonCode::ExecutionGrantRequired => {
-            "작업을 실행하기 전에 승인과 실행 권한을 확인하세요."
+            "Before you run the work, check the approval and the permission to run."
         }
-        IssueTriageReasonCode::CloseDisabled => "이슈를 닫아야 한다면 원격 상태를 직접 확인하세요.",
+        IssueTriageReasonCode::CloseDisabled => {
+            "If the issue must be closed, check the remote state yourself."
+        }
     }
 }
 
@@ -380,6 +398,7 @@ impl From<IssueTriageReasonCode> for IssueTriageReasonState {
             summary: summary.to_owned(),
             next_summary: reason_next_summary(reason).to_owned(),
             next: reason_next(code),
+            exhausted_limits: (reason == IssueTriageReasonCode::BudgetExhausted).then(Vec::new),
         }
     }
 }

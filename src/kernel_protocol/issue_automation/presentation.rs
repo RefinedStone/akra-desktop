@@ -12,7 +12,9 @@ use crate::domain::issue_automation::policy::{IssueAutomationGate, IssueAutomati
 use crate::domain::issue_automation::source::{
     IssueRemoteState, IssueSourceContent, IssueSourceRead,
 };
-use crate::domain::issue_automation::triage::{IssueTriageEligibility, IssueTriageReadiness};
+use crate::domain::issue_automation::triage::{
+    IssueTriageEligibility, IssueTriageReadiness, IssueTriageReasonCode,
+};
 use crate::domain::issue_automation::{IssueAutomationAutonomy, IssueAutomationState};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -55,21 +57,21 @@ pub enum IssueListStatusCode {
 impl IssueListStatusCode {
     fn label(self) -> &'static str {
         match self {
-            Self::Discovered => "발견됨",
-            Self::Ineligible => "대상 아님",
-            Self::NeedsInfo => "정보 필요",
-            Self::AwaitingDecision => "결정 대기",
-            Self::Ready => "준비됨",
-            Self::Queued => "대기 중",
-            Self::Running => "진행 중",
-            Self::InReview => "리뷰 중",
-            Self::Done => "완료",
-            Self::Failed => "실패",
-            Self::Cancelled => "취소됨",
-            Self::Observed => "관찰됨",
-            Self::Withheld => "공개 보류",
-            Self::Unknown => "확인 불가",
-            Self::NotYetObserved => "관찰 전",
+            Self::Discovered => "Found",
+            Self::Ineligible => "Not eligible",
+            Self::NeedsInfo => "Needs information",
+            Self::AwaitingDecision => "Waiting for a decision",
+            Self::Ready => "Ready",
+            Self::Queued => "Queued",
+            Self::Running => "In progress",
+            Self::InReview => "In review",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+            Self::Observed => "Observed",
+            Self::Withheld => "Not shared",
+            Self::Unknown => "Not known",
+            Self::NotYetObserved => "Not observed yet",
         }
     }
 }
@@ -95,8 +97,15 @@ impl From<IssueAutomationState> for IssueListStatusCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IssueListReason {
+    /// 화면은 이 code 로 자기 말의 글을 고른다. `summary` 는 code 를 모르는 화면을 위한 영어이다 (plan 60).
     pub code: IssueListReasonCode,
     pub summary: String,
+    /// `workflow` 일 때의 작업 상태이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<IssueAutomationState>,
+    /// `triage` 일 때의 첫 판정 이유이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage_code: Option<IssueTriageReasonCode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -107,7 +116,9 @@ pub enum IssueListReasonCode {
     DisclosureConfirmationRequired,
     NotYetObserved,
     Held,
+    IssueChanged,
     Stale,
+    StartBudgetWait,
     RemoteClosed,
     Workflow,
     Triage,
@@ -143,13 +154,13 @@ impl IssueListGroup {
             return vec![Self::collection(0)];
         }
         [
-            (IssueListGroupId::MyTurn, "내 차례"),
-            (IssueListGroupId::Upcoming, "곧 시작"),
-            (IssueListGroupId::Running, "실행 중"),
-            (IssueListGroupId::InReview, "리뷰 중"),
-            (IssueListGroupId::Done, "끝남"),
-            (IssueListGroupId::Excluded, "제외"),
-            (IssueListGroupId::Collection, "수집한 이슈"),
+            (IssueListGroupId::MyTurn, "Your turn"),
+            (IssueListGroupId::Upcoming, "Starts soon"),
+            (IssueListGroupId::Running, "Running"),
+            (IssueListGroupId::InReview, "In review"),
+            (IssueListGroupId::Done, "Done"),
+            (IssueListGroupId::Excluded, "Excluded"),
+            (IssueListGroupId::Collection, "Collected issues"),
         ]
         .into_iter()
         .filter_map(|(id, label)| {
@@ -170,7 +181,7 @@ impl IssueListGroup {
     pub(super) fn collection(item_count: usize) -> Self {
         Self {
             id: IssueListGroupId::Collection,
-            label: "수집한 이슈".to_owned(),
+            label: "Collected issues".to_owned(),
             item_indices: (0..item_count).collect(),
         }
     }
@@ -247,7 +258,17 @@ impl IssueListPresentation {
     pub(super) fn from_domain(item: &IssueCollectionItem) -> Self {
         let (number, url, title) = current_fields(item);
         let status = status_code(item);
-        let (reason, summary) = reason(item);
+        let (code, summary) = reason(item);
+        let work_state = item
+            .tracked
+            .as_ref()
+            .filter(|_| code == IssueListReasonCode::Workflow)
+            .map(|tracked| tracked.state);
+        let triage_code = item
+            .triage
+            .as_ref()
+            .filter(|_| code == IssueListReasonCode::Triage)
+            .and_then(|triage| triage.assessment.reasons().first().copied());
         Self {
             number,
             url,
@@ -257,8 +278,10 @@ impl IssueListPresentation {
                 label: status.label().to_owned(),
             },
             reason: IssueListReason {
-                code: reason,
+                code,
                 summary: summary.to_owned(),
+                work_state,
+                triage_code,
             },
         }
     }
@@ -352,13 +375,13 @@ fn reason(item: &IssueCollectionItem) -> (IssueListReasonCode, &'static str) {
         None => {
             return (
                 IssueListReasonCode::NotYetObserved,
-                "아직 현재 이슈 정보를 읽지 않았습니다.",
+                "The current issue information is not read yet.",
             );
         }
         Some(IssueSourceRead::Unknown { .. }) => {
             return (
                 IssueListReasonCode::SourceReadFailed,
-                "현재 이슈 정보를 읽지 못했습니다.",
+                "The current issue information could not be read.",
             );
         }
         Some(IssueSourceRead::Observed(observation)) => observation,
@@ -366,52 +389,52 @@ fn reason(item: &IssueCollectionItem) -> (IssueListReasonCode, &'static str) {
     if matches!(&observation.content, IssueSourceContent::Withheld { .. }) {
         return (
             IssueListReasonCode::DisclosureConfirmationRequired,
-            "내용 공개에 사용자 확인이 필요합니다.",
+            "The user must confirm that the contents can be shared.",
         );
     }
     if let Some(tracked) = &item.tracked {
         if tracked.flags.held {
-            return (IssueListReasonCode::Held, "작업이 보류되어 있습니다.");
+            return (IssueListReasonCode::Held, "The work is on hold.");
         }
         if tracked.flags.stale {
             return (
-                IssueListReasonCode::Stale,
-                "이슈 내용이 바뀌어 다시 확인해야 합니다.",
+                IssueListReasonCode::IssueChanged,
+                "The issue changed. Check it again.",
             );
         }
     }
     if item.triage.as_ref().is_some_and(|triage| triage.stale) {
         return (
             IssueListReasonCode::Stale,
-            "판정의 근거가 바뀌어 다시 확인해야 합니다.",
+            "The basis of the assessment changed. Check it again.",
         );
     }
     if observation.remote_state == IssueRemoteState::Closed {
         return (
             IssueListReasonCode::RemoteClosed,
-            "원격 이슈가 닫혀 있습니다.",
+            "The remote issue is closed.",
         );
     }
     if let Some(review) = pending_delivery_review(item) {
         return match review.reasons[0] {
             IssueDeliveryRiskReason::ProtectedPath => (
                 IssueListReasonCode::ProtectedPath,
-                "보호 경로 변경으로 결과 제출 승인을 기다립니다.",
+                "The result waits for approval, because it changes a protected path.",
             ),
             IssueDeliveryRiskReason::DiffTooLarge => (
                 IssueListReasonCode::DiffTooLarge,
-                "변경량 한도 초과로 결과 제출 승인을 기다립니다.",
+                "The result waits for approval, because the changes are larger than the limit.",
             ),
             IssueDeliveryRiskReason::BinaryDiff => (
                 IssueListReasonCode::BinaryDiff,
-                "바이너리 변경으로 결과 제출 승인을 기다립니다.",
+                "The result waits for approval, because it has binary changes.",
             ),
         };
     }
     if item.start_budget_wait.is_some() {
         return (
-            IssueListReasonCode::Triage,
-            "사용자 예산 한도에 도달해 작업 시작을 기다립니다.",
+            IssueListReasonCode::StartBudgetWait,
+            "The work waits to start, because a budget limit of the user is reached.",
         );
     }
     if let Some(triage) = &item.triage
@@ -429,7 +452,7 @@ fn reason(item: &IssueCollectionItem) -> (IssueListReasonCode, &'static str) {
         ),
         None => (
             IssueListReasonCode::Observed,
-            "현재 이슈 정보를 확인했습니다.",
+            "The current issue information was checked.",
         ),
     }
 }
@@ -472,17 +495,17 @@ fn pending_delivery_review(item: &IssueCollectionItem) -> Option<&IssueDeliveryD
 
 fn workflow_summary(state: IssueAutomationState) -> &'static str {
     match state {
-        IssueAutomationState::Discovered => "이슈를 수집했습니다.",
-        IssueAutomationState::Ineligible => "자동 처리 대상에서 제외되었습니다.",
-        IssueAutomationState::NeedsInfo => "진행에 필요한 정보가 부족합니다.",
-        IssueAutomationState::AwaitingDecision => "사용자 결정을 기다리고 있습니다.",
-        IssueAutomationState::Ready => "작업을 시작할 준비가 되었습니다.",
-        IssueAutomationState::Queued => "작업 시작을 기다리고 있습니다.",
-        IssueAutomationState::Running => "작업이 진행 중입니다.",
-        IssueAutomationState::InReview => "작업 결과를 리뷰하고 있습니다.",
-        IssueAutomationState::Done => "작업이 완료되었습니다.",
-        IssueAutomationState::Failed => "작업이 실패한 상태입니다.",
-        IssueAutomationState::Cancelled => "작업이 취소되었습니다.",
+        IssueAutomationState::Discovered => "The issue was collected.",
+        IssueAutomationState::Ineligible => "The issue is excluded from automatic processing.",
+        IssueAutomationState::NeedsInfo => "Information that is necessary to continue is missing.",
+        IssueAutomationState::AwaitingDecision => "The issue waits for a decision of the user.",
+        IssueAutomationState::Ready => "The work is ready to start.",
+        IssueAutomationState::Queued => "The work waits to start.",
+        IssueAutomationState::Running => "The work is in progress.",
+        IssueAutomationState::InReview => "The result of the work is in review.",
+        IssueAutomationState::Done => "The work is done.",
+        IssueAutomationState::Failed => "The work failed.",
+        IssueAutomationState::Cancelled => "The work was cancelled.",
     }
 }
 

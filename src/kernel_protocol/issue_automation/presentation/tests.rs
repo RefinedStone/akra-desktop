@@ -224,6 +224,8 @@ fn issue_list_presentation_keeps_all_existing_workflow_states_and_fixed_server_c
         let value = IssueListPresentation::from_domain(&item);
         assert_eq!(serde_json::to_value(value.status.code).unwrap(), code);
         assert_eq!(value.reason.code, IssueListReasonCode::Workflow);
+        assert_eq!(value.reason.work_state, Some(state));
+        assert!(value.status.label.is_ascii() && value.reason.summary.is_ascii());
         assert!(!value.status.label.is_empty() && !value.reason.summary.is_empty());
         assert!(!value.reason.summary.contains('\n'));
         assert_eq!(item, before);
@@ -274,7 +276,7 @@ fn issue_list_presentation_separates_current_read_status_from_flags_and_workflow
     flagged.tracked.as_mut().unwrap().flags.held = false;
     assert_eq!(
         IssueListPresentation::from_domain(&flagged).reason.code,
-        IssueListReasonCode::Stale
+        IssueListReasonCode::IssueChanged
     );
     observed(&mut flagged).content = withheld();
     assert_eq!(
@@ -308,8 +310,8 @@ fn issue_list_groups_repeat_per_page_and_preserve_every_item_and_the_stable_curs
     assert_eq!(
         serde_json::to_value(&projected.groups).unwrap(),
         json!([
-            {"id":"done","label":"끝남","item_indices":[0]},
-            {"id":"collection","label":"수집한 이슈","item_indices":[1]}
+            {"id":"done","label":"Done","item_indices":[0]},
+            {"id":"collection","label":"Collected issues","item_indices":[1]}
         ])
     );
     assert_eq!(
@@ -454,7 +456,7 @@ fn open_delivery_risks_display_my_turn_without_changing_execution_or_start_state
             IssueListStatusCode::AwaitingDecision
         );
         assert_eq!(presentation.reason.code, code);
-        assert!(presentation.reason.summary.contains("결과 제출 승인"));
+        assert!(presentation.reason.summary.contains("waits for approval"));
         assert_eq!(
             item.tracked.as_ref().unwrap().state,
             IssueAutomationState::Running

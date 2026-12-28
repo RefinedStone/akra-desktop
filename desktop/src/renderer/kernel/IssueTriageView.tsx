@@ -1,4 +1,5 @@
 import { t } from "../../shared/i18n";
+import { triageReasonText } from "./kernelText";
 import type { IssueTriageModeState, IssueTriageState } from "./protocol";
 
 export const ISSUE_MODE_LABEL: Record<IssueTriageModeState, string> = {
@@ -15,7 +16,7 @@ const RISK_LABEL = { low: t("kernel.low"), normal: t("common.normal"), high: t("
 const GATE_LABEL = { start: t("kernel.start"), spec: t("kernel.gateSpec"), plan: t("kernel.gatePlan"), delivery: t("kernel.gateDelivery"), merge: t("kernel.gateMerge"), close: t("kernel.gateClose") } as const;
 const ACTION_LABEL = { human: t("kernel.humanApproval"), timeout_default: t("kernel.timeoutDefault"), timeout_arbiter: t("kernel.timeoutArbiter"), auto: t("kernel.modeAuto") } as const;
 
-/** 분류의 이름만 번역한다. 판정, 이유, 다음 행동과 관문 순서는 서버의 조회 결과다. */
+/** 분류의 이름과 이유의 글만 고른다. 판정, 이유, 다음 행동과 관문 순서는 서버의 조회 결과다. */
 export function IssueTriageView({ triage }: { triage: IssueTriageState | null | undefined }) {
   if (!triage) return (
     <section className="issues-detail-section" aria-label={t("kernel.triage")}>
@@ -34,12 +35,15 @@ export function IssueTriageView({ triage }: { triage: IssueTriageState | null | 
       <h4>{t("kernel.reasonsNext")}</h4>
       {triage.reasons.length === 0 ? <p className="muted">{t("kernel.noReasons")}</p> : (
         <ol className="issues-reasons">
-          {triage.reasons.map((reason, index) => (
-            <li key={index} data-testid="issues-triage-reason" data-reason={reason.code}>
-              <p data-testid="issues-triage-summary">{reason.summary}</p>
-              <p className="issues-next-summary" data-testid="issues-triage-next">{reason.next_summary}</p>
-            </li>
-          ))}
+          {triage.reasons.map((reason, index) => {
+            const { summary, next } = triageReasonText(reason);
+            return (
+              <li key={index} data-testid="issues-triage-reason" data-reason={reason.code}>
+                <p data-testid="issues-triage-summary">{summary}</p>
+                <p className="issues-next-summary" data-testid="issues-triage-next">{next}</p>
+              </li>
+            );
+          })}
         </ol>
       )}
       <h4>{t("kernel.gates")}</h4>

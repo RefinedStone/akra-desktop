@@ -1,5 +1,6 @@
 // 서버가 만든 목록·상세·관찰 보고·정책 표시값을 읽는 이슈 패널이다 (#2539, #2542).
-import { locale, t } from "../../shared/i18n";
+import { kernelTextOf, locale, t } from "../../shared/i18n";
+import { issueReasonText } from "./kernelText";
 import { useEffect, useState } from "react";
 import { Icon } from "../design/icons";
 import { useViewingLocation } from "../conversation/viewingLocation";
@@ -73,6 +74,7 @@ interface IssuePanelProps {
 function IssueRow({ item, onSelectIssue, onOpenUrl }: { item: IssueListItem; onSelectIssue: IssuePanelProps["onSelectIssue"]; onOpenUrl: IssuePanelProps["onOpenUrl"] }) {
   const shown = item.presentation;
   const title = shown.title ?? t("kernel.titleUnknown");
+  const reason = issueReasonText(shown.reason);
   return (
     <li className="issues-row" data-testid="issues-row">
       <div className="issues-row-heading">
@@ -81,8 +83,8 @@ function IssueRow({ item, onSelectIssue, onOpenUrl }: { item: IssueListItem; onS
       </div>
       <div className="issues-row-facts">
         <span className="issues-number" data-testid="issues-number">{shown.number == null ? t("kernel.numberUnknown") : `#${shown.number}`}</span>
-        <span className="issues-status" data-testid="issues-status" data-status={shown.status.code}>{shown.status.label}</span>
-        <span className="issues-reason" title={shown.reason.summary} data-testid="issues-reason">{shown.reason.summary}</span>
+        <span className="issues-status" data-testid="issues-status" data-status={shown.status.code}>{kernelTextOf(`issueStatus.${shown.status.code}`, shown.status.label)}</span>
+        <span className="issues-reason" title={reason} data-testid="issues-reason">{reason}</span>
       </div>
     </li>
   );
@@ -213,8 +215,8 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
               </div>
             )}
             {view === "list" && page?.groups.map((group) => (
-              <section className="issues-group" key={group.id} aria-label={group.label} data-testid="issues-group">
-                <h3 data-testid="issues-group-title">{group.label}<span>{group.item_indices.length}</span></h3>
+              <section className="issues-group" key={group.id} aria-label={kernelTextOf(`issueGroup.${group.id}`, group.label)} data-testid="issues-group">
+                <h3 data-testid="issues-group-title">{kernelTextOf(`issueGroup.${group.id}`, group.label)}<span>{group.item_indices.length}</span></h3>
                 <ul>
                   {group.item_indices.map((index) => {
                     const item = page.items[index];
