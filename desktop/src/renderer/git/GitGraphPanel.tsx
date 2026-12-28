@@ -5,6 +5,7 @@
 // 상세를 아래에 보인다. 최대화하면 왼쪽에 ref 목록을 더한다 (plan 27 §7.2). 그래프 위의 상태 띠는 끝나지 않은 git
 // 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (§7.4 의 6). 열린 계획은 결과의 자리를 점선으로 그린다 (§7.4 의 2).
 import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { commitPictures } from "../conversation/BranchCommits";
 import { parseGitDiff } from "../conversation/diff";
@@ -27,7 +28,7 @@ import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGr
 
 function CommitDetailBody({ cwd, commit, detail, onSelect }: { cwd: string | null; commit: string; detail: GitCommitDetail; onSelect(commit: string): void }) {
   const files = useMemo(() => parseGitDiff(detail.diff), [detail.diff]);
-  const committer = detail.committerName !== "" && detail.committerName !== detail.authorName ? ` · 커밋 ${detail.committerName}` : "";
+  const committer = detail.committerName !== "" && detail.committerName !== detail.authorName ? ` · ${t("git.committedBy", { name: detail.committerName })}` : "";
   return (
     <div className="work-scroll">
       <pre className="git-detail-message" data-testid="git-commit-message">
@@ -40,17 +41,17 @@ function CommitDetailBody({ cwd, commit, detail, onSelect }: { cwd: string | nul
       </p>
       {detail.parents.length > 0 && (
         <p className="muted work-section">
-          부모{" "}
+          {t("git.parents")}{" "}
           {detail.parents.map((parent) => (
             <button key={parent} type="button" title={parent} onClick={() => onSelect(parent)} data-testid="git-commit-parent">
               <code>{shortSha(parent)}</code>
             </button>
           ))}
-          {detail.parents.length > 1 && " · 변경은 첫 부모와 비교한 것입니다."}
+          {detail.parents.length > 1 && ` · ${t("git.firstParent")}`}
         </p>
       )}
-      {detail.diffTooLarge && <p className="muted work-section">변경이 2 MiB 를 넘어서 읽지 않았습니다.</p>}
-      {!detail.diffTooLarge && files.length === 0 && <p className="muted work-section">변경한 파일이 없습니다.</p>}
+      {detail.diffTooLarge && <p className="muted work-section">{t("git.diffTooLarge")}</p>}
+      {!detail.diffTooLarge && files.length === 0 && <p className="muted work-section">{t("git.noFiles")}</p>}
       {files.length > 0 && <DiffFileList files={files} {...(cwd && { pictures: commitPictures(window.akra, cwd, commit) })} />}
     </div>
   );
@@ -58,23 +59,23 @@ function CommitDetailBody({ cwd, commit, detail, onSelect }: { cwd: string | nul
 
 function CommitDetail({ cwd, commit, state, actions, onSelect, onClose }: { cwd: string | null; commit: string; state: CommitDetailState; actions: ReactNode; onSelect(commit: string): void; onClose(): void }) {
   return (
-    <section className="git-detail" aria-label="커밋 상세" data-testid="git-commit-detail">
+    <section className="git-detail" aria-label={t("git.commitDetails")} data-testid="git-commit-detail">
       <div className="work-header">
-        <strong>커밋</strong>
+        <strong>{t("git.commit")}</strong>
         <code title={commit}>{shortSha(commit)}</code>
         <span className="work-actions">
-          <button type="button" onClick={() => copyText(commit, "sha 를 복사했습니다")}>
-            sha 복사
+          <button type="button" onClick={() => copyText(commit, t("git.shaCopied"))}>
+            {t("git.copySha")}
           </button>
           <DiffStyleToggle />
           <button type="button" onClick={onClose} data-testid="git-commit-close">
-            닫기
+            {t("common.close")}
           </button>
         </span>
       </div>
       {actions}
-      {(state.phase === "loading" || state.phase === "idle") && <p className="muted work-section">읽는 중…</p>}
-      {state.phase === "missing" && <p className="muted work-section">이 커밋은 저장소에 없습니다.</p>}
+      {(state.phase === "loading" || state.phase === "idle") && <p className="muted work-section">{t("common.loading")}</p>}
+      {state.phase === "missing" && <p className="muted work-section">{t("git.commitMissing")}</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="git-commit-error">
           {state.message}
@@ -86,11 +87,11 @@ function CommitDetail({ cwd, commit, state, actions, onSelect, onClose }: { cwd:
 }
 
 const REF_GROUPS: readonly { kind: GitRefKind; title: string }[] = [
-  { kind: "local_branch", title: "로컬" },
-  { kind: "remote_branch", title: "원격" },
-  { kind: "tag", title: "태그" },
+  { kind: "local_branch", title: t("git.local") },
+  { kind: "remote_branch", title: t("common.remote") },
+  { kind: "tag", title: t("git.tag") },
   { kind: "stash", title: "stash" },
-  { kind: "backup", title: "백업" },
+  { kind: "backup", title: t("git.backup") },
 ];
 
 /** 최대화한 패널의 왼쪽 ref 목록이다. 누르면 그 커밋을 고른다. */
@@ -102,7 +103,7 @@ function RefList({ refs, worktrees, selected, onSelect }: { refs: readonly GitRe
     </button>
   );
   return (
-    <nav className="git-ref-list" aria-label="ref 목록" data-testid="git-ref-list">
+    <nav className="git-ref-list" aria-label={t("git.refList")} data-testid="git-ref-list">
       {REF_GROUPS.map(({ kind, title }) => {
         const group = refs.filter((ref) => ref.kind === kind);
         return (
@@ -168,7 +169,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
     const row = state.phase === "loaded" ? state.rows.find((item) => item.id.startsWith(sha)) : undefined;
     if (row) select(row.id);
     else if (sha.length === 40 || sha.length === 64) select(sha);
-    else toast(`읽은 커밋 목록에 없는 짧은 sha 입니다: ${sha}`);
+    else toast(t("git.shaNotListed", { sha }));
   });
   const [picksByFolder, setPicks] = useState<{ cwd: string | null; ids: readonly string[] }>({ cwd, ids: [] });
   const picks = picksByFolder.cwd === cwd ? picksByFolder.ids : [];
@@ -180,19 +181,19 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
   const repositoryCwd = state.phase === "loaded" && state.repository ? cwd : null;
   const log = useGitOperationLog(request, repositoryCwd, graph.refresh);
   const turnRunning = useTurnInWorktree(cwd, state.phase === "loaded" ? state.worktrees : null);
-  const busyReason = turnRunning ? "이 작업 트리에서 턴이 실행 중입니다. 턴이 끝난 뒤에 실행하세요." : null;
+  const busyReason = turnRunning ? t("git.turnRunning") : null;
   const current = state.phase === "loaded" ? headName(state.refs, state.head) : null;
   const unfinished = state.phase === "loaded" ? unfinishedWork(graph.progress, state.refs, state.head) : [];
   // 첫 커밋 전에도 보인다. 커밋이 있으면 줄 목록의 맨 위에 둔다.
   const uncommitted = state.phase === "loaded" && state.repository && changes !== null && changes > 0 && (
     <button type="button" className="git-uncommitted" onClick={onOpenChanges} data-testid="git-graph-uncommitted">
-      커밋하지 않은 변경 · 파일 {changes}개
+      {t("git.uncommitted", { count: changes })}
     </button>
   );
   return (
     <aside className="work-panel git-graph-panel" data-testid="git-graph-panel">
       <div className="work-header">
-        <strong>커밋 그래프</strong>
+        <strong>{t("git.graph")}</strong>
         {current && (
           <span className="muted" data-testid="git-graph-head">
             {current}
@@ -200,13 +201,13 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
         )}
         {state.phase === "loaded" && state.repository && (
           <span className="muted" data-testid="git-graph-count">
-            {state.rows.length}개{state.next !== null ? " 읽음" : ""}
+            {state.next !== null ? t("git.commitsRead", { count: state.rows.length }) : t("git.commitCount", { count: state.rows.length })}
           </span>
         )}
         <span className="work-actions">
-          {state.phase === "loaded" && state.repository && <button type="button" onClick={() => setCleaning(true)} title="합쳐진 뒤에 이 PC 에 남은 브랜치를 지웁니다">브랜치 정리</button>}
+          {state.phase === "loaded" && state.repository && <button type="button" onClick={() => setCleaning(true)} title={t("git.cleanupHint")}>{t("git.cleanup")}</button>}
           <button type="button" onClick={reload} disabled={state.phase === "idle" || state.phase === "loading"} data-testid="git-graph-refresh">
-            {state.phase === "loading" ? "읽는 중…" : "새로 고침"}
+            {state.phase === "loading" ? t("common.loading") : t("common.refresh")}
           </button>
         </span>
       </div>
@@ -214,8 +215,8 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
       {cwd && <GraphFilters key={cleared} cwd={cwd} applied={filter} refs={state.phase === "loaded" ? state.refs : []} apply={applyFilter} />}
       {applied && (
         <div className="git-filter-strip" role="status" data-testid="git-filter-strip">
-          <span title={applied}>필터: {applied}</span>
-          <button type="button" onClick={() => { applyFilter(ALL_HISTORY); setCleared(cleared + 1); }}>필터 지우기</button>
+          <span title={applied}>{t("git.filterIs", { filter: applied })}</span>
+          <button type="button" onClick={() => { applyFilter(ALL_HISTORY); setCleared(cleared + 1); }}>{t("git.clearFilter")}</button>
         </div>
       )}
       {unfinished.length > 0 && (
@@ -223,11 +224,11 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
           {unfinished.join(" · ")}
         </div>
       )}
-      {state.phase === "idle" && <p className="muted work-section">스레드를 열면 그 스레드의 저장소의 커밋 그래프를 보여 줍니다.</p>}
+      {state.phase === "idle" && <p className="muted work-section">{t("git.graphIntro")}</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="git-graph-error">
-          {filter.branch.kind === "branch" && <p>필터의 브랜치 {branchName(filter.branch.name)} 로 그래프를 읽지 못했습니다. 지운 브랜치이면 필터를 지우세요.</p>}
-          {state.message.startsWith("the working folder does not exist") ? "작업 폴더가 없습니다." : state.message}
+          {filter.branch.kind === "branch" && <p>{t("git.filterFailed", { branch: branchName(filter.branch.name) })}</p>}
+          {state.message.startsWith("the working folder does not exist") ? t("git.noFolder") : state.message}
         </div>
       )}
       {/* 좁은 패널과 최대화가 같은 틀을 쓴다. 최대화를 바꿔도 그래프의 스크롤과 찾기가 남는다. */}
@@ -235,11 +236,11 @@ function RepositoryGraph({ request, cwd, maximized, changes, onOpenChanges, onOp
         {maximized && state.phase === "loaded" && state.repository && <RefList refs={state.refs} worktrees={state.worktrees} selected={selected} onSelect={select} />}
         <div className="git-graph-main">
           {repositoryCwd !== null && <OperationLogView request={request} log={log} cwd={repositoryCwd} busyReason={busyReason} />}
-          {state.phase === "loaded" && !state.repository && <p className="muted work-section">이 폴더는 Git 저장소가 아닙니다.</p>}
+          {state.phase === "loaded" && !state.repository && <p className="muted work-section">{t("git.notRepositoryHere")}</p>}
           {state.phase === "loaded" && state.repository && state.rows.length === 0 && (
             <>
               {uncommitted}
-              <p className="muted work-section">{applied ? "필터에 맞는 커밋이 없습니다." : "이 저장소에는 아직 커밋이 없습니다."}</p>
+              <p className="muted work-section">{applied ? t("git.noMatch") : t("git.noCommits")}</p>
             </>
           )}
           {state.phase === "loaded" && state.repository && state.rows.length > 0 && (

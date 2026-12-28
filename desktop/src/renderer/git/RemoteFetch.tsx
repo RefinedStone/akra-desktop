@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
+import { t } from "../../shared/i18n";
 import { turnInWorktree } from "../session/turnInWorktree";
 import { toast } from "../session/uiStore";
 import { isJustNow, relativeAge } from "../sidebar/threadStatus";
@@ -15,7 +16,7 @@ async function fetchRemote(cwd: string, receive: boolean): Promise<void> {
   useFetches.setState({ [cwd]: { running: true, error: null } });
   const text = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
   const result = await window.akra.gitFetch(cwd).catch((cause: unknown) => ({ ok: false as const, message: text(cause) }));
-  const error = !result.ok ? `가져오지 못했습니다. ${result.message}` : receive ? await receiveFetched(cwd).catch(text) : null;
+  const error = !result.ok ? t("git.fetchFailed", { reason: result.message }) : receive ? await receiveFetched(cwd).catch(text) : null;
   useFetches.setState({ [cwd]: { running: false, error, fetched: result.ok } });
 }
 
@@ -24,15 +25,15 @@ async function receiveFetched(cwd: string): Promise<string | null> {
   const summary = await window.akra.gitBranchSummary(cwd, false, true);
   if (!summary.ok) return summary.message;
   const { branch, headOid, remoteAhead: ahead } = summary;
-  if (!summary.remoteBranch || summary.pushesElsewhere) return "가져오기만 했습니다. 이 브랜치가 최신인지 원격과 비교할 수 없습니다.";
-  if (!ahead) { toast(`${branch} 브랜치는 이미 최신입니다.`); return null; }
-  if (ahead.kind !== "commits" || !branch || !headOid) return "가져오기만 했습니다. 변경 패널에서 확인하세요.";
-  if (ahead.dropped > 0) return `가져오기만 했습니다. ${branch} 에서 버린 커밋이 원격에 남아 있습니다. 변경 패널에서 확인하세요.`;
-  if (summary.hasUnpushedCommits !== false) return `가져오기만 했습니다. ${branch} 에 이 PC 에만 있는 커밋이 있습니다. 변경 패널에서 합치세요.`;
-  if (await turnInWorktree(cwd, [{ path: summary.root ?? cwd }])) return "가져오기만 했습니다. 이 폴더에서 턴이 돌고 있습니다. 턴이 끝난 뒤에 받으세요.";
+  if (!summary.remoteBranch || summary.pushesElsewhere) return t("git.fetchedNoCompare");
+  if (!ahead) { toast(t("git.upToDate", { branch: branch! })); return null; }
+  if (ahead.kind !== "commits" || !branch || !headOid) return t("git.fetchedCheck");
+  if (ahead.dropped > 0) return t("git.fetchedDropped", { branch });
+  if (summary.hasUnpushedCommits !== false) return t("git.fetchedLocal", { branch });
+  if (await turnInWorktree(cwd, [{ path: summary.root ?? cwd }])) return t("git.fetchedTurn");
   const received = await window.akra.gitFastForward(cwd, { branch, headOid, tip: ahead.tip });
   if (!received.ok) return received.message;
-  toast(`${branch} 브랜치에 새 커밋 ${ahead.count}개를 받았습니다.`);
+  toast(t("git.received", { branch, count: ahead.count }));
   return null;
 }
 
@@ -58,9 +59,9 @@ export function RemoteFetch({ cwd, receive = false, onFetched }: { cwd: string; 
   const now = Date.now();
   return (
     <div className="remote-fetch" data-testid="remote-fetch">
-      <span className="muted">{fetchedAt === "unknown" ? "origin 을 언제 가져왔는지 모릅니다."
-        : `origin 의 브랜치는 ${relativeAge(fetchedAt, now)}${isJustNow(fetchedAt, now) ? "" : " 전에"} 가져온 상태입니다.`}</span>
-      <button type="button" className="button" disabled={running} onClick={() => void fetchRemote(cwd, receive)}>{running ? "가져오는 중…" : receive ? "최신 커밋 받기" : "지금 가져오기"}</button>
+      <span className="muted">{fetchedAt === "unknown" ? t("git.fetchedUnknown")
+        : isJustNow(fetchedAt, now) ? t("git.fetchedNow") : t("git.fetchedAgo", { age: relativeAge(fetchedAt, now) })}</span>
+      <button type="button" className="button" disabled={running} onClick={() => void fetchRemote(cwd, receive)}>{running ? t("git.fetching") : receive ? t("git.getLatest") : t("git.fetchNow")}</button>
       {error && <span className="error" role="alert">{error}</span>}
     </div>
   );

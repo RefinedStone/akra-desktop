@@ -3,6 +3,7 @@
 // 계획을 준다. 끝난 작업은 알림과 작업 기록에서 되돌린다.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { CommitPlanButtons } from "./CommitPlanButtons";
 import { protectionError } from "./protection";
 import type { GatewayRequest } from "../work/notionHub";
@@ -83,7 +84,7 @@ export function useGitOperationLog(request: GatewayRequest, cwd: string | null, 
       undoOperation(request, cwd, opId)
         .then(
           (outcome) => shownCwd.current === cwd && finished(outcome, true),
-          (error: unknown) => shownCwd.current === cwd && setNotice({ text: `되돌리지 못했습니다. ${errorText(error)}`, failed: true, record: null }),
+          (error: unknown) => shownCwd.current === cwd && setNotice({ text: t("git.undoFailed", { reason: errorText(error) }), failed: true, record: null }),
         )
         .finally(() => setWorking(false));
     },
@@ -114,11 +115,11 @@ export function OperationLogView({ request, log, cwd, busyReason }: { request: G
           <span>{notice.text}</span>
           {notice.record !== null && canUndo(notice.record, cwd) && (
             <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(notice.record!.opId)} data-testid="git-operation-undo">
-              되돌리기
+              {t("common.undo")}
             </button>
           )}
-          <button type="button" onClick={log.dismiss} aria-label="알림 닫기">
-            닫기
+          <button type="button" onClick={log.dismiss} aria-label={t("git.closeNotice")}>
+            {t("common.close")}
           </button>
         </div>
       )}
@@ -126,7 +127,7 @@ export function OperationLogView({ request, log, cwd, busyReason }: { request: G
       {resolutionError && <p role="alert">{resolutionError}</p>}
       {records.length > 0 && (
         <details className="git-operation-log" data-testid="git-operation-log">
-          <summary>작업 기록 {records.length}개</summary>
+          <summary>{t("git.history", { count: records.length })}</summary>
           <ul>
             {records.map((record) => (
               <li key={record.opId} data-testid="git-operation-entry">
@@ -136,15 +137,15 @@ export function OperationLogView({ request, log, cwd, busyReason }: { request: G
                 <span className="muted">
                   {recordStatus(record)} · {fullTime(record.startedAt)}
                 </span>
-                {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{await window.akra.gitOperator(cwd,"group-publish",record.opId);setPublicationNote("원격에도 반영했습니다.");}catch(e){setPublicationNote("로컬은 끝났습니다. 원격은 반영하지 못했거나 결과를 모릅니다. "+protectionError(e));}finally{setResolving(false);}}}>원격에도 반영…</button>}
+                {record.operation.kind==="realign" && record.operation.publish && record.status==="done" && !record.undoneBy && record.worktree===cwd && <button disabled={blocked} onClick={async()=>{setResolving(true);try{await window.akra.gitOperator(cwd,"group-publish",record.opId);setPublicationNote(t("git.publishedToo"));}catch(e){setPublicationNote(`${t("git.publishUnknown")} `+protectionError(e));}finally{setResolving(false);}}}>{t("git.publishToo")}</button>}
                 {(record.operation.kind === "cherry_pick" || record.operation.kind === "realign" || record.operation.kind === "rebase" || record.operation.kind === "merge")
                   && record.worktree === cwd && (record.status === "paused" || record.status === "started")
-                  && ([["continue", "계속"], ["skip", "건너뛰기"], ["abort", "전체 중단"]] as const)
+                  && ([["continue", t("git.continue")], ["skip", t("git.skip")], ["abort", t("git.abort")]] as const)
                     .filter(([action]) => record.operation.kind !== "merge" || action !== "skip")
                     .map(([action, label]) => <button type="button" key={action} disabled={blocked} onClick={() => void resolve(record.opId, action)}>{label}</button>)}
                 {canUndo(record, cwd) && (
                   <button type="button" disabled={blocked} title={busyReason ?? undefined} onClick={() => log.undo(record.opId)}>
-                    되돌리기
+                    {t("common.undo")}
                   </button>
                 )}
               </li>
@@ -220,7 +221,7 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
     <div className="git-actions">
       <CommitPlanButtons cwd={cwd} picks={picks} actions={actions} disabled={running || log.working} commit={commit} plan={plan}
         selectedStash={refs.some((ref) => ref.kind === "stash" && ref.target === commit)} />
-      {state.phase === "planning" && <p className="muted">{state.title}: 계획을 읽는 중…</p>}
+      {state.phase === "planning" && <p className="muted">{t("git.planning", { title: state.title })}</p>}
       {state.phase === "failed" && (
         <p className="error" data-testid="git-plan-error">
           {state.message}
@@ -229,7 +230,7 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
       {state.phase === "planned" && (
         <div className="git-plan" data-testid="git-plan">
           <strong>{operationTitle(state.plan.operation, state.plan.branch)}</strong>
-          {state.stale && <p className="error">저장소가 바뀌어서 실행하지 않았습니다. 아래는 지금 상태의 계획입니다.</p>}
+          {state.stale && <p className="error">{t("git.planChanged")}</p>}
           <ul>
             {planSummary(state.plan).map((line) => (
               <li key={line} data-testid="git-plan-line">
@@ -245,10 +246,10 @@ export function CommitActionsView({ picks, request, cwd, commit, refs, head, wor
           </ul>
           <div className="git-action-buttons">
             <button type="button" className="primary" disabled={state.running || log.working || busyReason !== null || state.plan.blockers.length > 0} onClick={() => run(state.plan)} data-testid="git-plan-run">
-              {state.running ? "실행 중…" : "실행"}
+              {state.running ? t("git.runningNow") : t("git.run")}
             </button>
             <button type="button" disabled={state.running} onClick={() => setState({ phase: "idle" })} data-testid="git-plan-cancel">
-              취소
+              {t("common.cancel")}
             </button>
           </div>
         </div>

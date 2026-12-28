@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 import { command } from "../../shared/commands";
+import { t } from "../../shared/i18n";
 import type { CommitActions, GitOperation } from "./gitOperations";
 import { Choice, GroupPlanControls, PICK_LIMIT } from "./GroupPlanControls";
 import { shortSha } from "./gitGraph";
@@ -40,64 +41,64 @@ export function CommitPlanButtons({ cwd, picks, commit, disabled, selectedStash,
   const pickable = picks.length > 0 && picks.length <= PICK_LIMIT;
   return <>
     <div className="git-action-buttons">
-      {pickable && <button type="button" disabled={disabled} onClick={cherryPick}>고른 커밋 {picks.length}개 cherry-pick</button>}
-      {firstBranch && <button type="button" disabled={disabled} onClick={() => choose(firstBranch.operation, null)}>체크아웃: {firstBranch.branch}</button>}
-      {selectedStash && <button type="button" disabled={disabled} onClick={applyStash}>stash 적용</button>}
-      <button type="button" title={command("graph-actions").title} onClick={show} data-testid="git-actions-more">다른 작업…</button>
+      {pickable && <button type="button" disabled={disabled} onClick={cherryPick}>{t("git.pickCommits", { count: picks.length })}</button>}
+      {firstBranch && <button type="button" disabled={disabled} onClick={() => choose(firstBranch.operation, null)}>{t("git.checkoutNamed", { branch: firstBranch.branch })}</button>}
+      {selectedStash && <button type="button" disabled={disabled} onClick={applyStash}>{t("git.applyStash")}</button>}
+      <button type="button" title={command("graph-actions").title} onClick={show} data-testid="git-actions-more">{t("git.otherActions")}</button>
     </div>
     <dialog className="dialog git-choices" aria-label={command("graph-actions").title} ref={dialog}>
       <header>
         <span><strong>{command("graph-actions").title}</strong> <code title={commit}>{shortSha(commit)}</code></span>
-        <button type="button" onClick={() => dialog.current?.close()}>닫기</button>
+        <button type="button" onClick={() => dialog.current?.close()}>{t("common.close")}</button>
       </header>
       <div className="git-choices-body">
-        <p className="muted">고르면 계획을 먼저 보입니다. 저장소는 계획에서 "실행" 을 눌러야 바뀝니다.</p>
+        <p className="muted">{t("git.planFirst")}</p>
         <section>
-          <h3>고른 커밋 {picks.length}개</h3>
-          <Choice note={picks.length === 0 ? "먼저 그래프의 체크 상자로 커밋을 고르세요." : pickable ? "현재 브랜치에 차례로 다시 적용합니다." : `한 번에 ${PICK_LIMIT}개까지 할 수 있습니다.`}>
+          <h3>{t("git.pickedCommits", { count: picks.length })}</h3>
+          <Choice note={picks.length === 0 ? t("git.pickFirst") : pickable ? t("git.pickHint") : t("git.pickLimit", { count: PICK_LIMIT })}>
             <button type="button" disabled={disabled || !pickable} onClick={cherryPick} data-testid="git-action-cherry-pick">cherry-pick</button>
           </Choice>
         </section>
         {reset && (
           <section>
-            <h3>현재 브랜치 {reset.branch}</h3>
-            <Choice note="이 커밋까지의 변경을 현재 브랜치에 합칩니다.">
+            <h3>{t("git.currentBranchIs", { branch: reset.branch })}</h3>
+            <Choice note={t("git.mergeHint")}>
               <button type="button" disabled={disabled} onClick={() => choose({ kind: "merge", source: commit }, reset.branch)} data-testid="git-action-merge">merge</button>
             </Choice>
             <GroupPlanControls key={JSON.stringify([cwd, reset.branch])} cwd={cwd} branch={reset.branch} base={commit} picks={picks} disabled={disabled} plan={choose} />
-            <Choice note="브랜치를 이 커밋으로 옮깁니다. 뒤의 커밋은 브랜치에서 빠집니다.">
-              <button type="button" data-danger disabled={disabled} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">여기로 reset ({reset.branch})</button>
+            <Choice note={t("git.resetHint")}>
+              <button type="button" data-danger disabled={disabled} onClick={() => choose(reset.operation, reset.branch)} data-testid="git-action-reset">{t("git.resetHere", { branch: reset.branch })}</button>
             </Choice>
           </section>
         )}
         <section>
-          <h3>작업 트리</h3>
+          <h3>{t("git.worktree")}</h3>
           {checkoutBranches.map(({ operation, branch }) => (
-            <Choice key={branch} note="작업 트리를 이 브랜치로 바꿉니다.">
-              <button type="button" disabled={disabled} onClick={() => choose(operation, null)} data-testid="git-action-checkout-branch">체크아웃: {branch}</button>
+            <Choice key={branch} note={t("git.checkoutHint")}>
+              <button type="button" disabled={disabled} onClick={() => choose(operation, null)} data-testid="git-action-checkout-branch">{t("git.checkoutNamed", { branch })}</button>
             </Choice>
           ))}
           {checkoutCommit && (
-            <Choice note="브랜치 없이 이 커밋의 파일을 봅니다.">
-              <button type="button" disabled={disabled} onClick={() => choose(checkoutCommit, null)} data-testid="git-action-checkout-commit">이 커밋 체크아웃</button>
+            <Choice note={t("git.detachHint")}>
+              <button type="button" disabled={disabled} onClick={() => choose(checkoutCommit, null)} data-testid="git-action-checkout-commit">{t("git.checkoutCommit")}</button>
             </Choice>
           )}
-          <Choice note="커밋하지 않은 변경을 치워 둡니다. 고른 커밋과는 관계가 없습니다.">
-            <button type="button" disabled={disabled} onClick={() => choose({ kind: "stash_save" }, null)} data-testid="git-action-stash">stash 에 저장</button>
+          <Choice note={t("git.stashHint")}>
+            <button type="button" disabled={disabled} onClick={() => choose({ kind: "stash_save" }, null)} data-testid="git-action-stash">{t("git.saveStash")}</button>
           </Choice>
           {selectedStash && (
-            <Choice note="치워 둔 변경을 다시 가져옵니다. stash 는 남습니다.">
-              <button type="button" disabled={disabled} onClick={applyStash}>stash 적용</button>
+            <Choice note={t("git.applyStashHint")}>
+              <button type="button" disabled={disabled} onClick={applyStash}>{t("git.applyStash")}</button>
             </Choice>
           )}
         </section>
         {actions.movableBranches.length > 0 && (
           <section>
-            <h3>다른 브랜치</h3>
-            <Choice note="작업 트리의 파일은 바뀌지 않습니다.">
-              <select value="" disabled={disabled} aria-label="이 커밋으로 옮길 브랜치" data-testid="git-action-move"
+            <h3>{t("git.otherBranch")}</h3>
+            <Choice note={t("git.filesUnchanged")}>
+              <select value="" disabled={disabled} aria-label={t("git.branchToMove")} data-testid="git-action-move"
                 onChange={(event) => event.target.value && choose({ kind: "move_branch", branch: event.target.value, target: commit }, null)}>
-                <option value="">브랜치를 여기로 옮기기…</option>
+                <option value="">{t("git.moveBranchHere")}</option>
                 {actions.movableBranches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
               </select>
             </Choice>

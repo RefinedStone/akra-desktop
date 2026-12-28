@@ -1,13 +1,14 @@
+import { t } from "../../shared/i18n";
 import { DRAG_BRANCH } from "./GroupPlanControls";
 import { memo } from "react";
 import { type GitGraphRow, type GitRefLabel, type GitThreadBadge, relativeTime, shortSha } from "./gitGraph";
 import { laneColorIndex, laneX, NODE_RADIUS, ROW_HEIGHT, rowPaths } from "./graphGeometry";
 
-const REF_KIND_TITLE: Partial<Record<GitRefLabel["kind"], string>> = { backup: "백업", tag: "태그" };
+const REF_KIND_TITLE: Partial<Record<GitRefLabel["kind"], string>> = { backup: t("git.backup"), tag: t("git.tag") };
 
 function RefChip({ label }: { label: GitRefLabel }) {
   const kind = REF_KIND_TITLE[label.kind];
-  const title = label.syncedRemotes.length > 0 ? `${label.name} (${label.syncedRemotes.join(", ")} 와 같은 커밋)` : kind ? `${kind} ${label.name}` : label.name;
+  const title = label.syncedRemotes.length > 0 ? t("git.sameCommit", { name: label.name, remotes: label.syncedRemotes.join(", ") }) : kind ? `${kind} ${label.name}` : label.name;
   return (
     <span draggable={label.head && label.kind === "local_branch"} onDragStart={e=>{if(label.head && label.kind==="local_branch"){e.dataTransfer.setData(DRAG_BRANCH,label.name);e.dataTransfer.effectAllowed="move";}}} className={`git-ref git-ref-${label.kind}${label.head ? " git-ref-current" : ""}`} title={title} data-testid="git-graph-ref">
       {label.name}
@@ -17,12 +18,12 @@ function RefChip({ label }: { label: GitRefLabel }) {
 }
 
 function ThreadBadge({ badge, onOpenThread }: { badge: GitThreadBadge; onOpenThread(threadId: string): void }) {
-  const others = badge.threadCount > 1 ? ` 외 ${badge.threadCount - 1}개` : "";
+  const title = badge.threadCount > 1 ? t("git.threadAndMore", { title: badge.title, count: badge.threadCount - 1 }) : badge.title;
   return (
     <button
       type="button"
       className="git-thread-badge"
-      title={`스레드 열기: ${badge.title}${others} (${badge.worktreePath})`}
+      title={t("git.openThread", { title, path: badge.worktreePath })}
       data-testid="git-graph-thread"
       onClick={(event) => {
         // 줄을 고르지 않는다. 배지는 스레드로 간다.
@@ -66,7 +67,7 @@ export const GraphRow = memo(function GraphRow({ row, width, labels, badges, hea
       <GraphCell row={row} width={width} head={head} planned={planned !== undefined} />
       <span className="git-row-main">
         {planned && (
-          <span className="git-ref git-ref-planned" title={`계획: ${planned.title}`} data-testid="git-graph-planned">
+          <span className="git-ref git-ref-planned" title={t("git.planIs", { plan: planned.title })} data-testid="git-graph-planned">
             {planned.name}
           </span>
         )}
