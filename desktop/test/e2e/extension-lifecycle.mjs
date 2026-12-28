@@ -73,7 +73,7 @@ try {
     globalThis.extensionChunkFixture = { behavior: "fail", hits: 0, completed: 0, releases: [] };
     session.defaultSession.protocol.handle("file", async request => {
       const state = globalThis.extensionChunkFixture;
-      if (/\/StoragePanel-[^/]+\.js(?:\?|$)/.test(new URL(request.url).pathname)) {
+      if (/\/StorageRegisteredPanel-[^/]+\.js(?:\?|$)/.test(new URL(request.url).pathname)) {
         state.hits++;
         if (state.behavior === "fail") return Response.error();
         if (state.behavior === "hold") await new Promise(resolve => state.releases.push(resolve));

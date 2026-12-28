@@ -184,7 +184,15 @@ skills.recover();
 const HIDDEN_WINDOWS = process.env.AKRA_DESKTOP_HIDDEN === "1";
 // 숨긴 앱에는 답할 사람이 없다. 종료를 묻는 창은 사용자의 화면에 뜨고 앱도 끝나지 않으므로 마지막 단추("종료")로 답한다.
 // 묻는 글을 보는 시험은 이 함수를 바꾼다 (`fixtures/exitAsk.mjs`).
-if (HIDDEN_WINDOWS) dialog.showMessageBoxSync = (...args: unknown[]) => ((args.at(-1) as Electron.MessageBoxSyncOptions).buttons?.length ?? 1) - 1;
+// 다른 창도 답을 기다리는 동안 사용자의 화면에 남는다. 그래서 취소로 답한다. 고르는 시험은 그 함수를 바꾼다.
+if (HIDDEN_WINDOWS) {
+  dialog.showMessageBoxSync = (...args: unknown[]) => ((args.at(-1) as Electron.MessageBoxSyncOptions).buttons?.length ?? 1) - 1;
+  dialog.showMessageBox = async (...args: unknown[]) => ({ response: (args.at(-1) as Electron.MessageBoxOptions).cancelId ?? 0, checkboxChecked: false });
+  dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+  dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+  // Electron 이 잡지 않은 오류를 이 창으로 말한다.
+  dialog.showErrorBox = (title, content) => console.error(title, content);
+}
 
 /** 창의 자리와 확대 값이다 (plan 26 W1, U-3). 화면 시험은 자기 userData 를 쓴다 (`needsUserData`). */
 const windowStatePath = join(app.getPath("userData"), "window-state.json");
