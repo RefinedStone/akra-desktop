@@ -878,7 +878,7 @@ export const conversation = {
   "conversation.draftContinue": "Continue from where you just stopped.",
   "conversation.problemConnection": "The connection to the server closed. Check the network and then continue.",
   "conversation.problemBusy": "The server is busy. Continue in a moment, or choose another model in the composer.",
-  "conversation.problemSafety": "The content was flagged by a safety check. If this is wrong, send the request in other words.",
+  "conversation.problemSafety": "The safety policy of the provider stopped this turn. If you think this is wrong, read the guidance below.",
   "conversation.problemOldCodex": "The chosen model needs a newer Codex. Update Codex, or choose another model in the composer.",
   "conversation.problemEncrypted": "The current account cannot read the earlier record of this conversation. Continue in a new thread.",
   "conversation.problemLimit": "You used up the usage limit. Continue after the limit resets.",

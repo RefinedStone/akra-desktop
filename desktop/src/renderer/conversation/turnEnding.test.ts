@@ -33,11 +33,15 @@ describe("turn ending", () => {
     expect(serverMessage("Error running remote compact task: " + model)).toBe("Error running remote compact task: The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
     expect(serverMessage(JSON.stringify({ error: { message: 'Provider error 400: {"error":"no such option"}' } }))).toBe("Provider error 400: no such option");
     expect(serverMessage('{"detail":"Bad Request"}')).toBe("Bad Request");
+    expect(serverMessage('{"error":"invalid_request","message":"Pick a model."}')).toBe("Pick a model.");
     for (const same of ["stream disconnected", "unexpected {token", '{"code":1}', "{}"]) expect(serverMessage(same)).toBe(same);
     expect(turnProblem("other", null, model)).toContain("다른 모델을 고르세요");
     expect(turnProblem("other", null, "The 'gpt-x' model requires a newer version of Codex.")).toContain("업데이트");
     expect(turnProblem("other", null, "The encrypted content for item rs_1 could not be verified.")).toContain("새 스레드");
     expect(turnProblem("other", null, "something else")).toBeNull();
+    // 보이는 글로만 뜻을 안다.
+    expect(turnProblem("other", null, JSON.stringify({ hint: "model is not supported when using Codex", message: "Bad Request" }))).toBeNull();
+    for (const policy of ["cyberPolicy", "bioPolicy"] as const) expect(turnProblem(policy)).toContain("안전 정책");
   });
 
   // 글은 Gateway 의 `chatgpt_shim/turn.rs` 가 만드는 것과 같다.

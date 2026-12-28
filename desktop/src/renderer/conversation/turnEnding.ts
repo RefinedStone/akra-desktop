@@ -43,7 +43,7 @@ export function serverMessage(message: string): string {
   if (at < 0) return message;
   try {
     const { error, message: own, detail } = JSON.parse(message.slice(at)) as { error?: { message?: unknown } | string; message?: unknown; detail?: unknown };
-    const inner = [typeof error === "object" ? error?.message : error, own, detail].find((text) => typeof text === "string" && text !== "") as string | undefined;
+    const inner = [typeof error === "object" ? error?.message : undefined, own, detail, error].find((text) => typeof text === "string" && text !== "") as string | undefined;
     return inner === undefined ? message : message.slice(0, at) + serverMessage(inner);
   } catch {
     return message;
@@ -64,7 +64,8 @@ export function turnProblem(info: CodexErrorInfo | null | undefined, /** 다 쓴
   const code = problemCode(info);
   if (code === "usageLimitExceeded" && release) return t("conversation.problemLimitUntil", { time: release });
   if (code && Object.hasOwn(PROBLEMS, code)) return PROBLEMS[code]!;
-  return PROBLEM_TEXTS.find(([text]) => message !== null && text.test(message))?.[1] ?? null;
+  const shown = message === null ? "" : serverMessage(message);
+  return PROBLEM_TEXTS.find(([text]) => text.test(shown))?.[1] ?? null;
 }
 
 /** 무슨 일인지와, 글이 가지 않았을 때 할 일이다. */
