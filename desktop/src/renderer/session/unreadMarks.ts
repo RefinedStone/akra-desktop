@@ -35,18 +35,14 @@ export function keepUnread(store: DesktopStore, name: "codex" | "claude"): () =>
   });
   const receive = (event: StorageEvent) => {
     if (event.key !== key) return;
-    const before = parse(event.oldValue), after = parse(event.newValue);
-    // 늦게 온 이벤트이다. 그 뒤에 이 창이 다시 붙인 표시는 저장소에 있다.
-    const stored = parse(localStorage.getItem(key));
+    // 이벤트는 늦게 올 수 있다. 그 뒤에 이 창이 붙이거나 지운 것까지 담은 저장소의 지금 값을 받는다.
+    const { unread, receipts } = parse(localStorage.getItem(key));
     receiving = true;
     store.setState((state) => {
       const watched = state.threadVisible ? state.openThreadId : null;
-      const kept = state.unreadThreadIds.filter((id) => after.unread.includes(id) || stored.unread.includes(id) || !before.unread.includes(id));
-      // 이 창이 보이고 있는 대화의 답은 여기서 읽었다. 사람이 붙인 표시는 받는다. 자동 표시를 사람의 것으로 바꾼 때에도 그렇다.
-      const added = after.unread.filter((id) => !kept.includes(id) && (after.receipts.includes(id)
-        ? !before.unread.includes(id) && id !== watched : !before.unread.includes(id) || before.receipts.includes(id)));
-      return { unreadThreadIds: [...kept, ...added],
-        receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !after.unread.includes(id)), ...after.receipts] };
+      // 이 창이 보이고 있는 대화의 답은 여기서 읽었다. 사람이 붙인 표시는 받는다.
+      return { unreadThreadIds: unread.filter((id) => id !== watched || state.unreadThreadIds.includes(id) || !receipts.includes(id)),
+        receiptUnreadIds: [...state.receiptUnreadIds.filter((id) => !unread.includes(id)), ...receipts] };
     });
     receiving = false;
   };
