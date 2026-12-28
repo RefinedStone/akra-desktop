@@ -11661,6 +11661,26 @@
         },
         "summary": {
           "type": "string"
+        },
+        "triage_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueTriageReasonCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "work_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueWorkState"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -11676,7 +11696,9 @@
         "disclosure_confirmation_required",
         "not_yet_observed",
         "held",
-        "stale",
+        "issue_changed",
+        "triage_changed",
+        "start_budget_wait",
         "remote_closed",
         "workflow",
         "triage",
@@ -11982,6 +12004,14 @@
         "identity_mismatch",
         "metadata_incomplete",
         "feedback_unconfirmed"
+      ],
+      "type": "string"
+    },
+    "IssueStartBudgetLimit": {
+      "enum": [
+        "running",
+        "started_per_day",
+        "attempts"
       ],
       "type": "string"
     },
@@ -12327,11 +12357,62 @@
       ],
       "type": "string"
     },
+    "IssueTriageReasonCode": {
+      "oneOf": [
+        {
+          "enum": [
+            "not_yet_observed",
+            "source_unavailable",
+            "metadata_incomplete",
+            "disclosure_policy_stale",
+            "selection_not_matched",
+            "issue_closed",
+            "untrusted_actor",
+            "human_selection_required",
+            "already_claimed",
+            "title_missing",
+            "required_section_missing",
+            "criteria_missing",
+            "criteria_not_list",
+            "issue_too_large",
+            "unsupported_content",
+            "disclosure_confirmation_required",
+            "masked_content",
+            "high_risk",
+            "held_or_manual",
+            "protected_path",
+            "policy_human_required",
+            "mode_off",
+            "observation_only",
+            "execution_grant_required",
+            "close_disabled",
+            "budget_exhausted",
+            "auto_repository_restricted",
+            "jira_pull_request_lookup_unsupported",
+            "linear_pull_request_lookup_unsupported"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "board_unavailable",
+          "type": "string"
+        }
+      ]
+    },
     "IssueTriageReasonState": {
       "additionalProperties": false,
       "properties": {
         "code": {
-          "$ref": "#/$defs/ReasonCode"
+          "$ref": "#/$defs/IssueTriageReasonCode"
+        },
+        "exhausted_limits": {
+          "items": {
+            "$ref": "#/$defs/IssueStartBudgetLimit"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "next": {
           "items": {
@@ -12515,6 +12596,22 @@
         "data",
         "http",
         "screen"
+      ],
+      "type": "string"
+    },
+    "IssueWorkState": {
+      "enum": [
+        "discovered",
+        "ineligible",
+        "needs_info",
+        "awaiting_decision",
+        "ready",
+        "queued",
+        "running",
+        "in_review",
+        "done",
+        "failed",
+        "cancelled"
       ],
       "type": "string"
     },

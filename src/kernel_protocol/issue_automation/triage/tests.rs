@@ -1,4 +1,4 @@
-use super::super::presentation::{IssueListGroupId, IssueListStatusCode};
+use super::super::presentation::{IssueListGroupId, IssueListReasonCode, IssueListStatusCode};
 use super::super::{IssueListItem, IssuesState};
 use super::*;
 use crate::domain::issue_automation::collection::{
@@ -249,8 +249,8 @@ fn auto_repository_restriction_explains_proposals_without_offering_automatic_app
         serde_json::to_value(reason.code).unwrap(),
         json!("auto_repository_restricted")
     );
-    assert!(reason.summary.contains("제안 단계"));
-    assert!(reason.next_summary.contains("사람이 검토"));
+    assert!(reason.summary.contains("limited to proposals"));
+    assert!(reason.next_summary.contains("A person must review"));
     assert_eq!(reason.next, vec![NextStep::AskUser]);
 }
 
@@ -262,10 +262,18 @@ fn jira_pr_lookup_limit_explains_native_human_review_without_claiming_pr_absence
         serde_json::to_value(reason.code).unwrap(),
         json!("jira_pull_request_lookup_unsupported")
     );
-    assert!(reason.summary.contains("유무를 확인할 수 없어"));
-    assert!(reason.summary.contains("자동으로 시작하지"));
-    assert!(reason.next_summary.contains("다른 준비 조건이 모두 충족"));
-    assert!(reason.next_summary.contains("Native 확인"));
+    assert!(
+        reason
+            .summary
+            .contains("cannot tell whether there are related PRs")
+    );
+    assert!(reason.summary.contains("does not start automatically"));
+    assert!(
+        reason
+            .next_summary
+            .contains("all other conditions are satisfied")
+    );
+    assert!(reason.next_summary.contains("native confirmation"));
     assert_eq!(reason.next, vec![NextStep::AskUser]);
 }
 
@@ -672,9 +680,7 @@ fn server_groups_use_current_start_gate_without_promoting_hypothetical_observe_a
 
 #[test]
 fn admission_budget_wait_is_presented_without_rewriting_the_stored_assessment() {
-    use crate::domain::issue_automation::coordinator::{
-        IssueStartBudgetLimit, IssueStartBudgetWait,
-    };
+    use crate::domain::issue_automation::coordinator::IssueStartBudgetWait;
     let mut subject = item("I_budget_wait", IssueAutomationAutonomy::Propose);
     subject.tracked.as_mut().unwrap().state = IssueAutomationState::Ready;
     let assessment = subject.triage.as_ref().unwrap().assessment.clone();
@@ -698,18 +704,26 @@ fn admission_budget_wait_is_presented_without_rewriting_the_stored_assessment() 
         wire.items[0].presentation.status.code,
         IssueListStatusCode::Ready
     );
-    assert!(
-        wire.items[0]
-            .presentation
-            .reason
-            .summary
-            .contains("예산 한도")
+    assert_eq!(
+        wire.items[0].presentation.reason.code,
+        IssueListReasonCode::StartBudgetWait
     );
     assert_eq!(wire.groups[0].id, IssueListGroupId::Upcoming);
     let triage = wire.items[0].triage.as_ref().unwrap();
     assert_eq!(triage.reasons[0].code, ReasonCode::BudgetExhausted);
-    assert!(triage.reasons[0].summary.contains("동시 작업"));
-    assert!(triage.reasons[0].summary.contains("UTC 일일 시작"));
+    assert_eq!(
+        triage.reasons[0].summary,
+        "The work waits to start, because a limit is reached: concurrent work, starts per UTC day."
+    );
+    assert_eq!(
+        triage.reasons[0].exhausted_limits.as_deref(),
+        Some(
+            &[
+                IssueStartBudgetLimit::Running,
+                IssueStartBudgetLimit::StartedPerDay
+            ][..]
+        )
+    );
     assert_eq!(
         triage.observation.disposition,
         IssueObservationDispositionState::Deferred
@@ -725,4 +739,21 @@ fn admission_budget_wait_is_presented_without_rewriting_the_stored_assessment() 
     );
     let json = serde_json::to_value(KernelQueryAnswer::Issues(IssuesState::Ready(wire))).unwrap();
     assert_issues_schema(&json);
+}
+
+/// Desktop 은 판정 이유의 code 로 자기 말의 글을 고른다 (plan 60). 전송 code 의 형식을 이 목록에서 만들므로 둘이 같아야 한다.
+#[test]
+fn every_triage_reason_sends_its_own_code_and_english_texts() {
+    for reason in IssueTriageReasonCode::ALL {
+        let state = IssueTriageReasonState::from(reason);
+        assert_eq!(
+            serde_json::to_value(state.code).unwrap(),
+            serde_json::to_value(reason).unwrap()
+        );
+        assert!(state.summary.is_ascii() && state.next_summary.is_ascii());
+        assert_eq!(
+            state.exhausted_limits.is_some(),
+            reason == IssueTriageReasonCode::BudgetExhausted
+        );
+    }
 }

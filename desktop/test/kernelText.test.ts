@@ -1,0 +1,34 @@
+// 커널이 보낸 code 로 화면의 글을 고른다 (plan 60 §4.3). 빠진 code 는 tsc 가 막는다 (`shared/i18n/ko/kernelText.ts`).
+import { afterEach, expect, it } from "vitest";
+
+import { issueReasonText, triageReasonText } from "../src/renderer/kernel/kernelText";
+import type { IssueListReason, IssueTriageReasonState } from "../src/renderer/kernel/protocol";
+import { setLanguage } from "../src/shared/i18n";
+
+afterEach(() => setLanguage("ko"));
+
+const budget: IssueTriageReasonState = { code: "budget_exhausted", summary: "sent", next_summary: "sent next", next: [] };
+
+it("shows the reason of the list in the language of the screen", () => {
+  const reasons: IssueListReason[] = [
+    { code: "held", summary: "sent" }, { code: "workflow", summary: "sent", work_state: "failed" }, { code: "triage", summary: "sent", triage_code: "mode_off" },
+  ];
+  expect(reasons.map(issueReasonText)).toEqual(["작업이 보류되어 있습니다.", "작업이 실패한 상태입니다.", "유효 자동화 수준이 꺼져 있습니다."]);
+  setLanguage("en");
+  expect(reasons.map(issueReasonText)).toEqual(["The work is on hold.", "The work failed.", "The effective automation level is off."]);
+});
+
+it("names the limits that are used up, and tells them from a limit of 0", () => {
+  const used = { ...budget, exhausted_limits: ["running", "attempts"] } satisfies IssueTriageReasonState;
+  expect(triageReasonText(used).summary).toBe("동시 작업·이슈별 시도 한도에 도달해 작업 시작을 기다립니다.");
+  expect(triageReasonText({ ...budget, exhausted_limits: [] }).summary).toBe("예산 상한이 0이어서 자동 시작할 수 없습니다.");
+  setLanguage("en");
+  expect(triageReasonText(used).summary).toBe("The work waits to start, because a limit is reached: concurrent work, attempts per issue.");
+});
+
+it("shows the sent text when the Gateway is older or newer than this app", () => {
+  expect(triageReasonText(budget)).toEqual({ summary: "sent", next: "sent next" });
+  expect(triageReasonText({ ...budget, code: "from_a_newer_gateway" as "high_risk", exhausted_limits: ["running"] })).toEqual({ summary: "sent", next: "sent next" });
+  // 옛 Gateway 의 `stale` 은 이슈가 바뀐 것과 판정의 근거가 바뀐 것을 함께 뜻했다.
+  expect(["workflow", "triage", "stale", "from_a_newer_gateway"].map((code) => issueReasonText({ code: code as "workflow", summary: "sent" }))).toEqual(["sent", "sent", "sent", "sent"]);
+});

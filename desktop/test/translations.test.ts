@@ -17,6 +17,8 @@ const MOVED = [
   "confirmation", "main", "renderer/App.tsx", "renderer/agentUi", "renderer/browser", "renderer/conversation", "renderer/design", "renderer/extensions", "renderer/git", "renderer/kernel", "renderer/rpc", "renderer/savedViews", "renderer/session", "renderer/sidebar", "renderer/skills", "renderer/storage", "renderer/terminal", "renderer/vaultRestore", "renderer/views", "renderer/work",
   "shared/agentAnswer.ts", "shared/appRequest.ts", "shared/commands.ts", "shared/elicitation.ts", "shared/providerCredentials.ts", "shared/vaultRestore.ts",
 ];
+/** 글을 code 와 영어로 바꾼 커널의 파일이다 (plan 60 L4). */
+const MOVED_RUST = ["src/kernel_protocol/issue_automation/presentation.rs", "src/kernel_protocol/issue_automation/triage.rs"];
 const SRC = join(import.meta.dirname, "../src");
 const HANGUL = /[가-힣]/;
 const NOT_TRANSLATED = /번역 안 함: \S/;
@@ -50,10 +52,12 @@ function hangulLines(path: string, text: string): string[] {
   return [...new Set(found)].filter((line) => !NOT_TRANSLATED.test(`${lines[line - 2] ?? ""}\n${lines[line - 1]}`)).map((line) => `${path}:${line}`);
 }
 
-/** 어느 파일도 쓰지 않는 key 이다. */
+/** 어느 파일도 쓰지 않는 key 이다. `issueStatus.${code}` 처럼 고르는 key 는 앞부분만 본다. 그 code 의 목록은 tsc 가 표와 맞춘다. */
 function unusedKeys(keys: readonly string[], files: readonly { path: string; text: string }[]): string[] {
-  const used = new Set(files.flatMap(({ path, text }) => writtenTexts(path, text).map(({ written }) => written.slice(1, -1))));
-  return keys.filter((key) => !used.has(key));
+  const written = files.flatMap(({ path, text }) => writtenTexts(path, text).map((each) => each.written));
+  const used = new Set(written.map((each) => each.slice(1, -1)));
+  const chosen = new Set(written.filter((each) => /^\w+\.$/.test(each)));
+  return keys.filter((key) => !used.has(key) && !chosen.has(key.slice(0, key.indexOf(".") + 1)));
 }
 
 /** 문장의 `{값}` 이름과 줄의 수이다. */
@@ -67,6 +71,12 @@ describe("translations", () => {
     const moved = sources.filter((path) => MOVED.some((folder) => path === folder || path.startsWith(`${folder}/`)));
     expect(moved.length).toBeGreaterThan(0);
     expect(moved.flatMap((path) => hangulLines(path, read(path)))).toEqual([]);
+  });
+
+  it("keeps Korean text out of the moved kernel files, because the kernel sends a code and English", () => {
+    const korean = MOVED_RUST.flatMap((path) => readFileSync(join(SRC, "../..", path), "utf8").split("#[cfg(test)]")[0]!.split("\n")
+      .flatMap((line, index) => HANGUL.test(line.replace(/\/\/.*/, "")) ? [`${path}:${index + 1}`] : []));
+    expect(korean).toEqual([]);
   });
 
   it("finds Korean in strings, templates and JSX, but not in comments or marked lines", () => {
@@ -102,6 +112,7 @@ describe("translations", () => {
 
   it("does not count a key in a comment as used", () => {
     expect(unusedKeys(["a.used", "a.old"], [{ path: "sample.ts", text: '// t("a.old")\nt("a.used");' }])).toEqual(["a.old"]);
+    expect(unusedKeys(["a.on", "b.old"], [{ path: "sample.ts", text: "kernelTextOf(`a.${code}`, label);" }])).toEqual(["b.old"]);
   });
 
   it("follows the language of the screen, and Korean is the default", () => {

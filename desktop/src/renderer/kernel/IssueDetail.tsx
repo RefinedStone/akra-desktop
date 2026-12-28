@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { t } from "../../shared/i18n";
+import { kernelTextOf, t } from "../../shared/i18n";
+import { issueReasonText } from "./kernelText";
 import { isVaultRestoreTarget } from "../../shared/vaultRestore";
 import { Markdown } from "../conversation/Markdown";
 import { Icon } from "../design/icons";
@@ -127,7 +128,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
         <button type="button" className="issues-back" onClick={onBack} data-testid="issues-detail-back"><Icon name="chevronLeft" size={14} />{t("kernel.list")}</button>
         {item && <>
           <span className="issues-number">{item.presentation.number == null ? t("kernel.numberUnknown") : `#${item.presentation.number}`}</span>
-          <span className="issues-status" data-status={item.presentation.status.code}>{item.presentation.status.label}</span>
+          <span className="issues-status" data-status={item.presentation.status.code}>{kernelTextOf(`issueStatus.${item.presentation.status.code}`, item.presentation.status.label)}</span>
           {item.presentation.url && <button type="button" className="icon-button" title={t("kernel.openInBrowser")} aria-label={t("kernel.openInBrowser")} onClick={() => onOpenUrl(item.presentation.url!)} data-testid="issues-detail-external"><Icon name="popOut" size={14} /></button>}
         </>}
         <button type="button" className="icon-button" title={t("kernel.refreshDetail")} aria-label={t("kernel.refreshDetail")} disabled={loading} onClick={() => void onRefresh()} data-testid="issue-execution-refresh"><Icon name="refresh" size={15} /></button>
@@ -143,7 +144,7 @@ function SelectedIssueDetail({ selectedIssue, detail, loading, stale, error, bus
         <div className="issues-detail-body">
           <div className="issues-detail-lead">
             {item && <h2 data-testid="issues-detail-title">{item.presentation.title ?? t("kernel.titleUnknown")}</h2>}
-            {item && <p className="issues-detail-reason">{item.presentation.reason.summary}</p>}
+            {item && <p className="issues-detail-reason">{issueReasonText(item.presentation.reason)}</p>}
             <IssueDecisionCards decisions={form.open_decisions ?? []} asOfUnixMs={form.as_of_unix_ms} busy={busy} stale={stale} onAnswer={onAnswer} drafts={new Map(drafts.decisions)} onDraftChange={(key, draft) =>
               saveDrafts({ ...drafts, decisions: [...drafts.decisions.filter(([other]) => other !== key), [key, draft]] })} />
             {pending.length > 0 && <section aria-label={t("kernel.requestsToApply")} className="issues-detail-section issues-comment-requests">

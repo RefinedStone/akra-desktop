@@ -48,3 +48,8 @@ export function fill<V>(entry: Entry, values: Readonly<Record<string, V>>): (str
 export function t<K extends Key>(key: K, ...[values]: Values<K, string | number>): string {
   return fill<string | number>(entryOf(key), values ?? {}).join("");
 }
+
+/** 커널이 `code` 로 보낸 글이다 (plan 60 §4.3). 이 앱이 모르는 `code` 이면 커널이 함께 보낸 영어 글을 보인다. */
+export function kernelTextOf(key: Key, sent: string, values: Readonly<Record<string, string>> = {}): string {
+  return Object.hasOwn(ko, key) ? fill(entryOf(key), values).join("") : sent;
+}

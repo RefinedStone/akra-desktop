@@ -380,9 +380,9 @@ export type IssueListItem = { readonly "binding_id": string; readonly "current":
 
 export type IssueListPresentation = { readonly "number"?: (number | null); readonly "reason": IssueListReason; readonly "status": IssueListStatus; readonly "title"?: (string | null); readonly "url"?: (string | null); };
 
-export type IssueListReason = { readonly "code": IssueListReasonCode; readonly "summary": string; };
+export type IssueListReason = { readonly "code": IssueListReasonCode; readonly "summary": string; readonly "triage_code"?: (IssueTriageReasonCode | null); readonly "work_state"?: (IssueWorkState | null); };
 
-export type IssueListReasonCode = ("observed" | "source_read_failed" | "disclosure_confirmation_required" | "not_yet_observed" | "held" | "stale" | "remote_closed" | "workflow" | "triage" | "protected_path" | "diff_too_large" | "binary_diff");
+export type IssueListReasonCode = ("observed" | "source_read_failed" | "disclosure_confirmation_required" | "not_yet_observed" | "held" | "issue_changed" | "triage_changed" | "start_budget_wait" | "remote_closed" | "workflow" | "triage" | "protected_path" | "diff_too_large" | "binary_diff");
 
 export type IssueListStatus = { readonly "code": IssueListStatusCode; readonly "label": string; };
 
@@ -416,6 +416,8 @@ export type IssueSharedCopyState = { readonly "body": string; readonly "title": 
 
 export type IssueSourceFailureState = ("invalid_request" | "unsupported_provider" | "invalid_cursor" | "provider_unavailable" | "malformed_response" | "identity_mismatch" | "metadata_incomplete" | "feedback_unconfirmed");
 
+export type IssueStartBudgetLimit = ("running" | "started_per_day" | "attempts");
+
 export type IssueSteerDeliveryState = ("queued" | "sent" | "unknown");
 
 export type IssueTimelineEntryState = { readonly "kind": string; readonly "recorded_at": string; readonly "sequence": number; readonly "summary": string; };
@@ -442,7 +444,9 @@ export type IssueTriageObserveReportState = { readonly "assumed_mode"?: (IssueTr
 
 export type IssueTriageReadinessState = ("ready" | "needs_info" | "unknown");
 
-export type IssueTriageReasonState = { readonly "code": ReasonCode; readonly "next": Array<NextStep>; readonly "next_summary": string; readonly "summary": string; };
+export type IssueTriageReasonCode = (("not_yet_observed" | "source_unavailable" | "metadata_incomplete" | "disclosure_policy_stale" | "selection_not_matched" | "issue_closed" | "untrusted_actor" | "human_selection_required" | "already_claimed" | "title_missing" | "required_section_missing" | "criteria_missing" | "criteria_not_list" | "issue_too_large" | "unsupported_content" | "disclosure_confirmation_required" | "masked_content" | "high_risk" | "held_or_manual" | "protected_path" | "policy_human_required" | "mode_off" | "observation_only" | "execution_grant_required" | "close_disabled" | "budget_exhausted" | "auto_repository_restricted" | "jira_pull_request_lookup_unsupported" | "linear_pull_request_lookup_unsupported") | "board_unavailable");
+
+export type IssueTriageReasonState = { readonly "code": IssueTriageReasonCode; readonly "exhausted_limits"?: (Array<IssueStartBudgetLimit> | null); readonly "next": Array<NextStep>; readonly "next_summary": string; readonly "summary": string; };
 
 export type IssueTriageRiskState = ("low" | "normal" | "high");
 
@@ -457,6 +461,8 @@ export type IssueWorkBlockReason = ("execution_disabled" | "awaiting_source" | "
 export type IssueWorkCriterion = { readonly "channel": IssueWorkCriterionChannel; readonly "essential": boolean; readonly "id": string; readonly "scenario": string; readonly "verification_recipe"?: (IssueWorkVerificationRecipe | null); };
 
 export type IssueWorkCriterionChannel = ("command" | "data" | "http" | "screen");
+
+export type IssueWorkState = ("discovered" | "ineligible" | "needs_info" | "awaiting_decision" | "ready" | "queued" | "running" | "in_review" | "done" | "failed" | "cancelled");
 
 export type IssueWorkSummary = { readonly "blocked_reason"?: (IssueWorkBlockReason | null); readonly "delivery_granted": boolean; readonly "task_ids": Array<string>; readonly "work_order_id": string; };
 
