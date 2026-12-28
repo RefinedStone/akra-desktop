@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { GitBranchSummary, GitPullRequest } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { toast } from "../session/uiStore";
 import type { WorkingTree } from "./WorkingTreePanel";
 
@@ -62,16 +63,16 @@ export function MergedThreadOffer({ identity, number, returnTo, archive }: {
     }
     finally { setBusy(false); }
   };
-  return <section ref={card} className="offer" data-testid="merged-thread-offer" aria-label="병합된 스레드 정리">
-    <strong>PR #{number}이 병합됐습니다. 완료로 정리할까요?</strong>
-    <p>스레드를 보관합니다. 파일과 작업 공간은 보존합니다.</p>
+  return <section ref={card} className="offer" data-testid="merged-thread-offer" aria-label={t("conversation.cleanMerged")}>
+    <strong>{t("conversation.mergedOffer", { number })}</strong>
+    <p>{t("conversation.mergedHint")}</p>
     {returnTo && <label className="offer-check">
-      <input type="checkbox" checked={returning} disabled={busy} onChange={(event) => setReturning(event.target.checked)} />폴더를 최신 {returnTo} 브랜치로 되돌리기
+      <input type="checkbox" checked={returning} disabled={busy} onChange={(event) => setReturning(event.target.checked)} />{t("conversation.returnFolder", { base: returnTo })}
     </label>}
     {error && <p role="alert">{error}</p>}
     <div className="offer-buttons">
-      <button type="button" className="button primary" disabled={busy} onClick={() => void confirm()}>{busy ? "정리하는 중…" : "완료로 정리"}</button>
-      <button type="button" className="button" disabled={busy} onClick={later}>나중에</button>
+      <button type="button" className="button primary" disabled={busy} onClick={() => void confirm()}>{busy ? t("conversation.cleaning") : t("conversation.clean")}</button>
+      <button type="button" className="button" disabled={busy} onClick={later}>{t("conversation.later")}</button>
     </div>
   </section>;
 }

@@ -1,4 +1,5 @@
 // 대화에서 고른 글을 입력창 초안에 붙이는 인용 형식이다 (#2842). 화면 모듈을 가져오지 않는다 (node 시험용).
+import { t } from "../../shared/i18n";
 import { worktreeOf } from "../git/gitGraph";
 
 /** 고른 글을 Markdown 인용으로 바꾼다. 줄마다 `> ` 를 붙인다. */
@@ -29,7 +30,7 @@ export function appendCode(title: string, language: string, draft: string, text:
 }
 
 /** 터미널에서 고른 출력을 붙인다. */
-export const appendTerminalOutput = (draft: string, text: string): string => appendCode("터미널 출력:", "", draft, text);
+export const appendTerminalOutput = (draft: string, text: string): string => appendCode(t("conversation.terminalOutput"), "", draft, text);
 
 export function appendDraftQuote(draft: string, text: string): string {
   const separator = !draft || draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";

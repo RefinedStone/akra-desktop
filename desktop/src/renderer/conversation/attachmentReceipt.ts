@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { t } from "../../shared/i18n";
 import { isManifestId } from "./attachmentManifest";
 import { ATTACHMENT_LIMIT, AttachmentError, type FileAttachment } from "./fileAttachment";
 
@@ -93,7 +94,7 @@ export function recordAttachmentRequest(batch: Readonly<{
   const { scope, draftRevision, files } = batch;
   const manifestIds = files.map(file => file.manifestId);
   if (!manifestIds.length || manifestIds.length > ATTACHMENT_LIMIT.count || !manifestIds.every(isManifestId)) {
-    throw new AttachmentError("첨부를 확인하지 못해 보내지 않았습니다. 첨부를 지우고 줄을 다시 고르세요.");
+    throw new AttachmentError(t("conversation.attachmentUnverified"));
   }
   const key = `${prefix}${Date.now()}:${crypto.randomUUID()}`;
   const feedback = files.filter(item => item.feedback.trim()).map(
@@ -106,8 +107,8 @@ export function recordAttachmentRequest(batch: Readonly<{
     } catch (error) {
       if (!(error instanceof DOMException)) throw error;
       throw new AttachmentError(turnId === null
-        ? "저장 공간이 모자라 보내지 않았습니다. 초안은 그대로입니다."
-        : "보냈지만 기록을 저장하지 못했습니다. 다시 보내기 전에 대화를 확인하세요.");
+        ? t("conversation.noSpaceNotSent")
+        : t("conversation.sentNotRecorded"));
     }
     const records = useAttachmentReceipts.getState().records;
     useAttachmentReceipts.setState({ records: [{ key, receipt }, ...records.filter(record => record.key !== key)] });

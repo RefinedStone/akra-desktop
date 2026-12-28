@@ -2,6 +2,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { commandForKey } from "../../shared/commands";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import { useConversationStore } from "../session/desktopStore";
@@ -45,12 +46,12 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
     if (find) event.currentTarget.querySelector<HTMLInputElement>("[data-document-find-input]")?.select();
   };
   return (
-    <aside className="answer-document" aria-label={`문서 ${full}`} data-testid="answer-document" onKeyDown={onKeyDown}>
+    <aside className="answer-document" aria-label={t("conversation.document", { path: full })} data-testid="answer-document" onKeyDown={onKeyDown}>
       <header>
-        <button type="button" className="icon-button" title="관련 문서 목록" onClick={onClose} data-testid="answer-document-close"><Icon name="chevronLeft" /></button>
+        <button type="button" className="icon-button" title={t("conversation.relatedDocuments")} onClick={onClose} data-testid="answer-document-close"><Icon name="chevronLeft" /></button>
         <strong title={full}>{full.split(/[\\/]/).at(-1)}</strong>
-        <button type="button" className="icon-button" title={`문서에서 찾기 (${MOD_KEY}F)`} aria-pressed={finding} onClick={() => setFinding(!finding)} data-testid="answer-document-find"><Icon name="search" /></button>
-        <button type="button" className="ghost" onClick={() => files.edit(folder, path)} data-testid="answer-document-edit">편집기에서 열기</button>
+        <button type="button" className="icon-button" title={t("conversation.findInDocumentKey", { key: MOD_KEY })} aria-pressed={finding} onClick={() => setFinding(!finding)} data-testid="answer-document-find"><Icon name="search" /></button>
+        <button type="button" className="ghost" onClick={() => files.edit(folder, path)} data-testid="answer-document-edit">{t("conversation.openInEditor")}</button>
       </header>
       {finding && <DocumentFind textRef={textRef} text={text} onClose={() => setFinding(false)} />}
       {error && <p className="error" role="alert">{error}</p>}

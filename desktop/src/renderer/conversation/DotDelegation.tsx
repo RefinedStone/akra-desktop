@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 
+import { t } from "../../shared/i18n";
 import type { Delegation, DotBackendStatus, DotSettings } from "../../shared/kernel-protocol/generated";
 import { openPanel } from "../session/uiStore";
 import type { ComposerDraft } from "./Composer";
@@ -78,7 +79,7 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
   if (!actions || !threadId || !view) return null;
   const settings = picked ?? view.initial;
   const text = draft.text.trim();
-  const blocked = draft.attached ? "dot 에는 글만 보냅니다. 첨부를 빼고 보내세요." : view.blocked;
+  const blocked = draft.attached ? t("conversation.dotTextOnly") : view.blocked;
 
   const send = async () => {
     setBusy(true);
@@ -105,10 +106,10 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
     <span className="dot-send">
       {open && (
         <div className="dot-send-pop" data-testid="dot-send-pop">
-          <strong>dot 에 보내기 · {view.name}</strong>
-          <p className="muted">dot 은 입력창의 글만 받습니다. 앞 대화는 가지 않습니다.</p>
+          <strong>{t("conversation.dotSendTo", { name: view.name })}</strong>
+          <p className="muted">{t("conversation.dotOnlyComposer")}</p>
           {view.models.length > 0 && (
-            <label className="muted dot-send-model">모델
+            <label className="muted dot-send-model">{t("conversation.model")}
               <select data-testid="dot-model" value={settings?.model ?? ""} onChange={(event) => setPicked({ ...settings, model: event.target.value })}>
                 {view.models.map((model) => <option key={model}>{model}</option>)}
               </select>
@@ -125,17 +126,17 @@ export function DotSendButton({ draft }: { draft: ComposerDraft }) {
           {blocked && <p className="warning" data-testid="dot-send-blocked">{blocked}</p>}
           {error && <p className="error" data-testid="dot-send-error">{error}</p>}
           <div className="dot-send-actions">
-            <button type="button" className="button" onClick={() => setOpen(false)}>닫기</button>
+            <button type="button" className="button" onClick={() => setOpen(false)}>{t("common.close")}</button>
             <button type="button" className="button primary" data-testid="dot-send-confirm" disabled={busy || !text || blocked !== null}
               onClick={() => void send()}>
-              {view.queues ? "줄에 세우기" : "보내기"}
+              {view.queues ? t("conversation.dotQueue") : t("common.send")}
             </button>
           </div>
         </div>
       )}
       <button type="button" className="button" data-testid="dot-send-menu" aria-expanded={open}
         title={blocked ?? undefined} onClick={() => { setOpen(!open); setError(null); }}>
-        dot 에 보내기 ▾
+        {t("conversation.dotSendMenu")}
       </button>
     </span>
   );
@@ -148,7 +149,7 @@ export function DotJobsLine() {
   return (
     <div className="dot-jobs-line" data-testid="dot-jobs-line">
       <span className="badge">{count}</span>
-      <button type="button" className="subtle-button" data-testid="dot-jobs-open" onClick={() => openPanel("dot-jobs")}>dot 일 보기</button>
+      <button type="button" className="subtle-button" data-testid="dot-jobs-open" onClick={() => openPanel("dot-jobs")}>{t("conversation.dotJobs")}</button>
     </div>
   );
 }
@@ -199,24 +200,24 @@ function DotJob({ job, name, actions, onQuote }: { job: Delegation; name: string
       {done && (
         <>
           {read?.error
-            ? <p className="error" role="alert">결과를 읽지 못했습니다. {read.error}</p>
+            ? <p className="error" role="alert">{t("conversation.resultUnreadable", { reason: read.error })}</p>
             : <div data-testid="dot-job-result">{result ? <Markdown text={result} images={false} internalLinks={false} />
-              : <p className="muted">{read ? "결과 글이 없습니다." : "결과를 읽는 중…"}</p>}</div>}
+              : <p className="muted">{read ? t("conversation.resultEmpty") : t("conversation.readingResult")}</p>}</div>}
           {view.usage && <p className="muted">{view.usage}</p>}
         </>
       )}
       <div className="dot-card-actions">
-        {read?.error && <button type="button" className="button" onClick={() => setReads((count) => count + 1)}>다시 시도</button>}
+        {read?.error && <button type="button" className="button" onClick={() => setReads((count) => count + 1)}>{t("common.retry")}</button>}
         {done && result && <button type="button" className="button primary" data-testid="dot-handoff" disabled={!onQuote}
-          title={onQuote ? undefined : "다른 앱에서 열려 있는 동안 넘길 수 없습니다"} onClick={() => onQuote?.(result)}>Codex 에 넘기기</button>}
-        {done && result && <button type="button" className="button" onClick={() => copyText(result, "결과를 복사했습니다")}>복사</button>}
+          title={onQuote ? undefined : t("conversation.handoffElsewhere")} onClick={() => onQuote?.(result)}>{t("conversation.handToCodex")}</button>}
+        {done && result && <button type="button" className="button" onClick={() => copyText(result, t("conversation.resultCopied"))}>{t("common.copy")}</button>}
         {view.canCancel && (
           <button type="button" className="button" data-testid="dot-cancel" disabled={busy}
-            onClick={() => void act(async () => (await actions.cancel(job.id)).refused)}>취소 (보내지 않음)</button>
+            onClick={() => void act(async () => (await actions.cancel(job.id)).refused)}>{t("conversation.dotCancel")}</button>
         )}
         {view.canRetry && (
           <button type="button" className="button" data-testid="dot-retry" disabled={busy}
-            onClick={() => void act(async () => { await actions.retry(job.id); return null; })}>다시 맡기기</button>
+            onClick={() => void act(async () => { await actions.retry(job.id); return null; })}>{t("conversation.delegateAgain")}</button>
         )}
       </div>
       {error && <p className="error">{error}</p>}
@@ -230,12 +231,12 @@ export function DotJobsPanel({ onQuote }: { onQuote?(text: string): void }) {
   const name = useDotJobs((state) => state.status?.name ?? "dot");
   const jobs = useDotJobs((state) => state.jobs);
   const more = useDotJobs((state) => state.more);
-  if (!actions) return <p className="muted empty">대화를 열고 저장소 커널에 연결하면 그 대화의 dot 일이 보입니다.</p>;
+  if (!actions) return <p className="muted empty">{t("conversation.dotNeedsConversation")}</p>;
   return (
     <div className="dot-jobs" data-testid="dot-jobs-panel">
-      <p className="muted">{name} · 한 번에 일 하나. 뒤 일은 줄에서 기다립니다.</p>
-      {more && <button type="button" className="subtle-button" data-testid="dot-jobs-older" onClick={loadOlder}>앞 일 더 보기</button>}
-      {jobs.length === 0 && <p className="muted">이 대화에서 dot 에 보낸 일이 없습니다.</p>}
+      <p className="muted">{t("conversation.dotOneByOne", { name })}</p>
+      {more && <button type="button" className="subtle-button" data-testid="dot-jobs-older" onClick={loadOlder}>{t("conversation.dotOlder")}</button>}
+      {jobs.length === 0 && <p className="muted">{t("conversation.dotNone")}</p>}
       <ol className="dot-jobs-list">
         {[...jobs].reverse().map((job) => <DotJob key={job.id} job={job} name={name} actions={actions} onQuote={onQuote} />)}
       </ol>

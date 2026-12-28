@@ -1,4 +1,5 @@
 // 대화의 질문 목록과, 지금 읽는 답의 질문이다 (plan 59). 화면은 `QuestionBar.tsx` 이다.
+import { t } from "../../shared/i18n";
 import { heartbeatRequest } from "./heartbeat";
 import type { TurnView } from "./transcript";
 import { userText } from "./turnBlocks";
@@ -18,7 +19,7 @@ export function questionsOf(turns: readonly TurnView[]): Question[] {
     const asked = turn.items.flatMap((item) => item.type === "userMessage" ? [userText(item)] : []);
     if (!scheduled && asked.length === 0) return [];
     const text = (asked.join("\n") || scheduled || "").split("\n").find((line) => line.trim())?.trim();
-    return [{ index, text: text ?? "글 없이 보낸 첨부", askedAt: turn.startedAt }];
+    return [{ index, text: text ?? t("conversation.onlyAttachments"), askedAt: turn.startedAt }];
   });
 }
 

@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { setDraft, setFileList, useUiStore } from "../session/uiStore";
 import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
@@ -14,7 +15,7 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   const files = (state.fileLists[scope] ?? []).filter(file => file.included);
   function assertScope() {
     const live = currentFileTarget();
-    if (!live || targetKey(live) !== scope) throw new AttachmentError("다른 대화로 옮겨서 보내지 않았습니다. 원래 대화에서 보내세요.");
+    if (!live || targetKey(live) !== scope) throw new AttachmentError(t("conversation.movedNotSent"));
   }
   function updateFiles(update: (current: readonly FileAttachment[]) => readonly FileAttachment[]) {
     const current = useUiStore.getState().fileLists[scope] ?? [];
@@ -24,21 +25,21 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
   async function preflight(reserved: boolean, signal?: AbortSignal) {
     assertScope();
     if (reserved && files.some(file => targetKey(file.origin) !== scope || file.staleReason)) {
-      throw new AttachmentError("바뀐 첨부는 예약할 수 없습니다. 줄을 다시 고르거나, 턴이 끝난 뒤에 보내세요.");
+      throw new AttachmentError(t("conversation.changedNotQueued"));
     }
     const reviewed = await reviewFiles(request, files, target);
     signal?.throwIfAborted();
     assertScope();
     const live = useUiStore.getState();
     if (!files.every(file => live.fileLists[scope]?.includes(file))) {
-      throw new AttachmentError("그 사이에 첨부가 바뀌어 보내지 않았습니다. 다시 확인하세요.");
+      throw new AttachmentError(t("conversation.attachmentsChanged"));
     }
     if (reviewed.some((file, i) => file !== files[i])) {
       updateFiles(current => current.map(file => reviewed[files.indexOf(file)] ?? file));
-      throw new AttachmentError("고른 뒤에 바뀐 것이 있어 보내지 않았습니다. 첨부 카드를 확인하세요.");
+      throw new AttachmentError(t("conversation.somethingChanged"));
     }
     if (reviewed.some(file => file.staleReason && (reserved || !file.useOriginal))) {
-      throw new AttachmentError("바뀐 첨부가 있습니다. 카드에서 고를 때의 코드로 보낼지 정하거나, 줄을 다시 고르세요.");
+      throw new AttachmentError(t("conversation.chooseOldOrAgain"));
     }
   }
   function assertUnchangedDraft() {
@@ -46,7 +47,7 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
     const included = (live.fileLists[scope] ?? []).filter(file => file.included);
     if ((live.draftRevisions[scope] ?? 0) !== draftRevision || included.length !== files.length ||
       included.some((file, index) => files[index] !== file)) {
-      throw new AttachmentError("초안이 바뀌었습니다. 변경된 내용을 다시 검토하세요.");
+      throw new AttachmentError(t("conversation.draftChanged"));
     }
   }
   function prepareSubmission(viewing: ViewingLocation | null = null) {
@@ -55,7 +56,7 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
       wire: fileMessage(text, files, viewing),
       beforeSend(id: number) { assertScope(); receipt = recordAttachmentRequest({ scope, files, draftRevision }, id); },
       accepted(turnId: string) {
-        if (!receipt) throw new AttachmentError("첨부 접수 요청을 확인할 수 없습니다.");
+        if (!receipt) throw new AttachmentError(t("conversation.receiptUnknown"));
         receipt.accepted(turnId);
         updateFiles(current => current.filter(file => !files.includes(file)));
         const live = useUiStore.getState();

@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useState } from "react";
 
 import type { GitPicture, GitPictures } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { measurePicture, Picture, type PictureSize } from "../design/Picture";
 
 /** 앞뒤를 읽어 보일 수 있는 그림이다. SVG 는 글로 비교한다. */
 export const isPicturePath = (path: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(path);
 
-const UNREADABLE = "그림을 읽지 못했습니다. 20 MB 를 넘거나 LFS 로 둔 파일일 수 있습니다.";
+const UNREADABLE = t("conversation.pictureUnreadable");
 
 type Side = { url: string; size: PictureSize } | Extract<GitPicture, { missing: string }>;
 
@@ -28,14 +29,14 @@ export function ChangedPictures({ path, read, children }: {
       .then((next) => { if (live) setSides(next); }, () => { if (live) setSides("failed"); });
     return () => { live = false; };
   }, []);
-  if (sides === null) return <p className="muted diff-hint">그림을 읽는 중…</p>;
+  if (sides === null) return <p className="muted diff-hint">{t("conversation.readingPicture")}</p>;
   if (sides === "failed") return <>{children}</>;
   const { before, after } = sides, name = path.slice(path.lastIndexOf("/") + 1);
   const absent = (side: Side) => "missing" in side && side.missing === "absent";
   if ("missing" in before && "missing" in after) return absent(before) && absent(after) ? <>{children}</> : <p className="muted diff-hint">{UNREADABLE}</p>;
   const shown = [
-    { side: before, label: absent(after) ? "지운 그림" : "앞" },
-    { side: after, label: absent(before) ? "새 그림" : "뒤" },
+    { side: before, label: absent(after) ? t("conversation.pictureRemoved") : t("conversation.pictureBefore") },
+    { side: after, label: absent(before) ? t("conversation.pictureNew") : t("conversation.pictureAfter") },
   ].filter(({ side }) => !absent(side));
   return <div className="changed-pictures" data-picture-group data-testid="changed-pictures">
     {shown.map(({ side, label }) => <figure key={label}>

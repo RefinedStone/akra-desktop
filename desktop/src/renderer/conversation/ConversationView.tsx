@@ -6,6 +6,7 @@ import { createContext, memo, type ReactNode, useCallback, useContext, useEffect
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
+import { t } from "../../shared/i18n";
 import type { TurnPlanStep } from "../../shared/protocol/generated/v2/TurnPlanStep";
 import type { Turn as ProtocolTurn } from "../../shared/protocol/generated/v2/Turn";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
@@ -61,9 +62,9 @@ const QUESTION_MARGIN_PX = 16;
 const TOP_LINE_PX = 24;
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", search: "search", edit: "pencil", command: "terminal", tool: "bolt", web: "globe", image: "eye", wait: "clock", agent: "stack" };
-const STEP_VERB: Record<StepKind, string> = { read: "읽음", search: "검색", edit: "수정", command: "실행", tool: "도구", web: "웹 검색", image: "그림", wait: "기다림", agent: "하위 작업" };
+const STEP_VERB: Record<StepKind, string> = { read: t("common.read"), search: t("conversation.verbSearch"), edit: t("conversation.edit"), command: t("conversation.verbRun"), tool: t("conversation.verbTool"), web: t("conversation.verbWeb"), image: t("conversation.picture"), wait: t("conversation.verbWait"), agent: t("conversation.verbAgent") };
 
-const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: "명령", edit: "파일 변경", tool: "도구" };
+const REQUEST_VERB: Partial<Record<StepKind, string>> = { command: t("conversation.verbCommand"), edit: t("conversation.verbFiles"), tool: t("conversation.verbTool") };
 
 /** 모델이 본 그림이다. 읽지 못하면 아래의 경로만 남는다. */
 function ViewedImage({ path }: { path: string }) {
@@ -111,7 +112,7 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
         pre.closest(".conversation")!.scrollTop += above;
       });
       measured.observe(pre);
-    }}>{whole ? "접기" : `모두 보기 · ${lines > 1 ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>}
+    }}>{whole ? t("common.collapse") : t("conversation.showAll", { size: lines > 1 ? t("conversation.lineCount", { count: lines }) : t("conversation.characterCount", { count: text.length }) })}</button>}
   </>;
 }
 
@@ -144,17 +145,17 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
     load();
     return () => { latest.current += 1; };
   }, [load]);
-  if (!shown) return <p className="step-note" role="status">하위 작업의 답을 읽는 중…</p>;
-  const again = <button type="button" className="ghost step-more" onClick={load} data-testid="agent-answer-again">다시 읽기</button>;
-  if ("failed" in shown) return <><p className="step-error">하위 작업의 답을 읽지 못했습니다: {shown.failed}</p>{again}</>;
+  if (!shown) return <p className="step-note" role="status">{t("conversation.readingAgent")}</p>;
+  const again = <button type="button" className="ghost step-more" onClick={load} data-testid="agent-answer-again">{t("conversation.readAgain")}</button>;
+  if ("failed" in shown) return <><p className="step-error">{t("conversation.agentUnreadable", { reason: shown.failed })}</p>{again}</>;
   const { turn } = shown;
   const text = turn ? answerText(turn.items) : "";
   const running = turn?.status === "inProgress";
   return <>
     {/* 같은 하위 작업의 줄이 여러 개이면 앞의 줄도 가장 새 글을 보인다. 그때의 답으로 읽지 않게 말한다. */}
-    {(running || text) && <p className="step-note">{running ? `아직 일하는 중입니다.${text && " 지금까지의 마지막 글입니다."}` : "이 하위 작업이 가장 나중에 쓴 글입니다."}</p>}
+    {(running || text) && <p className="step-note">{running ? (text ? t("conversation.agentWorkingText") : t("conversation.agentWorking")) : t("conversation.agentLatest")}</p>}
     {turn?.error && <p className="step-error">{turn.error.message}</p>}
-    {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">하위 작업이 답을 남기지 않았습니다.</p>}
+    {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">{t("conversation.agentNoAnswer")}</p>}
     {running && again}
   </>;
 }
@@ -198,13 +199,13 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <Icon name={STEP_ICON[kind]} size={13} />
         <span className="step-verb">{unverified ? REQUEST_VERB[kind] ?? STEP_VERB[kind] : STEP_VERB[kind]}</span>
         <code>{line}</code>
-        {status === "running" && <span className="spinner" role="img" aria-label="실행 중" />}
+        {status === "running" && <span className="spinner" role="img" aria-label={t("common.runningNow")} />}
         {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
-        {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? "거부" : "실패"}</span>}
-        {status === "interrupted" && <span className="badge badge-warn">중단</span>}
-        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? "실행 미확인" : "확인 못 함"}</span>}
+        {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? t("conversation.declined") : t("common.failed")}</span>}
+        {status === "interrupted" && <span className="badge badge-warn">{t("conversation.interrupted")}</span>}
+        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? t("conversation.runUnconfirmed") : t("conversation.notConfirmed")}</span>}
         {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
-        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title="Tunnel 기록입니다. 검증되지 않았습니다.">참고: {advisory.label}</span>}
+        {advisory && <span className="badge badge-warn" data-testid="step-advisory" title={t("conversation.tunnelUnverified")}>{t("conversation.reference", { label: advisory.label })}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}
         {hasDetail && <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />}
       </button>
@@ -213,8 +214,8 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
       {expanded && step.type === "imageView" && <ViewedImage path={step.path} />}
       {expanded && step.type === "subAgentActivity" && readAgent && <AgentAnswer threadId={step.agentThreadId} read={readAgent} />}
       {expanded && code && <StepText text={code} testId="step-code" />}
-      {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt="도구가 돌려준 그림" testId="step-picture" />)}</div>}
-      {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={["이때의 페이지", browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
+      {expanded && pictures.length > 0 && <div className="step-image">{pictures.map((url, index) => <Picture key={index} url={url} alt={t("conversation.toolPicture")} testId="step-picture" />)}</div>}
+      {expanded && browserPage && <div className="step-image"><Picture url={browserPage.picture} alt={[t("conversation.pageThen"), browserPage.url].filter(Boolean).join(" · ")} testId="step-browser-page" /></div>}
       {expanded && detail.command && <StepText text={detail.command} command />}
       {expanded && detail.request && <StepText text={detail.request} className="step-request" testId="step-request" />}
       {expanded && detail.output && <StepText text={detail.output} atEnd={detail.command !== undefined && (status === "failed" || status === "running")} />}
@@ -226,7 +227,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <>
           <button type="button" className="ghost step-arguments-toggle" aria-expanded={requestArgumentsVisible}
             onClick={() => setRevealedRequest(requestArgumentsVisible ? null : step)}>
-            {requestArgumentsVisible ? "요청 인자 숨기기" : "요청 인자 보기"}
+            {requestArgumentsVisible ? t("conversation.hideArguments") : t("conversation.showArguments")}
           </button>
           {requestArgumentsVisible && <pre className="step-output" data-testid="step-request-arguments">
             {JSON.stringify(step.arguments, null, 2)}
@@ -237,7 +238,7 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         <>
           <DiffFileList files={step.changes.map(diffFileFromChange)} defaultOpen oneLine />
           {reviewable && <button type="button" className="ghost step-review" onClick={() => openReview()}>
-            변경 검토 열기
+            {t("conversation.openReview")}
           </button>}
         </>
       )}
@@ -273,7 +274,7 @@ function Activity({ steps, turnStatus, current }: { steps: StepItem[]; turnStatu
         }} aria-expanded={all}>
           <Icon name={all ? "chevronDown" : "chevronRight"} size={12} />
           <span>{activitySummary(steps)}</span>
-          {failed > 0 && <span className="badge badge-bad">실패 {failed}</span>}
+          {failed > 0 && <span className="badge badge-bad">{t("conversation.failedCount", { count: failed })}</span>}
         </button>
       </SeenPictures>
       {shown.length > 0 && (
@@ -332,8 +333,8 @@ function sameBlock(previous: BlockProps, next: BlockProps): boolean {
 /** 메시지 하나를 복사하는 단추이다 (plan 26 R2). 메시지에 마우스를 올리면 보인다. */
 function MessageCopy({ text }: { text: string }) {
   return (
-    <button type="button" className="ghost message-copy" onClick={() => copyText(text, "메시지를 복사했습니다")}>
-      복사
+    <button type="button" className="ghost message-copy" onClick={() => copyText(text, t("conversation.messageCopied"))}>
+      {t("common.copy")}
     </button>
   );
 }
@@ -350,7 +351,7 @@ function MessageTools({ block }: { block: Extract<TurnBlock, { type: "user" }> }
   return text && (
     <div className="message-tools">
       {question?.messageId === block.id && <button type="button" className="ghost message-edit" data-testid="message-edit" onClick={question.edit}
-        title="이 질문 앞까지의 대화로 새 갈래를 만들고, 질문을 입력창에 넣습니다. 보내지는 않습니다.">고쳐서 갈래</button>}
+        title={t("conversation.editAndForkHint")}>{t("conversation.editAndFork")}</button>}
       <MessageCopy text={text} />
     </div>
   );
@@ -361,7 +362,7 @@ const LONG_THOUGHT = 300;
 /** 모델이 한 생각의 요약이다. 대부분 한 줄이라서 바로 보인다. 긴 생각은 앞부분만 보이고, 누르면 모두 보인다. */
 function Thought({ text }: { text: string }) {
   const line = text.replaceAll("\n", " · ");
-  const shown = (words: string) => <><Icon name="sparkle" size={13} /><span><span className="visually-hidden">생각: </span>{words}</span></>;
+  const shown = (words: string) => <><Icon name="sparkle" size={13} /><span><span className="visually-hidden">{t("conversation.thinking")} </span>{words}</span></>;
   if (line.length <= LONG_THOUGHT) return <p className="thought" data-testid="item-thought">{shown(line)}</p>;
   return (
     <details className="reasoning" data-testid="item-thought">
@@ -387,7 +388,7 @@ function SentText({ text, maxLines = LONG_LINES, maxCharacters = LONG_CHARACTERS
         const message = event.currentTarget.parentElement!;
         flushSync(() => setOpen(!open));
         if (open) message.scrollIntoView({ block: "nearest" });
-      }}>{open ? "접기" : `모두 보기 · ${lines > maxLines ? `${lines.toLocaleString()}줄` : `${text.length.toLocaleString()}자`}`}</button>
+      }}>{open ? t("common.collapse") : t("conversation.showAll", { size: lines > maxLines ? t("conversation.lineCount", { count: lines }) : t("conversation.characterCount", { count: text.length }) })}</button>
     </>
   );
 }
@@ -399,14 +400,14 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
         <div className="user-message" data-testid="item-user">
           {block.attachments.some((attachment) => !("pasted" in attachment)) && <div className="sent-attachments">
             {block.attachments.map((attachment, index) => "pasted" in attachment ? null : "image" in attachment
-              ? <Picture key={index} url={attachment.image} alt="보낸 이미지" testId="sent-image" />
+              ? <Picture key={index} url={attachment.image} alt={t("conversation.sentImage")} testId="sent-image" />
               : <span key={index} className={attachment.note ? "sent-attachment noted" : "sent-attachment"}>
                 <span className="chip" title={attachment.detail}>{attachment.label}</span>{" "}
                 {attachment.note && <span className="sent-note">{attachment.note}</span>}
               </span>)}
           </div>}
           {block.attachments.map((attachment, index) => "pasted" in attachment && (
-            <blockquote key={index} className="sent-paste" aria-label="붙여넣은 글" data-testid="sent-paste">
+            <blockquote key={index} className="sent-paste" aria-label={t("conversation.pastedText")} data-testid="sent-paste">
               <SentText text={attachment.pasted} maxLines={6} maxCharacters={400} />
             </blockquote>
           ))}
@@ -420,7 +421,7 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
           <Markdown text={block.text} />
           <MessageCopy text={block.text} />
           {block.approvals?.map((note) => (
-            <div key={note} className="chatgpt-approval-note" data-testid="chatgpt-approval-note">ChatGPT 도구 승인 카드: {note}</div>
+            <div key={note} className="chatgpt-approval-note" data-testid="chatgpt-approval-note">{t("conversation.chatgptApproval", { note })}</div>
           ))}
         </div>
       );
@@ -432,12 +433,12 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
       return <AgentAskCard item={block.item} />;
     case "asked":
       return (
-        <section className="agent-ask settled" role="group" aria-label="Claude 가 물음" data-testid="claude-asked">
-          <header className="agent-ask-head">Claude 가 물음 {stepStatus(block.item, turnStatus) === "failed" && <span className="badge badge-bad">실패</span>}</header>
+        <section className="agent-ask settled" role="group" aria-label={t("conversation.claudeAsks")} data-testid="claude-asked">
+          <header className="agent-ask-head">{t("conversation.claudeAsks")} {stepStatus(block.item, turnStatus) === "failed" && <span className="badge badge-bad">{t("common.failed")}</span>}</header>
           {block.questions.map(({ question, answer }) => (
             <div key={question}>
               <p className="agent-ask-message">{question}</p>
-              {answer === null ? !block.unread && <p className="muted agent-ask-message">답이 없습니다.</p> : <p className="agent-ask-message"><span className="muted">답</span> <strong>{answer}</strong></p>}
+              {answer === null ? !block.unread && <p className="muted agent-ask-message">{t("conversation.noAnswer")}</p> : <p className="agent-ask-message"><span className="muted">{t("conversation.answer")}</span> <strong>{answer}</strong></p>}
             </div>
           ))}
           {block.unread && <p className="muted agent-ask-message">{block.unread}</p>}
@@ -480,7 +481,7 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
         <SeenPictures steps={steps}>
           <button type="button" className="activity-summary" aria-expanded={open} disabled={found} onClick={() => { forgetOpened(); setChosen({ detailed, open: !open }); }} data-testid="turn-work">
             <Icon name={open ? "chevronDown" : "chevronRight"} size={12} />
-            <span>{["작업 과정", activitySummary(steps), failed > 0 && `실패 ${failed}`].filter(Boolean).join(" · ")}</span>
+            <span>{[t("conversation.steps"), activitySummary(steps), failed > 0 && t("conversation.failedCount", { count: failed })].filter(Boolean).join(" · ")}</span>
           </button>
         </SeenPictures>
       )}
@@ -499,13 +500,13 @@ function useElapsed(startedAtSeconds: number | null): string | null {
 }
 
 function workingLabel(turn: TurnView, waiting: "approval" | "question" | undefined): string {
-  if (waiting === "approval") return "승인을 기다리는 중";
-  if (waiting === "question") return "답을 기다리는 중";
-  if (turn.retrying) return "서버에 다시 연결하는 중";
+  if (waiting === "approval") return t("conversation.waitsApproval");
+  if (waiting === "question") return t("conversation.waitsAnswer");
+  if (turn.retrying) return t("conversation.reconnecting");
   const last = turn.items.at(-1);
-  if (last?.type === "commandExecution" && last.status === "inProgress") return "명령을 실행하는 중";
-  if (last?.type === "agentMessage") return "답을 쓰는 중";
-  return "생각하는 중";
+  if (last?.type === "commandExecution" && last.status === "inProgress") return t("conversation.runsCommand");
+  if (last?.type === "agentMessage") return t("conversation.writesAnswer");
+  return t("conversation.thinks");
 }
 
 function Working({ turn }: { turn: TurnView }) {
@@ -527,7 +528,7 @@ function Working({ turn }: { turn: TurnView }) {
 }
 
 function copyAnswer(turn: TurnView): void {
-  copyText(answerText(turn.items), "답을 복사했습니다");
+  copyText(answerText(turn.items), t("conversation.answerCopied"));
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
@@ -552,15 +553,15 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
   };
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
-      <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
+      <p>{turn.status === "failed" ? t("conversation.turnFailed") : t("conversation.turnStopped")}{problem && ` ${problem}`}</p>
       {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
       {/* 여기서는 다시 보내도 실행되지 않는다. */}
       {last && onDraft && onTerminal && turn.errorInfo === "sandboxError" ? <div className="turn-ending-actions">
-        <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title="쓴 글을 입력창에 되돌리고, 앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 설정을 따릅니다." onClick={() => void move()}>터미널에서 이어 가기</button>
+        <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title={t("conversation.toTerminalHint")} onClick={() => void move()}>{t("app.claudeContinue")}</button>
       </div> : last && onDraft && <div className="turn-ending-actions">
         {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
-        {!chatgpt?.unsent && <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>}
-        {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
+        {!chatgpt?.unsent && <button type="button" className="button" title={t("conversation.continueHint")} onClick={() => onDraft(CONTINUE_PROMPT)}>{t("conversation.continue")}</button>}
+        {(input || images.length > 0) && <button type="button" className="button" title={t("conversation.reuseHint")} onClick={() => onDraft(input, images)}>{t("conversation.reuse")}</button>}
       </div>}
     </div>
   );
@@ -577,11 +578,11 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
     return (
       <div key={item.id} className="steer-waiting" data-testid="steer-waiting">
         {turnBlocks([item]).map((block) => <Block key={block.id} block={block} turnStatus={turn.status} />)}
-        {!running && <p>모델이 읽기 전에 턴이 끝났습니다.</p>}
-        {running && index === steers.length - 1 && <p>보냈습니다. 모델이 다음 단계에서 읽습니다.</p>}
+        {!running && <p>{t("conversation.steerUnread")}</p>}
+        {running && index === steers.length - 1 && <p>{t("conversation.steerSent")}</p>}
         {!running && onDraft && (input || images.length > 0) && (
-          <button type="button" className="button" title="입력창에 글과 이미지를 넣습니다. 보내지는 않습니다. 파일은 다시 붙이세요."
-            onClick={() => { if (onDraft(input, images)) remove(item.id); }}>입력 다시 쓰기</button>
+          <button type="button" className="button" title={t("conversation.steerReuseHint")}
+            onClick={() => { if (onDraft(input, images)) remove(item.id); }}>{t("conversation.reuse")}</button>
         )}
       </div>
     );
@@ -611,7 +612,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
         <div className="plan-card">
           <header>
             <Icon name="check" size={13} />
-            계획 · {turn.plan.filter((step) => step.status === "completed").length}/{turn.plan.length}
+            {t("conversation.planHead", { done: turn.plan.filter((step) => step.status === "completed").length, total: turn.plan.length })}
           </header>
           <PlanList steps={turn.plan} />
         </div>
@@ -625,7 +626,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
           <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
-            복사
+            {t("common.copy")}
           </button>
           <AnswerMemory items={turn.items} />
         </footer>
@@ -698,9 +699,9 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   };
   return (
     <div role="alert" className="column empty open-error" data-testid="thread-open-error">
-      <strong>이 대화를 열지 못했습니다.</strong>
+      <strong>{t("conversation.openFailed")}</strong>
       <p className="muted">{reason}</p>
-      <button type="button" className="button" onClick={reopen} disabled={reopening} data-testid="thread-reopen">{reopening ? "여는 중…" : "다시 시도"}</button>
+      <button type="button" className="button" onClick={reopen} disabled={reopening} data-testid="thread-reopen">{reopening ? t("conversation.openingNow") : t("common.retry")}</button>
     </div>
   );
 }
@@ -708,7 +709,7 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
 export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onTerminal, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
-    return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
+    return <p className="muted empty">{t("conversation.chooseThread")}</p>;
   }
   return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
@@ -1151,7 +1152,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     return <OpenError reason={transcriptError} onReopen={onReopen} />;
   }
   if (!transcript) {
-    return <div className="empty"><p className="muted column">불러오는 중…</p></div>;
+    return <div className="empty"><p className="muted column">{t("conversation.loadingMore")}</p></div>;
   }
 
   const goToQuestion = (turnId: string) => {
@@ -1185,16 +1186,16 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     <Slot name="conversation-top" />
     {transcript.summaryOnly && (
       <div className="banner" data-testid="summary-only">
-        <span>기록을 읽다가 접속이 끊겨서, 턴마다 부탁과 답만 읽었습니다. 기록이 너무 큰 대화일 수 있습니다.</span>
-        <button type="button" className="button" title="기록이 너무 크면 다시 끊겼다가 이 화면으로 돌아옵니다." disabled={readingWhole}
+        <span>{t("conversation.onlyAnswers")}</span>
+        <button type="button" className="button" title={t("conversation.readAllHint")} disabled={readingWhole}
           onClick={() => { setReadingWhole(true); void onReadWhole().finally(() => setReadingWhole(false)); }}>
-          {readingWhole ? "읽는 중…" : "모두 읽기"}
+          {readingWhole ? t("common.loading") : t("conversation.readAll")}
         </button>
       </div>
     )}
     <Slot name="question-nav">
       <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} older={transcript.olderTurnsCursor ? {
-        label: loadingOlder ? "불러오는 중…" : olderError ? "이전 질문을 읽지 못함 · 다시 시도" : "이전 질문 더 보기", load: () => void loadOlder(),
+        label: loadingOlder ? t("conversation.loadingMore") : olderError ? t("conversation.olderFailed") : t("conversation.olderQuestions"), load: () => void loadOlder(),
       } : null} />
     </Slot>
     <div className="conversation-wrap">
@@ -1204,7 +1205,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             autoFocus
             data-find-input
             value={query}
-            placeholder="대화에서 찾기"
+            placeholder={t("conversation.findPlaceholder")}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -1216,35 +1217,35 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             }}
             data-testid="find-input"
           />
-          <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? `이 턴에 ${hits}개가 있습니다` : undefined}>
-            {matches.length > 0 ? `턴 ${matchAt + 1}/${matches.length}${hits > 1 ? ` · ${hitAt + 1}/${hits}` : ""}` : unreadOlder ? `최근 ${turns.length}턴에 없음` : query.trim() ? (work.length > 0 ? "답에 없음" : "없음") : ""}
+          <span className="find-count" data-testid="find-count" title={matches.length > 0 && hits > 1 ? t("conversation.hitsInTurn", { count: hits }) : undefined}>
+            {matches.length > 0 ? t("conversation.findPlace", { at: matchAt + 1, total: matches.length, more: hits > 1 ? ` · ${hitAt + 1}/${hits}` : "" }) : unreadOlder ? t("conversation.notInRecent", { count: turns.length }) : query.trim() ? (work.length > 0 ? t("conversation.notInAnswers") : t("conversation.none")) : ""}
           </span>
           {(work.length > 0 || (findInWork && query.trim())) && (
-            <button type="button" className="ghost" aria-pressed={findInWork} title="명령, 바꾼 파일, 도구 이름에서도 찾습니다. 출력에서는 찾지 않습니다." data-testid="find-work"
+            <button type="button" className="ghost" aria-pressed={findInWork} title={t("conversation.findWorkHint")} data-testid="find-work"
               onClick={(event) => {
                 event.currentTarget.parentElement?.querySelector("input")?.focus();
                 setFindInWork(!findInWork);
               }}>
-              작업 과정 {work.length}턴
+              {t("conversation.stepTurns", { count: work.length })}
             </button>
           )}
           {unreadOlder && (
-            <button type="button" className="ghost" title={olderError ?? "아직 읽지 않은 이전 턴을 읽으며 찾습니다"} disabled={findingOlder} data-testid="find-older"
+            <button type="button" className="ghost" title={olderError ?? t("conversation.findOlderHint")} disabled={findingOlder} data-testid="find-older"
               onClick={(event) => {
                 // 다 읽으면 이 단추가 사라지므로 포커스를 입력에 둔다.
                 event.currentTarget.parentElement?.querySelector("input")?.focus();
                 void findInOlder();
               }}>
-              {findingOlder ? "이전 턴에서 찾는 중…" : olderError ? "읽지 못함 · 다시 시도" : "이전 턴에서 찾기"}
+              {findingOlder ? t("conversation.findingOlder") : olderError ? t("conversation.findFailed") : t("conversation.findOlder")}
             </button>
           )}
-          <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => goToHit(-1)} disabled={matches.length === 0}>
-            이전
+          <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => goToHit(-1)} disabled={matches.length === 0}>
+            {t("conversation.previous")}
           </button>
-          <button type="button" className="ghost" title="다음 (⏎)" onClick={() => goToHit(1)} disabled={matches.length === 0}>
-            다음
+          <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => goToHit(1)} disabled={matches.length === 0}>
+            {t("conversation.next")}
           </button>
-          <button type="button" className="icon-button" title="닫기 (esc)" onClick={() => useUiStore.setState({ findOpen: false })}>
+          <button type="button" className="icon-button" title={t("conversation.closeKey")} onClick={() => useUiStore.setState({ findOpen: false })}>
             <Icon name="close" />
           </button>
         </div>
@@ -1290,13 +1291,13 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             <div className="load-older">
               {transcript.olderTurnsCursor ? (
                 <button type="button" className="button" onClick={() => void loadOlder()} disabled={loadingOlder} data-testid="load-older">
-                  {loadingOlder ? "불러오는 중…" : "이전 턴 더 보기"}
+                  {loadingOlder ? t("conversation.loadingMore") : t("conversation.olderTurns")}
                 </button>
-              ) : <span className="muted">대화의 처음입니다.</span>}
+              ) : <span className="muted">{t("conversation.start")}</span>}
               {olderError && <span className="error">{olderError}</span>}
             </div>
           )}
-          {turns.length === 0 && <p className="muted">아직 메시지가 없습니다.</p>}
+          {turns.length === 0 && <p className="muted">{t("conversation.empty")}</p>}
           <FindNeedleContext.Provider value={findOpen ? findNeedle(query) : ""}>
           <FindWorkContext.Provider value={findOpen && findInWork ? findNeedle(query) : ""}>
           <FollowBottomContext.Provider value={followBottom}>
@@ -1309,7 +1310,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               const turn = turns[row.index];
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
-                  {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
+                  {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>{t("conversation.newContent")}</span></div>}
                   <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
                 </div>
               ) : null;
@@ -1329,7 +1330,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         <button
           type="button"
           className="jump-bottom"
-          title="맨 아래로"
+          title={t("common.toBottom")}
           onClick={() => {
             followBottom.current = true;
             setAtBottom(true);

@@ -2,9 +2,11 @@
 // 응답은 그 요청의 응답 형식으로 만들어 `onRespond` 로 보낸다.
 import { type FormEvent, useEffect, useId, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSystemPath";
 import type { RequestPermissionProfile } from "../../shared/protocol/generated/v2/RequestPermissionProfile";
 import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generated/v2/ToolRequestUserInputQuestion";
+import { T } from "../design/T";
 import { type ElicitationField, type ElicitationRequest, elicitationResponse, keptAnswers, userInputResponse } from "./approvals";
 import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
 import { isSendKey } from "./composerKeys";
@@ -18,21 +20,21 @@ function permissionPath(path: FileSystemPath): string {
   return scope + ("subpath" in special && special.subpath !== null ? " / " + special.subpath : "");
 }
 
-const ACCESS_LABEL = { read: "읽기", write: "쓰기", deny: "거부" } as const;
+const ACCESS_LABEL = { read: t("conversation.accessRead"), write: t("conversation.accessWrite"), deny: t("common.deny") } as const;
 
 export function PermissionsDetail({ permissions }: { permissions: RequestPermissionProfile }) {
   const read = permissions.fileSystem?.read ?? [];
   const write = permissions.fileSystem?.write ?? [];
   return (
     <ul className="approval-permissions" data-testid="approval-permissions">
-      {permissions.network?.enabled && <li>네트워크 사용</li>}
-      {read.map((path) => <li key={`r:${path}`}>읽기: <code>{path}</code></li>)}
-      {write.map((path) => <li key={`w:${path}`}>쓰기: <code>{path}</code></li>)}
+      {permissions.network?.enabled && <li>{t("conversation.useNetwork")}</li>}
+      {read.map((path) => <li key={`r:${path}`}><T k="conversation.readPath" values={{ path: <code>{path}</code> }} /></li>)}
+      {write.map((path) => <li key={`w:${path}`}><T k="conversation.writePath" values={{ path: <code>{path}</code> }} /></li>)}
       {permissions.fileSystem?.entries?.map((entry, index) => (
         <li key={index} data-testid="permission-entry">{ACCESS_LABEL[entry.access]} ({entry.access}): <code>{permissionPath(entry.path)}</code></li>
       ))}
       {permissions.fileSystem?.globScanMaxDepth !== undefined && (
-        <li>glob 검색 최대 깊이: {permissions.fileSystem.globScanMaxDepth}</li>
+        <li>{t("conversation.globDepth", { depth: permissions.fileSystem.globScanMaxDepth })}</li>
       )}
     </ul>
   );
@@ -73,7 +75,7 @@ function QuestionInput({ question, value, onChange }: {
       {question.isOther && options.length > 0 && (
         <label className="approval-option">
           <input type="radio" name={question.id} value={OTHER} checked={other} onChange={() => { setOther(true); onChange(""); }} />
-          <span>직접 입력</span>
+          <span>{t("conversation.typeOwn")}</span>
         </label>
       )}
       {(options.length === 0 || other) && (question.isSecret
@@ -107,9 +109,9 @@ export function UserInputForm({ requestKey, questions, onRespond }: {
           onChange={(value) => setAnswers((current) => ({ ...current, [question.id]: value }))} />
       ))}
       <div className="approval-buttons">
-        <button type="submit" className="button primary" disabled={left === questions.length} data-testid="user-input-submit">답 보내기</button>
-        <button type="button" className="button" onClick={() => respond({})} data-testid="user-input-skip">답하지 않기</button>
-        {left > 0 && left < questions.length && <span className="muted">질문 {left}개는 답 없이 보냅니다.</span>}
+        <button type="submit" className="button primary" disabled={left === questions.length} data-testid="user-input-submit">{t("conversation.sendAnswer")}</button>
+        <button type="button" className="button" onClick={() => respond({})} data-testid="user-input-skip">{t("conversation.skipAnswer")}</button>
+        {left > 0 && left < questions.length && <span className="muted">{t("conversation.sentWithoutAnswer", { count: left })}</span>}
       </div>
     </form>
   );
@@ -124,8 +126,8 @@ function FieldInput({ field, value, onChange }: { field: ElicitationField; value
     return (
       <select value={selected < 0 ? "" : String(selected)} aria-required={field.required}
         onChange={(event) => onChange(event.target.value === "" ? undefined : field.options[Number(event.target.value)]!.value)}>
-        <option value="">선택</option>
-        {field.options.map((option, index) => <option key={option.value} value={String(index)}>{option.label || "(빈 문자열)"}</option>)}
+        <option value="">{t("conversation.choose")}</option>
+        {field.options.map((option, index) => <option key={option.value} value={String(index)}>{option.label || t("conversation.emptyText")}</option>)}
       </select>
     );
   }
@@ -137,7 +139,7 @@ function FieldInput({ field, value, onChange }: { field: ElicitationField; value
           <label key={option.value}>
             <input type="checkbox" checked={selected.includes(option.value)}
               onChange={(event) => onChange(event.target.checked ? [...selected, option.value] : selected.filter((item) => item !== option.value))} />
-            {option.label || "(빈 문자열)"}
+            {option.label || t("conversation.emptyText")}
           </label>
         ))}
       </span>
@@ -154,12 +156,12 @@ function FieldInput({ field, value, onChange }: { field: ElicitationField; value
 
 function fieldHint(field: ElicitationField): string {
   return [
-    field.minimum !== undefined ? "최소 " + field.minimum : null,
-    field.maximum !== undefined ? "최대 " + field.maximum : null,
-    field.minLength !== undefined ? "최소 " + field.minLength + "자" : null,
-    field.maxLength !== undefined ? "최대 " + field.maxLength + "자" : null,
-    field.minItems !== undefined ? "최소 " + field.minItems + "개" : null,
-    field.maxItems !== undefined ? "최대 " + field.maxItems + "개" : null,
+    field.minimum !== undefined ? t("conversation.minimum", { value: field.minimum }) : null,
+    field.maximum !== undefined ? t("conversation.maximum", { value: field.maximum }) : null,
+    field.minLength !== undefined ? t("conversation.minimumCharacters", { count: field.minLength }) : null,
+    field.maxLength !== undefined ? t("conversation.maximumCharacters", { count: field.maxLength }) : null,
+    field.minItems !== undefined ? t("conversation.minimumItems", { count: field.minItems }) : null,
+    field.maxItems !== undefined ? t("conversation.maximumItems", { count: field.maxItems }) : null,
     field.format,
   ].filter(Boolean).join(" · ");
 }
@@ -204,23 +206,23 @@ export function ElicitationForm({ requestKey, request, onRespond: send }: { requ
   const canAccept = request.url !== null || fields !== null;
   return (
     <form className="approval-form" noValidate onSubmit={submit} data-testid="elicitation-form">
-      <p className="approval-server">MCP 서버 <code>{request.serverName}</code></p>
+      <p className="approval-server"><T k="conversation.mcpServer" values={{ name: <code>{request.serverName}</code> }} /></p>
       <p>{request.message}</p>
       {request.url && (
-        <p>이 주소를 브라우저에서 열어 진행한 뒤 완료를 누르세요: {/^https?:\/\//i.test(request.url)
+        <p><T k="conversation.openAddress" values={{ address: /^https?:\/\//i.test(request.url)
           ? <a className="approval-url" href={request.url} target="_blank" rel="noreferrer" data-testid="elicitation-url">{request.url}</a>
-          : <code className="approval-url" data-testid="elicitation-url">{request.url}</code>}</p>
+          : <code className="approval-url" data-testid="elicitation-url">{request.url}</code> }} /></p>
       )}
       {fields && <ElicitationFieldList fields={fields} values={values} onChange={(name, value) => {
         setValues((current) => ({ ...current, [name]: value }));
         setError(null);
       }} />}
       {error && <p role="alert" data-testid="elicitation-error">{error}</p>}
-      {!canAccept && <p data-testid="elicitation-unsupported">이 양식은 Akra Desktop 이 그릴 수 없습니다. 거절하거나 취소하세요.</p>}
+      {!canAccept && <p data-testid="elicitation-unsupported">{t("conversation.formUnsupported")}</p>}
       <div className="approval-buttons">
-        {canAccept && <button type="submit" className="button primary" data-testid="elicitation-accept">{request.url ? "완료" : "보내기"}</button>}
-        <button type="button" className="button" onClick={() => onRespond(elicitationResponse("decline"))} data-testid="elicitation-decline">거절</button>
-        <button type="button" className="button" onClick={() => onRespond(elicitationResponse("cancel"))} data-testid="elicitation-cancel">취소</button>
+        {canAccept && <button type="submit" className="button primary" data-testid="elicitation-accept">{request.url ? t("common.done") : t("common.send")}</button>}
+        <button type="button" className="button" onClick={() => onRespond(elicitationResponse("decline"))} data-testid="elicitation-decline">{t("conversation.decline")}</button>
+        <button type="button" className="button" onClick={() => onRespond(elicitationResponse("cancel"))} data-testid="elicitation-cancel">{t("common.cancel")}</button>
       </div>
     </form>
   );

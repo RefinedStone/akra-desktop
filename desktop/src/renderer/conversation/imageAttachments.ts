@@ -2,6 +2,8 @@
 // 보낸다. 첨부는 초안처럼 스레드마다 이 창의 메모리에 있다. 화면을 옮겨도 남고, 앱을 닫으면 없어진다.
 import { create } from "zustand";
 
+import { t } from "../../shared/i18n";
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_IMAGES = 4;
 
@@ -23,9 +25,9 @@ export const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image
 
 /** 첨부할 수 없는 이유이다. 첨부할 수 있으면 null 이다. */
 export function refuseAttachment(file: AttachmentFile, attachedCount: number): string | null {
-  if (!IMAGE_TYPES.includes(file.type)) return `PNG, JPEG, WebP, GIF 이미지만 첨부할 수 있습니다: ${file.name}`;
-  if (file.size > MAX_IMAGE_BYTES) return `이미지는 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 까지 첨부할 수 있습니다: ${file.name}`;
-  if (attachedCount >= MAX_IMAGES) return `이미지는 ${MAX_IMAGES}개까지 첨부할 수 있습니다.`;
+  if (!IMAGE_TYPES.includes(file.type)) return t("conversation.imageTypes", { name: file.name });
+  if (file.size > MAX_IMAGE_BYTES) return t("conversation.imageSize", { size: MAX_IMAGE_BYTES / 1024 / 1024, name: file.name });
+  if (attachedCount >= MAX_IMAGES) return t("conversation.imageLimit", { count: MAX_IMAGES });
   return null;
 }
 
@@ -46,7 +48,7 @@ export function changeImages(key: string, change: (current: readonly ImageAttach
 /** 전에 보낸 이미지를 앞에서부터 한도까지 `key` 의 초안에 다시 붙인다. 초안에 자리가 모자라면 하나도 붙이지 않고 false 이다. */
 export function reattachImages(key: string, urls: readonly string[]): boolean {
   const { images, reading } = useImageDrafts.getState();
-  const added = urls.slice(0, MAX_IMAGES).map((url) => ({ id: crypto.randomUUID(), name: "보냈던 이미지", url }));
+  const added = urls.slice(0, MAX_IMAGES).map((url) => ({ id: crypto.randomUUID(), name: t("conversation.imageSentBefore"), url }));
   if (added.length === 0) return true;
   if (added.length + (images[key]?.length ?? 0) + (reading[key] ?? 0) > MAX_IMAGES) return false;
   changeImages(key, (current) => [...current, ...added]);
@@ -94,8 +96,8 @@ export function attachImages(key: string, files: readonly File[], refuse: (why: 
 function readImage(file: File): Promise<ImageAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`이미지를 읽지 못했습니다: ${file.name}`));
-    reader.onload = () => resolve({ id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, name: file.name || "붙여넣은 이미지", url: String(reader.result) });
+    reader.onerror = () => reject(new Error(t("conversation.imageUnreadable", { name: file.name })));
+    reader.onload = () => resolve({ id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, name: file.name || t("conversation.imagePasted"), url: String(reader.result) });
     reader.readAsDataURL(file);
   });
 }

@@ -2,6 +2,7 @@ import { common } from "./common";
 import { agentUi } from "./agentUi";
 import { app } from "./app";
 import { commands } from "./commands";
+import { conversation } from "./conversation";
 import { design } from "./design";
 import { rpc } from "./rpc";
 import { savedViews } from "./savedViews";
@@ -10,4 +11,4 @@ import { shared } from "./shared";
 import { sidebar } from "./sidebar";
 import { views } from "./views";
 
-export const en = { ...common, ...agentUi, ...app, ...commands, ...design, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...views };
+export const en = { ...common, ...agentUi, ...app, ...commands, ...conversation, ...design, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...views };
