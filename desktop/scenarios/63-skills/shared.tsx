@@ -1,4 +1,4 @@
-// plan 63 의 시안 셋이 같이 쓰는 조각이다. 확인, 연결, 바꾸기, 되돌리기는 이 화면 안에서만 바뀐다. 상태는 제품의 규칙(`classifySkill`)이 정한다.
+// plan 63 의 시안이 쓰는 조각이다. 확인, 연결, 바꾸기, 되돌리기는 이 화면 안에서만 바뀐다. 상태는 제품의 규칙(`classifySkill`)이 정한다.
 import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 
 import { addToDraft } from "../../src/renderer/conversation/addToDraft";
@@ -26,7 +26,7 @@ export function groupSkills(rows: readonly SkillRow[]): Skill[] {
 }
 export const hasUpdate = (row: SkillRow) => row.state.status === "updateAvailable";
 export const unlinked = (row: SkillRow) => row.management === "copy" && row.entry === null;
-export const differs = (skill: Skill) => new Set(skill.installs.map((row) => row.localHash)).size > 1;
+const differs = (skill: Skill) => new Set(skill.installs.map((row) => row.localHash)).size > 1;
 
 export interface Skills {
   rows: SkillRow[];
@@ -39,7 +39,6 @@ export interface Skills {
   link(picked: readonly { name: string; match: "same" | "name" }[]): void;
   replace(row: SkillRow): void;
   undo(row: SkillRow): void;
-  copyTo(row: SkillRow): void;
 }
 
 export function useSkills(stage: string): Skills {
@@ -69,12 +68,6 @@ export function useSkills(stage: string): Skills {
       say(`${row.name} 을(를) 바꿨습니다. 열린 대화에 반영됐는지는 알 수 없습니다. 새 대화에서 쓰세요.`);
     },
     undo: (row) => { const old = before.current.get(row.key); if (old) { put(old); say(`${row.name} 을(를) 바꾸기 전으로 되돌렸습니다.`); } },
-    copyTo: (row) => {
-      const runtime = row.identity.runtime === "codex" ? "claude" as const : "codex" as const;
-      const identity = { ...row.identity, runtime, installPath: row.identity.installPath.replace(/\.(codex|agents|claude)\//, runtime === "claude" ? ".claude/" : row.identity.scope === "project" ? ".agents/" : ".codex/") };
-      setRows((all) => [...all.filter((each) => each.key !== `${runtime}:${row.identity.scope}:${row.name}`), rowOf({ ...row, identity, key: `${runtime}:${row.identity.scope}:${row.name}`, enabled: runtime === "codex" ? true : null, entry: null, hasSnapshot: false })]);
-      say(`${row.name} 을(를) ${RUNTIME[runtime]} 에도 넣었습니다.`);
-    },
   };
 }
 
@@ -101,7 +94,7 @@ export function UseButton({ skill, small = false }: { skill: Skill; small?: bool
 }
 
 /** 버전을 한 마디로 쓴다. */
-export function versionText(row: SkillRow): { text: string; tone: "sk-warn" | "sk-ok" | "" } {
+function versionText(row: SkillRow): { text: string; tone: "sk-warn" | "sk-ok" | "" } {
   if (row.management !== "copy") return { text: { plugin: "플러그인이 관리", system: "Codex 와 함께 갱신", admin: "관리자가 관리", symlink: "링크 · 원래 폴더에서 관리", git: "git 폴더 · git 으로 관리", external: "Akra 가 모르는 폴더" }[row.management], tone: "" };
   if (!row.entry) return { text: "출처를 모름", tone: "" };
   const changed = row.state.localModified ? " · 내가 고친 곳 있음" : "";
@@ -110,13 +103,13 @@ export function versionText(row: SkillRow): { text: string; tone: "sk-warn" | "s
   if (row.state.status === "baselineUnknown") return { text: "원본과 파일이 다름", tone: "sk-warn" };
   return { text: `최신${changed}`, tone: "sk-ok" };
 }
-export function Version({ row }: { row: SkillRow }) {
+function Version({ row }: { row: SkillRow }) {
   const { text, tone } = versionText(row);
   return <span className={`sk-chip ${tone}`}>{text}</span>;
 }
 
 /** 원본에서 바뀐 것과 바꾸는 단추이다. 첫 파일은 펴 둔다. */
-export function Changes({ row, skills, onClose }: { row: SkillRow; skills: Skills; onClose(): void }) {
+function Changes({ row, skills, onClose }: { row: SkillRow; skills: Skills; onClose(): void }) {
   return (
     <div className="sk-box" data-testid="skill-changes">
       {row.state.localModified && <p className="sk-warn">내가 고친 곳이 있습니다. 바꾸면 그 고침은 새 파일에 없습니다. 지금 파일은 되돌릴 수 있게 남깁니다.</p>}
@@ -154,7 +147,7 @@ export function LinkRepository({ skills, onDone }: { skills: Skills; onDone(): v
 }
 
 /** 설치 하나의 버전과 할 수 있는 일이다. */
-export function Install({ row, skills }: { row: SkillRow; skills: Skills }) {
+function Install({ row, skills }: { row: SkillRow; skills: Skills }) {
   const [open, setOpen] = useState(false);
   return <li>
     <div className="sk-place"><strong>{RUNTIME[row.identity.runtime]}</strong><Version row={row} />{row.enabled === false && <span className="sk-chip">꺼져 있음</span>}
@@ -166,7 +159,7 @@ export function Install({ row, skills }: { row: SkillRow; skills: Skills }) {
 }
 
 /** 스킬 하나의 내용이다: 하는 일, 설치된 자리, 본문. */
-export function SkillBody({ skill, skills }: { skill: Skill; skills: Skills }) {
+function SkillBody({ skill, skills }: { skill: Skill; skills: Skills }) {
   const { body, files } = contentOf(skill.name);
   return <>
     <p>{skill.description}</p>
