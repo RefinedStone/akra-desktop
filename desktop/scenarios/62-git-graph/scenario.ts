@@ -1,10 +1,8 @@
-// plan 62 의 시안 A, B, C 이다: 커밋 그래프에서 내 브랜치의 자리를 먼저 보인다.
+// plan 62 의 고른 시안 A 이다: 커밋 그래프에서 내 브랜치의 자리를 먼저 보인다.
 // 열기: `npm run scenario -- 62-git-graph` · 찍기: `npm run scenario:capture -- 62-git-graph`
 import type { Scenario, ScenarioStage } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, REPLY, WORKSPACE } from "./core";
 import { GitGraphA } from "./variants/A";
-import { GitGraphB } from "./variants/B";
-import { GitGraphC } from "./variants/C";
 
 const stage = (name: string, text: readonly string[]): ScenarioStage =>
   ({ name, steps: ["thread-entry", "tools-more", "git-graph-toggle"].map((click) => ({ click })), expect: { testIds: ["git-graph-panel"], text: [REPLY, ...text] } });
@@ -18,7 +16,5 @@ export const scenario: Scenario = {
   bridge: { gitMergedBranches: { ok: true, base: "origin/main", different: 1, branches: [] } },
   variants: [
     { id: "A", label: "A · 내 브랜치 먼저", slots: { "git-graph": GitGraphA } },
-    { id: "B", label: "B · 커밋 펼치기", slots: { "git-graph": GitGraphB } },
-    { id: "C", label: "C · 브랜치 목록 먼저", slots: { "git-graph": GitGraphC } },
   ],
 };
