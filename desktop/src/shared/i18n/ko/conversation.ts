@@ -196,6 +196,7 @@ export const conversation = {
   "conversation.copyAllReading": "대화 전체를 복사하려고 이전 턴을 읽는 중입니다…",
   "conversation.copyAllUnread": "대화를 끝까지 읽지 못해서 복사하지 않았습니다",
   "conversation.allCopied": "질문과 답을 복사했습니다 (턴 {count}개)",
+  "conversation.summaryCopied": "턴마다 첫 부탁과 답만 복사했습니다 (턴 {count}개). 턴 중간에 보낸 글은 빠졌습니다",
   "conversation.copiedQuestion": "질문",
   "conversation.copiedAnswer": "답",
   "conversation.copyCommand": "명령 복사",
