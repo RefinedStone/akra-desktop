@@ -24,7 +24,8 @@ The repository-wide rules in [`../AGENTS.md`](../AGENTS.md) still apply.
 - Screen text in a moved folder comes from `t("<folder>.<meaning>")` (`T` when the sentence holds an element). Add the key
   to both `src/shared/i18n/ko/` and `en/`; `test/translations.test.ts` lists the moved folders. A key names the meaning:
   when the meaning changes, change the key. Pass `locale()` to `toLocaleString` and `Intl`. Prompts and formats that code
-  reads again stay as they are, with the comment `번역 안 함: <reason>`. English button words: "새로 고침" Refresh,
+  reads again stay as they are, with the comment `번역 안 함: <reason>`. A draft for the composer is screen text; when
+  code looks for one of its lines, the writer and the reader use the same key. English button words: "새로 고침" Refresh,
   "다시 시도" Retry, "다시 확인" Check again ([plan 60](../docs/plan/60-localization.md)).
 
 - `src/renderer/blueprint/` is the target UX with mock data. It imports nothing from `session/`, `rpc/`, or
