@@ -613,6 +613,16 @@ try {
   terminals = [];
   await terminalNote.waitFor({ state: "detached", timeout: 15_000 });
   await terminal.waitFor({ timeout: 10_000 });
+  // 터미널로 알 수 없는 `claude -p` 나 편집기가 이어 썼다. 다른 화면에서 그 대화를 다시 누르면 새 글이 보인다.
+  const chooseAgain = async () => { await page.getByTestId("fleet-open").click(); await section.getByTestId("remote-thread-entry").filter({ hasText: "Terminal 0" }).click(); };
+  const headless = page.locator('[data-turn-id="turn-p"]');
+  terminalTurns = [{ id: "turn-p", status: "completed", error: null, startedAt: Math.floor(Date.now() / 1000), items: [{ type: "agentMessage", id: "pa", text: "편집기에서 이어 쓴 답", phase: "final_answer" }] }];
+  await chooseAgain();
+  await headless.getByText("편집기에서 이어 쓴 답").waitFor({ timeout: 10_000 });
+  terminalTurns = [];
+  await chooseAgain();
+  await headless.waitFor({ state: "detached", timeout: 10_000 });
+  check("a conversation that is chosen again reads what another claude wrote", true);
   check("a session that is open elsewhere is not opened again", (await app.evaluate(() => globalThis.terminals.length)) === 3);
   // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 Claude 를 실행하지 않는다.
   await app.evaluate(() => { globalThis.home = "/home/tester"; });
