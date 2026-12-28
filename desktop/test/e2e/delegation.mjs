@@ -431,7 +431,7 @@ try {
   gateway.sendKernelEvent({ type: "delegations", revision: 31 });
   await panel.getByTestId("delegation-job-fixture-late").waitFor();
   assert.equal(reads.delegation_backends, before.delegation_backends + 1, "the person's refresh checks the backends once");
-  assert.equal(await panel.locator(".work-header").getByRole("button", { name: "확인 중…" }).isDisabled(), true, "the button shows the check");
+  assert.equal(await panel.locator(".work-header").getByRole("button", { name: "읽는 중…" }).isDisabled(), true, "the button shows the read");
   releaseBackends();
   await refresh.waitFor();
   await settle();

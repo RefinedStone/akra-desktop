@@ -313,11 +313,21 @@ export function dismissToast(id: number): void {
   set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
 }
 
-/** 돌려준 번호로 `dismissToast` 를 부르면 시간이 되기 전에 닫힌다. */
-export function toast(text: string, run?: () => void, label = t("common.undo")): number {
+function addToast(text: string, action?: Toast["action"]): number {
   toastCounter += 1;
   const id = toastCounter;
-  set((state) => ({ toasts: [...state.toasts, { id, text, action: run && { label, run } }].slice(-TOASTS_SHOWN) }));
+  set((state) => ({ toasts: [...state.toasts, { id, text, action }].slice(-TOASTS_SHOWN) }));
+  return id;
+}
+
+/** 일이 끝날 때까지 남는 알림이다. 돌려준 함수가 닫는다. */
+export function progressToast(text: string): () => void {
+  const id = addToast(text);
+  return () => dismissToast(id);
+}
+
+export function toast(text: string, run?: () => void, label = t("common.undo")): void {
+  const id = addToast(text, run && { label, run });
   let left = Math.min(TOAST_MAX_MS, Math.max(run ? TOAST_ACTION_MS : TOAST_MIN_MS, TOAST_NOTICE_MS + text.length * TOAST_CHARACTER_MS));
   // 이 창을 보고 있을 때만 센다. push 는 몇 분이 걸려서, 다른 창에서 일하다가 실패를 놓칠 수 있다.
   const timer = window.setInterval(() => {
@@ -327,7 +337,6 @@ export function toast(text: string, run?: () => void, label = t("common.undo")):
     window.clearInterval(timer);
     dismissToast(id);
   }, TOAST_TICK_MS);
-  return id;
 }
 
 function reviewAfterNavigation(state: UiState): Partial<UiState> {

@@ -282,7 +282,7 @@ export function DelegationPanel({ workspace, actions, changes, ready, message, r
         <div className="work-actions">
           {selected && <button type="button" onClick={() => setSelected(null)}>{t("work.newDelegation")}</button>}
           {retry ? <button type="button" onClick={retry}>{t("common.retry")}</button>
-            : <button type="button" disabled={!ready || list.phase === "loading" || status.reading} onClick={refresh}>{status.reading ? t("common.checking") : t("common.refresh")}</button>}
+            : <button type="button" disabled={!ready || list.phase === "loading" || status.reading} onClick={refresh}>{status.reading ? t("common.loading") : t("common.refresh")}</button>}
         </div>
       </div>
       {!ready && <p className="muted work-section" role="status">{message}</p>}
