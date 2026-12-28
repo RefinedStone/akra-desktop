@@ -126,8 +126,12 @@ try {
   holdFork = new Promise((resolve) => { release = resolve; });
   await menuAt("둘째 질문");
   await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  // 창을 보고 있어도 시간이 지나서 사라지지 않는다.
+  await page.evaluate(() => { document.hasFocus = () => true; });
   const progress = page.locator(".toast").filter({ hasText: "분기하는 중…" });
   await progress.waitFor();
+  await page.waitForTimeout(3_500);
+  assert.equal(await progress.count(), 1);
   while (forks.length < 5) await new Promise((resolve) => setTimeout(resolve, 20));
   gateway.sendAppServerNotification("thread/started", { thread: thread("child-5", SOURCE) });
   await page.getByTestId("thread-entry").filter({ hasText: "갈래 child-5" }).click();

@@ -80,7 +80,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dismissToast, dotDraftKey, fitSideColumns, followOtherWindows, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, followOtherWindows, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -1223,7 +1223,7 @@ export function App() {
     const revision = useUiStore.getState().navigationRevision;
     if (stuckDraft) await imagesRead(sourceThreadId);
     // 대화 안의 버튼과 메뉴에는 진행을 보일 자리가 없다.
-    const progress = toast(t("app.forking"));
+    const done = progressToast(t("app.forking"));
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
       const ui = useUiStore.getState();
       if (ui.view !== "thread" || ui.navigationRevision !== revision) return false;
@@ -1237,7 +1237,7 @@ export function App() {
       if (!from?.draft || useUiStore.getState().drafts[key] !== undefined || hasImages(threadId)) return;
       setDraft(key, from.draft);
       reuseImages(threadId, from.images);
-    }).finally(() => dismissToast(progress));
+    }).finally(done);
     toast(forkOutcomeText(outcome, from));
   }, []);
   const forkFrom = useCallback((from?: ForkFrom) => void forkOpenThread(from).catch((error: unknown) => toast(errorText(error))), [forkOpenThread]);
