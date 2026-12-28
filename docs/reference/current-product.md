@@ -1385,9 +1385,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Codex starts a queued message or an active goal by itself when a client subscribes to the conversation (`thread/resume`). Desktop opens
   a conversation that nobody has loaded without a subscription, reads both (`thread/queue/list`, `thread/goal/get`), and shows them in a card above the message box
   (`desktop/src/renderer/conversation/LeftoverCard.tsx`). Writing and sending do not subscribe until the person deletes the messages, pauses the goal, or presses "남은 일 시작하기".
-  When Desktop cannot read them, for example with an old Codex, it subscribes as before.
+  When Desktop cannot read them, for example with an old Codex, it subscribes as before. The text of deleted messages comes back with ↑ in the empty message box.
   A goal that is not complete shows above the message box as "Codex 목표" with its state (`desktop/src/renderer/conversation/CodexGoalLine.tsx`). It opens the text, the used time and
-  tokens, and the buttons to pause, continue, or delete the goal (`thread/goal/set` and `clear`). Stopping a turn also pauses an active goal, because Codex alone stops only the turn.
+  tokens, and the buttons to pause, continue, or delete the goal (`thread/goal/set` and `clear`). A deleted goal can be restored for ten seconds; it comes back paused. Stopping a turn also pauses an active goal, because Codex alone stops only the turn.
   This is not the goal of a ChatGPT conversation.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.

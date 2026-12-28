@@ -93,9 +93,20 @@ try {
   await card.waitFor({ state: "detached" });
   assert.deepEqual(changes, ["q1", "q2"]);
   await box.press("Enter");
-  while (sent.length === 0) await page.waitForTimeout(50);
+  for (let wait = 0; sent.length === 0; wait += 1) {
+    assert.ok(wait < 200, "the message was not sent");
+    await page.waitForTimeout(50);
+  }
   assert.deepEqual([resumed, sent], [["queued"], ["queued"]]);
   console.log("PASS deleted messages do not hold the conversation back");
+
+  // 지운 말의 글은 보낸 글처럼 다시 부른다. 방금 보낸 글이 먼저 나온다.
+  await page.getByText("예약한 말 2개를 지웠습니다.").waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+  for (let press = 0; press < 3; press += 1) await box.press("ArrowUp");
+  assert.equal(await box.inputValue(), "이제 운영 서버에 배포하세요");
+  await box.fill("");
+  console.log("PASS the text of deleted messages can be recalled");
 
   // 켜진 목표도 스스로 시작한다. 하나를 정해도 다른 하나는 남는다.
   await open("goal");

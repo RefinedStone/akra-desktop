@@ -2,6 +2,7 @@
 import { useState } from "react";
 
 import { locale, t } from "../../shared/i18n";
+import type { ThreadGoal } from "../../shared/protocol/generated/v2/ThreadGoal";
 import type { ThreadGoalStatus } from "../../shared/protocol/generated/v2/ThreadGoalStatus";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
@@ -18,7 +19,14 @@ const STATES: Record<Exclude<ThreadGoalStatus, "complete">, string> = {
   budgetLimited: t("conversation.codexGoalBudgetLimited"),
 };
 
-export function CodexGoalLine({ change }: { change(threadId: string, status: "active" | "paused" | null): Promise<void> }) {
+interface CodexGoalActions {
+  change(threadId: string, status: "active" | "paused" | null): Promise<void>;
+  restore(goal: ThreadGoal): Promise<void>;
+}
+
+const fail = (error: unknown) => toast(error instanceof Error ? error.message : String(error));
+
+export function CodexGoalLine({ change, restore }: CodexGoalActions) {
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const elsewhere = useDesktopStore((state) => state.writerElsewhere || state.lockedElsewhere);
   // 시작하지 않은 목표와 예약한 말은 "남은 일" 카드가 먼저 묻는다.
@@ -29,7 +37,9 @@ export function CodexGoalLine({ change }: { change(threadId: string, status: "ac
   const { status } = goal;
   const run = (next: "active" | "paused" | null) => {
     setBusy(true);
-    void change(threadId, next).catch((error: unknown) => toast(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false));
+    void change(threadId, next)
+      .then(() => { if (next === null) toast(t("conversation.codexGoalCleared"), () => void restore(goal).catch(fail)); }, fail)
+      .finally(() => setBusy(false));
   };
   return (
     <div className="running-commands" data-testid="codex-goal">
