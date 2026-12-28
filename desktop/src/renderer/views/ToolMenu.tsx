@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { matchZoom } from "../design/matchZoom";
 import { isPanelId, type Panel, panelGroups, type PanelId } from "../extensions/panelDefinitions";
@@ -54,7 +55,7 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
         else search("");
       }}>
       <div className="palette-input"><Icon name="search" />
-        <input value={filter} onChange={event => search(event.target.value)} placeholder="도구 검색" aria-label="도구 검색"
+        <input value={filter} onChange={event => search(event.target.value)} placeholder={t("views.findTools")} aria-label={t("views.findTools")}
           onKeyDown={event => {
             if (!event.nativeEvent.isComposing && event.key === "Enter" && !event.repeat && entries.length) {
               event.preventDefault();
@@ -72,16 +73,16 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
             <Icon name={tool.icon} />{tool.label}
           </button>
           {top && tool.id !== "review" && <button type="button" className="subtle-button" aria-pressed={saved}
-            aria-label={tool.label + (saved ? " 고정 해제" : " 고정")} onClick={() => top.pinned.toggle(tool.id)}>
-            {saved ? "고정 해제" : "고정"}
+            aria-label={tool.label + (saved ? ` ${t("common.unpin")}` : ` ${t("common.pin")}`)} onClick={() => top.pinned.toggle(tool.id)}>
+            {saved ? t("common.unpin") : t("common.pin")}
           </button>}
         </div>;
         })}</Fragment>;
       })}
-      {!entries.length && <p className="empty-row">일치하는 도구가 없습니다.</p>}
+      {!entries.length && <p className="empty-row">{t("views.noTools")}</p>}
       {top && <button type="button" className="tool-launch manage-tools" data-testid="extensions-manage"
         onClick={() => { close(); openSettings("extensions"); }}>
-        <Icon name="sliders" />확장 관리
+        <Icon name="sliders" />{t("views.manageExtensions")}
       </button>}
     </div>, document.body)}
   </>;

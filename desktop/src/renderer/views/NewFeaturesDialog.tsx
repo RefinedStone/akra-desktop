@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { Overlay } from "../design/Overlay";
 import { toast, useUiStore } from "../session/uiStore";
@@ -19,22 +20,22 @@ export function announceNewFeatures(): void {
   } catch {
     return; // 적지 못하면 켤 때마다 알리게 된다.
   }
-  toast(`새 기능 ${fresh.length}개가 들어왔습니다.`, () => useUiStore.setState({ overlay: "new-features" }), "보기");
+  toast(t("views.newFeaturesCount", { count: fresh.length }), () => useUiStore.setState({ overlay: "new-features" }), t("common.show"));
 }
 
 export function NewFeaturesDialog() {
   const close = () => useUiStore.setState({ overlay: null });
-  const rows = NEW_FEATURES.map((feature) => ({ ...feature, group: fresh.includes(feature) ? "지난번 빌드 뒤로" : dayLabel(feature.at) }));
+  const rows = NEW_FEATURES.map((feature) => ({ ...feature, group: fresh.includes(feature) ? t("views.sinceLastBuild") : dayLabel(feature.at) }));
   return (
     <Overlay close={close}>
-      <div className="dialog new-features" role="dialog" aria-modal="true" aria-label="새 기능" data-testid="new-features" onClick={(event) => event.stopPropagation()}>
+      <div className="dialog new-features" role="dialog" aria-modal="true" aria-label={t("views.newFeatures")} data-testid="new-features" onClick={(event) => event.stopPropagation()}>
         <header>
-          <strong>새 기능</strong>
-          <button type="button" className="icon-button" title="닫기" onClick={close}>
+          <strong>{t("views.newFeatures")}</strong>
+          <button type="button" className="icon-button" title={t("common.close")} onClick={close}>
             <Icon name="close" />
           </button>
         </header>
-        {rows.length === 0 && <p className="muted">커밋 기록이 없는 곳에서 만든 빌드여서 목록이 없습니다.</p>}
+        {rows.length === 0 && <p className="muted">{t("views.newFeaturesNone")}</p>}
         {[...new Set(rows.map(({ group }) => group))].map((group) => (
           <section key={group}>
             <h3>{group}</h3>

@@ -1,6 +1,7 @@
 // 오른쪽 패널 머리의 탭이다 (plan 48 시안 C). 폭에 들어가는 탭만 보이고 나머지는 "+N" 메뉴에 있다.
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import type { Panel, PanelId } from "../extensions/panelDefinitions";
 import { openPanel } from "../session/uiStore";
@@ -34,11 +35,11 @@ export function PanelTabs({ tools, panel }: { tools: readonly Panel[]; panel: Pa
     ? fittingTabs(size.widths, selected, size.room, size.more).map((index) => tools[index]!) : [];
   const rest = tools.filter((item) => !shown.includes(item));
   return (
-    <nav ref={row} className="panel-tab-items" style={{ minWidth }} aria-label="오른쪽 패널">
+    <nav ref={row} className="panel-tab-items" style={{ minWidth }} aria-label={t("views.rightPanel")}>
       {shown.map((item) => (
         <button key={item.id} type="button" className={item.id === panel ? "selected" : undefined} aria-pressed={item.id === panel} onClick={() => openPanel(item.id)}>{face(item)}</button>
       ))}
-      {rest.length > 0 && <ToolMenu tools={rest} name="다른 패널" testId="panel-more" label={<>+{rest.length}<Icon name="chevronDown" size={12} /></>} />}
+      {rest.length > 0 && <ToolMenu tools={rest} name={t("views.otherPanels")} testId="panel-more" label={<>+{rest.length}<Icon name="chevronDown" size={12} /></>} />}
       {/* 탭의 폭을 재는 보이지 않는 줄이다. 마지막은 "+N" 단추의 폭이다. */}
       <div ref={ruler} className="panel-tab-ruler" aria-hidden="true">
         {tools.map((item) => <span key={item.id}>{face(item)}</span>)}

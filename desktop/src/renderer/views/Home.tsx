@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { t } from "../../shared/i18n";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import type { WorkingTree } from "../conversation/WorkingTreePanel";
@@ -19,7 +20,7 @@ import { StartChecks } from "./StartChecks";
 import { NEW_THREAD } from "../session/nextTurnSettings";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
-const CHOOSE_FOLDER = "폴더 고르기…";
+const CHOOSE_FOLDER = t("views.chooseFolder");
 const RECENT_COUNT = 7;
 /** 폴더의 이름이 먼저 보인다. 자리가 없으면 뒤의 경로만 줄인다. */
 const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
@@ -34,9 +35,9 @@ const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
 /** 브랜치가 수백 개인 저장소에서도 대개 고르는 것이 먼저 보인다. */
 const isUsualBase = (ref: GitRef) => /^(?:main|master|dev|develop|trunk)$/.test(ref.kind === "remote_branch" ? ref.name.slice(ref.name.indexOf("/") + 1) : ref.name);
 const BASE_GROUPS: readonly (readonly [string, (ref: GitRef) => boolean])[] = [
-  ["자주 쓰는 기준", isUsualBase],
-  ["로컬 브랜치", (ref) => ref.kind === "local_branch" && !isUsualBase(ref)],
-  ["원격 브랜치", (ref) => ref.kind === "remote_branch" && !isUsualBase(ref)],
+  [t("views.baseCommon"), isUsualBase],
+  [t("views.baseLocal"), (ref) => ref.kind === "local_branch" && !isUsualBase(ref)],
+  [t("views.baseRemote"), (ref) => ref.kind === "remote_branch" && !isUsualBase(ref)],
 ];
 /** 지금 브랜치의 이름이다. 브랜치가 없으면 커밋의 짧은 이름이다. */
 const headName = (graph: GitGraphPage | undefined) => graph?.refs.find((ref) => ref.head)?.name ?? (graph?.head ? shortSha(graph.head) : "HEAD");
@@ -70,8 +71,8 @@ function useMissingFolder(cwd: string | null): boolean {
 function FolderState({ tree }: { readonly tree: WorkingTree }) {
   const state = folderState(tree);
   if (!state) return null;
-  return <button type="button" className="chip-button" title="이 폴더의 변경 보기" data-testid="home-folder-state" onClick={() => openReview()}>
-    <Icon name="branch" size={12} /><span className="picker-name">{state.length > 0 ? state.join(" · ") : "읽는 중…"}</span>
+  return <button type="button" className="chip-button" title={t("views.folderChanges")} data-testid="home-folder-state" onClick={() => openReview()}>
+    <Icon name="branch" size={12} /><span className="picker-name">{state.length > 0 ? state.join(" · ") : t("common.loading")}</span>
   </button>;
 }
 
@@ -148,13 +149,13 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     const problem = actions.modelSettings?.validationReason(NEW_THREAD);
     if (problem) throw new Error(problem);
     // 지금 시작하면 가져오기 전의 커밋에서 시작한다.
-    if (homeCwd && isFetching(homeCwd)) throw new Error("원격의 새 커밋을 가져오는 중입니다. 끝난 뒤에 보내세요.");
+    if (homeCwd && isFetching(homeCwd)) throw new Error(t("views.fetchingWait"));
     if (workspaceMode !== "isolated") return actions.startThread(text, images);
     if (!isolated) {
       choose(CHOOSE_FOLDER);
       return false;
     }
-    if (!isWorkspaceBaseCommit(baseCommit)) throw new Error("격리 공간의 기준 브랜치를 먼저 확인하세요.");
+    if (!isWorkspaceBaseCommit(baseCommit)) throw new Error(t("views.baseUnchecked"));
     const key = chosen?.key;
     let commit: string | undefined;
     let cancelled = false;
@@ -173,7 +174,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
           const graph = await fetchFirstGraphPage(request, isolated, 1);
           if (!isCurrent()) return false;
           const tip = key ? graph.refs.find(ref => refKey(ref) === key)?.target : graph.head;
-          if (!isWorkspaceBaseCommit(tip)) throw new Error("기준으로 쓸 커밋이 없습니다. 기준 브랜치를 다시 고르세요.");
+          if (!isWorkspaceBaseCommit(tip)) throw new Error(t("views.baseMissingCommit"));
           commit = tip;
           // 홈을 연 뒤에 브랜치를 바꿨을 수 있다. 시작하는 커밋의 이름을 보인다.
           if (!key) setStarting(attempt = { ...attempt, branch: headName(graph) });
@@ -194,15 +195,15 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     return run();
   };
   if (starting?.revision === navigationRevision && starting.cwd === isolated) return (
-    <section className="conversation" aria-label="새 스레드" data-testid="workspace-start">
+    <section className="conversation" aria-label={t("common.newThread")} data-testid="workspace-start">
       <div className="turn">
-        <div className="user-message">{starting.text}{starting.imageCount > 0 && <span className="muted"> 이미지 {starting.imageCount}개</span>}</div>
+        <div className="user-message">{starting.text}{starting.imageCount > 0 && <span className="muted"> {t("views.imageCount", { count: starting.imageCount })}</span>}</div>
         <p role={starting.error ? "alert" : "status"}>{starting.error
-          ? `${starting.retryable ? "격리 공간을 준비하지 못했습니다." : "스레드 생성 결과를 확인하지 못했습니다."} ${starting.error}`
-          : `${folderName(starting.cwd)} · ${starting.branch} 기준 격리 공간 준비 중…`}</p>
+          ? `${starting.retryable ? t("views.spaceFailed") : t("views.threadUnconfirmed")} ${starting.error}`
+          : t("views.spacePreparing", { folder: folderName(starting.cwd), branch: starting.branch })}</p>
         <div className="offer-buttons">
-          {starting.retry && <button type="button" className="button" onClick={starting.retry}>다시 시도</button>}
-          <button type="button" className="button" onClick={starting.cancel}>새 스레드로 돌아가기</button>
+          {starting.retry && <button type="button" className="button" onClick={starting.retry}>{t("common.retry")}</button>}
+          <button type="button" className="button" onClick={starting.cancel}>{t("views.backToNewThread")}</button>
         </div>
       </div>
     </section>
@@ -210,23 +211,23 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   return (
     <div className="home" data-testid="home">
       <div className="home-inner">
-        <h1>무엇을 할까요?</h1>
+        <h1>{t("views.homeTitle")}</h1>
         <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
         <div className="home-pickers">
-          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} search="폴더 찾기" last={CHOOSE_FOLDER} />
-          {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">이 PC 에서 찾을 수 없는 폴더입니다</span>}
-          <label>작업 위치 <select aria-label="작업 위치" value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
-            <option value="existing">기존 폴더</option>
-            <option value="isolated">격리 공간</option>
+          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} search={t("views.findFolder")} last={CHOOSE_FOLDER} />
+          {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">{t("views.folderMissing")}</span>}
+          <label>{t("views.place")} <select aria-label={t("views.place")} value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
+            <option value="existing">{t("views.placeFolder")}</option>
+            <option value="isolated">{t("common.isolatedSpace")}</option>
           </select></label>
           {homeCwd && !isolated && <FolderState tree={tree} />}
-          {isolated && <label>기준 브랜치 <select aria-label="기준 브랜치" value={chosen?.key ?? ""} disabled={!base?.graph?.head}
+          {isolated && <label>{t("views.baseBranch")} <select aria-label={t("views.baseBranch")} value={chosen?.key ?? ""} disabled={!base?.graph?.head}
             onChange={event => {
               const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);
               setBaseChoice(ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null);
             }}>
-            <option value="">{base?.graph?.head ? `${names.some(ref => ref.head) ? "현재 브랜치" : "현재 커밋"} · ${headName(base.graph)}` : "현재 HEAD"}</option>
-            {chosen && !branch && <option value={chosen.key} disabled>{chosen.name} (찾을 수 없음)</option>}
+            <option value="">{base?.graph?.head ? `${names.some(ref => ref.head) ? t("views.currentBranch") : t("views.currentCommit")} · ${headName(base.graph)}` : t("views.currentHead")}</option>
+            {chosen && !branch && <option value={chosen.key} disabled>{t("views.refMissing", { name: chosen.name })}</option>}
             {BASE_GROUPS.map(([label, belongs]) => [label, names.filter(belongs)] as const).filter(([, refs]) => refs.length > 0).map(([label, refs]) => <optgroup key={label} label={label}>
               {refs.map(ref => <option key={refKey(ref)} value={refKey(ref)}>{ref.name}</option>)}
             </optgroup>)}
@@ -234,18 +235,18 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
         </div>
         {isolated ? <RemoteFetch key={`fetch:${isolated}`} cwd={isolated} onFetched={() => { setBaseRead(value => value + 1); tree.refresh(); }} />
           : homeCwd && <RemoteFetch key={`receive:${homeCwd}`} cwd={homeCwd} receive={summary?.remoteBranch != null && !summary.pushesElsewhere} onFetched={() => tree.refresh()} />}
-        {isolated && !base && connection?.phase === "connected" && <p role="status">기준 브랜치를 읽는 중…</p>}
+        {isolated && !base && connection?.phase === "connected" && <p role="status">{t("views.baseLoading")}</p>}
         {isolated && base && !base.graph?.head && <p role="status">
-          {base.error ?? "기준으로 쓸 커밋이 없습니다."} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>새로 고침</button>
+          {base.error ?? t("views.baseNone")} <button type="button" className="button" onClick={() => setBaseRead(value => value + 1)}>{t("common.refresh")}</button>
         </p>}
         <Composer key={homeCwd ?? ""} actions={{...actions, startThread: start}} home />
-        <div className="chat-entry" role="group" aria-label="다른 앱으로 시작">
+        <div className="chat-entry" role="group" aria-label={t("views.otherApps")}>
           {startClaude && <button type="button" className="button" disabled={startingClaude || workspaceMode === "isolated"} onClick={() => void openClaude()} data-testid="home-claude"
-            title={workspaceMode === "isolated" ? "격리 공간은 Codex 스레드에만 있습니다. 작업 위치를 기존 폴더로 바꾸세요" : "고른 폴더에서 Claude 대화를 만들고, 쓰던 글을 그 입력창으로 옮깁니다"}><Icon name="message" size={15} />Claude로 대화</button>}
-          <button type="button" className="button" onClick={() => startChat("chat")}><Icon name="message" size={15} />ChatGPT로 대화</button>
-          <button type="button" className="button" onClick={() => startChat("goal")}><Icon name="stack" size={15} />목표 시작</button>
+            title={workspaceMode === "isolated" ? t("views.spaceCodexOnly") : t("views.claudeStartHint")}><Icon name="message" size={15} />{t("common.chatWithClaude")}</button>}
+          <button type="button" className="button" onClick={() => startChat("chat")}><Icon name="message" size={15} />{t("common.chatWithChatgpt")}</button>
+          <button type="button" className="button" onClick={() => startChat("goal")}><Icon name="stack" size={15} />{t("common.startGoal")}</button>
         </div>
-        {recent.length > 0 && <h3>이어서 하기</h3>}
+        {recent.length > 0 && <h3>{t("views.continue")}</h3>}
         <ul className="recent" data-testid="resume-threads">
           {recent.map(({ thread, mark, reason, place }) => (
             <li key={thread.id}>

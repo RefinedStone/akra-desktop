@@ -1,6 +1,7 @@
 // 현황판이다 (plan 53): 모든 저장소에서 내가 할 일을 급한 순서로 한 목록에 놓고, 그 자리에서 끝내거나 해당 화면을 연다.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { locale, t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { attentionFailureTurn } from "../conversation/attentionFailure";
 import { APPROVAL_TITLE } from "../conversation/ApprovalPrompt";
@@ -28,7 +29,7 @@ const FOLLOW_LIMIT = 30;
 const SNOOZE_MS = 60 * 60 * 1000;
 
 const OPEN: Record<AttentionItem["subject"]["kind"], string> = {
-  thread: "대화 열기", task: "작업 열기", pull_request: "PR 확인 열기", issue_decision: "이슈 열기", repository: "계획 열기",
+  thread: t("common.openConversation"), task: t("views.openTask"), pull_request: t("views.openPullRequest"), issue_decision: t("views.openIssue"), repository: t("views.openPlan"),
 };
 
 interface FleetProps {
@@ -54,7 +55,7 @@ function words(demand: FleetDemand): { title: string; text: string } {
   switch (demand.kind) {
     case "item": return { title: demand.item.summary, text: attentionCauseText(demand.item.cause) };
     case "approval": return { title: demand.thread.title, text: APPROVAL_TITLE[demand.approval.kind] };
-    case "question": return { title: demand.thread.title, text: demand.terminal ? `터미널에서 ${demand.terminal === "approval" ? "승인" : "답변"} 대기` : "대화가 답을 기다립니다." };
+    case "question": return { title: demand.thread.title, text: demand.terminal ? (demand.terminal === "approval" ? t("sidebar.terminalApproval") : t("sidebar.terminalAnswer")) : t("views.waitsForAnswer") };
     case "failure": return { title: demand.thread.title, text: attentionCauseText("turn_failed") };
     case "goal": return { title: demand.goal.goal, text: `${goalStatus(demand.goal)} · ${progress(demand.goal).percent}%` };
   }
@@ -68,7 +69,7 @@ function where(demand: FleetDemand, title: string, parents: ReadonlyMap<string, 
   if (demand.kind === "goal") return [demand.goal.host];
   const at = demand.kind === "item" ? Date.parse(demand.item.updated_at ?? "") / 1000 : demand.thread.updatedAt;
   const now = Date.now(), age = relativeAge(at, now);
-  return [place(demand.workspace, demand.thread?.id, parents), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (isJustNow(at, now) ? age : `${age} 전`) : ""].filter(Boolean);
+  return [place(demand.workspace, demand.thread?.id, parents), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (isJustNow(at, now) ? age : t("common.ago", { age })) : ""].filter(Boolean);
 }
 
 function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }: {
@@ -83,29 +84,29 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
   let main: ReactNode;
   if (demand.kind === "approval") {
     main = <>
-      <button type="button" className="button primary" onClick={() => actions.onAnswerApproval(demand.approval, "accept")}>허용</button>
-      {button("거부", () => actions.onAnswerApproval(demand.approval, "decline"))}
+      <button type="button" className="button primary" onClick={() => actions.onAnswerApproval(demand.approval, "accept")}>{t("common.allow")}</button>
+      {button(t("common.deny"), () => actions.onAnswerApproval(demand.approval, "decline"))}
     </>;
   } else if (demand.kind === "item" && demand.item.cause === "pr_creation_offered") {
     // 결정은 연결된 커널에만 보낸다. 다른 저장소의 제안은 그 저장소에 연결한 뒤에 정한다.
-    main = attached ? <PrCreationOfferActions item={demand.item} onDecide={actions.onDecidePrCreationOffer} /> : button("이 저장소에 연결", () => actions.onWorkspace(demand.workspace));
-  } else main = button(demand.kind === "item" ? OPEN[demand.item.subject.kind] : demand.kind === "goal" ? "목표 열기" : "대화 열기", open);
+    main = attached ? <PrCreationOfferActions item={demand.item} onDecide={actions.onDecidePrCreationOffer} /> : button(t("views.connectRepository"), () => actions.onWorkspace(demand.workspace));
+  } else main = button(demand.kind === "item" ? OPEN[demand.item.subject.kind] : demand.kind === "goal" ? t("views.openGoal") : t("common.openConversation"), open);
   return (
     <li className="fleet-row" data-testid={demand.kind === "goal" ? "fleet-goal" : "fleet-row"} data-group={demand.group} data-workspace={demand.workspace ?? undefined}>
       <span className="fleet-dot" aria-hidden />
       <div className="fleet-text">
         <button type="button" className="fleet-title" onClick={open}>{title}</button>
-        <p title={demand.workspace ?? undefined}>{[pinned && "고정", text.replace(/\.$/, ""), ...where(demand, title, parents)].filter(Boolean).join(" · ")}</p>
+        <p title={demand.workspace ?? undefined}>{[pinned && t("common.pinned"), text.replace(/\.$/, ""), ...where(demand, title, parents)].filter(Boolean).join(" · ")}</p>
         {demand.kind === "approval" && <FleetApproval approval={demand.approval} cwd={demand.thread.cwd} />}
         {failed && <FleetFailure reader={reader} />}
       </div>
       <div className="fleet-actions">
         {main}
-        {demand.kind === "item" && <PopMenu name={`${title}, 다른 동작`} icon="more" testId="fleet-menu">{(close) => <>
-          {failed && <MenuItem disabled={reader.preview === "loading"} onClick={() => { close(); reader.show(true); }}>실패 기록 넘기기</MenuItem>}
-          <MenuItem on={pinned} onClick={() => { close(); save(demand, "pinned", !pinned); }}>맨 위에 고정</MenuItem>
-          <MenuItem on={snoozed} onClick={() => { close(); save(demand, "snoozedUntil", !snoozed); }}>1시간 미루기</MenuItem>
-          <p className="muted fleet-menu-note">고정과 미루기는 이 기기의 표시만 바꿉니다. 답을 보내지 않습니다.</p>
+        {demand.kind === "item" && <PopMenu name={t("views.otherActions", { title })} icon="more" testId="fleet-menu">{(close) => <>
+          {failed && <MenuItem disabled={reader.preview === "loading"} onClick={() => { close(); reader.show(true); }}>{t("views.dismissFailure")}</MenuItem>}
+          <MenuItem on={pinned} onClick={() => { close(); save(demand, "pinned", !pinned); }}>{t("views.pinToTop")}</MenuItem>
+          <MenuItem on={snoozed} onClick={() => { close(); save(demand, "snoozedUntil", !snoozed); }}>{t("views.snoozeHour")}</MenuItem>
+          <p className="muted fleet-menu-note">{t("views.privateMarks")}</p>
         </>}</PopMenu>}
       </div>
     </li>
@@ -128,13 +129,13 @@ function Follows({ title, mark, threads, onOpenThread }: { title: string; mark: 
 /** 답하지 않는 저장소이다. 할 일이 없다고 보이지 않게 따로 적는다. */
 function Unknown({ paths, onWorkspace }: { paths: readonly string[]; onWorkspace(path: string): void }) {
   if (paths.length === 0) return null;
-  const connect = (path: string) => <button type="button" className="button" aria-label={`${folderName(path)} 에 연결`} onClick={() => onWorkspace(path)}>연결</button>;
+  const connect = (path: string) => <button type="button" className="button" aria-label={t("views.connectTo", { folder: folderName(path) })} onClick={() => onWorkspace(path)}>{t("common.connect")}</button>;
   const [only] = paths;
   if (paths.length === 1 && only) {
-    return <p className="fleet-unknown" data-testid="fleet-unknown"><Icon name="alert" size={14} /><span title={only}>{folderName(only)} 의 할 일은 모릅니다. 연결하면 읽습니다.</span>{connect(only)}</p>;
+    return <p className="fleet-unknown" data-testid="fleet-unknown"><Icon name="alert" size={14} /><span title={only}>{t("views.unknownItems", { folder: folderName(only) })}</span>{connect(only)}</p>;
   }
   return <details className="fleet-unknown" data-testid="fleet-unknown">
-    <summary>저장소 {paths.length}개의 할 일은 모릅니다. 연결하면 읽습니다.</summary>
+    <summary>{t("views.unknownRepositories", { count: paths.length })}</summary>
     <ul>{paths.map((path) => <li key={path}><span title={path}>{folderName(path)}</span>{connect(path)}</li>)}</ul>
   </details>;
 }
@@ -158,7 +159,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
     const saved = field === "pinned" ? writeAttentionPreference(localStorage, owner, item, field, on)
       : writeAttentionPreference(localStorage, owner, item, field, on ? Date.now() + SNOOZE_MS : null);
     if (saved) preferencesChanged();
-    else toast("개인 정리 상태를 저장하지 못했습니다.");
+    else toast(t("views.privateMarksFailed"));
   };
 
   // 누르려는 순간에 줄이 바뀌지 않도록, 포인터가 목록 위에 있으면 순서를 지킨다.
@@ -178,12 +179,12 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const [target, setTarget] = useState<{ workspace: string; kernel: string; item: AttentionItem } | null>(null);
   useEffect(() => {
     if (!target || workspace !== target.workspace || kernel.workspace !== workspace) return;
-    if (kernel.phase === "failed" || !connected) { setTarget(null); toast("대상 저장소에 연결하지 못했습니다."); return; }
+    if (kernel.phase === "failed" || !connected) { setTarget(null); toast(t("views.connectFailed")); return; }
     if (kernel.phase !== "attached" || items === null) return;
     setTarget(null);
     const current = kernel.kernel === target.kernel && items.find((each) => each.id === target.item.id && each.revision === target.item.revision);
     if (current) onOpenItem(current);
-    else toast("해당 저장소의 응답 필요 항목이 변경되었습니다.");
+    else toast(t("views.itemChanged"));
   }, [target, workspace, kernel, items, connected, onOpenItem]);
   const connect = (path: string) => { setTarget(null); onWorkspace(path); };
   const actions: RowActions = {
@@ -202,32 +203,32 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const complete = connected && !threads.claudeUnknown && (items !== null || workspace === null) && background.every((path) => reads.get(path)) && !reading;
   // 처음 쓰는 사람이다. 물을 저장소가 없으므로 커널을 말하지 않는다.
   const unused = connected && workspace === null && threads.folders.length === 0 && !threads.claudeUnknown && !goals?.length;
-  const summary = unused ? "아직 맡긴 일이 없습니다" : open.length > 0 ? `할 일 ${open.length}개` : complete ? "지금 할 일이 없습니다" : known > 0 ? "확인한 저장소에는 할 일이 없습니다" : "할 일을 아직 모릅니다";
+  const summary = unused ? t("views.fleetUnused") : open.length > 0 ? t("views.fleetOpen", { count: open.length }) : complete ? t("views.fleetNone") : known > 0 ? t("views.fleetNoneKnown") : t("views.fleetUnknown");
 
   return (
     <div className="fleet" data-testid="fleet">
       <div className="fleet-inner">
         <header className="fleet-header">
-          <h1>현황판</h1>
+          <h1>{t("common.fleet")}</h1>
           <p data-testid="fleet-total"><strong>{summary}</strong>
-            <span className="muted">{known > 0 && ` · 저장소 ${known}개를 확인했습니다`}{reading && background.length > 0 && " · 읽는 중…"}</span></p>
+            <span className="muted">{known > 0 && ` · ${t("views.fleetChecked", { count: known })}`}{reading && background.length > 0 && ` · ${t("common.loading")}`}</span></p>
           <span className="bar-spacer" />
-          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); refreshFleet(); }}><Icon name="refresh" size={15} /></button>
+          <button type="button" className="icon-button" title={t("common.refresh")} aria-label={t("common.refresh")} disabled={!connected || reading || (kernel.phase !== "attached" && background.length === 0)} onClick={() => { onRefresh(); refreshFleet(); }}><Icon name="refresh" size={15} /></button>
         </header>
-        {(repos.length > 1 || repo !== null) && <div className="fleet-chips" role="group" aria-label="저장소로 거르기">
-          <button type="button" aria-pressed={repo === null} onClick={() => setPicked(null)}>전체 {open.length}</button>
+        {(repos.length > 1 || repo !== null) && <div className="fleet-chips" role="group" aria-label={t("views.filterRepositories")}>
+          <button type="button" aria-pressed={repo === null} onClick={() => setPicked(null)}>{t("views.allCount", { total: open.length })}</button>
           {repos.map((path) => <button key={path} type="button" title={path} aria-pressed={repo === path} onClick={() => setPicked(path)}>{folderName(path)} {open.filter((row) => row.demand.workspace === path).length}</button>)}
         </div>}
         {unused && <div className="fleet-unused" data-testid="fleet-unused">
-          <p>답할 것, 읽을 것, 작업 중인 일이 여기에 모입니다.</p>
-          <button type="button" className="button" onClick={() => openNewThread()}>새 스레드</button>
+          <p>{t("views.fleetHint")}</p>
+          <button type="button" className="button" onClick={() => openNewThread()}>{t("common.newThread")}</button>
         </div>}
         {items === null && workspace !== null && <p className="fleet-unknown" role="status" data-testid="fleet-current"><Icon name="alert" size={14} /><span>{
-          kernel.phase === "failed" ? "저장소 커널 연결이 끊겼습니다. 현재 항목은 알 수 없습니다."
-            : `${folderName(workspace)} 의 확인 항목을 아직 읽지 못했습니다.`}</span></p>}
-        {threads.claudeUnknown && <p className="fleet-unknown" role="status" data-testid="fleet-claude"><Icon name="alert" size={14} /><span>Claude Code 의 할 일을 아직 읽지 못했습니다.</span></p>}
+          kernel.phase === "failed" ? t("views.kernelLost")
+            : t("views.itemsUnread", { folder: folderName(workspace) })}</span></p>}
+        {threads.claudeUnknown && <p className="fleet-unknown" role="status" data-testid="fleet-claude"><Icon name="alert" size={14} /><span>{t("views.claudeItemsUnread")}</span></p>}
         <Unknown paths={unknown} onWorkspace={connect} />
-        {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && " · 마지막 확인 " + new Date(checkedAt).toLocaleString()}</p>}
+        {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && ` · ${t("views.lastCheck", { time: new Date(checkedAt).toLocaleString(locale()) })}`}</p>}
         <div className="fleet-groups" onMouseEnter={() => setFrozen(open.map((row) => row.demand.key))} onMouseLeave={() => setFrozen(null)}>
           {FLEET_GROUPS.map((group) => {
             const members = shown.filter((row) => row.demand.group === group.id);
@@ -237,9 +238,9 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
             </section>;
           })}
         </div>
-        {later.length > 0 && <details data-testid="fleet-later"><summary>미룬 일 {later.length}</summary><ul className="fleet-list">{later.map(draw)}</ul></details>}
-        <Follows title="읽을 것" mark="unread" threads={follows("unread")} onOpenThread={rest.onOpenThread} />
-        <Follows title="작업 중" mark="running" threads={follows("running")} onOpenThread={rest.onOpenThread} />
+        {later.length > 0 && <details data-testid="fleet-later"><summary>{t("views.snoozedCount", { total: later.length })}</summary><ul className="fleet-list">{later.map(draw)}</ul></details>}
+        <Follows title={t("sidebar.groupRead")} mark="unread" threads={follows("unread")} onOpenThread={rest.onOpenThread} />
+        <Follows title={t("sidebar.groupWorking")} mark="running" threads={follows("running")} onOpenThread={rest.onOpenThread} />
       </div>
     </div>
   );

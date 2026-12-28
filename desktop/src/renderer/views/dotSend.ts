@@ -1,8 +1,8 @@
 // dot 대화의 화면 밖 논리이다: 보내기 허락("세션 한 번 허용", D-19), 시각과 상태 표시, 읽음. React 에 의존하지 않는다.
+import { locale, t } from "../../shared/i18n";
 import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 
-export const DOT_SEND_WARNING =
-  "이 에이전트에게 메시지를 보낼 수 있게 합니다. 보낸 메시지는 실계정의 대화에 남고 지울 수 없습니다. 에이전트가 답하면서 모델을 씁니다. 허용합니까?";
+export const DOT_SEND_WARNING = t("views.dotSendWarning");
 
 /** 이 앱을 켠 동안 사용자가 보내기를 허락한 dot 이다 ("세션 한 번 허용", D-19). 앱을 끄면 사라진다. */
 const sendAllowedDots = new Set<string>();
@@ -43,20 +43,20 @@ export const MESSAGE_CHAR_LIMIT = 8_000;
 /** 글이 상한을 넘으면 얼마나 줄여야 하는지 말한다. 넘지 않으면 null 이다. */
 export function tooLong(draft: string): string | null {
   const length = [...draft.trim()].length;
-  return length > MESSAGE_CHAR_LIMIT ? `한 번에 ${MESSAGE_CHAR_LIMIT.toLocaleString("ko-KR")}자까지 보냅니다. ${(length - MESSAGE_CHAR_LIMIT).toLocaleString("ko-KR")}자를 줄이거나 나누어 보내세요.` : null;
+  return length > MESSAGE_CHAR_LIMIT ? t("views.dotTooLong", { limit: MESSAGE_CHAR_LIMIT.toLocaleString(locale()), over: (length - MESSAGE_CHAR_LIMIT).toLocaleString(locale()) }) : null;
 }
 
 /** 보내기가 실패했을 때의 말이다. 서비스가 거절했거나 연결이 없었을 때만 보내지 않았다고 한다. 그 밖에는 접수됐는지 모른다. */
 export function sendFailure(reason: string): string {
   return reason === GATEWAY_OFFLINE || /\(HTTP 4\d\d\)/.test(reason)
-    ? `보내지 못했습니다: ${reason}`
-    : `보냈는지 확인하지 못했습니다. 접수됐으면 위의 대화에 나타납니다. 다시 보내면 같은 글이 두 번 갈 수 있습니다: ${reason}`;
+    ? t("views.dotNotSent", { reason })
+    : t("views.dotSendUnknown", { reason });
 }
 
 /** 말풍선 아래의 시각이다 (시:분). 읽을 수 없으면 빈 글자이다. */
 export function messageClock(createdAt: string): string {
   const time = new Date(createdAt);
-  return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 }
 
 /** 날짜 구분선의 글자이다. 같은 날의 메시지는 같은 글자가 된다. 읽을 수 없으면 빈 글자이다. */
@@ -65,9 +65,9 @@ export function dayLabel(createdAt: string, now: Date = new Date()): string {
   if (Number.isNaN(time.getTime())) return "";
   const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
   const days = Math.round((startOfDay(now) - startOfDay(time)) / 86_400_000);
-  if (days === 0) return "오늘";
-  if (days === 1) return "어제";
-  return time.toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
+  if (days === 0) return t("common.today");
+  if (days === 1) return t("common.yesterday");
+  return time.toLocaleDateString(locale(), { year: "numeric", month: "long", day: "numeric" });
 }
 
 /**
@@ -95,14 +95,14 @@ export function dotStatusLine(
   dot: { status: string; paused: boolean },
   live: { connected: boolean; working: boolean; activityLabel: string | null; usingComputer: boolean } | undefined,
 ): DotStatusLine {
-  if (dot.paused) return { text: "멈춤", tone: "muted" };
+  if (dot.paused) return { text: t("common.paused"), tone: "muted" };
   if (live?.connected && live.working) {
     const label = live.activityLabel?.trim();
-    return { text: label ? `${label}…` : live.usingComputer ? "컴퓨터로 작업하는 중…" : "답을 만드는 중…", tone: "working" };
+    return { text: label ? `${label}…` : live.usingComputer ? t("views.dotComputer") : t("views.dotAnswering"), tone: "working" };
   }
-  if (live?.connected) return { text: "대기 중", tone: "idle" };
+  if (live?.connected) return { text: t("views.dotIdle"), tone: "idle" };
   // 실시간 통로가 없다. 대화는 읽을 수 있지만 답이 저절로 뜨지 않는다.
-  return { text: "실시간 연결 끊김 · 새로 고침으로 확인하세요", tone: "muted" };
+  return { text: t("views.dotOffline"), tone: "muted" };
 }
 
 /**
