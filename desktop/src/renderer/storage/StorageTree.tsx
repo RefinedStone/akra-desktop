@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
+import { t } from "../../shared/i18n";
 import type { StorageExplorer } from "./useStorageExplorer";
 import type { StorageNode } from "./storageTypes";
 import { completenessLabels } from "./storageTypes";
@@ -34,8 +35,8 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
       else if (rows[index + 1]?.depth === rows[index]!.depth + 1) focus(rows[index + 1]!.node.id);
     }
   };
-  return <><div className="storage-tree" role="treegrid" aria-label="폴더 트리" aria-colcount={3}>
-    <div role="row" className="storage-tree-header"><span role="columnheader">이름</span><span role="columnheader">크기</span><span role="columnheader">상위 폴더 대비</span></div>
+  return <><div className="storage-tree" role="treegrid" aria-label={t("storage.folderTree")} aria-colcount={3}>
+    <div role="row" className="storage-tree-header"><span role="columnheader">{t("storage.name")}</span><span role="columnheader">{t("storage.size")}</span><span role="columnheader">{t("storage.versusParent")}</span></div>
     {rows.map(({ node, depth, detailOnly }, index) => {
       const width = ratioWidth(node.ratio), canExpand = node.kind === "directory", groups = reasonGroups(node.protection);
       return <div key={node.id} role="row" aria-level={depth} aria-selected={model.selectedId === node.id}
@@ -46,21 +47,21 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
         onFocus={() => { if (model.selectedId !== node.id) model.select(node.id); }}
         onClick={() => focus(node.id)} onKeyDown={event => keyDown(event, node, index)}>
         <span role="gridcell" style={{ paddingInlineStart: `${(depth - 1) * 12}px` }}>
-          {canExpand && <button type="button" tabIndex={-1} aria-label={`${node.name} ${model.expanded.has(node.id) ? "접기" : "펼치기"}`} onClick={event => { event.stopPropagation(); model.toggle(node.id); }}>{model.expanded.has(node.id) ? "▾" : "▸"}</button>}
-          <span title={node.name}>{node.name}{detailOnly ? " · 선택한 파일" : ""}</span>
+          {canExpand && <button type="button" tabIndex={-1} aria-label={`${node.name} ${model.expanded.has(node.id) ? t("common.collapse") : t("storage.expand")}`} onClick={event => { event.stopPropagation(); model.toggle(node.id); }}>{model.expanded.has(node.id) ? "▾" : "▸"}</button>}
+          <span title={node.name}>{node.name}{detailOnly ? ` · ${t("storage.selectedFile")}` : ""}</span>
           {node.state !== "complete" && <small className="muted">{completenessLabels[node.state]}</small>}
           {groups[0] && groups[0].kind !== "fact" && <small className={groups[0].kind === "check" ? "warning" : "muted"}>
-            {groups[0].kind === "check" ? "확인할 점" : "확인 못 함"} {groups[0].reasons.length}</small>}
+            {groups[0].kind === "check" ? t("storage.toCheck") : t("storage.notChecked")} {groups[0].reasons.length}</small>}
         </span>
-        <span role="gridcell" title={`확인한 크기 ${node.known_allocated_bytes} B · 파일 내용의 크기 ${node.logical_bytes} B`}>{formatBytes(node.allocated_bytes ?? node.known_allocated_bytes)}{node.allocated_bytes === null ? " + 미확인" : ""}</span>
+        <span role="gridcell" title={t("storage.sizesInBytes", { allocated: node.known_allocated_bytes, logical: node.logical_bytes })}>{formatBytes(node.allocated_bytes ?? node.known_allocated_bytes)}{node.allocated_bytes === null ? ` ${t("storage.plusUnknown")}` : ""}</span>
         <span role="gridcell" className="storage-ratio">{width !== null && <span className="storage-ratio-bar" style={{ width: `${width}%` }} aria-hidden="true" />}<span>{formatRatio(node.ratio)}</span></span>
       </div>;
     })}
   </div>
-    {rows.some(row => row.detailOnly) && <p className="muted">선택 파일 상세 행은 위치 확인용입니다. 폴더·파일 묶음의 합계나 트리맵에 다시 더하지 않습니다.</p>}
+    {rows.some(row => row.detailOnly) && <p className="muted">{t("storage.detailRowHint")}</p>}
     {[...model.expanded].map(id => {
       const page = model.pages.get(id), parent = model.nodes.get(id);
-      return page?.next_cursor && parent ? <button type="button" className="ghost" key={id} onClick={() => void model.loadChildren(id, page.next_cursor)}>{parent.name}의 다음 항목</button> : null;
+      return page?.next_cursor && parent ? <button type="button" className="ghost" key={id} onClick={() => void model.loadChildren(id, page.next_cursor)}>{t("storage.moreOf", { name: parent.name })}</button> : null;
     })}
   </>;
 }

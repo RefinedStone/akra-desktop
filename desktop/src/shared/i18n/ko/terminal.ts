@@ -1,0 +1,18 @@
+export const terminal = {
+  "terminal.closeUnknown": "이 터미널의 Claude Code 가 일하는 중인지 확인하지 못했습니다. 닫으면 하던 일이 중단될 수 있습니다.",
+  "terminal.closeBusy": "이 터미널의 Claude Code 가 일하고 있습니다. 닫으면 지금 하던 일이 중단됩니다.",
+  "terminal.home": "홈",
+  "terminal.close": "터미널 닫기",
+  "terminal.selectionGone": "고른 출력이 없습니다. 다시 고르세요.",
+  "terminal.tabs": "터미널 탭",
+  "terminal.homeFolder": "홈 폴더",
+  "terminal.ended": "(끝남)",
+  "terminal.closeNumbered": "터미널 {number} 닫기",
+  "terminal.new": "새 터미널",
+  "terminal.quote": "고른 출력을 대화에 넣기",
+  "terminal.hide": "터미널 숨기기",
+  "terminal.copied": "고른 출력을 복사했습니다",
+  "terminal.shellEnded": "[셸이 끝났습니다: 종료 코드 {code}]",
+  "terminal.shellFailed": "셸을 열 수 없습니다: {reason}",
+  "terminal.folderMissing": "폴더가 없어서 실행하지 않았습니다: {path}",
+} as const;

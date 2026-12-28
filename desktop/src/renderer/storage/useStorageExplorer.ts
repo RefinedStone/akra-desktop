@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import type { ExtensionCall } from "../extensions/repositoryExtensions";
 import { storageErrorText } from "./storageReasons";
 import { STORAGE_EXTENSION, isActiveJob, type ExtensionJob, type StorageNode, type StoragePage, type StorageSnapshot, type StorageVolume } from "./storageTypes";
@@ -140,7 +141,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       await call<ExtensionJob>("scan", { volume_id: volumeId, options: {} }, crypto.randomUUID());
       if (scope.current === life) await refresh();
     } catch (failure) {
-      if (scope.current === life) { setError(`분석 접수 결과를 확인하세요: ${storageErrorText(failure)}`); await refresh(); }
+      if (scope.current === life) { setError(t("storage.checkIntake", { reason: storageErrorText(failure) })); await refresh(); }
     } finally { if (scope.current === life) setBusy(false); }
   };
   const cancel = async () => {

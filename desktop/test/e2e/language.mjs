@@ -44,8 +44,15 @@ async function shown(language) {
     await page.evaluate((views) => localStorage.setItem("akra.savedViews", JSON.stringify(views)), saved);
     await clickTool(page, "saved-views-toggle");
     await page.getByTestId("saved-view").waitFor({ timeout: 10_000 });
+    // 복원본 창은 전용 HTML 이다. 언어는 main 이 그 주소에도 적는다. 자동화로 실행한 앱은 열람을 보류한다.
+    const opened = app.waitForEvent("window");
+    await page.evaluate((target) => window.akra.vaultRestore.open(target), { workspace: desktop, issueUrl: "https://github.com/fixture-owner/fixture-repo/issues/7",
+      issue: { provider: "github", server_id: "github.com", repository_id: "R_fixture", issue_id: "I_fixture", project_scope: { workspace_dir: desktop } } });
+    const restore = await opened;
+    await restore.locator('#root[data-phase="held"]').waitFor({ timeout: 10_000 });
     return {
       menu, choice, clipped,
+      restore: [await restore.evaluate(() => document.documentElement.lang), await restore.title(), await restore.locator("#root").innerText()],
       lang: await page.evaluate(() => document.documentElement.lang),
       newThread: await page.getByTestId("new-folder-thread").innerText(),
       // 앱 메뉴는 main 이 그린다. 명령 표는 언어를 정한 뒤에 읽어야 한다.
@@ -75,6 +82,8 @@ try {
   assert.equal(english.clipped, 0, "the buttons of the selection bar fit in the sidebar");
   assert.match(english.panel, /^Saved views\n[\s\S]*Saved 12\/28\/2026, [\s\S]* · Remote host cloud · Local files cannot be opened\. Delete$/);
   assert.doesNotMatch(english.panel, /[가-힣]/);
+  assert.deepEqual(korean.restore.slice(0, 2), ["ko", "로컬 복원본 · 읽기 전용"]);
+  assert.deepEqual(english.restore, ["en", "Local restored copy · Read-only", "Not opened\n\nThis app runs with an automation or debugging connection. The copy does not open in this mode.\n\nConfirm and open"]);
   assert.deepEqual([korean.toolHosts, english.toolHosts], ["answered", "answered"], "the language in the address does not change which window may ask");
   console.log("PASS Electron language: Korean by default, English with AKRA_DESKTOP_LANGUAGE, and the main window check accepts both");
 } finally {

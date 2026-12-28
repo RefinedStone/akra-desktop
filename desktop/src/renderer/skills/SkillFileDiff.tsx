@@ -3,6 +3,7 @@ import { getFiletypeFromFileName, parseDiffFromFile } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { useMemo } from "react";
 
+import { t } from "../../shared/i18n";
 import { bundledLanguage } from "../conversation/diffLanguages";
 import { useDiffStyle } from "../conversation/diffStyle";
 import { useUiStore } from "../session/uiStore";
@@ -18,7 +19,7 @@ export default function SkillFileDiff({ path, oldText, newText }: { path: string
     }
   }, [path, oldText, newText]);
   const options = useMemo(() => ({ diffStyle, themeType: theme, disableFileHeader: true, overflow: "scroll" as const, hunkSeparators: "simple" as const }), [diffStyle, theme]);
-  if (!fileDiff) return <p className="muted">차이를 그리지 못했습니다.</p>;
+  if (!fileDiff) return <p className="muted">{t("skills.diffFailed")}</p>;
   return (
     <div className="diff-lines diff-patch" data-testid="skill-diff" data-diff-style={diffStyle}>
       <FileDiff fileDiff={fileDiff} options={options} disableWorkerPool />

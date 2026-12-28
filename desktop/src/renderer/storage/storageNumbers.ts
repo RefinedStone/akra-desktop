@@ -1,10 +1,11 @@
+import { t } from "../../shared/i18n";
 import type { StorageNode, StorageRatio } from "./storageTypes";
 export function bytes(value: string): bigint {
-  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error("용량 값의 형식이 맞지 않습니다.");
+  if (!/^(0|[1-9][0-9]*)$/.test(value)) throw new Error(t("storage.sizeFormat"));
   return BigInt(value);
 }
 export function formatBytes(value: string | null): string {
-  if (value === null) return "미확인";
+  if (value === null) return t("common.unknown");
   const amount = bytes(value);
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
   let divisor = 1n, index = 0;
@@ -20,8 +21,8 @@ function ratioTenths(ratio: StorageRatio): bigint | null {
 }
 export function formatRatio(ratio: StorageRatio): string {
   const tenths = ratioTenths(ratio);
-  if (tenths === null) return ratio.reason === "root" ? "맨 위 폴더" : ratio.reason === "zero_denominator" ? "— 부모가 0 B" : "— 비율 미확인";
-  return `${tenths / 10n}.${tenths % 10n}%${ratio.provisional ? " · 잠정" : ""}`;
+  if (tenths === null) return ratio.reason === "root" ? t("storage.topFolder") : ratio.reason === "zero_denominator" ? t("storage.parentZero") : t("storage.ratioUnknown");
+  return `${tenths / 10n}.${tenths % 10n}%${ratio.provisional ? ` · ${t("storage.provisional")}` : ""}`;
 }
 export function ratioWidth(ratio: StorageRatio): number | null {
   const tenths = ratioTenths(ratio);
@@ -34,8 +35,8 @@ export function treemapTiles(parent: StorageNode, children: readonly StorageNode
   if (total === 0n || parent.state === "pending") return [];
   const weighted = children.map(node => ({ id: node.id as string | null, name: node.name, amount: bytes(node.known_allocated_bytes) })).filter(node => node.amount > 0n);
   const shown = weighted.reduce((sum, node) => sum + node.amount, 0n);
-  if (shown > total) throw new Error("자식 용량이 현재 부모 스냅숏과 맞지 않습니다.");
-  if (shown < total) weighted.push({ id: null, name: "나머지 확인량", amount: total - shown });
+  if (shown > total) throw new Error(t("storage.childMismatch"));
+  if (shown < total) weighted.push({ id: null, name: t("storage.remainder"), amount: total - shown });
   const output: TreemapTile[] = [];
   function layout(nodes: typeof weighted, x: number, y: number, width: number, height: number) {
     if (!nodes.length) return;
