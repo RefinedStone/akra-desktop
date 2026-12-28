@@ -299,4 +299,13 @@ export const views = {
   "views.delegationSaveFailed": "Could not save the setting. It is off for this run. Save \"off\" again before you open the app again.",
   "views.delegationOff": "Off · No new delegations are sent.",
   "views.delegationOn": "On · You choose the work to delegate yourself.",
+  "views.zoomHome": "Home",
+  "views.zoomThread": "Conversation text",
+  "views.zoomRemote": "Cloud conversation text",
+  "views.zoomSidebar": "Sidebar",
+  "views.zoomTopBar": "Top bar",
+  "views.zoomDot": "Dot side panel",
+  "views.zoomDotWindow": "Dot window",
+  "views.zoomChat": "ChatGPT side panel",
+  "views.zoomWebPage": "Web page",
 } satisfies Record<keyof typeof ko, Entry>;

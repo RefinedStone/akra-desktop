@@ -1,6 +1,7 @@
 // 모델이 준비한 commit 버튼 옆의 "AI 가 준비함" 표시이다 (plan 36 §5.5). 사람이 값을 보고 누른다. 그 surface 에서 AI 가
 // 채운 칸의 수를 함께 보인다. 코드가 값을 바꾸거나 편집기가 다른 대상을 열면 준비를 푼다.
 import { useEffect } from "react";
+import { t } from "../../shared/i18n";
 import { useAgentFills } from "./fill";
 import { checkArmed, disarm, filledCount, useArmedAction, useArmedActions } from "./invoke";
 
@@ -14,7 +15,7 @@ export function AgentArmedMark({ name }: { name: string }) {
   if (!armed) return null;
   return (
     <span className="agent-armed-mark" role="status" data-testid="agent-armed-mark" data-name={name}>
-      AI 가 준비함 · AI 입력 {filled}칸 · 확인한 뒤 누르세요
+      {t("agentUi.armed", { count: filled })}
     </span>
   );
 }

@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import type { DesktopAgentAction, DesktopAgentAnswer, DesktopAgentProposal, DesktopAgentTheme } from "../../shared/desktopAgent";
+import { t } from "../../shared/i18n";
 import { threadDraftKey } from "../conversation/threadDraftKey";
 import { openThreadCwd, useDesktopStore } from "../session/desktopStore";
 import { HOME_DRAFT, isNarrowWindow, openPanel, setTheme, useUiStore } from "../session/uiStore";
@@ -118,7 +119,7 @@ function prepareAction(proposal: DesktopAgentProposal, openThread: (threadId: st
   const activeId = view === "thread" ? useDesktopStore.getState().openThreadId : null;
   const active = activeId ? localThread(activeId) : undefined;
   return {
-    current: active?.label ?? "열린 로컬 스레드 없음",
+    current: active?.label ?? t("agentUi.noLocalThread"),
     requested: target.label,
     apply: () => {
       if (useUiStore.getState().navigationRevision !== navigationRevision ||
@@ -140,7 +141,7 @@ function localThread(id: string): { label: string; version: string } | undefined
 }
 
 function themeLabel(theme: DesktopAgentTheme): string {
-  return theme === "light" ? "밝은 테마" : "어두운 테마";
+  return theme === "light" ? t("agentUi.lightTheme") : t("agentUi.darkTheme");
 }
 
 function isNarrowWindowWithDock(): boolean {

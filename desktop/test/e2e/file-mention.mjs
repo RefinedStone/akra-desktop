@@ -7,11 +7,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
+import { runnerImport } from "vite";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
-const { PALETTE_ORDER } = await import(pathToFileURL(join(desktopDir, "src/shared/commands.ts")).href);
+// 이 파일은 번역 표를 앱의 빌드처럼 읽는다. Node 는 확장자가 없는 import 를 찾지 못한다.
+const { module: { PALETTE_ORDER } } = await runnerImport(join(desktopDir, "src/shared/commands.ts"));
 
 const failures = [];
 const check = (name, ok, detail = "") => {

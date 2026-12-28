@@ -48,6 +48,8 @@ async function shown(language) {
       menu, choice, clipped,
       lang: await page.evaluate(() => document.documentElement.lang),
       newThread: await page.getByTestId("new-folder-thread").innerText(),
+      // 앱 메뉴는 main 이 그린다. 명령 표는 언어를 정한 뒤에 읽어야 한다.
+      newWindow: await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? []).find((item) => item.accelerator === "CmdOrCtrl+Shift+N")?.label),
       panel: await page.getByTestId("saved-views-panel").innerText(),
       // 본 창이 아니라고 보면 main 이 이 요청을 거절한다.
       toolHosts: await page.evaluate(() => window.akra.tunnel.toolHosts().then(() => "answered", (error) => error.message)),
@@ -65,6 +67,7 @@ try {
   assert.match(korean.panel, /^저장한 보기\n[\s\S]*2026\. 12\. 28\.[\s\S]* 저장 · 원격 호스트 cloud · 로컬 파일을 열 수 없습니다\. 삭제$/);
   assert.equal(english.lang, "en");
   assert.match(english.newThread, /^New thread/);
+  assert.deepEqual([korean.newWindow, english.newWindow], ["새 창", "New window"]);
   assert.match(korean.menu, /^고정\n읽지 않음으로 표시\n[\s\S]*\n보관\n/);
   assert.match(english.menu, /^Pin\nMark as unread\n[\s\S]*\nArchive\n/);
   assert.match(english.choice, /^1 selected · (⌘|Ctrl\+)click, Shift\+click to select more\nArchive 1/);

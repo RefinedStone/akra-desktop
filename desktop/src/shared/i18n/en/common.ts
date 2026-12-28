@@ -100,4 +100,8 @@ export const common = {
   "common.andMore": "and {count} more",
   "common.untitled": "(Untitled)",
   "common.undo": "Undo",
+  "common.conversation": "Conversation",
+  "common.goal": "Goal",
+  "common.tools": "Tools",
+  "common.terminal": "Terminal",
 } satisfies Record<keyof typeof ko, Entry>;

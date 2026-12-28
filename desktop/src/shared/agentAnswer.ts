@@ -6,6 +6,7 @@
 //   {"akra_answer":{"view_id":"<id>","values":{...}}}
 
 import { requestText } from "./appRequest";
+import { t } from "./i18n";
 import { parseQuestionReply } from "./questionReply";
 
 /** `question` 은 `request_user_input_async` 의 질문이고, id 는 그 `agentMessage` 의 id 이다. */
@@ -23,7 +24,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function agentAnswerMessage(answer: AgentAnswer): string {
-  if (!isAgentAnswerId(answer.id)) throw new Error("답의 id 가 올바르지 않습니다.");
+  if (!isAgentAnswerId(answer.id)) throw new Error(t("shared.answerId"));
   const key = answer.kind === "ask" ? "ask_id" : "view_id";
   return JSON.stringify({ akra_answer: { [key]: answer.id, values: answer.values } }, null, 2);
 }
@@ -51,11 +52,11 @@ export function answerTarget(text: string): AgentAnswerTarget | null {
 export function shownUserText(text: string): string {
   const replies = parseQuestionReply(text);
   // 질문의 전체 글은 위의 질문에 있다. 여기서는 첫 줄을 꾸밈 없이 쓴다.
-  if (replies) return replies.map(({ question, answer }) => `${answer}\n질문: ${question.trim().split("\n")[0]!.replace(/\*\*|`/g, "")}`).join("\n\n");
+  if (replies) return replies.map(({ question, answer }) => t("shared.answeredQuestion", { answer, question: question.trim().split("\n")[0]!.replace(/\*\*|`/g, "") })).join("\n\n");
   const answer = parseAgentAnswer(text);
   if (!answer) return requestText(text);
-  const shown = (value: unknown) => value === true ? "예" : value === false ? "아니요" : typeof value === "string" ? value : JSON.stringify(value);
-  return ["카드에 답했습니다.", ...Object.entries(answer.values).map(([name, value]) => `${name}: ${shown(value)}`)].join("\n");
+  const shown = (value: unknown) => value === true ? t("shared.yes") : value === false ? t("shared.no") : typeof value === "string" ? value : JSON.stringify(value);
+  return [t("shared.cardAnswered"), ...Object.entries(answer.values).map(([name, value]) => `${name}: ${shown(value)}`)].join("\n");
 }
 
 /** `ui_ask` 의 도구 결과 글이다. 모델은 이 id 로 뒤에 올 답 메시지를 알아본다. 카드는 같은 글에서 id 를 읽는다. */
@@ -74,7 +75,7 @@ export function askIdFromResult(text: string): string | null {
 export async function confirmAnswer(sent: Promise<string | undefined> | undefined): Promise<void> {
   const turn = await sent;
   if (typeof turn !== "string" || turn.trim().length === 0) {
-    throw new Error("답의 접수를 확인하지 못했습니다. 대화 기록을 확인한 뒤 다시 보내세요.");
+    throw new Error(t("shared.answerUnknown"));
   }
 }
 

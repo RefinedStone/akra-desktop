@@ -296,4 +296,13 @@ export const views = {
   "views.delegationSaveFailed": "설정을 저장하지 못했습니다. 이번 실행에서는 꺼져 있습니다. 앱을 다시 열기 전에 끄기를 다시 저장하세요.",
   "views.delegationOff": "꺼짐 · 새 위임을 보내지 않습니다.",
   "views.delegationOn": "켜짐 · 위임할 작업은 직접 선택합니다.",
+  "views.zoomHome": "홈",
+  "views.zoomThread": "본문",
+  "views.zoomRemote": "클라우드 본문",
+  "views.zoomSidebar": "사이드바",
+  "views.zoomTopBar": "위 막대",
+  "views.zoomDot": "dot 옆 칸",
+  "views.zoomDotWindow": "dot 창",
+  "views.zoomChat": "ChatGPT 옆 칸",
+  "views.zoomWebPage": "웹 페이지",
 } as const;

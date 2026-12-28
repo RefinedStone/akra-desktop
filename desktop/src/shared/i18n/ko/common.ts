@@ -98,4 +98,8 @@ export const common = {
   "common.andMore": "외 {count}개",
   "common.untitled": "(제목 없음)",
   "common.undo": "되돌리기",
+  "common.conversation": "대화",
+  "common.goal": "목표",
+  "common.tools": "도구",
+  "common.terminal": "터미널",
 } as const;

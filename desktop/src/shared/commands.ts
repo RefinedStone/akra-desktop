@@ -1,5 +1,6 @@
 // 앱 명령 표이다 (#2840). 팔레트, 단축키 창, renderer 의 단축키 처리, main 의 앱 메뉴가 이 표 하나를 읽는다.
 // 명령 하나를 더하면 세 곳에 함께 나온다. 동작(무엇을 하는지)은 각 프로세스가 id 로 정한다.
+import { t } from "./i18n";
 
 export type CommandId =
   | "palette"
@@ -55,36 +56,36 @@ export interface CommandSpec {
 }
 
 export const COMMANDS: readonly CommandSpec[] = [
-  { id: "palette", title: "검색과 명령", keys: ["KeyK"], keyLabel: "K" },
-  { id: "new-thread", title: "새 스레드", paletteIcon: "pencil", keys: ["KeyN"], keyLabel: "N", words: "새 대화 new chat" },
-  { id: "sidebar", title: "사이드바 열기 / 닫기", keys: ["KeyB"], keyLabel: "B" },
-  { id: "right-panel", title: "오른쪽 패널 열기 / 닫기", keys: ["Backslash"], keyLabel: "\\" },
-  { id: "terminal", title: "터미널 열기 / 닫기", paletteIcon: "terminal", keys: ["KeyJ", "Backquote"], keyLabel: "J", words: "셸 콘솔 shell console" },
-  { id: "settings", title: "설정", paletteTitle: "설정 (글자 크기, 알림, 잠자기 방지)", paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: "환경설정 preferences 글꼴 font 알림 확장" },
-  { id: "back", title: "뒤로 (마우스 뒤로 단추)", keys: ["BracketLeft"], keyLabel: "[" },
-  { id: "forward", title: "앞으로 (마우스 앞으로 단추)", keys: ["BracketRight"], keyLabel: "]" },
-  { id: "find", title: "대화 안 찾기 (⏎ 다음, ⇧⏎ 이전)", keys: ["KeyF"], keyLabel: "F" },
-  { id: "composer", title: "입력창으로 가기", keys: ["KeyL"], keyLabel: "L" },
-  { id: "zoom-in", title: "포커스한 영역 확대", accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
-  { id: "zoom-out", title: "포커스한 영역 축소", accelerator: "CmdOrCtrl+-", keyLabel: "−" },
-  { id: "zoom-reset", title: "포커스한 영역 실제 크기", accelerator: "CmdOrCtrl+0", keyLabel: "0" },
-  { id: "new-window", title: "새 창", accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
-  { id: "next-attention", title: "다음 할 일", paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: "승인 질문 답변 대기" },
-  { id: "fleet", title: "현황판 열기", paletteIcon: "grid", words: "할 일 dashboard board" },
-  { id: "review", title: "변경 검토 패널", paletteIcon: "diff", keyLabel: "\\", words: "리뷰 diff git" },
-  { id: "graph-actions", title: "선택한 커밋 작업", paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },
-  { id: "graph", title: "커밋 그래프 패널", paletteIcon: "branch", words: "git 이력 history 브랜치 정리 branch" },
-  { id: "kernel", title: "Akra 커널 패널", paletteIcon: "bolt", words: "작업 task 병렬" },
-  { id: "issues", title: "이슈 자동화 패널", paletteIcon: "eye", words: "issue 결정" },
-  { id: "browser", title: "브라우저 패널", paletteIcon: "globe", words: "웹 web 미리보기 preview" },
-  { id: "tunnel", title: "Tunnel 패널 (연결, 위임 켜기)", paletteIcon: "panel", words: "원격 remote" },
-  { id: "work", title: "업무 패널 (GitHub, Jira, Notion)", paletteIcon: "briefcase", words: "linear projects pr 풀 리퀘스트 리뷰 요청 이슈 issue" },
-  { id: "delegation", title: "위임 패널 (꺼져 있으면 Tunnel 을 연다)", paletteIcon: "message", words: "chatgpt" },
-  { id: "saved-views", title: "저장한 보기 패널", paletteIcon: "grid", words: "필터 filter" },
-  { id: "docs", title: "문서 패널", paletteIcon: "book", words: "markdown 계획 plan" },
-  { id: "skills", title: "설치된 스킬 패널 (출처, 업데이트)", paletteIcon: "stack", words: "skill" },
-  { id: "new-features", title: "새 기능 (최근 30일)", paletteIcon: "sparkle", words: "업데이트 바뀐 점 what's new changelog" },
-  { id: "theme", title: "밝은 화면 / 어두운 화면", paletteIcon: "sun", words: "테마 다크 모드 dark light" },
+  { id: "palette", title: t("common.palette"), keys: ["KeyK"], keyLabel: "K" },
+  { id: "new-thread", title: t("common.newThread"), paletteIcon: "pencil", keys: ["KeyN"], keyLabel: "N", words: t("commands.newThreadWords") },
+  { id: "sidebar", title: t("commands.sidebar"), keys: ["KeyB"], keyLabel: "B" },
+  { id: "right-panel", title: t("commands.rightPanel"), keys: ["Backslash"], keyLabel: "\\" },
+  { id: "terminal", title: t("commands.terminal"), paletteIcon: "terminal", keys: ["KeyJ", "Backquote"], keyLabel: "J", words: t("commands.terminalWords") },
+  { id: "settings", title: t("common.settings"), paletteTitle: t("commands.settings"), paletteIcon: "sliders", accelerator: "CmdOrCtrl+,", keyLabel: ",", words: t("commands.settingsWords") },
+  { id: "back", title: t("commands.back"), keys: ["BracketLeft"], keyLabel: "[" },
+  { id: "forward", title: t("commands.forward"), keys: ["BracketRight"], keyLabel: "]" },
+  { id: "find", title: t("commands.find"), keys: ["KeyF"], keyLabel: "F" },
+  { id: "composer", title: t("commands.composer"), keys: ["KeyL"], keyLabel: "L" },
+  { id: "zoom-in", title: t("commands.zoomIn"), accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
+  { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },
+  { id: "zoom-reset", title: t("commands.zoomReset"), accelerator: "CmdOrCtrl+0", keyLabel: "0" },
+  { id: "new-window", title: t("commands.newWindow"), accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
+  { id: "next-attention", title: t("commands.nextAttention"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextAttentionWords") },
+  { id: "fleet", title: t("commands.fleet"), paletteIcon: "grid", words: t("commands.fleetWords") },
+  { id: "review", title: t("commands.review"), paletteIcon: "diff", keyLabel: "\\", words: t("commands.reviewWords") },
+  { id: "graph-actions", title: t("commands.graphActions"), paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },
+  { id: "graph", title: t("commands.graph"), paletteIcon: "branch", words: t("commands.graphWords") },
+  { id: "kernel", title: t("commands.kernel"), paletteIcon: "bolt", words: t("commands.kernelWords") },
+  { id: "issues", title: t("commands.issues"), paletteIcon: "eye", words: t("commands.issuesWords") },
+  { id: "browser", title: t("commands.browser"), paletteIcon: "globe", words: t("commands.browserWords") },
+  { id: "tunnel", title: t("commands.tunnel"), paletteIcon: "panel", words: t("commands.tunnelWords") },
+  { id: "work", title: t("commands.work"), paletteIcon: "briefcase", words: t("commands.workWords") },
+  { id: "delegation", title: t("commands.delegation"), paletteIcon: "message", words: "chatgpt" },
+  { id: "saved-views", title: t("commands.savedViews"), paletteIcon: "grid", words: t("commands.savedViewsWords") },
+  { id: "docs", title: t("commands.docs"), paletteIcon: "book", words: t("commands.docsWords") },
+  { id: "skills", title: t("commands.skills"), paletteIcon: "stack", words: "skill" },
+  { id: "new-features", title: t("commands.newFeatures"), paletteIcon: "sparkle", words: t("commands.newFeaturesWords") },
+  { id: "theme", title: t("commands.theme"), paletteIcon: "sun", words: t("commands.themeWords") },
 ];
 
 /** 팔레트에 보이는 명령의 순서이다. 이전 팔레트와 같은 순서이다. */

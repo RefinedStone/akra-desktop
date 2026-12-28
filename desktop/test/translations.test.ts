@@ -1,6 +1,6 @@
 // 화면의 글이 번역 표에서 오는지 본다 (plan 60 §4.4). 빠진 key 와 틀린 값 이름은 tsc 가 막는다.
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -12,8 +12,11 @@ import { type Entry, fill, languageOf, locale, setLanguage, t } from "../src/sha
 import { en } from "../src/shared/i18n/en";
 import { ko } from "../src/shared/i18n/ko";
 
-/** 글을 표로 옮긴 폴더이다. 옮길 때마다 더한다. */
-const MOVED = ["renderer/design", "renderer/rpc", "renderer/savedViews", "renderer/session", "renderer/sidebar", "renderer/views"];
+/** 글을 표로 옮긴 폴더와 파일이다. 옮길 때마다 더한다. */
+const MOVED = [
+  "renderer/App.tsx", "renderer/agentUi", "renderer/design", "renderer/rpc", "renderer/savedViews", "renderer/session", "renderer/sidebar", "renderer/views",
+  "shared/agentAnswer.ts", "shared/appRequest.ts", "shared/commands.ts", "shared/elicitation.ts", "shared/providerCredentials.ts",
+];
 const SRC = join(import.meta.dirname, "../src");
 const HANGUL = /[가-힣]/;
 const NOT_TRANSLATED = /번역 안 함: \S/;
@@ -60,7 +63,7 @@ afterEach(() => setLanguage("ko"));
 
 describe("translations", () => {
   it("keeps Korean text out of the moved folders", () => {
-    const moved = sources.filter((path) => MOVED.some((folder) => path.startsWith(`${folder}/`)));
+    const moved = sources.filter((path) => MOVED.some((folder) => path === folder || path.startsWith(`${folder}/`)));
     expect(moved.length).toBeGreaterThan(0);
     expect(moved.flatMap((path) => hangulLines(path, read(path)))).toEqual([]);
   });
@@ -74,6 +77,24 @@ describe("translations", () => {
     const keys = Object.keys(ko) as (keyof typeof ko)[];
     expect(unusedKeys(keys, sources.map((path) => ({ path, text: read(path) })))).toEqual([]);
     expect(keys.filter((key) => names(en[key]).some((each) => each !== names(ko[key])[0]))).toEqual([]);
+  });
+
+  it("keeps the tables out of the preloads, because every web page of the browser panel loads one", () => {
+    const loaded = new Set<string>();
+    const follow = (path: string): void => {
+      if (loaded.has(path)) return;
+      loaded.add(path);
+      if (!sources.includes(path)) return;
+      for (const node of parseSync(path, read(path)).program.body) {
+        if (node.type === "ImportDeclaration" && node.importKind !== "type" && node.source.value.startsWith(".")) {
+          const target = posix.join(posix.dirname(path), node.source.value);
+          follow(sources.includes(`${target}.ts`) ? `${target}.ts` : target);
+        }
+      }
+    };
+    sources.filter((path) => path.startsWith("preload/")).forEach(follow);
+    expect([...loaded]).toContain("shared/zoom.ts");
+    expect([...loaded].filter((path) => path.startsWith("shared/i18n"))).toEqual([]);
   });
 
   it("does not count a key in a comment as used", () => {
