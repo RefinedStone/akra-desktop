@@ -1784,6 +1784,16 @@ pub fn read_config_file_if_present(path: &Path, scope: ConfigScope) -> Result<Op
     Ok(Some(contents))
 }
 
+/// 설정이 거절할 홈을 이 사용자 전용으로 만든다. 새 설치에서 홈을 먼저 만드는 것은 설정이 아니라 `run` 같은 아래
+/// 폴더이다. 그때 홈은 위 폴더의 권한(Windows)이나 umask 를 따르고, 설정은 그런 홈의 파일을 하나도 읽지 않는다.
+pub fn prepare_akra_home(home: &Path) -> Result<()> {
+    let config = home.join(CONFIG_FILE_NAME);
+    if home.exists() && validate_config_parent_for_read(&config, ConfigScope::Global).is_ok() {
+        return Ok(());
+    }
+    crate::private_directory::ensure_private_directory(home)
+}
+
 fn validate_config_parent_for_read(path: &Path, scope: ConfigScope) -> Result<()> {
     let parent = path
         .parent()
@@ -3125,6 +3135,30 @@ mod tests {
             .expect("global fixture should open");
         crate::private_fs::set_windows_private_acl(&file, directory)
             .expect("global fixture should be owner-only");
+    }
+
+    #[test]
+    fn a_home_that_another_folder_created_can_be_read_after_it_is_prepared() {
+        let root = temporary_directory("home");
+        // 새 설치에서는 `run` 폴더가 홈을 만든다. 홈은 위 폴더의 권한이나 umask 를 따른다.
+        let made = root.join("made");
+        fs::create_dir_all(made.join("run")).expect("a child folder creates the home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&made, fs::Permissions::from_mode(0o775))
+                .expect("umask 002 leaves the home group-writable");
+        }
+        let read = |home: &Path| {
+            read_config_file_if_present(&home.join(CONFIG_FILE_NAME), ConfigScope::Global)
+        };
+        assert!(read(&made).is_err());
+        for home in [made, root.join("missing")] {
+            prepare_akra_home(&home).expect("the home should become private");
+            assert_eq!(read(&home).expect("a missing file is not an error"), None);
+            prepare_akra_home(&home).expect("a private home stays as it is");
+        }
+        fs::remove_dir_all(root).expect("cleanup");
     }
 
     fn write_global_fixture(root: &Path, body: &str) {
