@@ -1372,15 +1372,16 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
-  when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
+  when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in the editor. The limit is 2 MB.
   The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
   or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
   In an answer, a commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.
   A number of two to five digits written as `#4420` is a link to that issue or pull request, when `origin` is on GitHub. Akra does not check that the number exists.
-  Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
-  installed. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
+  Another file link, or a link to a line, opens the file at its line in the editor of the setting "파일을 여는 편집기", or shows it in the
+  file manager when there is no editor. The setting lists the editors that Akra finds on this computer: VS Code and its relatives and Zed by
+  their registered address, JetBrains products by their program (`desktop/src/main/editors.ts`). Without a choice it is the first one. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
   the player can start from any place. A file that cannot play says so, and "파일 관리자에서 보기" shows it there.
   An HTML file opens in the default browser. Folders, programs, installers, `.cmd`, `.bat` and `.command` files, and
   office files are only shown in the file manager. A network path is refused, and a
@@ -2213,7 +2214,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
   It has a search field that looks in every group, and these settings: theme (it follows the operating system until the user picks one, and "시스템" goes back), zoom per area, font size
   for the UI, the conversation, code and diffs, and the terminal (10–24 px, icons grow with the UI text up to 1.4 times); OS notifications (off, only when
-  no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, also one in the Codex app or in a Claude terminal, always).
+  no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, also one in the Codex app or in a Claude terminal, always);
+  the editor that opens files.
   main validates the values, saves them in `userData/app-settings.json`, and sends them to every window.
   If this file or `browser-settings.json` cannot be read, the app uses the defaults, and the next save first renames
   the old file to `<name>.corrupt-<time>` (`desktop/src/main/unreadableSettings.ts`).

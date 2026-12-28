@@ -53,6 +53,7 @@ import { delegatedTunnelObservation } from "./delegatedTunnelStatus";
 import { chatLeaseHome, observeDelegation } from "./hostLeaseState";
 import { CHAT_CONVERSATION } from "../shared/delegatedChat";
 import { isDotsCloudEnabled, setDotsCloudEnabled } from "./dotsSettings";
+import { chosenEditor, findByAddress, findJetBrains, type FoundEditor, openWith, programFolders } from "./editors";
 import { readBranchSummary, readCommitDiff, readGitHubRepository } from "./gitBranch";
 import { commitStaged, stageAll } from "./gitCommit";
 import { deleteMergedBranches, readMergedBranches } from "./gitBranchCleanup";
@@ -64,7 +65,7 @@ import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
 import { gitRoots, realFolders } from "./gitRoots";
 import { readFreeSpace } from "./freeSpace";
-import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
+import { executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
 import { readCheckExcerpt, readFailedChecks, readReviewComments } from "./githubHandoff";
@@ -192,6 +193,11 @@ if (HIDDEN_WINDOWS) {
   dialog.showMessageBox = async (...args: unknown[]) => ({ response: (args.at(-1) as Electron.MessageBoxOptions).cancelId ?? 0, checkboxChecked: false });
   dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
   dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+  // 다른 앱도 열지 않는다. 무엇을 열었는지 보는 시험은 이 함수를 바꾼다.
+  shell.openExternal = async () => {};
+  shell.openPath = async () => "";
+  shell.showItemInFolder = () => {};
+  app.getApplicationNameForProtocol = () => "";
   // Electron 이 잡지 않은 오류를 이 창으로 말한다.
   dialog.showErrorBox = (title, content) => console.error(title, content);
 }
@@ -920,7 +926,6 @@ ipcMain.handle(IPC_CHANNELS.gitCreatePullRequest, async (event, cwd: unknown, dr
   return executePullRequest(planned.plan);
 });
 // `shell.openPath` 는 쓰지 않는다. Windows 에서 `.js`, `.bat` 같은 파일을 실행한다. 에이전트가 만든 파일일 수 있다.
-// shortcut: 편집기는 VS Code 주소(`vscode://file/…`)로만 연다. 다른 편집기는 앱 안 편집(P-12)이나 설정이 생기면 더한다.
 ipcMain.handle(IPC_CHANNELS.storageReveal, (_event, request: unknown) => revealStoragePath(request, path => shell.showItemInFolder(path)));
 ipcMain.handle(IPC_CHANNELS.gitOpenFile, async (_event, cwd: unknown, path: unknown) => {
   await openInEditor(await resolveGitFile(cwd, path));
@@ -941,13 +946,17 @@ void app.whenReady().then(() => protocol.handle(MEDIA_SCHEME, serveAnswerMedia))
 // 숨긴 창은 시험이다. 사용자의 화면에 진짜 알림을 띄우지 않는다. 다른 권한은 기본값(허용)과 같다.
 if (HIDDEN_WINDOWS) void app.whenReady().then(() => session.defaultSession.setPermissionCheckHandler((_contents, permission) => permission !== "notifications"));
 
+/** 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 등록한 주소만 쓴다. 시험은 이 PC 의 JetBrains 를 찾지 않는다. */
+async function findEditors(): Promise<FoundEditor[]> {
+  return [...findByAddress((address) => app.getApplicationNameForProtocol(address) !== ""),
+    ...(HIDDEN_WINDOWS ? [] : await findJetBrains(await programFolders(process.platform, process.env), process.platform))];
+}
+ipcMain.handle(IPC_CHANNELS.settingsEditors, async () => (await findEditors()).map(({ id, name }) => ({ id, name })));
+
 async function openInEditor(target: string, line?: number): Promise<void> {
-  // 처리기가 없으면 OS 가 앱 선택 창을 띄우고 `openExternal` 은 성공으로 끝난다. 그래서 먼저 등록 여부를 본다.
-  if (!app.getApplicationNameForProtocol("vscode://")) {
-    shell.showItemInFolder(target);
-    return;
-  }
-  await shell.openExternal(editorUrl(target, line)).catch(() => shell.showItemInFolder(target));
+  const editor = chosenEditor(await findEditors(), appSettings.editor);
+  if (!editor) return shell.showItemInFolder(target);
+  await openWith(editor, target, line, (url) => shell.openExternal(url)).catch(() => shell.showItemInFolder(target));
 }
 
 
@@ -1003,8 +1012,13 @@ ipcMain.handle(IPC_CHANNELS.issueAutomationPolicyOpenFile, async (event, request
     platform: process.platform,
     environment: process.env,
     lstat,
-    getApplicationNameForProtocol: (protocol) => app.getApplicationNameForProtocol(protocol),
-    openExternal: (url) => shell.openExternal(url),
+    openEditor: async (path, exists) => {
+      const editor = chosenEditor(await findEditors(), appSettings.editor);
+      // JetBrains 는 없는 파일을 열지 못한다.
+      if (!editor || (editor.executable && !exists)) return false;
+      await openWith(editor, path, undefined, (url) => shell.openExternal(url));
+      return true;
+    },
     showItemInFolder: (path) => shell.showItemInFolder(path),
   });
 });

@@ -8,6 +8,12 @@ type ConversationDetail = "normal" | "detailed";
 /** 글자 크기를 따로 정하는 자리이다. 값은 CSS 픽셀이다. */
 export type FontArea = "ui" | "reading" | "code" | "terminal";
 
+/** 이 PC 에서 찾은 편집기이다. */
+export interface Editor {
+  id: string;
+  name: string;
+}
+
 export interface AppSettings {
   fonts: Record<FontArea, number>;
   notifications: {
@@ -20,6 +26,8 @@ export interface AppSettings {
   /** AI 화면 조작 (plan 36 §5.9, Q1): 켜면 새 대화에 UI 도구 묶음을 등록한다. 기본값은 꺼짐이다. */
   agentUi: boolean;
   conversationDetail: ConversationDetail;
+  /** 파일을 여는 편집기의 `Editor.id` 이다. `auto` 는 처음 찾은 것, `folder` 는 파일 관리자이다. */
+  editor: string;
 }
 
 /** 부분 변경은 중첩 속성도 바꾼 값만 전달한다. */
@@ -29,6 +37,7 @@ export interface AppSettingsPatch {
   keepAwake?: KeepAwakeMode;
   agentUi?: boolean;
   conversationDetail?: ConversationDetail;
+  editor?: string;
 }
 
 export const MIN_FONT_PX = 10;
@@ -40,6 +49,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepAwake: "off",
   agentUi: false,
   conversationDetail: "normal",
+  editor: "auto",
 };
 
 function fontSize(value: unknown, fallback: number): number {
@@ -53,7 +63,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
 
 /** 모르는 값은 기본값으로 바꾼다. 모르는 키는 버린다. */
 export function validateSettings(input: unknown): AppSettings {
-  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown; conversationDetail?: unknown };
+  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown; conversationDetail?: unknown; editor?: unknown };
   const fonts = raw.fonts ?? {};
   const notifications = raw.notifications ?? {};
   return {
@@ -70,6 +80,7 @@ export function validateSettings(input: unknown): AppSettings {
     keepAwake: oneOf<KeepAwakeMode>(raw.keepAwake, ["off", "working", "on"], DEFAULT_SETTINGS.keepAwake),
     agentUi: raw.agentUi === true,
     conversationDetail: oneOf<ConversationDetail>(raw.conversationDetail, ["normal", "detailed"], DEFAULT_SETTINGS.conversationDetail),
+    editor: typeof raw.editor === "string" && /^[a-z-]{1,32}$/.test(raw.editor) ? raw.editor : DEFAULT_SETTINGS.editor,
   };
 }
 

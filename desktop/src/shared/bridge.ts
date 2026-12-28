@@ -3,7 +3,7 @@ import type { GitHunkAction, GitHunkDiff } from "./gitHunks";
 import type { ProviderConnectionBridge, ProviderCredentialBridge } from "./providerCredentials";
 import type { BrowserAgentBridge } from "./browserAgent";
 import type { AgentUiBridge } from "./agentUi";
-import type { AppSettings, AppSettingsPatch } from "./settings";
+import type { AppSettings, AppSettingsPatch, Editor } from "./settings";
 import type { SkillsBridge } from "./skills";
 import type { VaultApprovedMapping, VaultRestoreTarget, VaultRestoreViewState } from "./vaultRestore";
 import type { EvidencePreview } from "./evidencePreview";
@@ -171,6 +171,7 @@ export const IPC_CHANNELS = {
   appFocused: "akra:app-focused",
   settingsGet: "akra:settings-get",
   settingsSet: "akra:settings-set",
+  settingsEditors: "akra:settings-editors",
   settingsChanged: "akra:settings-changed",
   settingsOpen: "akra:settings-open",
   reportWorking: "akra:report-working",
@@ -682,7 +683,7 @@ export interface AkraBridge {
   gitCommit(cwd: string, message: string, stagedId: string): Promise<GitCommitResult>;
   gitHunks(cwd: string, path: string): Promise<GitHunkDiff>;
   gitHunkAction(cwd: string, action: GitHunkAction, path: string, hunkId: string): Promise<GitActionResult>;
-  /** 파일을 편집기(VS Code)로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */
+  /** 파일을 설정에서 고른 편집기로 연다. 편집기가 없으면 파일이 있는 폴더를 연다. */
   gitOpenFile(cwd: string, path: string): Promise<void>;
   /** 답의 링크가 가리키는 파일을 연다. `folder` 는 대화의 작업 폴더이다. 없는 파일과 네트워크 경로는 거절한다. */
   openAnswerFile(folder: string, path: string, line: number | null): Promise<void>;
@@ -761,6 +762,8 @@ interface SettingsBridge {
   get(): Promise<AppSettings>;
   /** 설정의 한 부분을 바꾼다. main 이 지금 값에 합치고, 검증하고, 저장한 값을 돌려준다. */
   set(patch: AppSettingsPatch): Promise<AppSettings>;
+  /** 이 PC 에 있는 편집기이다. */
+  editors(): Promise<Editor[]>;
   /** 설정이 바뀌면 부른다. 다른 창에서 바꾼 것도 온다. */
   onChanged(listener: (settings: AppSettings) => void): () => void;
   /** 앱 메뉴의 "설정…" 을 고르면 부른다. */

@@ -172,6 +172,7 @@ export const BRIDGE_KINDS = {
   settings: {
     get: "call",
     set: "call",
+    editors: "call",
     onChanged: "subscribe",
     onOpen: "subscribe",
     reportWorking: "notify",

@@ -7,7 +7,7 @@ import { T } from "../design/T";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
 
 import type { GatewayRestart } from "../../shared/bridge";
-import { type AppSettings, DEFAULT_SETTINGS, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
+import { type AppSettings, DEFAULT_SETTINGS, type Editor, type FontArea, type KeepAwakeMode, MAX_FONT_PX, MIN_FONT_PX, type NotificationMode } from "../../shared/settings";
 import { Icon, type IconName } from "../design/icons";
 import { keepTabInside } from "../design/Overlay";
 import type { RepositoryExtensions } from "../extensions/repositoryExtensions";
@@ -229,6 +229,21 @@ function AuxiliaryUsageControl({ read }: { read?: (signal: AbortSignal) => Promi
   </div>;
 }
 
+/** 이 PC 에서 찾은 편집기 가운데 하나를 고른다. 고른 것을 지웠으면 자동과 같다. */
+function EditorControl({ choice }: { choice: string }) {
+  const [found, setFound] = useState<readonly Editor[] | null>(null);
+  useEffect(() => { void window.akra.settings.editors().then(setFound, () => setFound([])); }, []);
+  if (!found) return <span className="muted">{t("common.loading")}</span>;
+  return (
+    <select aria-label={t("views.editor")} value={choice === "folder" || found.some(({ id }) => id === choice) ? choice : "auto"}
+      onChange={(event) => updateSettings({ editor: event.target.value })} data-testid="settings-editor">
+      <option value="auto">{found[0] ? t("views.editorAuto", { name: found[0].name }) : t("views.editorNone")}</option>
+      {found.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      <option value="folder">{t("views.editorFolder")}</option>
+    </select>
+  );
+}
+
 function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null>): SettingRow[] {
   const fontRows = FONT_ROWS.map<SettingRow>(([area, label, hint]) => {
     const size = settings.fonts[area];
@@ -280,6 +295,14 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
       control: <Segmented value={settings.conversationDetail}
         options={[["normal", t("common.normal")], ["detailed", t("common.detailed")]]}
         onChange={conversationDetail => updateSettings({ conversationDetail })} testId="settings-conversation-detail" />,
+    },
+    {
+      id: "editor",
+      group: "chat",
+      label: t("views.editor"),
+      hint: t("views.editorHint"),
+      words: t("views.editorWords"),
+      control: <EditorControl choice={settings.editor} />,
     },
     {
       id: "auto-title",

@@ -2,7 +2,6 @@
 import { posix, win32 } from "node:path";
 import type { IssueAutomationPolicyFileRequest } from "../shared/bridge";
 import { t } from "../shared/i18n";
-import { editorUrl } from "./gitStatus";
 import { resolveAkraHome } from "./gatewayEndpoint";
 
 const POLICY_FILE_NAME = "issue-automation.toml";
@@ -19,8 +18,8 @@ export interface IssueAutomationPolicyFileAccess {
   platform: NodeJS.Platform;
   environment: Readonly<Record<string, string | undefined>>;
   lstat(path: string): Promise<IssueAutomationPolicyPathMetadata>;
-  getApplicationNameForProtocol(protocol: string): string;
-  openExternal(url: string): Promise<void>;
+  /** 고른 편집기로 연다. 열 편집기가 없으면 false 이다. */
+  openEditor(path: string, exists: boolean): Promise<boolean>;
   showItemInFolder(path: string): void;
 }
 
@@ -137,10 +136,7 @@ export async function openIssueAutomationPolicyFile(input: unknown, access: Issu
   }
   const reveal = leaf === null ? existingParent : target;
   try {
-    if (access.getApplicationNameForProtocol("vscode://")) {
-      await access.openExternal(editorUrl(target));
-      return;
-    }
+    if (await access.openEditor(target, leaf !== null)) return;
   } catch {
     // 편집기 등록이 사라졌거나 실행 요청이 실패하면 검증한 파일/부모 위치를 보여 준다.
   }

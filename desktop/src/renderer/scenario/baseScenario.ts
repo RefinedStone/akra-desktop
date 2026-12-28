@@ -41,6 +41,7 @@ export const BASE_SCENARIO: ScenarioBase = {
   },
   bridge: {
     "settings.get": DEFAULT_SETTINGS,
+    "settings.editors": [{ id: "vscode", name: "VS Code" }],
     "zoom.get": {},
     isAppFocused: true,
     realFolders: (folders) => [...folders],
