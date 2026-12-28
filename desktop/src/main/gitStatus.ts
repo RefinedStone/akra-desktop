@@ -27,7 +27,7 @@ export interface GitOutput {
 
 export const NOT_A_REPOSITORY = "이 폴더는 Git 저장소가 아닙니다.";
 /**
- * 위 폴더까지 찾아도 저장소가 없다는 글이다. 가리키는 곳을 잃은 `.git` 파일은 괄호 없이 그 경로를 말하므로 맞지 않는다.
+ * 위 폴더까지 찾아도 저장소가 없다는 글이다. 가리키는 곳을 잃은 `.git` 파일은 괄호 없이 말하므로 맞지 않는다.
  * git 은 사용자의 언어로 말한다. 영어와 한국어가 아니면 git 의 글이 그대로 보인다.
  */
 const OUTSIDE_REPOSITORY = /not a git repository \(or any|\) 깃 저장소가 아닙니다/;

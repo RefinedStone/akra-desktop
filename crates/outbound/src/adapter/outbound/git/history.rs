@@ -446,10 +446,11 @@ fn git_output(repository: &Path, args: &[&str]) -> Result<std::result::Result<St
 /// git 을 실행하지 못한 이유이다. 지운 폴더와 없는 git 은 같은 OS 오류를 내므로 나누어 말한다.
 fn not_run(repository: &Path) -> String {
     let folder = repository.display();
-    if repository.is_dir() {
-        format!("failed to run git in `{folder}`")
-    } else {
+    // 확인하지 못한 폴더 (권한, 끊긴 드라이브) 는 없는 폴더가 아니다.
+    if matches!(repository.try_exists(), Ok(false)) {
         format!("the working folder does not exist: `{folder}`")
+    } else {
+        format!("failed to run git in `{folder}`")
     }
 }
 

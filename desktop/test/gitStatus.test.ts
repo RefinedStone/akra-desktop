@@ -623,7 +623,8 @@ describe("git status in a real repository", () => {
       // 저장소가 있는데 읽지 못한 것은 저장소가 없는 것과 다르다.
       writeFileSync(join(plain, ".git"), "gitdir: lost-worktree");
       const broken = await readGitStatus(plain);
-      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("lost-worktree") });
+      // git 의 판에 따라 잃은 경로를 적지 않기도 한다.
+      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("fatal:") });
       expect(broken).not.toHaveProperty("outsideRepository");
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
