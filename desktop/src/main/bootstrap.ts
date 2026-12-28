@@ -1,10 +1,13 @@
 import { createRequire } from "node:module";
 import { app } from "electron";
 
+import { languageOf, setLanguage } from "../shared/i18n";
 import { keepCredentialIdentity, needsUserData, prepareUserData } from "./userDataMigration";
 
 // The process entry points are built alongside this file; load only the selected process mode.
 const loadEntry = createRequire(__filename);
+// 제품 코드의 상수도 언어를 쓰므로 그 코드를 읽기 전에 정한다. 번역이 끝날 때까지 환경 변수만 영어를 켠다 (plan 60 §4.2).
+setLanguage(languageOf(process.env.AKRA_DESKTOP_LANGUAGE));
 const entry = process.argv.includes("--akra-web-host") ? "./webHost.js"
   : process.argv.includes("--akra-runtime-supervisor") ? "./runtimeSupervisor.js" : "./desktopMain.js";
 if (entry === "./desktopMain.js" && needsUserData(process.env)) {

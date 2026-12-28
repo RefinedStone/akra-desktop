@@ -1,0 +1,100 @@
+// 화면의 글이 번역 표에서 오는지 본다 (plan 60 §4.4). 빠진 key 와 틀린 값 이름은 tsc 가 막는다.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseSync } from "vite";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { T } from "../src/renderer/design/T";
+import { type Entry, fill, languageOf, locale, setLanguage, t } from "../src/shared/i18n";
+import { en } from "../src/shared/i18n/en";
+import { ko } from "../src/shared/i18n/ko";
+
+/** 글을 표로 옮긴 폴더이다. 옮길 때마다 더한다. */
+const MOVED = ["renderer/savedViews"];
+const SRC = join(import.meta.dirname, "../src");
+const HANGUL = /[가-힣]/;
+const NOT_TRANSLATED = /번역 안 함: \S/;
+
+const sources = readdirSync(SRC, { recursive: true, encoding: "utf8" }).map((path) => path.replaceAll("\\", "/"))
+  .filter((path) => /\.tsx?$/.test(path) && !/\.test\.|\.d\.ts$|\/generated\/|^shared\/i18n\//.test(path));
+const read = (path: string) => readFileSync(join(SRC, path), "utf8");
+
+/** 주석 밖에 한글이 있는 줄이다. 그 줄이나 바로 앞 줄에 까닭을 적은 글은 뺀다. */
+function hangulLines(path: string, text: string): string[] {
+  const { program, errors } = parseSync(path, text);
+  if (errors.length > 0) throw new Error(`${path}: ${errors[0]!.message}`);
+  const lines = text.split("\n");
+  const found = new Set<number>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (typeof node !== "object" || node === null) return;
+    const { type, value, raw, start } = node as { type?: string; value?: unknown; raw?: string; start?: number };
+    const written = type === "Literal" ? raw : type === "JSXText" ? String(value) : type === "TemplateElement" ? (value as { raw: string }).raw : undefined;
+    if (written && HANGUL.test(written)) found.add(text.slice(0, start! + text.slice(start).search(HANGUL)).split("\n").length);
+    Object.values(node).forEach(visit);
+  };
+  visit(program);
+  return [...found].filter((line) => !NOT_TRANSLATED.test(`${lines[line - 2] ?? ""}\n${lines[line - 1]}`)).map((line) => `${path}:${line}`);
+}
+
+const names = (entry: Entry) => (typeof entry === "string" ? [entry] : [entry.one, entry.other])
+  .map((text) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name))].sort().join());
+
+afterEach(() => setLanguage("ko"));
+
+describe("translations", () => {
+  it("keeps Korean text out of the moved folders", () => {
+    const moved = sources.filter((path) => MOVED.some((folder) => path.startsWith(`${folder}/`)));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.flatMap((path) => hangulLines(path, read(path)))).toEqual([]);
+  });
+
+  it("finds Korean in strings, templates and JSX, but not in comments or marked lines", () => {
+    const text = ["// 주석", "const a = '글';", "const b = `${a}", "글`;", "// 번역 안 함: 프롬프트", "const c = '글';", "const d = <p>", "  글 {a}</p>;"].join("\n");
+    expect(hangulLines("sample.tsx", text)).toEqual(["sample.tsx:2", "sample.tsx:4", "sample.tsx:8"]);
+  });
+
+  it("uses every key and the same values in both languages", () => {
+    const all = sources.map(read).join("\n");
+    const keys = Object.keys(ko) as (keyof typeof ko)[];
+    expect(keys.filter((key) => !all.includes(`"${key}"`))).toEqual([]);
+    expect(keys.filter((key) => names(en[key]).some((each) => each !== names(ko[key])[0]))).toEqual([]);
+  });
+
+  it("follows the language of the screen, and Korean is the default", () => {
+    expect([languageOf("en"), languageOf("fr"), languageOf(undefined)]).toEqual(["en", "ko", "ko"]);
+    expect([t("savedViews.savedAt", { time: "10:20" }), locale()]).toEqual(["10:20 저장", "ko-KR"]);
+    setLanguage("en");
+    expect([t("savedViews.savedAt", { time: "10:20" }), locale()]).toEqual(["Saved 10:20", "en-US"]);
+  });
+
+  it("picks the singular or the plural and groups the digits of the count", () => {
+    const files: Entry = { one: "{count} file in #{number}", other: "{count} files in #{number}" };
+    const shown = (count: number) => fill<number>(files, { count, number: 4330 }).join("");
+    setLanguage("en");
+    expect([shown(1), shown(0), shown(1234)]).toEqual(["1 file in #4330", "0 files in #4330", "1,234 files in #4330"]);
+  });
+
+  it("puts an element where each language needs it", () => {
+    const html = () => renderToStaticMarkup(createElement(T<"savedViews.savedAt">, { k: "savedViews.savedAt", values: { time: createElement("b", null, "10:20") } }));
+    expect(html()).toBe("<b>10:20</b> 저장");
+    setLanguage("en");
+    expect(html()).toBe("Saved <b>10:20</b>");
+  });
+
+  it("rejects a wrong key, a missing value and a wrong value name", () => {
+    // tsc 가 이 파일을 검사한다. 오류가 없어지면 `@ts-expect-error` 가 `npm run check` 를 실패하게 한다.
+    const wrong = () => [
+      // @ts-expect-error -- 없는 key
+      t("savedViews.none"),
+      // @ts-expect-error -- 빠진 값
+      t("savedViews.savedAt"),
+      // @ts-expect-error -- 틀린 값 이름
+      t("savedViews.savedAt", { when: "10:20" }),
+    ];
+    expect(wrong).toBeTypeOf("function");
+  });
+});

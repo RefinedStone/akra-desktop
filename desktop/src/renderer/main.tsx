@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { isDotId, isRemoteHostId } from "../shared/bridge";
+import { language } from "../shared/i18n";
 import { App, CLIENT_VERSION } from "./App";
 import { DotWindow } from "./views/DotWindow";
 import "./design/tokens.css";
@@ -12,6 +13,7 @@ const container = document.getElementById("root");
 if (!container) {
   throw new Error("root element is missing");
 }
+document.documentElement.lang = language();
 // macOS 의 Electron 창은 창 단추가 사이드바 위에 겹치므로 그 자리를 비운다.
 if (navigator.userAgent.includes("Mac")) {
   document.documentElement.classList.add("inset-title-bar");
