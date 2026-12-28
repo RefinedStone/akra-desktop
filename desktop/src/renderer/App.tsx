@@ -77,7 +77,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, followTheme, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -764,6 +764,15 @@ export function App() {
   // 사용자가 쓰기를 허용한 호스트는 Dots 와 따로 보이고, 제한된 쓰기만 한다 (plan 37 A2).
   const remoteSessions = useRef(new Map<string, DesktopSession>());
   // Codex 와 Claude 의 입력창은 예약을 창의 메모리에 둔다. main 은 창을 닫기 전에 건수로 묻는다. 글은 보내지 않는다.
+  // 다음 턴 예약은 화면에 있는 대화에서만 저절로 이어진다. 세션은 자기 호스트의 대화만 안다. 그래서 다른 호스트의 대화가 화면에 오면
+  // 떠난 세션의 예약을 여기서 보류한다. 스레드가 아닌 화면은 대화를 떠난 것이 아니다.
+  useEffect(() => useUiStore.subscribe((now, before) => {
+    const shown = conversationHost(now);
+    if (!shown || shown === conversationHost(before)) return;
+    for (const [host, left] of [["local", session.current] as const, ...remoteSessions.current]) {
+      if (host !== shown) left?.nextTurnQueue.pauseAll(t("session.queueMoved"));
+    }
+  }), []);
   const reportReservations = () => window.akra.settings.reportReservations([session.current, ...remoteSessions.current.values()]
     .reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0));
   const remoteAgents = useUiStore((state) => state.remoteAgents);

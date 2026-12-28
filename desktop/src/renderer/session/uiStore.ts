@@ -334,6 +334,11 @@ function viewOf(entry: NavEntry): Partial<UiState> {
   return entry.view === "remote" ? { view: "remote", remoteHost: entry.host, answerDocument: null } : { view: entry.view, answerDocument: null };
 }
 
+/** 화면에 있는 대화의 호스트이다. 대화가 없는 화면이면 null 이다. */
+export function conversationHost({ view, remoteHost }: Pick<UiState, "view" | "remoteHost">): string | null {
+  return view === "remote" ? remoteHost : view === "thread" ? "local" : null;
+}
+
 /** 보기를 바꾸고 이동 기록에 적는다. 보기를 바꾸는 곳은 모두 이것을 쓴다. 스레드의 내용은 부르는 쪽이 연다. */
 export function visit(entry: NavEntry): void {
   set((state) => ({ ...viewOf(entry), ...reviewAfterNavigation(state), panelMaximized: false, overlay: null, findOpen: false, findRequest: null, nav: pushNav(state.nav, entry), navigationRevision: state.navigationRevision + 1 }));
