@@ -171,7 +171,7 @@ export const views = {
   "views.auxApi": "Separate API set",
   "views.tokensPartial": "at least {known} ({calls}/{settled} checked · {partial} partial)",
   "views.tokens": "{known} ({calls}/{settled} checked)",
-  "views.auxRequests": "Requests {requests} · Sent to the model {entries} · Ended {settled}",
+  "views.auxRequests": "Requests {requests} · Model calls started {entries} · Ended {settled}",
   "views.auxOutcomes": "Suggestions {candidates} · No suggestion {none} · Failed {failures} · Cancelled {cancelled} · Skipped {skipped}",
   "views.auxSkipped": "Skipped: not eligible {ineligible} · not supported {unsupported} · busy {busy} · repeated/limit {repeated} · over budget {budget}",
   "views.auxFailed": "Failed: output {output} · connection/setup {unavailable} · timeout {timeout} · incomplete {incomplete} · refused {refused} · provider error {provider} · rate limit {rate}",
