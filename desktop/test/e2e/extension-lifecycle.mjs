@@ -20,7 +20,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "akra/kernel/extensions/attach") { attachCount++; return { result: { kernel, scope: "local_user", generation: "lifecycle-host" } }; }
     if (method === "akra/kernel/extensions/detach") return { result: {} };
     if (method === "akra/kernel/extensions/list") {
-      if (params.kernel !== kernel) return { result: [] };
+      if (params.kernel !== kernel) return { result: [{ ...manifest(), id: "akra.example", scope: "repository", label: "akra.example" }] };
       const hold = heldList; heldList = null; hold?.entered();
       return { result: [manifest()], replyAfter: hold?.barrier };
     }
@@ -199,6 +199,15 @@ try {
     assert.match(await row(view).innerText(), /전환 오류/);
   }
   console.log("PASS external lifecycle error retains scope and explains the host cleanup failure");
+
+  // 정리하지 못한 확장은 커널이 켜지 않는다. 단추는 끄기를 다시 보내 정리를 다시 하게 한다.
+  assert.equal(await page.getByTestId("settings-row-akra.example").count(), 0, "the command line example has no row");
+  configureMode = "normal";
+  failureReason = null;
+  await row(page).getByRole("button", { name: "다시 정리", exact: true }).click();
+  await row(page).getByRole("button", { name: "켜기", exact: true }).waitFor();
+  assert.equal(calls.filter(call => call.action === "configure").at(-1).input.enabled, false);
+  console.log("PASS an extension in error offers another cleanup before it can be turned on");
 } finally {
   if (second) await second.close();
   if (app) { await app.evaluate(() => { for (const release of globalThis.extensionChunkFixture?.releases ?? []) release(); }).catch(() => {}); await app.close(); }

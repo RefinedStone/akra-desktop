@@ -215,6 +215,7 @@ export const views = {
   "views.keepAwakeHint": "에이전트가 일하는 동안 컴퓨터가 잠들지 않게 합니다. 화면은 꺼질 수 있습니다.",
   "views.changing": "상태 변경 중…",
   "views.turningOff": "끄는 중…",
+  "views.cleanUpAgain": "다시 정리",
   "views.settingsGroups": "설정 묶음",
   "views.findSettings": "설정 찾기",
   "views.chatgptMissing": "Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.",
