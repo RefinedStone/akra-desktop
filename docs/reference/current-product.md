@@ -1275,6 +1275,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   cancel. The content of a long command or file change scrolls inside its card. The title and the answer
   buttons stay in view, and the card says when there is more below. `serverRequest/resolved` removes a card that another connection answered. Any other server
   request is refused with `-32601`, and Desktop shows a notice that names the method.
+  When the lines above the message box and a long draft need more than the window, the card gets smaller first: the conversation keeps 120 px, and the first line of the command and the answer
+  buttons stay in view. While a card waits, a long draft shows five lines at most.
   A question or a form is not an approval: the sidebar, the notification and the conversation say that it waits for an answer.
   Before Codex calls a tool of an MCP server, the card shows every value that the tool gets, and **이 세션 동안 허용** when Codex offers it.
   "Always allow" is not offered: Codex would write it to its configuration file, and Desktop has no place to take it back.

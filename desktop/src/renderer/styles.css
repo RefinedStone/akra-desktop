@@ -177,12 +177,29 @@
 }
 
 .approvals {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
+  /* 자리가 모자라면 이 칸이 줄어든다. 제목, 명령의 첫 줄, 두 줄이 된 단추가 들어갈 만큼은 남는다. 낮은 카드는 그 높이 그대로이다. */
+  min-height: calc-size(min-content, min(size, 190px));
   /* CSS zoom 은 vh 에도 곱한다. 본문 배율로 나누어 창 높이의 55% 로 둔다. */
   max-height: calc(55vh / var(--area-zoom, 1));
   overflow-y: auto;
+}
+
+.approvals > * {
+  flex: none;
+}
+
+/* 카드가 하나면 칸과 함께 줄어서 답하는 단추가 보인다. 여럿이면 칸을 스크롤한다. */
+.approvals > .approval-card:only-child {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* 답하는 동안 긴 초안은 다섯 줄까지만 보인다. */
+.composer-area:has(.approvals) .composer textarea:not(.expanded) {
+  max-height: min(120px, 13vh / var(--area-zoom, 1));
 }
 
 /* 카드가 위로 밀려 나오는 동안 넘쳐서 스크롤 막대가 잠깐 생기지 않게 제자리에서 나온다. */
