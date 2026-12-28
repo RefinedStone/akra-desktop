@@ -62,6 +62,8 @@ try {
   const rowWith = (text) => page.getByTestId("git-graph-row").filter({ hasText: text });
   await rowWith("Topic work").locator(".git-row-time").click();
   await chip.filter({ hasText: `커밋 ${sha(total - 1).slice(0, 12)}` }).waitFor();
+  await page.getByTestId("git-commit-close").click();
+  await chip.waitFor({ state: "detached" });
   await rowWith("Main work").locator(".git-row-time").click();
   await chip.filter({ hasText: `커밋 ${sha(total - 2).slice(0, 12)}` }).waitFor();
   assert.equal(await chip.getAttribute("aria-pressed"), "false");

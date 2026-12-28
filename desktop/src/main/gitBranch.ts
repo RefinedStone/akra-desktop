@@ -182,8 +182,7 @@ async function readRemoteAhead(branch: string, head: string, git: GitLine): Prom
 const mergeTries = new Map<string, { key: string; conflicts?: string[] }>();
 
 /** 기준 브랜치가 앞선 만큼과 합치면 충돌할 파일을 읽는다. 합친 결과는 임시 폴더에 쓰고 지우므로 저장소는 바뀌지 않는다. */
-async function readBehind(cwd: string, base: string, head: string, git: GitLine): Promise<{ count: number; conflicts?: string[] } | null> {
-  const count = Number(await git("rev-list", "--count", "--end-of-options", `${head}..${base}`));
+async function readBehind(cwd: string, base: string, head: string, count: number, git: GitLine): Promise<{ count: number; conflicts?: string[] } | null> {
   if (!count) return null;
   // 저장소가 정한 병합 프로그램은 읽는 화면에서 실행하지 않는다.
   if ((await git("config", "--get-regexp", "^merge\\..*\\.driver$")) !== null) return { count };
@@ -313,8 +312,12 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const hasUnpushedCommits = remoteBranch ? remoteHasUnpushed : unknown || parsed.length === 0 ? null : true;
   const commits = parsed.slice(0, COMMIT_LIMIT).map((commit) => ({ ...commit, pushed: unknown ? null : unpushed ? !unpushed.has(commit.sha) : false }));
   const newBody = !localOnly && repository && commits.length > 0 && pullRequest?.state !== "OPEN" ? await newPullRequestBody(cwd, base, commits, options) : "";
-  const behind = localOnly || landing || mergedHead || commits.length === 0 ? null : await readBehind(cwd, base, headOid, git);
-  return { ...shared, base, ...(behind ? { behind } : {}), commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
+  const counts = /^(\d+)\t(\d+)$/.exec((await git("rev-list", "--left-right", "--count", "--end-of-options", `${base}...${headOid}`)) ?? "");
+  // 목록은 잘릴 수 있으므로 push 하지 않은 수는 따로 센다. 모르면 null 이다.
+  const outside = unknown ? null : remoteBranch ? await git("rev-list", "--count", "--end-of-options", headOid, `^${base}`, `^${remoteBranch}`) : counts?.[2] ?? null;
+  const distance = counts && { behind: Number(counts[1]), ahead: Number(counts[2]), unpushed: outside === null ? null : Number(outside) };
+  const behind = localOnly || landing || mergedHead || commits.length === 0 ? null : await readBehind(cwd, base, headOid, distance?.behind ?? 0, git);
+  return { ...shared, base, ...(distance ? { distance } : {}), ...(behind ? { behind } : {}), commits, hasUnpushedCommits, truncated: parsed.length > COMMIT_LIMIT || log.truncated, ...(newBody ? { newPullRequestBody: newBody } : {}) };
 }
 
 /** 커밋 하나의 변경이다 (git diff 형식). 병합 커밋은 첫 부모와 비교한다. */

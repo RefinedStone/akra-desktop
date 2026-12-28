@@ -1,10 +1,11 @@
 // plan 62 의 값 층이다 (plan 44 §5.2). `recording.json` 은 예제 저장소 하나를 실제 Gateway 로 읽은 답이다 (`akra/git/graph`,
-// `akra/git/commit`). 레인, ref, 스태시의 두 줄, 백업 ref 의 이름이 모두 Gateway 의 것이다. 계획은 Gateway 가 준 모양대로
+// `akra/git/commit`). 레인, ref, 백업 ref 의 이름이 모두 Gateway 의 것이다. 계획은 Gateway 가 준 모양대로
 // 여기서 계산한다. 이 파일은 화면 코드(`*.tsx`)를 읽지 않는다: node 의 시험도 이 파일을 읽는다.
 import type { GatewayAnswer } from "../../src/renderer/scenario/scenarioBridge";
 import type { GitGraphRow, GitRef, GitWorktree } from "../../src/renderer/git/gitGraph";
 import type { GitOperation, GitOperationRecord } from "../../src/renderer/git/gitOperations";
 import type { GraphFilter } from "../../src/renderer/git/graphView";
+import type { GitBranchSummary } from "../../src/shared/bridge";
 import type { Thread } from "../../src/shared/protocol/generated/v2/Thread";
 import type { Turn } from "../../src/shared/protocol/generated/v2/Turn";
 import recording from "./recording.json";
@@ -31,7 +32,9 @@ const TURN: Turn = {
 
 // 녹화한 시각을 지금으로 옮긴다. 가장 새 커밋이 한 시간 전이다.
 const shift = T0 - 3_600 - recording.at;
-const ROWS: GitGraphRow[] = recording.rows.map((row) => ({ backupOnly: false, ...row, authorTime: row.authorTime + shift }) as GitGraphRow);
+// 녹화한 Gateway 는 stash 의 안쪽 커밋도 주었다. 지금 Gateway 는 그 줄과 그리로 가는 선을 뺀다.
+const [STASH, INNER] = recording.rows;
+const ROWS: GitGraphRow[] = [{ ...STASH!, lanesOut: STASH!.lanesOut.slice(0, 1) }, ...recording.rows.slice(2)].map((row) => ({ backupOnly: false, ...row, lanesIn: row.parents[0] && row.id === INNER!.parents[0] ? [0] : row.lanesIn, authorTime: row.authorTime + shift }) as GitGraphRow);
 const WORKTREES: GitWorktree[] = recording.worktrees;
 const COMMITS = recording.commits as Record<string, { diff: string; message: string; authorTime: number; committerTime: number }>;
 const PARENTS = new Map(ROWS.map((row) => [row.id, row.parents]));
@@ -116,14 +119,17 @@ const minus = (from: string, to: string | null) => {
   return ROWS.filter((row) => has.has(row.id) && !without.has(row.id));
 };
 
-/** 지금 브랜치와 기준 브랜치의 차이이다. 제품은 `gitBranchSummary` 의 `base`, `commits`, `behind` 로 안다. */
-export function compared(tip: string = head.commit, remote: string | null = head.branch && `origin/${head.branch}`) {
-  const pushed = remote === null ? null : tipOf(remote);
-  return { base: BASE, baseTip: tipOf(BASE)!, ahead: minus(tip, tipOf(BASE)), behind: minus(tipOf(BASE)!, tip), unpushed: pushed === null ? null : minus(tip, pushed).map((row) => row.id) };
+/** 지금 브랜치와 기준 브랜치의 차이이다. */
+export function branchSummary(): GitBranchSummary {
+  const remote = head.branch && tipOf(`origin/${head.branch}`), ahead = minus(head.commit, tipOf(BASE)), behind = minus(tipOf(BASE)!, head.commit);
+  const unpushed = remote && new Set(minus(head.commit, remote).map((row) => row.id));
+  return {
+    ok: true, branch: head.branch, remoteBranch: remote ? `origin/${head.branch}` : null, headOid: head.commit, repository: "example/shop-api", base: BASE,
+    distance: { ahead: ahead.length, behind: behind.length, unpushed: unpushed ? unpushed.size : ahead.length }, hasUnpushedCommits: unpushed ? unpushed.size > 0 : ahead.length > 0,
+    commits: ahead.map((row) => ({ sha: row.id, shortSha: row.id.slice(0, 7), committedAt: row.authorTime, author: row.authorName, subject: row.subject, pushed: unpushed ? !unpushed.has(row.id) : false })),
+    truncated: false, pullRequest: null, pullRequestError: null,
+  };
 }
-
-/** 지금 브랜치에 있고 `commit` 의 역사에 없는 커밋이다. */
-export const ownSince = (commit: string) => minus(head.commit, commit).map((row) => row.id);
 
 function graph(filter?: GraphFilter) {
   const scopes = { all: null, local: "local_branch", thread: "thread" } as const;

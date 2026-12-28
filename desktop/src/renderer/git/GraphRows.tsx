@@ -1,10 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { realFolder, useRealFolders } from "../session/realFolders";
 import { type BadgeFolder, findRows, GIT_GRAPH_PAGE_LIMIT_MAX, type LoadedGitGraph, nextMatch, refLabels, scrollTopAfterRowsChange, threadBadges } from "./gitGraph";
+import { neighborRow } from "./branchDistance";
 import { type GitOperationPlan, operationTitle } from "./gitOperations";
 import { graphWidth, ROW_HEIGHT } from "./graphGeometry";
 import { DRAG_BRANCH,GROUP_DROP } from "./GroupPlanControls";
@@ -28,13 +29,22 @@ interface GraphRowsProps {
   preview: GitOperationPlan | null;
   /** 줄 목록의 맨 위에 둔다 ("커밋하지 않은 변경"). */
   top: ReactNode;
-  picks: readonly string[];
+  /** 찾기 칸을 둘 자리이다. 필터 단추와 한 줄에 있다. */
+  findSlot: HTMLElement | null;
+  /** 이 줄들만 또렷하게 보이고, 화살표는 이 안에서 움직인다. */
+  scope: ReadonlySet<string> | null;
+  /** 고른 범위의 이름이다. 이것이 바뀔 때에만 그 첫 줄로 간다. `scope` 는 목록을 더 읽을 때마다 새로 만든다. */
+  scopeName: string;
+  unpushed: ReadonlySet<string>;
+  openThreadId: string | null;
+  /** 여러 개 고르는 중이면 고른 커밋이다. 아니면 `null` 이다. */
+  picks: readonly string[] | null;
   togglePick(commit: string): void;
   onSelect(commit: string): void;
   onOpenThread(threadId: string): void;
 }
 
-export function GraphRows({ graph, folders, selected, preview, top, picks, togglePick, onSelect, onOpenThread }: GraphRowsProps) {
+export function GraphRows({ graph, folders, selected, preview, top, findSlot, scope, scopeName, unpushed, openThreadId, picks, togglePick, onSelect, onOpenThread }: GraphRowsProps) {
   const { state, loadMore } = graph;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
@@ -47,7 +57,12 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
   const matches = useMemo(() => findRows(state.rows, labels, query), [state.rows, labels, query]);
   const matched = useMemo(() => new Set(matches), [matches]);
   const planned = useMemo(() => (preview?.after ? { commit: preview.after.commit, name: preview.branch ?? "HEAD", title: operationTitle(preview.operation, preview.branch) } : null), [preview]);
-  const selectedIndex = useMemo(() => (selected === null ? -1 : state.rows.findIndex((row) => row.id === selected)), [state.rows, selected]);
+  // 찾기와 화살표는 줄만 옮긴다. 좁은 패널에서는 연 커밋이 목록을 덮기 때문이다. 옆에 커밋이 열려 있으면 그 커밋을 바꾼다.
+  const [cursor, setCursor] = useState(selected);
+  if (selected !== null && cursor !== selected) setCursor(selected);
+  const active = selected ?? cursor;
+  const go = selected === null ? setCursor : onSelect;
+  const selectedIndex = useMemo(() => (active === null ? -1 : state.rows.findIndex((row) => row.id === active)), [state.rows, active]);
   // 상대 시간의 기준이다. 목록을 다시 읽을 때만 바꾼다. 줄을 그릴 때마다 시계를 읽지 않는다.
   const now = useMemo(() => Date.now(), [state.refs]);
   const virtualizer = useVirtualizer({
@@ -79,14 +94,15 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
   const select = (index: number) => {
     const row = state.rows[index];
     if (!row) return;
-    onSelect(row.id);
+    go(row.id);
     virtualizer.scrollToIndex(index, { align: "auto" });
   };
 
   // 다음 찾은 줄로 간다. 읽은 줄에 더 없으면 다음 쪽들을 읽으며 찾는다. 끝까지 없으면 처음의 찾은 줄로 돌아간다.
   const findNext = async (step: 1 | -1) => {
     if (query.trim() === "") return;
-    const ahead = step === 1 ? matches.find((index) => index > selectedIndex) : undefined;
+    // 지금 줄이 찾은 줄이 아니면, 아래에 없어도 위에 읽은 것이 있으면 그리로 간다. 더 읽기는 마지막 찾은 줄에서 한다.
+    const ahead = step === 1 ? matches.find((index) => index > selectedIndex) ?? (matches.includes(selectedIndex) ? undefined : matches[0]) : undefined;
     if (step === -1 || ahead !== undefined || state.next === null) {
       const target = ahead ?? nextMatch(matches, selectedIndex, step);
       if (target !== null) select(target);
@@ -99,7 +115,7 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
       if (!more) break;
       const found = findRows(more.rows.slice(loaded.rows.length), refLabels(more.refs, more.head), query)[0];
       if (found !== undefined) {
-        onSelect(more.rows[loaded.rows.length + found]!.id);
+        go(more.rows[loaded.rows.length + found]!.id);
         setSearching(false);
         return;
       }
@@ -114,20 +130,35 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
   useEffect(() => {
     if (selectedIndex >= 0) virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
     // 선택이 바뀔 때만 옮긴다. 줄을 더 읽을 때마다 고른 줄로 돌아가지 않는다.
-  }, [selected]);
+  }, [active]);
+
+  // 범위를 고르면 그 첫 줄이 보이게 한다.
+  useEffect(() => {
+    const first = scope ? state.rows.findIndex((row) => scope.has(row.id)) : -1;
+    if (first >= 0) virtualizer.scrollToIndex(first, { align: "auto" });
+  }, [scopeName]);
 
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" && active !== null) {
+      event.preventDefault();
+      if (picks === null) onSelect(active);
+      else togglePick(active);
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const from = selectedIndex >= 0 ? selectedIndex : (items[0]?.index ?? 0) - 1;
-    select(Math.max(0, Math.min(state.rows.length - 1, from + (event.key === "ArrowDown" ? 1 : -1))));
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    // 고른 줄이 없으면 화면의 첫 줄부터 본다.
+    const first = Math.max(0, Math.ceil((scrollRef.current?.scrollTop ?? 0) / ROW_HEIGHT));
+    const next = active === null && !scope ? state.rows[first]?.id : neighborRow(state.rows, scope, active, step);
+    if (next) go(next);
   };
 
   const position = matches.indexOf(selectedIndex);
   const ime = useCompositionCommit();
   return (
     <>
-      <div className="git-find" role="search">
+      {findSlot && createPortal(<div className="git-find" role="search">
         <input
           type="search"
           value={query}
@@ -156,7 +187,7 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
             </button>
           </>
         )}
-      </div>
+      </div>, findSlot)}
       {top}
       <div
         className="work-scroll git-graph-scroll"
@@ -164,35 +195,41 @@ export function GraphRows({ graph, folders, selected, preview, top, picks, toggl
         tabIndex={0}
         role="listbox"
         aria-label={t("git.commits")}
-        aria-activedescendant={selected !== null && selectedIndex >= 0 ? rowElementId(selected) : undefined}
+        aria-activedescendant={active !== null && selectedIndex >= 0 ? rowElementId(active) : undefined}
         onKeyDown={onListKey}
         data-testid="git-graph-scroll"
       >
         <div className="git-graph-rows" style={{ height: virtualizer.getTotalSize() }} role="presentation">
           {items.map((item) => {
             const row = state.rows[item.index]!;
-            const dimmed = row.outsideFilter || row.backupOnly || (matches.length > 0 && !matched.has(item.index));
+            const dimmed = row.outsideFilter || row.backupOnly || (scope !== null && !scope.has(row.id)) || (matches.length > 0 && !matched.has(item.index));
             return (
               <div
                 key={item.key}
                 id={rowElementId(row.id)}
-                className={`git-row${row.id === selected ? " git-row-selected" : ""}${dimmed ? " git-row-dim" : ""}`}
+                className={`git-row${row.id === active ? " git-row-selected" : ""}${dimmed ? " git-row-dim" : ""}`}
                 style={{ transform: `translateY(${item.start}px)` }}
                 role="option"
-                aria-selected={row.id === selected}
+                aria-selected={row.id === active}
                 onDragOver={event=>{if(event.dataTransfer.types.includes(DRAG_BRANCH))event.preventDefault();}}
                 onDrop={event=>{const current=state.refs.find(r=>r.kind==="local_branch"&&r.head);if(!current||row.id===state.head||event.dataTransfer.getData(DRAG_BRANCH)!==current.name)return;event.preventDefault();flushSync(()=>onSelect(row.id));window.dispatchEvent(new Event(GROUP_DROP));}}
-                onClick={() => onSelect(row.id)}
+                onClick={() => picks === null ? onSelect(row.id) : togglePick(row.id)}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   flushSync(() => onSelect(row.id));
-                  openCommitActions();
+                  // 누른 단추를 떼면 브라우저가 새로 뜬 메뉴를 닫는다. macOS 는 떼기 전에, Windows 는 뗀 뒤에 이 사건을 준다.
+                  const open = () => setTimeout(openCommitActions);
+                  if (event.buttons === 0) open();
+                  else window.addEventListener("pointerup", open, { once: true });
                 }}
                 data-testid="git-graph-row"
                 data-commit={row.id}
               >
-                <input type="checkbox" aria-label={"cherry-pick: " + row.subject} checked={picks.includes(row.id)} onClick={(event) => event.stopPropagation()} onChange={() => { togglePick(row.id); onSelect(row.id); }} />
-                <GraphRow row={row} width={width} labels={labels.get(row.id)} badges={badges.get(row.id)} head={row.id === state.head} planned={planned?.commit === row.id ? planned : undefined} now={now} onOpenThread={onOpenThread} />
+                <span className="git-row-gutter">
+                  {picks !== null ? <input type="checkbox" aria-label={t("git.pickRow", { title: row.subject })} checked={picks.includes(row.id)} onClick={(event) => event.stopPropagation()} onChange={() => togglePick(row.id)} />
+                    : unpushed.has(row.id) && <span className="git-row-unpushed" role="img" title={t("git.notPushedHint")} aria-label={t("git.notPushed")}>↑</span>}
+                </span>
+                <GraphRow row={row} width={width} labels={labels.get(row.id)} badges={badges.get(row.id)} head={row.id === state.head} planned={planned?.commit === row.id ? planned : undefined} now={now} openThreadId={openThreadId} onOpenThread={onOpenThread} />
               </div>
             );
           })}

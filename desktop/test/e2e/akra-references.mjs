@@ -115,7 +115,8 @@ try {
     await page.getByTestId("review-back").click();
     await button("커밋").click();
     const row = page.locator(`[data-testid="git-graph-row"][data-commit="${target}"]`);
-    await row.waitFor({ timeout: 15_000 });
+    // 연 커밋이 좁은 패널의 목록을 덮는다. 줄은 그 뒤에 있다.
+    await row.waitFor({ state: "attached", timeout: 15_000 });
     await page.waitForFunction((id) => document.querySelector(`[data-commit="${id}"]`)?.getAttribute("aria-selected") === "true", target, { timeout: 10_000 });
     await page.getByTestId("git-commit-message").waitFor({ timeout: 10_000 });
     assert.ok(commitRequests.includes(target), "the commit row is selected and its detail is read");

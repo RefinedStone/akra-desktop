@@ -1,18 +1,23 @@
 import { t } from "../../shared/i18n";
 import { DRAG_BRANCH } from "./GroupPlanControls";
 import { memo } from "react";
+import { Icon } from "../design/icons";
 import { type GitGraphRow, type GitRefLabel, type GitThreadBadge, relativeTime, shortSha } from "./gitGraph";
 import { laneColorIndex, laneX, NODE_RADIUS, ROW_HEIGHT, rowPaths } from "./graphGeometry";
 
-const REF_KIND_TITLE: Partial<Record<GitRefLabel["kind"], string>> = { backup: t("git.backup"), tag: t("git.tag") };
+const REF_KIND_TITLE: Partial<Record<GitRefLabel["kind"], string>> = { backup: t("git.backup"), tag: t("git.tag"), stash: t("git.stashed") };
+/** 지금 브랜치의 이름은 위의 카드에 있다. 백업과 stash 의 이름은 사람에게 뜻이 없다. 전체 이름은 title 에 있다. */
+const labelText = (label: GitRefLabel) => label.kind === "backup" || label.kind === "stash" ? REF_KIND_TITLE[label.kind] : label.head && label.kind === "local_branch" ? t("git.now") : label.name;
+/** git 이 지은 stash 의 제목("WIP on main: 1a2b3c4 ...")은 치워 둔 브랜치만 쓴다. */
+const rowSubject = (row: GitGraphRow, labels: readonly GitRefLabel[] | undefined) =>
+  labels?.some((label) => label.kind === "stash") ? row.subject.replace(/^WIP on ([^:]+): .*$/, (_, branch: string) => t("git.stashedOn", { branch })) : row.subject;
 
 function RefChip({ label }: { label: GitRefLabel }) {
   const kind = REF_KIND_TITLE[label.kind];
   const title = label.syncedRemotes.length > 0 ? t("git.sameCommit", { name: label.name, remotes: label.syncedRemotes.join(", ") }) : kind ? `${kind} ${label.name}` : label.name;
   return (
     <span draggable={label.head && label.kind === "local_branch"} onDragStart={e=>{if(label.head && label.kind==="local_branch"){e.dataTransfer.setData(DRAG_BRANCH,label.name);e.dataTransfer.effectAllowed="move";}}} className={`git-ref git-ref-${label.kind}${label.head ? " git-ref-current" : ""}`} title={title} data-testid="git-graph-ref">
-      {label.name}
-      {label.syncedRemotes.length > 0 && <span className="git-ref-synced">{label.syncedRemotes.join(" ")}</span>}
+      {labelText(label)}
     </span>
   );
 }
@@ -22,7 +27,8 @@ function ThreadBadge({ badge, onOpenThread }: { badge: GitThreadBadge; onOpenThr
   return (
     <button
       type="button"
-      className="git-thread-badge"
+      className="icon-button git-thread-badge"
+      aria-label={t("git.openThreadNamed", { title: badge.title })}
       title={t("git.openThread", { title, path: badge.worktreePath })}
       data-testid="git-graph-thread"
       onClick={(event) => {
@@ -31,8 +37,7 @@ function ThreadBadge({ badge, onOpenThread }: { badge: GitThreadBadge; onOpenThr
         onOpenThread(badge.threadId);
       }}
     >
-      {badge.title}
-      {badge.threadCount > 1 && <span className="git-ref-synced">+{badge.threadCount - 1}</span>}
+      <Icon name="message" size={13} />
     </button>
   );
 }
@@ -58,10 +63,11 @@ interface GraphRowProps {
   /** 열린 계획이 이 커밋으로 옮기는 브랜치(또는 HEAD)이다. 점선으로 그린다. */
   planned: { name: string; title: string } | undefined;
   now: number;
+  openThreadId: string | null;
   onOpenThread(threadId: string): void;
 }
 
-export const GraphRow = memo(function GraphRow({ row, width, labels, badges, head, planned, now, onOpenThread }: GraphRowProps) {
+export const GraphRow = memo(function GraphRow({ row, width, labels, badges, head, planned, now, openThreadId, onOpenThread }: GraphRowProps) {
   return (
     <>
       <GraphCell row={row} width={width} head={head} planned={planned !== undefined} />
@@ -72,11 +78,12 @@ export const GraphRow = memo(function GraphRow({ row, width, labels, badges, hea
           </span>
         )}
         {labels?.map((label) => <RefChip key={`${label.kind}:${label.name}`} label={label} />)}
-        {badges?.map((badge) => <ThreadBadge key={badge.worktreePath} badge={badge} onOpenThread={onOpenThread} />)}
         <span className="git-row-subject" title={row.subject}>
-          {row.subject}
+          {rowSubject(row, labels)}
         </span>
       </span>
+      {/* 열려 있는 스레드의 단추는 할 일이 없으므로 뺀다. */}
+      {badges?.filter((badge) => badge.threadId !== openThreadId).map((badge) => <ThreadBadge key={badge.worktreePath} badge={badge} onOpenThread={onOpenThread} />)}
       <span className="git-row-author muted" title={row.authorName}>
         {row.authorName}
       </span>

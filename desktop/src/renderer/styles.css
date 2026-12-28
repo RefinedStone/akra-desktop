@@ -1544,6 +1544,7 @@
 
 .git-graph-panel {
   container-type: inline-size;
+  height: 100%;
 }
 
 .git-graph-rows {
@@ -1593,17 +1594,88 @@
   outline-offset: -2px;
 }
 
-.git-find {
+/* 찾기, 필터, 여러 개 고르기가 한 줄이다. 필터를 펼치면 그 폼이 아래 줄에 온다: details 는 틀 없이 요약과 내용을 이 줄에 바로 놓는다. */
+.git-graph-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-half);
-  padding: var(--space-1-half) var(--space-3);
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) var(--space-3);
+}
+
+.git-find-slot {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.git-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
 }
 
 .git-find input {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
+}
+
+.git-graph-filters {
+  display: contents;
+}
+
+.git-graph-filters::details-content {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+.git-graph-filters > summary {
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  font-size: var(--text-s);
+  list-style: none;
+  cursor: pointer;
+}
+
+.git-graph-filters > summary:hover {
+  background: var(--bg-hover);
+}
+
+.git-graph-filters[open] > summary,
+.work-panel .git-graph-tools > button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.git-scopes {
+  align-self: flex-start;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.work-panel .git-scopes button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.work-panel .git-scopes button.selected {
+  background: var(--bg-segment);
+}
+
+.git-row-gutter {
+  display: grid;
+  flex: none;
+  width: 16px;
+  place-items: center;
+}
+
+.git-row-gutter input {
+  margin: 0;
+}
+
+.git-row-unpushed {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .git-find > span {
@@ -1613,15 +1685,10 @@
 
 /* ---- git 작업 (plan 27 G3) ---- */
 
-.git-operations {
-  border-bottom: 1px solid var(--line);
-}
-
 .git-operation-notice {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1-half) var(--space-3);
 }
 
 .git-operation-notice > span {
@@ -1630,32 +1697,94 @@
   overflow-wrap: anywhere;
 }
 
-.git-operation-log {
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-s);
+.git-cover > .git-operation-notice {
+  padding: var(--space-2) var(--space-3) 0;
 }
 
-.git-operation-log > summary {
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.git-operation-log ul {
-  max-height: 160px;
-  margin: var(--space-1) 0 0;
-  padding: 0;
+.git-cover > ul {
+  margin: 0;
+  padding: 0 var(--space-3);
   overflow-y: auto;
   list-style: none;
 }
 
-.git-operation-log li {
+.git-cover > ul > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-half) 0;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1-half) 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .git-operation-title {
+  flex: 1 1 60%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+.git-buttons[hidden] {
+  display: none;
+}
+
+.git-buttons > span {
+  flex: 1;
+}
+
+.work-panel .git-buttons button.pop-menu-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.work-panel .git-buttons button.primary:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.work-panel.git-graph-panel button.icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: var(--space-1);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.git-graph-panel p {
+  margin: 0;
+}
+
+/* 지금 브랜치의 자리이다 (plan 62). */
+.git-branch-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.git-branch-card .remote-fetch {
+  justify-content: flex-start;
+}
+
+.git-branch-card > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-half);
+}
+
+.git-branch-card > header > strong {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1663,62 +1792,101 @@
   white-space: nowrap;
 }
 
-.git-actions {
-  padding: var(--space-1-half) var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-
-.git-actions p {
-  margin: var(--space-1-half) 0 0;
-}
-
-.git-action-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-half);
-}
-
 /* 계획은 실행 전에 읽는 글이다. 테두리로 단추 줄과 구분한다. */
 .git-plan {
-  margin-top: var(--space-1-half);
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
 }
 
 .git-plan ul {
   margin: var(--space-1) 0 var(--space-2);
-  padding-left: 18px;
+  padding-left: var(--space-4);
+  list-style: disc;
 }
 
-.work-panel .git-plan button.primary:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-/* 커밋 상세는 패널의 아래 절반이다. 줄 목록과 따로 스크롤한다. */
-.git-detail {
+/* 연 커밋과 작업 기록이다. 좁은 패널에서는 목록을 덮는다. 목록은 뒤에 그대로 있다: 스크롤과 찾기가 남는다. */
+.git-cover {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex: 1;
   flex-direction: column;
+  background: var(--bg);
+}
+
+.git-cover:focus {
+  outline: none;
+}
+
+.git-graph-main:has(> .git-cover) > .git-graph-list {
+  visibility: hidden;
+}
+
+@container (min-width: 760px) {
+  .git-cover {
+    position: static;
+    flex: 1;
+    min-width: 0;
+    border-left: 1px solid var(--line-strong);
+  }
+
+  .git-graph-main:has(> .git-cover) > .git-graph-list {
+    visibility: visible;
+  }
+}
+
+.git-cover-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-half);
+  padding: var(--space-1-half) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.git-cover-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-2);
   min-height: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+  user-select: text;
+}
+
+.git-cover-body > * {
+  min-width: 0;
+}
+
+.git-cover-body h3 {
+  margin: 0;
+  font-size: var(--text-m);
+  overflow-wrap: anywhere;
+}
+
+.git-graph-panel .git-detail-message {
+  margin-top: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.git-foot {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--line-strong);
 }
 
-.git-detail .work-scroll {
-  padding: 0 var(--space-3) var(--space-3);
+.git-graph-failed {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4) var(--space-3);
 }
 
-.git-detail .work-section {
-  margin: 0;
-  padding: var(--space-half) 0;
-}
-
-.git-detail-message {
-  margin: var(--space-2) 0 var(--space-1);
-  font-family: inherit;
-  white-space: pre-wrap;
+.git-graph-failed code {
   overflow-wrap: anywhere;
 }
 
@@ -1834,29 +2002,11 @@
   font-weight: 600;
 }
 
-/* 스레드 배지는 둥근 단추이다. 누르면 그 스레드를 연다. 라벨(네모)과 모양이 다르다. */
-.work-panel button.git-thread-badge {
-  flex: none;
-  max-width: 160px;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  border-radius: 9px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
+/* 스레드 배지는 말풍선 단추이다. 누르면 그 스레드를 연다. */
 .work-panel button.git-thread-badge:hover {
-  border-color: var(--accent);
+  color: var(--accent);
 }
 
-.git-ref-synced {
-  margin-left: var(--space-1);
-  font-weight: 400;
-}
-
-/* 상태 띠는 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 를 한 줄로 쓴다 (plan 27 §7.4). 왼쪽 띠와 굵은 글로도 보인다. */
 .git-graph-filters form {
   display: flex;
   flex-wrap: wrap;
@@ -1898,15 +2048,17 @@
   flex: none;
 }
 
+/* 끝나지 않은 git 작업, 충돌, 브랜치 없는 HEAD 이다 (plan 27 §7.4). 이어 가는 단추가 여기에 있다. 왼쪽 띠와 굵은 글로도 보인다. */
 .git-status-strip {
-  padding: var(--space-1) var(--space-3);
-  overflow: hidden;
-  border-bottom: 1px solid var(--line);
-  box-shadow: inset 3px 0 0 var(--warn);
+  display: grid;
+  gap: var(--space-1-half);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warn);
+}
+
+.git-status-strip > strong {
   color: var(--warn);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* 좁은 패널에는 가운데 칸만 있다. 최대화하면 왼쪽에 ref 목록이 온다 (plan 27 §7.2). */
@@ -1917,6 +2069,16 @@
 }
 
 .git-graph-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 줄의 열은 패널이 아니라 이 목록의 폭을 따른다: 커밋이 옆에 열리면 목록이 좁다. */
+.git-graph-list {
+  container-type: inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;

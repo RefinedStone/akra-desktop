@@ -950,6 +950,7 @@ mod tests {
                 head: Some(state.head_commit.clone()),
                 refs,
                 worktrees,
+                stash_internals: Vec::new(),
             }))
         }
 

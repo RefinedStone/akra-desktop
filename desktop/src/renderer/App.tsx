@@ -1878,6 +1878,7 @@ export function App() {
                   request={gatewayRequest}
                   cwd={shownFolder}
                   maximized={panelMaximized}
+                  openThreadId={view === "thread" ? openThreadId : null}
                   // 변경 패널이 읽은 값을 쓴다. 같은 폴더일 때만이다.
                   changes={tree.cwd === shownFolder && tree.panel.phase === "loaded" && tree.panel.result.ok ? tree.panel.result.files.length : null}
                   onOpenChanges={() => openReview()}
