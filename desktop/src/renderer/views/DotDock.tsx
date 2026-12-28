@@ -2,6 +2,7 @@
 // 옆에서 비서에게 말을 건다. 머리줄의 단추로 따로 뜬 창으로 옮기거나 닫는다. 접속은 본 창의 원격 세션을 쓴다.
 import { useEffect } from "react";
 
+import { t } from "../../shared/i18n";
 import { useResizableWidth } from "../design/useResizableWidth";
 import { remoteHostStore } from "../session/desktopStore";
 import { closeDot, dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
@@ -24,7 +25,7 @@ export function DotDock({ host, dotId, request, watchRoom, visible }: { host: st
   }, [dot]);
   if (dot === null) return null;
   return (
-    <aside className="dot-dock" style={{ width }} aria-label={`${dot.displayName} 과의 대화`} data-testid="dot-dock">
+    <aside className="dot-dock" style={{ width }} aria-label={t("views.dotConversation", { name: dot.displayName })} data-testid="dot-dock">
       <div className="resize-handle" {...handle} />
       <DotChat
         key={dot.id}

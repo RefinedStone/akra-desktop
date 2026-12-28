@@ -3,6 +3,7 @@
 // 같은 제한을 쓴다) 재시도 안내를 보인다. 접속은 본 창의 원격 세션을 쓴다.
 import { useEffect, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Markdown } from "../conversation/Markdown";
 import { Icon } from "../design/icons";
 import { useResizableWidth } from "../design/useResizableWidth";
@@ -48,7 +49,7 @@ export function ChatDock({ host, chatId, readChat }: { readonly host: string; re
   const stale = conversation === null ? null : staleNotice(conversation);
 
   return (
-    <aside className="dot-dock" style={{ width }} aria-label={`${title} (ChatGPT 대화)`} data-testid="chat-dock">
+    <aside className="dot-dock" style={{ width }} aria-label={t("views.chatgptChat", { title })} data-testid="chat-dock">
       <div className="resize-handle" {...handle} />
       <div className="dot-chat" style={zoomStyle(zoom)} data-zoom-scope="chat" data-testid="chat-view">
         <header className="dot-header" data-testid="chat-banner">
@@ -56,15 +57,15 @@ export function ChatDock({ host, chatId, readChat }: { readonly host: string; re
             <span className="dot-name">{title}</span>
             <span className="dot-status dot-status-idle" data-testid="chat-source">
               <span className="dot-status-mark" />
-              ChatGPT · 읽기 전용
+              {t("views.chatgptReadOnly")}
             </span>
           </div>
           <span className="bar-spacer" />
           {/* 읽는 중에는 또 보내지 않는다: 겹친 요청이 조회 제한을 부른다. */}
-          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" onClick={() => { setLoading(true); setRefresh((count) => count + 1); }} disabled={loading} data-testid="chat-refresh">
+          <button type="button" className="icon-button" title={t("common.refresh")} aria-label={t("common.refresh")} onClick={() => { setLoading(true); setRefresh((count) => count + 1); }} disabled={loading} data-testid="chat-refresh">
             <Icon name="refresh" />
           </button>
-          <button type="button" className="icon-button" title="닫기" aria-label="닫기" onClick={closeChat} data-testid="chat-close">
+          <button type="button" className="icon-button" title={t("common.close")} aria-label={t("common.close")} onClick={closeChat} data-testid="chat-close">
             <Icon name="close" />
           </button>
         </header>
@@ -72,8 +73,8 @@ export function ChatDock({ host, chatId, readChat }: { readonly host: string; re
         <div className="conversation-wrap">
           <section className="conversation dot-messages" data-testid="chat-messages" aria-busy={loading}>
             <div className="column">
-              {conversation === null && loading && <p className="empty-row">대화를 읽는 중입니다.</p>}
-              {conversation !== null && messages.length === 0 && <p className="empty-row">보여 줄 메시지가 없습니다.</p>}
+              {conversation === null && loading && <p className="empty-row">{t("views.chatLoading")}</p>}
+              {conversation !== null && messages.length === 0 && <p className="empty-row">{t("views.chatEmpty")}</p>}
               {messages.map((message) => {
                 const fromAssistant = message.role === "assistant";
                 return (

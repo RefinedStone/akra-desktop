@@ -2,6 +2,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "./icons";
 
 const THUMBNAIL_HEIGHT_PX = 320;
@@ -44,13 +45,13 @@ export function LargeView({ alt, path, place, onStep, onReveal, onClose, childre
       {children}
       <footer>
         {place && place.count > 1 && <>
-          <button type="button" className="icon-button" title="이전 그림 (←)" disabled={place.at === 0} onClick={() => onStep?.(-1)}><Icon name="chevronLeft" size={14} /></button>
+          <button type="button" className="icon-button" title={t("design.previousPicture")} disabled={place.at === 0} onClick={() => onStep?.(-1)}><Icon name="chevronLeft" size={14} /></button>
           <output>{place.at + 1} / {place.count}</output>
-          <button type="button" className="icon-button" title="다음 그림 (→)" disabled={place.at === place.count - 1} onClick={() => onStep?.(1)}><Icon name="chevronRight" size={14} /></button>
+          <button type="button" className="icon-button" title={t("design.nextPicture")} disabled={place.at === place.count - 1} onClick={() => onStep?.(1)}><Icon name="chevronRight" size={14} /></button>
         </>}
         <span title={path}>{alt}</span>
-        {onReveal && <button type="button" className="ghost" onClick={onReveal} data-testid="picture-reveal">파일 관리자에서 보기</button>}
-        <button type="button" className="ghost" onClick={(event) => event.currentTarget.closest("dialog")?.close()} data-testid="picture-close">닫기</button>
+        {onReveal && <button type="button" className="ghost" onClick={onReveal} data-testid="picture-reveal">{t("common.showInFileManager")}</button>}
+        <button type="button" className="ghost" onClick={(event) => event.currentTarget.closest("dialog")?.close()} data-testid="picture-close">{t("common.close")}</button>
       </footer>
     </dialog>, document.body);
 }
@@ -91,7 +92,7 @@ export function Picture({ url, alt, size, path, onReveal, testId }: {
   const scale = size && Math.min(1, THUMBNAIL_HEIGHT_PX / size.height);
   return (
     <>
-      <button ref={thumbnail} type="button" className="picture" title="크게 보기" data-file={path} onClick={view} data-testid={testId}>
+      <button ref={thumbnail} type="button" className="picture" title={t("design.enlarge")} data-file={path} onClick={view} data-testid={testId}>
         <img src={url} alt={alt} style={size && { width: size.width * scale!, aspectRatio: `${size.width} / ${size.height}` }} />
       </button>
       {place && <LargeView alt={alt} path={path} place={place} onStep={step} onReveal={onReveal} onClose={() => { setPlace(null); thumbnail.current?.focus(); }}><img src={url} alt={alt} /></LargeView>}

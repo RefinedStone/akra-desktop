@@ -3,6 +3,7 @@
 // 머리줄의 단추로 대화를 본 창의 옆 칸으로 되돌린다. 이 창이 열려 있는 동안 답의 알림은 이 창이 낸다.
 import { useCallback, useEffect, useRef } from "react";
 
+import { t } from "../../shared/i18n";
 import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
@@ -82,7 +83,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
     return (
       <div className="dot-window" data-testid="dot-window">
         <p className={problem ? "empty error" : "empty muted"} data-testid="dot-window-state">
-          {problem ?? (phase === "connected" ? "에이전트를 찾는 중입니다." : "Gateway 에 연결하는 중입니다.")}
+          {problem ?? (phase === "connected" ? t("views.dotFinding") : t("views.gatewayConnecting"))}
         </p>
         <ZoomNotice />
       </div>

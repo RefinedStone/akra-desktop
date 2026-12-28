@@ -6,6 +6,7 @@
 // 바로 보인다. 실시간 통로가 끊겨 있을 때는, 보낸 뒤 답이 올 때까지 짧은 간격으로 읽는다.
 // 쓰기: 기본은 읽기 전용이다. 사용자가 이 dot 에 보내기를 한 번 허락하면 입력창이 나타나고 `akra/dots/send` 로
 // 보낸다 ("세션 한 번 허용").
+import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
@@ -114,7 +115,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     if (dot.messagingRoomId !== null) watchRoom(dot.messagingRoomId);
   }, [dot, watchRoom]);
   const allowSending = async () => {
-    const allowed = await allowDotSending(dot.id, (message) => askConfirm(message, "허용"));
+    const allowed = await allowDotSending(dot.id, (message) => askConfirm(message, t("common.allow")));
     if (allowed) window.akra.dots.allowSend(dot.id);
     showPermission();
   };
@@ -314,23 +315,23 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
         <span className="bar-spacer" />
         {/* 실시간으로 받는 동안에는 새로 고침이 필요 없다. 통로가 끊겼거나 대화를 읽지 못했을 때만 보인다. */}
         {roomId !== null && (!liveConnected || state.phase === "failed" || problem !== undefined) && (
-          <button type="button" className="icon-button" title="새로 고침" aria-label="새로 고침" onClick={() => setRefresh((count) => count + 1)} data-testid="dot-refresh">
+          <button type="button" className="icon-button" title={t("common.refresh")} aria-label={t("common.refresh")} onClick={() => setRefresh((count) => count + 1)} data-testid="dot-refresh">
             <Icon name="refresh" />
           </button>
         )}
         {/* 전송 답을 기다리는 동안에는 옮기지 않는다. 옮긴 곳은 "전송 중"을 모르므로 같은 글을 다시 보낼 수 있다. */}
         {onPopOut && (
-          <button type="button" className="icon-button" title="따로 뜬 창으로 옮기기" aria-label="따로 뜬 창으로 옮기기" onClick={onPopOut} disabled={sending} data-testid="dot-pop-out">
+          <button type="button" className="icon-button" title={t("views.dotPopOut")} aria-label={t("views.dotPopOut")} onClick={onPopOut} disabled={sending} data-testid="dot-pop-out">
             <Icon name="popOut" />
           </button>
         )}
         {onDock && (
-          <button type="button" className="icon-button" title="본 창의 옆 칸으로 옮기기" aria-label="본 창의 옆 칸으로 옮기기" onClick={onDock} disabled={sending} data-testid="dot-dock-back">
+          <button type="button" className="icon-button" title={t("views.dotDockBack")} aria-label={t("views.dotDockBack")} onClick={onDock} disabled={sending} data-testid="dot-dock-back">
             <Icon name="panel" />
           </button>
         )}
         {onClose && (
-          <button type="button" className="icon-button" title="닫기" aria-label="닫기" onClick={onClose} data-testid="dot-close">
+          <button type="button" className="icon-button" title={t("common.close")} aria-label={t("common.close")} onClick={onClose} data-testid="dot-close">
             <Icon name="close" />
           </button>
         )}
@@ -341,11 +342,11 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
           setAtBottom(follow.current);
         }}>
           <div className="column">
-            {roomId === null && <p className="empty-row">이 에이전트에는 메시지 방이 없습니다.</p>}
-            {roomId !== null && state.phase === "loading" && <p className="empty-row">대화를 읽는 중입니다.</p>}
-            {roomId !== null && state.phase === "failed" && <p className="empty-row error">대화를 읽지 못했습니다: {state.message}</p>}
-            {roomId !== null && state.phase === "loaded" && messages.length === 0 && <p className="empty-row">아직 나눈 대화가 없습니다.</p>}
-            {messages.length >= ROOM_MESSAGE_LIMIT && <p className="empty-row" data-testid="dot-recent-only">최근 글 {ROOM_MESSAGE_LIMIT}개까지 보입니다.</p>}
+            {roomId === null && <p className="empty-row">{t("views.dotNoRoom")}</p>}
+            {roomId !== null && state.phase === "loading" && <p className="empty-row">{t("views.chatLoading")}</p>}
+            {roomId !== null && state.phase === "failed" && <p className="empty-row error">{t("views.dotReadFailed", { reason: state.message })}</p>}
+            {roomId !== null && state.phase === "loaded" && messages.length === 0 && <p className="empty-row">{t("views.dotEmpty")}</p>}
+            {messages.length >= ROOM_MESSAGE_LIMIT && <p className="empty-row" data-testid="dot-recent-only">{t("views.dotRecent", { count: ROOM_MESSAGE_LIMIT })}</p>}
             {messages.map((message, index) => {
               const previous = messages[index - 1];
               const newDay = previous === undefined || dayLabel(previous.createdAt) !== dayLabel(message.createdAt);
@@ -364,7 +365,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                       <div className={message.fromDot ? "dot-bubble dot-bubble-agent" : "dot-bubble dot-bubble-me"}>{message.fromDot ? <Markdown text={message.text} /> : <p>{message.text}</p>}</div>
                       <span className="dot-meta">
                         {messageClock(message.createdAt)}
-                        {message.id === readId && <span data-testid="dot-read"> · 읽음</span>}
+                        {message.id === readId && <span data-testid="dot-read"> · {t("common.read")}</span>}
                       </span>
                     </div>
                   </article>
@@ -374,7 +375,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
             {working && (
               <article className="dot-row dot-row-agent" data-testid="dot-typing">
                 <DotAvatar name={dot.displayName} />
-                <div className="dot-bubble dot-bubble-agent dot-typing" role="status" aria-label={`${dot.displayName} 이(가) 답을 만드는 중입니다`}>
+                <div className="dot-bubble dot-bubble-agent dot-typing" role="status" aria-label={t("views.dotTyping", { name: dot.displayName })}>
                   <span className="dot-typing-marks" aria-hidden="true">
                     <i />
                     <i />
@@ -384,20 +385,20 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                 </div>
               </article>
             )}
-            {problem !== undefined && <p className="empty-row error" role="status" data-testid="dot-read-problem">새 글을 읽지 못했습니다: {problem}</p>}
+            {problem !== undefined && <p className="empty-row error" role="status" data-testid="dot-read-problem">{t("views.dotRefreshFailed", { reason: problem })}</p>}
           </div>
         </section>
         {!atBottom && (
-          <button type="button" className="jump-bottom" title="맨 아래로" aria-label="맨 아래로" onClick={toBottom}>
+          <button type="button" className="jump-bottom" title={t("common.toBottom")} aria-label={t("common.toBottom")} onClick={toBottom}>
             <Icon name="chevronDown" />
           </button>
         )}
       </div>
       {roomId !== null && !canSend && (
         <div className="dot-consent" data-testid="dot-consent">
-          <span>읽기 전용입니다. {dot.displayName} 에게 말을 걸려면 보내기를 허용하세요.</span>
+          <span>{t("views.dotReadOnly", { name: dot.displayName })}</span>
           <button type="button" className="chip-button selected" onClick={allowSending} data-testid="dot-allow-send">
-            보내기 허용
+            {t("views.dotAllow")}
           </button>
         </div>
       )}
@@ -408,7 +409,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
             {over && <p className="error" role="alert" data-testid="dot-too-long">{over}</p>}
             {waitingSince !== null && !liveConnected && (
               <p className="muted" data-testid="dot-waiting">
-                답을 기다리는 중입니다…
+                {t("views.dotWaiting")}
               </p>
             )}
             <div className="composer">
@@ -419,13 +420,13 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                 onChange={(event) => setDraft(draftKey, event.target.value)}
                 {...ime.props}
                 onKeyDown={onKeyDown}
-                placeholder={`${dot.displayName} 에게 메시지`}
+                placeholder={t("views.dotPlaceholder", { name: dot.displayName })}
                 readOnly={sending}
                 data-testid="dot-composer-input"
               />
               <div className="composer-bar">
                 <span className="bar-spacer" />
-                <button type="button" className="round-button send" title="보내기" aria-label="보내기" onClick={send} disabled={sending || draft.trim().length === 0 || over !== null} data-testid="dot-composer-send">
+                <button type="button" className="round-button send" title={t("common.send")} aria-label={t("common.send")} onClick={send} disabled={sending || draft.trim().length === 0 || over !== null} data-testid="dot-composer-send">
                   <Icon name="arrowUp" />
                 </button>
               </div>

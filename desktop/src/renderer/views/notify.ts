@@ -2,6 +2,7 @@
 // 알림 설정(plan 26 A2)이 끄기이면 보이지 않는다. "창이 뒤에 있을 때만"이면 스레드의 알림은 앱의 창이 모두 뒤에
 // 있을 때만 보인다.
 // 알림 권한이 없거나 알림을 쓸 수 없으면 아무것도 하지 않는다. 사이드바의 표시는 그대로 보인다.
+import { t } from "../../shared/i18n";
 import { shouldNotify } from "../../shared/settings";
 import { useSettings } from "../session/settingsStore";
 
@@ -42,7 +43,7 @@ export function notifyOs(title: string, body: string, onOpen: () => void, tag?: 
  */
 export function notifyDotReply(dotName: string, onOpen: () => void): void {
   const { mode, sound } = useSettings.getState().notifications;
-  if (mode !== "off" && available()) show(dotName, "새 답이 왔습니다.", onOpen, sound);
+  if (mode !== "off" && available()) show(dotName, t("views.dotAnswered"), onOpen, sound);
 }
 
 /** 이슈 결정 알림에는 저장소명·질문·권고·본문·메모를 넣지 않고, 앱이 뒤에 있을 때만 보여 준다. */
@@ -51,10 +52,10 @@ export function notifyIssueDecision(onOpen: () => void, tag: string, notice: boo
   if (mode === "off" || !available()) return;
   const gated = (focused: boolean) => {
     if (!focused && current() && useSettings.getState().notifications.mode !== "off") show("Akra",
-      notice === "arbiter_applied" ? "중재자가 이슈 결정에 답변했습니다. 이슈 탭에서 확인해 주세요."
-        : notice === "arbiter_waiting" ? "이슈 결정에 사람의 답변이 필요합니다. 이슈 탭에서 확인해 주세요."
-          : notice === true ? "이슈 결정의 응답 기한이 다가옵니다. 이슈 탭에서 확인해 주세요."
-            : "이슈에 새 결정 요청이 있습니다. 이슈 탭에서 확인해 주세요.", onOpen, sound, tag);
+      notice === "arbiter_applied" ? t("views.decisionArbiter")
+        : notice === "arbiter_waiting" ? t("views.decisionHuman")
+          : notice === true ? t("views.decisionDue")
+            : t("views.decisionNew"), onOpen, sound, tag);
   };
   window.akra.isAppFocused().then(gated, () => gated(document.hasFocus()));
 }
