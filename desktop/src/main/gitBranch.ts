@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
+import { t } from "../shared/i18n";
 import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, NOT_A_REPOSITORY, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
@@ -303,7 +304,7 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
 
   const log = await runGit(cwd, ["log", "-z", LOG_FORMAT, "-n", String(COMMIT_LIMIT + 1), "--end-of-options", `${base}..${headOid}`], LOG_OUTPUT_LIMIT, options);
   if (log.code !== 0) {
-    return { ok: false, message: failureMessage(log, "git log 가 실패했습니다.") };
+    return { ok: false, message: failureMessage(log, t("main.gitLogFailed")) };
   }
   const parsed = parseCommitLog(log.stdout);
   // 원격 브랜치가 없으면 push 전이다. 다만 머지한 뒤 지운 브랜치와 브랜치 없이 보는 커밋은 알 수 없다.
@@ -320,12 +321,12 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
 export async function readCommitDiff(cwdInput: unknown, sha: unknown): Promise<GitCommitDiff> {
   const cwd = await requireDirectory(cwdInput);
   if (typeof sha !== "string" || !/^[0-9a-f]{7,40}$/.test(sha)) {
-    throw new Error("커밋 id 가 올바르지 않습니다.");
+    throw new Error(t("main.commitIdInvalid"));
   }
   const output = await runGit(cwd, ["show", "--format=", "--first-parent", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", `${sha}^{commit}`, "--"], COMMIT_DIFF_LIMIT);
   if (output.code !== 0) {
-    if (/unknown revision|bad revision|bad object/.test(output.stderr)) throw new Error("이 저장소에 없는 커밋입니다. 다른 저장소의 커밋이거나 지운 커밋입니다.");
-    throw new Error(failureMessage(output, "git show 가 실패했습니다."));
+    if (/unknown revision|bad revision|bad object/.test(output.stderr)) throw new Error(t("main.commitNotHere"));
+    throw new Error(failureMessage(output, t("main.gitShowFailed")));
   }
   return { text: output.stdout, truncated: output.truncated };
 }

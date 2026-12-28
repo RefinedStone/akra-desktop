@@ -2,6 +2,7 @@
 import { IssueConfirmationWorker } from "./worker";
 
 const port = process.parentPort;
+// 번역 안 함: 확인 프로세스 밖으로 나가지 않는 오류이다
 if (!port) throw new Error("확인 프로세스의 전용 부모 채널이 없습니다.");
 const worker = new IssueConfirmationWorker((message) => port.postMessage(message));
 port.on("message", ({ data }: { data: unknown }) => {

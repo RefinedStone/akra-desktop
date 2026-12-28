@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import type { GitHubProjectItem, GitHubPullRequest } from "../src/shared/bridge";
 import { addPrompt } from "../src/renderer/conversation/composerKeys";
-import { setLanguage, t } from "../src/shared/i18n";
+import { reviewPrompt } from "../src/main/githubService";
+import { setLanguage } from "../src/shared/i18n";
 import { filterByRepository, findFolderForRepository, groupByRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, pullRequestStart, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
 
 const item = (number: number, repository: string | null, status: string | null): GitHubProjectItem => ({
@@ -81,9 +82,10 @@ it("starts a handed-off PR in the folder of its branch, or says that the folder 
 it("finds the branch line of a handed-off PR in each language", () => {
   setLanguage("en");
   try {
-    // main 의 `reviewPrompt` 와 같은 key 로 만든 줄이다.
-    const { text } = pullRequestStart({ text: `Head\n${t("shared.branchLine", { branch: "feat/x" })}\n`, folder: null }, "/work/app");
-    expect(text).toMatch(/^Head\nBranch: feat\/x\n[^\n]*this branch[^\n]*\n$/);
+    const prompt = reviewPrompt(JSON.stringify({ data: { repository: { pullRequest: { url: "https://github.com/acme/app/pull/7", title: "t", headRefName: "feat/x" } } } }));
+    expect(prompt).not.toMatch(/[가-힣]/);
+    const { text } = pullRequestStart({ text: prompt, folder: null }, "/work/app");
+    expect(text).toMatch(/\nBranch: feat\/x\n[^\n]*this branch[^\n]*\n/);
   } finally {
     setLanguage("ko");
   }

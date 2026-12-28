@@ -177,6 +177,7 @@ declare function getComputedStyle(node: PageElement): { visibility: string; disp
 export function delegatedChatDiagnostic() {
   const selectors = {
     composer: '#prompt-textarea,[data-lexical-editor][contenteditable="true"],div.ProseMirror[contenteditable="true"]',
+    // 번역 안 함: ChatGPT 화면의 단추를 찾는 선택자이다
     send: 'button[data-testid="send-button"],button#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="메시지 보내기"]',
     stop: '[data-testid="stop-button"]',
     user: '[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"],[data-user-message-bubble]',

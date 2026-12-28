@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import type { DeleteBranchesResult, MergedBranch, MergedBranchesResult } from "../shared/bridge";
+import { t } from "../shared/i18n";
 import { parseGitHubRemote, readUsualBase } from "./gitBranch";
 import { type GhRunner, runGh } from "./githubService";
 import { failureMessage, requireDirectory, runGit } from "./gitStatus";
@@ -44,7 +45,7 @@ async function idleBranches(cwd: string): Promise<LocalBranch[]> {
   const away = await awayBranches(cwd);
   const output = await runGit(cwd, ["for-each-ref", "--sort=-committerdate",
     "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%(symref)", "refs/heads"], OUTPUT_LIMIT);
-  if (output.code !== 0 || output.truncated) throw new Error(failureMessage(output, "브랜치를 읽지 못했습니다."));
+  if (output.code !== 0 || output.truncated) throw new Error(failureMessage(output, t("main.branchesUnreadable")));
   return output.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\0"))
     .filter(([name, , , inUse]) => !inUse && !away.has(name!) && !name!.startsWith(GATEWAY_PREFIX))
     .map(([name, oid, time]) => ({ name: name!, oid: oid!, committedAt: Number(time) }));
@@ -123,7 +124,7 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
     const output = await runGit(cwd, args, OUTPUT_LIMIT);
     return output.code === 0 && !output.truncated ? output.stdout.trim() : null;
   };
-  if ((await git("rev-parse", "--git-dir")) === null) return { ok: false, message: "git 저장소가 아닙니다." };
+  if ((await git("rev-parse", "--git-dir")) === null) return { ok: false, message: t("main.notGit") };
   const branches = await idleBranches(cwd);
   const repository = parseGitHubRemote((await git("remote", "get-url", "origin")) ?? "");
   const pulls = repository && branches.length ? await readPulls(repository, branches.map(({ name }) => name), run) : new Map<string, BranchPulls>();
@@ -160,7 +161,7 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
 export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unknown): Promise<DeleteBranchesResult> {
   const cwd = await requireDirectory(cwdInput);
   const shown = offered.get(cwd);
-  if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: "브랜치 목록을 다시 읽은 뒤에 하세요." };
+  if (!shown || !Array.isArray(chosenInput)) return { ok: false, message: t("main.readBranchesAgain") };
   const idle = new Set((await idleBranches(cwd)).map(({ name, oid }) => pairOf(name, oid)));
   const chosen = (chosenInput as Partial<MergedBranch>[]).filter((each) => shown.has(pairOf(each?.name, each?.oid)) && idle.has(pairOf(each?.name, each?.oid))) as MergedBranch[];
   const lost: string[] = [];
@@ -169,7 +170,7 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
     const branches = chosen.slice(from, from + DELETE_AT_ONCE);
     // 작업 트리, rebase, bisect 가 쓰는 브랜치는 git 이 지우지 않는다. 지운 브랜치마다 지울 때의 커밋을 말한다.
     const output = await runGit(cwd, ["-c", "core.abbrev=no", "branch", "-D", "--", ...branches.map(({ name }) => name)], OUTPUT_LIMIT, { timeoutMs: DELETE_TIMEOUT_MS, env: { LANGUAGE: "en" } });
-    if (output.code !== 0) failure ??= failureMessage(output, "git branch 가 실패했습니다.");
+    if (output.code !== 0) failure ??= failureMessage(output, t("main.gitBranchFailed"));
     const gone = new Map([...output.stdout.matchAll(/^Deleted branch (.+) \(was ([0-9a-f]+)\)\.\r?$/gm)].map(([, name, oid]) => [name!, oid!]));
     for (const { name, oid } of branches) {
       const last = gone.get(name);
@@ -180,7 +181,7 @@ export async function deleteMergedBranches(cwdInput: unknown, chosenInput: unkno
       if (back.code !== 0 && (await runGit(cwd, ["rev-parse", "-q", "--verify", `refs/heads/${name}`], 4096)).code !== 0) lost.push(`git branch ${name} ${last}`);
     }
   }
-  if (lost.length) return { ok: false, message: `그 사이에 바뀐 브랜치를 지웠고 되돌리지 못했습니다. 터미널에서 되돌리세요:\n${lost.join("\n")}` };
+  if (lost.length) return { ok: false, message: t("main.branchesLost", { commands: lost.join("\n") }) };
   if (failure && !deleted) return { ok: false, message: failure };
   return { ok: true, deleted, kept: chosenInput.length - deleted };
 }

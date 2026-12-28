@@ -2,6 +2,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 
+import { t } from "../shared/i18n";
 import { leadsToNetwork } from "./answerFile";
 
 const PATH_LIMIT = 500;
@@ -19,7 +20,7 @@ const onNetwork = async (folder: string): Promise<boolean> =>
 /** 받은 차례대로 준다. 저장소 밖의 파일과 이 PC 에 없는 폴더의 파일은 null 이다. */
 export async function gitRoots(paths: unknown): Promise<(string | null)[]> {
   if (!Array.isArray(paths) || paths.length > PATH_LIMIT || !paths.every((path) => typeof path === "string" && !path.includes("\0"))) {
-    throw new Error("파일 경로의 목록이 아닙니다.");
+    throw new Error(t("main.notFilePaths"));
   }
   const known = new Map<string, Promise<string | null>>();
   const rootOf = (folder: string): Promise<string | null> => {
@@ -39,7 +40,7 @@ export async function gitRoots(paths: unknown): Promise<(string | null)[]> {
 /** 링크를 따라간 실제 폴더를 받은 차례대로 준다. git 은 이 경로로 답한다. 알 수 없는 폴더는 받은 글 그대로이다. */
 export async function realFolders(folders: unknown): Promise<string[]> {
   if (!Array.isArray(folders) || folders.length > FOLDER_LIMIT || !folders.every((folder) => typeof folder === "string" && !folder.includes("\0"))) {
-    throw new Error("폴더의 목록이 아닙니다.");
+    throw new Error(t("main.notFolders"));
   }
   return Promise.all((folders as string[]).map(async (folder) =>
     !isAbsolute(folder) || await onNetwork(folder) ? folder : realpath(folder).catch(() => folder)));

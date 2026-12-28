@@ -5,6 +5,7 @@ import { IPC_CHANNELS } from "../shared/bridge";
 import { MAX_DESKTOP_AGENT_REVIEW_ITEMS, type DesktopAgentAnswer, type DesktopAgentGuard, type DesktopAgentProposal,
   type DesktopAgentRequest, type DesktopAgentReviewItem, type DesktopAgentReviewRequest } from "../shared/desktopAgent";
 import { encodeFrame, object, readFrames } from "../browser-mcp/frames";
+import { t } from "../shared/i18n";
 
 const PAIRING_MS = 125_000;
 const WINDOW_REPLY_MS = 3_000;
@@ -76,15 +77,15 @@ export class DesktopAgentPairing {
     const scope = this.scopes.get(owner);
     if (!scope || !this.available(window)) {
       void dialog.showMessageBox(window, {
-        message: "외부 CLI 연결을 시작할 수 없습니다.",
-        detail: "연결된 로컬 작업 창을 연 뒤 다시 시도하세요.",
+        message: t("main.cliUnavailable"),
+        detail: t("main.cliUnavailableHint"),
       });
       return;
     }
     if (this.sessions.get(owner)?.phase === "paired") {
       void dialog.showMessageBox(window, {
-        message: "이 창의 외부 CLI 연결이 이미 열려 있습니다.",
-        detail: "새 연결이 필요하면 파일 메뉴에서 현재 연결을 끊으세요.",
+        message: t("main.cliAlready"),
+        detail: t("main.cliAlreadyHint"),
       });
       return;
     }
@@ -145,10 +146,9 @@ export class DesktopAgentPairing {
       session.phase = "showing_command";
       const command = pairingCommand(executable, frame.endpoint, process.platform);
       const result = await dialog.showMessageBox(session.window, {
-        message: "이 창에 외부 CLI 연결",
-        detail: (process.platform === "win32" ? "PowerShell" : "터미널") +
-          "에서 복사한 명령을 실행하세요. 터미널과 이 창의 짝짓기 번호가 같을 때만 허용하세요.",
-        buttons: ["터미널 명령 복사", "취소"],
+        message: t("main.cliConnect"),
+        detail: t("main.cliRunCommand", { shell: process.platform === "win32" ? "PowerShell" : t("main.theTerminal") }),
+        buttons: [t("main.cliCopyCommand"), t("common.cancel")],
         defaultId: 0, cancelId: 1, signal: session.dialog.signal,
       });
       if (this.current(session) && result.response === 0) {
@@ -165,9 +165,9 @@ export class DesktopAgentPairing {
       clearTimeout(session.timer);
       session.timer = setTimeout(() => this.stopIfCurrent(session), PAIRING_MS);
       const result = await dialog.showMessageBox(session.window, {
-        message: "이 창의 외부 CLI 연결을 허용합니까?",
-        detail: "짝짓기 번호 " + frame.code + "\n이 창의 상태와 테마를 읽고 변경 검토를 탐색할 수 있습니다. 테마나 스레드 제안은 이 창에서 따로 확인합니다.",
-        buttons: ["허용", "거부"],
+        message: t("main.cliAsk"),
+        detail: t("main.cliAskDetail", { code: frame.code }),
+        buttons: [t("common.allow"), t("common.deny")],
         defaultId: 1, cancelId: 1, signal: session.dialog.signal,
       });
       if (!this.current(session)) {
@@ -294,9 +294,9 @@ export class DesktopAgentPairing {
     let status: AgentReply["status"] = "stale";
     try {
       const { response } = await dialog.showMessageBox(session.window, {
-        message: kind === "theme" ? "외부 CLI가 테마 변경을 제안했습니다" : "외부 CLI가 로컬 스레드 열기를 제안했습니다",
-        detail: "현재: " + action.current + "\n적용: " + action.requested,
-        buttons: [kind === "theme" ? "적용" : "열기", "취소"],
+        message: kind === "theme" ? t("main.cliTheme") : t("main.cliThread"),
+        detail: t("main.cliProposal", { current: action.current, requested: action.requested }),
+        buttons: [kind === "theme" ? t("main.apply") : t("common.open"), t("common.cancel")],
         defaultId: 1, cancelId: 1, signal: confirmation.abort.signal,
       });
       if (!this.current(session)) return;

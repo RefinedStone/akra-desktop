@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 
 import type { GatewayRestart } from "../shared/bridge";
+import { t } from "../shared/i18n";
 import type { GatewayLaunchContext } from "./gatewayEndpoint";
 
 const STOP_TIMEOUT_MS = 30_000;
@@ -15,7 +16,7 @@ export function stopGateway({ executable, env, cwd }: Pick<GatewayLaunchContext,
     execFile(executable, ["--stop"], { encoding: "utf8", env, cwd, timeout: STOP_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
       const answer = stdout.trim();
       if (!error && (answer === "stopped" || answer === "busy")) accept(answer === "stopped");
-      else reject(new Error("Gateway 가 끝났는지 확인하지 못했습니다."));
+      else reject(new Error(t("main.gatewayEndUnknown")));
     });
   });
 }

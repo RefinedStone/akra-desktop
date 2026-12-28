@@ -8,6 +8,7 @@ import { design } from "./design";
 import { extensions } from "./extensions";
 import { git } from "./git";
 import { kernel } from "./kernel";
+import { main } from "./main";
 import { rpc } from "./rpc";
 import { savedViews } from "./savedViews";
 import { session } from "./session";
@@ -20,4 +21,4 @@ import { vaultRestore } from "./vaultRestore";
 import { views } from "./views";
 import { work } from "./work";
 
-export const ko = { ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...kernel, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };
+export const ko = { ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...kernel, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };

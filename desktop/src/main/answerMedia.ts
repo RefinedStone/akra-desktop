@@ -5,6 +5,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 
 import { isMedia } from "../shared/answerMedia";
+import { t } from "../shared/i18n";
 import { resolveAnswerFile } from "./answerFile";
 
 export const MEDIA_SCHEME = "akra-media";
@@ -12,9 +13,9 @@ export const MEDIA_SCHEME = "akra-media";
 const known = new Map<string, { folder: unknown; path: string }>();
 
 export async function answerMediaUrl(folder: unknown, path: unknown): Promise<string> {
-  if (typeof path !== "string" || !isMedia(path)) throw new Error("영상이나 소리가 아닙니다.");
+  if (typeof path !== "string" || !isMedia(path)) throw new Error(t("main.notMedia"));
   const { size } = await resolveAnswerFile(folder, path, null);
-  if (size === null) throw new Error("영상이나 소리 파일이 아닙니다.");
+  if (size === null) throw new Error(t("main.notMediaFile"));
   const id = [...known].find(([, file]) => file.folder === folder && file.path === path)?.[0] ?? randomUUID();
   known.set(id, { folder, path });
   return `${MEDIA_SCHEME}://${id}/`;
