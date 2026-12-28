@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
@@ -16,6 +16,12 @@ function savedPins(): PanelId[] {
 
 export function useToolPins() {
   const [pins, update] = useState(savedPins);
+  // 다른 창이 고정한 것도 보인다. 옛 목록을 들고 있으면 여기서 고정할 때 그것을 지운다.
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === storage) update(savedPins()); };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
   return { pins, toggle(id: PanelId) {
     const next = pins.includes(id) ? pins.filter(pin => pin !== id) : [...pins, id];
     update(next);

@@ -42,7 +42,7 @@ describe("theme", () => {
       addEventListener: (_: string, run: typeof onStorage) => { onStorage = run; }, removeEventListener: () => {},
     });
     system.matches = false;
-    stop = ui.followTheme();
+    stop = ui.followOtherWindows();
   });
   afterEach(() => { stop(); Object.assign(window, { localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) }); });
 

@@ -98,7 +98,7 @@ export function applyThreadNotice(threadId: string, method: string, params: unkn
 
 /** 닫은 알림은 까닭이 같으면 다른 스레드에서도, 앱을 다시 열어도 보이지 않는다. */
 export function dismissNotices(notices: readonly ThreadNotice[]): void {
-  const dismissed = [...new Set([...useThreadNotices.getState().dismissed, ...notices.map(noticeId)])].slice(-DISMISSED_LIMIT);
+  const dismissed = [...new Set([...savedDismissed(), ...useThreadNotices.getState().dismissed, ...notices.map(noticeId)])].slice(-DISMISSED_LIMIT);
   useThreadNotices.setState({ dismissed });
   try { localStorage.setItem(DISMISSED, JSON.stringify(dismissed)); } catch { /* 이 창에서만 닫힌다. */ }
 }

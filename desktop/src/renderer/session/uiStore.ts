@@ -188,12 +188,18 @@ function themeChoice(): ThemeChoice {
 
 const themeOf = (choice: ThemeChoice): Theme => choice !== "system" ? choice : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
-/** 다른 창이 밝기를 바꾸거나 운영체제가 어두워지면 따라간다. 본 창과 dot 창이 함께 쓴다. */
-export function followTheme(): () => void {
+/** 다른 창이 바꾼 밝기와 켠 호스트를 따라간다. 운영체제가 어두워질 때에도 따라간다. 본 창과 dot 창이 함께 쓴다. */
+export function followOtherWindows(): () => void {
   const dark = window.matchMedia("(prefers-color-scheme: dark)");
   // 저장하지 못한 선택은 이 창에만 있다. 운영체제가 바뀔 때 저장소를 다시 읽으면 그 선택을 잃는다.
   const onSystem = () => showTheme(useUiStore.getState().themeChoice);
-  const onStorage = ({ key }: StorageEvent) => { if (key === THEME_KEY) showTheme(themeChoice()); };
+  const onStorage = ({ key }: StorageEvent) => {
+    if (key === THEME_KEY) showTheme(themeChoice());
+    // 옛 목록을 들고 있으면, 이 창에서 다른 호스트를 켤 때 그 창이 켠 것을 지운다.
+    if (key === REMOTE_WRITE_HOSTS_KEY) set({ remoteWriteHosts: storedRemoteWriteHosts() });
+    if (key === CLAUDE_OFFER_KEY) set({ claudeOfferDone: storedFlag(CLAUDE_OFFER_KEY) });
+    if (key === REMOTE_AGENTS_KEY) set({ remoteAgents: storedFlag(REMOTE_AGENTS_KEY) });
+  };
   window.addEventListener("storage", onStorage);
   dark.addEventListener("change", onSystem);
   return () => { window.removeEventListener("storage", onStorage); dark.removeEventListener("change", onSystem); };
