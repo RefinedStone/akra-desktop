@@ -67,7 +67,7 @@ import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
 import { configProblem, useConfigProblem } from "./configProblem";
-import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, type LimitResetOutcome, limitUsedUp, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
+import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, limitReopened, type LimitResetOutcome, limitUsedUp, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
@@ -1749,15 +1749,19 @@ export class DesktopSession {
     if (!await this.readAccountLimits(true)) return "unread";
     const now = useAccountLimits.getState();
     if (now.accountId !== accountId) return "accountChanged";
-    if (!limitUsedUp(now.snapshot)) return "nothingToReset";
+    if (!limitUsedUp(now.snapshot)) {
+      // 답을 잃은 앞의 시도가 풀었을 수 있다. 다음에 다 쓴 한도는 새 부탁이므로 그 열쇠를 다시 쓰지 않는다.
+      this.limitResetKey = null;
+      return "nothingToReset";
+    }
     // 답을 받지 못했으면 다음에도 같은 열쇠로 묻는다. 새 열쇠는 초기화권을 하나 더 쓸 수 있다.
     this.limitResetKey ??= crypto.randomUUID();
     let outcome: LimitResetOutcome;
     try {
       ({ outcome } = await this.client.requestBounded<ConsumeAccountRateLimitResetCreditResponse>(method, { idempotencyKey: this.limitResetKey }, EXPERIMENTAL_TIMEOUT_MS));
     } catch (error) {
-      // 답만 잃었으면 한도는 풀려 있다.
-      if (!await this.readAccountLimits(true) || limitUsedUp(useAccountLimits.getState().snapshot)) throw error;
+      // 답만 잃었으면 같은 계정의 한도가 다시 열려 있다.
+      if (!await this.readAccountLimits(true) || !limitReopened(useAccountLimits.getState(), now)) throw error;
       outcome = "reset";
     }
     this.limitResetKey = null;
