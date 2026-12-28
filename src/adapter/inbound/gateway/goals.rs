@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::domain::goal::GoalText;
 
 const PREFIX: &str = "goal/";
 /// 목표가 바뀌었다는 신호이다 (#3929). 내용은 없다. 클라이언트가 목록을 다시 읽는다.
@@ -65,7 +66,14 @@ fn parse(text: &str) -> Option<GoalRequest> {
 fn reply(id: Value, method: &str, answer: Result<Value, GoalRequestError>) -> String {
     let (code, message) = match answer {
         Ok(result) => return json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
-        Err(GoalRequestError::Refused(reason)) => (INVALID_PARAMS, reason),
+        Err(GoalRequestError::Refused(reason)) => {
+            let (message, own) = GoalText::sent(&reason);
+            let mut error = json!({"code": INVALID_PARAMS, "message": message});
+            if let Some(own) = own {
+                error["data"] = json!({"goalText": own});
+            }
+            return json!({"jsonrpc":"2.0","id":id,"error":error}).to_string();
+        }
         Err(GoalRequestError::Unsupported) => (
             METHOD_NOT_FOUND,
             format!("the ChatGPT PoC host does not support `{method}`"),
@@ -92,6 +100,18 @@ mod tests {
             parse(r#"{"id":3,"method":"goal\/control","params":{"action":"list"}}"#).unwrap();
         assert_eq!(request.method, "goal/control");
         assert_eq!(request.params["action"], "list");
+    }
+
+    #[test]
+    fn a_refusal_of_the_kernel_is_sent_as_a_code_and_english() {
+        let refused = GoalRequestError::Refused("목표를 찾을 수 없습니다.".into());
+        let reply: Value =
+            serde_json::from_str(&reply(json!(4), "goal/control", Err(refused))).unwrap();
+        assert_eq!(
+            reply["error"],
+            json!({"code": INVALID_PARAMS, "message": "The goal was not found.",
+                "data": {"goalText": {"code": "goal_not_found"}}})
+        );
     }
 
     #[test]

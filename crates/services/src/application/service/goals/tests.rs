@@ -2286,7 +2286,13 @@ fn plan40_disconnect_and_sleep_do_not_advance_or_reuse_an_old_page() {
     let after_read = s
         .control(&mut d, &json!({"action": "list"}), next + 2)
         .unwrap();
-    assert_eq!(after_read["goals"][0]["events"], json!(saved.events));
+    let mut expected = json!(saved.events);
+    for event in expected.as_array_mut().unwrap() {
+        let (message, own) = GoalText::sent(event["message"].as_str().unwrap());
+        event["message"] = json!(message);
+        event["messageText"] = json!(own.expect("a kernel record has a code"));
+    }
+    assert_eq!(after_read["goals"][0]["events"], expected);
     assert_eq!(after_read["goals"][0]["index"], 0);
     report(&mut d, "T1", "incomplete", "partial");
     d.observed = Some(live.clone());

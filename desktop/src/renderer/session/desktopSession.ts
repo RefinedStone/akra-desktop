@@ -1,6 +1,7 @@
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
+import { goalError } from "./goalText";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 // 접속이 맺어질 때마다 initialize 를 다시 하고 Gateway 정보와 작업 폴더 목록을 읽는다 (P2 §4.5).
@@ -913,11 +914,12 @@ export class DesktopSession {
     if (input.action === "plan" && input.verified && !(await this.goalCapability("verifiedGoals"))) {
       throw new Error(t("session.gatewayNoCriteria"));
     }
-    const reply = input.action === "list"
-      ? await this.client.requestBounded<unknown>("goal/control", input, 10_000)
+    const reply = await (input.action === "list"
+      ? this.client.requestBounded<unknown>("goal/control", input, 10_000)
       // Pin the verified Web Host/account at admission, not at the first tick: the
       // last window may close immediately after this acknowledgement. Never fall back.
-      : await this.client.request<unknown>(input.action === "plan" ? "goal/plan" : "goal/control", input);
+      : this.client.request<unknown>(input.action === "plan" ? "goal/plan" : "goal/control", input))
+      .catch((error: unknown) => { throw goalError(error); });
     return displayGoals(parseGoalSnapshot(reply));
   }
 
@@ -938,7 +940,7 @@ export class DesktopSession {
 
   async publishGoal(input: GoalPublish): Promise<GoalPublication> {
     this.requireGoalAccess();
-    return this.client.request<GoalPublication>("goal/publish", input);
+    return this.client.request<GoalPublication>("goal/publish", input).catch((error: unknown) => { throw goalError(error); });
   }
 
   /** ChatGPT PoC host 의 tool host 목록이다 (plan 38 Q-38-6). 다른 host 는 이 메서드를 모른다. */

@@ -250,3 +250,30 @@ fn nested_goal_wire_preserves_legacy_names_null_and_omission() {
         assert_eq!(&projected["goals"][0][*key], expected, "{key}");
     }
 }
+
+#[test]
+fn the_reason_a_person_wrote_for_a_plan_change_is_sent_as_written() {
+    let mut driver = Driver::default();
+    let room = driver.room("conversation-A").unwrap();
+    let mut goal = Goal::create("goal-A".into(), "목표".into(), room, 1000);
+    for (stored, sent, code) in [
+        ("사용자 취소", "사용자 취소", json!(null)),
+        (
+            "사용자가 작업 계획을 수정했습니다.",
+            GoalText::PlanEdited.english(),
+            json!({"code": GoalText::PlanEdited}),
+        ),
+    ] {
+        let journal = Journal::default();
+        let host = service(&journal);
+        goal.plan_change_reason = Some(stored.into());
+        let mut book = Book::default();
+        book.goals.push(goal.clone());
+        journal.save(&mut book).unwrap();
+        let list = host
+            .control(&mut driver, &json!({"action": "list"}), 2000)
+            .unwrap();
+        assert_eq!(list["goals"][0]["planChangeReason"], sent);
+        assert_eq!(list["goals"][0]["planChangeReasonText"], code);
+    }
+}

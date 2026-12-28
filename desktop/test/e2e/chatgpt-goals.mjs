@@ -626,11 +626,12 @@ try {
   await capacity.getByText(/한도 여유/).waitFor();
   assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
   await captureHost("resumed");
-  change({ capacity: null, handoff: null, reason: "머지 확인 · 같은 변경의 독립 승인 미확인",
+  change({ capacity: null, handoff: null, reason: "Sent reason", reasonText: { code: "pull_no_review" },
     pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
       nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
   await restored.getByText(/병합 확인 · bbbbbbbbbbbb/).waitFor();
   assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  await restored.locator(".goal-reason").getByText("머지 확인 · 같은 변경의 독립 승인 미확인", { exact: true }).waitFor();
   await captureHost("missing-review");
   change({ pull: null, decisionQuestion: "어떤 배포 대상을 사용할까요?",
     decisions: [{ taskId: "T1", choice: "기존 PR 검증", reason: "중복 구현 방지" }] });
@@ -656,7 +657,7 @@ try {
   const permission = restarted.getByRole("dialog", { name: "이 목표의 자동 실행" });
   // 확인 창이 열린 동안 계획이 바뀌면 그 동의를 새 계획에 쓰지 않는다.
   const agreed = writes.length;
-  change({ revision: 13, reason: "다른 창에서 계획 수정" });
+  change({ revision: 13, reason: "다른 창에서 계획 수정", reasonText: undefined });
   await permission.waitFor({ state: "hidden" });
   assert.equal(writes.length, agreed);
   await (await openMenu(restarted)).getByTestId("goal-auto-toggle").click();

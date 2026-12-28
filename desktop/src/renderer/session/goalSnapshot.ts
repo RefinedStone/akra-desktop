@@ -1,4 +1,5 @@
 import { t } from "../../shared/i18n";
+import { goalText } from "./goalText";
 import {
   artifactChangeLabels, criterionSourceLabels, criterionStatusLabels, eventLabels, goalPhases,
   recoveryLabels, toolDenialLabels, toolReceiptLabels, toolReceiptLimitLabels, type Goal,
@@ -35,6 +36,18 @@ function fields<T extends Record<string, Read<unknown>>>(schema: T) {
   };
 }
 
+/** `names` 의 글을 화면의 말로 바꾼다. 그 code 는 `<이름>Text` 에 있다. */
+function translated<T extends object>(read: Read<T>, ...names: (keyof T & string)[]): Read<T> {
+  return (value) => {
+    const result = read(value);
+    for (const name of names) {
+      const sent = result[name];
+      if (typeof sent === "string") result[name] = goalText(sent, (value as Record<string, unknown>)[`${name}Text`]) as T[typeof name];
+    }
+    return result;
+  };
+}
+
 const time = nullable(integer);
 const task = fields({
   // Incomplete review drafts stay editable: empty text is not a valid *approval*,
@@ -67,12 +80,12 @@ const verification = fields({
   criteria: array(fields({ index: count, source: named(criterionSourceLabels), status: named(criterionStatusLabels) })),
 });
 
-const goal = fields({
+const goal = translated(fields({
   id, revision: count, threadId: id, goal: text, phase: named(goalPhases), reason: text, backend: text, host: text,
   project: optional(fields({ id, after: optional(array(id)) })), backendId: optional(id),
   tasks: array(task), index: count, resumes: count, calls: count, available: flag,
   startedAt: integer, progressAt: integer, toolAt: time, responseAt: time,
-  events: array(fields({ at: integer, message: text, kind: optional(named(eventLabels)) })),
+  events: array(translated(fields({ at: integer, message: text, kind: optional(named(eventLabels)) }), "message")),
   planBeforeEdit: nullable(array(task)), planChangeReason: nullable(text), canEditPlan: optional(flag),
   hasActive: optional(flag), processUnconfirmed: optional(flag), pendingEvidence: optional(flag),
   approved: optional(flag), auto: optional(flag), verified: optional(flag), autoHandoff: optional(flag),
@@ -100,7 +113,7 @@ const goal = fields({
   canRetryNotSent: optional(flag), manualConversationUrl: optional(text),
   probeAfter: time, remaining: optional(fields({ probes: count, reconnects: count, resumes: count, repairs: count, requests: optional(count), until: optional(integer) })),
   capacity: nullable(capacity), pull: nullable(pull), pullHistory: optional(array(pull)),
-});
+}), "reason", "planChangeReason");
 
 const snapshot = fields({
   goals: array(goal),
