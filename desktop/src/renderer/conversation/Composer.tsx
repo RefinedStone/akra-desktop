@@ -90,6 +90,9 @@ const NO_IMAGES: readonly ImageAttachment[] = [];
 /** 이 안에서 누른 글자 키는 그 칸의 것이다. 입력창으로 옮기지 않는다. */
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
+/** 이 안에서 붙여 넣는 것은 그 칸의 것이다. 단추에는 붙여 넣을 곳이 없으므로 입력창으로 간다. */
+const PASTE_TARGETS = "input, textarea, select, [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
+
 /** 두 번째 Esc 를 기다리는 시간이다. */
 const STOP_KEY_MS = 3_000;
 
@@ -222,14 +225,16 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // 대화 영역에서 글자를 치면 입력창으로 옮긴다 (#2839). 입력 칸, 단추, 터미널, 패널, 대화 상자의 키는 그대로 둔다.
+  // 대화 영역에서 글자를 치거나 붙여 넣으면 입력창으로 옮긴다 (#2839). 입력 칸, 터미널, 패널, 대화 상자의 키와 단추의 글자는 그대로 둔다.
   useEffect(() => {
     if (disabled) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      if (event.key.length !== 1 || event.key.trim().length === 0) return;
+      if (event.defaultPrevented || event.altKey || event.isComposing) return;
+      // 붙여넣기는 이 키의 기본 동작이라서, 지금 옮긴 초점이 받는다.
+      const pastes = (event.ctrlKey || event.metaKey) && event.code === "KeyV";
+      if (!pastes && (event.ctrlKey || event.metaKey || event.key.length !== 1 || event.key.trim().length === 0)) return;
       const target = event.target;
-      if (target instanceof Element && target.closest(TYPING_TARGETS)) return;
+      if (target instanceof Element && target.closest(pastes ? PASTE_TARGETS : TYPING_TARGETS)) return;
       input.current?.focus();
     };
     window.addEventListener("keydown", onKey);
