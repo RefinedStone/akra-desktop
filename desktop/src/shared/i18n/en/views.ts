@@ -39,6 +39,7 @@ export const views = {
   "views.limitResetAccount": "The Codex account changed meanwhile, so nothing was reset.",
   "views.limitResetUnknown": "Could not confirm the reset. Check the usage in the sidebar before you press it again. ({reason})",
   "views.keyChoose": "Select several threads in the sidebar and archive them together",
+  "views.keyClose": "Close the dialog or the right panel, or the window when nothing is open",
   "views.configRead": "Read the Codex settings. You can open conversations now.",
   "views.configReadFailed": "Could not read the settings again. Check again in a moment.",
   "views.configProblem": "The Codex settings file has an error. You cannot open or start conversations.",

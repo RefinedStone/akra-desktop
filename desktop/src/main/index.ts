@@ -13,7 +13,7 @@ import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, 
 
 import { command } from "../shared/commands";
 import { language, t } from "../shared/i18n";
-import { type BrowserBounds, type BrowserSettingsChanged, type GatewayRestart, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
+import { type BrowserBounds, type BrowserCloseRequested, type BrowserSettingsChanged, type GatewayRestart, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
@@ -38,6 +38,7 @@ import { AgentUiRelay } from "./agentUiRelay";
 import { DesktopExitGuard, unsavedTexts } from "./desktopExitGuard";
 import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
+import { pageKeyAction } from "./browserPageKeys";
 import { loadSettings, profilePartition, saveSettings, withoutProfile } from "./browserSettings";
 import { contextMenuItems } from "./contextMenuItems";
 import { delegatedChatHome } from "./delegatedChatDriver";
@@ -109,6 +110,7 @@ const terminals = new TerminalService(spawnPty);
 const browsers = new BrowserPanelService((contents, owner) => {
   installContextMenu(contents);
   followPageZoom(contents, owner);
+  handlePageKeys(contents, owner);
 });
 const desktopAgentPairing = new DesktopAgentPairing();
 const agentUi = new AgentUiRelay((owner, request) => {
@@ -272,6 +274,19 @@ function followPageZoom(contents: WebContents, owner: BrowserWindow): void {
   contents.ipc.on(BROWSER_PAGE_WHEEL_ZOOM, (event, direction: unknown) => {
     if (event.senderFrame !== contents.mainFrame) return;
     if (direction === "in" || direction === "out") stepPage(direction);
+  });
+}
+
+/** `preventDefault` 는 페이지와 앱 메뉴가 그 글쇠를 받지 않게 한다. */
+function handlePageKeys(contents: WebContents, owner: BrowserWindow): void {
+  contents.on("before-input-event", (event, input) => {
+    const action = pageKeyAction(input, process.platform === "darwin");
+    if (!action || owner.isDestroyed()) return;
+    event.preventDefault();
+    if (action !== "close") { browsers.command(owner.webContents.id, action); return; }
+    // 패널이 사라지기 전에 앱 화면에 포커스를 준다. 그러지 않으면 다음 글쇠가 갈 곳이 없다.
+    owner.webContents.focus();
+    owner.webContents.send(IPC_CHANNELS.browserState, { closeRequested: true } satisfies BrowserCloseRequested);
   });
 }
 

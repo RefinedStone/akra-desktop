@@ -324,6 +324,9 @@ export interface BrowserState {
 /** 어느 창에서 프로필을 지우려고 그 페이지를 닫았다. 화면은 설정을 다시 읽고 보기를 다시 연다. */
 export interface BrowserSettingsChanged { settingsChanged: true }
 
+/** 페이지에서 Ctrl+W 를 눌렀다. 화면이 패널을 닫는다. */
+export interface BrowserCloseRequested { closeRequested: true }
+
 /** 프로필마다 쿠키, localStorage, 캐시가 따로 있다. */
 export interface BrowserProfile {
   id: string;
@@ -353,7 +356,7 @@ export interface BrowserBridge {
   /** 열 수 없는 주소이면 false 이다. */
   navigate(input: string): Promise<boolean>;
   command(command: BrowserCommand): void;
-  onState(listener: (state: BrowserState | BrowserSettingsChanged) => void): () => void;
+  onState(listener: (state: BrowserState | BrowserSettingsChanged | BrowserCloseRequested) => void): () => void;
   loadSettings(): Promise<BrowserSettings>;
   saveSettings(settings: BrowserSettings): Promise<BrowserSettings>;
   /** 프로필과 그 즐겨찾기, 쿠키, 로그인을 지운다. 마지막 프로필은 거절한다. */

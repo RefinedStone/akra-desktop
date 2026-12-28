@@ -46,7 +46,7 @@ try {
     const timer = setTimeout(() => { app.off("test-badge-applied", check); reject(new Error(`Expected badge ${count}; last native call: ${JSON.stringify(globalThis.badgeReports.at(-1))}`)); }, 5000);
     function check() {
       const last = globalThis.badgeReports.at(-1);
-      if (process.platform === "win32" ? last?.[1] !== `${count} responses required` || !last[2] : last !== count) return;
+      if (process.platform === "win32" ? last?.[1] !== `응답을 기다리는 요청 ${count}개` || !last[2] : last !== count) return;
       clearTimeout(timer); app.off("test-badge-applied", check); resolve();
     }
     app.on("test-badge-applied", check); check();
@@ -91,8 +91,8 @@ try {
   assert.equal(await first.getByText("새 응답 필요 항목 2개가 있습니다.").count(),0);
   const reports = await app.evaluate(() => globalThis.badgeReports);
   if (process.platform === "win32") {
-    assert.equal(new Set(reports.filter(r=>r[1]==="2 responses required" && r[2]).map(r=>r[0])).size,2);
-    assert(!reports.some(r=>r[1]==="4 responses required"));
+    assert.equal(new Set(reports.filter(r=>r[1]==="응답을 기다리는 요청 2개" && r[2]).map(r=>r[0])).size,2);
+    assert(!reports.some(r=>r[1]==="응답을 기다리는 요청 4개"));
   } else assert.equal(reports.at(-1),2);
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
   await second.getByTestId("fleet").waitFor({state:"detached"});
