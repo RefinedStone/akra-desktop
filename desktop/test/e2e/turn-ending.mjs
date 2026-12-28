@@ -131,11 +131,14 @@ try {
   await unsent.getByRole("button", { name: "입력 다시 쓰기" }).click();
   assert.equal(await composer.inputValue(), "모델을 바꿔 물어봐 줘");
   console.log("PASS a message that ChatGPT did not get says so and only gives the text back");
-  if (process.env.SHOT_UNSENT) {
-    await page.waitForTimeout(6_000);
-    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
-    writeFileSync(process.env.SHOT_UNSENT, Buffer.from(png, "base64"));
-  }
+
+  // 답을 읽다가 끊긴 턴은 글이 갔을 수 있다. 다시 보내라고 하지 않는다.
+  notify("turn/started", { turn: turn("sixth", "inProgress", []) });
+  notify("turn/completed", { turn: turn("sixth", "failed", [user("u6", "이어서 물어봐 줘")], { message: "the ChatGPT page could not be recovered (chat_login_required)" }) });
+  const lost = page.getByTestId("turn-ending").last();
+  await lost.getByText("실패했습니다. 답을 끝까지 읽지 못했습니다. ChatGPT 로그인이 풀렸습니다. 글은 갔을 수 있습니다. 다시 보내기 전에 ChatGPT 에서 확인하세요.", { exact: true }).waitFor();
+  assert.deepEqual(await lost.locator("button").allTextContents(), ["이어서 하기", "입력 다시 쓰기"]);
+  console.log("PASS a message that may have reached ChatGPT asks to look there first");
   assert.deepEqual(sent, [], "nothing is sent to the model");
 } finally {
   await app?.close();
