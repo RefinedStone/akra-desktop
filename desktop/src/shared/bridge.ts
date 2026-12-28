@@ -46,6 +46,7 @@ export const IPC_CHANNELS = {
   remoteState: "akra:remote-state",
   chooseFolder: "akra:choose-folder",
   folderExists: "akra:folder-exists",
+  freeSpace: "akra:free-space",
   openFolder: "akra:open-folder",
   codexAppKnows: "akra:codex-app-knows",
   openCodexThread: "akra:open-codex-thread",
@@ -617,6 +618,9 @@ export interface IssueAutomationPolicyFileRequest {
 /** `busy`: 일하는 중이거나 다른 프로그램이 붙어 있어 Gateway 가 거절했다. `external`: 앱이 띄운 Gateway 가 아니다. */
 export type GatewayRestart = "restarted" | "busy" | "external";
 
+/** 드라이브 하나의 남은 공간(바이트)이다. `drive` 는 Windows 에서 "C:" 이고 다른 운영체제에서는 빈 글이다. */
+export interface FreeSpace { drive: string; free: number }
+
 export interface AkraBridge {
   readonly diagnostics: DiagnosticsBridge;
   revealStoragePath(request: { path: string; host: "local" }): Promise<void>;
@@ -635,6 +639,8 @@ export interface AkraBridge {
   chooseFolder(): Promise<string | null>;
   /** 이 PC 에 그 절대 경로의 폴더가 있는지이다. */
   folderExists(path: string): Promise<boolean>;
+  /** 홈 폴더(대화와 설정이 있다)와 `path` 의 드라이브 중 남은 공간이 작은 쪽이다. 읽지 못하면 null 이다. */
+  freeSpace(path: string | null): Promise<FreeSpace | null>;
   /** 사용자가 끌어 놓거나 붙여넣은 파일의 경로이다. 디스크에 없는 파일이면 빈 글이다. */
   filePath(file: File): Promise<string>;
   /** 있는 폴더를 운영체제의 파일 관리자로 연다. 열지 못하면 false 이다 (#2841). */

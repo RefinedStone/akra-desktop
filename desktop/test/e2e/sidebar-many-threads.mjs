@@ -222,6 +222,21 @@ try {
   await rest.getByTestId("thread-entry").first().waitFor({ timeout: 20_000 });
   assert.equal(await page.getByRole("button", { name: "상태", exact: true }).getAttribute("aria-pressed"), "true", "the chosen list stays after a restart of the window");
   console.log("PASS the chosen list stays");
+
+  // 드라이브에 남은 공간이 적을 때만 한 줄로 말한다. 진짜 드라이브는 보지 않는다.
+  const freeSpace = async (gigabytes) => {
+    await app.evaluate(({ ipcMain }, free) => {
+      ipcMain.removeHandler("akra:free-space");
+      ipcMain.handle("akra:free-space", () => ({ drive: "C:", free }));
+    }, gigabytes * 1024 ** 3);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  };
+  const lowDisk = page.getByTestId("low-disk");
+  await freeSpace(1.9);
+  await lowDisk.filter({ hasText: "C: 에 남은 공간 1.9 GB" }).waitFor({ timeout: 10_000 });
+  await freeSpace(50);
+  await lowDisk.waitFor({ state: "detached", timeout: 10_000 });
+  console.log("PASS a nearly full drive is one line in the sidebar");
 } finally {
   await app?.close();
   await gateway.close();

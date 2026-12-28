@@ -72,6 +72,7 @@ const bridge: AkraBridge = {
     onMessage: (listener) => listen<[string, string]>(IPC_CHANNELS.remoteMessage, listener),
     onConnectionState: (listener) => listen<[string, ConnectionState]>(IPC_CHANNELS.remoteState, listener),
   },
+  freeSpace: (path) => invoke(IPC_CHANNELS.freeSpace, path),
   async folderExists(path: string): Promise<boolean> {
     return (await invoke(IPC_CHANNELS.folderExists, path)) === true;
   },

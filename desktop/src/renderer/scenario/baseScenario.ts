@@ -45,6 +45,7 @@ export const BASE_SCENARIO: ScenarioBase = {
     isAppFocused: true,
     realFolders: (folders) => [...folders],
     folderExists: true,
+    freeSpace: null,
     "dots.getEnabled": false,
     "delegatedChat.state": { enabled: false, active: false, reason: "disabled", revision: 0 },
     "delegatedChat.enabled": false,
