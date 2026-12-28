@@ -125,12 +125,14 @@ try {
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
     ipcMain.on("akra:terminal-write", (event, id, text) => {
       if (!text.includes("gh auth login")) return;
-      globalThis.summaryHeld = undefined;
-      event.sender.send("akra:terminal-data", id, "Logged in");
+      // 읽기는 3초 걸리고, 출력은 1.5초마다 이어진다. 알릴 때마다 새로 읽으면 어느 읽기도 끝나지 않는다.
+      globalThis.summaryHeld = { then: (done) => setTimeout(done, 3_000) };
+      globalThis.output = setInterval(() => event.sender.send("akra:terminal-data", id, "Logged in\r\n"), 1_500);
     });
   });
   await page.getByTestId("gh-login").click();
   await page.getByTestId("github-error").waitFor({ state: "detached" });
+  await app.evaluate(() => { clearInterval(globalThis.output); globalThis.summaryHeld = undefined; });
   await page.getByTestId("terminal-toggle").click();
   check("the next read replaces the list", (await pulls.count()) === 5);
   // 닫은 패널이 시작한 읽기가 늦게 끝난다. 그 사이에 다시 연 패널이 읽은 목록을 덮으면 안 된다.

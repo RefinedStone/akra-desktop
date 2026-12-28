@@ -34,6 +34,19 @@ it("tells when the output of a command becomes quiet, and not while the person t
   expect(heard).toHaveLength(2);
 });
 
+it("still tells the end of a command when the person already types the next one", () => {
+  const watch = watchCommands();
+  watch.input("git commit\r");
+  watch.output();
+  vi.advanceTimersByTime(500);
+  watch.input("g");
+  watch.output();
+  vi.advanceTimersByTime(500);
+  expect(heard).toEqual([true]);
+  vi.advanceTimersByTime(5_000);
+  expect(heard).toEqual([true]);
+});
+
 it("stops with the terminal and after ten minutes", () => {
   const watch = watchCommands();
   watch.input("\r");

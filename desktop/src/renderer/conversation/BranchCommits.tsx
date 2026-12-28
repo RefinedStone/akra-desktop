@@ -302,11 +302,11 @@ export function BranchCommits({
       {summary.pullRequest ? (
         <>
           <PullRequestLine pullRequest={summary.pullRequest} onOpenUrl={onOpenUrl} />
-          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">{t("conversation.prStale", { reason: summary.pullRequestError })} <GhLoginButton failure={summary.pullRequestError} onRetry={onChanged} /></div>}
+          {summary.pullRequestError && <div className="muted diff-hint" data-testid="branch-pr-old">{t("conversation.prStale", { reason: summary.pullRequestError })} <GhLoginButton failure={summary.pullRequestError} /></div>}
         </>
       ) : (
         <div className="muted diff-hint" data-testid="branch-no-pr">
-          {summary.pullRequestError ? t("conversation.prUnreadable", { reason: summary.pullRequestError }) : summary.repository ? t("conversation.noPr") : t("conversation.notGithub")} <GhLoginButton failure={summary.pullRequestError} onRetry={onChanged} />
+          {summary.pullRequestError ? t("conversation.prUnreadable", { reason: summary.pullRequestError }) : summary.repository ? t("conversation.noPr") : t("conversation.notGithub")} <GhLoginButton failure={summary.pullRequestError} />
         </div>
       )}
       <RemoteAheadLine cwd={cwd} summary={summary} git={git} lock={lock} onChanged={onChanged} />

@@ -182,7 +182,7 @@ export function GitHubProjectPanel({
       </div>
       {failure !== null && (
         <div className="error work-section" data-testid="github-project-error">
-          {[t("work.projectUnreadable"), loaded && t("work.lastReadBelow"), failure].filter(Boolean).join(" ")} <GhLoginButton failure={failure} onRetry={refresh} />
+          {[t("work.projectUnreadable"), loaded && t("work.lastReadBelow"), failure].filter(Boolean).join(" ")} <GhLoginButton failure={failure} />
         </div>
       )}
       {loaded && (
