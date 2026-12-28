@@ -1250,6 +1250,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   running goal has none. The result check shows the result of each acceptance criterion above "검증 통과 확인". The "⋯"
   menu has the rest: automation, plan edit, state and account checks, pull request link, GitHub issues, a goal in a new
   conversation, and "목표 취소" last. Account problems and a blocked host allocation show without opening a menu.
+  A cancelled goal offers "같은 목표로 다시" and "새 대화에서 같은 목표로". Both put its text in the goal input and send
+  nothing. The first one is not there while the conversation holds another goal or an unsent goal text.
   An unsaved plan edit and an unsent answer to a goal question stay when the panel closes; the panel opens again in the
   plan editor until the edit is saved or cancelled.
 - ChatGPT tool approval cards (plan 37 C3, ChatGPT PoC): when the delegated page shows a ChatGPT tool

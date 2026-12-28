@@ -685,11 +685,26 @@ try {
   await restored.getByText("남은 횟수 · 조회 17 ", { exact: false }).waitFor();
   assert.equal(await restored.getByTestId("goal-budget").count(), 0);
   await restored.getByRole("button", { name: "초안 계속", exact: true }).waitFor();
+  // 취소한 목표는 같은 글로 다시 시작할 수 있다. 끝낸 목표에는 없고, 쓰던 목표가 있으면 덮지 않는다.
+  const again = restored.getByRole("button", { name: "같은 목표로 다시", exact: true });
+  const againElsewhere = restored.getByRole("button", { name: "새 대화에서 같은 목표로", exact: true });
+  assert.equal(await againElsewhere.count(), 0);
+  change({ phase: "cancelled", revision: 18 });
+  await againElsewhere.waitFor();
+  assert.equal(await again.count(), 0);
+  await againElsewhere.click();
+  const sameGoal = restarted.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
+  await sameGoal.getByRole("button", { name: "취소" }).click();
   assert.equal(await (await openMenu(restarted)).getByTestId("goal-auto-toggle").count(), 0);
   await restarted.keyboard.press("Escape");
   await restored.getByRole("button", { name: "초안 계속", exact: true }).click();
   assert.equal(await restarted.getByTestId("goal-input").inputValue(), "보존할 초안");
   assert.equal(await permission.isVisible(), false);
+  await restarted.getByTestId("goal-input").fill("");
+  await restarted.getByRole("group", { name: "입력 방식" }).getByRole("button", { name: "대화", exact: true }).click();
+  await again.click();
+  assert.equal(await restarted.getByTestId("goal-input").inputValue(), goals[0].goal);
+  assert.equal(await againElsewhere.count(), 0, "the goal is being written here already");
   // 이 선택을 모르는 이전 Gateway 에는 목표를 만들지 않고 초안을 남긴다.
   for (keepsVerified of [false, true]) {
     await restarted.getByTestId("goal-input").fill("새 목표 자동 실행");
