@@ -1398,6 +1398,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A goal that is not complete shows above the message box as "Codex 목표" with its state (`desktop/src/renderer/conversation/CodexGoalLine.tsx`). It opens the text, the used time and
   tokens, and the buttons to pause, continue, or delete the goal (`thread/goal/set` and `clear`). A deleted goal can be restored for ten seconds; it comes back paused. Stopping a turn also pauses an active goal, because Codex alone stops only the turn.
   This is not the goal of a ChatGPT conversation.
+  The plan that Codex writes in its plan mode (a `plan` item) is the answer of its turn: Desktop draws it as Markdown in a frame, and copy, find, and the fold of the work read it as they read an answer.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call

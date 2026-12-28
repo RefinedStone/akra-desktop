@@ -427,7 +427,8 @@ const Block = memo(function Block({ block, turnStatus, current = false }: BlockP
       );
     case "agent":
       return (
-        <div className="agent-message" data-testid="item-agent">
+        <div className={block.plan ? "agent-message proposed-plan" : "agent-message"} data-testid={block.plan ? "item-plan" : "item-agent"}>
+          {block.plan && <span className="tool-label">{t("conversation.plan")}</span>}
           <Markdown text={block.text} />
           <MessageCopy text={block.text} />
           {block.approvals?.map((note) => (
@@ -539,7 +540,7 @@ function workingLabel(turn: TurnView, waiting: "approval" | "question" | undefin
   if (turn.retrying) return t("conversation.reconnecting");
   const last = turn.items.at(-1);
   if (last?.type === "commandExecution" && last.status === "inProgress") return t("conversation.runsCommand");
-  if (last?.type === "agentMessage") return t("conversation.writesAnswer");
+  if (last?.type === "agentMessage" || last?.type === "plan") return t("conversation.writesAnswer");
   return t("conversation.thinks");
 }
 
@@ -665,9 +666,9 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
       {turn.status === "completed" && (
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
-          <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
+          {answerText(turn.items) && <button type="button" className="ghost" onClick={() => copyAnswer(turn)}>
             {t("common.copy")}
-          </button>
+          </button>}
           <AnswerMemory items={turn.items} />
         </footer>
       )}
@@ -1003,7 +1004,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     followBottom.current = true;
     setAtBottom(true);
     virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-    reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > [data-testid="item-agent"]`) ?? []].at(-1)?.getBoundingClientRect(),
+    reveal(() => [...scrollRef.current?.querySelectorAll(`.turn-row[data-index="${turns.length - 1}"] > .turn > .agent-message`) ?? []].at(-1)?.getBoundingClientRect(),
       (rect, view) => Math.min(0, rect.top - view.top - ANSWER_MARGIN_PX));
   };
 

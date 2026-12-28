@@ -26,7 +26,7 @@ function heartbeatText(item: Item): string {
 function itemText(item: Item, items: readonly Item[]): string {
   const before = known.get(item);
   if (before !== undefined) return before;
-  const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text, items))
+  const text = item.type === "agentMessage" ? shownAnswer(shownAgentText(item.text, items)) : item.type === "plan" ? shownAnswer(item.text)
     : item.type === "userMessage" ? [userText(item), ...userAttachments(item).flatMap((shown) => "image" in shown ? [] : "pasted" in shown ? [shown.pasted] : [shown.label, shown.note ?? ""])]
       .map((part) => oneLine(part).toLowerCase()).join("\n") : heartbeatText(item);
   known.set(item, text);

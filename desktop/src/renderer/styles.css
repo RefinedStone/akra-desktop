@@ -130,6 +130,13 @@
   color: var(--text-3);
 }
 
+/* 계획 모드의 답이다. 읽고 정할 글이므로 앞뒤의 글과 나눈다. */
+.agent-message.proposed-plan {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+}
+
 .item pre {
   max-height: 320px;
   margin: var(--space-1) 0 0;

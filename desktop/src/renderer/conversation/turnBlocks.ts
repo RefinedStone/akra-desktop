@@ -30,7 +30,7 @@ export type TurnBlock =
   | { type: "reasoning"; id: string; text: string }
   | { type: "activity"; id: string; steps: StepItem[] }
   /** `approvals`: what the ChatGPT PoC host did with this turn's tool approval cards (plan 37 C3). */
-  | { type: "agent"; id: string; text: string; approvals?: string[]; /** 일하는 동안 쓴 글이다. 답이 아니다. */ commentary?: true }
+  | { type: "agent"; id: string; text: string; approvals?: string[]; /** 일하는 동안 쓴 글이다. 답이 아니다. */ commentary?: true; /** 계획 모드의 답이다. */ plan?: true }
   /** 모델이 폼으로 물은 도구 호출이다 (plan 36 §5.7). 작업 묶음에 넣지 않고 카드로 그린다. */
   | { type: "ask"; id: string; item: Extract<ThreadItem, { type: "mcpToolCall" }> }
   /** Claude Code 가 터미널에서 물은 것과 사람이 고른 답이다. 여기서는 답할 수 없다. */
@@ -195,6 +195,8 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
       blocks.push({ type: "user", id: item.id, text: userText(item), attachments: userAttachments(item) });
     } else if (item.type === "agentMessage") {
       blocks.push({ type: "agent", id: item.id, text: shownAgentText(item.text, items), ...chatgptApprovalNotes(item), ...(item.phase === "commentary" && { commentary: true }) });
+    } else if (item.type === "plan") {
+      blocks.push({ type: "agent", id: item.id, text: item.text, plan: true });
     } else if (item.type === "reasoning") {
       // 요약이 없는 생각은 보여 줄 것이 없다. 앞과 같은 생각은 다시 보이지 않는다: 쓰는 중이면 앞의 글과 달라질 때까지 기다린다.
       const text = thoughtText(item.summary);
@@ -211,8 +213,8 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
 
 /** 복사할 답이다. 일하는 동안 쓴 글은 모델이 그렇게 표시했을 때 뺀다. 그런 글뿐이면 모두 준다. */
 export function answerText(items: readonly ThreadItem[]): string {
-  const written = items.filter((item) => item.type === "agentMessage");
-  const answers = written.filter((item) => item.phase !== "commentary");
+  const written = items.filter((item) => item.type === "agentMessage" || item.type === "plan");
+  const answers = written.filter((item) => item.type === "plan" || item.phase !== "commentary");
   return (answers.length > 0 ? answers : written).map((item) => shownAgentText(item.text, items)).join("\n\n");
 }
 
@@ -246,7 +248,7 @@ export function groupWork(blocks: readonly TurnBlock[], gather = false): (TurnBl
 
 /** 답이 나온 턴만 과정을 접는다. 모델이 답을 표시하지 않았으면 가려낼 수 없으므로 접지 않는다. */
 export function foldsWork(turn: { status: TurnStatus; items: readonly ThreadItem[] }): boolean {
-  return turn.status === "completed" && turn.items.some((item) => item.type === "agentMessage" && item.phase === "final_answer");
+  return turn.status === "completed" && turn.items.some((item) => item.type === "plan" || (item.type === "agentMessage" && item.phase === "final_answer"));
 }
 
 // The shim adds its tool approval notes to the answer, e.g. an Allow once whose result is unknown.
