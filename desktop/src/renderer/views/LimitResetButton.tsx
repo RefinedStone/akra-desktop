@@ -2,12 +2,19 @@
 import { createContext, useContext, useState } from "react";
 
 import { t } from "../../shared/i18n";
-import type { ConsumeAccountRateLimitResetCreditOutcome } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditOutcome";
 import { askConfirm } from "../design/askConfirm";
-import { limitReopened, usableResets, useAccountLimits } from "../session/accountLimits";
+import { type LimitResetOutcome, limitReopened, usableResets, useAccountLimits } from "../session/accountLimits";
 import { toast } from "../session/uiStore";
 
-export const LimitResetContext = createContext<(() => Promise<ConsumeAccountRateLimitResetCreditOutcome>) | null>(null);
+export const LimitResetContext = createContext<((accountId: string | null) => Promise<LimitResetOutcome>) | null>(null);
+
+/** 초기화하지 않은 까닭이다. */
+const NOT_RESET: Partial<Record<LimitResetOutcome, string>> = {
+  nothingToReset: t("views.limitResetNothing"),
+  noCredit: t("views.limitResetNone"),
+  unread: t("views.limitResetUnread"),
+  accountChanged: t("views.limitResetAccount"),
+};
 
 export function LimitResetButton({ className = "button" }: { className?: string }) {
   const resetLimit = useContext(LimitResetContext);
@@ -15,13 +22,13 @@ export function LimitResetButton({ className = "button" }: { className?: string 
   const [busy, setBusy] = useState(false);
   if (!resetLimit || count === 0) return null;
   const press = async () => {
+    const before = useAccountLimits.getState();
     if (!await askConfirm(t("views.askLimitReset", { count }), t("views.limitReset"))) return;
     setBusy(true);
-    const before = useAccountLimits.getState();
     try {
-      const outcome = await resetLimit();
-      if (outcome === "nothingToReset") toast(t("views.limitResetNothing"));
-      else if (outcome === "noCredit") toast(t("views.limitResetNone"));
+      const outcome = await resetLimit(before.accountId);
+      const reason = NOT_RESET[outcome];
+      if (reason) toast(reason);
       // 새 사용량을 읽어서 풀린 것을 알았으면 앱이 이미 알렸다.
       else if (!limitReopened(useAccountLimits.getState(), before)) toast(t("app.limitReset"));
     } catch (error) {

@@ -1946,7 +1946,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   does not keep the old use. When the server still gives the old window, Desktop asks again each minute for ten minutes. A notice says that a used-up limit is open again only when the
   server allows ordinary use for the same account (`desktop/src/renderer/session/accountLimits.ts`).
   When the account has a usage limit reset, that turn and the sidebar line offer it (`account/rateLimitResetCredit/consume`, `desktop/src/renderer/views/LimitResetButton.tsx`). Desktop asks
-  first, because a used reset does not come back. A try without an answer keeps its key, so a second press does not use a second reset.
+  first, because a used reset does not come back. Right before the request Desktop reads the limits again, and sends nothing when the account changed or the limit is open. After a lost answer it reads them once more.
   The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. A ChatGPT turn says whether ChatGPT got the message and what to do; one that was not sent offers only "입력 다시 쓰기". While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
   A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
