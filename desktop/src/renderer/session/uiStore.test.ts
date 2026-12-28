@@ -369,20 +369,20 @@ describe("drafts that survive a restart (#2839)", () => {
     } finally { Object.assign(window, { localStorage: original }); }
   });
 
-  it("removes only what was sent and never writes this window's text over the other window's", () => {
+  it("removes only what was sent and never writes this window's text over the other window's", async () => {
     const storage = memory();
     const original = window.localStorage;
     Object.assign(window, { localStorage: storage });
     try {
-      const comment = (id: string) => ({ attachmentId: id, included: true, filePath: "a.ts", startLine: 1, endLine: 1, before: "", selected: "x", after: "", diffExcerpt: "", feedback: "" }) as never;
-      const [sent, added] = [comment("1"), comment("2")];
-      ui.setFileList("sent", [sent]);
+      const comment = (attachmentId: string, included: boolean) => ({ schemaVersion: 1, attachmentId, included, draftRevision: 1, createdAt: "", repositoryId: "", worktreeId: "", snapshotId: "",
+        manifestId: "", fingerprint: "", origin: { hostId: "h", threadId: "t", worktree: "/w" }, side: "new", sourceKind: "index_worktree", filePath: "a.ts", startLine: 1, endLine: 1,
+        before: "", selected: "x", after: "", diffExcerpt: "", feedback: "", partial: false, truncated: false, useOriginal: false, turnId: null, oldPath: null, headOid: null, staleReason: null }) as const;
+      const [sent, added, excluded] = [comment("1", true), comment("2", true), comment("3", false)];
+      ui.setFileList("sent", [sent, added, excluded]);
       ui.setDraft("sent", "typed after sending");
       ui.clearSentDraft("sent", "typed after sending", [sent]);
-      expect(ui.storedDrafts()).toEqual({ sent: "typed after sending" });
-      ui.setFileList("sent", [sent, added]);
-      ui.clearSentDraft("sent", "typed after sending", [sent]);
-      expect(ui.useUiStore.getState().fileLists.sent).toEqual([added]);
+      expect(ui.useUiStore.getState().fileLists.sent).toEqual([added, excluded]);
+      expect((await import("./draftStorage")).storedDraftRecords()).toMatchObject([{ key: "sent", text: "typed after sending", attachments: [added, excluded] }]);
       const mine = JSON.parse([...storage.values].at(-1)![1]);
       storage.setItem("akra.draft-record:other-window", JSON.stringify({ ...mine, text: "typed in the other window", attachments: [], revision: mine.revision + 1 }));
       ui.clearSentDraft("sent", "typed after sending", [added]);

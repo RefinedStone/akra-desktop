@@ -312,10 +312,13 @@ try {
       await composer(other).fill("written in the other window");
       const notes = await other.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value));
       assert.equal(notes.length, 2);
-      for (let i = 0; starts.length < 6; i++) {
-        assert.ok(i < 100, "the first window did not send");
-        await new Promise(done => setTimeout(done, 100));
-      }
+      const sent = async count => {
+        for (let i = 0; starts.length < count; i++) {
+          assert.ok(i < 100, "the window did not send");
+          await new Promise(done => setTimeout(done, 100));
+        }
+      };
+      await sent(6);
       holdStart.resolve();
       await queueBox(page).waitFor({ state: "detached" });
       assert.equal(await composer(page).inputValue(), "");
@@ -324,6 +327,20 @@ try {
       await openThread(other);
       assert.equal(await composer(other).inputValue(), "written in the other window");
       assert.deepEqual(await other.getByLabel("담은 의견").evaluateAll(list => list.map(note => note.value)), notes);
+      // 의견을 빼 두고 글만 보낼 때에도 같다.
+      gateway.sendAppServerNotification("turn/completed", { threadId, turn: { ...activeTurn, id: "feedback-turn-6" } });
+      await other.getByTestId("composer-interrupt").waitFor({ state: "detached" });
+      holdStart = Promise.withResolvers();
+      for (const box of await other.getByRole("checkbox", { name: "포함", exact: true }).all()) await box.uncheck();
+      await composer(other).fill("only text");
+      await other.getByTestId("composer-send").click();
+      await sent(7);
+      await composer(page).fill("written in the first window");
+      holdStart.resolve();
+      await other.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+      await page.reload();
+      await openThread(page);
+      assert.equal(await composer(page).inputValue(), "written in the first window");
     });
     console.log("PASS Electron reservation cancellation/restart/stale gate, exact batch and request ID, rejection/unknown without replay, and separate persisted user review");
   } finally { await gateway.close(); }
