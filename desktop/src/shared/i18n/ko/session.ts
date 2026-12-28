@@ -199,6 +199,8 @@ export const session = {
   "session.modelsRepeat": "모델 목록의 다음 페이지가 반복되어 확인을 멈췄습니다.",
   "session.modelsTooLong": "모델 목록이 너무 길어 전체 지원 범위를 확인하지 못했습니다.",
   "session.modelsFailed": "모델 목록을 읽지 못했습니다.",
+  "session.modeNotChanged": "일하는 방식을 바꾸지 못해서 보내지 않았습니다: {reason}",
+  "session.modeNeedsModel": "이 대화의 모델을 아직 몰라서 일하는 방식을 바꾸지 못합니다. 잠시 뒤 다시 보내세요.",
   "session.choosePolicy": "지원하는 정책 값을 선택하세요.",
   "session.chooseModel": "현재 지원 목록에 있는 모델을 선택하세요.",
   "session.chooseEffort": "선택한 모델이 지원하는 추론 수준을 선택하세요.",

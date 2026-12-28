@@ -202,6 +202,8 @@ export const session = {
   "session.modelsRepeat": "Stopped the check, because the next page of the model list repeats.",
   "session.modelsTooLong": "The model list is too long to check all of it.",
   "session.modelsFailed": "Could not read the model list.",
+  "session.modeNotChanged": "The way of working did not change, so nothing was sent: {reason}",
+  "session.modeNeedsModel": "The model of this conversation is not known yet, so the way of working cannot change. Send again in a moment.",
   "session.choosePolicy": "Choose a supported policy value.",
   "session.chooseModel": "Choose a model from the current list.",
   "session.chooseEffort": "Choose a reasoning effort that the model supports.",

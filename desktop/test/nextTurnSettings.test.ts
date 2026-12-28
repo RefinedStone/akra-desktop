@@ -316,15 +316,39 @@ describe("next turn model settings", () => {
     const sent = settings.prepare("t");
     expect(sent.params).toEqual({ approvalPolicy: "untrusted", sandboxPolicy: { type: "readOnly", networkAccess: false } });
     settings.accepted(sent);
-    expect(settings.snapshot("t").policyDraft).toEqual({ approvalPolicy: null, sandbox: null, widerConfirmed: false });
-    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: "untrusted", sandbox: { type: "readOnly", networkAccess: false } });
+    expect(settings.snapshot("t").policyDraft).toEqual({ approvalPolicy: null, sandbox: null, mode: null, widerConfirmed: false });
+    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: "untrusted", sandbox: { type: "readOnly", networkAccess: false }, mode: null });
     expect(settings.snapshot("t").currentSource).toBe("accepted");
     expect(settings.prepare("t").params).toEqual({});
     settings.setPolicy("t", "sandbox", "workspaceWrite");
     expect(settings.needsPolicyConsent("t")).toBe(true);
     settings.reset("t");
     settings.observeNotification("t", "model-a", "low", { approvalPolicy: "on-failure", sandbox: { type: "future" } });
-    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: null, sandbox: null });
+    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: null, sandbox: null, mode: null });
+    settings.dispose();
+  });
+
+  it("changes plan mode before the turn and keeps it for the later turns", () => {
+    const settings = new NextTurnSettingsController(async () => page());
+    settings.connectionChanged(true);
+    settings.setPolicy("t", "mode", "plan");
+    expect(() => settings.prepare("t")).toThrow("모델을 아직 몰라서");
+    settings.observeSnapshot("t", "model-a", "low", undefined, { collaborationMode: { mode: "default" } });
+    const sent = settings.prepare("t");
+    expect(sent.collaborationMode).toEqual({ mode: "plan", settings: { model: "model-a", reasoning_effort: "low", developer_instructions: null } });
+    expect(sent.params).toEqual({});
+    settings.modeApplied(sent);
+    expect(settings.snapshot("t").currentPolicy.mode).toBe("plan");
+    // 다시 보내도 바꿀 것이 없다. 다른 설정을 바꿔 보내도 계획 모드는 남는다.
+    settings.setPolicy("t", "approvalPolicy", "untrusted");
+    settings.confirmWiderPolicy("t");
+    const next = settings.prepare("t");
+    expect(next.collaborationMode).toBeNull();
+    settings.accepted(next);
+    expect(settings.snapshot("t").currentPolicy.mode).toBe("plan");
+    // 서버가 모르는 방식은 미확인이다.
+    settings.observeSnapshot("t", "model-a", "low", undefined, { collaborationMode: { mode: "future" } });
+    expect(settings.snapshot("t").currentPolicy.mode).toBeNull();
     settings.dispose();
   });
 

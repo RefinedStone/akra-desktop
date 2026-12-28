@@ -625,6 +625,21 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
   });
 }
 
+/** 계획 모드를 끄고 구현을 부탁하는 글을 초안에 넣는다. 그렇게 할 수 없는 대화이면 null 이다. */
+export const ImplementPlanContext = createContext<(() => void) | null>(null);
+
+/** 계획으로 끝난 마지막 턴의 다음 할 일이다. */
+function ImplementPlan({ turn }: { turn: TurnView }) {
+  const implement = useContext(ImplementPlanContext);
+  const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
+  if (!implement || !last || !turn.items.some((item) => item.type === "plan")) return null;
+  return (
+    <div className="turn-ending-actions">
+      <button type="button" className="button primary" title={t("conversation.implementPlanHint")} onClick={implement} data-testid="implement-plan">{t("conversation.implementPlan")}</button>
+    </div>
+  );
+}
+
 const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onTerminal?: (() => Promise<boolean>) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
   const question = useMemo(() => {
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
@@ -663,6 +678,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
       <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
       {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} />}
+      {turn.status === "completed" && <ImplementPlan turn={turn} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}

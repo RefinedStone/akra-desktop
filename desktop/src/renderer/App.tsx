@@ -50,7 +50,7 @@ import { returnToBase, useReturnBase } from "./conversation/returnToBase";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
-import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
+import { ConversationView, ImplementPlanContext, type ForkFrom } from "./conversation/ConversationView";
 import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages, useImageDrafts } from "./conversation/imageAttachments";
 import { isTurnInProgress, type Transcript } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
@@ -1249,6 +1249,10 @@ export function App() {
     addToDraft(appendText, text);
     return true;
   }, []);
+  const implementPlan = useCallback(() => {
+    const threadId = useDesktopStore.getState().openThreadId;
+    if (threadId && reuseInDraft(t("conversation.implementPlanDraft"))) session.current?.nextTurnSettings.setPolicy(threadId, "mode", "default");
+  }, [reuseInDraft]);
   const quoteTerminal = useCallback((text: string) => addToDraft(appendTerminalOutput, text), []);
   const reuseForClaude = useCallback((text: string, images?: readonly string[]) => {
     const { openThreadId: threadId, connection } = remoteHostStore(CLAUDE_HOST).getState();
@@ -1794,10 +1798,12 @@ export function App() {
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
                 <AreaBoundary resetKey={openThreadId ?? ""} area={t("app.areaConversation")}>
+                  <ImplementPlanContext value={writerElsewhere ? null : implementPlan}>
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom} onReadAgent={readLastTurn} onReadImage={readImage}
                     onAnswer={answerAgent} />
+                  </ImplementPlanContext>
                 </AreaBoundary>
                 {/* 스레드마다 새로 만든다. 전송 중 표시와 오류가 다른 스레드의 입력창으로 넘어가지 않는다. 초안은 `uiStore` 에 남는다. */}
                 <Slot name="composer">

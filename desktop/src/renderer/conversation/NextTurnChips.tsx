@@ -5,7 +5,7 @@ import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
 import { EFFORT_KEYS } from "../session/uiStore";
-import { APPROVAL_CHOICES, matchingSandboxChoice, NEW_THREAD, SANDBOX_CHOICES, TERMINAL_SETTINGS, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
+import { APPROVAL_CHOICES, matchingSandboxChoice, MODE_CHOICES, NEW_THREAD, SANDBOX_CHOICES, TERMINAL_SETTINGS, type NextTurnSettingsController, type ThreadPolicy } from "../session/nextTurnSettings";
 
 const APPROVAL_LABELS: Record<string, string> = { untrusted: t("conversation.approvalUntrusted"), "on-request": t("conversation.approvalOnRequest"), never: t("conversation.approvalNever") };
 const SANDBOX_LABELS: Record<string, string> = { readOnly: t("common.readOnly"), workspaceWrite: t("conversation.sandboxWorkspace"), dangerFullAccess: t("conversation.sandboxFull"), externalSandbox: t("conversation.sandboxExternal") };
@@ -19,6 +19,7 @@ const EFFORT_HINTS: Record<string, string> = {
   "Maximum reasoning with automatic task delegation": t("conversation.effortUltra"),
   "Keep working on long-running tasks": t("conversation.effortLong"),
 };
+const MODES = { default: { label: t("conversation.modeDefault"), hint: "" }, plan: { label: t("conversation.modePlan"), hint: t("conversation.modePlanHint") } };
 const CURRENT_SOURCE = { snapshot: t("conversation.sourceSnapshot"), notification: t("conversation.sourceNotification"), accepted: t("conversation.sourceAccepted") };
 
 function approvalText(value: ThreadPolicy["approvalPolicy"]): string {
@@ -82,7 +83,10 @@ export function NextTurnChips({ controller, threadId, disabled, policy, onOpen }
   const choice = catalog.models.find((entry) => entry.model === model);
   // 새 모델을 고르면 지금의 추론 수준을 이어 쓰지 않는다.
   const effort = draft.effort ?? (draft.model === null ? currentEffort : choice?.defaultEffort ?? null);
-  const policyChanged = policyDraft.approvalPolicy !== null || policyDraft.sandbox !== null;
+  // 새 스레드는 계획 모드가 아닌 채로 시작한다.
+  const currentMode = currentPolicy.mode ?? (fresh ? "default" : null);
+  const mode = policyDraft.mode ?? currentMode;
+  const policyChanged = policyDraft.approvalPolicy !== null || policyDraft.sandbox !== null || mode !== currentMode;
   const changed = draft.model !== null || draft.effort !== null || policyChanged;
   const run = (action: () => void) => {
     setError(null);
@@ -112,7 +116,7 @@ export function NextTurnChips({ controller, threadId, disabled, policy, onOpen }
   const modelName = choice?.name ?? model ?? (fresh ? t("conversation.modelDefault") : t("conversation.modelUnknown"));
   const effortName = effort ?? t("conversation.effortDefault");
   const sandbox = policyDraft.sandbox ? SANDBOX_LABELS[policyDraft.sandbox]! : currentPolicy.sandbox ? sandboxName(currentPolicy.sandbox) : fresh ? t("conversation.policyDefault") : null;
-  const policyName = sandbox && policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy);
+  const policyName = [mode === "plan" && t("conversation.modePlanName"), sandbox && policyLabel(sandbox, policyDraft.approvalPolicy ?? currentPolicy.approvalPolicy)].filter(Boolean).join(" · ") || null;
   const unavailable = disabled || catalog.phase !== "ready";
   const turn = fresh ? t("conversation.firstTurn") : t("conversation.nextTurn");
   return (
@@ -138,6 +142,9 @@ export function NextTurnChips({ controller, threadId, disabled, policy, onOpen }
             ? currentPolicy.approvalPolicy === null && currentPolicy.sandbox === null ? t("conversation.defaultTrust")
               : t("conversation.defaultPolicy", { approval: approvalText(currentPolicy.approvalPolicy), sandbox: sandboxText(currentPolicy.sandbox) })
             : t("conversation.currentPolicy", { approval: approvalText(currentPolicy.approvalPolicy), sandbox: sandboxText(currentPolicy.sandbox), source: state.currentSource ? CURRENT_SOURCE[state.currentSource] : t("common.unknown") })}</p>
+          <h4>{t("conversation.modeHead")}</h4>
+          <Options mark={mark} label={t("conversation.turnMode", { turn })} options={MODE_CHOICES.map((value) => ({ value, ...MODES[value] }))} selected={mode} current={currentMode} disabled={disabled}
+            onPick={(value) => run(() => controller.setPolicy(threadId, "mode", value === currentMode ? null : value))} />
           <h4>{t("conversation.sandboxHead")}</h4>
           <Options mark={mark} label={t("conversation.turnSandbox", { turn })} options={SANDBOX_CHOICES.map((value) => ({ value, label: SANDBOX_LABELS[value]!, hint: "" }))} selected={policyDraft.sandbox ?? currentSandbox} current={currentSandbox} disabled={disabled}
             onPick={(value) => run(() => controller.setPolicy(threadId, "sandbox", value === currentSandbox ? null : value))} />

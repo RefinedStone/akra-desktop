@@ -358,6 +358,19 @@ describe("model settings on session input", () => {
 });
 
 describe("queued session input", () => {
+  it("keeps a reservation when plan mode cannot change", async () => {
+    const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
+    h.openWith(transcript("completed"));
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async () => { throw new Error("no such method"); } });
+    h.session.nextTurnSettings.observeSnapshot("t1", "model-a", "low");
+    h.session.nextTurnSettings.setPolicy("t1", "mode", "plan");
+    h.session.queueMessage("plan the next task");
+    await vi.waitFor(() => expect(h.session.nextTurnQueue.snapshot("t1").paused).toContain("no such method"));
+    expect(h.session.nextTurnQueue.snapshot("t1").items).toMatchObject([{ state: "queued" }]);
+    expect(h.sent.some((message) => message.method === "turn/start")).toBe(false);
+    h.session.stop();
+  });
+
   it("resumes a paused reservation between the terminal notification and its transcript frame", async () => {
     const frames: Array<() => void> = [];
     const h = harness(false, (callback) => frames.push(callback));

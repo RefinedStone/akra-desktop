@@ -1312,6 +1312,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the model, reasoning effort, and permission of the next turn, and the context ring, which opens manual
   compaction. A compaction status and a choice that blocks sending stay visible while the popups are closed. After Codex
   accepts a turn, its settings are the current ones: Codex applies them to the later turns and sends its settings notice only to experimental connections.
+  The permission button of a Codex conversation also chooses the way of working: "바로 일하기" or "계획부터 세우기", the plan mode of Codex.
+  Codex keeps the mode of a conversation, also one that another app chose, until it is changed. The button says "계획 모드" while it is on. Desktop changes
+  the mode right before the next turn (`thread/settings/update`, experimental API) and starts no turn when that fails. A last turn that ends
+  with a plan has "이 계획대로 구현": it chooses "바로 일하기", puts a request in the message box, and sends nothing.
   A letter typed or a paste made in the conversation, outside a field, a panel, or a dialog, goes to the composer.
   PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes
