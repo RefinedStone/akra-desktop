@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+
+import { exitAsk } from "./fixtures/exitAsk.mjs";
 import { refreshReview } from "./fixtures/reviewMenu.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -261,6 +263,12 @@ try {
   await form.waitFor();
   assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere", "the text of the PR stays when the panel closes");
   assert.equal(await form.getByLabel("초안으로 만들기").isChecked(), true);
+  // 패널을 닫아도 남는 글도 앱을 끄면 사라진다. 그래서 닫혀 있어도 묻는다.
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor({ state: "detached" });
+  assert.match(await exitAsk(app, "close"), /쓰던 PR 글/);
+  await page.getByTestId("review-toggle").click();
+  await form.waitFor();
   if (process.env.AKRA_QA_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });

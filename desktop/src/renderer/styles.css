@@ -3287,7 +3287,7 @@ button.issues-title:hover {
 
 /* 입력창의 "보는 중" 칩 (#3165). */
 .composer-viewing {
-  margin: 0 0 var(--space-1-half);
+  padding: var(--space-3) var(--space-4) 0;
 }
 
 /* 입력창의 이미지 첨부 미리보기 (#2838). */

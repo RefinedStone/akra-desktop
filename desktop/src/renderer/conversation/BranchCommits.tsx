@@ -7,6 +7,7 @@ import type { AkraBridge, GitActionResult, GitBranchSummary, GitChecksState, Git
 import { Icon } from "../design/icons";
 import { ProtectedPush } from "../git/ProtectedPush";
 import { toast } from "../session/uiStore";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { relativeAge } from "../sidebar/threadStatus";
 import { GhLoginButton } from "../work/GhLoginButton";
 import { addToDraft } from "./addToDraft";
@@ -34,8 +35,9 @@ export interface ActionLock {
 }
 
 interface PullRequestForm { title: string; body: string; base: string; draft: boolean }
-/** 폴더와 브랜치마다 쓰던 PR 글이다. 다른 탭이나 대화에 다녀와도 남는다. 앱을 끄면 사라진다. */
-const usePullRequestForms = create<Readonly<Record<string, PullRequestForm | null>>>(() => ({}));
+/** 폴더와 브랜치마다 쓰던 PR 글이다. 다른 탭이나 대화에 다녀와도 남는다. 앱을 끄면 사라지므로, 사람이 고친 글(`edited`)이 있으면 끄기 전에 묻는다. */
+const usePullRequestForms = create<Readonly<Record<string, { form: PullRequestForm; edited: boolean } | null>>>(() => ({}));
+usePullRequestForms.subscribe((all) => noteUnsavedText("pullRequest", Object.values(all).some((each) => each?.edited)));
 
 interface PublishFailure { readonly action: string; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
 /** 폴더와 브랜치마다 마지막으로 실패한 까닭이다. push 는 몇 분 걸려서 패널을 닫은 뒤에 실패할 수 있다. */
@@ -94,8 +96,8 @@ function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummar
 function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void; onOpenUrl(url: string): void }) {
   const formKey = branchKey(cwd, summary);
   const failure = usePublishFailures((all) => all[formKey]);
-  const form = usePullRequestForms((all) => all[formKey]) ?? null;
-  const setForm = (next: PullRequestForm | null) => usePullRequestForms.setState({ [formKey]: next });
+  const form = usePullRequestForms((all) => all[formKey])?.form ?? null;
+  const setForm = (next: PullRequestForm | null, edited = false) => usePullRequestForms.setState({ [formKey]: next && { form: next, edited } });
   const run = (label: string, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
     lock.setBusy(true, label);
     usePublishFailures.setState({ [formKey]: null });
@@ -156,18 +158,18 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
         >
           <label>
             제목
-            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} maxLength={256} required data-delivery-action="pr" />
+            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value }, true)} maxLength={256} required data-delivery-action="pr" />
           </label>
           <label>
             본문
-            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value })} />
+            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value }, true)} />
           </label>
           <label>
             대상 브랜치
-            <input value={form.base} onChange={(event) => setForm({ ...form, base: event.target.value })} required />
+            <input value={form.base} onChange={(event) => setForm({ ...form, base: event.target.value }, true)} required />
           </label>
           <label className="publish-check">
-            <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked })} />
+            <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked }, true)} />
             초안으로 만들기
           </label>
           {failure?.action === "PR 만들기" && why}

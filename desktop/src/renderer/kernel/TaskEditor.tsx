@@ -4,6 +4,7 @@ import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { folderName } from "../sidebar/threadStatus";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
@@ -57,6 +58,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   const blocked = busy || reading || uncertain;
   const disabled = blocked || locked || (!!chosen && !selected);
   const dirty = JSON.stringify(fields) !== saved;
+  const losesText = dirty && !busy && !uncertain;
   const validation = taskCriteriaError(fields);
   const canSave = !disabled && chosen !== undefined && !!snapshot && !validation && (!chosen || dirty);
   const showsResult = !!chosen && tab === "result";
@@ -69,6 +71,11 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
     void readTask(chosen);
     return () => { alive.current = false; };
   }, [controller, workspace, initialTaskId]);
+
+  useEffect(() => {
+    noteUnsavedText("task", losesText);
+    return () => noteUnsavedText("task", false);
+  }, [losesText]);
 
   function show(id: ChosenTask, next: TaskFields): void {
     setChosen(id);
@@ -98,7 +105,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
 
   /** 고치던 내용을 버리기 전에 묻는다. 이미 보낸 저장 요청은 창을 닫아도 남으므로 묻지 않는다. */
   const mayDiscard = async (): Promise<boolean> =>
-    !dirty || busy || uncertain || await askConfirm("저장하지 않은 내용이 있습니다. 버릴까요?", "버리기");
+    !losesText || await askConfirm("저장하지 않은 내용이 있습니다. 버릴까요?", "버리기");
 
   async function choose(id: string | null): Promise<void> {
     if (id === chosen || !(await mayDiscard())) return;

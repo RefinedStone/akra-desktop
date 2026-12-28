@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
-import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest } from "../shared/bridge";
+import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, UNSAVED_TEXTS, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
@@ -198,11 +198,11 @@ const workingWindows = new Map<number, ReadonlySet<string> | null>();
 /** 터미널이나 Codex 앱의 에이전트가 일한다고 알린 창이다. 잠자기만 막는다. */
 const elsewhereWindows = new Set<number>();
 const queuedByWindow = new Map<number, number>();
-/** 저장하지 않은 이슈 글이 있다고 알린 창(webContents id)이다. 글은 받지 않는다. */
-const unsavedWindows = new Set<number>();
+/** 저장하지 않은 글이 있다고 알린 창(webContents id)과 글의 종류이다. 글은 받지 않는다. */
+const unsavedWindows = new Map<number, readonly UnsavedText[]>();
 const exitGuard = new DesktopExitGuard(owner => ({
   reservations: queuedByWindow.get(owner) ?? 0,
-  unsaved: unsavedWindows.has(owner),
+  unsaved: unsavedWindows.get(owner) ?? [],
   browser: browserAgents.exitThreads(owner, workingWindows.get(owner) ?? undefined),
   ui: agentUi.pendingThreads(owner, thread => browserAgents.lastUiOwner(owner, thread)),
   cli: desktopAgentPairing.hasPendingWork(owner),
@@ -1216,11 +1216,11 @@ ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown) => {
   if (count === 0) queuedByWindow.delete(event.sender.id);
   else queuedByWindow.set(event.sender.id, Math.min(count, 10_000));
 });
-ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, unsaved: unknown) => {
+ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, texts: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.sender.getURL(), event.sender)) return;
-  if (unsaved === true) unsavedWindows.add(event.sender.id);
-  else unsavedWindows.delete(event.sender.id);
+  if (!Array.isArray(texts)) return;
+  unsavedWindows.set(event.sender.id, UNSAVED_TEXTS.filter((kind) => texts.includes(kind)));
 });
 ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown, elsewhere: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);

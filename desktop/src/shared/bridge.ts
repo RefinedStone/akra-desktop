@@ -27,6 +27,10 @@ export interface ConnectionState {
   cause?: "gateway" | "codex";
 }
 
+/** 앱을 끄거나 화면을 새로 고치면 사라지는 글의 종류이다. 글 자체는 알리지 않는다. */
+export const UNSAVED_TEXTS = ["issue", "task", "commit", "pullRequest"] as const;
+export type UnsavedText = (typeof UNSAVED_TEXTS)[number];
+
 export const IPC_CHANNELS = {
   send: "akra:send",
   message: "akra:message",
@@ -743,7 +747,7 @@ interface SettingsBridge {
   reportWorking(working: boolean, activeThreadIds: readonly string[] | null, elsewhere: boolean): void;
   reportReservations(count: number): void;
   /** 이 창에 저장하지 않은 이슈 글이 있는지 알린다. main 이 창 닫기, 종료, 새로 고침 전에 묻는다. */
-  reportUnsaved(unsaved: boolean): void;
+  reportUnsaved(texts: readonly UnsavedText[]): void;
   reportAttention(kernel: string | null, count: number): void;
 }
 
