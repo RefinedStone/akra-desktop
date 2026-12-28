@@ -23,11 +23,9 @@ const opened = [];
 let refused = "t5";
 /** 되돌리기와 보관의 응답을 늦춘다. */
 let slowUndo, slowArchive;
-let lists = 0;
 const move = (method, id) => method === "thread/archive" ? archived.add(id) : archived.delete(id);
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") lists += 1;
     if (method === "thread/list") return { result: { data: params.archived ? [] : threads.filter(({ id }) => !archived.has(id)), nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") {
       if (method === "thread/resume") opened.push(params.threadId);
@@ -199,10 +197,9 @@ try {
   await row(4).waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.hasAttribute("data-thread-id"));
   // 목록을 다시 읽어도 알림이 남는다.
-  const readBefore = lists;
+  threads[6].name = "다시 읽은 목록의 이름";
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  while (lists === readBefore) await new Promise((resolve) => setTimeout(resolve, 20));
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.getByTestId("thread-entry").getByText("다시 읽은 목록의 이름", { exact: true }).waitFor();
   await page.getByTestId("archived-undo").press("Enter");
   await row(4).waitFor();
   await page.waitForFunction(() => document.activeElement?.getAttribute("data-thread-id") === "t4");
