@@ -91,12 +91,15 @@ export function IssuePolicy({ policy, loading, error, onOpenFile, children }: Is
   );
 }
 
-/** 편집기로 새로 만든 파일은 다른 사용자도 읽을 수 있어서 Gateway 가 읽지 않는다. 앱은 파일의 권한을 바꾸지 않고 명령만 준다. */
+/**
+ * 편집기로 새로 만든 파일은 폴더의 권한을 물려받아서 Gateway 가 읽지 않는다. 앱은 파일의 권한을 바꾸지 않고 명령만 준다.
+ * shortcut: 커널은 읽지 못한 이유를 주지 않는다. 링크나 크기 때문일 수도 있으므로 글이 조건을 말한다. 커널이 이유를 주면 권한 문제에만 보인다.
+ */
 function OnlyMine({ command }: { command?: string | null }) {
   if (!command) return null;
   return (
     <div data-testid="issues-policy-only-mine">
-      <p className="issues-section-description">이 파일은 나만 읽고 쓸 수 있어야 합니다. 편집기로 만든 파일이면 {ON_WINDOWS ? "PowerShell" : "터미널"} 에서 이 명령을 실행하고 새로 고침하세요.</p>
+      <p className="issues-section-description">이 파일은 링크가 아니고, 나만 읽고 쓸 수 있어야 합니다. 편집기로 새로 만든 파일이면 {ON_WINDOWS ? "PowerShell" : "터미널"} 에서 이 명령을 실행하고 새로 고침하세요.</p>
       <code className="issues-policy-path">{command}</code>
       <button type="button" className="button" onClick={() => copyText(command, "명령을 복사했습니다")}>명령 복사</button>
     </div>

@@ -9,7 +9,7 @@ export function shellPath(path: string, windows: boolean): string | null {
   return `'${windows ? path.replace(/['\u2018-\u201B]/g, "$&$&") : path.replaceAll("'", "'\\''")}'`;
 }
 
-/** 파일을 지금 사용자만 읽고 쓰게 하는 명령이다. Windows 는 PowerShell 의 명령이다. */
+/** 새로 만든 파일을 지금 사용자만 읽고 쓰게 하는 명령이다. 따로 더한 다른 사용자의 권한은 지우지 않는다. Windows 는 PowerShell 의 명령이다. */
 export function onlyMineCommand(path: string, windows: boolean): string | null {
   const file = shellPath(path, windows);
   return file && (windows ? `icacls ${file} /inheritance:r /grant:r "\${env:USERNAME}:F"` : `chmod 600 ${file}`);
