@@ -50,7 +50,7 @@ import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
 import { ConversationView, type ForkFrom } from "./conversation/ConversationView";
 import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages, useImageDrafts } from "./conversation/imageAttachments";
-import { isTurnInProgress } from "./conversation/transcript";
+import { isTurnInProgress, type Transcript } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
 import { Icon } from "./design/icons";
 import { PopButton } from "./design/PopButton";
@@ -186,28 +186,34 @@ async function claudeFolder(): Promise<string | null> {
 /** Claude Code 가 셸에서 떠서 세션을 열었다고 적을 때까지이다. 두 번 누르면 한 세션을 두 번 연다. */
 const CLAUDE_START_MS = 3000;
 
-/** 대화를 앱 안의 터미널에서 Claude Code 로 잇는다. 두 곳이 한 세션에 함께 쓰지 않게 턴이 끝난 뒤에만 한다. */
-function ClaudeTerminalButton({ cwd, session }: { cwd: string; session(): DesktopSession | undefined }) {
+/** 답을 받은 적이 없으면 이어 갈 세션이 없다. */
+const hasAnswer = (transcript: Transcript | null): boolean => transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true;
+
+/** 열린 Claude 대화를 앱 안의 터미널에서 Claude Code 로 잇는다. 두 곳이 한 세션에 함께 쓰지 않게 턴이 끝난 뒤에만 한다. 그사이에 다른 화면으로 갔으면 거짓이다. */
+async function openClaudeTerminal(session: DesktopSession | undefined): Promise<boolean> {
+  const opened = remoteHostStore(CLAUDE_HOST).getState(), cwd = openThreadCwd(opened), threadId = opened.openThreadId;
+  if (!cwd || !threadId) return false;
+  // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
+  const thread: (Thread & { akraOpenPid?: number | null; akraRecorded?: boolean }) | undefined = await session?.readThread(threadId);
+  if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return false;
+  if (thread?.status?.type === "active") throw new Error("방금 턴이 시작되었습니다. 끝난 뒤에 이어 가세요.");
+  if (thread?.akraOpenPid) throw new Error(`이 대화는 이미 다른 Claude Code (pid ${thread.akraOpenPid}) 에 열려 있습니다. 그 터미널에서 이어 가세요.`);
+  const id = thread?.sessionId;
+  // 이 글은 셸에서 실행된다.
+  if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
+  // 기록이 없으면 이 대화의 id 로 시작한다. 그래서 터미널에서 한 말이 새 대화가 아니라 이 대화에 온다.
+  openTerminal(cwd, `claude ${thread?.akraRecorded ?? hasAnswer(opened.transcript) ? "--resume" : "--session-id"} ${id}`, threadId);
+  return true;
+}
+
+function ClaudeTerminalButton({ session }: { session(): DesktopSession | undefined }) {
   const threadId = useConversationStore((state) => state.transcript?.threadId);
   const working = useConversationStore((state) => isTurnInProgress(state.transcript));
-  // 답을 받은 적이 없으면 이어 갈 세션이 없다.
-  const answered = useConversationStore((state) => state.transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true);
+  const answered = useConversationStore((state) => hasAnswer(state.transcript));
   const [asking, setAsking] = useState(false);
-  const open = async () => {
-    // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
-    const thread: (Thread & { akraOpenPid?: number | null; akraRecorded?: boolean }) | undefined = await session()?.readThread(threadId!);
-    if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return;
-    if (thread?.status?.type === "active") throw new Error("방금 턴이 시작되었습니다. 끝난 뒤에 이어 가세요.");
-    if (thread?.akraOpenPid) throw new Error(`이 대화는 이미 다른 Claude Code (pid ${thread.akraOpenPid}) 에 열려 있습니다. 그 터미널에서 이어 가세요.`);
-    const id = thread?.sessionId;
-    // 이 글은 셸에서 실행된다.
-    if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
-    // 기록이 없으면 이 대화의 id 로 시작한다. 그래서 터미널에서 한 말이 새 대화가 아니라 이 대화에 온다.
-    openTerminal(cwd, `claude ${thread?.akraRecorded ?? answered ? "--resume" : "--session-id"} ${id}`, threadId);
-  };
   return <button type="button" className="chip-button" disabled={!threadId || working || asking} data-testid="claude-terminal"
     title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}
-    onClick={() => { setAsking(true); void open().then(() => setTimeout(() => setAsking(false), CLAUDE_START_MS),
+    onClick={() => { setAsking(true); void openClaudeTerminal(session()).then(() => setTimeout(() => setAsking(false), CLAUDE_START_MS),
       (error: unknown) => { toast(errorText(error)); setAsking(false); }); }}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
 }
 
@@ -263,7 +269,7 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
         </>}
       </PopButton>
       {cwd && <code title={cwd} data-testid="remote-source">{cwd}</code>}
-      {cwd && !terminal && <ClaudeTerminalButton cwd={cwd} session={session} />}
+      {cwd && !terminal && <ClaudeTerminalButton session={session} />}
     </div>
   );
   if (host === CHATGPT_POC_HOST) return (
@@ -1214,6 +1220,8 @@ export function App() {
     return true;
   }, []);
 
+  const claudeInTerminal = useCallback(() => openClaudeTerminal(remoteSessions.current.get(CLAUDE_HOST)).catch((error: unknown) => { toast(errorText(error)); return false; }), []);
+
   // 이동 기록에서 뒤나 앞으로 간다 (plan 26 N1). 기록의 자리만 옮기고, 그 항목의 스레드를 연다.
   const navigate = useCallback(
     (delta: -1 | 1) => {
@@ -1789,6 +1797,7 @@ export function App() {
                     onReopen={async () => remoteSessions.current.get(remoteHost)?.reopenThread()}
                     onReadWhole={async () => remoteSessions.current.get(remoteHost)?.readWholeThread()}
                     onQuote={remoteHost === CLAUDE_HOST ? quoteIntoDraft : undefined} onDraft={remoteHost === CLAUDE_HOST ? reuseForClaude : undefined}
+                    onTerminal={claudeInTerminal}
                     answerFiles={remoteHost === CLAUDE_HOST ? ANSWER_FILES : undefined} />
                 </AreaBoundary>
                 {remoteWritable && <RemoteComposer newGoal={newGoal} searchFiles={composerActions.searchFiles} reuseInput={reuseForClaude} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}

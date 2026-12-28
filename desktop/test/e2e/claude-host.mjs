@@ -92,6 +92,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
       ...terminalTurns,
     ]);
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraRecorded: recorded, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
+    if (method === "thread/read" && host === HOST && params.threadId === thread?.id) return { result: { thread: { ...thread, sessionId: session, akraRecorded: false, status: { type: "systemError" } } } };
     if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
       id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
@@ -966,6 +967,20 @@ try {
   await palette.locator("li button").filter({ hasText: "Claude로 대화" }).click();
   await page.getByTestId("remote-banner").waitFor({ timeout: 10_000 });
   check("the palette starts a Claude conversation too", starts.length === startsBefore + 2);
+  // Windows 의 Claude 는 sandbox 가 없어서 턴을 시작하지 못한다. 여기서 다시 보내도 같으므로 쓴 글을 들고 터미널로 간다.
+  await input.fill("words that never ran");
+  await input.press("Enter");
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "", null, { timeout: 10_000 });
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: `turn-${turnInputs.length}`, status: "failed", error: { message: "sandbox 를 켤 수 없습니다.", codexErrorInfo: "sandboxError" },
+    items: [{ type: "userMessage", id: "u-sandbox", content: turnInputs.at(-1) }] } }, HOST);
+  const ending = page.getByTestId("turn-ending");
+  await ending.waitFor({ timeout: 10_000 });
+  if (process.env.SHOT) await shoot("-no-sandbox");
+  check("a turn that cannot run here offers only the terminal", (await ending.getByRole("button").allInnerTexts()).join() === "터미널에서 이어 가기");
+  await ending.getByTestId("turn-terminal").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "words that never ran", null, { timeout: 10_000 });
+  for (let tries = 0; !(await app.evaluate(() => globalThis.typed.at(-1))).includes("--session-id") && tries < 50; tries += 1) await page.waitForTimeout(100);
+  check("the terminal opens the same conversation, and the words are back in the input", (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
