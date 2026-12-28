@@ -302,7 +302,8 @@ export function SkillsPanel({
           <div className="muted skill-path">{row.identity.installPath}</div>
         </details>
         {row.management !== "copy" && <div className="muted">{MANAGEMENT_LABEL[row.management]}</div>}
-        {row.scanError && <div className="error">{t("skills.scanError", { reason: row.scanError })}</div>}
+        {/* 설치한 스킬은 그대로 쓸 수 있다. 오류가 아니다. */}
+        {row.scanError && <div className="muted">{t("skills.scanError", { reason: row.scanError })}</div>}
         {entry && (
           <div className="muted" data-testid="skill-source">
             {entry.source.repository}
