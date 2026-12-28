@@ -26,12 +26,18 @@ pub fn ensure_private_directory(path: &Path) -> Result<()> {
 fn secure_private_directory(path: &Path) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("failed to secure private directory `{}`", path.display()))?;
-    let metadata = std::fs::symlink_metadata(path)
-        .with_context(|| format!("failed to validate private directory `{}`", path.display()))?;
+    let inspect = || {
+        std::fs::symlink_metadata(path)
+            .with_context(|| format!("failed to validate private directory `{}`", path.display()))
+    };
     // SAFETY: geteuid has no preconditions and does not retain pointers.
     let current = unsafe { libc::geteuid() };
+    // root 는 남의 폴더의 권한도 바꿀 수 있다. 바꾸기 전에 주인을 본다.
+    if inspect()?.uid() == current {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("failed to secure private directory `{}`", path.display()))?;
+    }
+    let metadata = inspect()?;
     if metadata.uid() != current || metadata.mode() & 0o777 != 0o700 {
         bail!(
             "private directory `{}` ownership or permissions are unsafe",

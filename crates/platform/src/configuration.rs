@@ -539,6 +539,8 @@ pub fn install_process_config(config: ResolvedAkraConfig) -> Result<()> {
 /// 읽지 못한 설정은 데몬을 막지 않는다. 대신 저장소 설정을 묻는 전달이 이 오류를 받아 멈춘다.
 pub fn install_daemon_config() -> Result<()> {
     let resolved = global_config_path().and_then(|global| {
+        // 고치지 못하면 바로 아래의 읽기가 그 이유로 실패한다.
+        let _ = global.parent().map(prepare_akra_home);
         let paths = ConfigPaths {
             global,
             project: None,
@@ -1786,7 +1788,7 @@ pub fn read_config_file_if_present(path: &Path, scope: ConfigScope) -> Result<Op
 
 /// 설정이 거절할 홈을 이 사용자 전용으로 만든다. 새 설치에서 홈을 먼저 만드는 것은 설정이 아니라 `run` 같은 아래
 /// 폴더이다. 그때 홈은 위 폴더의 권한(Windows)이나 umask 를 따르고, 설정은 그런 홈의 파일을 하나도 읽지 않는다.
-pub fn prepare_akra_home(home: &Path) -> Result<()> {
+fn prepare_akra_home(home: &Path) -> Result<()> {
     let config = home.join(CONFIG_FILE_NAME);
     if home.exists() && validate_config_parent_for_read(&config, ConfigScope::Global).is_ok() {
         return Ok(());
@@ -3158,6 +3160,28 @@ mod tests {
             assert_eq!(read(&home).expect("a missing file is not an error"), None);
             prepare_akra_home(&home).expect("a private home stays as it is");
         }
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preparing_the_home_changes_only_a_home_that_the_reader_refuses() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = temporary_directory("kept-home");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let readable = root.join("readable");
+        fs::create_dir(&readable).unwrap();
+        fs::set_permissions(&readable, fs::Permissions::from_mode(0o755)).unwrap();
+        prepare_akra_home(&readable).unwrap();
+        assert_eq!(mode(&readable), 0o755);
+
+        let shared = root.join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o775)).unwrap();
+        let link = root.join("link");
+        symlink(&shared, &link).unwrap();
+        assert!(prepare_akra_home(&link).is_err());
+        assert_eq!(mode(&shared), 0o775, "the target of a link stays as it is");
         fs::remove_dir_all(root).expect("cleanup");
     }
 
