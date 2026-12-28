@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileMessage } from "./fileAttachment";
 import { appendText } from "./quote";
 import { applyNotification, type Transcript } from "./transcript";
-import { turnImages, turnInput, turnProblem } from "./turnEnding";
+import { chatgptProblem, turnImages, turnInput, turnProblem } from "./turnEnding";
 
 const transcript: Transcript = {
   threadId: "t", title: "", cwd: "", status: null, olderTurnsCursor: null, tokenUsage: null,
@@ -25,6 +25,21 @@ describe("turn ending", () => {
     expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("서버에 오류가 났습니다");
     expect(turnProblem({ httpConnectionFailed: { httpStatusCode: 403 } })).toBeNull();
     for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
+  });
+
+  // 글은 Gateway 의 `chatgpt_shim/turn.rs` 가 만드는 것과 같다.
+  it("says whether ChatGPT got the message, and why it did not", () => {
+    expect(chatgptProblem("the ChatGPT page did not send the message (chat_model_unavailable)")).toEqual({ unsent: true, text: "ChatGPT 에 보내지 않았습니다. 고른 모델이 ChatGPT 의 모델 목록에 없습니다. 입력창에서 다른 모델을 고르세요." });
+    expect(chatgptProblem("the ChatGPT page did not send the message (chat_rate_limited); retry after 2026-12-28T09:00:00+00:00")?.text).toContain("사용 한도에 닿았습니다");
+    expect(chatgptProblem("the delegated ChatGPT page is not ready (chat_host_busy). Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("다른 일을 하는 중") });
+    expect(chatgptProblem("no local Desktop connection: the ChatGPT page driver lives on the local host connection. Connect Desktop to the local host and send again. Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("Gateway 에 연결되어 있지 않았습니다") });
+    expect(chatgptProblem("the delegated ChatGPT page is signed in to another account, so this conversation is not continued. Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("계정") });
+    // 모르는 이유는 뜻을 지어내지 않는다.
+    for (const reason of ["", " (chat_new_reason)", " (toString)"]) expect(chatgptProblem("the ChatGPT page did not send the message" + reason)).toEqual({ unsent: true, text: "ChatGPT 에 보내지 않았습니다." });
+    // 보낸 글은 다시 보내라고 하지 않는다.
+    expect(chatgptProblem("the ChatGPT page could not be recovered")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. ChatGPT 에는 답이 있을 수 있습니다." });
+    expect(chatgptProblem("the ChatGPT page reported a failure (chat_response_error)")).toMatchObject({ unsent: false });
+    for (const other of [null, "stream disconnected before completion", "관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인"]) expect(chatgptProblem(other)).toBeNull();
   });
 
   it("gives back only the text the person wrote", () => {

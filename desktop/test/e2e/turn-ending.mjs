@@ -120,6 +120,22 @@ try {
   assert.equal(await refused.getByTestId("turn-login").count(), 0);
   await refused.getByRole("button", { name: "이어서 하기" }).waitFor();
   console.log("PASS a turn that the server refused for its login offers the login");
+
+  // ChatGPT 화면이 글을 받지 않은 턴이다. 이어서 할 것이 없으므로 쓴 글만 되돌린다.
+  notify("turn/started", { turn: turn("fifth", "inProgress", []) });
+  notify("turn/completed", { turn: turn("fifth", "failed", [user("u5", "모델을 바꿔 물어봐 줘")], { message: "the ChatGPT page did not send the message (chat_model_unavailable)" }) });
+  const unsent = page.getByTestId("turn-ending").last();
+  await unsent.getByText("실패했습니다. ChatGPT 에 보내지 않았습니다. 고른 모델이 ChatGPT 의 모델 목록에 없습니다. 입력창에서 다른 모델을 고르세요.", { exact: true }).waitFor();
+  assert.deepEqual(await unsent.locator("button").allTextContents(), ["입력 다시 쓰기"]);
+  await composer.fill("");
+  await unsent.getByRole("button", { name: "입력 다시 쓰기" }).click();
+  assert.equal(await composer.inputValue(), "모델을 바꿔 물어봐 줘");
+  console.log("PASS a message that ChatGPT did not get says so and only gives the text back");
+  if (process.env.SHOT_UNSENT) {
+    await page.waitForTimeout(6_000);
+    const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+    writeFileSync(process.env.SHOT_UNSENT, Buffer.from(png, "base64"));
+  }
   assert.deepEqual(sent, [], "nothing is sent to the model");
 } finally {
   await app?.close();

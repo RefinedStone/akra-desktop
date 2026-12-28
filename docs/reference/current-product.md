@@ -1912,7 +1912,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   When the Codex account used up its limit, the last turn names the time when it opens again. Desktop reads the limits again at each reset, so the line in the sidebar
   does not keep the old use. When the server still gives the old window, Desktop asks again each minute for ten minutes. A notice says that a used-up limit is open again only when the
   server allows ordinary use for the same account (`desktop/src/renderer/session/accountLimits.ts`).
-  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. While app-server
+  The last turn also offers "이어서 하기" and "입력 다시 쓰기". Both put text in the draft and send nothing; the second puts back the images too, up to the limit of 4. A ChatGPT turn says whether ChatGPT got the message and what to do; one that was not sent offers only "입력 다시 쓰기". While app-server
   retries a lost request (`error` with `willRetry`), the running turn shows "서버에 다시 연결하는 중".
   A message sent to a running turn: app-server records it when the model reads it. Until then the conversation shows it with a
   dashed line (`clientUserMessageId` finds the recorded one, `desktop/src/renderer/conversation/steers.ts`). If the turn ends
