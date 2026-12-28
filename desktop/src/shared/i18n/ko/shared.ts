@@ -1,4 +1,5 @@
 export const shared = {
+  "shared.branchLine": "브랜치: {branch}",
   "shared.answerId": "답의 id 가 올바르지 않습니다.",
   "shared.answeredQuestion": "{answer}\n질문: {question}",
   "shared.yes": "예",

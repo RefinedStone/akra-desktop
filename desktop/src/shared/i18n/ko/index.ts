@@ -10,5 +10,6 @@ import { session } from "./session";
 import { shared } from "./shared";
 import { sidebar } from "./sidebar";
 import { views } from "./views";
+import { work } from "./work";
 
-export const ko = { ...common, ...agentUi, ...app, ...commands, ...conversation, ...design, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...views };
+export const ko = { ...common, ...agentUi, ...app, ...commands, ...conversation, ...design, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...views, ...work };

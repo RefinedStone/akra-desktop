@@ -1,5 +1,6 @@
 // 이슈 초안의 자료이다 (#2426). Gateway 의 이슈 초안 메서드가 정책과 템플릿을 읽고, 글을 가리고, 검사하고, 게시 의도를
 // 기록한 뒤 게시한다. 여기서는 답의 모양과, 화면이 쓰는 작은 규칙만 둔다. 로컬 글을 저장하거나 기록하지 않는다.
+import { t } from "../../shared/i18n";
 
 export const ISSUE_METHOD = {
   open: "akra/issue/open",
@@ -227,11 +228,11 @@ export function intentStatus(intent: IssueDraftIntent | null): IssuePublishStatu
   return null;
 }
 
-const ERROR_KIND: Record<IssueDraftValidationError["kind"], string> = { missing: "섹션이 없습니다", empty: "값이 비어 있습니다", invalid_format: "값의 형식이 맞지 않습니다", failed: "통과하지 못했습니다", cancelled: "사용자가 검증을 취소했습니다", isolation_unavailable: "필수 격리를 구성할 수 없어 실행하지 않았습니다. 게시가 차단됩니다. 지원이 검증된 호스트에서 다시 실행하세요 (Linux: Ubuntu 22.04 + bubblewrap 0.13.1, Ubuntu 24.04 기본 프로필 미지원). 격리 없는 실행은 지원하지 않습니다." };
-const ERROR_FIELD: Record<Exclude<IssueDraftValidationError["field"], "title">, string> = { template_field: "템플릿 필드", required_section: "필수 섹션", code_validator: "코드 검증기" };
+const ERROR_KIND: Record<IssueDraftValidationError["kind"], string> = { missing: t("work.errorMissing"), empty: t("work.errorEmpty"), invalid_format: t("work.errorFormat"), failed: t("work.errorFailed"), cancelled: t("work.errorCancelled"), isolation_unavailable: t("work.errorIsolation") };
+const ERROR_FIELD: Record<Exclude<IssueDraftValidationError["field"], "title">, string> = { template_field: t("work.templateField"), required_section: t("work.requiredSection"), code_validator: t("work.codeValidator") };
 
 export function validationErrorText(error: IssueDraftValidationError): string {
-  const where = error.field === "title" ? "제목" : `${ERROR_FIELD[error.field]} "${error.label ?? ""}"`;
+  const where = error.field === "title" ? t("common.title") : `${ERROR_FIELD[error.field]} "${error.label ?? ""}"`;
   return `${where}: ${ERROR_KIND[error.kind]}`;
 }
 

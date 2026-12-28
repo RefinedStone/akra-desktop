@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GitHubProjectItem, GitHubPullRequest } from "../src/shared/bridge";
 import { addPrompt } from "../src/renderer/conversation/composerKeys";
+import { setLanguage, t } from "../src/shared/i18n";
 import { filterByRepository, findFolderForRepository, groupByRepository, groupByStatus, ISSUE_HANDOFF_COPY_METHOD, pullRequestStart, readIssueHandoffPrompt, repositoriesOf } from "../src/renderer/work/githubProjects";
 
 const item = (number: number, repository: string | null, status: string | null): GitHubProjectItem => ({
@@ -75,6 +76,17 @@ it("starts a handed-off PR in the folder of its branch, or says that the folder 
   expect(archived.cwd).toBe("/work/app");
   expect(archived.text).toContain(`격리 공간(${space})에 있습니다.`);
   expect(archived.text).toContain("새 이름의 브랜치를 새 작업 트리에");
+});
+
+it("finds the branch line of a handed-off PR in each language", () => {
+  setLanguage("en");
+  try {
+    // main 의 `reviewPrompt` 와 같은 key 로 만든 줄이다.
+    const { text } = pullRequestStart({ text: `Head\n${t("shared.branchLine", { branch: "feat/x" })}\n`, folder: null }, "/work/app");
+    expect(text).toMatch(/^Head\nBranch: feat\/x\n[^\n]*this branch[^\n]*\n$/);
+  } finally {
+    setLanguage("ko");
+  }
 });
 
 describe("issue hand-off prompt (#2428)", () => {

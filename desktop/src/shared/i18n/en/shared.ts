@@ -2,6 +2,7 @@ import type { Entry } from "..";
 import type { shared as ko } from "../ko/shared";
 
 export const shared = {
+  "shared.branchLine": "Branch: {branch}",
   "shared.answerId": "The ID of the answer is not valid.",
   "shared.answeredQuestion": "{answer}\nQuestion: {question}",
   "shared.yes": "Yes",

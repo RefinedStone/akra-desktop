@@ -1,5 +1,6 @@
 // Renderer facade: public metadata-only Gateway RPC plus the narrow main migration/link bridge.
 import type { JiraBridge, JiraIssue, JiraSummary } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import type { LinearBridge, LinearFilters, LinearIssue, LinearSummary } from "../../shared/linear";
 import {
   credentialMessage, isCredentialError, isProfileId, isProvider, isRevision, operationPending,
@@ -177,8 +178,8 @@ class ProviderConnection implements ProviderConnectionBridge {
     if (receipt.kind === "disconnect" && receipt.status === "committed") {
       const result = await this.native.cleanupLegacy({ profileId: receipt.profileId, provider: this.provider, operationId: receipt.operationId });
       if (result.kind !== "committed" || result.cleanupPending) throw new ProviderGatewayError("unavailable",
-        receipt.cleanupPending ? "연결은 해제했습니다. 저장소에서 남은 자격 증명을 지우려면 삭제 다시 시도를 눌러 주세요."
-          : "연결은 해제했습니다. 기존 암호문 정리가 남았습니다. 기존 이관을 확인하거나 남은 기존 연결 삭제를 선택하세요.");
+        receipt.cleanupPending ? t("work.disconnectLeft")
+          : t("work.disconnectLegacyLeft"));
     }
     if (terminalFailure(receipt)) throw new ProviderGatewayError(receipt.error ?? (receipt.status === "cancelled" ? "cancelled" : "conflict"));
     if (receipt.status === "outcomeUnknown") throw new ProviderGatewayError("outcomeUnknown");
@@ -200,7 +201,7 @@ class ProviderConnection implements ProviderConnectionBridge {
       this.pendingOperation = { profileId: state.profileId, provider: this.provider, operationId: result.operationId };
       throw new ProviderGatewayError("outcomeUnknown");
     }
-    if (result.cleanupPending) throw new ProviderGatewayError("unavailable", "기존 연결을 옮겼습니다. 남은 암호문 정리를 위해 상태 확인을 눌러 주세요.");
+    if (result.cleanupPending) throw new ProviderGatewayError("unavailable", t("work.migratedLeft"));
     return current;
   }
   async read<T>(method: string, params: object, parse: (value: unknown) => T): Promise<T> {
@@ -217,7 +218,7 @@ class ProviderConnection implements ProviderConnectionBridge {
   async openExternal(url: string): Promise<void> {
     const connection = (await this.current()).activeConnection?.reference;
     if (!connection) throw new ProviderGatewayError("notConnected");
-    try { await this.native.openExternal({ connection, url }); } catch { throw new ProviderGatewayError("conflict", "현재 연결의 이슈 주소를 확인할 수 없습니다."); }
+    try { await this.native.openExternal({ connection, url }); } catch { throw new ProviderGatewayError("conflict", t("work.issueAddressUnknown")); }
   }
 }
 

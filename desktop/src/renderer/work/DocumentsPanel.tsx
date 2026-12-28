@@ -3,6 +3,7 @@
 // 이 스레드가 읽은 뒤에 바뀐 문서는 "바뀜"을 보인다. 사용자가 그 문서를 열면 표시가 사라진다.
 import { useMemo, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import type { AnswerFiles } from "../conversation/answerFile";
 import { FileLink } from "../conversation/AnswerMedia";
 import { isRemoteExecution } from "../session/akraExecution";
@@ -42,7 +43,7 @@ function ThreadFiles({ files, written, onLoadOlder }: { files: AnswerFiles | und
       {transcript?.olderTurnsCursor && (
         <div className="work-section">
           <button type="button" disabled={reading} onClick={readOlder} data-testid="thread-files-older">
-            {reading ? "읽는 중…" : failure ? "읽지 못함 · 다시 시도" : "앞의 대화에서 파일 더 찾기"}
+            {reading ? t("common.loading") : failure ? t("work.unreadRetry") : t("work.moreFiles")}
           </button>
           {failure && <p className="error" role="alert">{failure}</p>}
         </div>
@@ -63,17 +64,17 @@ export function DocumentsPanel({ state, files, written, onLoadOlder, onRefresh, 
   return (
     <aside className="work-panel" data-testid="documents-panel">
       <div className="work-header">
-        <strong>관련 문서</strong>
-        <span className="muted">이 대화에 나온 파일과 문서</span>
+        <strong>{t("work.relatedDocuments")}</strong>
+        <span className="muted">{t("work.documentsHint")}</span>
         <span className="work-actions">
           <button type="button" onClick={onRefresh} disabled={state.phase === "idle" || state.phase === "loading"} data-testid="documents-refresh">
-            {state.phase === "loading" ? "읽는 중…" : "새로 고침"}
+            {state.phase === "loading" ? t("common.loading") : t("common.refresh")}
           </button>
         </span>
       </div>
       <div className="work-scroll">
       <ThreadFiles key={threadId} files={files} written={written} onLoadOlder={onLoadOlder} />
-      {state.phase === "idle" && <p className="muted work-section">{threadId ? "이 대화의 Notion, Jira, GitHub, Linear 문서는 찾지 않습니다." : "스레드를 열면 그 스레드에 나온 문서를 보여 줍니다."}</p>}
+      {state.phase === "idle" && <p className="muted work-section">{threadId ? t("work.documentsNotSearched") : t("work.documentsOpenThread")}</p>}
       {state.phase === "failed" && (
         <div className="error work-section" data-testid="documents-error">
           {state.message}
@@ -81,7 +82,7 @@ export function DocumentsPanel({ state, files, written, onLoadOlder, onRefresh, 
       )}
       {state.phase === "loaded" && (
         <>
-          {state.documents.length === 0 && <p className="muted work-section">{state.empty ?? "Notion, Jira, GitHub, Linear 문서는 아직 나오지 않았습니다."}</p>}
+          {state.documents.length === 0 && <p className="muted work-section">{state.empty ?? t("work.documentsNone")}</p>}
           {groupByKind(state.documents).map((group) => (
             <section key={group.kind} className="work-section" data-testid="documents-group">
               <h3>
@@ -104,11 +105,11 @@ export function DocumentsPanel({ state, files, written, onLoadOlder, onRefresh, 
                     </a>
                     {(document.changed || document.source) && <div className="work-meta">
                       {document.changed && (
-                        <span className="work-badge work-changed" data-testid="documents-changed" title="이 스레드가 읽은 뒤에 문서가 바뀌었습니다. 문서를 열면 표시가 사라집니다.">
-                          바뀜
+                        <span className="work-badge work-changed" data-testid="documents-changed" title={t("work.documentChanged")}>
+                          {t("work.changed")}
                         </span>
                       )}
-                      {document.source && <span className="muted">처음 언급: {sourceLabel(document.source)}</span>}
+                      {document.source && <span className="muted">{t("work.firstMention", { source: sourceLabel(document.source) })}</span>}
                     </div>}
                   </li>
                 ))}
