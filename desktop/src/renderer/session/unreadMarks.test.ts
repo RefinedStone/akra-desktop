@@ -4,8 +4,17 @@ import { useDesktopStore } from "./desktopStore";
 import { keepUnread } from "./unreadMarks";
 
 const saved = new Map<string, string>();
+const KEY = "akra.desktop.unread.codex";
+let listen: (event: Partial<StorageEvent>) => void;
+/** 다른 창이 적었다. */
+const otherWrites = (unread: string[], receipts: string[] = []) => {
+  const oldValue = saved.get(KEY) ?? null, newValue = JSON.stringify({ unread, receipts });
+  saved.set(KEY, newValue);
+  listen({ key: KEY, oldValue, newValue });
+};
 beforeEach(() => {
   saved.clear();
+  vi.stubGlobal("window", { addEventListener: (_: string, listener: typeof listen) => { listen = listener; }, removeEventListener: () => undefined });
   vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) });
   useDesktopStore.setState({ unreadThreadIds: [], receiptUnreadIds: [], openThreadId: null });
 });
@@ -27,6 +36,32 @@ it("brings the marks back after a restart, and still knows which ones the person
   useDesktopStore.getState().setOpenThread("mine");
   stop = restart(stop);
   expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  stop();
+});
+
+it("takes the marks of another window and never writes over them", () => {
+  const store = useDesktopStore;
+  const stop = keepUnread(store, "codex");
+  store.getState().markThreadUnread("mine");
+  otherWrites(["mine", "theirs"]);
+  expect(store.getState().unreadThreadIds).toEqual(["mine", "theirs"]);
+  otherWrites(["theirs"]);
+  expect(store.getState().unreadThreadIds).toEqual(["theirs"]);
+  // 다른 창이 적은 것을 아직 듣지 못했다.
+  saved.set(KEY, JSON.stringify({ unread: ["theirs", "unheard"], receipts: ["unheard"] }));
+  store.getState().markThreadUnread("again");
+  expect(JSON.parse(saved.get(KEY)!)).toEqual({ unread: ["unheard", "theirs", "again"], receipts: ["unheard"] });
+  stop();
+});
+
+it("does not mark the conversation on this screen, except when the person did", () => {
+  const stop = keepUnread(useDesktopStore, "codex");
+  useDesktopStore.setState({ openThreadId: "open", threadVisible: true });
+  otherWrites(["open"], ["open"]);
+  expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  otherWrites([]);
+  otherWrites(["open"]);
+  expect(useDesktopStore.getState().unreadThreadIds).toEqual(["open"]);
   stop();
 });
 

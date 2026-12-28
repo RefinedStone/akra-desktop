@@ -1884,6 +1884,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   request, so the mark returns only with a new result.
   Desktop also keeps the marks themselves on this device (`akra.desktop.unread.codex` and `.claude`), so a mark that the user made
   and the marks of Claude threads stay after a restart. A Claude turn that ended while Akra was closed gets a mark only when it was long and its terminal is still open.
+  Two windows share these marks, the pinned tools of the top bar, and the hosts that the user turned on: a change in one window
+  shows in the other at once, and no window writes its old list over it. A window that shows a thread does not take the
+  automatic mark of another window for it.
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the

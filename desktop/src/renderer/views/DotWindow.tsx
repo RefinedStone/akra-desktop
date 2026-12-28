@@ -7,7 +7,7 @@ import { t } from "../../shared/i18n";
 import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
-import { dotDraftKey, followTheme, setDraft, useUiStore } from "../session/uiStore";
+import { dotDraftKey, followOtherWindows, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
 import { scrollConversationByKey } from "./pageKeys";
@@ -50,7 +50,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-  useEffect(followTheme, []);
+  useEffect(followOtherWindows, []);
   useEffect(() => {
     window.addEventListener("keydown", scrollConversationByKey);
     return () => window.removeEventListener("keydown", scrollConversationByKey);
