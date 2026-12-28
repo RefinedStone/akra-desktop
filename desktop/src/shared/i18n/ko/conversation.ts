@@ -875,7 +875,7 @@ export const conversation = {
   "conversation.draftContinue": "방금 멈춘 곳부터 이어서 진행해 주세요.",
   "conversation.problemConnection": "서버와의 연결이 끊겼습니다. 네트워크를 확인한 뒤 이어서 하세요.",
   "conversation.problemBusy": "서버가 붐빕니다. 잠시 뒤 이어서 하거나 입력창에서 다른 모델을 고르세요.",
-  "conversation.problemSafety": "내용이 안전 검사에 걸렸습니다. 잘못 걸렸으면 부탁을 다르게 써서 보내세요.",
+  "conversation.problemSafety": "제공자의 안전 정책에 따라 멈췄습니다. 잘못된 판단이라고 생각하면 아래의 안내를 보세요.",
   "conversation.problemOldCodex": "고른 모델은 더 새로운 Codex 가 필요합니다. Codex 를 업데이트하거나 입력창에서 다른 모델을 고르세요.",
   "conversation.problemEncrypted": "이 대화의 앞 기록을 지금 계정으로 읽지 못합니다. 새 스레드에서 이어 가세요.",
   "conversation.problemLimit": "사용 한도를 다 썼습니다. 한도가 초기화된 뒤 이어서 하세요.",
