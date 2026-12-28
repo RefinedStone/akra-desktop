@@ -15,7 +15,7 @@ pub(super) fn shared_node(mut node: StorageNode, root: &str) -> (StorageNode, Ve
         node.ratio.denominator_bytes = None;
         node.ratio.reason = Some("shared_root".into());
         if node.name.contains(['/', '\\', ':']) {
-            node.name = "공유 폴더".into();
+            node.name = "Shared folder".into();
         }
         omitted.push("outside_parent".into());
     }
@@ -30,15 +30,18 @@ pub(super) fn shared_node(mut node: StorageNode, root: &str) -> (StorageNode, Ve
     node.issues.truncate(MAX_REASONS);
     for issue in &mut node.issues {
         issue.code = safe_code(&issue.code);
-        issue.message = "공유 범위에서 확인한 집계 사유입니다.".into();
+        issue.message = "The reason of a total that was checked in the shared folder.".into();
     }
     if node.protection.len() > MAX_REASONS {
         omitted.push("additional_protection_reasons".into());
     }
     node.protection.truncate(MAX_REASONS);
     for reason in &mut node.protection {
+        reason.text = None;
         reason.code = safe_code(&reason.code);
-        reason.detail = "보호 또는 검토 필요 상태입니다. 삭제 가능 판정이 아닙니다.".into();
+        reason.detail =
+            "The item is protected or must be checked. This does not mean that a deletion is safe."
+                .into();
         if chrono::DateTime::parse_from_rfc3339(&reason.observed_at).is_err() {
             reason.observed_at.clear();
         }
@@ -49,7 +52,8 @@ pub(super) fn shared_node(mut node: StorageNode, root: &str) -> (StorageNode, Ve
     node.classification.truncate(MAX_REASONS);
     for classification in &mut node.classification {
         classification.kind = safe_code(&classification.kind);
-        classification.evidence = "스캔 색인의 경로 이름과 프로젝트 표식에 따른 분류입니다.".into();
+        classification.evidence =
+            "The classification uses path names in the scan index and project markers.".into();
     }
     (node, omitted)
 }

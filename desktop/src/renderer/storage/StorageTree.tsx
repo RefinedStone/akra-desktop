@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { t } from "../../shared/i18n";
 import type { StorageExplorer } from "./useStorageExplorer";
 import type { StorageNode } from "./storageTypes";
-import { completenessLabels } from "./storageTypes";
+import { completenessLabels, nodeName } from "./storageTypes";
 import { formatBytes, formatRatio, ratioWidth } from "./storageNumbers";
 import { storageTreeRows, storageTreeTabStop } from "./storageNavigation";
 import { reasonGroups } from "./storageReasons";
@@ -48,7 +48,7 @@ export function StorageTree({ model, focusRequest }: { model: StorageExplorer; f
         onClick={() => focus(node.id)} onKeyDown={event => keyDown(event, node, index)}>
         <span role="gridcell" style={{ paddingInlineStart: `${(depth - 1) * 12}px` }}>
           {canExpand && <button type="button" tabIndex={-1} aria-label={`${node.name} ${model.expanded.has(node.id) ? t("common.collapse") : t("storage.expand")}`} onClick={event => { event.stopPropagation(); model.toggle(node.id); }}>{model.expanded.has(node.id) ? "▾" : "▸"}</button>}
-          <span title={node.name}>{node.name}{detailOnly ? ` · ${t("storage.selectedFile")}` : ""}</span>
+          <span title={nodeName(node)}>{nodeName(node)}{detailOnly ? ` · ${t("storage.selectedFile")}` : ""}</span>
           {node.state !== "complete" && <small className="muted">{completenessLabels[node.state]}</small>}
           {groups[0] && groups[0].kind !== "fact" && <small className={groups[0].kind === "check" ? "warning" : "muted"}>
             {groups[0].kind === "check" ? t("storage.toCheck") : t("storage.notChecked")} {groups[0].reasons.length}</small>}

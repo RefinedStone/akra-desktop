@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub mod hotspots;
 mod live;
 pub use live::*;
+mod text;
+pub use text::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +49,13 @@ impl StorageIssue {
 pub struct StorageEvidence {
     pub code: String,
     pub detail: String,
+    /// 옛 분석 결과와 글이 영어뿐인 근거에는 없다.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_text"
+    )]
+    pub text: Option<StorageEvidenceText>,
     pub observed_at: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

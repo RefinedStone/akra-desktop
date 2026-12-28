@@ -5,7 +5,9 @@ use anyhow::{Result, bail};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::storage_analysis::{HotspotThresholds, StorageNode, StorageSort};
+use crate::domain::storage_analysis::{
+    HotspotThresholds, StorageNode, StorageSharedField, StorageSort,
+};
 
 /// Created from the server's successful upstream thread binding, never deserialized from RPC.
 #[derive(Clone)]
@@ -46,6 +48,8 @@ pub struct StorageSharePreview {
     pub thread_id: String,
     pub root: StorageNode,
     pub shared_fields: Vec<String>,
+    /// `shared_fields` 와 같은 순서이다.
+    pub shared_field_codes: Vec<StorageSharedField>,
     pub expires_at_ms: i64,
 }
 

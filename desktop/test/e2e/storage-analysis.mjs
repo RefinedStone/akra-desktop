@@ -26,17 +26,17 @@ const protectionReasons = [
   ["index_conflicts","2 index paths have unresolved stages"],
   ["index_paths_unknown","Index path observation failed, exceeded a bound, or contained an unsupported path; no working tree status was inferred"],
   ["status_unknown","파일 내용의 변경 여부는 비교하지 않습니다. stat·인덱스·저장소 규칙의 관측만으로 내용 동일성이나 삭제 가능 여부를 판단하지 않습니다."],
-  ["worktree_stat_changes","추적 경로 3개: 없음 1, 크기 1, 시각 2. 파일 내용은 비교하지 않았습니다."],
+  ["worktree_stat_changes","Sent detail", { code: "stat_differs", values: ["15", "1", "2", "4", "8"] }],
   ["worktree_stat_unknown","특수 인덱스 항목 2개는 미확인입니다."],
-  ["untracked_files","저장소 ignore 규칙을 적용한 뒤 인덱스 밖 관측 파일 4개가 남았습니다."],
+  ["untracked_files","Sent detail of a newer Gateway", { code: "from_a_newer_gateway", values: ["4"] }],
   ["ignore_rules_observed","저장소 규칙으로 5개를 제외했습니다. 전역 exclude는 읽지 않았습니다."],
   ["git_operation_locked","Git 작업 잠금 경로 1개가 존재합니다."],
   ["future_protection_reason","추가로 확인한 보호 근거"],
-].map(([code, detail]) => ({ code, detail, observed_at: "2026-11-23T00:00:00Z" }));
+].map(([code, detail, text]) => ({ code, detail, text, observed_at: "2026-11-23T00:00:00Z" }));
 const snapshot = () => ({ schema_version: 1, id: "scan-1", revision: snapshotRevision, volume_id: "volume-c-stable", root_node_id: "root", state: "complete", started_at: 1, finished_at: 2, files_scanned: 3 + snapshotRevision, directories_scanned: 6, issues: [] });
 const fixtureBytes = (id, amount) => id === "tiny" ? 1n : gib * BigInt(amount) - (id === "cache" || id === "cache-direct" ? 1n : 0n);
 const node = (id, amount, parent = "root", kind = "directory") => ({ snapshot_id: "scan-1", revision: snapshotRevision, id, parent_id: parent,
-  name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "직속 파일 합계", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "target 직속 파일", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
+  name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "Files in this folder", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "Files in this folder", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
   kind, allocated_bytes: fixtureBytes(id, amount).toString(), known_allocated_bytes: fixtureBytes(id, amount).toString(), logical_bytes: fixtureBytes(id, amount).toString(),
   ratio: { numerator_bytes: fixtureBytes(id, amount).toString(), denominator_bytes: parent ? fixtureBytes(parent, ({ root: 12, target: 9, assets: 2, cache: 2 })[parent] ?? 12).toString() : null, reason: parent ? null : "root", provisional: false },
   state: "complete", issues: [], protection: id === "root" ? [{ code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: id === "target" ? [{ kind: "candidate_target", evidence: "Sibling marker Cargo.toml and directory name target; this is classification, not deletion permission" }] : [],
@@ -105,7 +105,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     }
     if (params.action === "share_preview") {
       assert.equal(input.thread_id, threadId);
-      return { result: { id: "preview-1", snapshot_id: "scan-1", revision: snapshotRevision, node_id: input.node_id, thread_id: threadId, root: node("root", 12, null), shared_fields: ["상대 이름", "할당 바이트", "논리 바이트", "집계 상태", "보호 사유"], expires_at_ms: Date.now() + 60000 } };
+      return { result: { id: "preview-1", snapshot_id: "scan-1", revision: snapshotRevision, node_id: input.node_id, thread_id: threadId, root: node("root", 12, null), shared_fields: ["Sent names", "Sent field of a newer Gateway"], shared_field_codes: ["names", "from_a_newer_gateway"], expires_at_ms: Date.now() + 60000 } };
     }
     if (params.action === "share_create") {
       assert.equal(input.preview_id, "preview-1"); grants++;
@@ -159,8 +159,8 @@ try {
   assert.equal(await protections.locator("li").count(), 12, "folding drops no reason");
   const reason = async (code) => { const row = protections.locator(`li[data-reason="${code}"]`); await row.locator("summary").click(); return row.innerText(); };
   assert.match(await reason("untracked_observed"), /무시 규칙은 적용하지 않고[\s\S]*3 observed file paths/);
-  assert.match(await reason("worktree_stat_changes"), /내용이 바뀌었다고 확정한 것은 아닙니다[\s\S]*없음 1, 크기 1/);
-  assert.match(await reason("untracked_files"), /전역의 무시 규칙/);
+  assert.match(await reason("worktree_stat_changes"), /내용이 바뀌었다고 확정한 것은 아닙니다[\s\S]*추적 경로 15개.*없음 1, 크기 2, 파일 유형·실행 권한 4, 수정·생성 시각 8/);
+  assert.match(await reason("untracked_files"), /전역의 무시 규칙[\s\S]*Sent detail of a newer Gateway/);
   assert.match(await reason("status_unknown"), /지워도 되는지 판단할 수 없습니다/);
   assert.match(await reason("future_protection_reason"), /그 밖에 확인할 점[\s\S]*추가로 확인한 보호 근거/);
   assert.match(await detail.innerText(), /Cargo 의 빌드 결과일 수 있습니다[\s\S]*지워도 되는지는 확인하지 않았습니다/, "a guessed kind keeps its limit next to it");
@@ -199,7 +199,7 @@ try {
   await view.keyboard.press("ArrowLeft");
   await view.waitForFunction(() => document.querySelector('[data-node-id="target"]') === document.activeElement);
   await panel.getByLabel("선택 폴더 트리맵 표시").check();
-  await panel.getByRole("button", { name: "target 직속 파일, 9.0 GiB, 표에서 선택", exact: true }).waitFor();
+  await panel.getByRole("button", { name: "직속 파일, 9.0 GiB, 표에서 선택", exact: true }).waitFor();
   assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /huge-cache/ }).count(), 0, "revealed file detail is not counted again in the treemap");
   await panel.locator('[data-node-id="root"]').click();
   await panel.getByLabel("선택 폴더 트리맵 표시").check();
@@ -244,7 +244,9 @@ try {
   const beforeShare = calls.filter(call => call.action === "share_preview" || call.action === "share_create").length;
   assert.equal(beforeShare, 0, "click and keyboard navigation do not share");
   await panel.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).click();
-  await panel.getByRole("region", { name: "폴더 공유 미리보기" }).waitFor();
+  const sharePreview = panel.getByRole("region", { name: "폴더 공유 미리보기" });
+  await sharePreview.waitFor();
+  assert.deepEqual(await sharePreview.locator("li").allInnerTexts(), ["선택 폴더와 하위 항목의 이름·노드 ID", "Sent field of a newer Gateway"]);
   await panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
   await view.getByText("대화를 다 읽은 뒤에 공유하세요.").waitFor();
   assert.equal(grants, 0, "a conversation that is not read yet has no draft to share into");

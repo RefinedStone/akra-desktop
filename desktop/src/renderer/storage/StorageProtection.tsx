@@ -2,7 +2,7 @@
 // 한 줄로 접고, 펼치면 하나씩 뜻과 관측한 근거를 보인다.
 import { locale, t } from "../../shared/i18n";
 import { REASONS, reasonGroups } from "./storageReasons";
-import type { StorageNode } from "./storageTypes";
+import { evidenceText, type StorageNode } from "./storageTypes";
 
 function observedAt(value: string | number): string {
   const time = new Date(value);
@@ -21,7 +21,7 @@ export function StorageProtections({ reasons }: { reasons: StorageNode["protecti
         return <li key={index} data-reason={reason.code}><details>
           <summary>{known?.title ?? t("storage.otherCheck")}{reason.code === "branch" && ` ${reason.detail}`}</summary>
           {known && <p>{known.description}</p>}
-          <p className="muted">{[reason.detail && t("storage.evidence", { detail: reason.detail }), t("storage.seenAt", { time: observedAt(reason.observed_at) })].filter(Boolean).join(" · ")}</p>
+          <p className="muted">{[reason.detail && t("storage.evidence", { detail: evidenceText(reason) }), t("storage.seenAt", { time: observedAt(reason.observed_at) })].filter(Boolean).join(" · ")}</p>
         </details></li>;
       })}</ul>
     </section>)}

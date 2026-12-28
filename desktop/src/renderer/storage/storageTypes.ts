@@ -1,4 +1,4 @@
-import { t } from "../../shared/i18n";
+import { kernelTextOf, t } from "../../shared/i18n";
 
 export const STORAGE_EXTENSION = "akra.storage-analysis";
 type ByteString = string;
@@ -10,7 +10,7 @@ export interface StorageNode {
   kind: "directory" | "file" | "direct_files" | "shared_files";
   allocated_bytes: ByteString | null; known_allocated_bytes: ByteString; logical_bytes: ByteString;
   ratio: StorageRatio; state: "complete" | "partial" | "pending"; issues: StorageIssue[];
-  protection: { code: string; detail: string; observed_at: string | number }[];
+  protection: { code: string; detail: string; text?: { code: string; values: string[] }; observed_at: string | number }[];
   classification: { kind: string; evidence: string }[];
   allocation_owner_id?: string | null;
 }
@@ -30,7 +30,7 @@ export interface ExtensionJob {
 }
 export interface SharePreview {
   id: string; snapshot_id: string; revision: number; node_id: string; thread_id: string;
-  root: StorageNode; shared_fields: string[]; expires_at_ms: number;
+  root: StorageNode; shared_fields: string[]; shared_field_codes?: string[]; expires_at_ms: number;
 }
 export interface StorageGrant {
   id: string; host_id: string; thread_id: string; snapshot_id: string; revision: number; root_node_id: string;
@@ -38,6 +38,19 @@ export interface StorageGrant {
 }
 export interface StorageEvidence {
   snapshot_id: string; revision: number; node_id: string; ancestors: StorageNode[]; node: StorageNode;
+}
+/** 합계 항목은 파일이 아니다. 그 이름은 종류로 정한다. 다른 이름은 디스크의 이름이다. */
+export function nodeName({ kind, name }: Pick<StorageNode, "kind" | "name">): string {
+  return kind === "direct_files" ? t("storage.directFiles") : kind === "shared_files" ? t("storage.sharedFiles") : name;
+}
+/** 옛 Gateway 와 모르는 code 는 받은 글을 보인다. */
+export function evidenceText({ detail, text }: Pick<StorageNode["protection"][number], "detail" | "text">): string {
+  if (!text) return detail;
+  const [a = "", b = "", c = "", d = "", e = ""] = text.values;
+  return kernelTextOf(`storageEvidence.${text.code}` as "storageEvidence.git_locks", detail, { a, b, c, d, e });
+}
+export function sharedFieldText(sent: string, code: string | undefined): string {
+  return kernelTextOf(`storageShared.${code}` as "storageShared.names", sent);
 }
 export const jobLabels: Record<ExtensionJob["state"], string> = {
   queued: t("storage.queued"), running: t("storage.analyzing"), cancelling: t("storage.cancelling"), completed: t("storage.analyzed"),
