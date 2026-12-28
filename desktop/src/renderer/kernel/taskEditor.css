@@ -32,6 +32,7 @@
 .task-editor-fields { display: grid; justify-items: start; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
 .task-editor-fields > label { color: var(--text-3); font-size: var(--text-s); }
 .task-editor-fields > input, .task-editor-fields > textarea { box-sizing: border-box; width: 100%; margin-bottom: var(--space-2); }
+.task-editor-fields > p { margin-bottom: var(--space-2); font-size: var(--text-s); }
 .task-editor-fields > textarea { field-sizing: content; min-height: 88px; max-height: 280px; resize: vertical; }
 #task-editor-task-title { font-size: var(--text-l); font-weight: 600; }
 .task-editor-note { padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); background: var(--warn-bg); color: var(--warn); }

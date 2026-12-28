@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
-import { criterionOutcome, taskRows } from "./taskList";
+import { criterionOutcome, taskRows, taskStatusChoices, taskStatusNote } from "./taskList";
 
 const task = (task_id: string, title: string, status: PlanningTaskStatus | undefined, minute = 0): PlanningTaskDetails =>
   ({ task_id, acceptance_revision: 1, updated_at: `2026-12-24T00:${String(minute).padStart(2, "0")}:00Z`, fields: { title, status } });
@@ -11,6 +11,16 @@ const ids = (rows: PlanningTaskDetails[]) => rows.map((row) => row.task_id);
 it("사용자의 답이 필요한 작업이 먼저이고, 같은 상태에서는 새것이 먼저이다", () => {
   expect(ids(taskRows(tasks, "", false))).toEqual(["t-4", "t-3", "t-1"]);
   expect(ids(taskRows(tasks, " ", true))).toEqual(["t-2", "t-5"]);
+});
+
+it("끝난 작업과 진행 중인 작업의 상태는 고를 수 없고, 막힌 작업과 제안은 실행 대기로 바꿀 수 있다", () => {
+  expect(taskStatusChoices(null)).toEqual(["awaiting_user", "ready"]);
+  for (const fixed of ["done", "cancelled", "in_progress"] as const) expect(taskStatusChoices(fixed)).toEqual([fixed]);
+  for (const held of ["proposed", "blocked"] as const) expect(taskStatusChoices(held)).toEqual([held, "awaiting_user", "ready", "done", "cancelled"]);
+  expect(taskStatusNote("done", "ready")).toContain("다시 열 수 없습니다");
+  expect(taskStatusNote("done", "done")).toContain("바꿀 수 없습니다");
+  expect(taskStatusNote("awaiting_user", null)).not.toContain("이슈 패널");
+  expect(taskStatusNote("awaiting_user", "awaiting_user")).toContain("이슈 패널");
 });
 
 it("찾기는 끝난 작업까지 제목과 작업 ID 로 찾는다", () => {

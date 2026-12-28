@@ -104,7 +104,7 @@ export class TaskAuthoringController {
     if (taskId && planningRevision === null) return Promise.resolve({ kind: "rejected", message: "최신 작업을 다시 읽으세요." });
     const command = taskId
       ? { type: "update_task" as const, task_id: taskId, task: structuredClone(fields), expected_planning_revision: planningRevision! }
-      : { type: "create_task" as const, task: { ...structuredClone(fields), status: "awaiting_user" as const } };
+      : { type: "create_task" as const, task: { ...structuredClone(fields), status: fields.status ?? "awaiting_user" as const } };
     const commandJson = JSON.stringify(command);
     const prior = this.attempts.get(workspace);
     // 확정 거절은 바뀐 것이 없다. 거절한 이유가 풀렸을 수 있으므로 같은 내용도 새 요청으로 보낸다.

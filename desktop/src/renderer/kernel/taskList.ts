@@ -4,12 +4,29 @@ import { relativeTime } from "../git/gitGraph";
 
 /** 목록의 순서이기도 하다. 사용자의 답이 필요한 작업이 먼저이다. */
 export const TASK_STATUS_LABEL: Record<PlanningTaskStatus, string> = {
-  awaiting_user: "답 필요", proposed: "제안", blocked: "막힘", in_progress: "진행 중", ready: "대기", done: "완료", cancelled: "취소",
+  awaiting_user: "답 필요", proposed: "제안", blocked: "막힘", in_progress: "진행 중", ready: "실행 대기", done: "완료", cancelled: "취소",
 };
 const ORDER = Object.keys(TASK_STATUS_LABEL);
 
 export const taskStatus = (task: PlanningTaskDetails): PlanningTaskStatus => task.fields.status ?? "awaiting_user";
 export const isClosedTask = (task: PlanningTaskDetails): boolean => taskStatus(task) === "done" || taskStatus(task) === "cancelled";
+
+/** 사람이 고를 수 있는 상태이다. `saved` 는 저장된 상태이고, 새 작업이면 `null` 이다. 끝난 작업의 상태는 커널도 바꾸지 않는다. */
+export function taskStatusChoices(saved: PlanningTaskStatus | null): PlanningTaskStatus[] {
+  if (saved === null) return ["awaiting_user", "ready"];
+  if (saved === "done" || saved === "cancelled" || saved === "in_progress") return [saved];
+  const open: PlanningTaskStatus[] = ["awaiting_user", "ready", "done", "cancelled"];
+  return open.includes(saved) ? open : [saved, ...open];
+}
+
+/** 고른 상태로 저장하면 무엇이 되는지 말한다. */
+export function taskStatusNote(status: PlanningTaskStatus, saved: PlanningTaskStatus | null): string {
+  if (status === "in_progress") return "";
+  if (status === "ready") return "병렬 실행이나 자동 후속이 켜져 있으면 곧 시작합니다. 꺼져 있으면 켤 때까지 기다립니다.";
+  if (status !== "done" && status !== "cancelled") return "실행하지 않습니다. 실행하려면 \"실행 대기\"로 바꾸세요."
+    + (saved === "awaiting_user" ? " 에이전트가 물은 것이면 이슈 패널에서 답하세요." : "");
+  return status === saved ? "끝난 작업의 상태는 바꿀 수 없습니다. 더 할 일은 새 작업으로 만드세요." : "저장하면 끝난 작업이 되고 다시 열 수 없습니다.";
+}
 
 /** 읽을 수 없는 시각은 받은 글 그대로 보인다. */
 export function agoLabel(at: string): string {

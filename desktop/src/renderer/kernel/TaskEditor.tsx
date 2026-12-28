@@ -9,8 +9,9 @@ import { folderName } from "../sidebar/threadStatus";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
-import { agoLabel, isClosedTask, TASK_STATUS_LABEL, taskRows, taskStatus } from "./taskList";
+import { agoLabel, isClosedTask, TASK_STATUS_LABEL, taskRows, taskStatus, taskStatusChoices, taskStatusNote } from "./taskList";
 import type { TaskFields } from "./protocol";
+import type { PlanningTaskStatus } from "../../shared/kernel-protocol/generated";
 import "./taskEditor.css";
 
 export interface TaskDraftSource {
@@ -54,7 +55,9 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   const [notice, setNotice] = useState<string | null>(null);
   const [uncertain, setUncertain] = useState(() => controller.pending(workspace)?.kind === "uncertain");
   const selected = snapshot?.tasks.find((task) => task.task_id === chosen);
-  const locked = fields.status === "in_progress";
+  const savedStatus = selected ? taskStatus(selected) : null;
+  const status = fields.status ?? "awaiting_user";
+  const locked = savedStatus === "in_progress";
   const blocked = busy || reading || uncertain;
   const disabled = blocked || locked || (!!chosen && !selected);
   const dirty = JSON.stringify(fields) !== saved;
@@ -173,7 +176,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   }
 
   const close = async () => { if (await mayDiscard()) dialog.current?.close(); };
-  const status = uncertain ? "이전 저장 요청의 결과를 확인해야 합니다. 같은 요청을 다시 보내지 않고 결과만 읽습니다."
+  const progress = uncertain ? "이전 저장 요청의 결과를 확인해야 합니다. 같은 요청을 다시 보내지 않고 결과만 읽습니다."
     : dirty ? validation ?? "저장하지 않은 내용이 있습니다." : notice;
 
   return (
@@ -209,6 +212,12 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
                   </details>}
                   {locked && <p className="task-editor-note" role="status">진행 중인 작업입니다. 실행이 끝난 뒤에 고칠 수 있습니다.</p>}
                   <fieldset disabled={disabled} className="task-editor-fields">
+                    <label htmlFor="task-editor-state">상태</label>
+                    <select id="task-editor-state" value={status} aria-describedby="task-editor-state-note" disabled={taskStatusChoices(savedStatus).length === 1}
+                      onChange={(event) => setFields({ ...fields, status: event.target.value as PlanningTaskStatus })}>
+                      {taskStatusChoices(savedStatus).map((choice) => <option key={choice} value={choice}>{TASK_STATUS_LABEL[choice]}</option>)}
+                    </select>
+                    <p id="task-editor-state-note" className="muted" data-testid="task-editor-state-note">{taskStatusNote(status, savedStatus)}</p>
                     <label htmlFor="task-editor-task-title">작업 제목</label>
                     <input id="task-editor-task-title" value={fields.title} required data-agent-field="title"
                       onChange={(event) => setFields({ ...fields, title: event.target.value })} />
@@ -225,13 +234,13 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
                     <p>작업 ID <code>{chosen}</code></p>
                     <p>완료 기준 버전 {selected?.acceptance_revision ?? "확인 못 함"}</p>
                     <p>저장소 {workspace}</p>
-                  </details> : <p className="muted">저장하면 "답 필요" 상태가 됩니다. 실행은 따로 정합니다.</p>}
+                  </details> : null}
                 </form>}
           </div>
-          {(!showsResult || error || status) && <footer className="task-editor-actions">
+          {(!showsResult || error || progress) && <footer className="task-editor-actions">
             <div className="task-editor-status">
               {error && <p role="alert" className="error" data-testid="task-editor-error">{error}</p>}
-              <p role="status" className="muted" data-testid="task-editor-notice">{status}</p>
+              <p role="status" className="muted" data-testid="task-editor-notice">{progress}</p>
               <AgentArmedMark name="task-editor/save" />
             </div>
             {!showsResult && <button type="button" className="button" disabled={busy || reading} onClick={() => void refresh()}>{reading ? "읽는 중…" : "새로 고침"}</button>}

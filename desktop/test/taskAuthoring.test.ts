@@ -32,10 +32,11 @@ describe("task authoring", () => {
     expect(h.sent).toHaveLength(1);
   });
 
-  it("coalesces duplicate confirmation, keeps source fields, and saves new tasks without starting work", async () => {
+  it("coalesces duplicate confirmation, keeps source fields, and holds a new task whose state nobody chose", async () => {
     const h = harness();
-    const first = h.controller.save("/a", null, fields, 7);
-    const duplicate = h.controller.save("/a", null, fields, 7);
+    const { status: _chosen, ...unchosen } = fields;
+    const first = h.controller.save("/a", null, unchosen, 7);
+    const duplicate = h.controller.save("/a", null, unchosen, 7);
     expect(h.sent).toHaveLength(1);
     const request = h.sent[0]?.params as unknown as CommandRequest;
     expect(request.idempotency_key).toBeTruthy();
@@ -43,6 +44,10 @@ describe("task authoring", () => {
     h.answer(0, { processed: true, result: { type: "task_created", task_id: "original-task", planning_revision: 8 } });
     expect(await first).toEqual({ kind: "saved", taskId: "original-task", planningRevision: 8 });
     expect(await duplicate).toEqual(await first);
+    const chosen = h.controller.save("/a", null, fields, 8);
+    expect((h.sent[1]?.params as unknown as CommandRequest).command).toMatchObject({ type: "create_task", task: { status: "ready" } });
+    h.answer(1, { processed: true, result: { type: "task_created", task_id: "chosen-task", planning_revision: 9 } });
+    expect(await chosen).toMatchObject({ kind: "saved", taskId: "chosen-task" });
   });
 
   it("preserves untouched fields and uses the exact read revision for operator updates", async () => {
