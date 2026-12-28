@@ -174,6 +174,20 @@ export interface SkillApproval {
 export type SkillActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
 export type SkillPreviewResult = { ok: true; preview: SkillPreview } | { ok: false; message: string };
 
+/** 스킬이 시키는 일이다. `text` 는 `SKILL.md` 에서 머리를 뺀 본문이다. */
+export type SkillReadResult = { ok: true; text: string; files: string[]; /** 파일이 많아 목록을 줄였다. */ more: boolean } | { ok: false; message: string };
+
+/**
+ * 저장소에서 찾은 설치이다. `same` 은 파일이 모두 같다. `name` 은 폴더의 이름만 같다: 사람이 확인해야 한다.
+ */
+export interface SkillMatch {
+  /** `SkillRow.key` 이다. */
+  key: string;
+  subPath: string;
+  match: "same" | "name";
+}
+export type SkillFindResult = { ok: true; repository: string; branch: string; matches: SkillMatch[]; /** 이 PC 의 설치와 맞지 않는 스킬의 수이다. */ others: number } | { ok: false; message: string };
+
 /** 설치된 스킬의 출처와 업데이트이다 (#2383). 파일 쓰기는 main 만 한다. */
 export interface SkillsBridge {
   list(request: SkillListRequest): Promise<SkillRow[]>;
@@ -181,6 +195,13 @@ export interface SkillsBridge {
   link(identity: SkillIdentity, source: SkillSourceInput): Promise<SkillActionResult>;
   /** 지금 확인한다. 실패하면 마지막 성공 결과를 남긴다. */
   check(identity: SkillIdentity): Promise<SkillActionResult>;
+  /** 여러 스킬을 차례로 연결하거나 확인한다. 같은 저장소는 한 번만 묻는다. 결과는 준 순서이다. */
+  linkAll(links: { identity: SkillIdentity; source: SkillSourceInput }[]): Promise<SkillActionResult[]>;
+  checkAll(identities: SkillIdentity[]): Promise<SkillActionResult[]>;
+  /** 마지막 목록에 있는 스킬의 글을 읽는다. */
+  read(identity: SkillIdentity): Promise<SkillReadResult>;
+  /** 공개 저장소 하나에서, 출처를 모르는 설치와 맞는 스킬을 찾는다. 파일을 받지도 쓰지도 않는다. */
+  find(repository: string): Promise<SkillFindResult>;
   preview(identity: SkillIdentity): Promise<SkillPreviewResult>;
   /** main 이 사용자에게 확인한 뒤에 승인한 묶음으로 바꾼다. 이전 파일과 장부는 스냅샷으로 남는다. */
   apply(identity: SkillIdentity, approval: SkillApproval): Promise<SkillActionResult>;

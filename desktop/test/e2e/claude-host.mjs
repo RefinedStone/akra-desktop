@@ -68,6 +68,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     return graph.gitGraph(params);
   },
   appServer(method, params, _id, host) {
+    if (method === "skills/list") return { result: { data: [{ cwd: params.cwds?.[0] ?? "", errors: [], skills: [{ name: "fixture-review", description: "Reviews.", path: join(userData, "none", "fixture-review", "SKILL.md"), scope: "user", enabled: true, pluginId: null }] }] } };
     // 두 앱이 따로 답한다. Codex 가 답하지 않아도 Claude 에서 찾은 것은 보인다.
     if (method === "thread/search" && host !== HOST) return codexSearchFails ? { error: { code: -32600, message: "closed" } }
       : { replyAfter: codexSearchHeld, result: { data: [{ thread: { ...recordedStart.thread, preview: "Run node", recencyAt: codexSearchHeld ? 9_999_999_999 : 1 }, snippet: "Codex changed a.txt" }], nextCursor: null, backwardsCursor: null } };
@@ -824,6 +825,9 @@ try {
   await clickTool(page, "skills-toggle");
   const skillProblem = await askedLast("skills/list");
   check(`the skills panel uses the folder of Claude ${skillProblem}`, !skillProblem);
+  await page.locator('[data-testid="skill-row"][data-skill$=":fixture-review"]').waitFor({ timeout: 10_000 });
+  check("a conversation of Claude offers no skill to insert, and says why", (await page.getByTestId("skills-panel").getByTestId("skill-use").count()) === 0
+    && (await page.getByTestId("skills-blocked").innerText()).includes("확인하지 못해서"));
   // 목록에 이미 있는 대화에 요약이 나중에 생긴다. 실제 요약은 가운데 값이 141자이다.
   terminalThreads[2] = { ...terminalThreads[2], updatedAt: terminalThreads[2].updatedAt + 1, akraRecap: `두 파일을 고쳤고 시험이 남았습니다. ${"다음에는 남은 시험을 돌리고 결과를 정리합니다. ".repeat(5)}` };
   await section.getByTestId("remote-reload").click();

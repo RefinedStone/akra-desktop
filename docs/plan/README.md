@@ -82,4 +82,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 60 | [60. 다국어 지원: 한국어와 영어로 쓰는 Akra](60-localization.md) | 구현 중 | 2026-12-28 |
 | 61 | [61. Akra 패널에서 사람을 기다리는 것부터 보이기](61-akra-panel.md) | 완료 | 2026-12-28 |
 | 62 | [62. 커밋 그래프에서 내 브랜치의 자리부터 보이기](62-git-graph-branch-first.md) | 완료 | 2026-12-28 |
-| 63 | [63. 스킬 패널에서 찾고, 읽고, 대화에 넣기](63-skills-panel.md) | 제안 | 2026-12-28 |
+| 63 | [63. 스킬 패널에서 찾고, 읽고, 대화에 넣기](63-skills-panel.md) | 완료 | 2026-12-28 |

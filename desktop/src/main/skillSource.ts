@@ -135,8 +135,55 @@ interface TreeEntry {
   size?: unknown;
 }
 
-function gitBlobSha(bytes: Buffer): string {
+export function gitBlobSha(bytes: Buffer): string {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+async function commitTree(fetcher: SkillFetch, repository: string, commit: string): Promise<TreeEntry[]> {
+  const tree = (await requestJson(fetcher, `${API}/repos/${repository}/git/trees/${commit}?recursive=1`)) as { tree?: unknown; truncated?: unknown };
+  // shortcut: 잘린 트리는 읽지 않는다. 파일이 아주 많은 저장소가 필요해지면 하위 트리를 따로 읽는다.
+  if (tree.truncated === true || !Array.isArray(tree.tree)) throw new SkillSourceError("invalid", t("main.repositoryTooLarge"));
+  return tree.tree as TreeEntry[];
+}
+
+const isFinderFile = (path: string) => path === ".DS_Store" || path.endsWith("/.DS_Store");
+
+/** 저장소 안의 스킬 폴더이다. */
+export interface RepositorySkill {
+  subPath: string;
+  /** 파일의 경로와 git blob 해시이다. */
+  files: Map<string, string>;
+}
+
+/** 저장소의 기본 브랜치에 있는 스킬 폴더를 모두 찾는다. 파일은 받지 않는다. 링크나 서브모듈이 있는 폴더는 연결할 수 없으므로 뺀다. */
+export async function repositorySkills(fetcher: SkillFetch, rawRepository: unknown): Promise<{ repository: string; branch: string; skills: RepositorySkill[] }> {
+  const { repository } = normalizeSource({ repository: rawRepository, subPath: "", policy: { kind: "release" } });
+  const about = (await requestJson(fetcher, `${API}/repos/${repository}`)) as { default_branch?: unknown };
+  const source = normalizeSource({ repository, subPath: "", policy: { kind: "branch", branch: about.default_branch } });
+  const { ref, commit } = await resolveCommit(fetcher, source);
+  const entries = (await commitTree(fetcher, repository, commit)).flatMap((entry) => typeof entry.path === "string" && entry.type !== "tree" && !isFinderFile(entry.path) ? [{ ...entry, path: entry.path }] : []);
+  const skills: RepositorySkill[] = [];
+  for (const { path } of entries) {
+    if (path !== "SKILL.md" && !path.endsWith("/SKILL.md")) continue;
+    const prefix = path.slice(0, -"SKILL.md".length);
+    const own = entries.filter((entry) => entry.path.startsWith(prefix));
+    if (own.some((entry) => typeof entry.sha !== "string" || (entry.mode !== "100644" && entry.mode !== "100755"))) continue;
+    skills.push({ subPath: prefix.slice(0, -1), files: new Map(own.map((entry) => [entry.path.slice(prefix.length), String(entry.sha)])) });
+  }
+  return { repository, branch: ref, skills };
+}
+
+/** 같은 주소를 한 번만 받는다. 여러 스킬을 한꺼번에 다루는 동안에만 쓴다: 다음 확인은 새로 받는다. */
+export function sharedFetch(fetcher: SkillFetch): SkillFetch {
+  const seen = new Map<string, ReturnType<SkillFetch>>();
+  return (url, init) => {
+    const known = seen.get(url) ?? fetcher(url, init).then((response) => {
+      let body: Promise<ArrayBuffer> | undefined;
+      return { status: response.status, headers: response.headers, arrayBuffer: () => (body ??= response.arrayBuffer()) };
+    });
+    seen.set(url, known);
+    return known;
+  };
 }
 
 /**
@@ -145,15 +192,13 @@ function gitBlobSha(bytes: Buffer): string {
  */
 export async function fetchBundle(fetcher: SkillFetch, repository: string, subPath: string, commit: string): Promise<SkillFile[]> {
   if (!COMMIT.test(commit)) throw new SkillSourceError("invalid", t("main.commitInvalid"));
-  const tree = (await requestJson(fetcher, `${API}/repos/${repository}/git/trees/${commit}?recursive=1`)) as { tree?: unknown; truncated?: unknown };
-  // shortcut: 잘린 트리는 읽지 않는다. 파일이 아주 많은 저장소가 필요해지면 하위 트리를 따로 읽는다.
-  if (tree.truncated === true || !Array.isArray(tree.tree)) throw new SkillSourceError("invalid", t("main.repositoryTooLarge"));
+  const entries = await commitTree(fetcher, repository, commit);
   const prefix = subPath === "" ? "" : `${subPath}/`;
   const wanted: { path: string; sha: string; size: number; executable: boolean }[] = [];
-  for (const entry of tree.tree as TreeEntry[]) {
+  for (const entry of entries) {
     if (typeof entry.path !== "string" || !entry.path.startsWith(prefix) || entry.type === "tree") continue;
     const path = entry.path.slice(prefix.length);
-    if (path === ".DS_Store" || path.endsWith("/.DS_Store")) continue;
+    if (isFinderFile(path)) continue;
     if (entry.type !== "blob" || (entry.mode !== "100644" && entry.mode !== "100755")) {
       throw new SkillSourceError("invalid", t("main.sourceLink", { path }));
     }

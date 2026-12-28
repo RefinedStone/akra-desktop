@@ -1876,7 +1876,7 @@ export function App() {
               {selectedRegistered && <ExtensionPanel key={`${selectedRegistered.id}:${selectedExtensions.kernel}:${endpoint}`} id={selectedRegistered.id}
                 call={registeredCall} epoch={selectedExtensions.epoch} scopeKey={`${endpoint}:${selectedExtensions.kernel}:${selectedExtension?.scope === "local_user" ? localExtensions.generation : "repository"}`}
                 workspace={extensionWorkspace} threadId={view === "thread" ? openThreadId : null} enabled={!selectedExtension || selectedExtensions.enabledIds.includes(selectedExtension.id)}
-                skills={{ cwd: shownFolder, connected, skills: window.akra.skills, listCodexSkills, onSkillsChanged }} />}
+                skills={{ cwd: shownFolder, connected, conversation: view === "home" || (view === "thread" && openThreadId !== null) ? "codex" : showsClaude({ view, remoteHost }) ? "claude" : "none", skills: window.akra.skills, listCodexSkills, onSkillsChanged }} />}
               {panel === "graph" && (
                 <Slot name="git-graph"><GitGraphPanel
                   request={gatewayRequest}

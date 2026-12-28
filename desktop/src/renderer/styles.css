@@ -2179,57 +2179,218 @@
   stroke-dasharray: 2 2;
 }
 
-/* 설치된 스킬 패널 (#2383) */
-/* 경로의 끝(런타임 폴더와 스킬 이름)이 행을 구분한다. 자르지 않고 줄을 바꾼다. */
-.skill-path {
+/* 설치된 스킬 패널 (#2383, plan 63) */
+.skills-panel {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+}
+
+.skills-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: var(--space-3);
+  overflow-y: auto;
+}
+
+.skills-list > * {
+  flex: none;
+}
+
+.skills-list h3 {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-3);
+  font-size: var(--text-s);
+}
+
+.skills-list section > ul,
+.skill-installs,
+.skill-repository > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skills-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.skills-tools + .skills-tools {
+  padding-top: 0;
+}
+
+.skills-tools > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.work-panel .skills-tools .segmented button,
+.work-panel .skills-page .segmented button {
+  padding: var(--space-half) var(--space-2);
+  border: 0;
+  background: none;
+}
+
+.work-panel .skills-tools .segmented button.selected,
+.work-panel .skills-page .segmented button.selected {
+  background: var(--bg-segment);
+}
+
+.skills-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+}
+
+.skills-line:hover {
+  background: var(--bg-hover);
+}
+
+.skills-line[data-off="true"] {
+  opacity: 0.6;
+}
+
+.work-panel .skills-line > .skills-open {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.skills-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-half);
+}
+
+/* 좁으면 도구의 이름이 먼저 줄어든다. 스킬의 이름과 업데이트 표시는 남는다. */
+.skills-name > strong,
+.skills-name > .work-changed {
+  flex: none;
+  max-width: 70%;
+}
+
+.skills-name > span {
+  min-width: 0;
+  font-size: var(--text-s);
+}
+
+.skills-name,
+.skills-name > *,
+.skills-about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skills-about {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+
+.skills-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-1-half) var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--bg-sunken);
+  font-size: var(--text-s);
+}
+
+.skills-notice[data-kind="update"] {
+  background: var(--warn-bg);
+}
+
+.skills-notice > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 스킬 하나의 쪽이다. 목록을 덮는다. 목록은 뒤에 그대로 있다: 스크롤과 찾기가 남는다. */
+.skills-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.skills-page:focus {
+  outline: none;
+}
+
+.skills-page p {
+  margin: 0;
+}
+
+.skill-installs {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  font-size: var(--text-s);
+}
+
+.skill-installs > li {
+  min-width: 0;
+}
+
+.skill-installs .git-buttons {
+  margin-top: var(--space-1-half);
+}
+
+.skill-path,
+.skill-files {
   font-family: var(--font-mono);
   font-size: var(--text-s);
   word-break: break-all;
   user-select: text;
 }
 
-.skill-search {
-  width: 100%;
-}
-
-.skill-row .skill-link {
-  margin-left: auto;
-}
-
-.skill-actions .skill-link {
-  margin-left: 0;
-}
-
-/* 닫힌 설명은 두 줄이다. 누르면 전체 설명과 경로가 보인다. */
-.skill-about > summary {
-  margin-top: var(--space-half);
-  color: var(--text-2);
-  font-size: var(--text-s);
-  list-style: none;
-  cursor: pointer;
-}
-
-.skill-about:not([open]) > summary {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.skill-row > .work-actions {
-  margin: var(--space-1-half) 0 0;
-}
-
-.skill-actions {
-  margin-left: 0;
-}
-
 .skill-form,
 .skill-preview {
+  display: grid;
+  gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.skill-form > *,
+.skill-preview > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.skill-repository {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
+}
+
+.skill-repository > label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.skill-repository > ul {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .skill-file summary {
