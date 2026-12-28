@@ -19,3 +19,14 @@ macro_rules! kernel_texts {
     };
 }
 pub(crate) use kernel_texts;
+
+/// 영어의 `{}` 자리를 값으로 채운다.
+pub(crate) fn filled<'a>(english: &str, values: impl Iterator<Item = &'a str>) -> String {
+    let mut parts = english.split("{}");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for (value, part) in values.zip(parts) {
+        text.push_str(value);
+        text.push_str(part);
+    }
+    text
+}

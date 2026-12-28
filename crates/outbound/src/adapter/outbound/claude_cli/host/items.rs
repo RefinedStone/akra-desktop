@@ -301,7 +301,7 @@ fn result_text(content: &Value) -> String {
         other => other.as_str().unwrap_or_default().to_string(),
     };
     match text.char_indices().nth(MAX_OUTPUT_CHARS) {
-        Some((end, _)) => format!("{}\n… (Akra 가 뒤를 줄였습니다)", &text[..end]),
+        Some((end, _)) => format!("{}\n… (Akra: truncated)", &text[..end]),
         None => text,
     }
 }

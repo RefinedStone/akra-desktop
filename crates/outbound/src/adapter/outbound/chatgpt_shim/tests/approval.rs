@@ -142,8 +142,18 @@ async fn an_allowed_card_is_clicked_once_and_other_answers_are_dropped() {
     assert_eq!(params["turnId"], json!(turn_id));
     assert_eq!(params["serverName"], json!("Akra Tunnel"));
     let message = params["message"].as_str().unwrap();
-    assert!(message.contains("ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다."));
-    assert!(message.contains("ls -la") && message.contains("Akra 의 sandbox 와 승인 밖에서"));
+    assert!(message.contains("with the app Akra Tunnel, asks to call Run command."));
+    let card = &params["akraMessage"];
+    assert_eq!(
+        card["lead"],
+        json!({"code": "call_tool", "values": ["Akra Tunnel", "Run command"]})
+    );
+    assert!(card["details"].as_str().unwrap().contains("ls -la"));
+    assert_eq!(card["note"], json!({"code": "card_answer"}));
+    assert!(
+        message.contains("ls -la")
+            && message.contains("outside the sandbox and the approvals of Akra")
+    );
     assert!(!shown.to_string().contains("acceptForSession"));
 
     // A connection that subscribes while the card waits gets the same request.

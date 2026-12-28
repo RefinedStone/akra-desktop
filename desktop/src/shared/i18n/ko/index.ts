@@ -8,6 +8,7 @@ import { design } from "./design";
 import { extensions } from "./extensions";
 import { git } from "./git";
 import { goalText } from "./goalText";
+import { hostText } from "./hostText";
 import { kernel } from "./kernel";
 import { kernelText } from "./kernelText";
 import { main } from "./main";
@@ -23,4 +24,4 @@ import { vaultRestore } from "./vaultRestore";
 import { views } from "./views";
 import { work } from "./work";
 
-export const ko = { ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };
+export const ko = { ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...hostText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };

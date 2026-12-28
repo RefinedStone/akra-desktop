@@ -94,8 +94,8 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     ]);
     if (known && method === "thread/read") return { result: { thread: { ...known, sessionId: session, akraRecorded: recorded, akraOpenPid: openPid, akraPullRequests: pullRequests, status: { type: readStatus, activeFlags: [] } } } };
     if (method === "thread/read" && host === HOST && params.threadId === thread?.id) return { result: { thread: { ...thread, sessionId: session, akraRecorded: false, status: { type: "systemError" } } } };
-    if (method === "model/list") return { result: { data: [["terminal", "claude-opus-5-6 · 터미널 설정"], ["sonnet", "Sonnet"]].map(([model, displayName], index) => ({
-      id: model, model, displayName, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
+    if (method === "model/list") return { result: { data: [["terminal", "Sent name", { code: "terminal_model", values: ["claude-opus-5-6"] }], ["sonnet", "Sonnet", null]].map(([model, displayName, hostText], index) => ({
+      id: model, model, displayName, hostText, description: "", hidden: false, isDefault: index === 0, defaultReasoningEffort: index ? "medium" : "xhigh",
       supportedReasoningEfforts: ["medium", "xhigh"].map((effort) => ({ reasoningEffort: effort, description: effort })),
     })), nextCursor: null } };
     if (method === "thread/start") {
@@ -1010,10 +1010,11 @@ try {
   await input.fill("words that never ran");
   await input.press("Enter");
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "", null, { timeout: 10_000 });
-  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: `turn-${turnInputs.length}`, status: "failed", error: { message: "sandbox 를 켤 수 없습니다.", codexErrorInfo: "sandboxError" },
+  gateway.sendAppServerNotification("turn/completed", { threadId: thread.id, turn: { id: `turn-${turnInputs.length}`, status: "failed", error: { message: "Sent error", codexErrorInfo: "sandboxError", hostText: { code: "no_sandbox" } },
     items: [{ type: "userMessage", id: "u-sandbox", content: turnInputs.at(-1) }] } }, HOST);
   const ending = page.getByTestId("turn-ending");
   await ending.waitFor({ timeout: 10_000 });
+  check("the error of the host is in the language of the screen", (await ending.innerText()).includes("이 컴퓨터의 Claude Code 가 sandbox 를 켤 수 없어서"));
   if (process.env.SHOT) await shoot("-no-sandbox");
   check("a turn that cannot run here offers only the terminal", (await ending.getByRole("button").allInnerTexts()).join() === "터미널에서 이어 가기");
   const typedBeforeMove = await typedCount();

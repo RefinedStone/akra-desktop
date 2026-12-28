@@ -1,4 +1,5 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
+import { hostText } from "../session/hostText";
 import { shownUserText } from "../../shared/agentAnswer";
 import { HEARTBEAT_LABEL, pastedTexts, requestFiles } from "../../shared/appRequest";
 import { t } from "../../shared/i18n";
@@ -503,7 +504,9 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
   }
   if (item.type === "mcpToolCall") {
     // Keep recorded arguments out of the output. The request card reveals them separately.
-    const notice = (item as { akraNotice?: unknown }).akraNotice;
+    const { akraNotice, akraNoticeText } = item as { akraNotice?: unknown; akraNoticeText?: unknown };
+    const parts = Array.isArray(akraNoticeText) ? akraNoticeText.map((own) => hostText("", own)) : [];
+    const notice = parts.length > 0 && parts.every(Boolean) ? parts.join(" ") : akraNotice;
     if (isUnverifiedChatgptTool(item)) {
       const base = typeof notice === "string" && notice.trim()
         ? notice : t("conversation.chatgptToolRequest");

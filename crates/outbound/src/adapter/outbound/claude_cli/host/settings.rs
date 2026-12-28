@@ -1,5 +1,6 @@
 //! 턴의 모델과 추론 수준이다. 대화에서 고른 값이 없으면 사용자가 터미널의 `claude` 에 저장한 값을 따른다.
 //! 이 host 의 턴은 `--restricted` 라서 사용자의 설정 파일을 읽지 않는다. 그래서 그 값만 골라 넘긴다.
+use crate::domain::host_text::HostText;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -125,12 +126,11 @@ impl TerminalSettings {
 
     /// v2 `ModelListResponse` 이다.
     pub(super) fn model_list(&self) -> Value {
-        let name = self.model.as_deref().unwrap_or("기본 모델");
-        let own = (
-            TERMINAL,
-            format!("{name} · 터미널 설정"),
-            self.listed_effort(),
-        );
+        let text = match self.model.as_deref() {
+            Some(name) => HostText::TerminalModel.with(&[name]),
+            None => HostText::DefaultTerminalModel.with(&[]),
+        };
+        let own = (TERMINAL, text.english(), self.listed_effort());
         let fixed = MODELS.map(|(id, name)| {
             let effort = self.effort(id).unwrap_or(DEFAULT_EFFORT);
             (id, name.to_string(), effort)
@@ -141,6 +141,7 @@ impl TerminalSettings {
                 json!({
                     "id": id, "model": id, "displayName": name, "description": "",
                     "hidden": false, "isDefault": id == TERMINAL,
+                    "hostText": (id == TERMINAL).then_some(&text),
                     "defaultReasoningEffort": effort,
                     "supportedReasoningEfforts": EFFORTS.map(|effort| json!({
                         "reasoningEffort": effort, "description": effort,

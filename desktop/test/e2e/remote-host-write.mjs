@@ -22,7 +22,7 @@ const THREAD_ID = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 // shim 이 보내는 모양이다 (crates/outbound/src/adapter/outbound/chatgpt_shim/wire.rs `tool_approval_request`).
 const toolApproval = (id) => ({ id, method: "mcpServer/elicitation/request", params: {
   threadId: THREAD_ID, turnId: "turn-c3", serverName: "Akra Tunnel", environmentId: null, mode: "form", _meta: null,
-  message: "ChatGPT 가 Akra Tunnel 의 Run command 를 부르려 합니다.\n\nChatGPT 페이지의 승인 카드를 대신 누릅니다. Akra 자체의 권한 승인이 아닙니다.",
+  message: "Sent lead\n\nls -la\n\nSent note", akraMessage: { lead: { code: "call_tool", values: ["Akra Tunnel", "Run command"] }, details: "ls -la", note: { code: "card_answer" } },
   requestedSchema: { type: "object", properties: {} } } });
 const repliesTo = (id) => gateway.serverRequestReplies.filter((reply) => reply.requestId === id);
 async function waitForReply(id) {

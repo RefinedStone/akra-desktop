@@ -1,5 +1,6 @@
 // 열린 스레드의 화면용 사본이다. 원본은 app-server 에 있다 (D-05).
 // `thread/resume` 결과로 시작하고, 그 스레드의 `turn/*`, `item/*` 알림을 순서대로 반영한다. 모두 순수 함수이다.
+import { turnErrorText } from "../session/goalText";
 import { akraExecution, type AkraExecution } from "../session/akraExecution";
 import { type TerminalState, turnRuns } from "../session/claudeTerminals";
 import { threadDisplayTitle } from "../session/threadTitles";
@@ -128,7 +129,7 @@ function turnView(turn: Turn): TurnView {
   return {
     id: turn.id,
     status: turn.status,
-    errorMessage: turn.error?.message ?? null,
+    errorMessage: turnErrorText(turn.error),
     errorInfo: turn.error?.codexErrorInfo ?? null,
     items: [...turn.items],
     diff: null,
@@ -209,7 +210,7 @@ function upsertTurn(transcript: Transcript, turn: Turn): Transcript {
   const updated: TurnView = {
     ...existing,
     status: turn.status,
-    errorMessage: turn.error?.message ?? null,
+    errorMessage: turnErrorText(turn.error),
     errorInfo: turn.error?.codexErrorInfo ?? null,
     retrying: null,
     items,

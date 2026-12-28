@@ -1,6 +1,7 @@
 // 열린 스레드의 대화 기록이다. 긴 대화는 보이는 턴만 그린다 (P3 §7, 가상 스크롤).
 // 도구 호출은 한 줄 요약으로 접고, 계획은 체크 목록으로, 변경은 요약 카드로 보여 준다 (R10).
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
+import { turnErrorText } from "../session/goalText";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -156,7 +157,7 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
   return <>
     {/* 같은 하위 작업의 줄이 여러 개이면 앞의 줄도 가장 새 글을 보인다. 그때의 답으로 읽지 않게 말한다. */}
     {(running || text) && <p className="step-note">{running ? (text ? t("conversation.agentWorkingText") : t("conversation.agentWorking")) : t("conversation.agentLatest")}</p>}
-    {turn?.error && <p className="step-error">{turn.error.message}</p>}
+    {turn?.error && <p className="step-error">{turnErrorText(turn.error)}</p>}
     {text ? <StepText text={text} testId="agent-answer" /> : !running && !turn?.error && <p className="step-note">{t("conversation.agentNoAnswer")}</p>}
     {running && again}
   </>;

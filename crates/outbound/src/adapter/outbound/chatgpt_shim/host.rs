@@ -27,6 +27,7 @@ use super::tools::ChatgptToolSource;
 use super::wire;
 use crate::application::port::outbound::chat_page_driver_port::{ChatPageImage, ChatPageStopScope};
 use crate::domain::delegation::ChatSession;
+use crate::domain::host_text::HostText;
 
 /// JSON-RPC: 지원하지 않는 메서드이다.
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -148,6 +149,16 @@ fn client_request(params: &Value) -> Result<Option<ClientRequestBinding>, Reques
         id: id.to_owned(),
         input_hash: format!("{:x}", hash.finalize()),
     }))
+}
+
+/// 목표가 이 대화를 쓰는 동안의 보내기 거절이다. `data` 는 화면이 목표를 찾는 값이다.
+fn goal_refusal(text: HostText, mut data: Value) -> RequestError {
+    data["hostText"] = json!(text.with(&[]));
+    RequestError {
+        code: GOAL_WORK_IN_PROGRESS,
+        message: text.english().into(),
+        data: Some(data),
+    }
 }
 
 impl ChatgptShimState {
@@ -340,18 +351,11 @@ impl ChatgptShimState {
                 // lock, so either this turn is refused here or the goal's send is refused in `submit_from`.
                 if let Some(goals) = &self.goals {
                     let thread = params.get("threadId").and_then(Value::as_str);
-                    let block = goals.turn_blocker(thread).map_err(|_| RequestError {
-                        code: GOAL_WORK_IN_PROGRESS,
-                        message: "목표 상태를 읽지 못해 전송하지 않았습니다. 연결을 확인하세요."
-                            .into(),
-                        data: Some(json!({"reason": "unavailable"})),
+                    let block = goals.turn_blocker(thread).map_err(|_| {
+                        goal_refusal(HostText::GoalStateUnread, json!({"reason": "unavailable"}))
                     })?;
                     if let Some(data) = block {
-                        return Err(RequestError {
-                            code: GOAL_WORK_IN_PROGRESS,
-                            message: "목표 작업 실행 또는 검증 중입니다. 해당 목표의 상태를 먼저 확인하세요.".into(),
-                            data: Some(data),
-                        });
+                        return Err(goal_refusal(HostText::GoalWorkRunning, data));
                     }
                 }
                 self.start_turn(connection, params, notifications, None)

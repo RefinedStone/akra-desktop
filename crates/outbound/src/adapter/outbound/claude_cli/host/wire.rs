@@ -6,12 +6,11 @@ use super::PendingTurn;
 use super::approvals::ToolRequest;
 use super::input::UserInput;
 use super::settings::TurnSettings;
+use super::state::RESTARTED;
 use super::store::{StoredThread, StoredTurn, TurnStatus};
+use crate::domain::host_text::HostText;
 
 const MODEL_PROVIDER: &str = "anthropic";
-/// sandbox 안의 명령은 묻지 않고 실행한다. 그래서 묻는 명령은 밖에서 실행할 수 있다.
-const UNSANDBOXED: &str =
-    "허용하면 sandbox 밖에서 실행할 수 있습니다. 이 PC 의 파일과 네트워크에 접근합니다.";
 const HOST_VERSION: &str = concat!("akra-claude-host/", env!("CARGO_PKG_VERSION"));
 
 pub(super) fn initialize(home: &str) -> Value {
@@ -70,10 +69,21 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
         "completedAt": record.completed_at_ms.map(|at| at / 1000),
         "durationMs": record.completed_at_ms.map(|at| (at - record.started_at_ms).max(0)),
         // 화면은 이 이름을 보고 터미널로 가는 단추를 준다.
-        "error": record.error.as_ref().map(|message| json!({
-            "message": message,
-            "codexErrorInfo": (message == NO_SANDBOX).then_some("sandboxError"),
-        })),
+        "error": record.error.as_deref().map(turn_error),
+    })
+}
+
+/// 저장한 글은 한국어이다. 아는 글이면 영어와 code 를 보내고, 다른 오류는 그대로 보낸다.
+fn turn_error(stored: &str) -> Value {
+    let text = match stored {
+        RESTARTED => HostText::TurnInterrupted,
+        NO_SANDBOX => HostText::NoSandbox,
+        _ => return json!({ "message": stored, "codexErrorInfo": null }),
+    };
+    json!({
+        "message": text.english(),
+        "codexErrorInfo": (stored == NO_SANDBOX).then_some("sandboxError"),
+        "hostText": text.with(&[]),
     })
 }
 
@@ -148,20 +158,24 @@ pub(super) fn approval_request(
         "itemId": item_id,
         "startedAtMs": chrono::Utc::now().timestamp_millis(),
     });
+    let reason;
     let method = if let Some(path) = request.edited_path() {
-        params["reason"] = json!(format!("{path} 을(를) 고치려고 합니다."));
+        reason = HostText::EditFile.with(&[path]);
         "item/fileChange/requestApproval"
     } else {
         params["kind"] = json!("command");
         params["environmentId"] = Value::Null;
         params["command"] = json!(request.command());
         params["cwd"] = json!(request.cwd.as_ref().unwrap_or(&turn.cwd));
-        params["reason"] = json!(match request.command() {
-            Some(_) => UNSANDBOXED.to_string(),
-            None => format!("{} 도구: {}", request.tool, request.input),
-        });
+        // sandbox 안의 명령은 묻지 않고 실행한다. 그래서 묻는 명령은 밖에서 실행할 수 있다.
+        reason = match request.command() {
+            Some(_) => HostText::Unsandboxed.with(&[]),
+            None => HostText::UseTool.with(&[&request.tool, &request.input.to_string()]),
+        };
         "item/commandExecution/requestApproval"
     };
+    params["reason"] = json!(reason.english());
+    params["hostText"] = json!(reason);
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 

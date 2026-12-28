@@ -1,7 +1,7 @@
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
-import { goalError } from "./goalText";
+import { goalError, turnErrorText } from "./goalText";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
 import { IsolatedWorkspaceStarter, type PreparedWorkspace } from "./isolatedWorkspace";
 // 접속이 맺어질 때마다 initialize 를 다시 하고 Gateway 정보와 작업 폴더 목록을 읽는다 (P2 §4.5).
@@ -2350,7 +2350,7 @@ export class DesktopSession {
       const page = await this.readTurnPage(threadId, cursor);
       if (!current()) return null;
       const turn = page.data.find(candidate => candidate.id === turnId);
-      if (turn) return failedTurnDetails(threadId, thread.cwd, turn, turn.error?.message ?? null);
+      if (turn) return failedTurnDetails(threadId, thread.cwd, turn, turnErrorText(turn.error));
       if (!page.nextCursor || page.nextCursor === cursor) return null;
       cursor = page.nextCursor;
     }

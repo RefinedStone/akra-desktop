@@ -1,6 +1,7 @@
 // renderer 의 JSON-RPC 클라이언트이다. 요청 ID, 대기 중 요청, 알림 처리기, 서버 요청 처리기를 가진다.
 // 전송은 메시지 버스(문자열)에 맡긴다. 연결이 다시 맺어지면 `reset` 으로 대기 중 요청을 오류로 끝낸다.
 import { t } from "../../shared/i18n";
+import { hostText } from "../session/hostText";
 
 export type JsonRpcId = number | string;
 
@@ -163,7 +164,8 @@ export class JsonRpcClient {
     }
     this.pending.delete(id);
     if (message.error) {
-      request.reject(new JsonRpcError(message.error.code, message.error.message, message.error.data));
+      const { code, message: sent, data } = message.error;
+      request.reject(new JsonRpcError(code, hostText(sent, (data as { hostText?: unknown } | null | undefined)?.hostText), data));
     } else {
       request.resolve(message.result);
     }
