@@ -16,7 +16,7 @@ export interface AnswerFiles {
   /** 영상과 소리의 주소이다. */
   mediaUrl(folder: string, path: string): Promise<string>;
   readDocument(folder: string, path: string): Promise<string>;
-  /** 이름마다 그 파일의 경로이다. 없거나 여럿이면 null 이다. */
+  /** 이름마다 그 파일의 경로, 커밋 해시의 전체 ID, 또는 `#123` 의 GitHub 주소이다. 없거나 여럿이면 null 이다. */
   find(folder: string, names: string[]): Promise<(string | null)[]>;
 }
 
@@ -52,6 +52,9 @@ export function writtenFile(code: string): AnswerFile | null {
   const [, path, line] = /^((?:[A-Za-z]:(?=[\\/]))?[^\s:*?"<>|]*\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
   return !path || /^[\\/]{2}/.test(path) ? null : { path, line: line ? Number(line) : null };
 }
+
+/** 코드로 적은 글이 커밋의 해시인가이다. 그런 커밋이 있는지는 모른다. */
+export const writtenCommit = (code: string): string | null => /^[0-9a-f]{7,40}$/.test(code) ? code : null;
 
 const FIND_LIMIT = 200;
 const known = new Map<string, { found: Promise<string | null>; moment: unknown }>();

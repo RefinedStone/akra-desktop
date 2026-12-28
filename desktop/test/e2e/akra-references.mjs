@@ -30,6 +30,7 @@ const answer = [
   `[다른 대화](akra:thread/${threadB})`,
   "[없는 패널](akra:panel/no-such-panel)",
   "[틀린 경로](akra:review?path=../outside)",
+  "고친 커밋은 `HEAD_SHORT` 이고 `0000000` 은 여기에 없습니다. PR #4420 과 #1, 색 #123456, [#55](https://example.com/55) 입니다.",
 ].join(" ");
 const task = (rank, id, title) => ({ rank, task_id: id, direction_title: "Desktop", title, status: "ready", priority: 10 });
 const kernel = {
@@ -49,6 +50,7 @@ try {
   await writeFile(join(repo, "review.txt"), "one\nbase\nend\n");
   git("add", "--", "review.txt");
   git("commit", "-qm", "base");
+  const head = git("rev-parse", "HEAD").trim();
   await writeFile(join(repo, "review.txt"), "one\ncandidate\nend\n");
 
   const recordings = [];
@@ -59,7 +61,7 @@ try {
   }
   const resumeA = structuredClone(fake.loadReplayTable(recordings[1]).get("thread/resume").result);
   resumeA.thread.turns = [{ id: "reference-answer", status: "completed", itemsView: "full", startedAt: 1, completedAt: 2, durationMs: 1, error: null, items: [
-    { type: "agentMessage", id: "reference-answer-item", text: answer, phase: "final_answer", memoryCitation: null, delivery: null, questions: null },
+    { type: "agentMessage", id: "reference-answer-item", text: answer.replace("HEAD_SHORT", head.slice(0, 7)), phase: "final_answer", memoryCitation: null, delivery: null, questions: null },
   ] }];
   const resumeB = JSON.parse(JSON.stringify(resumeA).replaceAll(threadA, threadB));
   resumeB.thread.turns[0].items[0].text = "Second conversation loaded";
@@ -82,6 +84,15 @@ try {
   const app = await electron.launch({ executablePath: process.env.AKRA_ELECTRON_EXECUTABLE ?? createRequire(import.meta.url)("electron"),
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   try {
+    // 시험 저장소에는 GitHub 의 주소가 없다: 있으면 앱이 진짜 `gh` 로 PR 을 묻는다. 번호의 답만 만든다.
+    await app.evaluate(({ ipcMain }) => {
+      const find = ipcMain._invokeHandlers.get("akra:find-answer-files");
+      ipcMain.removeHandler("akra:find-answer-files");
+      ipcMain.handle("akra:find-answer-files", async (event, folder, names) => {
+        const found = await find(event, folder, names);
+        return names.map((name, index) => name.startsWith("#") ? `https://github.com/acme/app/issues/${name.slice(1)}` : found[index]);
+      });
+    });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
@@ -120,6 +131,17 @@ try {
     await page.waitForFunction((id) => document.querySelector(`[data-commit="${id}"]`)?.getAttribute("aria-selected") === "true", target, { timeout: 10_000 });
     await page.getByTestId("git-commit-message").waitFor({ timeout: 10_000 });
     assert.ok(commitRequests.includes(target), "the commit row is selected and its detail is read");
+
+    // 코드로 적은 커밋도 이 저장소에 있으면 같은 곳을 연다.
+    const written = page.getByTestId("answer-commit");
+    assert.equal(await written.innerText(), head.slice(0, 7));
+    const numbers = page.getByTestId("answer-number");
+    assert.deepEqual(await numbers.evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute("href")])), [["#4420", "https://github.com/acme/app/issues/4420"]]);
+    await button("문서").click();
+    await page.getByTestId("documents-panel").waitFor();
+    await written.click();
+    await page.getByTestId("git-commit-message").waitFor({ timeout: 10_000 });
+    assert.equal(commitRequests.at(-1), head, "the short id opens the whole commit");
 
     await button("e2e 작성").click();
     await page.getByTestId("kernel-panel").waitFor();

@@ -43,6 +43,14 @@ describe("Markdown", () => {
     expect(local).toContain('<a href="#" title="C:/work/app.ts:12" data-file="C:/work/app.ts"');
   });
 
+  it("asks for the written issue numbers only, and keeps the text when nothing is known", () => {
+    const text = "#4420 과 (#12), PR #7, 색 #000 #123456, acme/app#99, a#33, [#55](https://example.com), `#66`";
+    const shown = render(text);
+    expect(shown).toContain("<p>#4420 과 (#12), PR #7, 색 #000 #123456, acme/app#99, a#33, <a ");
+    // 이 PC 의 대화에서도 저장소를 알기 전에는 글이다.
+    expect(renderToStaticMarkup(createElement(AnswerFilesContext.Provider, { value: LOCAL }, createElement(Markdown, { text })))).toBe(shown);
+  });
+
   it("draws only images of this computer, and never loads a web image", () => {
     const local = (text: string) => renderToStaticMarkup(createElement(AnswerFilesContext.Provider, { value: LOCAL }, createElement(Markdown, { text })));
     expect(local("![결과](C:/work/a.png)")).toContain("picture-loading");

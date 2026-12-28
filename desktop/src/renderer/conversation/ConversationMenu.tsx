@@ -48,7 +48,7 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
     // 명령의 글에는 앞의 "$ " 가 들어 있다. 명령은 따로 복사한다.
     code: pre && !pre.matches(".step-command, .approval-command") ? pre.textContent : null,
     command: target.closest<HTMLElement>("[data-command]")?.dataset.command ?? null,
-    link: target.closest<HTMLAnchorElement>("a[href]:not([data-file])")?.href || null,
+    link: target.closest<HTMLAnchorElement>('a[href]:not([href="#"])')?.href || null,
     file: target.closest<HTMLElement>("[data-file]")?.dataset.file ?? null,
   };
 }

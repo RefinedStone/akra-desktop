@@ -5,7 +5,8 @@ import { dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 
 
 import { isMedia } from "../shared/answerMedia";
 import { t } from "../shared/i18n";
-import { requireDirectory, runGit } from "./gitStatus";
+import { readGitHubRepository } from "./gitBranch";
+import { LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
 const NOT_FOR_EDITOR = /\.(pdf|docx?|xlsx?|pptx?|zip|7z|rar|gz|tar|iso|exe|msi|msix|appx|dll|lnk|dmg|pkg|jar|scpt)$/i;
@@ -18,6 +19,9 @@ const DOCUMENT_LIMIT_BYTES = 2_000_000;
 const NETWORK_PATH = /^[\\/]{2}(?!\?[\\/][A-Za-z]:)/;
 const LINK_LIMIT = 20;
 const NAME_LIMIT = 200;
+/** 답이 적은 커밋이다. 확장자가 없어서 파일의 이름이 아니다. */
+const COMMIT_ID = /^[0-9a-f]{7,40}$/;
+const ISSUE_NUMBER = /^#[1-9]\d{0,8}$/;
 const SAME_NAME_LIMIT = 20;
 const FILE_LIST_LIMIT_BYTES = 32 << 20;
 
@@ -69,21 +73,45 @@ export async function resolveAnswerFile(folder: unknown, path: unknown, line: un
 /** 여는 쪽은 네트워크의 절대 경로를 거절한다. 작업 폴더가 네트워크(WSL 등)에 있으면 그 폴더에서 시작하는 경로를 준다. */
 export const openablePath = (folder: string, target: string): string => NETWORK_PATH.test(target) ? relative(folder, target) : target;
 
+/** 저장소에 있는 커밋의 전체 ID 이다. 없거나 둘 이상이면 null 이다. 원격에 묻지 않는다. */
+async function findCommits(folder: unknown, ids: string[]): Promise<(string | null)[]> {
+  const read = await requireDirectory(folder).then((cwd) => runGit(cwd, ["cat-file", "--batch-check"], 1 << 16, { ...LOCAL_GIT_READ, stdin: ids.map((id) => `${id}^{commit}\n`).join("") }), () => null);
+  const lines = read?.code === 0 ? read.stdout.split("\n") : [];
+  return ids.map((_, index) => /^([0-9a-f]{40,64}) commit /.exec(lines[index] ?? "")?.[1] ?? null);
+}
+
+/** `#123` 의 GitHub 주소이다. PR 의 번호이면 GitHub 가 PR 로 옮겨 준다. 그 번호가 있는지는 묻지 않는다. */
+async function findIssues(folder: unknown, numbers: string[]): Promise<(string | null)[]> {
+  const repository = await readGitHubRepository(folder).catch(() => null);
+  return numbers.map((number) => repository && `https://github.com/${repository}/issues/${number.slice(1)}`);
+}
+
+/** 답이 적은 이름마다 파일의 경로, 커밋의 전체 ID, 또는 `#123` 의 주소이다. 받은 차례대로 주고, 없는 이름은 null 이다. */
+export async function findAnswerFiles(folder: unknown, names: unknown): Promise<(string | null)[]> {
+  if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error(t("main.notFileNames"));
+  const finderOf = (name: string) => COMMIT_ID.test(name) ? findCommits : ISSUE_NUMBER.test(name) ? findIssues : findFiles;
+  const found = new Map<string, string | null>();
+  await Promise.all([findCommits, findIssues, findFiles].map(async (find) => {
+    const own = (names as string[]).filter((name) => finderOf(name) === find);
+    if (own.length > 0) (await find(folder, own)).forEach((each, index) => found.set(own[index]!, each));
+  }));
+  return (names as string[]).map((name) => found.get(name) ?? null);
+}
+
 /**
  * 답이 코드로 적은 이름의 파일이다 (`App.tsx`, `src/app.ts`). 작업 폴더에서 찾고, 없으면 저장소에서 그렇게 끝나는 파일이
  * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다.
  */
-export async function findAnswerFiles(folder: unknown, names: unknown): Promise<(string | null)[]> {
-  if (!Array.isArray(names) || names.length > NAME_LIMIT || !names.every((name) => typeof name === "string")) throw new Error(t("main.notFileNames"));
+async function findFiles(folder: unknown, names: string[]): Promise<(string | null)[]> {
   const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : openablePath(String(folder), target), () => null);
-  const found = await Promise.all((names as string[]).map((name) => file(folder, name)));
+  const found = await Promise.all(names.map((name) => file(folder, name)));
   if (found.every(Boolean)) return found;
   const top = await requireDirectory(folder).then((cwd) => runGit(cwd, ["rev-parse", "--show-toplevel"], 4096), () => null);
   if (top?.code !== 0) return found;
   const root = resolve(top.stdout.trim());
   const list = await runGit(root, ["ls-files", "-co", "--exclude-standard", "-z"], FILE_LIST_LIMIT_BYTES);
   if (list.code !== 0 || list.truncated) return found;
-  const written = (names as string[]).map((name) => name.replaceAll("\\", "/").replace(/^\.\//, ""));
+  const written = names.map((name) => name.replaceAll("\\", "/").replace(/^\.\//, ""));
   const sameName = new Map(written.map((name) => [posix.basename(name), new Set<string>()]));
   for (const path of list.stdout.split("\0")) sameName.get(path.slice(path.lastIndexOf("/") + 1))?.add(path);
   return Promise.all(found.map(async (known, index) => {
