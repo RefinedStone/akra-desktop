@@ -13,7 +13,7 @@ import { en } from "../src/shared/i18n/en";
 import { ko } from "../src/shared/i18n/ko";
 
 /** 글을 표로 옮긴 폴더이다. 옮길 때마다 더한다. */
-const MOVED = ["renderer/savedViews"];
+const MOVED = ["renderer/savedViews", "renderer/sidebar"];
 const SRC = join(import.meta.dirname, "../src");
 const HANGUL = /[가-힣]/;
 const NOT_TRANSLATED = /번역 안 함: \S/;
