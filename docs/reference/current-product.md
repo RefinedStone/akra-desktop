@@ -872,7 +872,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   meanwhile, without a notification, and removes the mark of a conversation that the user answered there. The conversation on the screen follows its
   terminal: when its record changes, Desktop reads the last two turns and puts them behind the known ones. A turn that runs there
   is drawn as running, and Desktop cannot stop it. After each read Desktop waits 10 times as long as the read took, and at least
-  5 seconds.
+  5 seconds. The host reads a record from its start once and then only the lines that Claude Code added, because the record of a
+  conversation of several days can be hundreds of MB. It starts again when the user rewinds the conversation or the file is replaced.
 - What Claude asked in the terminal (`AskUserQuestion`) and the chosen answers are a card outside the folded work. The
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
