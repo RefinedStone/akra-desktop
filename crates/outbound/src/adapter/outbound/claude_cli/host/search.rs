@@ -49,13 +49,14 @@ impl Search {
 /// 사람의 글과 답에서 찾은 마지막 자리이다. 도구의 출력은 보지 않는다.
 fn last_said(path: &Path, term: &str) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
+    let lines = String::from_utf8_lossy(&bytes);
     let escaped = Value::from(term).to_string();
     let raw = &escaped[1..escaped.len() - 1];
     let cased = |letter: char| !letter.is_ascii() && letter.is_lowercase();
     let cased = term.chars().any(cased);
     // shortcut: 되돌린(rewind) 가지의 글도 찾는다. 가지를 가리려면 파일을 모두 해석해야 한다.
-    bytes.rsplit(|byte| *byte == b'\n').find_map(|line| {
-        let line = std::str::from_utf8(line).ok()?;
+    // 바이트 조각의 `rsplit` 은 최적화하지 않은 빌드에서 바이트마다 함수를 부른다. 문자열의 것은 그렇지 않다.
+    lines.rsplit('\n').find_map(|line| {
         // 해석은 글이 있는 줄만 한다. 대부분의 줄은 도구의 출력이고 길다.
         // ASCII 밖의 대문자는 찾는 글에 그런 글자가 있을 때만 바꾼다. 한글에는 필요 없고 느리다.
         let lowered = if cased {
