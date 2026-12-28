@@ -621,9 +621,9 @@ describe("git status in a real repository", () => {
     try {
       expect(await readGitStatus(plain)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true });
       // 저장소가 있는데 읽지 못한 것은 저장소가 없는 것과 다르다.
-      writeFileSync(join(plain, ".git"), "broken");
+      writeFileSync(join(plain, ".git"), "gitdir: lost-worktree");
       const broken = await readGitStatus(plain);
-      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("invalid gitfile format") });
+      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("lost-worktree") });
       expect(broken).not.toHaveProperty("outsideRepository");
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
