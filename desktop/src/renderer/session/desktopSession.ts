@@ -1725,7 +1725,7 @@ export class DesktopSession {
   private async readAccountLimits(/** 읽지 못해도 마지막 값을 둔다. */ keep = false): Promise<void> {
     this.accountLimitsReading = true;
     try {
-      applyAccountLimitsRead(await this.client.request(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }));
+      applyAccountLimitsRead(await this.client.requestBounded(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }, EXPERIMENTAL_TIMEOUT_MS));
     } catch (error) {
       const unsupported = error instanceof JsonRpcError && error.code === -32601;
       // 초기화 뒤의 일시 실패는 곧 다시 읽는다. 그동안은 마지막 값을 둔다.
