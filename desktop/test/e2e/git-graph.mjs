@@ -314,6 +314,13 @@ try {
     writeFileSync(process.env.AKRA_QA_SCREENSHOT.replace(/\.png$/, "-maximized.png"), Buffer.from(await capture(), "base64"));
   }
   await page.getByTestId("git-commit-close").click();
+  // 패널이 대화를 가리면 Ctrl+F 는 떠 있는 창을 닫고 패널의 찾기 칸으로 간다.
+  const focused = () => page.evaluate(() => document.activeElement?.dataset.testid);
+  await page.keyboard.press("ControlOrMeta+KeyK");
+  await page.getByTestId("palette").waitFor();
+  await page.keyboard.press("ControlOrMeta+KeyF");
+  await page.getByTestId("palette").waitFor({ state: "detached" });
+  check("the find key goes to the search of a maximized panel", await focused() === "git-graph-find", await focused());
   await page.getByTestId("graph-restore").click();
   check("restoring the panel removes the ref list and keeps the graph", (await page.getByTestId("git-ref-list").count()) === 0 && (await page.getByTestId("git-graph-row").count()) > 0);
   state.worktreeProgress = { operationInProgress: null, conflictedFiles: 0 };
@@ -322,6 +329,11 @@ try {
   const surviving = page.getByTestId("git-graph-row").first();
   await surviving.locator(".git-row-time").click();
   const survivingSha = await surviving.getAttribute("data-commit");
+  // 좁은 패널에서는 커밋이 목록과 그 찾기 칸을 덮는다.
+  await page.getByTestId("git-commit-message").click();
+  await page.keyboard.press("ControlOrMeta+KeyF");
+  check("the find key does not go to a covered search", await focused() === "find-input", await focused());
+  await page.keyboard.press("Escape");
   await page.getByTestId("git-commit-close").click();
   const filters = page.locator(".git-graph-filters > summary");
   await filters.click();
