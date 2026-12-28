@@ -10,6 +10,17 @@ use crate::domain::kernel_text::kernel_texts;
 
 kernel_texts! {
     pub enum GoalText {
+        CapacitySettingUnverified => "Check the settings of the host.",
+        CapacityOutOfRange => "A limit must be a whole number from 1 to 1024.",
+        CapacityStoreUnverified => "Check the store of the host.",
+        CapacityHostChanged => "The host changed · Check again",
+        CapacityLimitUnverified => "Check the limit settings.",
+        CapacityChangedElsewhere => "This was changed in another window. Check the state of the host again.",
+        CapacityOrder => "Set the limits in this order: conversation ≤ ADE ≤ host.",
+        CapacityRequestInvalid => "Check the host control request.",
+        CapacityHostReplaced => "The host changed.",
+        CapacityHostMissing => "Check the host.",
+        NoToolHost => "No tools",
         StoreUnavailable => "The goal store is not available.",
         AccountChecked => "The ChatGPT account is confirmed",
         LoginRequired => "Sign in to ChatGPT",
@@ -339,6 +350,19 @@ impl GoalText {
     /// DB 에 저장한 글이다. 고치면 이미 저장된 기록과 달라진다.
     const fn stored(self) -> &'static str {
         match self {
+            Self::CapacitySettingUnverified => "호스트 설정 확인 필요",
+            Self::CapacityOutOfRange => "한도는 1~1024 사이의 정수입니다",
+            Self::CapacityStoreUnverified => "호스트 저장소 확인 필요",
+            Self::CapacityHostChanged => "호스트 변경 · 다시 확인하세요",
+            Self::CapacityLimitUnverified => "한도 설정 확인 필요",
+            Self::CapacityChangedElsewhere => {
+                "다른 창에서 변경됐습니다. 호스트 상태를 다시 확인하세요."
+            }
+            Self::CapacityOrder => "대화 ≤ ADE ≤ 호스트 순서로 한도를 지정하세요",
+            Self::CapacityRequestInvalid => "호스트 제어 요청 확인 필요",
+            Self::CapacityHostReplaced => "호스트 변경",
+            Self::CapacityHostMissing => "호스트 확인 필요",
+            Self::NoToolHost => "도구 없음",
             Self::StoreUnavailable => "목표 실행 저장소를 사용할 수 없습니다.",
             Self::AccountChecked => "ChatGPT 계정 확인 완료",
             Self::LoginRequired => "ChatGPT 로그인이 필요합니다",
