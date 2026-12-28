@@ -863,6 +863,8 @@ export class DesktopSession {
       // 방식을 바꾸지 못하면 턴도 시작하지 않는다. 계획만 부탁한 글로 파일을 고치지 않는다. 보내지 않은 것이 분명하므로 예약도 그대로 남는다.
       if (settings.collaborationMode) {
         await this.askExperimental("thread/settings/update", { threadId, collaborationMode: settings.collaborationMode }).catch((error: unknown) => {
+          // 서버가 거절했으면 방식은 그대로이다. 답이 없으면 늦게 바뀔 수 있다.
+          if (!(error instanceof JsonRpcError)) this.nextTurnSettings.modeUnanswered(settings);
           throw new JsonRpcError(-32600, t("session.modeNotChanged", { reason: error instanceof Error ? error.message : String(error) }));
         });
         this.nextTurnSettings.modeApplied(settings);
