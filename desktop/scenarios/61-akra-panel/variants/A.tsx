@@ -2,7 +2,7 @@
 import { useState } from "react";
 
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
-import { Criteria, criteriaCount, Frame, Leftovers, LookRow, ParallelLine, Section, TaskLine, useAkra, WorkingRows } from "../shared";
+import { Criteria, criteriaCount, Frame, Leftovers, LookRow, LookState, ParallelLine, Section, TaskLine, useAkra, WorkingRows } from "../shared";
 
 export function AkraPanelA({ children }: VariantProps) {
   const akra = useAkra();
@@ -14,13 +14,14 @@ export function AkraPanelA({ children }: VariantProps) {
   return <Frame product={children} foot={<ParallelLine akra={akra} />}>
     {akra.looks.length > 0 ? <Section title="확인할 것" count={akra.looks.length}>
       <ul className="fleet-list">{akra.looks.map((look) => {
-        const count = look.taskId ? criteriaCount(akra.planning, look.taskId) : null, shown = open === look.key;
+        const count = look.taskId ? criteriaCount(akra, look.taskId) : null, shown = open === look.key;
         return <LookRow key={look.key} look={count?.failed ? { ...look, text: `완료 기준 ${count.total}개 중 ${count.failed}개 실패` } : look}
           extra={count && <button type="button" aria-expanded={shown} data-testid="akra-criteria" onClick={() => setOpen(shown ? null : look.key)}>{shown ? "기준 닫기" : "기준 보기"}</button>}>
           {shown && look.taskId && <Criteria akra={akra} taskId={look.taskId} />}
         </LookRow>;
       })}</ul>
-    </Section> : <p className="ap-calm" data-testid="akra-calm">지금 확인할 것이 없습니다.</p>}
+    </Section> : null}
+    <LookState akra={akra} />
     {working > 0 && <Section title="하는 중" count={working}><WorkingRows akra={akra} /></Section>}
     <Section title={working > 0 || akra.looks.length > 0 ? "다음 작업" : "작업"} count={rest.length}>
       <ul className="ap-rows">{rest.map((task) => <li key={task.task_id}><TaskLine akra={akra} task={task} badge={task.status === "in_progress" ? "진행 중" : undefined} /></li>)}</ul>
