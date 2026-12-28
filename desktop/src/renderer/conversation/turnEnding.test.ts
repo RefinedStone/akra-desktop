@@ -36,9 +36,18 @@ describe("turn ending", () => {
     expect(chatgptProblem("the delegated ChatGPT page is signed in to another account, so this conversation is not continued. Nothing was sent.")).toMatchObject({ unsent: true, text: expect.stringContaining("계정") });
     // 모르는 이유는 뜻을 지어내지 않는다.
     for (const reason of ["", " (chat_new_reason)", " (toString)"]) expect(chatgptProblem("the ChatGPT page did not send the message" + reason)).toEqual({ unsent: true, text: "ChatGPT 에 보내지 않았습니다." });
-    // 보낸 글은 다시 보내라고 하지 않는다.
-    expect(chatgptProblem("the ChatGPT page could not be recovered")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. ChatGPT 에는 답이 있을 수 있습니다." });
-    expect(chatgptProblem("the ChatGPT page reported a failure (chat_response_error)")).toMatchObject({ unsent: false });
+    // 모델을 고르지 못한 것은 보내기 전이다. Gateway 는 화면의 실패를 먼저 보므로 다른 글로 적을 수 있다.
+    expect(chatgptProblem("the ChatGPT page reported a failure (chat_model_unavailable)")).toEqual(chatgptProblem("the ChatGPT page did not send the message (chat_model_unavailable)"));
+    // 글이 갔을 수 있으면 이유만 말하고, 이유의 할 일("다시 보내세요")은 말하지 않는다.
+    const check = "글은 갔을 수 있습니다. 다시 보내기 전에 ChatGPT 에서 확인하세요.";
+    expect(chatgptProblem("the ChatGPT page could not be recovered")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. " + check });
+    expect(chatgptProblem("the ChatGPT page could not be recovered (chat_login_required)")).toEqual({ unsent: false, text: "답을 끝까지 읽지 못했습니다. ChatGPT 로그인이 풀렸습니다. " + check });
+    for (const reason of ["rate_limited", "manual_action", "cloudflare", "message_too_long", "response_error"]) {
+      const said = chatgptProblem(`the ChatGPT page reported a failure (chat_${reason})`)!;
+      expect(said.unsent).toBe(false);
+      expect(said.text).toMatch(/^ChatGPT 가 답을 마치지 못했습니다\. .*글은 갔을 수 있습니다\. 다시 보내기 전에 ChatGPT 에서 확인하세요\.$/);
+      expect(said.text).not.toContain("다시 보내세요");
+    }
     for (const other of [null, "stream disconnected before completion", "관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인"]) expect(chatgptProblem(other)).toBeNull();
   });
 
