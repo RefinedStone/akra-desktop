@@ -53,9 +53,10 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
   };
 }
 
-export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask, onClose }: {
+export function ConversationMenu({ target, onQuote, onCopyAll, onFind, onFork, onDraftTask, onClose }: {
   target: ConversationMenuTarget;
   onQuote?(text: string): void;
+  onCopyAll(): void;
   onFind(): void;
   /** 고른 턴까지 나눈다. 턴이 없으면 마지막으로 끝난 턴까지이다. */
   onFork?(turnId: string | null): void;
@@ -97,6 +98,7 @@ export function ConversationMenu({ target, onQuote, onFind, onFork, onDraftTask,
       {messageCopy && item(t("conversation.copyMessage"), "conversation-menu-copy-message", () => messageCopy.click())}
       {command && item(t("conversation.copyCommand"), "conversation-menu-copy-command", () => copyText(command, t("conversation.commandCopied")))}
       {code !== null && item(command ? t("conversation.copyOutput") : t("conversation.copyCode"), "conversation-menu-copy-code", () => copyText(code, command ? t("conversation.outputCopied") : t("conversation.codeCopied")))}
+      {item(t("conversation.copyAll"), "conversation-menu-copy-all", onCopyAll)}
       {item(t("conversation.findHere"), "conversation-menu-find", onFind)}
       {questionEdit && item(t("conversation.editAndFork"), "conversation-menu-edit", () => questionEdit.click())}
       {onFork && item(turnId ? t("conversation.forkHere") : t("app.fork"), "conversation-menu-fork", () => onFork(turnId))}

@@ -19,9 +19,9 @@ import { LimitResetButton } from "../views/LimitResetButton";
 import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
 import type { ThreadImageRef } from "../session/turnPages";
-import { ConversationStoreContext, useConversationStore } from "../session/desktopStore";
+import { ConversationStoreContext, openThreadTitle, useConversationStore } from "../session/desktopStore";
 import { useSettings } from "../session/settingsStore";
-import { openReview, useUiStore } from "../session/uiStore";
+import { openReview, progressToast, toast, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
 import { type AnswerFiles, AnswerFilesContext } from "./answerFile";
 import { AnswerMemory } from "./AnswerMemory";
@@ -34,6 +34,7 @@ import { answeredAgentIds, answeredAskIds } from "./agentAsk";
 import { AgentViewCard } from "./AgentViewCard";
 import { latestViewId } from "./agentView";
 import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget } from "./ConversationMenu";
+import { conversationMarkdown } from "./conversationMarkdown";
 import { copyText } from "./copyText";
 import { QuestionBar } from "./QuestionBar";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
@@ -1196,6 +1197,26 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   };
   findInOlderRef.current = findInOlder;
 
+  /**
+   * 질문과 답을 모두 복사한다. 이전 턴을 다 읽지 못했으면 일부만 복사하지 않고 그렇다고 말한다.
+   * shortcut: 작업 단계까지 읽는다. 큰 대화에서 느리면 질문과 답만 주는 `itemsView: "summary"` 로 바꾼다. 그 요청은 턴 중간에 보낸 글을 뺀다.
+   */
+  const copyAll = async () => {
+    const read = () => { const state = conversationStore.getState(); return state.transcript?.threadId === threadId ? state : null; };
+    const done = read()?.transcript?.olderTurnsCursor ? progressToast(t("conversation.copyAllReading")) : undefined;
+    for (let cursor = read()?.transcript?.olderTurnsCursor; cursor;) {
+      await loadOlder();
+      const next = read()?.transcript?.olderTurnsCursor;
+      if (next === cursor) break;
+      cursor = next;
+    }
+    done?.();
+    const state = read();
+    if (!state?.transcript || state.transcript.olderTurnsCursor) { toast(t("conversation.copyAllUnread")); return; }
+    const whole = turnsWithTerminal(state.transcript.turns, terminalOfOpenThread(state));
+    copyText(conversationMarkdown(openThreadTitle(state), whole), t("conversation.allCopied", { count: whole.length }));
+  };
+
   const readTopTurn = () => {
     const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
     // 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
@@ -1316,6 +1337,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           scrollRef.current?.focus({ preventScroll: true });
           onDraftTask(source);
         })}
+        onCopyAll={() => void copyAll()}
         onFind={() => {
           useUiStore.setState({ findOpen: true, overlay: null });
           requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-find-input]")?.select());
