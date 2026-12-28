@@ -47,6 +47,7 @@ export function matchesPromptSource(source: PromptSource, threadId: string, turn
 function validCandidate(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim() || [...value].length > 240
       || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value.replaceAll("\u200d", ""))
+      // 번역 안 함: 모델이 쓴 글에서 비밀을 찾는다
       || /^\s*[\/[{]/u.test(value) || /(?:password|secret|api[_ -]?key|bearer\s|비밀번호|인증키|vault)/iu.test(value)) return null;
   return value.trim();
 }

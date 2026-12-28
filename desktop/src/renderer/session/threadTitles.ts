@@ -1,12 +1,15 @@
 // #2913: provisional and AI title candidates. Explicit app-server names are authoritative.
 // No name write or durable prompt copy is made by this module.
 import { shownUserText } from "../../shared/agentAnswer";
+import { t } from "../../shared/i18n";
 
-export const UNTITLED_THREAD = "(제목 없음)";
+export const UNTITLED_THREAD = t("common.untitled");
 const MAX_GRAPHEMES = 36;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// 번역 안 함: 사용자가 쓴 인사말을 찾는다
 const GREETING = /^(안녕(?:하세요|하십니까)?|하이|반가워(?:요)?|hello|hi|hey|thanks|thank you|고마워(?:요)?|감사합니다)[\s.!?~]*$/iu;
 // This conservative display guard is not a substitute for the shared disclosure policy.
+// 번역 안 함: 사용자가 쓴 글에서 비밀을 찾는다
 const SENSITIVE = /(?:bearer\s+\S+|-----BEGIN [A-Z ]+PRIVATE KEY-----|(?:api[_ -]?key|token|password|secret|비밀번호|인증키)\s*[:=]|https?:\/\/[^\s/@]+:[^\s/@]+@|\bsk-[A-Za-z0-9_-]{12,})/iu;
 const CONTROLS = /[\p{Cc}\p{Cf}]/gu;
 
