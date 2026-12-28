@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
+import { language } from "../shared/i18n";
 import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
@@ -507,8 +508,9 @@ function delegatedChatEnabled(): boolean {
 function isMainFrameAt(event: IpcMainInvokeEvent, url: string): boolean {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
+  // 창의 종류는 등록한 창으로 안다. query 는 화면의 언어이고 권한과 관계없다.
   return Boolean(owner && mainWindows.has(owner) && frame && frame === event.sender.mainFrame
-    && frame.url.split("#")[0] === url);
+    && frame.url.split(/[?#]/, 1)[0] === url);
 }
 
 function isDelegatedChatSender(event: IpcMainInvokeEvent): boolean {
@@ -761,11 +763,11 @@ function createWindow(dotQuery?: { dotWindow: string; dot: string }): BrowserWin
   }
 
   const devServer = process.env.ELECTRON_RENDERER_URL;
+  const query = { ...dotQuery, language: language() };
   if (devServer) {
-    const query = dotQuery ? `?${new URLSearchParams(dotQuery).toString()}` : "";
-    void window.loadURL(`${devServer}/${RENDERER_PAGE}${query}`);
+    void window.loadURL(`${devServer}/${RENDERER_PAGE}?${new URLSearchParams(query).toString()}`);
   } else {
-    void window.loadFile(join(__dirname, "../renderer", RENDERER_PAGE), dotQuery ? { query: dotQuery } : undefined);
+    void window.loadFile(join(__dirname, "../renderer", RENDERER_PAGE), { query });
   }
   return window;
 }

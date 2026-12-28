@@ -21,6 +21,12 @@ The repository-wide rules in [`../AGENTS.md`](../AGENTS.md) still apply.
   failed, and "다시 확인" checks an unknown result or a condition the user just fixed without sending the request again.
   While they run, show "읽는 중…" for the first and "확인 중…" for the last. Messages name the button with the same words.
 
+- Screen text in a moved folder comes from `t("<folder>.<meaning>")` (`T` when the sentence holds an element). Add the key
+  to both `src/shared/i18n/ko/` and `en/`; `test/translations.test.ts` lists the moved folders. A key names the meaning:
+  when the meaning changes, change the key. Pass `locale()` to `toLocaleString` and `Intl`. Prompts and formats that code
+  reads again stay as they are, with the comment `번역 안 함: <reason>`. English button words: "새로 고침" Refresh,
+  "다시 시도" Retry, "다시 확인" Check again ([plan 60](../docs/plan/60-localization.md)).
+
 - `src/renderer/blueprint/` is the target UX with mock data. It imports nothing from `session/`, `rpc/`, or
   `window.akra`. The real app follows its look (plan R10). Both read `src/renderer/design/`: `tokens.css` holds
   colors and sizes, `app.css` the shell and shared parts, `icons.tsx` and `Picker.tsx` the shared components.
@@ -46,6 +52,8 @@ npm run e2e            # build, then drive the app against the fake gateway (CI 
 
 `AKRA_GATEWAY_ENDPOINT` points the app at another gateway endpoint (the fake gateway in tests); `npm run dev` then skips the cargo build.
 `AKRA_GATEWAY_BIN` starts that gateway executable instead of a `../target` build; `npm run dev` then skips the cargo build.
+`AKRA_DESKTOP_LANGUAGE=en` shows the moved folders in English. Without it the app is Korean (plan 60 §4.2). A scenario page
+takes `&language=en`.
 `AKRA_DESKTOP_HIDDEN=1` keeps windows hidden so screen tests do not cover the user's other apps. It needs
 `AKRA_DESKTOP_USER_DATA` with a temporary folder; without it the app exits, so a test cannot open the data folder of the user.
 `AKRA_DESKTOP_USER_DATA=<dir>` moves Electron userData (browser profiles, cookies, settings) to a test folder.
