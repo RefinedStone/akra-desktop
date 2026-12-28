@@ -987,10 +987,13 @@ try {
   await ending.waitFor({ timeout: 10_000 });
   if (process.env.SHOT) await shoot("-no-sandbox");
   check("a turn that cannot run here offers only the terminal", (await ending.getByRole("button").allInnerTexts()).join() === "터미널에서 이어 가기");
-  await ending.getByTestId("turn-terminal").click();
+  const typedBeforeMove = await typedCount();
+  await page.evaluate(() => { for (const id of ["turn-terminal", "claude-terminal"]) document.querySelector(`[data-testid="${id}"]`).click(); });
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]')?.value === "words that never ran", null, { timeout: 10_000 });
-  for (let tries = 0; !(await app.evaluate(() => globalThis.typed.at(-1))).includes("--session-id") && tries < 50; tries += 1) await page.waitForTimeout(100);
-  check("the terminal opens the same conversation, and the words are back in the input", (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
+  for (let tries = 0; (await typedCount()) === typedBeforeMove && tries < 50; tries += 1) await page.waitForTimeout(100);
+  await page.waitForTimeout(1_000);
+  check("the terminal opens the same conversation once, and the words are only back in the input", (await typedCount()) === typedBeforeMove + 1
+    && (await app.evaluate(() => globalThis.typed.at(-1))).endsWith(` claude --session-id ${session}\r`));
 } catch (error) {
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {

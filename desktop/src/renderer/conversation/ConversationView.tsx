@@ -542,10 +542,12 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
   const input = turnInput(turn);
   const images = turnImages(turn);
   const [moving, setMoving] = useState(false);
+  const restored = useRef(false);
   const move = async () => {
     setMoving(true);
-    if (await onTerminal!()) onDraft!(input, images);
-    else setMoving(false);
+    // 글을 되돌리지 못하면 (이미지가 너무 많다) 터미널도 열지 않는다. 터미널만 열지 못했으면 다시 누를 때 글을 또 넣지 않는다.
+    restored.current ||= onDraft!(input, images);
+    if (!restored.current || !(await onTerminal!())) setMoving(false);
   };
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
