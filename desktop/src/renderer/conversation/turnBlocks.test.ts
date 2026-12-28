@@ -216,6 +216,11 @@ describe("answerText", () => {
     const plan = { type: "plan", id: "p", text: "# 계획" } as ThreadItem;
     expect(answerText([say("c1", "commentary"), plan])).toBe("# 계획");
     expect(foldsWork({ status: "completed", items: [say("c1", "commentary"), run("r1"), plan] })).toBe(true);
+    // 글이 오지 않은 계획은 답이 아니다.
+    const empty = { type: "plan", id: "e", text: " " } as ThreadItem;
+    expect(answerText([empty, empty])).toBe("");
+    expect(answerText([say("c1", "commentary"), empty])).toBe(answerText([say("c1", "commentary")]));
+    expect(foldsWork({ status: "completed", items: [say("c1", "commentary"), run("r1"), empty] })).toBe(false);
     expect(turnBlocks([plan])).toEqual([{ type: "agent", id: "p", text: "# 계획", plan: true }]);
   });
 });
