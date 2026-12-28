@@ -1,13 +1,28 @@
-use super::super::SqlitePlanningAuthorityAdapter;
+use super::super::{SqlitePlanningAuthorityAdapter, store};
+use crate::adapter::outbound::db::sqlite_issue_automation_store as issue_store;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityDistributorQueueRecord;
 use crate::domain::kernel_event::RecordedKernelEvent;
-use anyhow::Result;
+use crate::domain::planning::{
+    DirectionCatalogDocument, PlanningAuthorityLocation, RESULT_OUTPUT_FILE_PATH,
+    TaskAuthorityDocument,
+};
+use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Default)]
 pub struct StoredAttentionSources {
     pub turns: Vec<RecordedKernelEvent>,
     pub waits: Vec<PlanningAuthorityDistributorQueueRecord>,
+}
+
+/// The plan that a kernel left. The caller validates it in the same way as a running kernel.
+pub struct StoredPlanning {
+    pub directions: DirectionCatalogDocument,
+    pub tasks: TaskAuthorityDocument,
+    pub result_output: String,
+    pub documents: BTreeMap<String, String>,
 }
 
 impl SqlitePlanningAuthorityAdapter {
@@ -26,11 +41,8 @@ impl SqlitePlanningAuthorityAdapter {
 
     /// True when the stores hold work that only a running kernel can judge: an unfinished planning task, a PR validation
     /// record, or an open issue decision. If not, `attention_sources` is the complete list of a stopped kernel.
-    pub fn attention_needs_running_kernel(workspace: &str) -> Result<bool> {
-        let Some(location) = Self::resolve_authority_location_for_read(workspace)? else {
-            return Ok(false);
-        };
-        if let Some(store) = super::issue_timeline::read_only::open(&location)?
+    pub fn attention_needs_running_kernel(location: &PlanningAuthorityLocation) -> Result<bool> {
+        if let Some(store) = super::issue_timeline::read_only::open(location)?
             && (has_rows(
                 &store.connection,
                 "planning_tasks",
@@ -40,12 +52,36 @@ impl SqlitePlanningAuthorityAdapter {
             return Ok(true);
         }
         match super::issue_timeline::read_only::open_sibling(
-            &location,
-            crate::adapter::outbound::db::sqlite_issue_automation_store::DATABASE_NAME,
+            location,
+            issue_store::DATABASE_NAME,
+            issue_store::validate_existing_schema,
         )? {
             Some(store) => has_rows(&store.connection, "issue_decision_requests", "state='open'"),
             None => Ok(false),
         }
+    }
+
+    /// `None` means that this repository has no plan.
+    pub fn stored_planning(location: &PlanningAuthorityLocation) -> Result<Option<StoredPlanning>> {
+        let stored = match super::issue_timeline::read_only::open(location)? {
+            Some(mut store) => {
+                let tx = store.connection.transaction()?;
+                let planning = StoredPlanning::read(&tx)?;
+                tx.commit()?;
+                planning
+            }
+            None => None,
+        };
+        // On Unix a folder outside Git keeps its plan in files and not in the store.
+        let folder = Path::new(&location.canonical_repo_root);
+        ensure!(
+            stored.is_some()
+                || cfg!(windows)
+                || folder.join(".git").try_exists()?
+                || !folder.join(RESULT_OUTPUT_FILE_PATH).try_exists()?,
+            "the plan of this folder is not in its store"
+        );
+        Ok(stored)
     }
 }
 
@@ -65,6 +101,23 @@ fn has_table(db: &Connection, table: &str) -> rusqlite::Result<bool> {
         [table],
         |row| row.get(0),
     )
+}
+
+impl StoredPlanning {
+    fn read(db: &Connection) -> Result<Option<Self>> {
+        let documents = store::load_active_documents(db)?;
+        let Some(result_output) = documents.get(RESULT_OUTPUT_FILE_PATH).cloned() else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            directions: store::load_direction_catalog_from_connection(db)?
+                .context("the stored plan has no directions")?,
+            tasks: store::load_task_authority_from_connection(db)?
+                .context("the stored plan has no task ledger")?,
+            result_output,
+            documents,
+        }))
+    }
 }
 
 impl StoredAttentionSources {

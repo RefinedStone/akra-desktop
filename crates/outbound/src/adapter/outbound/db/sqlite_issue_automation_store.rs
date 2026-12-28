@@ -1187,6 +1187,15 @@ fn schema_identity(connection: &Connection) -> Result<(i64, i64)> {
     ))
 }
 
+/// Validate a store of any supported version. A reader does not migrate it.
+pub(super) fn validate_existing_schema(connection: &Connection) -> Result<()> {
+    let (application, version) = schema_identity(connection)?;
+    if application != APPLICATION_ID {
+        bail!("the issue automation store belongs to another application")
+    }
+    validate_schema_version(connection, version)
+}
+
 fn validate_schema(connection: &Connection) -> Result<()> {
     validate_schema_version(connection, SCHEMA_VERSION)
 }
