@@ -1436,9 +1436,9 @@ export class DesktopSession {
     const leftover = history && await history.ready()
       ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => undefined) : undefined;
     if (this.store.getOpenThreadId() !== threadId || this.viewedThreadId !== threadId) return false;
-    // 늦게 온 앞의 답이 새 답을 덮지 않는다.
+    // 늦게 온 앞의 답이 새 답을 덮지 않는다. 앞의 답이 "없음" 이어도 새 답이 찾은 것이 있으면 있는 것이다.
     if (leftover !== undefined && read === this.leftoverReads) this.store.setLeftover(leftover);
-    return (leftover === undefined ? this.store.getLeftover() : leftover) !== null;
+    return (leftover ?? this.store.getLeftover()) !== null;
   }
 
   /** Codex 앱에서 예약한 말을 지운다. */
