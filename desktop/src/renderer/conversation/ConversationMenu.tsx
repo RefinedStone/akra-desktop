@@ -36,7 +36,7 @@ export function conversationMenuTarget(event: { clientX: number; clientY: number
   if (!target || !container.contains(target)) return null;
   const selected = window.getSelection();
   const selection = selected && !selected.isCollapsed && selected.anchorNode && container.contains(selected.anchorNode) ? selected.toString() : "";
-  const message = target.closest('[data-testid="item-agent"], [data-testid="item-user"]');
+  const message = target.closest('.agent-message, [data-testid="item-user"]');
   const pre = target.closest("pre");
   return {
     x: event.clientX,

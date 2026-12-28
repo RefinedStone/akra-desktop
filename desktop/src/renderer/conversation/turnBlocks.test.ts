@@ -212,5 +212,10 @@ describe("answerText", () => {
     expect(answerText([say("c1", "commentary"), run("r1"), say("partial", "partial_answer"), say("answer", "final_answer")])).toBe("partial\n\nanswer");
     expect(answerText([say("c1", "commentary"), say("c2", "commentary")])).toBe("c1\n\nc2");
     expect(answerText([say("a", null), say("b", null)])).toBe("a\n\nb");
+    // 계획 모드의 답은 계획이다. 앞의 글은 일하는 동안 쓴 것이다.
+    const plan = { type: "plan", id: "p", text: "# 계획" } as ThreadItem;
+    expect(answerText([say("c1", "commentary"), plan])).toBe("# 계획");
+    expect(foldsWork({ status: "completed", items: [say("c1", "commentary"), run("r1"), plan] })).toBe(true);
+    expect(turnBlocks([plan])).toEqual([{ type: "agent", id: "p", text: "# 계획", plan: true }]);
   });
 });

@@ -23,14 +23,6 @@ function noteOf(item: ThreadItem): string | null {
 
 /** 상태 모델은 바뀐 아이템만 새 객체로 만들므로, 같은 객체면 다시 그리지 않는다. */
 export const ItemView = memo(function ItemView({ item }: { item: ThreadItem }) {
-  if (item.type === "plan") {
-    return (
-      <div className="item item-plan">
-        <span className="tool-label">{t("conversation.plan")}</span>
-        <pre>{item.text}</pre>
-      </div>
-    );
-  }
   const { type, text } = item as { type: string; text?: string };
   // Claude Code 가 사용자가 자리를 비운 사이에 쓴 한 줄이다. 터미널에도 답 아래에 보인다.
   if (type === "akraRecap") return <p className="item item-recap" data-testid="item-recap"><span className="tool-label">{t("conversation.summary")}</span> {text}</p>;

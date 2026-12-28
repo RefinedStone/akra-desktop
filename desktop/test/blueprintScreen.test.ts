@@ -27,7 +27,7 @@ describe("turnBlocks", () => {
       item({ type: "mcpToolCall", id: "m1", server: "notion", tool: "search", status: "failed" }),
       item({ type: "plan", id: "p1", text: "계획" }),
     ]);
-    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "other"]);
+    expect(blocks.map((block) => block.type)).toEqual(["user", "reasoning", "activity", "agent", "activity", "agent"]);
     expect(blocks[0]).toMatchObject({ text: "고쳐줘", attachments: [
       { image: "data:image/png;base64,AA==" }, { label: "이미지" }, { label: "이미지 · a.png", detail: "C:\\shots\\a.png" }, { label: "스킬 · deliver" },
     ] });
