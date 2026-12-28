@@ -4,6 +4,7 @@ import { create } from "zustand";
 
 import type { AkraBridge, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
+import { t } from "../../shared/i18n";
 import { toast } from "../session/uiStore";
 import { noteUnsavedText } from "../session/unsavedEdits";
 import { GitFailure } from "./GitFailure";
@@ -53,22 +54,22 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
   const committable = ready && staged > 0 && message.trim().length > 0;
   const commit = () => committable && void run(git.gitCommit(cwd, message, shown.stagedId ?? ""), ({ shortSha }) => {
     change(cwd, { message: "" });
-    toast(`커밋했습니다 · ${shortSha}`);
+    toast(t("conversation.committed", { sha: shortSha }));
   });
   return (
     <form className="work-form commit-form" data-testid="commit-form" onSubmit={(event) => { event.preventDefault(); commit(); }}>
-      <textarea aria-label="커밋 메시지" placeholder="커밋 메시지" title="Ctrl+Enter (⌘Enter) 로 커밋" value={message} readOnly={busy} data-delivery-action="commit"
+      <textarea aria-label={t("conversation.commitMessage")} placeholder={t("conversation.commitMessage")} title={t("conversation.commitKey")} value={message} readOnly={busy} data-delivery-action="commit"
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
-      {error && <GitFailure cwd={cwd} action="커밋" text={error} />}
+      {error && <GitFailure cwd={cwd} action={t("conversation.commit")} text={error} />}
       <div className="publish-buttons">
-        <button type="submit" className="button primary" disabled={!committable}>{running ? "실행하는 중…" : staged > 0 ? `스테이지한 ${staged}개 커밋` : "커밋"}</button>
+        <button type="submit" className="button primary" disabled={!committable}>{running ? t("conversation.runningAction") : staged > 0 ? t("conversation.commitStaged", { count: staged }) : t("conversation.commit")}</button>
         {(open > 0 || staged > 0) && <button type="button" className="button" disabled={!ready} data-testid="git-stage-all"
-          onClick={() => void run(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(`스테이지하지 않은 폴더: ${skipped.join(", ")}`); })}>
-          {open > 0 ? `모두 스테이지 ${open}개` : "모두 스테이지 취소"}</button>}
+          onClick={() => void run(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(t("conversation.notStaged", { folders: skipped.join(", ") })); })}>
+          {open > 0 ? t("conversation.stageAll", { count: open }) : t("conversation.unstageAll")}</button>}
       </div>
-      {staged === 0 && <p className="muted">커밋할 파일을 먼저 스테이지하세요.</p>}
+      {staged === 0 && <p className="muted">{t("conversation.stageFirst")}</p>}
     </form>
   );
 }

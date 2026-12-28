@@ -3,6 +3,7 @@
 import { memo, type ReactNode, useContext, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { AkraReference } from "../../shared/akraReference";
+import { t } from "../../shared/i18n";
 import { isStorageReference, requestStorageEvidence } from "../storage/storageEvidence";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
 import { answerFile, AnswerFilesContext } from "./answerFile";
@@ -20,23 +21,23 @@ const COPIED_MS = 1500;
  */
 function CodeBlock({ children }: { children?: ReactNode }) {
   const code = useRef<HTMLPreElement>(null);
-  const [label, setLabel] = useState("복사");
+  const [label, setLabel] = useState(t("common.copy"));
   const [wrap, setWrap] = useState(false);
   const copy = () => {
     const show = (text: string) => {
       setLabel(text);
-      window.setTimeout(() => setLabel("복사"), COPIED_MS);
+      window.setTimeout(() => setLabel(t("common.copy")), COPIED_MS);
     };
     navigator.clipboard.writeText(code.current?.textContent ?? "").then(
-      () => show("복사됨"),
-      () => show("실패"),
+      () => show(t("conversation.copiedNow")),
+      () => show(t("common.failed")),
     );
   };
   return (
     <div className="code-block">
       <AnswerFilesContext.Provider value={null}><pre ref={code} className={wrap ? "wrapped" : undefined}>{children}</pre></AnswerFilesContext.Provider>
       <div className="code-tools">
-        <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">줄 바꿈</button>
+        <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)} data-testid="code-wrap">{t("conversation.wrap")}</button>
         <button type="button" className="ghost" onClick={copy} data-testid="code-copy">{label}</button>
       </div>
     </div>
@@ -44,7 +45,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 
 const REFERENCE_LABEL: Record<AkraReference["kind"], string> = {
-  panel: "패널 열기", review: "변경 보기", commit: "커밋 보기", task: "작업 보기", thread: "대화 열기",
+  panel: t("conversation.openPanel"), review: t("conversation.showChange"), commit: t("conversation.showCommit"), task: t("conversation.showTask"), thread: t("common.openConversation"),
 };
 
 /**
@@ -57,7 +58,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const label = <AnswerFilesContext.Provider value={null}>{children}</AnswerFilesContext.Provider>;
   const internal = href?.startsWith("akra:") ?? false;
   if (isStorageReference(href)) {
-    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>표에서 보기 · {children}</button>;
+    return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>{t("conversation.showInTable")} · {children}</button>;
   }
   const reference = openableReference(href);
   if (reference) {
@@ -79,7 +80,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 function MarkdownImage({ src, alt }: { src?: string | undefined; alt?: string | undefined }) {
   const local = useContext(AnswerFilesContext);
   const path = answerFile(src)?.path;
-  const name = alt || (path ?? src)?.split(/[\\/]/).at(-1) || "그림";
+  const name = alt || (path ?? src)?.split(/[\\/]/).at(-1) || t("conversation.picture");
   if (!local) return <span title={path ?? src}>{name}</span>;
   const link = <Link href={src ?? ""}>{name}</Link>;
   if (!path || !/\.(png|jpe?g|gif|webp)$/i.test(path)) return link;

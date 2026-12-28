@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { isRemoteExecution } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
@@ -25,7 +26,7 @@ export function TurnCommits({ turn }: { readonly turn: TurnView }) {
   return (
     <div className="changes-card" data-testid="turn-commits">
       <header>
-        <Icon name="branch" /><span>커밋 {commits.length}개</span>
+        <Icon name="branch" /><span>{t("conversation.commits", { count: commits.length })}</span>
         <DiffCounts added={sum("added")} removed={sum("removed")} />
         {branches.size === 1 && <code className="turn-commits-branch" title={commits[0]!.branch}>{commits[0]!.branch}</code>}
       </header>
@@ -35,7 +36,7 @@ export function TurnCommits({ turn }: { readonly turn: TurnView }) {
             meta={<DiffCounts added={commit.added} removed={commit.removed} />} />
         ))}
         {folds && <button type="button" className="ghost diff-fold" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "접기" : `나머지 ${commits.length - SHOWN_COMMITS}개 커밋 보기`}
+          {all ? t("common.collapse") : t("conversation.moreCommits", { count: commits.length - SHOWN_COMMITS })}
         </button>}
       </div>
     </div>

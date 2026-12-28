@@ -1,6 +1,7 @@
 // 턴의 아이템을 화면 덩어리로 묶는다. 이어진 도구 호출(명령, 파일 변경, MCP 도구, 웹 검색)은 작업 묶음 하나가 된다. 순수 함수이다.
 import { shownUserText } from "../../shared/agentAnswer";
 import { HEARTBEAT_LABEL, pastedTexts, requestFiles } from "../../shared/appRequest";
+import { t } from "../../shared/i18n";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { TurnStatus } from "../../shared/protocol/generated/v2/TurnStatus";
 import { isAskItem } from "./agentAsk";
@@ -48,8 +49,8 @@ export function isUnverifiedChatgptTool(item: ThreadItem): boolean {
 }
 
 const ADVISORY_OUTCOME: Record<string, string> = {
-  ok: "성공", process_failed: "실패", process_timeout: "시간 초과", process_running: "실행 중",
-  tool_error: "도구 오류", protocol_error: "요청 거부", exception: "오류",
+  ok: t("conversation.outcomeOk"), process_failed: t("common.failed"), process_timeout: t("conversation.outcomeTimeout"), process_running: t("common.runningNow"),
+  tool_error: t("conversation.outcomeToolError"), protocol_error: t("conversation.outcomeRefused"), exception: t("conversation.outcomeError"),
 };
 
 export type AdvisoryResult = { label: string; durationMs: number | null; exitCode: number | null };
@@ -107,7 +108,7 @@ function fileMessageAttachments(text: string): UserAttachment[] {
     detail: filePath,
     ...(feedback.trim() && { note: feedback }),
   }));
-  return message.viewing ? [...files, { label: `보던 위치 · ${viewingLabel(message.viewing)}` }] : files;
+  return message.viewing ? [...files, { label: t("conversation.viewedPlace", { place: viewingLabel(message.viewing) }) }] : files;
 }
 
 /** 복사할 글이다. 붙여넣은 글과, 사람이 줄에 단 의견도 넣는다. */
@@ -126,13 +127,13 @@ export function userAttachments(item: Extract<ThreadItem, { type: "userMessage" 
     switch (input.type) {
       case "text": return [...fileMessageAttachments(input.text), ...files(input.text), ...pastedTexts(input.text).map((pasted) => ({ pasted }))];
       // 창의 보안 정책이 data URL 만 허용한다. 다른 주소의 이미지는 읽지 않는다.
-      case "image": return ["url" in input && input.url?.startsWith("data:image/") ? { image: input.url } : { label: "이미지" }];
-      case "localImage": return [{ label: `이미지 · ${fileName(input.path)}`, detail: input.path }];
-      case "audio": return [{ label: "음성" }];
-      case "localAudio": return [{ label: `음성 · ${fileName(input.path)}`, detail: input.path }];
-      case "skill": return [{ label: `스킬 · ${input.name}`, detail: input.path }];
-      case "mention": return [{ label: `언급 · ${input.name}`, detail: input.path }];
-      default: return [{ label: "첨부" }];
+      case "image": return ["url" in input && input.url?.startsWith("data:image/") ? { image: input.url } : { label: t("conversation.image") }];
+      case "localImage": return [{ label: t("conversation.imageNamed", { name: fileName(input.path) }), detail: input.path }];
+      case "audio": return [{ label: t("conversation.audio") }];
+      case "localAudio": return [{ label: t("conversation.audioNamed", { name: fileName(input.path) }), detail: input.path }];
+      case "skill": return [{ label: t("conversation.skillNamed", { name: input.name }), detail: input.path }];
+      case "mention": return [{ label: t("conversation.mentionNamed", { name: input.name }), detail: input.path }];
+      default: return [{ label: t("conversation.attachment") }];
     }
   });
 }
@@ -144,7 +145,7 @@ function fileName(path: string): string {
 /** 모델의 글을 화면에 보일 글로 바꾼다. Codex 앱이 브라우저 작업의 끝에 쓰는 표시(`::browser-complete{title="…"}`)와 예약된 턴의 태그만 바꾼다. `items` 는 그 턴의 아이템이다. 찾기도 이 글을 본다. */
 export function shownAgentText(text: string, items: readonly ThreadItem[]): string {
   const done = /^\s*::browser-complete\{title="([^\n]*)"\}\s*$/.exec(text);
-  return done ? ["브라우저 작업을 마쳤습니다", done[1]].filter(Boolean).join(" · ") : withoutHeartbeat(text, items);
+  return done ? [t("conversation.browserDone"), done[1]].filter(Boolean).join(" · ") : withoutHeartbeat(text, items);
 }
 
 /** Claude 의 `AskUserQuestion` 이다. 결과는 `"물음"="답", "물음"="답". …` 인 글 하나이다. 답에도 따옴표가 있을 수 있어서 아는 물음으로 나눈다. */
@@ -285,16 +286,16 @@ function webSearchLabel(item: Extract<StepItem, { type: "webSearch" }>): string 
   const action = item.action;
   if (action?.type === "search") return action.queries?.join(", ") || action.query || item.query;
   const [first, ...rest] = webResults(item);
-  const page = first && `${first.title === first.url ? first.url : `${first.title} · ${first.host}`}${rest.length > 0 ? ` 외 ${rest.length}건` : ""}`;
+  const page = first && `${first.title === first.url ? first.url : `${first.title} · ${first.host}`}${rest.length > 0 ? ` ${t("conversation.moreResults", { count: rest.length })}` : ""}`;
   if (action?.type === "openPage") return page || action.url || item.query;
   if (action?.type === "findInPage") return [action.pattern, page || action.url].filter(Boolean).join(" · ") || item.query;
   return item.query || page || "";
 }
 
-const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: "시작함", interacted: "지시함", interrupted: "멈춤", completed: "끝남" };
+const AGENT_ACTIVITY: Record<Extract<StepItem, { type: "subAgentActivity" }>["kind"], string> = { started: t("conversation.agentStarted"), interacted: t("conversation.agentInstructed"), interrupted: t("conversation.agentStopped"), completed: t("conversation.agentEnded") };
 type AgentCall = Extract<StepItem, { type: "collabAgentToolCall" }>;
-const AGENT_CALL: Record<AgentCall["tool"], string> = { spawnAgent: "시작함", sendInput: "지시함", sendMessage: "지시함", followupTask: "지시함", resumeAgent: "다시 시작함",
-  wait: "하위 작업의 답", closeAgent: "닫음", interruptAgent: "멈춤", listAgents: "목록을 봄" };
+const AGENT_CALL: Record<AgentCall["tool"], string> = { spawnAgent: t("conversation.agentStarted"), sendInput: t("conversation.agentInstructed"), sendMessage: t("conversation.agentInstructed"), followupTask: t("conversation.agentInstructed"), resumeAgent: t("conversation.agentResumed"),
+  wait: t("conversation.agentAnswer"), closeAgent: t("conversation.agentClosed"), interruptAgent: t("conversation.agentStopped"), listAgents: t("conversation.agentListed") };
 
 /** 모델이 코드를 실행하는 도구(`cua_repl.js`, `node_repl.js`)이다. 모델은 호출마다 사람이 읽을 제목을 쓴다. */
 export function codeCall(item: StepItem): { code: string; title: string | null } | null {
@@ -305,7 +306,7 @@ export function codeCall(item: StepItem): { code: string; title: string | null }
 
 /** Codex 는 큰 결과의 가운데를 이 표시로 바꾸어 남긴다. 그 옆의 이스케이프도 끊어질 수 있다. */
 const CUT = /…\d+ (?:chars|tokens) truncated…/;
-const CUT_NOTE = { type: "text", text: "… 결과가 커서 일부가 기록에 남지 않았습니다." };
+const CUT_NOTE = { type: "text", text: t("conversation.resultCut") };
 
 /** 가운데가 잘려서 읽을 수 없는 JSON 에서 남은 글을 찾는다. 글 안에서 잘렸으면 표시 뒤는 대개 그림의 조각이므로 버린다. */
 function cutParts(json: string): { type: string; text: string }[] {
@@ -490,17 +491,17 @@ export function stepDetail(item: StepItem): { command?: string; fullCommand?: st
   if (item.type === "commandExecution") {
     const command = commandScript(item.command, item.commandActions);
     return { command, ...(command !== item.command && { fullCommand: item.command }), output: item.aggregatedOutput?.trimEnd() || null,
-      ...(endedWithoutMatch(item) ? { note: "종료 코드 1 · 찾은 것이 없거나 결과를 줄여도 이 코드로 끝납니다.", error: null } : { error: item.exitCode ? `종료 코드 ${item.exitCode}` : null }) };
+      ...(endedWithoutMatch(item) ? { note: t("conversation.exitOne"), error: null } : { error: item.exitCode ? t("conversation.exitCode", { code: item.exitCode }) : null }) };
   }
   if (item.type === "mcpToolCall") {
     // Keep recorded arguments out of the output. The request card reveals them separately.
     const notice = (item as { akraNotice?: unknown }).akraNotice;
     if (isUnverifiedChatgptTool(item)) {
       const base = typeof notice === "string" && notice.trim()
-        ? notice : "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다.";
+        ? notice : t("conversation.chatgptToolRequest");
       const advisory = advisoryResult(item);
-      const record = advisory && ["Tunnel 기록 (참고용, 검증 안 됨): " + advisory.label,
-        advisory.exitCode !== null ? `종료 코드 ${advisory.exitCode}` : null,
+      const record = advisory && [t("conversation.tunnelRecord", { label: advisory.label }),
+        advisory.exitCode !== null ? t("conversation.exitCode", { code: advisory.exitCode }) : null,
         advisory.durationMs !== null ? formatDuration(advisory.durationMs) : null].filter(Boolean).join(" · ");
       return { output: record ? `${base}\n${record}` : base, error: null };
     }
@@ -523,30 +524,30 @@ export function activitySummary(steps: readonly StepItem[]): string {
   const count = (kind: StepKind) => steps.filter((step) => !isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
   const requests = (kind: StepKind) => steps.filter((step) => isUnverifiedChatgptTool(step) && stepKind(step) === kind).length;
   const parts = [
-    count("read") > 0 ? `파일 ${count("read")}개 읽음` : null,
-    count("search") > 0 ? `검색 ${count("search")}회` : null,
-    count("edit") > 0 ? `파일 변경 ${count("edit")}회` : null,
-    count("command") > 0 ? `명령 ${count("command")}개 실행` : null,
-    count("tool") > 0 ? `도구 ${count("tool")}회` : null,
-    count("web") > 0 ? `웹 검색 ${count("web")}회` : null,
-    count("image") > 0 ? `그림 ${count("image")}개 봄` : null,
-    count("agent") > 0 ? `하위 작업 ${count("agent")}회` : null,
-    count("wait") > 0 ? `기다림 ${count("wait")}회` : null,
-    requests("command") > 0 ? `명령 요청 ${requests("command")}개` : null,
-    requests("edit") > 0 ? `파일 변경 요청 ${requests("edit")}회` : null,
-    requests("tool") > 0 ? `도구 요청 ${requests("tool")}회` : null,
-    steps.some(isUnverifiedChatgptTool) ? "실행 미확인" : null,
+    count("read") > 0 ? t("conversation.didRead", { count: count("read") }) : null,
+    count("search") > 0 ? t("conversation.didSearch", { count: count("search") }) : null,
+    count("edit") > 0 ? t("conversation.didEdit", { count: count("edit") }) : null,
+    count("command") > 0 ? t("conversation.didRun", { count: count("command") }) : null,
+    count("tool") > 0 ? t("conversation.didTool", { count: count("tool") }) : null,
+    count("web") > 0 ? t("conversation.didWeb", { count: count("web") }) : null,
+    count("image") > 0 ? t("conversation.didSee", { count: count("image") }) : null,
+    count("agent") > 0 ? t("conversation.didAgent", { count: count("agent") }) : null,
+    count("wait") > 0 ? t("conversation.didWait", { count: count("wait") }) : null,
+    requests("command") > 0 ? t("conversation.askedRun", { count: requests("command") }) : null,
+    requests("edit") > 0 ? t("conversation.askedEdit", { count: requests("edit") }) : null,
+    requests("tool") > 0 ? t("conversation.askedTool", { count: requests("tool") }) : null,
+    steps.some(isUnverifiedChatgptTool) ? t("conversation.runUnconfirmed") : null,
   ];
   return parts.filter(Boolean).join(" · ");
 }
 
 /** 걸린 시간을 짧게 쓴다: `0.4초`, `12초`, `2분 14초`. */
 export function formatDuration(ms: number): string {
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}초`;
+  if (ms < 10_000) return t("conversation.seconds", { seconds: (ms / 1000).toFixed(1) });
   const seconds = Math.round(ms / 1000);
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
-  if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
-  return minutes > 0 ? `${minutes}분 ${seconds % 60}초` : `${seconds}초`;
+  if (hours >= 24) return t("conversation.daysHours", { days: Math.floor(hours / 24), hours: hours % 24 });
+  if (hours > 0) return t("conversation.hoursMinutes", { hours, minutes: minutes % 60 });
+  return minutes > 0 ? t("conversation.minutesSeconds", { minutes, seconds: seconds % 60 }) : t("conversation.seconds", { seconds });
 }

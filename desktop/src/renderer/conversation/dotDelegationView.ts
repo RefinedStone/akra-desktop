@@ -1,6 +1,7 @@
 // plan 45 의 고른 시안 B (입력창에서 dot 에 보내기, 옆 패널 "dot 일") 의 값 층이다. 컴포넌트는 이 값만 받는다.
 // 일 하나의 값 (`dotCardView`) 은 plan 43 의 대화 카드에서 왔다. 화면은 데이터로 켠다 (plan 44 R4): Gateway 가
 // `dot_room` 상태를 주지 않으면 아무것도 그리지 않는다.
+import { locale, t } from "../../shared/i18n";
 import { KERNEL_METHOD, type Delegation, type DotBackendStatus, type DotSettings, type DotUsage, type KernelCommand, type KernelQuery } from "../../shared/kernel-protocol/generated";
 import { delegationReasonHint } from "../work/delegationHints";
 
@@ -23,23 +24,23 @@ export interface DotCardView {
 }
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "expired"]);
-const ENDED: Record<string, string> = { failed: "실패", cancelled: "취소됨", expired: "기한 만료", interrupted: "중단됨" };
+const ENDED: Record<string, string> = { failed: t("common.failed"), cancelled: t("common.cancelled"), expired: t("conversation.expired"), interrupted: t("common.stopped") };
 const BACKEND_NOTES: Record<string, string> = {
-  dot_backend_disabled: "이 저장소에서 dot 위임이 꺼져 있습니다.",
-  dot_missing: "정책이 고른 dot 을 찾지 못했습니다.",
-  dot_inactive: "dot 이 켜져 있지 않습니다.",
-  dot_paused: "dot 이 멈춰 있습니다. dot 앱에서 다시 켜세요.",
-  dot_room_missing: "dot 의 메시지 방이 없습니다.",
-  dots_unavailable: "dot 목록을 읽지 못했습니다.",
+  dot_backend_disabled: t("conversation.dotDisabled"),
+  dot_missing: t("conversation.dotMissing"),
+  dot_inactive: t("conversation.dotInactive"),
+  dot_paused: t("conversation.dotPaused"),
+  dot_room_missing: t("conversation.dotNoRoom"),
+  dots_unavailable: t("conversation.dotsUnavailable"),
 };
 
 /** kernel 의 거절을 사람이 읽을 문장으로 바꾼다. 모르는 값은 그대로 둔다. */
 export function failureText(message: string): string {
-  if (message === "budget_exhausted") return "지금은 더 맡길 수 없습니다. 앞의 일을 아직 멈추는 중이거나 오늘 맡길 수 있는 수를 다 썼습니다.";
-  if (message === "backend_not_in_route") return "이 저장소의 위임 경로에 dot 이 없습니다.";
-  if (message === "dot_target_changed") return "dot 설정이 바뀌었습니다. 새 dot 을 확인하고 다시 보내세요.";
-  if (message === "dot_settings_not_allowed") return "고른 모델이나 effort 를 지금 정책이 허락하지 않습니다.";
-  if (message === "already_sent") return "이미 dot 에 보냈습니다. Akra 는 보낸 일을 멈출 수 없습니다.";
+  if (message === "budget_exhausted") return t("conversation.dotBusy");
+  if (message === "backend_not_in_route") return t("conversation.dotNotInRoute");
+  if (message === "dot_target_changed") return t("conversation.dotSettingsChanged");
+  if (message === "dot_settings_not_allowed") return t("conversation.dotNotAllowed");
+  if (message === "already_sent") return t("conversation.dotAlreadySent");
   return message;
 }
 
@@ -84,8 +85,8 @@ export function dotSendView(status: DotBackendStatus | null, jobs: readonly Dele
   const choices = status.choices ?? null;
   return {
     name: status.name ?? "dot",
-    blocked: held ? "dot 위임을 잠시 멈췄습니다. 확인 목록을 보세요."
-      : status.state !== "ready" ? BACKEND_NOTES[status.reason ?? ""] ?? status.reason ?? "dot 을 쓸 수 없습니다."
+    blocked: held ? t("conversation.dotHeld")
+      : status.state !== "ready" ? BACKEND_NOTES[status.reason ?? ""] ?? status.reason ?? t("conversation.dotUnusable")
       : null,
     queues: jobs.some((job) => !settled(job)),
     models: choices && choices.models.length > 1 ? choices.models : [],
@@ -98,11 +99,11 @@ export function dotSendView(status: DotBackendStatus | null, jobs: readonly Dele
 export function dotCountText(jobs: readonly Delegation[]): string | null {
   if (jobs.length === 0) return null;
   const count = (states: readonly string[]) => jobs.filter((job) => states.includes(job.state)).length;
-  const parts = ([["진행", ["running"]], ["줄", ["queued"]], ["확인", ["awaiting_human"]], ["결과", ["succeeded"]]] as const)
+  const parts = ([[t("conversation.dotRunning"), ["running"]], [t("conversation.dotQueued"), ["queued"]], [t("conversation.dotToCheck"), ["awaiting_human"]], [t("conversation.dotResults"), ["succeeded"]]] as const)
     .map(([label, states]) => [label, count(states)] as const)
     .filter(([, n]) => n !== 0)
-    .map(([label, n]) => ` · ${label} ${n}`);
-  return `dot 일 ${jobs.length}${parts.join("")}`;
+    .map(([label, n]) => `${label} ${n}`);
+  return [t("conversation.dotJobCount", { count: jobs.length }), ...parts].join(" · ");
 }
 
 /** kernel 이 한 번에 주는 일의 수이다. 이만큼 오면 앞 페이지가 더 있을 수 있다. */
@@ -126,37 +127,37 @@ export async function readJobs(actions: Pick<DotActions, "list">, threadId: stri
 
 /** 화면의 시각이다. 시험은 시간대를 정한다. */
 function clock(ms: number, timeZone?: string): string {
-  return new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
+  return new Date(ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
 }
 
 /** 계정 사용량 변화의 글이다 (plan 43 §5.5). 재지 않았으면 없다. */
 export function usageText(usage: DotUsage | null | undefined): string | null {
   if (!usage) return null;
-  if (usage.points === null || usage.points === undefined) return "계정 사용량 변화 모름";
-  return `계정 사용량 +${usage.points}%p`;
+  if (usage.points === null || usage.points === undefined) return t("conversation.dotUsageUnknown");
+  return t("conversation.dotUsage", { points: usage.points });
 }
 
 /** 옆 패널의 일 하나의 값이다. 보내지 않은 위임(`not_sent`)은 맡긴 때를 보낸 때로 쓰지 않는다. */
 export function dotCardView(delegation: Delegation, name: string, timeZone?: string): DotCardView {
-  const sent = delegation.delivery === "not_sent" ? `${clock(delegation.created_at, timeZone)} 맡김 · 보내지 않음` : `${clock(delegation.created_at, timeZone)} 보냄`;
+  const sent = delegation.delivery === "not_sent" ? t("conversation.dotNotSent", { time: clock(delegation.created_at, timeZone) }) : t("conversation.dotSent", { time: clock(delegation.created_at, timeZone) });
   const chosen = delegation.dot_settings;
   const card = {
     meta: `${name} · ${sent}`, usage: null, canRetry: delegation.can_retry === true,
     canCancel: !settled(delegation) && delegation.delivery === "not_sent" && delegation.can_cancel === true,
     settings: chosen ? [chosen.model, chosen.effort && `effort ${chosen.effort}`].filter(Boolean).join(" · ") || null : null,
-    origin: delegation.origin === "agent_turn" ? "Codex 가 보냄" : null,
+    origin: delegation.origin === "agent_turn" ? t("conversation.dotFromCodex") : null,
   };
   if (delegation.state === "succeeded") {
-    return { ...card, tone: "result", badge: "결과 도착", message: null, usage: usageText(delegation.dot_usage) };
+    return { ...card, tone: "result", badge: t("conversation.dotResultHere"), message: null, usage: usageText(delegation.dot_usage) };
   }
   if (delegation.state === "queued") {
-    return { ...card, tone: "queued", badge: "줄에 섬", message: "앞 일이 끝나면 dot 에 보냅니다. dot 은 한 번에 일 하나만 합니다." };
+    return { ...card, tone: "queued", badge: t("conversation.dotInQueue"), message: t("conversation.dotInQueueHint") };
   }
   if (delegation.state === "awaiting_human") {
     // kernel 은 멈춘 위임을 다시 맡기지 않는다 (`can_retry` 는 끝난 위임만). 취소한 뒤 입력창에서 새로 보낸다.
-    const hint = delegationReasonHint(delegation.reason) ?? "dot 위임을 사람이 확인해야 합니다.";
-    const next = accountMismatch(delegation) ? " 취소한 뒤 다시 보내면 지금 계정으로 보냅니다." : "";
-    return { ...card, tone: "blocked", badge: "확인 필요", message: hint + next };
+    const hint = delegationReasonHint(delegation.reason) ?? t("conversation.dotNeedsPerson");
+    const next = accountMismatch(delegation) && t("conversation.dotCancelResend");
+    return { ...card, tone: "blocked", badge: t("common.needsCheck"), message: [hint, next].filter(Boolean).join(" ") };
   }
   if (settled(delegation) || delegation.state === "interrupted") {
     return { ...card, tone: "ended", badge: ENDED[delegation.state] ?? delegation.state, message: delegation.reason ?? null };
@@ -165,9 +166,9 @@ export function dotCardView(delegation: Delegation, name: string, timeZone?: str
   return {
     ...card,
     tone: "working",
-    badge: attention ? "확인 필요" : "dot 이 일하는 중",
-    message: attention ? "dot 이 오래 답하지 않습니다. dot 앱에서 확인하세요."
-      : "dot 이 일을 나누어 하는 중입니다. 끝나면 결과가 여기에 옵니다. Akra 는 보낸 일을 멈출 수 없습니다.",
+    badge: attention ? t("common.needsCheck") : t("conversation.dotWorking"),
+    message: attention ? t("conversation.dotSilent")
+      : t("conversation.dotSplits"),
   };
 }
 
@@ -203,7 +204,7 @@ export function dotActions(request: KernelRequest): DotActions {
     const response = await request<CommandResponse>(KERNEL_METHOD.command, { command, idempotency_key: key });
     if (response.rejection) throw new Error(response.rejection.message);
     if (response.failure) throw new Error(response.failure);
-    if (!response.processed || response.result?.type !== expected) throw new Error("Gateway 에서 위임 요청의 결과를 확인할 수 없습니다.");
+    if (!response.processed || response.result?.type !== expected) throw new Error(t("conversation.delegationUnknown"));
     return response.result;
   };
   /** 접수를 확인하지 못한 요청의 키이다. 그사이에 다른 대화에서 보낸 요청이 앞의 키를 지우지 않게 요청마다 둔다. */

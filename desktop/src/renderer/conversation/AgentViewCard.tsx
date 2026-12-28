@@ -4,6 +4,7 @@ import { useContext, useState } from "react";
 
 import { agentAnswerMessage } from "../../shared/agentAnswer";
 import type { AgentView, ViewAction, ViewPart } from "../../shared/agentView";
+import { t } from "../../shared/i18n";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import { AgentAnswerContext } from "./AgentAskCard";
 import { openableReference, requestAkraReference } from "./akraReferenceLink";
@@ -58,10 +59,10 @@ function ViewCard({ viewId, view }: { viewId: string; view: AgentView }) {
     },
   };
   return (
-    <section className="agent-view" role="group" aria-label="에이전트가 보임" data-testid="agent-view" data-view-id={viewId}>
+    <section className="agent-view" role="group" aria-label={t("conversation.agentShows")} data-testid="agent-view" data-view-id={viewId}>
       <ViewBody view={view} state={state} />
-      {state.hasReply && answered && <p className="muted" data-testid="agent-view-answered">답했습니다. 답은 대화 기록에 있습니다.</p>}
-      {state.hasReply && state.stale && <p className="muted">더 나중의 보기가 있어 답할 수 없습니다.</p>}
+      {state.hasReply && answered && <p className="muted" data-testid="agent-view-answered">{t("conversation.answered")}</p>}
+      {state.hasReply && state.stale && <p className="muted">{t("conversation.newerView")}</p>}
       {error && <p role="alert">{error}</p>}
       <SaveButton viewId={viewId} sourceHost={sourceHost} view={view} />
     </section>
@@ -81,9 +82,9 @@ function SaveButton({ viewId, sourceHost, view }: { viewId: string; sourceHost: 
   return (
     <div className="agent-view-actions">
       <button type="button" className="chip-button" onClick={() => setFailed(!saveView(source, view))} data-testid="agent-view-save">
-        {saved ? "패널에 저장함" : "패널에 저장"}
+        {saved ? t("conversation.viewSaved") : t("conversation.saveView")}
       </button>
-      {failed && <span role="alert">저장하지 못했습니다.</span>}
+      {failed && <span role="alert">{t("conversation.saveFailed")}</span>}
     </div>
   );
 }

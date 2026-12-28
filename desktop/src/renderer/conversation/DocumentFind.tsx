@@ -1,6 +1,7 @@
 // 열린 문서 안에서 찾는 막대이다. 문서는 모두 그려져 있으므로 화면의 글에서 찾는다.
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { findNeedle } from "./find";
 import { findRanges, showInside } from "./findRanges";
@@ -56,16 +57,16 @@ export function DocumentFind({ textRef, text, onClose }: { textRef: RefObject<HT
 
   return (
     <div className="find-bar document-find" role="search" data-testid="document-find">
-      <input autoFocus value={query} placeholder="문서에서 찾기" aria-label="문서에서 찾기" onChange={(event) => start(event.target.value)} data-document-find-input
+      <input autoFocus value={query} placeholder={t("conversation.findInDocument")} aria-label={t("conversation.findInDocument")} onChange={(event) => start(event.target.value)} data-document-find-input
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
           step(event.shiftKey ? -1 : 1);
         }} />
-      <span className="find-count" role="status">{count > 0 ? `${at + 1}/${count}` : query.trim() ? "없음" : ""}</span>
-      <button type="button" className="ghost" title="이전 (⇧⏎)" onClick={() => step(-1)} disabled={count === 0}>이전</button>
-      <button type="button" className="ghost" title="다음 (⏎)" onClick={() => step(1)} disabled={count === 0}>다음</button>
-      <button type="button" className="icon-button" title="닫기 (esc)" onClick={onClose}><Icon name="close" /></button>
+      <span className="find-count" role="status">{count > 0 ? `${at + 1}/${count}` : query.trim() ? t("conversation.none") : ""}</span>
+      <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => step(-1)} disabled={count === 0}>{t("conversation.previous")}</button>
+      <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => step(1)} disabled={count === 0}>{t("conversation.next")}</button>
+      <button type="button" className="icon-button" title={t("conversation.closeKey")} onClick={onClose}><Icon name="close" /></button>
     </div>
   );
 }

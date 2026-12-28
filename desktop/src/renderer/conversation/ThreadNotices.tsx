@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { dismissNotices, noticeSummary, shownNotices, useThreadNotices } from "../session/threadNotices";
 
@@ -18,7 +19,7 @@ export function ThreadNotices({ threadId }: { threadId: string | null }) {
           <Icon name="alert" size={13} />
           <span className="plan-active" role="status">{noticeSummary(notices)}</span>
         </button>
-        <button type="button" className="icon-button" title="닫기 · 까닭이 같은 알림은 다시 보이지 않습니다" aria-label="알림 닫기" onClick={() => dismissNotices(notices)}>
+        <button type="button" className="icon-button" title={t("conversation.noticeCloseHint")} aria-label={t("conversation.noticeClose")} onClick={() => dismissNotices(notices)}>
           <Icon name="close" size={12} />
         </button>
       </div>

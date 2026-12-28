@@ -1,6 +1,6 @@
 # 60. 다국어 지원: 한국어와 영어로 쓰는 Akra
 
-상태: **구현 중**. 사람이 §3 을 모두 골랐다 (2026-12-28). L1, L2, L3a 를 구현했다. 다음은 L3b 이다 · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `d795a7ab6` (origin/dev) ·
+상태: **구현 중**. 사람이 §3 을 모두 골랐다 (2026-12-28). L1, L2, L3a, L3b 를 구현했다. 다음은 L3c 이다 · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `d795a7ab6` (origin/dev) ·
 관련: [plan 26 Desktop 사용성](26-akra-desktop-usability.md), [plan 44 화면 시나리오](44-plan-screen-scenarios.md), [plan 52 설정 창](52-settings.md)
 
 ## 1. 문제

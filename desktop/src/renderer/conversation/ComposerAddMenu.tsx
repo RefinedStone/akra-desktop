@@ -1,6 +1,7 @@
 // 입력창의 "+" 이다 (plan 47): 파일과 줄, 이미지, 관련 문서를 한곳에서 붙인다. 닫으면 처음 목록으로 돌아간다.
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
 import { IMAGE_TYPES } from "./imageAttachments";
@@ -24,9 +25,9 @@ function AddMenuBody({ items, close, chooseImages }: { items: AddMenuItems; clos
   if (view === "file") return items.fileRange(close);
   if (view === "documents" && items.documents) return items.documents;
   return <>
-    <button type="button" className="pop-row" data-testid="add-file-range" onClick={() => setView("file")}><Icon name="file" size={14} />파일과 줄<span className="menu-hint">최대 8개</span></button>
-    <button type="button" className="pop-row" data-testid="add-image" onClick={() => { chooseImages(); close(); }}><Icon name="paperclip" size={14} />이미지<span className="menu-hint">붙여넣기도 됨</span></button>
-    <button type="button" className="pop-row" data-testid="add-documents" disabled={!items.documents} title={items.documents ? undefined : "턴이 끝난 뒤 보낼 수 있습니다"} onClick={() => setView("documents")}><Icon name="book" size={14} />관련 문서<span className="menu-hint">이슈, 문서</span></button>
+    <button type="button" className="pop-row" data-testid="add-file-range" onClick={() => setView("file")}><Icon name="file" size={14} />{t("conversation.fileAndLines")}<span className="menu-hint">{t("conversation.upTo8")}</span></button>
+    <button type="button" className="pop-row" data-testid="add-image" onClick={() => { chooseImages(); close(); }}><Icon name="paperclip" size={14} />{t("conversation.image")}<span className="menu-hint">{t("conversation.orPaste")}</span></button>
+    <button type="button" className="pop-row" data-testid="add-documents" disabled={!items.documents} title={items.documents ? undefined : t("conversation.afterTurn")} onClick={() => setView("documents")}><Icon name="book" size={14} />{t("conversation.documents")}<span className="menu-hint">{t("conversation.issuesDocuments")}</span></button>
   </>;
 }
 
@@ -42,7 +43,7 @@ export function AddImageButton({ images, disabled }: { images: AddMenuItems["ima
   const picker = useRef<HTMLInputElement>(null);
   return <>
     <ImagePicker picker={picker} choose={images} />
-    <button type="button" className="icon-button" title="이미지 붙이기" aria-label="이미지 붙이기" disabled={disabled} onClick={() => picker.current?.click()}><Icon name="paperclip" /></button>
+    <button type="button" className="icon-button" title={t("conversation.attachImage")} aria-label={t("conversation.attachImage")} disabled={disabled} onClick={() => picker.current?.click()}><Icon name="paperclip" /></button>
   </>;
 }
 
@@ -50,7 +51,7 @@ export function ComposerAddMenu({ items, disabled }: { items: AddMenuItems; disa
   const picker = useRef<HTMLInputElement>(null);
   return <>
     <ImagePicker picker={picker} choose={items.images} />
-    <PopButton testId="composer-add" title="자료 붙이기" className="icon-button" disabled={disabled} label={<Icon name="plus" />}>
+    <PopButton testId="composer-add" title={t("conversation.attachMaterial")} className="icon-button" disabled={disabled} label={<Icon name="plus" />}>
       {(close) => <AddMenuBody items={items} close={close} chooseImages={() => picker.current?.click()} />}
     </PopButton>
   </>;

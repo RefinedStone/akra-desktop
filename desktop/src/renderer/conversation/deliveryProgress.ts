@@ -1,8 +1,9 @@
 import { isConflictStatus } from "../../shared/gitChange";
+import { t } from "../../shared/i18n";
 import { canCreatePullRequest, canPush } from "./branchPublish";
 import type { WorkingTree } from "./WorkingTreePanel";
 
-const LABELS = { review: "검토", branch: "브랜치", commit: "커밋", push: "push", pr: "PR", comments: "의견", checks: "CI", merge: "병합" } as const;
+const LABELS = { review: t("conversation.stepReview"), branch: t("conversation.stepBranch"), commit: t("conversation.commit"), push: "push", pr: "PR", comments: t("conversation.stepComments"), checks: "CI", merge: t("conversation.stepMerge") } as const;
 type DeliveryStepId = keyof typeof LABELS;
 type Step = { readonly id: DeliveryStepId; readonly label: string; readonly state: "done" | "active" | "blocked" | "todo" };
 
@@ -52,8 +53,8 @@ export function deliveryProgress(tree: WorkingTree) {
   const nextId = unmerged ? "commit" : conflict ? "merge" : failed ? "checks" : ids.find(id => !done[id]);
   const steps = ids.map((id): Step => ({
     id,
-    label: id === "review" && count > 0 ? `검토 ${reviewed}/${count}${truncated ? "+" : ""}` :
-      id === "pr" && pr ? `PR #${pr.number}` : id === "comments" ? `의견 ${openComments}` : id === "checks" && failed ? "CI 실패" : (id === "merge" && conflict) || (id === "commit" && unmerged) ? "충돌" : LABELS[id],
+    label: id === "review" && count > 0 ? t("conversation.stepReviewCount", { done: reviewed, total: count, more: truncated ? "+" : "" }) :
+      id === "pr" && pr ? `PR #${pr.number}` : id === "comments" ? t("conversation.stepCommentCount", { count: openComments! }) : id === "checks" && failed ? t("conversation.ciFailed") : (id === "merge" && conflict) || (id === "commit" && unmerged) ? t("conversation.conflict") : LABELS[id],
     state: done[id] ? "done" : id !== nextId ? "todo" : unmerged || conflict || failed ? "blocked" : "active",
   }));
   return {
