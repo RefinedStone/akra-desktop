@@ -244,8 +244,13 @@ function LowDiskLine() {
   const cwd = useDesktopStore(openThreadCwd);
   const [space, setSpace] = useState<FreeSpace | null>(null);
   useEffect(() => {
-    let live = true;
-    const read = () => void window.akra.freeSpace(cwd).then((now) => { if (live) setSpace(now); }, () => undefined);
+    let live = true, reading = false;
+    // 끊긴 네트워크 드라이브는 답이 늦다. 답을 기다리는 동안 다시 묻지 않는다.
+    const read = () => {
+      if (reading) return;
+      reading = true;
+      void window.akra.freeSpace(cwd).then((now) => { if (live) setSpace(now); }, () => undefined).finally(() => { reading = false; });
+    };
     read();
     const timer = window.setInterval(read, DISK_READ_MS);
     window.addEventListener("focus", read);
