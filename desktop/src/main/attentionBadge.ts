@@ -1,5 +1,7 @@
 import { app, nativeImage, type BrowserWindow } from "electron";
 
+import { t } from "../shared/i18n";
+
 type Demand = {readonly kernel: string; readonly count: number};
 const reports = new Map<BrowserWindow, Demand>();
 const digits = ["111101101101111", "010110010010111", "111001111100111", "111001111001111", "101101111001001",
@@ -34,7 +36,7 @@ export function reportAttention(owner: BrowserWindow, windows: ReadonlySet<Brows
   const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
   if (process.platform === "win32") {
     const icon = total ? overlay(total) : null;
-    for (const window of windows) if (!window.isDestroyed()) window.setOverlayIcon(icon, total ? `${total} responses required` : "");
+    for (const window of windows) if (!window.isDestroyed()) window.setOverlayIcon(icon, total ? t("main.attentionCount", { count: total }) : "");
   } else {
     app.setBadgeCount(total);
   }

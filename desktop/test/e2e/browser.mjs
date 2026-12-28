@@ -15,6 +15,7 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 
 // /set 은 쿠키를 심고, /echo 는 받은 쿠키를 제목에 보여 준다.
+let echoes = 0;
 const site = createServer((request, response) => {
   const page = (title) => `<!doctype html><title>${title}</title><p>${title}</p>`;
   if (request.url === "/set") {
@@ -27,6 +28,7 @@ const site = createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
     response.end('<!doctype html><title>zoom fixture</title><main style="min-height: 300vh">Zoom fixture</main>');
   } else {
+    if (request.url === "/echo") echoes += 1;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(page(`cookie:${request.headers.cookie ?? ""}`));
   }
@@ -80,6 +82,43 @@ try {
   check("the panel opens a page", await titleIs("set"), await slot.getAttribute("title"));
   await go("/echo");
   check("the default profile keeps its cookie", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+
+  // 페이지에서 누른 글쇠이다. 브라우저처럼 앞뒤로 가고 다시 읽는다.
+  const pressInPage = (keyCode, ...modifiers) => app.evaluate(({ BrowserWindow }, event) => {
+    const contents = BrowserWindow.getAllWindows()[0].contentView.children.find((child) => child.webContents).webContents;
+    contents.sendInputEvent({ ...event, type: "keyDown" });
+    contents.sendInputEvent({ ...event, type: "keyUp" });
+  }, { keyCode, modifiers });
+  const mac = process.platform === "darwin";
+  if (!mac) {
+    await pressInPage("Left", "alt");
+    check("Alt+Left in the page goes back", await titleIs("set"), await slot.getAttribute("title"));
+    await pressInPage("Right", "alt");
+    check("Alt+Right in the page goes forward", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
+  }
+  const readsBefore = echoes;
+  await pressInPage("F5");
+  for (let waited = 0; echoes === readsBefore && waited < 5_000; waited += 50) await page.waitForTimeout(50);
+  check("F5 in the page reads it again", echoes > readsBefore);
+
+  // 앱 메뉴의 Ctrl+W 는 창을 닫는다. 페이지나 패널이 있으면 그것만 닫는다.
+  await pressInPage("W", mac ? "meta" : "control");
+  await page.getByTestId("browser-panel").waitFor({ state: "detached", timeout: 5_000 });
+  check("Ctrl+W in the page closes the panel and keeps the window", await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === 1);
+  const takesClose = (repeat) => page.evaluate(([isMac, isRepeat]) => !window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW", key: "w", ctrlKey: !isMac, metaKey: isMac, repeat: isRepeat, cancelable: true })), [mac, repeat]);
+  check("Ctrl+W without a panel is left to the window", !(await takesClose(false)));
+  check("a held Ctrl+W does not reach the window", await takesClose(true));
+  await clickTool(page, "browser-toggle");
+  await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
+  check("Ctrl+W in the app closes the open panel", await takesClose(false));
+  await page.getByTestId("browser-panel").waitFor({ state: "detached", timeout: 5_000 });
+  await clickTool(page, "browser-toggle");
+  await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
+  await page.getByTestId("settings-open").click();
+  await page.locator("dialog.settings-modal[open]").waitFor({ timeout: 5_000 });
+  const tookDialog = await takesClose(false);
+  await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached", timeout: 5_000 });
+  check("Ctrl+W closes an open dialog before the panel", tookDialog && await page.getByTestId("browser-panel").count() === 1);
 
   // #3379: Command+wheel is delivered through Blink. Use a native CDP input event, not a DOM dispatch.
   await go("/zoom");

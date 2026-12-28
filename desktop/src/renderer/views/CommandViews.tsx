@@ -331,6 +331,7 @@ const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ...COMMANDS.filter((spec) => (spec.keys || spec.accelerator) && spec.keyLabel).map((spec) => [`${MOD_KEY}${spec.keyLabel}`, spec.title] as const),
   ...INPUT_KEYS,
   [CHOOSE_KEYS, t("views.keyChoose")],
+  [`${MOD_KEY}W`, t("views.keyClose")],
 ];
 
 export function ShortcutsDialog() {
@@ -365,10 +366,25 @@ const PANEL_FIND = ".right-panel :is(input[type=search], [role=search] input, .r
 let inPanel = false;
 const noteArea = ({ target }: Event) => { inPanel = target instanceof Element && target.closest(".right-panel") !== null; };
 
+/** 맨 위에 뜬 것을 닫는다: 대화 상자(`Esc` 와 같다), 없으면 오른쪽 패널. 닫을 것이 없으면 false 이다. */
+function closeTopmost(): boolean {
+  const dialog = document.activeElement?.closest<HTMLDialogElement>("dialog:modal") ?? [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")].at(-1);
+  if (dialog) dialog.requestClose();
+  else if (document.querySelector(".right-panel:not([inert])")) useUiStore.setState({ panel: null });
+  else return false;
+  return true;
+}
+
 /** 전역 단축키이다. 입력창에 글을 쓰는 중에도 동작한다. `onNavigate` 는 이동 기록에서 뒤(-1)나 앞(1)으로 간다. */
 export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // 앱 메뉴의 Ctrl+W 는 창을 닫고, 마지막 창이면 앱을 끝낸다. 글쇠를 누르고 있어도 창까지 닫지 않는다.
+      if (event.code === "KeyW" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey
+        && !(event.target instanceof Element && event.target.closest(".terminal-body") && !event.metaKey)) {
+        if (event.repeat || closeTopmost()) event.preventDefault();
+        return;
+      }
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
       scrollConversationByKey(event);

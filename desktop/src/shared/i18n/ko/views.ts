@@ -36,6 +36,7 @@ export const views = {
   "views.limitResetAccount": "그사이에 Codex 계정이 바뀌어서 초기화하지 않았습니다.",
   "views.limitResetUnknown": "한도를 초기화했는지 확인하지 못했습니다. 사이드바의 사용량을 확인한 뒤 다시 누르세요. ({reason})",
   "views.keyChoose": "사이드바에서 스레드를 여러 개 골라 한 번에 보관하기",
+  "views.keyClose": "대화 상자나 오른쪽 패널 닫기, 열린 것이 없으면 창 닫기",
   "views.configRead": "Codex 설정을 읽었습니다. 이제 대화를 열 수 있습니다.",
   "views.configReadFailed": "설정을 다시 읽지 못했습니다. 잠시 뒤에 다시 확인하세요.",
   "views.configProblem": "Codex 설정 파일에 오류가 있어 대화를 열거나 시작할 수 없습니다.",

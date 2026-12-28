@@ -76,6 +76,7 @@ export const main = {
   "main.toTray": "Minimize to tray",
   "main.quit": "Quit",
   "main.closeWindow": "Close window",
+  "main.attentionCount": "Requests waiting for a response: {count}",
   "main.askQuit": "If you quit the app, the work below can stop.",
   "main.askClose": "If you close the window, the work below can stop.",
   "main.goalsContinue": "Goals that run on their own continue. When you open the app again, first check the progress of the existing conversations.",

@@ -73,6 +73,7 @@ export const main = {
   "main.toTray": "트레이로 최소화",
   "main.quit": "종료",
   "main.closeWindow": "창 닫기",
+  "main.attentionCount": "응답을 기다리는 요청 {count}개",
   "main.askQuit": "앱을 종료하면 다음 작업이 중단될 수 있습니다.",
   "main.askClose": "창을 닫으면 다음 작업이 중단될 수 있습니다.",
   "main.goalsContinue": "독립 실행 중인 목표는 계속됩니다. 다시 열면 기존 대화의 진행 상태를 먼저 확인하세요.",
