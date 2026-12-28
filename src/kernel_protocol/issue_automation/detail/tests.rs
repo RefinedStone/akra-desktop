@@ -260,8 +260,8 @@ fn issue_detail_query_time_preserves_the_snapshot_and_legacy_wire_contract() {
 #[test]
 fn issue_detail_exposes_server_actions_and_only_the_selected_safe_conversation_target() {
     use crate::domain::issue_automation::interaction::{
-        IssueActionCommand, IssueActionProjection, IssueControlProjection, IssueConversationTarget,
-        IssueInteractionProjection,
+        IssueActionCommand, IssueActionProjection, IssueActionReason, IssueControlProjection,
+        IssueConversationTarget, IssueInteractionProjection,
     };
     use crate::domain::issue_work::IssueSharedCopy;
 
@@ -299,7 +299,7 @@ fn issue_detail_exposes_server_actions_and_only_the_selected_safe_conversation_t
                 command,
                 enabled: command == IssueActionCommand::ReleaseIssue,
                 reason: (command != IssueActionCommand::ReleaseIssue)
-                    .then(|| "이슈가 보류 중입니다.".into()),
+                    .then_some(IssueActionReason::AlreadyHeld),
             })
             .collect(),
         decision_history: Vec::new(),

@@ -49,7 +49,7 @@ fn execution_wire_keeps_unknown_optional_values_null_and_absence_distinct() {
         serde_json::to_value(KernelQueryAnswer::Issue(IssueState::from_domain(&detail))).unwrap();
     let execution = &wire["execution"];
     assert_eq!(execution["status"], "ready");
-    assert_eq!(execution["state_label"], "리뷰 중");
+    assert_eq!(execution["state_label"], "In review");
     assert_eq!(execution["execution_attempts"], 2);
     assert_eq!(execution["verification_attempts"], 4);
     for field in [
@@ -104,7 +104,7 @@ fn execution_wire_preserves_done_recovery_and_external_open_as_independent_facts
     let wire =
         serde_json::to_value(KernelQueryAnswer::Issue(IssueState::from_domain(&detail))).unwrap();
     assert_eq!(wire["execution"]["state"], "done");
-    assert_eq!(wire["execution"]["state_label"], "통합 완료");
+    assert_eq!(wire["execution"]["state_label"], "Merged");
     assert_eq!(wire["execution"]["terminal_class"], "contract_recovery");
     assert_eq!(wire["execution"]["recovery"]["reason"], "contract_recovery");
     assert_eq!(wire["execution"]["recovery"]["requires_human"], true);

@@ -35,11 +35,13 @@ let group = { id: "running", label: "실행 중" };
 let conversation = { kind: "thread", thread_id: initialThread };
 let execution = {
   status: "ready", work_order_id: "work-order-execution", revision: 41,
-  state: "running", state_label: "서버 실행 중 · 검증 준비",
+  state: "running", state_label: "Sent running",
   execution_attempts: 2, execution_attempt_limit: 3, verification_attempts: 4,
   review_pull_request_url: null, terminal_class: null, recovery: null,
 };
 let feedback = { revision: 2, publication_attempts: 5, external_state: "open", reason: null, integration: null };
+// 커널은 code 와 영어 글을 보내고, 화면은 code 로 한국어 글을 고른다 (plan 60).
+const STATE = { running: "실행 중", in_review: "리뷰 중", done: "통합 완료" };
 let timeline = {
   status: "ready",
   // 시각은 의도적으로 역순이다. renderer는 서버의 sequence 순서를 뒤집기만 한다. 시각으로 정렬하면 실패한다.
@@ -53,8 +55,8 @@ let timeline = {
 };
 const recovery = {
   reason: "contract_recovery",
-  summary: "서버 종료 이유: 통합 뒤 계약 검증에서 예상한 응답을 확인하지 못했습니다.",
-  next_summary: "서버 다음 행동: 통합된 변경과 계약 검증 결과를 사람이 확인해 주세요.",
+  summary: "Sent summary",
+  next_summary: "Sent next action",
   requires_human: true,
 };
 const integration = { record_id: "integration-fixture", source_sha: "a".repeat(40), integration_sha: "b".repeat(40), pull_request_url: prUrl };
@@ -196,7 +198,7 @@ try {
   const settled = () => panel.evaluate((root) => root.querySelector('[data-testid="issues-detail"]')?.getAttribute("aria-busy") === "false"
     && !root.querySelector('[data-testid="issues-detail-loading"]'));
   await until(settled, "the first tracking snapshot");
-  assert.equal(await tracking.getByTestId("issue-execution-state").innerText(), execution.state_label);
+  assert.equal(await tracking.getByTestId("issue-execution-state").innerText(), STATE[execution.state]);
   assert.equal(await tracking.getByTestId("issue-execution-attempts").innerText(), "2 / 3");
   assert.equal(await tracking.getByTestId("issue-verification-attempts").innerText(), "4회");
   assert.equal(await tracking.getByTestId("issue-publication-attempts").innerText(), "5회");
@@ -209,11 +211,11 @@ try {
 
   const beforeReview = issueQueries().length;
   group = { id: "in_review", label: "리뷰 중" };
-  execution = { ...execution, revision: 42, state: "in_review", state_label: "서버 리뷰 중", review_pull_request_url: prUrl };
+  execution = { ...execution, revision: 42, state: "in_review", state_label: "Sent in review", review_pull_request_url: prUrl };
   revision++;
   emit("issue_execution_progressed", 42);
   await until(async () => issueQueries().length > beforeReview && await settled()
-    && await tracking.getByTestId("issue-execution-state").innerText() === execution.state_label, "recorded review progress");
+    && await tracking.getByTestId("issue-execution-state").innerText() === STATE[execution.state], "recorded review progress");
   await tracking.getByTestId("issue-execution-pr").click();
   await panel.getByTestId("issues-detail-external").click();
   await until(async () => (await app.evaluate(() => globalThis.executionFixture.opened.length)) === 2, "both exact external URLs");
@@ -221,16 +223,16 @@ try {
   console.log("PASS execution events refresh the detail and PR/issue links preserve the exact server URLs");
 
   group = { id: "done", label: "끝남" };
-  execution = { ...execution, revision: 43, state: "done", state_label: "서버 통합 완료", terminal_class: "contract_recovery", recovery };
+  execution = { ...execution, revision: 43, state: "done", state_label: "Sent merged", terminal_class: "contract_recovery", recovery };
   feedback = { ...feedback, integration, reason: "feedback_unconfirmed" };
   revision++;
   emit("issue_integrated", 43);
-  await until(async () => await settled() && await tracking.getByTestId("issue-execution-state").innerText() === execution.state_label, "integration with recovery");
+  await until(async () => await settled() && await tracking.getByTestId("issue-execution-state").innerText() === STATE[execution.state], "integration with recovery");
   assert.equal(await tracking.getByTestId("issue-integration-state").innerText(), "통합 완료");
   assert.equal(await tracking.getByTestId("issue-external-state").innerText(), "외부 이슈 열림");
   assert.equal(await tracking.getByTestId("issue-feedback-unconfirmed").innerText(), "게시 결과 확인 필요");
-  assert.equal(await tracking.getByTestId("issue-execution-recovery-summary").innerText(), recovery.summary);
-  assert.equal(await tracking.getByTestId("issue-execution-next").innerText(), recovery.next_summary);
+  assert.equal(await tracking.getByTestId("issue-execution-recovery-summary").innerText(), "통합 증거 또는 필수 검증 설정에 복구가 필요합니다.");
+  assert.equal(await tracking.getByTestId("issue-execution-next").innerText(), "통합 증거 또는 필수 검증 설정을 복구해야 합니다.");
   const rightPanel = page.getByTestId("right-panel");
   await panel.getByTestId("issues-detail-back").scrollIntoViewIfNeeded();
   const compact = await rightPanel.boundingBox();
@@ -270,7 +272,7 @@ try {
   emit("issue_closed", 901);
   await until(async () => await settled() && await tracking.getByTestId("issue-external-state").innerText() === "외부 이슈 닫힘", "the independent external closure");
   assert.equal(await tracking.getByTestId("issue-integration-state").innerText(), "통합 완료");
-  assert.equal(await tracking.getByTestId("issue-execution-recovery-summary").innerText(), recovery.summary);
+  assert.equal(await tracking.getByTestId("issue-execution-recovery-summary").innerText(), "통합 증거 또는 필수 검증 설정에 복구가 필요합니다.");
   console.log("PASS recheck only queries and feedback/closure events do not mix journal and catalog revisions");
 
   detailStatus = "unavailable";
@@ -295,7 +297,7 @@ try {
   console.log("PASS unavailable records and query errors remain explicit and keep the read-only recheck accessible");
 
   execution = {
-    status: "ready", work_order_id: "work-order-execution", revision: 43, state: "done", state_label: "서버 통합 완료",
+    status: "ready", work_order_id: "work-order-execution", revision: 43, state: "done", state_label: "Sent merged",
     execution_attempts: 2, execution_attempt_limit: 3, verification_attempts: 4,
     review_pull_request_url: prUrl, terminal_class: "contract_recovery", recovery,
   };

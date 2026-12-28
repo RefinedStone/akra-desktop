@@ -185,32 +185,22 @@ fn issue_timeline_summary_distinguishes_external_close_without_exposing_provider
         panic!("confirmed records should be available");
     };
     assert_eq!(
-        entries[0].summary,
-        "외부에서 이슈가 닫힌 상태를 관찰했습니다."
+        [entries[0].code, entries[1].code],
+        [
+            IssueTimelineCode::ClosedElsewhere,
+            IssueTimelineCode::Closed
+        ]
     );
-    assert_eq!(entries[1].summary, "승인된 이슈 닫기 전송을 확인했습니다.");
-    assert!(
-        entries
-            .iter()
-            .all(|entry| !entry.summary.contains("private-"))
-    );
+    assert!(!format!("{entries:?}").contains("private-"));
 }
 
 #[test]
-fn issue_timeline_execution_summary_keeps_execution_and_verification_counts_separate() {
+fn issue_timeline_shows_the_state_of_an_execution_that_did_not_end() {
     let progress = IssueExecutionProgress {
         state: IssueExecutionState::InReview,
-        attempts: crate::domain::issue_automation::execution::IssueExecutionAttempts {
-            execution: 2,
-            verification: 7,
-            publication: 99,
-        },
         ..IssueExecutionProgress::default()
     };
-    assert_eq!(
-        execution_summary(&progress),
-        "PR 검증을 진행 중입니다. 실행 2회 · 검증 7회",
-    );
+    assert_eq!(execution_code(&progress), IssueTimelineCode::InReview);
 }
 
 #[test]
@@ -254,9 +244,9 @@ fn issue_timeline_replays_frozen_journal_with_the_same_event_tags_revisions_and_
     assert_eq!(entries[0].kind, "issue_tracked");
     assert_eq!(entries[1].kind, "issue_work_permit_revoked");
     assert_eq!(entries[2].kind, "issue_execution_progressed");
-    assert_eq!(entries[1].summary, "기존 작업 허가를 철회했습니다.");
-    assert_eq!(
-        entries[2].summary,
-        "검증 결과를 다시 확인해야 합니다. 실행 2회 · 검증 7회"
-    );
+    assert_eq!(entries[1].code, IssueTimelineCode::PermitRevoked);
+    assert_eq!(entries[1].attempts, None);
+    assert_eq!(entries[2].code, IssueTimelineCode::ObserveAgain);
+    let attempts = entries[2].attempts.unwrap();
+    assert_eq!((attempts.execution, attempts.verification), (2, 7));
 }

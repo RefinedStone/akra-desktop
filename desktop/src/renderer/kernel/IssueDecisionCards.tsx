@@ -1,4 +1,5 @@
 import { t } from "../../shared/i18n";
+import { decisionEndText } from "./kernelText";
 import { T } from "../design/T";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import type { TaskAcceptanceCriterion, TaskAcceptanceChannel } from "./protocol";
@@ -165,14 +166,14 @@ export function IssueDecisionHistory({ decisions, history, opened, onToggle }: {
             <summary>
               <strong>{ISSUE_DECISION_KIND_LABEL[decision.kind] ?? t("kernel.earlierDecisions")}</strong>
               <span className="issues-status">{ISSUE_DECISION_STATE_LABEL[decision.state] ?? decision.state}</span>
-              <span className="muted">{resolution_reason?.summary}</span>
+              <span className="muted">{decisionEndText(resolution_reason)}</span>
             </summary>
             {request ? (
-              <DecisionCard request={request} draft={{ option: decision.option ?? "", note: "" }} state={decision.state} answerBy={decision.answer_by} busy={true} reason={resolution_reason?.summary ?? t("kernel.decisionClosed")} onAnswer={noAnswer} />
+              <DecisionCard request={request} draft={{ option: decision.option ?? "", note: "" }} state={decision.state} answerBy={decision.answer_by} busy={true} reason={decisionEndText(resolution_reason) ?? t("kernel.decisionClosed")} onAnswer={noAnswer} />
             ) : (
               <article className="issues-decision-card" data-testid="issue-decision-history-item" data-state={decision.state}>
                 {origin && <p className="issues-inline-notice muted" data-testid="issue-decision-origin">{origin}</p>}
-                <p className="issues-inline-notice muted">{resolution_reason?.summary ?? t("kernel.decisionDone")}</p>
+                <p className="issues-inline-notice muted">{decisionEndText(resolution_reason) ?? t("kernel.decisionDone")}</p>
                 <p className="issues-inline-notice muted">{t("kernel.decisionHidden")}</p>
               </article>
             )}

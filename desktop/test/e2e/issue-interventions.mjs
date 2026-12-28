@@ -48,7 +48,7 @@ const fact = (request, state = request.state) => ({
   decision_id: request.id, kind: request.kind, subject: request.subject, gate: request.gate, basis: request.basis, state,
   ...(request.delivery_review ? { delivery_review: request.delivery_review } : {}),
 });
-let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "판정 기준이 바뀌어 이전 결정을 종료했습니다." } }];
+let history = [{ decision: fact(requestDecision("prior-withheld"), "superseded"), resolution_reason: { code: "basis_changed", summary: "Sent reason" } }];
 const rank = (value) => ["off", "observe", "propose", "gated", "auto"].indexOf(value);
 const autonomy = () => ({
   status: "ready", requested_level: level, effective_level: effectiveOverride ?? level, cap,
@@ -148,7 +148,7 @@ const kernel = {
       const decision = { ...fact(current, resolved), option: supersedeAnswer ? null : command.option, answer_by: supersedeAnswer ? null : "human" };
       const { arbiter_wait: _wait, ...definition } = current;
       history.unshift({ decision, request: { ...definition, state: resolved }, resolution_reason: { code: supersedeAnswer ? "basis_changed" : "answered",
-        summary: supersedeAnswer ? "판정 기준이 바뀌어 이전 결정을 종료했습니다." : "사용자의 답변을 기록했습니다." } });
+        summary: "Sent reason" } });
       openDecisions = openDecisions.filter((value) => value.id !== current.id);
       return { result: { processed: true, result: { type: "issue_decision_resolved", catalog_revision: revision, changed: true, decision, outcome: supersedeAnswer ? "superseded" : "answered" } } };
     }
@@ -597,7 +597,7 @@ try {
   assert.match(await panel.getByTestId("issues-command-notice").innerText(), /이전 결정에 답하지 않았습니다/);
   const superseded = panel.locator('[data-testid="issue-decision-card"][data-state="superseded"]');
   assert.equal(await superseded.locator("input").first().isDisabled(), true);
-  assert.match(await superseded.innerText(), /판정 기준이 바뀌어/);
+  assert.match(await superseded.innerText(), /이슈나 정책의 기준이 바뀌어 새 결정 요청이 필요합니다/);
   console.log("PASS issue-only cards, native cancellation, one answer and superseded disabled history");
 
   const waitingQuestion = {

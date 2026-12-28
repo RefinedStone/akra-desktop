@@ -80,7 +80,7 @@ fn execution_detail_preserves_counts_and_unknown_current_policy_limit() {
         None,
     ));
     assert_eq!(detail.state, IssueExecutionState::InReview);
-    assert_eq!(detail.state_label, "리뷰 중");
+    assert_eq!(detail.state_label, "In review");
     assert_eq!(detail.execution_attempts, 2);
     assert_eq!(detail.execution_attempt_limit, None);
     assert_eq!(detail.verification_attempts, 7);
@@ -116,7 +116,7 @@ fn execution_detail_keeps_done_and_contract_recovery_together() {
         Some(3),
     ));
     assert_eq!(detail.state, IssueExecutionState::Done);
-    assert_eq!(detail.state_label, "통합 완료");
+    assert_eq!(detail.state_label, "Merged");
     assert_eq!(
         detail.terminal_class,
         Some(IssueExecutionTerminalClass::ContractRecovery)
@@ -130,7 +130,7 @@ fn execution_detail_keeps_done_and_contract_recovery_together() {
     assert!(!recovery.summary.is_empty());
     assert_eq!(
         recovery.next_summary,
-        IssueExecutionTerminalClass::ContractRecovery.recovery_summary()
+        recovery_next(IssueExecutionTerminalClass::ContractRecovery)
     );
 }
 
@@ -159,7 +159,7 @@ fn execution_detail_exhaustion_does_not_erase_the_terminal_cause() {
         IssueExecutionRecoveryReason::AttemptsExhausted
     );
     assert!(recovery.requires_human);
-    assert!(recovery.next_summary.contains("직접 맡기"));
+    assert!(recovery.next_summary.contains("Take it over"));
 }
 
 #[test]
@@ -183,11 +183,11 @@ fn execution_detail_exhaustion_preserves_later_terminal_diagnosis_in_visible_sum
     for (classification, summary) in [
         (
             IssueExecutionTerminalClass::PullRequestClosed,
-            "PR이 통합되지 않은 채 닫혔습니다.",
+            "The PR was closed without a merge.",
         ),
         (
             IssueExecutionTerminalClass::ContractRecovery,
-            "통합 증거 또는 필수 검증 설정에 복구가 필요합니다.",
+            "The merge evidence or the required verification settings must be repaired.",
         ),
     ] {
         let (issue, work, mut record) = fixture();
@@ -244,14 +244,14 @@ fn execution_detail_exhaustion_preserves_later_terminal_diagnosis_in_visible_sum
         assert!(
             recovery
                 .summary
-                .contains("허용된 실행 횟수를 모두 사용했습니다.")
+                .contains("All permitted run attempts are used.")
         );
         assert!(
             recovery
                 .next_summary
-                .contains(classification.recovery_summary())
+                .contains(recovery_next(classification))
         );
-        assert!(recovery.next_summary.contains("직접 맡기"));
+        assert!(recovery.next_summary.contains("Take it over"));
         assert!(recovery.requires_human);
     }
 }

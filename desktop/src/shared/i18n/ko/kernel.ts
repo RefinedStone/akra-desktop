@@ -805,4 +805,6 @@ export const kernel = {
   "kernel.phaseFixQueued": "고치기 대기",
   "kernel.phaseAfterMerge": "병합 뒤 확인",
   "kernel.phaseSettled": "확인 끝",
+  "kernel.recordAttempts": "{record} 실행 {execution}회 · 검증 {verification}회",
+  "kernel.noSafeConversation": "안전한 대화 연결을 확인할 수 없습니다.",
 } as const;

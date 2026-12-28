@@ -9,8 +9,9 @@ use crate::domain::issue_automation::collection::IssueCollectionItem;
 use crate::domain::issue_automation::coordinator::issue_work_order_id;
 use crate::domain::issue_automation::decision::{IssueDecisionBasis, IssueDecisionState};
 use crate::domain::issue_automation::interaction::{
-    IssueActionCommand, IssueActionProjection, IssueControlProjection, IssueConversationTarget,
-    IssueDecisionHistory, IssueDecisionResolutionCode, IssueInteractionProjection,
+    IssueActionCommand, IssueActionProjection, IssueActionReason, IssueControlProjection,
+    IssueConversationTarget, IssueDecisionHistory, IssueDecisionResolutionCode,
+    IssueInteractionProjection,
 };
 use crate::domain::issue_automation::source::{IssueSourceContent, IssueSourceRead};
 use crate::domain::issue_automation::work_control::IssueWorkControl;
@@ -160,40 +161,44 @@ fn action(
     pending: bool,
 ) -> IssueActionProjection {
     let reason = match control {
-        None => Some("작업 제어 상태를 확인할 수 없습니다."),
-        Some(_) if pending => Some("이전 개입 명령을 복구하는 중입니다."),
+        None => Some(IssueActionReason::ControlUnknown),
+        Some(_) if pending => Some(IssueActionReason::Recovering),
         Some(control) => match command {
-            IssueActionCommand::HoldIssue if control.held => Some("이미 보류 중입니다."),
-            IssueActionCommand::ReleaseIssue if !control.held => Some("보류 중인 작업이 아닙니다."),
-            IssueActionCommand::SteerIssue if !has_work => Some("아직 등록된 작업이 없습니다."),
+            IssueActionCommand::HoldIssue if control.held => Some(IssueActionReason::AlreadyHeld),
+            IssueActionCommand::ReleaseIssue if !control.held => Some(IssueActionReason::NotHeld),
+            IssueActionCommand::SteerIssue if !has_work => Some(IssueActionReason::NoWork),
             IssueActionCommand::SteerIssue
                 if control.cancelled || control.taken_over || !control.tracked =>
             {
-                Some("자동 실행이 소유한 작업이 아닙니다.")
+                Some(IssueActionReason::NotAutomatic)
             }
             IssueActionCommand::TakeOverIssue if control.taken_over => {
-                Some("이미 직접 맡은 작업입니다.")
+                Some(IssueActionReason::AlreadyTakenOver)
             }
             IssueActionCommand::CancelIssueWork if control.cancelled => {
-                Some("이미 취소된 작업입니다.")
+                Some(IssueActionReason::AlreadyCancelled)
             }
-            IssueActionCommand::TrackIssue if control.tracked => Some("이미 추적 중입니다."),
+            IssueActionCommand::TrackIssue if control.tracked => {
+                Some(IssueActionReason::AlreadyTracked)
+            }
             IssueActionCommand::UntrackIssue if !control.tracked => {
-                Some("이미 추적에서 제외했습니다.")
+                Some(IssueActionReason::AlreadyUntracked)
             }
             IssueActionCommand::HoldIssue | IssueActionCommand::RetriageIssue
                 if control.cancelled || !control.tracked =>
             {
-                Some("취소되었거나 추적에서 제외한 작업입니다.")
+                Some(IssueActionReason::CancelledOrUntracked)
             }
-            IssueActionCommand::TakeOverIssue if control.cancelled => Some("취소된 작업입니다."),
+            IssueActionCommand::TakeOverIssue if control.cancelled => {
+                Some(IssueActionReason::Cancelled)
+            }
             _ => None,
         },
     };
     IssueActionProjection {
         command,
         enabled: reason.is_none(),
-        reason: reason.map(str::to_owned),
+        reason,
     }
 }
 

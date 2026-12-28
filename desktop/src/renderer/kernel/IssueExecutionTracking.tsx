@@ -1,4 +1,5 @@
-import { locale, t } from "../../shared/i18n";
+import { kernelTextOf, locale, t } from "../../shared/i18n";
+import { recoveryText, timelineText } from "./kernelText";
 import { Icon } from "../design/icons";
 import type { ReadyIssueDetail } from "./issueInteractions";
 
@@ -29,12 +30,13 @@ function timelineTime(value: string): string {
 /** 저장된 서버 표시값을 그린다. 상태·재시도·복구 행동을 횟수나 이벤트에서 추정하지 않는다. 기록은 서버의 순서를 뒤집어 새 것을 위에 둔다. */
 export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUrl }: IssueExecutionTrackingProps) {
   const current = execution?.status === "ready" ? execution : null;
+  const recovery = current && recoveryText(current);
   const integration = feedback?.integration;
   return (
     <section className="issues-execution" aria-label={t("kernel.tracking")} data-testid="issue-execution">
       {current ? (
         <>
-          <p className="issues-execution-state" data-testid="issue-execution-state" data-state={current.state}>{current.state_label}</p>
+          <p className="issues-execution-state" data-testid="issue-execution-state" data-state={current.state}>{kernelTextOf(`issueRun.${current.state}`, current.state_label)}</p>
           <dl className="issues-execution-counts">
             <div>
               <dt>{t("kernel.runAttempts")}</dt>
@@ -54,8 +56,8 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
           )}
           {current.recovery && (
             <div className="issues-execution-recovery" data-testid="issue-execution-recovery" data-reason={current.recovery.reason}>
-              <p data-testid="issue-execution-recovery-summary">{current.recovery.summary}</p>
-              <p data-testid="issue-execution-next">{current.recovery.next_summary}</p>
+              <p data-testid="issue-execution-recovery-summary">{recovery!.summary}</p>
+              <p data-testid="issue-execution-next">{recovery!.next}</p>
               {current.recovery.requires_human && <span className="muted">{t("kernel.needsPerson")}</span>}
             </div>
           )}
@@ -93,7 +95,7 @@ export function IssueExecutionTracking({ execution, feedback, timeline, onOpenUr
                 {timeline.entries.toReversed().map((entry) => (
                   <li key={entry.sequence} data-testid="issue-timeline-entry" data-sequence={entry.sequence} data-kind={entry.kind}>
                     <time dateTime={entry.recorded_at} title={entry.recorded_at}>{timelineTime(entry.recorded_at)}</time>
-                    <p>{entry.summary}</p>
+                    <p>{timelineText(entry)}</p>
                   </li>
                 ))}
               </ol>
