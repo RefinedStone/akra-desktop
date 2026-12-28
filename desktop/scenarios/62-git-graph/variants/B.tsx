@@ -18,8 +18,8 @@ function Graph({ repo, stage }: { repo: LoadedRepo; stage: string }) {
   const [selected, setSelected] = useState<string | null>(() => stage === "commit" ? rows.find((row) => row.subject.startsWith("fix(stock)"))!.id : null);
   const [log, setLog] = useState(false);
   if (log) return <LogView repo={repo} onBack={() => setLog(false)} />;
-  // 고른 커밋이 없을 때의 계획(stash)과 결과는 목록 위에 보인다.
-  const loose = selected === null && picks === null;
+  // 펼친 줄이 없을 때의 계획(stash)은 목록 위에 보인다. 고른 커밋을 필터가 숨겼을 때에도 그렇다.
+  const loose = picks === null && !rows.some((row) => row.id === selected);
   return <>
     <div className="gv-line"><span className="gv-grow"><strong>{branch.name ?? "브랜치 없음"}</strong> · 이 브랜치의 커밋 {branch.ahead.size}개 · {branch.base} 의 새 커밋 {branch.behind.size}개</span><RepoMenu repo={repo} onLog={() => setLog(true)} /></div>
     <div className="gv-top"><Unfinished repo={repo} /><Notice repo={repo} />{loose && <PlanCard repo={repo} branch={branch} />}</div>
