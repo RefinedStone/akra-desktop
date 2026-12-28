@@ -32,6 +32,9 @@ pub trait StorageAnalysisPort: Send + Sync {
         query: &StorageQuery,
         thresholds: &HotspotThresholds,
     ) -> Result<StoragePage<StorageHotspot>>;
+    fn cleanup_candidates(&self, _snapshot_id: &str, _limit: usize) -> Result<StorageCleanup> {
+        Err(anyhow::anyhow!("storage_cleanup_unavailable"))
+    }
     fn ancestors(
         &self,
         snapshot_id: &str,

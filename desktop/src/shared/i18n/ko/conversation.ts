@@ -468,7 +468,7 @@ export const conversation = {
   "conversation.showChange": "변경 보기",
   "conversation.showCommit": "커밋 보기",
   "conversation.showTask": "작업 보기",
-  "conversation.showInTable": "표에서 보기",
+  "conversation.showInTable": "저장 공간에서 보기",
   "conversation.allArguments": "전체 인수 보기 ({count}자)",
   "conversation.mcpWriteApproval": "MCP 쓰기 도구 승인",
   "conversation.mcpWriteHint": "에이전트가 외부 서비스에 쓰는 도구를 부르려 합니다. 허용하면 이 호출 한 번만 실행합니다.",

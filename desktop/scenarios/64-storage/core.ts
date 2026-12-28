@@ -1,7 +1,7 @@
 // plan 64 의 값 층이다 (plan 44 §5.2): 512GB 디스크가 거의 찬 개발 PC 하나이다. 이름과 크기는 지어냈다.
 // 이 파일은 화면 코드(`*.tsx`)를 읽지 않는다: node 의 시험도 이 파일을 읽는다.
 import type { GatewayAnswer } from "../../src/renderer/scenario/scenarioBridge";
-import type { ExtensionJob, StorageHotspot, StorageNode, StoragePage, StorageSnapshot } from "../../src/renderer/storage/storageTypes";
+import type { ExtensionJob, StorageCleanup, StorageCleanupItem, StorageHotspot, StorageNode, StoragePage, StorageSnapshot } from "../../src/renderer/storage/storageTypes";
 import type { Thread } from "../../src/shared/protocol/generated/v2/Thread";
 import type { Turn } from "../../src/shared/protocol/generated/v2/Turn";
 
@@ -27,7 +27,6 @@ const MIB = 1024n * 1024n, GIB = 1024n * MIB;
 const SCAN = { snapshot_id: "scan-1", revision: 1 };
 export const ANALYZED_AT = now - 3 * 3_600_000;
 export const VOLUME = { id: "volume-c", label: "C:\\", root_path: "C:\\", kind: "local", supported: true };
-/** 시안이 제안하는 값이다: 지금의 `volumes` 에는 디스크의 크기와 남은 공간이 없다. */
 export const CAPACITY = (476n * GIB).toString(), FREE = (23_962n * MIB).toString();
 
 type Entry = { name: string; gib?: number; kind?: StorageNode["kind"]; reasons?: readonly (readonly [string, string])[]; guess?: string; children?: Entry[] };
@@ -131,16 +130,29 @@ function hotspots(): StorageHotspot[] {
   return found.sort((left, right) => BigInt(left.included_bytes) > BigInt(right.included_bytes) ? -1 : 1);
 }
 
+/** 제품의 모으는 조회와 같은 답이다 (`cleanup_candidates`). worktree 의 합계는 앞의 묶음이 센 크기를 뺀다. */
+function cleanup(): StorageCleanup {
+  const items = (nodes: StorageNode[]): StorageCleanupItem[] => nodes.map((node) => ({ node, path: pathOf(node.id),
+    repository: ancestorsOf(node.id).reverse().find(({ protection }) => protection.length > 0) ?? null,
+    main_checkout: node.protection.some(({ code }) => code === "linked_worktree") ? "C:/Users/minji/work/shop-api" : null }));
+  const group = (nodes: StorageNode[], bytes: bigint) => ({ items: items(nodes), total_count: nodes.length, total_bytes: bytes.toString(), provisional: false });
+  const sum = (nodes: StorageNode[]) => nodes.reduce((total, node) => total + sizeOf(node), 0n);
+  const guessed = guessedFolders(), trees = worktrees(), inTrees = guessed.filter((node) => ancestorsOf(node.id).some(({ id }) => trees.some((tree) => tree.id === id)));
+  const large = bigFolders().filter((node) => node.classification.length === 0);
+  return { ...SCAN, rebuildable: group(guessed, sum(guessed)), worktrees: group(trees, sum(trees) - sum(inTrees)), large: group(large, sum(large)) };
+}
+
 function storage(action: string, input: Record<string, string>, stage: string): unknown {
   const node = input.node_id ?? "";
   switch (action) {
-    case "volumes": return { volumes: stage === "nodrive" ? [] : [VOLUME] };
+    case "volumes": return { volumes: stage === "nodrive" ? [] : [{ ...VOLUME, capacity_bytes: CAPACITY, available_bytes: FREE }] };
     case "jobs": return { jobs: stage === "first" || stage === "nodrive" ? [] : [job(stage === "running")] };
     case "snapshot": return snapshot();
     case "get_node": return nodeOf(node);
     case "list_children": return page(childrenOf(node));
     case "list_files": return page(filesOf(node));
     case "find_hotspots": return page(hotspots());
+    case "cleanup_candidates": return cleanup();
     case "ancestors": return { ...SCAN, node_id: node, ancestors: ancestorsOf(node) };
     case "live_children": return { job_id: "job-1", revision: 0, root_node_id: ROOT.id, node_id: node, total_count: null, next_cursor: null, enumeration_complete: false,
       items: childrenOf(node).filter(({ kind }) => kind === "directory").map(({ id, parent_id, name }) => ({ id, parent_id, name, enumeration_complete: false })) };
@@ -148,7 +160,7 @@ function storage(action: string, input: Record<string, string>, stage: string): 
   }
 }
 
-/** `first` 는 한 번도 분석하지 않은 PC, `running` 은 분석 중, `done` 과 `folder` 는 3시간 전에 분석한 PC, `nodrive` 는 드라이브의 목록이 빈 PC (지금의 macOS) 이다. */
+/** `first` 는 한 번도 분석하지 않은 PC, `running` 은 분석 중, `done` 과 `folder` 는 3시간 전에 분석한 PC, `nodrive` 는 드라이브의 목록이 빈 PC 이다. */
 export function answer(method: string, params: unknown, stage: string): GatewayAnswer | undefined {
   if (method === "thread/list") return { result: { data: [THREAD], nextCursor: null, backwardsCursor: null } };
   if (method === "thread/resume" || method === "thread/read") return { result: { thread: THREAD, model: THREAD.model, modelProvider: "openai", serviceTier: null, cwd: WORKSPACE } };

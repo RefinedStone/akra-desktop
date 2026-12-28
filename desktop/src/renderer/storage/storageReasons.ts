@@ -66,6 +66,7 @@ export const STORAGE_ERRORS: Record<string, string> = {
   storage_volume_unverified: t("storage.errorVolumeUnknown"),
   storage_volume_not_found: t("storage.errorVolumeMissing"),
   storage_unsupported_os: t("storage.errorSystem"),
+  storage_cleanup_unavailable: t("storage.errorCleanup"),
   storage_live_unavailable: t("storage.errorLive"),
   storage_priority_unavailable: t("storage.errorPriority"),
   storage_priority_queue_full: t("storage.errorQueue"),

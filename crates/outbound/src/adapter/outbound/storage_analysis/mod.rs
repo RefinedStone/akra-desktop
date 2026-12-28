@@ -1,4 +1,5 @@
 //! Native metadata scanner and private, per-job SQLite indexes.
+mod cleanup;
 #[cfg(test)]
 mod evidence_tests;
 mod index;
@@ -258,6 +259,9 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
         t: &HotspotThresholds,
     ) -> Result<StoragePage<StorageHotspot>> {
         self.query(&q.snapshot_id, |db| db.hotspots(q, t))
+    }
+    fn cleanup_candidates(&self, s: &str, limit: usize) -> Result<StorageCleanup> {
+        self.query(s, |db| cleanup::candidates(db, limit))
     }
     fn ancestors(&self, s: &str, n: &str, r: Option<&str>) -> Result<Vec<StorageNode>> {
         self.query(s, |db| db.ancestors(n, r))

@@ -6,14 +6,14 @@ import { StorageA } from "./variants/A";
 
 const open = ["thread-entry", "tools-more", "storage-toggle"];
 const stage = (name: string, text: readonly string[]): ScenarioStage =>
-  ({ name, steps: open.map((click) => ({ click })), expect: { testIds: ["storage-look"], text: [REPLY, ...text] } });
+  ({ name, steps: open.map((click) => ({ click })), expect: { testIds: ["storage-panel"], text: [REPLY, ...text] } });
 const folder = { steps: [...open, "storage-open-target"].map((click) => ({ click })), expect: { testIds: ["storage-facts"], text: [REPLY, "Cargo 의 빌드 결과로 보입니다"] } };
 
 export const scenario: Scenario = {
   label: "plan 64 · 저장 공간",
   ui: { homeCwd: WORKSPACE },
-  // 3시간 전에 분석한 PC, 가장 큰 빌드 결과를 골랐을 때, 한 번도 분석하지 않은 PC, 분석 중, 드라이브의 목록이 빈 PC (지금의 macOS) 이다.
-  stages: [stage("done", ["남음"]), stage("folder", ["남음"]), stage("first", ["지우지 않습니다"]), stage("running", ["분석하고 있습니다."]), stage("nodrive", ["아직 분석할 수 없습니다."])],
+  // 3시간 전에 분석한 PC, 가장 큰 빌드 결과를 골랐을 때, 한 번도 분석하지 않은 PC, 분석 중, 드라이브의 목록이 빈 PC 이다.
+  stages: [stage("done", ["남음"]), stage("folder", ["남음"]), stage("first", ["지우지 않습니다"]), stage("running", ["다른 창도 같은 분석을 봅니다."]), stage("nodrive", ["분석할 디스크를 찾지 못했습니다."])],
   answer,
   variants: [
     { id: "A", label: "A · 비울 만한 것 먼저", slots: { "storage-panel": StorageA }, stages: { folder } },

@@ -282,6 +282,38 @@ pub struct StorageHotspot {
     pub reason: String,
 }
 
+/// Folders that a person can look at to free space. This is an observation, not permission to delete.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanup {
+    pub snapshot_id: String,
+    pub revision: u64,
+    /// Outermost build results, installed packages and caches that a tool can make again.
+    pub rebuildable: StorageCleanupGroup,
+    /// Linked Git worktrees. `total_bytes` leaves out what `rebuildable` already counts.
+    pub worktrees: StorageCleanupGroup,
+    /// Large folders outside the other groups. Small folders of the other groups can be in them.
+    pub large: StorageCleanupGroup,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanupGroup {
+    pub items: Vec<StorageCleanupItem>,
+    /// This can be larger than the number of items.
+    pub total_count: u64,
+    pub total_bytes: String,
+    /// True when a size is not fully known. The total is then a minimum.
+    pub provisional: bool,
+}
+/// The path is for the local screen only. A shared read never contains it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct StorageCleanupItem {
+    pub node: StorageNode,
+    pub path: String,
+    /// The nearest folder with Git observations: this folder or one above it.
+    pub repository: Option<StorageNode>,
+    /// The main checkout of a linked worktree.
+    pub main_checkout: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

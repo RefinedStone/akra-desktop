@@ -14,7 +14,7 @@ const localKernel = "local-user-storage-fixture", repoKernel = "repository-fixtu
 const extension = "akra.storage-analysis";
 const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const gib = 1024n ** 3n;
-let enabled = false, revision = 0, scans = 0, grants = 0, job = null, snapshotRevision = 1, resolveBarrier = null, enteredResolve = null, invalidAllocation = false;
+let enabled = false, revision = 0, scans = 0, grants = 0, job = null, snapshotRevision = 1, resolveBarrier = null, enteredResolve = null, invalidAllocation = false, revealFails = false;
 const calls = [];
 let recursiveObserved;
 const reference = "akra-storage:" + Buffer.from(JSON.stringify({ grant_id: "grant-1", node_id: "target", snapshot_id: "scan-1" })).toString("base64url");
@@ -66,7 +66,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     const allowed = {
       volumes: [], jobs: [], scan: ["volume_id", "options"], snapshot: ["snapshot_id"],
       configure: ["enabled", "expected_revision"], cancel: ["job_id"],
-      get_node: ["snapshot_id", "node_id"], ancestors: ["snapshot_id", "node_id"], reveal_path: ["snapshot_id", "node_id"],
+      get_node: ["snapshot_id", "node_id"], cleanup_candidates: ["snapshot_id", "limit"], ancestors: ["snapshot_id", "node_id"], reveal_path: ["snapshot_id", "node_id"],
       list_children: ["snapshot_id", "node_id", "limit", "cursor", "sort", "name_filter", "extension_filter", "recursive", "thresholds"],
       list_files: ["snapshot_id", "node_id", "limit", "cursor", "sort", "name_filter", "extension_filter", "recursive", "thresholds"],
       find_hotspots: ["snapshot_id", "node_id", "limit", "cursor", "sort", "name_filter", "extension_filter", "recursive", "thresholds"],
@@ -79,7 +79,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { enabled, revision } };
     }
     if (!enabled) return { error: { code: -32000, message: "extension_disabled" } };
-    if (params.action === "volumes") return { result: { volumes: [{ id: "volume-c-stable", label: "테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true }] } };
+    if (params.action === "volumes") return { result: { volumes: [{ id: "volume-c-stable", label: "테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true, capacity_bytes: (gib * 48n).toString(), available_bytes: (gib * 12n).toString() }] } };
     if (params.action === "jobs") return { result: { jobs: job ? [job] : [] } };
     if (params.action === "scan") {
       assert.equal(input.volume_id, "volume-c-stable"); assert.equal(typeof params.idempotency_key, "string"); scans++;
@@ -98,6 +98,14 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { ...page(matching.slice(start, start + 1)), total_count: matching.length, next_cursor: start + 1 < matching.length ? "files:1" : null } };
     }
     if (params.action === "find_hotspots") return { result: page([{ node: node("target", 9), role: "folder", reason: "1 GiB 이상", included_bytes: (gib * 9n).toString(), provisional: false }, { node: node("cache", 2, "assets"), role: "folder", reason: "큰 자식", included_bytes: (gib * 2n - 1n).toString(), provisional: false }]) };
+    if (params.action === "reveal_path" && revealFails) return { error: { code: -32000, message: "storage_path_changed" } };
+    if (params.action === "cleanup_candidates") {
+      const item = (each, path) => ({ node: each, path, repository: each.protection.length ? each : null, main_checkout: null });
+      const group = (items, provisional = false) => ({ items, total_count: items.length, total_bytes: items.reduce((sum, each) => sum + BigInt(each.node.known_allocated_bytes), 0n).toString(), provisional });
+      const second = { ...node("web", 2), name: "target", state: "partial", classification: node("target", 9).classification };
+      return { result: { snapshot_id: "scan-1", revision: snapshotRevision, rebuildable: group([item(node("target", 9), "C:\\shop\\target"), item(second, "C:\\web\\target")], true),
+        worktrees: group([]), large: group([item(node("cache", 2, "assets"), "C:\\shop\\assets\\cache")]) } };
+    }
     if (params.action === "ancestors") {
       const chain = [], all = nodes(); let current = all.find(item => item.id === input.node_id);
       while (current) { chain.unshift(current); current = all.find(item => item.id === current.parent_id); }
@@ -140,22 +148,36 @@ try {
   await panel.getByRole("button", { name: "분석", exact: true }).waitFor();
   assert.equal(scans, 0, "enable and mount do not start scans");
   await panel.getByRole("button", { name: "분석", exact: true }).click();
-  const target = panel.locator('[data-node-id="target"]');
-  await target.waitFor();
+  const free = panel.getByTestId("storage-free"), rebuildable = free.getByRole("region", { name: "다시 만들 수 있어 보이는 폴더", exact: true });
+  await rebuildable.waitFor();
   assert.equal(scans, 1);
-  assert.match(await target.innerText(), /75.0%/);
-  await panel.locator('[data-node-id="root"]').focus();
-  await view.keyboard.press("ArrowDown");
-  assert.equal(await target.getAttribute("aria-selected"), "true");
+  assert.match(await panel.innerText(), /12\.0 GiB 남음 \/ 48\.0 GiB/);
+  assert.match(await panel.innerText(), /디스크 사용량은 분석한 합계보다 24\.0 GiB 많습니다/, "the difference is stated without one invented reason");
+  assert.match(await rebuildable.innerText(), /2개 · 최소 11\.0 GiB[\s\S]*shop\\target[\s\S]*Cargo 의 빌드 결과[\s\S]*web\\target/, "folders with the same name show the folder above them, and a partial total is a minimum");
+  assert.match(await rebuildable.locator('[data-node-id="target"]').innerText(), /Git 작업의 잠금 파일이 있습니다/);
+  assert.match(await free.getByRole("region", { name: "그 밖의 큰 폴더", exact: true }).innerText(), /C:\\shop\\assets\\cache/);
+  assert.equal(await free.getByRole("region", { name: "Git worktree", exact: true }).count(), 0, "an empty group is not shown");
+
+  // 목록에서 폴더 하나를 연다.
+  await rebuildable.locator('[data-node-id="target"]').focus(); await view.keyboard.press("Enter");
   const detail = panel.getByRole("region", { name: "선택 항목 상세", exact: true });
-  assert.equal(await detail.evaluate((element) => element.scrollTop), 0);
-  const inView = (locator) => locator.evaluate((element) => { const own = element.getBoundingClientRect(), panel = element.closest(".storage-details").getBoundingClientRect(); return own.top >= panel.top && own.bottom <= panel.bottom; });
-  assert.equal(await inView(detail.getByRole("button", { name: "탐색기에서 보기", exact: true })), true, "the actions of the chosen folder are visible without scrolling");
+  const heading = (id) => detail.locator(`h3[data-node-id="${id}"]`), focused = (id) => view.waitForFunction((node) => document.activeElement?.matches(`h3[data-node-id="${node}"]`), id);
+  await focused("target");
+  assert.match(await detail.innerText(), /C:\\shop\\target[\s\S]*상위 폴더의 75\.0%/);
+  assert.match(await detail.innerText(), /Cargo 의 빌드 결과일 수 있습니다[\s\S]*지워도 되는지는 확인하지 않았습니다/, "a guessed kind keeps its limit next to it");
+  assert.match(await detail.innerText(), /cargo clean --manifest-path "C:\\shop\\Cargo\.toml" --target-dir "C:\\shop\\target"/, "the command is text for the user");
+  const inView = (locator) => locator.evaluate((element) => { const own = element.getBoundingClientRect(), panel = element.closest(".storage-scroll").getBoundingClientRect(); return own.top >= panel.top && own.bottom <= panel.bottom; });
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  await detail.getByTestId("storage-copy").click();
+  await detail.getByText(/명령을 복사했습니다|복사하지 못했습니다/).waitFor();
+  revealFails = true;
+  await detail.getByTestId("storage-reveal").click();
+  await panel.locator(".storage-cover").getByRole("alert").filter({ hasText: "분석한 뒤에 폴더가 바뀌었습니다." }).waitFor();
+  revealFails = false;
   const protections = detail.getByTestId("storage-protections");
-  const reasons = protections.locator(":scope > summary");
-  assert.equal(await reasons.innerText(), "지우기 전에 확인할 점 7개 · 확인하지 못한 점 4개", "what the scan could not observe and plain facts are counted apart, and an unknown reason counts as a finding");
-  assert.equal(await inView(reasons), true, "the reasons to look at before deleting are next to the action");
-  await reasons.click();
+  assert.equal(await inView(protections), true, "the reasons to look at before deleting are above the actions");
+  assert.match(await protections.innerText(), /Git 작업의 잠금 파일이 있습니다[\s\S]*그 밖에 확인할 점이 있습니다[\s\S]*확인하지 못한 점: /, "what the scan could not observe is counted apart, and an unknown reason counts as a finding");
+  await protections.locator("summary").first().click();
   assert.equal(await protections.locator("li").count(), 12, "folding drops no reason");
   const reason = async (code) => { const row = protections.locator(`li[data-reason="${code}"]`); await row.locator("summary").click(); return row.innerText(); };
   assert.match(await reason("untracked_observed"), /무시 규칙은 적용하지 않고[\s\S]*3 observed file paths/);
@@ -163,87 +185,77 @@ try {
   assert.match(await reason("untracked_files"), /전역의 무시 규칙[\s\S]*Sent detail of a newer Gateway/);
   assert.match(await reason("status_unknown"), /지워도 되는지 판단할 수 없습니다/);
   assert.match(await reason("future_protection_reason"), /그 밖에 확인할 점[\s\S]*추가로 확인한 보호 근거/);
-  assert.match(await detail.innerText(), /Cargo 의 빌드 결과일 수 있습니다[\s\S]*지워도 되는지는 확인하지 않았습니다/, "a guessed kind keeps its limit next to it");
-  // 상세를 끝까지 내린 뒤 다른 폴더로 가도 할 일이 보인다.
-  await detail.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await panel.locator('[data-node-id="assets"]').click();
-  assert.equal(await detail.evaluate((element) => element.scrollTop), 0, "another folder starts at its actions");
-  await target.click();
-  // 가장 좁은 패널 (360px) 에서도 폴더의 이름이 보인다.
-  const nameWidth = await target.evaluate((row) => {
-    const panelElement = row.closest(".storage-panel"), before = panelElement.style.width;
-    panelElement.style.width = "360px";
-    const name = row.querySelector('[role="gridcell"] > span').getBoundingClientRect().width;
-    panelElement.style.width = before;
-    return name;
-  });
-  assert.ok(nameWidth >= 80, `the folder name keeps ${nameWidth}px in the narrowest panel`);
-  await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor();
-  await panel.getByRole("button", { name: "파일 다음 항목", exact: true }).click();
-  await panel.getByRole("button", { name: "small-cache.bin", exact: true }).waitFor();
+
+  // 파일의 쪽과 필터이다.
+  const file = (name) => panel.getByRole("button", { name, exact: true });
+  await file("huge-cache.bin").waitFor();
+  await file("파일 다음 항목").click();
+  await file("small-cache.bin").waitFor();
   await panel.getByLabel("파일 이름 필터").fill("missing-name");
-  await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor({ state: "hidden" });
+  await file("huge-cache.bin").waitFor({ state: "hidden" });
   await panel.getByLabel("파일 이름 필터").fill("huge");
-  await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor();
+  await file("huge-cache.bin").waitFor();
   await panel.getByLabel("파일 확장자 필터").fill(".txt");
-  await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor({ state: "hidden" });
+  await file("huge-cache.bin").waitFor({ state: "hidden" });
   await panel.getByLabel("파일 확장자 필터").fill(".bin");
-  await panel.getByRole("button", { name: "huge-cache.bin", exact: true }).waitFor();
+  await file("huge-cache.bin").waitFor();
   const recursiveRead = new Promise(resolve => { recursiveObserved = resolve; });
   await panel.getByLabel("하위 파일 포함").check();
   await recursiveRead;
-  const fileButton = panel.getByRole("button", { name: "huge-cache.bin", exact: true });
-  await fileButton.focus(); await view.keyboard.press("Enter");
-  await view.waitForFunction(() => document.querySelector('[data-node-id="file"]') === document.activeElement);
-  assert.equal(await panel.locator('[data-node-id="file"]').getAttribute("tabindex"), "0");
-  await view.keyboard.press("ArrowLeft");
-  await view.waitForFunction(() => document.querySelector('[data-node-id="target"]') === document.activeElement);
+  await file("목록").click();
+  await panel.locator(".storage-cover").waitFor({ state: "hidden" });
+
+  // 모든 폴더에서 한 층씩 내려간다.
+  const tab = (name) => panel.getByTestId(`storage-view-${name}`), crumbs = panel.getByRole("navigation", { name: "폴더의 자리", exact: true });
+  const level = (id) => panel.locator(`.storage-level [data-node-id="${id}"]`);
+  await tab("folders").click();
+  await heading("root").waitFor();
+  await level("target").focus(); await view.keyboard.press("Enter");
+  await focused("target");
+  await file("huge-cache.bin").focus(); await view.keyboard.press("Enter");
+  await focused("file");
+  assert.equal(await detail.getByTestId("storage-ask").count(), 0, "one file cannot be shared");
+  assert.equal(await panel.getByLabel("파일 이름 필터").count(), 0, "a file has no contents list");
+  await crumbs.getByRole("button", { name: "target", exact: true }).click();
+  await focused("target");
   await panel.getByLabel("선택 폴더 트리맵 표시").check();
-  await panel.getByRole("button", { name: "직속 파일, 9.0 GiB, 표에서 선택", exact: true }).waitFor();
-  assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /huge-cache/ }).count(), 0, "revealed file detail is not counted again in the treemap");
-  await panel.locator('[data-node-id="root"]').click();
-  await panel.getByLabel("선택 폴더 트리맵 표시").check();
-  await panel.getByRole("button", { name: "target, 9.0 GiB, 표에서 선택", exact: true }).click();
-  await view.waitForFunction(() => document.querySelector('[data-node-id="target"]') === document.activeElement);
-  assert.equal(await target.getAttribute("aria-selected"), "true");
-  await panel.getByRole("button", { name: "큰 폴더 요약", exact: true }).click();
-  await panel.locator(".storage-summary-row").filter({ hasText: "cache" }).click();
-  await view.waitForFunction(() => document.querySelector('[data-node-id="cache"]') === document.activeElement);
-  assert.equal(await panel.locator('[data-node-id="assets"]').getAttribute("aria-expanded"), "true");
-  await view.keyboard.press("ArrowLeft"); await view.keyboard.press("ArrowLeft"); await view.keyboard.press("ArrowLeft");
-  await panel.locator('[data-node-id="cache"]').waitFor({ state: "hidden" });
+  await file("직속 파일, 9.0 GiB, 열기").click();
+  await heading("target").waitFor();
+  assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /huge-cache/ }).count(), 0, "file detail is not counted again in the treemap");
+  await crumbs.getByRole("button", { name: "예시 worktree", exact: true }).click();
+  await focused("root");
+  await file("assets, 2.0 GiB, 열기").click();
+  await focused("assets");
   assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /one-byte|zero-byte/ }).count(), 0, "subpixel and zero entries are not tiny click or Tab targets");
-  await view.keyboard.press("ArrowRight");
-  await panel.locator('[data-node-id="zero"]').waitFor();
-  await view.keyboard.press("ArrowDown"); await view.keyboard.press("ArrowDown");
-  assert.equal(await panel.locator('[data-node-id="tiny"]').evaluate(element => element === document.activeElement), true);
-  await view.keyboard.press("ArrowDown");
-  assert.equal(await panel.locator('[data-node-id="zero"]').evaluate(element => element === document.activeElement), true);
-  assert.match(await panel.locator('[data-node-id="zero"]').innerText(), /0 B/);
-  await panel.locator('[data-node-id="assets"]').click();
+  assert.match(await level("zero").innerText(), /0 B/);
+  await level("tiny").waitFor();
+  await level("cache").click();
+  await focused("cache");
+  await crumbs.getByRole("button", { name: "assets", exact: true }).click();
+  await focused("assets");
   await panel.getByLabel("선택 폴더 트리맵 표시").uncheck();
   await panel.getByRole("region", { name: "선택 폴더 트리맵", exact: true }).waitFor({ state: "hidden" });
-  await panel.locator('[data-node-id="tiny"]').waitFor();
-  await panel.getByLabel("선택 폴더 트리맵 표시").check();
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 900));
-  assert.equal(await panel.locator('[data-node-id="assets"]').getAttribute("aria-selected"), "true");
-  assert.equal(await panel.locator(".storage-treemap").getByRole("button", { name: /one-byte|zero-byte/ }).count(), 0);
-  await panel.locator('[data-node-id="assets"]').focus(); await view.keyboard.press("ArrowLeft");
-  await panel.locator('[data-node-id="cache"]').waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "cache, 2.0 GiB, 표에서 선택", exact: true }).click();
-  await view.waitForFunction(() => document.querySelector('[data-node-id="cache"]') === document.activeElement);
-  assert.equal(await panel.locator('[data-node-id="cache"]').getAttribute("tabindex"), "0", "nested map selection exposes and focuses its canonical tree row");
+  // 가장 좁은 패널 (360px) 에서도 폴더의 이름과 크기가 패널 안에 있다.
+  const narrow = await level("cache").evaluate((row) => {
+    const panelElement = row.closest(".storage-panel"), before = panelElement.style.width;
+    panelElement.style.width = "360px";
+    const right = panelElement.getBoundingClientRect().right, name = row.querySelector(".storage-grow").getBoundingClientRect().width, size = row.querySelector(".storage-size").getBoundingClientRect().right;
+    panelElement.style.width = before;
+    return { name, inside: size <= right };
+  });
+  assert.ok(narrow.name >= 80 && narrow.inside, `the row fits the narrowest panel: ${JSON.stringify(narrow)}`);
   await clickTool(view, "storage-toggle");
   await clickTool(view, "storage-toggle");
-  await target.waitFor();
+  await rebuildable.waitFor();
   assert.equal(scans, 1, "reopen only reads the current job");
   let releaseThread;
   heldThread = new Promise(resolve => { releaseThread = resolve; });
   await view.getByTestId("thread-entry").first().click();
-  await panel.locator('[data-node-id="root"]').click();
+  await tab("folders").click();
+  await heading("root").waitFor();
   const beforeShare = calls.filter(call => call.action === "share_preview" || call.action === "share_create").length;
   assert.equal(beforeShare, 0, "click and keyboard navigation do not share");
-  await panel.getByRole("button", { name: "이 폴더를 AI에 묻기", exact: true }).click();
+  await panel.getByRole("button", { name: "대화에서 묻기", exact: true }).click();
   const sharePreview = panel.getByRole("region", { name: "폴더 공유 미리보기" });
   await sharePreview.waitFor();
   assert.deepEqual(await sharePreview.locator("li").allInnerTexts(), ["선택 폴더와 하위 항목의 이름·노드 ID", "Sent field of a newer Gateway"]);
@@ -258,40 +270,45 @@ try {
   assert.equal(grants, 1);
   assert.equal(await draft.inputValue(), "Existing conversation draft\n\n공유한 저장 공간: grant-1, root. 이 폴더에서 큰 항목을 설명해 주세요.");
   assert.ok(!gateway.receivedMethods.includes("turn/start") && !gateway.receivedMethods.includes("turn/steer"));
-  await panel.locator('[data-node-id="assets"]').click();
-  await view.getByRole("button", { name: "표에서 보기 · target 75%", exact: true }).click();
-  await view.waitForFunction(() => document.querySelector('[data-node-id="target"]')?.getAttribute("aria-selected") === "true");
-  assert.equal(await target.evaluate(element => element === document.activeElement), true);
+  await level("assets").click();
+  await focused("assets");
+  await tab("free").click();
+  await panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
+  await view.getByRole("button", { name: "저장 공간에서 보기 · target 75%", exact: true }).click();
+  await focused("target");
+  await crumbs.getByRole("button", { name: "예시 worktree", exact: true }).click();
+  await focused("root");
 
   let release;
   const entered = new Promise(resolve => { enteredResolve = resolve; });
   resolveBarrier = new Promise(resolve => { release = resolve; });
-  await view.getByRole("button", { name: "표에서 보기 · target 75%", exact: true }).click();
+  await view.getByRole("button", { name: "저장 공간에서 보기 · target 75%", exact: true }).click();
   await entered;
-  await panel.locator('[data-node-id="assets"]').click();
+  await level("assets").click();
   release(); resolveBarrier = null; enteredResolve = null;
   // A gateway refresh is sent after the released response; wait for it through the real renderer.
   await clickTool(view, "extensions-manage");
   await view.getByTestId("settings-row-akra.storage-analysis").getByRole("button", { name: "열기", exact: true }).click();
-  assert.equal(await panel.locator('[data-node-id="assets"]').getAttribute("aria-selected"), "true", "late evidence must preserve the newer selection");
+  assert.equal(await heading("assets").count(), 1, "late evidence must preserve the newer selection");
+  await tab("free").click();
 
 
   const secondEntered = new Promise(resolve => { enteredResolve = resolve; });
   resolveBarrier = new Promise(resolve => { release = resolve; });
-  await view.getByRole("button", { name: "표에서 보기 · target 75%", exact: true }).click();
+  await view.getByRole("button", { name: "저장 공간에서 보기 · target 75%", exact: true }).click();
   await secondEntered;
-  await view.getByRole("button", { name: "표에서 보기 · assets", exact: true }).click();
-  await view.waitForFunction(() => document.querySelector('[data-node-id="assets"]') === document.activeElement);
+  await view.getByRole("button", { name: "저장 공간에서 보기 · assets", exact: true }).click();
+  await focused("assets");
   release(); resolveBarrier = null; enteredResolve = null;
   await view.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-  assert.equal(await panel.locator('[data-node-id="assets"]').getAttribute("aria-selected"), "true", "an older reference response cannot overtake a later reference click");
+  assert.equal(await heading("assets").count(), 1, "an older reference response cannot overtake a later reference click");
 
   const filter = panel.getByLabel("파일 이름 필터");
   await filter.fill("keep-focus");
   snapshotRevision++; revision++;
   gateway.sendExtensionChange(localKernel, { extension, generation: "host-1", revision, sequence: revision });
-  await panel.getByRole("status").filter({ hasText: "파일 5개" }).waitFor();
-  await target.waitFor();
+  const reread = calls.length;
+  while (!calls.slice(reread).some(call => call.action === "ancestors")) await view.waitForTimeout(20);
   await view.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await filter.evaluate(element => element === document.activeElement), true, "later page/revision updates do not repeat an already-applied evidence focus request");
   await filter.fill("");
@@ -300,10 +317,8 @@ try {
     await view.getByRole("dialog").waitFor({ state: "hidden" });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1440));
     await view.getByTestId("akra.storage-analysis-maximize").click();
-    await panel.locator('[data-node-id="root"]').click();
-    await panel.getByLabel("선택 폴더 트리맵 표시").check();
+    await tab("free").click();
     await view.evaluate(async () => {
-      document.querySelector(".storage-list").scrollTop = 0;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
@@ -317,32 +332,29 @@ try {
   secondView.setDefaultTimeout(15_000);
   await secondView.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
   await clickTool(secondView, "storage-toggle");
-  await secondView.locator('[data-node-id="target"]').waitFor();
+  await secondView.locator('.storage-item[data-node-id="target"]').waitFor();
   assert.equal(scans, 1, "a second client reads the same existing job");
-  assert.match(await secondView.locator('[data-node-id="target"]').innerText(), /75.0%/);
 
-  await panel.locator('[data-node-id="root"]').click();
-  await panel.getByLabel("선택 폴더 트리맵 표시").check();
+  await tab("free").click();
   invalidAllocation = true; snapshotRevision++; revision++;
   gateway.sendExtensionChange(localKernel, { extension, generation: "host-1", revision, sequence: revision });
   await view.getByRole("button", { name: "패널 다시 열기", exact: true }).waitFor();
   await view.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor();
   invalidAllocation = false; snapshotRevision++;
   await view.getByRole("button", { name: "패널 다시 열기", exact: true }).click();
-  await target.waitFor();
-  assert.match(await target.innerText(), /75.0%/);
+  await rebuildable.waitFor();
   assert.equal(scans, 1, "panel failure and retry do not restart the shared scan");
 
   for (const state of ["cancelled", "expired"]) {
     job = state === "cancelled" ? { ...job, state: "cancelled", result: null } : null;
     revision++; gateway.sendExtensionChange(localKernel, { extension, generation: "host-1", revision, sequence: revision });
-    await panel.getByRole("treegrid").waitFor({ state: "hidden" });
+    await free.waitFor({ state: "hidden" });
     const reads = calls.filter(call => call.action === "resolve_evidence").length;
-    await view.getByRole("button", { name: "표에서 보기 · target 75%", exact: true }).click();
+    await view.getByRole("button", { name: "저장 공간에서 보기 · target 75%", exact: true }).click();
     await panel.getByRole("alert").filter({ hasText: "분석 결과가 취소되었거나 만료되었습니다." }).waitFor();
     assert.doesNotMatch(await panel.getByRole("alert").innerText(), /Error:/, "an error shows its sentence without its name");
     assert.equal(calls.filter(call => call.action === "resolve_evidence").length, reads + 1);
-    assert.equal(await panel.getByRole("treegrid").count(), 0);
+    assert.equal(await panel.locator("[data-node-id]").count(), 0);
     assert.equal(scans, 1, "a stale reference without a snapshot only explains the failure");
   }
   enabled = false; revision++;

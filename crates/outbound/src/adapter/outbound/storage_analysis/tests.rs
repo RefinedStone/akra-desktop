@@ -1,6 +1,7 @@
 use super::index::{Observation, StorageIndex};
 use super::*;
 use crate::domain::storage_analysis::hotspots::should_expand;
+use rusqlite::Connection;
 use std::{fs, sync::atomic::Ordering};
 
 struct Fixture {
@@ -931,4 +932,120 @@ fn storage_analysis_reparse_git_metadata_is_not_followed() {
         .unwrap();
     assert_eq!(count, 0);
     fs::remove_dir(junction).unwrap();
+}
+
+#[test]
+fn storage_analysis_cleanup_counts_each_folder_once_and_names_its_place() {
+    let f = Fixture::new();
+    let repository = f.source.join("shop");
+    let linked = f.source.join("shop-worktrees/coupon");
+    fs::create_dir_all(&repository).unwrap();
+    let git = |args: &[&str]| {
+        let mut command = crate::git_subprocess::command(["-C"]);
+        command.arg(&repository).args(args);
+        let output = crate::subprocess::command_output_with_timeout(
+            &mut command,
+            "storage fixture Git",
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(output.status.success());
+    };
+    git(&["init", "-q"]);
+    fs::write(repository.join("Cargo.toml"), "[package]\nname='shop'\n").unwrap();
+    fs::write(repository.join(".gitignore"), "target\n").unwrap();
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Storage Fixture",
+        "-c",
+        "user.email=storage@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "coupon",
+        linked.to_str().unwrap(),
+    ]);
+    // The packages in the build result belong to the build result.
+    let inner = repository.join("target/web/node_modules");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(repository.join("target/web/package.json"), "{}").unwrap();
+    fs::write(inner.join("package.bin"), vec![1; 300_000]).unwrap();
+    fs::create_dir(linked.join("target")).unwrap();
+    fs::write(linked.join("target/cache.bin"), vec![1; 200_000]).unwrap();
+    // A folder with the name only is not a build result.
+    fs::create_dir_all(f.source.join("photos/target")).unwrap();
+    fs::write(f.source.join("photos/target/a.jpg"), vec![1; 400_000]).unwrap();
+
+    let adapter = f.adapter();
+    run(&adapter, "cleanup");
+    let cleanup = adapter.cleanup_candidates("cleanup", 100).unwrap();
+    let bytes = |group: &StorageCleanupGroup| group.total_bytes.parse::<u64>().unwrap();
+    let paths = |group: &StorageCleanupGroup| {
+        group
+            .items
+            .iter()
+            .map(|item| PathBuf::from(&item.path))
+            .collect::<Vec<_>>()
+    };
+    let root = fs::canonicalize(&f.source).unwrap();
+    let place = |relative: &str| {
+        relative
+            .split('/')
+            .fold(root.clone(), |path, part| path.join(part))
+    };
+    assert_eq!(
+        paths(&cleanup.rebuildable),
+        [place("shop/target"), place("shop-worktrees/coupon/target")]
+    );
+    assert!(!cleanup.rebuildable.provisional);
+    let sizes: u64 = cleanup
+        .rebuildable
+        .items
+        .iter()
+        .map(|item| item.node.known_bytes())
+        .sum();
+    assert_eq!(bytes(&cleanup.rebuildable), sizes);
+    let worktree = &cleanup.worktrees.items[0];
+    assert_eq!(paths(&cleanup.worktrees), [place("shop-worktrees/coupon")]);
+    assert_eq!(
+        bytes(&cleanup.worktrees),
+        worktree.node.known_bytes() - cleanup.rebuildable.items[1].node.known_bytes(),
+        "a build result in a worktree is counted once"
+    );
+    let main = PathBuf::from(worktree.main_checkout.as_ref().unwrap());
+    assert_eq!(fs::canonicalize(main).unwrap(), place("shop"));
+    let repositories: Vec<_> = cleanup
+        .rebuildable
+        .items
+        .iter()
+        .map(|item| item.repository.as_ref().unwrap().name.as_str())
+        .collect();
+    assert_eq!(repositories, ["shop", "coupon"]);
+
+    let first = adapter.cleanup_candidates("cleanup", 1).unwrap();
+    assert_eq!(first.rebuildable.items.len(), 1);
+    assert_eq!(first.rebuildable.total_count, 2);
+    assert_eq!(
+        first.rebuildable.total_bytes,
+        cleanup.rebuildable.total_bytes
+    );
+
+    // An index of an earlier version has no such list. It must not look like an empty list.
+    let old = Connection::open(f.index.join("cleanup/index.sqlite3")).unwrap();
+    old.execute_batch("DROP TABLE cleanup_worktrees").unwrap();
+    drop(old);
+    assert_eq!(
+        adapter
+            .cleanup_candidates("cleanup", 1)
+            .unwrap_err()
+            .to_string(),
+        "storage_cleanup_unavailable"
+    );
 }

@@ -471,7 +471,7 @@ export const conversation = {
   "conversation.showChange": "Show the change",
   "conversation.showCommit": "Show the commit",
   "conversation.showTask": "Show the task",
-  "conversation.showInTable": "Show in the table",
+  "conversation.showInTable": "Show in storage",
   "conversation.allArguments": { one: "Show all arguments ({count} character)", other: "Show all arguments ({count} characters)" },
   "conversation.mcpWriteApproval": "Approve an MCP tool that writes",
   "conversation.mcpWriteHint": "The agent wants to call a tool that writes to an external service. If you allow it, only this one call runs.",

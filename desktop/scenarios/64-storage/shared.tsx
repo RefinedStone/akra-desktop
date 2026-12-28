@@ -65,12 +65,12 @@ function ago(at: number): string {
 /** 패널의 머리이다: 디스크의 남은 공간과 분석의 상태. */
 export function Frame({ analysis, children }: { analysis: Analysis; children: ReactNode }) {
   const { phase, at, start, cancel } = analysis;
-  if (phase === "nodrive") return <section className="st" data-testid="storage-look"><div className="st-empty">
-    <strong>이 PC 의 디스크는 아직 분석할 수 없습니다.</strong>
-    <p>지금은 Windows 의 로컬 드라이브만 분석합니다.</p>
+  if (phase === "nodrive") return <section className="st" data-testid="storage-panel"><div className="st-empty">
+    <strong>분석할 디스크를 찾지 못했습니다.</strong>
+    <p>Windows 와 macOS 의 로컬 디스크를 분석합니다.</p>
   </div></section>;
   const used = BigInt(CAPACITY) - BigInt(FREE), share = Number(used * 1000n / BigInt(CAPACITY)) / 10;
-  return <section className="st" data-testid="storage-look">
+  return <section className="st" data-testid="storage-panel">
     <header className="st-disk">
       <div className="st-line"><strong>{VOLUME.label}</strong><span className="st-grow">{formatBytes(FREE)} 남음 <span className="muted">/ {formatBytes(CAPACITY)}</span></span>
         {phase === "done" && <><span className="muted">{ago(at)}</span><button type="button" onClick={start} data-testid="storage-scan">다시 분석</button></>}</div>

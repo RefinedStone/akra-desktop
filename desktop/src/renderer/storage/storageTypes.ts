@@ -21,6 +21,10 @@ export interface StorageSnapshot {
 }
 export interface StoragePage<T = StorageNode> { snapshot_id: string; revision: number; items: T[]; total_count: number | null; next_cursor: string | null; }
 export interface StorageHotspot { node: StorageNode; role: "folder" | "remainder"; reason: string; included_bytes: string; provisional: boolean; }
+export interface StorageCleanupItem { node: StorageNode; path: string; repository: StorageNode | null; main_checkout: string | null; }
+interface StorageCleanupGroup { items: StorageCleanupItem[]; total_count: number; total_bytes: string; provisional: boolean; }
+/** 비울지 볼 폴더의 모음이다. 지워도 된다는 뜻이 아니다. */
+export interface StorageCleanup { snapshot_id: string; revision: number; rebuildable: StorageCleanupGroup; worktrees: StorageCleanupGroup; large: StorageCleanupGroup; }
 export interface ExtensionJob {
   id: string; extension: string; action: string;
   state: "queued" | "running" | "cancelling" | "completed" | "cancelled" | "failed" | "interrupted";
@@ -48,6 +52,10 @@ export function evidenceText({ detail, text }: Pick<StorageNode["protection"][nu
   if (!text) return detail;
   const [a = "", b = "", c = "", d = "", e = ""] = text.values;
   return kernelTextOf(`storageEvidence.${text.code}` as "storageEvidence.git_locks", detail, { a, b, c, d, e });
+}
+/** 모르는 code 는 받은 글을 보인다. */
+export function issueText({ code, message }: Pick<StorageIssue, "code" | "message">): string {
+  return kernelTextOf(`storageIssue.${code}` as "storageIssue.access_denied", message);
 }
 export function sharedFieldText(sent: string, code: string | undefined): string {
   return kernelTextOf(`storageShared.${code}` as "storageShared.names", sent);
