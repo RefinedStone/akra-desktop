@@ -464,7 +464,8 @@ function Pictures({ items, turnStatus, most }: { items: readonly GeneratedImageI
   const showAll = () => {
     const first = box.current!.firstElementChild!, top = first.getBoundingClientRect().top;
     flushSync(() => setAll(true));
-    first.closest(".conversation")!.scrollTop += first.getBoundingClientRect().top - top;
+    const scroller = first.closest(".conversation")!;
+    scroller.scrollTop += (first.getBoundingClientRect().top - top) / scroller.currentCSSZoom;
   };
   return (
     <>
@@ -477,6 +478,9 @@ function Pictures({ items, turnStatus, most }: { items: readonly GeneratedImageI
 /** 맨 아래를 보고 있는지이다. */
 const FollowBottomContext = createContext<{ readonly current: boolean }>({ current: true });
 
+/** 턴이 끝날 때 접고 모아도 되는지이다. 위의 글을 읽거나 그림을 크게 보는 중이면 그대로 둔다. 보던 것이 사라지면 안 된다. */
+const mayFold = (followBottom: { readonly current: boolean }) => followBottom.current && !document.querySelector(".picture-view");
+
 /** 답에 이르는 과정을 한 줄로 접는다 (plan 58). `fold` 가 거짓이면 묶지 않은 것과 같게 보인다. */
 function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnStatus: TurnStatus; fold: boolean; children: ReactNode }) {
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
@@ -486,12 +490,11 @@ function Work({ block, turnStatus, fold, children }: { block: WorkBlock; turnSta
     || (workNeedle !== "" && each.type === "activity" && each.steps.some((step) => stepText(step).includes(workNeedle))));
   const [opened, forgetOpened] = useLastFound(needle, found);
   const [chosen, setChosen] = useState<{ detailed: boolean; open: boolean } | null>(null);
-  // 위의 글을 읽는 중에 턴이 끝나면 편 채로 둔다. 읽던 글이 사라지면 안 된다.
   const followBottom = useContext(FollowBottomContext);
   const [watched, setWatched] = useState(!fold);
   if (watched && fold) {
     setWatched(false);
-    if (!followBottom.current) setChosen({ detailed, open: true });
+    if (!mayFold(followBottom)) setChosen({ detailed, open: true });
   }
   const open = !fold || opened || (chosen?.detailed === detailed ? chosen.open : detailed);
   const steps = useMemo(() => block.blocks.flatMap((each) => (each.type === "activity" ? each.steps : [])), [block]);
@@ -617,10 +620,9 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
   }, [turn, onEditQuestion]);
   const fold = foldsWork(turn);
   const detailed = useSettings((state) => state.conversationDetail === "detailed");
-  // 위의 글을 읽는 중에 턴이 끝나면 그림의 자리를 그대로 둔다.
   const followBottom = useContext(FollowBottomContext);
   const [folded, setFolded] = useState({ fold, gather: fold });
-  if (folded.fold !== fold) setFolded({ fold, gather: fold && followBottom.current });
+  if (folded.fold !== fold) setFolded({ fold, gather: fold && mayFold(followBottom) });
   const gather = folded.gather && !detailed;
   const blocks = useMemo(() => groupWork(turnBlocks(turn.items), gather), [turn.items, gather]);
   const last = blocks.at(-1);
