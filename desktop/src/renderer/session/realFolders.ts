@@ -4,7 +4,7 @@ import { create } from "zustand";
 
 import type { AkraBridge } from "../../shared/bridge";
 
-/** 받은 글과 실제 경로가 다른 폴더만 있다. */
+/** 물어서 안 폴더만 있다. 없는 폴더는 아직 모른다. */
 export type RealFolders = Readonly<Record<string, string>>;
 export const useRealFolders = create<RealFolders>(() => ({}));
 export const realFolder = (known: RealFolders, folder: string): string => known[folder] ?? folder;
@@ -12,7 +12,7 @@ export const realFolder = (known: RealFolders, folder: string): string => known[
 // shortcut: 한 번 물은 폴더는 다시 묻지 않는다. 앱을 켠 동안 링크가 다른 곳을 가리키게 바꾸면 다시 켜야 안다.
 const asked = new Map<string, Promise<void>>();
 
-/** 모르는 폴더만 묻고, 모두 알 때까지 기다린다. 묻지 못하면 받은 글로 견주고 다음에 다시 묻는다. */
+/** 모르는 폴더만 묻고, 모두 알 때까지 기다린다. 묻지 못하면 모르는 채로 두고 다음에 다시 묻는다. */
 export async function learnRealFolders(folders: readonly string[]): Promise<void> {
   const unknown = [...new Set(folders)].filter((folder) => !asked.has(folder));
   if (unknown.length > 0) {
@@ -25,6 +25,5 @@ export async function learnRealFolders(folders: readonly string[]): Promise<void
 async function ask(folders: readonly string[]): Promise<void> {
   const { akra } = (globalThis as unknown as { window: { akra: Pick<AkraBridge, "realFolders"> } }).window;
   const real = await akra.realFolders(folders);
-  const linked = folders.flatMap((folder, index) => real[index] !== undefined && real[index] !== folder ? [[folder, real[index]] as const] : []);
-  if (linked.length > 0) useRealFolders.setState(Object.fromEntries(linked));
+  useRealFolders.setState(Object.fromEntries(folders.map((folder, index) => [folder, real[index] ?? folder])));
 }

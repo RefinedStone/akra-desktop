@@ -49,9 +49,13 @@ type Worktrees = readonly Pick<GitWorktree, "path">[] | null;
 function runsIn(store: DesktopState, cwd: string | null, worktrees: Worktrees, known: RealFolders): boolean {
   if (openThreadWorks(store) && store.transcript?.cwd === cwd) return true;
   if (!cwd || !worktrees) return false;
+  const runs = (id: string) => store.activeThreadIds.includes(id) || store.elsewhereThreadIds.includes(id) || turnRuns(store.terminals?.[id]);
+  const running = store.folders.filter((folder) => folder.threads.some(({ id }) => runs(id)));
+  if (running.length === 0) return false;
+  // 실제 경로를 아직 모르는 폴더의 턴은 이 작업 트리의 턴일 수 있다. 알 때까지 막는다.
+  if ([cwd, ...worktrees.map(({ path }) => path), ...running.map((folder) => folder.cwd)].some((folder) => known[folder] === undefined)) return true;
   const real = (folder: string) => realFolder(known, folder);
-  const neighbours = threadIdsInWorktreeOf(real(cwd), worktrees.map(({ path }) => ({ path: real(path) })), store.folders.map((folder) => ({ ...folder, cwd: real(folder.cwd) })));
-  return [...store.activeThreadIds, ...store.elsewhereThreadIds].some((id) => neighbours.includes(id)) || neighbours.some((id) => turnRuns(store.terminals?.[id]));
+  return threadIdsInWorktreeOf(real(cwd), worktrees.map(({ path }) => ({ path: real(path) })), running.map((folder) => ({ ...folder, cwd: real(folder.cwd) }))).some(runs);
 }
 
 const foldersToKnow = (cwd: string | null, worktrees: Worktrees, ...lists: readonly DesktopState["folders"][]): string[] =>
