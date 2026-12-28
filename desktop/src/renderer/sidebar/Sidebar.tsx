@@ -778,9 +778,10 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   const [renames, setRenames] = useState<Readonly<Record<string, boolean | string>>>({});
   const setRenaming = useCallback((id: string, value: boolean | string) => setRenames((current) => ({ ...current, [id]: value })), []);
   // F2 는 포커스가 있는 줄의 이름을 바꾼다. 없으면 열린 스레드의 줄이다. 줄이 보이지 않으면 바꿀 칸도 없다.
+  // 이름 칸이 줄을 대신하므로, 누르고 있거나 다시 누른 F2 가 열린 스레드로 옮겨 가지 않게 한다.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "F2" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !threadActions || useDesktopStore.getState().connection?.phase !== "connected"
+      if (event.key !== "F2" || list.current?.querySelector(".thread-rename") || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !threadActions || useDesktopStore.getState().connection?.phase !== "connected"
         || document.querySelector("dialog:modal") || (event.target instanceof Element && event.target.closest(".terminal-body"))) return;
       const row = document.activeElement?.closest<HTMLElement>("[data-thread-id]") ?? list.current?.querySelector<HTMLElement>(".thread.selected[data-thread-id]");
       if (!row?.dataset.threadId || !row.checkVisibility()) return;
