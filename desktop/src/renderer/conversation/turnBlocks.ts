@@ -211,12 +211,13 @@ export function turnBlocks(items: readonly ThreadItem[]): TurnBlock[] {
   return blocks;
 }
 
-/** 계획 모드의 답이다. 글이 오지 않은 계획은 답이 아니다. */
-const isAnsweredPlan = (item: ThreadItem) => item.type === "plan" && item.text.trim() !== "";
+type Written = Extract<ThreadItem, { type: "agentMessage" | "plan" }>;
+/** 모델이 쓴 글이다. 글이 오지 않은 계획은 뺀다. */
+const isWritten = (item: ThreadItem): item is Written => item.type === "agentMessage" || (item.type === "plan" && item.text.trim() !== "");
 
 /** 복사할 답이다. 일하는 동안 쓴 글은 모델이 그렇게 표시했을 때 뺀다. 그런 글뿐이면 모두 준다. */
 export function answerText(items: readonly ThreadItem[]): string {
-  const written = items.filter((item) => item.type === "agentMessage" || (item.type === "plan" && isAnsweredPlan(item)));
+  const written = items.filter(isWritten);
   const answers = written.filter((item) => item.type === "plan" || item.phase !== "commentary");
   return (answers.length > 0 ? answers : written).map((item) => shownAgentText(item.text, items)).join("\n\n");
 }
@@ -251,7 +252,7 @@ export function groupWork(blocks: readonly TurnBlock[], gather = false): (TurnBl
 
 /** 답이 나온 턴만 과정을 접는다. 모델이 답을 표시하지 않았으면 가려낼 수 없으므로 접지 않는다. */
 export function foldsWork(turn: { status: TurnStatus; items: readonly ThreadItem[] }): boolean {
-  return turn.status === "completed" && turn.items.some((item) => isAnsweredPlan(item) || (item.type === "agentMessage" && item.phase === "final_answer"));
+  return turn.status === "completed" && turn.items.some((item) => isWritten(item) && (item.type === "plan" || item.phase === "final_answer"));
 }
 
 // The shim adds its tool approval notes to the answer, e.g. an Allow once whose result is unknown.
