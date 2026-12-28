@@ -747,16 +747,18 @@
   font-size: var(--text-s);
 }
 
+/* 확대하면 주소 칸과 "이동" 이 다음 줄로 간다. 줄어들기만 하면 주소가 보이지 않는다. */
 .browser-go {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
 
 .browser-address {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
 }
 
@@ -896,6 +898,10 @@
 /* 옆의 짧은 설명이 먼저 줄을 바꾼다. */
 .work-header > strong:has(+ .muted) {
   flex: none;
+}
+
+.work-header button {
+  white-space: nowrap;
 }
 
 .work-header > button,

@@ -228,6 +228,15 @@ try {
   const fullSize = await app.evaluate(({ BrowserWindow }) => { const own = BrowserWindow.getAllWindows()[0], size = own.getSize(); own.setMinimumSize(800, 400); own.setSize(800, 400); return size; });
   await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:browser", "in"); });
   await page.waitForFunction(() => innerWidth <= 800 && document.querySelector(".panel-body").currentCSSZoom === 2);
+  // 줄이 모자라면 주소 칸이 다음 줄로 간다.
+  const readableBar = await page.waitForFunction(() => {
+    const form = document.querySelector(".browser-go");
+    const boxes = [...form.children].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0);
+    const covered = boxes.some((a, at) => boxes.slice(at + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+    return form.querySelector("input").clientWidth >= 80 && !covered;
+  }, undefined, { timeout: 10_000 }).then(() => true, () => false);
+  check("the address is readable and nothing covers another in a narrow bar", readableBar);
+  await shoot("browser-narrow.png");
   await page.getByTestId("browser-menu").click();
   await page.waitForFunction(() => document.querySelector('[data-testid="browser-menu-list"]').currentCSSZoom === 2);
   const tall = await page.getByTestId("browser-menu-list").evaluate((menu) => {
