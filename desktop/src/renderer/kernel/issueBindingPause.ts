@@ -1,10 +1,11 @@
+import { t } from "../../shared/i18n";
 import type { IssueAutomationAnswer, IssueBindingPauseReceiptRecord, IssueBindingPauseState, KernelCommand } from "./protocol";
 
 export function bindingPauseControlLabel(state: IssueBindingPauseState | null | undefined): string {
   const current = state?.status === "ready" ? state : null;
   const pending = current?.pending;
-  return pending ? pending.paused ? "일시정지 처리 중" : "재개 확인 중"
-    : current ? current.paused ? "일시정지됨" : "일시정지 해제됨" : "일시정지 상태 확인 필요";
+  return pending ? pending.paused ? t("kernel.pausing") : t("kernel.resuming")
+    : current ? current.paused ? t("kernel.pausedNow") : t("kernel.resumed") : t("kernel.pauseStateUnknown");
 }
 
 /** 정상이면 단추 하나로 충분하다. 멈췄거나, 바뀌는 중이거나, 상태를 모르면 알림으로 보인다. */
@@ -21,7 +22,7 @@ export function bindingPauseControlAction(
   const current = state?.status === "ready" ? state : null;
   const pending = current?.pending;
   return {
-    label: pending ? "처리 중…" : current?.paused ? "이슈 자동화 재개…" : "이슈 자동화 일시정지",
+    label: pending ? t("kernel.processing") : current?.paused ? t("kernel.resumeAutomation") : t("kernel.pauseAutomation"),
     disabled: !connected || busy || !current || pending != null || !canChange,
   };
 }
@@ -65,20 +66,20 @@ export function bindingPauseRequestNotice(
   value: unknown,
   command: Extract<KernelCommand, { type: "set_issue_binding_paused" }>,
 ): { notice: string; known: boolean } {
-  const unknown = { notice: "요청의 접수 여부를 확인하지 못했습니다. 새로 고침으로 현재 상태를 확인하세요. 같은 요청을 자동으로 다시 보내지 않습니다.", known: false };
+  const unknown = { notice: t("kernel.requestUnconfirmed"), known: false };
   if (!record(value) || !fields(value, ["command_id", "binding_id", "requested_paused", "accepted_revision", "receipt"])
     || value.command_id !== command.command_id || value.binding_id !== command.binding_id || value.requested_paused !== command.paused
     || !revision(value.accepted_revision) || value.accepted_revision < command.expected_revision) return unknown;
   if (value.receipt == null) return { notice: command.paused
-    ? "일시정지 요청을 접수했습니다. 이미 시작한 작업의 처리가 정리될 때까지 기다립니다."
-    : "재개 요청을 접수했습니다. 현재 정책과 권한을 다시 확인하고 있습니다.", known: true };
+    ? t("kernel.pauseAccepted")
+    : t("kernel.resumeAccepted"), known: true };
   const receipt = value.receipt;
   if (!isBindingPauseReceipt(receipt) || receipt.command_id !== command.command_id || receipt.binding_id !== command.binding_id
     || receipt.revision !== value.accepted_revision || (receipt.outcome !== "resume_superseded" && receipt.paused !== command.paused)
     || (receipt.outcome === "resume_superseded" && command.paused)) return unknown;
-  if (receipt.outcome === "unchanged") return { notice: "설정이 이미 요청한 상태입니다.", known: true };
-  return { notice: receipt.outcome === "resume_superseded" ? "확인 중 기준이 바뀌어 일시정지를 유지했습니다. 현재 상태에서 다시 확인해 주세요."
-    : receipt.paused ? "이 연결의 이슈 자동화를 일시정지했습니다." : "이 연결의 이슈 자동화를 재개했습니다.", known: true };
+  if (receipt.outcome === "unchanged") return { notice: t("kernel.alreadySet"), known: true };
+  return { notice: receipt.outcome === "resume_superseded" ? t("kernel.stayedPaused")
+    : receipt.paused ? t("kernel.pausedDone") : t("kernel.resumedDone"), known: true };
 }
 
 /** Collection/catalog revision and binding run revision are independent. */

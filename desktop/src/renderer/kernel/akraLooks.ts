@@ -1,4 +1,5 @@
 // Akra 패널의 계산이다 (plan 61). 커널의 값을 "확인할 것", "하는 중", "다음 작업" 으로 나눈다. 한 가지 일은 한 곳에만 둔다. 순수 함수이다.
+import { t } from "../../shared/i18n";
 import type { AttentionItem, ParallelAgent, ParallelMergeItem, ParallelPrValidation, PlanningTask, SkippedPlanningTask, ThreadActivity } from "../../shared/kernel-protocol/generated";
 import { attentionCauseText } from "./attentionWords";
 import type { KernelView } from "./kernelConnection";
@@ -66,14 +67,14 @@ export function akraWork(
 
   // 승인을 기다리는 작업자의 작업은 이 줄에만 있다. 그래서 완료 기준도 이 줄에서 펼친다.
   const approval = (threadId: string, summary: string): AkraLook => ({
-    key: `approval:${threadId}`, title: titleOf(threadId), text: `승인 대기: ${summary}`, bad: false, source: "thread",
-    taskId: agents.find((agent) => agent.thread_id === threadId)?.task_id ?? undefined, action: "대화 열기", target: { kind: "thread", id: threadId },
+    key: `approval:${threadId}`, title: titleOf(threadId), text: t("kernel.approvalWaits", { summary }), bad: false, source: "thread",
+    taskId: agents.find((agent) => agent.thread_id === threadId)?.task_id ?? undefined, action: t("common.openConversation"), target: { kind: "thread", id: threadId },
   });
   const pullRequest = (number: string, cause: AttentionItem["cause"], reason: string, item?: AttentionItem): AkraLook => {
     const known = validation && String(validation.pull_request_number) === number ? validation : null;
     return {
       key: `pull_request:${number}`, title: `PR #${number}`, text: joined(words(cause), known && known.phase !== "blocked" && known.phase !== "failed" ? PR_VALIDATION_PHASE[known.phase] : null, reason),
-      bad: BAD.has(cause), source: "pull_request", action: "PR 열기", target: known ? { kind: "url", url: known.url } : item ? { kind: "item", item } : null,
+      bad: BAD.has(cause), source: "pull_request", action: t("kernel.openPr"), target: known ? { kind: "url", url: known.url } : item ? { kind: "item", item } : null,
     };
   };
   const fromItem = (item: AttentionItem): AkraLook => {
@@ -81,13 +82,13 @@ export function akraWork(
     const base = { key: id, title: summary, text: words(cause), bad: BAD.has(cause), source: subject.kind };
     if (cause === "pr_creation_offered") return { ...base, action: "", target: null, offer: item };
     switch (subject.kind) {
-      case "thread": return cause === "approval_pending" ? approval(subject.id, summary) : { ...base, title: titleOf(subject.id), action: "대화 열기", target: { kind: "thread", id: subject.id } };
+      case "thread": return cause === "approval_pending" ? approval(subject.id, summary) : { ...base, title: titleOf(subject.id), action: t("common.openConversation"), target: { kind: "thread", id: subject.id } };
       // 전달을 막은 항목의 요약은 작업마다 같은 영어 글이다. 이름을 모르면 작업의 id 로 구별한다.
-      case "task": return { ...base, title: taskTitle(subject.id) ?? (cause === "task_awaiting_user" ? summary : subject.id), taskId: subject.id, ...(cause === "criteria_not_met" ? { unmet: true } : {}), action: cause === "task_awaiting_user" ? "답하기" : "작업 열기", target: { kind: "task", id: subject.id } };
+      case "task": return { ...base, title: taskTitle(subject.id) ?? (cause === "task_awaiting_user" ? summary : subject.id), taskId: subject.id, ...(cause === "criteria_not_met" ? { unmet: true } : {}), action: cause === "task_awaiting_user" ? t("kernel.answer") : t("kernel.openTask"), target: { kind: "task", id: subject.id } };
       case "pull_request": return pullRequest(subject.id, cause, summary, item);
-      case "issue_decision": return { ...base, action: "이슈 열기", target: { kind: "item", item } };
+      case "issue_decision": return { ...base, action: t("kernel.openIssue"), target: { kind: "item", item } };
       // 저장소의 문제이다. 커널의 요약은 영어 상수이므로 이유를 제목으로 쓴다.
-      case "repository": return { ...base, title: base.text, text: (cause === "planning_invalid" ? planning?.failure_reason : planning?.auto_follow_pause_reason) ?? "", action: "작업 편집", target: { kind: "tasks" } };
+      case "repository": return { ...base, title: base.text, text: (cause === "planning_invalid" ? planning?.failure_reason : planning?.auto_follow_pause_reason) ?? "", action: t("kernel.editTasks"), target: { kind: "tasks" } };
     }
   };
 
@@ -110,7 +111,7 @@ export function akraWork(
     const status = workerStatus(agent.state);
     add({
       key: `worker:${agent.agent_id}:${agent.slot_id}`, title: agent.task_title, source: "worker", bad: status === "failed", ...(agent.task_id ? { taskId: agent.task_id } : {}),
-      text: joined(status === "unknown" ? "작업자의 상태를 확인하지 못함" : "작업자가 멈춤", agent.summary), action: target?.kind === "task" ? "작업 열기" : "대화 열기", target,
+      text: joined(status === "unknown" ? t("kernel.workerUnknown") : t("kernel.workerStopped"), agent.summary), action: target?.kind === "task" ? t("kernel.openTask") : t("common.openConversation"), target,
     });
   }
   looks.sort((a, b) => Number(b.key.startsWith("approval:")) - Number(a.key.startsWith("approval:")));
