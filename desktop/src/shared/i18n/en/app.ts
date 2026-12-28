@@ -104,7 +104,7 @@ export const app = {
   "app.mergeChanged": "The merge state of the current branch changed.",
   "app.threadArchived": "Archived the thread.",
   "app.criterionChanged": "The verification state of the criterion changed.",
-  "app.criterionQuote": "Task {task} · Criterion {criterion}\\n{scenario}",
+  "app.criterionQuote": "Task {task} · Criterion {criterion}\n{scenario}",
   "app.criterionAdded": "Added the criterion to the draft of the thread.",
   "app.criterionUnchecked": "Could not check the current criteria again.",
   "app.firstSendFailed": "Could not send the first message: {reason}",

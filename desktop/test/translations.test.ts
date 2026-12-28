@@ -56,8 +56,9 @@ function unusedKeys(keys: readonly string[], files: readonly { path: string; tex
   return keys.filter((key) => !used.has(key));
 }
 
-const names = (entry: Entry) => (typeof entry === "string" ? [entry] : [entry.one, entry.other])
-  .map((text) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name))].sort().join());
+/** 문장의 `{값}` 이름과 줄의 수이다. */
+const shape = (entry: Entry) => (typeof entry === "string" ? [entry] : [entry.one, entry.other])
+  .map((text) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name))].sort().join() + text.split("\n").length);
 
 afterEach(() => setLanguage("ko"));
 
@@ -73,10 +74,10 @@ describe("translations", () => {
     expect(hangulLines("sample.tsx", text)).toEqual(["sample.tsx:2", "sample.tsx:4", "sample.tsx:8"]);
   });
 
-  it("uses every key and the same values in both languages", () => {
+  it("uses every key, and the same values and line breaks in both languages", () => {
     const keys = Object.keys(ko) as (keyof typeof ko)[];
     expect(unusedKeys(keys, sources.map((path) => ({ path, text: read(path) })))).toEqual([]);
-    expect(keys.filter((key) => names(en[key]).some((each) => each !== names(ko[key])[0]))).toEqual([]);
+    expect(keys.filter((key) => shape(en[key]).some((each) => each !== shape(ko[key])[0]))).toEqual([]);
   });
 
   it("keeps the tables out of the preloads, because every web page of the browser panel loads one", () => {
@@ -86,10 +87,12 @@ describe("translations", () => {
       loaded.add(path);
       if (!sources.includes(path)) return;
       for (const node of parseSync(path, read(path)).program.body) {
-        if (node.type === "ImportDeclaration" && node.importKind !== "type" && node.source.value.startsWith(".")) {
-          const target = posix.join(posix.dirname(path), node.source.value);
-          follow(sources.includes(`${target}.ts`) ? `${target}.ts` : target);
-        }
+        const from = node.type === "ImportDeclaration" ? node.importKind !== "type" && node.source.value
+          : (node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") && node.exportKind !== "type" && node.source?.value;
+        if (!from || !from.startsWith(".")) continue;
+        const target = posix.join(posix.dirname(path), from);
+        // `shared/i18n` 의 파일은 `sources` 에 없다. 그 이름 그대로 남아 아래에서 걸린다.
+        follow([`${target}.ts`, `${target}.tsx`, `${target}/index.ts`, `${target}/index.tsx`].find((each) => sources.includes(each)) ?? target);
       }
     };
     sources.filter((path) => path.startsWith("preload/")).forEach(follow);

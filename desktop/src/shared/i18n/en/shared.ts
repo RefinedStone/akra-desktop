@@ -3,7 +3,7 @@ import type { shared as ko } from "../ko/shared";
 
 export const shared = {
   "shared.answerId": "The ID of the answer is not valid.",
-  "shared.answeredQuestion": "{answer}\\nQuestion: {question}",
+  "shared.answeredQuestion": "{answer}\nQuestion: {question}",
   "shared.yes": "Yes",
   "shared.no": "No",
   "shared.cardAnswered": "Answered the card.",
