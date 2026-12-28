@@ -22,7 +22,7 @@ import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { inOrder, placeName, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
-import { scrollConversationByKey } from "./pageKeys";
+import { notePressed, scrollConversationByKey, selectTextByKey } from "./pageKeys";
 import { findableSettings } from "./SettingsDialog";
 
 interface PaletteEntry {
@@ -372,6 +372,7 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
       scrollConversationByKey(event);
+      selectTextByKey(event);
       if (event.key === "Escape") {
         const { overlay, findOpen } = useUiStore.getState();
         if (overlay !== null || findOpen) event.preventDefault();
@@ -400,9 +401,11 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
     window.addEventListener("pointerdown", noteArea, true);
+    window.addEventListener("pointerdown", notePressed, true);
     window.addEventListener("focusin", noteArea, true);
     return () => {
       window.removeEventListener("pointerdown", noteArea, true);
+      window.removeEventListener("pointerdown", notePressed, true);
       window.removeEventListener("focusin", noteArea, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);

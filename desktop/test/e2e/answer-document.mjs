@@ -65,6 +65,9 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalWidth === 240);
   assert.deepEqual(await opened(), [], "no other app opens");
   assert.equal(await doc.getByTestId("akra-reference-link").count(), 0, "a file does not make buttons of the app");
+  // 문서를 열면 초점은 문서에 있다. 누르지 않아도 Ctrl+A 는 문서의 글만 고른다.
+  await page.keyboard.press("ControlOrMeta+a");
+  assert.equal(await page.evaluate(() => getSelection().anchorNode.className), "answer-document-text");
   await page.getByTestId("composer-input").fill("결제 화면을 고치세요");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
