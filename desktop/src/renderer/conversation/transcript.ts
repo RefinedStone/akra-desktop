@@ -28,6 +28,8 @@ export interface TurnView {
   plan: TurnPlanStep[] | null;
   /** 턴이 시작한 때이다 (Unix 초). */
   startedAt: number | null;
+  /** 턴이 끝난 때이다 (Unix 초). */
+  completedAt?: number | null;
   durationMs: number | null;
 }
 
@@ -135,6 +137,7 @@ function turnView(turn: Turn): TurnView {
     diff: null,
     plan: null,
     startedAt: turn.startedAt ?? null,
+    completedAt: turn.completedAt ?? null,
     durationMs: turn.durationMs ?? null,
   };
 }
@@ -215,6 +218,7 @@ function upsertTurn(transcript: Transcript, turn: Turn): Transcript {
     retrying: null,
     items,
     startedAt: turn.startedAt ?? existing.startedAt,
+    completedAt: turn.completedAt ?? existing.completedAt ?? null,
     durationMs: turn.durationMs ?? existing.durationMs,
   };
   return { ...transcript, turns: replaceAt(transcript.turns, index, updated) };
