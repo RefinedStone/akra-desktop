@@ -13,6 +13,7 @@ import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
 import { conversationTerminals } from "./conversationTerminals";
 import { shellPath } from "./shellPath";
+import { watchCommands } from "./terminalSettled";
 
 export interface TerminalViewProps {
   bridge: TerminalBridge;
@@ -139,8 +140,11 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     fit.fit();
 
     let disposed = false;
+    const commands = watchCommands();
     const unsubscribeData = bridge.onData((id, data) => {
-      if (id === idRef.current) terminal.write(data);
+      if (id !== idRef.current) return;
+      terminal.write(data);
+      commands.output();
     });
     const unsubscribeExit = bridge.onExit((id, exitCode) => {
       if (id !== idRef.current) return;
@@ -155,6 +159,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         used = true;
         callbacks.current.onUsed();
       }
+      commands.input(data);
       if (idRef.current !== null) bridge.write(idRef.current, data);
     });
     const resize = terminal.onResize(({ cols, rows }) => {
@@ -199,6 +204,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       unsubscribeSettings();
       unsubscribeZoom();
       unsubscribeData();
+      commands.stop();
       unsubscribeExit();
       input.dispose();
       for (const listener of selection) listener.dispose();

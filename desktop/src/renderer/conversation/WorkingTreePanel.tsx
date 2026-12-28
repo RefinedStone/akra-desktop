@@ -15,6 +15,7 @@ import { openAkraReference, usePendingReference } from "../session/akraReference
 import { isRemoteExecution } from "../session/akraExecution";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openTerminal, toast, useUiStore } from "../session/uiStore";
+import { whenTerminalSettles } from "../terminal/terminalSettled";
 import { addToDraft } from "./addToDraft";
 import { type ActionLock, BranchCommits, type BranchState, type RunningAction } from "./BranchCommits";
 import { type ChangedLine, useChangeSearch } from "./changeSearch";
@@ -183,8 +184,10 @@ export function useWorkingTree(git: GitAccess, localOnly = false, onBranch?: (cw
     };
     if (returnUnread.current) onFocus();
     window.addEventListener("focus", onFocus);
+    // 앱 안의 터미널에서 커밋하거나 push 했을 수 있다. 출력이 이어지는 프로그램 때문에 자주 읽지는 않는다.
+    const unsettle = whenTerminalSettles((first) => { if (first) recheck(); else onFocus(); });
     const timer = awaitingChecks ? window.setInterval(() => { if (!document.hidden) recheck(); }, CHECKS_RECHECK_MS) : undefined;
-    return () => { window.removeEventListener("focus", onFocus); window.clearTimeout(returned); window.clearInterval(timer); };
+    return () => { window.removeEventListener("focus", onFocus); unsettle(); window.clearTimeout(returned); window.clearInterval(timer); };
   }, [cwd, localOnly, turnRunning, awaitingChecks]);
 
   // 턴이 끝나면 에이전트가 바꾼 파일을 반영해 다시 읽는다. 다른 앱이 옆에서 돌린 턴도 그렇다: 그때는 창으로 돌아오는 일이 없다.

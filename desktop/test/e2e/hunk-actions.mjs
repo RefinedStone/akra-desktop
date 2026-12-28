@@ -104,6 +104,22 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await diff.getByText("discard this line").first().waitFor();
   await page.getByTestId("git-hunk").getByText("discard this line").first().waitFor();
+  // 앱 안의 터미널에서 한 일도 보인다. 그때는 창으로 돌아오는 일이 없다. 시험은 셸을 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => ({ ok: true, id: 1, cwd, shell: "fixture" }));
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+    ipcMain.on("akra:terminal-write", (event, id, text) => { if (text.includes("\r")) event.sender.send("akra:terminal-data", id, "done"); });
+  });
+  await page.getByTestId("terminal-toggle").click();
+  await page.getByTestId("terminal-dock").locator(".xterm-helper-textarea").waitFor({ state: "attached" });
+  await writeFile(file, (await readFile(file, "utf8")).replace("discard this line", "discard the line"));
+  await page.getByTestId("terminal-dock").locator(".xterm-helper-textarea").press("Enter");
+  await diff.getByText("discard the line").first().waitFor();
+  await writeFile(file, (await readFile(file, "utf8")).replace("discard the line", "discard this line"));
+  await page.getByTestId("terminal-dock").locator(".xterm-helper-textarea").press("Enter");
+  await diff.getByText("discard this line").first().waitFor();
+  await page.getByTestId("terminal-toggle").click();
   // 새 내용을 읽는 동안에는 앞의 내용이 보인다. 그때 "봤음" 을 눌러도 보지 않은 새 내용은 본 것이 되지 않는다.
   const mark = entry.getByTestId("git-file-reviewed");
   await app.evaluate(({ ipcMain }) => {

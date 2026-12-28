@@ -109,7 +109,7 @@ try {
   check("the request forbids changes and holds no text of the PR", asked.split("코드를 고치거나 GitHub 에 글을 남기지 마세요.").length === 3 && !asked.includes("Asked PR"), asked);
   check("a review request is not sent", !gateway.receivedMethods.includes("turn/start"));
   // 읽는 데 몇 초가 걸린다. 그동안, 다시 열 때, 읽지 못했을 때 앞의 목록을 둔다.
-  await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("fixture gh failed")); }); });
+  await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("GitHub 로그인이 필요합니다. 터미널에서 `gh auth login` 을 실행한 뒤 새로 고치세요.")); }); });
   await clickTool(page, "work-toggle");
   await page.getByTestId("github-panel").waitFor({ state: "detached" });
   await clickTool(page, "work-toggle");
@@ -118,9 +118,20 @@ try {
   await app.evaluate(() => globalThis.failSummary());
   await page.getByTestId("github-error").filter({ hasText: "아래는 마지막으로 읽은 목록입니다." }).waitFor();
   check("a failed read keeps the last list", (await pulls.count()) === 7);
-  await app.evaluate(() => { globalThis.summaryHeld = undefined; });
-  await page.getByTestId("github-panel").getByRole("button", { name: "새로 고침" }).click();
+  // 앱 안의 터미널에서 로그인한다. 창으로 돌아오는 일이 없어도 목록이 저절로 나온다. 시험은 셸을 열지 않는다.
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:terminal-open");
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => ({ ok: true, id: 1, cwd: cwd ?? "/home/fixture", shell: "fixture" }));
+    for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+    ipcMain.on("akra:terminal-write", (event, id, text) => {
+      if (!text.includes("gh auth login")) return;
+      globalThis.summaryHeld = undefined;
+      event.sender.send("akra:terminal-data", id, "Logged in");
+    });
+  });
+  await page.getByTestId("gh-login").click();
   await page.getByTestId("github-error").waitFor({ state: "detached" });
+  await page.getByTestId("terminal-toggle").click();
   check("the next read replaces the list", (await pulls.count()) === 5);
   // 닫은 패널이 시작한 읽기가 늦게 끝난다. 그 사이에 다시 연 패널이 읽은 목록을 덮으면 안 된다.
   const reopen = async () => {
