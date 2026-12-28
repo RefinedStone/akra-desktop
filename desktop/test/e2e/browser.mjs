@@ -105,20 +105,33 @@ try {
   await pressInPage("W", mac ? "meta" : "control");
   await page.getByTestId("browser-panel").waitFor({ state: "detached", timeout: 5_000 });
   check("Ctrl+W in the page closes the panel and keeps the window", await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length) === 1);
-  const takesClose = (repeat) => page.evaluate(([isMac, isRepeat]) => !window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW", key: "w", ctrlKey: !isMac, metaKey: isMac, repeat: isRepeat, cancelable: true })), [mac, repeat]);
-  check("Ctrl+W without a panel is left to the window", !(await takesClose(false)));
-  check("a held Ctrl+W does not reach the window", await takesClose(true));
-  await clickTool(page, "browser-toggle");
-  await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
-  check("Ctrl+W in the app closes the open panel", await takesClose(false));
-  await page.getByTestId("browser-panel").waitFor({ state: "detached", timeout: 5_000 });
+  // 메뉴의 단축키는 보이는 창에서만 돈다. 그래서 화면이 글쇠를 가져가서 메뉴로 보내지 않는지를 본다.
+  await page.evaluate(() => window.addEventListener("keydown", (event) => { if (event.code === "KeyW") window.tookClose = event.defaultPrevented; }));
+  const takesClose = async (...more) => {
+    await page.evaluate(() => { window.tookClose = null; });
+    await app.evaluate(({ BrowserWindow }, modifiers) => {
+      const { webContents } = BrowserWindow.getAllWindows()[0];
+      webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers });
+      webContents.sendInputEvent({ type: "keyUp", keyCode: "W", modifiers });
+    }, [mac ? "meta" : "control", ...more]);
+    return (await page.waitForFunction(() => window.tookClose !== null && { took: window.tookClose }, null, { timeout: 5_000 })).evaluate(({ took }) => took);
+  };
+  check("Ctrl+W without a panel is left to the window", !(await takesClose()));
+  check("a held Ctrl+W does not reach the window", await takesClose("isautorepeat"));
+  await clickTool(page, "issues-toggle");
+  await page.getByTestId("issues-maximize").click();
+  await page.locator(".with-maximized-panel").waitFor();
+  check("Ctrl+W in the app closes the open panel", await takesClose());
+  await page.getByTestId("right-panel").waitFor({ state: "detached", timeout: 5_000 });
+  check("closing a maximized panel shows the thread again", await page.locator(".with-maximized-panel").count() === 0);
   await clickTool(page, "browser-toggle");
   await page.getByTestId("browser-panel").waitFor({ timeout: 10_000 });
   await page.getByTestId("settings-open").click();
   await page.locator("dialog.settings-modal[open]").waitFor({ timeout: 5_000 });
-  const tookDialog = await takesClose(false);
+  const tookDialog = await takesClose();
   await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached", timeout: 5_000 });
   check("Ctrl+W closes an open dialog before the panel", tookDialog && await page.getByTestId("browser-panel").count() === 1);
+
 
   // #3379: Command+wheel is delivered through Blink. Use a native CDP input event, not a DOM dispatch.
   await go("/zoom");

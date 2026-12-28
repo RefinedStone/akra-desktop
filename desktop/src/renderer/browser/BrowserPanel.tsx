@@ -12,7 +12,7 @@ import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 import { useViewingLocation } from "../conversation/viewingLocation";
-import { useUiStore } from "../session/uiStore";
+import { closePanel } from "../session/uiStore";
 
 const MAX_NAME = 60;
 /** 이름이 같은 페이지를 구별하는 글이다. 주소의 나머지에는 토큰이 있을 수 있다. */
@@ -111,7 +111,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
     });
     const unsubscribe = bridge.onState((next) => {
       if ("closeRequested" in next) {
-        useUiStore.setState({ panel: null });
+        closePanel();
         return;
       }
       if ("settingsChanged" in next) {

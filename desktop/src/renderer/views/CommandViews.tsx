@@ -16,7 +16,7 @@ import { CLAUDE_HOST, groupThreadsByCwd, lastUsedAt } from "../session/desktopSe
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
-import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { closePanel, EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { typedFilter } from "../design/typedFilter";
 import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
@@ -67,7 +67,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => openNewThread(),
     sidebar: toggleSidebar,
-    "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
+    "right-panel": () => (useUiStore.getState().panel ? closePanel() : openPanel("review")),
     terminal: toggleTerminal,
     // 패널을 보고 있으면 그 패널의 찾기 칸으로 간다. 아니면 대화의 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.
     find: () => {
@@ -370,7 +370,7 @@ const noteArea = ({ target }: Event) => { inPanel = target instanceof Element &&
 function closeTopmost(): boolean {
   const dialog = document.activeElement?.closest<HTMLDialogElement>("dialog:modal") ?? [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")].at(-1);
   if (dialog) dialog.requestClose();
-  else if (document.querySelector(".right-panel:not([inert])")) useUiStore.setState({ panel: null });
+  else if (document.querySelector(".right-panel:not([inert])")) closePanel();
   else return false;
   return true;
 }

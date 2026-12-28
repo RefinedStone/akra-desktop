@@ -540,6 +540,9 @@ export function chooseReviewBeside(beside: boolean): void {
   set({ reviewLayout: beside ? "split" : "auto" });
 }
 
+/** 넓힌 상태도 되돌린다. 남으면 본문이 숨은 빈 화면이 된다. */
+export const closePanel = (): void => set({ panel: null, panelMaximized: false });
+
 export function togglePanel(panel: PanelId): void {
   const state = useUiStore.getState();
   if (panel === "review" && state.panel === panel && state.reviewLayout === "conversation") {
