@@ -14,5 +14,12 @@ it("tells which text is lost at an exit, and does not hold a panel for text that
   release();
   noteUnsavedText("commit", false);
   expect(told).toHaveBeenLastCalledWith([]);
+  // 같은 종류를 가진 두 곳 가운데 하나만 끝났다.
+  noteUnsavedText("taskSave", true, "a");
+  noteUnsavedText("taskSave", true, "b");
+  noteUnsavedText("taskSave", false, "a");
+  expect(told).toHaveBeenLastCalledWith(["taskSave"]);
+  noteUnsavedText("taskSave", false, "b");
+  expect(told).toHaveBeenLastCalledWith([]);
   stop();
 });

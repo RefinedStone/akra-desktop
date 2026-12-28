@@ -164,6 +164,7 @@ try {
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-recover").waitFor({ timeout: 30_000 });
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  assert.match(await exitAsk(app, "close"), /결과를 확인하지 못한 작업 저장/, "the request to check lives only in this window");
   // The recovery button is explicit; reconnect itself must not replay a mutation.
   assert.equal(requests.filter((r) => r.params.command?.type === "create_task").length, 1);
   await page.getByTestId("task-editor-recover").click();

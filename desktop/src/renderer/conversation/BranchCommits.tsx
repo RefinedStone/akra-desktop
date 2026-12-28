@@ -96,8 +96,8 @@ function BaseConflictLine({ cwd, summary }: { cwd: string; summary: LoadedSummar
 function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void; onOpenUrl(url: string): void }) {
   const formKey = branchKey(cwd, summary);
   const failure = usePublishFailures((all) => all[formKey]);
-  const form = usePullRequestForms((all) => all[formKey])?.form ?? null;
-  const setForm = (next: PullRequestForm | null, edited = false) => usePullRequestForms.setState({ [formKey]: next && { form: next, edited } });
+  const { form = null, edited = false } = usePullRequestForms((all) => all[formKey]) ?? {};
+  const setForm = (next: PullRequestForm | null, changed = false) => usePullRequestForms.setState({ [formKey]: next && { form: next, edited: changed } });
   const run = (label: string, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
     lock.setBusy(true, label);
     usePublishFailures.setState({ [formKey]: null });
@@ -143,7 +143,8 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
       </div>
       {failure?.action !== "PR 만들기" && why}
       <ProtectedPush key={`${cwd}:${summary.branch}`} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
-      {creatable && form && (
+      {/* 그 사이에 다른 곳에서 PR 을 만들었어도 사람이 쓴 글은 보인다. 복사하거나 취소할 수 있다. */}
+      {(creatable || edited) && form && (
         <form
           className="work-form publish-form"
           data-testid="branch-pr-form"
@@ -173,8 +174,9 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             초안으로 만들기
           </label>
           {failure?.action === "PR 만들기" && why}
+          {!creatable && <p className="muted">지금은 이 브랜치로 PR 을 만들 수 없습니다. 쓴 글이 필요하면 복사하고, 필요 없으면 취소하세요.</p>}
           <div className="publish-buttons">
-            <button type="submit" className="button primary" disabled={lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
+            <button type="submit" className="button primary" disabled={!creatable || lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
               {lock.running === "PR 만들기" ? "PR 만드는 중…" : "PR 만들기"}
             </button>
             <button type="button" className="button" onClick={() => setForm(null)}>

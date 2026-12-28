@@ -5,21 +5,22 @@ import { useEffect } from "react";
 import type { UnsavedText } from "../../shared/bridge";
 
 const holders = new Map<symbol, string | null>();
-const texts = new Set<UnsavedText>();
+/** 글을 가진 곳마다 그 종류이다. */
+const texts = new Map<unknown, UnsavedText>();
 const watchers = new Set<(texts: readonly UnsavedText[]) => void>();
 const changed = () => {
-  const all: UnsavedText[] = [...(unsavedQuestion() === null ? [] : ["issue" as const]), ...texts];
+  const all: UnsavedText[] = [...(unsavedQuestion() === null ? [] : ["issue" as const]), ...new Set(texts.values())];
   for (const watcher of watchers) watcher(all);
 };
 
 /**
  * 패널을 바꾸거나 닫아도 남고, 앱을 끄거나 화면을 새로 고치면 사라지는 글이 있는지 말한다. 그래서 패널 전환은 막지 않는다.
- * 패널을 바꾸면 사라지는 글은 `holdUnsavedEdits` 로 지킨다.
+ * 패널을 바꾸면 사라지는 글은 `holdUnsavedEdits` 로 지킨다. 같은 종류를 여러 곳이 가지면 `owner` 로 나눈다.
  */
-export function noteUnsavedText(kind: Exclude<UnsavedText, "issue">, written: boolean): void {
-  if (texts.has(kind) === written) return;
-  if (written) texts.add(kind);
-  else texts.delete(kind);
+export function noteUnsavedText(kind: Exclude<UnsavedText, "issue">, written: boolean, owner: unknown = kind): void {
+  if (texts.has(owner) === written) return;
+  if (written) texts.set(owner, kind);
+  else texts.delete(owner);
   changed();
 }
 

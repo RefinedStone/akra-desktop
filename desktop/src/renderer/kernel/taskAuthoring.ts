@@ -1,4 +1,5 @@
 import { JsonRpcError } from "../rpc/jsonRpcClient";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { KERNEL_ERROR, KERNEL_METHOD, type CommandRequest, type CommandResponse, type KernelQueryAnswer, type TaskFields } from "./protocol";
 
 export type TaskListAnswer = Extract<KernelQueryAnswer, { type: "list_tasks" }>;
@@ -35,6 +36,9 @@ interface SaveAttempt {
 const UNCERTAIN = "저장 결과를 확인하지 못했습니다. 같은 요청으로 결과를 다시 확인하세요.";
 const SCOPE_CHANGED = "저장소 연결이 바뀌었습니다. 원래 저장소에서 결과를 확인하세요.";
 
+/** 결과를 아직 모르는 저장이다. 요청의 내용과 멱등 키가 여기에만 있어서, 앱을 끄면 결과를 확인할 수 없다. */
+const unsettled = (attempt: SaveAttempt): boolean => attempt.running !== null || !attempt.outcome || attempt.outcome.kind === "uncertain";
+
 export function taskCriteriaError(fields: TaskFields): string | null {
   if (!fields.title.trim()) return "작업 제목을 입력하세요.";
   const ids = new Set<string>();
@@ -63,7 +67,7 @@ export class TaskAuthoringController {
   /** 사용자가 별개의 새 초안을 연다. 결과가 미확정인 이전 쓰기는 버리지 않는다. */
   beginDraft(workspace: string): void {
     const attempt = this.attempts.get(workspace);
-    if (attempt && (attempt.running || !attempt.outcome || attempt.outcome.kind === "uncertain")) return;
+    if (attempt && unsettled(attempt)) return;
     this.attempts.delete(workspace);
   }
 
@@ -133,9 +137,15 @@ export class TaskAuthoringController {
       attempt.outcome = outcome;
       this.requireSameContext(before);
       return outcome;
-    }).finally(() => { attempt.running = null; });
+    }).finally(() => { attempt.running = null; this.noteUnsettled(); });
     attempt.running = running;
+    this.noteUnsettled();
     return running;
+  }
+
+  /** 앱을 끄기 전에 묻게 한다. 작업 창을 닫아도 이 저장은 남는다. */
+  private noteUnsettled(): void {
+    noteUnsavedText("taskSave", [...this.attempts.values()].some(unsettled), this);
   }
 
   private async perform(attempt: SaveAttempt): Promise<TaskSaveOutcome> {

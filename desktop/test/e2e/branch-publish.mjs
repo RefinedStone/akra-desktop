@@ -166,6 +166,8 @@ try {
       return { ok: true, url: null };
     });
     let createAttempts = 0;
+    globalThis.setCreatedElsewhere = (value) => { created = value; };
+    ipcMain.on("akra:report-unsaved", (_event, texts) => { globalThis.unsavedTexts = texts; });
     ipcMain.handle("akra:git-create-pull-request", (_event, _cwd, draft) => {
       if (draft.body !== "written before looking elsewhere") throw new Error("the body differs from the form");
       if (draft.title !== "Add example" || draft.base !== "main" || draft.draft !== true) throw new Error("Unexpected PR draft");
@@ -244,6 +246,8 @@ try {
   await page.getByTestId("branch-pr-new").click();
   const form = page.getByTestId("branch-pr-form");
   await form.waitFor();
+  const unsaved = () => app.evaluate(() => globalThis.unsavedTexts ?? []);
+  assert.deepEqual(await unsaved(), [], "a form that nobody changed is not lost text");
   assert.equal(await form.getByLabel("제목", { exact: true }).inputValue(), "Add example");
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
@@ -267,8 +271,21 @@ try {
   await page.getByTestId("review-toggle").click();
   await form.waitFor({ state: "detached" });
   assert.match(await exitAsk(app, "close"), /쓰던 PR 글/);
+  // 그 사이에 다른 곳에서 PR 을 만들었다. 쓴 글은 보이고 만들기만 막는다.
+  const submit = form.getByRole("button", { name: "PR 만들기", exact: true });
+  const elsewhere = async (value) => {
+    await app.evaluate((_electron, created) => globalThis.setCreatedElsewhere(created), value);
+    await page.getByTestId("review-view-menu").click();
+    await page.getByTestId("review-refresh").click();
+  };
   await page.getByTestId("review-toggle").click();
   await form.waitFor();
+  await elsewhere(true);
+  await form.getByText("지금은 이 브랜치로 PR 을 만들 수 없습니다.").waitFor();
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await form.getByLabel("본문").inputValue(), "written before looking elsewhere");
+  await elsewhere(false);
+  await form.getByText("지금은 이 브랜치로 PR 을 만들 수 없습니다.").waitFor({ state: "detached" });
   if (process.env.AKRA_QA_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive());
     await page.screenshot({ path: process.env.AKRA_QA_SCREENSHOT, animations: "disabled" });
@@ -285,6 +302,7 @@ try {
   await delivery.getByText("다음: CI", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("branch-pr-new").count(), 0);
   assert.equal(await page.getByTestId("branch-pr-form").count(), 0);
+  assert.deepEqual(await unsaved(), [], "the text is sent");
   const review = page.getByTestId("pr-review-result");
   await review.getByText("One issue in the fixture.").waitFor();
   await review.getByText("src/example.rs:23").waitFor();

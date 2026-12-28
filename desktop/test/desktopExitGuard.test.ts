@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import type { BrowserWindow } from "electron";
 import { expect, it, vi } from "vitest";
 import { DesktopAgentPairing } from "../src/main/desktopAgentPairing";
-import { DesktopExitGuard, type WindowWork } from "../src/main/desktopExitGuard";
+import { DesktopExitGuard, unsavedTexts, type WindowWork } from "../src/main/desktopExitGuard";
 
 const { spawn, ask, confirm } = vi.hoisted(() => ({ spawn: vi.fn(), ask: vi.fn(), confirm: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
@@ -55,9 +55,14 @@ it("asks before a close, quit or reload drops unsaved text, says which text, and
   work.unsaved = ["issue", "commit"];
   ask.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(1);
   expect(guard.allow([owner(1)], false)).toBe(false);
-  expect(ask.mock.lastCall![1].detail).toContain("쓰던 이슈 글, 커밋 메시지 (저장되지 않아 사라짐)");
+  expect(ask.mock.lastCall![1].detail).toContain("쓰던 이슈 글, 쓰던 커밋 메시지 (저장되지 않아 사라짐)");
   expect(guard.allowReload(owner(1))).toBe(false);
   expect(guard.allowReload(owner(1))).toBe(true);
+});
+
+it("takes only the known kinds of unsaved text from a window", () => {
+  expect(unsavedTexts(["commit", "commit", "secret text", 1, "issue"])).toEqual(["issue", "commit"]);
+  for (const value of ["commit", true, null, { length: 1 }]) expect(unsavedTexts(value)).toEqual([]);
 });
 
 it("only counts a paired CLI while a window request or explicit confirmation is pending", async () => {
