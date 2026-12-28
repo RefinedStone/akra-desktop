@@ -256,7 +256,7 @@ export const session = {
   "session.suggestionUnknown": "Could not check the suggested material.",
   "session.imageUnreadable": "(Could not read the sent picture)",
   "session.dotsWarning": "This turns on Dots. Akra connects to a private OpenAI backend with the identity of the official app and reads your ChatGPT conversation history. It shares the reading limit with the official ChatGPT app. Check the terms and the risk to your account. Continue?",
-  "session.dotsOn": "Dots is on. If it does not show in the sidebar, restart the Gateway.",
+  "session.dotsOn": "Dots is on. If it does not show in the sidebar, restart the Gateway in Settings > Connections.",
   "session.dotsOff": "Dots is off.",
   "session.spacesUnverified": "Could not verify the list of isolated spaces. The spaces stay as they are.",
   "session.spaceOwner": "Could not check which conversation owns it.",

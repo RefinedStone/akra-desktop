@@ -253,7 +253,7 @@ export const session = {
   "session.suggestionUnknown": "자료 제안을 확인하지 못했습니다.",
   "session.imageUnreadable": "(보낸 그림을 읽지 못했습니다)",
   "session.dotsWarning": "Dots 를 켭니다. OpenAI 의 비공개 백엔드에 공식 앱 신원으로 붙어 ChatGPT 대화 기록을 읽습니다. 기록 조회 한도는 공식 ChatGPT 앱과 공유합니다. 약관과 계정 위험을 확인하세요. 계속합니까?",
-  "session.dotsOn": "Dots 를 켰습니다. 사이드바에 안 보이면 Gateway 를 다시 시작하세요.",
+  "session.dotsOn": "Dots 를 켰습니다. 사이드바에 안 보이면 설정 > 연결에서 Gateway 를 다시 시작하세요.",
   "session.dotsOff": "Dots 를 껐습니다.",
   "session.spacesUnverified": "격리 공간 목록 응답을 검증하지 못했습니다. 공간은 그대로 보존합니다.",
   "session.spaceOwner": "대화 소유권을 확인하지 못했습니다.",
