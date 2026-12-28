@@ -62,6 +62,7 @@ export const sidebar = {
   "sidebar.archiveFailedCount": "{count}개를 보관하지 못했습니다",
   "sidebar.archiveFailed": "보관하지 못했습니다",
   "sidebar.empty": "아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.",
+  "sidebar.noCodex": "Codex 스레드는 아직 없습니다.",
   "sidebar.groupBy": "목록 묶기",
   "sidebar.chosen": "{count}개 고름",
   "sidebar.chosenRunning": "{count}개는 진행 중",

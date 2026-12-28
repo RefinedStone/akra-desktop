@@ -100,6 +100,7 @@ import { useAppSettings } from "./views/useAppSettings";
 import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
+import { useMissingFolder } from "./views/Home";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { ClaudeSearch } from "./views/CommandViews";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
@@ -274,6 +275,7 @@ const TERMINAL_WAIT: Record<TerminalWait, string> = {
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
   const cwd = useConversationStore(openThreadCwd);
   const terminal = useConversationStore(terminalOfOpenThread);
+  const missing = useMissingFolder(host === CLAUDE_HOST ? cwd : null);
   if (host === CLAUDE_HOST) return (
     <div className="banner claude-banner" data-testid="remote-banner" data-remote-writes="limited">
       <strong>Claude Code</strong>
@@ -285,7 +287,9 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
         </>}
       </PopButton>
       {cwd && <code title={cwd} data-testid="remote-source">{cwd}</code>}
-      {cwd && !terminal && <ClaudeTerminalButton session={session} />}
+      {/* Claude Code 는 대화를 그 폴더에서만 잇는다. 지운 워크트리의 대화는 터미널도 host 도 거절한다. */}
+      {missing ? <span className="badge badge-warn" role="status" data-testid="claude-folder-missing">{t("views.folderMissing")}</span>
+        : cwd && !terminal && <ClaudeTerminalButton session={session} />}
     </div>
   );
   if (host === CHATGPT_POC_HOST) return (

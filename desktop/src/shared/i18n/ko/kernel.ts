@@ -157,7 +157,7 @@ export const kernel = {
   "kernel.errorInvalidRequest": "이슈 조회 요청을 처리할 수 없습니다.",
   "kernel.errorProvider": "이 이슈 공급자를 아직 지원하지 않습니다.",
   "kernel.errorCursor": "수집 위치를 다시 확인해야 합니다.",
-  "kernel.errorUnavailable": "이슈 공급자에 연결하지 못했습니다.",
+  "kernel.errorUnavailable": "이슈 공급자에 연결하지 못했습니다. 인터넷 연결과 로그인(GitHub 는 gh auth login)을 확인한 뒤 다시 동기화하세요.",
   "kernel.errorResponse": "이슈 공급자의 응답을 확인할 수 없습니다.",
   "kernel.errorIdentity": "연결된 저장소의 신원을 확인할 수 없습니다.",
   "kernel.errorMetadata": "이슈의 메타데이터를 모두 확인하지 못했습니다.",

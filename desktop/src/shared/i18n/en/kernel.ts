@@ -160,7 +160,7 @@ export const kernel = {
   "kernel.errorInvalidRequest": "The issue query cannot be processed.",
   "kernel.errorProvider": "This issue provider is not supported yet.",
   "kernel.errorCursor": "The collection position must be checked again.",
-  "kernel.errorUnavailable": "Could not connect to the issue provider.",
+  "kernel.errorUnavailable": "Could not connect to the issue provider. Check the internet connection and the login (for GitHub: gh auth login), then sync again.",
   "kernel.errorResponse": "Cannot read the response of the issue provider.",
   "kernel.errorIdentity": "Cannot confirm the identity of the connected repository.",
   "kernel.errorMetadata": "Could not read all metadata of the issue.",
