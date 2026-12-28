@@ -20,7 +20,7 @@ it("끝난 작업과 진행 중인 작업의 상태는 고를 수 없고, 막힌
   expect(taskStatusNote("done", "ready")).toContain("다시 열 수 없습니다");
   expect(taskStatusNote("done", "done")).toContain("바꿀 수 없습니다");
   expect(taskStatusNote("awaiting_user", null)).not.toContain("이슈 패널");
-  expect(taskStatusNote("awaiting_user", "awaiting_user")).toContain("이슈 패널");
+  for (const next of ["awaiting_user", "ready", "done", "cancelled"] as const) expect(taskStatusNote(next, "awaiting_user")).toContain("이슈 패널");
 });
 
 it("찾기는 끝난 작업까지 제목과 작업 ID 로 찾는다", () => {
