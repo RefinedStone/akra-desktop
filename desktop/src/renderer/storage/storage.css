@@ -31,7 +31,7 @@
 .storage-ratio { position: relative; isolation: isolate; padding: var(--space-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .storage-ratio-bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-bg); z-index: -1; border-radius: 2px; }
 .storage-details { border-top: 1px solid var(--line-strong); padding-top: var(--space-2-half); font-size: var(--text-s); }
-.storage-details-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.storage-details-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .storage-details-head h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .storage-actions { display: flex; flex-wrap: wrap; gap: var(--space-1-half); }
 .storage-protections { margin: var(--space-2) 0; padding: var(--space-1-half) var(--space-2-half); border-left: 3px solid var(--warn); background: var(--warn-bg); }

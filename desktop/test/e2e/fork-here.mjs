@@ -89,6 +89,9 @@ try {
   console.log("PASS a fork ends at the chosen turn");
 
   await openSource();
+  // 질문의 단추 줄은 다음 글의 줄 여백(약 4px)까지만 내려온다. 글자를 가리지 않는다.
+  const covered = await page.locator(".message-tools").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().bottom - row.parentElement.nextElementSibling.getBoundingClientRect().top));
+  assert.ok(covered.length > 0 && covered.every((px) => px <= 5), String(covered));
   // 첫 질문의 앞에는 나눌 턴이 없다. 턴 가운데에 덧붙인 말은 그 앞에서 나눌 수 없다.
   assert.equal(await shown.nth(0).getByTestId("message-edit").count(), 0);
   assert.equal(await shown.nth(1).getByTestId("message-edit").count(), 1);

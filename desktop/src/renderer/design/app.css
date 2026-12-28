@@ -1143,13 +1143,15 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   user-select: none;
 }
 
-.message-copy,
-.message-tools {
-  top: 100%;
+/* 메시지 사이의 간격(12px)보다 높다. 위로 당겨서 다음 글의 첫 줄을 가리지 않는다. */
+.message-copy {
+  top: calc(100% - var(--space-1));
 }
 
 .message-tools {
+  top: calc(100% - var(--space-2));
   display: flex;
+  border-radius: var(--radius-s);
   white-space: nowrap;
 }
 
