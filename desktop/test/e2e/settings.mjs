@@ -267,6 +267,14 @@ try {
   await page.keyboard.press("Escape");
   check("escape closes the settings", (await page.getByTestId("settings").count()) === 0);
 
+  // ChatGPT 가 없는 Gateway 에서 목표를 시작하면, 켜는 방법과 다시 시작하는 단추만 한 화면에 있다.
+  await page.keyboard.press((process.platform === "darwin" ? "Meta" : "Control") + "+n");
+  await page.getByTestId("home").getByRole("button", { name: "목표 시작" }).click();
+  await page.locator(".chat-setup").filter({ hasText: "Gateway에 ChatGPT가 없습니다." }).waitFor();
+  check("the setup without ChatGPT keeps only the restart of the Gateway",
+    (await page.locator('[data-testid^="settings-row-"]').evaluateAll((rows) => rows.map((row) => row.dataset.testid).join())) === "settings-row-gateway");
+  await page.keyboard.press("Escape");
+
   // 다시 실행하면 저장한 값으로 시작한다.
   await quit(app);
   app = await launch();
