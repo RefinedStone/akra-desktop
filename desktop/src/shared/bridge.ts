@@ -28,7 +28,7 @@ export interface ConnectionState {
 }
 
 /** 앱을 끄거나 화면을 새로 고치면 사라지는 글의 종류이다. 글 자체는 알리지 않는다. `taskSave` 는 결과를 아직 모르는 작업 저장이다. */
-export const UNSAVED_TEXTS = ["issue", "task", "taskSave", "commit", "pullRequest"] as const;
+export const UNSAVED_TEXTS = ["issue", "task", "taskSave", "commit", "pullRequest", "image", "draft"] as const;
 export type UnsavedText = (typeof UNSAVED_TEXTS)[number];
 
 export const IPC_CHANNELS = {

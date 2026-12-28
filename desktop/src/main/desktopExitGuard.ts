@@ -14,6 +14,7 @@ export interface WindowWork {
 
 const TEXT_NAMES: Record<UnsavedText, string> = {
   issue: t("main.unsavedIssue"), task: t("main.unsavedTask"), taskSave: t("main.unsavedTaskSave"), commit: t("main.unsavedCommit"), pullRequest: t("main.unsavedPullRequest"),
+  image: t("main.unsavedImage"), draft: t("main.unsavedDraft"),
 };
 const textNames = (texts: readonly UnsavedText[]) => texts.map(kind => TEXT_NAMES[kind]).join(", ");
 

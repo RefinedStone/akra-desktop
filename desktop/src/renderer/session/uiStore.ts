@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { create, type StoreApi } from "zustand";
 
 import { INITIAL_NAV, type NavEntry, type NavHistory, pushNav } from "./navHistory";
-import { unsavedQuestion } from "./unsavedEdits";
+import { noteUnsavedText, unsavedQuestion } from "./unsavedEdits";
 import { saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
@@ -431,6 +431,8 @@ function saveContents(key: string, text: string, files: readonly FileAttachment[
     draftTextRevisions: state.drafts[key] === text ? state.draftTextRevisions
       : { ...state.draftTextRevisions, [key]: (state.draftTextRevisions[key] ?? 0) + 1 },
     memoryOnly: { ...state.memoryOnly, [key]: !saved } }));
+  const { memoryOnly, drafts, fileLists } = useUiStore.getState();
+  noteUnsavedText("draft", Object.keys(memoryOnly).some((each) => memoryOnly[each] && (drafts[each]?.trim() || fileLists[each]?.length)));
 }
 
 /** 글을 새 스레드 화면의 입력창에 채운다. 바로 보내지 않는다. 쓰던 글이 있으면 그 뒤에 붙인다. */
