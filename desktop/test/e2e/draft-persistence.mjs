@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { closeApp } from "./fixtures/closeApp.mjs";
+
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -45,11 +47,7 @@ async function withApp(run) {
     await page.getByTestId("conversation").waitFor({ timeout: 15_000 });
     await run(page);
   } finally {
-    const exited = new Promise((resolve) => app.process().once("exit", resolve));
-    for (const window of app.windows()) await window.close();
-    // macOS 의 앱은 창을 닫아도 남는다. 남으면 같은 저장 폴더로 다시 열지 못한다.
-    if (process.platform === "darwin") await app.evaluate(({ app }) => app.quit()).catch(() => undefined);
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))]);
+    check("the app exits after its window closes", await closeApp(app));
   }
 }
 
