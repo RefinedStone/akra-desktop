@@ -932,6 +932,7 @@ export class DesktopSession {
   /** 지운 Codex 목표를 멈춘 채로 되살린다. 켜서 되살리면 부탁하지 않은 턴을 시작한다. */
   async restoreCodexGoal({ threadId, objective, tokenBudget }: ThreadGoal): Promise<void> {
     this.assertSubscribed(threadId);
+    if (await this.askCodexGoal(threadId)) throw new Error(t("session.goalReplaced"));
     const { goal } = await this.client.requestBounded<ThreadGoalSetResponse>("thread/goal/set", { threadId, objective, tokenBudget, status: "paused", origin: "user" }, EXPERIMENTAL_TIMEOUT_MS);
     if (this.store.getOpenThreadId() === threadId) showCodexGoal(threadId, goal);
   }

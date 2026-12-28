@@ -12,11 +12,12 @@ export function loadPrompts(): string[] {
   }
 }
 
-/** 보낸 글을 기억한다. 이 컴퓨터에만 저장한다. 저장하지 못하면 아무것도 하지 않는다. */
-export function rememberPrompt(text: string): void {
+/** 보낸 글을 기억한다. 이 컴퓨터에만 저장한다. 저장하지 못하면 아무것도 하지 않고 false 를 준다. */
+export function rememberPrompt(text: string): boolean {
   try {
     window.localStorage.setItem(PROMPTS_KEY, JSON.stringify(addPrompt(loadPrompts(), text)));
+    return true;
   } catch {
-    // 저장하지 못했다.
+    return false;
   }
 }

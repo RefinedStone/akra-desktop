@@ -231,6 +231,7 @@ export const conversation = {
   "conversation.leftoverNoText": "글이 없는 말",
   "conversation.leftoverClear": "예약한 말 {count}개 지우기",
   "conversation.leftoverCleared": "예약한 말 {count}개를 지웠습니다. 빈 입력창에서 ↑ 를 누르면 글이 다시 나옵니다.",
+  "conversation.leftoverClearedOnly": "예약한 말 {count}개를 지웠습니다. 이 컴퓨터에 저장하지 못해 글은 다시 부를 수 없습니다.",
   "conversation.leftoverPause": "목표 멈추기",
   "conversation.leftoverStart": "남은 일 시작하기",
   "conversation.codexGoal": "Codex 목표 · {state}",

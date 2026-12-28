@@ -88,6 +88,7 @@ export const session = {
   "session.noImageConnection": "그림을 읽을 접속이 없습니다.",
   "session.movedOrConnected": "다른 대화로 옮겼거나 연결했습니다.",
   "session.historyDrops": "기록을 읽을 때마다 접속이 끊겨서 멈췄습니다. 기록이 너무 큰 대화일 수 있습니다.",
+  "session.goalReplaced": "그사이에 새 목표가 생겨서 지운 목표를 되살리지 않았습니다.",
   "session.leftoverFirst": "Codex 가 남겨 둔 일이 있습니다. 입력창 위에서 먼저 정하세요.",
   "session.commandStillRuns": "명령이 아직 돌고 있습니다.",
   "session.gatewayClosed": "Gateway 접속이 끊겼습니다.",
