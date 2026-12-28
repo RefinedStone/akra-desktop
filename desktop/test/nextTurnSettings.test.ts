@@ -264,7 +264,7 @@ describe("next turn model settings", () => {
     settings.accepted(settings.prepare("t"));
     // 바꾸지 않은 값은 남는다.
     expect(settings.snapshot("t").current).toEqual({ model: "model-a", effort: "high" });
-    expect(settings.snapshot("t").currentSource).toBe("accepted");
+    expect(settings.snapshot("t").currentSource).toBe("snapshot");
     settings.setModel("t", "model-a");
     const sent = settings.prepare("t");
     settings.setEffort("t", "high");
@@ -318,6 +318,7 @@ describe("next turn model settings", () => {
     settings.accepted(sent);
     expect(settings.snapshot("t").policyDraft).toEqual({ approvalPolicy: null, sandbox: null, widerConfirmed: false });
     expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: "untrusted", sandbox: { type: "readOnly", networkAccess: false } });
+    expect(settings.snapshot("t").currentSource).toBe("accepted");
     expect(settings.prepare("t").params).toEqual({});
     settings.setPolicy("t", "sandbox", "workspaceWrite");
     expect(settings.needsPolicyConsent("t")).toBe(true);
