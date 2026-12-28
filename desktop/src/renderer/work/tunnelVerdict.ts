@@ -1,6 +1,7 @@
 import type { DelegatedChatSettingsState } from "../../shared/delegatedChatSettings";
 import type { TunnelObservation } from "../../shared/tunnelMonitor";
 import { delegatedChatSettingsText } from "../views/useDelegatedChatSettings";
+import type { AccountStatus } from "./delegationHints";
 
 /** 패널이 먼저 말하는 결론이다. `warn` 은 사람이 바라는 것과 다르다는 뜻이고, `next` 는 사람이 할 일이다. */
 export interface Verdict { warn: boolean; text: string; next?: string }
@@ -26,15 +27,15 @@ export function connectionVerdict({ install, managedInstall, managedControl, con
 }
 
 /** Akra 가 ChatGPT 에 일을 맡길 수 있는지이다. `account` 는 작업 폴더를 열어야 알고, 모르면 null 이다. */
-export function delegationVerdict(settings: DelegatedChatSettingsState | null | undefined, enabled: boolean, seen: TunnelObservation | null, account: string | null): Verdict {
+export function delegationVerdict(settings: DelegatedChatSettingsState | null | undefined, enabled: boolean, seen: TunnelObservation | null, account: AccountStatus | null): Verdict {
   if (settings && !settings.active) return { warn: settings.reason !== "disabled", text: delegatedChatSettingsText(settings) };
   if (!enabled) return { warn: false, text: "꺼져 있습니다." };
   if (!seen) return { warn: false, text: "켜져 있습니다. 로그인은 아직 확인하지 못했습니다." };
   if (seen.delegation === "other_app") return { warn: true, text: "다른 앱이 위임을 실행하고 있습니다.", next: "Tunnel Launcher 를 쓰고 있으면 닫으세요." };
   if (seen.chatLogin === "challenge") return { warn: true, text: "ChatGPT 가 확인을 요청했습니다.", next: "위임에서 로그인 창을 열어 마치세요." };
-  if (seen.chatLogin === "login_required" || account === "로그인 필요") return { warn: true, text: "ChatGPT 에 로그인해야 합니다.", next: "위임에서 로그인 창을 여세요." };
-  if (account === "계정 불일치") return { warn: true, text: "ChatGPT 와 Codex 의 계정이 다릅니다.", next: "위임에서 로그인 창을 열어 같은 계정으로 들어가세요." };
+  if (seen.chatLogin === "login_required" || account === "login_required") return { warn: true, text: "ChatGPT 에 로그인해야 합니다.", next: "위임에서 로그인 창을 여세요." };
+  if (account === "mismatch") return { warn: true, text: "ChatGPT 와 Codex 의 계정이 다릅니다.", next: "위임에서 로그인 창을 열어 같은 계정으로 들어가세요." };
   if (seen.chatLogin !== "ready" || seen.delegation !== "this_app") return { warn: true, text: "로그인을 아직 확인하지 못했습니다.", next: "위임을 열면 확인합니다." };
-  return account === "계정 일치" ? { warn: false, text: "일을 맡길 수 있습니다." }
+  return account === "match" ? { warn: false, text: "일을 맡길 수 있습니다." }
     : { warn: false, text: "로그인되어 있습니다.", next: "Codex 와 같은 계정인지는 작업 폴더의 대화를 열면 확인합니다." };
 }

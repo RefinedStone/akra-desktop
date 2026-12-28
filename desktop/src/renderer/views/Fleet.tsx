@@ -20,7 +20,7 @@ import { toast } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { isClaudeThread, usePcThreads } from "../sidebar/pcThreads";
 import { claudePlace, useFolderParents } from "../sidebar/resumeThreads";
-import { folderName, inOrder, placeName, relativeAge, type ListedThread } from "../sidebar/threadStatus";
+import { folderName, inOrder, isJustNow, placeName, relativeAge, type ListedThread } from "../sidebar/threadStatus";
 import { FleetApproval, FleetFailure, useFailureReader, type FleetApprovalDecision, type ReadAttentionFailure } from "./FleetAttentionActions";
 
 /** shortcut: 작업 중과 읽을 것은 최근 30개까지만 그린다. 스레드가 수천 개일 때 화면이 느려지지 않게 한다. */
@@ -67,8 +67,8 @@ const place = (cwd: string, threadId: string | undefined, parents: ReadonlyMap<s
 function where(demand: FleetDemand, title: string, parents: ReadonlyMap<string, string>): string[] {
   if (demand.kind === "goal") return [demand.goal.host];
   const at = demand.kind === "item" ? Date.parse(demand.item.updated_at ?? "") / 1000 : demand.thread.updatedAt;
-  const age = relativeAge(at, Date.now());
-  return [place(demand.workspace, demand.thread?.id, parents), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (age === "방금" ? age : `${age} 전`) : ""].filter(Boolean);
+  const now = Date.now(), age = relativeAge(at, now);
+  return [place(demand.workspace, demand.thread?.id, parents), demand.thread && demand.thread.title !== title ? demand.thread.title : "", Number.isFinite(at) ? (isJustNow(at, now) ? age : `${age} 전`) : ""].filter(Boolean);
 }
 
 function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }: {

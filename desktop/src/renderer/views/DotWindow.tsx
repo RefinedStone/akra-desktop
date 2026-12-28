@@ -3,6 +3,7 @@
 // 머리줄의 단추로 대화를 본 창의 옆 칸으로 되돌린다. 이 창이 열려 있는 동안 답의 알림은 이 창이 낸다.
 import { useCallback, useEffect, useRef } from "react";
 
+import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
 import { dotDraftKey, followTheme, setDraft, useUiStore } from "../session/uiStore";
@@ -73,7 +74,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
   }, [answered, host, dotId]);
   const request = useCallback<GatewayRequest>((method, params) => {
     const current = session.current;
-    return current ? current.requestGatewayService(method, params) : Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
+    return current ? current.requestGatewayService(method, params) : Promise.reject(new Error(GATEWAY_OFFLINE));
   }, []);
   const watchRoom = useCallback((roomId: string) => void session.current?.watchOpenedDotRoom(roomId), []);
 

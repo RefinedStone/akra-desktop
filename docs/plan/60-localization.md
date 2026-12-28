@@ -1,6 +1,6 @@
 # 60. 다국어 지원: 한국어와 영어로 쓰는 Akra
 
-상태: **구현 중**. 사람이 §3 을 모두 골랐다 (2026-12-28). L1 을 구현했다. 다음은 L2 이다 · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `d795a7ab6` (origin/dev) ·
+상태: **구현 중**. 사람이 §3 을 모두 골랐다 (2026-12-28). L1, L2 를 구현했다. 다음은 L3 이다 · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `d795a7ab6` (origin/dev) ·
 관련: [plan 26 Desktop 사용성](26-akra-desktop-usability.md), [plan 44 화면 시나리오](44-plan-screen-scenarios.md), [plan 52 설정 창](52-settings.md)
 
 ## 1. 문제
@@ -123,7 +123,7 @@ L5 부터:
 | 조각 | 하는 일 | 글 | 끝났다는 증거 |
 | --- | --- | --- | --- |
 | L1 틀 (구현함) | `t`, `T`, 표, 언어를 main 과 renderer 에 주는 길, 날짜와 수, §4.4 의 검사 | - | 없는 key, 빠진 값, 틀린 이름이 컴파일 오류인 것, 단수와 복수, `T` 를 시험한다 (`translations.test.ts`). `AKRA_DESKTOP_LANGUAGE=en` 이면 옮긴 화면 하나(`savedViews`)가 영어이고, 보통 실행은 한국어이다 (화면 시험 `language`) |
-| L2 판단 분리 | 한국어 글로 판단하는 12곳을 값으로 바꾼다 | - | 관련 시험이 통과한다. 한국어 화면은 같다 |
+| L2 판단 분리 (구현함) | 한국어 글로 판단하는 12곳을 값으로 바꾼다 | - | 관련 시험이 통과한다. 한국어 화면은 같다 |
 | L3a 틀과 목록 | `App`, `views`, `sidebar`, `session`, `shared`, `design`, `savedViews`, `agentUi`, `rpc` | 1,233 | 아래의 공통 확인 |
 | L3b 대화 | `conversation` | 1,089 | 〃 |
 | L3c 작업 | `work` | 1,001 | 〃 |

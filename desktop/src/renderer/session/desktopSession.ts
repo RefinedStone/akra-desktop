@@ -53,7 +53,7 @@ import { KernelConnection, type IssueDecisionAttention, type KernelInterest } fr
 import { TaskAuthoringController } from "../kernel/taskAuthoring";
 import type { IssueAutonomyLevel, IssueCommandOutcome, IssueConversationTarget, IssueInterventionName } from "../kernel/issueInteractions";
 import { KERNEL_METHOD, type IssueAutomationModeRecord, type IssueEventReference } from "../kernel/protocol";
-import { isDefiniteRejection, JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RESPONSE } from "../rpc/jsonRpcClient";
+import { GATEWAY_OFFLINE, isDefiniteRejection, JsonRpcClient, JsonRpcError, type JsonRpcId, NO_RESPONSE } from "../rpc/jsonRpcClient";
 import { checkCodexVersion } from "./codexVersion";
 import { ChatHistory } from "./chatHistory";
 import { isCodexLoginUrl } from "../../shared/providerLinks";
@@ -554,7 +554,7 @@ export class DesktopSession {
   }
 
   requestDelegation<T>(method: typeof KERNEL_METHOD.query | typeof KERNEL_METHOD.command, params: unknown): Promise<T> {
-    if (!this.connected) return Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
+    if (!this.connected) return Promise.reject(new Error(GATEWAY_OFFLINE));
     return this.client.request<T>(method, params);
   }
 
@@ -659,7 +659,7 @@ export class DesktopSession {
   /** Codex 가 찾은 스킬을 읽는다 (#2383). `forceReload` 이면 캐시 대신 디스크를 다시 읽는다. 턴을 쓰지 않는다. */
   listSkills(cwd: string | null, forceReload: boolean): Promise<SkillsListResponse> {
     if (!this.connected) {
-      return Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
+      return Promise.reject(new Error(GATEWAY_OFFLINE));
     }
     const params: SkillsListParams = { cwds: cwd ? [cwd] : [], forceReload };
     return this.client.request<SkillsListResponse>("skills/list", params);
@@ -689,7 +689,7 @@ export class DesktopSession {
       return Promise.reject(new Error(`${method} 는 패널이 쓸 수 있는 Gateway 요청이 아닙니다.`));
     }
     if (!this.connected) {
-      return Promise.reject(new Error("Gateway 에 연결되어 있지 않습니다."));
+      return Promise.reject(new Error(GATEWAY_OFFLINE));
     }
     return this.client.request<T>(method, params);
   }
@@ -1099,7 +1099,7 @@ export class DesktopSession {
 
   private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string, onCreated: (threadId: string) => void, chosenTurnId?: string): Promise<ForkThreadOutcome> {
     if (this.readOnly) return { kind: "refused", reason: "원격 호스트의 대화는 분기하지 않습니다." };
-    if (!this.connected) return { kind: "refused", reason: "Gateway 에 연결되어 있지 않습니다." };
+    if (!this.connected) return { kind: "refused", reason: GATEWAY_OFFLINE };
     const connectionEpoch = this.forkConnectionEpoch;
     const sameConnection = () => this.connected && connectionEpoch === this.forkConnectionEpoch;
     const connectionChanged = { kind: "refused", reason: "분기 요청 전 Gateway 연결이 바뀌었습니다." } as const;
@@ -1889,7 +1889,7 @@ export class DesktopSession {
 
   async readChat(id: string): Promise<void> {
     if (!this.connected) {
-      this.chatHistory?.invalidate("Gateway 에 연결되어 있지 않습니다.");
+      this.chatHistory?.invalidate(GATEWAY_OFFLINE);
       return;
     }
     await this.chatHistory?.read(id);

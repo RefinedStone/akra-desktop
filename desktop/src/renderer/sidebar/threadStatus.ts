@@ -150,10 +150,15 @@ export function inOrder<T>(order: readonly string[], key: (item: T) => string): 
   return (left, right) => place(left) - place(right);
 }
 
+const ageSeconds = (updatedAtSeconds: number, nowMs: number) => Math.max(0, Math.floor(nowMs / 1000) - updatedAtSeconds);
+
+/** 1분이 지나지 않았다. `relativeAge` 가 "방금" 이라서 뒤에 "전" 을 붙이지 않는다. */
+export const isJustNow = (updatedAtSeconds: number, nowMs: number) => ageSeconds(updatedAtSeconds, nowMs) < MINUTE;
+
 /** `updatedAt`(Unix 초)에서 지금까지 지난 시간을 짧게 쓴다. */
 export function relativeAge(updatedAtSeconds: number, nowMs: number): string {
-  const seconds = Math.max(0, Math.floor(nowMs / 1000) - updatedAtSeconds);
-  if (seconds < MINUTE) return "방금";
+  const seconds = ageSeconds(updatedAtSeconds, nowMs);
+  if (isJustNow(updatedAtSeconds, nowMs)) return "방금";
   if (seconds < HOUR) return `${Math.floor(seconds / MINUTE)}분`;
   if (seconds < DAY) return `${Math.floor(seconds / HOUR)}시간`;
   return `${Math.floor(seconds / DAY)}일`;

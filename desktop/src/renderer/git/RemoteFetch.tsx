@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import { turnInWorktree } from "../session/turnInWorktree";
 import { toast } from "../session/uiStore";
-import { relativeAge } from "../sidebar/threadStatus";
+import { isJustNow, relativeAge } from "../sidebar/threadStatus";
 
 /** 폴더마다 하나이다. 다른 화면에 갔다가 돌아와도 남는다. */
 const useFetches = create<Readonly<Record<string, { readonly running: boolean; readonly error: string | null; /** 가져오기는 끝났다. */ readonly fetched?: boolean } | undefined>>>(() => ({}));
@@ -55,10 +55,11 @@ export function RemoteFetch({ cwd, receive = false, onFetched }: { cwd: string; 
   }, [cwd, running]);
 
   if (fetchedAt === null) return null;
-  const age = fetchedAt === "unknown" ? null : relativeAge(fetchedAt, Date.now());
+  const now = Date.now();
   return (
     <div className="remote-fetch" data-testid="remote-fetch">
-      <span className="muted">{age === null ? "origin 을 언제 가져왔는지 모릅니다." : `origin 의 브랜치는 ${age === "방금" ? age : `${age} 전에`} 가져온 상태입니다.`}</span>
+      <span className="muted">{fetchedAt === "unknown" ? "origin 을 언제 가져왔는지 모릅니다."
+        : `origin 의 브랜치는 ${relativeAge(fetchedAt, now)}${isJustNow(fetchedAt, now) ? "" : " 전에"} 가져온 상태입니다.`}</span>
       <button type="button" className="button" disabled={running} onClick={() => void fetchRemote(cwd, receive)}>{running ? "가져오는 중…" : receive ? "최신 커밋 받기" : "지금 가져오기"}</button>
       {error && <span className="error" role="alert">{error}</span>}
     </div>

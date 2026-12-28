@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { PINNED_SECTION } from "../session/desktopStore";
 
 const PREFIX = "akra:sidebar:thread-pin:";
@@ -42,7 +43,7 @@ export function useThreadPins(endpoint: string | null, rows: readonly { thread: 
 
   /** 바꾸지 못하면 던진다. */
   const toggle = async (id: string) => {
-    if (!prefix) throw new Error("Gateway 에 연결되어 있지 않습니다.");
+    if (!prefix) throw new Error(GATEWAY_OFFLINE);
     const section = rows.find((row) => row.thread.id === id)?.thread.section;
     const key = prefix + id, next = !pinned.has(id), onServer = pin && section !== undefined;
     // 이 PC 에만 있던 고정을 풀 때 서버의 다른 묶음은 그대로 둔다.

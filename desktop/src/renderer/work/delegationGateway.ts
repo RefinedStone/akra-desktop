@@ -108,10 +108,10 @@ export function delegationActions(request: KernelRequest, open: (url?: string) =
     async accountStatus() {
       const response = await read<{ chatgpt_chat: BackendStatus }>({ type: "delegation_backends" });
       const chat = response.chatgpt_chat;
-      if (chat.tunnel?.readiness === "login_required") return "로그인 필요";
-      if (chat.account_match === "mismatch") return "계정 불일치";
-      if (chat.account_match === "match") return "계정 일치";
-      return "미확인";
+      if (chat.tunnel?.readiness === "login_required") return "login_required";
+      if (chat.account_match === "mismatch") return "mismatch";
+      if (chat.account_match === "match") return "match";
+      return "unknown";
     },
     async jobs() {
       const [list, attention] = await Promise.all([

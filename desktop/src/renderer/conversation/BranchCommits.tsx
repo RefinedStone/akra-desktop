@@ -26,12 +26,17 @@ export const commitPictures = (git: Pick<AkraBridge, "gitCommitPictures">, cwd: 
   git.gitCommitPictures(cwd, sha, file.kind === "add" ? null : file.path, file.kind === "delete" ? null : file.movePath ?? file.path);
 type Publisher = Pick<AkraBridge, "gitPush" | "gitFetch" | "gitFastForward" | "gitCreatePullRequest" | "gitOperator">;
 
+/** 몇 분 걸릴 수 있는 일이다. 화면의 이름은 아래의 표에 있다. */
+type PublishAction = "fetch" | "receive" | "push" | "pullRequest";
+const ACTION_NAMES: Record<PublishAction, string> = { fetch: "가져오기", receive: "받기", push: "push", pullRequest: "PR 만들기" };
+export type RunningAction = PublishAction | "goBack";
+
 /** 동작 하나가 끝날 때까지 패널의 모든 동작 버튼을 막는다. */
 export interface ActionLock {
   busy: boolean;
-  /** 몇 분 걸릴 수 있는 일의 이름이다. 그 단추가 하는 중이라고 말한다. */
-  running?: string;
-  setBusy(busy: boolean, running?: string): void;
+  /** 하고 있는 일이다. 그 단추가 하는 중이라고 말한다. */
+  running?: RunningAction | "other";
+  setBusy(busy: boolean, running?: RunningAction): void;
 }
 
 interface PullRequestForm { title: string; body: string; base: string; draft: boolean }
@@ -39,13 +44,13 @@ interface PullRequestForm { title: string; body: string; base: string; draft: bo
 const usePullRequestForms = create<Readonly<Record<string, { form: PullRequestForm; edited: boolean } | null>>>(() => ({}));
 usePullRequestForms.subscribe((all) => noteUnsavedText("pullRequest", Object.values(all).some((each) => each?.edited)));
 
-interface PublishFailure { readonly action: string; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
+interface PublishFailure { readonly action: PublishAction; readonly text: string; /** 그때의 커밋이다. 새 커밋을 만들면 지난 까닭이다. */ readonly headOid: string | null }
 /** 폴더와 브랜치마다 마지막으로 실패한 까닭이다. push 는 몇 분 걸려서 패널을 닫은 뒤에 실패할 수 있다. */
 const usePublishFailures = create<Readonly<Record<string, PublishFailure | null>>>(() => ({}));
 const branchKey = (cwd: string, { branch }: LoadedSummary) => `${cwd}\n${branch}`;
-const reportFailure = (cwd: string, summary: LoadedSummary, action: string, text: string) => {
+const reportFailure = (cwd: string, summary: LoadedSummary, action: PublishAction, text: string) => {
   usePublishFailures.setState({ [branchKey(cwd, summary)]: { action, text, headOid: summary.headOid ?? null } });
-  toast(`${action} 실패${text.length > 200 || text.includes("\n") ? ` · 까닭은 변경 패널에 있습니다` : `: ${text}`}`);
+  toast(`${ACTION_NAMES[action]} 실패${text.length > 200 || text.includes("\n") ? ` · 까닭은 변경 패널에 있습니다` : `: ${text}`}`);
 };
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -53,23 +58,23 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 function RemoteAheadLine({ cwd, summary, git, lock, onChanged }: { cwd: string; summary: LoadedSummary; git: Publisher; lock: ActionLock; onChanged(): void }) {
   const { branch, remoteBranch, remoteAhead: ahead } = summary;
   if (!ahead) return null;
-  const run = (label: string, action: Promise<GitActionResult>) => {
-    lock.setBusy(true, label);
+  const run = (name: PublishAction, action: Promise<GitActionResult>) => {
+    lock.setBusy(true, name);
     usePublishFailures.setState({ [branchKey(cwd, summary)]: null });
     action
-      .then((result) => { if (!result.ok) reportFailure(cwd, summary, label, result.message); }, (error: unknown) => reportFailure(cwd, summary, label, errorText(error)))
+      .then((result) => { if (!result.ok) reportFailure(cwd, summary, name, result.message); }, (error: unknown) => reportFailure(cwd, summary, name, errorText(error)))
       .finally(() => { lock.setBusy(false); onChanged(); });
   };
   return (
     <div className="remote-ahead" role="status" data-testid="remote-ahead">
       {ahead.kind === "unfetched" ? <>
         <span>PR 에 이 PC 에 없는 커밋이 있습니다.</span>
-        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("가져오기", git.gitFetch(cwd))}>{lock.running === "가져오기" ? "가져오는 중…" : "가져오기"}</button>
+        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("fetch", git.gitFetch(cwd))}>{lock.running === "fetch" ? "가져오는 중…" : "가져오기"}</button>
       </> : ahead.dropped === ahead.count ? <span>이 브랜치가 버린 커밋 {ahead.count}개가 {remoteBranch} 에 남아 있습니다. 원격에서도 버리려면 아래의 강제 push 를 쓰세요.</span>
       : ahead.dropped > 0 ? <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 그 가운데 {ahead.dropped}개는 이 브랜치가 버린 것입니다. 합치면 되살아나므로 그래프에서 먼저 확인하세요.</span>
       : summary.hasUnpushedCommits === false && branch && summary.headOid ? <>
         <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다.</span>
-        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("받기", git.gitFastForward(cwd, { branch, headOid: summary.headOid!, tip: ahead.tip }))}>{lock.running === "받기" ? "받는 중…" : "받기"}</button>
+        <button type="button" className="button" disabled={lock.busy} data-delivery-action="receive" onClick={() => run("receive", git.gitFastForward(cwd, { branch, headOid: summary.headOid!, tip: ahead.tip }))}>{lock.running === "receive" ? "받는 중…" : "받기"}</button>
       </> : <>
         <span>{remoteBranch} 에 이 브랜치에 없는 커밋이 {ahead.count}개 있습니다. 합친 뒤에 push 할 수 있습니다.</span>
         <button type="button" className="button" onClick={() => addToDraft(appendText, `${cwd} 의 ${branch} 브랜치에 ${remoteBranch} 의 새 커밋 ${ahead.count}개를 합쳐 주세요. 충돌이 나면 고치기 전에 알려 주세요. push 는 하지 마세요.`)}>합치기를 초안에 넣기</button>
@@ -98,8 +103,8 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
   const failure = usePublishFailures((all) => all[formKey]);
   const { form = null, edited = false } = usePullRequestForms((all) => all[formKey]) ?? {};
   const setForm = (next: PullRequestForm | null, changed = false) => usePullRequestForms.setState({ [formKey]: next && { form: next, edited: changed } });
-  const run = (label: string, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
-    lock.setBusy(true, label);
+  const run = (name: PublishAction, action: Promise<GitPublishResult>, done: (url: string | null) => void) => {
+    lock.setBusy(true, name);
     usePublishFailures.setState({ [formKey]: null });
     action
       .then(
@@ -108,15 +113,15 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             done(result.url);
             onChanged();
           } else if (result.unconfirmed) {
-            toast(`${label} 결과 미확인: ${result.message}`);
+            toast(`${ACTION_NAMES[name]} 결과 미확인: ${result.message}`);
             onChanged();
           } else if (!result.cancelled) {
-            reportFailure(cwd, summary, label, result.message);
+            reportFailure(cwd, summary, name, result.message);
             // 거절된 까닭이 저장소에 있을 수 있다: 원격이 앞섰거나 브랜치가 바뀌었다.
             onChanged();
           }
         },
-        (error: unknown) => reportFailure(cwd, summary, label, errorText(error)),
+        (error: unknown) => reportFailure(cwd, summary, name, errorText(error)),
       )
       .finally(() => lock.setBusy(false));
   };
@@ -125,7 +130,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
   if (!summary.branch) return null;
   // 원격이 앞서 있으면 위의 줄이 까닭과 다음 일을 말한다.
   const why = failure && failure.headOid === (summary.headOid ?? null) && !(failure.action === "push" && summary.remoteAhead)
-    ? <GitFailure cwd={cwd} action={failure.action} text={failure.text} /> : null;
+    ? <GitFailure cwd={cwd} action={ACTION_NAMES[failure.action]} text={failure.text} /> : null;
   return (
     <div className="publish">
       <div className="publish-buttons">
@@ -141,7 +146,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           </button>
         )}
       </div>
-      {failure?.action !== "PR 만들기" && why}
+      {failure?.action !== "pullRequest" && why}
       <ProtectedPush key={`${cwd}:${summary.branch}`} cwd={cwd} branch={summary.branch} git={git} refresh={onChanged} />
       {/* 그 사이에 다른 곳에서 PR 을 만들었어도 사람이 쓴 글은 보인다. 복사하거나 취소할 수 있다. */}
       {(creatable || edited) && form && (
@@ -150,7 +155,7 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
           data-testid="branch-pr-form"
           onSubmit={(event) => {
             event.preventDefault();
-            run("PR 만들기", git.gitCreatePullRequest(cwd, form), (url) => {
+            run("pullRequest", git.gitCreatePullRequest(cwd, form), (url) => {
               setForm(null);
               toast("PR 을 만들었습니다");
               if (url) onOpenUrl(url);
@@ -173,11 +178,11 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
             <input type="checkbox" checked={form.draft} onChange={(event) => setForm({ ...form, draft: event.target.checked }, true)} />
             초안으로 만들기
           </label>
-          {failure?.action === "PR 만들기" && why}
+          {failure?.action === "pullRequest" && why}
           {!creatable && <p className="muted">지금은 이 브랜치로 PR 을 만들 수 없습니다. 쓴 글이 필요하면 복사하고, 필요 없으면 취소하세요.</p>}
           <div className="publish-buttons">
             <button type="submit" className="button primary" disabled={!creatable || lock.busy || form.title.trim().length === 0 || form.base.trim().length === 0}>
-              {lock.running === "PR 만들기" ? "PR 만드는 중…" : "PR 만들기"}
+              {lock.running === "pullRequest" ? "PR 만드는 중…" : "PR 만들기"}
             </button>
             <button type="button" className="button" onClick={() => setForm(null)}>
               취소
