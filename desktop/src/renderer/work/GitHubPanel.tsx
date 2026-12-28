@@ -85,13 +85,15 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
     <aside className="work-panel" data-testid="github-panel">
       <div className="work-header">
         <strong>GitHub</strong>
-        {onCreate && <button type="button" disabled={!currentRepository || createAction.busy}
-          title={currentRepository ? t("work.newIssueIn", { repository: currentRepository }) : t("work.chooseFolderFirst")}
-          onClick={() => void createAction.run(onCreate)} data-testid="github-create-issue">{t("work.newIssue")}</button>}
         {summary && <span className="muted">{summary.login}</span>}
-        <button type="button" onClick={refresh} disabled={reading}>
-          {reading ? t("common.loading") : t("common.refresh")}
-        </button>
+        <span className="work-actions">
+          {onCreate && <button type="button" disabled={!currentRepository || createAction.busy}
+            title={currentRepository ? t("work.newIssueIn", { repository: currentRepository }) : t("work.chooseFolderFirst")}
+            onClick={() => void createAction.run(onCreate)} data-testid="github-create-issue">{t("work.newIssue")}</button>}
+          <button type="button" onClick={refresh} disabled={reading}>
+            {reading ? t("common.loading") : t("common.refresh")}
+          </button>
+        </span>
       </div>
       {createAction.error && <div className="error work-section">{createAction.error}</div>}
       {failure !== null && (

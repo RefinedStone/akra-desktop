@@ -58,13 +58,13 @@ function Segmented<T extends string>({ value, options, onChange, testId }: { val
 function Stepper({ value, label, onStep, onReset, canDecrease, canIncrease, testId }: { value: string; label: string; onStep(delta: -1 | 1): void; onReset(): void; canDecrease: boolean; canIncrease: boolean; testId: string }) {
   return (
     <div className="stepper" data-testid={testId}>
-      <button type="button" className="icon-button" aria-label={t("views.decrease", { name: label })} onClick={() => onStep(-1)} disabled={!canDecrease}>
+      <button type="button" className="icon-button" title={t("views.decrease", { name: label })} onClick={() => onStep(-1)} disabled={!canDecrease}>
         <Icon name="minus" size={14} />
       </button>
       <button type="button" className="stepper-value" title={t("common.resetDefault")} onClick={onReset} data-testid={`${testId}-value`}>
         {value}
       </button>
-      <button type="button" className="icon-button" aria-label={t("views.increase", { name: label })} onClick={() => onStep(1)} disabled={!canIncrease}>
+      <button type="button" className="icon-button" title={t("views.increase", { name: label })} onClick={() => onStep(1)} disabled={!canIncrease}>
         <Icon name="plus" size={14} />
       </button>
     </div>

@@ -51,7 +51,7 @@ export function DiagnosticsDialog() {
   return createPortal(
     <Overlay className="overlay diagnostics-overlay" close={() => { if (!saving) close(); }}>
       <section className="dialog diagnostics" role="dialog" aria-modal="true" aria-label={t("views.diagnostics")} data-testid="diagnostics-dialog" onClick={event => event.stopPropagation()}>
-        <header><strong>{t("views.diagnostics")}</strong><button type="button" className="icon-button" aria-label={t("common.close")} onClick={close} disabled={saving}><Icon name="close" /></button></header>
+        <header><strong>{t("views.diagnostics")}</strong><button type="button" className="icon-button" title={t("common.close")} onClick={close} disabled={saving}><Icon name="close" /></button></header>
         <p>{t("views.diagnosticsHint")}</p>
         {versionNote && <p data-testid="codex-version-note">{versionNote}</p>}
         {error && <p role="alert">{error}</p>}

@@ -1206,6 +1206,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             data-find-input
             value={query}
             placeholder={t("conversation.findPlaceholder")}
+            aria-label={t("conversation.findPlaceholder")}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {

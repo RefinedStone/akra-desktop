@@ -421,6 +421,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                 {...ime.props}
                 onKeyDown={onKeyDown}
                 placeholder={t("views.dotPlaceholder", { name: dot.displayName })}
+                aria-label={t("views.dotPlaceholder", { name: dot.displayName })}
                 readOnly={sending}
                 data-testid="dot-composer-input"
               />

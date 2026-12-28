@@ -262,7 +262,7 @@ export function IssueDraftPanel({ request, reviewJobs, target, onClose }: { read
         {opened && !outcome && <ol className="issue-create-steps">
           <li aria-current={reviewing ? undefined : "step"}>{t("work.stepWrite")}</li><li aria-current={reviewing ? "step" : undefined}>{t("work.stepPublish")}</li>
         </ol>}
-        <button type="button" className="icon-button" aria-label={t("work.closeEditIssue")} onClick={() => void close()} data-testid="issue-draft-close"><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" title={t("work.closeEditIssue")} onClick={() => void close()} data-testid="issue-draft-close"><Icon name="close" size={15} /></button>
       </header>
       {!opened ? <div className="issue-create-body">
         {error ? <><p className="error" data-testid="issue-draft-error">{t("work.issueUnreadable", { reason: error })}</p>
