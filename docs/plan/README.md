@@ -79,3 +79,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 57 | [57. 처음 쓰는 사람이 준비할 것을 알고 첫 부탁을 보내기](57-first-run.md) | 완료 | 2026-12-25 |
 | 58 | [58. 끝난 턴에서 질문과 답을 바로 잇기](58-finished-turn.md) | 완료 | 2026-12-25 |
 | 59 | [59. 긴 대화에서 질문을 잃지 않기](59-question-nav.md) | 완료 | 2026-12-25 |
+| 60 | [60. 다국어 지원: 한국어와 영어로 쓰는 Akra](60-localization.md) | 결정됨 | 2026-12-28 |
