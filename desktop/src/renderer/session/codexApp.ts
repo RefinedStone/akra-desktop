@@ -1,6 +1,7 @@
 // 이 PC 의 Codex 앱에서 대화를 연다. 그 앱은 연 대화를 닫힐 때까지 잠그므로, 같은 대화를 이어 쓸 곳은 그 앱이다.
 import { create } from "zustand";
 
+import { t } from "../../shared/i18n";
 import { toast } from "./uiStore";
 
 export const useCodexApp = create(() => ({ knows: false }));
@@ -17,7 +18,7 @@ export function findCodexApp(codexHome: string | null): () => void {
 export async function openInCodexApp(threadId: string, written = "", images = false, forget?: () => void): Promise<void> {
   const copied = written !== "" && await navigator.clipboard.writeText(written).then(() => true, () => false);
   const opened = await window.akra.openCodexThread(threadId).catch(() => false);
-  const said = [!opened && "Codex 앱에서 열지 못했습니다.", copied && "써 둔 글을 복사했습니다. Codex 앱의 입력창에 붙여 넣으세요.",
-    written && !copied && "써 둔 글을 복사하지 못했습니다.", images && "이미지는 복사하지 않았습니다."].filter(Boolean);
-  if (said.length > 0) toast(said.join(" "), copied && opened ? forget : undefined, "여기서 지우기");
+  const said = [!opened && t("session.codexAppFailed"), copied && t("session.draftCopied"),
+    written && !copied && t("session.draftCopyFailed"), images && t("session.imagesNotCopied")].filter(Boolean);
+  if (said.length > 0) toast(said.join(" "), copied && opened ? forget : undefined, t("session.clearHere"));
 }

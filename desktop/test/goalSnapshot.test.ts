@@ -31,7 +31,7 @@ it("shows the approved budget only when the host sends both limits", () => {
   expect(budgetLabel(view({}))).toBeNull();
   expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 4 } }))).toBeNull();
   expect(budgetLabel(view({ remaining: { ...sample.remaining, requests: 0, until } })))
-    .toBe(`승인한 예산 · 새 요청 0회 남음 · ${new Date(until).toLocaleString()}까지`);
+    .toBe(`승인한 예산 · 새 요청 0회 남음 · ${new Date(until).toLocaleString("ko-KR")}까지`);
   expect(() => view({ remaining: { ...sample.remaining, requests: -1, until } })).toThrow();
 });
 

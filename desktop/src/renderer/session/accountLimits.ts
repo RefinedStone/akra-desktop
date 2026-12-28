@@ -2,6 +2,7 @@
 // 서버가 주지 않은 값은 0 으로 채우지 않는다: 창(window)이 없으면 그 줄을 보이지 않는다.
 import { create } from "zustand";
 
+import { locale, t } from "../../shared/i18n";
 import type { RateLimitSnapshot } from "../../shared/protocol/generated/v2/RateLimitSnapshot";
 import type { RateLimitWindow } from "../../shared/protocol/generated/v2/RateLimitWindow";
 
@@ -57,19 +58,19 @@ export function setAccountLimitsStatus(status: AccountLimitsStatus): void {
 /** 창 길이의 이름이다. 300분은 "5시간", 10080분은 "주간" 이다. */
 export function windowLabel(window: RateLimitWindow): string {
   const minutes = window.windowDurationMins;
-  if (minutes === null) return "한도";
-  if (minutes === 10_080) return "주간";
-  if (minutes % 1_440 === 0) return `${minutes / 1_440}일`;
-  if (minutes % 60 === 0) return `${minutes / 60}시간`;
-  return `${minutes}분`;
+  if (minutes === null) return t("session.limit");
+  if (minutes === 10_080) return t("session.weekly");
+  if (minutes % 1_440 === 0) return t("session.windowDays", { count: minutes / 1_440 });
+  if (minutes % 60 === 0) return t("session.windowHours", { count: minutes / 60 });
+  return t("session.windowMinutes", { count: minutes });
 }
 
 /** 초기화 시각이다. 하루 안이면 시각만, 그 뒤면 날짜도 쓴다. 서버가 주지 않았으면 null 이다. */
 export function resetLabel(window: RateLimitWindow, now: Date = new Date()): string | null {
   if (window.resetsAt === null) return null;
   const at = new Date(window.resetsAt * 1_000);
-  const time = at.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
-  return at.getTime() - now.getTime() < 86_400_000 ? time : `${at.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })} ${time}`;
+  const time = at.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return at.getTime() - now.getTime() < 86_400_000 ? time : `${at.toLocaleDateString(locale(), { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 const isFull = (window: RateLimitWindow) => window.usedPercent >= 100;

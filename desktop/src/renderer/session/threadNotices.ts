@@ -1,6 +1,7 @@
 // Codex 가 스레드에 대해 알린 문제이다: 시작하지 못한 MCP 서버, 경고, 바뀐 모델. 대화 기록에는 남지 않는다.
 import { create } from "zustand";
 
+import { t } from "../../shared/i18n";
 import type { McpServerStatusUpdatedNotification } from "../../shared/protocol/generated/v2/McpServerStatusUpdatedNotification";
 import type { ModelReroutedNotification } from "../../shared/protocol/generated/v2/ModelReroutedNotification";
 import type { WarningNotification } from "../../shared/protocol/generated/v2/WarningNotification";
@@ -50,8 +51,8 @@ function readNotice(method: string, params: unknown): { key: string; notice: Thr
     const server = environmentId ? `${name} (${environmentId})` : name;
     if (status !== "failed") return { key, notice: null };
     const text = failureReason === "reauthenticationRequired"
-      ? `MCP 서버 ${server} 에 다시 로그인해야 합니다. 터미널에서 codex mcp login ${name} 을 실행하고 새 스레드를 시작하세요.`
-      : `MCP 서버 ${server} 을(를) 시작하지 못했습니다. 이 스레드에서는 그 도구를 쓸 수 없습니다.`;
+      ? t("session.mcpLogin", { server, name })
+      : t("session.mcpFailed", { server });
     return { key, notice: { key, text, server, detail: error ?? undefined } };
   }
   if (method === "warning") {
@@ -60,7 +61,7 @@ function readNotice(method: string, params: unknown): { key: string; notice: Thr
   }
   if (method === "model/rerouted") {
     const { fromModel, toModel } = params as ModelReroutedNotification;
-    return { key: MODEL, notice: { key: MODEL, text: `Codex 가 이 턴의 모델을 ${fromModel} 에서 ${toModel} 로 바꿨습니다.` } };
+    return { key: MODEL, notice: { key: MODEL, text: t("session.modelChanged", { from: fromModel, to: toModel }) } };
   }
   // 모델 변경은 그 턴의 일이다. 다음 턴이 시작되면 지운다.
   if (method === "turn/started") return { key: MODEL, notice: null };
@@ -91,6 +92,6 @@ export function dismissNotices(notices: readonly ThreadNotice[]): void {
 export function noticeSummary(notices: readonly ThreadNotice[]): string {
   const servers = notices.flatMap(({ server }) => server ?? []);
   const others = notices.filter(({ server }) => !server);
-  if (servers.length === 0) return others[0]!.text.split("\n")[0]! + (others.length > 1 ? ` 외 ${others.length - 1}개` : "");
-  return `쓸 수 없는 MCP 서버: ${servers.join(", ")}${others.length > 0 ? ` · 경고 ${others.length}개` : ""}`;
+  if (servers.length === 0) return others[0]!.text.split("\n")[0]! + (others.length > 1 ? ` ${t("common.andMore", { count: others.length - 1 })}` : "");
+  return t("session.mcpUnavailable", { servers: servers.join(", ") }) + (others.length > 0 ? ` · ${t("session.warnings", { count: others.length })}` : "");
 }

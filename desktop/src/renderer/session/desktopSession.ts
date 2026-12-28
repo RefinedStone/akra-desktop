@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
 import { akraExecution, toolHostList, type AkraExecution, type ToolHostList } from "./akraExecution";
@@ -91,11 +92,11 @@ const NO_ROLLOUT_ERROR = /no rollout found/i;
  * codex 0.167.2: `thread … already has an active writer`). 이때도 `thread/read` 와 `thread/turns/list` 는 된다.
  */
 const WRITER_ELSEWHERE_ERROR = /already has an active writer/i;
-const WRITER_ELSEWHERE_SEND_ERROR = "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 채팅 브랜치에서 이어 가거나, 그 앱을 닫은 뒤에 다시 보내세요.";
+const WRITER_ELSEWHERE_SEND_ERROR = t("session.writerElsewhereSend");
 /** 보관과 되돌리기도 쓰기 잠금이 있어야 한다. Codex 앱은 다른 대화로 옮긴 뒤에도 열었던 대화의 잠금을 오래 가지고 있다. */
 function archiveError(error: unknown): unknown {
   return error instanceof JsonRpcError && WRITER_ELSEWHERE_ERROR.test(error.message)
-    ? new Error("다른 Codex 앱이 이 대화를 열고 있습니다. 그 앱에서 하거나, 그 앱을 닫은 뒤에 다시 하세요.") : error;
+    ? new Error(t("session.writerElsewhere")) : error;
 }
 /** 대화 분기의 경계를 고를 때 읽는 가장 새 턴 수이다. 가장 새 턴이 진행 중이면 그 앞 턴이 경계이다. */
 const FORK_BOUNDARY_PAGE_SIZE = 2;
@@ -109,8 +110,8 @@ function agentToolConfig(registration: BrowserRegistration): Record<string, unkn
     [`${key}.env.AKRA_AGENT_SESSION_FILE`]: registration.sessionFile,
   };
 }
-const FORK_NO_FINISHED_TURN = "끝난 턴이 없는 대화는 분기할 수 없습니다.";
-const FORK_UNKNOWN = "분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 다시 분기하면 대화가 하나 더 생길 수 있습니다.";
+const FORK_NO_FINISHED_TURN = t("session.forkNoTurn");
+const FORK_UNKNOWN = t("session.forkUnknown");
 /** `thread/fork` 응답을 기다리는 시간이다 (taskAuthoring 의 저장 대기와 같은 값). 지나면 결과를 모른다. */
 export const FORK_RESPONSE_TIMEOUT_MS = 20_000;
 const FORK_TIMED_OUT = Symbol("fork timed out");
@@ -202,12 +203,12 @@ export type ForkThreadOutcome =
  */
 export function forkBlockReason(thread: Pick<Thread, "id" | "ephemeral" | "parentThreadId" | "threadSource">, transcript: Transcript | null): string | null {
   if (thread.ephemeral || thread.parentThreadId || isAgentThreadSource(thread.threadSource)) {
-    return "임시 대화, 하위 에이전트 대화, dot 작업 대화는 분기하지 않습니다.";
+    return t("session.forkKinds");
   }
   const browser = transcript?.threadId === thread.id
     && transcript.turns.some((turn) => turn.items.some((item) => item.type === "mcpToolCall"
       && (item.server === "akra_browser" || (item.server === AGENT_MCP_SERVER && item.tool.startsWith("browser_")))));
-  return browser ? "브라우저 대화는 아직 분기하지 않습니다. 브라우저 연결은 대화마다 따로 등록해야 합니다." : null;
+  return browser ? t("session.forkBrowser") : null;
 }
 
 /** `thread/fork` 응답의 새 대화이다. id 가 없거나 원본과 같으면 null 이다. */
@@ -273,7 +274,7 @@ export function remoteHostBridge(remote: RemoteHostBridge, host: string, role: "
   };
 }
 
-const READ_ONLY_ERROR = "원격 호스트의 대화는 읽기 전용입니다.";
+const READ_ONLY_ERROR = t("session.remoteReadOnly");
 
 /**
  * 쓰기를 허용한 원격 host 가 보낼 수 있는 메서드이다 (plan 37 §5.3, A2). 승인 응답, steer, 압축, 분기, 이름 바꾸기,
@@ -430,7 +431,7 @@ export class DesktopSession {
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
       if (this.viewedThreadId === threadId) await this.hold();
-      if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error("예약한 대화가 현재 열려 있지 않습니다.");
+      if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error(t("session.queuedNotOpen"));
       const response = await this.startTextTurn(threadId, text, { images, beforeSend });
       return response?.turn?.id ?? "";
     }, (threadId) => this.connected && this.canSend() && !this.loading && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
@@ -680,13 +681,13 @@ export class DesktopSession {
 
   requestGatewayService<T>(method: string, params: unknown): Promise<T> {
     if (this.readOnly && method === "akra/kernel/fleet_attention") {
-      return Promise.reject(new Error("원격 세션에서 로컬 저장소 주의 목록을 읽을 수 없습니다."));
+      return Promise.reject(new Error(t("session.remoteNoAttention")));
     }
     if (this.readOnly && (method.startsWith("akra/providerCredentials/") || method.startsWith("akra/providers/"))) {
-      return Promise.reject(new Error("원격 호스트에서는 로컬 업무 계정에 접근할 수 없습니다."));
+      return Promise.reject(new Error(t("session.remoteNoAccounts")));
     }
     if (!["akra/kernel/fleet_attention", "akra/kernel/extensions/list", "akra/kernel/extensions/call", "akra/kernel/extensions/attach", "akra/kernel/extensions/detach", "akra/conversationWorkspace/inventory"].includes(method) && !GATEWAY_SERVICE_PREFIXES.some((prefix) => method.startsWith(prefix))) {
-      return Promise.reject(new Error(`${method} 는 패널이 쓸 수 있는 Gateway 요청이 아닙니다.`));
+      return Promise.reject(new Error(t("session.methodNotAllowed", { method })));
     }
     if (!this.connected) {
       return Promise.reject(new Error(GATEWAY_OFFLINE));
@@ -698,13 +699,13 @@ export class DesktopSession {
   async proposeTurnContext(scope: TurnContextScope): Promise<TurnContextProposal> {
     this.assertWritable("turn/start");
     this.assertSubscribed(scope.threadId);
-    if (!this.connected || this.store.getOpenThreadId() !== scope.threadId) throw new Error("열린 로컬 대화를 확인하세요.");
+    if (!this.connected || this.store.getOpenThreadId() !== scope.threadId) throw new Error(t("session.checkOpenLocal"));
     if (this.viewedThreadId === scope.threadId) await this.hold();
     const generation = this.conversationGeneration;
     const epoch = this.forkConnectionEpoch;
     const result = await this.client.requestBounded<unknown>("akra/context/turnProposal", scope, 5_000);
     if (!this.connected || this.forkConnectionEpoch !== epoch || this.conversationGeneration !== generation
-        || this.store.getOpenThreadId() !== scope.threadId) throw new Error("대화가 변경됐습니다. 자료를 다시 확인하세요.");
+        || this.store.getOpenThreadId() !== scope.threadId) throw new Error(t("session.conversationChanged"));
     return parseTurnContextProposal(result);
   }
 
@@ -722,7 +723,7 @@ export class DesktopSession {
     const transcript = this.store.getTranscript();
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
     const expectedTurnId = activeTurn?.id ?? this.acknowledgedTurnStarts.get(threadId);
-    if (approval && (approval.threadId !== threadId || expectedTurnId)) throw new Error("대화 또는 턴 상태가 변경됐습니다. 자료를 다시 확인하세요.");
+    if (approval && (approval.threadId !== threadId || expectedTurnId)) throw new Error(t("session.turnChanged"));
     this.invalidatePrediction();
     if (!expectedTurnId) return (await this.startTextTurn(threadId, trimmed, {
       images, beforeSend, allowPrediction: !approval,
@@ -804,10 +805,10 @@ export class DesktopSession {
     this.assertWritable("turn/start");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
-    if (!threadId || !this.connected) throw new Error("연결된 대화에서 입력을 예약하세요.");
-    if (this.compaction.isBlocking(threadId)) throw new Error("문맥 압축의 결과를 확인한 뒤 입력을 예약하세요.");
-    if (this.pendingTurnStarts.has(threadId) && !this.nextTurnQueue.hasInFlight(threadId)) throw new Error("새 턴의 접수 확인 후 예약하세요.");
-    if (this.loading) throw new Error("대화를 다시 읽는 중입니다. 잠시 뒤 예약하세요.");
+    if (!threadId || !this.connected) throw new Error(t("session.queueNeedsConnection"));
+    if (this.compaction.isBlocking(threadId)) throw new Error(t("session.queueAfterCompaction"));
+    if (this.pendingTurnStarts.has(threadId) && !this.nextTurnQueue.hasInFlight(threadId)) throw new Error(t("session.queueAfterTurn"));
+    if (this.loading) throw new Error(t("session.queueWhileLoading"));
     this.nextTurnQueue.enqueue(threadId, text, this.runningTurnId(threadId), attachment, images);
   }
 
@@ -827,12 +828,12 @@ export class DesktopSession {
   }
 
   private assertTurnSubmissionAvailable(threadId: string, fromQueue = false): void {
-    if (this.compaction.isBlocking(threadId)) throw new Error("문맥 압축의 결과를 확인한 뒤 입력을 보내세요.");
+    if (this.compaction.isBlocking(threadId)) throw new Error(t("session.sendAfterCompaction"));
     if (this.pendingTurnStarts.has(threadId) || (!fromQueue && this.nextTurnQueue.hasInFlight(threadId))) {
-      throw new Error("새 턴의 접수를 확인하는 중입니다. 확인 후 다시 보내세요.");
+      throw new Error(t("session.sendAfterTurn"));
     }
     if (this.nextTurnQueue.snapshot(threadId).items.some((item) => item.state === "unknown")) {
-      throw new Error("결과 불명인 예약 입력의 대화 기록을 확인하고 목록에서 지운 뒤 보내세요.");
+      throw new Error(t("session.sendAfterUnknown"));
     }
   }
 
@@ -879,7 +880,7 @@ export class DesktopSession {
     this.assertWritable("turn/interrupt");
     const threadId = this.store.getOpenThreadId();
     this.assertSubscribed(threadId);
-    if (threadId) this.nextTurnQueue.pause(threadId, "사용자가 중단을 요청해 예약을 멈췄습니다. 확인 후 계속하세요.");
+    if (threadId) this.nextTurnQueue.pause(threadId, t("session.queueStopped"));
     const transcript = this.store.getTranscript();
     const turn = transcript?.turns.at(-1);
     if (!threadId || !turn || turn.status !== "inProgress") {
@@ -889,12 +890,12 @@ export class DesktopSession {
   }
 
   private requireGoalAccess(threadId?: string): void {
-    if (!this.limitedWrites || !this.limitedApprovals.has(CHATGPT_APPROVAL_METHOD)) throw new Error("ChatGPT PoC 쓰기를 허용한 대화에서만 사용할 수 있습니다.");
+    if (!this.limitedWrites || !this.limitedApprovals.has(CHATGPT_APPROVAL_METHOD)) throw new Error(t("session.pocOnly"));
     if (threadId !== undefined) {
-      if (threadId !== this.store.getOpenThreadId()) throw new Error("대화가 변경되었습니다.");
+      if (threadId !== this.store.getOpenThreadId()) throw new Error(t("session.conversationMoved"));
       this.assertSubscribed(threadId);
       if (this.nextTurnQueue.snapshot(threadId).items.length > 0 || this.isTurnSubmissionPending(threadId)) {
-        throw new Error("대화의 전송·예약 내역을 먼저 확인하세요.");
+        throw new Error(t("session.checkSends"));
       }
     }
   }
@@ -908,7 +909,7 @@ export class DesktopSession {
     this.requireGoalAccess("threadId" in input ? input.threadId : undefined);
     // 이 선택을 모르는 이전 Gateway 는 직접 확인할 기준을 통과 처리한다. 그래서 목표를 만들기 전에 묻는다 (#3706).
     if (input.action === "plan" && input.verified && !(await this.goalCapability("verifiedGoals"))) {
-      throw new Error("이 Gateway는 직접 확인할 기준을 남기지 못합니다. 목표를 만들지 않았습니다. Gateway를 업데이트하거나 이 선택을 끄세요.");
+      throw new Error(t("session.gatewayNoCriteria"));
     }
     const reply = input.action === "list"
       ? await this.client.requestBounded<unknown>("goal/control", input, 10_000)
@@ -945,7 +946,7 @@ export class DesktopSession {
 
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
   async startIsolatedThread(cwd: string, baseCommit?: string, isCurrent: () => boolean = () => true): Promise<string> {
-    if (this.readOnly) throw new Error("격리 공간은 로컬 호스트에서만 만들 수 있습니다.");
+    if (this.readOnly) throw new Error(t("session.spaceLocalOnly"));
     this.assertWritable("thread/start");
     const generation = this.conversationGeneration;
     return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
@@ -962,7 +963,7 @@ export class DesktopSession {
   }, toolHost?: string | null, stayed: () => boolean = () => true): Promise<string> {
     this.assertWritable("thread/start");
     const checkScope = () => {
-      if (isolated && !isolated.isActive()) throw new Error("대화 위치가 바뀌었습니다. 준비된 공간은 보존됩니다.");
+      if (isolated && !isolated.isActive()) throw new Error(t("session.spaceMoved"));
     };
     checkScope();
     const agent = this.bridge.browser?.agent;
@@ -1024,7 +1025,7 @@ export class DesktopSession {
   }
 
   async startBrowserThread(cwd: string, agent: BrowserAgentBridge): Promise<string> {
-    if (this.readOnly) throw new Error("브라우저 대화는 로컬 호스트에서만 만들 수 있습니다.");
+    if (this.readOnly) throw new Error(t("session.browserLocalOnly"));
     // 브라우저 대화도 MCP 프로세스는 하나이다. 설정이 켜져 있으면 같은 등록이 UI 묶음도 가진다.
     const bundles: ToolBundle[] = this.agentUi?.enabled() ? ["browser", "ui"] : ["browser"];
     const registration = await agent.prepare(bundles);
@@ -1049,7 +1050,7 @@ export class DesktopSession {
         }
         cursor = status.nextCursor;
       } while (cursor);
-      if (!verified) throw new Error("브라우저 도구를 확인할 수 없습니다. 새 브라우저 대화를 만드세요.");
+      if (!verified) throw new Error(t("session.browserToolsUnknown"));
       const transcript = transcriptFromThread(response.thread);
       this.leaveOpenThread(threadId);
       this.invalidateConversation();
@@ -1098,18 +1099,18 @@ export class DesktopSession {
   }
 
   private async runFork(sourceThreadId: string, claimSelection: (threadId: string) => boolean, approvedSnapshot: string, onCreated: (threadId: string) => void, chosenTurnId?: string): Promise<ForkThreadOutcome> {
-    if (this.readOnly) return { kind: "refused", reason: "원격 호스트의 대화는 분기하지 않습니다." };
+    if (this.readOnly) return { kind: "refused", reason: t("session.forkRemote") };
     if (!this.connected) return { kind: "refused", reason: GATEWAY_OFFLINE };
     const connectionEpoch = this.forkConnectionEpoch;
     const sameConnection = () => this.connected && connectionEpoch === this.forkConnectionEpoch;
-    const connectionChanged = { kind: "refused", reason: "분기 요청 전 Gateway 연결이 바뀌었습니다." } as const;
+    const connectionChanged = { kind: "refused", reason: t("session.forkConnectionChanged") } as const;
     let lastTurnId: string;
     let sourceCwd: string;
     try {
       const source = await this.readThread(sourceThreadId);
       if (!sameConnection()) return connectionChanged;
       if (source.id !== sourceThreadId || typeof source.cwd !== "string" || !source.cwd) {
-        return { kind: "refused", reason: "분기 원본의 ID와 작업 폴더를 확인할 수 없습니다." };
+        return { kind: "refused", reason: t("session.forkSourceUnknown") };
       }
       sourceCwd = source.cwd;
       const blocked = forkBlockReason(source, this.store.getTranscript());
@@ -1127,20 +1128,20 @@ export class DesktopSession {
       }
     } catch (error) {
       if (error instanceof JsonRpcError && NO_ROLLOUT_ERROR.test(error.message)) return { kind: "refused", reason: FORK_NO_FINISHED_TURN };
-      return { kind: "refused", reason: `분기하지 않았습니다: ${errorMessage(error)}` };
+      return { kind: "refused", reason: t("session.forkNotDone", { reason: errorMessage(error) }) };
     }
     // 여기부터 서버가 대화를 만들 수 있다. 결과를 모르면 다시 보내지 않는다.
     let attemptId: string;
     try {
       const admitted = await this.forkOutcomes.begin(sourceThreadId, approvedSnapshot);
-      if (admitted === null) return { kind: "refused", reason: "다른 분기 결과가 바뀌었습니다. 사이드바를 확인하고 다시 분기 여부를 확인하세요." };
+      if (admitted === null) return { kind: "refused", reason: t("session.forkOtherChanged") };
       attemptId = admitted;
     } catch {
-      return { kind: "refused", reason: "분기 결과를 안전하게 기록할 수 없어 요청을 보내지 않았습니다." };
+      return { kind: "refused", reason: t("session.forkNotRecorded") };
     }
     if (!sameConnection() || this.removedThreadIds.has(sourceThreadId)) {
       this.forkOutcomes.resolve(sourceThreadId, attemptId);
-      return !sameConnection() ? connectionChanged : { kind: "refused", reason: "분기 원본이 보관되거나 삭제되었습니다." };
+      return !sameConnection() ? connectionChanged : { kind: "refused", reason: t("session.forkSourceGone") };
     }
     const params: ThreadForkParams = { threadId: sourceThreadId, lastTurnId, excludeTurns: true, ephemeral: false };
     const request = this.client.request<ThreadForkResponse>("thread/fork", params);
@@ -1151,7 +1152,7 @@ export class DesktopSession {
     } catch (error) {
       if (isDefiniteRejection(error)) {
         this.forkOutcomes.resolve(sourceThreadId, attemptId);
-        return { kind: "refused", reason: error.code === -32601 ? "이 Codex app-server 는 대화 분기(thread/fork)를 지원하지 않습니다." : `분기하지 못했습니다: ${error.message}` };
+        return { kind: "refused", reason: error.code === -32601 ? t("session.forkUnsupported") : t("session.forkFailed", { reason: error.message }) };
       }
       return this.forkOutcomeLost();
     } finally {
@@ -1216,7 +1217,7 @@ export class DesktopSession {
   async renameThread(threadId: string, name: string): Promise<void> {
     this.assertWritable("thread/name/set");
     const trimmed = name.trim();
-    if (!trimmed) throw new Error("이름이 비어 있습니다.");
+    if (!trimmed) throw new Error(t("session.nameEmpty"));
     this.provisionalTitles.stopGenerating(threadId);
     const revision = this.advanceTitleRevision(threadId);
     this.pendingThreadRenames.set(threadId, revision);
@@ -1235,9 +1236,9 @@ export class DesktopSession {
   /** 스레드를 보관한다. 목록에서 빠지고 다른 창에는 `thread/archived` 로 알려진다. */
   async archiveThread(threadId: string): Promise<void> {
     this.assertWritable("thread/archive");
-    if ([...this.store.getActiveThreadIds(), ...this.store.getElsewhereThreadIds()].includes(threadId)) throw new Error("진행 중인 턴이 있어 보관할 수 없습니다.");
+    if ([...this.store.getActiveThreadIds(), ...this.store.getElsewhereThreadIds()].includes(threadId)) throw new Error(t("session.archiveRunning"));
     await this.client.request("thread/archive", { threadId }).catch((error: unknown) => { throw archiveError(error); });
-    this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
+    this.nextTurnQueue.pause(threadId, t("session.queueArchived"));
     this.removeThreadProjection(threadId);
   }
 
@@ -1262,7 +1263,7 @@ export class DesktopSession {
     const open = this.store.getOpenThreadId() === threadId;
     if (open || this.loading?.threadId === threadId) this.invalidateConversation();
     // 서버는 보관한 대화의 구독을 끊는다. 기록을 남기면 되돌린 뒤에도 다시 구독하지 않아 보내기가 실패한다.
-    if (open) this.store.setTranscript(null, "보관했거나 지운 대화입니다. 보관한 대화는 사이드바의 “보관한 스레드”에서 되돌린 뒤 다시 여세요.");
+    if (open) this.store.setTranscript(null, t("session.archivedConversation"));
     const claimId = this.uiRegistrationClaims.get(threadId);
     this.uiRegistrationClaims.delete(threadId);
     if (claimId) void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
@@ -1384,7 +1385,7 @@ export class DesktopSession {
 
   private assertWritable(method: string): void {
     if (!this.canWrite(method)) {
-      throw new Error(this.limitedWrites ? `이 원격 호스트에는 ${method} 를 보내지 않습니다 (제한된 쓰기).` : READ_ONLY_ERROR);
+      throw new Error(this.limitedWrites ? t("session.limitedMethod", { method }) : READ_ONLY_ERROR);
     }
   }
 
@@ -1414,8 +1415,8 @@ export class DesktopSession {
     if (this.holding?.generation !== generation) this.holding = { generation, done: this.subscribeViewed(threadId) };
     const holding = this.holding;
     try { await holding.done; } finally { if (this.holding === holding) this.holding = null; }
-    if (this.store.getOpenThreadId() !== threadId) throw new Error("대화를 옮겨서 보내지 않았습니다.");
-    if (this.viewedThreadId === threadId) throw new Error("대화에 연결하지 못했습니다. 다시 시도하세요.");
+    if (this.store.getOpenThreadId() !== threadId) throw new Error(t("session.movedNotSent"));
+    if (this.viewedThreadId === threadId) throw new Error(t("session.connectFailed"));
   }
 
   private async subscribeViewed(threadId: string): Promise<void> {
@@ -1509,10 +1510,10 @@ export class DesktopSession {
     if (!approval) {
       // 조용히 실패하지 않는다: 거절한 요청과 이유를 사용자에게 알린다.
       this.store.notice?.(answers
-        ? `Akra Desktop 이 처리하지 않는 서버 요청을 거절했습니다: ${method}`
+        ? t("session.refusedUnknown", { method })
         : this.limitedWrites
-          ? `제한된 쓰기만 허용한 원격 세션이라 서버 요청을 거절했습니다: ${method}`
-          : `보내기를 허락하지 않은 원격 세션이라 서버 요청을 거절했습니다: ${method}`);
+          ? t("session.refusedLimited", { method })
+          : t("session.refusedReadOnly", { method }));
       return Promise.reject(new JsonRpcError(-32601, `Akra Desktop does not handle ${method} yet`));
     }
     this.store.addApproval(approval);
@@ -1690,11 +1691,11 @@ export class DesktopSession {
   async startCodexLogin(): Promise<string | null> {
     try {
       const response = await this.client.request<LoginAccountResponse>("account/login/start", { type: "chatgpt" });
-      if (response.type !== "chatgpt" || !isCodexLoginUrl(response.authUrl)) throw new Error("로그인 주소를 확인하지 못했습니다.");
+      if (response.type !== "chatgpt" || !isCodexLoginUrl(response.authUrl)) throw new Error(t("session.loginAddress"));
       useCodexLogin.setState({ loginId: response.loginId, error: null });
       return response.authUrl;
     } catch (error) {
-      useCodexLogin.setState({ loginId: null, error: `로그인을 시작하지 못했습니다: ${errorMessage(error)}` });
+      useCodexLogin.setState({ loginId: null, error: t("session.loginStartFailed", { reason: errorMessage(error) }) });
       return null;
     }
   }
@@ -1992,7 +1993,7 @@ export class DesktopSession {
   private invalidateConversation(): number {
     this.invalidatePrediction();
     this.acknowledgedTurnStarts.clear();
-    this.nextTurnQueue.pauseAll("대화 또는 접속이 바뀌어 예약을 멈췄습니다. 해당 대화에서 계속하세요.");
+    this.nextTurnQueue.pauseAll(t("session.queueMoved"));
     this.loading = null;
     return ++this.conversationGeneration;
   }
@@ -2030,7 +2031,7 @@ export class DesktopSession {
         // Empty CLI threads have no materialized history; only metadata can be read before the first message.
         const thread = await this.readThread(threadId);
         if (!isCurrent()) return;
-        if (thread.id !== threadId || thread.cwd !== candidate.cwd) throw new Error("대화의 작업 폴더가 변경되었습니다.");
+        if (thread.id !== threadId || thread.cwd !== candidate.cwd) throw new Error(t("session.folderChanged"));
       }
       // 긴 스레드의 전체 resume 은 수십 MB 가 된다. 턴 없이 구독만 하고 최근 턴부터 페이지로 읽는다.
       // 허락 전 원격 호스트는 구독하지 않고 thread/read 로 한 번만 읽는다. 허락하면 로컬과 같이 thread/resume 으로
@@ -2240,7 +2241,7 @@ export class DesktopSession {
     const history = this.history?.();
     // 끊긴 접속에 보낸 요청에는 답이 오지 않는다.
     return Promise.resolve(history?.ready()).then((ready) => {
-      if (!history || !ready) throw new Error("그림을 읽을 접속이 없습니다.");
+      if (!history || !ready) throw new Error(t("session.noImageConnection"));
       return readThreadImage(history.request, threadId, image);
     });
   }
@@ -2301,7 +2302,7 @@ export class DesktopSession {
     const at = Date.now() / 1000;
     await this.askElsewhere(threadId, async () => {
       await this.readNewTurns();
-      if (!isFollowing()) throw new Error("다른 대화로 옮겼거나 연결했습니다.");
+      if (!isFollowing()) throw new Error(t("session.movedOrConnected"));
       this.followed = { threadId, updatedAt, at };
       const last = this.store.getTranscript()?.turns.at(-1);
       // 턴이 끝나면 다시 쓸 수 있는지는 글을 쓰기 시작할 때 안다.
@@ -2322,7 +2323,7 @@ export class DesktopSession {
     const drops = this.pageDrops.get(threadId) ?? 0;
     if (drops > SUMMARY_DROP_LIMIT) {
       this.pageDrops.set(threadId, 1);
-      throw new Error("기록을 읽을 때마다 접속이 끊겨서 멈췄습니다. 기록이 너무 큰 대화일 수 있습니다.");
+      throw new Error(t("session.historyDrops"));
     }
     try {
       const params = { threadId, limit: TURN_PAGE_SIZE, ...(cursor ? { cursor } : {}) };
@@ -2452,7 +2453,7 @@ export class DesktopSession {
     }
     if (method === "thread/archived" || method === "thread/deleted") {
       if (threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
-      this.nextTurnQueue.pause(threadId, "대화가 보관되거나 삭제되어 예약을 멈췄습니다.");
+      this.nextTurnQueue.pause(threadId, t("session.queueArchived"));
       this.removeThreadProjection(threadId);
     }
     if (method === "thread/unarchived") {

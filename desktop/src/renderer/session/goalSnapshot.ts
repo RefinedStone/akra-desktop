@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import {
   artifactChangeLabels, criterionSourceLabels, criterionStatusLabels, eventLabels, goalPhases,
   recoveryLabels, toolDenialLabels, toolReceiptLabels, toolReceiptLimitLabels, type Goal,
@@ -6,7 +7,7 @@ import {
 // Only project fields this client understands. Never put reply text in a parse error;
 // JSON-RPC errors (including the code/data) are handled separately by JsonRpcClient.
 type Read<T> = (value: unknown) => T;
-function invalid(): never { throw new Error("목표 상태를 읽을 수 없습니다."); }
+function invalid(): never { throw new Error(t("session.goalUnreadable")); }
 function text(value: unknown) { return typeof value === "string" ? value : invalid(); }
 function id(value: unknown) { return text(value).trim() ? text(value) : invalid(); }
 function flag(value: unknown) { return typeof value === "boolean" ? value : invalid(); }

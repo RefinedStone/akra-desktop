@@ -1,5 +1,6 @@
 // 대화의 기록을 읽는다. 턴과 아이템을 따로 읽고 그림은 번호만 받는다. 한 번에 받으면 그림이 많은 턴 하나가 수백 MB 가 되어
 // 접속이 끊기고, Codex 서버는 그 크기의 세 배에 가까운 메모리를 쓴다.
+import { t } from "../../shared/i18n";
 import type { ThreadItem } from "../../shared/protocol/generated/v2/ThreadItem";
 import type { ThreadItemsListCursor } from "../../shared/protocol/generated/v2/ThreadItemsListCursor";
 import type { ThreadItemsListResponse } from "../../shared/protocol/generated/v2/ThreadItemsListResponse";
@@ -43,7 +44,7 @@ async function withSentImages(request: Request, threadId: string, item: ThreadIt
     try { content.push({ type: "image", url: await readThreadImage(request, threadId, ref) }); }
     catch (error) {
       if (!(error instanceof JsonRpcError)) throw error;
-      content.push({ type: "text", text: "(보낸 그림을 읽지 못했습니다)", text_elements: [] });
+      content.push({ type: "text", text: t("session.imageUnreadable"), text_elements: [] });
     }
   }
   return { ...item, content };

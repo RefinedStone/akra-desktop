@@ -1,3 +1,5 @@
+import { t } from "../../shared/i18n";
+
 /** ChatGPT PoC thread 의 도구 실행 위치이다 (plan 38 §5.2, §5.6). shim 이 thread 에 붙인 `akraExecution` 을 읽는다. */
 export interface ToolHostChoice { id: string; label: string; location: "local" | "remote" }
 export interface AkraExecution {
@@ -43,12 +45,12 @@ export function isRemoteExecution(execution: AkraExecution | undefined | null): 
 }
 
 export function toolHostText(host: ToolHostChoice): string {
-  return `${host.label} (${host.location === "remote" ? "원격" : "이 PC"})`;
+  return `${host.label} (${host.location === "remote" ? t("common.remote") : t("common.thisPc")})`;
 }
 
 export function executionText(execution: AkraExecution): string {
-  if (!execution.recorded) return "실행 위치 기록 없음 · 새 대화를 만드세요";
-  return execution.toolHost ? `실행 위치: ${toolHostText(execution.toolHost)}` : "도구 없음";
+  if (!execution.recorded) return t("session.placeUnrecorded");
+  return execution.toolHost ? t("session.place", { place: toolHostText(execution.toolHost) }) : t("common.noTools");
 }
 
 /**
@@ -71,7 +73,7 @@ export function executionGroups<T extends { execution?: AkraExecution }>(threads
     ungrouped,
     remote: [...remote.values()].map((group) => ({
       id: group.id,
-      title: `원격 · ${group.label}${(labels.get(group.label) ?? 0) > 1 ? ` (${group.id})` : ""}`,
+      title: t("session.remoteGroup", { name: (labels.get(group.label) ?? 0) > 1 ? `${group.label} (${group.id})` : group.label }),
       threads: group.threads,
     })),
   };

@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { JsonRpcClient } from "../rpc/jsonRpcClient";
 import { type ChatsLimitState, chatsListProblem, staleNotice } from "./chatsProblem";
 import type { ChatConversation, ChatSummary, SessionStore } from "./desktopStore";
@@ -19,7 +20,7 @@ export class ChatHistory {
   }
 
   disconnected(): void {
-    if (this.attempted && !this.unavailable) this.invalidate("대화 목록을 보려면 새로 고침을 누르세요.");
+    if (this.attempted && !this.unavailable) this.invalidate(t("session.chatsRefresh"));
   }
 
   async reload(): Promise<void> {

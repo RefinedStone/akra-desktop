@@ -1,4 +1,5 @@
 // 화면 틀의 상태이다: 어떤 보기와 패널이 열려 있는지. 대화 상태는 `desktopStore` 에 있다.
+import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { isPanelId, type PanelId } from "../extensions/panelDefinitions";
 export type { PanelId } from "../extensions/panelDefinitions";
@@ -213,7 +214,7 @@ function askToLeave(question: string, go: () => void): void {
   const asking = leaving !== null;
   leaving = go;
   if (asking) return;
-  void askConfirm(question, "닫기").then((discard) => {
+  void askConfirm(question, t("common.close")).then((discard) => {
     const next = leaving!;
     leaving = null;
     if (discard) discardingUnsaved(next);
@@ -306,7 +307,7 @@ export function dismissToast(id: number): void {
   set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
 }
 
-export function toast(text: string, run?: () => void, label = "되돌리기"): void {
+export function toast(text: string, run?: () => void, label = t("common.undo")): void {
   toastCounter += 1;
   const id = toastCounter;
   set((state) => ({ toasts: [...state.toasts, { id, text, action: run && { label, run } }].slice(-TOASTS_SHOWN) }));
@@ -570,20 +571,20 @@ export function closeChat(): void {
 }
 
 export const DOTS_CLOUD_ENABLE_WARNING =
-  "Dots 를 켭니다. OpenAI 의 비공개 백엔드에 공식 앱 신원으로 붙어 ChatGPT 대화 기록을 읽습니다. 기록 조회 한도는 공식 ChatGPT 앱과 공유합니다. 약관과 계정 위험을 확인하세요. 계속합니까?";
+  t("session.dotsWarning");
 
 /**
  * dots 클라우드 활성화 플래그와 사이드바의 원격 구역을 함께 켜고 끈다 (plan 25 §3.2). 켜는 명령은 이것 하나이다.
  * 둘 가운데 하나라도 꺼져 있으면 둘 다 켠다. 켤 때만 경고를 보이고 사용자가 확인해야 켠다. 클라우드 호스트는
  * Gateway 를 다시 시작해야 생긴다. 그 전에는 구역을 켜도 보일 호스트가 없다.
  */
-export async function toggleDotsCloud(confirm: (message: string) => boolean | Promise<boolean> = (message) => askConfirm(message, "켜기"), notify: (message: string) => void = toast): Promise<void> {
+export async function toggleDotsCloud(confirm: (message: string) => boolean | Promise<boolean> = (message) => askConfirm(message, t("common.turnOn")), notify: (message: string) => void = toast): Promise<void> {
   set({ overlay: null });
   const enable = !(await window.akra.dots.getEnabled()) || !useUiStore.getState().remoteAgents;
   if (enable && !await confirm(DOTS_CLOUD_ENABLE_WARNING)) return;
   const enabled = await window.akra.dots.setEnabled(enable);
   setRemoteAgents(enabled);
-  notify(enabled ? "Dots 를 켰습니다. 사이드바에 안 보이면 Gateway 를 다시 시작하세요." : "Dots 를 껐습니다.");
+  notify(enabled ? t("session.dotsOn") : t("session.dotsOff"));
 }
 
 /**

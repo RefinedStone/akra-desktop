@@ -1,4 +1,5 @@
 /** Window-memory reservations owned by one DesktopSession (one host). */
+import { t } from "../../shared/i18n";
 import { isDefiniteRejection, JsonRpcError } from "../rpc/jsonRpcClient";
 import { GOAL_WORK_IN_PROGRESS } from "./goalControl";
 
@@ -66,16 +67,16 @@ export class NextTurnQueue {
     const state = this.snapshot(threadId);
     const terminal = this.terminals.get(this.key(threadId, turnId));
     this.set(threadId, { ...state, waitingTurnId: terminal ? null : turnId,
-      paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : state.paused });
+      paused: terminal && terminal !== "completed" ? t("session.queueTurnFailed") : state.paused });
   }
 
   enqueue(threadId: string, text: string, activeTurnId: string | null, attachment?: QueuedAttachment, images: readonly string[] = []): void {
     const trimmed = attachment ? text : this.validText(text, images);
     const state = this.snapshot(threadId);
     if (attachment && state.items.some(item => item.attachment?.scope === attachment.scope)) {
-      throw new Error("이 초안의 기존 예약을 확인하거나 취소하세요.");
+      throw new Error(t("session.queueDraftTwice"));
     }
-    if (state.items.length >= MAX_ITEMS) throw new Error("예약은 대화마다 20개까지 추가할 수 있습니다.");
+    if (state.items.length >= MAX_ITEMS) throw new Error(t("session.queueFull"));
     // Without reservations, the stored turn can have ended while disconnected. Only the caller knows the running turn.
     const waiting = (state.items.length ? state.waitingTurnId : null) ?? activeTurnId;
     const completed = waiting && this.terminals.get(this.key(threadId, waiting));
@@ -86,7 +87,7 @@ export class NextTurnQueue {
       ...(attachment && { attachmentNotice: undefined }),
       items: [...state.items, { id, text: trimmed, images, state: "queued", ...(attachment && { attachment }) }],
       waitingTurnId: completed ? null : waiting,
-      paused: (state.items.length ? state.paused : null) ?? (completed && completed !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : null),
+      paused: (state.items.length ? state.paused : null) ?? (completed && completed !== "completed" ? t("session.queueTurnFailed") : null),
     });
     void this.drain(threadId);
   }
@@ -127,7 +128,7 @@ export class NextTurnQueue {
     const order = this.order.get(item.id)!;
     const at = state.items.findLastIndex(({ id, state }) => state !== "queued" || this.order.get(id)! < order) + 1;
     this.set(threadId, { ...state, items: state.items.toSpliced(at, 0, item),
-      paused: state.paused ?? (state.waitingTurnId ? null : "되돌린 예약입니다. 보내려면 계속하세요.") });
+      paused: state.paused ?? (state.waitingTurnId ? null : t("session.queueRestored")) });
     return true;
   }
 
@@ -157,9 +158,9 @@ export class NextTurnQueue {
   resume(threadId: string, activeTurnId: string | null): void {
     const state = this.snapshot(threadId);
     if (state.items.some((item) => item.state === "unknown")) {
-      throw new Error("결과 불명인 입력은 대화 기록을 확인하고 목록에서 지운 뒤 계속하세요. 자동으로 다시 보내지 않습니다.");
+      throw new Error(t("session.queueUnknownFirst"));
     }
-    if (!this.canDispatch(threadId)) throw new Error("현재 대화가 연결되고 쓰기 가능할 때 예약을 계속할 수 있습니다.");
+    if (!this.canDispatch(threadId)) throw new Error(t("session.queueNeedsWrites"));
     // Explicit continuation may precede the frame that removes a terminal turn.
     const terminal = activeTurnId !== null && this.terminals.has(this.key(threadId, activeTurnId));
     this.set(threadId, { ...state, paused: null, waitingTurnId: terminal ? null : activeTurnId });
@@ -171,9 +172,9 @@ export class NextTurnQueue {
     if (this.terminals.size > 100) this.terminals.delete(this.terminals.keys().next().value!);
     const state = this.snapshot(threadId);
     if (state.waitingTurnId !== turnId) return;
-    const goalPause = goalManaged ? "목표 작업이 끝난 뒤 수동 예약을 계속하세요." : null;
+    const goalPause = goalManaged ? t("session.queueAfterGoal") : null;
     this.set(threadId, { ...state, waitingTurnId: null,
-      paused: status === "completed" ? state.paused ?? goalPause : "턴이 중단되거나 실패해 예약을 멈췄습니다. 확인 후 계속하세요." });
+      paused: status === "completed" ? state.paused ?? goalPause : t("session.queueTurnFailedCheck") });
     void this.drain(threadId);
   }
 
@@ -225,16 +226,16 @@ export class NextTurnQueue {
       }, error => prepared.failed(error)).catch(() => { /* The durable unknown state remains if a late update cannot be stored. */ });
       const turnId = await Promise.race([
         request,
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("응답 대기 시간이 지났습니다.")), QUEUED_INPUT_TIMEOUT_MS); }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(t("session.answerTimeout"))), QUEUED_INPUT_TIMEOUT_MS); }),
       ]);
-      if (!turnId) throw new Error("실행한 턴을 확인하지 못했습니다.");
+      if (!turnId) throw new Error(t("session.turnUnknown"));
       if (this.disposed) return;
       const current = this.snapshot(threadId);
       const terminal = this.terminals.get(this.key(threadId, turnId));
       this.set(threadId, { ...current,
         items: current.items.filter((value) => value.id !== item.id),
         waitingTurnId: terminal ? null : turnId,
-        paused: terminal && terminal !== "completed" ? "턴이 중단되거나 실패해 예약을 멈췄습니다." : current.paused,
+        paused: terminal && terminal !== "completed" ? t("session.queueTurnFailed") : current.paused,
       });
     } catch (error) {
       if (!active.controller.signal.aborted) {
@@ -249,14 +250,14 @@ export class NextTurnQueue {
         }
         if (item.attachment && (!submitted || error instanceof JsonRpcError)) {
           if (!current.items.some(value => value.id === item.id)) return;
-          const message = `첨부 예약을 보내지 않았습니다. 초안을 보존했습니다: ${error instanceof Error ? error.message : String(error)}`;
+          const message = t("session.queueAttachments", { reason: error instanceof Error ? error.message : String(error) });
           this.set(threadId, { ...current, items: current.items.filter(value => value.id !== item.id),
-            paused: "첨부 예약 검토 후 계속하세요.", attachmentNotice: { scope: item.attachment.scope, message } });
+            paused: t("session.queueReviewAttachments"), attachmentNotice: { scope: item.attachment.scope, message } });
           return;
         }
         this.set(threadId, { ...current,
           items: current.items.map((value) => value.id === item.id ? { ...value, state: "unknown" } : value),
-          paused: "전송 결과를 확인하지 못했습니다. 대화 기록을 확인하세요. 자동으로 다시 보내지 않습니다.",
+          paused: t("session.queueSendUnknown"),
         });
       }
     } finally {
@@ -274,7 +275,7 @@ export class NextTurnQueue {
 
   private validText(text: string, images: readonly string[] = []): string {
     const value = text.trim();
-    if ((!value && images.length === 0) || value.length > MAX_TEXT) throw new Error("예약 입력은 1~32,000자로 작성하세요.");
+    if ((!value && images.length === 0) || value.length > MAX_TEXT) throw new Error(t("session.queueLength"));
     return value;
   }
   private key(threadId: string, turnId: string): string { return JSON.stringify([threadId, turnId]); }

@@ -1,4 +1,6 @@
+import { t } from "../shared/i18n";
 import { askConfirm } from "./design/askConfirm";
+import { T } from "./design/T";
 import { FLEET_READ_MS, observeFleet } from "./kernel/fleetFeed";
 import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
@@ -143,10 +145,10 @@ const ANSWER_FILES: AnswerFiles = {
       openPanel("docs");
       useUiStore.setState({ answerDocument: { folder, path: file.path } });
     }) : window.akra.openAnswerFile(folder, file.path, file.line);
-    opened.catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${file.path})`));
+    opened.catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path: file.path })));
   },
   edit: (folder, path) => void window.akra.openAnswerFile(folder, path, null)
-    .catch((error: unknown) => toast(`열지 못했습니다: ${errorText(error)} (${path})`)),
+    .catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path }))),
   readDocument: (folder, path) => window.akra.readAnswerDocument(folder, path),
   mediaUrl: (folder, path) => window.akra.answerMediaUrl(folder, path),
   find: (folder, names) => window.akra.findAnswerFiles(folder, names),
@@ -197,7 +199,7 @@ const hasAnswer = (transcript: Transcript | null): boolean => transcript?.turns.
 async function openClaudeTerminal(session: DesktopSession | undefined): Promise<boolean> {
   const { openThreadId } = remoteHostStore(CLAUDE_HOST).getState();
   if (!openThreadId) return false;
-  if (claudeStarting.has(openThreadId)) throw new Error("이 대화의 터미널을 여는 중입니다.");
+  if (claudeStarting.has(openThreadId)) throw new Error(t("app.terminalOpening"));
   claudeStarting.add(openThreadId);
   let started = false;
   try { return started = await startClaude(session, openThreadId); }
@@ -210,11 +212,11 @@ async function startClaude(session: DesktopSession | undefined, threadId: string
   // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
   const thread: (Thread & { akraOpenPid?: number | null; akraRecorded?: boolean }) | undefined = await session?.readThread(threadId);
   if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return false;
-  if (thread?.status?.type === "active") throw new Error("방금 턴이 시작되었습니다. 끝난 뒤에 이어 가세요.");
-  if (thread?.akraOpenPid) throw new Error(`이 대화는 이미 다른 Claude Code (pid ${thread.akraOpenPid}) 에 열려 있습니다. 그 터미널에서 이어 가세요.`);
+  if (thread?.status?.type === "active") throw new Error(t("app.claudeTurnStarted"));
+  if (thread?.akraOpenPid) throw new Error(t("app.claudeOpenElsewhere", { pid: thread.akraOpenPid }));
   const id = thread?.sessionId;
   // 이 글은 셸에서 실행된다.
-  if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error("이 대화의 Claude 세션을 찾지 못했습니다.");
+  if (!id || !/^[\da-f-]{36}$/i.test(id)) throw new Error(t("app.claudeNoSession"));
   // 기록이 없으면 이 대화의 id 로 시작한다. 그래서 터미널에서 한 말이 새 대화가 아니라 이 대화에 온다.
   openTerminal(cwd, `claude ${thread?.akraRecorded ?? hasAnswer(opened.transcript) ? "--resume" : "--session-id"} ${id}`, threadId);
   return true;
@@ -226,17 +228,17 @@ function ClaudeTerminalButton({ session }: { session(): DesktopSession | undefin
   const answered = useConversationStore((state) => hasAnswer(state.transcript));
   const [asking, setAsking] = useState(false);
   return <button type="button" className="chip-button" disabled={!threadId || working || asking} data-testid="claude-terminal"
-    title={working ? "지금 턴이 끝난 뒤에 이어 갈 수 있습니다" : "앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 Claude Code 설정을 따릅니다"}
+    title={working ? t("app.claudeAfterTurn") : t("app.claudeTerminalHint")}
     onClick={() => { setAsking(true); void openClaudeTerminal(session()).then(() => setTimeout(() => setAsking(false), CLAUDE_START_MS),
-      (error: unknown) => { toast(errorText(error)); setAsking(false); }); }}><Icon name="terminal" size={12} />{answered ? "터미널에서 이어 가기" : "터미널에서 시작"}</button>;
+      (error: unknown) => { toast(errorText(error)); setAsking(false); }); }}><Icon name="terminal" size={12} />{answered ? t("app.claudeContinue") : t("app.claudeStart")}</button>;
 }
 
 const TERMINAL_NOTE: Record<TerminalState, string> = {
-  running: "터미널의 Claude Code 가 이 대화에서 일하고 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
-  approval: "터미널의 Claude Code 가 승인을 기다립니다. 그 터미널에서 답하세요.",
-  question: "터미널의 Claude Code 가 답을 기다립니다. 그 터미널에서 답하세요.",
-  shell: "이 대화의 터미널에서 백그라운드 명령이 돌고 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요. 그 명령도 끝납니다.",
-  open: "이 대화는 터미널의 Claude Code 에 열려 있습니다. 여기서 보내려면 먼저 그 터미널을 끝내세요.",
+  running: t("app.claudeBusy"),
+  approval: t("app.claudeApproval"),
+  question: t("app.claudeQuestion"),
+  shell: t("app.claudeShell"),
+  open: t("app.claudeOpen"),
 };
 
 /** 터미널이 대화를 쥐고 있어서 여기서는 보낼 수 없다. 쓰던 글은 그 터미널로 넘긴다. */
@@ -244,29 +246,29 @@ function ClaudeTerminalNote({ terminal, threadId, draftKey, session }: { termina
   const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
   const hand = async () => {
     // 화면의 상태는 5초까지 늦다. 그사이에 물음이 떴을 수 있다.
-    if (!takesWords(await session()?.readLoaded(), threadId)) return toast("터미널의 Claude Code 가 지금 글을 받지 않습니다. 그 터미널의 물음이나 메뉴를 먼저 끝내세요.");
+    if (!takesWords(await session()?.readLoaded(), threadId)) return toast(t("app.claudeNotTaking"));
     if (useUiStore.getState().drafts[draftKey] !== draft) return;
-    const images = hasImages(draftKey) ? " 이미지는 넘기지 않았습니다." : "";
+    const handed = (text: string) => (hasImages(draftKey) ? `${text} ${t("app.imagesNotHanded")}` : text);
     // 터미널이 받았는지는 답이 없다. ↑ 로 되찾을 수 있게 한다.
     const forget = () => { rememberPrompt(draft); setDraft(draftKey, ""); };
     if (conversationTerminals.get(threadId)?.take(draft)) {
       forget();
-      toast(`쓰던 글을 터미널에 넣었습니다. 그 터미널에서 Enter 로 보내세요.${images}`);
-    } else copyText(draft, `쓰던 글을 복사했습니다. 그 터미널에 붙여 넣으세요.${images}`, () => {
+      toast(handed(t("app.draftHanded")));
+    } else copyText(draft, handed(t("app.draftToPaste")), () => {
       if (useUiStore.getState().drafts[draftKey] === draft) forget();
-      else toast("복사한 뒤에 바뀐 초안이라 지우지 않았습니다.");
-    }, "여기서 지우기");
+      else toast(t("app.draftChanged"));
+    }, t("session.clearHere"));
   };
   return <p className="muted" role="status" data-testid="claude-terminal-note">{TERMINAL_NOTE[terminal]}
     {" "}<span className="note-actions">
-      {conversationTerminals.has(threadId) && <button type="button" className="button" onClick={() => conversationTerminals.get(threadId)?.show()} data-testid="claude-terminal-show">터미널 보기</button>}
-      {terminal !== "approval" && terminal !== "question" && draft.trim() && <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">쓰던 글을 터미널로</button>}
+      {conversationTerminals.has(threadId) && <button type="button" className="button" onClick={() => conversationTerminals.get(threadId)?.show()} data-testid="claude-terminal-show">{t("app.showTerminal")}</button>}
+      {terminal !== "approval" && terminal !== "question" && draft.trim() && <button type="button" className="button" onClick={() => void hand().catch((error: unknown) => toast(errorText(error)))} data-testid="claude-terminal-hand">{t("app.handDraft")}</button>}
     </span>
   </p>;
 }
 
 const TERMINAL_WAIT: Record<TerminalWait, string> = {
-  approval: "터미널에서 승인을 기다립니다.", question: "터미널에서 답을 기다립니다.", finished: "터미널의 턴이 끝났습니다.",
+  approval: t("app.terminalWaitsApproval"), question: t("app.terminalWaitsAnswer"), finished: t("app.terminalTurnEnded"),
 };
 
 function WritableRemoteBanner({ host, session }: { host: string; session(): DesktopSession | undefined }) {
@@ -275,11 +277,11 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
   if (host === CLAUDE_HOST) return (
     <div className="banner claude-banner" data-testid="remote-banner" data-remote-writes="limited">
       <strong>Claude Code</strong>
-      <PopButton testId="claude-policy" title="Claude Code 의 권한" label={<><Icon name="eye" size={12} />{ON_WINDOWS ? "sandbox 필요" : "작업 폴더 쓰기"}<Icon name="chevronDown" size={11} /></>}>
+      <PopButton testId="claude-policy" title={t("app.claudePolicy")} label={<><Icon name="eye" size={12} />{ON_WINDOWS ? t("app.needsSandbox") : t("app.writesFolder")}<Icon name="chevronDown" size={11} /></>}>
         {() => <>
-          <p>파일은 묻지 않고 고칩니다. 명령은 이 폴더만 쓸 수 있고 네트워크가 없는 sandbox 에서 실행합니다. sandbox 밖에서 실행하기 전에는 묻습니다.</p>
-          <p>터미널에서 이어 가면 이 규칙이 아니라 터미널의 Claude Code 설정을 따릅니다. Akra 의 승인 카드도 나오지 않습니다.</p>
-          {ON_WINDOWS && <p>Windows 의 Claude Code 가 sandbox 를 켜지 못하면 보낸 글은 실행되지 않습니다. 그때는 터미널에서 이어 가세요.</p>}
+          <p>{t("app.claudePolicyFiles")}</p>
+          <p>{t("app.claudePolicyTerminal")}</p>
+          {ON_WINDOWS && <p>{t("app.claudePolicyWindows")}</p>}
         </>}
       </PopButton>
       {cwd && <code title={cwd} data-testid="remote-source">{cwd}</code>}
@@ -290,7 +292,7 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
     <div className="banner poc-banner" data-testid="remote-banner" data-remote-writes="limited">
       <div data-testid="remote-source">
         <strong><Icon name="message" />{host}</strong>
-        <span><Icon name="alert" size={14} />도구는 Akra 승인과 sandbox 없이 실행됩니다. ChatGPT 카드의 일회 허용·거부는 Akra 자체의 권한 승인이 아닙니다.</span>
+        <span><Icon name="alert" size={14} />{t("app.pocNoApproval")}</span>
       </div>
       <ExecutionNote />
     </div>
@@ -298,8 +300,7 @@ function WritableRemoteBanner({ host, session }: { host: string; session(): Desk
   return (
     <div className="banner warning" data-testid="remote-banner" data-remote-writes="limited">
       <span data-testid="remote-source">
-        원격 호스트 <strong>{host}</strong> · 새 대화, 보내기, 중단만 합니다. 이 대화의 도구는 Akra 의 승인과
-        sandbox 없이 실행됩니다. 승인 요청에는 답하지 않습니다.
+        <T k="app.remoteLimited" values={{ host: <strong>{host}</strong> }} />
       </span>
       <ExecutionNote />
     </div>
@@ -318,10 +319,10 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
   const live = () => {
     const state = remoteHostStore(host).getState();
     if (!useUiStore.getState().remoteWriteHosts.includes(host) || state.openThreadId !== threadId || state.connection?.endpoint !== endpoint) {
-      throw new Error("원격 대화 또는 쓰기 권한이 변경되었습니다.");
+      throw new Error(t("app.remoteChanged"));
     }
     const current = session();
-    if (!current) throw new Error(`원격 호스트 ${host} 에 연결되어 있지 않습니다.`);
+    if (!current) throw new Error(t("app.remoteNotConnected", { host }));
     return current;
   };
   const actions: ComposerActions = {
@@ -359,9 +360,9 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
   const editing = useGoalFeed(s => !!threadId && s.editing === threadId);
   const active = session();
   const ready = useConversationStore(s => s.connection?.phase === "connected" && s.transcript?.threadId === threadId);
-  const switcher = host === CHATGPT_POC_HOST && threadId && ready && <div className="goal-mode" role="group" aria-label="입력 방식">
-    <button type="button" aria-pressed={!editing} onClick={() => useGoalFeed.setState({ editing: null })}>대화</button>
-    <button type="button" aria-pressed={editing} onClick={() => useGoalFeed.setState({ editing: threadId })}>목표</button>
+  const switcher = host === CHATGPT_POC_HOST && threadId && ready && <div className="goal-mode" role="group" aria-label={t("app.inputMode")}>
+    <button type="button" aria-pressed={!editing} onClick={() => useGoalFeed.setState({ editing: null })}>{t("common.conversation")}</button>
+    <button type="button" aria-pressed={editing} onClick={() => useGoalFeed.setState({ editing: threadId })}>{t("common.goal")}</button>
   </div>;
   return <Composer key={draftKey} remoteDraftKey={draftKey} actions={actions} above={approvals} mode={switcher}
     editor={switcher && editing && active && threadId && <GoalEditor session={active} threadId={threadId}
@@ -369,20 +370,22 @@ function RemoteComposer({ host, session, openThread, newGoal, reuseInput, search
 }
 
 /** 대화 분기 단추의 설명이다 (#2625). 대화 분기는 Git worktree 복제가 아니다. */
-const FORK_HINT = "대화 맥락만 새 대화로 복제합니다. Git 작업 파일과 브랜치는 나뉘지 않고 같은 작업 폴더를 씁니다. 원본 대화는 바뀌지 않습니다.";
-const FORK_RETRY_WARNING = "지난 분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 그래도 다시 분기합니까? 같은 대화가 하나 더 생길 수 있습니다.";
+const FORK_HINT = t("app.forkHint");
+const FORK_RETRY_WARNING = t("app.forkRetryWarning");
 
 function reuseImages(key: string, urls: readonly string[] = []): boolean {
   const attached = reattachImages(key, urls);
-  if (!attached) toast(`이미지는 ${MAX_IMAGES}개까지 붙일 수 있습니다. 입력창의 이미지를 뺀 뒤 다시 누르세요.`);
-  else if (urls.length > MAX_IMAGES) toast(`이미지는 앞의 ${MAX_IMAGES}개만 붙였습니다.`);
+  if (!attached) toast(t("app.tooManyImages", { count: MAX_IMAGES }));
+  else if (urls.length > MAX_IMAGES) toast(t("app.firstImages", { count: MAX_IMAGES }));
   return attached;
 }
 
 function forkOutcomeText(outcome: ForkThreadOutcome, from?: ForkFrom): string {
-  if (outcome.kind === "opened" && from) return `${from.draft ? "질문 앞까지의 대화로 분기하고, 질문을 입력창에 넣었습니다." : "고른 턴까지의 대화로 분기했습니다."} 그 뒤에 고친 파일은 되돌리지 않습니다.`;
-  if (outcome.kind === "opened") return "새 대화로 분기했습니다. 같은 작업 폴더를 쓰므로 두 대화가 동시에 파일을 고치지 않게 하세요.";
-  if (outcome.kind === "created") return "새 대화로 분기했습니다. 다른 화면으로 이동해서 사이드바에만 넣었습니다.";
+  if (outcome.kind === "opened" && from) return from.draft
+    ? t("app.forkedBeforeQuestion")
+    : t("app.forkedAtTurn");
+  if (outcome.kind === "opened") return t("app.forkedOpened");
+  if (outcome.kind === "created") return t("app.forkedCreated");
   return outcome.reason;
 }
 
@@ -396,9 +399,9 @@ function ThreadForkButton({ onFork, testId }: { onFork(): Promise<void>; testId:
     void onFork().catch((error: unknown) => toast(errorText(error))).finally(() => setForking(false));
   };
   return (
-    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={`채팅 브랜치. ${FORK_HINT}`} data-testid={testId}>
+    <button type="button" className="chip-button" onClick={fork} disabled={forking || !connected || !loaded} title={FORK_HINT} aria-label={t("app.forkLabel", { hint: FORK_HINT })} data-testid={testId}>
       <Icon name="branch" size={12} />
-      {forking ? "분기하는 중…" : <span className="bar-label">채팅 브랜치</span>}
+      {forking ? t("app.forking") : <span className="bar-label">{t("app.fork")}</span>}
     </button>
   );
 }
@@ -410,9 +413,9 @@ function ForkedFromBanner({ onOpenThread }: { onOpenThread(threadId: string): vo
   if (!sourceId) return null;
   return (
     <div className="banner" data-testid="forked-from-banner">
-      <span>분기한 대화입니다. Git worktree 를 따로 만들지 않았습니다: 원본과 같은 작업 폴더를 쓰므로 두 대화가 동시에 파일을 고치면 충돌할 수 있습니다.</span>
+      <span>{t("app.forkedNote")}</span>
       {sourceListed && (
-        <button type="button" className="chip-button" onClick={() => onOpenThread(sourceId)} data-testid="forked-from-open">원본 열기</button>
+        <button type="button" className="chip-button" onClick={() => onOpenThread(sourceId)} data-testid="forked-from-open">{t("app.openOriginal")}</button>
       )}
     </div>
   );
@@ -455,13 +458,13 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const style = zoom === 1 ? undefined : ({ zoom, "--zoom": zoom } as React.CSSProperties);
   return (
     <header className={sidebarShown ? "top-bar" : "top-bar no-sidebar"} style={style} data-zoom-scope="topbar" data-testid="gateway-info">
-      <button type="button" className="icon-button" title={`사이드바 (${MOD_KEY}B)`} onClick={toggleSidebar} aria-expanded={sidebarShown} data-testid="sidebar-toggle">
+      <button type="button" className="icon-button" title={t("app.sidebarKey", { key: MOD_KEY })} onClick={toggleSidebar} aria-expanded={sidebarShown} data-testid="sidebar-toggle">
         <Icon name="sidebar" />
       </button>
-      <button type="button" className="icon-button" title={`뒤로 (${MOD_KEY}[)`} onClick={() => onNavigate(-1)} disabled={!canGoBack} data-testid="nav-back">
+      <button type="button" className="icon-button" title={t("app.backKey", { key: MOD_KEY })} onClick={() => onNavigate(-1)} disabled={!canGoBack} data-testid="nav-back">
         <Icon name="chevronLeft" />
       </button>
-      <button type="button" className="icon-button" title={`앞으로 (${MOD_KEY}])`} onClick={() => onNavigate(1)} disabled={!canGoForward} data-testid="nav-forward">
+      <button type="button" className="icon-button" title={t("app.forwardKey", { key: MOD_KEY })} onClick={() => onNavigate(1)} disabled={!canGoForward} data-testid="nav-forward">
         <Icon name="chevronRight" />
       </button>
       {inThread && title && cwd && (
@@ -472,7 +475,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
           <Icon name="chevronRight" size={12} />
           <strong title={title}>{title}</strong>
           {counts?.branch && (
-            <span className="chip" title={`작업 폴더의 현재 브랜치: ${counts.branch}`}>
+            <span className="chip" title={t("app.folderBranch", { branch: counts.branch })}>
               <Icon name="branch" size={12} />
               <span className="top-branch">{branchLabel(counts.branch)}</span>
             </span>
@@ -491,26 +494,26 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
       {tools.filter(visible).map((item) => {
         if (item.id === "review" && paused) return <button key={item.id} type="button"
           className="chip-button" data-testid={item.testId} aria-pressed={false}
-          onClick={() => togglePanel("review")}><Icon name="diff" size={14} />검토 계속</button>;
+          onClick={() => togglePanel("review")}><Icon name="diff" size={14} />{t("app.resumeReview")}</button>;
         const selected = panel === item.id;
         if (item.id === "review" && showsFolder && (nextDelivery || counts && counts.added + counts.removed > 0)) {
           return (
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"}
-              title={[tree.cwd !== tree.own && tree.cwd, nextDelivery ? `다음: ${nextDelivery.label}` : item.label].filter(Boolean).join(" · ")} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
+              title={[tree.cwd !== tree.own && tree.cwd, nextDelivery ? t("app.next", { step: nextDelivery.label }) : item.label].filter(Boolean).join(" · ")} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
               <Icon name="diff" size={13} />
               {tree.cwd && tree.cwd !== tree.own && <span className="chip-folder">{folderName(tree.cwd)}</span>}
               {counts && counts.added + counts.removed > 0 && <span className="counts">
                 <span className="count-add">+{counts.added}</span> <span className="count-del">−{counts.removed}</span>
               </span>}
-              {nextDelivery && <span>다음: {nextDelivery.label}</span>}
+              {nextDelivery && <span>{t("app.next", { step: nextDelivery.label })}</span>}
             </button>
           );
         }
         if (item.id === "docs" && documentCount) {
           return (
             <button key={item.id} type="button" className={selected ? "chip-button selected" : "chip-button"} title={item.label} onClick={() => togglePanel(item.id)} aria-pressed={selected} data-testid={item.testId}>
-              문서 {documentCount}
-              {changedDocumentCount ? ` · 바뀜 ${changedDocumentCount}` : ""}
+              {t("app.documents", { count: documentCount })}
+              {changedDocumentCount ? ` · ${t("app.documentsChanged", { count: changedDocumentCount })}` : ""}
             </button>
           );
         }
@@ -534,10 +537,10 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
           </button>
         );
       })}
-      <ToolMenu tools={tools} name="도구" testId="tools-more" className="chip-button" label={<><Icon name="grid" size={14} />도구</>} top={{ visible, pinned }} />
+      <ToolMenu tools={tools} name={t("common.tools")} testId="tools-more" className="chip-button" label={<><Icon name="grid" size={14} />{t("common.tools")}</>} top={{ visible, pinned }} />
       </Slot>
-      <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={`터미널 (${MOD_KEY}J)`} aria-label="터미널" onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
-        <Icon name="terminal" size={14} /><span className="bar-label">터미널</span>
+      <button type="button" className={terminalOpen ? "chip-button selected" : "chip-button"} title={t("app.terminalKey", { key: MOD_KEY })} aria-label={t("common.terminal")} onClick={toggleTerminal} aria-pressed={terminalOpen} data-testid="terminal-toggle">
+        <Icon name="terminal" size={14} /><span className="bar-label">{t("common.terminal")}</span>
       </button>
     </header>
   );
@@ -565,7 +568,7 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
     const copied = written();
     void openInCodexApp(threadId, copied, hasImages(threadId), () => {
       if (written() === copied) clearHandedDraft(key);
-      else toast("복사한 뒤에 바뀐 초안이라 지우지 않았습니다.");
+      else toast(t("app.draftChanged"));
     });
   };
   const reconnect = () => {
@@ -573,16 +576,17 @@ function WriterElsewhereCard({ onReconnect, onFork }: { onReconnect(): Promise<v
     void onReconnect().catch(() => setRefused(true)).finally(() => setReconnecting(false));
   };
   return (
-    <div className="composer composer-locked" role="group" aria-label="다른 앱에서 열려 있습니다" data-testid="writer-elsewhere-card">
+    <div className="composer composer-locked" role="group" aria-label={t("app.openElsewhere")} data-testid="writer-elsewhere-card">
       <Icon name="lock" size={18} />
       <div className="composer-locked-text">
-        <strong role="status">{refused ? "아직 다른 앱에서 열려 있습니다" : "다른 앱에서 열려 있습니다"}</strong>
-        <span className="muted">{codexApp && "Codex 앱에서 같은 대화를 이어 쓸 수 있습니다. 써 둔 글은 복사해 둡니다. "}채팅 브랜치는 끝난 턴까지 복사하고, 써 둔 글을 옮기고, 같은 작업 폴더를 씁니다. 여기서 그대로 쓰려면 그 앱을 닫으세요. Codex 앱은 답이 끝나도 잠금을 놓지 않습니다.</span>
+        <strong role="status">{refused ? t("app.stillOpenElsewhere") : t("app.openElsewhere")}</strong>
+        <span className="muted">{[codexApp && t("app.codexAppDetail"),
+          t("app.openElsewhereDetail")].filter(Boolean).join(" ")}</span>
         <div className="composer-locked-actions">
-          {codexApp && <button type="button" className="chip-button selected" onClick={openThere} data-testid="writer-elsewhere-codex-app">Codex 앱에서 열기</button>}
+          {codexApp && <button type="button" className="chip-button selected" onClick={openThere} data-testid="writer-elsewhere-codex-app">{t("app.openInCodexApp")}</button>}
           <ThreadForkButton onFork={onFork} testId="writer-elsewhere-fork" />
           <button type="button" className="chip-button" onClick={reconnect} disabled={reconnecting} data-testid="writer-elsewhere-reconnect">
-            {reconnecting ? "연결하는 중…" : "다시 시도"}
+            {reconnecting ? t("app.connecting") : t("common.retry")}
           </button>
         </div>
       </div>
@@ -604,7 +608,8 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
   const layout = useUiStore(s => s.reviewLayout);
   const paused = review && layout === "conversation";
   const extension = panelForExtension(panel);
-  const maximizeLabel = extension?.label ?? (panel === "delegation" ? "위임 패널" : panel === "graph" ? "커밋 그래프" : "이슈 패널");
+  const name = extension?.label ?? (panel === "delegation" ? t("app.panelDelegation") : panel === "graph" ? t("app.panelGraph") : t("app.panelIssues"));
+  const maximizeLabel = maximized ? t("app.restorePanel", { panel: name }) : t("app.maximizePanel", { panel: name });
   const zoom = useZoomFactor(panelZoomScope(panel));
   const agentOpened = useAgentUi((state) => state.openedPanel === panel);
   const dotShown = useDotJobs((state) => state.status !== null);
@@ -618,25 +623,25 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
         {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
-        }}>대화로 돌아가기</button>}
+        }}>{t("app.backToConversation")}</button>}
         {review && allowReviewSplit && <button type="button" className="button review-split"
           onClick={() => chooseReviewBeside(layout !== "split")}>
-          {layout === "split" ? "넓게 보기" : "나란히 보기"}
+          {layout === "split" ? t("app.wideView") : t("app.besideView")}
         </button>}
         </Slot>
-        {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">AI 가 열었음</span>}
+        {agentOpened && <span className="agent-ui-opened" data-testid="agent-ui-opened">{t("app.openedByAi")}</span>}
         {(extension || panel === "issues" || panel === "delegation" || panel === "graph") && (
-          <button type="button" className="icon-button" title={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-label={`${maximizeLabel} ${maximized ? "복원" : "최대화"}`} aria-expanded={maximized} onClick={() => useUiStore.setState({ panelMaximized: !maximized })} data-testid={`${panel}-${maximized ? "restore" : "maximize"}`}>
+          <button type="button" className="icon-button" title={maximizeLabel} aria-label={maximizeLabel} aria-expanded={maximized} onClick={() => useUiStore.setState({ panelMaximized: !maximized })} data-testid={`${panel}-${maximized ? "restore" : "maximize"}`}>
             <Icon name={maximized ? "panel" : "popOut"} />
           </button>
         )}
-        <button type="button" className="icon-button" title="패널 닫기" onClick={() => useUiStore.setState({ panel: null, panelMaximized: false })}>
+        <button type="button" className="icon-button" title={t("app.closePanel")} onClick={() => useUiStore.setState({ panel: null, panelMaximized: false })}>
           <Icon name="close" />
         </button>
       </header>
       {/* 탭 머리줄은 그대로 두고 탭의 내용만 확대한다. 탭마다 값이 따로 있다. */}
       <div className="panel-body" style={zoomStyle(zoom)} data-zoom-scope={panelZoomScope(panel)}>
-        <AreaBoundary resetKey={panel} area="이 패널">{children}</AreaBoundary>
+        <AreaBoundary resetKey={panel} area={t("app.areaPanel")}>{children}</AreaBoundary>
       </div>
     </aside>
   );
@@ -693,7 +698,7 @@ export function App() {
   // 앱 메뉴의 "설정…" (⌘,) 은 main 이 받아서 이 창에 알린다.
   useEffect(() => window.akra.settings.onOpen(() => openSettings()), []);
   useEffect(() => useAccountLimits.subscribe((now, before) => {
-    if (limitReopened(now, before)) toast("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.");
+    if (limitReopened(now, before)) toast(t("app.limitReset"));
   }), []);
   // 실행 중인 턴이 있는지 main 에 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다 (plan 26 W5).
   // 접속이 끊기면 턴의 상태를 알 수 없다. 그때는 일하는 중으로 치지 않는다: 잠자기 방지가 켜진 채로 남지 않는다.
@@ -766,15 +771,15 @@ export function App() {
         const key = remoteComposerKey(endpoint, host, threadId);
         if (text) setDraft(key, appendText(useUiStore.getState().drafts[key] ?? "", text));
         // 한도를 넘어도 버리지 않는다. 사람이 빼고 보낸다.
-        changeImages(key, (current) => [...current, ...images.map((url) => ({ id: crypto.randomUUID(), name: "예약한 이미지", url }))]);
+        changeImages(key, (current) => [...current, ...images.map((url) => ({ id: crypto.randomUUID(), name: t("app.queuedImage"), url }))]);
       }
-      if (queued.length > 0) toast(`보내지 않은 예약 ${queued.length}건을 그 대화의 입력창에 돌려놓았습니다.`);
+      if (queued.length > 0) toast(t("app.queueReturned", { count: queued.length }));
     };
     const close = (host: string, session: DesktopSession) => {
       returnQueued(host, session);
       const state = remoteHostStore(host).getState();
       if (state.openThreadId && session.isTurnSubmissionPending(state.openThreadId)) {
-        toast("원격 호스트 " + host + "의 전송 결과가 미확정입니다. 다시 연결한 뒤 기록을 확인하세요.");
+        toast(t("app.remoteSendUnknown", { host }));
       }
       session.updateLimitedWrites(false);
       session.stop();
@@ -884,7 +889,7 @@ export function App() {
   const dotGatewayRequest = useMemo<GatewayRequest>(
     () => (method, params) => {
       const current = dotDockHost ? remoteSessions.current.get(dotDockHost) : undefined;
-      return current ? current.requestGatewayService(method, params) : Promise.reject(new Error("원격 호스트에 연결되어 있지 않습니다."));
+      return current ? current.requestGatewayService(method, params) : Promise.reject(new Error(t("app.remoteDisconnected")));
     },
     [dotDockHost],
   );
@@ -903,7 +908,7 @@ export function App() {
   const readSessionId = useCallback(async (host: string, threadId: string) => {
     const thread = await remoteSessions.current.get(host)?.readThread(threadId);
     if (!thread) throw new Error(GATEWAY_OFFLINE);
-    if (!thread.preview) throw new Error("아직 보낸 글이 없어 Claude 세션이 없습니다.");
+    if (!thread.preview) throw new Error(t("app.claudeNoMessage"));
     return thread.sessionId;
   }, []);
   const reloadRemoteThreads = useCallback(async (host: string) => { await remoteSessions.current.get(host)?.reloadThreads(); }, []);
@@ -967,14 +972,14 @@ export function App() {
     const current = remoteHostStore(host).getState();
     if (!chatSession || !chatStart || current.connection?.phase !== "connected"
         || remoteSessions.current.get(host) !== chatSession || !useUiStore.getState().remoteWriteHosts.includes(host)) {
-      throw new Error("ChatGPT 연결과 쓰기 권한을 확인하세요.");
+      throw new Error(t("app.chatgptCheck"));
     }
     const endpoint = current.connection.endpoint;
     const threadId = await chatSession.startThread(null, undefined, device);
     const state = remoteHostStore(host).getState();
     if (remoteSessions.current.get(host) !== chatSession || state.connection?.endpoint !== endpoint
         || state.openThreadId !== threadId || !useUiStore.getState().remoteWriteHosts.includes(host)) {
-      throw new Error("연결이 바뀌었습니다. 대화 목록을 확인하세요.");
+      throw new Error(t("app.connectionChanged"));
     }
     const key = goalDraftKey(remoteComposerKey(endpoint, host, threadId));
     if (draft && !useUiStore.getState().drafts[key]) setDraft(key, draft);
@@ -1001,7 +1006,7 @@ export function App() {
       // 새 스레드 화면에서 쓰던 글은 그 화면에서 시작한 대화로 간다.
       if (folder) moveDraft(HOME_DRAFT, remoteComposerKey(remoteHostStore(host).getState().connection?.endpoint ?? "", host, threadId));
     } catch (error) {
-      toast(`새 대화를 만들지 못했습니다: ${errorText(error)}`);
+      toast(t("app.newFailed", { reason: errorText(error) }));
     }
   }, []);
   // tool host 는 ChatGPT PoC host 만 고른다 (plan 38). 다른 host 는 `toolHost/list` 를 모른다.
@@ -1111,7 +1116,7 @@ export function App() {
   const answerFleetApproval: FleetApprovalDecision = (approval, decision) => {
     // 요청을 보인 세션만 받는다. 다른 세션은 그 요청을 모른다.
     if (useUiStore.getState().view === "fleet" && [session.current, remoteSessions.current.get(CLAUDE_HOST)].some((each) => each?.answerDashboardApproval(approval, decision))) return;
-    toast("승인 요청이 바뀌었습니다.");
+    toast(t("app.approvalChanged"));
   };
 
   const readFleetFailure: ReadAttentionFailure = async item => {
@@ -1139,11 +1144,11 @@ export function App() {
       if (!isCurrent()) return false;
       if (added) return true;
       const key = targetKey({ hostId: connection.endpoint, worktree: details.cwd, threadId });
-      const text = [`실패한 턴 ${turnId}`, details.error, details.answer].filter(Boolean).join("\n\n");
+      const text = [t("app.failedTurn", { id: turnId }), details.error, details.answer].filter(Boolean).join("\n\n");
       migrateThreadDraft(threadId, key);
       setDraft(key, appendDraftQuote(useUiStore.getState().drafts[key] ?? "", text));
       added = true;
-      toast("스레드 초안에 실패 기록을 추가했습니다.");
+      toast(t("app.failureAdded"));
       return true;
     } };
   };
@@ -1190,10 +1195,10 @@ export function App() {
     const stuckDraft = !from && (lockedElsewhere || writerElsewhere) ? threadDraftKey(sourceThreadId) : null;
     const approvedSnapshot = current.forkOutcomeSnapshot(sourceThreadId);
     if (approvedSnapshot === null) {
-      toast("분기 결과 기록을 읽을 수 없어 요청을 보내지 않았습니다.");
+      toast(t("app.forkRecordUnreadable"));
       return;
     }
-    if (approvedSnapshot !== "[]" && !await askConfirm(FORK_RETRY_WARNING, "다시 분기")) return;
+    if (approvedSnapshot !== "[]" && !await askConfirm(FORK_RETRY_WARNING, t("app.forkAgain"))) return;
     const revision = useUiStore.getState().navigationRevision;
     if (stuckDraft) await imagesRead(sourceThreadId);
     const outcome = await current.forkThread(sourceThreadId, (threadId) => {
@@ -1306,8 +1311,8 @@ export function App() {
       (cwd, fresh) => window.akra.gitBranchSummary(cwd, fresh),
       ({ cwd, root, pr: { number, openComments }, passed, place: { entry, reviewFolder } }) => void turnInWorktree(cwd, [{ path: root }]).then((running) => {
         if (running) return;
-        const text = (passed ? `PR #${number}의 CI가 모두 통과했습니다.` : `PR #${number}의 CI가 실패했습니다.`)
-          + (openComments ? ` 해결할 의견이 ${openComments}개 있습니다.` : "");
+        const checks = passed ? t("app.ciPassed", { number }) : t("app.ciFailed", { number });
+        const text = openComments ? `${checks} ${t("app.openComments", { count: openComments })}` : checks;
         const open = () => {
           if (entry.view === "thread") openThread(entry.threadId);
           else if (entry.view === "remote") openRemoteThread(entry.host, entry.threadId);
@@ -1315,7 +1320,7 @@ export function App() {
           openReview(reviewFolder);
         };
         // 그 폴더의 변경 패널을 보고 있으면 화면이 바뀐다.
-        if (useUiStore.getState().panel !== "review" || shownTree.current !== cwd) toast(text, open, "보기");
+        if (useUiStore.getState().panel !== "review" || shownTree.current !== cwd) toast(text, open, t("common.show"));
         notifyOs("Akra", text, open, `akra:checks:${cwd}:${number}`);
       }));
     checks.current = watch;
@@ -1363,7 +1368,7 @@ export function App() {
 
   // 스킬 패널이 쓰는 두 함수이다 (#2383). 패널이 다시 읽지 않도록 한 번만 만든다.
   const listCodexSkills = useCallback(
-    (cwd: string | null, forceReload: boolean) => session.current?.listSkills(cwd, forceReload) ?? Promise.reject(new Error("세션이 아직 시작되지 않았습니다.")),
+    (cwd: string | null, forceReload: boolean) => session.current?.listSkills(cwd, forceReload) ?? Promise.reject(new Error(t("app.sessionNotStarted"))),
     [],
   );
   const onSkillsChanged = useCallback((listener: () => void) => session.current?.onSkillsChanged(listener) ?? (() => undefined), []);
@@ -1373,7 +1378,7 @@ export function App() {
     () =>
       function request<T>(method: string, params: unknown): Promise<T> {
         const current = session.current;
-        return current ? current.requestGatewayService<T>(method, params) : Promise.reject(new Error("세션이 아직 시작되지 않았습니다."));
+        return current ? current.requestGatewayService<T>(method, params) : Promise.reject(new Error(t("app.sessionNotStarted")));
       },
     [],
   );
@@ -1392,7 +1397,7 @@ export function App() {
   const closeDisabledExtension = !!selectedExtension && (view === "remote" || selectedExtensions.ready && !selectedExtensions.enabledIds.includes(selectedExtension.id));
   const registeredCall = useCallback<ExtensionCall>((action, input, key) => selectedExtension
     ? selectedExtensions.invoke(selectedExtension.id, action, input, key)
-    : Promise.reject(new Error("이 화면에는 확장 명령이 없습니다.")), [selectedExtension?.id, selectedExtensions.invoke]);
+    : Promise.reject(new Error(t("app.noExtensionCommands"))), [selectedExtension?.id, selectedExtensions.invoke]);
   // 글이 끝나거나 멈추면 알린다 (plan 31 §7.8). 패널이 블로그를 보이고 있으면 화면이 바뀌므로 토스트는 띄우지 않는다.
   // OS 알림에는 글의 제목과 내용을 넣지 않는다: 잠금 화면과 알림 기록에 남는다.
   // 알림을 누를 때 다른 저장소를 보고 있으면 글이 속한 저장소로 옮긴 뒤 연다.
@@ -1402,7 +1407,7 @@ export function App() {
   shownWorkspace.current = extensionWorkspace;
   const blog = useBlogActivity(extensions, useCallback((article) => {
     const workspace = blogWorkspace.current;
-    const text = didStop(article) ? "블로그 글 만들기가 멈췄습니다." : "블로그 글이 준비됐습니다.";
+    const text = didStop(article) ? t("app.blogStopped") : t("app.blogReady");
     const shown = useUiStore.getState().panel === "akra.tech-blog" && viewingBlogArticle() === article.id;
     if (!shown) toast(text);
     notifyOs("Akra", text, () => {
@@ -1423,7 +1428,7 @@ export function App() {
       const ui = useUiStore.getState(), state = useDesktopStore.getState();
       if (!isStorageReference(reference)) return;
       if (ui.view !== "thread" || !state.openThreadId || !localExtensions.enabledIds.includes("akra.storage-analysis")) {
-        toast("같은 로컬 대화에서 저장 공간 확장을 켠 뒤 근거를 열어 주세요."); return;
+        toast(t("app.evidenceNeedsStorage")); return;
       }
       const { openThreadId } = state;
       openingPanel("akra.storage-analysis", () => { queueStorageEvidence(reference, openThreadId, ui.navigationRevision); openPanel("akra.storage-analysis"); });
@@ -1436,7 +1441,7 @@ export function App() {
     const open = (event: Event) => {
       const reference = (event as CustomEvent<AkraReference>).detail;
       if (reference.kind === "thread") openThread(reference.id);
-      else if (!openAkraReference(reference)) toast("이 위치를 열 수 없습니다.");
+      else if (!openAkraReference(reference)) toast(t("app.placeUnopenable"));
     };
     window.addEventListener(AKRA_REFERENCE_EVENT, open);
     return () => window.removeEventListener(AKRA_REFERENCE_EVENT, open);
@@ -1447,17 +1452,17 @@ export function App() {
   // 목록을 먼저 보이고, 그 뒤에 문서가 바뀌었는지 확인한다. 확인은 외부 서비스에 물어서 느릴 수 있다.
   // 확인이 실패하면 (이전 Gateway, 서비스에 닿지 않음) 목록을 그대로 둔다.
   const delegation = useMemo(() => delegationActions(
-    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
+    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error(t("app.gatewayNotStarted"))),
     window.akra.delegatedChat.open,
     window.akra.delegatedChat.onManualClosed,
   ), []);
   const dot = useMemo(() => dotActions(
-    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error("Gateway 세션이 시작되지 않았습니다.")),
+    (method, params) => session.current?.requestDelegation(method, params) ?? Promise.reject(new Error(t("app.gatewayNotStarted"))),
   ), []);
   const delegationsRevision = useDesktopStore((state) => state.kernel.delegationsRevision ?? 0);
   const readPrReview = useCallback(async (number: number) => {
     const current = session.current;
-    if (!current) throw new Error("Gateway 세션이 시작되지 않았습니다.");
+    if (!current) throw new Error(t("app.gatewayNotStarted"));
     const [{ review }, { pr_review: mode }] = await Promise.all([
       current.requestDelegation<{ review: StoredPrReview | null }>("akra/kernel/query", { query: { type: "pr_review_result", number } }),
       current.requestDelegation<{ pr_review: PrReviewMode }>("akra/kernel/query", { query: { type: "feature_bindings" } }),
@@ -1531,14 +1536,14 @@ export function App() {
         && now.transcript?.threadId === threadId && now.transcript.cwd === cwd && !isRemoteExecution(now.transcript.execution)
         && !now.pendingApprovals.some(approval => approval.threadId === threadId) && !isTurnInProgress(now.transcript);
     };
-    if (!current || !focused()) throw new Error("정리할 스레드를 다시 열어 주세요.");
+    if (!current || !focused()) throw new Error(t("app.archiveReopen"));
     const folder = openThreadFolder();
     let done = returned?.threadId === threadId ? returned : null;
     if (!done) {
       const summary = await window.akra.gitBranchSummary(cwd, true);
       const latest = mergedPullRequest(summary);
       if (!focused() || !latest || latest.url !== pr.url || latest.headOid !== pr.headOid) {
-        throw new Error("현재 브랜치의 병합 상태가 바뀌었습니다.");
+        throw new Error(t("app.mergeChanged"));
       }
       if (base && summary.ok && summary.branch && summary.headOid) {
         done = { threadId, pr, root: base.root, text: await returnToBase(window.akra, cwd, summary.branch, summary.headOid, base) };
@@ -1551,7 +1556,7 @@ export function App() {
     // 대화의 폴더가 기준 브랜치에 없으면 되돌리면서 사라졌다.
     const next = done && !(folder && await window.akra.folderExists(folder)) ? done.root : folder;
     if (useUiStore.getState().navigationRevision === nav) openNewThread(next);
-    toast(done ? `스레드를 보관했습니다. ${done.text}` : "스레드를 보관했습니다.");
+    toast([t("app.threadArchived"), done?.text].filter(Boolean).join(" "));
   };
 
   const [verificationRevision, refreshVerification] = useState(0);
@@ -1590,17 +1595,17 @@ export function App() {
       if (!update?.missing || update.scopeId !== verify.info.scopeId || update.acceptanceRevision !== verify.info.acceptanceRevision
         || update.missing.id !== verify.info.missing.id) {
         refreshVerification(value => value + 1);
-        toast("완료 기준의 검증 상태가 바뀌었습니다.");
+        toast(t("app.criterionChanged"));
         return;
       }
       const criterion = update.missing;
       const key = targetKey(target);
       migrateThreadDraft(target.threadId, key);
       setDraft(key, appendDraftQuote(useUiStore.getState().drafts[key] ?? "",
-        `작업 ${update.taskId} · 완료 기준 ${criterion.id}\n${criterion.scenario}`));
-      toast("검증 기준을 스레드 초안에 추가했습니다.");
+        t("app.criterionQuote", { task: update.taskId, criterion: criterion.id, scenario: criterion.scenario })));
+      toast(t("app.criterionAdded"));
     } catch {
-      if (current()) toast("현재 완료 기준을 다시 확인하지 못했습니다.");
+      if (current()) toast(t("app.criterionUnchecked"));
     }
   };
   const [documents, setDocuments] = useState<ThreadDocumentsState>({ phase: "idle" });
@@ -1649,7 +1654,7 @@ export function App() {
     try {
       await current.sendFirstMessage(threadId, text, images.map((image) => image.url));
     } catch (error) {
-      toast(`첫 메시지를 보내지 못했습니다: ${errorText(error)}`);
+      toast(t("app.firstSendFailed", { reason: errorText(error) }));
       // 새 스레드가 지금 열려 있고 그사이 쓴 글이나 붙인 이미지가 없을 때만 그 초안에 돌려준다. 아니면 처음 화면의 초안을 남긴다.
       const key = threadDraftKey(threadId);
       if (key === threadId || useUiStore.getState().drafts[key] || hasImages(threadId)) {
@@ -1678,13 +1683,13 @@ export function App() {
     canPredict: source => session.current?.canPredict(source.threadId, source.turnId, source) === true,
     queue: session.current?.nextTurnQueue,
     queueMessage: (text, attachment, images) => {
-      if (!session.current) throw new Error("연결된 대화에서 입력을 예약하세요.");
+      if (!session.current) throw new Error(t("session.queueNeedsConnection"));
       session.current.queueMessage(text, attachment, images);
     },
     resumeQueuedMessages: () => session.current?.resumeQueuedMessages(),
     reuseInput: reuseInDraft,
     proposeTurnContext: async scope => {
-      if (!session.current) throw new Error("열린 로컬 대화를 확인하세요.");
+      if (!session.current) throw new Error(t("session.checkOpenLocal"));
       return session.current.proposeTurnContext(scope);
     },
     sendMessage: async (text, images, beforeSend, approval) => session.current?.sendMessage(text, images, beforeSend, approval),
@@ -1707,7 +1712,7 @@ export function App() {
   const openAttentionItem = (item: AttentionItem) => {
     const kernel = useDesktopStore.getState().kernel;
     if (kernel.phase !== "attached" || !kernel.workspace || kernel.workspace !== defaultWorkspace || !kernel.kernel || !kernel.attentionItems?.some(entry => entry.id === item.id)) {
-      toast("현재 응답 필요 항목을 다시 읽어 주세요."); return;
+      toast(t("app.attentionReload")); return;
     }
     switch (item.subject.kind) {
       case "thread": openThread(item.subject.id); return;
@@ -1715,7 +1720,7 @@ export function App() {
       case "issue_decision": {
         const target = item.subject.issue ? { workspace: kernel.workspace, kernel: kernel.kernel, decisionId: item.subject.id, issue: item.subject.issue }
           : kernel.issueAttention.find(entry => entry.decisionId === item.subject.id);
-        if (!target) { toast(`결정 ${item.subject.id}의 이슈 위치를 확인하지 못했습니다.`); return; }
+        if (!target) { toast(t("app.decisionNoIssue", { id: item.subject.id })); return; }
         openingPanel("issues", () => { setIssueAttentionTarget(target); openPanel("issues"); }); return;
       }
       case "pull_request": {
@@ -1734,7 +1739,7 @@ export function App() {
   return (
     <div className="shell">
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
-      {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area="사이드바"><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} onReadSessionId={readSessionId} threadActions={threadActions} /></Slot></AreaBoundary></div>}
+      {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area={t("app.areaSidebar")}><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} onReadSessionId={readSessionId} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
         <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(shownDocuments.phase === "loaded" ? shownDocuments.documents.length : 0) + fileCount} changedDocumentCount={shownDocuments.phase === "loaded" ? changedCount(shownDocuments.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
         <SessionBanner />
@@ -1749,7 +1754,7 @@ export function App() {
               onLogin={signIn}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
                 const active = session.current;
-                if (!active) throw new Error("Gateway 연결을 확인하세요.");
+                if (!active) throw new Error(t("app.checkGateway"));
                 const inScope = () => session.current === active && isCurrent();
                 const settings = active.nextTurnSettings.snapshot(NEW_THREAD);
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
@@ -1771,7 +1776,7 @@ export function App() {
               <>
                 <ForkedFromBanner onOpenThread={openThread} />
                 {/* 대화가 그리다 실패해도 입력창과 초안은 남는다. */}
-                <AreaBoundary resetKey={openThreadId ?? ""} area="대화">
+                <AreaBoundary resetKey={openThreadId ?? ""} area={t("app.areaConversation")}>
                   <ConversationView onLoadOlder={async () => session.current?.loadOlderTurns()} onReopen={async () => session.current?.reopenThread()} onReadWhole={async () => session.current?.readWholeThread()} answerFiles={ANSWER_FILES}
                     onDraftTask={connected && kernelPhase === "attached" && attachedWorkspace === openCwd ? openTaskEditor : undefined}
                     onQuote={writerElsewhere ? undefined : quoteIntoDraft} onDraft={writerElsewhere ? undefined : reuseInDraft} onLogin={signIn} onFork={forkFrom} onReadAgent={readLastTurn} onReadImage={readImage}
@@ -1803,16 +1808,16 @@ export function App() {
                 {/* 클라우드 스레드는 읽기만 한다. 말을 거는 곳은 dot 의 대화(옆 칸)이다. */}
                 {remoteWritable ? <WritableRemoteBanner host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} /> : (
                   <div className="banner" data-testid="remote-banner">
-                    <span>클라우드 · 읽기 전용입니다. 메시지를 보내지 않습니다.</span>
+                    <span>{t("app.cloudReadOnly")}</span>
                     <ExecutionNote />
                   </div>
                 )}
                 {remoteWritable && remoteHost === CHATGPT_POC_HOST && (
-                  <AreaBoundary resetKey={remoteHost} area="목표 실행">
+                  <AreaBoundary resetKey={remoteHost} area={t("app.areaGoal")}>
                     <Slot name="goal-panel"><GoalLine /></Slot>
                   </AreaBoundary>
                 )}
-                <AreaBoundary resetKey={remoteHost} area="대화">
+                <AreaBoundary resetKey={remoteHost} area={t("app.areaConversation")}>
                   <ConversationView onLoadOlder={async () => remoteSessions.current.get(remoteHost)?.loadOlderTurns()}
                     onReopen={async () => remoteSessions.current.get(remoteHost)?.reopenThread()}
                     onReadWhole={async () => remoteSessions.current.get(remoteHost)?.readWholeThread()}
@@ -1848,8 +1853,8 @@ export function App() {
                   changes={delegationsRevision}
                   ready={connected && kernelPhase === "attached" && attachedWorkspace === delegationWorkspace}
                   message={delegationWorkspace
-                    ? kernelMessage ?? "저장소 커널에 연결하는 중…"
-                    : "위임을 읽거나 접수하려면 먼저 작업 폴더 또는 스레드를 선택하세요."}
+                    ? kernelMessage ?? t("app.kernelConnecting")
+                    : t("app.delegationNeedsFolder")}
                   retry={kernelPhase === "failed" ? () => void session.current?.refreshKernel() : undefined}
                   onQuote={canQuote ? quoteIntoDraft : undefined}
                 />
@@ -1946,7 +1951,7 @@ export function App() {
       {overlay === "shortcuts" && <ShortcutsDialog />}
       {overlay === "new-features" && <NewFeaturesDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
-        label: setup === "goal" ? "목표 시작" : "ChatGPT로 대화",
+        label: setup === "goal" ? t("common.startGoal") : t("common.chatWithChatgpt"),
         connected: chatConnected && goalsEnabled, next: () => startChat(setup),
       }} extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
         const path = await window.akra.chooseFolder();
@@ -1965,7 +1970,7 @@ export function App() {
           if (createdFromSource && source && connection?.phase === "connected" && kernel.phase === "attached"
             && kernel.workspace === taskEditor.workspace && kernel.kernel) {
             const scope = verificationLinkScope({hostId: connection.endpoint, worktree: taskEditor.workspace, threadId: source.threadId}, kernel.kernel);
-            if (!linkVerificationTask(scope, taskId)) toast("스레드에 작업 연결을 저장하지 못했습니다.");
+            if (!linkVerificationTask(scope, taskId)) toast(t("app.taskLinkFailed"));
           }
           refreshVerification(value => value + 1);
           void session.current?.refreshKernel();

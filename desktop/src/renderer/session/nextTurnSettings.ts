@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { AskForApproval } from "../../shared/protocol/generated/v2/AskForApproval";
 import type { ModelListParams } from "../../shared/protocol/generated/v2/ModelListParams";
 import type { SandboxPolicy } from "../../shared/protocol/generated/v2/SandboxPolicy";
@@ -98,23 +99,23 @@ function widerThanCurrent(draft: PolicyDraft, current: ThreadPolicy): boolean {
 function modelPage(value: unknown): { models: ModelChoice[]; cursor: string | null } {
   const page = object(value);
   if (!page || !Array.isArray(page.data) || page.data.length > 1000 || !(page.nextCursor === null || text(page.nextCursor))) {
-    throw new Error("모델 목록의 응답 형식을 확인하지 못했습니다.");
+    throw new Error(t("session.modelsFormat"));
   }
   const models: ModelChoice[] = [];
   for (const entry of page.data) {
     const model = object(entry);
     const id = text(model?.model);
-    if (!model || !id || !Array.isArray(model.supportedReasoningEfforts)) throw new Error("모델의 지원 추론 수준을 확인하지 못했습니다.");
+    if (!model || !id || !Array.isArray(model.supportedReasoningEfforts)) throw new Error(t("session.effortsUnknown"));
     if (model.hidden === true) continue;
     const efforts = model.supportedReasoningEfforts.map((entry: unknown) => {
       const effort = object(entry);
       const value = text(effort?.reasoningEffort);
-      if (!value) throw new Error("모델의 지원 추론 수준을 확인하지 못했습니다.");
+      if (!value) throw new Error(t("session.effortsUnknown"));
       return { value, description: text(effort?.description) ?? value };
     });
     const defaultEffort = text(model.defaultReasoningEffort);
     if (efforts.length && !efforts.some((effort) => effort.value === defaultEffort)) {
-      throw new Error("모델의 기본 추론 수준이 지원 목록에 없습니다.");
+      throw new Error(t("session.effortDefault"));
     }
     models.push({ isDefault: model.isDefault === true, model: id, name: text(model.displayName) ?? id, efforts, defaultEffort: efforts.length ? defaultEffort : null });
   }
@@ -168,7 +169,7 @@ export class NextTurnSettingsController {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const response = await Promise.race([
           this.list({ limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) }),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("모델 목록 응답을 기다리는 시간이 지났습니다.")), MODEL_LIST_TIMEOUT_MS); }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(t("session.modelsTimeout"))), MODEL_LIST_TIMEOUT_MS); }),
         ]).finally(() => { if (timer !== undefined) clearTimeout(timer); });
         if (generation !== this.loadGeneration || !this.connected) return;
         const next = modelPage(response);
@@ -180,13 +181,13 @@ export class NextTurnSettingsController {
           this.publish();
           return;
         }
-        if (cursors.has(cursor)) throw new Error("모델 목록의 다음 페이지가 반복되어 확인을 멈췄습니다.");
+        if (cursors.has(cursor)) throw new Error(t("session.modelsRepeat"));
         cursors.add(cursor);
       }
-      throw new Error("모델 목록이 너무 길어 전체 지원 범위를 확인하지 못했습니다.");
+      throw new Error(t("session.modelsTooLong"));
     } catch (error) {
       if (generation !== this.loadGeneration || !this.connected) return;
-      this.catalog = { phase: "failed", models: [], error: error instanceof Error ? error.message : "모델 목록을 읽지 못했습니다." };
+      this.catalog = { phase: "failed", models: [], error: error instanceof Error ? error.message : t("session.modelsFailed") };
       this.publish();
     }
   }
@@ -268,7 +269,7 @@ export class NextTurnSettingsController {
 
   setPolicy(threadId: string, field: "approvalPolicy" | "sandbox", value: string | null): void {
     const choices: readonly string[] = field === "approvalPolicy" ? APPROVAL_CHOICES : SANDBOX_CHOICES;
-    if (value !== null && !choices.includes(value)) throw new Error("지원하는 정책 값을 선택하세요.");
+    if (value !== null && !choices.includes(value)) throw new Error(t("session.choosePolicy"));
     const state = this.snapshot(threadId);
     this.set(threadId, { ...state, policyDraft: { ...state.policyDraft, [field]: value, widerConfirmed: false }, draftRevision: state.draftRevision + 1 });
   }
@@ -289,7 +290,7 @@ export class NextTurnSettingsController {
     // 모델만 상속으로 되돌린다. 따로 고른 승인·sandbox 정책은 남긴다.
     if (model === null) { this.set(threadId, { ...state, draft: { model: null, effort: null }, draftRevision: state.draftRevision + 1 }); return; }
     const choice = this.catalog.phase === "ready" && this.catalog.models.find((entry) => entry.model === model);
-    if (!choice) throw new Error("현재 지원 목록에 있는 모델을 선택하세요.");
+    if (!choice) throw new Error(t("session.chooseModel"));
     // 터미널의 수준은 사람이 고른 것이 아니고, 목록을 읽은 뒤 바뀔 수 있다. 그래서 초안에 담지 않는다.
     const effort = model === TERMINAL_SETTINGS ? null : choice.defaultEffort;
     this.set(threadId, { ...state, draft: { model, effort }, draftRevision: state.draftRevision + 1 });
@@ -300,10 +301,10 @@ export class NextTurnSettingsController {
     const model = state.draft.model ?? state.current?.model;
     const choice = this.catalog.phase === "ready" && this.catalog.models.find((entry) => entry.model === model);
     if (effort !== null && (!choice || !choice.efforts.some((entry) => entry.value === effort))) {
-      throw new Error("선택한 모델이 지원하는 추론 수준을 선택하세요.");
+      throw new Error(t("session.chooseEffort"));
     }
     if (effort === null && state.draft.model !== null && choice && choice.efforts.length) {
-      throw new Error("새 모델의 지원 추론 수준을 선택하세요.");
+      throw new Error(t("session.chooseNewEffort"));
     }
     this.set(threadId, { ...state, draft: { ...state.draft, effort }, draftRevision: state.draftRevision + 1 });
   }
@@ -328,15 +329,23 @@ export class NextTurnSettingsController {
 
   validationReason(threadId: string): string | null {
     const state = this.snapshot(threadId);
-    const [turn, base, back] = threadId === NEW_THREAD ? ["첫 턴", "기본값보다", "기본값으로"] : ["다음 턴", "현재 확인한 값보다", "지금 설정으로"];
-    if (this.needsPolicyConsent(threadId)) return `${turn}의 승인·sandbox 정책이 ${base} 넓거나, 그 값을 모릅니다. 넓은 권한 적용을 확인하거나 ${back} 되돌리세요.`;
+    const first = threadId === NEW_THREAD;
+    if (this.needsPolicyConsent(threadId)) return first
+      ? t("session.firstPolicy")
+      : t("session.nextPolicy");
     if (state.draft.model === null && state.draft.effort === null) return null;
-    if (!this.connected || this.catalog.phase !== "ready") return `모델 목록을 확인한 뒤 ${turn} 설정을 적용하세요. ${back} 되돌릴 수도 있습니다.`;
+    if (!this.connected || this.catalog.phase !== "ready") return first
+      ? t("session.firstModels")
+      : t("session.nextModels");
     const model = state.draft.model ?? state.current?.model;
     const choice = this.catalog.models.find((entry) => entry.model === model);
-    if (!choice) return `${turn}의 모델이 현재 지원 목록에 없습니다. 모델을 다시 선택하거나 ${back} 되돌리세요.`;
-    if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return `${turn}의 추론 수준이 현재 모델의 지원 목록에 없습니다. 다시 선택하세요.`;
-    if (state.draft.model !== null && state.draft.model !== TERMINAL_SETTINGS && choice.efforts.length && state.draft.effort === null) return "새 모델의 지원 추론 수준을 선택하세요.";
+    if (!choice) return first
+      ? t("session.firstModelGone")
+      : t("session.nextModelGone");
+    if (state.draft.effort !== null && !choice.efforts.some((entry) => entry.value === state.draft.effort)) return first
+      ? t("session.firstEffortGone")
+      : t("session.nextEffortGone");
+    if (state.draft.model !== null && state.draft.model !== TERMINAL_SETTINGS && choice.efforts.length && state.draft.effort === null) return t("session.chooseNewEffort");
     return null;
   }
 
