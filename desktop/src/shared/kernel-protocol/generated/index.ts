@@ -496,7 +496,7 @@ export type OperationState = ("accepted" | "running" | "done" | "rejected" | "fa
 
 export type OperationStatus = { readonly "op_id": number; readonly "records": Array<RecordedKernelEvent>; readonly "state": OperationState; };
 
-export type ParallelAgent = { readonly "agent_id": string; readonly "branch": string; readonly "duration": string; readonly "slot_id": string; readonly "state": ParallelAgentState; readonly "summary": string; readonly "task_title": string; readonly "thread_id"?: (string | null); };
+export type ParallelAgent = { readonly "agent_id": string; readonly "branch": string; readonly "duration": string; readonly "slot_id": string; readonly "state": ParallelAgentState; readonly "summary": string; readonly "task_id"?: (string | null); readonly "task_title": string; readonly "thread_id"?: (string | null); };
 
 export type ParallelAgentEngine = ("codex" | "claude");
 

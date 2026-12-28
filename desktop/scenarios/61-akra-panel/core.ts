@@ -1,4 +1,4 @@
-// plan 61 의 값 층이다 (plan 44 §5.2): 병렬 실행을 켠 저장소 하나이다. 새 core 칸은 없다.
+// plan 61 의 값 층이다 (plan 44 §5.2): 병렬 실행을 켠 저장소 하나이다. 작업자와 작업은 `task_id` 로 잇는다.
 // 이 파일은 화면 코드(`*.tsx`)를 읽지 않는다: node 의 시험도 이 파일을 읽는다.
 import type { GatewayAnswer } from "../../src/renderer/scenario/scenarioBridge";
 import type {
@@ -74,24 +74,24 @@ const TASKS = {
   memo: task(5, "task_memo", "배송 메모의 줄바꿈을 남긴다", "ready"),
 };
 
-const agent = (slot: number, thread_id: string, task_title: string, state: ParallelAgent["state"], duration: string, summary: string): ParallelAgent =>
-  ({ agent_id: `agent-${slot}`, slot_id: `slot-${slot}`, branch: `akra/${thread_id.slice(4)}`, thread_id, task_title, state, duration, summary });
+const agent = (slot: number, thread_id: string, task_id: string, task_title: string, state: ParallelAgent["state"], duration: string, summary: string): ParallelAgent =>
+  ({ agent_id: `agent-${slot}`, slot_id: `slot-${slot}`, branch: `akra/${thread_id.slice(4)}`, thread_id, task_id, task_title, state, duration, summary });
 const RUNNING = [
-  agent(1, "thr_page", TASKS.page.title, "running", "6분", "쪽 번호의 시작을 0 에서 1 로 고치는 중"),
-  agent(2, "thr_migrate", "예약 재고 표를 옮긴다", "running", "4분", "옮기기 전에 바뀔 줄을 확인하는 중"),
+  agent(1, "thr_page", TASKS.page.task_id, TASKS.page.title, "running", "6분", "쪽 번호의 시작을 0 에서 1 로 고치는 중"),
+  agent(2, "thr_migrate", "task_migrate", "예약 재고 표를 옮긴다", "running", "4분", "옮기기 전에 바뀔 줄을 확인하는 중"),
 ];
-const FAILED = agent(3, "thr_notice", TASKS.notice.title, "failed", "18분", "시험 2개가 실패해서 멈췄습니다.");
+const FAILED = agent(3, "thr_notice", TASKS.notice.task_id, TASKS.notice.title, "failed", "18분", "시험 2개가 실패해서 멈췄습니다.");
 
 /** 답을 기다리는 작업은 `active_tasks` 가 아니라 `skipped_tasks` 에서 온다 (`attention.rs`). */
 const RESERVE = "모자라면 예약 주문을 받는다", RETRY = "재고 알림의 재시도를 줄인다";
 const attention = (cause: AttentionCause, kind: AttentionSubjectKind, id: string, summary: string, minutes: number | null): AttentionItem =>
   ({ id: `${kind}:${id}:1`, revision: "1", cause, subject: { kind, id }, summary, updated_at: minutes === null ? null : at(minutes), next: [{ step: "ask_user" }] });
 const ATTENTION = [
-  attention("approval_pending", "thread", "thr_migrate", "예약 재고 표를 옮기기", 4),
+  attention("approval_pending", "thread", "thr_migrate", "npm run migrate:reserve -- --dry-run", 4),
   attention("task_awaiting_user", "task", "task_reserve", RESERVE, null),
   attention("criteria_not_met", "task", "task_lock", TASKS.lock.title, 9),
   attention("task_proposed", "task", "task_retry", RETRY, null),
-  attention("pr_validation_blocked", "pull_request", "87", "PR #87 주문 취소가 재고를 한 번만 되돌린다", null),
+  attention("pr_validation_blocked", "pull_request", "87", "리뷰 의견 1개가 남았습니다.", null),
 ];
 
 // 눌러 본 결과이다. 페이지를 다시 열면 처음으로 돌아간다.

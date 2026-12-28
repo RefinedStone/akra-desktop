@@ -3242,6 +3242,9 @@ pub struct ParallelAgent {
     pub agent_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    /// 이 에이전트가 맡은 planning 작업이다. 커널이 lease 의 신원을 모르면 없다. 제목으로 짐작하지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     pub task_title: String,
     pub slot_id: String,
     pub branch: String,
@@ -3437,6 +3440,10 @@ impl ParallelSupervisor {
                 .map(|entry| ParallelAgent {
                     agent_id: entry.agent_id.clone(),
                     thread_id: entry.thread_id.clone(),
+                    task_id: entry
+                        .lease_identity
+                        .as_ref()
+                        .map(|identity| identity.task_id.clone()),
                     task_title: entry.task_title.clone(),
                     slot_id: entry.slot_id.clone(),
                     branch: entry.branch_name.clone(),

@@ -59,7 +59,8 @@ import { useReturnFocus } from "./design/useReturnFocus";
 import { KernelPanel } from "./kernel/KernelPanel";
 import { TaskEditor, type TaskDraftSource } from "./kernel/TaskEditor";
 import { IssuePanel } from "./kernel/IssuePanel";
-import type { IssueDecisionAttention, KernelInterest } from "./kernel/kernelConnection";
+import type { IssueDecisionAttention, KernelInterest, PrCreationOfferDecision } from "./kernel/kernelConnection";
+import type { AttentionItem } from "./kernel/protocol";
 import { executionText, isRemoteExecution } from "./session/akraExecution";
 import { GATEWAY_OFFLINE } from "./rpc/jsonRpcClient";
 import { CHATGPT_POC_HOST, CLAUDE_HOST, DesktopSession, type ForkThreadOutcome, remoteHostBridge } from "./session/desktopSession";
@@ -1702,6 +1703,34 @@ export function App() {
     },
   };
 
+  /** 확인할 항목이 가리키는 곳을 연다. 현황판과 Akra 패널이 같이 쓴다. */
+  const openAttentionItem = (item: AttentionItem) => {
+    const kernel = useDesktopStore.getState().kernel;
+    if (kernel.phase !== "attached" || !kernel.workspace || kernel.workspace !== defaultWorkspace || !kernel.kernel || !kernel.attentionItems?.some(entry => entry.id === item.id)) {
+      toast("현재 응답 필요 항목을 다시 읽어 주세요."); return;
+    }
+    switch (item.subject.kind) {
+      case "thread": openThread(item.subject.id); return;
+      case "task": setTaskEditor({workspace: kernel.workspace, initialTaskId: item.subject.id}); return;
+      case "issue_decision": {
+        const target = item.subject.issue ? { workspace: kernel.workspace, kernel: kernel.kernel, decisionId: item.subject.id, issue: item.subject.issue }
+          : kernel.issueAttention.find(entry => entry.decisionId === item.subject.id);
+        if (!target) { toast(`결정 ${item.subject.id}의 이슈 위치를 확인하지 못했습니다.`); return; }
+        openingPanel("issues", () => { setIssueAttentionTarget(target); openPanel("issues"); }); return;
+      }
+      case "pull_request": {
+        const pr = {workspace: kernel.workspace, number: item.subject.id};
+        openingPanel("kernel", () => { setAttentionPr(pr); openPanel("kernel"); }); return;
+      }
+      case "repository": openingPanel("kernel", () => { setAttentionPr(null); openPanel("kernel"); }); return;
+    }
+  };
+  const decidePrCreationOffer = async (item: AttentionItem, decision: PrCreationOfferDecision) => {
+    const current = session.current;
+    if (!current) throw new Error(GATEWAY_OFFLINE);
+    return current.decidePrCreationOffer(item, decision);
+  };
+
   return (
     <div className="shell">
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
@@ -1731,37 +1760,13 @@ export function App() {
               openRemoteThread(CHATGPT_POC_HOST, goal.threadId);
             }} onOpenThread={resumeThread} workspace={defaultWorkspace}
               onAnswerApproval={answerFleetApproval} onReadFailure={readFleetFailure} onRefresh={() => session.current?.refreshAttention()}
-              onDecidePrCreationOffer={async (item, decision) => {
-                const current = session.current;
-                if (!current) throw new Error(GATEWAY_OFFLINE);
-                return current.decidePrCreationOffer(item, decision);
-              }} onWorkspace={path => {
+              onDecidePrCreationOffer={decidePrCreationOffer} onWorkspace={path => {
               fleetWorkspaceRevision.current++;
               setIssueAttentionTarget(null);
               setAttentionPr(null);
               useUiStore.setState({ panel: null, panelMaximized: false, overlay: null });
               setFleetWorkspace(path);
-            }} onOpenItem={item => {
-              const kernel = useDesktopStore.getState().kernel;
-              if (kernel.phase !== "attached" || !kernel.workspace || kernel.workspace !== defaultWorkspace || !kernel.kernel || !kernel.attentionItems?.some(entry => entry.id === item.id)) {
-                toast("현재 응답 필요 항목을 다시 읽어 주세요."); return;
-              }
-              switch (item.subject.kind) {
-                case "thread": openThread(item.subject.id); return;
-                case "task": setTaskEditor({workspace: kernel.workspace, initialTaskId: item.subject.id}); return;
-                case "issue_decision": {
-                  const target = item.subject.issue ? { workspace: kernel.workspace, kernel: kernel.kernel, decisionId: item.subject.id, issue: item.subject.issue }
-                    : kernel.issueAttention.find(entry => entry.decisionId === item.subject.id);
-                  if (!target) { toast(`결정 ${item.subject.id}의 이슈 위치를 확인하지 못했습니다.`); return; }
-                  openingPanel("issues", () => { setIssueAttentionTarget(target); openPanel("issues"); }); return;
-                }
-                case "pull_request": {
-                  const pr = {workspace: kernel.workspace, number: item.subject.id};
-                  openingPanel("kernel", () => { setAttentionPr(pr); openPanel("kernel"); }); return;
-                }
-                case "repository": openingPanel("kernel", () => { setAttentionPr(null); openPanel("kernel"); }); return;
-              }
-            }} />}
+            }} onOpenItem={openAttentionItem} />}
             {view === "thread" && (
               <>
                 <ForkedFromBanner onOpenThread={openThread} />
@@ -1874,7 +1879,8 @@ export function App() {
                   onOpenThread={openThread}
                 />
               )}
-              {panel === "kernel" && <Slot name="kernel-panel"><KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => session.current?.refreshKernel()}
+              {panel === "kernel" && <Slot name="kernel-panel"><KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => { session.current?.refreshAttention(); await session.current?.refreshKernel(); }}
+                onOpenItem={openAttentionItem} onDecidePrCreationOffer={decidePrCreationOffer}
                 runReview={async (confirm) => session.current?.reviewKernelEvidence(confirm)}
                 onSetParallelEnabled={async (enabled) => session.current?.setParallelEnabled(enabled)} onOpenThread={openThread}
                 onEditTasks={(taskId) => openTaskEditor(undefined, taskId)}

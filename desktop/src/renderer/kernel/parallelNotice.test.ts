@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parallelNotice } from "./parallelNotice";
+import { parallelNotice, parallelTrouble } from "./parallelNotice";
 
 it("says the reason in the person's words and keeps the kernel's text", () => {
   const outside = parallelNotice("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode");
@@ -13,4 +13,9 @@ it("says the reason in the person's words and keeps the kernel's text", () => {
 
 it("shows a text that it does not know as it is", () => {
   for (const text of ["pool: blocked / cause: slot-1 is dirty", "주의", "new thing: blocked / cause: x / next action: y"]) expect(parallelNotice(text)).toEqual({ text });
+});
+
+it("hides the kernel's status while it works and keeps the reason when it is stuck", () => {
+  for (const status of [undefined, "parallel mode: on / readiness: ready / control tower ready", "parallel mode: loading 2/3 / readiness complete; reconciling pool"]) expect(parallelTrouble(status)).toBeNull();
+  for (const status of ["parallel mode: blocked / readiness: ready / pool reset failed: x", "parallel mode: dispatch withheld / x", "parallel readiness refresh failed / x"]) expect(parallelTrouble(status)).toBe(status);
 });
