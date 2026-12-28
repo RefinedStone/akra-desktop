@@ -308,6 +308,7 @@ interface OpenedThread {
   effort?: string | null;
   approvalPolicy?: unknown;
   sandbox?: unknown;
+  collaborationMode?: unknown;
 }
 
 export class DesktopSession {
@@ -856,9 +857,17 @@ export class DesktopSession {
   }>): Promise<TurnStartResponse> {
     this.invalidatePrediction();
     const generation = this.conversationGeneration;
-    const settings = this.nextTurnSettings.prepare(threadId);
+    let settings = this.nextTurnSettings.prepare(threadId);
     this.pendingTurnStarts.add(threadId);
     try {
+      // 방식을 바꾸지 못하면 턴도 시작하지 않는다. 계획만 부탁한 글로 파일을 고치지 않는다. 보내지 않은 것이 분명하므로 예약도 그대로 남는다.
+      if (settings.collaborationMode) {
+        await this.askExperimental("thread/settings/update", { threadId, collaborationMode: settings.collaborationMode }).catch((error: unknown) => {
+          throw new JsonRpcError(-32600, t("session.modeNotChanged", { reason: error instanceof Error ? error.message : String(error) }));
+        });
+        this.nextTurnSettings.modeApplied(settings);
+        settings = this.nextTurnSettings.prepare(threadId);
+      }
       const input = userInput(text, options?.images ?? []);
       const response = await this.client.request<TurnStartResponse>("turn/start", {
         threadId, input, ...settings.params, ...(options?.proposalId && { akraContextProposal: options.proposalId }),
@@ -1536,7 +1545,7 @@ export class DesktopSession {
       this.setWriterElsewhere(null);
       this.store.setLockedElsewhere(false);
       this.store.setLeftover(null);
-      this.nextTurnSettings.observeSnapshot(threadId, opened.model, opened.effort, settingsRevision, { approvalPolicy: opened.approvalPolicy, sandbox: opened.sandbox });
+      this.nextTurnSettings.observeSnapshot(threadId, opened.model, opened.effort, settingsRevision, opened);
       // 보는 동안 다른 앱이 이어 갔을 수 있다. 읽지 못해도 구독은 되었다.
       await this.readNewTurns(loading).catch(() => undefined);
       if (!isCurrent()) { giveBack(); return; }
@@ -2192,7 +2201,7 @@ export class DesktopSession {
       this.viewedThreadId = viewed || opened.writerElsewhere ? threadId : null;
       if (this.viewedThreadId) this.followed = { threadId, updatedAt: opened.thread.updatedAt, at: Date.now() / 1000 };
       this.nextTurnSettings.observeSnapshot(threadId, opened.model ?? opened.thread.model,
-        opened.effort ?? opened.thread.reasoningEffort, settingsRevision, { approvalPolicy: opened.approvalPolicy, sandbox: opened.sandbox });
+        opened.effort ?? opened.thread.reasoningEffort, settingsRevision, opened);
       if (opened.writerElsewhere) this.provisionalTitles.forget(threadId);
       let transcript = transcriptFromThread({ ...opened.thread, preview: this.provisionalTitles.preview(threadId, null, opened.thread.preview) });
       // 서버가 턴을 함께 보냈으면(예: 녹화 재생) 그대로 쓴다.
@@ -2260,7 +2269,7 @@ export class DesktopSession {
       const response = await this.client.request<ThreadResumeResponse>("thread/resume", { threadId, excludeTurns: true,
         ...(registration ? { config: agentToolConfig(registration) } : {}) });
       return { thread: response.thread, writerElsewhere: false, model: response.model, effort: response.reasoningEffort,
-        approvalPolicy: response.approvalPolicy, sandbox: response.sandbox };
+        approvalPolicy: response.approvalPolicy, sandbox: response.sandbox, collaborationMode: response.collaborationMode };
     } catch (error) {
       if (!(error instanceof JsonRpcError && WRITER_ELSEWHERE_ERROR.test(error.message))) {
         throw error;
@@ -2571,9 +2580,9 @@ export class DesktopSession {
     }
     if (method === "thread/settings/updated") {
       if (threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
-      const settings = (params as { threadSettings?: { model?: unknown; effort?: unknown; approvalPolicy?: unknown; sandboxPolicy?: unknown } } | null)?.threadSettings;
+      const settings = (params as { threadSettings?: { model?: unknown; effort?: unknown; approvalPolicy?: unknown; sandboxPolicy?: unknown; collaborationMode?: unknown } } | null)?.threadSettings;
       if (settings && typeof settings === "object") this.nextTurnSettings.observeNotification(threadId, settings.model, settings.effort,
-        { approvalPolicy: settings.approvalPolicy, sandbox: settings.sandboxPolicy });
+        { approvalPolicy: settings.approvalPolicy, sandbox: settings.sandboxPolicy, collaborationMode: settings.collaborationMode });
       return;
     }
     if (method === "turn/completed") {

@@ -1,5 +1,7 @@
 import { hostText } from "./hostText";
 import { t } from "../../shared/i18n";
+import type { CollaborationMode } from "../../shared/protocol/generated/CollaborationMode";
+import type { ModeKind } from "../../shared/protocol/generated/ModeKind";
 import type { AskForApproval } from "../../shared/protocol/generated/v2/AskForApproval";
 import type { ModelListParams } from "../../shared/protocol/generated/v2/ModelListParams";
 import type { SandboxPolicy } from "../../shared/protocol/generated/v2/SandboxPolicy";
@@ -9,9 +11,15 @@ export const APPROVAL_CHOICES = ["untrusted", "on-request", "never"] as const;
 type ApprovalChoice = typeof APPROVAL_CHOICES[number];
 export const SANDBOX_CHOICES = ["readOnly", "workspaceWrite", "dangerFullAccess"] as const;
 export type SandboxChoice = typeof SANDBOX_CHOICES[number];
-/** 서버가 확인한 승인·sandbox 정책이다. null 은 값을 모른다(미확인)는 뜻이다. */
-export interface ThreadPolicy { approvalPolicy: AskForApproval | null; sandbox: SandboxPolicy | null }
-interface PolicyDraft { approvalPolicy: ApprovalChoice | null; sandbox: SandboxChoice | null; widerConfirmed: boolean }
+export const MODE_CHOICES = ["default", "plan"] as const satisfies readonly ModeKind[];
+/**
+ * 서버가 확인한 승인·sandbox 정책과 일하는 방식이다. null 은 값을 모른다(미확인)는 뜻이다. 계획 모드(`plan`)는 대화에 남는다: 다른 앱이
+ * 켠 것도 끌 때까지 이어지고, 모델에게 말로 부탁해도 꺼지지 않는다.
+ */
+export interface ThreadPolicy { approvalPolicy: AskForApproval | null; sandbox: SandboxPolicy | null; mode: ModeKind | null }
+interface PolicyDraft { approvalPolicy: ApprovalChoice | null; sandbox: SandboxChoice | null; mode: ModeKind | null; widerConfirmed: boolean }
+/** 서버가 준 정책이다. 모양은 읽을 때 확인한다. */
+interface ObservedPolicy { approvalPolicy?: unknown; sandbox?: unknown; collaborationMode?: unknown }
 // 고른 sandbox 는 Codex 의 기본 모드 값으로 보낸다. 네트워크와 추가 쓰기 폴더는 열지 않는다.
 const SANDBOX_PARAMS: Record<SandboxChoice, SandboxPolicy> = {
   readOnly: { type: "readOnly", networkAccess: false },
@@ -29,8 +37,8 @@ export function matchingSandboxChoice(current: SandboxPolicy | null): SandboxCho
   return Object.entries(SANDBOX_PARAMS[choice]).every(([field, value]) => JSON.stringify(values[field]) === JSON.stringify(value)) ? choice : null;
 }
 const rank = (choices: readonly string[], value: unknown): number => typeof value === "string" ? choices.indexOf(value) : -1;
-const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null };
-const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, widerConfirmed: false };
+const UNKNOWN_POLICY: ThreadPolicy = { approvalPolicy: null, sandbox: null, mode: null };
+const NO_POLICY_DRAFT: PolicyDraft = { approvalPolicy: null, sandbox: null, mode: null, widerConfirmed: false };
 
 /** 아직 없는 스레드이다. 새 스레드 화면이 첫 메시지의 설정을 여기에 둔다. */
 export const NEW_THREAD = "new-thread";
@@ -66,6 +74,8 @@ export interface PreparedTurnSettings {
   draftRevision: number;
   currentRevision: number;
   params: { model?: string; effort?: string; approvalPolicy?: AskForApproval; sandboxPolicy?: SandboxPolicy };
+  /** 턴을 시작하기 전에 바꿀 방식이다. `turn/start` 의 안정된 인수에는 없다. */
+  collaborationMode: CollaborationMode | null;
 }
 const EMPTY: ThreadModelSettings = {
   current: null, currentSource: null, currentRevision: 0, draft: { model: null, effort: null }, draftRevision: 0,
@@ -84,6 +94,7 @@ function sandboxPolicy(value: unknown): SandboxPolicy | null {
   const policy = object(value);
   return policy && ["readOnly", "workspaceWrite", "dangerFullAccess", "externalSandbox"].includes(policy.type as string) ? policy as SandboxPolicy : null;
 }
+const modeKind = (value: unknown): ModeKind | null => MODE_CHOICES.find((mode) => mode === object(value)?.mode) ?? null;
 
 /** 현재 값을 모르거나 순서를 정할 수 없으면 넓은 권한으로 본다. */
 function widerThanCurrent(draft: PolicyDraft, current: ThreadPolicy): boolean {
@@ -195,7 +206,7 @@ export class NextTurnSettingsController {
 
   /** `policy` 가 없으면(정책을 싣지 않는 응답) 이미 확인한 정책을 그대로 둔다. */
   observeSnapshot(threadId: string, model: unknown, effort: unknown, expectedRevision?: number,
-    policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
+    policy?: ObservedPolicy): void {
     this.observeCurrent(threadId, model, effort, "snapshot", expectedRevision, policy);
   }
 
@@ -255,21 +266,21 @@ export class NextTurnSettingsController {
       draftRevision: home.draftRevision + 1 });
   }
 
-  observeNotification(threadId: string, model: unknown, effort: unknown, policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
+  observeNotification(threadId: string, model: unknown, effort: unknown, policy?: ObservedPolicy): void {
     this.observeCurrent(threadId, model, effort, "notification", undefined, policy);
   }
 
   private observeCurrent(threadId: string, model: unknown, effort: unknown,
-    currentSource: "snapshot" | "notification", expectedRevision?: number, policy?: { approvalPolicy: unknown; sandbox: unknown }): void {
+    currentSource: "snapshot" | "notification", expectedRevision?: number, policy?: ObservedPolicy): void {
     if (!this.connected) return;
     const state = this.snapshot(threadId);
     if (expectedRevision !== undefined && state.currentRevision !== expectedRevision) return;
-    const currentPolicy = policy ? { approvalPolicy: approvalPolicy(policy.approvalPolicy), sandbox: sandboxPolicy(policy.sandbox) } : state.currentPolicy;
+    const currentPolicy = policy ? { approvalPolicy: approvalPolicy(policy.approvalPolicy), sandbox: sandboxPolicy(policy.sandbox), mode: modeKind(policy.collaborationMode) } : state.currentPolicy;
     this.set(threadId, { ...state, current: { model: text(model), effort: text(effort) }, currentPolicy, currentSource, currentRevision: state.currentRevision + 1 });
   }
 
-  setPolicy(threadId: string, field: "approvalPolicy" | "sandbox", value: string | null): void {
-    const choices: readonly string[] = field === "approvalPolicy" ? APPROVAL_CHOICES : SANDBOX_CHOICES;
+  setPolicy(threadId: string, field: "approvalPolicy" | "sandbox" | "mode", value: string | null): void {
+    const choices: readonly string[] = field === "approvalPolicy" ? APPROVAL_CHOICES : field === "sandbox" ? SANDBOX_CHOICES : MODE_CHOICES;
     if (value !== null && !choices.includes(value)) throw new Error(t("session.choosePolicy"));
     const state = this.snapshot(threadId);
     this.set(threadId, { ...state, policyDraft: { ...state.policyDraft, [field]: value, widerConfirmed: false }, draftRevision: state.draftRevision + 1 });
@@ -354,10 +365,24 @@ export class NextTurnSettingsController {
     const reason = this.validationReason(threadId);
     if (reason) throw new Error(reason);
     const state = this.snapshot(threadId);
+    const { mode } = state.policyDraft;
+    const model = state.draft.model ?? state.current?.model ?? null;
+    const changesMode = mode !== null && mode !== state.currentPolicy.mode;
+    if (changesMode && model === null) throw new Error(t("session.modeNeedsModel"));
     return { threadId, epoch: this.epoch, draftRevision: state.draftRevision, currentRevision: state.currentRevision,
+      // 지침을 비우면 Codex 가 그 방식의 지침을 쓴다.
+      collaborationMode: changesMode ? { mode, settings: { model: model!, reasoning_effort: state.draft.effort ?? (state.draft.model === null ? state.current?.effort ?? null : null), developer_instructions: null } } : null,
       params: { ...(state.draft.model !== null ? { model: state.draft.model } : {}), ...(state.draft.effort !== null ? { effort: state.draft.effort } : {}),
         ...(state.policyDraft.approvalPolicy !== null ? { approvalPolicy: state.policyDraft.approvalPolicy } : {}),
         ...(state.policyDraft.sandbox !== null ? { sandboxPolicy: SANDBOX_PARAMS[state.policyDraft.sandbox] } : {}) } };
+  }
+
+  /** 서버가 방식을 바꿨다. 이어서 턴을 시작하지 못해도 바뀐 채로 남는다. */
+  modeApplied(prepared: PreparedTurnSettings): void {
+    if (prepared.epoch !== this.epoch || !prepared.collaborationMode) return;
+    const state = this.snapshot(prepared.threadId);
+    this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: prepared.collaborationMode.mode },
+      policyDraft: state.draftRevision === prepared.draftRevision ? { ...state.policyDraft, mode: null } : state.policyDraft });
   }
 
   accepted(prepared: PreparedTurnSettings): void {
@@ -373,7 +398,8 @@ export class NextTurnSettingsController {
     const current = model === undefined && effort === undefined ? state.current : { model: model ?? state.current?.model ?? null, effort: effort ?? kept };
     this.set(prepared.threadId, { ...state,
       current: apply ? current : state.current,
-      currentPolicy: apply ? { approvalPolicy: approvalPolicy ?? state.currentPolicy.approvalPolicy, sandbox: sandboxPolicy ?? state.currentPolicy.sandbox } : state.currentPolicy,
+      // `turn/start` 는 일하는 방식을 바꾸지 않는다.
+      currentPolicy: apply ? { approvalPolicy: approvalPolicy ?? state.currentPolicy.approvalPolicy, sandbox: sandboxPolicy ?? state.currentPolicy.sandbox, mode: state.currentPolicy.mode } : state.currentPolicy,
       // 권한 창이 권한의 출처로 보인다. 권한을 보내지 않았으면 전의 출처가 맞다.
       currentSource: apply && (approvalPolicy !== undefined || sandboxPolicy !== undefined) ? "accepted" : state.currentSource,
       currentRevision: state.currentRevision + (apply ? 1 : 0),
