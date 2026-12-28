@@ -1276,7 +1276,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - The change panel lists each file of a new folder with its added lines, and each file counts in the review steps. A new folder
   with more than 200 files, and another Git repository in the folder, stay one row. Ignored files are not shown.
 - In a folder without a Git repository, the change, graph, and Akra panels say so and do not show a Git error; the Akra panel does not
-  offer a parallel run there. The issue panel says that the folder has no connected repository when `origin` is not on GitHub.
+  offer a parallel run there. The issue panel says that it found no GitHub repository to connect and what it needs.
   The Akra panel says in Korean why a parallel run is blocked, and keeps the text of the kernel under "커널이 알린 이유".
 - A command shows without the path of its shell, which Codex sends as a part of it (on Windows about 150 characters). The one-line
   summary also skips leading setup: output encoding, environment variables, and folder changes. A changed file shows its folder

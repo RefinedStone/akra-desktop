@@ -432,8 +432,9 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   const result = panel.phase === "loaded" ? panel.result : null;
   const outsideRepository = result !== null && !result.ok && result.outsideRepository === true;
   const failure = panel.phase === "failed" ? panel.message : result && !result.ok && !outsideRepository ? result.message : null;
-  // 두 읽기가 같은 까닭으로 실패한다 (지운 폴더 등). 한 번만 말한다.
-  const branchFailed = tree.branch.phase === "failed" || (tree.branch.phase === "loaded" && !tree.branch.summary.ok);
+  // 두 읽기가 같은 까닭으로 실패하면 (저장소가 아닌 폴더, 지운 폴더) 한 번만 말한다.
+  const branchFailure = tree.branch.phase === "failed" ? tree.branch.message : tree.branch.phase === "loaded" && !tree.branch.summary.ok ? tree.branch.summary.message : null;
+  const saidOnce = branchFailure !== null && branchFailure === (failure ?? (result && !result.ok ? result.message : null));
   const files = result?.ok ? result.files : null;
   const reading = panel.phase === "loading" || (panel.phase === "loaded" && panel.rereading === true);
   const counts = workingTreeCounts(tree);
@@ -529,7 +530,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={lock} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />
       )}
       <CommitForm key={cwd} cwd={cwd} status={result?.ok && !reading ? result : null} git={git} busy={busy} onChanged={() => tree.refresh(false)} />
-      {!((outsideRepository || failure) && branchFailed) && <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />}
+      {!saidOnce && <BranchCommits cwd={cwd} state={tree.branch} git={git} lock={lock} onChanged={() => tree.refresh()} onOpenUrl={onOpenUrl} />}
       {children}
     </section>
   );

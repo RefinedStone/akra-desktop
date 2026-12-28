@@ -427,6 +427,9 @@ try {
   gateway.sendKernelEvent(blocked("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode"));
   await page.getByTestId("kernel-parallel-outside").waitFor();
   check("a folder without Git does not offer a parallel run", (await parallelControl.count()) === 0);
+  gateway.sendKernelEvent({ ...blocked("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode"), enabled: true });
+  await parallelControl.filter({ hasText: "병렬 실행 중단" }).waitFor();
+  check("a parallel run that is on can be stopped in a folder without Git", await parallelControl.isEnabled());
   check("parallel commands never send model requests from the renderer", !requests.some(({ method }) =>
     method === "turn/start" || method === "turn/steer"));
 

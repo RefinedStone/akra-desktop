@@ -95,7 +95,8 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   const automation = issues.automation?.status === "ready" ? issues.automation : null;
   // 무효화된 페이지의 과거 제목을 새 관찰 결과처럼 보여 주지 않는다.
   const page = !issues.stale && issues.page?.status === "ready" ? issues.page : null;
-  // 원격이 없는 폴더이다. 고장이 아니므로 오류로 보이지 않고, 빈 목록 자리에 이유를 쓴다.
+  // 연결한 적이 없고 원격도 찾지 못한 폴더이다. 흔한 상태라서 오류 대신 빈 목록 자리에 이유를 쓴다.
+  // 커널은 원격이 없는 것과 읽지 못한 것을 나누지 않는다. 글이 둘 다에 맞아야 한다.
   const unconnected = automation?.last_failure?.kind === "origin_unavailable" && !automation.binding && page?.items.length === 0;
   const selected = view === "list" ? issues.selectedIssue : null;
   const paged = issues.canGoBack || (issues.page?.status === "ready" && issues.page.next_after != null);
@@ -201,8 +202,8 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
               <div className="issues-empty">
                 <Icon name="eye" size={24} />
                 {unconnected ? <>
-                  <strong data-testid="issues-unconnected">이 폴더에는 연결된 이슈 저장소가 없습니다</strong>
-                  <p>GitHub 원격(origin)이 있는 Git 저장소이면 이슈를 모읍니다. 원격을 더한 뒤 동기화하세요.</p>
+                  <strong data-testid="issues-unconnected">연결할 GitHub 저장소를 찾지 못했습니다</strong>
+                  <p>GitHub 원격(origin)이 있는 Git 저장소에서 이슈를 모읍니다. 원격을 더했거나 이미 있으면 다시 동기화하세요.</p>
                 </> : <>
                   <strong>아직 수집한 이슈가 없습니다</strong>
                   <p>{automation?.mode === "off" ? "수집을 켜면" : "동기화하면"} 연결된 저장소의 이슈를 확인할 수 있습니다.</p>
