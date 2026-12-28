@@ -11,7 +11,7 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-storage-live-e2e-"));
 const kernel = "local-user-live-storage", extension = "akra.storage-analysis";
-let job = null, scans = 0, cancellations = 0, priorityCalls = 0, queueFull = true, revision = 1;
+let lifecycle = "enabled", job = null, scans = 0, cancellations = 0, priorityCalls = 0, queueFull = true, revision = 1;
 let delayedChildren = null, childEntered = null;
 const actions = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -19,7 +19,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "akra/kernel/extensions/attach") return { result: { kernel, scope: "local_user", generation: "live-host" } };
     if (method === "akra/kernel/extensions/detach") return { result: {} };
     if (method === "akra/kernel/extensions/list") return { result: params.kernel === kernel ? [{ id: extension, version: 1, scope: "local_user",
-      enabled: true, desired_enabled: true, compatible: true, lifecycle: "enabled", generation: "live-host", revision }] : [] };
+      enabled: true, desired_enabled: true, compatible: true, lifecycle, generation: "live-host", revision }] : [] };
     if (method !== "akra/kernel/extensions/call") return;
     assert.equal(params.kernel, kernel);
     assert.equal(params.extension, extension);
@@ -181,17 +181,26 @@ try {
     end({ progress: { ...job.progress, files_scanned: step } });
     await new Promise(resolve => setTimeout(resolve, 50));
   }
-  end({ state: "completed", cleanup: "pending" });
-  await toast.filter({ hasText: "저장 공간 분석이 끝났습니다." }).getByRole("button", { name: "보기", exact: true }).click();
+  // 호스트는 실패한 작업을 정리하면서 진행과 결과를 지운다.
+  const failed = { state: "failed", error: "storage_volume_not_found", progress: null, result: null, cleanup: "complete" };
+  end(failed);
+  await toast.filter({ hasText: "저장 공간 분석이 멈췄습니다. 디스크를 찾지 못했습니다." }).getByRole("button", { name: "보기", exact: true }).click();
   assert.equal(actions.filter(action => action === "jobs").length - readsBefore <= 3, true, "progress does not read the jobs each time while the panel is closed");
   await panel.waitFor();
-  assert.equal(await panel.getByLabel("분석할 드라이브").inputValue(), "stable-volume", "an ended analysis keeps its own drive selected");
+  assert.equal(await panel.getByLabel("분석할 드라이브").inputValue(), "stable-volume", "a failed analysis keeps its own drive selected");
+  await panel.getByText("실패 · 디스크를 찾지 못했습니다.").waitFor();
   await panel.getByRole("button", { name: "분석", exact: true }).click();
   await live.locator('[data-live-node-id="n2"]').waitFor();
   await clickTool(view, "storage-toggle");
   await live.waitFor({ state: "hidden" });
-  end({ state: "failed", error: "storage_volume_not_found", cleanup: "complete" });
-  await toast.filter({ hasText: "저장 공간 분석이 멈췄습니다. 디스크를 찾지 못했습니다." }).waitFor();
+  end({ state: "completed", cleanup: "pending", result: { id: "done", volume_id: "stable-volume" } });
+  await toast.filter({ hasText: "저장 공간 분석이 끝났습니다." }).waitFor();
+  // 정리하지 못한 색인은 확장을 오류로 만든다. 패널은 열 수 없으므로 확장 설정으로 간다.
+  job = { ...job, id: "running-job-uncleaned", state: "running", created_at_ms: 2, result: null };
+  lifecycle = "error"; revision++;
+  end({ ...failed, error: "cleanup failed: busy", cleanup: "failed" });
+  await toast.filter({ hasText: "저장 공간 분석이 멈췄습니다. cleanup failed: busy" }).getByRole("button", { name: "보기", exact: true }).click();
+  await view.getByTestId("settings-nav-extensions").waitFor();
   assert.ok(!actions.includes("snapshot"), "running/cancelled jobs without results do not issue an unbound snapshot query");
   assert.ok(!actions.some(action => action.startsWith("share_")));
   assert.ok(!gateway.receivedMethods.includes("turn/start") && !gateway.receivedMethods.includes("turn/steer"));

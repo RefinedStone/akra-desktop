@@ -8,6 +8,12 @@ export function sameSnapshot(value: { snapshot_id: string; revision: number }, s
   return value.snapshot_id === snapshot.id && value.revision === snapshot.revision;
 }
 
+const LAST_VOLUME_KEY = "akra.storage.volume";
+/** 마지막에 분석한 디스크이다. 실패한 작업은 디스크를 말하지 않아서, 기억하지 않으면 첫 디스크의 실패로 보인다. */
+function lastVolume(): string | null {
+  try { return localStorage.getItem(LAST_VOLUME_KEY); } catch { return null; }
+}
+
 export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey: string, enabled: boolean) {
   const [volumes, setVolumes] = useState<StorageVolume[] | null>(null);
   const [jobs, setJobs] = useState<ExtensionJob[]>([]);
@@ -38,7 +44,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       if (scope.current !== life || sequence !== refreshSequence.current) return;
       const available = Array.isArray(listed) ? listed : listed.volumes;
       setVolumes(available);
-      setVolumeId(previous => previous || available.find(item => item.supported)?.id || "");
+      setVolumeId(previous => previous || available.find(item => item.supported && item.id === lastVolume())?.id || available.find(item => item.supported)?.id || "");
       const currentJobs = scanJobs(result.jobs);
       setJobs(currentJobs);
       if (!currentJobs.length) {
@@ -47,12 +53,10 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       }
       const latest = currentJobs[0]!;
       const progress = latest.progress && typeof latest.progress === "object" ? latest.progress as { volume_id?: unknown } : null;
-      const driven = latest.result?.volume_id ?? (typeof progress?.volume_id === "string" ? progress.volume_id : "");
-      if (isActiveJob(latest) && driven) setVolumeId(driven);
+      if (isActiveJob(latest) && typeof progress?.volume_id === "string" && progress.volume_id) setVolumeId(progress.volume_id);
       if (currentJobId.current !== latest.id) {
         currentJobId.current = latest.id; currentSnapshot.current = null; interaction.current++;
-        // 결과가 없는 분석도 어느 디스크의 것인지 안다. 다른 디스크의 실패로 보이면 안 된다.
-        if (driven) setVolumeId(driven);
+        if (latest.result) setVolumeId(latest.result.volume_id);
         setSnapshot(null); setRoot(null);
       }
       if (!latest.result) {
@@ -86,6 +90,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
     const life = scope.current;
     if (!enabled || busy || restoring || !volumes?.some(volume => volume.id === volumeId && volume.supported)) return;
     setBusy(true); setError(""); interaction.current++;
+    try { localStorage.setItem(LAST_VOLUME_KEY, volumeId); } catch { /* 다음에 첫 디스크를 고른다 */ }
     try {
       await call<ExtensionJob>("scan", { volume_id: volumeId, options: {} }, crypto.randomUUID());
       if (scope.current === life) await refresh();
