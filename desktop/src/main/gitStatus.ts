@@ -304,7 +304,8 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   const submodules = localOnly ? ["--ignore-submodules=dirty"] : [];
   const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0) {
-    const message = failureMessage(status, NOT_A_REPOSITORY);
+    // 말없이 끝난 git 은 저장소가 없다는 뜻이 아니다.
+    const message = failureMessage(status, "git status 가 실패했습니다.");
     return { ok: false, message, ...(message === NOT_A_REPOSITORY ? { outsideRepository: true } : {}) };
   }
   const parsed = parsePorcelainStatus(status.stdout);
