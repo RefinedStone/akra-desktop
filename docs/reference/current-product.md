@@ -1377,7 +1377,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
   or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
-  A commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.
+  In an answer, a commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.
   A number of two to five digits written as `#4420` is a link to that issue or pull request, when `origin` is on GitHub. Akra does not check that the number exists.
   Another file link, or a link to a line, opens the file in VS Code at its line, or shows it in the file manager when VS Code is not
   installed. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
