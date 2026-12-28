@@ -75,6 +75,9 @@ try {
   await menu.getByRole("textbox").fill("깃허브");
   await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor();
   assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["업무"], "a tool is found by its other words");
+  await menu.getByRole("textbox").fill("이슈");
+  await menu.getByRole("button", { name: "업무 고정", exact: true }).waitFor({ state: "detached" });
+  assert.deepEqual(await menu.locator(".tool-row .tool-launch").allTextContents(), ["이슈"], "a tool with the typed name comes alone");
   await menu.getByRole("textbox").fill("업무");
   await menu.getByRole("button", { name: "업무 고정", exact: true }).click();
   await page.keyboard.press("Escape");

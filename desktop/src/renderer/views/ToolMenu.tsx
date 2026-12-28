@@ -3,8 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { matchZoom } from "../design/matchZoom";
-import { typedFilter } from "../design/typedFilter";
-import { isPanelId, type Panel, panelGroups, type PanelId, panelText } from "../extensions/panelDefinitions";
+import { isPanelId, type Panel, findPanels, panelGroups, type PanelId } from "../extensions/panelDefinitions";
 import { openSettings, togglePanel, useUiStore } from "../session/uiStore";
 
 const storage = "akra.topbar.pins";
@@ -43,7 +42,7 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
   const opener = useRef<HTMLButtonElement>(null);
   const [filter, search] = useState("");
   const panel = useUiStore(state => state.panel);
-  const entries = typedFilter(tools, filter, tool => panelText(tool).toLowerCase().includes(filter.trim().toLowerCase()), panelText);
+  const entries = findPanels(tools, filter);
   function close() {
     popup.current?.hidePopover();
     opener.current?.focus();
