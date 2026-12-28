@@ -1214,7 +1214,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   path, the checks of its repository, a way to show it in Finder or Explorer, and a way to add it to the draft of the
   open conversation. "모든 폴더" goes down one level at a time, with a file search and a treemap. The panel shows
   `cargo clean` and `git worktree remove` as text to copy; Akra never runs them and never deletes a file. Windows and
-  macOS disks work. Details are in [storage analysis](storage-analysis.md) (`desktop/src/renderer/storage/`).
+  macOS disks work. While an analysis runs, the panel shows how much of the used space it has read. When an analysis ends
+  or fails while the panel is closed, a notice in the window (and the OS notification, by its setting) opens the panel.
+  Details are in [storage analysis](storage-analysis.md) (`desktop/src/renderer/storage/`).
 - Dot window (D-19): the side chat's "따로 뜬 창으로 옮기기" moves the chat to a 440 by 680 window that
   shows only that dot, and closes the side chat. The window's "본 창의 옆 칸으로 옮기기" moves it back
   to the main window that opened it and closes the window. The main process keeps one window per dot;

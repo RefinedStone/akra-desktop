@@ -97,6 +97,8 @@ export const app = {
   "app.noExtensionCommands": "This screen has no extension commands.",
   "app.blogStopped": "The blog post stopped before it was ready.",
   "app.blogReady": "The blog post is ready.",
+  "app.storageAnalyzed": "The storage analysis is complete.",
+  "app.storageStopped": "The storage analysis stopped.",
   "app.evidenceNeedsStorage": "Turn on the storage extension in the same local conversation and then open the evidence.",
   "app.placeUnopenable": "Cannot open this place.",
   "app.gatewayNotStarted": "The Gateway session has not started.",

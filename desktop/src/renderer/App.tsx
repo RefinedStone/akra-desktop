@@ -11,6 +11,7 @@ import { NEW_THREAD, type ThreadModelSettings } from "./session/nextTurnSettings
 
 import { extensionEvent, useRepositoryExtensions, useLocalUserExtensions, type ChangeSubscription, type ExtensionCall } from "./extensions/repositoryExtensions";
 import { useBlogActivity } from "./extensions/blogActivity";
+import { useStorageEnded } from "./extensions/storageActivity";
 import { focusBlogArticle, viewingBlogArticle } from "./extensions/blogFocus";
 import { type BlogActivity, activityTitle, didStop } from "./extensions/techBlogStages";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
@@ -21,6 +22,8 @@ import { PanelTabs } from "./views/PanelTabs";
 import { ToolMenu, useToolPins } from "./views/ToolMenu";
 import { availablePanels, panels as PANELS, isPanelId } from "./extensions/panelDefinitions";
 import { STORAGE_EVIDENCE_EVENT, isStorageReference, queueStorageEvidence, clearStorageEvidence } from "./storage/storageEvidence";
+import { storageErrorText } from "./storage/storageReasons";
+import { STORAGE_EXTENSION } from "./storage/storageTypes";
 import type { AkraReference } from "../shared/akraReference";
 import type { GitPullRequest } from "../shared/bridge";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
@@ -1445,6 +1448,16 @@ export function App() {
       if (moving) showHome(workspace);
       openingPanel("akra.tech-blog", () => { focusBlogArticle(article.id, !moving); openPanel("akra.tech-blog"); });
     }, `akra:blog:${article.id}`);
+  }, []));
+  useStorageEnded(localExtensions, useCallback((job) => {
+    const text = job.state === "completed" ? t("app.storageAnalyzed") : t("app.storageStopped");
+    const open = () => {
+      // 다른 접속의 대화에는 이 패널이 없다.
+      if (useUiStore.getState().view === "remote") showHome();
+      openingPanel(STORAGE_EXTENSION, () => openPanel(STORAGE_EXTENSION));
+    };
+    if (useUiStore.getState().panel !== STORAGE_EXTENSION) toast(job.error ? `${text} ${storageErrorText(job.error)}` : text, open, t("common.show"));
+    notifyOs("Akra", text, open, `akra:storage:${job.id}`);
   }, []));
   useEffect(() => {
     if (closeDisabledExtension || panel && !isPanelId(panel)) {

@@ -94,6 +94,8 @@ export const app = {
   "app.noExtensionCommands": "이 화면에는 확장 명령이 없습니다.",
   "app.blogStopped": "블로그 글 만들기가 멈췄습니다.",
   "app.blogReady": "블로그 글이 준비됐습니다.",
+  "app.storageAnalyzed": "저장 공간 분석이 끝났습니다.",
+  "app.storageStopped": "저장 공간 분석이 멈췄습니다.",
   "app.evidenceNeedsStorage": "같은 로컬 대화에서 저장 공간 확장을 켠 뒤 근거를 열어 주세요.",
   "app.placeUnopenable": "이 위치를 열 수 없습니다.",
   "app.gatewayNotStarted": "Gateway 세션이 시작되지 않았습니다.",

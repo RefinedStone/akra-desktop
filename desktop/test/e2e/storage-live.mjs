@@ -24,13 +24,13 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     assert.equal(params.kernel, kernel);
     assert.equal(params.extension, extension);
     const input = params.input ?? {}; actions.push(params.action);
-    if (params.action === "volumes") return { result: { volumes: [{ id: "other-volume", label: "다른 드라이브", root_path: "D:\\", kind: "ssd", supported: true }, { id: "stable-volume", label: "진행 테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true }] } };
+    if (params.action === "volumes") return { result: { volumes: [{ id: "other-volume", label: "다른 드라이브", root_path: "D:\\", kind: "ssd", supported: true }, { id: "stable-volume", label: "진행 테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true, capacity_bytes: "1000000000000", available_bytes: "200000000000" }] } };
     if (params.action === "jobs") return { result: { jobs: job ? [job] : [] } };
     if (params.action === "scan") {
       assert.equal(input.volume_id, "stable-volume");
       scans++;
       job = { id: "running-job-" + scans, extension, action: "scan", state: "running", generation: "live-host", revision: 1, sequence: 1,
-        progress: { files_scanned: 1, directories_scanned: 2, volume_id: "stable-volume" }, result: null, error: null, cleanup: "pending", created_at_ms: 1, updated_at_ms: 1 };
+        progress: { files_scanned: 1, directories_scanned: 2, known_allocated_bytes: "200000000000", volume_id: "stable-volume" }, result: null, error: null, cleanup: "pending", created_at_ms: 1, updated_at_ms: 1 };
       return { result: job };
     }
     if (params.action === "live_children") {
@@ -67,6 +67,9 @@ try {
   await panel.getByRole("button", { name: "분석", exact: true }).click();
   const live = panel.getByRole("region", { name: "분석 중 폴더 탐색", exact: true });
   await live.locator('[data-live-node-id="n2"]').waitFor();
+  const read = panel.getByTestId("storage-read");
+  assert.equal(await read.innerText(), "디스크가 쓰는 745.1 GiB 가운데 186.3 GiB를 읽었습니다");
+  assert.equal(await read.locator(".storage-meter > span").getAttribute("style"), "width: 25%;");
   if (process.env.AKRA_STORAGE_SCREENSHOT) {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000));
     await view.getByTestId("akra.storage-analysis-maximize").click();
@@ -165,6 +168,30 @@ try {
   await panel.getByRole("button", { name: "분석", exact: true }).click();
   await live.locator('[data-live-node-id="n2"]').waitFor();
   assert.equal(scans, 2, "only a new explicit scan starts the next job");
+  // 패널을 닫고 다른 일을 하는 동안 분석이 끝나거나 멈춘다.
+  const toast = view.locator(".toast"), end = change => {
+    job = { ...job, ...change, revision: 9, sequence: 9 };
+    gateway.sendExtensionChange(kernel, { extension, generation: "live-host", revision, sequence: 9, job_id: job.id });
+  };
+  await clickTool(view, "storage-toggle");
+  await live.waitFor({ state: "hidden" });
+  assert.equal(await toast.count(), 0, "a cancelled analysis and a running one do not notify");
+  const readsBefore = actions.filter(action => action === "jobs").length;
+  for (let step = 0; step < 20; step++) {
+    end({ progress: { ...job.progress, files_scanned: step } });
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  end({ state: "completed", cleanup: "pending" });
+  await toast.filter({ hasText: "저장 공간 분석이 끝났습니다." }).getByRole("button", { name: "보기", exact: true }).click();
+  assert.equal(actions.filter(action => action === "jobs").length - readsBefore <= 3, true, "progress does not read the jobs each time while the panel is closed");
+  await panel.waitFor();
+  assert.equal(await panel.getByLabel("분석할 드라이브").inputValue(), "stable-volume", "an ended analysis keeps its own drive selected");
+  await panel.getByRole("button", { name: "분석", exact: true }).click();
+  await live.locator('[data-live-node-id="n2"]').waitFor();
+  await clickTool(view, "storage-toggle");
+  await live.waitFor({ state: "hidden" });
+  end({ state: "failed", error: "storage_volume_not_found", cleanup: "complete" });
+  await toast.filter({ hasText: "저장 공간 분석이 멈췄습니다. 디스크를 찾지 못했습니다." }).waitFor();
   assert.ok(!actions.includes("snapshot"), "running/cancelled jobs without results do not issue an unbound snapshot query");
   assert.ok(!actions.some(action => action.startsWith("share_")));
   assert.ok(!gateway.receivedMethods.includes("turn/start") && !gateway.receivedMethods.includes("turn/steer"));

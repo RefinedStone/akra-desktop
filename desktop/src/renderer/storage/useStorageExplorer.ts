@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../shared/i18n";
 import type { ExtensionCall } from "../extensions/repositoryExtensions";
 import { storageErrorText } from "./storageReasons";
-import { STORAGE_EXTENSION, isActiveJob, type ExtensionJob, type StorageNode, type StorageSnapshot, type StorageVolume } from "./storageTypes";
+import { isActiveJob, scanJobs, type ExtensionJob, type StorageNode, type StorageSnapshot, type StorageVolume } from "./storageTypes";
 
 export function sameSnapshot(value: { snapshot_id: string; revision: number }, snapshot: StorageSnapshot): boolean {
   return value.snapshot_id === snapshot.id && value.revision === snapshot.revision;
@@ -39,7 +39,7 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       const available = Array.isArray(listed) ? listed : listed.volumes;
       setVolumes(available);
       setVolumeId(previous => previous || available.find(item => item.supported)?.id || "");
-      const currentJobs = result.jobs.filter(job => job.extension === STORAGE_EXTENSION && job.action === "scan").sort((a, b) => b.created_at_ms - a.created_at_ms || b.sequence - a.sequence);
+      const currentJobs = scanJobs(result.jobs);
       setJobs(currentJobs);
       if (!currentJobs.length) {
         currentJobId.current = null; currentSnapshot.current = null;
@@ -47,10 +47,12 @@ export function useStorageExplorer(call: ExtensionCall, epoch: number, scopeKey:
       }
       const latest = currentJobs[0]!;
       const progress = latest.progress && typeof latest.progress === "object" ? latest.progress as { volume_id?: unknown } : null;
-      if (isActiveJob(latest) && typeof progress?.volume_id === "string" && progress.volume_id) setVolumeId(progress.volume_id);
+      const driven = latest.result?.volume_id ?? (typeof progress?.volume_id === "string" ? progress.volume_id : "");
+      if (isActiveJob(latest) && driven) setVolumeId(driven);
       if (currentJobId.current !== latest.id) {
         currentJobId.current = latest.id; currentSnapshot.current = null; interaction.current++;
-        if (latest.result) setVolumeId(latest.result.volume_id);
+        // 결과가 없는 분석도 어느 디스크의 것인지 안다. 다른 디스크의 실패로 보이면 안 된다.
+        if (driven) setVolumeId(driven);
         setSnapshot(null); setRoot(null);
       }
       if (!latest.result) {

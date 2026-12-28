@@ -19,6 +19,8 @@
 .storage-disk select { max-width: 50%; }
 .storage-meter { height: 6px; border-radius: 3px; background: var(--bg-active); overflow: hidden; }
 .storage-meter > span { display: block; height: 100%; background: var(--warn); }
+.storage-meter.reading > span { background: var(--accent); }
+.storage-read { display: grid; gap: var(--space-1); width: 100%; }
 .storage-empty { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) var(--space-3); }
 .storage-empty p { color: var(--text-2); }
 .storage-error { margin: var(--space-2) var(--space-3); padding: var(--space-2-half); border-radius: var(--radius-s); background: var(--bad-bg); color: var(--bad); overflow-wrap: anywhere; }
