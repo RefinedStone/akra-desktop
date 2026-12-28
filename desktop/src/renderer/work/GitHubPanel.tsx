@@ -103,7 +103,7 @@ export function GitHubPanel({ github, onHandOff, onReview, currentRepository, on
       {createAction.error && <div className="error work-section">{createAction.error}</div>}
       {failure !== null && (
         <div className="error work-section" data-testid="github-error">
-          {[t("work.githubUnreadable"), summary && t("work.lastReadBelow"), failure].filter(Boolean).join(" ")} <GhLoginButton failure={failure} onRetry={refresh} />
+          {[t("work.githubUnreadable"), summary && t("work.lastReadBelow"), failure].filter(Boolean).join(" ")} <GhLoginButton failure={failure} />
         </div>
       )}
       {summary && (

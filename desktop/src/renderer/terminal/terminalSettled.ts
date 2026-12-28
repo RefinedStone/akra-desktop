@@ -20,8 +20,10 @@ export function watchCommands() {
     input(data: string) {
       // xterm 이 스스로 하는 대답이다. 글자를 치는 동안의 출력은 명령의 것이 아니다.
       if (data.startsWith("\x1b")) return;
-      first = data.includes("\r");
-      entered = first ? Date.now() : -Infinity;
+      const enter = data.includes("\r");
+      // 앞 명령이 잠잠해지기를 기다리는 중에 다음 글자를 칠 수 있다. 그 알림은 그대로 둔다.
+      if (enter) first = true;
+      entered = enter ? Date.now() : -Infinity;
     },
     output() {
       if (Date.now() - entered > WATCH_MS) return;
