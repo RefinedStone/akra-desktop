@@ -90,6 +90,19 @@ try {
   await pulls.filter({ hasText: "Asked PR" }).first().waitFor();
   check("a review that somebody waits for comes first", (await headings()).join("|") === "리뷰 요청 (2)|내 PR (5+)" && (await pulls.first().innerText()).includes("sample/lib#31 · kim"));
   check("a request without an author still names its repository", (await pulls.nth(1).innerText()).includes("sample/widgets#31"));
+  const composer = page.getByTestId("composer-input");
+  const waitForDraft = async (text) => {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if ((await composer.count()) > 0 && (await composer.inputValue()).includes(text)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  };
+  await pulls.nth(1).getByTestId("github-hand-off").click();
+  check("a review request fills the composer in the folder of its repository", await waitForDraft("https://github.com/sample/widgets/pull/31 을 리뷰해 주세요. 변경은 `gh pr diff 31 --repo sample/widgets` 로 읽으세요.")
+    && (await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
+  check("a review request is not sent", !gateway.receivedMethods.includes("turn/start"));
   // 읽는 데 몇 초가 걸린다. 그동안, 다시 열 때, 읽지 못했을 때 앞의 목록을 둔다.
   await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("fixture gh failed")); }); });
   await clickTool(page, "work-toggle");
@@ -168,15 +181,6 @@ try {
   await again.waitFor();
   await style.evaluate((node) => node.remove());
 
-  const composer = page.getByTestId("composer-input");
-  const waitForDraft = async (text) => {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      if ((await composer.count()) > 0 && (await composer.inputValue()).includes(text)) return true;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    return false;
-  };
 
   await filter.selectOption("sample/widgets");
   await panel.getByTestId("github-project-hand-off").first().click();

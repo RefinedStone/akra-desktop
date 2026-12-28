@@ -724,6 +724,8 @@ export const work = {
   "work.draftIsolated": "This branch is in the isolated space ({folder}) of a thread that is archived or not in the list. Do not change that folder or the current working folder. Check out a branch with a new name from the tip of this branch in a new worktree, and fix it there.",
   "work.draftOtherBranch": "The current working folder does not have this branch checked out. To leave the work there alone, check this branch out in a new worktree and fix it there.",
   "work.clipped": "{text}… (cut)",
+  "work.reviewToThreadHint": "Opens a new thread with a request to review this PR. It is not sent.",
+  "work.draftReview": "Review {url}. Read the change with `gh pr diff {number} --repo {repository}`. Tell me the bugs and the risky places with file and line numbers, the most serious first. Do not change code and do not write on GitHub. I check the review and post it myself.",
   "work.draftGithubIssue": "Work on the following GitHub issue. When you create a PR, write `Closes {repository}#{number}` in its body to link it to the issue.",
   "work.draftIssue": "Issue: {url} ({title})",
   "work.draftBody": "## Body",

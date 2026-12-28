@@ -2317,6 +2317,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   their number. The step goes away when all are resolved. The count comes from a second GitHub question beside the one for the PR; when it fails, the panel shows the PR without the step.
   A PR in conflict with its base says "충돌" before the CI state, because GitHub starts no check for it. The panel offers the request to fix the
   conflict for the draft, and the GitHub panel hands such a PR to a new thread.
+  A review request in that panel fills a new thread with a request to review the PR (`gh pr diff`); it is not sent, and it tells the agent to change nothing and to write nothing on GitHub.
   "실패 기록 넘기기" lists the failed and cancelled GitHub Actions jobs in the order in which they were made, because a last job that only collects the results
   ("CI Gate") holds no cause. A chosen job adds the end of its failed step to the draft, at most 6,000 characters. It leaves out the
   steps after the failure, and it puts a failed Node test that is far from the end first. In a narrow window the changes panel covers the

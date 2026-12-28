@@ -721,6 +721,8 @@ export const work = {
   "work.draftIsolated": "이 브랜치는 보관했거나 목록에 없는 스레드의 격리 공간({folder})에 있습니다. 그 폴더와 지금 작업 폴더를 바꾸지 말고, 이 브랜치의 끝에서 새 이름의 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.",
   "work.draftOtherBranch": "지금 작업 폴더에는 이 브랜치가 없습니다. 하던 작업을 건드리지 않게 이 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.",
   "work.clipped": "{text}…(생략)",
+  "work.reviewToThreadHint": "이 PR 의 리뷰를 부탁하는 글로 새 스레드를 엽니다. 보내지는 않습니다.",
+  "work.draftReview": "{url} 을 리뷰해 주세요. 변경은 `gh pr diff {number} --repo {repository}` 로 읽으세요. 버그와 위험한 곳을 파일과 줄 번호와 함께 심각한 것부터 알려 주세요. 코드를 고치거나 GitHub 에 글을 남기지 마세요. 글은 제가 확인하고 남깁니다.",
   "work.draftGithubIssue": "다음 GitHub 이슈를 처리해 주세요. PR 을 만들면 본문에 `Closes {repository}#{number}` 를 적어 이슈와 연결해 주세요.",
   "work.draftIssue": "이슈: {url} ({title})",
   "work.draftBody": "## 본문",

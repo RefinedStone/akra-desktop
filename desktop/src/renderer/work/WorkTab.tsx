@@ -141,7 +141,8 @@ export function WorkTab({ reviewJobs, request, onHandOff, onLinearHandOff, onOpe
       </div>
       {source === "GitHub" && <GitHubPanel github={window.akra.github} currentRepository={currentRepository}
         onCreate={async () => { if (currentRepository) await createIssue(currentRepository); }}
-        onHandOff={(pull) => handOffPullRequest(pull, workFolder, onOpenThread)} />}
+        onHandOff={(pull) => handOffPullRequest(pull, workFolder, onOpenThread)}
+        onReview={(pull) => handOffToRepository(pull.repository, workFolder, async () => t("work.draftReview", { url: pull.url, number: pull.number, repository: pull.repository }))} />}
       {source === "Projects" && (
         <GitHubProjectPanel
           github={window.akra.github}
