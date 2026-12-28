@@ -161,9 +161,6 @@ impl TurnReader {
             self.branch.fix(id);
             draft.turn.record.status = TurnStatus::Interrupted;
         }
-        if active && is_said(line) {
-            draft.said(at);
-        }
         if active && let Some(sent) = sent_during_turn(line) {
             self.branch.fix(id);
             draft
@@ -189,13 +186,14 @@ impl TurnReader {
         if active && line["type"] == "assistant" && message.is_none() {
             self.branch.fix(id);
         }
-        if active
-            || line["type"] == "user"
-            || message.is_some_and(|id| self.branch.messages.contains(id))
-        {
+        let in_branch = active || message.is_some_and(|id| self.branch.messages.contains(id));
+        if in_branch || line["type"] == "user" {
             let events = draft.items.read(line);
-            if !events.is_empty() {
+            if !events.is_empty() || (in_branch && is_said(line)) {
                 draft.said(at);
+            }
+            if active && events.is_empty() && line["type"] != "assistant" && is_said(line) {
+                self.branch.fix(id);
             }
             draft.put_events(events);
         }

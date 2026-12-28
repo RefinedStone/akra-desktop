@@ -118,7 +118,11 @@ impl ClaudeRecords {
         let (path, stamp) = self.locate(session_id)?;
         let mut record = read_summary(&path, stamp)?;
         let (known, mut turns) = match self.last_read.take() {
-            Some(last) if last.path == path => (Some(last.stamp), last.turns),
+            // 고쳤는데 길어지지 않은 파일은 줄을 덧붙인 것이 아니다.
+            // shortcut: 앞의 줄을 같은 길이로 고치면서 새 줄도 붙인 파일은 모른다. Claude Code 가 그렇게 쓰면 파일의 신원도 본다.
+            Some(last) if last.path == path && (last.stamp == stamp || last.stamp.1 < stamp.1) => {
+                (Some(last.stamp), last.turns)
+            }
             _ => (None, TurnReader::new(&record.thread.record)),
         };
         if known != Some(stamp) {
@@ -479,6 +483,16 @@ mod tests {
         assert!(Arc::ptr_eq(&one, &records.outline("one").unwrap()));
         write("one", &["first", "one more"]);
         assert!(!Arc::ptr_eq(&one, &records.outline("one").unwrap()));
+        // 길이와 끝이 같아도 고친 파일은 처음부터 읽는다.
+        let mut said = |start: &str, seconds: u64| {
+            write("two", &[&format!("{start}{}", "x".repeat(400))]);
+            let path = directory.join("two.jsonl");
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+            prompts(&records.read("two").unwrap().thread.turns)[0][..5].to_string()
+        };
+        assert_eq!([said("first", 1), said("other", 2)], ["first", "other"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -599,6 +613,24 @@ mod tests {
         assert_eq!(items[2]["content"][0]["text"], "also the tests");
         assert_eq!(items[3]["content"][1]["url"], "data:image/png;base64,aGk=");
         assert_eq!(items[4]["text"], "done");
+    }
+
+    #[test]
+    fn a_notice_that_leaves_the_branch_gives_the_recap_back() {
+        let mut notice = user("n1", Some("s1"), json!("<task-notification>"));
+        notice["origin"] = json!({ "kind": "task-notification" });
+        notice["timestamp"] = json!("2026-01-01T00:09:00Z");
+        let mut answer = assistant("a1", "u1", json!({ "type": "text", "text": "ok" }));
+        answer["timestamp"] = json!("2026-01-01T00:01:00Z");
+        let read = turns(&[
+            user("u1", None, json!("build it")),
+            answer,
+            json!({ "type": "system", "subtype": "away_summary", "uuid": "s1", "parentUuid": "a1", "content": "built" }),
+            notice,
+            json!({ "type": "progress", "uuid": "p1", "parentUuid": "s1" }),
+        ]);
+        assert_eq!(read[0].items.last().unwrap()["text"], "built");
+        assert_eq!(read[0].record.completed_at_ms, Some(1_767_225_660_000));
     }
 
     #[test]
