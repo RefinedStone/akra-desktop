@@ -1725,7 +1725,10 @@ export class DesktopSession {
     this.accountLimitsReading = true;
     try {
       applyAccountLimitsRead(await this.client.requestBounded(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }, EXPERIMENTAL_TIMEOUT_MS));
-      return useAccountLimits.getState().status === "ready";
+      const read = useAccountLimits.getState();
+      // 답을 잃은 앞의 초기화가 통했다. 다음에 다 쓴 한도는 새 부탁이다.
+      if (read.allowed === true && !limitUsedUp(read.snapshot)) this.limitResetKey = null;
+      return read.status === "ready";
     } catch (error) {
       const unsupported = error instanceof JsonRpcError && error.code === -32601;
       // 초기화 뒤의 일시 실패는 곧 다시 읽는다. 그동안은 마지막 값을 둔다.

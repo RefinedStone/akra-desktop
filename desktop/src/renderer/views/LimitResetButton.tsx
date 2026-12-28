@@ -3,7 +3,7 @@ import { createContext, useContext, useState } from "react";
 
 import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
-import { type LimitResetOutcome, limitReopened, usableResets, useAccountLimits } from "../session/accountLimits";
+import { type LimitResetOutcome, limitReopened, limitUsedUp, usableResets, useAccountLimits } from "../session/accountLimits";
 import { toast } from "../session/uiStore";
 
 export const LimitResetContext = createContext<((accountId: string | null) => Promise<LimitResetOutcome>) | null>(null);
@@ -27,6 +27,8 @@ export function LimitResetButton({ className = "button" }: { className?: string 
     setBusy(true);
     try {
       const outcome = await resetLimit(before.accountId);
+      // 앞의 부탁에 대한 답이다. 지금 다 쓴 한도는 그대로이다.
+      if (outcome === "alreadyRedeemed" && limitUsedUp(useAccountLimits.getState().snapshot)) throw new Error(outcome);
       const reason = NOT_RESET[outcome];
       if (reason) toast(reason);
       // 새 사용량을 읽어서 풀린 것을 알았으면 앱이 이미 알렸다.

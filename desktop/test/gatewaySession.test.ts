@@ -1103,6 +1103,15 @@ describe("account usage limits (#2821)", () => {
     expect(await session.resetLimit("a")).toBe("reset");
     expect(keys).toHaveLength(3);
     expect(keys[2]).not.toBe(keys[0]);
+    // 뒤에서 읽다가 풀린 것을 알아도 그렇다.
+    now = after = full;
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    now = limits(0, true);
+    await (session as unknown as { readAccountLimits(): Promise<boolean> }).readAccountLimits();
+    now = full;
+    after = limits(0, true);
+    expect(await session.resetLimit("a")).toBe("reset");
+    expect(new Set(keys).size).toBe(4);
   });
 
   it("offers the resets of the account only for a used-up window", async () => {
