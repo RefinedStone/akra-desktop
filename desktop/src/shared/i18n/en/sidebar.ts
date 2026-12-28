@@ -106,5 +106,5 @@ export const sidebar = {
   "sidebar.approvalNeeded": "Approval needed",
   "sidebar.answerNeeded": "Answer needed",
   "sidebar.workingElsewhere": "Working in another app",
-  "sidebar.chooseKeys": "{key}-click, Shift-click",
+  "sidebar.chooseKeys": "{key}click, Shift+click",
 } satisfies Record<keyof typeof ko, Entry>;

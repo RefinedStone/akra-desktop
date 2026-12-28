@@ -16,8 +16,13 @@ const root = await mkdtemp(join(tmpdir(), "akra-language-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const saved = [{ id: "view-1", threadId: "thread-1", sourceHost: "cloud", savedAt: "2026-12-28T12:00:00.000Z", view: { parts: [{ type: "text", markdown: "view" }] } }];
 
+const thread = { ...fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0], id: "t1", name: "Task",
+  cwd: "/work/shop", status: { type: "idle" }, updatedAt: Math.floor(Date.now() / 1000) };
+
 async function shown(language) {
-  const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING]);
+  const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+    appServer: (method, params) => method !== "thread/list" ? undefined : { result: { data: params.archived ? [] : [thread], nextCursor: null, backwardsCursor: null } },
+  });
   const env = { ...isolatedGitEnvironment(), AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1",
     AKRA_DESKTOP_USER_DATA: join(root, language ?? "default"), AKRA_HOME: root, ...(language ? { AKRA_DESKTOP_LANGUAGE: language } : {}) };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -27,10 +32,20 @@ async function shown(language) {
   try {
     const page = await app.firstWindow();
     await page.getByTestId("connection-phase").filter({ hasText: language ? "Connected" : "연결됨" }).waitFor({ timeout: 30_000 });
+    // 메뉴와, 여러 개 고르기 막대이다. 영어가 더 길다.
+    await page.getByTestId("thread-entry").first().click({ button: "right" });
+    const menu = await page.getByTestId("thread-menu").innerText();
+    await page.getByTestId("thread-menu-choose").click();
+    const bar = page.getByTestId("chosen-threads");
+    await bar.waitFor({ timeout: 10_000 });
+    const choice = await bar.innerText();
+    const clipped = await bar.evaluate((element) => [...element.querySelectorAll("button")].filter((button) => button.scrollWidth > button.clientWidth || button.getBoundingClientRect().right > element.getBoundingClientRect().right).length);
+    await page.keyboard.press("Escape");
     await page.evaluate((views) => localStorage.setItem("akra.savedViews", JSON.stringify(views)), saved);
     await clickTool(page, "saved-views-toggle");
     await page.getByTestId("saved-view").waitFor({ timeout: 10_000 });
     return {
+      menu, choice, clipped,
       lang: await page.evaluate(() => document.documentElement.lang),
       newThread: await page.getByTestId("new-folder-thread").innerText(),
       panel: await page.getByTestId("saved-views-panel").innerText(),
@@ -50,6 +65,11 @@ try {
   assert.match(korean.panel, /^저장한 보기\n[\s\S]*2026\. 12\. 28\.[\s\S]* 저장 · 원격 호스트 cloud · 로컬 파일을 열 수 없습니다\. 삭제$/);
   assert.equal(english.lang, "en");
   assert.match(english.newThread, /^New thread/);
+  assert.match(korean.menu, /^고정\n읽지 않음으로 표시\n[\s\S]*\n보관\n/);
+  assert.match(english.menu, /^Pin\nMark as unread\n[\s\S]*\nArchive\n/);
+  assert.match(english.choice, /^1 selected · (⌘|Ctrl\+)click, Shift\+click to select more\nArchive 1/);
+  assert.doesNotMatch(english.menu + english.choice, /[가-힣]/);
+  assert.equal(english.clipped, 0, "the buttons of the selection bar fit in the sidebar");
   assert.match(english.panel, /^Saved views\n[\s\S]*Saved 12\/28\/2026, [\s\S]* · Remote host cloud · Local files cannot be opened\. Delete$/);
   assert.doesNotMatch(english.panel, /[가-힣]/);
   assert.deepEqual([korean.toolHosts, english.toolHosts], ["answered", "answered"], "the language in the address does not change which window may ask");
