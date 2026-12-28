@@ -14,6 +14,8 @@ const ASK_AT_ONCE = 60;
 const COMPARE_AT_ONCE = 8;
 /** 이보다 큰 변경은 비교하지 않는다. 그 브랜치는 남긴다. */
 const OUTPUT_LIMIT = 16 << 20;
+/** 같은 변경을 찾는 기준 브랜치의 커밋 수이다. 6,000개를 읽는 데 1초쯤 걸린다. shortcut: 더 앞의 커밋과 같은 브랜치는 남긴다. 남는 브랜치가 많으면 늘린다. */
+const BASE_COMMITS = 20_000;
 /** 명령 하나로 지우는 브랜치 수이다. Windows 의 명령행은 32,767자까지이다. */
 const DELETE_AT_ONCE = 100;
 const DELETE_TIMEOUT_MS = 120_000;
@@ -65,24 +67,45 @@ async function readPulls(repository: string, names: string[], run: GhRunner): Pr
   return new Map(answers.flat());
 }
 
+async function gitLines(cwd: string, args: string[], stdin?: string): Promise<string[] | null> {
+  const output = await runGit(cwd, args, OUTPUT_LIMIT, stdin === undefined ? {} : { stdin });
+  return output.code === 0 && !output.truncated ? output.stdout.split(/\r?\n/).filter(Boolean) : null;
+}
+
+/** 커밋마다 바꾼 파일의 이름이다. 변경이 같으면 이름도 같다. 병합 커밋과 빈 커밋은 없다. 답이 너무 길면 읽은 데까지 준다. */
+async function changedFiles(cwd: string, commits: readonly string[]): Promise<Map<string, string>> {
+  const output = await runGit(cwd, ["diff-tree", "--stdin", "--root", "-r", "--no-renames", "--name-only", "--format=%x00%H"], OUTPUT_LIMIT, { stdin: `${commits.join("\n")}\n` });
+  return new Map(output.stdout.split("\0").slice(1).map((entry) => [entry.slice(0, entry.indexOf("\n")), entry.slice(entry.indexOf("\n")).trim()]));
+}
+
+/** 바꾼 파일의 이름으로 `base` 의 커밋을 찾는 표이다. 브랜치마다 `--cherry-mark` 로 찾으면 git 이 매번 모든 커밋을 다시 비교한다. */
+async function commitsByFiles(cwd: string, base: string): Promise<Map<string, string[]>> {
+  const commits = (await gitLines(cwd, ["rev-list", `--max-count=${BASE_COMMITS}`, base])) ?? [];
+  const found = new Map<string, string[]>();
+  for (const [commit, files] of await changedFiles(cwd, commits)) {
+    const same = found.get(files);
+    if (same) same.push(commit);
+    else found.set(files, [commit]);
+  }
+  return found;
+}
+
 /**
- * `base` 에 없는 커밋마다 같은 변경을 한 커밋이 `base` 에 있다. rebase 로 합치면 커밋의 번호가 바뀐다. `--cherry-mark` 는 공백만
- * 다른 변경도 같다고 한다. 그래서 찾은 짝을 공백까지 다시 비교한다. 병합 커밋은 짝을 찾지 못하므로 남은 것으로 본다.
+ * `base` 에 없는 커밋마다 같은 변경을 한 커밋이 갈라진 뒤의 `base` 에 있다. rebase 로 합치면 커밋의 번호가 바뀐다. 같은 파일을 바꾼
+ * 커밋만 공백까지 비교한다. 병합 커밋은 짝을 찾지 못하므로 남은 것으로 본다.
  */
-async function hasEveryChange(cwd: string, base: string, oid: string): Promise<boolean> {
-  const lines = async (args: string[], stdin?: string): Promise<string[] | null> => {
-    const output = await runGit(cwd, args, OUTPUT_LIMIT, stdin === undefined ? {} : { stdin });
-    return output.code === 0 && !output.truncated ? output.stdout.split(/\r?\n/).filter(Boolean) : null;
-  };
-  const own = await lines(["rev-list", `${base}..${oid}`]);
+async function hasEveryChange(cwd: string, base: string, oid: string, baseCommits: () => Promise<Map<string, string[]>>): Promise<boolean> {
+  const own = await gitLines(cwd, ["rev-list", `${base}..${oid}`]);
   if (!own?.length) return own !== null;
-  const paired = (await lines(["rev-list", "--cherry-mark", `${base}...${oid}`]))?.filter((line) => line.startsWith("=")).map((line) => line.slice(1)) ?? [];
-  if (!own.every((commit) => paired.includes(commit))) return false;
-  const patches = await runGit(cwd, ["diff-tree", "--stdin", "--root", "--full-index", "-p"], OUTPUT_LIMIT, { stdin: `${paired.join("\n")}\n` });
+  const [files, byFiles] = await Promise.all([changedFiles(cwd, own), baseCommits()]);
+  const sameFiles = own.map((commit) => byFiles.get(files.get(commit) ?? "") ?? []);
+  if (sameFiles.some((commits) => !commits.length)) return false;
+  const later = new Set(await gitLines(cwd, ["rev-list", `${oid}..${base}`]));
+  const alike = sameFiles.map((commits) => commits.filter((commit) => later.has(commit)));
+  const patches = await runGit(cwd, ["diff-tree", "--stdin", "--root", "--full-index", "-p"], OUTPUT_LIMIT, { stdin: `${[...new Set([...own, ...alike.flat()])].join("\n")}\n` });
   if (patches.code !== 0 || patches.truncated) return false;
-  const ids = new Map((await lines(["patch-id", "--verbatim"], patches.stdout))?.map((line) => line.split(" ").reverse() as [string, string]));
-  const inBase = new Set(paired.filter((commit) => !own.includes(commit)).map((commit) => ids.get(commit)));
-  return own.every((commit) => ids.has(commit) && inBase.has(ids.get(commit)));
+  const ids = new Map((await gitLines(cwd, ["patch-id", "--verbatim"], patches.stdout))?.map((line) => line.split(" ").reverse() as [string, string]));
+  return own.every((commit, index) => ids.has(commit) && alike[index]!.some((each) => ids.get(each) === ids.get(commit)));
 }
 
 export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runGh): Promise<MergedBranchesResult> {
@@ -100,6 +123,8 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
   for (const ref of [usual && `refs/remotes/origin/${usual}`, await git("symbolic-ref", "-q", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main", "refs/remotes/origin/master"]) {
     if (ref && (await git("rev-parse", "--verify", "-q", ref)) !== null) base ??= ref;
   }
+  let read: Promise<Map<string, string[]>> | undefined;
+  const baseCommits = () => (read ??= commitsByFiles(cwd, base!));
   const remote = new Set(((await git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin")) ?? "").split(/\r?\n/));
 
   /** 지워도 되면 그 브랜치를, PR 은 합쳐졌지만 커밋이 다르면 "different" 를 준다. */
@@ -112,7 +137,7 @@ export async function readMergedBranches(cwdInput: unknown, run: GhRunner = runG
     if (pull) return { name, oid, committedAt, number: pull.number };
     // PR 이 없고 원격에 있는 브랜치는 `release` 처럼 오래 두는 것일 수 있다.
     if (!done.length && remote.has(name)) return null;
-    if (base && (await hasEveryChange(cwd, base, oid))) return { name, oid, committedAt, number: done[0]?.number ?? null };
+    if (base && (await hasEveryChange(cwd, base, oid, baseCommits))) return { name, oid, committedAt, number: done[0]?.number ?? null };
     return done.length ? "different" : null;
   };
   const judged: Awaited<ReturnType<typeof judge>>[] = [];
