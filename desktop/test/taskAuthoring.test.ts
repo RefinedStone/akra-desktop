@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TaskAuthoringController, type TaskAuthoringContext } from "../src/renderer/kernel/taskAuthoring";
 import { JsonRpcClient } from "../src/renderer/rpc/jsonRpcClient";
+import { watchUnsaved } from "../src/renderer/session/unsavedEdits";
 import type { CommandRequest, TaskFields } from "../src/renderer/kernel/protocol";
 
 interface Request { id: number; method: string; params: Record<string, unknown> }
@@ -69,6 +70,23 @@ describe("task authoring", () => {
     expect(await second).toEqual({ kind: "saved", taskId: "created", planningRevision: 8 });
     expect(await save()).toEqual(await second);
     expect(h.sent).toHaveLength(2);
+  });
+
+  it("tells of a save until its result is known", async () => {
+    let told: readonly string[] = [];
+    const stop = watchUnsaved((texts) => { told = texts; });
+    const refused = harness(), lost = harness();
+    const first = refused.controller.save("/a", null, fields, 7);
+    expect(told).toEqual(["taskSave"]);
+    refused.answer(0, { processed: true, rejection: { reason: "dependency_not_ready", message: "dependency is not ready", next: [] } });
+    await first;
+    expect(told).toEqual([]);
+    const second = lost.controller.save("/a", null, fields, 7);
+    lost.answer(0, { processed: false });
+    expect((await second).kind).toBe("uncertain");
+    lost.controller.beginDraft("/a");
+    expect(told).toEqual(["taskSave"]);
+    stop();
   });
 
   it("recovers a lost create reply by the same key and its own durable operation without another mutation", async () => {

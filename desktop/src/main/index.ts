@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
-import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, UNSAVED_TEXTS, type UnsavedText } from "../shared/bridge";
+import { type BrowserBounds, type BrowserSettingsChanged, IPC_CHANNELS, isDotId, isRemoteHostId, type TerminalOpenRequest, type UnsavedText } from "../shared/bridge";
 import { isNotionPageUrl } from "../shared/notionLinks";
 import { mergeSettings, shouldKeepAwake } from "../shared/settings";
 import { isVaultRestoreTarget, vaultRestoreProfileHold } from "../shared/vaultRestore";
@@ -33,7 +33,7 @@ import { BrowserAgentService } from "./browserAgentService";
 import { BrowserAgentTransport } from "./browserAgentTransport";
 import { BrowserAutomation } from "./browserAgent/automation";
 import { AgentUiRelay } from "./agentUiRelay";
-import { DesktopExitGuard } from "./desktopExitGuard";
+import { DesktopExitGuard, unsavedTexts } from "./desktopExitGuard";
 import { DesktopAgentPairing } from "./desktopAgentPairing";
 import type { ToolBundle } from "../shared/browserAgent";
 import { loadSettings, profilePartition, saveSettings, withoutProfile } from "./browserSettings";
@@ -1219,8 +1219,7 @@ ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown) => {
 ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, texts: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.sender.getURL(), event.sender)) return;
-  if (!Array.isArray(texts)) return;
-  unsavedWindows.set(event.sender.id, UNSAVED_TEXTS.filter((kind) => texts.includes(kind)));
+  unsavedWindows.set(event.sender.id, unsavedTexts(texts));
 });
 ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown, elsewhere: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);

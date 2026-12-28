@@ -2193,8 +2193,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/renderer/work/IssueDraftOutcome.tsx`).
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
   (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
-  (not for a reload). The same dialog protects unsaved edits of the task window, a commit message, and a changed
-  pull request form, also when their panel is closed; it names each kind of text. The renderer reports only the
+  (not for a reload). The same dialog protects unsaved edits of the task window, a task save with an unknown result,
+  a commit message, and a changed pull request form, also when their panel is closed; it names each kind of text.
+  A changed pull request form stays visible when a pull request appears elsewhere, but it cannot be sent then. The renderer reports only the
   kinds, never the text (`desktop/src/renderer/session/unsavedEdits.ts`). When the result is unknown, the
   creation screen does not send again: it re-reads the record or checks GitHub, and a rewrite needs an explicit duplicate acknowledgement
   (`desktop/src/renderer/work/IssueCreationPanel.tsx`, `desktop/src/renderer/work/IssueCreationOutcome.tsx`).

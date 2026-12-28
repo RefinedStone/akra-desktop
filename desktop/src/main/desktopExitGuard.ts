@@ -1,6 +1,6 @@
 import { app, dialog, Menu, Tray, type BrowserWindow, type NativeImage } from "electron";
 
-import type { UnsavedText } from "../shared/bridge";
+import { UNSAVED_TEXTS, type UnsavedText } from "../shared/bridge";
 
 export interface WindowWork {
   browser: string[];
@@ -11,8 +11,14 @@ export interface WindowWork {
   terminals: number;
 }
 
-const TEXT_NAMES: Record<UnsavedText, string> = { issue: "이슈 글", task: "작업 내용", commit: "커밋 메시지", pullRequest: "PR 글" };
-const textNames = (texts: readonly UnsavedText[]) => "쓰던 " + texts.map(kind => TEXT_NAMES[kind]).join(", ");
+const TEXT_NAMES: Record<UnsavedText, string> = {
+  issue: "쓰던 이슈 글", task: "쓰던 작업 내용", taskSave: "결과를 확인하지 못한 작업 저장", commit: "쓰던 커밋 메시지", pullRequest: "쓰던 PR 글",
+};
+const textNames = (texts: readonly UnsavedText[]) => texts.map(kind => TEXT_NAMES[kind]).join(", ");
+
+/** renderer 가 알린 값에서 아는 종류만 한 번씩 받는다. */
+export const unsavedTexts = (value: unknown): readonly UnsavedText[] =>
+  Array.isArray(value) ? UNSAVED_TEXTS.filter(kind => value.includes(kind)) : [];
 
 // Never put page titles, prompts, URLs or shell command lines in the OS dialog.
 function describe(window: BrowserWindow, work: WindowWork): string[] {
