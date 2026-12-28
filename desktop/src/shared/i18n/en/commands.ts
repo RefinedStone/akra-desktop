@@ -11,7 +11,7 @@ export const commands = {
   "commands.settingsWords": "preferences font alerts extensions",
   "commands.back": "Back (back button of the mouse)",
   "commands.forward": "Forward (forward button of the mouse)",
-  "commands.find": "Find in the conversation (⏎ next, ⇧⏎ previous)",
+  "commands.find": "Find in the conversation or the panel in use (⏎ next, ⇧⏎ previous)",
   "commands.composer": "Go to the composer",
   "commands.zoomIn": "Zoom in on the focused area",
   "commands.zoomOut": "Zoom out of the focused area",

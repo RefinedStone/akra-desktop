@@ -64,11 +64,14 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     sidebar: toggleSidebar,
     "right-panel": () => (useUiStore.getState().panel ? useUiStore.setState({ panel: null }) : openPanel("review")),
     terminal: toggleTerminal,
-    // 대화가 화면에 있을 때만 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.
+    // 패널을 보고 있으면 그 패널의 찾기 칸으로 간다. 아니면 대화의 찾기 막대를 연다. 이미 열려 있으면 입력란으로 포커스를 옮긴다.
     find: () => {
-      const view = useUiStore.getState().view;
-      if (view !== "thread" && view !== "remote") return;
-      useUiStore.setState({ findOpen: true, overlay: null });
+      const { view, panelMaximized } = useUiStore.getState();
+      const conversation = view === "thread" || view === "remote";
+      const field = (inPanel || panelMaximized || !conversation) && [...document.querySelectorAll<HTMLInputElement>(PANEL_FIND)].find((each) => each.checkVisibility());
+      if (field) return field.select();
+      if (!conversation) return;
+      useUiStore.setState({ findOpen: true, overlay: null, panelMaximized: false });
       document.querySelector<HTMLInputElement>("[data-find-input]")?.select();
     },
     composer: () => {
@@ -338,6 +341,12 @@ export function ShortcutsDialog() {
   );
 }
 
+/** 오른쪽 패널의 찾기 칸이다. */
+const PANEL_FIND = ".right-panel :is(input[type=search], [role=search] input, .review-search input)";
+/** 마지막으로 누르거나 초점을 둔 곳이 오른쪽 패널이다. 패널의 글을 누르면 초점은 어디에도 없으므로 따로 기억한다. */
+let inPanel = false;
+const noteArea = ({ target }: Event) => { inPanel = target instanceof Element && target.closest(".right-panel") !== null; };
+
 /** 전역 단축키이다. 입력창에 글을 쓰는 중에도 동작한다. `onNavigate` 는 이동 기록에서 뒤(-1)나 앞(1)으로 간다. */
 export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): void {
   useEffect(() => {
@@ -372,7 +381,11 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mouseup", onMouse);
+    window.addEventListener("pointerdown", noteArea, true);
+    window.addEventListener("focusin", noteArea, true);
     return () => {
+      window.removeEventListener("pointerdown", noteArea, true);
+      window.removeEventListener("focusin", noteArea, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);
     };

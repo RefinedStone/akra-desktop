@@ -8,7 +8,7 @@ export const commands = {
   "commands.settingsWords": "환경설정 preferences 글꼴 font 알림 확장",
   "commands.back": "뒤로 (마우스 뒤로 단추)",
   "commands.forward": "앞으로 (마우스 앞으로 단추)",
-  "commands.find": "대화 안 찾기 (⏎ 다음, ⇧⏎ 이전)",
+  "commands.find": "대화나 보던 패널에서 찾기 (⏎ 다음, ⇧⏎ 이전)",
   "commands.composer": "입력창으로 가기",
   "commands.zoomIn": "포커스한 영역 확대",
   "commands.zoomOut": "포커스한 영역 축소",
