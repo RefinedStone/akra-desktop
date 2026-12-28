@@ -74,6 +74,27 @@ try {
   await picked(app2);
   console.log("PASS a new thread starts in the folder of the open thread");
 
+  // 쓰다 만 글이 있는 대화는 목록에서 알 수 있다. 보고 있는 대화와 다 지운 대화에는 표시가 없다.
+  const unsent = page.getByTestId("thread-entry").filter({ has: page.getByTestId("unsent-mark") });
+  const openRow = async (id) => {
+    await page.getByTestId("thread-entry").filter({ hasText: id }).click();
+    await page.getByTestId("gateway-info").getByText(id, { exact: true }).waitFor();
+  };
+  await openRow("in-alpha");
+  await input.fill("쓰다 만 질문");
+  assert.equal(await unsent.count(), 0);
+  await openRow("in-beta");
+  await unsent.waitFor();
+  assert.ok((await unsent.innerText()).includes("in-alpha"));
+  await openRow("in-alpha");
+  await unsent.waitFor({ state: "detached" });
+  assert.equal(await input.inputValue(), "쓰다 만 질문");
+  await input.fill("");
+  await openRow("in-beta");
+  assert.equal(await unsent.count(), 0);
+  await page.getByTestId("new-folder-thread").click();
+  console.log("PASS the list shows which conversation holds an unsent message");
+
   // 제목이 길면 제목만 줄인다. 단추는 다음 줄로 가지 않는다.
   await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
   const title = page.locator(".top-title");

@@ -3,6 +3,9 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import type { ConnectionState } from "../../shared/bridge";
 import { t } from "../../shared/i18n";
+import { remoteComposerKey } from "../conversation/composerAction";
+import { targetKey } from "../conversation/fileAttachment";
+import { useImageDrafts } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
@@ -66,6 +69,14 @@ function needsSecondLine({ thread, group }: AttentionThread, usual: string | nul
   return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
 }
 
+/** 보내지 않은 글이나 의견, 그림이 이 대화의 입력창에 남아 있으면 연필을 보인다. */
+function UnsentMark({ draftKey, imageKey = draftKey }: { draftKey: string; imageKey?: string }) {
+  const written = useUiStore((state) => Boolean(state.drafts[draftKey]?.trim()) || (state.fileLists[draftKey] ?? []).some((file) => file.included));
+  const pictured = useImageDrafts((state) => (state.images[imageKey]?.length ?? 0) > 0);
+  if (!written && !pictured) return null;
+  return <span role="img" title={t("sidebar.unsent")} aria-label={t("sidebar.unsent")} data-testid="unsent-mark"><Icon name="pencil" size={11} /> </span>;
+}
+
 function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenaming, row, pinned, onTogglePin, actions, chosen, many, onChoose, onArchive, onOpenThread }: {
   thread: WorkspaceThread;
   folder: string;
@@ -94,6 +105,7 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
   const selected = useUiStore((state) => state.view === "thread") && open;
   const mark = useDesktopStore((state) => threadMark(thread, state));
   const turnActive = useDesktopStore((state) => archiveBlocked(thread.id, state));
+  const endpoint = useDesktopStore((state) => state.connection?.endpoint ?? "");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const setRenaming = (value: boolean | string) => onRenaming(thread.id, value);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -147,6 +159,7 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
           )}
         </span>
         <span className="thread-age">
+          {!selected && <UnsentMark draftKey={targetKey({ hostId: endpoint, worktree: folder, threadId: thread.id })} imageKey={thread.id} />}
           {mark === "approval" ? (
             <span className="badge badge-warn" data-testid="approval-badge">
               {t("sidebar.approval")}
@@ -271,6 +284,7 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
         </button>}
       </header>
       {open && <RecentThreads rows={rows} count={count} {...recentRows} render={render} />}
+      {open && rows.length === 0 && <p className="empty-row">{t("sidebar.allPinned")}</p>}
     </section>
   );
 }
@@ -319,7 +333,7 @@ function dotRowNote(dot: DotRow, mark: ThreadMark): string {
   return mark === "running" ? t("sidebar.answering") : "";
 }
 
-function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, reason, wholeReason = false, menu }: { thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined; reason?: string | null | undefined; wholeReason?: boolean;
+function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, title, folder, reason, wholeReason = false, draftKey, menu }: { draftKey: string; thread: WorkspaceThread; mark?: ThreadMark; selected: boolean; onOpen(): void; testId: string; title: string; folder?: string | undefined; reason?: string | null | undefined; wholeReason?: boolean;
   /** 파일이 이 PC 에 있는 대화의 메뉴이다. 없으면 오른쪽 클릭에 아무 일도 하지 않는다. */
   menu?: { folder: string; pinned: boolean; onTogglePin(): void; onMarkUnread(): void; onCopyId(): void } | undefined }) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
@@ -337,7 +351,7 @@ function RemoteThreadRow({ thread, mark = "idle", selected, onOpen, testId, titl
           {thread.execution && <span className="thread-sub" data-testid="remote-thread-execution">{executionText(thread.execution)}</span>}
           {folder && <span className="thread-sub">{menu?.pinned && <span className="badge badge-fork" data-testid="remote-pinned">{t("common.pinned")}</span>}{reason === undefined ? folder : <><span className="thread-folder">{folder}</span>{reason && <span className={wholeReason ? "thread-reason whole" : "thread-reason"} title={reason} data-testid="thread-reason">{reason}</span>}</>}</span>}
         </span>
-        <span className="thread-age">{relativeAge(thread.updatedAt, Date.now())}</span>
+        <span className="thread-age">{!selected && <UnsentMark draftKey={draftKey} />}{relativeAge(thread.updatedAt, Date.now())}</span>
       </button>
     </li>
   );
@@ -356,7 +370,8 @@ function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, 
   const shownReason = group === "mine" || group === "read" ? reason : null;
   // "터미널에서 승인 대기" 는 Claude 에만 있으므로 앱의 이름을 쓰지 않는다. 답할 곳이므로 자르지 않는다.
   const inTerminal = useStore((state) => state.terminals?.[thread.id] === mark) && shownReason !== null;
-  return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry"
+  const endpoint = useStore((state) => state.connection?.endpoint ?? "");
+  return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry" draftKey={remoteComposerKey(endpoint, CLAUDE_HOST, thread.id)}
     folder={mixed && !inTerminal ? claudePlace(thread.cwd, parents) : placeName(thread.cwd, parents)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
     menu={connected ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
       onCopyId: () => void onReadSessionId(CLAUDE_HOST, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(t("sidebar.idCopyFailed", { reason: failure(cause) }))),
@@ -370,9 +385,10 @@ function useRemoteHost(host: string) {
   const problem = useStore((state) => (state.connection?.phase === "connected" ? state.sessionError : (state.connection?.detail ?? null)));
   const folders = useStore((state) => state.folders);
   const openThreadId = useStore((state) => state.openThreadId);
+  const endpoint = useStore((state) => state.connection?.endpoint ?? "");
   const showing = useUiStore((state) => state.view === "remote" && state.remoteHost === host);
   const threads = useMemo(() => folders.flatMap((folder) => folder.threads.map((thread) => ({ ...thread, cwd: folder.cwd }))).sort((left, right) => right.updatedAt - left.updatedAt), [folders]);
-  return { useStore, phase, problem, threads, openThreadId, showing };
+  return { useStore, phase, problem, threads, openThreadId, endpoint, showing };
 }
 
 /**
@@ -381,7 +397,7 @@ function useRemoteHost(host: string) {
  * 것이므로 구역을 따로 둔다. dot 이 만든 작업 대화는 접어 둔다.
  */
 function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: string, threadId: string): void }) {
-  const { useStore, phase, threads, openThreadId, showing } = useRemoteHost(host);
+  const { useStore, phase, threads, openThreadId, endpoint, showing } = useRemoteHost(host);
   const [open, setOpen] = useState(true);
   const [workOpen, setWorkOpen] = useState(false);
   const dots = useStore((state) => state.dots);
@@ -443,7 +459,7 @@ function DotsSection({ host, onOpenThread }: { host: string; onOpenThread(host: 
           )}
           {workOpen &&
             agentThreads.map((thread) => (
-              <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-agent-thread-entry" title={t("sidebar.dotWorkThreads")} />
+              <RemoteThreadRow key={thread.id} thread={thread} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-agent-thread-entry" draftKey={remoteComposerKey(endpoint, host, thread.id)} title={t("sidebar.dotWorkThreads")} />
             ))}
         </ul>
       )}
@@ -555,7 +571,7 @@ const REMOTE_THREADS_SHOWN = 5;
 interface ClaudeList { rows: readonly AttentionThread[]; pins: Pins; parents: ReadonlyMap<string, string>; mixed: boolean }
 
 function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadToolHosts, onReload, onReadSessionId }: { host: string; claudeList?: ClaudeList | undefined; onOpenThread(host: string, threadId: string): void; onStartThread?: StartRemoteThread; onLoadToolHosts?: LoadToolHosts; onReload(host: string): Promise<void>; onReadSessionId: ReadSessionId }) {
-  const { useStore, phase, problem, threads, openThreadId, showing } = useRemoteHost(host);
+  const { useStore, phase, problem, threads, openThreadId, endpoint, showing } = useRemoteHost(host);
   const marks = useThreadMarks(useStore);
   const [open, setOpen] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -567,7 +583,7 @@ function RemoteSection({ host, claudeList, onOpenThread, onStartThread, onLoadTo
   const cloudThreads = useMemo(() => threads.filter((thread) => thread.agentThread !== true), [threads]);
   const groups = useMemo(() => executionGroups(cloudThreads), [cloudThreads]);
   const row = (thread: WorkspaceThread & { cwd: string }) => (
-    <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry"
+    <RemoteThreadRow key={thread.id} thread={thread} mark={threadMark(thread, marks)} selected={showing && openThreadId === thread.id} onOpen={() => onOpenThread(host, thread.id)} testId="remote-thread-entry" draftKey={remoteComposerKey(endpoint, host, thread.id)}
       title={onStartThread ? t("sidebar.remoteThread", { host }) : t("sidebar.cloudThread")} />
   );
   const rows = claudeList ? claudeList.rows.map((each) => ({ id: each.thread.id, node: <ClaudeThreadRow key={each.thread.id} row={each} pins={claudeList.pins} parents={claudeList.parents} onOpenThread={onOpenThread} onReadSessionId={onReadSessionId} /> }))

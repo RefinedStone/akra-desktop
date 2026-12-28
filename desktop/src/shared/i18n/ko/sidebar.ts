@@ -61,6 +61,8 @@ export const sidebar = {
   "sidebar.toolHostsFailed": "도구 host 목록을 읽지 못했습니다. 새 대화는 도구 없이 시작합니다.",
   "sidebar.archiveFailedCount": "{count}개를 보관하지 못했습니다",
   "sidebar.archiveFailed": "보관하지 못했습니다",
+  "sidebar.unsent": "보내지 않은 글이 있습니다",
+  "sidebar.allPinned": "이 폴더의 스레드는 위에 고정했습니다.",
   "sidebar.empty": "아직 스레드가 없습니다. 새 스레드에서 작업 폴더를 고르세요.",
   "sidebar.noCodex": "Codex 스레드는 아직 없습니다.",
   "sidebar.groupBy": "목록 묶기",

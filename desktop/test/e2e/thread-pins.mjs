@@ -90,6 +90,16 @@ try {
   assert.equal(moves.length, 1);
   assert.equal(sections.grouped, CUSTOM);
   console.log("PASS an old pin does not take a conversation out of a section that the person made");
+
+  // 폴더의 대화를 모두 고정하면 폴더의 제목 아래가 빈다. 왜 비었는지 말한다.
+  const allPinned = page.getByText("이 폴더의 스레드는 위에 고정했습니다.");
+  await pin("mine");
+  assert.equal(await allPinned.count(), 0);
+  await pin("grouped");
+  await allPinned.waitFor();
+  await pin("mine");
+  await allPinned.waitFor({ state: "detached" });
+  console.log("PASS a folder whose conversations are all pinned says so");
 } finally {
   await app?.close().catch(() => undefined);
   await gateway.close();
