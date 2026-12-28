@@ -22,6 +22,9 @@ let createdCount = 0;
 let dropNextCreate = true;
 let rejectNextUpdate = true;
 let lockNextUpdate = false;
+let heldByWorker = false;
+const workerSession = { session_key: "run-1", agent_id: "agent-1", thread_id: null, branch: "akra-agent/slot-1", state: "awaiting_user", completion_state: "awaiting_user",
+  worker_validation_summary: "", delivery_outcome: null, updated_at: "2026-11-25T00:00:00Z" };
 const fields = {
   direction_id: "dir-1", title: "Existing completed task", description: "Preserve description",
   acceptance: [{ id: "existing-criterion", scenario: "Old observable result", channel: "screen", essential: true }],
@@ -48,7 +51,7 @@ const kernel = {
       const task = tasks.find(candidate => candidate.task_id === params.query.task_id);
       if (!task) return;
       return {result: {type:"task_result", task_id:task.task_id, task, status:"available", planning_revision:revision,
-        runtime_available:true, lineage_available:true, pr_lineage_complete:true, deliveries:[], dispatch_blocks:[], pull_requests:[], sessions:[],
+        runtime_available:true, lineage_available:true, pr_lineage_complete:true, deliveries:[], dispatch_blocks:[], pull_requests:[], sessions:heldByWorker ? [workerSession] : [],
         evidence:{planning_revision:revision, evidence_revision:1, truncated:false, tasks:[{
           scope:{task_id:task.task_id, acceptance_revision:task.acceptance_revision, criteria_sha256:"a".repeat(64), scope_id:"b".repeat(64)},
           criteria:task.fields.acceptance.map(criterion => ({criterion,state:"pending"})),
@@ -258,6 +261,10 @@ try {
   assert.equal(requests.some(r => ["turn/start","turn/steer"].includes(r.method)),false);
   console.log("PASS persisted thread link and first current missing criterion are handed to the right draft");
 
+  // 새 대화 화면에 쓰던 글이 있다.
+  await page.getByTestId("new-folder-thread").click();
+  await composer.fill("Earlier words");
+  await page.getByTestId("thread-entry").filter({ hasText: "Run node --version" }).click();
   await clickTool(page, "kernel-toggle");
   await page.getByRole("button", { name: "작업 편집", exact: true }).click();
   await taskListReady(page);
@@ -284,6 +291,7 @@ try {
   await page.getByTestId("task-editor-new").click();
   await page.locator("#task-editor-task-title").fill("Task for a person");
   await page.locator("#task-editor-description").fill("Explain the release steps.");
+  await addCriterion(page, "command", "The steps are in the document.");
   assert.equal(await start.count(), 0, "a new task is saved first");
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
@@ -291,9 +299,13 @@ try {
   assert.equal(await start.isDisabled(), true, "unsaved text is saved first");
   await page.getByTestId("task-editor-save").click();
   await page.waitForFunction(() => document.querySelector("[data-testid=task-editor-start]")?.disabled === false);
+  heldByWorker = true;
+  await start.click();
+  await page.getByTestId("task-editor-error").filter({ hasText: "작업자가 이 작업을 가지고 있습니다" }).waitFor();
+  heldByWorker = false;
   await start.click();
   await page.getByTestId("task-editor").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "Task for a person\n\nExplain the release steps again.");
+  await page.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "Earlier words\n\nTask for a person\n\nExplain the release steps again.\n\n완료 기준:\n- The steps are in the document.");
   await page.locator(".home-pickers").filter({ hasText: attached().split(/[\\/]/).at(-1) }).waitFor();
   assert.equal(requests.some((r) => ["thread/start", "turn/start", "turn/steer"].includes(r.method)), false);
   console.log("PASS a task that waits for a person fills the draft of a new conversation in its folder");
