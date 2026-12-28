@@ -808,4 +808,6 @@ export const kernel = {
   "kernel.phaseFixQueued": "Waiting to be fixed",
   "kernel.phaseAfterMerge": "Check after the merge",
   "kernel.phaseSettled": "Check done",
+  "kernel.recordAttempts": "{record} Runs: {execution} · Verifications: {verification}",
+  "kernel.noSafeConversation": "A safe connection to the conversation could not be confirmed.",
 } satisfies Record<keyof typeof ko, Entry>;

@@ -1,5 +1,6 @@
 //! 파일 정책과 독립적으로 영속하는 사람의 실행 수준 선택이다.
 use super::{IssueAutomationAutonomy, MAX_ISSUE_AUTOMATION_REVISION};
+use crate::domain::kernel_text::kernel_texts;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -98,12 +99,21 @@ pub struct IssueAutonomyReady {
     pub pending: bool,
     pub choices: Vec<IssueAutonomyChoice>,
 }
+kernel_texts! {
+    /// 자율 수준을 지금 고를 수 없는 이유이다.
+    pub enum IssueAutonomyReason {
+        Recovering => "A change of the autonomy level is being recovered.",
+        JiraLimit => "Jira Cloud cannot confirm that there are no linked PRs, so only Propose and approval by a person are supported.",
+        LinearLimit => "Linear cannot confirm that there are no linked PRs, so only Propose and approval by a person are supported.",
+        AboveCap => "The level cannot be higher than the limit of the user policy.",
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueAutonomyChoice {
     pub level: IssueAutonomyLevel,
     pub enabled: bool,
     pub requires_confirmation: bool,
-    pub reason: Option<String>,
+    pub reason: Option<IssueAutonomyReason>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueAutonomyChange {

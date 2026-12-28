@@ -18,7 +18,11 @@ const MOVED = [
   "shared/agentAnswer.ts", "shared/appRequest.ts", "shared/commands.ts", "shared/elicitation.ts", "shared/providerCredentials.ts", "shared/vaultRestore.ts",
 ];
 /** 글을 code 와 영어로 바꾼 커널의 파일이다 (plan 60 L4). */
-const MOVED_RUST = ["src/kernel_protocol/issue_automation/presentation.rs", "src/kernel_protocol/issue_automation/triage.rs"];
+const MOVED_RUST = [
+  "crates/domain/src/domain/issue_automation/execution/detail.rs", "crates/domain/src/domain/issue_automation/timeline.rs",
+  "crates/services/src/application/service/issue_interactions.rs", "crates/services/src/application/service/issue_timeline.rs",
+  "src/kernel_protocol/issue_automation/presentation.rs", "src/kernel_protocol/issue_automation/timeline.rs", "src/kernel_protocol/issue_automation/triage.rs", "src/kernel_protocol/issue_interaction.rs",
+];
 const SRC = join(import.meta.dirname, "../src");
 const HANGUL = /[가-힣]/;
 const NOT_TRANSLATED = /번역 안 함: \S/;

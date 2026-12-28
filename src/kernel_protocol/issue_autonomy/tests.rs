@@ -42,19 +42,19 @@ fn ready() -> IssueAutonomyProjection {
                 level: IssueAutonomyLevel::Propose,
                 enabled: false,
                 requires_confirmation: true,
-                reason: Some("파일 정책 상한을 넘는 수준은 선택할 수 없습니다.".into()),
+                reason: Some(IssueAutonomyReason::AboveCap),
             },
             IssueAutonomyChoice {
                 level: IssueAutonomyLevel::Gated,
                 enabled: false,
                 requires_confirmation: true,
-                reason: Some("파일 정책 상한을 넘는 수준은 선택할 수 없습니다.".into()),
+                reason: Some(IssueAutonomyReason::AboveCap),
             },
             IssueAutonomyChoice {
                 level: IssueAutonomyLevel::Auto,
                 enabled: false,
                 requires_confirmation: true,
-                reason: Some("파일 정책 상한을 넘는 수준은 선택할 수 없습니다.".into()),
+                reason: Some(IssueAutonomyReason::AboveCap),
             },
         ],
     })

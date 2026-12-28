@@ -1,4 +1,5 @@
 import { t } from "../../shared/i18n";
+import { autonomyReasonText } from "./kernelText";
 import { T } from "../design/T";
 import { ISSUE_AUTONOMY_LABEL, type IssueAutonomyLevel, type IssueAutonomyView } from "./issueInteractions";
 
@@ -36,7 +37,7 @@ export function IssueAutonomyControl({ autonomy, busy, connected, onChange }: {
       {autonomy.requested_level == null && <p className="issues-autonomy-help">{t("kernel.autonomyPolicy")}</p>}
       {autonomy.pending && <p className="issues-autonomy-help" role="status">{t("kernel.autonomyApplying")}</p>}
       {(autonomy.requested_level === "auto" || autonomy.effective_level === "auto") && <p className="issues-autonomy-help" data-testid="issues-autonomy-auto-help">{t("kernel.autonomyHint")}</p>}
-      {autonomy.choices.filter((choice) => !choice.enabled && choice.reason).map((choice) => <p key={choice.level} className="issues-autonomy-help" data-testid="issues-autonomy-reason">{ISSUE_AUTONOMY_LABEL[choice.level]}: {choice.reason}</p>)}
+      {autonomy.choices.filter((choice) => !choice.enabled && choice.reason).map((choice) => <p key={choice.level} className="issues-autonomy-help" data-testid="issues-autonomy-reason">{ISSUE_AUTONOMY_LABEL[choice.level]}: {autonomyReasonText(choice)}</p>)}
       <p className="issues-autonomy-help">{t("kernel.autonomySeparate")}</p>
     </section>
   );

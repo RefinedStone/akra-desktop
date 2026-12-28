@@ -17,6 +17,7 @@ pub mod runtime_capabilities;
 pub mod kernel_event;
 // kernel_spec 은 커널 스펙의 domain 쪽 표이다: 명령의 종류와 성질, 기록의 종류 (plan 18 K4-1).
 pub mod kernel_spec;
+mod kernel_text;
 // git_graph 는 커밋 그래프의 값 타입과 레인 배치 규칙이다 (plan 27 G1).
 pub mod git_graph;
 // git_operation 은 git 작업 엔진의 계획, 일지 기록, 되돌리기 규칙이다 (plan 27 G3).

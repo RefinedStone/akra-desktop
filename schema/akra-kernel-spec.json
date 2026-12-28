@@ -4524,7 +4524,7 @@
                 "$ref": "#/$defs/IssueConversationState",
                 "default": {
                   "kind": "unavailable",
-                  "reason": "안전한 대화 연결을 확인할 수 없습니다."
+                  "reason": "A safe connection to the conversation could not be confirmed."
                 }
               },
               "decision_history": {
@@ -9200,6 +9200,23 @@
       ],
       "type": "string"
     },
+    "IssueActionReason": {
+      "enum": [
+        "control_unknown",
+        "recovering",
+        "already_held",
+        "not_held",
+        "no_work",
+        "not_automatic",
+        "already_taken_over",
+        "already_cancelled",
+        "already_tracked",
+        "already_untracked",
+        "cancelled_or_untracked",
+        "cancelled"
+      ],
+      "type": "string"
+    },
     "IssueActionState": {
       "additionalProperties": false,
       "properties": {
@@ -9213,6 +9230,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueActionReason"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -9523,6 +9550,16 @@
             "null"
           ]
         },
+        "reason_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueAutonomyReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "requires_confirmation": {
           "type": "boolean"
         }
@@ -9541,6 +9578,15 @@
         "propose",
         "gated",
         "auto"
+      ],
+      "type": "string"
+    },
+    "IssueAutonomyReason": {
+      "enum": [
+        "recovering",
+        "jira_limit",
+        "linear_limit",
+        "above_cap"
       ],
       "type": "string"
     },
@@ -12023,9 +12069,79 @@
       ],
       "type": "string"
     },
+    "IssueTimelineCode": {
+      "enum": [
+        "tracked",
+        "triaged",
+        "start_requested",
+        "spec_requested",
+        "plan_requested",
+        "delivery_requested",
+        "merge_requested",
+        "close_requested",
+        "decision_answered",
+        "decision_expired",
+        "decision_withdrawn",
+        "decision_superseded",
+        "decision_recorded",
+        "decision_reminded",
+        "arbiter_applied",
+        "arbiter_waiting",
+        "arbiter_superseded",
+        "arbiter_discarded",
+        "work_linked",
+        "held",
+        "released",
+        "permit_revoked",
+        "delivery_permitted",
+        "work_permitted",
+        "integrated",
+        "closed",
+        "closed_elsewhere",
+        "comment_created",
+        "comment_updated",
+        "label_added",
+        "label_removed",
+        "board_field_set",
+        "recorded",
+        "attempts_exhausted",
+        "rework_needed",
+        "observe_again",
+        "contract_recovery",
+        "identity_conflict",
+        "pull_request_closed",
+        "queue_recovery",
+        "queued",
+        "running",
+        "in_review",
+        "done",
+        "failed"
+      ],
+      "type": "string"
+    },
     "IssueTimelineEntryState": {
       "additionalProperties": false,
       "properties": {
+        "attempts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueExecutionAttempts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueTimelineCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "type": "string"
         },
@@ -15497,7 +15613,7 @@
                   "$ref": "#/$defs/IssueConversationState",
                   "default": {
                     "kind": "unavailable",
-                    "reason": "안전한 대화 연결을 확인할 수 없습니다."
+                    "reason": "A safe connection to the conversation could not be confirmed."
                   }
                 },
                 "decision_history": {

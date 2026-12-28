@@ -1,6 +1,7 @@
 //! 상세 화면에 필요한 읽기 전용 개입/결정/대화 투영이다.
 use super::decision::{IssueDecisionFact, StoredIssueDecision};
 use crate::domain::issue_work::IssueSharedCopy;
+use crate::domain::kernel_text::kernel_texts;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,11 +37,28 @@ pub struct IssueControlProjection {
     pub cancelled: bool,
     pub authorization_epoch: u64,
 }
+kernel_texts! {
+    /// 이슈 작업의 동작을 지금 쓸 수 없는 이유이다.
+    pub enum IssueActionReason {
+        ControlUnknown => "The control state of the work cannot be checked.",
+        Recovering => "An earlier intervention command is being recovered.",
+        AlreadyHeld => "The work is already on hold.",
+        NotHeld => "The work is not on hold.",
+        NoWork => "There is no registered work yet.",
+        NotAutomatic => "The automatic run does not own this work.",
+        AlreadyTakenOver => "You already took over this work.",
+        AlreadyCancelled => "The work is already cancelled.",
+        AlreadyTracked => "The issue is already tracked.",
+        AlreadyUntracked => "The issue is already not tracked.",
+        CancelledOrUntracked => "The work is cancelled, or the issue is not tracked.",
+        Cancelled => "The work is cancelled.",
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueActionProjection {
     pub command: IssueActionCommand,
     pub enabled: bool,
-    pub reason: Option<String>,
+    pub reason: Option<IssueActionReason>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

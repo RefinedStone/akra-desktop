@@ -200,7 +200,9 @@ export type IssueAccountQuotaState = { readonly "arbiter"?: (IssueQuotaWait | nu
 
 export type IssueActionCommand = ("hold_issue" | "release_issue" | "steer_issue" | "take_over_issue" | "retriage_issue" | "cancel_issue_work" | "track_issue" | "untrack_issue");
 
-export type IssueActionState = { readonly "command": IssueActionCommand; readonly "enabled": boolean; readonly "reason"?: (string | null); };
+export type IssueActionReason = ("control_unknown" | "recovering" | "already_held" | "not_held" | "no_work" | "not_automatic" | "already_taken_over" | "already_cancelled" | "already_tracked" | "already_untracked" | "cancelled_or_untracked" | "cancelled");
+
+export type IssueActionState = { readonly "command": IssueActionCommand; readonly "enabled": boolean; readonly "reason"?: (string | null); readonly "reason_code"?: (IssueActionReason | null); };
 
 export type IssueActorState = { readonly "id": string; readonly "login": string; };
 
@@ -232,9 +234,11 @@ export type IssueAutomationPolicyResolutionState = ("default" | "override" | "mi
 
 export type IssueAutomationPolicySettingState = { readonly "key": string; readonly "label": string; readonly "origins": Array<IssueAutomationPolicyOriginState>; readonly "resolution": IssueAutomationPolicyResolutionState; readonly "resolution_summary": string; readonly "value": string; };
 
-export type IssueAutonomyChoiceState = { readonly "enabled": boolean; readonly "level": IssueAutonomyLevel; readonly "reason"?: (string | null); readonly "requires_confirmation": boolean; };
+export type IssueAutonomyChoiceState = { readonly "enabled": boolean; readonly "level": IssueAutonomyLevel; readonly "reason"?: (string | null); readonly "reason_code"?: (IssueAutonomyReason | null); readonly "requires_confirmation": boolean; };
 
 export type IssueAutonomyLevel = ("off" | "observe" | "propose" | "gated" | "auto");
+
+export type IssueAutonomyReason = ("recovering" | "jira_limit" | "linear_limit" | "above_cap");
 
 export type IssueAutonomyState = ({ readonly "status": "unavailable"; } | { readonly "status": "policy_blocked"; } | { readonly "cap": IssueAutomationAutonomy; readonly "choices": Array<IssueAutonomyChoiceState>; readonly "effective_level": IssueAutomationAutonomy; readonly "pending": boolean; readonly "policy_version": string; readonly "requested_level"?: (IssueAutonomyLevel | null); readonly "revision": number; readonly "status": "ready"; });
 
@@ -420,7 +424,9 @@ export type IssueStartBudgetLimit = ("running" | "started_per_day" | "attempts")
 
 export type IssueSteerDeliveryState = ("queued" | "sent" | "unknown");
 
-export type IssueTimelineEntryState = { readonly "kind": string; readonly "recorded_at": string; readonly "sequence": number; readonly "summary": string; };
+export type IssueTimelineCode = ("tracked" | "triaged" | "start_requested" | "spec_requested" | "plan_requested" | "delivery_requested" | "merge_requested" | "close_requested" | "decision_answered" | "decision_expired" | "decision_withdrawn" | "decision_superseded" | "decision_recorded" | "decision_reminded" | "arbiter_applied" | "arbiter_waiting" | "arbiter_superseded" | "arbiter_discarded" | "work_linked" | "held" | "released" | "permit_revoked" | "delivery_permitted" | "work_permitted" | "integrated" | "closed" | "closed_elsewhere" | "comment_created" | "comment_updated" | "label_added" | "label_removed" | "board_field_set" | "recorded" | "attempts_exhausted" | "rework_needed" | "observe_again" | "contract_recovery" | "identity_conflict" | "pull_request_closed" | "queue_recovery" | "queued" | "running" | "in_review" | "done" | "failed");
+
+export type IssueTimelineEntryState = { readonly "attempts"?: (IssueExecutionAttempts | null); readonly "code"?: (IssueTimelineCode | null); readonly "kind": string; readonly "recorded_at": string; readonly "sequence": number; readonly "summary": string; };
 
 export type IssueTimelineState = ({ readonly "entries": Array<IssueTimelineEntryState>; readonly "has_older": boolean; readonly "status": "ready"; } | { readonly "status": "unavailable"; });
 

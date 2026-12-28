@@ -1,6 +1,7 @@
 // 커널이 code 로 보내는 글이다 (plan 60 §4.3). key 의 끝은 전송 형식의 code 이다. code 가 늘거나 줄면 tsc 가 실패한다.
 import type {
-  IssueListGroupId, IssueListReasonCode, IssueListStatusCode, IssueStartBudgetLimit, IssueTriageReasonCode, IssueWorkState,
+  IssueActionReason, IssueAutonomyReason, IssueDecisionResolutionCode, IssueExecutionRecoveryReasonState, IssueExecutionState, IssueListGroupId,
+  IssueListReasonCode, IssueListStatusCode, IssueStartBudgetLimit, IssueTimelineCode, IssueTriageReasonCode, IssueWorkState,
 } from "../../kernel-protocol/generated";
 
 /** `workflow` 와 `triage` 는 작업 상태와 판정 이유의 글을 쓴다. */
@@ -10,7 +11,13 @@ type KernelTextKey =
   | `issueReason.${Exclude<IssueListReasonCode, "workflow" | "triage">}`
   | `issueWork.${IssueWorkState}`
   | `${"triageReason" | "triageNext"}.${IssueTriageReasonCode | "start_budget_wait"}`
-  | `budgetLimit.${IssueStartBudgetLimit}`;
+  | `budgetLimit.${IssueStartBudgetLimit}`
+  | `issueAction.${IssueActionReason}`
+  | `issueAutonomy.${IssueAutonomyReason}`
+  | `issueRecord.${IssueTimelineCode}`
+  | `issueRun.${IssueExecutionState}`
+  | `${"issueRecovery" | "issueRecoveryNext"}.${IssueExecutionRecoveryReasonState}`
+  | `issueDecisionEnd.${IssueDecisionResolutionCode}`;
 
 export const kernelText = {
   "issueStatus.discovered": "발견됨",
@@ -123,4 +130,88 @@ export const kernelText = {
   "budgetLimit.running": "동시 작업",
   "budgetLimit.started_per_day": "UTC 일일 시작",
   "budgetLimit.attempts": "이슈별 시도",
+  "issueAction.control_unknown": "작업 제어 상태를 확인할 수 없습니다.",
+  "issueAction.recovering": "이전 개입 명령을 복구하는 중입니다.",
+  "issueAction.already_held": "이미 보류 중입니다.",
+  "issueAction.not_held": "보류 중인 작업이 아닙니다.",
+  "issueAction.no_work": "아직 등록된 작업이 없습니다.",
+  "issueAction.not_automatic": "자동 실행이 소유한 작업이 아닙니다.",
+  "issueAction.already_taken_over": "이미 직접 맡은 작업입니다.",
+  "issueAction.already_cancelled": "이미 취소된 작업입니다.",
+  "issueAction.already_tracked": "이미 추적 중입니다.",
+  "issueAction.already_untracked": "이미 추적에서 제외했습니다.",
+  "issueAction.cancelled_or_untracked": "취소되었거나 추적에서 제외한 작업입니다.",
+  "issueAction.cancelled": "취소된 작업입니다.",
+  "issueAutonomy.recovering": "자율 수준 변경을 복구하는 중입니다.",
+  "issueAutonomy.jira_limit": "Jira Cloud는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.",
+  "issueAutonomy.linear_limit": "Linear는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.",
+  "issueAutonomy.above_cap": "사용자 정책의 자율 수준 상한을 넘을 수 없습니다.",
+  "issueRecord.tracked": "이슈 추적을 시작했습니다.",
+  "issueRecord.triaged": "이슈 정책 판정을 기록했습니다.",
+  "issueRecord.start_requested": "작업 시작 결정을 요청했습니다.",
+  "issueRecord.spec_requested": "요구사항 결정을 요청했습니다.",
+  "issueRecord.plan_requested": "작업 계획 결정을 요청했습니다.",
+  "issueRecord.delivery_requested": "변경 제출 결정을 요청했습니다.",
+  "issueRecord.merge_requested": "변경 통합 결정을 요청했습니다.",
+  "issueRecord.close_requested": "이슈 닫기 결정을 요청했습니다.",
+  "issueRecord.decision_answered": "결정 답변을 기록했습니다.",
+  "issueRecord.decision_expired": "결정 요청의 기한이 지났습니다.",
+  "issueRecord.decision_withdrawn": "결정 요청을 철회했습니다.",
+  "issueRecord.decision_superseded": "기준 변경으로 이전 결정 요청이 종료되었습니다.",
+  "issueRecord.decision_recorded": "결정 요청의 상태를 기록했습니다.",
+  "issueRecord.decision_reminded": "결정 요청의 응답 기한이 다가옵니다.",
+  "issueRecord.arbiter_applied": "중재자(arbiter)의 결정 답변을 기록했습니다.",
+  "issueRecord.arbiter_waiting": "중재 검토를 마치고 사람의 답변을 기다립니다.",
+  "issueRecord.arbiter_superseded": "기준 변경으로 이전 중재 요청이 종료되었습니다.",
+  "issueRecord.arbiter_discarded": "먼저 확정된 결정을 보존하고 중재 결과를 폐기했습니다.",
+  "issueRecord.work_linked": "이슈를 구현 작업에 연결했습니다.",
+  "issueRecord.held": "이슈 작업을 보류했습니다.",
+  "issueRecord.released": "이슈 작업의 보류를 해제했습니다.",
+  "issueRecord.permit_revoked": "기존 작업 허가를 철회했습니다.",
+  "issueRecord.delivery_permitted": "변경 제출 허가를 기록했습니다.",
+  "issueRecord.work_permitted": "구현 실행 허가를 기록했습니다.",
+  "issueRecord.integrated": "변경 통합을 확인했습니다.",
+  "issueRecord.closed": "승인된 이슈 닫기 전송을 확인했습니다.",
+  "issueRecord.closed_elsewhere": "외부에서 이슈가 닫힌 상태를 관찰했습니다.",
+  "issueRecord.comment_created": "상태 댓글 게시를 확인했습니다.",
+  "issueRecord.comment_updated": "상태 댓글 갱신을 확인했습니다.",
+  "issueRecord.label_added": "상태 라벨 추가를 확인했습니다.",
+  "issueRecord.label_removed": "상태 라벨 제거를 확인했습니다.",
+  "issueRecord.board_field_set": "보드 필드 변경을 확인했습니다.",
+  "issueRecord.recorded": "이슈 기록을 확인했습니다.",
+  "issueRecord.attempts_exhausted": "실행 시도 상한에 도달했습니다.",
+  "issueRecord.rework_needed": "검증에서 보완 작업이 필요함을 확인했습니다.",
+  "issueRecord.observe_again": "검증 결과를 다시 확인해야 합니다.",
+  "issueRecord.contract_recovery": "통합 증거나 검증 설정을 확인해야 합니다.",
+  "issueRecord.identity_conflict": "검증 대상의 식별 정보를 확인해야 합니다.",
+  "issueRecord.pull_request_closed": "연결된 PR이 닫혔음을 확인했습니다.",
+  "issueRecord.queue_recovery": "기존 보완 작업의 큐를 확인해야 합니다.",
+  "issueRecord.queued": "구현 작업이 대기 중입니다.",
+  "issueRecord.running": "구현 작업이 실행 중입니다.",
+  "issueRecord.in_review": "PR 검증을 진행 중입니다.",
+  "issueRecord.done": "구현 작업의 통합 완료를 기록했습니다.",
+  "issueRecord.failed": "구현 작업의 중단을 기록했습니다.",
+  "issueRun.queued": "실행 대기",
+  "issueRun.running": "실행 중",
+  "issueRun.in_review": "리뷰 중",
+  "issueRun.done": "통합 완료",
+  "issueRun.failed": "실행 실패",
+  "issueRecovery.rework_needed": "PR 검증에서 보완할 내용이 확인되었습니다.",
+  "issueRecovery.observe_again": "검증 결과를 다시 확인해야 합니다.",
+  "issueRecovery.contract_recovery": "통합 증거 또는 필수 검증 설정에 복구가 필요합니다.",
+  "issueRecovery.identity_conflict": "검증 대상의 식별 정보가 일치하지 않습니다.",
+  "issueRecovery.pull_request_closed": "PR이 통합되지 않은 채 닫혔습니다.",
+  "issueRecovery.queue_recovery": "보완 작업의 실행 큐를 복구해야 합니다.",
+  "issueRecovery.attempts_exhausted": "허용된 실행 횟수를 모두 사용했습니다.",
+  "issueRecoveryNext.rework_needed": "기존 PR 검증이 연결한 보완 작업을 확인합니다.",
+  "issueRecoveryNext.observe_again": "검증 결과를 다시 조회합니다. 구현 작업을 새로 만들지 않습니다.",
+  "issueRecoveryNext.contract_recovery": "통합 증거 또는 필수 검증 설정을 복구해야 합니다.",
+  "issueRecoveryNext.identity_conflict": "검증 대상의 식별 정보를 확인할 때까지 작업을 보류합니다.",
+  "issueRecoveryNext.pull_request_closed": "PR을 다시 열거나 새 PR을 연결할지 결정해야 합니다.",
+  "issueRecoveryNext.queue_recovery": "기존 보완 작업의 큐를 복구한 뒤 검증을 다시 확인합니다.",
+  "issueRecoveryNext.attempts_exhausted": "작업 결과를 확인하고 직접 맡기 또는 취소를 선택해 주세요.",
+  "issueDecisionEnd.answered": "이미 답변한 결정 요청입니다.",
+  "issueDecisionEnd.expired": "응답 기한이 지나 더 이상 답변할 수 없습니다.",
+  "issueDecisionEnd.withdrawn": "요청이 철회되어 더 이상 답변할 수 없습니다.",
+  "issueDecisionEnd.basis_changed": "이슈나 정책의 기준이 바뀌어 새 결정 요청이 필요합니다.",
 } as const satisfies Record<KernelTextKey, string>;

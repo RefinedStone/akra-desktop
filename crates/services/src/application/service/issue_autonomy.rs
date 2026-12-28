@@ -12,7 +12,8 @@ use crate::application::port::outbound::{
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::{
     IssueAutonomyChange, IssueAutonomyChoice, IssueAutonomyIntent, IssueAutonomyLevel,
-    IssueAutonomyProjection, IssueAutonomyReady, IssueAutonomySelection, validate_command_id,
+    IssueAutonomyProjection, IssueAutonomyReady, IssueAutonomyReason, IssueAutonomySelection,
+    validate_command_id,
 };
 use crate::domain::issue_automation::intervention::IssueInterventionReceipt;
 use crate::domain::issue_automation::work_control::IssueWorkControlAction;
@@ -89,15 +90,21 @@ pub(crate) fn projection(
             .map(|level| {
                 let requested = IssueAutomationAutonomy::from(level);
                 let reason = if pending {
-                    Some("자율 수준 변경을 복구하는 중입니다.".to_owned())
+                    Some(IssueAutonomyReason::Recovering)
                 } else if requested > cap {
-                    Some(if effective.policy.binding.jira.is_some() && requested > IssueAutomationAutonomy::Propose {
-                        "Jira Cloud는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.".to_owned()
-                    } else if effective.policy.binding.linear.is_some() && requested > IssueAutomationAutonomy::Propose {
-                        "Linear는 연결된 PR의 부재를 확인할 수 없어 Propose와 사람 승인만 지원합니다.".to_owned()
-                    } else {
-                        "사용자 정책의 자율 수준 상한을 넘을 수 없습니다.".to_owned()
-                    })
+                    Some(
+                        if effective.policy.binding.jira.is_some()
+                            && requested > IssueAutomationAutonomy::Propose
+                        {
+                            IssueAutonomyReason::JiraLimit
+                        } else if effective.policy.binding.linear.is_some()
+                            && requested > IssueAutomationAutonomy::Propose
+                        {
+                            IssueAutonomyReason::LinearLimit
+                        } else {
+                            IssueAutonomyReason::AboveCap
+                        },
+                    )
                 } else {
                     None
                 };

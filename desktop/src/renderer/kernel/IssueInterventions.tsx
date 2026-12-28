@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { t } from "../../shared/i18n";
+import { actionReasonText } from "./kernelText";
 import { Icon } from "../design/icons";
 import { ISSUE_ACTION_LABEL, issueTextBytes, type IssueCommandOutcome, type IssueInterventionDraft, type IssueInterventionName, type ReadyIssueDetail } from "./issueInteractions";
 
@@ -42,12 +43,12 @@ export function IssueInterventions({ detail, busy, stale, onIntervene, onOpenCon
     void submit(action);
   };
   const inFront = (action: (typeof actions)[number]) => action.enabled && FRONT_ACTIONS.includes(action.command);
-  const button = (action: (typeof actions)[number]) => <button type="button" className={"issues-action-button" + (action.command === "cancel_issue_work" ? " destructive" : "")} key={action.command} disabled={busy || !action.enabled} title={action.reason ?? undefined} aria-expanded={action.command === "steer_issue" ? steering : undefined} onClick={() => act(action.command)} data-testid={"issue-action-" + action.command}>{ISSUE_ACTION_LABEL[action.command]}</button>;
+  const button = (action: (typeof actions)[number]) => <button type="button" className={"issues-action-button" + (action.command === "cancel_issue_work" ? " destructive" : "")} key={action.command} disabled={busy || !action.enabled} title={actionReasonText(action)} aria-expanded={action.command === "steer_issue" ? steering : undefined} onClick={() => act(action.command)} data-testid={"issue-action-" + action.command}>{ISSUE_ACTION_LABEL[action.command]}</button>;
   return (
     <section className="issues-interventions" aria-label={t("kernel.interventions")} data-testid="issue-interventions">
       {!stale && <div id={listId} className="issues-more-actions" hidden={!open}>
         <div className="issues-action-list">{actions.filter((action) => !inFront(action)).map(button)}</div>
-        {actions.filter((action) => !action.enabled && action.reason).map((action) => <p key={action.command} className="issues-action-reason" data-testid="issue-action-reason">{ISSUE_ACTION_LABEL[action.command]}: {action.reason}</p>)}
+        {actions.filter((action) => !action.enabled && action.reason).map((action) => <p key={action.command} className="issues-action-reason" data-testid="issue-action-reason">{ISSUE_ACTION_LABEL[action.command]}: {actionReasonText(action)}</p>)}
       </div>}
       {steering && steer?.enabled && (
         <form className="issues-steer" onSubmit={(event) => {
@@ -75,7 +76,7 @@ export function IssueInterventions({ detail, busy, stale, onIntervene, onOpenCon
       {!stale && <div className="issues-control-bar">
         {control && <span className="issues-control-state" data-testid="issue-control-state">{control.cancelled ? t("kernel.workCancelled") : control.taken_over ? t("kernel.takenOver") : control.held ? t("kernel.held") : !control.tracked ? t("kernel.untracked") : t("kernel.tracked")}</span>}
         {actions.filter(inFront).map(button)}
-        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? conversation.reason : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">{t("kernel.openAsMine")}</button>
+        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? t("kernel.noSafeConversation") : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">{t("kernel.openAsMine")}</button>
         {actions.length > 0 && <button type="button" className="issues-action-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} data-testid="issue-actions-more">{t("kernel.workControls")}<Icon name={open ? "chevronDown" : "chevronRight"} size={13} /></button>}
       </div>}
     </section>

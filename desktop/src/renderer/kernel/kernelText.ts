@@ -1,5 +1,5 @@
-import { kernelTextOf, language } from "../../shared/i18n";
-import type { IssueListReason, IssueTriageReasonState } from "./protocol";
+import { kernelTextOf, language, t } from "../../shared/i18n";
+import type { IssueActionState, IssueAutonomyChoiceState, IssueDecisionResolutionReasonState, IssueExecutionDetailState, IssueListReason, IssueTimelineEntryState, IssueTriageReasonState } from "./protocol";
 
 /** 목록의 이유이다. 작업 상태나 판정 이유의 code 가 없으면 옛 Gateway 이므로 받은 글을 보인다. */
 export function issueReasonText({ code, summary, work_state, triage_code }: IssueListReason): string {
@@ -15,4 +15,32 @@ export function triageReasonText({ code, summary, next_summary, exhausted_limits
   const text = exhausted_limits.length > 0 ? "start_budget_wait" : code;
   const limits = exhausted_limits.map((limit) => kernelTextOf(`budgetLimit.${limit}`, limit)).join(language() === "ko" ? "·" : ", ");
   return { summary: kernelTextOf(`triageReason.${text}`, summary, { limits }), next: kernelTextOf(`triageNext.${text}`, next_summary) };
+}
+
+export const actionReasonText = ({ reason, reason_code }: IssueActionState): string | undefined =>
+  reason_code ? kernelTextOf(`issueAction.${reason_code}`, reason ?? "") : reason ?? undefined;
+
+export const autonomyReasonText = ({ reason, reason_code }: IssueAutonomyChoiceState): string | undefined =>
+  reason_code ? kernelTextOf(`issueAutonomy.${reason_code}`, reason ?? "") : reason ?? undefined;
+
+export const decisionEndText = (reason: IssueDecisionResolutionReasonState | null | undefined): string | undefined =>
+  reason ? kernelTextOf(`issueDecisionEnd.${reason.code}`, reason.summary) : undefined;
+
+export function timelineText({ code, summary, attempts }: IssueTimelineEntryState): string {
+  if (!code) return summary;
+  const record = kernelTextOf(`issueRecord.${code}`, summary);
+  // 모르는 code 이면 받은 글에 이미 횟수가 있다.
+  return attempts && record !== summary ? t("kernel.recordAttempts", { record, execution: attempts.execution, verification: attempts.verification }) : record;
+}
+
+type IssueExecutionReady = Extract<IssueExecutionDetailState, { status: "ready" }>;
+
+/** 실행 횟수를 다 썼으면 끝난 이유를 먼저 말하고 그 뒤에 덧붙인다. */
+export function recoveryText({ recovery, terminal_class }: Pick<IssueExecutionReady, "recovery" | "terminal_class">): { summary: string; next: string } | null {
+  if (!recovery) return null;
+  const reasons = recovery.reason === "attempts_exhausted" && terminal_class ? [terminal_class, recovery.reason] : [recovery.reason];
+  return {
+    summary: reasons.map((reason) => kernelTextOf(`issueRecovery.${reason}`, recovery.summary)).join(" "),
+    next: reasons.map((reason) => kernelTextOf(`issueRecoveryNext.${reason}`, recovery.next_summary)).join(" "),
+  };
 }
