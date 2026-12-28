@@ -25,6 +25,8 @@ import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/Thre
 import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
 import type { ThreadGoal } from "../../shared/protocol/generated/v2/ThreadGoal";
+import type { ConsumeAccountRateLimitResetCreditOutcome } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditOutcome";
+import type { ConsumeAccountRateLimitResetCreditResponse } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditResponse";
 import type { ThreadGoalGetResponse } from "../../shared/protocol/generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetResponse } from "../../shared/protocol/generated/v2/ThreadGoalSetResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
@@ -1730,18 +1732,32 @@ export class DesktopSession {
   }
 
   /** 계정 사용 한도를 읽는다 (#2821). 지원하지 않는 app-server 이면 표시하지 않는다. 읽기 실패는 "알 수 없음" 이다. */
-  private async readAccountLimits(): Promise<void> {
+  private async readAccountLimits(/** 읽지 못해도 마지막 값을 둔다. */ keep = false): Promise<void> {
     this.accountLimitsReading = true;
     try {
       applyAccountLimitsRead(await this.client.request(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }));
     } catch (error) {
       const unsupported = error instanceof JsonRpcError && error.code === -32601;
       // 초기화 뒤의 일시 실패는 곧 다시 읽는다. 그동안은 마지막 값을 둔다.
-      if (unsupported || !limitResetPending(useAccountLimits.getState().snapshot)) setAccountLimitsStatus(unsupported ? "unsupported" : "unavailable");
+      if (unsupported || !(keep || limitResetPending(useAccountLimits.getState().snapshot))) setAccountLimitsStatus(unsupported ? "unsupported" : "unavailable");
     } finally {
       this.accountLimitsReading = false;
       this.readLimitsAfterReset();
     }
+  }
+
+  private limitResetKey: string | null = null;
+
+  /** 계정의 초기화권 하나로 다 쓴 한도를 지금 초기화한다. 되돌릴 수 없으므로 사람이 확인한 뒤에만 부른다. */
+  async resetLimit(): Promise<ConsumeAccountRateLimitResetCreditOutcome> {
+    const method = "account/rateLimitResetCredit/consume";
+    this.assertWritable(method);
+    // 답을 받지 못했으면 다음에도 같은 열쇠로 묻는다. 새 열쇠는 초기화권을 하나 더 쓸 수 있다.
+    this.limitResetKey ??= crypto.randomUUID();
+    const { outcome } = await this.client.requestBounded<ConsumeAccountRateLimitResetCreditResponse>(method, { idempotencyKey: this.limitResetKey }, EXPERIMENTAL_TIMEOUT_MS);
+    this.limitResetKey = null;
+    await this.readAccountLimits(true);
+    return outcome;
   }
 
   /** 로그인 상태를 읽는다 (plan 57). 토큰을 새로 받게 하지 않는다. 로그인하지 않은 동안 읽지 못한 사용 한도를 다시 읽는다. */
@@ -2539,7 +2555,9 @@ export class DesktopSession {
       return;
     }
     if (method === "turn/completed") {
-      const { turn, akraGoalManaged } = params as { turn?: { id?: unknown; status?: unknown }; akraGoalManaged?: boolean };
+      const { turn, akraGoalManaged } = params as { turn?: { id?: unknown; status?: unknown; error?: { codexErrorInfo?: unknown } | null }; akraGoalManaged?: boolean };
+      // 갱신 알림에는 초기화권의 수가 없다. 막힌 때에 다시 읽어서 지금 쓸 수 있는지 안다.
+      if (turn?.error?.codexErrorInfo === "usageLimitExceeded" && !this.readOnly) void this.readAccountLimits(true);
       if (typeof turn?.id === "string" && (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")) {
         if (this.acknowledgedTurnStarts.get(threadId) === turn.id) this.acknowledgedTurnStarts.delete(threadId);
         this.nextTurnQueue.terminal(threadId, turn.id, turn.status, akraGoalManaged === true);

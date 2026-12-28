@@ -14,9 +14,11 @@ export interface AccountLimitsState {
   /** 마지막 읽기에서 서버가 사용을 허락했는지이다. 사용률로 짐작하지 않는다. 갱신 알림은 이 값을 주지 않는다. */
   allowed: boolean | null;
   accountId: string | null;
+  /** 계정에 있는 초기화권의 수이다. 하나를 쓰면 다 쓴 한도가 바로 풀린다. */
+  resets: number;
 }
 
-const NOT_READ = { snapshot: null, allowed: null, accountId: null } as const;
+const NOT_READ = { snapshot: null, allowed: null, accountId: null, resets: 0 } as const;
 
 export const useAccountLimits = create<AccountLimitsState>(() => ({ status: "unknown", ...NOT_READ }));
 
@@ -29,9 +31,11 @@ function isSnapshot(value: unknown): value is RateLimitSnapshot {
 
 /** 읽기 응답을 반영한다. 모양이 맞지 않으면 "알 수 없음" 으로 둔다. */
 export function applyAccountLimitsRead(response: unknown): void {
-  const { rateLimits: snapshot, ordinaryUsageAllowed: allowed, accountId } = (response ?? {}) as { rateLimits?: unknown; ordinaryUsageAllowed?: unknown; accountId?: unknown };
+  const { rateLimits: snapshot, ordinaryUsageAllowed: allowed, accountId, rateLimitResetCredits } =
+    (response ?? {}) as { rateLimits?: unknown; ordinaryUsageAllowed?: unknown; accountId?: unknown; rateLimitResetCredits?: { availableCount?: unknown } | null };
+  const resets = Number(rateLimitResetCredits?.availableCount);
   useAccountLimits.setState(isSnapshot(snapshot)
-    ? { status: "ready", snapshot, allowed: typeof allowed === "boolean" ? allowed : null, accountId: typeof accountId === "string" ? accountId : null }
+    ? { status: "ready", snapshot, allowed: typeof allowed === "boolean" ? allowed : null, accountId: typeof accountId === "string" ? accountId : null, resets: resets > 0 ? resets : 0 }
     : { status: "unavailable", ...NOT_READ });
 }
 
@@ -74,6 +78,9 @@ export function resetLabel(window: RateLimitWindow, now: Date = new Date()): str
 }
 
 const isFull = (window: RateLimitWindow) => window.usedPercent >= 100;
+
+/** 지금 쓸 까닭이 있는 초기화권의 수이다. 한도가 남았으면 0 이다. */
+export const usableResets = ({ snapshot, resets }: AccountLimitsState): number => limitWindows(snapshot).some(isFull) ? resets : 0;
 
 /** 다 쓴 한도가 모두 풀리는 시각이다. 다 쓴 창이 없거나 시각을 모르거나 지났으면 null 이다. */
 export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date = new Date()): string | null {

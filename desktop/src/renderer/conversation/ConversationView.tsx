@@ -14,6 +14,7 @@ import { Icon, type IconName } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import type { TaskDraftSource } from "../kernel/TaskEditor";
 import { limitReleaseLabel, useAccountLimits } from "../session/accountLimits";
+import { LimitResetButton } from "../views/LimitResetButton";
 import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
 import type { ThreadImageRef } from "../session/turnPages";
@@ -591,6 +592,7 @@ function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; on
       {last && onDraft && onTerminal && turn.errorInfo === "sandboxError" ? <div className="turn-ending-actions">
         <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title={t("conversation.toTerminalHint")} onClick={() => void move()}>{t("app.claudeContinue")}</button>
       </div> : last && onDraft && <div className="turn-ending-actions">
+        {ownAccount && turn.errorInfo === "usageLimitExceeded" && <LimitResetButton className="button primary" />}
         {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
         {!chatgpt?.unsent && <button type="button" className="button" title={t("conversation.continueHint")} onClick={() => onDraft(CONTINUE_PROMPT)}>{t("conversation.continue")}</button>}
         {(input || images.length > 0) && <button type="button" className="button" title={t("conversation.reuseHint")} onClick={() => onDraft(input, images)}>{t("conversation.reuse")}</button>}
