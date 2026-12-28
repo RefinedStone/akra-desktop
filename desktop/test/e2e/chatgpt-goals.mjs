@@ -689,12 +689,25 @@ try {
   const again = restored.getByRole("button", { name: "같은 목표로 다시", exact: true });
   const againElsewhere = restored.getByRole("button", { name: "새 대화에서 같은 목표로", exact: true });
   assert.equal(await againElsewhere.count(), 0);
-  change({ phase: "cancelled", revision: 18 });
+  const longGoal = "취소한 뒤 다시 시작할 긴 목표 ".repeat(90).trim();
+  change({ phase: "cancelled", revision: 18, goal: longGoal, host: "win" });
   await againElsewhere.waitFor();
   assert.equal(await again.count(), 0);
+  // 아무것도 더 고르지 않고 만들어도 글과 기기가 따라간다. 계획은 요청하지 않는다.
+  const beforeAgain = writes.length;
   await againElsewhere.click();
   const sameGoal = restarted.getByRole("dialog", { name: "새 대화에서 목표 만들기" });
-  await sameGoal.getByRole("button", { name: "취소" }).click();
+  await sameGoal.getByText("샌드박스 없이").waitFor();
+  const makeSame = sameGoal.getByRole("button", { name: "새 대화 만들기" });
+  for (const part of [makeSame, sameGoal.getByRole("combobox")]) assert.ok(await reachable(part), "a long goal leaves the device and the buttons in the window");
+  await makeSame.click();
+  await sameGoal.waitFor({ state: "detached" });
+  await restarted.getByRole("button", { name: "계획 요청" }).waitFor();
+  assert.equal(await restarted.getByTestId("goal-input").inputValue(), longGoal);
+  await restarted.getByTestId("goal-input").fill("");
+  assert.deepEqual(starts.splice(0), [{ akraToolHost: "win" }]);
+  assert.equal(writes.length, beforeAgain);
+  await restarted.getByTestId("remote-thread-entry").filter({ hasText: "Run node" }).last().click();
   assert.equal(await (await openMenu(restarted)).getByTestId("goal-auto-toggle").count(), 0);
   await restarted.keyboard.press("Escape");
   await restored.getByRole("button", { name: "초안 계속", exact: true }).click();

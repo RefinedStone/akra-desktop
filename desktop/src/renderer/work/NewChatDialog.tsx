@@ -3,7 +3,8 @@ import { t } from "../../shared/i18n";
 import { toolHostText, type ToolHostList } from "../session/akraExecution";
 import type { DesktopSession } from "../session/desktopSession";
 
-export type ChatStart = { mode: "chat" | "goal"; draft?: string };
+/** `again` 는 취소한 목표를 다시 시작하는 것이다: 글을 옮기고, 그 목표를 하던 기기를 고른 채로 연다. */
+export type ChatStart = { mode: "chat" | "goal"; draft?: string; again?: { device: string } };
 
 export function NewChatDialog({ start, session, create, close }: {
   start: ChatStart; session: DesktopSession;
@@ -12,7 +13,7 @@ export function NewChatDialog({ start, session, create, close }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [hosts, setHosts] = useState<ToolHostList | null>(null);
   const [device, choose] = useState("");
-  const [copy, setCopy] = useState(false);
+  const [copy, setCopy] = useState(!!start.again);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const goal = start.mode === "goal";
@@ -26,7 +27,9 @@ export function NewChatDialog({ start, session, create, close }: {
   useEffect(() => {
     let active = true;
     session.listToolHosts().then(list => {
-      if (active) setHosts(list);
+      if (!active) return;
+      setHosts(list);
+      if (list.hosts.some(host => host.id === start.again?.device)) choose(start.again!.device);
     }, () => {
       if (!active) return;
       setHosts({ hosts: [], defaultToolHost: null });

@@ -968,7 +968,7 @@ export function App() {
       openSettings();
     }
   };
-  const newGoal = (draft: string) => setChatStart({ mode: "goal", draft });
+  const newGoal = (draft: string, again?: { device: string }) => setChatStart({ mode: "goal", draft, ...(again && { again }) });
   const chatSession = goalsEnabled ? remoteSessions.current.get(CHATGPT_POC_HOST) : undefined;
   useEffect(() => { setChatStart(null); }, [chatSession]);
   async function createChat(device: string | null, draft: string) {

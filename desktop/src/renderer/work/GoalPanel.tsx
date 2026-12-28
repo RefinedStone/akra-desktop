@@ -21,7 +21,7 @@ import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import { GoalHost, GoalPullControl } from "./GoalHost";
 import "./GoalPanel.css";
 
-type Props = { newGoal(draft: string): void; session?: DesktopSession; backendId: string; openThread(id: string): void };
+type Props = { newGoal(draft: string, again?: { device: string }): void; session?: DesktopSession; backendId: string; openThread(id: string): void };
 type Send = (input: GoalCommand) => Promise<boolean>;
 /** 자동 실행을 켜기 전에 확인을 받는다. 메뉴는 누르면 닫히므로 확인 창은 메뉴 밖에 그린다. */
 function useAutomation({ title, goal, change }: {
@@ -798,7 +798,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
         tail={tail} error={problems} account={account}
         accountItem={close => <MenuItem icon={ready ? "check" : "alert"} onClick={() => { close(); void readReadiness(); }}>
           {ready ? t("work.accountConfirmed") : t("work.accountCheckAgain")}</MenuItem>}
-        again={goal.phase === "cancelled" && !creating ? { elsewhere: () => newGoal(goal.goal),
+        again={goal.phase === "cancelled" && !creating ? { elsewhere: () => newGoal(goal.goal, { device: goal.host }),
           ...(!current && !draft && { here: () => { setDraft(key, goal.goal); setCreating(true); } }) } : null}
         newGoal={current ? { label: t("work.goalInNewChat"), menu: true, start: () => newGoal(draft ?? "") }
           : { label: draft ? t("work.continueDraft") : t("work.newGoal"), menu: creating, start: () => setCreating(true) }} />
