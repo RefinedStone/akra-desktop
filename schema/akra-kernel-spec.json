@@ -10086,6 +10086,43 @@
       ],
       "type": "object"
     },
+    "IssueConfirmationDelivery": {
+      "additionalProperties": false,
+      "properties": {
+        "base_commit_sha": {
+          "type": "string"
+        },
+        "changed_files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed_lines": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/IssueDeliveryRiskReason"
+          },
+          "type": "array"
+        },
+        "source_commit_sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_commit_sha",
+        "source_commit_sha",
+        "changed_files",
+        "reasons"
+      ],
+      "type": "object"
+    },
     "IssueConfirmationDisplay": {
       "additionalProperties": false,
       "properties": {
@@ -10097,6 +10134,16 @@
         },
         "message": {
           "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueConfirmationText"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10127,6 +10174,28 @@
         "target",
         "key",
         "fingerprint"
+      ],
+      "type": "object"
+    },
+    "IssueConfirmationPhrase": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IssueDecisionText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -10359,6 +10428,185 @@
             "kind",
             "workspace",
             "to"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "IssueConfirmationText": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "author_id": {
+              "type": "string"
+            },
+            "comment_id": {
+              "type": "string"
+            },
+            "issue_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "comment_request",
+              "type": "string"
+            },
+            "request": {
+              "$ref": "#/$defs/IssueCommentCommandKind"
+            }
+          },
+          "required": [
+            "kind",
+            "issue_id",
+            "comment_id",
+            "author_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binding_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "binding_resume",
+              "type": "string"
+            },
+            "level": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            }
+          },
+          "required": [
+            "kind",
+            "binding_id",
+            "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IssueCollectionMode"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/IssueCollectionMode"
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cap": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            },
+            "from": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            },
+            "kind": {
+              "const": "autonomy",
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/$defs/IssueAutomationAutonomy"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to",
+            "cap"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "acceptance_revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "criterion_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "criterion_waiver",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "task_title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "task_title",
+            "criterion_id",
+            "acceptance_revision",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "criteria": {
+              "items": {
+                "$ref": "#/$defs/IssueWorkCriterion"
+              },
+              "type": "array"
+            },
+            "delivery": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IssueConfirmationDelivery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "effect": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            },
+            "kind": {
+              "const": "decision",
+              "type": "string"
+            },
+            "label": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            },
+            "question": {
+              "$ref": "#/$defs/IssueConfirmationPhrase"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "label",
+            "effect",
+            "criteria"
           ],
           "type": "object"
         }

@@ -123,8 +123,8 @@ fn a_gated_file_requires_explicit_native_runtime_consent_before_automatic_start(
     let preview = service
         .prepare_confirmation("gated-consent", IssueAutonomyLevel::Gated)
         .unwrap();
-    assert!(preview.display.detail.contains("매번 묻지 않고 등록"));
-    assert!(preview.display.detail.contains("사람 리뷰"));
+    assert!(preview.display.detail.contains("does not ask each time"));
+    assert!(preview.display.detail.contains("review by a person"));
     enable_gated(&h);
     // The old human request is superseded before the next tick admits Policy work.
     h.tick(false).unwrap();

@@ -271,7 +271,7 @@ async fn criterion_waiver_uses_the_native_broker_and_cannot_survive_acceptance_s
         prepared["result"]["display"]["detail"]
             .as_str()
             .unwrap()
-            .contains("별도로")
+            .contains("are separate and still necessary")
     );
     let proof_id = helper.approve(&registration, &intent).await;
     let envelope = json!({"request":request,"confirmation":{

@@ -42,7 +42,7 @@ fn confirmation(h: &Harness, criteria: &[IssueWorkCriterion]) -> StoredCommandCo
         )
         .unwrap();
     assert!(preview.display.detail.contains(&criteria[0].scenario));
-    assert!(preview.display.detail.contains("명령"));
+    assert!(preview.display.detail.contains("Channel: Command"));
     StoredCommandContext {
         human_confirmation: Some(
             VerifiedHumanConfirmation::verified_in_test(

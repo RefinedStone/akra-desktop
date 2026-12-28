@@ -5,8 +5,7 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::application::port::inbound::stored_command_port::StoredCommandContext;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
-    IssueConfirmationTarget,
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
 };
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueAutomationStorePort, IssueDecisionCommit, IssueDecisionFence, IssueDecisionSaveResult,
@@ -14,10 +13,13 @@ use crate::application::port::outbound::issue_automation_store_port::{
 };
 use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
 use crate::domain::issue_automation::collection::IssueCollectionItem;
+use crate::domain::issue_automation::confirmation::{
+    IssueConfirmationDelivery, IssueConfirmationText,
+};
 use crate::domain::issue_automation::decision::{
     IssueDecisionAgentAnswer, IssueDecisionBasis, IssueDecisionDefinition, IssueDecisionError,
     IssueDecisionId, IssueDecisionOutcome, IssueDecisionRequest, IssueDecisionSharedText,
-    IssueDecisionState, MAX_ISSUE_DECISION_TEXT_BYTES, StoredIssueDecision,
+    IssueDecisionState, IssueDecisionText, MAX_ISSUE_DECISION_TEXT_BYTES, StoredIssueDecision,
 };
 use crate::domain::issue_masking::{IssueTextField, plan_issue_masking};
 use crate::domain::issue_policy::{IssueDisclosureTarget, IssuePolicy};
@@ -104,17 +106,10 @@ impl IssueDecisionService {
             .resolve(&self.workspace_dir)
             .map_err(|_| policy_unavailable())?;
         let criteria = criteria::confirmed_criteria(request, option, criteria, &policy)?;
-        let question = shared_text(request.definition().question.as_str(), &policy)?;
+        let definition = request.definition();
+        let question = shared_text(definition.question.as_str(), &policy)?;
         let label = shared_text(selected.label.as_str(), &policy)?;
         let effect = shared_text(selected.effect.as_str(), &policy)?;
-        let mut detail = format!("선택: {}\n효과: {}", label.as_str(), effect.as_str());
-        if let Some(review) = delivery_confirmation_detail(request.definition()) {
-            detail.push_str("\n\n");
-            detail.push_str(&review);
-        }
-        if let Some(criteria) = &criteria {
-            detail.push_str(&criteria::confirmation_detail(criteria));
-        }
         Ok(IssueConfirmationPreview {
             target: confirmation_target(
                 &self.workspace_dir,
@@ -122,11 +117,14 @@ impl IssueDecisionService {
                 option,
                 criteria.as_deref(),
             ),
-            display: IssueConfirmationDisplay {
-                message: question.as_str().to_owned(),
-                detail,
-                confirm_label: label.as_str().to_owned(),
-            },
+            display: IssueConfirmationText::Decision {
+                question: definition.sent_authored(&question).into(),
+                label: definition.sent_authored(&label).into(),
+                effect: IssueDecisionText::sent(&effect).into(),
+                delivery: confirmed_delivery(definition),
+                criteria: criteria.unwrap_or_default(),
+            }
+            .into(),
         })
     }
 
@@ -509,32 +507,20 @@ impl IssueDecisionService {
     }
 }
 
-fn delivery_confirmation_detail(definition: &IssueDecisionDefinition) -> Option<String> {
-    use crate::domain::issue_automation::delivery::IssueDeliveryRiskReason;
-
+/// 사람이 승인할 고정된 변경 범위이다.
+fn confirmed_delivery(definition: &IssueDecisionDefinition) -> Option<IssueConfirmationDelivery> {
     if !definition.is_delivery_risk_exception() {
         return None;
     }
     let range = definition.basis.delivery.as_ref()?;
     let review = definition.delivery_review.as_ref()?;
-    let lines = review
-        .changed_lines
-        .map(|lines| lines.to_string())
-        .unwrap_or_else(|| "바이너리 변경을 포함하여 확정할 수 없음".into());
-    let reasons = review
-        .reasons
-        .iter()
-        .map(|reason| match reason {
-            IssueDeliveryRiskReason::ProtectedPath => "보호 경로 변경",
-            IssueDeliveryRiskReason::DiffTooLarge => "자동 전달 크기 상한 초과",
-            IssueDeliveryRiskReason::BinaryDiff => "바이너리 변경",
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(format!(
-        "기준 커밋: {}\n전달 커밋: {}\n변경 파일: {}\n변경 줄: {}\n검토 사유: {}",
-        range.base_commit_sha, range.source_commit_sha, review.changed_files, lines, reasons,
-    ))
+    Some(IssueConfirmationDelivery {
+        base_commit_sha: range.base_commit_sha.clone(),
+        source_commit_sha: range.source_commit_sha.clone(),
+        changed_files: review.changed_files,
+        changed_lines: review.changed_lines,
+        reasons: review.reasons.clone(),
+    })
 }
 
 fn confirmation_target(

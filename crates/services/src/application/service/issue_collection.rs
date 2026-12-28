@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, anyhow, bail};
 
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
-    IssueConfirmationTarget, VerifiedHumanConfirmation,
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
+    VerifiedHumanConfirmation,
 };
 use crate::application::port::outbound::issue_automation_store_port::{
     IssueAutomationStorePort, IssueCollectionApplyResult, IssueCollectionModeSaveResult,
@@ -25,6 +25,7 @@ use crate::domain::issue_automation::collection::{
     IssueCollectionFailure, IssueCollectionMode, IssueCollectionPage, IssueCollectionProjection,
     IssueCollectionQuery, StoredIssueCollection,
 };
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use crate::domain::issue_automation::decision::StoredIssueDecision;
 use crate::domain::issue_automation::source::{
     IssueDiscoverySelection, IssueSourceContent, IssueSourceDisclosure, IssueSourceFailure,
@@ -466,21 +467,13 @@ impl IssueCollectionService {
             .get_collection(&self.workspace_dir)
             .map_err(ledger_unavailable)?;
         let previous = current.as_ref().map(|state| state.config.mode);
-        let (message, confirm_label) = match mode {
-            IssueCollectionMode::Observe => ("이슈 관찰을 켤까요?", "관찰 켜기"),
-            IssueCollectionMode::Off => ("이슈 관찰을 끌까요?", "관찰 끄기"),
-        };
         Ok(IssueConfirmationPreview {
             target: mode_confirmation_target(&self.workspace_dir, current.as_ref(), mode),
-            display: IssueConfirmationDisplay {
-                message: message.to_owned(),
-                detail: format!(
-                    "현재: {}\n변경 후: {}",
-                    mode_label(previous),
-                    mode_label(Some(mode))
-                ),
-                confirm_label: confirm_label.to_owned(),
-            },
+            display: IssueConfirmationText::Mode {
+                from: previous,
+                to: mode,
+            }
+            .into(),
         })
     }
 
@@ -1042,13 +1035,5 @@ fn mode_confirmation_target(
         epoch: current.map(|state| state.epoch),
         revision: current.map(|state| state.revision),
         to,
-    }
-}
-
-fn mode_label(mode: Option<IssueCollectionMode>) -> &'static str {
-    match mode {
-        Some(IssueCollectionMode::Off) => "꺼짐",
-        Some(IssueCollectionMode::Observe) => "관찰",
-        None => "기본 관찰",
     }
 }
