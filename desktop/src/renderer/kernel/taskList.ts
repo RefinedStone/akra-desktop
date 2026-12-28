@@ -2,6 +2,7 @@
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
 import { relativeTime } from "../git/gitGraph";
 import type { TaskFields } from "./protocol";
+import type { TaskResultAnswer } from "./taskAuthoring";
 
 /** 목록의 순서이기도 하다. 사용자의 답이 필요한 작업이 먼저이다. */
 export const TASK_STATUS_LABEL: Record<PlanningTaskStatus, string> = {
@@ -32,6 +33,18 @@ export function taskStatusNote(status: PlanningTaskStatus, saved: PlanningTaskSt
 
 /** 사람이 대화로 시작할 수 있는지이다. 실행 대기는 커널이 시작할 수 있으므로, 같은 일을 두 번 하지 않게 뺀다. */
 export const startsByHand = (status: PlanningTaskStatus): boolean => status === "awaiting_user" || status === "proposed" || status === "blocked";
+
+/**
+ * 방금 읽은 결과로 본, 새 대화로 시작하면 안 되는 이유이다. 답을 기다리는 작업은 작업자가 아직 가지고 있을 수 있다. 그러면 같은 일을 두 번 한다.
+ * 끝난 실행의 값은 커널이 저장을 허락하는 값과 같다 (`sqlite_planning_authority_adapter/runtime_projection.rs`).
+ */
+export function startRefusal({ status, task, runtime_available, sessions }: Pick<TaskResultAnswer, "status" | "task" | "runtime_available" | "sessions">): string | null {
+  if (status !== "available" || !task) return "작업을 다시 읽지 못했습니다. 새로 고침한 뒤 다시 누르세요.";
+  if (!startsByHand(taskStatus(task))) return `이 작업은 지금 "${TASK_STATUS_LABEL[taskStatus(task)]}" 상태입니다. 새로 고침해서 확인하세요.`;
+  if (!runtime_available) return "작업자가 이 작업을 가지고 있는지 확인하지 못했습니다. 잠시 뒤에 다시 누르세요.";
+  return sessions.some(({ completion_state }) => !["cleaned", "failed", "aborted"].includes(completion_state.trim()))
+    ? "작업자가 이 작업을 가지고 있습니다. 에이전트가 물은 것이면 이슈 패널에서 답하세요." : null;
+}
 
 /** 작업을 새 대화의 입력창에 넣을 글이다. 대화에서 만든 작업은 설명이 제목으로 시작하므로 제목을 되풀이하지 않는다. */
 export function taskStartText({ title, description, acceptance }: TaskFields): string {

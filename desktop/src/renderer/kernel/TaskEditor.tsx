@@ -9,7 +9,7 @@ import { folderName } from "../sidebar/threadStatus";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
-import { agoLabel, isClosedTask, startsByHand, TASK_STATUS_LABEL, taskRows, taskStartText, taskStatus, taskStatusChoices, taskStatusNote } from "./taskList";
+import { agoLabel, isClosedTask, startRefusal, startsByHand, TASK_STATUS_LABEL, taskRows, taskStartText, taskStatus, taskStatusChoices, taskStatusNote } from "./taskList";
 import type { TaskFields } from "./protocol";
 import type { PlanningTaskStatus } from "../../shared/kernel-protocol/generated";
 import "./taskEditor.css";
@@ -177,6 +177,24 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
     }
   }
 
+  /** 목록을 읽은 뒤에 작업자가 가져갔을 수 있다. 누른 때의 작업과 실행 기록을 다시 읽고 넘긴다. */
+  async function start(taskId: string): Promise<void> {
+    setBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const result = await controller.readResult(workspace, taskId);
+      if (!alive.current) return;
+      const refusal = startRefusal(result);
+      if (refusal || !result.task) setError(refusal);
+      else onStart(taskStartText(result.task.fields));
+    } catch (failure) {
+      if (alive.current) setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+
   const close = async () => { if (await mayDiscard()) dialog.current?.close(); };
   const progress = uncertain ? "이전 저장 요청의 결과를 확인해야 합니다. 같은 요청을 다시 보내지 않고 결과만 읽습니다."
     : dirty ? validation ?? "저장하지 않은 내용이 있습니다." : notice;
@@ -247,7 +265,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
             </div>
             {!showsResult && <button type="button" className="button" disabled={busy || reading} onClick={() => void refresh()}>{reading ? "읽는 중…" : "새로 고침"}</button>}
             {!showsResult && selected && startsByHand(taskStatus(selected)) && <button type="button" className="button" disabled={blocked || dirty}
-              title="작업의 글을 새 대화의 입력창에 넣습니다" onClick={() => onStart(taskStartText(selected.fields))} data-testid="task-editor-start">대화로 시작</button>}
+              title="작업의 글을 새 대화의 입력창에 넣습니다" onClick={() => void start(selected.task_id)} data-testid="task-editor-start">대화로 시작</button>}
             {uncertain ? <button type="button" className="button primary" disabled={busy || reading} onClick={() => void save(true)}
               data-testid="task-editor-recover">저장 결과 확인</button>
               : chosen !== undefined && <button type="button" className={saveArmed ? "button primary agent-armed" : "button primary"} disabled={!canSave} onClick={() => void save()}

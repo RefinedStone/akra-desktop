@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
-import { criterionOutcome, startsByHand, taskRows, taskStartText, taskStatusChoices, taskStatusNote } from "./taskList";
+import { criterionOutcome, startRefusal, startsByHand, taskRows, taskStartText, taskStatusChoices, taskStatusNote } from "./taskList";
 
 const task = (task_id: string, title: string, status: PlanningTaskStatus | undefined, minute = 0): PlanningTaskDetails =>
   ({ task_id, acceptance_revision: 1, updated_at: `2026-12-24T00:${String(minute).padStart(2, "0")}:00Z`, fields: { title, status } });
@@ -44,6 +44,18 @@ it("작업자의 통과 보고는 확인이 아니고, Akra 의 확인과 다르
   expect(criterionOutcome(entry("waived")).tone).toBe("waived");
   expect(criterionOutcome(entry("pending")).label).toBe("아직 확인 안 함");
   expect(criterionOutcome(entry(null))).toEqual({ tone: "waiting", label: "확인할 수 없음" });
+});
+
+it("does not start a task that a worker holds or that is no longer open", () => {
+  const read = (status: PlanningTaskStatus, runs: string[] = [], runtime_available = true) => startRefusal({
+    status: "available", runtime_available, task: { task_id: "t", fields: { title: "t", status }, acceptance_revision: 1, updated_at: "" } as unknown as PlanningTaskDetails,
+    sessions: runs.map((completion_state) => ({ completion_state })) as never,
+  });
+  expect(read("awaiting_user")).toBeNull();
+  expect(read("blocked", ["cleaned", "failed", "aborted"])).toBeNull();
+  expect(read("awaiting_user", ["cleaned", "awaiting_user"])).toContain("작업자가 이 작업을 가지고 있습니다");
+  expect(read("ready")).toContain("실행 대기");
+  expect(read("awaiting_user", [], false)).toContain("확인하지 못했습니다");
 });
 
 it("puts a task in the draft of a new conversation without saying the title twice", () => {

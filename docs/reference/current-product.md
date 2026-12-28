@@ -298,7 +298,7 @@ sub-agents that this turn started. It leaves every other request to the client t
   field of an open task also accepts a proposal, and finishes or cancels a task. It says before the save what will happen: parallel
   mode or auto-follow takes a `ready` task, and a finished task cannot be opened again. "대화로 시작" puts the title, description and
   criteria of a saved task that is not ready, running or finished in the draft of a new conversation in that repository. It sends nothing and
-  does not change or link the task. The task window (plan 54) lists the tasks of the
+  does not change or link the task. The press reads the task and its worker runs again, and refuses a task that a worker still holds. The task window (plan 54) lists the tasks of the
   attached repository: open tasks first those that wait for the user, and finished tasks in a second list.
   Search covers both by title and task ID. Editing and the save bar are beside the list. A new criterion
   starts as a `command` criterion. The window asks before it drops unsaved edits (close, another task,
