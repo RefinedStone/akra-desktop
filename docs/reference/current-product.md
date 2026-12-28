@@ -883,7 +883,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   card takes no answer.
 - File edits in the folder run without a question. Shell commands run without a question in the Claude sandbox, which
   can write only in the folder and has no network. Where Claude cannot turn on its sandbox (native Windows, checked with
-  2.1.358), a turn does not start and the conversation says so.
+  2.1.358), a turn does not start and the conversation says so. "터미널에서 이어 가기" under that turn puts its text back in
+  the input and opens the conversation in the terminal; "쓰던 글을 터미널로" then takes the text there.
 - When this app opened that terminal, "터미널 보기" shows its tab, and closing the tab during a turn of Claude asks first.
 - While a terminal holds the conversation, "쓰던 글을 터미널로" above the input puts the draft in the input of the Claude Code that this
   app opened. The user presses Enter there. A question or a menu in the terminal gets no words. For another terminal the draft goes to

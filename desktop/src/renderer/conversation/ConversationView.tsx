@@ -531,7 +531,7 @@ function copyAnswer(turn: TurnView): void {
 }
 
 /** 답 없이 끝난 턴이다. 까닭과 다음 할 일을 말한다. 마지막 턴이면 초안에 넣는 단추를 둔다. 보내지는 않는다. */
-function TurnEnding({ turn, onDraft, onLogin }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined }) {
+function TurnEnding({ turn, onDraft, onLogin, onTerminal }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onTerminal?: (() => Promise<boolean>) | undefined }) {
   const last = useConversationStore((state) => state.transcript?.turns.at(-1)?.id === turn.id);
   // 사용 한도는 이 PC 의 Codex 계정 것이다.
   const ownAccount = useConversationStore((state) => state.sourceHost === null);
@@ -541,11 +541,20 @@ function TurnEnding({ turn, onDraft, onLogin }: { turn: TurnView; onDraft?: Draf
   const problem = step?.text ?? turnProblem(turn.errorInfo, release);
   const input = turnInput(turn);
   const images = turnImages(turn);
+  const [moving, setMoving] = useState(false);
+  const move = async () => {
+    setMoving(true);
+    if (await onTerminal!()) onDraft!(input, images);
+    else setMoving(false);
+  };
   return (
     <div className={turn.status === "failed" ? "turn-ending failed" : "turn-ending"} data-testid="turn-ending">
       <p>{turn.status === "failed" ? "실패했습니다." : "중단했습니다."}{problem && ` ${problem}`}</p>
       {turn.errorMessage && <p className="turn-ending-detail">{turn.errorMessage}</p>}
-      {last && onDraft && <div className="turn-ending-actions">
+      {/* 여기서는 다시 보내도 실행되지 않는다. */}
+      {last && onDraft && onTerminal && turn.errorInfo === "sandboxError" ? <div className="turn-ending-actions">
+        <button type="button" className="button primary" disabled={moving} data-testid="turn-terminal" title="쓴 글을 입력창에 되돌리고, 앱 안의 터미널에서 Claude Code 를 엽니다. 권한은 터미널의 설정을 따릅니다." onClick={() => void move()}>터미널에서 이어 가기</button>
+      </div> : last && onDraft && <div className="turn-ending-actions">
         {step?.button && <button type="button" className="button primary" data-testid="turn-login" onClick={onLogin}>{step.button}</button>}
         <button type="button" className="button" title="입력창에 글을 넣습니다. 보내지는 않습니다." onClick={() => onDraft(CONTINUE_PROMPT)}>이어서 하기</button>
         {(input || images.length > 0) && <button type="button" className="button" title="이 턴에 쓴 글과 이미지를 입력창에 넣습니다. 파일은 다시 붙이세요." onClick={() => onDraft(input, images)}>입력 다시 쓰기</button>}
@@ -576,7 +585,7 @@ function WaitingSteers({ turn, onDraft }: { turn: TurnView; onDraft?: DraftAgain
   });
 }
 
-const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
+const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQuestion }: { turn: TurnView; onDraft?: DraftAgain | undefined; onLogin?: (() => void) | undefined; onTerminal?: (() => Promise<boolean>) | undefined; onEditQuestion?: ((turnId: string) => void) | undefined }) {
   const question = useMemo(() => {
     const message = onEditQuestion && turnInput(turn) && turn.items.find((item) => item.type === "userMessage");
     return message ? { messageId: message.id, edit: () => onEditQuestion!(turn.id) } : null;
@@ -608,7 +617,7 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onEditQuestion }: { tu
       <TurnChanges turn={turn} />
       <WaitingSteers turn={turn} onDraft={onDraft} />
       {turn.status === "inProgress" && <Working turn={turn} />}
-      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} />}
+      {(turn.status === "interrupted" || turn.status === "failed") && <TurnEnding turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} />}
       {turn.status === "completed" && (
         <footer className="turn-footer">
           {turn.durationMs !== null && <span>{formatDuration(turn.durationMs)}</span>}
@@ -664,6 +673,8 @@ interface ConversationViewProps {
   onDraft?: DraftAgain | undefined;
   /** 이 PC 의 Codex 에 로그인한다. 다른 곳에서 실행하는 대화에는 주지 않는다. */
   onLogin?: (() => void) | undefined;
+  /** 이 대화를 앱 안의 터미널에서 잇는다. 열었으면 참이다. Claude 대화에만 준다. */
+  onTerminal?(): Promise<boolean>;
   /** 이 대화를 분기한다 (#2625). `from` 이 없으면 마지막으로 끝난 턴까지이다. 분기할 수 없는 대화에는 주지 않는다. */
   onFork?(from?: ForkFrom): void;
   /** 하위 작업의 마지막 턴을 읽는다. 읽을 수 없는 대화(원격)에는 주지 않는다. */
@@ -691,12 +702,12 @@ function OpenError({ reason, onReopen }: { reason: string; onReopen(): Promise<v
   );
 }
 
-export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
+export function ConversationView({ onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onTerminal, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps) {
   const openThreadId = useConversationStore((state) => state.openThreadId);
   if (!openThreadId) {
     return <p className="muted empty">왼쪽에서 스레드를 고르세요.</p>;
   }
-  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
+  return <ThreadConversation key={openThreadId} threadId={openThreadId} onLoadOlder={onLoadOlder} onReopen={onReopen} onReadWhole={onReadWhole} onDraftTask={onDraftTask} onQuote={onQuote} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onFork={onFork} onReadAgent={onReadAgent} onReadImage={onReadImage} onAnswer={onAnswer} answerFiles={answerFiles} />;
 }
 
 // Only message bodies contribute to a task. A DOM selection can span controls,
@@ -742,7 +753,7 @@ function selectedTaskSource(root: HTMLElement, threadId: string, selection: Sele
   return pieces.length ? { text: pieces.join("\n\n"), threadId, turnIds: [...turnIds] } : null;
 }
 
-function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
+function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDraftTask, onQuote, onDraft, onLogin, onTerminal, onFork, onReadAgent, onReadImage, onAnswer, answerFiles }: ConversationViewProps & { threadId: string }) {
   const readImage = useMemo(() => onReadImage && ((image: ThreadImageRef) => onReadImage(threadId, image)), [onReadImage, threadId]);
   const [menu, setMenu] = useState<(ConversationMenuTarget & { taskEpoch?: number }) | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -1296,7 +1307,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>새 내용</span></div>}
-                  <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
+                  <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
                 </div>
               ) : null;
             })}

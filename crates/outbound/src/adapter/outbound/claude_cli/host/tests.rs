@@ -718,6 +718,7 @@ async fn a_missing_sandbox_is_said_in_the_words_of_akra() {
     let turn = ended_turn(&notifications);
     assert_eq!(turn["status"], "failed");
     assert_eq!(turn["error"]["message"], super::super::NO_SANDBOX);
+    assert_eq!(turn["error"]["codexErrorInfo"], "sandboxError");
 }
 
 #[tokio::test]

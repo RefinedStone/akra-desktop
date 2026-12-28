@@ -1,6 +1,7 @@
 //! 저장한 기록을 Codex v2 app-server 의 JSON 모양으로 바꾼다. 시험이 v2 스키마로 검사한다.
 use serde_json::{Value, json};
 
+use super::super::NO_SANDBOX;
 use super::PendingTurn;
 use super::approvals::ToolRequest;
 use super::input::UserInput;
@@ -68,7 +69,11 @@ pub(super) fn turn(turn: &StoredTurn) -> Value {
         "startedAt": record.started_at_ms / 1000,
         "completedAt": record.completed_at_ms.map(|at| at / 1000),
         "durationMs": record.completed_at_ms.map(|at| (at - record.started_at_ms).max(0)),
-        "error": record.error.as_ref().map(|message| json!({ "message": message })),
+        // 화면은 이 이름을 보고 터미널로 가는 단추를 준다.
+        "error": record.error.as_ref().map(|message| json!({
+            "message": message,
+            "codexErrorInfo": (message == NO_SANDBOX).then_some("sandboxError"),
+        })),
     })
 }
 
