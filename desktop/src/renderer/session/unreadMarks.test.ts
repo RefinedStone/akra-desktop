@@ -65,6 +65,15 @@ it("does not mark the conversation on this screen, except when the person did", 
   stop();
 });
 
+it("does not bring back a mark that the person cleared here before a late event arrived", () => {
+  const stop = keepUnread(useDesktopStore, "codex");
+  useDesktopStore.getState().markThreadUnread("x");
+  useDesktopStore.getState().readThread("x");
+  listen({ key: KEY, oldValue: null, newValue: JSON.stringify({ unread: ["x"], receipts: [] }) });
+  expect(useDesktopStore.getState().unreadThreadIds).toEqual([]);
+  stop();
+});
+
 it("keeps a mark that the person made here before a late event of another window arrived", () => {
   const stop = keepUnread(useDesktopStore, "codex");
   otherWrites(["x"], ["x"]);
