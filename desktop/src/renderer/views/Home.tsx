@@ -50,7 +50,12 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
   // 목록이 offline 이 아니면 접속을 시작하는 인사가 끝났다. 그 전의 요청은 거절된다.
   const online = useSyncExternalStore(settings?.subscribe ?? never, () => !!settings && settings.catalogSnapshot().phase !== "offline");
   useEffect(() => {
-    if (online) void settings?.loadDefaults(cwd);
+    if (!online) return;
+    const load = () => void settings?.loadDefaults(cwd);
+    load();
+    // Codex 앱에서 모델이나 권한을 바꾸고 왔을 수 있다. 스레드는 바뀐 기본값으로 시작한다.
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
   }, [settings, cwd, online]);
 }
 

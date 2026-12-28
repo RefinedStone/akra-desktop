@@ -82,6 +82,10 @@ try {
   await writeFile(join(folder, "docs/report.md"), report("고침"));
   gateway.sendAppServerNotification("turn/completed", { threadId: listed.id, turn: turn("second", "completed", []) });
   await doc.getByText("결과: 고침").waitFor();
+  // 사람이 편집기에서 고치고 돌아왔다. 턴은 없다.
+  await writeFile(join(folder, "docs/report.md"), report("편집기에서 고침"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await doc.getByText("결과: 편집기에서 고침").waitFor();
   // 글은 그대로이고 그림만 새것이다.
   gateway.sendAppServerNotification("turn/started", { threadId: listed.id, turn: turn("third", "inProgress", []) });
   await page.getByTestId("composer-interrupt").waitFor();

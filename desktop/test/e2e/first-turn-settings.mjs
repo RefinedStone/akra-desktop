@@ -19,6 +19,7 @@ const thread = (id, cwd) => ({ ...template, id, name: id, cwd, turns: [] });
 const model = (id, efforts, isDefault = false) => ({ model: id, displayName: id, hidden: false, isDefault, defaultReasoningEffort: efforts[0],
   supportedReasoningEfforts: efforts.map((reasoningEffort) => ({ reasoningEffort, description: reasoningEffort })) });
 const starts = [], turns = [], reads = [];
+let sandboxMode = "workspace-write";
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : [thread("listed", "/w/app"), thread("other", "/w/other")], nextCursor: null } };
@@ -26,7 +27,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], 
     if (method === "config/read") {
       reads.push(params.cwd);
       return { result: { origins: {}, layers: null, config: params.cwd === "/w/other" ? { model: "model-b", model_reasoning_effort: "high", approval_policy: null, sandbox_mode: null }
-        : { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: "workspace-write" } } };
+        : { model: null, model_reasoning_effort: null, approval_policy: "on-request", sandbox_mode: sandboxMode } } };
     }
     if (method === "thread/start") {
       starts.push(params);
@@ -81,6 +82,13 @@ try {
   await chip("effort").filter({ hasText: "low" }).waitFor();
   await chip("policy").filter({ hasText: "작업 폴더 쓰기" }).waitFor();
   assert.deepEqual(reads.slice(-2), ["/w/other", "/w/app"]);
+  // 화면을 켜 둔 채 Codex 앱에서 기본 권한을 바꾸고 돌아왔다.
+  sandboxMode = "read-only";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await chip("policy").filter({ hasText: "읽기 전용" }).waitFor();
+  sandboxMode = "workspace-write";
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await chip("policy").filter({ hasText: "작업 폴더 쓰기" }).waitFor();
   console.log("PASS the new-thread screen shows the Codex defaults of the folder");
 
   await option(await openPop(page, "next-turn-model"), "model-b").click();

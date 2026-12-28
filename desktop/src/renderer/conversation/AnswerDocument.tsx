@@ -12,9 +12,16 @@ import { DocumentFind } from "./DocumentFind";
 import { Markdown } from "./Markdown";
 import { turnMoment } from "./transcript";
 
-/** 턴이 시작하거나 끝나면 글과 그림을 다시 읽는다: 모델이 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
+/** 턴이 시작하거나 끝나거나 다른 앱에서 돌아오면 글과 그림을 다시 읽는다: 모델이나 사람이 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
 export function AnswerDocument({ folder, path, files, onClose }: { folder: string; path: string; files: AnswerFiles; onClose(): void }) {
-  const revision = useConversationStore((state) => turnMoment(state.transcript));
+  const moment = useConversationStore((state) => turnMoment(state.transcript));
+  const [returns, setReturns] = useState(0);
+  useEffect(() => {
+    const returned = () => setReturns((count) => count + 1);
+    window.addEventListener("focus", returned);
+    return () => window.removeEventListener("focus", returned);
+  }, []);
+  const revision = `${moment} ${returns}`;
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
