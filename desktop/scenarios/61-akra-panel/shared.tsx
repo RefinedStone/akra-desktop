@@ -1,4 +1,4 @@
-// 세 시안이 같이 쓰는 것이다. 값은 제품의 저장소에서 읽는다. 단추는 숨긴 제품 패널의 같은 단추를 누르므로 실제로 움직인다.
+// 시안의 부품이다. 값은 제품의 저장소에서 읽는다. 단추는 숨긴 제품 패널의 같은 단추를 누르므로 실제로 움직인다.
 import type { ReactNode } from "react";
 
 import type { AttentionItem, ParallelAgent, PlanningTask } from "../../src/renderer/kernel/protocol";

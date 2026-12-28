@@ -80,4 +80,4 @@ Plans are not implementation truth. Read each plan's status line and evidence da
 | 58 | [58. 끝난 턴에서 질문과 답을 바로 잇기](58-finished-turn.md) | 완료 | 2026-12-25 |
 | 59 | [59. 긴 대화에서 질문을 잃지 않기](59-question-nav.md) | 완료 | 2026-12-25 |
 | 60 | [60. 다국어 지원: 한국어와 영어로 쓰는 Akra](60-localization.md) | 구현 중 | 2026-12-28 |
-| 61 | [61. Akra 패널에서 사람을 기다리는 것부터 보이기](61-akra-panel.md) | 설계 중 | 2026-12-28 |
+| 61 | [61. Akra 패널에서 사람을 기다리는 것부터 보이기](61-akra-panel.md) | 결정됨 | 2026-12-28 |

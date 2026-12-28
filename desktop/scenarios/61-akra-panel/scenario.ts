@@ -1,12 +1,10 @@
-// plan 61 의 시안이다: Akra 패널에서 사람을 기다리는 것부터 보인다.
+// plan 61 의 고른 시안 A 이다: Akra 패널에서 사람을 기다리는 것부터 보인다.
 // 열기: `npm run scenario -- 61-akra-panel` · 찍기: `npm run scenario:capture -- 61-akra-panel`
 import type { Scenario, ScenarioStage } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, REPLY, WORKSPACE } from "./core";
 import { AkraPanelA } from "./variants/A";
-import { AkraPanelB } from "./variants/B";
-import { AkraPanelC } from "./variants/C";
 
-/** `text` 는 세 시안이 모두 보여야 하는 패널의 글이다. 숨긴 제품 패널에 없는 글만 적는다. */
+/** `text` 는 보여야 하는 패널의 글이다. 숨긴 제품 패널에 없는 글만 적는다. */
 const stage = (name: string, text: readonly string[], testId = "akra-variant"): ScenarioStage =>
   ({ name, steps: [{ click: "thread-entry" }], expect: { testIds: [testId], text: [REPLY, ...text] } });
 
@@ -20,9 +18,5 @@ export const scenario: Scenario = {
     stage("off", [], "akra-task"),
   ],
   answer,
-  variants: [
-    { id: "A", label: "A · 확인할 것 먼저", slots: { "kernel-panel": AkraPanelA } },
-    { id: "B", label: "B · 탭 셋", slots: { "kernel-panel": AkraPanelB } },
-    { id: "C", label: "C · 작업 카드", slots: { "kernel-panel": AkraPanelC } },
-  ],
+  variants: [{ id: "A", label: "A · 확인할 것 먼저", slots: { "kernel-panel": AkraPanelA } }],
 };
