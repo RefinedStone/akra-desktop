@@ -506,6 +506,15 @@ describe("sending input", () => {
     await pending;
   });
 
+  it("does not restore a deleted goal when it cannot tell whether a newer one exists", async () => {
+    const { session, sent, receive, openWith } = harness();
+    openWith(transcript("completed"));
+    const restoring = session.restoreCodexGoal({ threadId: "t1", objective: "old", tokenBudget: null } as Parameters<typeof session.restoreCodexGoal>[0]);
+    receive({ jsonrpc: "2.0", id: sent.at(-1)?.id, error: { code: -32603, message: "database is locked" } });
+    await expect(restoring).rejects.toThrow("database is locked");
+    expect(sent.some(({ method }) => method === "thread/goal/set")).toBe(false);
+  });
+
   it("pauses the goal of the stopped conversation even when another one is open by then", async () => {
     const { session, sent, reply, openWith } = harness();
     openWith(transcript("inProgress"));
