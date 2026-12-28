@@ -71,6 +71,7 @@ import { parseTurnContextProposal, type TurnContextApproval, type TurnContextPro
 import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
 import { type ExperimentalConnection, within } from "./experimentalConnection";
+import { readLeftover } from "./leftover";
 import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
@@ -85,7 +86,7 @@ const THREAD_LIST_LIMIT = 100;
 const ARCHIVED_LIST_LIMIT = 30;
 /** 스레드를 열 때와 "이전 턴 더 보기" 한 번에 읽는 턴 수이다. 가장 큰 실측 스레드에서 10턴은 약 11 MB, 270ms 였다. */
 const TURN_PAGE_SIZE = 10;
-const COMMANDS_TIMEOUT_MS = 15_000;
+const EXPERIMENTAL_TIMEOUT_MS = 15_000;
 /** 기록의 요약을 읽다가 이만큼 이어서 끊기면 그만둔다. */
 const SUMMARY_DROP_LIMIT = 3;
 /** 첫 턴 전의 새 스레드에 대한 app-server 오류이다 (2026-11-05 실측: `no rollout found for thread id …`). */
@@ -1410,20 +1411,47 @@ export class DesktopSession {
 
   /**
    * 보기만 하던 열린 대화를 구독해서 쓸 수 있게 한다. 글을 쓰기 시작할 때와 보내기 전에 부른다. 화면의 글과 자리는 그대로 둔다. 다른
-   * 앱이 쓰기 잠금을 가지고 있으면 그렇다고 알리고 던진다.
+   * 앱이 쓰기 잠금을 가지고 있으면 그렇다고 알리고 던진다. 구독하면 Codex 가 스스로 시작할 일이 있으면, `startLeftover` 일 때만 구독한다.
    */
-  async hold(): Promise<void> {
+  async hold(startLeftover = false): Promise<void> {
     const threadId = this.viewedThreadId;
     if (!threadId || !this.connected || !this.canSend() || this.store.getOpenThreadId() !== threadId) return;
     const generation = this.conversationGeneration;
-    if (this.holding?.generation !== generation) this.holding = { generation, done: this.subscribeViewed(threadId) };
+    if (this.holding?.generation !== generation) this.holding = { generation, done: this.subscribeViewed(threadId, startLeftover) };
     const holding = this.holding;
     try { await holding.done; } finally { if (this.holding === holding) this.holding = null; }
     if (this.store.getOpenThreadId() !== threadId) throw new Error(t("session.movedNotSent"));
     if (this.viewedThreadId === threadId) throw new Error(t("session.connectFailed"));
   }
 
-  private async subscribeViewed(threadId: string): Promise<void> {
+  /**
+   * 구독하면 Codex 가 스스로 시작할 일이 있는지 읽어서 화면에 알린다. 있으면 참이다. 실험 접속이 끊겨서 모르면 막지 않는다: 그 접속의
+   * 문제로 말을 걸지 못하면 안 된다.
+   */
+  private async findLeftover(threadId: string): Promise<boolean> {
+    const history = this.history?.();
+    const leftover = history && await history.ready()
+      ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => null) : null;
+    if (this.store.getOpenThreadId() === threadId && this.viewedThreadId === threadId) this.store.setLeftover(leftover);
+    return leftover !== null;
+  }
+
+  /** Codex 앱에서 예약한 말을 지운다. */
+  async clearLeftoverQueue(ids: readonly string[]): Promise<void> {
+    const threadId = this.viewedThreadId;
+    if (!threadId) return;
+    for (const queuedSubmissionId of ids) await this.askExperimental("thread/queue/delete", { threadId, queuedSubmissionId });
+    await this.findLeftover(threadId);
+  }
+
+  async pauseLeftoverGoal(): Promise<void> {
+    const threadId = this.viewedThreadId;
+    if (!threadId) return;
+    await this.askExperimental("thread/goal/set", { threadId, status: "paused", origin: "user" });
+    await this.findLeftover(threadId);
+  }
+
+  private async subscribeViewed(threadId: string, startLeftover: boolean): Promise<void> {
     const generation = this.conversationGeneration;
     const isCurrent = () => this.connected && this.conversationGeneration === generation && this.store.getOpenThreadId() === threadId;
     // 처음 읽은 옛 기록이 연결한 뒤의 기록과 상태를 덮지 않게 한다.
@@ -1445,6 +1473,12 @@ export class DesktopSession {
     };
     try {
       if (!isCurrent()) return;
+      if (!startLeftover && await this.findLeftover(threadId)) {
+        // 잠금 카드의 "다시 시도" 로 왔어도 다음에 할 일은 남은 일을 정하는 것이다.
+        if (isCurrent()) this.store.setLockedElsewhere(false);
+        throw new Error(t("session.leftoverFirst"));
+      }
+      if (!isCurrent()) return;
       this.loading = loading;
       const opened = await this.subscribeOrRead(threadId, claim);
       if (!isCurrent()) {
@@ -1457,6 +1491,7 @@ export class DesktopSession {
       }
       this.setWriterElsewhere(null);
       this.store.setLockedElsewhere(false);
+      this.store.setLeftover(null);
       this.nextTurnSettings.observeSnapshot(threadId, opened.model, opened.effort, settingsRevision, { approvalPolicy: opened.approvalPolicy, sandbox: opened.sandbox });
       // 보는 동안 다른 앱이 이어 갔을 수 있다. 읽지 못해도 구독은 되었다.
       await this.readNewTurns(loading).catch(() => undefined);
@@ -1871,19 +1906,19 @@ export class DesktopSession {
 
   /** 턴이 끝난 뒤에도 이 스레드에서 도는 명령이다. 이 Codex 가 모르는 요청이거나 이 서버에 없는 스레드이면 `JsonRpcError` 로 던진다. */
   async runningCommands(threadId: string): Promise<RunningCommand[]> {
-    return (await this.askAboutCommands<{ data: RunningCommand[] }>("thread/backgroundTerminals/list", { threadId, limit: 100 })).data;
+    return (await this.askExperimental<{ data: RunningCommand[] }>("thread/backgroundTerminals/list", { threadId, limit: 100 })).data;
   }
 
-  /** 답이 오지 않는 요청이 "멈추기" 와 다시 읽기를 막지 않게 한다. */
-  private async askAboutCommands<T>(method: string, params: unknown): Promise<T> {
+  /** 실험 접속에 묻는다. 답이 오지 않는 요청이 그다음 일을 막지 않게 한다. */
+  private async askExperimental<T>(method: string, params: unknown): Promise<T> {
     const history = this.history?.();
     if (!history || !(await history.ready())) throw new Error(t("session.gatewayClosed"));
-    return within(COMMANDS_TIMEOUT_MS, history.request<T>(method, params), method);
+    return within(EXPERIMENTAL_TIMEOUT_MS, history.request<T>(method, params), method);
   }
 
   /** 도는 명령을 멈춘다. 서버는 이미 끝난 명령에도 `terminated: false` 로 답한다. 그래서 아직 도는지 다시 읽는다. */
   async stopCommand(threadId: string, processId: string): Promise<void> {
-    const { terminated } = await this.askAboutCommands<{ terminated: boolean }>("thread/backgroundTerminals/terminate", { threadId, processId });
+    const { terminated } = await this.askExperimental<{ terminated: boolean }>("thread/backgroundTerminals/terminate", { threadId, processId });
     if (!terminated && (await this.runningCommands(threadId)).some((command) => command.processId === processId)) throw new Error(t("session.commandStillRuns"));
   }
 
@@ -2110,6 +2145,7 @@ export class DesktopSession {
         ?? (opened.thread.name?.trim() ? title ?? opened.thread.name : undefined);
       const resolvedTitle = authoritative ?? this.provisionalTitles.candidate(threadId) ?? title;
       this.store.setTranscript(resolvedTitle === undefined ? loaded : { ...loaded, title: resolvedTitle });
+      if (viewed) void this.findLeftover(threadId);
     } catch (error) {
       if (isCurrent()) {
         this.store.setTranscript(null, errorMessage(error));
@@ -2329,6 +2365,8 @@ export class DesktopSession {
       const last = this.store.getTranscript()?.turns.at(-1);
       // 턴이 끝나면 다시 쓸 수 있는지는 글을 쓰기 시작할 때 안다.
       if (this.viewedThreadId === threadId) this.setWriterElsewhere(runsElsewhere(last) ? threadId : null);
+      // 그 앱이 예약한 말을 보냈거나 목표를 끝냈을 수 있다.
+      void this.findLeftover(threadId);
       return last;
     });
   }
@@ -2488,7 +2526,7 @@ export class DesktopSession {
       this.statusChangesWhileListing?.set(threadId, active);
       this.rememberLoaded(threadId, status);
       // 같은 app-server 의 다른 클라이언트가 보던 대화에서 턴을 시작했다. 구독해야 글이 온다.
-      if (active && threadId === this.viewedThreadId) void this.hold().catch(() => undefined);
+      if (active && threadId === this.viewedThreadId) void this.hold(true).catch(() => undefined);
       if (!active) this.endedWhileListing.add(threadId);
       // 구독하지 않은 스레드는 `turn/started` 가 오지 않는다. 다른 앱에서 새 턴을 시작했으면 지나간 질문이다.
       if (active && !this.store.getActiveThreadIds().includes(threadId)) this.store.updateQuestions(threadId, () => []);

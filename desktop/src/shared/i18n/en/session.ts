@@ -91,6 +91,7 @@ export const session = {
   "session.noImageConnection": "There is no connection to read the picture.",
   "session.movedOrConnected": "You moved to another conversation, or it connected.",
   "session.historyDrops": "Stopped, because the connection closed each time the history was read. The history of this conversation can be too large.",
+  "session.leftoverFirst": "Codex left work here. Decide above the message box first.",
   "session.commandStillRuns": "The command still runs.",
   "session.gatewayClosed": "The Gateway connection closed.",
   "session.goalReady": "ChatGPT account checked",

@@ -3440,6 +3440,7 @@ button.issues-title:hover {
 .queued-inputs li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .queued-inputs .button { margin-left: var(--space-1-half); }
 .queued-inputs .icon-button:disabled { opacity: 0.35; }
+.leftover-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1-half); }
 .queued-input-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-m); }
 .queued-inputs textarea { width: 100%; min-height: 48px; }
 

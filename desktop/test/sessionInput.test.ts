@@ -191,6 +191,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     setTranscript: (transcript, transcriptError = null) => Object.assign(state, { transcript, transcriptError }),
     setWriterElsewhere: (writerElsewhere) => Object.assign(state, { writerElsewhere }),
     setLockedElsewhere: (lockedElsewhere) => Object.assign(state, { lockedElsewhere }),
+    setLeftover: (leftover) => Object.assign(state, { leftover }),
     updateTranscript: (update) => {
       if (state.transcript) state.transcript = update(state.transcript);
     },

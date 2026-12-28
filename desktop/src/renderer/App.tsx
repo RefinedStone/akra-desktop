@@ -113,6 +113,7 @@ import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
+import { type LeftoverActions, LeftoverCard } from "./conversation/LeftoverCard";
 import { RunningCommandsLine } from "./conversation/RunningCommands";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
@@ -1233,6 +1234,11 @@ export function App() {
   const readImage = useCallback((threadId: string, image: ThreadImageRef) => session.current!.readImage(threadId, image), []);
   const runningCommands = useCallback(async (threadId: string) => await session.current?.runningCommands(threadId) ?? [], []);
   const stopCommand = useCallback(async (threadId: string, processId: string) => session.current?.stopCommand(threadId, processId), []);
+  const leftoverActions = useMemo<LeftoverActions>(() => ({
+    clearQueued: async (ids) => session.current?.clearLeftoverQueue(ids),
+    pauseGoal: async () => session.current?.pauseLeftoverGoal(),
+    start: async () => session.current?.hold(true),
+  }), []);
   const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
@@ -1683,7 +1689,7 @@ export function App() {
       return cwd && session.current ? session.current.searchFiles(cwd, query) : [];
     },
     // 잠긴 것을 알면 글자마다 묻지 않는다. 보낼 때 다시 연결한다.
-    onWrite: () => { if (!useDesktopStore.getState().lockedElsewhere) void session.current?.hold().catch(() => undefined); },
+    onWrite: () => { if (!useDesktopStore.getState().lockedElsewhere && !useDesktopStore.getState().leftover) void session.current?.hold().catch(() => undefined); },
     modelSettings: session.current?.nextTurnSettings,
     compaction: session.current?.compaction,
     nextPrompt: session.current?.nextPrompt,
@@ -1806,6 +1812,7 @@ export function App() {
                   <AsyncQuestionCards onAnswer={answerAgent} />
                   <ApprovalPrompt onAnswer={(requestId, decision) => session.current?.answerApproval(requestId, decision)}
                     onRespond={(requestId, result) => session.current?.answerServerRequest(requestId, result)} />
+                  {!writerElsewhere && !lockedElsewhere && <LeftoverCard actions={leftoverActions} />}
                   {lockedElsewhere && !writerElsewhere && writerCard}
                 </>} />
                 </Slot>
