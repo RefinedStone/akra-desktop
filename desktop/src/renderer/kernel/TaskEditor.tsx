@@ -213,7 +213,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       }}>
       <header className="task-editor-header">
         <h2 id="task-editor-title" title={workspace}>{t("kernel.tasksOf", { folder: folderName(workspace) })}</h2>
-        <button type="button" className="icon-button" onClick={() => void close()} aria-label={t("kernel.closeEditor")}><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" onClick={() => void close()} title={t("kernel.closeEditor")}><Icon name="close" size={15} /></button>
       </header>
       <div className="task-editor-split">
         <TaskListPane tasks={snapshot?.tasks} chosen={chosen} blocked={blocked} reading={reading} dirty={dirty} onChoose={(id) => void choose(id)} />

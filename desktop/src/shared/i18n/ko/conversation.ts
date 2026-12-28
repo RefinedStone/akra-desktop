@@ -233,6 +233,7 @@ export const conversation = {
   "conversation.showArguments": "요청 인자 보기",
   "conversation.openReview": "변경 검토 열기",
   "conversation.failedCount": "실패 {count}",
+  "conversation.messageBox": "메시지",
   "conversation.messageCopied": "메시지를 복사했습니다",
   "conversation.editAndForkHint": "이 질문 앞까지의 대화로 새 갈래를 만들고, 질문을 입력창에 넣습니다. 보내지는 않습니다.",
   "conversation.thinking": "생각:",

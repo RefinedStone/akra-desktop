@@ -807,6 +807,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               attachFiles(files);
             }}
             placeholder={writerElsewhere ? t("conversation.writerElsewhere") : sendReserves ? t("conversation.writeForLater") : steerBlocked ? t("conversation.afterTurn") : inProgress && waitingFor === "approval" ? t("conversation.answerApproval") : inProgress && waitingFor ? t("conversation.answerQuestion") : inProgress ? t("conversation.writeSteer") : promptText ?? (poc ? t("conversation.messageChatgpt") : t("conversation.whatToDo"))}
+            aria-label={t("conversation.messageBox")}
             disabled={locked || (home && sending)}
             data-testid="composer-input"
             {...(home ? {} : { "data-agent-field": "message" })}

@@ -893,6 +893,11 @@
   padding-inline: 0;
 }
 
+/* 옆의 짧은 설명이 먼저 줄을 바꾼다. */
+.work-header > strong:has(+ .muted) {
+  flex: none;
+}
+
 .work-header > button,
 .work-actions {
   margin-left: auto;

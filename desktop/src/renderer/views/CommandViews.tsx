@@ -248,6 +248,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
             autoFocus
             value={query}
             placeholder={t("views.palettePlaceholder")}
+            aria-label={t("common.palette")}
             onChange={(event) => {
               setQuery(event.target.value);
               setChosen(null);

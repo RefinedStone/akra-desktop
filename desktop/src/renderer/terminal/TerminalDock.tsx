@@ -106,7 +106,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
                 <button type="button" onClick={() => setActiveKey(tab.key)} aria-pressed={tab.key === activeKey} title={`${name}\n${tab.cwd ?? t("terminal.homeFolder")}`} data-testid="terminal-tab">
                   <span>{name}</span>{tab.exited ? ` ${t("terminal.ended")}` : ""}
                 </button>
-                <button type="button" className="terminal-close" onClick={() => void closeTab(tab)} aria-label={t("terminal.closeNumbered", { number: index + 1 })} data-testid="terminal-close">
+                <button type="button" className="terminal-close" onClick={() => void closeTab(tab)} title={t("terminal.closeNumbered", { number: index + 1 })} data-testid="terminal-close">
                   <Icon name="close" size={11} />
                 </button>
               </span>

@@ -270,7 +270,7 @@ export function IssueCreationPanel({ request, target, onClose, openExternal }: {
         {editable && <ol className="issue-create-steps">
           <li aria-current={reviewing ? undefined : "step"}>{t("work.stepWrite")}</li><li aria-current={reviewing ? "step" : undefined}>{t("work.stepCreate")}</li>
         </ol>}
-        <button type="button" className="icon-button" aria-label={t("work.closeNewIssue")} onClick={() => void close()} data-testid="issue-create-close"><Icon name="close" size={15} /></button>
+        <button type="button" className="icon-button" title={t("work.closeNewIssue")} onClick={() => void close()} data-testid="issue-create-close"><Icon name="close" size={15} /></button>
       </header>
       {!opened || !intent ? <div className="issue-create-body">
         {error ? <><p className="error" data-testid="issue-create-error">{error}</p><button type="button" className="button" onClick={() => void reopen()} disabled={busy}>{t("common.retry")}</button></>

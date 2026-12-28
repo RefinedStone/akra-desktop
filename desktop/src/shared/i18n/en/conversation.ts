@@ -236,6 +236,7 @@ export const conversation = {
   "conversation.showArguments": "Show the request values",
   "conversation.openReview": "Open the review of changes",
   "conversation.failedCount": "{count} failed",
+  "conversation.messageBox": "Message",
   "conversation.messageCopied": "Copied the message",
   "conversation.editAndForkHint": "Makes a new fork of the conversation up to this question and puts the question in the composer. It is not sent.",
   "conversation.thinking": "Thinking:",
