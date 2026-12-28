@@ -78,6 +78,7 @@ pub(super) fn prepare(db: &StorageIndex) -> Result<()> {
     let tx = db.conn.unchecked_transaction()?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS git_observed_paths(path_key TEXT PRIMARY KEY,node INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS git_observed_node ON git_observed_paths(node);
          CREATE TABLE IF NOT EXISTS git_worktree_cache(common_key TEXT PRIMARY KEY,records BLOB);",
     )?;
     {
