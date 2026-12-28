@@ -1,7 +1,8 @@
-// Codex 가 스레드에 대해 알린 문제이다: 시작하지 못한 MCP 서버, 경고, 바뀐 모델. 대화 기록에는 남지 않는다.
+// Codex 가 스레드에 대해 알린 문제이다: 시작하지 못한 MCP 서버, 실패하거나 턴을 막은 hook, 경고, 바뀐 모델. 대화 기록에는 남지 않는다.
 import { create } from "zustand";
 
 import { t } from "../../shared/i18n";
+import type { HookCompletedNotification } from "../../shared/protocol/generated/v2/HookCompletedNotification";
 import type { McpServerStatusUpdatedNotification } from "../../shared/protocol/generated/v2/McpServerStatusUpdatedNotification";
 import type { ModelReroutedNotification } from "../../shared/protocol/generated/v2/ModelReroutedNotification";
 import type { WarningNotification } from "../../shared/protocol/generated/v2/WarningNotification";
@@ -14,6 +15,8 @@ export interface ThreadNotice {
   readonly server?: string;
   /** Codex 가 준 까닭이다. 고치지 않고 보인다. */
   readonly detail?: string | undefined;
+  /** 이 턴의 일이다. 닫아도 다음 턴에 같은 일이 생기면 다시 보인다. */
+  readonly turnId?: string | undefined;
 }
 
 const DISMISSED = "akra:thread-notices:dismissed";
@@ -33,9 +36,9 @@ export const useThreadNotices = create<{ byThread: Readonly<Record<string, reado
 const MODEL = "model";
 
 /** 까닭이 바뀌면 다른 알림이다. 닫은 뒤에도 다시 보인다. 저장하므로 원문이 아니라 해시(FNV-1a)를 쓴다. */
-function noticeId({ key, text, detail }: ThreadNotice): string {
+function noticeId({ key, text, detail, turnId }: ThreadNotice): string {
   let hash = 0x811c9dc5;
-  for (const char of [key, text, detail].join("\n")) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
+  for (const char of [key, text, detail, ...(turnId ? [turnId] : [])].join("\n")) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
   return hash.toString(16);
 }
 
@@ -54,6 +57,18 @@ function readNotice(method: string, params: unknown): { key: string; notice: Thr
       ? t("session.mcpLogin", { server, name })
       : t("session.mcpFailed", { server });
     return { key, notice: { key, text, server, detail: error ?? undefined } };
+  }
+  if (method === "hook/completed") {
+    const { turnId, run: { eventName, displayOrder, sourcePath, status, entries } } = params as HookCompletedNotification;
+    // 같은 hook 이 다음에 잘 돌면 지운다. `run.id` 는 도구 호출마다 다를 수 있다.
+    const key = `hook:${eventName}:${displayOrder}:${sourcePath}`;
+    // 도구나 턴의 끝을 막은 까닭은 모델이 받아서 대화에 남는다. 막힌 말은 대화에 남지 않는다.
+    const stopped = status === "stopped" || (status === "blocked" && eventName === "userPromptSubmit");
+    if (status !== "failed" && !stopped) return { key, notice: null };
+    const values = { event: eventName[0]!.toUpperCase() + eventName.slice(1) };
+    const reasons = entries.filter(({ kind }) => kind !== "context" && kind !== "warning").map(({ text }) => text);
+    return { key, notice: { key, text: stopped ? t(eventName === "userPromptSubmit" ? "session.hookRefused" : "session.hookStopped", values) : t("session.hookFailed", values),
+      detail: [...reasons, sourcePath].join("\n"), ...(stopped ? { turnId: turnId ?? undefined } : {}) } };
   }
   if (method === "warning") {
     const { message } = params as WarningNotification;
@@ -76,7 +91,7 @@ export function applyThreadNotice(threadId: string, method: string, params: unkn
     const { byThread } = state;
     const others = (byThread[threadId] ?? []).filter(({ key }) => key !== change.key);
     if (!change.notice && others.length === (byThread[threadId]?.length ?? 0)) return state;
-    return { byThread: { ...byThread, [threadId]: change.notice ? [...others, change.notice] : others } };
+    return { byThread: { ...byThread, [threadId]: !change.notice ? others : change.notice.turnId ? [change.notice, ...others] : [...others, change.notice] } };
   });
   return method !== "turn/started";
 }
