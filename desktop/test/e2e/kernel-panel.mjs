@@ -419,6 +419,14 @@ try {
   gateway.sendKernelEvent(kernel.queries.parallel);
   await parallelControl.filter({ hasText: "병렬 실행 중단" }).waitFor();
   check("the applied parallel state follows kernel events", (await page.getByTestId("kernel-parallel-mode").innerText()).includes("켜짐"));
+  const blocked = (notice) => ({ type: "parallel", enabled: false, supervisor: { state: "prepare", agents: [], merge_head: "", merge_queue: [], notice,
+    pool: { configured: 3, idle: 0, leased: 0, running: 0, awaiting_cleanup: 0, blocked: 0, missing: 0, unavailable: 0, exhausted: false } } });
+  gateway.sendKernelEvent(blocked("akra branch: blocked / cause: git remote get-url --push origin failed: error: No such remote 'origin' / next action: repair the frozen GitHub delivery target"));
+  await page.getByTestId("kernel-parallel-reason").filter({ hasText: "이 저장소에는 원격이 없습니다" }).waitFor();
+  check("a blocked parallel run says the reason and keeps the start button", (await parallelControl.innerText()) === "병렬 실행 시작");
+  gateway.sendKernelEvent(blocked("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode"));
+  await page.getByTestId("kernel-parallel-outside").waitFor();
+  check("a folder without Git does not offer a parallel run", (await parallelControl.count()) === 0);
   check("parallel commands never send model requests from the renderer", !requests.some(({ method }) =>
     method === "turn/start" || method === "turn/steer"));
 

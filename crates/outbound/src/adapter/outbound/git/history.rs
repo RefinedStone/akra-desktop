@@ -294,8 +294,7 @@ fn read_commit_diff(repository: &Path, id: &str) -> Result<Option<String>> {
         .current_dir(repository)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = subprocess::spawn(&mut command)
-        .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
+    let child = subprocess::spawn(&mut command).with_context(|| not_run(repository))?;
     let output = match subprocess::wait_with_output_timeout_and_limits(
         child,
         "git commit diff",
@@ -444,6 +443,16 @@ fn git_output(repository: &Path, args: &[&str]) -> Result<std::result::Result<St
     Ok(git_bytes(repository, args)?.map(|stdout| String::from_utf8_lossy(&stdout).into_owned()))
 }
 
+/// git 을 실행하지 못한 이유이다. 지운 폴더와 없는 git 은 같은 OS 오류를 내므로 나누어 말한다.
+fn not_run(repository: &Path) -> String {
+    let folder = repository.display();
+    if repository.is_dir() {
+        format!("failed to run git in `{folder}`")
+    } else {
+        format!("the working folder does not exist: `{folder}`")
+    }
+}
+
 fn git_bytes(repository: &Path, args: &[&str]) -> Result<std::result::Result<Vec<u8>, String>> {
     let mut command = git_subprocess::command(args.iter().copied());
     command
@@ -451,7 +460,7 @@ fn git_bytes(repository: &Path, args: &[&str]) -> Result<std::result::Result<Vec
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let output = subprocess::command_output(&mut command, "git history")
-        .with_context(|| format!("failed to run git in `{}`", repository.display()))?;
+        .with_context(|| not_run(repository))?;
     if output.status.success() {
         return Ok(Ok(output.stdout));
     }
@@ -880,6 +889,12 @@ mod tests {
                 .is_err()
         );
         let _ = std::fs::remove_dir_all(&directory);
+        let gone = adapter.read_refs(&directory.display().to_string());
+        let error = gone.unwrap_err().to_string();
+        assert!(
+            error.starts_with("the working folder does not exist"),
+            "{error}"
+        );
     }
 
     #[test]

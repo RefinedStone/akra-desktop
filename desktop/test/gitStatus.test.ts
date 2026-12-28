@@ -619,8 +619,12 @@ describe("git status in a real repository", () => {
   it("reports a folder that is not a git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "akra-plain-"));
     try {
-      const status = await readGitStatus(plain);
-      expect(status.ok).toBe(false);
+      expect(await readGitStatus(plain)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다.", outsideRepository: true });
+      // 저장소가 있는데 읽지 못한 것은 저장소가 없는 것과 다르다.
+      writeFileSync(join(plain, ".git"), "broken");
+      const broken = await readGitStatus(plain);
+      expect(broken).toMatchObject({ ok: false, message: expect.stringContaining("invalid gitfile format") });
+      expect(broken).not.toHaveProperty("outsideRepository");
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }

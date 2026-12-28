@@ -396,7 +396,7 @@ describe("branch summary in a real repository", () => {
   it("reports a folder that is not a git repository", async () => {
     const plain = mkdtempSync(join(tmpdir(), "akra-plain-"));
     try {
-      expect(await readBranchSummary(plain, false, noPullRequest)).toEqual({ ok: false, message: "git 저장소가 아닙니다." });
+      expect(await readBranchSummary(plain, false, noPullRequest)).toEqual({ ok: false, message: "이 폴더는 Git 저장소가 아닙니다." });
     } finally {
       rmSync(plain, { recursive: true, force: true, maxRetries: 5 });
     }

@@ -95,6 +95,8 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
   const automation = issues.automation?.status === "ready" ? issues.automation : null;
   // 무효화된 페이지의 과거 제목을 새 관찰 결과처럼 보여 주지 않는다.
   const page = !issues.stale && issues.page?.status === "ready" ? issues.page : null;
+  // 원격이 없는 폴더이다. 고장이 아니므로 오류로 보이지 않고, 빈 목록 자리에 이유를 쓴다.
+  const unconnected = automation?.last_failure?.kind === "origin_unavailable" && !automation.binding && page?.items.length === 0;
   const selected = view === "list" ? issues.selectedIssue : null;
   const paged = issues.canGoBack || (issues.page?.status === "ready" && issues.page.next_after != null);
   const known = [...(issues.detail?.status === "ready" ? [issues.detail.item] : []), ...(issues.page?.status === "ready" ? issues.page.items : [])]
@@ -143,7 +145,7 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
       {attached && kernel.message && <p className="issues-notice warning">{kernel.message}</p>}
       {issues.error && <p className="issues-notice error" role="alert" data-testid="issues-error">{issues.error}</p>}
       {notice && <p className="issues-notice" role="status" data-testid="issues-command-notice">{notice}</p>}
-      {automation?.last_failure && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 오류: {collectionFailureText(automation.last_failure)}</p>}
+      {automation?.last_failure && !unconnected && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 오류: {collectionFailureText(automation.last_failure)}</p>}
       {issues.automation?.status === "unavailable" && <p className="issues-notice error" role="alert" data-testid="issues-error">수집 설정을 읽을 수 없습니다. 새로 고침으로 다시 확인하세요.</p>}
     </div>
   );
@@ -175,7 +177,7 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
               <p aria-live="polite">
                 {automation?.binding
                   ? <span title={connectedFolder ?? undefined}>{PROVIDER_LABEL[automation.binding.provider]} · {connectedFolder ? folderName(connectedFolder) : automation.binding.server_id}</span>
-                  : <span>저장소 연결 확인 전</span>}
+                  : <span>{unconnected ? "연결된 저장소 없음" : "저장소 연결 확인 전"}</span>}
                 <span>{issues.commandPending === "mode" ? "수집 설정 저장 중…" : !automation ? "수집 상태 확인 중" : automation.mode === "off" ? "수집 꺼짐" : "수집 켜짐"}</span>
                 {autonomy?.status === "ready" && <span>자율 수준 {ISSUE_AUTONOMY_LABEL[autonomy.effective_level] ?? autonomy.effective_level}</span>}
                 {autonomy?.status === "policy_blocked" && <span className="warning">정책 확인 필요</span>}
@@ -198,8 +200,13 @@ export function IssuePanel({ attentionTarget = null, onRefresh, onSelectIssue, o
             {view === "list" && page && page.items.length === 0 && (
               <div className="issues-empty">
                 <Icon name="eye" size={24} />
-                <strong>아직 수집한 이슈가 없습니다</strong>
-                <p>{automation?.mode === "off" ? "수집을 켜면" : "동기화하면"} 연결된 저장소의 이슈를 확인할 수 있습니다.</p>
+                {unconnected ? <>
+                  <strong data-testid="issues-unconnected">이 폴더에는 연결된 이슈 저장소가 없습니다</strong>
+                  <p>GitHub 원격(origin)이 있는 Git 저장소이면 이슈를 모읍니다. 원격을 더한 뒤 동기화하세요.</p>
+                </> : <>
+                  <strong>아직 수집한 이슈가 없습니다</strong>
+                  <p>{automation?.mode === "off" ? "수집을 켜면" : "동기화하면"} 연결된 저장소의 이슈를 확인할 수 있습니다.</p>
+                </>}
               </div>
             )}
             {view === "list" && page?.groups.map((group) => (

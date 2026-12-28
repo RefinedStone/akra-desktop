@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { GitBranchSummary, GitChecksState, GitCommit, GitCommitDiff, GitPullRequest, RemoteAhead } from "../shared/bridge";
-import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, requireDirectory, runGit } from "./gitStatus";
+import { branchFolder, failureMessage, type GitReadOptions, LOCAL_GIT_READ, NOT_A_REPOSITORY, requireDirectory, runGit } from "./gitStatus";
 import { type GhRunner, runGh } from "./githubService";
 
 /** 한 번에 보여 주는 커밋 수이다. 더 많으면 최근 것만 보여 준다. */
@@ -233,9 +233,10 @@ export async function readBranchSummary(cwdInput: unknown, fresh: unknown = fals
   const existing = async (ref: string | null): Promise<string | null> =>
     ref && (await git("rev-parse", "--verify", "-q", "--end-of-options", `${ref}^{commit}`)) !== null ? ref : null;
 
-  const root = await git("rev-parse", "--show-toplevel");
+  const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 1 << 14, options);
+  const root = top.code === 0 ? top.stdout.trim() : null;
   if (root === null) {
-    return { ok: false, message: "git 저장소가 아닙니다." };
+    return { ok: false, message: failureMessage(top, NOT_A_REPOSITORY) };
   }
   const branch = await git("symbolic-ref", "-q", "--short", "HEAD");
   const headOid = await git("rev-parse", "--verify", "-q", "HEAD^{commit}");

@@ -392,7 +392,7 @@ export interface GitChangedFile {
 
 export type GitStatusResult =
   | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string }
-  | { ok: false; message: string };
+  | { ok: false; message: string; /** 읽기에 실패한 것이 아니라 저장소가 없는 폴더이다. */ outsideRepository?: true };
 
 /** 파일 하나에 하는 git 동작이다. `discard` 는 변경을 버린다 (되돌릴 수 없다). */
 export type GitFileAction = "stage" | "unstage" | "discard";
