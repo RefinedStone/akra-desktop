@@ -337,6 +337,11 @@ fn arguments_accept_help_and_desktop_browser_bridge() {
         GatewayCommand::PrintEndpoint
     );
     assert!(parse_args(&["--print-endpoint".to_string(), "extra".to_string()]).is_err());
+    assert_eq!(
+        parse_args(&["--stop".to_string()]).unwrap(),
+        GatewayCommand::Stop
+    );
+    assert!(parse_args(&["--stop".to_string(), "extra".to_string()]).is_err());
     assert!(parse_args(&["desktop-browser-bridge".to_string(), "extra".to_string()]).is_err());
     let error = parse_args(&["--port".to_string()]).unwrap_err().to_string();
     assert!(error.contains("unsupported argument: --port"), "{error}");

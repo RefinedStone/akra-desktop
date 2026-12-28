@@ -225,7 +225,7 @@ export const views = {
   "views.gatewayDetail": "앱과 Codex 를 잇는 프로그램입니다. 앱을 닫아도 10분 동안 떠 있습니다. 대화, 쓰던 글, 앱 안의 터미널은 그대로 남습니다. 일하는 중에는 다시 시작하지 않습니다.",
   "views.gatewayRestart": "다시 시작",
   "views.gatewayRestarting": "다시 시작하는 중…",
-  "views.gatewayRestarted": "다시 시작했습니다.",
+  "views.gatewayRestarted": "다시 시작했습니다. 붙는 데 몇 초 걸립니다.",
   "views.gatewayBusy": "다시 시작하지 않았습니다. 일하는 중인 대화나 작업이 있거나, 다른 프로그램(터미널의 akra, ChatGPT 위임)이 쓰고 있습니다. 마친 뒤 다시 누르세요.",
   "views.gatewayExternal": "이 앱이 시작한 Gateway 가 아니라서 다시 시작하지 못합니다. 그 Gateway 를 시작한 곳에서 다시 시작하세요.",
   "views.chatgptAllowWrites": "아래에서 쓰기를 허용하면 이 기기에서 ChatGPT 대화와 목표를 시작할 수 있습니다.",

@@ -180,9 +180,36 @@ fn gateway_start_closes_captured_cli_streams_while_the_daemon_is_still_running()
     });
     let restarted = gateway("start").output().unwrap();
     release.join().unwrap();
-    let stopped = stop();
     assert!(restarted.status.success(), "{restarted:?}");
-    assert_eq!(stopped["already_stopped"], false, "{stopped}");
+
+    // Desktop asks through the Gateway binary, which answers one word. A connected client keeps the Gateway.
+    let ask = || {
+        let mut cmd = command(env!("CARGO_BIN_EXE_akra-gateway"), "fixture");
+        let answer = cmd.arg("--stop").output().unwrap();
+        assert!(answer.status.success(), "{answer:?}");
+        String::from_utf8(answer.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    let client = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&expected)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ask(), "busy");
+    drop(client);
+    let mut answer = ask();
+    for _ in 0..50 {
+        if answer != "busy" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        answer = ask();
+    }
+    assert_eq!(answer, "stopped");
+    assert_eq!(stop()["already_stopped"], true);
     std::fs::remove_dir_all(root).unwrap();
 }
 

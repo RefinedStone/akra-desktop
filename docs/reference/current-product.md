@@ -112,9 +112,10 @@ loaded thread status without resuming threads or requesting turns. Only confirme
 idle threads allow shutdown. A supervised Web Host can restart its own profile's
 Gateway, never a different forwarded pipe or socket.
 Desktop has the same request as a button: Settings > Connections > "Akra Gateway" > "다시 시작". Desktop lets go of its
-own connections first, asks for the stop, and attaches again; the first failed attach starts the new daemon. Drafts, panels
-and the terminals in the app stay. When the Gateway answers `gateway_busy`, the row says so and the same Gateway goes on. An
-app with `AKRA_GATEWAY_ENDPOINT` did not start its Gateway, so it does not stop it (`desktop/src/main/gatewayRestart.ts`).
+own connections, runs `akra-gateway --stop` (the same request; it prints `stopped` or `busy`), starts the new daemon, and
+attaches again. Drafts, panels and the terminals in the app stay. When the answer is `busy`, the row says so and the same
+Gateway goes on. An app with `AKRA_GATEWAY_ENDPOINT` did not start its Gateway, so it does not stop it
+(`desktop/src/main/gatewayRestart.ts`).
 Extension Query/list calls never launch the daemon;
 only registered Command/Job calls can do so.
 

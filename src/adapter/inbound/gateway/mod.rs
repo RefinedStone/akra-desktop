@@ -65,6 +65,7 @@ user-private endpoint and are relayed to a Gateway-owned codex app-server.
 Options:
   -h, --help        Show this help
   --print-endpoint  Print the local endpoint without starting or changing the profile
+  --stop            Ask the local daemon to exit. Prints stopped, or busy when it goes on
 ";
 /// macOS 의 `sun_path` 는 NUL 을 포함해 104 바이트이다.
 #[cfg(unix)]
@@ -79,6 +80,7 @@ enum GatewayCommand {
     Run,
     Help,
     PrintEndpoint,
+    Stop,
     DesktopAgentBridge,
     DesktopAgentConnect(String),
     DesktopBrowserBridge,
@@ -148,6 +150,15 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
                 "Gateway endpoint cannot be printed as one line"
             );
             println!("{endpoint}");
+            return Ok(());
+        }
+        GatewayCommand::Stop => {
+            let answer = match tokio::task::spawn_blocking(production::stop_local_gateway).await? {
+                Ok(_) => "stopped",
+                Err(error) if error.code == "gateway_busy" => "busy",
+                Err(error) => return Err(error.into()),
+            };
+            println!("{answer}");
             return Ok(());
         }
         GatewayCommand::DesktopAgentBridge => {
@@ -340,6 +351,7 @@ fn parse_args(args: &[String]) -> Result<GatewayCommand> {
     match args {
         [] => Ok(GatewayCommand::Run),
         [flag] if flag == "--print-endpoint" => Ok(GatewayCommand::PrintEndpoint),
+        [flag] if flag == "--stop" => Ok(GatewayCommand::Stop),
         [command] if command == "desktop-agent-bridge" => Ok(GatewayCommand::DesktopAgentBridge),
         [command, endpoint] if command == "desktop-agent-connect" => {
             Ok(GatewayCommand::DesktopAgentConnect(endpoint.clone()))

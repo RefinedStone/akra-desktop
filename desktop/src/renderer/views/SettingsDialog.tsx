@@ -109,10 +109,9 @@ function ZoomControl() {
 
 /** 설정이나 Codex 를 바꾼 뒤 Gateway 를 새로 띄운다. */
 function GatewayControl() {
-  const connected = useDesktopStore((state) => state.connection?.phase === "connected");
   const [result, setResult] = useState<GatewayRestart | "asking" | null>(null);
   const [error, setError] = useState("");
-  const working = result === "asking" || (result === "restarted" && !connected);
+  const working = result === "asking";
   const restart = async () => {
     setError("");
     setResult("asking");
