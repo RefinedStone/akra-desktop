@@ -131,7 +131,9 @@ function buildGateway(repositoryRoot) {
   const result = spawnSync("cargo", ["build", "--bin", "akra-gateway", "--bin", "akra"], {
     cwd: repositoryRoot,
     stdio: "inherit",
-    env,
+    // 이 Gateway 는 사람이 온종일 쓴다. 최적화하지 않으면 수백 MB 의 Claude 기록을 여는 데 네 배쯤 걸린다. 고친 뒤의 빌드는 같은
+    // 시간이 걸린다. Cargo.toml 에 두지 않는다: 시험과 CI 의 빌드까지 느려진다.
+    env: { CARGO_PROFILE_DEV_OPT_LEVEL: "1", ...env },
   });
   if (result.status !== 0) {
     console.error(`prepare-dev: akra-gateway build failed${result.error ? ` (${result.error.message})` : ""}`);
