@@ -13,7 +13,7 @@ pub mod sqlite_work_context_store;
 
 // re-export는 wiring code가 긴 하위 경로 대신 public adapter 이름만 의존하게 한다.
 pub use self::sqlite_planning_authority_adapter::{
-    SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
+    SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter, StoredPlanning,
 };
 
 pub use self::sqlite_issue_automation_store::SqliteIssueAutomationStoreAdapter;

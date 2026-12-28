@@ -9,10 +9,10 @@ fn a_stopped_kernel_needs_to_run_only_for_unfinished_work() {
 
     let directory = Workspace::new("needs-kernel");
     let workspace = directory.name();
-    let needs = || SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&workspace);
-    assert!(!needs().unwrap(), "no store");
     let location =
         SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(&workspace).unwrap();
+    let needs = || SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location);
+    assert!(!needs().unwrap(), "no store");
     SqlitePlanningAuthorityAdapter::new()
         .append_kernel_events(
             &workspace,
@@ -62,6 +62,14 @@ fn a_stopped_kernel_needs_to_run_only_for_unfinished_work() {
         "UPDATE issue_decision_requests SET state='answered'",
     );
     assert!(!needs().unwrap(), "an answered decision");
+    change(
+        planning,
+        "INSERT INTO runtime_pr_validation_records (record_key,updated_at,content) VALUES ('r','now','{}')",
+    );
+    assert!(needs().unwrap(), "a PR validation record");
+    change(planning, "DELETE FROM runtime_pr_validation_records");
+    change(issues, "PRAGMA user_version=999");
+    assert!(needs().is_err(), "a store of a newer Akra is not empty");
 }
 
 struct Workspace(std::path::PathBuf);

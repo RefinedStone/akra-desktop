@@ -77,14 +77,15 @@ pub(super) fn open(location: &PlanningAuthorityLocation) -> Result<Option<ReadOn
     })
 }
 
-/// Open another rollback-journal store of the same runtime directory with the same checks. Its schema is its own.
+/// Open another rollback-journal store of the same runtime directory with the same checks and its own schema check.
 pub(super) fn open_sibling(
     location: &PlanningAuthorityLocation,
     file_name: &str,
+    validate_schema: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<Option<ReadOnlyStore>> {
     open_file(
         &Path::new(&location.runtime_dir).join(file_name),
-        |_| Ok(()),
+        validate_schema,
     )
 }
 

@@ -26,7 +26,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::adapter::outbound::app_server::SharedAppServer;
 
-use crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter;
+use crate::adapter::outbound::db::{SqlitePlanningAuthorityAdapter, StoredPlanning};
 use crate::adapter::outbound::filesystem::{
     RepositoryKernelLock, RepositoryKernelLockAdapter, RepositoryKernelOwner,
 };
@@ -36,13 +36,14 @@ use crate::application::port::outbound::{
 };
 use crate::application::service::issue_binding_admission::IssueBindingAdmission;
 use crate::application::service::issue_collection::IssueCollectionService;
+use crate::application::service::planning::PlanningValidationService;
 #[cfg(test)]
 use crate::composition::issue_collection::build_for_kernel_test_with_admission as build_issue_collection;
 use crate::composition::production;
 use crate::core::attention::RepositoryAttentionSources;
 use crate::domain::issue_automation::IssueAutomationAutonomy;
 use crate::domain::issue_automation::autonomy::IssueAutonomyProjection;
-use crate::domain::planning::RuntimeProjection;
+use crate::domain::planning::{PlanningWorkspaceFiles, RuntimeProjection};
 use crate::kernel::kernel_host::{KernelCallError, KernelClientHandle, KernelHost};
 use crate::kernel::native_client_runtime::NativeClientRuntime;
 use crate::kernel::repository_observer::RepositoryObservation;
@@ -194,12 +195,41 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
     missing_workspace || replaced_repository
 }
 
+/// A running kernel reports an invalid plan. The rules are the same as in its runtime projection.
+fn stored_planning_is_valid(planning: &StoredPlanning) -> bool {
+    let validation = PlanningValidationService::new();
+    let Ok(tasks) = serde_json::to_string(&planning.tasks) else {
+        return false;
+    };
+    let mut result = validation.validate_workspace_files(PlanningWorkspaceFiles {
+        directions: &planning.directions,
+        task_authority_json: &tasks,
+        result_output_markdown: &planning.result_output,
+    });
+    validation.validate_direction_supporting_files(
+        &planning.directions,
+        |path| planning.documents.contains_key(path),
+        &mut result.report,
+    );
+    result.is_valid()
+}
+
 /// A stopped kernel changes nothing, so the stores are the complete answer unless they hold work that only a running
 /// kernel can judge.
 fn stopped_attention_sources(
     target: IssueAutomationRestartEntry,
 ) -> Result<RepositoryAttentionSources> {
-    if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&target.workspace_root)? {
+    let location = SqlitePlanningAuthorityAdapter::resolve_authority_location_for_read(
+        &target.workspace_root,
+    )?
+    .context("repository kernel location is missing")?;
+    if RepositoryKernelLockAdapter::another_process_may_hold(&location)? {
+        bail!("another process may run the repository kernel");
+    }
+    let planning = SqlitePlanningAuthorityAdapter::stored_planning(&location)?;
+    if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location)?
+        || planning.is_some_and(|planning| !stored_planning_is_valid(&planning))
+    {
         bail!("repository kernel is not running");
     }
     Ok(RepositoryAttentionSources {

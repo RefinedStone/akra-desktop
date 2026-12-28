@@ -176,6 +176,27 @@ impl RepositoryKernelLockAdapter {
     }
 }
 
+impl RepositoryKernelLockAdapter {
+    /// True when the last kernel of this repository belongs to another process that still runs. It reads the holder
+    /// record only: a probe of the lock itself could make a kernel that starts at this moment fail.
+    // shortcut: a reused pid counts as that process. Compare the start time when "unknown" stays without a kernel.
+    pub fn another_process_may_hold(location: &PlanningAuthorityLocation) -> Result<bool> {
+        let lock_path = Path::new(&location.runtime_dir).join(KERNEL_LOCK_FILE_NAME);
+        if !lock_path.try_exists()? {
+            return Ok(false);
+        }
+        let holder = read_holder_record(&lock_path)
+            .and_then(|record| holder_field(&record, "pid")?.parse::<u32>().ok());
+        Ok(match holder {
+            Some(pid) => {
+                pid != std::process::id()
+                    && crate::process_liveness::process_is_alive(pid).unwrap_or(true)
+            }
+            None => true,
+        })
+    }
+}
+
 fn open_lock_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).read(true).write(true);
@@ -390,6 +411,36 @@ mod tests {
         );
         // 같은 폴더의 두 번째 잠금도 거절된다.
         held_error(acquire(&checkout));
+    }
+
+    #[test]
+    fn only_a_live_other_process_may_still_hold_the_kernel() {
+        let (_root, checkout, _) = repository_with_linked_worktree("other-process");
+        let location = crate::adapter::outbound::db::SqlitePlanningAuthorityAdapter::prepare_private_runtime_directory(
+            &checkout,
+        )
+        .unwrap();
+        let may_hold = || RepositoryKernelLockAdapter::another_process_may_hold(&location).unwrap();
+        assert!(!may_hold(), "no kernel ever ran");
+        let lock = acquire(&checkout).unwrap();
+        assert!(!may_hold(), "this process holds it");
+        drop(lock);
+        let lock_path = Path::new(&location.runtime_dir).join(KERNEL_LOCK_FILE_NAME);
+        let mut other = crate::test_utils::git_command()
+            .args(["cat-file", "--batch"])
+            .current_dir(&checkout)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::fs::write(&lock_path, format!("pid={}\n", other.id())).unwrap();
+        assert!(may_hold(), "a live process");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(!may_hold(), "a process that ended");
+        std::fs::write(&lock_path, "").unwrap();
+        std::fs::remove_file(lock_path.with_extension("owner")).unwrap();
+        assert!(may_hold(), "a lock without a readable holder");
     }
 
     #[test]
