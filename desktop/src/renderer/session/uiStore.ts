@@ -89,6 +89,8 @@ export interface UiState {
    * 따로 켠다. 여기 있는 호스트는 Dots 를 꺼도 사이드바에 보인다. Dots 클라우드 호스트는 넣지 않는다.
    */
   remoteWriteHosts: string[];
+  /** 이 PC 의 Claude Code 대화를 볼 수 있다는 줄을 닫았거나, 그 대화를 켠 적이 있다. */
+  claudeOfferDone: boolean;
   /** `remote` 보기가 보여 주는 호스트이다. */
   remoteHost: string | null;
   /**
@@ -108,6 +110,7 @@ export interface UiState {
 }
 
 const REMOTE_AGENTS_KEY = "akra.remoteAgents";
+const CLAUDE_OFFER_KEY = "akra.claudeOffer";
 const REVIEW_BESIDE_KEY = "akra.desktop.reviewBeside";
 
 function storedFlag(key: string): boolean {
@@ -140,6 +143,17 @@ export function setRemoteHostWrites(host: string, allow: boolean): void {
     // 저장하지 못하면 이 창에서만 유지된다.
   }
   set({ remoteWriteHosts: next });
+  if (host === CLAUDE_HOST) finishClaudeOffer();
+}
+
+/** 설정에서 켜고 끈 사람에게도 다시 권하지 않는다. */
+export function finishClaudeOffer(): void {
+  try {
+    window.localStorage.setItem(CLAUDE_OFFER_KEY, "1");
+  } catch {
+    // 저장하지 못하면 이 창에서만 유지된다.
+  }
+  set({ claudeOfferDone: true });
 }
 
 /**
@@ -269,6 +283,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   memoryOnly: {},
   toasts: [],
   remoteAgents: storedFlag(REMOTE_AGENTS_KEY),
+  claudeOfferDone: storedFlag(CLAUDE_OFFER_KEY),
   remoteWriteHosts: storedRemoteWriteHosts(),
   remoteHost: null,
   dotDock: null,
