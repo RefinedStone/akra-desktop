@@ -185,14 +185,26 @@ async function claudeFolder(): Promise<string | null> {
 
 /** Claude Code 가 셸에서 떠서 세션을 열었다고 적을 때까지이다. 두 번 누르면 한 세션을 두 번 연다. */
 const CLAUDE_START_MS = 3000;
+/** 터미널을 여는 중인 대화이다. 여는 단추가 둘이다. */
+const claudeStarting = new Set<string>();
 
 /** 답을 받은 적이 없으면 이어 갈 세션이 없다. */
 const hasAnswer = (transcript: Transcript | null): boolean => transcript?.turns.some((turn) => turn.items.some((item) => item.type !== "userMessage")) === true;
 
 /** 열린 Claude 대화를 앱 안의 터미널에서 Claude Code 로 잇는다. 두 곳이 한 세션에 함께 쓰지 않게 턴이 끝난 뒤에만 한다. 그사이에 다른 화면으로 갔으면 거짓이다. */
 async function openClaudeTerminal(session: DesktopSession | undefined): Promise<boolean> {
-  const opened = remoteHostStore(CLAUDE_HOST).getState(), cwd = openThreadCwd(opened), threadId = opened.openThreadId;
-  if (!cwd || !threadId) return false;
+  const { openThreadId } = remoteHostStore(CLAUDE_HOST).getState();
+  if (!openThreadId) return false;
+  if (claudeStarting.has(openThreadId)) throw new Error("이 대화의 터미널을 여는 중입니다.");
+  claudeStarting.add(openThreadId);
+  let started = false;
+  try { return started = await startClaude(session, openThreadId); }
+  finally { setTimeout(() => claudeStarting.delete(openThreadId), started ? CLAUDE_START_MS : 0); }
+}
+
+async function startClaude(session: DesktopSession | undefined, threadId: string): Promise<boolean> {
+  const opened = remoteHostStore(CLAUDE_HOST).getState(), cwd = openThreadCwd(opened);
+  if (!cwd) return false;
   // 세션은 첫 턴이 만들고, 예약한 글이나 다른 창이 방금 턴을 시작했을 수 있다. 둘 다 host 의 지금 값을 본다.
   const thread: (Thread & { akraOpenPid?: number | null; akraRecorded?: boolean }) | undefined = await session?.readThread(threadId);
   if (!showsClaude(useUiStore.getState()) || remoteHostStore(CLAUDE_HOST).getState().openThreadId !== threadId) return false;
