@@ -256,8 +256,17 @@ export type GoalPublish = GoalKey & {
 };
 export interface GoalPublication {
   preview: string;
+  /** 옛 Gateway 에는 없다. 그때는 `preview` 를 보인다. */
+  previewText?: { head: string; issues: Array<{ title: string; body: string | null; kept: { number: number; title: string } | null }> };
   urls: string[];
   links?: Array<{ taskId: string | null; number: number; url: string }>;
+}
+
+/** 안내만 화면의 말로 만든다. 제목과 본문은 GitHub 에 게시하는 글 그대로이다. */
+export function publicationText({ preview, previewText }: GoalPublication): string {
+  if (!previewText) return preview;
+  return [`${previewText.head}\n${t("work.publishNotice")}`, ...previewText.issues.map(({ title, body, kept }) =>
+    [title, kept && t("work.publishKept", kept), body].filter(Boolean).join("\n"))].join("\n\n");
 }
 
 export function progress(goal: Pick<Goal, "index" | "tasks">) {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::application::port::outbound::issue_update_port::IssueUpdateNotWritten;
 use crate::application::port::outbound::provider_credentials_port::ProviderCredentialLease;
+use crate::domain::host_text::HostText;
 
 impl ProviderHttpAdapter {
     pub fn put_jira_draft(
@@ -60,24 +61,18 @@ impl ProviderHttpAdapter {
         match response {
             HttpResponse::NoContent => Ok(()),
             HttpResponse::JiraRejected(reason) => {
-                Err(IssueUpdateNotWritten(rejection_text(reason).into()).into())
+                Err(IssueUpdateNotWritten(rejection_text(reason).with(&[])).into())
             }
             _ => Err(ProviderCredentialError::Corrupt.into()),
         }
     }
 }
 
-fn rejection_text(reason: JiraFeedbackRejection) -> &'static str {
+fn rejection_text(reason: JiraFeedbackRejection) -> HostText {
     match reason {
-        JiraFeedbackRejection::BadRequest => {
-            "Jira 가 제목이나 본문의 형식을 받지 않았습니다 (HTTP 400)."
-        }
-        JiraFeedbackRejection::Unauthorized => {
-            "Jira 연결이 만료되었습니다 (HTTP 401). 다시 연결하십시오."
-        }
-        JiraFeedbackRejection::Forbidden => "이 이슈를 고칠 Jira 권한이 없습니다 (HTTP 403).",
-        JiraFeedbackRejection::NotFound => {
-            "Jira 에 이 이슈가 없거나 볼 권한이 없습니다 (HTTP 404)."
-        }
+        JiraFeedbackRejection::BadRequest => HostText::JiraBadRequest,
+        JiraFeedbackRejection::Unauthorized => HostText::JiraUnauthorized,
+        JiraFeedbackRejection::Forbidden => HostText::JiraForbidden,
+        JiraFeedbackRejection::NotFound => HostText::JiraNotFound,
     }
 }

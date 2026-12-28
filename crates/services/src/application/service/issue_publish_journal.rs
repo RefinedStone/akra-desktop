@@ -247,7 +247,7 @@ impl IssueJournaledPublishService {
             record.state = IssuePublishIntentState::Abandoned;
             record.write_attempted = Some(false);
             self.journal.save(&workspace_dir, &record)?;
-            return Err(refusal.clone().into());
+            return Err(refusal.0.clone().into());
         }
         // 답이 있는데 대상이나 글이 다르면 재조회가 같아도 확인하지 않는다. 답을 잃었으면 재조회가 정한다.
         let answer_differs = answer.is_ok_and(|response| {
@@ -517,6 +517,7 @@ mod tests {
         IssueRawFields, IssueSnapshotResolveRequest, IssueSnapshotResponse,
     };
     use crate::application::port::outbound::issue_update_port::IssueUpdateResponse;
+    use crate::domain::host_text::HostText;
     use crate::domain::issue_publish_intent::confirmed_version_matches_hash;
     use crate::domain::issue_validation::{IssueRequirements, validate_issue};
     use crate::domain::issue_work::{
@@ -581,7 +582,7 @@ mod tests {
         ) -> Result<IssueUpdateResponse> {
             request.ensure_authorized()?;
             if self.write_behavior == WriteBehavior::Refuse {
-                return Err(IssueUpdateNotWritten("권한이 없습니다.".into()).into());
+                return Err(IssueUpdateNotWritten(HostText::JiraForbidden.with(&[])).into());
             }
             *self.writes.lock().unwrap() += 1;
             if self.write_behavior != WriteBehavior::FailWithoutApply {
@@ -1047,8 +1048,8 @@ mod tests {
         let error = service.publish(request()).unwrap_err();
 
         assert_eq!(
-            format!("{error:#}"),
-            "이슈를 고치지 않았습니다. 권한이 없습니다."
+            error.downcast_ref(),
+            Some(&HostText::JiraForbidden.with(&[]))
         );
         assert_eq!(
             fixture.saved_states(),

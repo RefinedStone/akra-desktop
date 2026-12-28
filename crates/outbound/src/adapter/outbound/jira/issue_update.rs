@@ -14,7 +14,7 @@
 //! 답은 `PUT` 뒤에 이슈를 다시 읽은 값이다. `PUT` 의 답이나 그 읽기를 잃으면 오류이고, 결과를 모른다. 이 어댑터는
 //! 쓰기를 다시 보내지 않는다.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use super::adf::{adf_to_markdown, writable_adf};
@@ -22,6 +22,7 @@ use super::issue_snapshot::JiraIssueSnapshotAdapter;
 use crate::application::port::outbound::issue_update_port::{
     IssueUpdateNotWritten, IssueUpdatePort, IssueUpdateRequest, IssueUpdateResponse,
 };
+use crate::domain::host_text::{HostText, HostTextCode};
 use crate::domain::issue_work::IssueSharedCopy;
 
 const MAX_SUMMARY_CHARS: usize = 255;
@@ -46,7 +47,7 @@ impl JiraIssueUpdateAdapter {
     }
 
     /// `PUT` 의 본문을 만든다. 읽기와 검사만 한다.
-    fn prepare(&self, request: &IssueUpdateRequest) -> Result<Value> {
+    fn prepare(&self, request: &IssueUpdateRequest) -> Result<Value, IssueUpdateNotWritten> {
         request.ensure_authorized()?;
         let issue = &request.issue;
         let IssueSharedCopy { title, body } = &request.shared_copy;
@@ -54,14 +55,10 @@ impl JiraIssueUpdateAdapter {
             || title.chars().count() > MAX_SUMMARY_CHARS
             || title.contains(['\n', '\r'])
         {
-            bail!(
-                "Jira 의 제목은 비어 있지 않은 한 줄이고 {MAX_SUMMARY_CHARS}자를 넘지 않아야 합니다."
-            )
+            return refuse(HostText::JiraTitle.with(&[&MAX_SUMMARY_CHARS.to_string()]));
         }
         let Some(description) = writable_adf(body) else {
-            bail!(
-                "본문에 Jira 가 그대로 보존하지 못하는 표기가 있습니다. 문단과 목록 사이에는 빈 줄을 넣고, 글자로 쓰는 `*` 와 백틱 앞에는 `\\` 를 붙이십시오."
-            )
+            return refuse(HostText::JiraMarkup.with(&[]));
         };
 
         self.reader.ensure_this_site(issue)?;
@@ -70,29 +67,31 @@ impl JiraIssueUpdateAdapter {
             .iter()
             .any(|field| !meta.fields.contains_key(*field))
         {
-            bail!("Jira 가 이 이슈의 제목과 본문 편집을 허용하지 않습니다.")
+            return refuse(HostText::JiraReadOnly.with(&[]));
         }
         if body.trim().is_empty()
             && meta.fields["description"].required_for("description") != Some(false)
         {
-            bail!("Jira 가 빈 본문을 허용하는지 확인하지 못했습니다. 본문을 입력하십시오.")
+            return refuse(HostText::JiraEmptyBody.with(&[]));
         }
         let current = self.reader.known_issue(issue)?;
         if !adf_to_markdown(&current.fields.description)
             .unsupported
             .is_empty()
         {
-            bail!("지금 Jira 본문에 이 쓰기가 지우는 내용이 있습니다. Jira 에서 직접 고치십시오.")
+            return refuse(HostText::JiraWouldErase.with(&[]));
         }
         Ok(json!({ "fields": { "summary": title, "description": description } }))
     }
 }
 
+fn refuse(text: HostTextCode) -> Result<Value, IssueUpdateNotWritten> {
+    Err(IssueUpdateNotWritten(text))
+}
+
 impl IssueUpdatePort for JiraIssueUpdateAdapter {
     fn update_title_and_body(&self, request: IssueUpdateRequest) -> Result<IssueUpdateResponse> {
-        let fields = self
-            .prepare(&request)
-            .map_err(|error| IssueUpdateNotWritten(format!("{error:#}")))?;
+        let fields = self.prepare(&request)?;
         let issue = request.issue;
         (self.run_jira_put)(
             &format!("/rest/api/3/issue/{}", issue.issue_id),
@@ -117,7 +116,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use anyhow::anyhow;
+    use anyhow::{anyhow, bail};
     use serde_json::Value;
 
     use super::*;
@@ -325,7 +324,7 @@ mod tests {
             // 권한이나 워크플로 상태가 본문 편집을 막는다.
             (
                 vec![tenant(CLOUD_ID), Ok(read_only_meta.to_string())],
-                "Jira 가 이 이슈의 제목과 본문 편집을 허용하지 않습니다.",
+                "Jira does not let you edit the title and the body of this issue.",
             ),
             (vec![tenant(CLOUD_ID), Err(anyhow!("403"))], "403"),
             (vec![tenant(CLOUD_ID), Ok(r#"{"fields":{"summary":{"schema":{"type":"string"}},"description":{"required":false,"schema":{"type":"string"}},"customfield_42":{"name":"Deployment","schema":{"type":"string"}}}}"#.to_string())], "Jira did not confirm which fields are required"),
@@ -340,7 +339,7 @@ mod tests {
                     edit_meta(),
                     remote_issue("Old title", with_panel),
                 ],
-                "지금 Jira 본문에 이 쓰기가 지우는 내용이 있습니다. Jira 에서 직접 고치십시오.",
+                "The body in Jira has content that this write would erase. Edit it in Jira.",
             ),
             (
                 vec![
@@ -348,7 +347,7 @@ mod tests {
                     edit_meta(),
                     remote_issue("Old title", with_underline),
                 ],
-                "지금 Jira 본문에 이 쓰기가 지우는 내용이 있습니다. Jira 에서 직접 고치십시오.",
+                "The body in Jira has content that this write would erase. Edit it in Jira.",
             ),
         ];
 
@@ -357,9 +356,10 @@ mod tests {
 
             let error = adapter.update_title_and_body(request()).unwrap_err();
 
+            assert!(error.is::<IssueUpdateNotWritten>());
             assert_eq!(
-                error.downcast_ref(),
-                Some(&IssueUpdateNotWritten(expected.to_string()))
+                error.to_string(),
+                format!("The issue was not changed. {expected}")
             );
             assert_eq!(put_count(&calls), 0, "{expected}");
         }

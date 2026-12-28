@@ -1,4 +1,4 @@
-//! ChatGPT host 와 Claude host 가 화면에 보내는 글이다 (plan 60 §4.3).
+//! ChatGPT host 와 Claude host, 이슈의 쓰기를 거절한 공급자가 화면에 보내는 글이다 (plan 60 §4.3).
 use serde::Serialize;
 
 use crate::domain::kernel_text::{filled, kernel_texts};
@@ -25,6 +25,16 @@ kernel_texts! {
         ToolRequest => "This is a tool call request of ChatGPT. It is not known whether it ran, or with what result. If it runs, it can run outside the approvals and the sandbox of Akra.",
         ToolUnanswered => "This is a tool call request of ChatGPT. The ChatGPT record has no tool response for it: ChatGPT did not send the request to the connector, or did not record the response. It is not known whether it ran.",
         RemoteResult => "The result of the remote host is not on this PC.",
+        IssueNotChanged => "The issue was not changed. {}",
+        JiraTitle => "The issue was not changed. A Jira title must be one line that is not empty, with {} characters or fewer.",
+        JiraMarkup => "The issue was not changed. The body has markup that Jira cannot keep as it is. Put an empty line between a paragraph and a list, and put `\\` before a `*` or a backtick that is plain text.",
+        JiraReadOnly => "The issue was not changed. Jira does not let you edit the title and the body of this issue.",
+        JiraEmptyBody => "The issue was not changed. It is not known whether Jira accepts an empty body. Enter a body.",
+        JiraWouldErase => "The issue was not changed. The body in Jira has content that this write would erase. Edit it in Jira.",
+        JiraBadRequest => "The issue was not changed. Jira did not accept the format of the title or the body (HTTP 400).",
+        JiraUnauthorized => "The issue was not changed. The Jira connection expired (HTTP 401). Connect it again.",
+        JiraForbidden => "The issue was not changed. You do not have the Jira permission to edit this issue (HTTP 403).",
+        JiraNotFound => "The issue was not changed. Jira does not have this issue, or you do not have the permission to see it (HTTP 404).",
     }
 }
 
@@ -50,6 +60,15 @@ impl HostTextCode {
         filled(self.code.english(), self.values.iter().map(String::as_str))
     }
 }
+
+impl std::fmt::Display for HostTextCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.english())
+    }
+}
+
+/// 오류로도 넘긴다. 입력 쪽이 `code` 를 찾아서 보낸다.
+impl std::error::Error for HostTextCode {}
 
 #[cfg(test)]
 mod tests {
