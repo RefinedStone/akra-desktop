@@ -256,16 +256,21 @@ describe("next turn model settings", () => {
     first.dispose(); second.dispose();
   });
 
-  it("consumes only the sent draft and does not guess applied settings", async () => {
+  it("consumes only the sent draft and keeps the accepted settings as the current ones", async () => {
     const settings = new NextTurnSettingsController(async () => page());
     settings.connectionChanged(true); await settings.refresh();
     settings.observeSnapshot("t", "model-a", "low");
+    settings.setEffort("t", "high");
+    settings.accepted(settings.prepare("t"));
+    // 바꾸지 않은 값은 남는다.
+    expect(settings.snapshot("t").current).toEqual({ model: "model-a", effort: "high" });
+    expect(settings.snapshot("t").currentSource).toBe("accepted");
     settings.setModel("t", "model-a");
     const sent = settings.prepare("t");
     settings.setEffort("t", "high");
     settings.accepted(sent);
     expect(settings.snapshot("t").draft.effort).toBe("high");
-    expect(settings.snapshot("t").current).toBeNull();
+    expect(settings.snapshot("t").current).toEqual({ model: "model-a", effort: "low" });
     const next = settings.prepare("t");
     settings.observeNotification("t", "model-a", "high");
     const confirmedRevision = settings.snapshot("t").currentRevision;
@@ -296,13 +301,12 @@ describe("next turn model settings", () => {
     if (order === "resume-first") settings.observeSnapshot("t", "model-a", "low", pendingResumeRevision);
     settings.accepted(sent);
     if (order === "ack-first") settings.observeSnapshot("t", "model-a", "low", pendingResumeRevision);
-    expect(settings.snapshot("t").current).toBeNull();
+    expect(settings.snapshot("t").current).toEqual(sent.params);
     expect(settings.snapshot("t").currentRevision).toBeGreaterThan(pendingResumeRevision);
-    expect(() => settings.setEffort("t", "high")).toThrow("지원하는");
     settings.dispose();
   });
 
-  it("sends a narrower policy once without consent and keeps an unknown current policy unknown", () => {
+  it("sends a narrower policy once without consent and asks again before a wider one", () => {
     const settings = new NextTurnSettingsController(async () => page());
     settings.connectionChanged(true);
     settings.observeSnapshot("t", "model-a", "low", undefined, { approvalPolicy: "on-request", sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } });
@@ -313,8 +317,11 @@ describe("next turn model settings", () => {
     expect(sent.params).toEqual({ approvalPolicy: "untrusted", sandboxPolicy: { type: "readOnly", networkAccess: false } });
     settings.accepted(sent);
     expect(settings.snapshot("t").policyDraft).toEqual({ approvalPolicy: null, sandbox: null, widerConfirmed: false });
-    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: null, sandbox: null });
+    expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: "untrusted", sandbox: { type: "readOnly", networkAccess: false } });
     expect(settings.prepare("t").params).toEqual({});
+    settings.setPolicy("t", "sandbox", "workspaceWrite");
+    expect(settings.needsPolicyConsent("t")).toBe(true);
+    settings.reset("t");
     settings.observeNotification("t", "model-a", "low", { approvalPolicy: "on-failure", sandbox: { type: "future" } });
     expect(settings.snapshot("t").currentPolicy).toEqual({ approvalPolicy: null, sandbox: null });
     settings.dispose();

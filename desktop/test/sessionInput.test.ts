@@ -289,9 +289,8 @@ describe("model settings on session input", () => {
     expect(Object.keys(h.sent.at(-1)!.params!).sort()).toEqual(["effort", "input", "model", "threadId"]);
     h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending;
     expect(h.session.nextTurnSettings.snapshot("t1").draft).toEqual({ model: null, effort: null });
-    expect(h.session.nextTurnSettings.snapshot("t1").current).toBeNull();
-    h.receive({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "model-a", effort: "high" } } });
-    expect(h.session.nextTurnSettings.snapshot("t1").current?.effort).toBe("high");
+    // Codex 는 창의 접속에 설정 알림을 보내지 않는다. 받아들여진 값이 지금 값이다.
+    expect(h.session.nextTurnSettings.snapshot("t1").current).toEqual({ model: "model-a", effort: "high" });
     h.session.stop();
   });
 

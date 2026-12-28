@@ -23,7 +23,6 @@ const line = (direction, message) => JSON.stringify({ direction, text: JSON.stri
 writeFileSync(recording, [
   line("client", { id: 900, method: "turn/start", params: { threadId } }),
   line("gateway", { id: 900, result: { turn } }),
-  line("gateway", { method: "thread/settings/updated", params: { threadId, threadSettings: { model: modelId, effort: "high" } } }),
   line("gateway", { method: "turn/completed", params: { threadId, turn } }),
 ].join("\n") + "\n");
 
@@ -103,10 +102,12 @@ try {
   await page.getByTestId("composer-queue").click();
   await page.getByTestId("queued-inputs").waitFor();
   assert.equal(requests.length, 1);
+  const chosen = [await model.innerText(), await effort.innerText()];
   await page.getByTestId("approval-accept").click();
   await page.getByTestId("queued-inputs").waitFor({ state: "detached", timeout: 15_000 });
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="next-turn-settings"] .chip-pending').length === 0);
-  assert.match(await model.getAttribute("title"), /다음 턴 모델: /);
+  // Codex 는 안정 API 의 접속에 설정 알림(`thread/settings/updated`)을 보내지 않는다. 받아들여진 값을 지금 값으로 보인다.
+  assert.deepEqual([await model.innerText(), await effort.innerText()], chosen, "the settings of the accepted turn stay in the chips");
   const starts = () => requests.filter(request => request.method === "turn/start");
   assert.equal(starts().length, 1);
   assert.equal(starts()[0].params.model, modelId);
