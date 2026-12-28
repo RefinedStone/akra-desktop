@@ -18,6 +18,7 @@ mod restart_tests;
 mod storage;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -196,7 +197,7 @@ fn is_permanently_invalid_restart_candidate(error: &anyhow::Error) -> bool {
 }
 
 /// A running kernel reports an invalid plan. The rules are the same as in its runtime projection.
-fn stored_planning_is_valid(planning: &StoredPlanning) -> bool {
+fn stored_planning_is_valid(planning: &StoredPlanning, workspace_root: &Path) -> bool {
     let validation = PlanningValidationService::new();
     let Ok(tasks) = serde_json::to_string(&planning.tasks) else {
         return false;
@@ -208,7 +209,11 @@ fn stored_planning_is_valid(planning: &StoredPlanning) -> bool {
     });
     validation.validate_direction_supporting_files(
         &planning.directions,
-        |path| planning.documents.contains_key(path),
+        // On Unix a supporting file can stay in the workspace. On Windows only the store counts.
+        |path| {
+            planning.documents.contains_key(path)
+                || (cfg!(not(windows)) && workspace_root.join(path).is_file())
+        },
         &mut result.report,
     );
     result.is_valid()
@@ -227,11 +232,14 @@ fn stopped_attention_sources(
         bail!("another process may run the repository kernel");
     }
     let planning = SqlitePlanningAuthorityAdapter::stored_planning(&location)?;
+    let workspace_root = Path::new(&target.workspace_root);
     if SqlitePlanningAuthorityAdapter::attention_needs_running_kernel(&location)?
-        || planning.is_some_and(|planning| !stored_planning_is_valid(&planning))
+        || planning.is_some_and(|planning| !stored_planning_is_valid(&planning, workspace_root))
     {
         bail!("repository kernel is not running");
     }
+    // The list itself leaves unreadable offers out. Without a kernel that would look like nothing waits.
+    super::pr_creation_offer::attention_items(PathBuf::from(&location.runtime_dir))?;
     Ok(RepositoryAttentionSources {
         repository_key: target.repository_key,
         workspace_root: target.workspace_root,

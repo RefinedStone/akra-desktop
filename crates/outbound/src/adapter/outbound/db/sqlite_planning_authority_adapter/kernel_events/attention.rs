@@ -6,7 +6,7 @@ use crate::domain::planning::{
     DirectionCatalogDocument, PlanningAuthorityLocation, RESULT_OUTPUT_FILE_PATH,
     TaskAuthorityDocument,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -63,25 +63,21 @@ impl SqlitePlanningAuthorityAdapter {
 
     /// `None` means that this repository has no plan.
     pub fn stored_planning(location: &PlanningAuthorityLocation) -> Result<Option<StoredPlanning>> {
-        let stored = match super::issue_timeline::read_only::open(location)? {
-            Some(mut store) => {
-                let tx = store.connection.transaction()?;
-                let planning = StoredPlanning::read(&tx)?;
-                tx.commit()?;
-                planning
-            }
-            None => None,
-        };
-        // On Unix a folder outside Git keeps its plan in files and not in the store.
+        // On Unix a folder outside Git keeps this file in the folder. Its directions and tasks are in the store.
         let folder = Path::new(&location.canonical_repo_root);
-        ensure!(
-            stored.is_some()
-                || cfg!(windows)
-                || folder.join(".git").try_exists()?
-                || !folder.join(RESULT_OUTPUT_FILE_PATH).try_exists()?,
-            "the plan of this folder is not in its store"
-        );
-        Ok(stored)
+        let file = if cfg!(windows) || folder.join(".git").try_exists()? {
+            None
+        } else {
+            crate::secure_fs::read_optional_file(folder, Path::new(RESULT_OUTPUT_FILE_PATH))?
+        };
+        let Some(mut store) = super::issue_timeline::read_only::open(location)? else {
+            ensure!(file.is_none(), "the stored plan has no store");
+            return Ok(None);
+        };
+        let tx = store.connection.transaction()?;
+        let planning = StoredPlanning::read(&tx, file)?;
+        tx.commit()?;
+        Ok(planning)
     }
 }
 
@@ -104,16 +100,23 @@ fn has_table(db: &Connection, table: &str) -> rusqlite::Result<bool> {
 }
 
 impl StoredPlanning {
-    fn read(db: &Connection) -> Result<Option<Self>> {
+    fn read(db: &Connection, file: Option<String>) -> Result<Option<Self>> {
         let documents = store::load_active_documents(db)?;
-        let Some(result_output) = documents.get(RESULT_OUTPUT_FILE_PATH).cloned() else {
+        let stored = documents.get(RESULT_OUTPUT_FILE_PATH).cloned();
+        let Some(result_output) = file.or(stored) else {
+            return Ok(None);
+        };
+        let (Some(directions), Some(tasks)) = (
+            store::load_direction_catalog_from_connection(db)?,
+            store::load_task_authority_from_connection(db)?,
+        ) else {
+            // The kernel stopped before it wrote the default plan. A kernel that starts writes the rest.
+            ensure!(!result_output.trim().is_empty(), "the stored plan is blank");
             return Ok(None);
         };
         Ok(Some(Self {
-            directions: store::load_direction_catalog_from_connection(db)?
-                .context("the stored plan has no directions")?,
-            tasks: store::load_task_authority_from_connection(db)?
-                .context("the stored plan has no task ledger")?,
+            directions,
+            tasks,
             result_output,
             documents,
         }))
