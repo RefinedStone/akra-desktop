@@ -28,18 +28,6 @@
 .sk-box ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .sk-place { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1-half); font-size: var(--text-s); }
 .sk-place code { overflow-wrap: anywhere; }
-.sk-item { display: grid; gap: var(--space-1); padding: var(--space-1-half) var(--space-3); border-bottom: 1px solid var(--line); }
-.sk-item > * { min-width: 0; margin: 0; }
-.sk-head { display: flex; align-items: center; gap: var(--space-2); }
-.sk-group > summary { padding: var(--space-2) var(--space-3); color: var(--text-2); font-size: var(--text-m); font-weight: 600; cursor: pointer; }
-.sk-table { flex: 1; min-height: 0; overflow-y: auto; }
-.sk-table table { width: 100%; border-collapse: collapse; font-size: var(--text-m); }
-.sk-table th { position: sticky; top: 0; z-index: 1; padding: var(--space-1) var(--space-2); background: var(--bg); color: var(--text-3); font-size: var(--text-s); font-weight: 600; text-align: left; }
-.sk-table td { padding: 0 var(--space-2); border-top: 1px solid var(--line); }
-.sk-table th:first-child, .sk-table td:first-child { padding-left: var(--space-3); }
-.sk-table tr[aria-selected="true"] { background: var(--bg-active); }
-.work-panel .sk-table tr:not(.sk-detail) button { padding: var(--space-1) 0; border: 0; background: none; text-align: left; }
-.sk-table .sk-detail > td { padding: 0 var(--space-3) var(--space-2); border-top: 0; background: var(--bg-active); }
 .work-panel .sk button.primary:not(:disabled), .work-panel.sk button.primary:not(:disabled) { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 .sk-list ul { margin: 0; padding: 0; list-style: none; }
 .work-panel .sk-line .segmented button { flex: none; padding: var(--space-half) var(--space-2); border: 0; background: none; box-shadow: none; }
