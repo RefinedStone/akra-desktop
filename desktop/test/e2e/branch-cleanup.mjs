@@ -59,8 +59,9 @@ try {
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByTestId("palette").getByRole("textbox").fill("브랜치 정리");
   await page.keyboard.press("Enter");
-  const open = page.getByTestId("git-graph-panel").getByRole("button", { name: "브랜치 정리" });
+  const open = page.getByTestId("git-repository-menu");
   await open.click();
+  await page.getByTestId("git-repository-menu-list").getByRole("button", { name: "브랜치 정리" }).click();
   const dialog = page.getByTestId("branch-cleanup");
   const choice = (name) => dialog.getByRole("checkbox", { name: new RegExp(name) });
   await choice("feat/login").waitFor();

@@ -1051,7 +1051,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Since plan 27 G2 a page also carries `refsDigest` (a digest of HEAD, the refs, and the worktrees) and,
   on the first page, `worktrees` (`path`, `head`, `branch` from `git worktree list`). `refs` includes
   backup refs (`refs/akra/backup/*`, kind `backup`), the log includes the commits they reach, and a row
-  reached only from a backup ref has `backupOnly: true`. Akra writes the backup refs before an operation that can drop commits.
+  reached only from a backup ref has `backupOnly: true`. The inner commits of a stash (its second and third parents) have no row and no lane. Akra writes the backup refs before an operation that can drop commits.
   `akra/git/refs` with `{ cwd }` returns `{ repository, refsDigest }` without reading commits. Since #2851
   it also returns `operationInProgress` (`merge`, `rebase`, `cherry-pick`, `revert`, or `bisect` in this
   worktree, from the marker files in its git folder, else `null`) and `conflictedFiles` (paths with
@@ -2251,7 +2251,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   before it archives the thread, unless the user clears its checkbox (`returnToBase` in `desktop/src/main/gitPublish.ts`). The merged branch stays, and the notice names "브랜치 정리" for it. Akra offers this only in
   the main folder of the repository, and not when another folder uses the base, a tracked file has changes, or a turn runs in the folder.
   Commits that only this computer has on the base stay, and then the new commits are not received.
-  "브랜치 정리" in the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
+  "브랜치 정리" in the menu of the branch card of the commit graph panel lists the local branches that can go and deletes the chosen ones; it never changes the remote
   (`desktop/src/main/gitBranchCleanup.ts`). A branch is listed when a merged PR of this repository holds its last commit, or when `origin`'s base branch
   has the same change, whitespace included, for each of its commits. A branch in a worktree or in a rebase or bisect, a branch that receives PRs, one with an open PR, and `akra-agent/*` are never listed. A branch
   without a merged PR starts unchecked. Main deletes only a branch and commit that it listed. Git refuses a branch that came into use, and a branch that moved in the meantime is made again at its new commit.
@@ -2305,54 +2305,58 @@ The Gateway records the external documents that a thread mentions, without a mod
   [Graph base realignment](git-base-realignment.md) combines a reviewed local base reset and ordered picks in one journal record.
   The separate operator-only protected rewrite workflow is documented in
   [Protected Git destinations](git-protected-destinations.md). It uses an explicit fetch and an exact SHA lease.
-  The "그래프" side panel (plan 27 G1, G2) shows the commit graph of the open thread's folder, read-only. It reads
+  The "그래프" side panel (plan 27 G1, G2) shows the commit graph of the open thread's folder. It reads
   `akra/git/graph` when the panel opens, when the folder changes, and on "새로 고침"; it draws only the
-  visible rows and reads the next page 60 rows before the end. A row shows the lane lines, the ref labels,
+  visible rows and reads the next page 60 rows before the end.
+  Since plan 62 a card for the checked-out branch comes first (`desktop/src/renderer/git/BranchCard.tsx`): how many commits the branch has, how many
+  of them are not pushed, and how many new commits its base has. The base and the numbers come from `gitBranchSummary`, as in the "변경" panel. The card says that
+  it does not know the base instead of showing 0. "main 합치기" plans a merge of the last fetched base and "main 위로 옮기기" plans a rebase of every commit
+  after the fork. The second button is off, with the reason next to it, when the branch has more than 32 commits, has a merge commit, or when the
+  loaded rows do not reach the fork or a filter hides rows (`desktop/src/renderer/git/branchDistance.ts`). The card also tells when `origin` was last fetched, fetches it, and its menu holds
+  the stash operations, "작업 기록" and "브랜치 정리". "이 브랜치" and "main 의 새 커밋" dim the other rows.
+  A row shows the lane lines, the ref labels,
   the subject, the author, the relative time, and the short sha. A remote branch on the same commit as the
-  local branch of the same name is one label; the checked-out commit has a hollow node
+  local branch of the same name is one label; the label of the checked-out branch says "지금", "↑" marks a commit that is not pushed, and the checked-out commit has a hollow node
   (`desktop/src/renderer/git/`).
   Since plan 27 G2: while the panel is open and the window is visible, it reads `akra/git/refs` every 3
   seconds and, when the digest differs, reads the same number of rows again and keeps the top visible
-  commit in place. A click or the up and down arrow keys select a row; the lower half of the panel then
-  shows that commit from `akra/git/commit` (message, author, parents, and the changed files in the shared
-  diff view). The find box searches the loaded rows by subject, author, ref label, and sha prefix, dims
+  commit in place. When the first read fails, the same poll reads again. A click opens the commit from `akra/git/commit` (message, author, parents, and the changed files in the shared
+  diff view): it covers the list in a narrow panel and stands beside it from 760 px. "목록" goes back to the same place. The up and down arrow keys and the find box move the marked row, and Enter opens it. The find box searches the loaded rows by subject, author, ref label, and sha prefix, dims
   the other rows, and "다음" reads up to 10 further pages of 1,000 rows when the loaded rows have no
   further match. The commit that a worktree has checked out carries a badge with the newest thread whose
-  folder is in that worktree; the badge opens the thread. A backup ref has a dashed label, and a commit
+  folder is in that worktree; the badge opens the thread. The open thread has no badge. A stash is one row, without the inner commits that Git makes for it. A backup ref has a dashed label, and a commit
   reached only from a backup ref is dim. Graph filters apply on the Gateway to full commit messages,
   authors, literal repository-relative paths, and selected branch ancestry. The local-branch preset
   includes commits reachable from local branches; the thread preset follows its worktree HEAD.
-  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the form names it and clears it, also when its branch is gone.
+  Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the tools names it and clears it, also when its branch is gone.
   Desktop remembers the last applied view for each thread working folder, including the hide toggle.
   Unapplied edits, selections and cursors are not saved. Reset clears only that folder’s preference.
   Switching to hide keeps a selected commit if it is present in the loaded results.
-  Right-click a row to select it and open the commit action chooser. With a commit selected,
-  Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same chooser. Picking an action only
+  Right-click a row to open the commit with its "다른 작업" menu. With a commit open,
+  Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same menu. Picking an action only
   requests its preview. Execute is a separate confirmation in the plan.
-  Select up to 32 full commit IDs for cherry-pick. The plan orders ancestors first, excludes
+  "여러 개 고르기" shows the row checkboxes and picks up to 32 commits for one cherry-pick. The plan orders ancestors first, excludes
   patch-equivalent commits, lists predicted conflict paths, and marks later predictions as dependent
   on resolution. Merge commits are rejected. Git executes one pick at a time under the repository
   queue. The operation journal records its worktree, original ref and last verified tip. After a
-  conflict, continue, skip or abort it from the operation log. A completed sequence can be undone
+  conflict, continue, skip or abort it from the card or the operation log. A completed sequence can be undone
   only while the recorded branch and tip still match.
   Since #2851 the panel can be maximised (the button next to "패널 닫기"). The maximised panel adds a ref
   list on the left (local, remote, tag, backup, and worktree groups; a click selects that commit); the
-  graph and the commit detail below it stay as in the narrow panel, which is unchanged. Above the graph
-  a status strip writes, in one line, an unfinished git operation, the number of conflicted files, and a
+  commit stands beside the graph. In the card a status strip writes an unfinished git operation, the number of conflicted files, and a
   HEAD without a branch; it shows only when one of them is true and follows the 3-second `akra/git/refs`
-  poll. When the "변경" panel has read changed files for the same folder, the top row is "커밋하지 않은
+  poll. It holds the buttons that open the conflicted files and continue, skip or abort the operation, and it replaces the merge and move buttons. When the "변경" panel has read changed files for the same folder, the top row is "커밋하지 않은
   변경 · 파일 N개" and opens that panel; that count is refreshed when the "변경" panel reads, not by the
   poll. While a plan is open, the graph draws the branch (or `HEAD`) it moves as a dashed label and a
   dashed ring at the commit it moves to. Stashes have their own group.
-  The detail of a selected commit has one line of operation buttons: cherry-pick of the picked commits,
-  check out a local branch that is on this commit, apply this stash (each only when it applies), and
-  "다른 작업…". That button opens the same chooser, which groups every operation (plan 27 G3) by what it
-  changes and says what each one does: the picked commits, the checked-out branch (merge, base
-  realignment, ordered rebase, reset), the worktree (check out, stash), and another local branch (move it
-  here). A button reads a plan from `akra/git/plan` and shows it
-  as text (the move, the commits that leave the branch, and the blockers); nothing changes until
-  "실행". When the Gateway answers `stale`, the panel shows the new plan and does not run it. A
-  finished operation shows one notice line with "되돌리기", and "작업 기록" lists the journal. "실행"
+  An open commit has one line of operation buttons at the bottom, each only when it applies: cherry-pick this commit or the picked ones, merge up to here,
+  apply this stash, check out a local branch that is on this commit, and "다른 작업". That menu holds copy sha, a checkout without a branch, the move
+  onto this commit (`realign`), "순서와 원격을 정해 옮기기…" (a dialog with the order and the remote check), moving another local branch here, and reset, which is last.
+  A move never has an empty list of commits: the menu offers it only when the commits to remake are known.
+  A button reads a plan from `akra/git/plan` and shows it next to the button
+  as text (the move, the commits that leave the branch, the pushed commits whose sha changes, and the blockers); nothing changes until
+  "실행". When the Gateway answers `stale`, the panel shows the new plan and does not run it. When the checked-out branch changed, or a move no longer has every commit of the branch, the panel closes the plan and asks for a new choice (`movedAway` in `desktop/src/renderer/git/gitOperations.ts`). A
+  finished operation shows one notice line with "되돌리기", and "작업 기록" in the menu of the card lists the journal. "실행"
   and "되돌리기" are off while the open thread, or another thread whose folder is in the same
   worktree, has a turn in progress (`desktop/src/renderer/git/GitOperationViews.tsx`). The daemon also
   refuses (#2850): the Gateway remembers, per client connection, each thread's folder and whether its

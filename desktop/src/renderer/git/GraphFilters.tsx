@@ -18,7 +18,7 @@ export function GraphFilters({ cwd, refs, applied, apply }: { cwd: string; refs:
   };
   // 칸은 이 폼의 상태만 바꾼다. 그래프를 다시 읽는 것은 "필터 적용"과 "초기화"뿐이라 둘은 commit 이다 (plan 36 §5.3).
   const branches = refs.filter(r => r.kind === "local_branch" || r.kind === "remote_branch").map(r => (r.kind === "local_branch" ? "refs/heads/" : "refs/remotes/") + r.name);
-  return <details className="work-section git-graph-filters" data-agent-surface="git-graph" data-agent-target={cwd}><summary data-agent-action="filters" data-agent-class="local">{t("git.graphFilter")}</summary><form onSubmit={submit}>
+  return <details className="git-graph-filters" data-agent-surface="git-graph" data-agent-target={cwd}><summary data-agent-action="filters" data-agent-class="local">{t("git.graphFilter")}</summary><form onSubmit={submit}>
     <select aria-label={t("git.branchFilter")} value={scope} data-agent-field="branch" onChange={(event) => { const name = event.target.value; set({...value, branch: name === "all" || name === "local" || name === "thread" ? {kind:name} : {kind:"branch",name}}); }}>
       <option value="all">{t("git.all")}</option><option value="local">{t("git.myBranchesLocal")}</option><option value="thread">{t("git.threadBranch")}</option>
       {/* 걸어 둔 브랜치가 지워졌어도 고른 값을 그대로 보인다. */}

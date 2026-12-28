@@ -94,7 +94,20 @@ impl GitHistoryPort for GitHistoryAdapter {
             )?,
             "git for-each-ref",
         )?;
-        let refs = listing.lines().filter_map(parse_ref_line).collect();
+        let refs: Vec<GitGraphRef> = listing.lines().filter_map(parse_ref_line).collect();
+        // stash 커밋의 첫 부모는 치울 때의 HEAD 이다. 나머지 부모가 안쪽 커밋이다.
+        let stash = refs.iter().find(|r| r.kind == GitGraphRefKind::Stash);
+        let stash_internals = match stash {
+            Some(stash) => required(
+                git_output(repository, &["rev-parse", &format!("{}^@", stash.target)])?,
+                "git rev-parse",
+            )?
+            .lines()
+            .skip(1)
+            .map(str::to_string)
+            .collect(),
+            None => Vec::new(),
+        };
         let worktrees = parse_worktrees(&required(
             git_bytes(repository, &["worktree", "list", "--porcelain", "-z"])?,
             "git worktree list",
@@ -103,6 +116,7 @@ impl GitHistoryPort for GitHistoryAdapter {
             head,
             refs,
             worktrees,
+            stash_internals,
         }))
     }
 
@@ -589,6 +603,45 @@ mod tests {
         assert_eq!(second_page.len(), 1);
         assert_eq!(second_page[0].id, base.id);
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn the_inner_commits_of_a_stash_are_known() {
+        let directory = temp_repository("stash");
+        let repository = directory.display().to_string();
+        initialize(&directory);
+        std::fs::write(directory.join("a.txt"), "one\n").unwrap();
+        git(&directory, &["add", "a.txt"]);
+        commit(&directory, "base");
+        assert!(
+            GitHistoryAdapter
+                .read_refs(&repository)
+                .unwrap()
+                .unwrap()
+                .stash_internals
+                .is_empty()
+        );
+
+        std::fs::write(directory.join("a.txt"), "two\n").unwrap();
+        std::fs::write(directory.join("new.txt"), "new\n").unwrap();
+        git(
+            &directory,
+            &["stash", "push", "--quiet", "--include-untracked"],
+        );
+
+        let refs = GitHistoryAdapter.read_refs(&repository).unwrap().unwrap();
+        let commits = GitHistoryAdapter
+            .read_commits(&repository, true, 0, 10)
+            .unwrap();
+        let mut inner: Vec<&str> = commits
+            .iter()
+            .filter(|commit| refs.stash_internals.contains(&commit.id))
+            .map(|commit| commit.subject.split(" on ").next().unwrap())
+            .collect();
+        inner.sort_unstable();
+        assert_eq!(inner, ["index", "untracked files"]);
+        assert_eq!(commits.len(), 4);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     fn head_sha(directory: &Path) -> String {

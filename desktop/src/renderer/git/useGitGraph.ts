@@ -100,6 +100,12 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
       const refs = await fetchRefsState(request, cwd);
       setProgress({ cwd, progress: refs.progress });
       const shown = latest.current;
+      // 저장소를 잠깐 읽지 못하는 때가 있다. 읽을 수 있게 되면 저절로 보인다.
+      if (shown.phase === "failed") {
+        const page = await fetchFirstGraphPage(request, cwd);
+        if (current === generation.current) setState(loadedFromFirstPage(cwd, page));
+        return;
+      }
       if (shown.phase !== "loaded" || shown.loadingMore || refs.refsDigest === shown.refsDigest) return;
       const fresh = await fetchGraphRows(request, cwd, shown.rows.length);
       // `generation` 은 폴더가 바뀌거나 다시 읽기를 시작한 그 자리에서 오른다. 화면의 상태는 그리기 뒤에야 바뀐다.

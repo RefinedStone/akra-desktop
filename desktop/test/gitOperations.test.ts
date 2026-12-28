@@ -17,6 +17,7 @@ import {
   operationTitle,
   outcomeFrom,
   planFrom,
+  movedAway,
   planSummary,
   recordFrom,
   recordStatus,
@@ -199,10 +200,34 @@ describe("texts", () => {
     expect(planSummary(checkout)[0]).toBe("HEAD: main (ccccccc) → aaaaaaa");
   });
 
+  it("says what a move rewrites, and does not call the remade commits lost", () => {
+    const [mine, other] = [sha("a"), sha("d")];
+    const move = (commits: string[]) => planFrom(rawPlan({ operation: { kind: "realign", base: sha("b"), commits }, impact: { dropped: 2, unreachable: 2, gained: 1 } }));
+    const lines = planSummary(move([mine, other]), (commit) => commit === mine);
+    expect(lines[0]).toBe("main: 커밋 2개를 빼고, 커밋 2개를 bbbbbbb 위에 다시 만듭니다.");
+    expect(lines).toContain("이미 push 한 커밋 1개의 sha 가 바뀝니다. 다음 push 는 원격을 덮어써야 합니다.");
+    expect(lines.join()).not.toContain("다시 만들지 않는 커밋");
+    expect(planSummary(move([mine])).join()).toContain("다시 만들지 않는 커밋은 브랜치에서 빠집니다.");
+    expect(planSummary(move([mine])).join()).not.toContain("push 한 커밋");
+    expect(planSummary(move([mine, other]), () => null).join()).toContain("커밋 2개는 push 했는지 모릅니다.");
+  });
+
+  it("closes a plan of another branch, and a move whose branch got a commit", () => {
+    const plan = (operation: object, branch: string, commit: string) => planFrom(rawPlan({ operation, branch, before: { commit: sha(commit), branch } }));
+    const move = { kind: "realign", base: sha("b"), commits: [sha("a")] }, reset = { kind: "reset", target: sha("b") };
+    const seen = { commit: sha("c"), branch: "main" };
+    expect(movedAway(seen, plan(move, "main", "c"))).toBeNull();
+    expect(movedAway(seen, plan(reset, "topic", "c"))).toContain("main 에서 topic 로 바뀌었습니다");
+    expect(movedAway(seen, plan(move, "main", "d"))).toContain("브랜치의 커밋이 바뀌었습니다.");
+    expect(movedAway(seen, plan(reset, "main", "d")), "the new plan of a reset says what it drops now").toBeNull();
+  });
+
   it("writes a known blocker in Korean and an unknown one with the Gateway text", () => {
     expect(blockerText({ code: "uncommitted_changes", message: "tracked files have changes" })).toContain("커밋하지 않은 변경");
     expect(blockerText({ code: "future_reason", message: "a new reason" })).toBe("a new reason");
     expect(blockerText({ code: "future_reason", message: "" })).toBe("future_reason");
+    const nothing = { code: "nothing_to_do", message: "" };
+    expect([blockerText(nothing, "stash_save"), blockerText(nothing, "reset")]).toEqual([expect.stringContaining("치워 둘 변경이 없습니다."), "이미 그 자리입니다."]);
   });
 
   it("writes a notice for each outcome and offers undo only after a finished operation", () => {
@@ -220,6 +245,6 @@ describe("texts", () => {
     // 실행, 계속, 건너뛰기, 중단도 거절된다. 되돌리기의 말로 쓰지 않고 Gateway 의 이유를 보인다.
     expect(noticeFrom({ status: "refused", message: "a turn is running in this worktree" }, false)).toMatchObject({ failed: true, text: "실행하지 않았습니다. a turn is running in this worktree" });
     const paused = noticeFrom(outcomeFrom({ status: "paused", record: rawRecord({ operation: { kind: "merge", source: sha("a") }, status: "paused", error: "CONFLICT in a.txt" }) }), false);
-    expect(paused.text).toBe("merge: aaaaaaa → 현재 브랜치 · 중단됨. CONFLICT in a.txt");
+    expect(paused.text).toBe("merge: aaaaaaa → 현재 브랜치 · 멈춤. CONFLICT in a.txt");
   });
 });

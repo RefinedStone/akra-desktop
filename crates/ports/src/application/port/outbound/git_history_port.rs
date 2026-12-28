@@ -18,6 +18,8 @@ pub struct GitHistoryRefs {
     pub refs: Vec<GitGraphRef>,
     /// 저장소의 작업 트리들이다. 첫째가 대표 작업 트리이다.
     pub worktrees: Vec<GitGraphWorktree>,
+    /// stash 가 스테이지와 추적하지 않는 파일을 담는 안쪽 커밋들이다. 사람이 만든 커밋이 아니므로 그래프에 그리지 않는다.
+    pub stash_internals: Vec<String>,
 }
 
 /// 작업 트리의 끝나지 않은 일이다 (plan 27 §7.4 의 상태 띠).

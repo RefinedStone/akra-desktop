@@ -543,6 +543,8 @@ export type GitBranchSummary =
       base: string | null;
       /** 마지막으로 가져온 기준 브랜치에 있고 이 브랜치에 없는 커밋이다. 없으면 빠진다. */
       behind?: { count: number; /** 합치면 충돌할 때 있다. 폴더 이름이 엇갈린 충돌에는 파일이 없다. */ conflicts?: string[] };
+      /** 이 브랜치에만 있는 커밋과 기준 브랜치에만 있는 커밋의 수이다. 기준이 없거나 세지 못했으면 빠진다. */
+      distance?: { ahead: number; behind: number; /** `ahead` 가운데 push 하지 않은 수이다. 모르면 null 이다. */ unpushed: number | null };
       /** 최근 것부터이다. */
       commits: GitCommit[];
       truncated: boolean;
