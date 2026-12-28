@@ -1874,7 +1874,7 @@ export function App() {
                 workspace={extensionWorkspace} threadId={view === "thread" ? openThreadId : null} enabled={!selectedExtension || selectedExtensions.enabledIds.includes(selectedExtension.id)}
                 skills={{ cwd: shownFolder, connected, skills: window.akra.skills, listCodexSkills, onSkillsChanged }} />}
               {panel === "graph" && (
-                <GitGraphPanel
+                <Slot name="git-graph"><GitGraphPanel
                   request={gatewayRequest}
                   cwd={shownFolder}
                   maximized={panelMaximized}
@@ -1882,7 +1882,7 @@ export function App() {
                   changes={tree.cwd === shownFolder && tree.panel.phase === "loaded" && tree.panel.result.ok ? tree.panel.result.files.length : null}
                   onOpenChanges={() => openReview()}
                   onOpenThread={openThread}
-                />
+                /></Slot>
               )}
               {panel === "kernel" && <Slot name="kernel-panel"><KernelPanel attentionPr={attentionPr?.workspace === kernelWorkspace ? attentionPr.number : null} onRefresh={async () => { session.current?.refreshAttention(); await session.current?.refreshKernel(); }}
                 onOpenItem={openAttentionItem} onDecidePrCreationOffer={decidePrCreationOffer}
