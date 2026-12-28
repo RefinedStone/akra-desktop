@@ -26,13 +26,12 @@ pub(super) struct ScanControl<'a> {
     pub progress: &'a (dyn Fn(ScanProgress) + Sync),
     pub runtime_probe: Option<&'a super::StorageRuntimeProbe>,
     pub scheduling: &'a std::sync::Mutex<super::live::ScanSchedulingState>,
-    /// The disk of the index has too little space for a larger index.
-    pub low_space: &'a dyn Fn() -> bool,
+    /// The bytes that the index may still use. No value: the disk does not tell.
+    pub space: &'a dyn Fn() -> Option<u64>,
 }
 /// The live readers see a commit. More commits write the same pages again.
 const COMMIT_EVENTS: u32 = 4096;
 const COMMIT_AFTER: Duration = Duration::from_millis(500);
-const SPACE_CHECK: Duration = Duration::from_secs(1);
 pub(super) fn scan(
     db: &mut StorageIndex,
     root: &Path,
@@ -46,7 +45,7 @@ pub(super) fn scan(
         progress,
         runtime_probe,
         scheduling,
-        low_space,
+        space,
     } = control;
     let root = fs::canonicalize(root)?;
     let index_root = fs::canonicalize(index_root)?;
@@ -71,7 +70,8 @@ pub(super) fn scan(
     let mut first_file_reported = false;
     let mut since_commit = 0_u32;
     let mut committed = Instant::now();
-    let mut space_checked: Option<Instant> = None;
+    let limit = || space().map_or(Ok(()), |bytes| db.limit_growth(bytes));
+    limit()?;
     progress(ScanProgress {
         volume_id: request.volume_id.clone(),
         snapshot_id: snapshot.id.clone(),
@@ -85,13 +85,6 @@ pub(super) fn scan(
             #[cfg(test)]
             super::live::record_cancel(scheduling);
             break;
-        }
-        if space_checked.is_none_or(|at| at.elapsed() >= SPACE_CHECK) {
-            if low_space() {
-                end_transaction(db, "ROLLBACK")?;
-                return Err(anyhow!("storage_low_space"));
-            }
-            space_checked = Some(Instant::now());
         }
         if db.conn.is_autocommit() {
             db.conn.execute_batch("BEGIN IMMEDIATE")?;
@@ -161,9 +154,8 @@ pub(super) fn scan(
                         || committed.elapsed() >= COMMIT_AFTER)
                 {
                     let commit = db.save_snapshot(&snapshot).and_then(|_| {
-                        db.conn
-                            .execute_batch("COMMIT; BEGIN IMMEDIATE")
-                            .map_err(Into::into)
+                        db.conn.execute_batch("COMMIT; BEGIN IMMEDIATE")?;
+                        limit()
                     });
                     if let Err(error) = commit {
                         abort.store(true, Ordering::Release);
@@ -202,6 +194,7 @@ pub(super) fn scan(
     }
     db.save_snapshot(&snapshot)?;
     end_transaction(db, "COMMIT")?;
+    limit()?;
     if cancelled.load(Ordering::Acquire) {
         // The host drops a cancelled result, so its sums stay unknown.
         db.conn

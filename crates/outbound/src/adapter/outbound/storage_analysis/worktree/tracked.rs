@@ -4,7 +4,10 @@ use super::{coded, evidence, git, git_metadata};
 use crate::domain::storage_analysis::{StorageEvidence, StorageEvidenceCode};
 use anyhow::{Context, Result, ensure};
 use rusqlite::params;
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
@@ -167,21 +170,11 @@ fn compare(db: &StorageIndex, repository: i64, root: &Path, bytes: &[u8]) -> Res
         )?;
     }
     tx.commit()?;
-    let separator = std::path::MAIN_SEPARATOR.to_string();
-    let untracked: u64 = db.conn.query_row(
-        "WITH RECURSIVE tree(id,excluded) AS(
-             SELECT ?1,0 UNION ALL
-             SELECT n.id,tree.excluded OR lower(n.name)='.git'
-             FROM nodes n JOIN tree ON n.parent=tree.id WHERE n.kind IN ('file','directory'))
-         SELECT count(*) FROM tree CROSS JOIN nodes n ON n.id=tree.id
-         CROSS JOIN git_observed_paths p ON p.node=n.id
-         WHERE tree.excluded=0 AND n.kind='file' AND n.unknown=0
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.path_key=p.path_key)
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.excluded=1
-                AND substr(p.path_key,1,length(t.path_key)+1)=t.path_key||?2)",
-        params![repository,separator],
-        |row| row.get(0),
-    )?;
+    let mut untracked = 0;
+    each_untracked_file(db, repository, root, |_| {
+        untracked += 1;
+        Ok(())
+    })?;
     let conflicts = db.conn.query_row(
         "SELECT count(DISTINCT path_key) FROM git_tracked_paths WHERE repository=?1 AND stage>0",
         [repository],
@@ -191,6 +184,50 @@ fn compare(db: &StorageIndex, repository: i64, root: &Path, bytes: &[u8]) -> Res
         untracked,
         conflicts,
     })
+}
+
+/// Visit the observed files of a repository that its index does not name. The folders that Git leaves
+/// to another index (submodules, sparse folders) stay closed.
+pub(super) fn each_untracked_file(
+    db: &StorageIndex,
+    repository: i64,
+    root: &Path,
+    mut visit: impl FnMut(PathBuf) -> Result<()>,
+) -> Result<()> {
+    let tracked = db
+        .conn
+        .prepare("SELECT path_key,excluded FROM git_tracked_paths WHERE repository=?1")?
+        .query_map([repository], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, bool>>>()?;
+    let mut children = db.conn.prepare(
+        "SELECT id,name,kind='directory',unknown FROM nodes WHERE parent=?1 AND kind IN ('file','directory')",
+    )?;
+    let mut folders = vec![(repository, root.to_path_buf())];
+    while let Some((folder, path)) = folders.pop() {
+        for row in children.query_map([folder], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })? {
+            let (id, name, directory, unknown) = row?;
+            if name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
+            let path = path.join(name);
+            let entry = tracked.get(&git_metadata::key(&path));
+            if directory {
+                if entry != Some(&true) {
+                    folders.push((id, path));
+                }
+            } else if !unknown && entry.is_none() {
+                visit(path)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Join only registrations and paths already observed by this job. Deferring this pass until
@@ -255,7 +292,6 @@ mod tests {
     use super::*;
     use crate::adapter::outbound::storage_analysis::{index::Observation, native};
     use std::fs;
-    use std::path::PathBuf;
 
     struct Fixture {
         base: PathBuf,

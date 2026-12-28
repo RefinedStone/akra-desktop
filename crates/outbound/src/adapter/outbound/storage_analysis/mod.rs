@@ -60,7 +60,7 @@ pub struct NativeStorageAnalysisAdapter {
     leases: Mutex<HashMap<String, Weak<RwLock<()>>>>,
     // Conservative host budget: concurrent jobs never multiply device I/O concurrency.
     device_budget: RwLock<()>,
-    min_free_bytes: u64,
+    free_bytes: fn(&Path) -> Option<u64>,
     #[cfg(any(test, feature = "test-support"))]
     fixture_root: Option<PathBuf>,
 }
@@ -73,7 +73,7 @@ impl NativeStorageAnalysisAdapter {
             live_readers: RwLock::new(()),
             leases: Mutex::new(HashMap::new()),
             device_budget: RwLock::new(()),
-            min_free_bytes: MIN_FREE_BYTES,
+            free_bytes: native::free_bytes,
             #[cfg(any(test, feature = "test-support"))]
             fixture_root: None,
         }
@@ -122,7 +122,7 @@ impl NativeStorageAnalysisAdapter {
         let mut adapter = Self::new(index_root);
         adapter.fixture_root = Some(scan_root);
         // A test does not depend on the free space of its computer.
-        adapter.min_free_bytes = 0;
+        adapter.free_bytes = |_| None;
         adapter
     }
 }
@@ -225,18 +225,28 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
                 progress,
                 runtime_probe: self.runtime_probe.as_ref(),
                 scheduling: &scheduling,
-                low_space: &|| {
-                    native::free_bytes(&self.root).is_some_and(|free| free < self.min_free_bytes)
+                space: &|| {
+                    (self.free_bytes)(&self.root).map(|free| free.saturating_sub(MIN_FREE_BYTES))
                 },
             },
         );
         match result {
             Ok(()) => db.snapshot(),
             Err(error) => {
-                db.finish(
+                let full = error
+                    .downcast_ref::<rusqlite::Error>()
+                    .and_then(rusqlite::Error::sqlite_error_code)
+                    == Some(rusqlite::ErrorCode::DiskFull);
+                let error = if full {
+                    anyhow!("storage_low_space")
+                } else {
+                    error
+                };
+                // The host removes this index. A failure to write here must not hide the reason.
+                let _ = db.finish(
                     StorageState::Failed,
                     Some(StorageIssue::one("scan_failed", error.to_string())),
-                )?;
+                );
                 Err(error)
             }
         }

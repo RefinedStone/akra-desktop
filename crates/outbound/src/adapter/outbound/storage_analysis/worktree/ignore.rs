@@ -137,27 +137,10 @@ pub(super) fn observe(
 }
 
 fn untracked_paths(db: &StorageIndex, repository: i64, root: &Path) -> Result<Vec<String>> {
-    let separator = std::path::MAIN_SEPARATOR.to_string();
-    let mut query = db.conn.prepare(
-        "WITH RECURSIVE tree(id,excluded) AS(
-             SELECT ?1,0 UNION ALL
-             SELECT n.id,tree.excluded OR lower(n.name)='.git'
-             FROM nodes n JOIN tree ON n.parent=tree.id WHERE n.kind IN ('file','directory'))
-         SELECT n.path FROM tree CROSS JOIN nodes n ON n.id=tree.id
-         CROSS JOIN git_observed_paths p ON p.node=n.id
-         WHERE tree.excluded=0 AND n.kind='file' AND n.unknown=0
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.path_key=p.path_key)
-           AND NOT EXISTS(SELECT 1 FROM git_tracked_paths t WHERE t.repository=?1 AND t.excluded=1
-                AND substr(p.path_key,1,length(t.path_key)+1)=t.path_key||?2)
-         ORDER BY n.id LIMIT 10001"
-    )?;
     let mut paths = Vec::new();
     let mut bytes = 0;
-    for row in query.query_map(rusqlite::params![repository, separator], |row| {
-        row.get::<_, String>(0)
-    })? {
+    super::tracked::each_untracked_file(db, repository, root, |observed| {
         ensure!(paths.len() < MAX_PATHS, "storage_git_ignore_path_limit");
-        let observed = PathBuf::from(row?);
         let relative = observed
             .strip_prefix(root)?
             .to_str()
@@ -170,7 +153,8 @@ fn untracked_paths(db: &StorageIndex, repository: i64, root: &Path) -> Result<Ve
         bytes += relative.len() + 1;
         ensure!(bytes <= MAX_BYTES, "storage_git_ignore_input_limit");
         paths.push(relative);
-    }
+        Ok(())
+    })?;
     Ok(paths)
 }
 
