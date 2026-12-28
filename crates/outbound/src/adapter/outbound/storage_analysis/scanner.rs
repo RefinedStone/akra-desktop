@@ -26,7 +26,13 @@ pub(super) struct ScanControl<'a> {
     pub progress: &'a (dyn Fn(ScanProgress) + Sync),
     pub runtime_probe: Option<&'a super::StorageRuntimeProbe>,
     pub scheduling: &'a std::sync::Mutex<super::live::ScanSchedulingState>,
+    /// The disk of the index has too little space for a larger index.
+    pub low_space: &'a dyn Fn() -> bool,
 }
+/// The live readers see a commit. More commits write the same pages again.
+const COMMIT_EVENTS: u32 = 4096;
+const COMMIT_AFTER: Duration = Duration::from_millis(500);
+const SPACE_CHECK: Duration = Duration::from_secs(1);
 pub(super) fn scan(
     db: &mut StorageIndex,
     root: &Path,
@@ -40,6 +46,7 @@ pub(super) fn scan(
         progress,
         runtime_probe,
         scheduling,
+        low_space,
     } = control;
     let root = fs::canonicalize(root)?;
     let index_root = fs::canonicalize(index_root)?;
@@ -62,6 +69,9 @@ pub(super) fn scan(
     let abort = AtomicBool::new(false);
     let mut last = Instant::now();
     let mut first_file_reported = false;
+    let mut since_commit = 0_u32;
+    let mut committed = Instant::now();
+    let mut space_checked: Option<Instant> = None;
     progress(ScanProgress {
         volume_id: request.volume_id.clone(),
         snapshot_id: snapshot.id.clone(),
@@ -76,10 +86,18 @@ pub(super) fn scan(
             super::live::record_cancel(scheduling);
             break;
         }
-        db.conn.execute_batch("BEGIN IMMEDIATE")?;
+        if space_checked.is_none_or(|at| at.elapsed() >= SPACE_CHECK) {
+            if low_space() {
+                end_transaction(db, "ROLLBACK")?;
+                return Err(anyhow!("storage_low_space"));
+            }
+            space_checked = Some(Instant::now());
+        }
+        if db.conn.is_autocommit() {
+            db.conn.execute_batch("BEGIN IMMEDIATE")?;
+        }
         let batch = super::live::select_batch(db, scheduling, request.options.concurrency)?;
         if batch.is_empty() {
-            db.conn.execute_batch("COMMIT")?;
             break;
         }
         let outcome = std::thread::scope(|scope| -> Result<()> {
@@ -114,7 +132,6 @@ pub(super) fn scan(
             }
             drop(tx);
             let mut failure = None;
-            let mut since_commit = 0_u32;
             for event in rx {
                 if failure.is_some() {
                     continue;
@@ -137,7 +154,12 @@ pub(super) fn scan(
                     failure = Some(error);
                 }
                 since_commit += 1;
-                if failure.is_none() && since_commit >= 128 {
+                let first_file = !first_file_reported && snapshot.files_scanned > 0;
+                if failure.is_none()
+                    && (first_file
+                        || since_commit >= COMMIT_EVENTS
+                        || committed.elapsed() >= COMMIT_AFTER)
+                {
                     let commit = db.save_snapshot(&snapshot).and_then(|_| {
                         db.conn
                             .execute_batch("COMMIT; BEGIN IMMEDIATE")
@@ -148,11 +170,10 @@ pub(super) fn scan(
                         failure = Some(error);
                     }
                     since_commit = 0;
+                    committed = Instant::now();
                 }
-                if (!first_file_reported && snapshot.files_scanned > 0)
-                    || last.elapsed() >= Duration::from_millis(200)
-                {
-                    first_file_reported |= snapshot.files_scanned > 0;
+                if first_file || last.elapsed() >= Duration::from_millis(200) {
+                    first_file_reported |= first_file;
                     progress(ScanProgress {
                         volume_id: request.volume_id.clone(),
                         snapshot_id: snapshot.id.clone(),
@@ -175,12 +196,12 @@ pub(super) fn scan(
             }
         });
         if let Err(error) = outcome {
-            let _ = db.conn.execute_batch("ROLLBACK");
+            let _ = end_transaction(db, "ROLLBACK");
             return Err(error);
         }
-        db.save_snapshot(&snapshot)?;
-        db.conn.execute_batch("COMMIT")?;
     }
+    db.save_snapshot(&snapshot)?;
+    end_transaction(db, "COMMIT")?;
     if cancelled.load(Ordering::Acquire) {
         // The host drops a cancelled result, so its sums stay unknown.
         db.conn
@@ -216,6 +237,12 @@ pub(super) fn scan(
         known_allocated_bytes: db.known_total.get().to_string(),
         state: snapshot.state,
     });
+    Ok(())
+}
+fn end_transaction(db: &StorageIndex, how: &str) -> Result<()> {
+    if !db.conn.is_autocommit() {
+        db.conn.execute_batch(how)?;
+    }
     Ok(())
 }
 fn stopped(cancelled: &AtomicBool, abort: &AtomicBool) -> bool {
@@ -296,6 +323,7 @@ fn enumerate(id: i64, path: PathBuf, context: EnumerationContext<'_>, tx: SyncSe
             logical: if meta.directory { 0 } else { meta.logical },
             allocated: meta.allocated,
             identity: meta.identity,
+            one_path: meta.one_path,
             issue: meta.issue,
         };
         if tx.send(Event::Entry(observation)).is_err() {

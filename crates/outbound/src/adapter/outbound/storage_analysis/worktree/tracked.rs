@@ -286,6 +286,7 @@ mod tests {
                     logical: if directory { 0 } else { 1 },
                     allocated: Some(1),
                     identity: Some(relative.into()),
+                    one_path: false,
                     issue: None,
                 })
                 .unwrap()

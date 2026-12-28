@@ -54,7 +54,7 @@ it("분석기가 내는 이유를 모두 분류한다", () => {
 });
 
 it("Gateway 가 내는 오류 코드의 뜻을 보인다", () => {
-  const sources = ["mod.rs", "cleanup.rs", "index.rs", "live.rs", "native.rs"].map((name) => `crates/outbound/src/adapter/outbound/storage_analysis/${name}`)
+  const sources = ["mod.rs", "cleanup.rs", "index.rs", "live.rs", "native.rs", "scanner.rs"].map((name) => `crates/outbound/src/adapter/outbound/storage_analysis/${name}`)
     .concat("crates/services/src/application/service/storage_sharing/mod.rs").map((path) => readFileSync(join(repository, path), "utf8")).join("\n");
   for (const code of Object.keys(STORAGE_ERRORS)) expect(sources, code).toContain(`"${code}"`);
   expect(storageErrorText(new Error("storage_priority_queue_full"))).toBe("먼저 볼 폴더가 많이 밀려 있습니다. 잠시 뒤에 다시 하세요. (storage_priority_queue_full)");
