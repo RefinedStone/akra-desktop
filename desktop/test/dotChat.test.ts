@@ -9,7 +9,7 @@ afterEach(() => resetDotSendPermissions());
 it("says that a message was not sent only when that is known", () => {
   expect(sendFailure("the dots send message request failed (HTTP 422): no")).toMatch(/^보내지 못했습니다: /);
   expect(sendFailure(GATEWAY_OFFLINE)).toMatch(/^보내지 못했습니다: /);
-  for (const unknown of ["the dots send message request failed (HTTP 502)", "the dots send message request failed (exit code: 28)", "Gateway 연결이 끊어졌습니다."])
+  for (const unknown of ["the dots send message request failed (HTTP 502)", "the dots send message request failed (exit code: 28)", "Gateway 연결이 끊어졌습니다.", `${GATEWAY_OFFLINE} (다른 까닭)`])
     expect(sendFailure(unknown)).toMatch(/^보냈는지 확인하지 못했습니다\./);
 });
 

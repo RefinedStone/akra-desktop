@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { TunnelObservation } from "../src/shared/tunnelMonitor";
+import type { AccountStatus } from "../src/renderer/work/delegationHints";
 import { createTunnelRefresh } from "../src/renderer/work/tunnelRefresh";
 
 const snapshot: TunnelObservation = {
@@ -12,15 +13,15 @@ function deferred<T>() {
 }
 
 test("lease observation follows account acquisition and focus during loading queues one fresh read", async () => {
-  const account = deferred<string>();
+  const account = deferred<AccountStatus>();
   const first = deferred<TunnelObservation>();
-  const readAccount = vi.fn().mockReturnValueOnce(account.promise).mockResolvedValue("match");
+  const readAccount = vi.fn<() => Promise<AccountStatus>>().mockReturnValueOnce(account.promise).mockResolvedValue("match");
   const observe = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(snapshot);
   const publish = vi.fn();
   const reader = createTunnelRefresh({ observe }, readAccount, publish);
   reader.refresh();
   expect(observe).not.toHaveBeenCalled();
-  account.resolve("로그인 필요");
+  account.resolve("login_required");
   await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(1));
   reader.refresh();
   reader.refresh();
@@ -28,6 +29,14 @@ test("lease observation follows account acquisition and focus during loading que
   await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "match" }));
   expect(observe).toHaveBeenCalledTimes(2);
   expect(publish.mock.calls).toEqual([[{ phase: "loading" }], [{ phase: "ready", observation: snapshot, account: "match" }]]);
+  reader.dispose();
+});
+
+test("publishes the account status that the kernel gave", async () => {
+  const publish = vi.fn();
+  const reader = createTunnelRefresh({ observe: async () => snapshot }, async () => "login_required", publish);
+  reader.refresh();
+  await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith({ phase: "ready", observation: snapshot, account: "login_required" }));
   reader.dispose();
 });
 
