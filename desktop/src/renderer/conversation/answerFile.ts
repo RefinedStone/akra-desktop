@@ -32,7 +32,7 @@ export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
 export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`;
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
-export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown } | null>(null);
+export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
 
 /** 링크가 가리키는 파일과 줄이다. 웹 주소, 다른 프로토콜, 네트워크 경로, 글 안의 위치는 null 이다. */
 export function answerFile(href: string | undefined): AnswerFile | null {

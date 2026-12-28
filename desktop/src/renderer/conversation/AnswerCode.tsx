@@ -24,7 +24,7 @@ function useWritten(name: string | null): string | null {
 export function AnswerCode({ children }: { children?: ReactNode }) {
   const local = useContext(AnswerFilesContext);
   const text = local && typeof children === "string" ? children : "";
-  const commit = writtenCommit(text), written = writtenFile(text);
+  const commit = local?.commits ? writtenCommit(text) : null, written = writtenFile(text);
   const found = useWritten(commit ?? written?.path ?? null);
 
   const code = <code>{children}</code>;

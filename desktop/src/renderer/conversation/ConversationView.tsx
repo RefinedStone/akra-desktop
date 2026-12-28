@@ -830,7 +830,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const steers = useConversationStore((state) => state.steers);
   const localFolder = useConversationStore((state) => isRemoteExecution(state.transcript?.execution) ? null : state.transcript?.cwd ?? null);
   const moment = useConversationStore((state) => turnMoment(state.transcript));
-  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles, moment } : null, [answerFiles, localFolder, moment]);
+  const localFiles = useMemo(() => answerFiles && localFolder ? { folder: localFolder, files: answerFiles, moment, commits: true as const } : null, [answerFiles, localFolder, moment]);
   const scrollRef = useRef<HTMLElement>(null);
   const taskEpoch = useRef(0);
   // A disconnect/reconnect can be batched into one React render. Invalidate

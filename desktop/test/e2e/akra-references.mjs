@@ -30,7 +30,7 @@ const answer = [
   `[다른 대화](akra:thread/${threadB})`,
   "[없는 패널](akra:panel/no-such-panel)",
   "[틀린 경로](akra:review?path=../outside)",
-  "고친 커밋은 `HEAD_SHORT` 이고 `0000000` 은 여기에 없습니다. PR #4420 과 #1, 색 #123456, [#55](https://example.com/55) 입니다.",
+  "고친 커밋은 `HEAD_SHORT` 이고 `0000000` 은 여기에 없습니다. PR #4420 과 #1, 색 #123456, [#55](https://example.com/55) 입니다. [메모](notes.md)",
 ].join(" ");
 const task = (rank, id, title) => ({ rank, task_id: id, direction_title: "Desktop", title, status: "ready", priority: 10 });
 const kernel = {
@@ -52,6 +52,7 @@ try {
   git("commit", "-qm", "base");
   const head = git("rev-parse", "HEAD").trim();
   await writeFile(join(repo, "review.txt"), "one\ncandidate\nend\n");
+  await writeFile(join(repo, "notes.md"), `\`${head.slice(0, 7)}\` 은 #4420 입니다.\n`);
 
   const recordings = [];
   for (const [i, source] of [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING].entries()) {
@@ -137,7 +138,12 @@ try {
     assert.equal(await written.innerText(), head.slice(0, 7));
     const numbers = page.getByTestId("answer-number");
     assert.deepEqual(await numbers.evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute("href")])), [["#4420", "https://github.com/acme/app/issues/4420"]]);
-    await button("문서").click();
+    // 문서는 다른 저장소의 것일 수 있다. 문서 안의 커밋은 열지 않는다.
+    await message.getByRole("link", { name: "메모" }).click();
+    const notes = page.getByTestId("answer-document");
+    await notes.getByTestId("answer-number").waitFor();
+    assert.equal(await notes.getByTestId("answer-commit").count(), 0);
+    await notes.getByTestId("answer-document-close").click();
     await page.getByTestId("documents-panel").waitFor();
     await written.click();
     await page.getByTestId("git-commit-message").waitFor({ timeout: 10_000 });
