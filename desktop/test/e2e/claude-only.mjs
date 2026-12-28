@@ -79,6 +79,16 @@ try {
   await terminal.waitFor();
   console.log("PASS only the conversation whose folder is gone hides the terminal, until the folder is back");
 
+  await app.evaluate(({ ipcMain }, low) => {
+    ipcMain.removeHandler("akra:free-space");
+    ipcMain.handle("akra:free-space", (_event, folder) => ({ drive: "D:", free: (folder === low ? 1 : 50) * 1024 ** 3 }));
+  }, kept);
+  await row("two-in-kept").click();
+  await page.getByTestId("low-disk").filter({ hasText: "D: 에 남은 공간 1.0 GB" }).waitFor();
+  await row("one-in-gone").click();
+  await page.getByTestId("low-disk").waitFor({ state: "detached" });
+  console.log("PASS the free space is that of the folder of the open conversation of Claude");
+
   await page.getByTestId("settings-open").click();
   await page.getByTestId(`settings-remote-write-${HOST}`).uncheck();
   await page.getByTestId("settings").getByTitle("닫기").click();

@@ -11,8 +11,9 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
-import { openThreadCwd, remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
+import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
+import { useShownFolder } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { DotAvatar } from "../views/DotChat";
@@ -241,11 +242,11 @@ const DISK_READ_MS = 60_000;
 
 /** 남은 공간이 적을 때만 있는 한 줄이다. 다 차면 대화와 설정을 저장하지 못한다. */
 function LowDiskLine() {
-  const cwd = useDesktopStore(openThreadCwd);
+  const cwd = useShownFolder();
   const [space, setSpace] = useState<FreeSpace | null>(null);
   useEffect(() => {
     let live = true, reading = false;
-    // 끊긴 네트워크 드라이브는 답이 늦다. 답을 기다리는 동안 다시 묻지 않는다.
+    // 한 번에 하나만 묻는다: 늦은 답이 새 답을 덮지 않는다.
     const read = () => {
       if (reading) return;
       reading = true;

@@ -639,7 +639,7 @@ export interface AkraBridge {
   chooseFolder(): Promise<string | null>;
   /** 이 PC 에 그 절대 경로의 폴더가 있는지이다. */
   folderExists(path: string): Promise<boolean>;
-  /** 홈 폴더(대화와 설정이 있다)와 `path` 의 드라이브 중 남은 공간이 작은 쪽이다. 읽지 못하면 null 이다. */
+  /** 대화와 설정이 있는 폴더들과 `path` 의 드라이브 중 남은 공간이 가장 작은 쪽이다. 읽지 못하면 null 이다. */
   freeSpace(path: string | null): Promise<FreeSpace | null>;
   /** 사용자가 끌어 놓거나 붙여넣은 파일의 경로이다. 디스크에 없는 파일이면 빈 글이다. */
   filePath(file: File): Promise<string>;
