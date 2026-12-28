@@ -9,18 +9,29 @@ type Of<K extends Kind> = Extract<IssueConfirmationText, { kind: K }>;
 type Delivery = NonNullable<Of<"decision">["delivery"]>;
 type Criterion = Of<"decision">["criteria"][number];
 
-/** 값의 이름 전부이다. 빠지거나 남으면 tsc 가 실패한다. `false` 는 커널이 빼고 보낼 수 있는 값이다. */
-const FIELDS: { [K in Kind]: Record<Exclude<keyof Of<K>, "kind">, true> } = {
-  comment_request: { issue_id: true, comment_id: true, author_id: true, request: true },
-  binding_resume: { binding_id: true, level: true },
-  mode: { from: true, to: true },
-  autonomy: { from: true, to: true, cap: true },
-  criterion_waiver: { task_title: true, criterion_id: true, acceptance_revision: true, reason: true },
-  decision: { question: true, label: true, effect: true, delivery: true, criteria: true },
+type Shape = "text" | "count" | "flag" | "list" | "record";
+/** `|null` 은 null 일 수 있는 값이고, `?` 는 커널이 빼고 보낼 수도 있는 값이다. */
+type Field = Shape | `${Shape}|null` | `${Shape}?`;
+
+/** 값의 이름과 모양 전부이다. 이름이 빠지거나 남으면 tsc 가 실패한다. */
+const FIELDS: { [K in Kind]: Record<Exclude<keyof Of<K>, "kind">, Field> } = {
+  comment_request: { issue_id: "text", comment_id: "text", author_id: "text", request: "text" },
+  binding_resume: { binding_id: "text", level: "text" },
+  mode: { from: "text|null", to: "text" },
+  autonomy: { from: "text", to: "text", cap: "text" },
+  criterion_waiver: { task_title: "text", criterion_id: "text", acceptance_revision: "count", reason: "text" },
+  decision: { question: "record", label: "record", effect: "record", delivery: "record|null", criteria: "list" },
 };
-const PHRASE: Record<keyof IssueConfirmationPhrase, true> = { text: true, code: true };
-const DELIVERY: Record<keyof Delivery, true> = { base_commit_sha: true, source_commit_sha: true, changed_files: true, changed_lines: true, reasons: true };
-const CRITERION: Record<keyof Criterion, boolean> = { id: true, scenario: true, channel: true, essential: true, verification_recipe: false };
+const PHRASE: Record<keyof IssueConfirmationPhrase, Field> = { text: "text", code: "text|null" };
+const DELIVERY: Record<keyof Delivery, Field> = { base_commit_sha: "text", source_commit_sha: "text", changed_files: "count", changed_lines: "count|null", reasons: "list" };
+const CRITERION: Record<keyof Criterion, Field> = { id: "text", scenario: "text", channel: "text", essential: "flag", verification_recipe: "text?" };
+const SHAPES: Record<Shape, (value: unknown) => boolean> = {
+  text: (value) => typeof value === "string",
+  count: (value) => Number.isSafeInteger(value) && (value as number) >= 0,
+  flag: (value) => typeof value === "boolean",
+  list: Array.isArray,
+  record: (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+};
 
 const REASON: Record<Delivery["reasons"][number], Key> = { protected_path: "main.reviewProtectedPath", diff_too_large: "main.reviewTooLarge", binary_diff: "main.reviewBinary" };
 const CHANNEL: Record<Exclude<Criterion["channel"], "http">, Key> = { command: "kernel.channelCommand", data: "kernel.channelData", screen: "kernel.channelScreen" };
@@ -35,7 +46,7 @@ export function confirmationText(value: unknown): ConfirmationDisplay | undefine
   try {
     const kind = (value as IssueConfirmationText).kind;
     if (!Object.hasOwn(FIELDS, kind)) return undefined;
-    known(value, { kind: true, ...FIELDS[kind] });
+    known(value, { kind: "text", ...FIELDS[kind] });
     return written(value as IssueConfirmationText);
   } catch {
     return undefined;
@@ -57,7 +68,7 @@ function written(value: IssueConfirmationText): ConfirmationDisplay {
       };
     case "mode": {
       const to = text(MODE, value.to);
-      const detail = t("main.confirmObserveDetail", { from: value.from ? text(MODE, value.from) : t("main.observeDefault"), to });
+      const detail = t("main.confirmObserveDetail", { from: value.from != null ? text(MODE, value.from) : t("main.observeDefault"), to });
       return value.to === "observe" ? { message: t("main.confirmObserve"), detail, confirm_label: t("main.confirmObserveButton") }
         : { message: t("main.confirmObserveOff"), detail, confirm_label: t("main.confirmObserveOffButton") };
     }
@@ -84,7 +95,7 @@ function written(value: IssueConfirmationText): ConfirmationDisplay {
 
 function phrase(value: IssueConfirmationPhrase): string {
   known(value, PHRASE);
-  return value.code ? kernelTextOf(`issueDecision.${value.code}`, value.text) : value.text;
+  return value.code != null ? kernelTextOf(`issueDecision.${value.code}`, value.text) : value.text;
 }
 
 function delivery(value: Delivery): string {
@@ -100,13 +111,17 @@ function criterion(value: Criterion): string {
   return t("main.confirmCriterion", {
     id: value.id, scenario: value.scenario, channel: value.channel === "http" ? "HTTP" : text(CHANNEL, value.channel),
     essential: value.essential ? t("main.essentialYes") : t("main.essentialNo"),
-    recipe: value.verification_recipe ? text(RECIPE, value.verification_recipe) : t("main.recipeNone"),
+    recipe: value.verification_recipe != null ? text(RECIPE, value.verification_recipe) : t("main.recipeNone"),
   });
 }
 
-function known(value: unknown, fields: Readonly<Record<string, boolean>>): void {
-  if (Object.keys(value as object).some((key) => !Object.hasOwn(fields, key))) throw new Error("unknown value");
-  if (Object.keys(fields).some((key) => fields[key] && !Object.hasOwn(value as object, key))) throw new Error("missing value");
+function known(value: unknown, fields: Readonly<Record<string, Field>>): void {
+  if (!SHAPES.record(value) || Object.keys(value as object).some((key) => !Object.hasOwn(fields, key))) throw new Error("unknown value");
+  for (const [key, field] of Object.entries(fields)) {
+    const sent = (value as Record<string, unknown>)[key];
+    const absent = field.endsWith("?") ? sent == null : field.endsWith("|null") && sent === null;
+    if (!absent && !SHAPES[field.replace(/\?$|\|null$/, "") as Shape](sent)) throw new Error("wrong value");
+  }
 }
 
 function text<C extends string>(table: Record<C, Key>, code: C): string {

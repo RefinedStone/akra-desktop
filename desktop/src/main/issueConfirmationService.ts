@@ -172,10 +172,14 @@ export class IssueConfirmationService {
 }
 
 function confirmationDisplay(value: unknown): ConfirmationDisplay | undefined {
-  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label", "text"]) ||
-    !text(value.message, 8_192) || !text(value.detail, 32_768, true) || !text(value.confirm_label, 256)) return;
+  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label", "text"]) || !fits(value)) return;
   const own = confirmationText(value.text);
-  return own ?? { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
+  return own && fits(own) ? own : { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
+}
+
+/** 받은 글과 이 앱이 만든 글에 같은 상한을 쓴다. */
+function fits(display: { message?: unknown; detail?: unknown; confirm_label?: unknown }): display is ConfirmationDisplay {
+  return text(display.message, 8_192) && text(display.detail, 32_768, true) && text(display.confirm_label, 256);
 }
 
 function confirmationResponse(value: unknown): IssueConfirmationResponse | undefined {

@@ -97,6 +97,29 @@ describe("utility issue confirmation", () => {
         option: REQUEST.option, note: REQUEST.note }, idempotency_key: REQUEST.key } });
   });
 
+  it("passes the values of the text to main and approves the unchanged intent", async () => {
+    const h = harness();
+    const display = { ...DISPLAY, text: { kind: "mode", from: null, to: "observe" } };
+    const original = h.rpc.request.getMockImplementation()!;
+    h.rpc.request.mockImplementation(async (method, params) => method === "akra/kernel/confirmation/prepare"
+      ? { intent: INTENT, display } : original(method, params));
+    h.confirm.mockImplementation(async (shown) => { expect(shown).toEqual(display); return true; });
+    await h.service.confirmDecision(REQUEST);
+    expect(h.helper.approve).toHaveBeenCalledWith(REGISTRATION.registration_id, INTENT);
+    expect(h.submitted()[0]?.[1]).toMatchObject({ confirmation: { proof_id: PROOF.proof_id, intent: INTENT } });
+  });
+
+  it("rejects a private registration inside the values of the text", async () => {
+    const h = harness();
+    const original = h.rpc.request.getMockImplementation()!;
+    h.rpc.request.mockImplementation(async (method, params) => method === "akra/kernel/confirmation/prepare"
+      ? { intent: INTENT, display: { ...DISPLAY, text: { kind: "binding_resume", binding_id: REGISTRATION.session_file, level: "auto" } } }
+      : original(method, params));
+    await expect(h.service.confirmDecision(REQUEST)).rejects.toThrow(/^확인 요청을 완료하지 못했습니다/);
+    expect(h.confirm).not.toHaveBeenCalled();
+    expect(h.submitted()).toHaveLength(0);
+  });
+
   it("rejects a server prompt that echoes a private registration before contacting native UI", async () => {
     const h = harness();
     const original = h.rpc.request.getMockImplementation()!;

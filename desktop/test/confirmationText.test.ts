@@ -52,4 +52,23 @@ describe("the text of a confirmation", () => {
     ];
     expect(wrong.map(confirmationText)).toEqual(wrong.map(() => undefined));
   });
+
+  it("gives up when a value has the wrong shape", () => {
+    const wrong: unknown[] = [
+      { ...decision, criteria: [{ ...decision.criteria[0], essential: "false" }] }, { ...decision, criteria: { length: 0 } }, { ...decision, delivery: [] },
+      { ...decision, delivery: { ...decision.delivery, changed_files: "2" } }, { ...decision, delivery: { ...decision.delivery, changed_lines: -1 } },
+      { ...decision, delivery: { ...decision.delivery, reasons: "binary_diff" } }, { ...decision, label: { text: null, code: null } }, { ...decision, effect: "text" },
+      { kind: "criterion_waiver", task_title: "검색", criterion_id: "c-1", acceptance_revision: 1.5, reason: "까닭" }, { kind: "binding_resume", binding_id: null, level: "auto" },
+      { kind: "mode", from: "", to: "observe" }, { kind: ["mode"], from: null, to: "observe" },
+    ];
+    expect(wrong.map(confirmationText)).toEqual(wrong.map(() => undefined));
+  });
+
+  it.each(["ko", "en"] as const)("shows only the sentence of an unknown code as it was sent (%s)", (language) => {
+    setLanguage(language);
+    const shown = confirmationText({ ...decision, question: { text: "Sent question", code: "from_a_newer_gateway" } })!;
+    expect(shown.message).toBe("Sent question");
+    expect(shown.confirm_label).toBe(own(decision)!.confirm_label);
+    expect(shown.detail).toBe(own(decision)!.detail);
+  });
 });
