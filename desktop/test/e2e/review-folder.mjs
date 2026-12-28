@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { exitAsk } from "./fixtures/exitAsk.mjs";
+
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -245,6 +247,7 @@ try {
   await writeFile(join(shop, ".git/go"), "");
   await form.getByRole("alert").getByText("lint: cart.ts:1 is wrong", { exact: true }).waitFor();
   assert.equal(await message.inputValue(), "feat: 장바구니 화면");
+  assert.match(await exitAsk(app, "close"), /쓰던 커밋 메시지/);
   if (process.env.COMMIT_SHOT) {
     await commit("스테이지한 2개 커밋").scrollIntoViewIfNeeded();
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));

@@ -2193,7 +2193,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/renderer/work/IssueDraftOutcome.tsx`).
   Closing the window, quitting the app, or "새로 고침" in the menu asks in an OS dialog
   (`desktop/src/main/desktopExitGuard.ts`); on macOS and Windows that dialog can also keep the window in the tray
-  (not for a reload). The renderer reports only that text exists, never the text. When the result is unknown, the
+  (not for a reload). The same dialog protects unsaved edits of the task window, a commit message, and a changed
+  pull request form, also when their panel is closed; it names each kind of text. The renderer reports only the
+  kinds, never the text (`desktop/src/renderer/session/unsavedEdits.ts`). When the result is unknown, the
   creation screen does not send again: it re-reads the record or checks GitHub, and a rewrite needs an explicit duplicate acknowledgement
   (`desktop/src/renderer/work/IssueCreationPanel.tsx`, `desktop/src/renderer/work/IssueCreationOutcome.tsx`).
   The "변경" side panel lists the working-tree changes of the open thread's folder and can stage, unstage, discard,

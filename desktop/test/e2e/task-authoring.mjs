@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 
+import { exitAsk } from "./fixtures/exitAsk.mjs";
+
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
@@ -196,6 +198,9 @@ try {
   }
   assert.equal(await editorDialog.isVisible(), true);
   assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title");
+  assert.match(await exitAsk(app, "close"), /쓰던 작업 내용/);
+  assert.match(await exitAsk(app, "reload"), /쓰던 작업 내용/);
+  assert.equal(await page.locator("#task-editor-task-title").inputValue(), "Unsaved title", "a cancelled exit keeps the text");
   // 창 뒤에서 다른 저장소의 대화가 열려도 쓰던 글과 저장할 저장소가 남는다.
   const attached = () => requests.filter((r) => r.method === "akra/kernel/attach").at(-1).params.workspace;
   const editedWorkspace = attached();

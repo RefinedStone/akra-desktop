@@ -1,13 +1,18 @@
 import { app, dialog, Menu, Tray, type BrowserWindow, type NativeImage } from "electron";
 
+import type { UnsavedText } from "../shared/bridge";
+
 export interface WindowWork {
   browser: string[];
   ui: string[];
   cli: boolean;
   reservations: number;
-  unsaved: boolean;
+  unsaved: readonly UnsavedText[];
   terminals: number;
 }
+
+const TEXT_NAMES: Record<UnsavedText, string> = { issue: "이슈 글", task: "작업 내용", commit: "커밋 메시지", pullRequest: "PR 글" };
+const textNames = (texts: readonly UnsavedText[]) => "쓰던 " + texts.map(kind => TEXT_NAMES[kind]).join(", ");
 
 // Never put page titles, prompts, URLs or shell command lines in the OS dialog.
 function describe(window: BrowserWindow, work: WindowWork): string[] {
@@ -21,7 +26,7 @@ function describe(window: BrowserWindow, work: WindowWork): string[] {
     ...(work.terminals ? ["내장 터미널 " + work.terminals + "개"] : []),
     ...(work.reservations ? ["예약 입력 " + (work.reservations >= 10_000 ? "10,000건 이상" : work.reservations + "건") +
       " (창을 닫으면 목록 삭제)"] : []),
-    ...(work.unsaved ? ["쓰던 이슈 글 (저장되지 않아 사라짐)"] : []),
+    ...(work.unsaved.length ? [textNames(work.unsaved) + " (저장되지 않아 사라짐)"] : []),
   ];
   return items.length ? ["창 " + window.id + " · " + items.join(" / ")] : [];
 }
@@ -74,12 +79,13 @@ export class DesktopExitGuard {
   /** Reloading replaces the page, so only text that lives in the page is asked about. */
   allowReload(window: BrowserWindow): boolean {
     if (this.asking) return false;
-    if (!this.workFor(window.webContents.id).unsaved) return true;
+    const { unsaved } = this.workFor(window.webContents.id);
+    if (!unsaved.length) return true;
     this.asking = true;
     try {
       return dialog.showMessageBoxSync(window, {
         type: "warning", buttons: ["취소", "새로 고침"], defaultId: 0, cancelId: 0, noLink: true,
-        message: "화면을 새로 고치면 쓰던 이슈 글이 사라집니다.",
+        message: "화면을 새로 고치면 저장하지 않은 글이 사라집니다.", detail: textNames(unsaved),
       }) === 1;
     } catch {
       return false;

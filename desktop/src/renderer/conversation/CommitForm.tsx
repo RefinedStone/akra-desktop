@@ -5,14 +5,16 @@ import { create } from "zustand";
 import type { AkraBridge, GitStatusResult } from "../../shared/bridge";
 import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { toast } from "../session/uiStore";
+import { noteUnsavedText } from "../session/unsavedEdits";
 import { GitFailure } from "./GitFailure";
 
 type Loaded = Extract<GitStatusResult, { ok: true }>;
 
 interface Draft { readonly message: string; readonly error: string | null; readonly running: boolean }
 const EMPTY: Draft = { message: "", error: null, running: false };
-/** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라진다. */
+/** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라지므로 끄기 전에 묻는다. */
 const useDrafts = create<Readonly<Record<string, Draft>>>(() => ({}));
+useDrafts.subscribe((all) => noteUnsavedText("commit", Object.values(all).some(({ message }) => message.trim() !== "")));
 const change = (cwd: string, next: Partial<Draft>) => useDrafts.setState((all) => ({ [cwd]: { ...EMPTY, ...all[cwd], ...next } }));
 /** 커밋하는 동안 스테이지를 바꾸면 hook 뒤에 다른 내용이 들어간다. 그래서 패널의 동작도 함께 막는다. */
 export const useCommitRunning = (cwd: string | null): boolean => useDrafts((all) => cwd !== null && all[cwd]?.running === true);
