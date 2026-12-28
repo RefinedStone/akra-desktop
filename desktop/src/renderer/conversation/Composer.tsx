@@ -11,7 +11,7 @@ import { Icon } from "../design/icons";
 import { ConversationStoreContext, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
-import { HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
+import { clearSentDraft, HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
 import { putBackLater } from "../session/undoOrder";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey } from "./fileAttachment";
@@ -491,7 +491,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     closeSlash();
     slashAt.current = null;
     closeMention();
-    setDraft("");
+    // 빼 둔 첨부가 남아도 다른 창의 새 글을 덮지 않는다.
+    clearSentDraft(draftKey, "", []);
   };
   const updateMention = (text: string, caret: number) => {
     const seq = ++mentionSeq.current;

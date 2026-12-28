@@ -1,6 +1,6 @@
 import { t } from "../../shared/i18n";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { setDraft, setFileList, useUiStore } from "../session/uiStore";
+import { clearSentDraft, setFileList, useUiStore } from "../session/uiStore";
 import { currentFileTarget, reviewFiles, type ManifestRequest } from "./attachmentSource";
 import { AttachmentError, fileMessage, targetKey, type DraftTarget, type FileAttachment } from "./fileAttachment";
 import { recordAttachmentRequest } from "./attachmentReceipt";
@@ -58,9 +58,8 @@ export function attachmentBatch(target: DraftTarget, request: ManifestRequest) {
       accepted(turnId: string) {
         if (!receipt) throw new AttachmentError(t("conversation.receiptUnknown"));
         receipt.accepted(turnId);
-        updateFiles(current => current.filter(file => !files.includes(file)));
-        const live = useUiStore.getState();
-        if ((live.draftTextRevisions[scope] ?? 0) === textRevision && (live.drafts[scope] ?? "") === text && text) setDraft(scope, "");
+        const live = useUiStore.getState(), written = live.drafts[scope] ?? "";
+        clearSentDraft(scope, (live.draftTextRevisions[scope] ?? 0) === textRevision && written === text ? "" : written, files);
       },
       failed(error?: unknown) {
         if (error instanceof JsonRpcError) receipt?.rejected();
