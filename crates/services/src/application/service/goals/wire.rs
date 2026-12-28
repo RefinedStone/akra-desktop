@@ -13,6 +13,7 @@ impl GoalService {
         for goal in view["goals"].as_array_mut().into_iter().flatten() {
             translate(goal, "reason");
             // 사람이 쓴 이유는 그대로 보낸다. 이유를 쓰지 않았을 때의 글만 커널의 글이다.
+            // DB 는 누가 썼는지 저장하지 않으므로, 사람이 그 글을 똑같이 쓰면 함께 옮긴다. 뜻은 같다.
             if let (_, Some(own)) =
                 GoalText::sent(goal["planChangeReason"].as_str().unwrap_or_default())
                 && own.code == GoalText::PlanEdited
