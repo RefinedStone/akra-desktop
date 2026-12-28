@@ -295,6 +295,7 @@ const bridge: AkraBridge = {
   settings: {
     get: () => invoke(IPC_CHANNELS.settingsGet),
     set: (settings) => invoke(IPC_CHANNELS.settingsSet, settings),
+    editors: () => invoke(IPC_CHANNELS.settingsEditors),
     onChanged: (listener) => listen(IPC_CHANNELS.settingsChanged, listener),
     onOpen: (listener) => listen(IPC_CHANNELS.settingsOpen, listener),
     reportWorking: (working, threads, elsewhere) => ipcRenderer.send(IPC_CHANNELS.reportWorking, working, threads, elsewhere),

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
@@ -141,6 +141,20 @@ try {
   await opens("폴더", `show ${join(folder, "src")}`);
   await opens("프로그램", `show ${join(folder, "setup.exe")}`);
   console.log("PASS folders and programs are only shown");
+
+  const choose = async (id) => {
+    await page.getByTestId("settings-open").click();
+    const editors = page.getByTestId("settings-editor");
+    await editors.selectOption(id);
+    await page.locator("dialog.settings-modal[open]").getByRole("button", { name: "닫기" }).click();
+  };
+  await choose("cursor");
+  await opens("절대", `${editor}:12`.replace("vscode:", "cursor:"));
+  await choose("folder");
+  await opens("절대", `show ${normalize(target)}`);
+  await choose("auto");
+  await opens("절대", `${editor}:12`);
+  console.log("PASS a file opens in the chosen editor");
   await link("없음").click();
   await page.getByText("이 PC 에 없는 파일입니다.").waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.opened), []);
