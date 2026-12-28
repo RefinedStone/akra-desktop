@@ -105,7 +105,7 @@ macOS에서는 볼륨 UUID가 `volume_id`입니다. 연 루트 폴더에서 UUID
 
 일반 페이지 크기는 기본 10, 최대 100입니다. `list_children/list_files`의 정렬은 `allocated_desc` 또는 `name`이고 동률은 안정적인 노드 ID로 해소합니다. 이름·확장자 필터와 하위 파일 조회는 같은 SQLite 색인을 읽습니다. 완료 뒤 탐색·정렬·필터·임계값 변경이 원본 디스크 재순회를 시작하지 않습니다. `reveal_path`만 실제 경로가 교체되지 않았는지 다시 확인하며, 탐색기 열기는 Desktop 측 동작입니다.
 
-`cleanup_candidates`는 로컬 화면만 쓰는 조회입니다. 항목마다 전체 경로(`path`)와 가장 가까운 Git 폴더의 관측(`repository`)이 있으므로 AI 공유 조회에는 없습니다. 이름과 옆의 표식 파일로 분류한 폴더만 `rebuildable`에 들고, 그 안에 겹친 폴더는 바깥 폴더 하나로 셉니다. `worktrees`의 합계는 `rebuildable`이 센 크기를 뺀 값입니다. `large`는 다른 두 묶음 밖의 폴더이지만, 그 안에 작은 `rebuildable` 폴더가 들어 있을 수 있습니다. 256 MiB보다 작은 폴더는 `large`에 없습니다. `total_count`가 항목 수보다 크면 더 있는 것이고, `provisional`이면 합계는 최소값입니다. 이 목록은 관측이며 지워도 된다는 뜻이 아닙니다. 이전 버전이 만든 색인에는 목록이 없으므로 `storage_cleanup_unavailable`을 돌려줍니다.
+`cleanup_candidates`는 로컬 화면만 쓰는 조회입니다. 항목마다 전체 경로(`path`)와 가장 가까운 Git 폴더의 관측(`repository`)이 있으므로 AI 공유 조회에는 없습니다. 이름과 옆의 표식 파일로 분류한 폴더만 `rebuildable`에 들고, 그 안에 겹친 폴더는 바깥 폴더 하나로 셉니다. `worktrees`의 합계는 `rebuildable`이 센 크기를 뺀 값입니다. 어느 쪽이 바깥이어도, 한 폴더가 둘 다여도 한 번만 셉니다. `large`는 다른 두 묶음 밖의 폴더이지만, 그 안에 작은 `rebuildable` 폴더가 들어 있을 수 있습니다. 256 MiB보다 작은 폴더는 `large`에 없습니다. `total_count`가 항목 수보다 크면 더 있는 것이고, `provisional`이면 합계는 최소값입니다. 이 목록은 관측이며 지워도 된다는 뜻이 아닙니다. 이전 버전이 만든 색인에는 목록이 없으므로 `storage_cleanup_unavailable`을 돌려줍니다.
 
 `find_hotspots`는 포함 바이트 내림차순 요약입니다. 이 호출에는 이름 필터나 이름 정렬을 사용하지 않습니다. 공통 입력 구조가 존재한다고 해서 모든 조회 옵션이 이 요약에도 적용되는 것은 아닙니다.
 

@@ -72,7 +72,11 @@ pub(super) fn candidates(db: &StorageIndex, limit: usize) -> Result<StorageClean
     }
     let mut worktree_total = 0_u64;
     for folder in &worktrees {
-        if !folders.is_inside(folder.id, &worktree_ids)? {
+        // A worktree can also be a rebuildable folder, or be inside one. The first group has that size.
+        if !rebuildable_ids.contains(&folder.id)
+            && !folders.is_inside(folder.id, &rebuildable_ids)?
+            && !folders.is_inside(folder.id, &worktree_ids)?
+        {
             worktree_total = add(worktree_total, folder.bytes)?;
         }
     }

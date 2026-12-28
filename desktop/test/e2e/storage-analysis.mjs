@@ -14,7 +14,7 @@ const localKernel = "local-user-storage-fixture", repoKernel = "repository-fixtu
 const extension = "akra.storage-analysis";
 const threadId = "01a1abfb-8f0a-7581-a8e4-c2953347f470";
 const gib = 1024n ** 3n;
-let enabled = false, revision = 0, scans = 0, grants = 0, job = null, snapshotRevision = 1, resolveBarrier = null, enteredResolve = null, invalidAllocation = false, revealFails = false;
+let enabled = false, revision = 0, scans = 0, grants = 0, job = null, snapshotRevision = 1, resolveBarrier = null, enteredResolve = null, invalidAllocation = false, revealFails = false, secondDrive = false;
 const calls = [];
 let recursiveObserved;
 const reference = "akra-storage:" + Buffer.from(JSON.stringify({ grant_id: "grant-1", node_id: "target", snapshot_id: "scan-1" })).toString("base64url");
@@ -39,7 +39,7 @@ const node = (id, amount, parent = "root", kind = "directory") => ({ snapshot_id
   name: ({ root: "예시 worktree", target: "target", assets: "assets", direct: "Files in this folder", file: "huge-cache.bin", file2: "small-cache.bin", "target-direct": "Files in this folder", cache: "cache", tiny: "one-byte", zero: "zero-byte", "cache-direct": "cache 직속 파일" })[id] ?? id,
   kind, allocated_bytes: fixtureBytes(id, amount).toString(), known_allocated_bytes: fixtureBytes(id, amount).toString(), logical_bytes: fixtureBytes(id, amount).toString(),
   ratio: { numerator_bytes: fixtureBytes(id, amount).toString(), denominator_bytes: parent ? fixtureBytes(parent, ({ root: 12, target: 9, assets: 2, cache: 2 })[parent] ?? 12).toString() : null, reason: parent ? null : "root", provisional: false },
-  state: "complete", issues: [], protection: id === "root" ? [{ code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: id === "target" ? [{ kind: "candidate_target", evidence: "Sibling marker Cargo.toml and directory name target; this is classification, not deletion permission" }] : [],
+  state: "complete", issues: [], protection: id === "root" ? [protectionReasons[1], { code: "akra_known_repository", detail: "An existing kernel root matched an observed directory identity; no kernel was started", observed_at: "2026-11-23T00:00:00Z" }] : id === "target" ? protectionReasons : [], classification: id === "target" ? [{ kind: "candidate_target", evidence: "Sibling marker Cargo.toml and directory name target; this is classification, not deletion permission" }] : [],
 });
 const nodes = () => [node("root", invalidAllocation ? 8 : 12, null), node("target", 9), node("assets", 2), node("cache", 2, "assets"), node("tiny", 0, "assets"), node("zero", 0, "assets"), node("cache-direct", 2, "cache", "direct_files"), node("target-direct", 9, "target", "direct_files"), node("direct", 1, "root", "direct_files"), node("file", 8, "target", "file"), node("file2", 1, "target", "file")].map(item => invalidAllocation && item.id === "root" ? { ...item, allocated_bytes: "invalid", known_allocated_bytes: "invalid" } : item);
 const page = items => ({ snapshot_id: "scan-1", revision: snapshotRevision, items, total_count: items.length, next_cursor: null });
@@ -79,7 +79,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
       return { result: { enabled, revision } };
     }
     if (!enabled) return { error: { code: -32000, message: "extension_disabled" } };
-    if (params.action === "volumes") return { result: { volumes: [{ id: "volume-c-stable", label: "테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true, capacity_bytes: (gib * 48n).toString(), available_bytes: (gib * 12n).toString() }] } };
+    if (params.action === "volumes") return { result: { volumes: [{ id: "volume-c-stable", label: "테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true, capacity_bytes: (gib * 48n).toString(), available_bytes: (gib * 12n).toString() },
+      ...(secondDrive ? [{ id: "volume-d", label: "D:\\", root_path: "D:\\", kind: "ssd", supported: true, capacity_bytes: null, available_bytes: null }] : [])] } };
     if (params.action === "jobs") return { result: { jobs: job ? [job] : [] } };
     if (params.action === "scan") {
       assert.equal(input.volume_id, "volume-c-stable"); assert.equal(typeof params.idempotency_key, "string"); scans++;
@@ -148,9 +149,11 @@ try {
   await panel.getByRole("button", { name: "분석", exact: true }).waitFor();
   assert.equal(scans, 0, "enable and mount do not start scans");
   await panel.getByRole("button", { name: "분석", exact: true }).click();
+  const partlyKnown = panel.getByTestId("storage-partly-known");
   const free = panel.getByTestId("storage-free"), rebuildable = free.getByRole("region", { name: "다시 만들 수 있어 보이는 폴더", exact: true });
   await rebuildable.waitFor();
   assert.equal(scans, 1);
+  assert.equal(await partlyKnown.innerText(), "Akra 가 쓰는 저장소를 모두 확인하지 못했습니다", "a limit of the whole analysis is not on one folder");
   assert.match(await panel.innerText(), /12\.0 GiB 남음 \/ 48\.0 GiB/);
   assert.match(await panel.innerText(), /디스크 사용량은 분석한 합계보다 24\.0 GiB 많습니다/, "the difference is stated without one invented reason");
   assert.match(await rebuildable.innerText(), /2개 · 최소 11\.0 GiB[\s\S]*shop\\target[\s\S]*Cargo 의 빌드 결과[\s\S]*web\\target/, "folders with the same name show the folder above them, and a partial total is a minimum");
@@ -166,10 +169,16 @@ try {
   assert.match(await detail.innerText(), /C:\\shop\\target[\s\S]*상위 폴더의 75\.0%/);
   assert.match(await detail.innerText(), /Cargo 의 빌드 결과일 수 있습니다[\s\S]*지워도 되는지는 확인하지 않았습니다/, "a guessed kind keeps its limit next to it");
   assert.match(await detail.innerText(), /cargo clean --manifest-path "C:\\shop\\Cargo\.toml" --target-dir "C:\\shop\\target"/, "the command is text for the user");
+  assert.equal(await panel.locator(".storage-cover").getByTestId("storage-partly-known").count(), 1);
   const inView = (locator) => locator.evaluate((element) => { const own = element.getBoundingClientRect(), panel = element.closest(".storage-scroll").getBoundingClientRect(); return own.top >= panel.top && own.bottom <= panel.bottom; });
-  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  // 이 PC 의 클립보드는 바꾸지 않는다.
+  await view.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
   await detail.getByTestId("storage-copy").click();
-  await detail.getByText(/명령을 복사했습니다|복사하지 못했습니다/).waitFor();
+  await detail.getByText("명령을 복사했습니다", { exact: false }).waitFor();
+  assert.equal(await view.evaluate(() => globalThis.copied), 'cargo clean --manifest-path "C:\\shop\\Cargo.toml" --target-dir "C:\\shop\\target"');
+  await view.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("denied"); }; });
+  await detail.getByTestId("storage-copy").click();
+  await detail.getByText("복사하지 못했습니다", { exact: false }).waitFor();
   revealFails = true;
   await detail.getByTestId("storage-reveal").click();
   await panel.locator(".storage-cover").getByRole("alert").filter({ hasText: "분석한 뒤에 폴더가 바뀌었습니다." }).waitFor();
@@ -274,6 +283,19 @@ try {
   await focused("assets");
   await tab("free").click();
   await panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
+  // 폴더를 연 채 다른 드라이브를 고르면 덮은 화면이 없어진다. 공유 해제는 남는다.
+  secondDrive = true; revision++;
+  gateway.sendExtensionChange(localKernel, { extension, generation: "host-1", revision, sequence: revision });
+  const drive = panel.getByLabel("분석할 드라이브");
+  await drive.waitFor();
+  await rebuildable.locator('[data-node-id="target"]').click();
+  await panel.locator(".storage-cover").getByRole("button", { name: "공유 해제", exact: true }).waitFor();
+  await drive.selectOption("volume-d");
+  await panel.locator(".storage-cover").waitFor({ state: "hidden" });
+  await panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
+  await drive.selectOption("volume-c-stable");
+  await panel.locator(".storage-cover").waitFor();
+  await file("목록").click();
   await view.getByRole("button", { name: "저장 공간에서 보기 · target 75%", exact: true }).click();
   await focused("target");
   await crumbs.getByRole("button", { name: "예시 worktree", exact: true }).click();
