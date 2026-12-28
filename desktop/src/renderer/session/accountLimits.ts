@@ -3,6 +3,7 @@
 import { create } from "zustand";
 
 import { locale, t } from "../../shared/i18n";
+import type { ConsumeAccountRateLimitResetCreditOutcome } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditOutcome";
 import type { RateLimitSnapshot } from "../../shared/protocol/generated/v2/RateLimitSnapshot";
 import type { RateLimitWindow } from "../../shared/protocol/generated/v2/RateLimitWindow";
 
@@ -79,8 +80,13 @@ export function resetLabel(window: RateLimitWindow, now: Date = new Date()): str
 
 const isFull = (window: RateLimitWindow) => window.usedPercent >= 100;
 
+export const limitUsedUp = (snapshot: RateLimitSnapshot | null): boolean => limitWindows(snapshot).some(isFull);
+
 /** 지금 쓸 까닭이 있는 초기화권의 수이다. 한도가 남았으면 0 이다. */
-export const usableResets = ({ snapshot, resets }: AccountLimitsState): number => limitWindows(snapshot).some(isFull) ? resets : 0;
+export const usableResets = ({ snapshot, resets }: AccountLimitsState): number => limitUsedUp(snapshot) ? resets : 0;
+
+/** 초기화를 부탁한 결과이다. 뒤의 둘은 보내지 않은 것이다. */
+export type LimitResetOutcome = ConsumeAccountRateLimitResetCreditOutcome | "unread" | "accountChanged";
 
 /** 다 쓴 한도가 모두 풀리는 시각이다. 다 쓴 창이 없거나 시각을 모르거나 지났으면 null 이다. */
 export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date = new Date()): string | null {
@@ -90,7 +96,7 @@ export function limitReleaseLabel(snapshot: RateLimitSnapshot | null, now: Date 
 
 /** 다 썼던 한도가 다시 열렸는지이다. 같은 계정에서 서버가 사용을 허락한다고 답한 때만 그렇다. */
 export function limitReopened(now: AccountLimitsState, before: AccountLimitsState): boolean {
-  return now.allowed === true && now.accountId === before.accountId && limitWindows(before.snapshot).some(isFull) && !limitWindows(now.snapshot).some(isFull);
+  return now.allowed === true && now.accountId === before.accountId && limitUsedUp(before.snapshot) && !limitUsedUp(now.snapshot);
 }
 
 /** 서버가 새 창을 여는 시간이다. */

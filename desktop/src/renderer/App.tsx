@@ -1232,7 +1232,7 @@ export function App() {
   const signIn = useCallback(() => {
     void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
   }, []);
-  const resetLimit = useCallback(() => session.current?.resetLimit() ?? Promise.reject(new Error(GATEWAY_OFFLINE)), []);
+  const resetLimit = useCallback((accountId: string | null) => session.current?.resetLimit(accountId) ?? Promise.reject(new Error(GATEWAY_OFFLINE)), []);
   const readLastTurn = useCallback(async (threadId: string) => await session.current?.readLastTurn(threadId) ?? null, []);
   const readImage = useCallback((threadId: string, image: ThreadImageRef) => session.current!.readImage(threadId, image), []);
   const runningCommands = useCallback(async (threadId: string) => await session.current?.runningCommands(threadId) ?? [], []);

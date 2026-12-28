@@ -25,7 +25,6 @@ import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/Thre
 import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
 import type { ThreadGoal } from "../../shared/protocol/generated/v2/ThreadGoal";
-import type { ConsumeAccountRateLimitResetCreditOutcome } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditOutcome";
 import type { ConsumeAccountRateLimitResetCreditResponse } from "../../shared/protocol/generated/v2/ConsumeAccountRateLimitResetCreditResponse";
 import type { ThreadGoalGetResponse } from "../../shared/protocol/generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetResponse } from "../../shared/protocol/generated/v2/ThreadGoalSetResponse";
@@ -68,7 +67,7 @@ import { SerialQueue } from "../../shared/serialQueue";
 import type { LoginAccountResponse } from "../../shared/protocol/generated/v2/LoginAccountResponse";
 import { applyAccountRead, applyLoginNotification, useCodexLogin } from "./codexLogin";
 import { configProblem, useConfigProblem } from "./configProblem";
-import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
+import { ACCOUNT_LIMITS_READ, applyAccountLimitsNotification, applyAccountLimitsRead, limitResetPending, type LimitResetOutcome, limitUsedUp, setAccountLimitsStatus, untilLimitReset, useAccountLimits } from "./accountLimits";
 import { applyMcpWriteApprovalNotification, clearMcpWriteApprovals, MCP_WRITE_APPROVAL_ANSWER, MCP_WRITE_APPROVAL_SUBSCRIBE, removeMcpWriteApproval } from "./mcpWriteApprovals";
 import { NextTurnQueue, type QueuedAttachment } from "./nextTurnQueue";
 import { NextTurnSettingsController } from "./nextTurnSettings";
@@ -1732,14 +1731,16 @@ export class DesktopSession {
   }
 
   /** 계정 사용 한도를 읽는다 (#2821). 지원하지 않는 app-server 이면 표시하지 않는다. 읽기 실패는 "알 수 없음" 이다. */
-  private async readAccountLimits(/** 읽지 못해도 마지막 값을 둔다. */ keep = false): Promise<void> {
+  private async readAccountLimits(/** 읽지 못해도 마지막 값을 둔다. */ keep = false): Promise<boolean> {
     this.accountLimitsReading = true;
     try {
       applyAccountLimitsRead(await this.client.requestBounded(ACCOUNT_LIMITS_READ, { excludeResetCreditDetails: true }, EXPERIMENTAL_TIMEOUT_MS));
+      return useAccountLimits.getState().status === "ready";
     } catch (error) {
       const unsupported = error instanceof JsonRpcError && error.code === -32601;
       // 초기화 뒤의 일시 실패는 곧 다시 읽는다. 그동안은 마지막 값을 둔다.
       if (unsupported || !(keep || limitResetPending(useAccountLimits.getState().snapshot))) setAccountLimitsStatus(unsupported ? "unsupported" : "unavailable");
+      return false;
     } finally {
       this.accountLimitsReading = false;
       this.readLimitsAfterReset();
@@ -1748,23 +1749,37 @@ export class DesktopSession {
 
   private limitResetKey: string | null = null;
 
-  /** 계정의 초기화권 하나로 다 쓴 한도를 지금 초기화한다. 되돌릴 수 없으므로 사람이 확인한 뒤에만 부른다. */
-  async resetLimit(): Promise<ConsumeAccountRateLimitResetCreditOutcome> {
+  /**
+   * 계정(`accountId`)의 초기화권 하나로 다 쓴 한도를 지금 초기화한다. 되돌릴 수 없으므로 사람이 확인한 뒤에만 부르고, 보내기 직전에 다시
+   * 읽는다: 묻는 동안 계정이 바뀌었거나, 답을 받지 못한 앞의 시도나 다른 창이 이미 풀었을 수 있다.
+   */
+  async resetLimit(accountId: string | null): Promise<LimitResetOutcome> {
     const method = "account/rateLimitResetCredit/consume";
     this.assertWritable(method);
+    if (!await this.readAccountLimits(true)) return "unread";
+    const now = useAccountLimits.getState();
+    if (now.accountId !== accountId) return "accountChanged";
+    if (!limitUsedUp(now.snapshot)) return "nothingToReset";
     // 답을 받지 못했으면 다음에도 같은 열쇠로 묻는다. 새 열쇠는 초기화권을 하나 더 쓸 수 있다.
     this.limitResetKey ??= crypto.randomUUID();
-    const { outcome } = await this.client.requestBounded<ConsumeAccountRateLimitResetCreditResponse>(method, { idempotencyKey: this.limitResetKey }, EXPERIMENTAL_TIMEOUT_MS);
+    let outcome: LimitResetOutcome;
+    try {
+      ({ outcome } = await this.client.requestBounded<ConsumeAccountRateLimitResetCreditResponse>(method, { idempotencyKey: this.limitResetKey }, EXPERIMENTAL_TIMEOUT_MS));
+    } catch (error) {
+      // 답만 잃었으면 한도는 풀려 있다.
+      if (!await this.readAccountLimits(true) || limitUsedUp(useAccountLimits.getState().snapshot)) throw error;
+      outcome = "reset";
+    }
     this.limitResetKey = null;
     await this.readAccountLimits(true);
     return outcome;
   }
 
   /** 로그인 상태를 읽는다 (plan 57). 토큰을 새로 받게 하지 않는다. 로그인하지 않은 동안 읽지 못한 사용 한도를 다시 읽는다. */
-  private async readCodexLogin(): Promise<void> {
+  private async readCodexLogin(/** 계정이 바뀌었을 수 있다. */ changed = false): Promise<void> {
     const before = useCodexLogin.getState().state;
     applyAccountRead(await this.client.request("account/read", { refreshToken: false }).catch(() => undefined));
-    if (before === "out" && useCodexLogin.getState().state === "in") void this.readAccountLimits();
+    if ((changed || before === "out") && useCodexLogin.getState().state === "in") void this.readAccountLimits();
   }
 
   private configChecks = 0;
@@ -2481,7 +2496,7 @@ export class DesktopSession {
       return;
     }
     if (!this.readOnly && applyLoginNotification(method, params)) {
-      void this.readCodexLogin();
+      void this.readCodexLogin(true);
       return;
     }
     if (!this.readOnly && method === "configWarning") {
