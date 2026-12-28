@@ -1379,6 +1379,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   "그림 보기" next to the line of the work shows all pictures of that work in one place, 24 at a time: files that the model looked
   at (each file once, with its content of now), pictures in tool results, and pages of the browser tool. Files that no longer
   exist are only counted, and a file that cannot be read stays as a link. In the large view, the arrow keys go through the pictures of the same turn or of the same opened list.
+  A command that still runs after its turn, such as a development server, shows above the message box: "실행 중인 명령 N개" opens the
+  list, and "멈추기" stops one (`thread/backgroundTerminals/list` and `terminate`, `desktop/src/renderer/conversation/RunningCommands.tsx`). Its step says "아직 실행 중". While one runs, Desktop reads the list
+  again every 10 seconds. The line does not show for remote and Claude conversations, and for a conversation that is open in another app.
   A tool call shows the title that the model wrote for its code (`cua_repl.js`, `node_repl.js`), or the name of its app and action, and else
   `server.tool`. An opened call has the code or "요청 인자 보기", the pictures, and the text of the result.
   A result that Codex packed into one JSON text is opened first. A call of the Codex browser shows the page at the end of the call

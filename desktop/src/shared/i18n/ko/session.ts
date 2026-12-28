@@ -88,6 +88,7 @@ export const session = {
   "session.noImageConnection": "그림을 읽을 접속이 없습니다.",
   "session.movedOrConnected": "다른 대화로 옮겼거나 연결했습니다.",
   "session.historyDrops": "기록을 읽을 때마다 접속이 끊겨서 멈췄습니다. 기록이 너무 큰 대화일 수 있습니다.",
+  "session.commandStillRuns": "명령이 아직 돌고 있습니다.",
   "session.gatewayClosed": "Gateway 접속이 끊겼습니다.",
   "session.goalReady": "ChatGPT 계정 확인 완료",
   "session.goalLogin": "ChatGPT 로그인 필요",

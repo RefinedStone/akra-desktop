@@ -1,0 +1,104 @@
+// 화면 시험: 턴이 끝난 뒤에도 도는 명령을 입력창 위에 알리고, 여기서 멈춘다. 그 명령의 단계도 "확인 못 함" 이 아니다.
+// 가짜 Gateway 가 모든 요청에 답하고, 진짜 모델을 부르지 않는다.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { _electron as electron } from "playwright-core";
+
+import * as fake from "../fake-gateway/fakeGateway.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const userData = await mkdtemp(join(tmpdir(), "akra-running-commands-"));
+const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
+const ask = { type: "userMessage", id: "ask", clientId: null, content: [{ type: "text", text: "서버를 켜세요", text_elements: [] }] };
+const server = (status) => ({ type: "commandExecution", id: "serve", command: "npm run dev", cwd: listed.cwd, processId: "4101", status, commandActions: [], aggregatedOutput: null, exitCode: null, durationMs: null });
+const answer = { type: "agentMessage", id: "answer", text: "서버를 켰습니다.", phase: "final_answer", memoryCitation: null };
+const live = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask, server("inProgress")] };
+const old = { id: "old", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [ask, answer] };
+const threads = { live: [live], old: [old], elsewhere: [old] };
+const listing = Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
+const terminal = (processId, itemId, command) => ({ itemId, processId, command, cwd: listed.cwd, osPid: null, cpuPercent: null, rssKb: null });
+const running = {
+  live: [terminal("4101", "serve", "npm run dev")],
+  old: [terminal("4102", "older", "python -m http.server 8000 --bind 127.0.0.1 --directory C:/work/example-app/build/output/storybook-static/with-a-long-name"), terminal("4103", "watch", "npm run watch")],
+};
+const stops = [];
+/** 멈추지 못하는 명령이다. */
+let stubborn = "4103";
+const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/turns/list") return { result: { data: threads[params.threadId], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/backgroundTerminals/list") return running[params.threadId] ? { result: { data: running[params.threadId], nextCursor: null } } : { error: { code: -32600, message: `thread not found: ${params.threadId}` } };
+    if (method === "thread/backgroundTerminals/terminate") {
+      stops.push(params);
+      if (params.processId === stubborn) return { result: { terminated: false } };
+      running[params.threadId] = running[params.threadId].filter(({ processId }) => processId !== params.processId);
+      return { result: { terminated: true } };
+    }
+    return undefined;
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let app;
+try {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  const open = (name) => page.getByTestId("thread-entry").filter({ hasText: name }).click({ timeout: 30_000 });
+  const line = page.getByTestId("running-commands");
+  const button = page.getByTestId("running-commands-open");
+  const list = page.getByTestId("running-commands-open-pop");
+
+  // 진행 중인 턴이 켠 명령은 그 턴의 단계에 보인다. 턴이 끝나도 돌면 줄이 생긴다.
+  await open("live");
+  await page.getByTestId("item-command").waitFor();
+  assert.equal(await line.count(), 0, "a running turn shows its command itself");
+  gateway.sendAppServerNotification("item/completed", { threadId: "live", turnId: "live", completedAtMs: 1, item: answer });
+  gateway.sendAppServerNotification("turn/completed", { threadId: "live", turn: { ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
+  await line.waitFor();
+  assert.match(await button.innerText(), /실행 중인 명령 1개\s*npm run dev/);
+  const step = page.getByTestId("item-command");
+  if (await step.count() === 0) await page.locator(".activity-summary").first().click();
+  await step.getByText("아직 실행 중", { exact: true }).waitFor();
+  assert.equal(await page.getByText("확인 못 함").count(), 0);
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "running-commands.png") });
+  await button.click();
+  await list.getByRole("button", { name: "멈추기" }).click();
+  await line.waitFor({ state: "detached" });
+  assert.deepEqual(stops, [{ threadId: "live", processId: "4101" }]);
+  console.log("PASS a command that outlives its turn is named and can be stopped");
+
+  // 다시 연 대화의 기록에는 이 명령이 없다. 줄은 서버가 아는 것으로 보인다.
+  await open("old");
+  await button.filter({ hasText: "실행 중인 명령 2개" }).waitFor();
+  await button.click();
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "running-commands-list.png") });
+  await list.getByRole("listitem").filter({ hasText: "npm run watch" }).getByRole("button").click();
+  const fits = await line.evaluate((element) => element.scrollWidth <= element.clientWidth && element.querySelector("button span").getBoundingClientRect().height < 24);
+  assert.ok(fits, "a long command keeps the line on one line in the message box");
+  await page.getByText("명령을 멈추지 못했습니다: 명령이 아직 돌고 있습니다.").waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 2, "a command that did not stop stays in the list");
+  // 그 사이에 스스로 끝난 명령이면 오류가 아니다.
+  running.old = running.old.filter(({ processId }) => processId !== stubborn);
+  await list.getByRole("listitem").filter({ hasText: "npm run watch" }).getByRole("button").click();
+  await list.getByRole("listitem").nth(1).waitFor({ state: "detached" });
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await page.keyboard.press("Escape");
+
+  // 다른 앱에 열린 스레드는 이 서버에 없다. 앞 스레드의 줄도 남지 않는다.
+  await open("elsewhere");
+  await line.waitFor({ state: "detached" });
+  console.log("PASS the list tells the truth about a command that did not stop");
+} finally {
+  await app?.close();
+  await gateway.close();
+  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
