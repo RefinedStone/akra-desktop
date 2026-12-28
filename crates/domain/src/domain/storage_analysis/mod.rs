@@ -50,7 +50,11 @@ pub struct StorageEvidence {
     pub code: String,
     pub detail: String,
     /// 옛 분석 결과와 글이 영어뿐인 근거에는 없다.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_text"
+    )]
     pub text: Option<StorageEvidenceText>,
     pub observed_at: String,
 }

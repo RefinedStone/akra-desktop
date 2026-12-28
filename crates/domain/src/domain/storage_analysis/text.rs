@@ -47,6 +47,14 @@ pub struct StorageEvidenceText {
     pub values: Vec<String>,
 }
 
+/// 분석 결과는 파일에 남는다. 이후 버전이 적은 모르는 code 는 버리고 `detail` 을 보인다. 그래야 결과 전체를 읽는다.
+pub(super) fn known_text<'de, D: serde::Deserializer<'de>>(
+    stored: D,
+) -> Result<Option<StorageEvidenceText>, D::Error> {
+    let stored = serde_json::Value::deserialize(stored)?;
+    Ok(serde_json::from_value(stored).ok())
+}
+
 impl StorageEvidence {
     /// 근거를 영어로 적고, 화면이 자기 말로 옮길 code 와 값을 더한다.
     pub fn coded(
@@ -87,6 +95,19 @@ mod tests {
             "Tracked paths with differences to check: 5. Missing: 1, size: 2, file type or execute permission: 0, modification or creation time: 3."
         ));
         assert_eq!(evidence.text.unwrap().values, ["5", "1", "2", "0", "3"]);
+    }
+
+    #[test]
+    fn evidence_with_a_code_of_a_newer_version_keeps_its_detail() {
+        let stored = r#"{"code":"branch","detail":"main","text":{"code":"from_a_newer_version","values":[]},"observed_at":""}"#;
+        let evidence: StorageEvidence = serde_json::from_str(stored).unwrap();
+        assert_eq!((evidence.detail.as_str(), evidence.text), ("main", None));
+
+        let slot =
+            StorageEvidence::coded("a", StorageEvidenceCode::RuntimeSlot, &[&"x"], "".into());
+        let read: StorageEvidence =
+            serde_json::from_value(serde_json::to_value(&slot).unwrap()).unwrap();
+        assert_eq!(read, slot);
     }
 
     #[test]
