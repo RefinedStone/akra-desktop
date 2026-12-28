@@ -1214,7 +1214,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     const state = read();
     if (!state?.transcript || state.transcript.olderTurnsCursor) { toast(t("conversation.copyAllUnread")); return; }
     const whole = turnsWithTerminal(state.transcript.turns, terminalOfOpenThread(state));
-    copyText(conversationMarkdown(openThreadTitle(state), whole), t("conversation.allCopied", { count: whole.length }));
+    // 너무 커서 요약만 읽은 대화는 다시 읽어도 끊긴다. 읽은 것을 복사하고, 빠진 것을 말한다.
+    copyText(conversationMarkdown(openThreadTitle(state), whole), t(state.transcript.summaryOnly ? "conversation.summaryCopied" : "conversation.allCopied", { count: whole.length }));
   };
 
   const readTopTurn = () => {

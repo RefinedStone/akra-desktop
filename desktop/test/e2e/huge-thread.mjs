@@ -63,6 +63,15 @@ try {
   assert.equal(await connected.count(), 1);
   console.log("PASS a thread that is too large opens as a summary");
 
+  // 요약에는 턴 중간에 보낸 글이 없다. 전체를 복사했다고 말하지 않는다. 사용자의 클립보드는 쓰지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+  await page.getByTestId("conversation").click({ button: "right", position: { x: 5, y: 100 } });
+  await page.getByTestId("conversation-menu-copy-all").click();
+  await page.locator(".toast").filter({ hasText: "턴 중간에 보낸 글은 빠졌습니다" }).waitFor();
+  assert.match(await page.evaluate(() => window.copied), /큰 대화 부탁[^]*큰 대화 답/);
+  assert.deepEqual(asked, ["notLoaded", "summary"], "copying does not drop the connection again");
+  console.log("PASS a summary is not called the whole conversation");
+
   // 다시 끊겨도 앞에서 읽은 요약은 화면에 남는다.
   // 압축하는 동안 끊겨서 결과를 모르면, 요약과 그 턴의 항목으로 확인하고 입력을 푼다.
   await openPop(page, "thread-compaction");

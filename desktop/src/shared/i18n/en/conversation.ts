@@ -199,6 +199,7 @@ export const conversation = {
   "conversation.copyAllReading": "Reading earlier turns to copy the whole conversation…",
   "conversation.copyAllUnread": "Not copied, because the conversation could not be read to its start",
   "conversation.allCopied": "Copied the questions and answers ({count} turns)",
+  "conversation.summaryCopied": "Copied only the first request and the answer of each turn ({count} turns). Messages sent during a turn are missing",
   "conversation.copiedQuestion": "Question",
   "conversation.copiedAnswer": "Answer",
   "conversation.copyCommand": "Copy the command",
