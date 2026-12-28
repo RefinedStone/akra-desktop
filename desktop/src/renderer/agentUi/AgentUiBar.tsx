@@ -97,7 +97,7 @@ export function AgentUiBar({ bridge, threadId, onOpenThread, onReconnect }: {
           ) : (
             <button type="button" onClick={() => requestOpen(pointed)}>{t("agentUi.pointed", { place: describeReference(pointed) })}</button>
           )}
-          <button type="button" className="icon-button" title={t("agentUi.closePointer")} onClick={() => useAgentUi.setState({ pointer: null })}>×</button>
+          <button type="button" className="icon-button" title={t("agentUi.closePointer")} aria-label={t("agentUi.closePointer")} onClick={() => useAgentUi.setState({ pointer: null })}>×</button>
         </span>
       )}
     </div>
