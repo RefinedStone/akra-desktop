@@ -39,8 +39,10 @@ type IssueExecutionReady = Extract<IssueExecutionDetailState, { status: "ready" 
 export function recoveryText({ recovery, terminal_class }: Pick<IssueExecutionReady, "recovery" | "terminal_class">): { summary: string; next: string } | null {
   if (!recovery) return null;
   const reasons = recovery.reason === "attempts_exhausted" && terminal_class ? [terminal_class, recovery.reason] : [recovery.reason];
+  // 받은 글에는 두 이유가 함께 있다. 하나라도 모르는 code 이면 받은 글만 보인다.
+  const joined = (texts: readonly string[], sent: string) => (texts.every(Boolean) ? texts.join(" ") : sent);
   return {
-    summary: reasons.map((reason) => kernelTextOf(`issueRecovery.${reason}`, recovery.summary)).join(" "),
-    next: reasons.map((reason) => kernelTextOf(`issueRecoveryNext.${reason}`, recovery.next_summary)).join(" "),
+    summary: joined(reasons.map((reason) => kernelTextOf(`issueRecovery.${reason}`, "")), recovery.summary),
+    next: joined(reasons.map((reason) => kernelTextOf(`issueRecoveryNext.${reason}`, "")), recovery.next_summary),
   };
 }
