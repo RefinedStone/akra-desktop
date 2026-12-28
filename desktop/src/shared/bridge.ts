@@ -47,6 +47,7 @@ export const IPC_CHANNELS = {
   openCodexThread: "akra:open-codex-thread",
   gitStatus: "akra:git-status",
   gitRoots: "akra:git-roots",
+  realFolders: "akra:real-folders",
   gitFileDiff: "akra:git-file-diff",
   gitChangedText: "akra:git-changed-text",
   gitPictures: "akra:git-pictures",
@@ -632,6 +633,8 @@ export interface AkraBridge {
   gitStatus(cwd: string, localOnly?: boolean): Promise<GitStatusResult>;
   /** 파일마다 그 파일이 있는 저장소(작업 트리)의 폴더이다. 저장소 밖이면 null 이다. */
   gitRoots(paths: readonly string[]): Promise<(string | null)[]>;
+  /** 링크를 따라간 실제 폴더를 받은 차례대로 준다. 알 수 없는 폴더는 받은 글 그대로이다. */
+  realFolders(folders: readonly string[]): Promise<string[]>;
   /** 바뀐 파일 하나의 diff 를 읽는다. 새 파일은 내용을 돌려준다. */
   gitFileDiff(cwd: string, path: string, untracked: boolean, source?: GitDiffSource | "review_untracked_origin", localOnly?: boolean): Promise<GitFileDiff>;
   /** 바뀐 줄에서 글자를 찾을 때 바뀐 글을 모두 읽는다. 둘레의 줄은 없다. */

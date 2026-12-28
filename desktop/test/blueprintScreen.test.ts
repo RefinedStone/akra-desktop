@@ -296,16 +296,16 @@ describe("unread threads", () => {
 });
 
 describe("a thread that another app runs", () => {
-  it("is running in every list, blocks its folder and its archive, and says where", () => {
+  it("is running in every list, blocks its folder and its archive, and says where", async () => {
     useDesktopStore.setState({ activeThreadIds: [], elsewhereThreadIds: [], unreadThreadIds: [], openThreadId: null, transcript: null,
       folders: [{ cwd: "/w", threads: [{ id: "a", title: "a", updatedAt: 1 } as never] }] });
     const store = useDesktopStore.getState();
-    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(false);
     store.setElsewhere("a", true);
     store.setElsewhere("b", false);
     const state = useDesktopStore.getState();
     expect(attentionThreads(state.folders, state, [])).toMatchObject([{ mark: "running", group: "working", reason: "다른 앱에서 작업 중" }]);
-    expect(turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
+    expect(await turnInWorktree("/w", [{ path: "/w" }])).toBe(true);
     expect(archiveBlocked("a", state)).toBe(true);
     store.setElsewhere("a", true);
     expect(useDesktopStore.getState().elsewhereThreadIds).toBe(state.elsewhereThreadIds);

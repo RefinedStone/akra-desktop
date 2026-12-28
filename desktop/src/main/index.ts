@@ -59,7 +59,7 @@ import { executePullRequest, executePush, fastForward, moveToNewBranch, fetchOri
 import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks";
 import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
-import { gitRoots } from "./gitRoots";
+import { gitRoots, realFolders } from "./gitRoots";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -799,6 +799,7 @@ registerGatewayWindowIpc<IpcMainEvent>(
 );
 
 ipcMain.handle(IPC_CHANNELS.gitRoots, (_event, paths: unknown) => gitRoots(paths));
+ipcMain.handle(IPC_CHANNELS.realFolders, (_event, folders: unknown) => realFolders(folders));
 ipcMain.handle(IPC_CHANNELS.gitStatus, (_event, cwd: unknown, localOnly: unknown) => readGitStatus(cwd, localOnly === true));
 ipcMain.handle(IPC_CHANNELS.gitDiffContext, (_event, cwd: unknown, request: unknown) => readGitDiffContext(cwd, request));
 ipcMain.handle(IPC_CHANNELS.gitCommitPictures, (_event, cwd: unknown, sha: unknown, before: unknown, after: unknown) => readCommitPictures(cwd, sha, before, after));
