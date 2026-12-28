@@ -99,7 +99,27 @@ fn snippet(text: &str, term: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::snippet;
+    use super::{last_said, snippet};
+
+    #[test]
+    fn the_last_words_are_found_and_broken_lines_are_left_out() {
+        let path = std::env::temp_dir().join(format!(
+            "akra-search-{}.jsonl",
+            super::super::super::new_uuid()
+        ));
+        let said = |text: &str| {
+            serde_json::json!({ "type": "user", "uuid": "u", "message": { "content": text } })
+                .to_string()
+        };
+        let mut lines =
+            format!("{}\r\n{}\n", said("a Border one"), said("a border two")).into_bytes();
+        lines.extend(b"{ \"text\": \"border \xff\" }\n{ \"text\": \"border");
+        std::fs::write(&path, lines).unwrap();
+        assert_eq!(last_said(&path, "border").unwrap(), "a border two");
+        assert_eq!(last_said(&path, "border one").unwrap(), "a Border one");
+        assert_eq!(last_said(&path, "nothing"), None);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn a_snippet_is_cut_between_letters() {
