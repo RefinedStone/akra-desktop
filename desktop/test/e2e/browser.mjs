@@ -230,10 +230,10 @@ try {
   await page.waitForFunction(() => innerWidth <= 800 && document.querySelector(".panel-body").currentCSSZoom === 2);
   // 줄이 모자라면 주소 칸이 다음 줄로 간다.
   const readableBar = await page.waitForFunction(() => {
-    const form = document.querySelector(".browser-go");
-    const boxes = [...form.children].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0);
-    const covered = boxes.some((a, at) => boxes.slice(at + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
-    return form.querySelector("input").clientWidth >= 80 && !covered;
+    const bar = document.querySelector(".browser-toolbar"), edge = bar.getBoundingClientRect().right;
+    const boxes = [...bar.querySelectorAll("button, input")].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0);
+    const covered = boxes.some((a, at) => a.right > edge + 1 || boxes.slice(at + 1).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+    return bar.querySelector("input").clientWidth >= 80 && !covered;
   }, undefined, { timeout: 10_000 }).then(() => true, () => false);
   check("the address is readable and nothing covers another in a narrow bar", readableBar);
   await shoot("browser-narrow.png");
