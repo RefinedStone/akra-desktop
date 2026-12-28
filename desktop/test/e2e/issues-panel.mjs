@@ -163,25 +163,25 @@ let failNextPolicyQuery = false;
 let policyBlocked = false;
 const POLICY_WORKSPACE = "/work";
 const policyFiles = [
-  { scope: "user", label: "사용자 정책", path: "/home/fixture/.akra/issue-automation.toml", status: "readable", open_target: "user" },
-  { scope: "project", label: "프로젝트 정책", path: "/work/.akra/issue-automation.toml", status: "readable", open_target: "project" },
+  { scope: "user", label: "Sent user file", path: "/home/fixture/.akra/issue-automation.toml", status: "readable", open_target: "user" },
+  { scope: "project", label: "Sent project file", path: "/work/.akra/issue-automation.toml", status: "readable", open_target: "project" },
 ];
 const policySettings = [
   {
-    key: "budget.max_parallel",
-    label: "동시 실행 상한",
+    key: "budget.max_running",
+    label: "Sent setting",
     value: "2",
-    origins: [{ scope: "user", label: "서버 사용자 출처" }, { scope: "project", label: "서버 프로젝트 출처" }],
+    origins: [{ scope: "user", label: "Sent origin" }, { scope: "project", label: "Sent origin" }],
     resolution: "minimum",
-    resolution_summary: "서버 해석: 사용자와 프로젝트가 정한 상한 중 작은 값입니다.",
+    resolution_summary: "Sent resolution",
   },
   {
-    key: "actors.trusted_actors",
-    label: "신뢰하는 사용자",
+    key: "select.trusted_actors",
+    label: "Sent setting",
     value: "없음",
-    origins: [{ scope: "project", label: "프로젝트에서 명시한 빈 목록" }],
+    origins: [{ scope: "project", label: "Sent origin" }],
     resolution: "intersection",
-    resolution_summary: "서버 해석: 명시적 빈 목록을 보존했습니다.",
+    resolution_summary: "Sent resolution",
   },
 ];
 const policyAnswer = () => policyBlocked ? {
@@ -190,10 +190,10 @@ const policyAnswer = () => policyBlocked ? {
   workspace: POLICY_WORKSPACE,
   blocked: {
     scope: "project",
-    field: "budget.max_parallel",
-    reason: "시험용 허용 범위를 벗어났습니다.",
-    summary: "서버 정책 오류: 프로젝트의 동시 실행 상한을 확인하세요.",
-    next_summary: "서버 복구 안내: 표시한 프로젝트 정책 파일을 수정하고 다시 조회하세요.",
+    field: "budget.max_running",
+    reason: "out_of_range",
+    summary: "Sent problem",
+    next_summary: "Sent next",
     file_scopes: ["project"],
   },
   files: structuredClone(policyFiles),
@@ -549,10 +549,10 @@ try {
   const settings = policy.getByTestId("issues-policy-setting");
   check("the policy view displays the server's effective values", await until(async () => (await settings.count()) === policySettings.length) && JSON.stringify(await policy.getByTestId("issues-policy-value").allInnerTexts()) === JSON.stringify(policySettings.map((setting) => setting.value)));
   const firstSetting = settings.first();
-  check("policy provenance and resolution are not inferred in the renderer", JSON.stringify(await firstSetting.locator("[data-scope]").allInnerTexts()) === JSON.stringify(policySettings[0].origins.map((origin) => origin.label)) && (await firstSetting.getByTestId("issues-policy-resolution").innerText()) === policySettings[0].resolution_summary);
-  check("an explicitly empty policy value retains its server provenance", (await settings.nth(1).getByTestId("issues-policy-value").innerText()) === "없음" && (await settings.nth(1).getByTestId("issues-policy-origins").innerText()).includes("프로젝트에서 명시한 빈 목록"));
+  check("policy provenance and resolution are not inferred in the renderer", JSON.stringify(await firstSetting.locator("[data-scope]").allInnerTexts()) === JSON.stringify(["사용자 정책", "저장소 정책"]) && (await firstSetting.locator("dt").innerText()) === "동시 실행 상한" && (await firstSetting.getByTestId("issues-policy-resolution").innerText()) === "내장·사용자 허용값과 저장소 제한값 중 작은 값을 사용합니다.");
+  check("an explicitly empty policy value retains its server provenance", (await settings.nth(1).getByTestId("issues-policy-value").innerText()) === "없음" && (await settings.nth(1).getByTestId("issues-policy-origins").innerText()).includes("저장소 정책"));
   check("policy file locations are exactly the returned paths", JSON.stringify(await policy.getByTestId("issues-policy-path").allInnerTexts()) === JSON.stringify(policyFiles.map((file) => file.path)));
-  const projectFile = policy.getByTestId("issues-policy-file").filter({ hasText: "프로젝트 정책" });
+  const projectFile = policy.getByTestId("issues-policy-file").filter({ hasText: "저장소 자동화 정책" });
   await app.evaluate(() => { globalThis.issuesFixture.rejectPolicyFile = true; });
   await projectFile.getByTestId("issues-policy-file-open").click();
   check("a rejected asynchronous file open shows its error", await until(async () => (await policy.getByTestId("issues-policy-open-error").count()) === 1 && (await policy.getByTestId("issues-policy-open-error").innerText()).includes("시험 정책 파일을 열지 못했습니다.")));
@@ -563,7 +563,7 @@ try {
 
   policyBlocked = true;
   await panel.getByTestId("issues-refresh").click();
-  check("a blocked policy shows the exact cause and next step", await until(async () => (await policy.getByTestId("issues-policy-blocked").count()) === 1) && (await policy.getByTestId("issues-policy-blocked-summary").innerText()) === policyAnswer().blocked.summary && (await policy.getByTestId("issues-policy-blocked-reason").innerText()) === policyAnswer().blocked.reason && (await policy.getByTestId("issues-policy-blocked-next").innerText()) === policyAnswer().blocked.next_summary);
+  check("a blocked policy shows the exact cause and next step", await until(async () => (await policy.getByTestId("issues-policy-blocked").count()) === 1) && (await policy.getByTestId("issues-policy-blocked-summary").innerText()) === "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다." && (await policy.getByTestId("issues-policy-blocked-reason").innerText()) === policyAnswer().blocked.reason && (await policy.getByTestId("issues-policy-blocked-next").innerText()) === "저장소 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요.");
   check("the blocked policy keeps the exact project file location", (await projectFile.getByTestId("issues-policy-path").innerText()) === policyFiles[1].path && (await projectFile.getAttribute("data-blocked")) === "true" && (await settings.count()) === 0);
   await captureVariant("policy-blocked");
   const onlyMine = policy.getByTestId("issues-policy-only-mine");

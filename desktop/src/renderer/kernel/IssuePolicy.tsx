@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { t } from "../../shared/i18n";
+import { kernelTextOf, t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { Icon } from "../design/icons";
 import { T } from "../design/T";
 import { ON_WINDOWS } from "../session/uiStore";
 import { onlyMineCommand } from "../terminal/shellPath";
+import { policyProblemText, policySettingText } from "./kernelText";
 import type { IssueAutomationPolicyAnswer } from "./protocol";
 
 export type IssuePolicyFileScope = "user" | "project";
@@ -49,24 +50,24 @@ export function IssuePolicy({ policy, loading, error, onOpenFile, children }: Is
       {current?.status === "policy_blocked" && (
         <section className="issues-policy-blocked" aria-label={t("kernel.policyCheck")} data-testid="issues-policy-blocked">
           <h3><Icon name="alert" size={16} />{t("kernel.policyCheck")}</h3>
-          <p data-testid="issues-policy-blocked-summary">{current.blocked.summary}</p>
+          <p data-testid="issues-policy-blocked-summary">{policyProblemText(current.blocked).summary}</p>
           <dl className="issues-facts">
             <div><dt>{t("kernel.setting")}</dt><dd><code>{current.blocked.field}</code></dd></div>
             <div><dt>{t("kernel.cause")}</dt><dd data-testid="issues-policy-blocked-reason">{current.blocked.reason}</dd></div>
           </dl>
-          <p className="issues-next-summary" data-testid="issues-policy-blocked-next">{current.blocked.next_summary}</p>
+          <p className="issues-next-summary" data-testid="issues-policy-blocked-next">{policyProblemText(current.blocked).next}</p>
         </section>
       )}
       {current?.status === "ready" && (
         <dl className="issues-policy-settings">
           {current.settings.map((setting) => (
             <div key={setting.key} className="issues-policy-setting" data-testid="issues-policy-setting" data-setting={setting.key} data-resolution={setting.resolution}>
-              <dt>{setting.label}</dt>
+              <dt>{policySettingText(setting)}</dt>
               <dd className="issues-policy-value" data-testid="issues-policy-value">{setting.value}</dd>
               <dd className="issues-policy-origins" data-testid="issues-policy-origins">
-                <span>{t("kernel.source")}</span>{setting.origins.map((origin, index) => <span className="issues-origin" data-scope={origin.scope} key={index}>{origin.label}</span>)}
+                <span>{t("kernel.source")}</span>{setting.origins.map((origin, index) => <span className="issues-origin" data-scope={origin.scope} key={index}>{kernelTextOf(`policyOrigin.${origin.scope}`, origin.label)}</span>)}
               </dd>
-              <dd className="issues-policy-resolution" data-testid="issues-policy-resolution">{setting.resolution_summary}</dd>
+              <dd className="issues-policy-resolution" data-testid="issues-policy-resolution">{kernelTextOf(`policyResolution.${setting.resolution}`, setting.resolution_summary)}</dd>
             </div>
           ))}
         </dl>
@@ -78,7 +79,7 @@ export function IssuePolicy({ policy, loading, error, onOpenFile, children }: Is
             {current.files.map((file) => (
               <li key={file.scope} className="issues-policy-file" data-testid="issues-policy-file" data-scope={file.scope} data-blocked={current.status === "policy_blocked" && current.blocked.file_scopes.includes(file.scope)}>
                 <div className="issues-policy-file-heading">
-                  <strong>{file.label}</strong><span className="muted">{FILE_STATUS[file.status]}</span>
+                  <strong>{kernelTextOf(`policyFile.${file.scope}`, file.label)}</strong><span className="muted">{FILE_STATUS[file.status]}</span>
                   {file.path && file.open_target && <button type="button" className="issues-file-open" disabled={opening !== null} onClick={() => void openFile(file.open_target!, file.path!)} data-testid="issues-policy-file-open"><Icon name="popOut" size={13} />{opening === file.open_target ? t("kernel.opening") : t("common.openFile")}</button>}
                 </div>
                 <code className="issues-policy-path" data-testid="issues-policy-path">{file.path ?? t("kernel.fileUnknown")}</code>

@@ -810,4 +810,5 @@ export const kernel = {
   "kernel.phaseSettled": "Check done",
   "kernel.recordAttempts": "{record} Runs: {execution} · Verifications: {verification}",
   "kernel.noSafeConversation": "A safe connection to the conversation could not be confirmed.",
+  "kernel.policyGateSetting": "{mode} · {risk} · {gate} gate",
 } satisfies Record<keyof typeof ko, Entry>;

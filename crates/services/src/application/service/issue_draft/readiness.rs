@@ -74,9 +74,11 @@ pub(super) fn inspect(
             preview_only: true,
             readiness: result.readiness,
             summary: match result.readiness {
-                IssueTriageReadiness::Ready => "준비 조건을 충족합니다.",
-                IssueTriageReadiness::NeedsInfo => "실행 계약을 보완해야 합니다.",
-                IssueTriageReadiness::Unknown => "현재 내용만으로 준비 상태를 확인할 수 없습니다.",
+                IssueTriageReadiness::Ready => "The conditions are satisfied.",
+                IssueTriageReadiness::NeedsInfo => "The execution contract is not complete.",
+                IssueTriageReadiness::Unknown => {
+                    "The current contents are not sufficient to check whether it is ready."
+                }
             },
             missing_sections: result.missing_sections,
             errors: result
@@ -86,31 +88,34 @@ pub(super) fn inspect(
                 .collect(),
             risk_class: result.risk_class,
             risk_summary: match result.risk_class {
-                IssueAutomationRiskClass::Low => "낮음",
-                IssueAutomationRiskClass::Normal => "보통",
-                IssueAutomationRiskClass::High => "높음",
+                IssueAutomationRiskClass::Low => "Low",
+                IssueAutomationRiskClass::Normal => "Normal",
+                IssueAutomationRiskClass::High => "High",
             },
             effective_mode: result.effective_mode,
             assumed_mode: result.assumed_mode,
             mode_summary: format!(
-                "관문 기준: {} · 관찰 보고의 가정 수준: {}",
+                "Gates use: {} · The observation report assumes: {}",
                 mode_summary(result.effective_mode),
                 mode_summary(result.assumed_mode),
             ),
             expected_gates: result
                 .expected_gates
                 .into_iter()
-                .map(|gate| IssueDraftExpectedGate {
-                    gate: gate.gate,
-                    action: gate.action,
-                    summary: gate_summary(gate.gate),
-                    action_summary: if gate.gate == IssueAutomationGate::Close
-                        && resolved.policy.close.when == IssueAutomationCloseWhen::Never
-                    {
-                        "닫기 꺼짐"
-                    } else {
-                        action_summary(gate.action)
-                    },
+                .map(|gate| {
+                    let off = gate.gate == IssueAutomationGate::Close
+                        && resolved.policy.close.when == IssueAutomationCloseWhen::Never;
+                    IssueDraftExpectedGate {
+                        gate: gate.gate,
+                        action: gate.action,
+                        off,
+                        summary: gate_summary(gate.gate),
+                        action_summary: if off {
+                            "Close is off"
+                        } else {
+                            action_summary(gate.action)
+                        },
+                    }
                 })
                 .collect(),
             reasons: result
@@ -141,36 +146,36 @@ pub(super) fn blocked(reason: IssueDraftReadinessBlocker) -> IssueDraftReadiness
     use IssueDraftReadinessBlocker::*;
     let (summary, next_summary) = match reason {
         AutomationPolicyUnavailable => (
-            "준비검사 서비스를 사용할 수 없습니다.",
-            "Gateway 연결을 확인한 뒤 미리보기를 다시 만드세요.",
+            "The readiness check is not available.",
+            "Check the Gateway connection, then make the preview again.",
         ),
         PolicyBlocked => (
-            "자동화 정책을 읽거나 해석하지 못해 준비 상태를 검사할 수 없습니다.",
-            "이슈 탭의 정책 보기에서 원인을 확인하세요. 게시 승인은 별도로 유지됩니다.",
+            "Readiness cannot be checked, because the automation policy could not be read or understood.",
+            "Find the cause in the policy view of the Issues tab. The approval to publish is separate and stays.",
         ),
         RequirementsUnavailable => (
-            "필수 섹션이나 템플릿의 요구 사항을 확인하지 못했습니다.",
-            "프로젝트의 이슈 정책과 템플릿을 확인하세요.",
+            "The required sections or the template requirements could not be checked.",
+            "Check the issue policy and the templates of the project.",
         ),
         DisclosureConfirmationRequired => (
-            "AI 전달 공개 정책에서 사용자 확인이 필요한 구간이 있습니다.",
-            "해당 내용을 제거하거나 AI 전달 공개 정책을 확인한 뒤 다시 검사하세요.",
+            "The policy for sharing with AI requires that the user confirms some parts.",
+            "Remove those parts, or check the policy for sharing with AI. Then check again.",
         ),
         InvalidSpan => (
-            "민감 구간의 범위가 현재 초안과 맞지 않습니다.",
-            "민감 구간을 다시 지정하세요.",
+            "The sensitive parts do not match the current draft.",
+            "Mark the sensitive parts again.",
         ),
         InvalidLabels => (
-            "예상 라벨의 형식이나 개수가 지원 범위를 벗어났습니다.",
-            "비어 있지 않은 라벨 이름을 100개 이내로 입력하세요.",
+            "The format or the number of the expected labels is not supported.",
+            "Enter 100 label names or fewer. Names must not be empty.",
         ),
         FrozenDraft => (
-            "기록된 게시본에는 현재 초안의 준비검사를 적용하지 않습니다.",
-            "새 초안에서 준비 조건을 확인하세요. 기록된 생성 결과는 계속 확인할 수 있습니다.",
+            "The readiness check of the current draft does not apply to a recorded publication.",
+            "Check the conditions in a new draft. You can still see the recorded result.",
         ),
         InvalidInput => (
-            "현재 입력으로 준비 상태를 검사할 수 없습니다.",
-            "초안과 정책의 값을 확인한 뒤 다시 검사하세요.",
+            "Readiness cannot be checked with the current input.",
+            "Check the values of the draft and of the policy, then check again.",
         ),
     };
     IssueDraftReadiness::CannotAssess {
@@ -183,54 +188,58 @@ pub(super) fn blocked(reason: IssueDraftReadinessBlocker) -> IssueDraftReadiness
 
 fn mode_summary(mode: IssueAutomationAutonomy) -> &'static str {
     match mode {
-        IssueAutomationAutonomy::Off => "꺼짐",
-        IssueAutomationAutonomy::Observe => "관찰",
-        IssueAutomationAutonomy::Propose => "제안",
-        IssueAutomationAutonomy::Gated => "반자동",
-        IssueAutomationAutonomy::Auto => "자동",
+        IssueAutomationAutonomy::Off => "Off",
+        IssueAutomationAutonomy::Observe => "Observe",
+        IssueAutomationAutonomy::Propose => "Propose",
+        IssueAutomationAutonomy::Gated => "Gated",
+        IssueAutomationAutonomy::Auto => "Auto",
     }
 }
 
 fn gate_summary(gate: IssueAutomationGate) -> &'static str {
     match gate {
-        IssueAutomationGate::Start => "시작",
-        IssueAutomationGate::Spec => "완료 기준",
-        IssueAutomationGate::Plan => "계획",
-        IssueAutomationGate::Delivery => "전달",
-        IssueAutomationGate::Merge => "통합",
-        IssueAutomationGate::Close => "이슈 닫기",
+        IssueAutomationGate::Start => "Start",
+        IssueAutomationGate::Spec => "Done criteria",
+        IssueAutomationGate::Plan => "Plan",
+        IssueAutomationGate::Delivery => "Delivery",
+        IssueAutomationGate::Merge => "Merge",
+        IssueAutomationGate::Close => "Close issue",
     }
 }
 
 fn action_summary(action: IssueAutomationGateAction) -> &'static str {
     match action {
-        IssueAutomationGateAction::Human => "사람 확인",
-        IssueAutomationGateAction::TimeoutDefault => "마감 뒤 권고값",
-        IssueAutomationGateAction::TimeoutArbiter => "마감 뒤 중재자",
-        IssueAutomationGateAction::Auto => "정책상 자동",
+        IssueAutomationGateAction::Human => "Confirmation by a person",
+        IssueAutomationGateAction::TimeoutDefault => "Recommended choice after the deadline",
+        IssueAutomationGateAction::TimeoutArbiter => "Arbiter after the deadline",
+        IssueAutomationGateAction::Auto => "Automatic by policy",
     }
 }
 
 fn reason_summary(reason: IssueTriageReasonCode) -> &'static str {
     // Presentation only: the shared evaluator owns every decision and gate.
     match reason.as_str() {
-        "title_missing" => "공유본의 제목이 비어 있습니다.",
-        "required_section_missing" => "필수 섹션이 없거나 비어 있습니다.",
-        "criteria_missing" => "완료 기준이 없습니다.",
-        "criteria_not_list" => "완료 기준을 글머리표, 번호 또는 체크 목록으로 작성하세요.",
-        "issue_too_large" => "초안이 준비검사 크기 한도를 넘었습니다.",
-        "unsupported_content" => "현재 지원하지 않는 내용이 있습니다.",
-        "masked_content" => "가린 부분 때문에 준비 상태를 충분히 확인할 수 없습니다.",
-        "metadata_incomplete" => "판정에 필요한 조건을 모두 확인하지 못했습니다.",
-        "high_risk" => "위험 등급이 높아 사람 확인이 필요합니다.",
-        "held_or_manual" => "예상 라벨이 보류 또는 수동 처리를 지정합니다.",
-        "protected_path" => "언급한 범위에 보호 경로가 포함되어 있습니다.",
-        "policy_human_required" => "정책의 추가 규칙이 사람 확인을 요구합니다.",
-        "budget_exhausted" => "예산 상한이 0이어서 자동 시작할 수 없습니다.",
-        "mode_off" => "현재 유효 자동화 수준이 꺼져 있습니다.",
-        "observation_only" => "현재 정책은 관찰만 수행합니다.",
-        "execution_grant_required" => "준비검사는 실행을 승인하지 않습니다.",
-        "close_disabled" => "이 검사로 이슈를 닫지 않습니다.",
-        _ => "게시 후 현재 이슈의 조건을 다시 확인해야 합니다.",
+        "title_missing" => "The title of the shared copy is empty.",
+        "required_section_missing" => "A required section is missing or empty.",
+        "criteria_missing" => "There are no done criteria.",
+        "criteria_not_list" => "Write the done criteria as a bulleted, numbered, or check list.",
+        "issue_too_large" => "The draft is larger than the limit of the readiness check.",
+        "unsupported_content" => "There is content that is not supported.",
+        "masked_content" => "Readiness cannot be fully checked, because some parts are masked.",
+        "metadata_incomplete" => {
+            "Not all conditions that are necessary for the assessment could be checked."
+        }
+        "high_risk" => "The risk is high, so a person must confirm.",
+        "held_or_manual" => "The expected labels set a hold or manual processing.",
+        "protected_path" => "The scope that the draft mentions includes a protected path.",
+        "policy_human_required" => {
+            "An additional rule of the policy requires that a person confirms."
+        }
+        "budget_exhausted" => "It cannot start automatically, because the budget limit is 0.",
+        "mode_off" => "The effective automation level is off.",
+        "observation_only" => "The current policy only observes.",
+        "execution_grant_required" => "The readiness check does not approve a run.",
+        "close_disabled" => "This check does not close the issue.",
+        _ => "The conditions of the issue must be checked again after it is published.",
     }
 }

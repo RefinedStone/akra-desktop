@@ -790,4 +790,5 @@ export const work = {
   "work.isSignedIn": "로그인되어 있습니다.",
   "work.accountCheckedLater": "Codex 와 같은 계정인지는 작업 폴더의 대화를 열면 확인합니다.",
   "work.connectionStateUnknown": "연결 상태를 확인할 수 없습니다. 다시 확인해 주세요.",
+  "work.readinessModes": "관문 기준: {effective} · 관찰 보고의 가정 수준: {assumed}",
 } as const;

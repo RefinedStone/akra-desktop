@@ -20,6 +20,7 @@ const MOVED = [
 /** 글을 code 와 영어로 바꾼 커널의 파일이다 (plan 60 L4). */
 const MOVED_RUST = [
   "crates/domain/src/domain/issue_automation/execution/detail.rs", "crates/domain/src/domain/issue_automation/timeline.rs",
+  "crates/services/src/application/service/issue_automation_policy/inspection.rs", "crates/services/src/application/service/issue_automation_policy/inspection/settings.rs", "crates/services/src/application/service/issue_draft/readiness.rs",
   "crates/services/src/application/service/issue_interactions.rs", "crates/services/src/application/service/issue_timeline.rs",
   "src/kernel_protocol/issue_automation/presentation.rs", "src/kernel_protocol/issue_automation/timeline.rs", "src/kernel_protocol/issue_automation/triage.rs", "src/kernel_protocol/issue_interaction.rs",
 ];

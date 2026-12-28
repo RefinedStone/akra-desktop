@@ -1,9 +1,14 @@
 // 커널이 보낸 code 로 화면의 글을 고른다 (plan 60 §4.3). 빠진 code 는 tsc 가 막는다 (`shared/i18n/ko/kernelText.ts`).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, expect, it } from "vitest";
 
-import { actionReasonText, autonomyReasonText, issueReasonText, recoveryText, timelineText, triageReasonText } from "../src/renderer/kernel/kernelText";
+import { actionReasonText, autonomyReasonText, issueReasonText, policyProblemText, policySettingText, recoveryText, timelineText, triageReasonText } from "../src/renderer/kernel/kernelText";
 import type { IssueListReason, IssueTriageReasonState } from "../src/renderer/kernel/protocol";
+import { expectedGateText, readinessReasonText } from "../src/renderer/work/issueDraft";
 import { setLanguage } from "../src/shared/i18n";
+import { kernelText } from "../src/shared/i18n/ko/kernelText";
 
 afterEach(() => setLanguage("ko"));
 
@@ -58,4 +63,41 @@ it("explains why an action is off", () => {
   const auto = { level: "auto", enabled: false, requires_confirmation: false, reason: "sent" } as const;
   expect(autonomyReasonText({ ...auto, reason_code: "jira_limit" })).not.toBe("sent");
   expect(autonomyReasonText({ ...auto, reason_code: "from_a_newer_gateway" as "jira_limit" })).toBe("sent");
+});
+
+/** 전송 형식에 목록이 없는 code 는 커널의 파일에서 읽어 표와 맞춘다. */
+const service = (path: string) => readFileSync(join(import.meta.dirname, "../../crates/services/src/application/service", path), "utf8");
+const codesOf = (prefix: string) => Object.keys(kernelText).filter((key) => key.startsWith(`${prefix}.`)).map((key) => key.slice(prefix.length + 1)).sort();
+const found = (text: string, pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map(([, code]) => code!))].sort();
+
+it("has a text for each policy setting and each reason that the kernel names", () => {
+  const settings = found(service("issue_automation_policy/inspection/settings.rs"), /settings\.add\(\s*"([^"]+)"/g);
+  expect(settings).toContain("budget.max_running");
+  expect(codesOf("policySetting")).toEqual(settings);
+  const problems = service("issue_automation_policy/inspection.rs").split("let summary = match error.reason")[1]!.split("};")[0]!;
+  expect(codesOf("policyProblem")).toEqual([...found(problems, /"(\w+)" =>/g), "other"].sort());
+  const reasons = service("issue_draft/readiness.rs").split("fn reason_summary")[1]!;
+  expect(codesOf("readinessReason")).toEqual([...found(reasons, /"(\w+)" =>/g), "other"].sort());
+});
+
+it("names a gate setting from its level, risk and gate", () => {
+  const gate = { key: "gates.gated.high.spec", label: "sent" };
+  expect(policySettingText(gate)).toBe("반자동 · 높음 · 명세 관문");
+  setLanguage("en");
+  expect([gate, { ...gate, key: "gates.gated.high.from_a_newer_gateway" }, { ...gate, key: "from.a_newer_gateway" }].map(policySettingText)).toEqual(["Gated · High · Specification gate", "sent", "sent"]);
+});
+
+it("tells a policy file that cannot be read from a wrong value", () => {
+  const problem = { scope: "user", field: "policy", reason: "source_unavailable", summary: "sent", next_summary: "sent next", file_scopes: ["user"] } as const;
+  const text = (change: object) => policyProblemText({ ...problem, file_scopes: ["user"], ...change });
+  expect(text({}).next).toBe("사용자 자동화 정책의 위치와 파일 접근 조건을 확인한 뒤 다시 불러오세요.");
+  expect(text({ reason: "out_of_range" })).toEqual({ summary: "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다.", next: "사용자 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요." });
+});
+
+it("says that the close gate is off, also when only an older Gateway knows it", () => {
+  const close = { gate: "close", action: "human", summary: "sent", actionSummary: "sent off" } as const;
+  expect(expectedGateText({ ...close, off: true })).toEqual({ gate: "이슈 닫기", action: "닫기 꺼짐" });
+  expect(expectedGateText({ ...close, off: false }).action).toBe("사람 확인");
+  expect(expectedGateText(close).action).toBe("sent off");
+  expect(readinessReasonText({ code: "issue_closed", summary: "sent" })).toBe("게시 후 현재 이슈의 조건을 다시 확인해야 합니다.");
 });
