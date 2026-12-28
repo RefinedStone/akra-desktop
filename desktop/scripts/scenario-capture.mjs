@@ -118,6 +118,8 @@ const SLOT_REGIONS = {
   "question-nav": '[data-slot="question-nav"]',
   // Akra 패널의 내용이다 (plan 61).
   "kernel-panel": '[data-slot="kernel-panel"]',
+  // 그래프 패널의 내용이다 (plan 62).
+  "git-graph": '[data-slot="git-graph"]',
 };
 
 /**
