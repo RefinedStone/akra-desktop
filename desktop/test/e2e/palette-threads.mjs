@@ -80,9 +80,36 @@ try {
   await input.fill("작업 9ㅂ");
   assert.equal((await lines())[0], "작업 9번", "a thread stays while its name is typed");
   await input.fill("다크 모ㄷ");
-  assert.equal((await lines()).length, 1, "a command stays while its other name is typed");
+  assert.equal((await lines())[0], "밝은 화면 / 어두운 화면", "a command stays while its other name is typed");
   console.log("PASS a search finds commands, and threads by name and folder");
+
+  // 설정과, 단추나 단축키로만 하던 일도 찾는다. 처음 목록에는 없다.
+  await input.fill("");
+  assert.equal((await lines()).some((line) => line === "단축키" || line === "알림 소리"), false, "the first list stays short");
+  await input.fill("폰트");
+  assert.deepEqual(await lines(), ["UI 글자 크기", "대화 글자 크기", "코드와 diff 글자 크기", "터미널 글자 크기"]);
+  await input.press("Enter");
+  await page.getByTestId("settings-row-font-ui").waitFor();
   await page.keyboard.press("Escape");
+  await page.getByTestId("settings").waitFor({ state: "detached" });
+  await page.keyboard.press("Control+b");
+  await page.getByTestId("settings-open").waitFor({ state: "hidden" });
+  await openPalette();
+  await input.fill("진단");
+  await input.press("Enter");
+  await page.getByRole("dialog", { name: "연결 진단" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  await openPalette();
+  await input.fill("단축키");
+  await input.press("Enter");
+  await page.getByRole("dialog", { name: "단축키" }).waitFor();
+  await page.keyboard.press("Escape");
+  await openPalette();
+  await input.fill("사이드바");
+  await input.press("Enter");
+  await page.getByTestId("settings-open").waitFor();
+  console.log("PASS a search finds settings, the shortcuts, and the diagnostics while the sidebar is closed");
 
   // 스레드가 6개보다 적으면 목록이 길어지거나 짧아질 수 있다. 그래도 고른 줄은 그대로이다.
   const entry = (name) => page.getByTestId("thread-entry").filter({ hasText: name });

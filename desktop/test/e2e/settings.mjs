@@ -265,6 +265,8 @@ try {
   check("search keeps only the matching setting", (await page.locator('[data-testid^="settings-row-"]').count()) === 1 && (await page.getByTestId("settings-row-font-terminal").count()) === 1);
   await page.getByTestId("settings-search").fill("터미널 글ㅈ");
   check("search keeps the setting while a Korean word is typed", (await page.getByTestId("settings-row-font-terminal").count()) === 1);
+  await page.getByTestId("settings-search").fill("폰트");
+  check("search finds a setting by another word for it", (await page.locator('[data-testid^="settings-row-"]').count()) === 4);
   await page.getByTestId("settings-search").fill("akra-no-such-setting");
   check("search reports no match", (await page.locator('[data-testid^="settings-row-"]').count()) === 0);
   await page.keyboard.press("Escape");

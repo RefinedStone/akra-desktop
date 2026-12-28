@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER } from "../../shared/commands";
+import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER, PALETTE_SEARCHED } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
@@ -23,6 +23,7 @@ import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resu
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { inOrder, placeName, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
 import { scrollConversationByKey } from "./pageKeys";
+import { findableSettings } from "./SettingsDialog";
 
 interface PaletteEntry {
   id: string;
@@ -106,12 +107,14 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     "new-features": () => useUiStore.setState({ overlay: "new-features" }),
     theme: toggleTheme,
     settings: () => openSettings(),
+    shortcuts: () => useUiStore.setState({ overlay: "shortcuts" }),
+    diagnostics: () => useUiStore.setState({ overlay: "diagnostics" }),
   };
 }
 
-function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
+function paletteCommands(ids: readonly CommandId[], onOpenThread: (id: string) => void): PaletteEntry[] {
   const handlers = commandHandlers(undefined, onOpenThread);
-  return PALETTE_ORDER.map((id) => {
+  return ids.map((id) => {
     const spec = command(id);
     return {
       id,
@@ -230,10 +233,14 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
     const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: t("views.toggleDots"), hint: "", run: () => void toggleDotsCloud() }];
     const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id))
       .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: t("views.panelNamed", { name: label }), hint: "", run: () => togglePanel(id) }));
-    const commands = [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots];
+    const commands = [...paletteCommands(PALETTE_ORDER, onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
-    return typedFilter([...commands, ...threads], query, (entry) => entry.label.toLowerCase().includes(needle) || !!entry.matches?.(needle),
+    // 맨 뒤에 둔다. 지금까지 첫 줄이던 명령이나 스레드를 밀어내면 Enter 가 다른 일을 한다.
+    const settings = findableSettings().map<PaletteEntry>(({ id, group, label, words = "" }) => ({
+      id: `setting-${id}`, icon: "sliders", label, hint: t("common.settings"), words, matches: (text) => words.toLowerCase().includes(text), run: () => openSettings(group),
+    }));
+    return typedFilter([...commands, ...threads, ...paletteCommands(PALETTE_SEARCHED, onOpenThread), ...settings], query, (entry) => entry.label.toLowerCase().includes(needle) || !!entry.matches?.(needle),
       ({ label, hint, words }) => [label, hint, words].join("\n")).slice(0, PALETTE_LIMIT);
   }, [threads, first, query, onOpenThread, startChat, panels, claude]);
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */

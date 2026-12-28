@@ -18,7 +18,6 @@ import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
 import { LimitResetButton } from "../views/LimitResetButton";
 import { DotAvatar } from "../views/DotChat";
-import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
 import { ArchivedThreads } from "./ArchivedThreads";
 import { ClaudeOffer } from "./ClaudeOffer";
@@ -719,7 +718,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   }, [moving]);
   const { chosen, choose, clear, drop, listProps } = useThreadChoice();
   const [grouping, setGrouping] = useState(storedGrouping);
-  const diagnosticOpen = useUiStore(state => state.overlay === "diagnostics");
   const listed = useDesktopStore((state) => state.folders);
   // 원격 구역은 사용자가 켰고 Gateway 에 원격 호스트가 있을 때만 보인다.
   const remoteAgents = useUiStore((state) => state.remoteAgents);
@@ -890,7 +888,6 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <Icon name={theme === "dark" ? "sun" : "moon"} />
         </button>
       </footer>
-      {diagnosticOpen && <DiagnosticsDialog />}
     </nav>
   );
 }

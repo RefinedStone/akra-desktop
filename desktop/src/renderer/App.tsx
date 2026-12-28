@@ -94,6 +94,7 @@ import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
+import { DiagnosticsDialog } from "./views/DiagnosticsDialog";
 import { announceNewFeatures, NewFeaturesDialog } from "./views/NewFeaturesDialog";
 import { LimitResetContext } from "./views/LimitResetButton";
 import { SettingsDialog } from "./views/SettingsDialog";
@@ -1985,6 +1986,7 @@ export function App() {
       {overlay === "palette" && <CommandPalette clientVersion={CLIENT_VERSION} startChat={startChat} onOpenThread={resumeThread} claude={claudeSearch}
         panels={availablePanels({ goal: goalVisible, delegation: delegationEnabled, dotJobs: dotJobsShown, extensions: enabledExtensions })} />}
       {overlay === "shortcuts" && <ShortcutsDialog />}
+      {overlay === "diagnostics" && <DiagnosticsDialog />}
       {overlay === "new-features" && <NewFeaturesDialog />}
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
         label: setup === "goal" ? t("common.startGoal") : t("common.chatWithChatgpt"),
