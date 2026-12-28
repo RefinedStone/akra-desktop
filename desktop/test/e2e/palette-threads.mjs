@@ -92,6 +92,12 @@ try {
   await page.getByTestId("settings-row-font-ui").waitFor();
   await page.keyboard.press("Escape");
   await page.getByTestId("settings").waitFor({ state: "detached" });
+  await openPalette();
+  await input.fill("재시작");
+  await input.press("Enter");
+  await page.locator('[data-testid="settings-nav-connect"][aria-current=true]').waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("settings").waitFor({ state: "detached" });
   await page.keyboard.press("Control+b");
   await page.getByTestId("settings-open").waitFor({ state: "hidden" });
   await openPalette();

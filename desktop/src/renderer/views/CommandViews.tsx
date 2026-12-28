@@ -236,7 +236,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
     const commands = [...paletteCommands(PALETTE_ORDER, onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
-    // 맨 뒤에 둔다. 지금까지 첫 줄이던 명령이나 스레드를 밀어내면 Enter 가 다른 일을 한다.
+    // 이름으로 찾은 명령과 스레드 뒤, 대화 내용에서 찾은 줄의 앞이다. 앞에 두면 익숙한 낱말의 Enter 가 다른 일을 한다.
     const settings = findableSettings().map<PaletteEntry>(({ id, group, label, words = "" }) => ({
       id: `setting-${id}`, icon: "sliders", label, hint: t("common.settings"), words, matches: (text) => words.toLowerCase().includes(text), run: () => openSettings(group),
     }));
