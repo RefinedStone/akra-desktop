@@ -210,7 +210,12 @@ try {
   await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24 } }));
   await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === "24px");
   const alone = rest.locator(".thread-folder:only-child").filter({ hasText: "프로젝트 없음" }).first();
-  assert.deepEqual(await alone.evaluate((element) => [element.scrollWidth <= element.clientWidth, element.parentElement.clientWidth * 0.7 < element.clientWidth]), [true, true], "the folder name is not cut beside empty space");
+  // 글꼴마다 이름의 폭이 다르다. 긴 이름으로 바꾸어 줄의 끝까지 쓰는지 본다.
+  assert.deepEqual(await alone.evaluate((element) => {
+    const whole = element.scrollWidth <= element.clientWidth;
+    element.firstChild.data = "긴 이름 ".repeat(20);
+    return [whole, element.parentElement.clientWidth * 0.7 < element.clientWidth];
+  }), [true, true], "the folder name is not cut beside empty space");
   await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13 } }));
   console.log("PASS the state list shows more rows, with whole folder names");
   await page.reload();
