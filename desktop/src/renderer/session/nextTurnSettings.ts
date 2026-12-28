@@ -377,21 +377,22 @@ export class NextTurnSettingsController {
         ...(state.policyDraft.sandbox !== null ? { sandboxPolicy: SANDBOX_PARAMS[state.policyDraft.sandbox] } : {}) } };
   }
 
-  /** 서버가 방식을 바꿨다. 이어서 턴을 시작하지 못해도 바뀐 채로 남는다. */
-  modeApplied(prepared: PreparedTurnSettings): void {
-    if (prepared.epoch !== this.epoch || !prepared.collaborationMode) return;
+  /** 서버가 방식을 바꿨다. 이어서 턴을 시작하지 못해도 바뀐 채로 남는다. 바꾸기 전에 시작한 조회의 늦은 응답은 버린다. */
+  modeApplied(prepared: PreparedTurnSettings): PreparedTurnSettings {
+    if (prepared.epoch !== this.epoch || !prepared.collaborationMode) return prepared;
     const state = this.snapshot(prepared.threadId);
     // 기다리는 동안 전의 방식을 다시 골랐으면 초안이 비어 있다. 이제 지금 값이 아니므로 다음 턴의 선택으로 적는다.
     const mode = state.draftRevision === prepared.draftRevision ? null : state.policyDraft.mode ?? state.currentPolicy.mode;
     this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: prepared.collaborationMode.mode },
-      policyDraft: { ...state.policyDraft, mode } });
+      currentRevision: state.currentRevision + 1, policyDraft: { ...state.policyDraft, mode } });
+    return { ...prepared, currentRevision: prepared.currentRevision + 1 };
   }
 
   /** 서버가 방식을 바꿨는지 모른다. 지금 방식을 미확인으로 두면 다음 전송이 고른 방식을 다시 보낸다. */
   modeUnanswered(prepared: PreparedTurnSettings): void {
     if (prepared.epoch !== this.epoch) return;
     const state = this.snapshot(prepared.threadId);
-    this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: null } });
+    this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: null }, currentRevision: state.currentRevision + 1 });
   }
 
   accepted(prepared: PreparedTurnSettings): void {

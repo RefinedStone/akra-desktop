@@ -337,8 +337,13 @@ describe("next turn model settings", () => {
     const sent = settings.prepare("t");
     expect(sent.collaborationMode).toEqual({ mode: "plan", settings: { model: "model-a", reasoning_effort: "low", developer_instructions: null } });
     expect(sent.params).toEqual({});
-    settings.modeApplied(sent);
+    const applied = settings.modeApplied(sent);
+    // 바꾸기 전에 시작한 조회의 늦은 응답은 옛 방식을 담는다.
+    settings.observeSnapshot("t", "model-a", "low", sent.currentRevision, { collaborationMode: { mode: "default" } });
     expect(settings.snapshot("t").currentPolicy.mode).toBe("plan");
+    // 전송 뒤에 온 알림만 받아들인 설정을 이긴다.
+    settings.accepted({ ...applied, params: { effort: "high" } });
+    expect(settings.snapshot("t").current).toEqual({ model: "model-a", effort: "high" });
     // 다시 보내도 바꿀 것이 없다. 다른 설정을 바꿔 보내도 계획 모드는 남는다.
     settings.setPolicy("t", "approvalPolicy", "untrusted");
     settings.confirmWiderPolicy("t");

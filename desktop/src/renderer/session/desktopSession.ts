@@ -857,7 +857,7 @@ export class DesktopSession {
   }>): Promise<TurnStartResponse> {
     this.invalidatePrediction();
     const generation = this.conversationGeneration;
-    const settings = this.nextTurnSettings.prepare(threadId);
+    let settings = this.nextTurnSettings.prepare(threadId);
     this.pendingTurnStarts.add(threadId);
     try {
       // 방식을 바꾸지 못하면 턴도 시작하지 않는다. 계획만 부탁한 글로 파일을 고치지 않는다. 보내지 않은 것이 분명하므로 예약도 그대로 남는다.
@@ -867,7 +867,7 @@ export class DesktopSession {
           if (!(error instanceof JsonRpcError)) this.nextTurnSettings.modeUnanswered(settings);
           throw new JsonRpcError(-32600, t("session.modeNotChanged", { reason: error instanceof Error ? error.message : String(error) }));
         });
-        this.nextTurnSettings.modeApplied(settings);
+        settings = this.nextTurnSettings.modeApplied(settings);
       }
       const input = userInput(text, options?.images ?? []);
       const response = await this.client.request<TurnStartResponse>("turn/start", {
