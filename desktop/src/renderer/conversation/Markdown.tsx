@@ -71,7 +71,8 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
     );
   }
   if (internal) return <>{children}</>;
-  if (href && WRITTEN_NUMBER.test(href)) return <AnswerNumber number={href}>{label}</AnswerNumber>;
+  // `[12절](#12)` 은 문서 안의 자리이다. 글이 번호 그대로일 때만 이슈이다.
+  if (href && children === href && WRITTEN_NUMBER.test(href)) return <AnswerNumber number={href}>{label}</AnswerNumber>;
   if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
   const file = answerFile(href);
   if (!file) return <>{children}</>;

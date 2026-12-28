@@ -75,14 +75,14 @@ export const openablePath = (folder: string, target: string): string => NETWORK_
 
 /** 저장소에 있는 커밋의 전체 ID 이다. 없거나 둘 이상이면 null 이다. 원격에 묻지 않는다. */
 async function findCommits(folder: unknown, ids: string[]): Promise<(string | null)[]> {
-  const read = await requireDirectory(folder).then((cwd) => runGit(cwd, ["cat-file", "--batch-check"], 1 << 16, { ...LOCAL_GIT_READ, stdin: ids.map((id) => `${id}^{commit}\n`).join("") }), () => null);
-  const lines = read?.code === 0 ? read.stdout.split("\n") : [];
+  const read = await runGit(await requireDirectory(folder), ["cat-file", "--batch-check"], 1 << 16, { ...LOCAL_GIT_READ, stdin: ids.map((id) => `${id}^{commit}\n`).join("") });
+  const lines = read.code === 0 ? read.stdout.split("\n") : [];
   return ids.map((_, index) => /^([0-9a-f]{40,64}) commit /.exec(lines[index] ?? "")?.[1] ?? null);
 }
 
 /** `#123` 의 GitHub 주소이다. PR 의 번호이면 GitHub 가 PR 로 옮겨 준다. 그 번호가 있는지는 묻지 않는다. */
 async function findIssues(folder: unknown, numbers: string[]): Promise<(string | null)[]> {
-  const repository = await readGitHubRepository(folder).catch(() => null);
+  const repository = await readGitHubRepository(folder);
   return numbers.map((number) => repository && `https://github.com/${repository}/issues/${number.slice(1)}`);
 }
 
@@ -93,7 +93,8 @@ export async function findAnswerFiles(folder: unknown, names: unknown): Promise<
   const found = new Map<string, string | null>();
   await Promise.all([findCommits, findIssues, findFiles].map(async (find) => {
     const own = (names as string[]).filter((name) => finderOf(name) === find);
-    if (own.length > 0) (await find(folder, own)).forEach((each, index) => found.set(own[index]!, each));
+    // Git 이 없어도 다른 종류의 이름은 찾는다.
+    if (own.length > 0) (await find(folder, own).catch(() => [])).forEach((each, index) => found.set(own[index]!, each));
   }));
   return (names as string[]).map((name) => found.get(name) ?? null);
 }

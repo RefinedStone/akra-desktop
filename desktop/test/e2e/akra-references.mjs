@@ -30,7 +30,7 @@ const answer = [
   `[다른 대화](akra:thread/${threadB})`,
   "[없는 패널](akra:panel/no-such-panel)",
   "[틀린 경로](akra:review?path=../outside)",
-  "고친 커밋은 `HEAD_SHORT` 이고 `0000000` 은 여기에 없습니다. PR #4420 과 #1, 색 #123456, [#55](https://example.com/55) 입니다. [메모](notes.md)",
+  "고친 커밋은 `HEAD_SHORT` 이고 `0000000` 은 여기에 없습니다. PR #4420 과 #1, 색 #123456 #000, [#55](https://example.com/55), [12절](#12), other/app#99, `#66` 입니다. [메모](notes.md)",
 ].join(" ");
 const task = (rank, id, title) => ({ rank, task_id: id, direction_title: "Desktop", title, status: "ready", priority: 10 });
 const kernel = {
