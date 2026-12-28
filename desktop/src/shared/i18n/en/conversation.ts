@@ -234,6 +234,7 @@ export const conversation = {
   "conversation.leftoverNoText": "Message without text",
   "conversation.leftoverClear": "Delete queued messages ({count})",
   "conversation.leftoverCleared": "Queued messages deleted ({count}). Press ↑ in the empty message box to get the text back.",
+  "conversation.leftoverClearedOnly": "Queued messages deleted ({count}). The text could not be saved on this computer, so it cannot be recalled.",
   "conversation.leftoverPause": "Pause the goal",
   "conversation.leftoverStart": "Start the work",
   "conversation.codexGoal": "Codex goal · {state}",

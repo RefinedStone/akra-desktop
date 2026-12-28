@@ -98,6 +98,16 @@ try {
   assert.equal(goals.working.objective, "모든 시험이 통과할 때까지 고치기. 시험을 지우거나 건너뛰지 않기.");
   console.log("PASS a deleted goal comes back paused");
 
+  // 지운 뒤에 모델이나 다른 창이 새 목표를 만들었으면 덮지 않는다.
+  await button.click();
+  await pop.getByRole("button", { name: "목표 지우기" }).click();
+  await line.waitFor({ state: "detached" });
+  goals.working = goal("working", "active", "새 목표");
+  await page.getByRole("button", { name: "되돌리기" }).last().click();
+  await page.getByText("그사이에 새 목표가 생겨서").waitFor();
+  assert.deepEqual([calls.at(-1), goals.working.objective], ["goal clear", "새 목표"]);
+  console.log("PASS undo does not replace a newer goal");
+
   await open("plain");
   assert.equal(await line.count(), 0, "a goal belongs to its conversation");
 

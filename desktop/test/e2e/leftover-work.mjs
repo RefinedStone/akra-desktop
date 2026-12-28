@@ -103,8 +103,8 @@ try {
   // 지운 말의 글은 보낸 글처럼 다시 부른다. 방금 보낸 글이 먼저 나온다.
   await page.getByText("예약한 말 2개를 지웠습니다.").waitFor();
   await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
-  for (let press = 0; press < 3; press += 1) await box.press("ArrowUp");
-  assert.equal(await box.inputValue(), "이제 운영 서버에 배포하세요");
+  for (let press = 0; press < 2; press += 1) await box.press("ArrowUp");
+  assert.equal(await box.inputValue(), "이제 운영 서버에 배포하세요\n\n그리고 태그를 만드세요");
   await box.fill("");
   console.log("PASS the text of deleted messages can be recalled");
 

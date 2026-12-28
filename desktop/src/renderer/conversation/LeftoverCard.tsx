@@ -22,10 +22,10 @@ export function LeftoverCard({ actions }: { actions: LeftoverActions }) {
     void work.catch((error: unknown) => toast(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false));
   };
   const clear = async () => {
-    // Codex 의 예약에 되돌려 넣으면 그 사이에 연결된 대화가 바로 시작한다. 그래서 글만 다시 부를 수 있게 한다.
-    for (const { text } of queued) rememberPrompt(text);
+    // Codex 의 예약에 되돌려 넣으면 그 사이에 연결된 대화가 바로 시작한다. 그래서 글만 다시 부를 수 있게 한다. 기록은 50개까지이므로 하나로 남긴다.
+    const kept = rememberPrompt(queued.map(({ text }) => text).join("\n\n"));
     await actions.clearQueued(queued.map(({ id }) => id));
-    toast(t("conversation.leftoverCleared", { count: queued.length }));
+    toast(t(kept ? "conversation.leftoverCleared" : "conversation.leftoverClearedOnly", { count: queued.length }));
   };
   return (
     <section className="queued-inputs" aria-label={t("conversation.leftover")} data-testid="leftover-card">
