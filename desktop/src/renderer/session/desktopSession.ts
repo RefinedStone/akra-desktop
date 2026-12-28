@@ -24,6 +24,7 @@ import type { ThreadForkParams } from "../../shared/protocol/generated/v2/Thread
 import type { ThreadForkResponse } from "../../shared/protocol/generated/v2/ThreadForkResponse";
 import type { ThreadLoadedListResponse } from "../../shared/protocol/generated/v2/ThreadLoadedListResponse";
 import type { ThreadListResponse } from "../../shared/protocol/generated/v2/ThreadListResponse";
+import type { ThreadGoal } from "../../shared/protocol/generated/v2/ThreadGoal";
 import type { ThreadGoalGetResponse } from "../../shared/protocol/generated/v2/ThreadGoalGetResponse";
 import type { ThreadGoalSetResponse } from "../../shared/protocol/generated/v2/ThreadGoalSetResponse";
 import type { ThreadReadResponse } from "../../shared/protocol/generated/v2/ThreadReadResponse";
@@ -895,22 +896,28 @@ export class DesktopSession {
       return;
     }
     await this.client.request("turn/interrupt", { threadId, turnId: turn.id });
-    // Codex 는 턴만 멈춘다. 켜진 목표는 다음 턴이 끝나면 스스로 이어 가므로, 공식 TUI 처럼 목표도 멈춘다.
-    const goal = useCodexGoal.getState();
-    if (goal.threadId === threadId && goal.goal?.status === "active") await this.changeCodexGoal(threadId, "paused");
+    // Codex 는 턴만 멈춘다. 켜진 목표는 다음 턴이 끝나면 스스로 이어 가므로, 공식 TUI 처럼 목표도 멈춘다. 그사이 다른 대화로 옮겼을 수
+    // 있으므로 화면의 목표가 아니라 서버에 묻는다.
+    if (!this.readOnly && (await this.askCodexGoal(threadId))?.status === "active") await this.changeCodexGoal(threadId, "paused");
   }
 
   /** 옛 Codex 는 이 요청을 모른다. 읽지 못하면 보일 목표가 없다. */
+  private async askCodexGoal(threadId: string): Promise<ThreadGoal | null> {
+    return (await this.client.requestBounded<ThreadGoalGetResponse>("thread/goal/get", { threadId }, EXPERIMENTAL_TIMEOUT_MS).catch(() => null))?.goal ?? null;
+  }
+
   private async readCodexGoal(threadId: string): Promise<void> {
     const before = useCodexGoal.getState();
-    const response = await this.client.requestBounded<ThreadGoalGetResponse>("thread/goal/get", { threadId }, EXPERIMENTAL_TIMEOUT_MS).catch(() => null);
+    const goal = await this.askCodexGoal(threadId);
     // 기다리는 동안 온 알림이 더 새것이다.
-    if (this.store.getOpenThreadId() === threadId && useCodexGoal.getState() === before) showCodexGoal(threadId, response?.goal ?? null);
+    if (this.store.getOpenThreadId() === threadId && useCodexGoal.getState() === before) showCodexGoal(threadId, goal);
   }
 
   /** Codex 목표를 멈추거나, 이어 가거나, 지운다(`null`). */
   async changeCodexGoal(threadId: string, status: "active" | "paused" | null): Promise<void> {
     this.assertSubscribed(threadId);
+    // 구독하면 예약한 말도 시작한다. 목표를 이어 가라는 말은 그것까지 시작하라는 말이 아니다.
+    if (status === "active" && this.viewedThreadId === threadId && await this.findLeftover(threadId)) throw new Error(t("session.leftoverFirst"));
     const goal = status === null
       ? await this.client.requestBounded<unknown>("thread/goal/clear", { threadId, origin: "user" }, EXPERIMENTAL_TIMEOUT_MS).then(() => null)
       : (await this.client.requestBounded<ThreadGoalSetResponse>("thread/goal/set", { threadId, status, origin: "user" }, EXPERIMENTAL_TIMEOUT_MS)).goal;

@@ -18,10 +18,11 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const ask = { type: "userMessage", id: "ask", clientId: null, content: [{ type: "text", text: "시험을 고치세요", text_elements: [] }] };
 const live = { id: "turn", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask] };
 const done = { ...live, id: "done", status: "completed", completedAt: 2, durationMs: 1_000, items: [ask, { type: "agentMessage", id: "answer", text: "고쳤습니다.", phase: "final_answer", memoryCitation: null }] };
-const turns = { working: [live], plain: [done], stalled: [done] };
-const listing = Object.keys(turns).map((id, index) => ({ ...listed, id, name: `${id} thread`, updatedAt: 100 - index, status: { type: id === "stalled" ? "notLoaded" : "idle" } }));
+const turns = { working: [live], plain: [done], stalled: [done], both: [done] };
+const listing = Object.keys(turns).map((id, index) => ({ ...listed, id, name: `${id} thread`, updatedAt: 100 - index, status: { type: id === "stalled" || id === "both" ? "notLoaded" : "idle" } }));
 const goal = (threadId, status, objective) => ({ threadId, objective, status, tokenBudget: null, tokensUsed: 12_345, timeUsedSeconds: 3_720, createdAt: 1, updatedAt: 1 });
-const goals = { stalled: goal("stalled", "blocked", "오래전에 막힌 목표") };
+const goals = { stalled: goal("stalled", "blocked", "오래전에 막힌 목표"), both: goal("both", "paused", "멈춘 목표") };
+let queued = [{ id: "q", input: [{ type: "text", text: "예약한 말", text_elements: [] }], clientUserMessageId: "q" }];
 const calls = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
   appServer(method, params) {
@@ -30,6 +31,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/read") return { result: { thread: { ...thread, turns: [] } } };
     if (method === "thread/resume") { calls.push(`resume ${params.threadId}`); return { result: { thread: { ...thread, status: { type: "idle" }, turns: [] }, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } } }; }
     if (method === "thread/turns/list") return { result: { data: turns[params.threadId], nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/queue/list") return { result: { data: params.threadId === "both" ? queued : [], nextCursor: null } };
+    if (method === "thread/queue/delete") { queued = []; return { result: { deleted: true } }; }
     if (method === "thread/goal/get") return { result: { goal: goals[params.threadId] ?? null } };
     if (method === "thread/goal/set") { calls.push(`goal ${params.status}`); return { result: { goal: goals[params.threadId] = { ...goals[params.threadId], status: params.status } } }; }
     if (method === "thread/goal/clear") { calls.push("goal clear"); delete goals[params.threadId]; return { result: { cleared: true } }; }
@@ -101,6 +104,16 @@ try {
   await button.getByText("Codex 목표 · 이어 가는 중").waitFor();
   assert.equal(await page.getByTestId("leftover-card").count(), 0, "the person already decided");
   console.log("PASS a stalled goal starts only when the person continues it");
+
+  // 목표를 이어 가면 예약한 말도 함께 시작된다. 그래서 예약한 말을 먼저 정한다.
+  await open("both");
+  const card = page.getByTestId("leftover-card");
+  await card.getByText("예약한 말", { exact: true }).last().waitFor();
+  assert.equal(await line.count(), 0, "the queued message comes first");
+  await card.getByRole("button", { name: "예약한 말 1개 지우기" }).click();
+  await button.getByText("Codex 목표 · 멈춤").waitFor();
+  assert.equal(calls.includes("resume both"), false);
+  console.log("PASS a queued message is decided before the goal continues");
 } finally {
   if (app) await closeApp(app);
   await gateway.close();
