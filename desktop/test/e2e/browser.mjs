@@ -224,8 +224,8 @@ try {
   await waitForAppliedProfile("default");
   check("a favorite switches to its profile and opens its address", await titleIs("cookie:akra=1"), await slot.getAttribute("title"));
 
-  // 가장 큰 배율과 가장 작은 창에서도 메뉴의 끝까지 스크롤해서 누를 수 있다.
-  const fullSize = await app.evaluate(({ BrowserWindow }) => { const own = BrowserWindow.getAllWindows()[0], size = own.getSize(); own.setSize(800, 600); return size; });
+  // 메뉴보다 낮은 창에서도 메뉴의 끝까지 스크롤해서 누를 수 있다. 가장 작은 창(600)에는 지금 메뉴가 다 들어가므로 더 줄인다.
+  const fullSize = await app.evaluate(({ BrowserWindow }) => { const own = BrowserWindow.getAllWindows()[0], size = own.getSize(); own.setMinimumSize(800, 400); own.setSize(800, 400); return size; });
   await page.evaluate(() => { for (let step = 0; step < 5; step += 1) window.akra.zoom.step("panel:browser", "in"); });
   await page.waitForFunction(() => innerWidth <= 800 && document.querySelector(".panel-body").currentCSSZoom === 2);
   await page.getByTestId("browser-menu").click();
