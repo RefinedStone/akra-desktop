@@ -436,7 +436,7 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
         <h3>{chatSetup.label}</h3>
         {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
           {t("views.chatgptMissing")}
-          <details><summary>{t("views.howToConnect")}</summary><T k="views.chatgptEnv" values={{ variable: <code>AKRA_CHATGPT_SHIM=1</code>, file: <code>~/.akra/chatgpt-shim/enabled</code> }} /></details>
+          <details><summary>{t("views.howToConnect")}</summary><T k="views.chatgptEnv" values={{ variable: <code>AKRA_CHATGPT_SHIM=1</code>, file: <code>~/.akra/chatgpt-shim/enabled</code>, home: <code>AKRA_HOME</code> }} /></details>
         </p> : !writeHosts.includes("chatgpt-poc")
           ? <p>{t("views.chatgptAllowWrites")}</p>
           : chatSetup.connected ? <button type="button" className="button primary" onClick={chatSetup.next}>{t("views.choosePlace")}</button>
