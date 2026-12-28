@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
-import { criterionOutcome, taskRows, taskStatusChoices, taskStatusNote } from "./taskList";
+import { criterionOutcome, startsByHand, taskRows, taskStartText, taskStatusChoices, taskStatusNote } from "./taskList";
 
 const task = (task_id: string, title: string, status: PlanningTaskStatus | undefined, minute = 0): PlanningTaskDetails =>
   ({ task_id, acceptance_revision: 1, updated_at: `2026-12-24T00:${String(minute).padStart(2, "0")}:00Z`, fields: { title, status } });
@@ -17,6 +17,7 @@ it("끝난 작업과 진행 중인 작업의 상태는 고를 수 없고, 막힌
   expect(taskStatusChoices(null)).toEqual(["awaiting_user", "ready"]);
   for (const fixed of ["done", "cancelled", "in_progress"] as const) expect(taskStatusChoices(fixed)).toEqual([fixed]);
   for (const held of ["proposed", "blocked"] as const) expect(taskStatusChoices(held)).toEqual([held, "awaiting_user", "ready", "done", "cancelled"]);
+  expect((["awaiting_user", "proposed", "blocked", "ready", "in_progress", "done", "cancelled"] as const).filter(startsByHand)).toEqual(["awaiting_user", "proposed", "blocked"]);
   expect(taskStatusNote("done", "ready")).toContain("다시 열 수 없습니다");
   expect(taskStatusNote("done", "done")).toContain("바꿀 수 없습니다");
   expect(taskStatusNote("awaiting_user", null)).not.toContain("이슈 패널");
@@ -43,4 +44,12 @@ it("작업자의 통과 보고는 확인이 아니고, Akra 의 확인과 다르
   expect(criterionOutcome(entry("waived")).tone).toBe("waived");
   expect(criterionOutcome(entry("pending")).label).toBe("아직 확인 안 함");
   expect(criterionOutcome(entry(null))).toEqual({ tone: "waiting", label: "확인할 수 없음" });
+});
+
+it("puts a task in the draft of a new conversation without saying the title twice", () => {
+  const criterion = (scenario: string) => ({ id: scenario, scenario, channel: "command" as const, essential: true });
+  expect(taskStartText({ title: "로그인 고치기", description: "토큰이 끝나면 다시 묻는다.", acceptance: [criterion("시험이 통과한다"), criterion("화면이 뜬다")] }))
+    .toBe("로그인 고치기\n\n토큰이 끝나면 다시 묻는다.\n\n완료 기준:\n- 시험이 통과한다\n- 화면이 뜬다");
+  expect(taskStartText({ title: "로그인 고치기", description: "로그인 고치기\n자세한 글", acceptance: [] })).toBe("로그인 고치기\n자세한 글");
+  expect(taskStartText({ title: "제목만", description: "", acceptance: [] })).toBe("제목만");
 });

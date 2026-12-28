@@ -277,6 +277,26 @@ try {
   assert.equal(tasks.find((t) => t.fields.title === "Dropped task").fields.status, "cancelled");
   await page.getByTestId("task-editor-closed").filter({ hasText: "끝난 작업 2" }).waitFor();
   console.log("PASS a task is cancelled, and a task that a worker holds says why it was not saved");
+
+  // 답이 필요한 작업은 새 대화의 입력창에 넣는다. 쓰던 글은 남고, 보내지 않는다.
+  const start = page.getByTestId("task-editor-start");
+  assert.equal(await start.count(), 0, "a finished task cannot start again");
+  await page.getByTestId("task-editor-new").click();
+  await page.locator("#task-editor-task-title").fill("Task for a person");
+  await page.locator("#task-editor-description").fill("Explain the release steps.");
+  assert.equal(await start.count(), 0, "a new task is saved first");
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  await page.locator("#task-editor-description").fill("Explain the release steps again.");
+  assert.equal(await start.isDisabled(), true, "unsaved text is saved first");
+  await page.getByTestId("task-editor-save").click();
+  await page.waitForFunction(() => document.querySelector("[data-testid=task-editor-start]")?.disabled === false);
+  await start.click();
+  await page.getByTestId("task-editor").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "Task for a person\n\nExplain the release steps again.");
+  await page.locator(".home-pickers").filter({ hasText: attached().split(/[\\/]/).at(-1) }).waitFor();
+  assert.equal(requests.some((r) => ["thread/start", "turn/start", "turn/steer"].includes(r.method)), false);
+  console.log("PASS a task that waits for a person fills the draft of a new conversation in its folder");
   console.log("PASS task authoring: selection, explicit confirmation, reply-loss recovery, CAS, preservation, active lock, no model turns");
 } finally {
   await app.close();

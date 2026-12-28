@@ -1,6 +1,7 @@
 // 작업 목록과 결과의 순수 계산이다 (plan 54). 화면은 `TaskEditor` 와 `TaskResultView` 에 있다.
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
 import { relativeTime } from "../git/gitGraph";
+import type { TaskFields } from "./protocol";
 
 /** 목록의 순서이기도 하다. 사용자의 답이 필요한 작업이 먼저이다. */
 export const TASK_STATUS_LABEL: Record<PlanningTaskStatus, string> = {
@@ -25,8 +26,18 @@ export function taskStatusNote(status: PlanningTaskStatus, saved: PlanningTaskSt
   // 작업자가 가진 작업은 커널이 저장을 거절한다. 질문의 답은 이 창에서 하지 않는다.
   const question = saved === "awaiting_user" ? " 에이전트가 물은 것이면 이슈 패널에서 답하세요." : "";
   if (status === "ready") return "병렬 실행(Akra 패널)이나 자동 후속이 켜져 있으면 차례가 될 때 시작합니다. 꺼져 있으면 켤 때까지 기다립니다." + question;
-  if (status !== "done" && status !== "cancelled") return "실행하지 않습니다. 실행하려면 \"실행 대기\"로 바꾸세요." + question;
+  if (status !== "done" && status !== "cancelled") return "저절로 실행하지 않습니다. " + (saved === null ? "저장한 뒤에 " : "") + "\"실행 대기\"로 바꾸거나 \"대화로 시작\"을 누르세요." + question;
   return status === saved ? "끝난 작업의 상태는 바꿀 수 없습니다. 더 할 일은 새 작업으로 만드세요." : "저장하면 끝난 작업이 되고 다시 열 수 없습니다." + question;
+}
+
+/** 사람이 대화로 시작할 수 있는지이다. 실행 대기는 커널이 시작할 수 있으므로, 같은 일을 두 번 하지 않게 뺀다. */
+export const startsByHand = (status: PlanningTaskStatus): boolean => status === "awaiting_user" || status === "proposed" || status === "blocked";
+
+/** 작업을 새 대화의 입력창에 넣을 글이다. 대화에서 만든 작업은 설명이 제목으로 시작하므로 제목을 되풀이하지 않는다. */
+export function taskStartText({ title, description, acceptance }: TaskFields): string {
+  const body = description?.trim() ?? "";
+  const criteria = (acceptance ?? []).map(({ scenario }) => `- ${scenario}`).join("\n");
+  return [body.startsWith(title.trim()) ? "" : title.trim(), body, criteria && `완료 기준:\n${criteria}`].filter(Boolean).join("\n\n");
 }
 
 /** 읽을 수 없는 시각은 받은 글 그대로 보인다. */

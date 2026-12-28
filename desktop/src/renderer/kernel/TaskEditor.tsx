@@ -9,7 +9,7 @@ import { folderName } from "../sidebar/threadStatus";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import { TaskResultView } from "./TaskResultView";
 import { taskCriteriaError, type TaskAuthoringController, type TaskListAnswer, type TaskSaveOutcome } from "./taskAuthoring";
-import { agoLabel, isClosedTask, TASK_STATUS_LABEL, taskRows, taskStatus, taskStatusChoices, taskStatusNote } from "./taskList";
+import { agoLabel, isClosedTask, startsByHand, TASK_STATUS_LABEL, taskRows, taskStartText, taskStatus, taskStatusChoices, taskStatusNote } from "./taskList";
 import type { TaskFields } from "./protocol";
 import type { PlanningTaskStatus } from "../../shared/kernel-protocol/generated";
 import "./taskEditor.css";
@@ -32,13 +32,15 @@ function draftFields(source?: TaskDraftSource): TaskFields {
   };
 }
 
-export function TaskEditor({ workspace, source, initialTaskId, controller, onClose, onSaved }: {
+export function TaskEditor({ workspace, source, initialTaskId, controller, onClose, onSaved, onStart }: {
   workspace: string;
   source?: TaskDraftSource;
   initialTaskId?: string;
   controller: TaskAuthoringController;
   onClose(): void;
   onSaved(taskId: string, createdFromSource: boolean): void;
+  /** 글을 새 대화의 입력창에 넣는다. 보내지 않는다. */
+  onStart(text: string): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const alive = useRef(true);
@@ -244,6 +246,8 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
               <AgentArmedMark name="task-editor/save" />
             </div>
             {!showsResult && <button type="button" className="button" disabled={busy || reading} onClick={() => void refresh()}>{reading ? "읽는 중…" : "새로 고침"}</button>}
+            {!showsResult && selected && startsByHand(taskStatus(selected)) && <button type="button" className="button" disabled={blocked || dirty}
+              title="작업의 글을 새 대화의 입력창에 넣습니다" onClick={() => onStart(taskStartText(selected.fields))} data-testid="task-editor-start">대화로 시작</button>}
             {uncertain ? <button type="button" className="button primary" disabled={busy || reading} onClick={() => void save(true)}
               data-testid="task-editor-recover">저장 결과 확인</button>
               : chosen !== undefined && <button type="button" className={saveArmed ? "button primary agent-armed" : "button primary"} disabled={!canSave} onClick={() => void save()}
