@@ -21,7 +21,7 @@ import { vaultRestorePowerHold } from "./vaultRestorePower";
 import { BROWSER_PAGE_WHEEL_ZOOM, isZoomDirection, isZoomScope, stepZoomFactors, type ZoomDirection, type ZoomScope } from "../shared/zoom";
 import { GatewayConnection } from "./gatewayConnection";
 import { gatewayWindowEvents, isGatewayWindowSender, registerGatewayWindowIpc } from "./gatewayWindowIpc";
-import { restartGateway } from "./gatewayRestart";
+import { restartGateway, stopGateway } from "./gatewayRestart";
 import { GatewayWindowSession } from "./gatewayWindowSession";
 import { addHomebrewPath } from "./gatewayExecutablePath";
 import { gitOperator } from "./gitOperator";
@@ -810,8 +810,9 @@ ipcMain.handle(IPC_CHANNELS.gatewayRestart, (): Promise<GatewayRestart> => {
   const launch = gatewayContext();
   // 주소를 따로 받은 앱은 그 Gateway 를 띄우지 않았다. 끄면 다시 띄울 수 없다.
   if (launch.env.AKRA_GATEWAY_ENDPOINT) return Promise.resolve("external");
-  return gatewayRestarting ??= restartGateway(launch.endpoint,
+  return gatewayRestarting ??= restartGateway(
     BrowserWindow.getAllWindows().flatMap(window => gatewaySessions.get(window.webContents)?.session ?? []),
+    () => stopGateway(launch), () => startGatewayDaemon(launch),
   ).finally(() => { gatewayRestarting = undefined; });
 });
 

@@ -126,6 +126,18 @@ fn endpoint_helper_is_read_only_and_stable_across_profile_creation() {
 }
 
 #[test]
+fn stop_helper_answers_one_word_and_starts_nothing_when_no_gateway_runs() {
+    let fixture = EndpointFixture::new();
+    let output = run_helper(fixture.command(&["--stop"]));
+    super::assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        "stopped"
+    );
+    fixture.assert_empty();
+}
+
+#[test]
 fn endpoint_helper_keeps_default_profile_and_separates_other_homes() {
     let fixture = EndpointFixture::new();
     let mut default = fixture.command(&["--print-endpoint"]);

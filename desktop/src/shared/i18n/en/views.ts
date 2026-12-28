@@ -228,7 +228,7 @@ export const views = {
   "views.gatewayDetail": "The program between this app and Codex. It stays up for 10 minutes after the app closes. Conversations, drafts, and the terminals in the app stay. It does not restart while it works.",
   "views.gatewayRestart": "Restart",
   "views.gatewayRestarting": "Restarting…",
-  "views.gatewayRestarted": "Restarted.",
+  "views.gatewayRestarted": "Restarted. It takes a few seconds to connect.",
   "views.gatewayBusy": "Not restarted. A conversation or a task is working, or another program uses it (akra in a terminal, ChatGPT delegation). Press again when that ends.",
   "views.gatewayExternal": "This app did not start this Gateway, so it cannot restart it. Restart it where you started it.",
   "views.chatgptAllowWrites": "Allow writes below to start ChatGPT conversations and goals on this device.",
