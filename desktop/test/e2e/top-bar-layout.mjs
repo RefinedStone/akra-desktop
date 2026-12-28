@@ -98,6 +98,8 @@ try {
   ]) {
     await targetWindow.evaluate((window, size) => window.setSize(...size), [width, height]);
     await assertHidden(`${name} resize`);
+    // 숨긴 창은 새 크기를 늦게 받는다. 패널이 좁은 창의 모양으로 바뀐 뒤에 잰다.
+    await page.waitForFunction(narrow => document.querySelector("[data-testid=right-panel]").dataset.maximized === String(narrow), width === 1000);
     if (await view.locator(`[data-diff-style="${mode}"]`).count() === 0) await pickView(page, "diff-style-toggle");
     await view.locator(`[data-diff-style="${mode}"]`).waitFor();
     await page.evaluate(() => new Promise(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(resolveFrame))));
@@ -132,7 +134,6 @@ try {
     await view.getByRole("button", { name: "AI\uC5D0\uAC8C \uD53C\uB4DC\uBC31" }).press("Enter");
     // 폼은 고른 줄 밑에 있다. 패널이 줄지 않는다.
     await view.getByLabel("AI에게 보낼 의견").waitFor();
-    assert.equal(await page.getByTestId("right-panel").getAttribute("data-maximized"), String(width === 1000));
     const [line, form] = await view.evaluate(root => [root.querySelector("diffs-container").shadowRoot.querySelector('[data-selected-line][data-column-number="6"]'), root.querySelector(".diff-feedback-editor")]
       .map(item => item.getBoundingClientRect().toJSON()));
     assert.ok(form.top >= line.bottom - 1 && form.top - line.bottom < 40 && form.right <= width, `${name}: the form is right under the line ${JSON.stringify([line, form])}`);
