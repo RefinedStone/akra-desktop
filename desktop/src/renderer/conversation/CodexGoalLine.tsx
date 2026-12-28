@@ -1,7 +1,7 @@
 // 열린 대화의 Codex 목표를 입력창 위에 한 줄로 알린다. 켜진 목표는 부탁하지 않은 턴의 까닭이므로, 여기서 멈추고 이어 간다.
 import { useState } from "react";
 
-import { t } from "../../shared/i18n";
+import { locale, t } from "../../shared/i18n";
 import type { ThreadGoalStatus } from "../../shared/protocol/generated/v2/ThreadGoalStatus";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
@@ -21,8 +21,8 @@ const STATES: Record<Exclude<ThreadGoalStatus, "complete">, string> = {
 export function CodexGoalLine({ change }: { change(threadId: string, status: "active" | "paused" | null): Promise<void> }) {
   const openThreadId = useDesktopStore((state) => state.openThreadId);
   const elsewhere = useDesktopStore((state) => state.writerElsewhere || state.lockedElsewhere);
-  // 아직 시작하지 않은 목표는 "남은 일" 카드가 묻는다.
-  const asked = useDesktopStore((state) => state.leftover?.goal != null);
+  // 시작하지 않은 목표와 예약한 말은 "남은 일" 카드가 먼저 묻는다.
+  const asked = useDesktopStore((state) => state.leftover !== null);
   const { threadId, goal } = useCodexGoal();
   const [busy, setBusy] = useState(false);
   if (!goal || !threadId || threadId !== openThreadId || goal.status === "complete" || elsewhere || asked) return null;
@@ -37,7 +37,7 @@ export function CodexGoalLine({ change }: { change(threadId: string, status: "ac
         label={<><Icon name="target" size={13} /><span>{t("conversation.codexGoal", { state: STATES[status] })}</span><span className="codex-goal-text">{goal.objective}</span></>}>
         {() => <>
           <p className="codex-goal-objective">{goal.objective}</p>
-          <p className="muted">{t("conversation.codexGoalUsed", { time: formatDuration(goal.timeUsedSeconds * 1000), tokens: goal.tokensUsed.toLocaleString() })}</p>
+          <p className="muted">{t("conversation.codexGoalUsed", { time: formatDuration(goal.timeUsedSeconds * 1000), tokens: goal.tokensUsed.toLocaleString(locale()) })}</p>
           <p className="muted">{status === "active" ? t("conversation.codexGoalActiveHint") : t("conversation.codexGoalStoppedHint")}</p>
           <div className="leftover-actions">
             {status === "active" && <button type="button" className="button" disabled={busy} onClick={() => run("paused")}>{t("conversation.leftoverPause")}</button>}

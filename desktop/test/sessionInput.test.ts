@@ -457,6 +457,8 @@ describe("queued session input", () => {
     session.queueMessage("not after cancel");
     const stopping = session.interrupt();
     replyTo("turn/interrupt", {});
+    await flush();
+    replyTo("thread/goal/get", { goal: null });
     await stopping;
     receive({ method: "turn/completed", params: { threadId: "t1", turn: { id: "turn-1", status: "completed", items: [], error: null } } });
     expect(sent.filter((message) => message.method === "turn/start")).toHaveLength(0);
@@ -496,9 +498,26 @@ describe("sending input", () => {
 
     openWith(transcript("inProgress"));
     const pending = session.interrupt();
-    reply({});
-    await pending;
     expect(sent.at(-1)).toMatchObject({ method: "turn/interrupt", params: { threadId: "t1", turnId: "turn-1" } });
+    reply({});
+    await flush();
+    expect(sent.at(-1)).toMatchObject({ method: "thread/goal/get", params: { threadId: "t1" } });
+    reply({ goal: null });
+    await pending;
+  });
+
+  it("pauses the goal of the stopped conversation even when another one is open by then", async () => {
+    const { session, sent, reply, openWith } = harness();
+    openWith(transcript("inProgress"));
+    const pending = session.interrupt();
+    openWith({ ...transcript("completed"), threadId: "t2" });
+    reply({});
+    await flush();
+    reply({ goal: { threadId: "t1", status: "active" } });
+    await flush();
+    expect(sent.at(-1)).toMatchObject({ method: "thread/goal/set", params: { threadId: "t1", status: "paused", origin: "user" } });
+    reply({ goal: { threadId: "t1", status: "paused" } });
+    await pending;
   });
 
   it("retries isolated creation after navigation cancels before thread/start", async () => {
