@@ -17,22 +17,22 @@ export interface FoundEditor extends Editor {
   executable?: string;
 }
 
-/** 실행 파일이 있을 만한 폴더이다. 뒤의 것이 새 버전이다. */
+/** 실행 파일이 있을 만한 폴더이다. 앞의 것이 이긴다: 사용자가 정한 `PATH` 의 순서, 그다음 설치 폴더의 새 버전. */
 export async function programFolders(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): Promise<string[]> {
   const inside = async (folder: string | undefined, child: string) =>
-    folder ? (await readdir(folder).catch(() => [])).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((name) => join(folder, name, child)) : [];
-  if (platform === "darwin") return [...await inside(env.HOME && join(env.HOME, "Applications"), "Contents/MacOS"), ...await inside("/Applications", "Contents/MacOS")];
+    folder ? (await readdir(folder).catch(() => [])).sort((a, b) => b.localeCompare(a, "en", { numeric: true })).map((name) => join(folder, name, child)) : [];
   const onPath = (env.PATH ?? "").split(delimiter).filter((folder) => isAbsolute(folder));
+  if (platform === "darwin") return [...onPath, ...await inside(env.HOME && join(env.HOME, "Applications"), "Contents/MacOS"), ...await inside("/Applications", "Contents/MacOS")];
   if (platform !== "win32") return onPath;
   const programs = env.ProgramFiles, own = env.LOCALAPPDATA;
-  return [...onPath, ...await inside(own && join(own, "Programs"), "bin"), ...await inside(programs && join(programs, "Android"), "bin"), ...await inside(programs && join(programs, "JetBrains"), "bin")];
+  return [...onPath, ...await inside(programs && join(programs, "JetBrains"), "bin"), ...await inside(own && join(own, "Programs"), "bin"), ...await inside(programs && join(programs, "Android"), "bin")];
 }
 
 export async function findJetBrains(folders: readonly string[], platform: NodeJS.Platform): Promise<FoundEditor[]> {
   const suffix = platform === "win32" ? "64.exe" : "";
   const found = await Promise.all(Object.entries(JETBRAINS).map(async ([id, name]) => {
     const files = await Promise.all(folders.map((folder) => join(folder, id + suffix)).map((file) => stat(file).then((info) => info.isFile() ? file : null, () => null)));
-    const executable = files.findLast((file) => file !== null);
+    const executable = files.find((file) => file !== null);
     return executable ? { id, name, executable } : null;
   }));
   return found.filter((editor) => editor !== null);
