@@ -566,9 +566,11 @@ try {
   Object.assign(policyFiles[0], { status: "unavailable", open_target: null });
   await panel.getByTestId("issues-refresh").click();
   check("an unreadable user policy file shows the command that keeps it to its owner", await until(async () => (await onlyMine.count()) === 1)
-    && (await onlyMine.locator("code").innerText()).includes(policyFiles[0].path) && /^(icacls|chmod 600) /.test(await onlyMine.locator("code").innerText()));
+    && (await onlyMine.locator(".issues-policy-path").innerText()).startsWith(`${process.platform === "win32" ? "icacls" : "chmod 600"} ${policyFiles[0].path}`));
   await captureVariant("policy-only-mine");
   Object.assign(policyFiles[0], { status: "readable", open_target: "user" });
+  await panel.getByTestId("issues-refresh").click();
+  check("the access command goes away when the file can be read", await until(async () => (await onlyMine.count()) === 0));
   failNextPolicyQuery = true;
   await panel.getByTestId("issues-refresh").click();
   check("a failed policy refresh does not present earlier values or causes as current", await until(async () => (await policy.getByTestId("issues-policy-error").count()) === 1) && (await policy.getByTestId("issues-policy-blocked").count()) === 0 && (await settings.count()) === 0);
