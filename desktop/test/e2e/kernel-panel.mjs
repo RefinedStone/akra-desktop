@@ -431,15 +431,35 @@ try {
   check("a parallel run that is on can be stopped in a folder without Git", await parallelControl.isEnabled());
   // 작업자가 맡은 작업의 id 를 알면 그 작업은 한 줄이다. 확인 항목이 오면 작업의 줄은 "확인할 것" 으로 옮겨 간다.
   const agent = { agent_id: "agent-1", task_id: "task-2", task_title: "Write the e2e", slot_id: "slot-1", branch: "akra/task-2", state: "running", duration: "2m", summary: "editing tests" };
-  gateway.sendKernelEvent({ type: "parallel", enabled: true, supervisor: { state: "supervise", agents: [agent], merge_head: "", merge_queue: [],
+  const running = (agents) => gateway.sendKernelEvent({ type: "parallel", enabled: true, supervisor: { state: "supervise", agents, merge_head: "", merge_queue: [],
     pool: { configured: 2, idle: 1, leased: 1, running: 1, awaiting_cleanup: 0, blocked: 0, missing: 0, unavailable: 0, exhausted: false } } });
+  running([agent]);
   await page.locator('[data-testid="kernel-agent"][data-task-id="task-2"]').waitFor();
   check("a task that a worker does is not listed again", (await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').count()) === 0);
-  kernel.queries.attention = { type: "attention", items: [{ id: "task:task-1:1", revision: "1", cause: "criteria_not_met", subject: { kind: "task", id: "task-1" }, summary: "Show kernel events", next: [] }] };
+  // 승인을 기다리는 작업자의 작업은 승인 줄에 있다. 펼친 기준과 쓰던 면제 사유는 줄이 바뀌어도 남는다.
+  const reason = page.getByTestId("kernel-panel").getByTestId("task-waiver-reason"), openReason = async () => {
+    await openCriterion();
+    const form = page.getByTestId("kernel-panel").getByTestId("task-criterion-waiver").first();
+    if (!(await reason.isVisible())) await form.locator("summary").first().click();
+  };
+  await openReason();
+  await reason.fill("쓰던 면제 사유");
+  running([agent, { ...agent, agent_id: "agent-2", slot_id: "slot-2", task_id: "task-1", task_title: "Show kernel events", thread_id: THREAD_ID }]);
+  const activity = { thread_id: THREAD_ID, running: true, active_turn_id: "turn-1", auto_follow_active: false };
+  gateway.sendKernelEvent({ type: "thread_activity", threads: [{ ...activity, approval: { approval_id: "approval-2", server_request_id: "1", summary: "run tests", details: [] } }] });
+  await look("thread").getByTestId("task-evidence").waitFor();
+  check("the approval row keeps the criteria of the worker's task", (await taskRow.count()) === 0 && (await evidenceCard.count()) === 1);
+  gateway.sendKernelEvent({ type: "thread_activity", threads: [activity] });
+  await page.locator('[data-testid="kernel-agent"][data-task-id="task-1"]').getByTestId("task-evidence").waitFor();
+  check("an answered approval returns the task to its worker", (await look("thread").count()) === 0);
+  await openReason();
+  check("a waiver reason survives when the task moves between rows", (await reason.inputValue()) === "쓰던 면제 사유");
+  kernel.queries.attention = { type: "attention", items: [{ id: "task:task-1:1", revision: "1", cause: "criteria_not_met", subject: { kind: "task", id: "task-1" }, summary: "Delivery is waiting for unmet criteria.", next: [] }] };
   await page.getByTestId("kernel-panel").getByRole("button", { name: "새로 고침" }).click();
   await look("task").waitFor();
   check("the refresh button reads what to check, and the task moves there with its criteria open",
-    (await taskRow.count()) === 0 && (await look("task").getByTestId("task-evidence").count()) === 1 && (await page.getByTestId("akra-unknown").count()) === 0);
+    (await taskRow.count()) === 0 && (await evidenceCard.count()) === 1 && (await look("task").getByTestId("task-evidence").count()) === 1 && (await page.getByTestId("akra-unknown").count()) === 0);
+  check("the row names the task, not the kernel's fixed summary", (await look("task").innerText()).startsWith("Show kernel events"));
   await look("task").getByRole("button", { name: "작업 열기" }).click();
   await page.locator('[data-testid="task-editor-row"][data-task-id="task-1"][aria-current="true"]').waitFor();
   await page.keyboard.press("Escape");
