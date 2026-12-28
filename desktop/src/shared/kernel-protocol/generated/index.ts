@@ -310,11 +310,11 @@ export type IssueDecisionId = string;
 
 export type IssueDecisionKind = ("start_approval" | "spec_confirmation" | "plan_approval" | "risk_exception" | "issue_changed" | "failure_recovery" | "agent_question" | "close_approval");
 
-export type IssueDecisionOptionState = { readonly "effect": string; readonly "id": string; readonly "label": string; };
+export type IssueDecisionOptionState = { readonly "effect": string; readonly "effect_code"?: (IssueDecisionText | null); readonly "id": string; readonly "label": string; readonly "label_code"?: (IssueDecisionText | null); };
 
 export type IssueDecisionOutcome = ("answered" | "superseded" | "already_resolved");
 
-export type IssueDecisionRequestState = { readonly "arbiter_wait"?: (IssueArbiterWaitState | null); readonly "basis": IssueDecisionBasisRecord; readonly "criteria_scenarios"?: (Array<string> | null); readonly "delivery_review"?: (IssueDeliveryReviewState | null); readonly "due_at"?: (string | null); readonly "gate": IssueDecisionGateRecord; readonly "id": string; readonly "kind": IssueDecisionKind; readonly "on_timeout": IssueDecisionTimeout; readonly "options": Array<IssueDecisionOptionState>; readonly "question": string; readonly "recommended"?: (string | null); readonly "revision": number; readonly "state": IssueDecisionState; readonly "subject": IssueDecisionSubjectRecord; };
+export type IssueDecisionRequestState = { readonly "arbiter_wait"?: (IssueArbiterWaitState | null); readonly "basis": IssueDecisionBasisRecord; readonly "criteria_scenarios"?: (Array<string> | null); readonly "delivery_review"?: (IssueDeliveryReviewState | null); readonly "due_at"?: (string | null); readonly "gate": IssueDecisionGateRecord; readonly "id": string; readonly "kind": IssueDecisionKind; readonly "on_timeout": IssueDecisionTimeout; readonly "options": Array<IssueDecisionOptionState>; readonly "question": string; readonly "question_code"?: (IssueDecisionText | null); readonly "recommended"?: (string | null); readonly "revision": number; readonly "state": IssueDecisionState; readonly "subject": IssueDecisionSubjectRecord; };
 
 export type IssueDecisionResolutionCode = ("answered" | "expired" | "withdrawn" | "basis_changed");
 
@@ -323,6 +323,8 @@ export type IssueDecisionResolutionReasonState = { readonly "code": IssueDecisio
 export type IssueDecisionState = ("open" | "answered" | "expired" | "withdrawn" | "superseded");
 
 export type IssueDecisionSubjectRecord = ({ readonly "issue": IssueEventReference; readonly "kind": "issue"; });
+
+export type IssueDecisionText = ("start_question" | "start_question_linear" | "start_question_jira" | "start" | "start_effect" | "start_effect_after_check" | "do_not_start" | "do_not_start_effect" | "close_question" | "close_issue" | "close_issue_effect" | "keep_open" | "keep_open_effect" | "delivery_question" | "deliver" | "deliver_effect" | "hold_delivery" | "hold_delivery_effect" | "worker_question" | "reply" | "reply_effect" | "agent_option_effect" | "attempts_question" | "inspect_attempts" | "inspect_attempts_effect" | "closed_pull_request_question" | "reopen_pull_request" | "reopen_pull_request_effect" | "new_pull_request" | "new_pull_request_effect" | "identity_question" | "inspect_identity" | "inspect_identity_effect" | "contract_question" | "inspect_contract" | "inspect_contract_effect" | "wait" | "wait_effect" | "cancel_work" | "cancel_work_effect");
 
 export type IssueDecisionTimeout = ("wait" | "default" | "arbiter");
 

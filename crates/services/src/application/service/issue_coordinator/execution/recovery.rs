@@ -207,74 +207,76 @@ fn ensure_recovery_decision(
             &basis,
         ))?),
     ))?;
-    let text = |value: &str| IssueDecisionSharedText::new_shared(value);
-    let option = |id: &str, label: &str, effect: &str| -> Result<IssueDecisionOption> {
+    let option = |id: &str,
+                  label: IssueDecisionText,
+                  effect: IssueDecisionText|
+     -> Result<IssueDecisionOption> {
         Ok(IssueDecisionOption {
             id: id.to_string(),
-            label: text(label)?,
-            effect: text(effect)?,
+            label: label.shared()?,
+            effect: effect.shared()?,
         })
     };
     let (question, mut options) = if record.progress.attempts_exhausted {
         (
-            "구현 시도 한도에 도달했습니다. 작업을 어떻게 정리할까요?",
+            IssueDecisionText::AttemptsQuestion,
             vec![option(
                 "inspect",
-                "실패와 예산 확인",
-                "현재 실패와 실행 정책을 확인할 방향을 기록합니다. 자동으로 새 구현을 시작하지 않습니다.",
+                IssueDecisionText::InspectAttempts,
+                IssueDecisionText::InspectAttemptsEffect,
             )?],
         )
     } else if terminal.classification == IssueExecutionTerminalClass::PullRequestClosed {
         (
-            "통합되지 않고 닫힌 PR을 어떻게 복구할까요?",
+            IssueDecisionText::ClosedPullRequestQuestion,
             vec![
                 option(
                     "reopen",
-                    "기존 PR 다시 열기",
-                    "기존 PR을 다시 열기로 결정한 방향을 기록합니다. 해당 PR을 복구하면 기존 검증이 상태를 다시 확인합니다.",
+                    IssueDecisionText::ReopenPullRequest,
+                    IssueDecisionText::ReopenPullRequestEffect,
                 )?,
                 option(
                     "new_pull_request",
-                    "새 PR 연결",
-                    "검증 대상에 맞는 새 PR을 준비할 방향을 기록합니다. 이 선택만으로 PR이나 구현 작업을 만들지 않습니다.",
+                    IssueDecisionText::NewPullRequest,
+                    IssueDecisionText::NewPullRequestEffect,
                 )?,
             ],
         )
     } else if terminal.classification == IssueExecutionTerminalClass::IdentityConflict {
         (
-            "작업과 검증 대상의 식별 정보가 달라 보류했습니다. 어떻게 처리할까요?",
+            IssueDecisionText::IdentityQuestion,
             vec![option(
                 "inspect",
-                "대상과 소유권 확인",
-                "PR과 작업의 식별 정보를 확인합니다. 보류를 해제하기 전까지 자동 실행과 전달은 차단됩니다.",
+                IssueDecisionText::InspectIdentity,
+                IssueDecisionText::InspectIdentityEffect,
             )?],
         )
     } else {
         (
-            "통합 증거 또는 필수 검증 설정을 확인해야 합니다. 어떻게 처리할까요?",
+            IssueDecisionText::ContractQuestion,
             vec![option(
                 "inspect",
-                "검증 설정과 증거 확인",
-                "기존 검증의 복구 안내에 따라 설정과 증거를 확인합니다. 이미 통합한 구현은 다시 실행하지 않습니다.",
+                IssueDecisionText::InspectContract,
+                IssueDecisionText::InspectContractEffect,
             )?],
         )
     };
     options.push(option(
         "wait",
-        "대기",
-        "현재 결과를 유지하며 사람이 복구할 때까지 기다립니다.",
+        IssueDecisionText::Wait,
+        IssueDecisionText::WaitEffect,
     )?);
     options.push(option(
         "cancel",
-        "작업 취소",
-        "같은 작업 지시의 최초 작업과 모든 보완 작업의 자동 실행 및 전달을 취소합니다.",
+        IssueDecisionText::CancelWork,
+        IssueDecisionText::CancelWorkEffect,
     )?);
     let definition = IssueDecisionDefinition {
         delivery_review: None,
         subject: IssueDecisionSubject::Issue(work.order.issue.clone()),
         gate: IssueAutomationGate::Spec,
         kind: IssueDecisionKind::FailureRecovery,
-        question: text(question)?,
+        question: question.shared()?,
         options,
         recommended: None,
         basis,

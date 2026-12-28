@@ -1,5 +1,5 @@
 import { t } from "../../shared/i18n";
-import { decisionEndText } from "./kernelText";
+import { decisionEndText, decisionText } from "./kernelText";
 import { T } from "../design/T";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
 import type { TaskAcceptanceCriterion, TaskAcceptanceChannel } from "./protocol";
@@ -57,7 +57,7 @@ function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = reques
         {!stale && <span className="issues-status" data-status={state}>{arbiterWait ? t("kernel.waitsForAnswer") : delivery && open ? t("kernel.waitsForApproval") : ISSUE_DECISION_STATE_LABEL[state] ?? state}</span>}
       </div>
       {!stale && <>
-        <p className="issues-decision-question" data-testid="issue-decision-question">{request.question}</p>
+        <p className="issues-decision-question" data-testid="issue-decision-question">{decisionText(request.question, request.question_code)}</p>
         {arbiterWait && <div className="issues-inline-notice muted" data-testid="issue-arbiter-wait" data-reason={arbiterWait.reason}>
           <p>{ISSUE_ARBITER_WAIT_TEXT[arbiterWait.reason]}</p>
           <p>{t("kernel.answerBelow")}</p>
@@ -89,8 +89,8 @@ function DecisionCard({ request, busy, stale = false, asOfUnixMs, state = reques
             <label key={choice.id} className="issues-decision-option" data-recommended={request.recommended === choice.id}>
               <input type="radio" name={"issue-decision-" + request.id} value={choice.id} checked={option === choice.id} onChange={() => setOption(choice.id)} />
               <span>
-                <span className="issues-decision-option-label">{choice.label}{request.recommended === choice.id && <span className="issues-recommended">{t("kernel.recommended")}</span>}</span>
-                <span className="issues-decision-effect">{choice.effect}</span>
+                <span className="issues-decision-option-label">{decisionText(choice.label, choice.label_code)}{request.recommended === choice.id && <span className="issues-recommended">{t("kernel.recommended")}</span>}</span>
+                <span className="issues-decision-effect">{decisionText(choice.effect, choice.effect_code)}</span>
               </span>
             </label>
           ))}

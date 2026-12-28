@@ -10,9 +10,9 @@ use crate::domain::issue_automation::agent_question::{
 };
 use crate::domain::issue_automation::arbiter::IssueArbiterWaitReason;
 use crate::domain::issue_automation::decision::{
-    IssueDecisionKind, IssueDecisionState, IssueDecisionTimeout, MAX_ISSUE_DECISION_ID_BYTES,
-    MAX_ISSUE_DECISION_NOTE_BYTES, MAX_ISSUE_DECISION_OPTION_BYTES, MAX_ISSUE_DECISION_OPTIONS,
-    StoredIssueDecision,
+    IssueDecisionKind, IssueDecisionSharedText, IssueDecisionState, IssueDecisionText,
+    IssueDecisionTimeout, MAX_ISSUE_DECISION_ID_BYTES, MAX_ISSUE_DECISION_NOTE_BYTES,
+    MAX_ISSUE_DECISION_OPTION_BYTES, MAX_ISSUE_DECISION_OPTIONS, StoredIssueDecision,
 };
 use crate::domain::issue_automation::delivery::{
     IssueDeliveryDiffVerdict, IssueDeliveryRiskReason,
@@ -31,8 +31,10 @@ pub struct IssueDecisionRequestState {
     pub subject: IssueDecisionSubjectRecord,
     pub gate: IssueDecisionGateRecord,
     pub kind: IssueDecisionKind,
-    /// 정책 경계에서 이미 가린 공유 문장이다.
+    /// 정책 경계에서 이미 가린 공유 문장이다. 커널이 만든 글이면 영어이고 `question_code` 가 있다.
     pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_code: Option<IssueDecisionText>,
     /// 현재 승인 판과 일치하는 공유 명세의 제안 문장이다. 채널과 실행법은 사용자가 고른다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criteria_scenarios: Option<Vec<String>>,
@@ -56,7 +58,12 @@ pub struct IssueDecisionRequestState {
 pub struct IssueDecisionOptionState {
     pub id: String,
     pub label: String,
+    /// 커널이 만든 글에만 있다. 에이전트가 쓴 선택지에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_code: Option<IssueDecisionText>,
     pub effect: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect_code: Option<IssueDecisionText>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -84,24 +91,39 @@ impl From<&IssueDeliveryDiffVerdict> for IssueDeliveryReviewState {
     }
 }
 
+/// 커널이 만든 글은 code 와 영어로, 사람이나 에이전트가 쓴 글은 그대로 보낸다.
+fn sent(text: &IssueDecisionSharedText) -> (String, Option<IssueDecisionText>) {
+    let code = IssueDecisionText::of(text);
+    let sent = code.map_or(text.as_str(), |code| code.english());
+    (sent.to_owned(), code)
+}
+
 impl From<&StoredIssueDecision> for IssueDecisionRequestState {
     fn from(stored: &StoredIssueDecision) -> Self {
         let request = &stored.request;
         let definition = request.definition();
+        let (question, question_code) = sent(&definition.question);
         Self {
             id: request.id().as_str().to_owned(),
             subject: (&definition.subject).into(),
             gate: definition.gate.into(),
             kind: definition.kind,
-            question: definition.question.as_str().to_owned(),
+            question,
+            question_code,
             criteria_scenarios: None,
             options: definition
                 .options
                 .iter()
-                .map(|option| IssueDecisionOptionState {
-                    id: option.id.clone(),
-                    label: option.label.as_str().to_owned(),
-                    effect: option.effect.as_str().to_owned(),
+                .map(|option| {
+                    let (label, label_code) = sent(&option.label);
+                    let (effect, effect_code) = sent(&option.effect);
+                    IssueDecisionOptionState {
+                        id: option.id.clone(),
+                        label,
+                        label_code,
+                        effect,
+                        effect_code,
+                    }
                 })
                 .collect(),
             recommended: definition.recommended.clone(),

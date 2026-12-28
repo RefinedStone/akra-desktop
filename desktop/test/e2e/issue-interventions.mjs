@@ -604,8 +604,8 @@ try {
     ...requestDecision("decision-agent-question"),
     kind: "agent_question", gate: "spec",
     basis: { ...requestDecision().basis, work_order_id: "work-order-fixture" },
-    question: "원래 대화를 확인한 뒤 작업자 질문에 답변해 주세요.",
-    options: [{ id: "reply", label: "답변 보내기", effect: "공유한 답변을 같은 작업 대화에 전달합니다." }],
+    question: "Sent question", question_code: "worker_question",
+    options: [{ id: "reply", label: "Sent label", label_code: "reply", effect: "Sent effect", effect_code: "reply_effect" }],
     recommended: "reply",
   };
   supersedeAnswer = false;
@@ -613,6 +613,8 @@ try {
   gateway.sendKernelEvent({ type: "issue_decision", decision: fact(waitingQuestion), revision });
   await currentCard().waitFor();
   await currentCard().locator('input[value="reply"]').check();
+  assert.equal(await currentCard().getByTestId("issue-decision-question").innerText(), "작업 대화에서 질문을 확인하고 답변을 입력해 주세요.");
+  assert.match(await currentCard().locator(".issues-decision-option").innerText(), /답변 전달[^]*같은 작업 대화에 이 답변을 한 번 전달합니다/);
   const questionNote = currentCard().getByTestId("issue-decision-note");
   const questionAnswer = currentCard().getByTestId("issue-decision-answer");
   const answersBeforeQuestion = commandRequests("answer_issue_decision").length;

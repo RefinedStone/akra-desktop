@@ -12,9 +12,11 @@ use super::triage::IssueTriageAssessment;
 
 mod arbiter;
 mod deadline;
+mod text;
 mod validation;
 
 pub use deadline::{ISSUE_DECISION_TIMEOUT_CHANNEL, IssueDecisionDeadline, IssueDecisionReminder};
+pub use text::IssueDecisionText;
 
 pub const MAX_ISSUE_DECISION_ID_BYTES: usize = 128;
 pub const MAX_ISSUE_DECISION_OPTION_BYTES: usize = 128;
