@@ -1961,6 +1961,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Questions in a conversation: with two or more questions, one line above the conversation shows the question of the answer at the
   top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
+  A date line stands where the day changes between two turns, and above the first turn that was read when that turn is not from today.
+  Below a finished answer, the time when it ended follows the duration (`desktop/src/renderer/conversation/turnTime.ts`).
   `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
   Outside an input, `Cmd/Ctrl+A` selects the text that was pressed last (a message, a code block, one side of a diff, an open
   document), and a second press selects the text around it. A list or a panel without such text selects nothing.

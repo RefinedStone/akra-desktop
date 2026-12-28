@@ -32,7 +32,8 @@ const agents = { explorer: done("e", [say("e-answer", "부르는 곳은 두 곳�
 const agentReads = [];
 const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live"), picture("one", ""), run("between"), picture("two", PIXEL)] };
 const threads = {
-  finished: [done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]),
+  // 둘째 턴은 이틀 뒤에 이어서 한 것이다.
+  finished: [{ ...done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]), startedAt: 172_801, completedAt: 172_861 },
     done("unmarked", [ask("unmarked-ask", "첫째 부탁"), say("unmarked-say", "표시 없는 글", null), run("unmarked-run"), say("unmarked-answer", "첫째 답입니다", null)])],
   bottom: [running],
   looking: [running],
@@ -66,6 +67,9 @@ try {
 
   await open("finished");
   await page.getByText("둘째 답입니다", { exact: true }).waitFor();
+  const day = (seconds) => new Date(seconds * 1000).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" });
+  assert.deepEqual(await page.getByTestId("day-divider").allInnerTexts(), [day(1), day(172_801)], "a line shows where the day changes");
+  assert.equal(await page.locator(".turn-footer").last().locator("span").innerText(), `1분 0초 · ${new Date(172_861_000).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" })}`);
   assert.equal(await fold.innerText(), "작업 과정 · 명령 20개 실행 · 하위 작업 3회 · 기다림 2회 · 실패 1");
   assert.equal(await page.getByText("marked 단계 0 을 살핍니다").count(), 0);
   assert.equal(await page.getByText("표시 없는 글").count(), 1, "a turn without a marked answer hides nothing");

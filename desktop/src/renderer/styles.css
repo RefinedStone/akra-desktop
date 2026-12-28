@@ -3485,6 +3485,14 @@ button.issues-title:hover {
 .queued-inputs textarea { width: 100%; min-height: 48px; }
 
 /* 다시 연 스레드의 "새 내용" 구분선 (#2843). */
+.day-divider {
+  margin: var(--space-2) 0;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  text-align: center;
+  user-select: none;
+}
+
 .new-content-divider {
   display: flex;
   align-items: center;
