@@ -257,7 +257,7 @@ impl HostState {
                 // 기록이 없는 세션은 `--session-id` 로 시작하고, 있는 세션은 `--resume` 으로만 열린다.
                 thread["akraRecorded"] = json!(record.is_some());
                 thread["akraPullRequests"] =
-                    json!(record.map_or_else(Vec::new, |record| record.pull_requests.clone()));
+                    json!(record.map_or_else(Vec::new, |record| record.pull_requests));
                 Ok(json!({ "thread": thread }).into())
             }
             "thread/turns/list" => self.list_turns(params).map(Reply::from),
@@ -722,7 +722,7 @@ impl HostState {
             return claude_session_id(id)
                 .and_then(|session_id| self.records.read(session_id))
                 .filter(|record| !record.automated)
-                .map(|record| record.thread.clone())
+                .map(|record| record.thread)
                 .ok_or_else(|| invalid(format!("unknown thread `{id}`")));
         };
         let thread = stored.clone();
@@ -826,10 +826,7 @@ fn without_items(thread: &StoredThread) -> StoredThread {
 }
 
 fn bare_turn(turn: &StoredTurn) -> StoredTurn {
-    StoredTurn {
-        record: turn.record.clone(),
-        items: Vec::new(),
-    }
+    StoredTurn::new(turn.record.clone())
 }
 
 /// 이 host 의 턴과, 터미널에서 이어 간 턴을 시간 순서로 합친다.
