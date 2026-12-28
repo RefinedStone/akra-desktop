@@ -154,8 +154,13 @@ try {
   await focused(page.getByTestId("thread-rename-input"), "renaming");
   await page.keyboard.press("Escape");
   await focused(row("둘"), "cancelling the new name");
+  const second = await row("둘").locator(".thread-title").innerText();
   await row("둘").press("F2");
   await focused(page.getByTestId("thread-rename-input"), "F2 on a row");
+  // 이름 칸에서 다시 눌러도 열린 스레드로 옮겨 가지 않는다.
+  await page.keyboard.press("F2");
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.getByTestId("thread-rename-input").evaluateAll((inputs) => inputs.map((input) => input.value)), [second]);
   await page.keyboard.press("Escape");
   await focused(row("둘"), "cancelling the new name");
   console.log("PASS the thread menu and the name field give the focus back to the row");

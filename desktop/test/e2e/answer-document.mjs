@@ -101,7 +101,7 @@ try {
   // 찾는 동안 문서를 다시 읽어도 표시와 보던 자리가 남는다.
   const bar = page.getByTestId("document-find"), field = bar.getByRole("textbox"), count = bar.getByRole("status");
   const currentText = () => page.evaluate(() => [...CSS.highlights.get("akra-find-document-current")].map((range) => [range.toString(), range.startContainer.isConnected]).flat());
-  await doc.getByTestId("answer-document-find").click();
+  await body.press("F3");
   await field.fill("주문");
   assert.equal(await count.innerText(), "1/2");
   await body.press("F3");
