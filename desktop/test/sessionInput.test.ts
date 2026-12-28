@@ -10,6 +10,7 @@ import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../sr
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
 import { type DesktopState, mergeWorkspaceFolders, moveWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
+import { JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
 
 interface Sent {
   id?: number | string;
@@ -380,12 +381,24 @@ describe("queued session input", () => {
   it("keeps a reservation when plan mode cannot change", async () => {
     const h = harness(); h.emitState("connected"); h.replyTo("initialize", {}); await Promise.resolve();
     h.openWith(transcript("completed"));
-    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async () => { throw new Error("no such method"); } });
-    h.session.nextTurnSettings.observeSnapshot("t1", "model-a", "low");
+    const asked: unknown[] = [];
+    let failure: Error = new JsonRpcError(-32603, "no such method");
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async (_method, params) => { asked.push(params); throw failure; } });
+    h.session.nextTurnSettings.observeSnapshot("t1", "model-a", "low", undefined, { collaborationMode: { mode: "default" } });
     h.session.nextTurnSettings.setPolicy("t1", "mode", "plan");
     h.session.queueMessage("plan the next task");
     await vi.waitFor(() => expect(h.session.nextTurnQueue.snapshot("t1").paused).toContain("no such method"));
     expect(h.session.nextTurnQueue.snapshot("t1").items).toMatchObject([{ state: "queued" }]);
+    expect(h.session.nextTurnSettings.snapshot("t1").currentPolicy.mode).toBe("default");
+    // 답이 오지 않으면 서버가 늦게 바꿀 수 있다. 전의 방식을 골라도 다시 보낸다.
+    failure = new Error("timeout");
+    h.session.resumeQueuedMessages();
+    await vi.waitFor(() => expect(h.session.nextTurnQueue.snapshot("t1").paused).toContain("timeout"));
+    expect(h.session.nextTurnSettings.snapshot("t1").currentPolicy.mode).toBeNull();
+    h.session.nextTurnSettings.setPolicy("t1", "mode", "default");
+    h.session.resumeQueuedMessages();
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked.at(-1)).toMatchObject({ collaborationMode: { mode: "default" } });
     expect(h.sent.some((message) => message.method === "turn/start")).toBe(false);
     h.session.stop();
   });

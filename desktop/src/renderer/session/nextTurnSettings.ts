@@ -385,6 +385,13 @@ export class NextTurnSettingsController {
       policyDraft: state.draftRevision === prepared.draftRevision ? { ...state.policyDraft, mode: null } : state.policyDraft });
   }
 
+  /** 서버가 방식을 바꿨는지 모른다. 지금 방식을 미확인으로 두면 다음 전송이 고른 방식을 다시 보낸다. */
+  modeUnanswered(prepared: PreparedTurnSettings): void {
+    if (prepared.epoch !== this.epoch) return;
+    const state = this.snapshot(prepared.threadId);
+    this.set(prepared.threadId, { ...state, currentPolicy: { ...state.currentPolicy, mode: null } });
+  }
+
   accepted(prepared: PreparedTurnSettings): void {
     if (prepared.epoch !== this.epoch || !Object.keys(prepared.params).length) return;
     const state = this.snapshot(prepared.threadId);
