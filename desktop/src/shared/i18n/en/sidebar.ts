@@ -57,7 +57,7 @@ export const sidebar = {
   "sidebar.claudeNewHint": "New conversation in the current folder · To use another folder, open New thread",
   "sidebar.remoteNew": "New conversation on {host}",
   "sidebar.creating": "Creating",
-  "sidebar.newConversation": "New conversation",
+  "sidebar.newConversation": "New chat",
   "sidebar.hostState": "Connection to this host: {state}",
   "sidebar.toolHostHint": "The machine that runs the tools of a new conversation. You cannot change it after you make the conversation.",
   "sidebar.toolHost": "Run new conversations on",

@@ -1,5 +1,6 @@
 // GitHub Project 패널(R11)의 화면 밖 규칙이다: 저장소 필터, Status 묶음, 저장소에 맞는 작업 폴더 찾기.
 import type { GitHubProjectItem, GitHubPullRequest, PullRequestHandoff } from "../../shared/bridge";
+import { t } from "../../shared/i18n";
 import { isIsolatedSpace } from "../sidebar/threadStatus";
 import type { GatewayRequest } from "./notionHub";
 
@@ -79,13 +80,16 @@ export function pullRequestStart({ text, folder }: PullRequestHandoff, repositor
   if (folder && !isIsolatedSpace(folder)) return { cwd: folder, text };
   if (!repositoryFolder) return { cwd: null, text };
   const note = folder
-    ? `이 브랜치는 보관했거나 목록에 없는 스레드의 격리 공간(${folder})에 있습니다. 그 폴더와 지금 작업 폴더를 바꾸지 말고, 이 브랜치의 끝에서 새 이름의 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.`
-    : "지금 작업 폴더에는 이 브랜치가 없습니다. 하던 작업을 건드리지 않게 이 브랜치를 새 작업 트리에 꺼내서 고쳐 주세요.";
-  return { cwd: repositoryFolder, text: text.replace(/^브랜치: .*$/m, (line) => `${line}\n${note}`) };
+    ? t("work.draftIsolated", { folder })
+    : t("work.draftOtherBranch");
+  // main 이 같은 key 로 적은 줄을 찾는다 (`reviewPrompt`).
+  const lines = text.split("\n"), at = lines.findIndex((line) => line.startsWith(t("shared.branchLine", { branch: "" })));
+  if (at >= 0) lines.splice(at + 1, 0, note);
+  return { cwd: repositoryFolder, text: lines.join("\n") };
 }
 
 function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…(생략)` : text;
+  return text.length > max ? t("work.clipped", { text: text.slice(0, max) }) : text;
 }
 
 /**
@@ -101,11 +105,11 @@ export async function readIssueHandoffPrompt(request: GatewayRequest, url: strin
     ...(cwd ? { cwd } : {}),
   });
   const lines = [
-    "다음 GitHub 이슈를 처리해 주세요. PR 을 만들면 본문에 `Closes " + `${repository}#${number}` + "` 를 적어 이슈와 연결해 주세요.",
-    `이슈: ${url} (${sharedCopy.title})`,
+    t("work.draftGithubIssue", { repository, number }),
+    t("work.draftIssue", { url, title: sharedCopy.title }),
     "",
-    "## 본문",
-    clip(sharedCopy.body.trim() || "(본문 없음)", MAX_PROMPT_CHARS),
+    t("work.draftBody"),
+    clip(sharedCopy.body.trim() || t("work.draftNoBody"), MAX_PROMPT_CHARS),
   ];
   return clip(lines.join("\n").trim(), MAX_PROMPT_CHARS);
 }

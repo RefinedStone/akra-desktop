@@ -162,7 +162,7 @@ export const conversation = {
   "conversation.answerQuestion": "Answer the question above in its card. Text that you write here goes as an extra instruction",
   "conversation.writeSteer": "Write what to add to the running work",
   "conversation.messageChatgpt": "Send a message to ChatGPT",
-  "conversation.whatToDo": "What shall we do?",
+  "conversation.whatToDo": "What should we do?",
   "conversation.draftSize": "Lines {lines} · Characters {characters}",
   "conversation.smaller": "Smaller",
   "conversation.larger": "Larger",

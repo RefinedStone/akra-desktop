@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 
 import type { GitHubProject, GitHubProjectItem, GitHubPullRequest, GitHubSummary, PullRequestHandoff } from "../shared/bridge";
 import { GH_LOGIN } from "../shared/githubHandoff";
+import { t } from "../shared/i18n";
 import { branchFolder } from "./gitStatus";
 
 const GH_TIMEOUT_MS = 20_000;
@@ -288,7 +289,7 @@ export function reviewPrompt(json: string): string {
   // 충돌한 PR 은 검사를 시작하지 않는다. 그래서 먼저 고친다.
   const conflict = pull.mergeable === "CONFLICTING";
   const asks = [...(conflict ? [`대상 브랜치 ${pull.baseRefName ?? ""} 와의 충돌을 고쳐 주세요. origin 에서 새로 가져와 합치세요.`] : []), ...(ciFailed ? ["실패한 CI 검사의 원인을 찾아 고쳐 주세요."] : []), ...(open.length || written.length || !(ciFailed || conflict) ? ["해결되지 않은 리뷰 코멘트를 확인하고 반영해 주세요."] : [])];
-  const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ...(pull.headRefName ? [`브랜치: ${pull.headRefName}`] : []), ""];
+  const lines = [`다음 PR 의 ${asks.join(" ")}`, `PR: ${pull.url} (${pull.title ?? ""})`, ...(pull.headRefName ? [t("shared.branchLine", { branch: pull.headRefName })] : []), ""];
   if (ciFailed) {
     lines.push("실패한 CI 검사:", ...(failed.length ? [] : ["(읽은 검사 중에는 없습니다. PR 에서 확인하세요.)"]), ...failed.map((check) => `- ${clip(check.name ?? check.context ?? "?", MAX_CHECK_NAME_CHARS)} ${check.detailsUrl ?? check.targetUrl ?? ""}`.trim()));
     if ((contexts?.totalCount ?? checks.length) > checks.length) lines.push(`(검사 ${contexts?.totalCount}개 중 앞의 ${checks.length}개만 읽었습니다. 나머지는 PR 에서 확인하세요.)`);
