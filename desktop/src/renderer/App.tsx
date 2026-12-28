@@ -1449,16 +1449,17 @@ export function App() {
       openingPanel("akra.tech-blog", () => { focusBlogArticle(article.id, !moving); openPanel("akra.tech-blog"); });
     }, `akra:blog:${article.id}`);
   }, []));
-  useStorageEnded(localExtensions, useCallback((job) => {
+  useStorageEnded(localExtensions, (job) => {
     const text = job.state === "completed" ? t("app.storageAnalyzed") : t("app.storageStopped");
     const open = () => {
+      if (!localExtensions.enabledIds.includes(STORAGE_EXTENSION)) { openSettings("extensions"); return; }
       // 다른 접속의 대화에는 이 패널이 없다.
       if (useUiStore.getState().view === "remote") showHome();
       openingPanel(STORAGE_EXTENSION, () => openPanel(STORAGE_EXTENSION));
     };
     if (useUiStore.getState().panel !== STORAGE_EXTENSION) toast(job.error ? `${text} ${storageErrorText(job.error)}` : text, open, t("common.show"));
     notifyOs("Akra", text, open, `akra:storage:${job.id}`);
-  }, []));
+  });
   useEffect(() => {
     if (closeDisabledExtension || panel && !isPanelId(panel)) {
       useUiStore.setState({ panel: null, panelMaximized: false });

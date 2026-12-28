@@ -13,9 +13,10 @@ export function useStorageEnded(extensions: RepositoryExtensions, onEnded: (job:
   const notify = useRef(onEnded);
   notify.current = onEnded;
   const { kernel, invoke, epoch } = extensions;
-  const enabled = extensions.enabledIds.includes(STORAGE_EXTENSION);
+  // 정리에 실패한 분석은 확장을 오류로 만든다. 켜진 확장만 보면 바로 그 실패를 놓친다.
+  const listed = extensions.items.some(({ id }) => id === STORAGE_EXTENSION);
   useEffect(() => {
-    if (!enabled) return;
+    if (!listed) return;
     let active = true;
     const first = seen.current?.kernel !== kernel;
     const timer = setTimeout(() => {
@@ -29,5 +30,5 @@ export function useStorageEnded(extensions: RepositoryExtensions, onEnded: (job:
       }).catch(() => undefined);
     }, first ? 0 : QUIET_MS);
     return () => { active = false; clearTimeout(timer); };
-  }, [enabled, invoke, kernel, epoch]);
+  }, [listed, invoke, kernel, epoch]);
 }
