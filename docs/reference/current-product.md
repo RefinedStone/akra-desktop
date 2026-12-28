@@ -1855,6 +1855,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A pencil in a row says that its composer holds an unsent message, line comment, or image; the open thread has none.
   A folder whose threads are all pinned says so. A folder that the user folds
   stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  When the drive of the home folder or of the open thread has less than 5 GB left, one line at the end of the sidebar says how much is left.
   With more than 10 folders, the folders that were not used for 30 days are one row, "오래된 프로젝트 보기 (N)". A folder stays when one of
   its threads needs the user, is unread, is running, or is open.
   The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one

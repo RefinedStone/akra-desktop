@@ -52,6 +52,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     },
     chooseFolder: async () => null,
     folderExists: async () => false,
+    freeSpace: async () => null,
     realFolders: async (folders) => [...folders],
     filePath: async () => "",
     openFolder: async () => false,

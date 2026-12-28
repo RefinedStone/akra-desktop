@@ -62,6 +62,7 @@ import { executeGitHunkPlan, planGitHunkAction, readGitHunks } from "./gitHunks"
 import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "./answerFile";
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
 import { gitRoots, realFolders } from "./gitRoots";
+import { readFreeSpace } from "./freeSpace";
 import { editorUrl, executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -1329,6 +1330,8 @@ ipcMain.handle(IPC_CHANNELS.chooseFolder, async (event) => {
   const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
   return result.canceled ? null : (result.filePaths[0] ?? null);
 });
+
+ipcMain.handle(IPC_CHANNELS.freeSpace, (_event, path: unknown) => readFreeSpace([homedir(), path]));
 
 ipcMain.handle(IPC_CHANNELS.folderExists, async (_event, path: unknown) =>
   typeof path === "string" && isAbsolute(path) && (await stat(path).catch(() => null))?.isDirectory() === true);

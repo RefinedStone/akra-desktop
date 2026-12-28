@@ -1,7 +1,7 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ConnectionState } from "../../shared/bridge";
+import type { ConnectionState, FreeSpace } from "../../shared/bridge";
 import { t } from "../../shared/i18n";
 import { remoteComposerKey } from "../conversation/composerAction";
 import { targetKey } from "../conversation/fileAttachment";
@@ -11,7 +11,7 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import { codexVersionNote } from "../session/codexVersion";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { executionGroups, executionText, toolHostText, type ToolHostList } from "../session/akraExecution";
-import { remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
+import { openThreadCwd, remoteHostKey, remoteHostStore, useDesktopStore, type WorkspaceThread } from "../session/desktopStore";
 import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, openSettings, showChat, showDot, showHome, shownRemoteHosts, showView, toast, toggleTheme, useUiStore } from "../session/uiStore";
 import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
@@ -233,6 +233,28 @@ function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & {
       )}
     </>
   );
+}
+
+/** 에이전트의 빌드 한 번이 몇 GB 를 쓴다. 이보다 적으면 말한다. */
+const LOW_DISK_BYTES = 5 * 1024 ** 3;
+const DISK_READ_MS = 60_000;
+
+/** 남은 공간이 적을 때만 있는 한 줄이다. 다 차면 대화와 설정을 저장하지 못한다. */
+function LowDiskLine() {
+  const cwd = useDesktopStore(openThreadCwd);
+  const [space, setSpace] = useState<FreeSpace | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => void window.akra.freeSpace(cwd).then((now) => { if (live) setSpace(now); }, () => undefined);
+    read();
+    const timer = window.setInterval(read, DISK_READ_MS);
+    window.addEventListener("focus", read);
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener("focus", read); };
+  }, [cwd]);
+  if (!space || space.free >= LOW_DISK_BYTES) return null;
+  return <p className="account-limits" role="status" title={t("sidebar.lowDiskHint")} data-testid="low-disk">
+    <span className="limit-window limit-high">{t("sidebar.lowDisk", { drive: space.drive || t("sidebar.disk"), free: (space.free / 1024 ** 3).toFixed(1) })}</span>
+  </p>;
 }
 
 type Grouping = "project" | "status";
@@ -841,6 +863,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
           <button type="button" className="icon-button" title={t("common.close")} onClick={() => setArchived([])}><Icon name="close" size={12} /></button>
         </div>
       ))}
+      <LowDiskLine />
       <AccountLimitsLine />
       <footer className="sidebar-footer">
         <button type="button" className="connection diagnostic-connection" title={[t("sidebar.diagnosticsHint"), codexVersion, versionNote].filter(Boolean).join("\n")} aria-label={t("sidebar.diagnostics")} data-testid="diagnostics-open" onClick={() => useUiStore.setState({ overlay: "diagnostics" })}>

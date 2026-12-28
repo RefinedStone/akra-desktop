@@ -51,6 +51,7 @@ export const BRIDGE_KINDS = {
   ready: "notify",
   chooseFolder: "call",
   folderExists: "call",
+  freeSpace: "call",
   filePath: "call",
   openFolder: "call",
   codexAppKnows: "call",

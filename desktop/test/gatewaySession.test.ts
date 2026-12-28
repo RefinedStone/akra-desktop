@@ -92,6 +92,7 @@ function connectBridge(endpoint: string, startDaemon?: () => void, host?: string
     ready: () => undefined,
     chooseFolder: async () => null,
     folderExists: async () => false,
+    freeSpace: async () => null,
     realFolders: async (folders) => [...folders],
     filePath: async () => "",
     openFolder: async () => false,
