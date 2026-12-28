@@ -70,7 +70,10 @@
         "events": [
           {
             "at": 1000,
-            "message": "목표 등록",
+            "message": "Goal added",
+            "messageText": {
+              "code": "goal_added"
+            },
             "kind": "status"
           }
         ],
@@ -155,7 +158,10 @@
         "events": [
           {
             "at": 1000,
-            "message": "목표 등록",
+            "message": "Goal added",
+            "messageText": {
+              "code": "goal_added"
+            },
             "kind": "status"
           }
         ],
@@ -264,7 +270,10 @@
         "events": [
           {
             "at": 1000,
-            "message": "목표 등록",
+            "message": "Goal added",
+            "messageText": {
+              "code": "goal_added"
+            },
             "kind": "status"
           }
         ],
@@ -367,7 +376,10 @@
         "events": [
           {
             "at": 1000,
-            "message": "목표 등록",
+            "message": "Goal added",
+            "messageText": {
+              "code": "goal_added"
+            },
             "kind": "status"
           }
         ],

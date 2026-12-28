@@ -309,3 +309,5 @@ mod project;
 pub use project::*;
 mod queue;
 pub use queue::*;
+mod text;
+pub use text::*;

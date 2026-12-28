@@ -10,11 +10,35 @@ impl GoalService {
     pub(super) fn snapshot(book: &Book) -> Value {
         let goals: Vec<_> = book.goals.iter().rev().map(GoalWire::from).collect();
         let mut view = json!({"goals": goals});
+        for goal in view["goals"].as_array_mut().into_iter().flatten() {
+            translate(goal, "reason");
+            // 사람이 쓴 이유는 그대로 보낸다. 이유를 쓰지 않았을 때의 글만 커널의 글이다.
+            if let (_, Some(own)) =
+                GoalText::sent(goal["planChangeReason"].as_str().unwrap_or_default())
+                && own.code == GoalText::PlanEdited
+            {
+                translate(goal, "planChangeReason");
+            }
+            for event in goal["events"].as_array_mut().into_iter().flatten() {
+                translate(event, "message");
+            }
+        }
         let projects = project_summaries(&book.goals);
         if !projects.is_empty() {
             view["projects"] = json!(projects.iter().map(nested::WireRef).collect::<Vec<_>>());
         }
         view
+    }
+}
+
+/// 저장한 글을 영어로 바꾸고, 클라이언트가 자기 말로 옮길 code 와 값을 `<name>Text` 에 더한다 (plan 60 §4.3).
+fn translate(record: &mut Value, name: &str) {
+    let Some(stored) = record[name].as_str() else {
+        return;
+    };
+    if let (sent, Some(own)) = GoalText::sent(stored) {
+        record[name] = json!(sent);
+        record[format!("{name}Text")] = json!(own);
     }
 }
 
