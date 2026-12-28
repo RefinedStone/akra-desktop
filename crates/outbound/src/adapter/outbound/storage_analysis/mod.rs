@@ -36,6 +36,9 @@ pub struct StorageRuntimeProbe {
     pub known_roots: Arc<StorageKnownRootsObserver>,
 }
 
+/// A scan stops before its index fills the disk. A full disk also stops the other programs.
+const MIN_FREE_BYTES: u64 = 1024 * 1024 * 1024;
+
 type ActiveScans = Mutex<HashMap<String, Arc<Mutex<live::ScanSchedulingState>>>>;
 struct ScanRegistration<'a> {
     active: &'a ActiveScans,
@@ -57,6 +60,7 @@ pub struct NativeStorageAnalysisAdapter {
     leases: Mutex<HashMap<String, Weak<RwLock<()>>>>,
     // Conservative host budget: concurrent jobs never multiply device I/O concurrency.
     device_budget: RwLock<()>,
+    min_free_bytes: u64,
     #[cfg(any(test, feature = "test-support"))]
     fixture_root: Option<PathBuf>,
 }
@@ -69,6 +73,7 @@ impl NativeStorageAnalysisAdapter {
             live_readers: RwLock::new(()),
             leases: Mutex::new(HashMap::new()),
             device_budget: RwLock::new(()),
+            min_free_bytes: MIN_FREE_BYTES,
             #[cfg(any(test, feature = "test-support"))]
             fixture_root: None,
         }
@@ -116,6 +121,8 @@ impl NativeStorageAnalysisAdapter {
     pub fn fixture(index_root: PathBuf, scan_root: PathBuf) -> Self {
         let mut adapter = Self::new(index_root);
         adapter.fixture_root = Some(scan_root);
+        // A test does not depend on the free space of its computer.
+        adapter.min_free_bytes = 0;
         adapter
     }
 }
@@ -218,6 +225,9 @@ impl StorageAnalysisPort for NativeStorageAnalysisAdapter {
                 progress,
                 runtime_probe: self.runtime_probe.as_ref(),
                 scheduling: &scheduling,
+                low_space: &|| {
+                    native::free_bytes(&self.root).is_some_and(|free| free < self.min_free_bytes)
+                },
             },
         );
         match result {

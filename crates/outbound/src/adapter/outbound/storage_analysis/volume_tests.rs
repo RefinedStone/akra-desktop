@@ -148,6 +148,7 @@ fn scan_selected(
             },
             runtime_probe: None,
             scheduling: &Mutex::new(live::ScanSchedulingState::default()),
+            low_space: &|| false,
         },
     );
     (db, result, notifications.load(Ordering::Relaxed))

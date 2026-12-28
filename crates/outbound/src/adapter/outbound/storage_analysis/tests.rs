@@ -90,6 +90,23 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
             .iter()
             .any(|n| n.kind == StorageNodeKind::SharedFiles)
     );
+    // Only a file with a second path needs a place in the table of shared files.
+    let keys: i64 = Connection::open(fixture.index.join("fixture/index.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(key) FROM objects", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(keys, 1);
+    let mut all = query("fixture", "n1");
+    all.recursive = true;
+    let files = adapter.list_files(&all).unwrap().items;
+    let owner = |name: &str| {
+        let file = files.iter().find(|n| n.name == name).unwrap();
+        let folder = file.parent_id.clone().unwrap();
+        (file.allocation_owner_id.clone().unwrap(), folder)
+    };
+    let (alone, its_folder) = owner("b.bin");
+    assert_eq!(alone, its_folder);
+    assert_eq!(owner("link.bin").0, "n1");
     // Removing original content cannot affect frozen query results or cause a second traversal.
     fs::remove_dir_all(&fixture.source).unwrap();
     let again = adapter.list_children(&query("fixture", "n1")).unwrap();
@@ -99,6 +116,21 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
     assert_eq!(adapter.list_files(&files).unwrap().items.len(), 3);
     adapter.cleanup("fixture").unwrap();
     assert!(!fixture.index.join("fixture").exists());
+}
+
+#[test]
+fn storage_analysis_stops_before_the_disk_is_full() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source.join("a.bin"), vec![1_u8; 8192]).unwrap();
+    let mut adapter = fixture.adapter();
+    adapter.min_free_bytes = u64::MAX;
+    let error = adapter
+        .scan(&request("full"), &AtomicBool::new(false), &|_| {})
+        .unwrap_err();
+    assert_eq!(error.to_string(), "storage_low_space");
+    // The host removes the index of a failed scan.
+    adapter.cleanup("full").unwrap();
+    assert!(!fixture.index.join("full").exists());
 }
 
 #[test]
@@ -166,6 +198,7 @@ fn directory(db: &StorageIndex, parent: i64, name: &str) -> i64 {
         logical: 0,
         allocated: Some(0),
         identity: Some(name.into()),
+        one_path: false,
         issue: None,
     })
     .unwrap()
@@ -179,6 +212,7 @@ fn file(db: &StorageIndex, parent: i64, name: &str, bytes: u64, identity: &str) 
         logical: bytes,
         allocated: Some(bytes),
         identity: Some(identity.into()),
+        one_path: false,
         issue: None,
     })
     .unwrap()
@@ -326,6 +360,7 @@ fn storage_analysis_identity_unknown_is_not_a_known_unique_allocation() {
         logical: 8000,
         allocated: Some(8192),
         identity: None,
+        one_path: false,
         issue: Some(StorageIssue::one("identity_unknown", "Cannot deduplicate")),
     })
     .unwrap();

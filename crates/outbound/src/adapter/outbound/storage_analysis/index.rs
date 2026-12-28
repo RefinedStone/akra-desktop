@@ -32,6 +32,8 @@ pub(super) struct Observation {
     pub logical: u64,
     pub allocated: Option<u64>,
     pub identity: Option<String>,
+    /// The file system knows no other path of this file.
+    pub one_path: bool,
     pub issue: Option<StorageIssue>,
 }
 #[derive(Serialize, Deserialize)]
@@ -60,16 +62,15 @@ impl StorageIndex {
         conn.busy_timeout(std::time::Duration::from_millis(250))?;
         // An unfinished index is never used, so a scan does not wait for the disk after each folder.
         // `make_durable` writes the finished index to the disk.
-        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
+        conn.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-32768; PRAGMA temp_store=FILE;
         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name TEXT NOT NULL,path TEXT NOT NULL,kind TEXT NOT NULL,
             logical TEXT NOT NULL,known TEXT NOT NULL,unknown INTEGER NOT NULL DEFAULT 0,
             issues TEXT NOT NULL DEFAULT '[]',protection TEXT NOT NULL DEFAULT '[]',classification TEXT NOT NULL DEFAULT '[]',
             object_key TEXT,pending INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX node_parent ON nodes(parent,kind);
-        CREATE INDEX pending_dirs ON nodes(pending,id);
-        CREATE INDEX object_paths ON nodes(object_key);
-        CREATE TABLE objects(key TEXT PRIMARY KEY,owner INTEGER NOT NULL,allocated TEXT,logical TEXT NOT NULL,links INTEGER NOT NULL);
+        CREATE INDEX pending_dirs ON nodes(id) WHERE pending=1;
+        CREATE TABLE objects(key TEXT UNIQUE,owner INTEGER NOT NULL,allocated TEXT,logical TEXT NOT NULL,links INTEGER NOT NULL);
         CREATE INDEX object_owner ON objects(owner);
         ")?;
         let snapshot = StorageSnapshot {
@@ -200,6 +201,9 @@ impl StorageIndex {
             i64::from(o.directory && !unknown)])?;
         let id = self.conn.last_insert_rowid();
         if !o.directory {
+            // The keys come in no order, so each one changes another page of the index. Only a file that can
+            // have a second path needs its key here.
+            let key = Some(key).filter(|_| !o.one_path || o.identity.is_none());
             let previous: Option<(i64, Option<String>, u64, String)> = self
                 .conn
                 .query_row(
@@ -421,6 +425,8 @@ impl StorageIndex {
                     r.get::<_, i64>(0)
                 })
                 .optional()?
+                // A file with one path has no key in `objects`. Its own folder holds it.
+                .or(parent.filter(|_| kind == "file"))
                 .map(|id| format!("n{id}"))
         } else {
             None

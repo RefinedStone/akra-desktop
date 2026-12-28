@@ -16,6 +16,8 @@ pub(super) struct NativeMetadata {
     pub logical: u64,
     pub allocated: Option<u64>,
     pub identity: Option<String>,
+    /// The file system knows no other path of this file.
+    pub one_path: bool,
     pub volume: String,
     pub directory: bool,
     pub issue: Option<StorageIssue>,
@@ -191,6 +193,27 @@ pub(super) fn list_volumes() -> Result<Vec<StorageVolume>> {
         Ok(vec![])
     }
 }
+/// The space that this user can still write on the disk of this folder.
+// The width of the `statvfs` fields is not the same on each system.
+#[cfg_attr(unix, allow(clippy::unnecessary_cast))]
+pub(super) fn free_bytes(folder: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    return volume_space(&wide(folder)).map(|(_, available)| available);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+        let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        let known = unsafe { libc::statvfs(folder.as_ptr(), space.as_mut_ptr()) } == 0;
+        let space = known.then(|| unsafe { space.assume_init() })?;
+        (space.f_bavail as u64).checked_mul(space.f_frsize as u64)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = folder;
+        None
+    }
+}
 /// The size and the space that this user can still write. A drive without a disk gives none.
 #[cfg(windows)]
 fn volume_space(root: &[u16]) -> Option<(u64, u64)> {
@@ -262,6 +285,7 @@ pub(super) fn metadata(
                 logical: entry.len(),
                 allocated: None,
                 identity: None,
+                one_path: false,
                 volume: String::new(),
                 directory: attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
                 issue: Some(StorageIssue::one(
@@ -348,6 +372,7 @@ pub(super) fn metadata(
                 .as_ref()
                 .and_then(|s| u64::try_from(s.AllocationSize).ok()),
             identity,
+            one_path: standard.as_ref().is_some_and(|s| s.NumberOfLinks == 1),
             volume,
             directory: standard
                 .as_ref()
@@ -365,6 +390,7 @@ pub(super) fn metadata(
                 logical: entry.len(),
                 allocated: entry.blocks().checked_mul(512),
                 identity: Some(format!("{}:{}", entry.dev(), entry.ino())),
+                one_path: entry.nlink() == 1,
                 volume: String::new(),
                 directory: false,
                 issue: Some(StorageIssue::one(
@@ -386,6 +412,7 @@ pub(super) fn metadata(
             logical: if entry.is_dir() { 0 } else { entry.len() },
             allocated: entry.blocks().checked_mul(512),
             identity: Some(format!("{}:{}", entry.dev(), entry.ino())),
+            one_path: entry.nlink() == 1,
             volume,
             directory: entry.is_dir(),
             issue: closed_folder(path, &entry),
