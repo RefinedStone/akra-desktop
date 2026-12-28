@@ -179,7 +179,7 @@ export const BRIDGE_KINDS = {
     reportUnsaved: "notify",
     reportAttention: "notify",
   },
-  skills: { list: "call", link: "call", check: "call", preview: "call", apply: "call", rollback: "call" },
+  skills: { list: "call", link: "call", check: "call", linkAll: "call", checkAll: "call", read: "call", find: "call", preview: "call", apply: "call", rollback: "call" },
   vaultRestore: { open: "call", projectChanged: "notify" },
   openEvidencePreview: "call",
 } as const satisfies BridgeKinds<AkraBridge>;

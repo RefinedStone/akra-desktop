@@ -1426,15 +1426,23 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop keyboard focus: when the command palette, the find bar, a sidebar thread menu, the thread name field, the right panel,
   or the terminal closes, the focus goes back to where it was before (`desktop/src/renderer/design/useReturnFocus.ts`). A click elsewhere keeps its own focus.
   The palette, the shortcut list, and the diagnostics are modal: `Tab` stays inside them (`desktop/src/renderer/design/Overlay.tsx`).
-- Desktop installed skills (#2383): the "스킬" panel lists installed skills, one row per runtime, host
-  (`local` only), install scope, and install path. Codex rows come from `skills/list`; Claude Code rows
-  come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
+- Desktop installed skills (#2383, plan 63): the "스킬" panel finds a skill, shows what it tells the agent to do, and puts it
+  in the conversation. One line holds the installs with the same name and place (this project, my skills, included);
+  skills that the shown conversation can use come first. "넣기" adds `$name` to the draft of a Codex conversation and sends
+  nothing. If two enabled Codex skills have that name, it adds `[$name](<path>/SKILL.md)`, because Codex ignores a plain
+  name that is not unique. If the installs have different contents, the button says that it uses the Codex one. A Claude
+  Code conversation of Akra has no such button: nobody has confirmed that skills work there (`--restricted`). A line opens
+  the page of the skill: description, installs, the text of `SKILL.md`, and the file names. Main reads only a skill of
+  its last list, at most 256 KiB, and does not follow links. The search looks in names, descriptions, and paths.
+  Each install is identified by runtime, host (`local` only), scope, and path. Codex installs come from `skills/list`;
+  Claude Code installs come from `~/.claude/skills` and `<work folder>/.claude/skills` on disk (install state only). Only a
   real folder below `.claude/skills`, `.codex/skills`, or `.agents/skills` is writable. Plugin, system,
-  and admin installs, linked folders, folders with `.git`, and other locations are read-only. A row shows two lines
-  of the description; opening it shows the full text and the path. The search box looks in names, descriptions,
-  and paths, and keeps rows with an open form. A copy has no source until the
-  user links one (public GitHub `owner/name`, sub-path, and a policy: stable release, branch, or pinned
-  ref); Desktop never links by name or file date. The source ledger, snapshots, and the recovery journal
+  and admin installs, linked folders, folders with `.git`, and other locations are read-only. A copy has no source until the
+  user links one on its page (public GitHub `owner/name`, sub-path, and a policy: stable release, branch, or pinned
+  ref), or links many from one repository in the menu. That form compares git blob hashes on the default branch and
+  downloads no file. It selects only skills whose files are all the same; a skill with only the same name is for the
+  user to select. "업데이트 모두 확인" checks every linked skill and asks GitHub once for each address. The list tells how many
+  skills have an update, whatever the search is. Desktop never links by name or file date. The source ledger, snapshots, and the recovery journal
   are in `<userData>/skill-sources/`; nothing is written into the install folder for tracking.
   "지금 확인" resolves the ref to a commit without credentials and compares manifest hash v1 (sha256
   over every file of the skill folder, bytes as they are; rule in `desktop/src/main/skillManifest.ts`)

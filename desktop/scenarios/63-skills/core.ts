@@ -3,11 +3,11 @@
 import type { GatewayAnswer } from "../../src/renderer/scenario/scenarioBridge";
 import type { Thread } from "../../src/shared/protocol/generated/v2/Thread";
 import type { Turn } from "../../src/shared/protocol/generated/v2/Turn";
-import { classifySkill, type SkillInstallScope, type SkillLedgerEntry, type SkillManagement, type SkillPreviewFile, type SkillRow, type SkillRuntime } from "../../src/shared/skills";
+import { classifySkill, type SkillInstallScope, type SkillLedgerEntry, type SkillManagement, type SkillPreviewFile, type SkillRow, type SkillRuntime, type SkillsBridge } from "../../src/shared/skills";
 
 export const WORKSPACE = "/work/shop-api";
 export const REPLY = "재고 확인과 차감을 한 트랜잭션으로 묶었습니다.";
-export const REPOSITORY = "sample/agent-skills";
+const REPOSITORY = "sample/agent-skills";
 const now = Date.now(), T0 = Math.floor(now / 1000);
 const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 
@@ -29,7 +29,7 @@ const OLD = "4b".repeat(20), NEW = "9c".repeat(20);
 interface Extra { management?: SkillManagement; hash?: string; enabled?: boolean; link?: { folder: string; installed: string | null; checked?: string; failed?: string } }
 
 /** 장부와 해시로 제품의 규칙(`classifySkill`)이 상태를 정한다. */
-export function rowOf(row: Omit<SkillRow, "state">): SkillRow {
+function rowOf(row: Omit<SkillRow, "state">): SkillRow {
   return { ...row, state: classifySkill(row.entry, row.localHash) };
 }
 
@@ -85,12 +85,10 @@ function installs(linked: boolean): SkillRow[] {
   ];
 }
 /** 출처를 연결해 둔 단계이다. */
-export const rowsOf = (stage: string): SkillRow[] => installs(stage === "update" || stage === "changes");
+const rowsOf = (stage: string): SkillRow[] => installs(stage === "update" || stage === "changes");
 const shownStage = () => new URLSearchParams((globalThis as { location?: { search: string } }).location?.search).get("stage") ?? "list";
-export const listed = async (): Promise<SkillRow[]> => rowsOf(shownStage());
-
-/** 시안이 제안하는 값이다: `SKILL.md` 의 본문과 파일 목록이다. 지금의 답에는 없다. */
-export function contentOf(name: string): { body: string; files: readonly string[] } {
+/** `SKILL.md` 의 본문과 파일 목록이다. */
+function contentOf(name: string): { body: string; files: readonly string[] } {
   if (name === "review-checklist") return { files: ["SKILL.md", "checklist.md", "scripts/changed-files.sh"], body: `## 순서
 
 1. 바뀐 파일과 바뀐 까닭을 한 문장으로 적는다.
@@ -107,29 +105,60 @@ export function contentOf(name: string): { body: string; files: readonly string[
   return { files: ["SKILL.md"], body: `## 언제 쓰는가\n\n${TEXT[name]}\n\n## 끝내는 조건\n\n- 한 일과 하지 않은 일을 나누어 적는다.` };
 }
 
-/** 원본에서 바뀐 것이다. 모양은 지금의 `skills.preview` 와 같다. */
-export function changesOf(name: string): SkillPreviewFile[] {
+/** 원본에서 바뀐 것이다. */
+function changesOf(name: string): SkillPreviewFile[] {
   const head = `---\nname: ${name}\n---\n`;
   const files: SkillPreviewFile[] = [{ path: "SKILL.md", change: "modify", behavior: false, oldText: `${head}\n1. 바뀐 파일을 읽는다.\n2. 찾은 것을 적는다.\n`, newText: `${head}\n1. 바뀐 파일과 바뀐 까닭을 읽는다.\n2. 되돌릴 수 없는 변경을 먼저 찾는다.\n3. 찾은 것을 심각한 순서로 적는다.\n` }];
   return name === "review-checklist" ? [...files, { path: "scripts/changed-files.sh", change: "modify", behavior: true, oldText: "git diff --name-only main\n", newText: "git diff --name-only \"$(git merge-base main HEAD)\"\n" }] : files;
 }
 
-/** 시안이 제안하는 값이다: 저장소 하나에서 찾은 스킬이다. 파일이 모두 같으면 `same`, 폴더의 이름만 같으면 `name` 이다. */
-export const FOUND: readonly { name: string; match: "same" | "name" }[] = [
-  ...["review-checklist", "commit-message", "api-naming", "test-first", "debug-steps", "screenshot-check"].map((name) => ({ name, match: "same" as const })),
-  { name: "release-notes", match: "name" }, { name: "sql-migration", match: "name" },
-];
-/** 저장소에 있지만 이 PC 에 없는 스킬의 수이다. */
-export const FOUND_OTHERS = 11;
-/** 출처를 연결한 뒤의 줄이다. 파일이 같으면 설치한 커밋을 알고, 다르면 모른다. */
-export function linkedRow(row: SkillRow, match: "same" | "name"): SkillRow {
-  const checked = match === "same" ? row.localHash! : `h-${row.name}-2`;
-  return rowOf({ ...row, entry: {
-    identity: row.identity, manifestVersion: 1, source: { repository: REPOSITORY, subPath: `skills/${row.name}`, policy: { kind: "branch", branch: "main" } },
-    installedCommit: match === "same" ? NEW : null, installedManifestHash: match === "same" ? row.localHash : null,
-    lastSuccess: { at: new Date().toISOString(), ref: "main", commit: NEW, manifestHash: checked }, lastFailure: null,
-  } });
-}
+/** 저장소에서 찾은 스킬이다. 나머지 넷은 내용이 다르다. */
+const SAME = ["review-checklist", "commit-message", "api-naming", "test-first", "debug-steps", "screenshot-check"], RENAMED = ["release-notes", "sql-migration"];
+
+/** main 을 대신한다. 상태는 이 화면이 열려 있는 동안만 산다. */
+let rows: SkillRow[] | null = null;
+const current = () => (rows ??= rowsOf(shownStage()));
+const before = new Map<string, SkillRow>();
+const found = (path: string) => current().find((row) => row.identity.installPath === path)!;
+const put = (next: SkillRow) => { rows = current().map((row) => row.key === next.key ? next : row); return { ok: true as const }; };
+const checked = (row: SkillRow) => put(rowOf({ ...row, entry: { ...row.entry!, lastFailure: null, lastSuccess: { ...row.entry!.lastSuccess!, at: new Date().toISOString() } } }));
+const connect: SkillsBridge["link"] = async ({ installPath }, { repository, subPath, policy }) => {
+  const row = found(installPath), same = SAME.includes(row.name);
+  return put(rowOf({ ...row, entry: {
+    identity: row.identity, manifestVersion: 1, source: { repository, subPath, policy }, installedCommit: same ? NEW : null, installedManifestHash: same ? row.localHash : null,
+    lastSuccess: { at: new Date().toISOString(), ref: "main", commit: NEW, manifestHash: same ? row.localHash! : `h-${row.name}-2` }, lastFailure: null,
+  } }));
+};
+const inOrder = async <T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> => {
+  const results: R[] = [];
+  for (const item of items) results.push(await run(item));
+  return results;
+};
+export const bridge = {
+  "skills.list": async () => current(),
+  "skills.link": connect,
+  "skills.check": async ({ installPath }) => checked(found(installPath)),
+  "skills.linkAll": (links) => inOrder(links, ({ identity, source }) => connect(identity, source)),
+  "skills.checkAll": (identities) => inOrder(identities, async ({ installPath }) => checked(found(installPath))),
+  "skills.read": async ({ installPath }) => {
+    const { name, management } = found(installPath), { body, files } = contentOf(name);
+    return management === "symlink" ? { ok: false, message: "링크여서 글을 읽지 않습니다. 링크가 가리키는 폴더에서 SKILL.md 를 여세요." } : { ok: true, text: body, files: [...files], more: false };
+  },
+  "skills.find": async (repository) => /^[\w.-]+\/[\w.-]+$/.test(repository.trim()) ? {
+    ok: true, repository, branch: "main", others: 11,
+    matches: current().flatMap((row) => row.management === "copy" && !row.entry && [...SAME, ...RENAMED].includes(row.name) ? [{ key: row.key, subPath: `skills/${row.name}`, match: SAME.includes(row.name) ? "same" as const : "name" as const }] : []),
+  } : { ok: false, message: "공개 GitHub 저장소를 owner/name 으로 적으세요." },
+  "skills.preview": async (identity) => {
+    const { name, entry, localHash } = found(identity.installPath);
+    return { ok: true, preview: { identity, source: entry!.source, currentCommit: entry!.installedCommit, targetCommit: entry!.lastSuccess!.commit, targetHash: entry!.lastSuccess!.manifestHash, localHash: localHash!, files: changesOf(name) } };
+  },
+  "skills.apply": async ({ installPath }, { commit, targetHash }) => {
+    const row = found(installPath);
+    before.set(row.key, row);
+    return put(rowOf({ ...row, hasSnapshot: true, localHash: targetHash, entry: { ...row.entry!, installedCommit: commit, installedManifestHash: targetHash } }));
+  },
+  "skills.rollback": async ({ installPath }) => put({ ...before.get(found(installPath).key)! }),
+} satisfies { [K in keyof SkillsBridge as `skills.${K}`]: SkillsBridge[K] };
 
 export function answer(method: string, _params: unknown, stage: string): GatewayAnswer | undefined {
   if (method === "thread/list") return { result: { data: [THREAD], nextCursor: null, backwardsCursor: null } };

@@ -38,7 +38,7 @@ function fakeGitHub() {
     if (api) {
       if (state.repositoryStatus !== 200) return respond(state.repositoryStatus);
       const path = api[1] ?? "";
-      if (path === "") return respond(200, "{}");
+      if (path === "") return respond(200, JSON.stringify({ default_branch: "main" }));
       if (path === "/releases/latest") return state.release ? respond(200, JSON.stringify({ tag_name: state.release })) : respond(404);
       if (path.startsWith("/commits/")) {
         const ref = decodeURIComponent(path.slice("/commits/".length));
@@ -473,6 +473,124 @@ describe("skill sources", () => {
         expect(result.ok).toBe(false);
       }
       expect(existsSync(join(box.dataDir, "ledger.json"))).toBe(false);
+    });
+  });
+
+  describe("read the text of a skill", () => {
+    it("reads only what the last list has, without the head, and names the files", () => {
+      const box = sandbox();
+      const installPath = box.install(box.home, ".claude", "caveman", { ...LOCAL_V1, "scripts/run.sh": "echo\n", ".git/config": "secret\n" });
+      const service = new SkillService({ dataDir: box.dataDir, home: box.home, fetcher: fakeGitHub().fetcher });
+      const identity: SkillIdentity = { runtime: "claude", host: "local", scope: "user", installPath };
+      expect(service.read(identity)).toMatchObject({ ok: false });
+      const [row] = service.list({ cwd: null, codex: [] });
+      expect(row!.management).toBe("git");
+      expect(service.read(row!.identity)).toEqual({ ok: true, text: "caveman v1", files: ["SKILL.md", "notes.md", "old.md", "scripts/run.sh"], more: false });
+      expect(service.read({ ...identity, installPath: join(box.home, ".ssh") })).toMatchObject({ ok: false });
+      expect(service.read(null)).toMatchObject({ ok: false });
+    });
+
+    it("reads a plugin skill, but no large file and no folder that Akra does not know", () => {
+      const box = sandbox();
+      const plugin = join(box.home, ".codex", "plugins", "market", "skills", "helper"), outside = join(box.root, "elsewhere", "helper");
+      for (const folder of [plugin, outside]) {
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, "SKILL.md"), "help\n");
+      }
+      box.install(box.home, ".claude", "large", { "SKILL.md": "x".repeat(256 * 1024 + 1) });
+      const service = new SkillService({ dataDir: box.dataDir, home: box.home, fetcher: fakeGitHub().fetcher });
+      const rows = service.list({ cwd: null, codex: [
+        { name: "helper", path: join(plugin, "SKILL.md"), scope: "user", enabled: true, pluginId: "helper@market" },
+        { name: "outside", path: join(outside, "SKILL.md"), scope: "user", enabled: true, pluginId: null },
+      ] });
+      const read = (name: string) => service.read(rows.find((row) => row.name === name)!.identity);
+      expect(read("helper")).toMatchObject({ ok: true, text: "help" });
+      expect(read("outside")).toMatchObject({ ok: false });
+      expect(read("large")).toMatchObject({ ok: false });
+    });
+
+    it.skipIf(process.platform === "win32")("does not follow a link: neither the folder nor SKILL.md", () => {
+      const box = sandbox();
+      const target = join(box.root, "dotfiles", "linked");
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, "SKILL.md"), "linked\n");
+      const own = box.install(box.home, ".claude", "own", { "notes.md": "x\n" });
+      symlinkSync(target, join(box.home, ".claude", "skills", "linked"));
+      symlinkSync(join(target, "SKILL.md"), join(own, "SKILL.md"));
+      const service = new SkillService({ dataDir: box.dataDir, home: box.home, fetcher: fakeGitHub().fetcher });
+      const rows = service.list({ cwd: null, codex: [] });
+      expect(rows.map((row) => row.name).sort()).toEqual(["linked", "own"]);
+      for (const row of rows) expect(service.read(row.identity)).toMatchObject({ ok: false });
+    });
+  });
+
+  describe("one repository for many skills", () => {
+    function many() {
+      const box = sandbox();
+      const github = fakeGitHub();
+      github.commit({ ...CAVEMAN_V1, "template/same/SKILL.md": "---\nname: renamed\n---\nrenamed\n" }, "heads/main");
+      box.install(box.home, ".claude", "caveman", LOCAL_V1);
+      box.install(box.home, ".claude", "ultracave", { "SKILL.md": "my own ultracave\n" });
+      box.install(box.home, ".claude", "renamed", { "SKILL.md": "---\nname: renamed\n---\nrenamed\n" });
+      box.install(box.home, ".claude", "private", { "SKILL.md": "private\n" });
+      const service = new SkillService({ dataDir: box.dataDir, home: box.home, fetcher: github.fetcher });
+      const rows = () => new Map(service.list({ cwd: null, codex: [] }).map((row) => [row.name, row]));
+      return { ...box, github, service, rows };
+    }
+
+    it("tells a skill with the same files from a skill with only the same name, and downloads no file", async () => {
+      const box = many();
+      const rows = box.rows();
+      const found = await box.service.find("https://github.com/Sample/Skills");
+      expect(found).toMatchObject({ ok: true, repository: "sample/skills", branch: "main", others: 1 });
+      expect(found.ok && found.matches.sort((left, right) => (left.subPath < right.subPath ? -1 : 1))).toEqual([
+        { key: rows.get("caveman")!.key, subPath: "skills/caveman", match: "same" },
+        { key: rows.get("ultracave")!.key, subPath: "skills/ultracave", match: "name" },
+        { key: rows.get("renamed")!.key, subPath: "template/same", match: "same" },
+      ]);
+      expect(box.github.calls.filter((url) => url.startsWith("https://raw."))).toEqual([]);
+      expect([...box.rows().values()].every((row) => row.entry === null)).toBe(true);
+    });
+
+    it("does not choose between two folders that have the same files, and leaves out a folder with a link", async () => {
+      const box = many();
+      const copy = "---\nname: renamed\n---\nrenamed\n";
+      box.github.commit({ "a/one/SKILL.md": copy, "b/two/SKILL.md": copy, "skills/caveman/SKILL.md": LOCAL_V1["SKILL.md"], "skills/caveman/notes.md": { text: "../x", mode: "120000" } }, "heads/main");
+      box.rows();
+      expect(await box.service.find("sample/skills")).toEqual({ ok: true, repository: "sample/skills", branch: "main", matches: [], others: 2 });
+    });
+
+    it("says why it could not look, and does not offer a skill that has a source", async () => {
+      const box = many();
+      const row = box.rows().get("caveman")!;
+      expect(await box.service.find("not a repository")).toMatchObject({ ok: false });
+      await box.service.link(row.identity, SOURCE);
+      const found = await box.service.find("sample/skills");
+      expect(found.ok && found.matches.map(({ key }) => key)).not.toContain(row.key);
+      box.github.state.failure = "offline";
+      expect(await box.service.find("sample/skills")).toMatchObject({ ok: false });
+    });
+
+    it("links and checks many skills with one request per address and keeps the files", async () => {
+      const box = many();
+      const rows = box.rows();
+      const link = (name: string, subPath: string) => ({ identity: rows.get(name)!.identity, source: { ...SOURCE, subPath } });
+      const results = await box.service.linkAll([link("caveman", "skills/caveman"), link("private", "skills/none"), link("ultracave", "skills/ultracave"), null]);
+      expect(results.map(({ ok }) => ok)).toEqual([true, false, true, false]);
+      expect(new Set(box.github.calls).size).toBe(box.github.calls.length);
+      const linked = box.rows();
+      expect(linked.get("caveman")!.state.status).toBe("latest");
+      expect(linked.get("ultracave")!.state.status).toBe("baselineUnknown");
+      expect(linked.get("private")!.state.status).toBe("checkFailed");
+      expect(tree(rows.get("ultracave")!.identity.installPath)).toEqual({ "SKILL.md": "my own ultracave\n" });
+
+      box.github.commit(CAVEMAN_V2, "heads/main");
+      expect((await box.service.checkAll(["caveman", "ultracave"].map((name) => rows.get(name)!.identity))).map(({ ok }) => ok)).toEqual([true, true]);
+      expect(box.rows().get("caveman")!.state.status).toBe("updateAvailable");
+      box.github.state.failure = "offline";
+      expect(await box.service.checkAll([rows.get("caveman")!.identity])).toMatchObject([{ ok: false }]);
+      expect(box.rows().get("caveman")!.state.status).toBe("checkFailed");
+      expect(await box.service.checkAll("all")).toEqual([]);
     });
   });
 

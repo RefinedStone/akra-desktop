@@ -1,6 +1,7 @@
 // 설치된 스킬의 출처 추적, 확인, 미리보기, 적용, 되돌리기이다 (#2383). renderer 는 식별자와 승인 값만 보낸다.
 // 경로, 장부, 원본은 여기서 다시 읽고 검증한다. 받은 파일은 실행하지 않는다. 훅이나 스크립트도 돌리지 않는다.
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { t } from "../shared/i18n";
 import {
@@ -8,19 +9,22 @@ import {
   type CodexSkillInput,
   type SkillActionResult,
   type SkillApproval,
+  type SkillFindResult,
   type SkillIdentity,
   type SkillInstallScope,
   type SkillLedgerEntry,
   type SkillListRequest,
   type SkillManagement,
+  type SkillMatch,
   type SkillPreviewFile,
   type SkillPreviewResult,
+  type SkillReadResult,
   type SkillRow,
   type SkillRuntime,
 } from "../shared/skills";
 import { classifyInstall, scanClaudeSkills, skillKey } from "./skillInstall";
-import { manifestHash, readSkillFiles, type SkillFile } from "./skillManifest";
-import { fetchBundle, normalizeSource, resolveCommit, type SkillFetch, SkillSourceError } from "./skillSource";
+import { manifestHash, readSkillFiles, SKILL_LIMITS, type SkillFile } from "./skillManifest";
+import { fetchBundle, gitBlobSha, normalizeSource, repositorySkills, type RepositorySkill, resolveCommit, sharedFetch, type SkillFetch, SkillSourceError } from "./skillSource";
 import { SkillStore } from "./skillStore";
 
 export interface SkillServiceOptions {
@@ -80,6 +84,34 @@ function diffBundles(local: readonly SkillFile[], target: readonly SkillFile[]):
   return files;
 }
 
+/** 폴더의 파일 경로이다. 링크를 따라가지 않는다. `.git` 은 스킬의 파일이 아니다. 다 셌는지는 `more` 가 말한다. */
+function listFiles(root: string): { files: string[]; more: boolean } {
+  const files: string[] = [];
+  const folders = [""];
+  while (folders.length > 0) {
+    const folder = folders.shift()!;
+    for (const entry of readdirSync(join(root, folder), { withFileTypes: true }).sort((left, right) => (left.name < right.name ? -1 : 1))) {
+      if (entry.name === ".git" || entry.name === ".DS_Store") continue;
+      const path = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) folders.push(path);
+      else if (files.length >= SKILL_LIMITS.files) return { files, more: true };
+      else files.push(path);
+    }
+  }
+  return { files, more: false };
+}
+
+/** 설치 파일과 맞는 저장소의 스킬이다. 파일이 모두 같은 것이 먼저이다. 폴더의 이름만 같으면 사람이 확인하게 한다. */
+function matchSkill(name: string, local: readonly SkillFile[], skills: readonly RepositorySkill[]): Pick<SkillMatch, "subPath" | "match"> | null {
+  const hashes = local.map((file) => [file.path, gitBlobSha(file.bytes)] as const);
+  const named = skills.filter((skill) => basename(skill.subPath) === name).sort((left, right) => left.subPath.length - right.subPath.length);
+  const same = skills.filter((skill) => skill.files.size === hashes.length && hashes.every(([path, sha]) => skill.files.get(path) === sha));
+  // 이름이 다른 같은 폴더가 여럿이면 어느 것이 원본인지 모른다.
+  const exact = named.find((skill) => same.includes(skill)) ?? (same.length === 1 ? same[0] : undefined);
+  if (exact) return { subPath: exact.subPath, match: "same" };
+  return named[0] ? { subPath: named[0].subPath, match: "name" } : null;
+}
+
 const RUNTIMES: readonly SkillRuntime[] = ["codex", "claude"];
 const SCOPES: readonly SkillInstallScope[] = ["user", "project", "system", "admin"];
 
@@ -88,6 +120,8 @@ export class SkillService {
   private readonly home: string;
   private readonly fetcher: SkillFetch;
   private readonly now: () => Date;
+  /** 마지막으로 돌려준 목록이다. 글 읽기와 저장소에서 찾기는 이 안의 설치만 다룬다. */
+  private listed: ReadonlyMap<string, SkillRow> = new Map();
 
   constructor(options: SkillServiceOptions) {
     this.store = new SkillStore(options.dataDir, options.rename);
@@ -178,11 +212,69 @@ export class SkillService {
       const row = this.row({ runtime: "claude", name: found.name, description: found.description, installPath: found.installPath }, ledger);
       rows.set(row.key, row);
     }
+    this.listed = rows;
     return [...rows.values()];
   }
 
+  /** 마지막 목록에 있는 스킬의 글과 파일 목록을 읽는다. 링크이거나 아는 스킬 폴더 밖이면 읽지 않는다. */
+  read(rawIdentity: unknown): SkillReadResult {
+    try {
+      const row = this.listed.get(skillKey((rawIdentity ?? {}) as SkillIdentity));
+      if (!row) throw new Error(t("main.skillNotListed"));
+      if (row.management === "external") throw new Error(t("main.skillReadOutside"));
+      const root = row.identity.installPath, file = join(root, "SKILL.md");
+      const folder = lstatSync(root), stat = lstatSync(file);
+      if (row.management === "symlink" || !folder.isDirectory() || !stat.isFile()) throw new Error(t("main.skillReadLink"));
+      const bytes = stat.size > TEXT_LIMIT ? null : readFileSync(file);
+      const text = bytes && textOf(bytes);
+      if (bytes === null || text === null) throw new Error(t("main.skillReadSize"));
+      return { ok: true, text: text.slice(frontMatter(bytes).length).trim(), ...listFiles(root) };
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  /** 공개 저장소 하나에서, 출처를 모르는 설치와 맞는 스킬을 찾는다. 파일을 받지 않고 git 의 해시로 견준다. */
+  async find(repository: unknown): Promise<SkillFindResult> {
+    try {
+      const found = await repositorySkills(this.fetcher, repository);
+      const ledger = this.store.readLedger();
+      const matches: SkillMatch[] = [];
+      for (const row of this.listed.values()) {
+        if (row.management !== "copy" || row.scanError !== null || ledger[row.key]) continue;
+        let local: SkillFile[];
+        try {
+          local = readSkillFiles(row.identity.installPath);
+        } catch {
+          continue; // 목록을 읽은 뒤에 바뀌었다. 다음 목록이 까닭을 말한다.
+        }
+        const match = matchSkill(basename(row.identity.installPath), local, found.skills);
+        if (match) matches.push({ key: row.key, ...match });
+      }
+      const used = new Set(matches.map((match) => match.subPath));
+      return { ok: true, repository: found.repository, branch: found.branch, matches, others: found.skills.filter((skill) => !used.has(skill.subPath)).length };
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  /** 하나씩 차례로 한다. 하나가 실패해도 나머지를 한다. 인증 없는 GitHub 의 한도가 낮으므로 같은 주소는 한 번만 묻는다. */
+  async linkAll(raw: unknown): Promise<SkillActionResult[]> {
+    const fetcher = sharedFetch(this.fetcher);
+    const results: SkillActionResult[] = [];
+    for (const link of Array.isArray(raw) ? (raw as ({ identity?: unknown; source?: unknown } | null)[]) : []) results.push(await this.link(link?.identity, link?.source, fetcher));
+    return results;
+  }
+
+  async checkAll(raw: unknown): Promise<SkillActionResult[]> {
+    const fetcher = sharedFetch(this.fetcher);
+    const results: SkillActionResult[] = [];
+    for (const identity of Array.isArray(raw) ? raw : []) results.push(await this.check(identity, fetcher));
+    return results;
+  }
+
   /** 출처를 연결하고 한 번 확인한다. 이름이나 파일 날짜로 연결하지 않는다: 사용자가 쓴 출처만 쓴다. */
-  async link(rawIdentity: unknown, rawSource: unknown): Promise<SkillActionResult> {
+  async link(rawIdentity: unknown, rawSource: unknown, fetcher = this.fetcher): Promise<SkillActionResult> {
     try {
       const identity = this.writableIdentity(rawIdentity);
       const source = normalizeSource(rawSource);
@@ -199,16 +291,16 @@ export class SkillService {
         lastSuccess: null,
         lastFailure: null,
       });
-      return await this.runCheck(identity.installPath, key);
+      return await this.runCheck(identity.installPath, key, fetcher);
     } catch (error) {
       return failure(error);
     }
   }
 
-  async check(rawIdentity: unknown): Promise<SkillActionResult> {
+  async check(rawIdentity: unknown, fetcher = this.fetcher): Promise<SkillActionResult> {
     try {
       const identity = this.writableIdentity(rawIdentity);
-      return await this.runCheck(identity.installPath, skillKey(identity));
+      return await this.runCheck(identity.installPath, skillKey(identity), fetcher);
     } catch (error) {
       return failure(error);
     }
@@ -218,14 +310,14 @@ export class SkillService {
    * ref 를 커밋으로 해소하고 그 커밋의 스킬 파일 묶음의 해시를 구한다. 실패하면 마지막 성공 결과를 남기고 실패만 적는다.
    * 설치 커밋을 모르는 복사본이 그 묶음과 같으면 그 커밋을 설치 커밋으로 적는다 (일치 증거).
    */
-  private async runCheck(installPath: string, key: string): Promise<SkillActionResult> {
+  private async runCheck(installPath: string, key: string, fetcher: SkillFetch): Promise<SkillActionResult> {
     const entry = this.entryOf(key);
     let outcome: Pick<SkillLedgerEntry, "lastSuccess" | "lastFailure"> | Pick<SkillLedgerEntry, "lastFailure">;
     try {
-      const { ref, commit } = await resolveCommit(this.fetcher, entry.source);
+      const { ref, commit } = await resolveCommit(fetcher, entry.source);
       // 같은 저장소·경로·커밋의 묶음은 바뀌지 않는다. 이미 아는 해시는 다시 받지 않는다.
       const known = entry.lastSuccess?.commit === commit ? entry.lastSuccess.manifestHash : entry.installedCommit === commit ? entry.installedManifestHash : null;
-      const hash = known ?? manifestHash(await fetchBundle(this.fetcher, entry.source.repository, entry.source.subPath, commit));
+      const hash = known ?? manifestHash(await fetchBundle(fetcher, entry.source.repository, entry.source.subPath, commit));
       outcome = { lastSuccess: { at: this.now().toISOString(), ref, commit, manifestHash: hash }, lastFailure: null };
     } catch (error) {
       if (!(error instanceof SkillSourceError)) throw error;
