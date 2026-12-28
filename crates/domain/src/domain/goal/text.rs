@@ -1,4 +1,4 @@
-//! 목표의 까닭, 기록, 명령 오류의 글이다 (plan 60 §4.3).
+//! 목표의 까닭, 기록, 명령 오류와 ChatGPT 턴의 오류의 글이다 (plan 60 §4.3).
 //! 목표는 글을 DB 에 저장하고, 몇 곳은 저장한 글을 비교해 동작을 정한다. 그래서 `stored` 의 한국어는 고치지 않는다.
 //! 클라이언트에는 저장한 글에서 찾은 code, 값, 영어를 보낸다. 옛 기록에도 code 가 붙는다.
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 
-use crate::domain::kernel_text::kernel_texts;
+use crate::domain::kernel_text::{filled, kernel_texts};
 
 kernel_texts! {
     pub enum GoalText {
@@ -20,6 +20,13 @@ kernel_texts! {
         CapacityRequestInvalid => "Check the host control request.",
         CapacityHostReplaced => "The host changed.",
         CapacityHostMissing => "Check the host.",
+        TurnAccountUnverifiedNotSent => "The account that runs the goal could not be verified · Not sent",
+        TurnAccountUnverified => "The account that runs the goal could not be verified",
+        TurnAccountNotSaved => "The account that runs the goal could not be saved · Not sent",
+        TurnNotReady => "{} · Not sent ({})",
+        TurnSendNotStarted => "No record that the sending started · Confirmed as not sent",
+        TurnTimedOut => "The time limit for the check was reached · It is not known whether the external run of the request ended",
+        TurnNoTunnelLease => "Akra could not verify the Tunnel execution lease. Nothing was sent.",
         NoToolHost => "No tools",
         StoreUnavailable => "The goal store is not available.",
         AccountChecked => "The ChatGPT account is confirmed",
@@ -362,6 +369,13 @@ impl GoalText {
             Self::CapacityRequestInvalid => "호스트 제어 요청 확인 필요",
             Self::CapacityHostReplaced => "호스트 변경",
             Self::CapacityHostMissing => "호스트 확인 필요",
+            Self::TurnAccountUnverifiedNotSent => "원래 목표 실행 계정 확인 실패 · 미전송",
+            Self::TurnAccountUnverified => "원래 목표 실행 계정 확인 실패",
+            Self::TurnAccountNotSaved => "목표 실행 계정을 저장하지 못했습니다 · 미전송",
+            Self::TurnNotReady => "{} · 미전송 ({})",
+            Self::TurnSendNotStarted => "전송 시작 기록 없음 · 미전송 확인",
+            Self::TurnTimedOut => "관찰 시간 초과 · 기존 요청의 외부 실행 종료 미확인",
+            Self::TurnNoTunnelLease => "Tunnel 실행권을 확인하지 못했습니다. Nothing was sent.",
             Self::NoToolHost => "도구 없음",
             Self::StoreUnavailable => "목표 실행 저장소를 사용할 수 없습니다.",
             Self::AccountChecked => "ChatGPT 계정 확인 완료",
@@ -742,18 +756,16 @@ impl GoalText {
             .map(|value| {
                 // 다른 값은 모델 이름, 단계 ID, 파일이다. 커널의 글과 같아도 옮기지 않는다.
                 let (text, own) = match code {
-                    Self::PlanRefused => Self::sent(value),
+                    Self::PlanRefused | Self::TurnNotReady => Self::sent(value),
                     _ => (value.to_owned(), None),
                 };
                 GoalTextValue { text, own }
             })
             .collect();
-        let mut parts = code.english().split(VALUE);
-        let mut text = parts.next().unwrap_or_default().to_owned();
-        for (value, part) in values.iter().zip(parts) {
-            text.push_str(&value.text);
-            text.push_str(part);
-        }
+        let text = filled(
+            code.english(),
+            values.iter().map(|value| value.text.as_str()),
+        );
         (text, Some(GoalTextCode { code, values }))
     }
 

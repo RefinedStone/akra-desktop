@@ -15,30 +15,29 @@ const electronPath = createRequire(import.meta.url)("electron");
 const fake = await import(pathToFileURL(join(desktopDir, "test/fake-gateway/fakeGateway.ts")).href);
 
 const POC_HOST = "chatgpt-poc";
-const NOTICE = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
 const items = [
   { type: "userMessage", id: "chatgpt-item-user", content: [{ type: "text", text: "Run the tests", text_elements: [] }] },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-1", server: "Akra Tunnel", tool: "exec_command", status: "inProgress",
     arguments: { cmd: "cargo test" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "command",
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: "command",
     // plan 37 D1 decision A: the Tunnel's local advisory record of this request.
     akraObservation: { trust: "localAdvisory", outcome: "process_failed", exitCode: 2, durationMs: 3200 },
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-2", server: "connector_other", tool: "exec_command", status: "inProgress",
     arguments: { q: "flaky" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: null,
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-3", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
     arguments: { path: "src/lib.rs", content: "fixture-private-content" }, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null, akraRequestKind: "fileChange",
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null, akraRequestKind: "fileChange",
   },
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
     arguments: null, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: NOTICE, akraAudit: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
 ];

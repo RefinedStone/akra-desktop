@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::StorageEvidence;
-use crate::domain::kernel_text::kernel_texts;
+use crate::domain::kernel_text::{filled, kernel_texts};
 
 kernel_texts! {
     /// 지우기 전에 볼 점의 근거이다. `{}` 는 값의 자리이다.
@@ -64,12 +64,7 @@ impl StorageEvidence {
         observed_at: String,
     ) -> Self {
         let values: Vec<String> = values.iter().map(ToString::to_string).collect();
-        let mut parts = code.english().split("{}");
-        let mut detail = parts.next().unwrap_or_default().to_owned();
-        for (value, part) in values.iter().zip(parts) {
-            detail.push_str(value);
-            detail.push_str(part);
-        }
+        let detail = filled(code.english(), values.iter().map(String::as_str));
         Self {
             code: reason.into(),
             detail,

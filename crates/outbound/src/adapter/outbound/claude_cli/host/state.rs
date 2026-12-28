@@ -20,6 +20,7 @@ use super::store::{
 use super::wire;
 use super::{Pending, PendingTurn};
 use crate::adapter::outbound::app_server::new_uuid;
+use crate::domain::host_text::{HostText, HostTextCode};
 use crate::domain::parallel_agent_profile::{claude_session_id, claude_thread_id};
 
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -29,8 +30,8 @@ const INTERNAL_ERROR: i64 = -32603;
 pub(super) const MAX_MESSAGE_BYTES: usize = 128 << 20;
 const MAX_PAGE_BYTES: usize = 64 << 20;
 const MAX_PAGE_ENTRIES: usize = 100;
-const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
-const CLOSING: &str = "Gateway 가 종료하는 중입니다.";
+/// 저장하는 글이다. 보낼 때 `wire::turn` 이 code 와 영어로 바꾼다.
+pub(super) const RESTARTED: &str = "Gateway 가 다시 시작되어 턴이 끊겼습니다.";
 
 type ConnectionId = u64;
 
@@ -67,6 +68,7 @@ struct PendingApproval {
 struct RequestError {
     code: i64,
     message: String,
+    text: Option<HostTextCode>,
 }
 
 /// 응답과, 응답 뒤에 할 일이다.
@@ -94,6 +96,7 @@ impl From<anyhow::Error> for RequestError {
         Self {
             code: INTERNAL_ERROR,
             message: format!("{error:#}"),
+            text: None,
         }
     }
 }
@@ -104,6 +107,14 @@ fn invalid(message: impl Into<String>) -> RequestError {
     RequestError {
         code: INVALID_PARAMS,
         message: message.into(),
+        text: None,
+    }
+}
+
+fn refused(text: HostTextCode) -> RequestError {
+    RequestError {
+        text: Some(text.clone()),
+        ..invalid(text.english())
     }
 }
 
@@ -283,6 +294,7 @@ impl HostState {
             _ => Err(RequestError {
                 code: METHOD_NOT_FOUND,
                 message: format!("the Claude host does not support `{method}`"),
+                text: None,
             }),
         }
     }
@@ -417,9 +429,7 @@ impl HostState {
         let cwd = params["cwd"]
             .as_str()
             .filter(|cwd| Path::new(cwd).is_absolute() && Path::new(cwd).is_dir())
-            .ok_or_else(|| {
-                invalid("Claude 대화에는 있는 작업 폴더의 절대 경로(`cwd`)가 필요합니다.")
-            })?;
+            .ok_or_else(|| refused(HostText::FolderRequired.with(&[])))?;
         refuse_settings(params)?;
         let session_id = new_uuid();
         let id = claude_thread_id(&session_id);
@@ -452,7 +462,7 @@ impl HostState {
 
     fn start_turn(&mut self, connection: ConnectionId, params: &Value) -> RequestResult {
         if self.closing {
-            return Err(invalid(CLOSING));
+            return Err(refused(HostText::HostClosing.with(&[])));
         }
         refuse_settings(params)?;
         let prompt = user_input(&params["input"])?;
@@ -472,15 +482,10 @@ impl HostState {
             ));
         }
         if !Path::new(&thread.cwd).is_dir() {
-            return Err(invalid(format!(
-                "이 대화의 작업 폴더가 없습니다: {}",
-                thread.cwd
-            )));
+            return Err(refused(HostText::FolderMissing.with(&[&thread.cwd])));
         }
         if let Some(pid) = self.records.open_elsewhere(&thread.session_id) {
-            return Err(invalid(format!(
-                "이 대화는 다른 Claude Code (pid {pid}) 에 열려 있습니다. 그쪽을 끝낸 다음 보내세요."
-            )));
+            return Err(refused(HostText::OpenElsewhere.with(&[&pid.to_string()])));
         }
         TerminalSettings::choose(&mut thread, params).map_err(invalid)?;
         let settings = self.records.terminal_settings().resolve(&thread);
@@ -888,11 +893,11 @@ fn describe(thread: &mut StoredThread, record: &StoredThread) {
 }
 
 fn error_response(id: &Value, error: &RequestError) -> String {
-    json!({
-        "jsonrpc": "2.0", "id": id,
-        "error": { "code": error.code, "message": error.message },
-    })
-    .to_string()
+    let mut body = json!({ "code": error.code, "message": error.message });
+    if let Some(text) = &error.text {
+        body["data"] = json!({ "hostText": text });
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": body }).to_string()
 }
 
 /// 이 host 는 권한을 바꾸지 못한다. 바뀐 것처럼 보이지 않게 거절한다.
@@ -908,7 +913,7 @@ fn refuse_settings(params: &Value) -> RequestResult<()> {
 
 /// 글만 받는다. 다른 입력은 버리지 않고 거절한다.
 fn user_input(input: &Value) -> RequestResult<UserInput> {
-    let refused = || invalid("Claude 대화에는 글과 PNG, JPEG, WebP, GIF 그림만 보낼 수 있습니다.");
+    let refused = || refused(HostText::InputKinds.with(&[]));
     let (mut texts, mut images) = (Vec::new(), Vec::new());
     for entry in input.as_array().ok_or_else(refused)? {
         let field = |name: &str| entry[name].as_str().ok_or_else(refused);

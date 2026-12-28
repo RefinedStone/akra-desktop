@@ -24,10 +24,10 @@ const NOT_SHOWN = [
   "직전 계획은 승인할 수 없었다", "실패한 조건만 보완", "확인된 지점부터 남은 일만 이어가기", "현재 단계만 수행", "lastStep이 true", "blocked가 현재 단계에만", "upcoming이 빈 배열",
   "done이면 더 적합한", "별도 허가 없이 외부 게시", "coordinatorAdvice는", "사용자 결정이 필요하면 {{", "}}이다.", "사람만 확인할 수 있는 기준은", "]}}]", "미충족 기준만 보완하세요.", "이어서 진행하겠습니다.",
   "changes-only 기준은 바꿔도 되는 경로다", "changes-only:경로,경로 기준 하나로 쓴다", "이미 위임됐다. 승인 재확인만을",
-  // 이 대화의 턴 오류이다. 목표에는 결과의 종류만 남는다.
-  "원래 목표 실행 계정 확인 실패", "{} · 미전송 ({})",
   // GitHub 에 게시할 내용이다. 화면에 보이는 부분은 L4c 에서 옮긴다.
   "Akra 실행 계획 · ", "이슈와 상하위·선행 관계를 등록합니다.", "본문 유지",
+  // 상수로 만든 글이다. 만들어진 글은 표에 있다.
+  "{GOAL_IDENTITY} · 미전송",
   // 다른 글의 값이다.
   "(이전 트리 {tree})", "기존 대화 이어가기", "재시작 후 요청 조회", "작업에 연결된 도구 관측", "도구 승인 확인", "실행 종료 확인",
 ];
@@ -48,7 +48,7 @@ describe("the texts of a goal", () => {
     const files = [
       `${folder}.rs`, `${domain}.rs`, "crates/ports/src/application/port/outbound/goal_port.rs",
       // 실행 host 의 오류와 저장소를 열지 못한 오류도 목표 요청의 답이 된다.
-      "crates/outbound/src/adapter/outbound/chatgpt_shim/host/goals.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/admission/capacity.rs", "crates/outbound/src/adapter/outbound/github/goal_publish.rs", "src/composition/chatgpt_shim.rs",
+      "crates/outbound/src/adapter/outbound/chatgpt_shim/host/goals.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/admission/capacity.rs", "crates/outbound/src/adapter/outbound/github/goal_publish.rs", "crates/outbound/src/adapter/outbound/chatgpt_shim/turn.rs", "src/composition/chatgpt_shim.rs",
       ...[folder, domain].flatMap((path) => readdirSync(join(ROOT, path)).filter((name) => /\.rs$/.test(name) && !/^(tests|text)\.rs$/.test(name)).map((name) => `${path}/${name}`)),
     ];
     const known = new Set(Object.values(slots(korean)));

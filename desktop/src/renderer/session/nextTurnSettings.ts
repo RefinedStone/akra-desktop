@@ -1,3 +1,4 @@
+import { hostText } from "./hostText";
 import { t } from "../../shared/i18n";
 import type { AskForApproval } from "../../shared/protocol/generated/v2/AskForApproval";
 import type { ModelListParams } from "../../shared/protocol/generated/v2/ModelListParams";
@@ -117,7 +118,7 @@ function modelPage(value: unknown): { models: ModelChoice[]; cursor: string | nu
     if (efforts.length && !efforts.some((effort) => effort.value === defaultEffort)) {
       throw new Error(t("session.effortDefault"));
     }
-    models.push({ isDefault: model.isDefault === true, model: id, name: text(model.displayName) ?? id, efforts, defaultEffort: efforts.length ? defaultEffort : null });
+    models.push({ isDefault: model.isDefault === true, model: id, name: hostText(text(model.displayName) ?? id, model.hostText), efforts, defaultEffort: efforts.length ? defaultEffort : null });
   }
   return { models, cursor: page.nextCursor as string | null };
 }

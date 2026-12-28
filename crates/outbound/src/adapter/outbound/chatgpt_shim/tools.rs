@@ -10,10 +10,9 @@ use sha2::{Digest, Sha256};
 use super::store::ToolHostSnapshot;
 use crate::application::port::outbound::chat_page_driver_port::ChatPageConnector;
 use crate::application::port::outbound::chats_port::ChatRecord;
+use crate::domain::host_text::HostText;
 
 const CALL_TOOL_RECIPIENT: &str = "api_tool.call_tool";
-const NOTICE: &str = "ChatGPT 도구 호출 요청입니다. 실행 여부와 결과는 확인되지 않았습니다. 실행되는 경우 Akra 의 승인과 sandbox 밖에서 실행될 수 있습니다.";
-const UNANSWERED_NOTICE: &str = "ChatGPT 도구 호출 요청입니다. ChatGPT 기록에 이 요청의 도구 응답이 없습니다: ChatGPT 가 요청을 connector 로 보내지 않았거나 응답을 기록하지 않았습니다. 실행 여부는 확인되지 않았습니다.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatgptToolHost {
@@ -220,7 +219,6 @@ impl<'de> Deserialize<'de> for ChatgptToolSource {
         })
     }
 }
-const REMOTE_NOTICE: &str = "원격 host 의 결과는 이 PC 에 없습니다.";
 
 /// Plan 38 §5.5: a remote tool host's requests say that their result is not on this PC.
 pub(super) fn mark_remote(requests: &mut [(Value, bool)], source: Option<&ChatgptToolSource>) {
@@ -239,7 +237,10 @@ pub(super) fn mark_remote(requests: &mut [(Value, bool)], source: Option<&Chatgp
     }
     for (request, _) in requests.iter_mut().filter(|(_, configured)| *configured) {
         let notice = request["akraNotice"].as_str().unwrap_or_default();
-        request["akraNotice"] = json!(format!("{notice} {REMOTE_NOTICE}"));
+        request["akraNotice"] = json!(format!("{notice} {}", HostText::RemoteResult.english()));
+        if let Some(texts) = request["akraNoticeText"].as_array_mut() {
+            texts.push(json!(HostText::RemoteResult.with(&[])));
+        }
     }
 }
 
@@ -390,12 +391,17 @@ pub(super) fn record_requests(
                 .iter()
                 .take_while(|next| next.tool_call.is_none())
                 .any(|next| next.role == "tool");
+            let notice = if answered {
+                HostText::ToolRequest
+            } else {
+                HostText::ToolUnanswered
+            };
             let item = json!({
                 "type": "mcpToolCall", "id": id, "server": server, "tool": tool,
                 "status": "inProgress", "arguments": call.arguments.clone().unwrap_or(Value::Null),
                 "result": null, "error": null, "durationMs": null,
                 "akraExecution": "chatgptExecutionUnverified",
-                "akraNotice": if answered { NOTICE } else { UNANSWERED_NOTICE },
+                "akraNotice": notice.english(), "akraNoticeText": [notice.with(&[])],
                 "akraAudit": null, "akraRequestKind": kind, "akraRecordAnswered": answered,
                 "akraToolHost": tool_host.map(|host| json!({
                     "id": host.id, "label": host.label, "location": host.location,
@@ -662,11 +668,12 @@ mod tests {
         let mut source = source();
         let mut requests = record_requests(&record, MARKER, Some(&source));
         mark_remote(&mut requests, Some(&source));
-        assert!(
-            requests
-                .iter()
-                .all(|(item, _)| !item["akraNotice"].as_str().unwrap().contains(REMOTE_NOTICE))
-        );
+        assert!(requests.iter().all(|(item, _)| {
+            !item["akraNotice"]
+                .as_str()
+                .unwrap()
+                .contains(HostText::RemoteResult.english())
+        }));
         source.tool_hosts[0].location = "remote".into();
         mark_remote(&mut requests, Some(&source));
         let (configured, other): (Vec<_>, Vec<_>) =
@@ -676,13 +683,14 @@ mod tests {
             item["akraNotice"]
                 .as_str()
                 .unwrap()
-                .ends_with(REMOTE_NOTICE)
+                .ends_with(HostText::RemoteResult.english())
         }));
-        assert!(
-            other
-                .iter()
-                .all(|(item, _)| !item["akraNotice"].as_str().unwrap().contains(REMOTE_NOTICE))
-        );
+        assert!(other.iter().all(|(item, _)| {
+            !item["akraNotice"]
+                .as_str()
+                .unwrap()
+                .contains(HostText::RemoteResult.english())
+        }));
     }
 
     #[test]

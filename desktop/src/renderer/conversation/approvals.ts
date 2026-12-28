@@ -1,5 +1,6 @@
 // 서버 요청을 화면용 값으로 바꾼다 (P3 §6.4, #2836). 명령 실행·파일 변경 승인, 추가 권한 승인, 도구의 사용자 입력,
 // MCP elicitation 을 다룬다. 명령·파일 승인은 응답 타입이 정한 값 중 세 가지만 보여 준다.
+import { hostText } from "../session/hostText";
 import type { McpServerElicitationRequestResponse } from "../../shared/protocol/generated/v2/McpServerElicitationRequestResponse";
 import type { NetworkApprovalContext } from "../../shared/protocol/generated/v2/NetworkApprovalContext";
 import type { PermissionsRequestApprovalResponse } from "../../shared/protocol/generated/v2/PermissionsRequestApprovalResponse";
@@ -90,12 +91,20 @@ function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+/** ChatGPT 의 승인 카드이다. `details` 는 ChatGPT 페이지의 글이므로 옮기지 않는다. */
+function cardText(sent: string, own: unknown): string {
+  const card = record(own);
+  if (!card) return sent;
+  const lead = hostText("", card.lead), note = hostText("", card.note);
+  return lead && note ? [lead, optionalString(card.details), note].filter(Boolean).join("\n\n") : sent;
+}
+
 function toElicitation(fields: Record<string, unknown>): ElicitationRequest | null {
   if (typeof fields.serverName !== "string" || typeof fields.message !== "string") return null;
   const url = fields.mode === "url" && typeof fields.url === "string" ? fields.url : null;
   return {
     serverName: fields.serverName,
-    message: fields.message,
+    message: cardText(fields.message, fields.akraMessage),
     url,
     fields: url === null ? elicitationFields(fields.requestedSchema) : null,
   };
@@ -147,7 +156,7 @@ export function toPendingApproval(method: string, params: unknown, requestId: Js
     itemId: String(fields.itemId ?? ""),
     command: optionalString(fields.command),
     cwd: optionalString(fields.cwd),
-    reason: optionalString(fields.reason),
+    reason: hostText(optionalString(fields.reason) ?? "", fields.hostText) || null,
   };
   if (approval.command && Array.isArray(fields.commandActions)) {
     const full = approval.command;

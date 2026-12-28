@@ -1974,8 +1974,9 @@ async fn tunnel_observation_binds_once_and_annotates_matching_requests_as_adviso
         blocked["akraNotice"]
             .as_str()
             .unwrap()
-            .contains("도구 응답이 없습니다")
+            .contains("has no tool response")
     );
+    assert_eq!(blocked["akraNoticeText"][0]["code"], "tool_unanswered");
     assert!(tool("akra_bind").get("akraObservation").is_none());
     assert!(tool("search").get("akraObservation").is_none());
     let exec = tool("exec_command");

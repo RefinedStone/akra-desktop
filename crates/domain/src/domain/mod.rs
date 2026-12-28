@@ -16,6 +16,7 @@ pub mod runtime_capabilities;
 // kernel_event 는 커널의 판단 사건이다. 추가 전용 기록에 쓰고 재시작할 때 판단 상태를 되돌린다 (plan 19 Q3).
 pub mod kernel_event;
 // kernel_spec 은 커널 스펙의 domain 쪽 표이다: 명령의 종류와 성질, 기록의 종류 (plan 18 K4-1).
+pub mod host_text;
 pub mod kernel_spec;
 mod kernel_text;
 // git_graph 는 커밋 그래프의 값 타입과 레인 배치 규칙이다 (plan 27 G1).
