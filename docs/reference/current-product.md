@@ -2164,6 +2164,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   `Alt+←` / `Alt+→` go back and forward (not on macOS). In the input, `Cmd/Ctrl+Z` also takes
   back text that a button or a candidate put there (a quote, a file path, feedback), and `Cmd/Ctrl+Shift+Z` puts it in again. In the right panel `Cmd/Ctrl+F` goes to the search field of that panel, when it has one. Elsewhere `Cmd/Ctrl+F` finds text
   in the user and agent messages of the open thread, turn by turn. Messages and code blocks have copy buttons.
+  "대화 전체 복사" in the right-click menu of a conversation copies all questions and answers as Markdown, without the commands and the thoughts;
+  it reads the earlier turns first, and copies nothing when it cannot read them all.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
   `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
   output to the draft of the open thread as a code block; it does not send.

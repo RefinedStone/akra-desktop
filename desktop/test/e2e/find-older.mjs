@@ -114,6 +114,39 @@ try {
   await page.waitForTimeout(1_000);
   assert.deepEqual(reads, [10], "leaving the conversation stops the search");
   console.log("PASS leaving the conversation stops the search");
+
+  // 대화 전체 복사는 읽지 않은 이전 턴까지 읽는다. 다 읽지 못하면 일부만 복사하지 않는다. 사용자의 클립보드는 쓰지 않는다.
+  held = undefined;
+  await page.reload();
+  await page.getByTestId("thread-entry").first().click();
+  await page.getByText("answer 40", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.copies = [];
+    window.refuse = true;
+    navigator.clipboard.writeText = async (text) => { if (window.refuse) throw new DOMException("Document is not focused.", "NotAllowedError"); window.copies.push(text); };
+  });
+  const copyAll = async () => {
+    await page.getByTestId("conversation").click({ button: "right", position: { x: 5, y: 200 } });
+    await page.getByTestId("conversation-menu-copy-all").click();
+  };
+  const notice = (text) => page.locator(".toast").filter({ hasText: text });
+  fail = true;
+  await copyAll();
+  await notice("대화를 끝까지 읽지 못해서 복사하지 않았습니다").waitFor();
+  fail = false;
+  held = Promise.withResolvers();
+  await copyAll();
+  await notice("이전 턴을 읽는 중입니다").waitFor();
+  held.resolve();
+  await notice("복사하지 못했습니다").getByTestId("toast-action").waitFor();
+  assert.equal(await notice("이전 턴을 읽는 중입니다").count(), 0);
+  await page.evaluate(() => { window.refuse = false; });
+  await notice("복사하지 못했습니다").getByTestId("toast-action").click();
+  await notice("질문과 답을 복사했습니다 (턴 40개)").waitFor();
+  const [copied, ...more] = await page.evaluate(() => window.copies);
+  assert.equal(more.length, 0);
+  assert.deepEqual([...copied.matchAll(/^(?:answer|rollback plan) (\d+)$/gm)].map(([, number]) => Number(number)), Array.from({ length: 40 }, (_, index) => index + 1), "every turn, the first one first");
+  console.log("PASS the whole conversation is copied, also the turns that were not read yet");
 } finally {
   await app?.close();
   await gateway.close();
