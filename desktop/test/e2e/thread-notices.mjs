@@ -69,7 +69,10 @@ try {
     handlerType: "command", executionMode: "sync", scope: "turn", sourcePath: "/work/hooks.json", source: "user", displayOrder: 0, status, statusMessage: null, startedAt: now, completedAt: now, durationMs: 200, entries: text ? [{ kind: "feedback", text }] : [] } });
   await page.getByTestId("composer-input").fill("비밀번호는 1234 입니다");
   await page.getByTestId("composer-input").press("Enter");
-  while (!asked) await page.waitForTimeout(50);
+  for (let wait = 0; !asked; wait += 1) {
+    assert.ok(wait < 200, "the message was not sent");
+    await page.waitForTimeout(50);
+  }
   const refused = { id: "refused", items: [], itemsView: "full", error: null, startedAt: now, completedAt: null, durationMs: null };
   gateway.sendAppServerNotification("turn/started", { threadId: "two", turn: { ...refused, status: "inProgress" } });
   await page.getByTestId("composer-interrupt").waitFor();

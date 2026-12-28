@@ -78,6 +78,8 @@ describe("thread notices", () => {
     dismissNotices(shown());
     hook("userPromptSubmit", "blocked", "no secrets", "b");
     expect(shown()).toHaveLength(1);
+    mcp("docs", "failed", "program not found");
+    expect(noticeSummary(shown())).toMatch(/^UserPromptSubmit hook 이 이 말을 막았습니다.* 외 1개$/);
   });
 
   it("says in one line what is wrong", () => {

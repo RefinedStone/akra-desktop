@@ -107,6 +107,7 @@ export function dismissNotices(notices: readonly ThreadNotice[]): void {
 export function noticeSummary(notices: readonly ThreadNotice[]): string {
   const servers = notices.flatMap(({ server }) => server ?? []);
   const others = notices.filter(({ server }) => !server);
-  if (servers.length === 0) return others[0]!.text.split("\n")[0]! + (others.length > 1 ? ` ${t("common.andMore", { count: others.length - 1 })}` : "");
+  // 막힌 말의 까닭은 다른 문제에 가리지 않는다. 맨 앞에 있다.
+  if (servers.length === 0 || others[0]?.turnId) return others[0]!.text.split("\n")[0]! + (notices.length > 1 ? ` ${t("common.andMore", { count: notices.length - 1 })}` : "");
   return t("session.mcpUnavailable", { servers: servers.join(", ") }) + (others.length > 0 ? ` · ${t("session.warnings", { count: others.length })}` : "");
 }

@@ -689,6 +689,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         changeImages(legacyKey, (current) => withoutSent(current, attachments));
         clearDraft();
       }
+      rememberPrompt(draft);
     });
   };
   // AI 화면 조작의 표면이다 (plan 36 AU10). 대화 화면에만 둔다. 편집 대상은 초안 키이다: 대화가 바뀌면 AI 입력 표시와
