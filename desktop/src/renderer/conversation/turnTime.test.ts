@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { dayBefore, endedAt } from "./turnTime";
 
 const at = (year: number, month: number, day: number, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime() / 1000;
-const turn = (startedAt: number | null, durationMs: number | null = 60_000) => ({ startedAt, durationMs });
+const turn = (startedAt: number | null, completedAt: number | null = startedAt) => ({ startedAt, completedAt });
 const now = new Date(2026, 11, 29, 9);
 
 it("날이 바뀌는 턴 앞에만 날짜를 둔다", () => {
@@ -13,8 +13,8 @@ it("날이 바뀌는 턴 앞에만 날짜를 둔다", () => {
 });
 
 it("답이 끝난 시각을 적고, 다른 날에 끝났으면 날짜도 적는다", () => {
-  expect(endedAt(turn(at(2026, 12, 27, 14, 3), 125_000))!.label).toBe("오후 2:05");
-  expect(endedAt(turn(at(2026, 12, 27, 23, 50), 1_200_000))!.label).toBe("12월 28일 오전 12:10");
+  expect(endedAt(turn(at(2026, 12, 27, 14, 3), at(2026, 12, 27, 14, 5)))!.label).toBe("오후 2:05");
+  expect(endedAt(turn(at(2026, 12, 27, 23, 59), at(2026, 12, 28, 0, 0)))!.label).toBe("12월 28일 오전 12:00");
   expect(endedAt(turn(at(2026, 12, 27), null))).toBeNull();
   expect(endedAt(turn(null))).toBeNull();
 });

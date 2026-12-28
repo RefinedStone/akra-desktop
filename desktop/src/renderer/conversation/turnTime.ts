@@ -2,7 +2,7 @@
 import { locale } from "../../shared/i18n";
 import type { TurnView } from "./transcript";
 
-type Timed = Pick<TurnView, "startedAt" | "durationMs">;
+type Timed = Pick<TurnView, "startedAt" | "completedAt">;
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -17,9 +17,9 @@ export function dayBefore(turns: readonly Timed[], index: number, now = new Date
 }
 
 /** 답이 끝난 때이다. 시작한 날에 끝났으면 시각만 적는다: 날짜는 위의 줄에 있다. */
-export function endedAt({ startedAt, durationMs }: Timed): { iso: string; label: string; full: string } | null {
-  if (startedAt === null || durationMs === null) return null;
-  const at = new Date(startedAt * 1000 + durationMs);
+export function endedAt({ startedAt, completedAt }: Timed): { iso: string; label: string; full: string } | null {
+  if (startedAt === null || !completedAt) return null;
+  const at = new Date(completedAt * 1000);
   const time = { hour: "numeric", minute: "2-digit" } as const;
   return {
     iso: at.toISOString(),
