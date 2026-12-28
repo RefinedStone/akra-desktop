@@ -80,6 +80,11 @@ try {
     // 찾기 칸의 글자는 그 칸의 것이다.
     await page.keyboard.press("ControlOrMeta+KeyF");
     check("a paste in the find bar stays there", await pasteFrom("[data-testid=find-input]") === "find-input");
+    // 진짜 터미널은 열지 않는다. 터미널 칸의 단추를 흉내 낸다.
+    await page.evaluate(() => document.querySelector("[data-testid=terminal-dock]").insertAdjacentHTML("afterend", '<section class="terminal-dock"><button data-testid="terminal-like">1</button></section>'));
+    check("a paste on a terminal tab does not go to the conversation", await pasteFrom("[data-testid=terminal-like]") === "terminal-like");
+    await page.evaluate(() => document.querySelector("[data-testid=terminal-like]").parentElement.remove());
+    await page.getByTestId("find-input").focus();
     await page.getByTestId("find-input").fill("abc");
     check("typing in the find bar stays in the find bar", (await input.inputValue()) === "아직 보내지 않은 초안!", await input.inputValue());
     await page.keyboard.press("Escape");
