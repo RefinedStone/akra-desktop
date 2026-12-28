@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/i18n";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
 import { useArmedAction } from "../agentUi/invoke";
 import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
+import { T } from "../design/T";
 import { noteUnsavedText } from "../session/unsavedEdits";
 import { folderName } from "../sidebar/threadStatus";
 import { TaskCriteriaEditor } from "./TaskCriteriaEditor";
@@ -98,7 +100,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
       if (id) {
         const task = answer.tasks.find((candidate) => candidate.task_id === id);
         show(id, task ? structuredClone(task.fields) : draftFields());
-        if (!task) throw new Error("이 작업을 현재 원본에서 찾을 수 없습니다. 작업 ID: " + id);
+        if (!task) throw new Error(t("kernel.taskGone", { id }));
       }
       setError(null);
     } catch (failure) {
@@ -110,7 +112,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
 
   /** 고치던 내용을 버리기 전에 묻는다. 이미 보낸 저장 요청은 창을 닫아도 남으므로 묻지 않는다. */
   const mayDiscard = async (): Promise<boolean> =>
-    !losesText || await askConfirm("저장하지 않은 내용이 있습니다. 버릴까요?", "버리기");
+    !losesText || await askConfirm(t("kernel.askDiscard"), t("kernel.discard"));
 
   async function choose(id: string | null): Promise<void> {
     if (id === chosen || !(await mayDiscard())) return;
@@ -145,7 +147,7 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
     if (outcome.kind === "saved") {
       setChosen(outcome.taskId);
       setSaved(JSON.stringify(fields));
-      setNotice("저장했습니다.");
+      setNotice(t("kernel.saved"));
       setError(null);
       onSaved(outcome.taskId, creatingFromSource.current);
       creatingFromSource.current = false;
@@ -196,8 +198,8 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
   }
 
   const close = async () => { if (await mayDiscard()) dialog.current?.close(); };
-  const progress = uncertain ? "이전 저장 요청의 결과를 확인해야 합니다. 같은 요청을 다시 보내지 않고 결과만 읽습니다."
-    : dirty ? validation ?? "저장하지 않은 내용이 있습니다." : notice;
+  const progress = uncertain ? t("kernel.saveUnsettled")
+    : dirty ? validation ?? t("kernel.unsaved") : notice;
 
   return (
     <dialog ref={dialog} className="task-editor-dialog" aria-labelledby="task-editor-title" data-testid="task-editor"
@@ -210,39 +212,39 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
         void close();
       }}>
       <header className="task-editor-header">
-        <h2 id="task-editor-title" title={workspace}>{folderName(workspace)} 의 작업</h2>
-        <button type="button" className="icon-button" onClick={() => void close()} aria-label="작업 편집 닫기"><Icon name="close" size={15} /></button>
+        <h2 id="task-editor-title" title={workspace}>{t("kernel.tasksOf", { folder: folderName(workspace) })}</h2>
+        <button type="button" className="icon-button" onClick={() => void close()} aria-label={t("kernel.closeEditor")}><Icon name="close" size={15} /></button>
       </header>
       <div className="task-editor-split">
         <TaskListPane tasks={snapshot?.tasks} chosen={chosen} blocked={blocked} reading={reading} dirty={dirty} onChoose={(id) => void choose(id)} />
         <div className="task-editor-detail">
-          {chosen && <div className="task-editor-tabs" role="tablist" aria-label="작업 보기">
-            <button type="button" role="tab" aria-selected={!showsResult} onClick={() => setTab("content")}>내용</button>
-            <button type="button" role="tab" aria-selected={showsResult} onClick={() => setTab("result")} data-testid="task-editor-tab-result">결과</button>
+          {chosen && <div className="task-editor-tabs" role="tablist" aria-label={t("kernel.taskViews")}>
+            <button type="button" role="tab" aria-selected={!showsResult} onClick={() => setTab("content")}>{t("kernel.content")}</button>
+            <button type="button" role="tab" aria-selected={showsResult} onClick={() => setTab("result")} data-testid="task-editor-tab-result">{t("kernel.result")}</button>
           </div>}
           <div className="task-editor-scroll">
-            {chosen === undefined ? <p className="muted task-editor-none">작업을 고르거나 새 작업을 만드세요.</p>
+            {chosen === undefined ? <p className="muted task-editor-none">{t("kernel.chooseTask")}</p>
               : showsResult ? <TaskResultView workspace={workspace} taskId={chosen} revision={snapshot?.planning_revision} controller={controller}
                 onOpenTask={blocked ? undefined : (id) => void openRelated(id)} />
                 : <form className="task-editor-form" onSubmit={(event) => { event.preventDefault(); if (canSave) void save(); }}>
                   {source && !chosen && <details className="task-editor-source">
-                    <summary>선택한 대화 내용 확인</summary>
-                    <p className="muted">스레드 {source.threadId} · 턴 {source.turnIds.join(", ")}</p>
+                    <summary>{t("kernel.sourceShown")}</summary>
+                    <p className="muted">{t("kernel.sourceAt", { thread: source.threadId, turns: source.turnIds.join(", ") })}</p>
                     <blockquote>{source.text}</blockquote>
                   </details>}
-                  {locked && <p className="task-editor-note" role="status">진행 중인 작업입니다. 실행이 끝난 뒤에 고칠 수 있습니다.</p>}
+                  {locked && <p className="task-editor-note" role="status">{t("kernel.taskLocked")}</p>}
                   <fieldset disabled={disabled} className="task-editor-fields">
-                    <label htmlFor="task-editor-state">상태</label>
+                    <label htmlFor="task-editor-state">{t("common.status")}</label>
                     <select id="task-editor-state" value={status} aria-describedby="task-editor-state-note" disabled={taskStatusChoices(savedStatus).length === 1}
                       onChange={(event) => setFields({ ...fields, status: event.target.value as PlanningTaskStatus })}>
                       {taskStatusChoices(savedStatus).map((choice) => <option key={choice} value={choice}>{TASK_STATUS_LABEL[choice]}</option>)}
                     </select>
                     <p id="task-editor-state-note" className="muted" data-testid="task-editor-state-note">{taskStatusNote(status, savedStatus)}</p>
-                    <label htmlFor="task-editor-task-title">작업 제목</label>
+                    <label htmlFor="task-editor-task-title">{t("kernel.taskTitle")}</label>
                     <input id="task-editor-task-title" value={fields.title} required data-agent-field="title"
                       onChange={(event) => setFields({ ...fields, title: event.target.value })} />
                     <AgentFillMark name="task-editor/title" />
-                    <label htmlFor="task-editor-description">작업 설명</label>
+                    <label htmlFor="task-editor-description">{t("kernel.taskDescription")}</label>
                     <textarea id="task-editor-description" value={fields.description ?? ""} rows={4} data-agent-field="detail"
                       onChange={(event) => setFields({ ...fields, description: event.target.value })} />
                     <AgentFillMark name="task-editor/detail" />
@@ -250,10 +252,10 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
                       agentSurface="task-editor" />
                   </fieldset>
                   {chosen ? <details className="task-editor-more" data-testid="task-editor-identity">
-                    <summary>자세한 정보</summary>
-                    <p>작업 ID <code>{chosen}</code></p>
-                    <p>완료 기준 버전 {selected?.acceptance_revision ?? "확인 못 함"}</p>
-                    <p>저장소 {workspace}</p>
+                    <summary>{t("kernel.moreDetails")}</summary>
+                    <p><T k="kernel.taskIdIs" values={{ id: <code>{chosen}</code> }} /></p>
+                    <p>{t("kernel.criteriaVersion", { version: selected?.acceptance_revision ?? t("kernel.notConfirmed") })}</p>
+                    <p>{t("kernel.repositoryIs", { path: workspace })}</p>
                   </details> : null}
                 </form>}
           </div>
@@ -263,13 +265,13 @@ export function TaskEditor({ workspace, source, initialTaskId, controller, onClo
               <p role="status" className="muted" data-testid="task-editor-notice">{progress}</p>
               <AgentArmedMark name="task-editor/save" />
             </div>
-            {!showsResult && <button type="button" className="button" disabled={busy || reading} onClick={() => void refresh()}>{reading ? "읽는 중…" : "새로 고침"}</button>}
+            {!showsResult && <button type="button" className="button" disabled={busy || reading} onClick={() => void refresh()}>{reading ? t("common.loading") : t("common.refresh")}</button>}
             {!showsResult && selected && startsByHand(taskStatus(selected)) && <button type="button" className="button" disabled={blocked || dirty}
-              title="작업의 글을 새 대화의 입력창에 넣습니다" onClick={() => void start(selected.task_id)} data-testid="task-editor-start">대화로 시작</button>}
+              title={t("kernel.startHint")} onClick={() => void start(selected.task_id)} data-testid="task-editor-start">{t("kernel.startInChat")}</button>}
             {uncertain ? <button type="button" className="button primary" disabled={busy || reading} onClick={() => void save(true)}
-              data-testid="task-editor-recover">저장 결과 확인</button>
+              data-testid="task-editor-recover">{t("kernel.checkSave")}</button>
               : chosen !== undefined && <button type="button" className={saveArmed ? "button primary agent-armed" : "button primary"} disabled={!canSave} onClick={() => void save()}
-                data-testid="task-editor-save" data-agent-action="save" data-agent-class="commit">{busy ? "저장 중…" : chosen ? "저장" : "작업 만들기"}</button>}
+                data-testid="task-editor-save" data-agent-action="save" data-agent-class="commit">{busy ? t("kernel.savingTask") : chosen ? t("kernel.save") : t("kernel.createTask")}</button>}
           </footer>}
         </div>
       </div>
@@ -298,7 +300,7 @@ function TaskListPane({ tasks, chosen, blocked, reading, dirty, onChoose }: {
   return (
     <div className="task-editor-list">
       <div className="task-editor-list-top">
-        <input type="search" placeholder="제목이나 작업 ID 로 찾기" aria-label="작업 찾기" value={search} data-testid="task-editor-search"
+        <input type="search" placeholder={t("kernel.findPlaceholder")} aria-label={t("kernel.findTasks")} value={search} data-testid="task-editor-search"
           onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => {
             if (event.key !== "Escape" || !search || event.nativeEvent.isComposing) return;
             event.preventDefault();
@@ -307,15 +309,15 @@ function TaskListPane({ tasks, chosen, blocked, reading, dirty, onChoose }: {
           }} />
         {/* 고치던 내용이 있으면 버리는 버튼이다. 그때는 모델이 누르지 못하고 준비만 한다. */}
         <button type="button" className={newArmed ? "button agent-armed" : "button"} disabled={blocked} onClick={() => onChoose(null)} data-testid="task-editor-new"
-          data-agent-action="new-task" data-agent-class={dirty ? "commit" : "local"}><Icon name="plus" size={13} />새 작업</button>
+          data-agent-action="new-task" data-agent-class={dirty ? "commit" : "local"}><Icon name="plus" size={13} />{t("kernel.newTask")}</button>
       </div>
       <AgentArmedMark name="task-editor/new-task" />
-      {!search.trim() && <div className="task-editor-tabs" role="group" aria-label="작업 상태">
-        <button type="button" aria-pressed={!closed} onClick={() => setClosedPicked(false)}>열린 작업 {(tasks?.length ?? 0) - closedCount}</button>
-        <button type="button" aria-pressed={closed} onClick={() => setClosedPicked(true)} data-testid="task-editor-closed">끝난 작업 {closedCount}</button>
+      {!search.trim() && <div className="task-editor-tabs" role="group" aria-label={t("kernel.taskStatus")}>
+        <button type="button" aria-pressed={!closed} onClick={() => setClosedPicked(false)}>{t("kernel.openTasks", { count: (tasks?.length ?? 0) - closedCount })}</button>
+        <button type="button" aria-pressed={closed} onClick={() => setClosedPicked(true)} data-testid="task-editor-closed">{t("kernel.closedTasks", { count: closedCount })}</button>
       </div>}
       <AgentArmedMark name="task-editor/open-existing" />
-      <fieldset disabled={blocked} className={openArmed ? "agent-armed" : undefined} aria-label="기존 작업 열기" data-testid="task-editor-list"
+      <fieldset disabled={blocked} className={openArmed ? "agent-armed" : undefined} aria-label={t("kernel.openExisting")} data-testid="task-editor-list"
         data-agent-action="open-existing" data-agent-class="commit">
         <ul>
           {rows.map((task) => <li key={task.task_id}>
@@ -326,8 +328,8 @@ function TaskListPane({ tasks, chosen, blocked, reading, dirty, onChoose }: {
             </button>
           </li>)}
         </ul>
-        {tasks ? rows.length === 0 && <p className="muted">{search.trim() ? "찾는 작업이 없습니다." : closed ? "끝난 작업이 없습니다." : "열린 작업이 없습니다."}</p>
-          : <p className="muted">{reading ? "읽는 중…" : "작업 목록을 읽지 못했습니다."}</p>}
+        {tasks ? rows.length === 0 && <p className="muted">{search.trim() ? t("kernel.noMatch") : closed ? t("kernel.noClosedTasks") : t("kernel.noOpenTasks")}</p>
+          : <p className="muted">{reading ? t("common.loading") : t("kernel.tasksUnreadable")}</p>}
       </fieldset>
     </div>
   );

@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { IssueAutomationAnswer, IssueDecisionRequestState, IssueDetailAnswer, IssueEventReference, KernelCommand } from "./protocol";
 
 export type ReadyIssueDetail = Extract<IssueDetailAnswer, { status: "ready" }>;
@@ -13,22 +14,22 @@ export type IssueConversationTarget = ReadyIssueDetail["conversation"];
 export type IssueCommandOutcome = "succeeded" | "cancelled" | "rejected" | "failed" | "unknown" | "unavailable";
 
 export const ISSUE_AUTONOMY_LABEL: Record<string, string> = {
-  off: "끄기", observe: "관찰", propose: "제안", gated: "단계별 승인", auto: "자동",
+  off: t("kernel.modeOff"), observe: t("kernel.modeObserve"), propose: t("kernel.modePropose"), gated: t("kernel.modeStepApproval"), auto: t("kernel.modeAuto"),
 };
 
 export const ISSUE_ACTION_LABEL: Record<IssueInterventionName, string> = {
-  hold_issue: "보류", release_issue: "보류 해제", steer_issue: "추가 지시",
-  take_over_issue: "내가 맡기", retriage_issue: "다시 판정",
-  cancel_issue_work: "작업 취소", track_issue: "추적 시작", untrack_issue: "추적 중지",
+  hold_issue: t("kernel.holdIssue"), release_issue: t("kernel.releaseIssue"), steer_issue: t("kernel.steerIssue"),
+  take_over_issue: t("kernel.takeOver"), retriage_issue: t("kernel.retriage"),
+  cancel_issue_work: t("kernel.cancelWork"), track_issue: t("kernel.track"), untrack_issue: t("kernel.untrack"),
 };
 
 export const ISSUE_DECISION_STATE_LABEL: Record<string, string> = {
-  open: "답변 대기", answered: "답변됨", expired: "기한 종료", withdrawn: "철회됨", superseded: "기준 변경됨",
+  open: t("kernel.decisionOpen"), answered: t("kernel.decisionAnswered"), expired: t("kernel.decisionExpired"), withdrawn: t("kernel.decisionWithdrawn"), superseded: t("kernel.decisionSuperseded"),
 };
 
 export const ISSUE_DECISION_KIND_LABEL: Record<string, string> = {
-  start_approval: "작업 시작", spec_confirmation: "사양 확인", plan_approval: "계획 승인",
-  risk_exception: "위험 예외", issue_changed: "이슈 변경", failure_recovery: "실패 복구", agent_question: "작업자 질문", close_approval: "이슈 닫기 승인",
+  start_approval: t("kernel.kindStart"), spec_confirmation: t("kernel.kindSpec"), plan_approval: t("kernel.kindPlan"),
+  risk_exception: t("kernel.kindRisk"), issue_changed: t("kernel.kindChanged"), failure_recovery: t("kernel.kindFailure"), agent_question: t("kernel.kindQuestion"), close_approval: t("kernel.kindClose"),
 };
 
 export function issueTextBytes(value: string): number {

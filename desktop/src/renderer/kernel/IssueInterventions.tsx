@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { ISSUE_ACTION_LABEL, issueTextBytes, type IssueCommandOutcome, type IssueInterventionDraft, type IssueInterventionName, type ReadyIssueDetail } from "./issueInteractions";
 
@@ -43,7 +44,7 @@ export function IssueInterventions({ detail, busy, stale, onIntervene, onOpenCon
   const inFront = (action: (typeof actions)[number]) => action.enabled && FRONT_ACTIONS.includes(action.command);
   const button = (action: (typeof actions)[number]) => <button type="button" className={"issues-action-button" + (action.command === "cancel_issue_work" ? " destructive" : "")} key={action.command} disabled={busy || !action.enabled} title={action.reason ?? undefined} aria-expanded={action.command === "steer_issue" ? steering : undefined} onClick={() => act(action.command)} data-testid={"issue-action-" + action.command}>{ISSUE_ACTION_LABEL[action.command]}</button>;
   return (
-    <section className="issues-interventions" aria-label="이슈 개입" data-testid="issue-interventions">
+    <section className="issues-interventions" aria-label={t("kernel.interventions")} data-testid="issue-interventions">
       {!stale && <div id={listId} className="issues-more-actions" hidden={!open}>
         <div className="issues-action-list">{actions.filter((action) => !inFront(action)).map(button)}</div>
         {actions.filter((action) => !action.enabled && action.reason).map((action) => <p key={action.command} className="issues-action-reason" data-testid="issue-action-reason">{ISSUE_ACTION_LABEL[action.command]}: {action.reason}</p>)}
@@ -54,28 +55,28 @@ export function IssueInterventions({ detail, busy, stale, onIntervene, onOpenCon
           if (!message.trim() || tooLong || busy || stale) return;
           void submit("steer_issue", message);
         }}>
-          <label className="issues-input-label">작업자에게 보낼 추가 지시<textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={3} disabled={busy} maxLength={65_536} aria-invalid={tooLong} data-testid="issue-steer-message" /></label>
-          {tooLong && <p className="issues-inline-notice error" role="alert">추가 지시는 65,536바이트 이내로 적어 주세요.</p>}
+          <label className="issues-input-label">{t("kernel.steerWorker")}<textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={3} disabled={busy} maxLength={65_536} aria-invalid={tooLong} data-testid="issue-steer-message" /></label>
+          {tooLong && <p className="issues-inline-notice error" role="alert">{t("kernel.steerTooLong")}</p>}
           <div className="issues-form-actions">
-            <button type="button" className="issues-action-button" disabled={busy} onClick={() => onDraftChange({ ...draft, steering: false })}>닫기</button>
-            <button type="submit" className="issues-action-button primary" disabled={busy || stale || !message.trim() || tooLong} data-testid="issue-steer-send">추가 지시 보내기</button>
+            <button type="button" className="issues-action-button" disabled={busy} onClick={() => onDraftChange({ ...draft, steering: false })}>{t("common.close")}</button>
+            <button type="submit" className="issues-action-button primary" disabled={busy || stale || !message.trim() || tooLong} data-testid="issue-steer-send">{t("kernel.sendSteer")}</button>
           </div>
         </form>
       )}
       {!stale && cancelling && cancel?.enabled && (
-        <div className="issues-cancel-confirmation" role="group" aria-label="작업 취소 확인">
-          <p>이 이슈의 자동 작업을 취소하고 실행 허가를 회수합니다. 지금 취소할까요?</p>
+        <div className="issues-cancel-confirmation" role="group" aria-label={t("kernel.confirmCancelWork")}>
+          <p>{t("kernel.askCancelWork")}</p>
           <div className="issues-form-actions">
-            <button type="button" className="issues-action-button" disabled={busy} onClick={() => onDraftChange({ ...draft, cancelling: false })}>돌아가기</button>
-            <button type="button" className="issues-action-button destructive" disabled={busy} onClick={() => void submit("cancel_issue_work", undefined, true)} data-testid="issue-cancel-confirm">작업 취소 확인</button>
+            <button type="button" className="issues-action-button" disabled={busy} onClick={() => onDraftChange({ ...draft, cancelling: false })}>{t("kernel.goBack")}</button>
+            <button type="button" className="issues-action-button destructive" disabled={busy} onClick={() => void submit("cancel_issue_work", undefined, true)} data-testid="issue-cancel-confirm">{t("kernel.confirmCancelWork")}</button>
           </div>
         </div>
       )}
       {!stale && <div className="issues-control-bar">
-        {control && <span className="issues-control-state" data-testid="issue-control-state">{control.cancelled ? "작업 취소됨" : control.taken_over ? "사용자가 맡음" : control.held ? "보류 중" : !control.tracked ? "추적 중지됨" : "추적 중"}</span>}
+        {control && <span className="issues-control-state" data-testid="issue-control-state">{control.cancelled ? t("kernel.workCancelled") : control.taken_over ? t("kernel.takenOver") : control.held ? t("kernel.held") : !control.tracked ? t("kernel.untracked") : t("kernel.tracked")}</span>}
         {actions.filter(inFront).map(button)}
-        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? conversation.reason : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">내 대화로 열기</button>
-        {actions.length > 0 && <button type="button" className="issues-action-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} data-testid="issue-actions-more">작업 제어<Icon name={open ? "chevronDown" : "chevronRight"} size={13} /></button>}
+        <button type="button" className="issues-action-button" disabled={busy || !conversation || conversation.kind === "unavailable"} title={conversation?.kind === "unavailable" ? conversation.reason : undefined} onClick={() => void onOpenConversation()} data-testid="issue-open-conversation">{t("kernel.openAsMine")}</button>
+        {actions.length > 0 && <button type="button" className="issues-action-button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} data-testid="issue-actions-more">{t("kernel.workControls")}<Icon name={open ? "chevronDown" : "chevronRight"} size={13} /></button>}
       </div>}
     </section>
   );

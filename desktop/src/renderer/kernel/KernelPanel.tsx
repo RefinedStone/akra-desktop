@@ -2,6 +2,7 @@
 // 병렬 실행은 늘 아래 막대에 있다. 풀의 실행·중단은 명시적인 커널 명령으로 요청하고 적용 상태는 커널에서 읽는다.
 import { useState, type ReactNode } from "react";
 
+import { t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { usePendingReference } from "../session/akraReferences";
 import { useDesktopStore } from "../session/desktopStore";
@@ -19,9 +20,9 @@ import "./taskEditor.css";
 import "./kernelPanel.css";
 
 const PLANNING_STATUS: Record<PlanningState["status"], string | null> = {
-  uninitialized: "이 저장소에는 작업 목록이 없습니다.",
-  invalid: "작업 목록을 읽을 수 없습니다.",
-  ready_without_task: "실행할 작업이 없습니다.",
+  uninitialized: t("kernel.noTaskList"),
+  invalid: t("kernel.taskListUnreadable"),
+  ready_without_task: t("kernel.noTaskToRun"),
   // 아래 목록이 답이다.
   ready_with_task: null,
 };
@@ -51,9 +52,9 @@ function CriteriaBody({ taskId, criteria }: { taskId: string | null | undefined;
 function CriteriaCount({ taskId, criteria }: { taskId: string | null | undefined; criteria: CriteriaView }) {
   const summary = taskId ? criteriaSummary(criteria, taskId) : null;
   if (!taskId || !summary) return null;
-  return <button type="button" className="work-link akra-criteria" title="완료 기준 펼치기" aria-expanded={criteria.opened.has(taskId)}
+  return <button type="button" className="work-link akra-criteria" title={t("kernel.expandCriteria")} aria-expanded={criteria.opened.has(taskId)}
     data-testid="task-criteria-toggle" onClick={() => criteria.onToggle(taskId)}>
-    {summary.text}{summary.failed > 0 && <span className="error"> · {summary.failed}개 실패</span>}
+    {summary.text}{summary.failed > 0 && <span className="error"> · {t("kernel.failedCount", { count: summary.failed })}</span>}
   </button>;
 }
 
@@ -71,7 +72,7 @@ function openTarget(target: LookTarget, { onOpenThread, onEditTasks, onOpenItem 
 function LookRow({ look, criteria, actions }: { look: AkraLook; criteria: CriteriaView; actions: PanelActions }) {
   const { taskId, target, title } = look;
   const summary = taskId ? criteriaSummary(criteria, taskId) : null;
-  const text = summary?.failed && look.unmet ? `완료 기준 ${summary.total}개 중 ${summary.failed}개 실패` : look.text;
+  const text = summary?.failed && look.unmet ? t("kernel.criteriaFailed", { total: summary.total, failed: summary.failed }) : look.text;
   const edits = target?.kind === "task" || target?.kind === "tasks";
   const canOpen = target !== null && (!edits || actions.onEditTasks !== undefined);
   const open = () => { if (target) openTarget(target, actions); };
@@ -84,7 +85,7 @@ function LookRow({ look, criteria, actions }: { look: AkraLook; criteria: Criter
     </div>
     <div className="fleet-actions">
       {look.offer && <PrCreationOfferActions item={look.offer} onDecide={actions.onDecidePrCreationOffer} />}
-      {taskId && summary && <button type="button" aria-expanded={shown} data-testid="task-criteria-toggle" onClick={() => criteria.onToggle(taskId)}>{shown ? "기준 닫기" : "기준 보기"}</button>}
+      {taskId && summary && <button type="button" aria-expanded={shown} data-testid="task-criteria-toggle" onClick={() => criteria.onToggle(taskId)}>{shown ? t("kernel.hideCriteria") : t("kernel.showCriteria")}</button>}
       {target && <button type="button" disabled={!canOpen} onClick={open}>{look.action}</button>}
     </div>
     <CriteriaBody taskId={taskId} criteria={criteria} />
@@ -93,9 +94,9 @@ function LookRow({ look, criteria, actions }: { look: AkraLook; criteria: Criter
 
 /** 확인할 것이 없을 때의 한 줄이다. 읽지 못했으면 없다고 하지 않는다. */
 function LookState({ known, empty }: { known: AkraWork["known"]; empty: boolean }) {
-  if (known === "known") return empty ? <p className="akra-calm" data-testid="akra-calm">지금 확인할 것이 없습니다.</p> : null;
+  if (known === "known") return empty ? <p className="akra-calm" data-testid="akra-calm">{t("kernel.nothingToCheck")}</p> : null;
   return <p className={known === "failed" ? "akra-calm warning" : "akra-calm"} role="status" data-testid="akra-unknown">
-    {known === "failed" ? "확인할 것을 읽지 못했습니다. 새로 고침을 누르세요." : "확인할 것을 읽는 중…"}</p>;
+    {known === "failed" ? t("kernel.looksUnreadable") : t("kernel.readingLooks")}</p>;
 }
 
 function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
@@ -115,14 +116,14 @@ function WorkingRows({ work, threadTitle, criteria, onOpenThread }: { work: Akra
       </li>)}
     {work.talks.map((activity) => <li key={activity.thread_id} data-testid="kernel-thread">
       <button type="button" className="work-link" onClick={() => onOpenThread(activity.thread_id)}>{threadTitle(activity.thread_id)}</button>
-      <span className="akra-facts">대화{activity.auto_follow_active ? " · 자동 후속" : ""}</span>
+      <span className="akra-facts">{activity.auto_follow_active ? t("kernel.talkFollow") : t("common.conversation")}</span>
     </li>)}
     {work.merging.map((item) => <li key={`${item.branch}-${item.commit}`} data-testid="kernel-merge-item" title={item.branch}>
       <span>{item.task_title}</span>
-      <span className={item.state === "blocked" || item.state === "failed" ? "akra-facts warning" : "akra-facts"}>병합 · {MERGE_STEP[item.state] ?? item.state}</span>
+      <span className={item.state === "blocked" || item.state === "failed" ? "akra-facts warning" : "akra-facts"}>{t("kernel.mergeStep", { step: MERGE_STEP[item.state] ?? item.state })}</span>
     </li>)}
     {work.validation && <li data-testid="kernel-pr-validation">
-      <button type="button" className="work-link" title="GitHub 에서 열기" onClick={() => window.akra.github.openExternal(work.validation!.url)}>PR #{work.validation.pull_request_number}</button>
+      <button type="button" className="work-link" title={t("kernel.openOnGithub")} onClick={() => window.akra.github.openExternal(work.validation!.url)}>PR #{work.validation.pull_request_number}</button>
       <span className="akra-facts">{PR_VALIDATION_PHASE[work.validation.phase] ?? work.validation.phase} · {PR_VALIDATION_STATE[work.validation.state] ?? work.validation.state}</span>
     </li>}
   </ul>;
@@ -141,17 +142,17 @@ function NextTasks({ planning, work, criteria, onEditTasks }: { planning: Planni
   const proposed = planning.proposed_tasks.length;
   // 저장소의 문제가 "확인할 것" 에 있으면 같은 이유를 다시 적지 않는다.
   const said = work.looks.some((look) => look.source === "repository");
-  const status = PLANNING_STATUS[planning.status] ?? (work.tasks.length === 0 ? "기다리는 작업이 없습니다." : null);
+  const status = PLANNING_STATUS[planning.status] ?? (work.tasks.length === 0 ? t("kernel.noWaitingTasks") : null);
   return <>
     {status && <p className="muted" data-testid="kernel-planning-status">{status}</p>}
     {!said && planning.failure_reason && <p className="error">{planning.failure_reason}</p>}
-    {!said && planning.auto_follow_pause_reason && <p className="warning">자동 후속 멈춤: {planning.auto_follow_pause_reason}</p>}
+    {!said && planning.auto_follow_pause_reason && <p className="warning">{t("kernel.followStopped", { reason: planning.auto_follow_pause_reason })}</p>}
     <ul className="akra-rows">{work.tasks.map((task) => <TaskRow key={task.task_id} task={task} criteria={criteria} onEditTasks={onEditTasks} />)}</ul>
     {proposed > 0 && <p className="akra-note">
-      {onEditTasks ? <button type="button" className="work-link" onClick={() => onEditTasks()}>받아들이지 않은 제안 {proposed}건</button> : `받아들이지 않은 제안 ${proposed}건`}
+      {onEditTasks ? <button type="button" className="work-link" onClick={() => onEditTasks()}>{t("kernel.proposals", { count: proposed })}</button> : t("kernel.proposals", { count: proposed })}
     </p>}
     {work.skipped.length > 0 && <details className="akra-note" data-agent-surface="kernel">
-      <summary data-agent-action="skipped-tasks" data-agent-class="local">제외된 작업 {work.skipped.length}건</summary>
+      <summary data-agent-action="skipped-tasks" data-agent-class="local">{t("kernel.skippedTasks", { count: work.skipped.length })}</summary>
       {work.skipped.map((task) => <p key={task.task_id}>{task.title}: {task.reason}</p>)}
     </details>}
   </>;
@@ -162,34 +163,34 @@ function ParallelBar({ kernel: { parallel, parallelControl: control, autoFollow,
   kernel: Pick<KernelView, "parallel" | "parallelControl" | "autoFollow" | "phase">;
   onSetEnabled(enabled: boolean): Promise<void>;
 }) {
-  const follow = autoFollow && <span className="muted" data-testid="kernel-auto-follow"> · {autoFollow.max_turns === 0 ? "자동 후속 꺼짐" : autoFollow.paused ? "자동 후속 멈춤" : `자동 후속 최대 ${autoFollow.max_turns}턴`}</span>;
-  if (!parallel) return <div className="akra-parallel"><div><span className="muted">병렬 실행을 읽는 중…</span>{follow}</div></div>;
+  const follow = autoFollow && <span className="muted" data-testid="kernel-auto-follow"> · {autoFollow.max_turns === 0 ? t("kernel.followOff") : autoFollow.paused ? t("kernel.followPaused") : t("kernel.followTurns", { count: autoFollow.max_turns })}</span>;
+  if (!parallel) return <div className="akra-parallel"><div><span className="muted">{t("kernel.readingParallel")}</span>{follow}</div></div>;
   const { enabled, supervisor } = parallel;
   const pool = supervisor?.pool;
   const notice = supervisor?.notice ? parallelNotice(supervisor.notice) : null;
   // 켜져 있으면 끌 수 있어야 한다.
   if (notice?.outsideRepository && !enabled) return <div className="akra-parallel"><div><span className="muted" data-testid="kernel-parallel-outside">{notice.text}</span>{follow}</div></div>;
   const facts = [
-    enabled ? pool && `자리 ${pool.configured}개 중 ${pool.running}개 실행` : "준비된 작업이 저절로 시작되지 않습니다",
-    pool?.awaiting_cleanup && `정리 대기 ${pool.awaiting_cleanup}`, supervisor?.state === "prepare" && "준비 중",
+    enabled ? pool && t("kernel.slotsRunning", { total: pool.configured, running: pool.running }) : t("kernel.parallelOffHint"),
+    pool?.awaiting_cleanup && t("kernel.cleanupWaiting", { count: pool.awaiting_cleanup }), supervisor?.state === "prepare" && t("kernel.preparing"),
   ].filter(Boolean);
   const trouble = parallelTrouble(parallel.status);
   const kernelText = notice?.detail ?? (notice ? null : trouble);
   return <div className="akra-parallel">
     <div>
-      <span data-testid="kernel-parallel-mode"><strong>병렬 실행 {enabled ? "켜짐" : "꺼짐"}</strong>{(control.uncertain || control.pending) && " (마지막 확인)"}
+      <span data-testid="kernel-parallel-mode"><strong>{enabled ? t("kernel.parallelOn") : t("kernel.parallelOff")}</strong>{(control.uncertain || control.pending) && ` ${t("kernel.lastKnown")}`}
         <span className="muted">{["", ...facts].join(" · ")}</span>
-        {supervisor?.state === "recover" && <span className="warning"> · 복구 필요</span>}</span>
+        {supervisor?.state === "recover" && <span className="warning"> · {t("kernel.needsRecovery")}</span>}</span>
       {follow}
       {/* 결과를 모르면 커넥션이 준 한 문장이 이유와 할 일을 말한다. */}
       {control.error ? <p className="error" role="alert" data-testid="kernel-parallel-error">{control.error}</p>
-        : control.uncertain && <p className="warning" role="status">{control.notice} 새로 고침을 누르면 다시 읽습니다.</p>}
-      {(notice || trouble) && <p className="warning" data-testid="kernel-parallel-reason">{notice?.text ?? "병렬 실행이 막혔습니다."}</p>}
-      {kernelText && <details><summary>커널이 알린 이유</summary><p>{kernelText}</p></details>}
+        : control.uncertain && <p className="warning" role="status">{t("kernel.refreshToRead", { notice: control.notice ?? "" })}</p>}
+      {(notice || trouble) && <p className="warning" data-testid="kernel-parallel-reason">{notice?.text ?? t("kernel.parallelBlocked")}</p>}
+      {kernelText && <details><summary>{t("kernel.kernelReason")}</summary><p>{kernelText}</p></details>}
     </div>
-    <button type="button" data-testid="kernel-parallel-control" title={enabled ? "병렬 실행 중단" : "이 저장소의 준비된 작업을 실행합니다. 이슈별 승인과 전달 조건은 유지됩니다."}
+    <button type="button" data-testid="kernel-parallel-control" title={enabled ? t("kernel.stopParallel") : t("kernel.startParallelHint")}
       disabled={phase !== "attached" || control.pending !== null || control.uncertain} onClick={() => { void onSetEnabled(!enabled); }}>
-      {control.pending === "enable" ? "시작 요청 중…" : control.pending === "disable" ? "중단 요청 중…" : enabled ? "중단" : "시작"}
+      {control.pending === "enable" ? t("kernel.startRequested") : control.pending === "disable" ? t("kernel.stopRequested") : enabled ? t("kernel.stop") : t("kernel.start")}
     </button>
   </div>;
 }
@@ -204,12 +205,12 @@ function KernelBody({ kernel, title, onSetParallelEnabled, actions, onRequestVer
   // 답변의 `akra:task` 버튼이다. 패널의 어느 줄에 있어도 그 줄로 간다.
   usePendingReference("task", kernel.planning !== null, ({ id }) => {
     const row = document.querySelector<HTMLElement>(`[data-testid="kernel-panel"] li[data-task-id="${id}"]`);
-    if (!row) { toast(`진행 목록에 없는 작업입니다: ${id}`); return; }
+    if (!row) { toast(t("kernel.taskNotListed", { id })); return; }
     row.scrollIntoView({ block: "center" });
     row.focus();
   });
   if (kernel.workspace === null) {
-    return <p className="muted work-section">대화를 열면 그 저장소의 작업과 실행을 보여 줍니다.</p>;
+    return <p className="muted work-section">{t("kernel.panelIntro")}</p>;
   }
   if (kernel.phase === "failed") {
     return <p className="error work-section" data-testid="kernel-error">{kernel.message}</p>;
@@ -217,7 +218,7 @@ function KernelBody({ kernel, title, onSetParallelEnabled, actions, onRequestVer
   // 같은 커널에 다시 붙는 동안에는 보던 상태를 그대로 보인다.
   const reattaching = kernel.phase === "attaching" && kernel.kernel !== null;
   if (kernel.phase !== "attached" && !reattaching) {
-    return <p className="muted work-section">{kernel.message ?? "커널에 붙는 중…"}</p>;
+    return <p className="muted work-section">{kernel.message ?? t("kernel.attaching")}</p>;
   }
   const attached = kernel.phase === "attached";
   const rowActions: PanelActions = attached ? actions : { ...actions, onEditTasks: undefined };
@@ -231,17 +232,17 @@ function KernelBody({ kernel, title, onSetParallelEnabled, actions, onRequestVer
   const working = work.workers.length + work.talks.length + work.merging.length + Number(work.validation !== null);
   return <>
     <div className="work-scroll akra-body">
-      {reattaching && <p className="akra-calm">다시 붙는 중…</p>}
+      {reattaching && <p className="akra-calm">{t("kernel.reattaching")}</p>}
       {attached && kernel.message && <p className="akra-calm warning" data-testid="kernel-warning">{kernel.message}</p>}
-      {work.looks.length > 0 && <Section title="확인할 것" count={work.looks.length}>
+      {work.looks.length > 0 && <Section title={t("kernel.toCheck")} count={work.looks.length}>
         <ul className="fleet-list">{work.looks.map((look) => <LookRow key={look.key} look={look} criteria={criteria} actions={rowActions} />)}</ul>
       </Section>}
       <LookState known={work.known} empty={work.looks.length === 0} />
-      {working > 0 && <Section title="하는 중" count={working}>
+      {working > 0 && <Section title={t("kernel.working")} count={working}>
         <WorkingRows work={work} threadTitle={(threadId) => title(threadId) ?? threadId} criteria={criteria} onOpenThread={actions.onOpenThread} />
       </Section>}
-      <Section title={working > 0 || work.looks.length > 0 ? "다음 작업" : "작업"} count={work.tasks.length}>
-        {kernel.planning ? <NextTasks planning={kernel.planning} work={work} criteria={criteria} onEditTasks={rowActions.onEditTasks} /> : <p className="muted">읽는 중…</p>}
+      <Section title={working > 0 || work.looks.length > 0 ? t("kernel.nextTasks") : t("kernel.tasks")} count={work.tasks.length}>
+        {kernel.planning ? <NextTasks planning={kernel.planning} work={work} criteria={criteria} onEditTasks={rowActions.onEditTasks} /> : <p className="muted">{t("common.loading")}</p>}
       </Section>
     </div>
     <ParallelBar kernel={kernel} onSetEnabled={onSetParallelEnabled} />
@@ -274,17 +275,17 @@ export function KernelPanel({ attentionPr, onRefresh, onSetParallelEnabled, onOp
           </span>
         )}
         <div className="work-actions">
-          {onEditTasks && <button type="button" onClick={() => onEditTasks()} disabled={kernel.phase !== "attached"} data-testid="kernel-edit-tasks">작업 편집</button>}
+          {onEditTasks && <button type="button" onClick={() => onEditTasks()} disabled={kernel.phase !== "attached"} data-testid="kernel-edit-tasks">{t("kernel.editTasks")}</button>}
           <button type="button" onClick={refresh} disabled={kernel.phase !== "attached" || refreshing}>
-            {refreshing ? "읽는 중…" : "새로 고침"}
+            {refreshing ? t("common.loading") : t("common.refresh")}
           </button>
         </div>
       </div>
       {attentionPr && <section className="work-section" aria-live="polite" data-testid="attention-pr-target">
-        <h3>알림에서 연 PR #{attentionPr}</h3>
+        <h3>{t("kernel.prFromNotice", { number: attentionPr })}</h3>
         {validation && String(validation.pull_request_number) === attentionPr
           ? <p>{PR_VALIDATION_STATE[validation.state] ?? validation.state} · {PR_VALIDATION_PHASE[validation.phase] ?? validation.phase} · {validation.blocker ?? validation.reason}</p>
-          : <p>현재 이 PR의 검증 기록을 확인하지 못했습니다.</p>}
+          : <p>{t("kernel.prRecordUnknown")}</p>}
       </section>}
       <KernelBody key={kernel.kernel} kernel={kernel} title={title} onSetParallelEnabled={onSetParallelEnabled}
         actions={{ onOpenThread, onEditTasks, onOpenItem, onDecidePrCreationOffer }} {...evidence} />
