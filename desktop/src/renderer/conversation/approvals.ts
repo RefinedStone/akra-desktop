@@ -94,7 +94,7 @@ function record(value: unknown): Record<string, unknown> | null {
 /** ChatGPT 의 승인 카드이다. `details` 는 ChatGPT 페이지의 글이므로 옮기지 않는다. */
 function cardText(sent: string, own: unknown): string {
   const card = record(own);
-  if (!card) return sent;
+  if (!card || !["string", "undefined"].includes(typeof (card.details ?? undefined))) return sent;
   const lead = hostText("", card.lead), note = hostText("", card.note);
   return lead && note ? [lead, optionalString(card.details), note].filter(Boolean).join("\n\n") : sent;
 }

@@ -34,6 +34,10 @@ it("shows an approval of both hosts, and keeps the words of the page", () => {
   expect(card()).toBe("Sent message");
   // 한 부분이라도 모르면 받은 글 전체를 보인다. 일부만 보이고 묻지 않는다.
   expect(card({ ...own, note: { code: "from_a_newer_gateway" } })).toBe("Sent message");
+  expect(card({ ...own, lead: { code: "use_app" } })).toBe("Sent message");
+  expect(card({ ...own, details: ["rm"] })).toBe("Sent message");
+  expect(card({ ...own, details: null })).not.toContain("rm");
+  for (const values of [undefined, [], [1], ["a", "b"]]) expect(hostText("sent", { code: "edit_file", values })).toBe("sent");
   setLanguage("en");
   expect(card(own)).toMatch(/^ChatGPT asks to use Tunnel\.\n\nrm -rf/);
 });

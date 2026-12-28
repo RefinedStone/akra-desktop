@@ -37,7 +37,7 @@ const items = [
   {
     type: "mcpToolCall", id: "chatgpt-tool-request-legacy", server: "Akra Tunnel", tool: "write_file", status: "inProgress",
     arguments: null, result: null, error: null, durationMs: null,
-    akraExecution: "chatgptExecutionUnverified", akraNotice: "Sent notice", akraNoticeText: [{ code: "tool_request" }], akraAudit: null,
+    akraExecution: "chatgptExecutionUnverified", akraNotice: "옛 Gateway 가 저장한 안내입니다.", akraAudit: null,
   },
   { type: "agentMessage", id: "chatgpt-item-answer", text: "One test failed." },
 ];
@@ -123,7 +123,8 @@ try {
     && activitySummary.includes("파일 변경 요청 1회") && activitySummary.includes("실행 미확인") && !activitySummary.includes("개 실행"));
   for (const card of cards) await card.locator(".step-line").click();
   const detail = await page.getByTestId("item-activity").first().innerText();
-  check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다"));
+  check("request notice does not assert execution", detail.includes("실행 여부와 결과는 확인되지 않았습니다") && !detail.includes("Sent notice"));
+  check("the stored notice of an older Gateway stays as it is", detail.includes("옛 Gateway 가 저장한 안내입니다."));
   check("the reference result is labeled as an unverified Tunnel record", detail.includes("Tunnel 기록 (참고용, 검증 안 됨): 실패 · 종료 코드 2"));
   check("no fake output, file patch or review action", !detail.includes("종료 코드 7") && !detail.includes("src/lib.rs")
     && !detail.includes("fixture-private-content") && await file.locator(".step-review").count() === 0);
