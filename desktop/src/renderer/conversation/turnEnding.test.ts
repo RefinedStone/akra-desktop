@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileMessage } from "./fileAttachment";
 import { appendText } from "./quote";
 import { applyNotification, type Transcript } from "./transcript";
-import { chatgptProblem, turnImages, turnInput, turnProblem } from "./turnEnding";
+import { chatgptProblem, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
 
 const transcript: Transcript = {
   threadId: "t", title: "", cwd: "", status: null, olderTurnsCursor: null, tokenUsage: null,
@@ -25,6 +25,19 @@ describe("turn ending", () => {
     expect(turnProblem({ responseStreamDisconnected: { httpStatusCode: 502 } })).toContain("서버에 오류가 났습니다");
     expect(turnProblem({ httpConnectionFailed: { httpStatusCode: 403 } })).toBeNull();
     for (const unknown of ["other", "toString", { futureError: {} }, {}, null, undefined]) expect(turnProblem(unknown)).toBeNull();
+  });
+
+  it("reads the text and the meaning of an error that the server sent as JSON", () => {
+    const model = '{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'gpt-x\' model is not supported when using Codex with a ChatGPT account."}}';
+    expect(serverMessage(model)).toBe("The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
+    expect(serverMessage("Error running remote compact task: " + model)).toBe("Error running remote compact task: The 'gpt-x' model is not supported when using Codex with a ChatGPT account.");
+    expect(serverMessage(JSON.stringify({ error: { message: 'Provider error 400: {"error":"no such option"}' } }))).toBe("Provider error 400: no such option");
+    expect(serverMessage('{"detail":"Bad Request"}')).toBe("Bad Request");
+    for (const same of ["stream disconnected", "unexpected {token", '{"code":1}', "{}"]) expect(serverMessage(same)).toBe(same);
+    expect(turnProblem("other", null, model)).toContain("다른 모델을 고르세요");
+    expect(turnProblem("other", null, "The 'gpt-x' model requires a newer version of Codex.")).toContain("업데이트");
+    expect(turnProblem("other", null, "The encrypted content for item rs_1 could not be verified.")).toContain("새 스레드");
+    expect(turnProblem("other", null, "something else")).toBeNull();
   });
 
   // 글은 Gateway 의 `chatgpt_shim/turn.rs` 가 만드는 것과 같다.
