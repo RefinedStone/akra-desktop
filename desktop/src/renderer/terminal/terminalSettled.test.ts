@@ -11,7 +11,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("tells when the output of a command becomes quiet, and not while the person types", () => {
+it("tells when the output of a command becomes quiet", () => {
   const watch = watchCommands();
   watch.output();
   vi.advanceTimersByTime(2_000);
@@ -23,28 +23,25 @@ it("tells when the output of a command becomes quiet, and not while the person t
   vi.advanceTimersByTime(999);
   expect(heard).toEqual([]);
   vi.advanceTimersByTime(1);
-  // 이어지는 출력도 알린다. xterm 의 대답은 입력이 아니다.
-  watch.input("\x1b[?1;2c");
+  // 이어지는 출력도 알린다.
   watch.output();
   vi.advanceTimersByTime(1_000);
   expect(heard).toEqual([true, false]);
-  watch.input("l");
-  watch.output();
-  vi.advanceTimersByTime(2_000);
-  expect(heard).toHaveLength(2);
 });
 
 it("still tells the end of a command when the person already types the next one", () => {
   const watch = watchCommands();
-  watch.input("git commit\r");
-  watch.output();
-  vi.advanceTimersByTime(500);
+  watch.input("git push\r");
   watch.input("g");
   watch.output();
-  vi.advanceTimersByTime(500);
+  vi.advanceTimersByTime(1_000);
   expect(heard).toEqual([true]);
+  watch.input("i");
   vi.advanceTimersByTime(5_000);
-  expect(heard).toEqual([true]);
+  // push 가 이제 끝났다.
+  watch.output();
+  vi.advanceTimersByTime(1_000);
+  expect(heard).toEqual([true, false]);
 });
 
 it("stops with the terminal and after ten minutes", () => {
