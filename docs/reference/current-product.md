@@ -1444,6 +1444,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the tools with something to report (documents, tech blog). The command palette opens every panel that is
   available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
   "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.
+  While a Korean word is typed, its last letter is not complete ("터민" on the way to "터미널"). When nothing matches such a text, the list compares it by
+  keystrokes, so the lines do not disappear and come back (`desktop/src/renderer/design/typedFilter.ts`). The "+N" menu, the settings search, the pickers with a search field,
+  the `/` list, and the task search do the same.
   From two characters on, it also asks the local Codex (`thread/search`) for that text in the messages and answers of
   threads that are not archived. It shows up to 20 matching threads with the matching line, and a click opens the thread at that text.
   A match in the first message of a thread that the palette already found by its name is not shown twice.

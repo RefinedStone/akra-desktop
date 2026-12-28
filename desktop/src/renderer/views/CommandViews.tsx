@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { command, type CommandId, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER } from "../../shared/commands";
+import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
@@ -17,6 +17,7 @@ import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { typedFilter } from "../design/typedFilter";
 import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
@@ -35,6 +36,8 @@ interface PaletteEntry {
   /** 스레드의 상태이다. 할 일이 없는 스레드에는 없다. */
   mark?: ThreadMark;
   matches?(needle: string): boolean;
+  /** 이름과 옆 글 말고 더 찾을 글이다. */
+  words?: string;
   run(): void;
 }
 
@@ -116,6 +119,7 @@ function paletteCommands(onOpenThread: (id: string) => void): PaletteEntry[] {
       label: spec.paletteTitle ?? spec.title,
       hint: spec.keyLabel ? `${MOD_KEY}${spec.keyLabel}` : "",
       matches: (needle) => commandMatches(spec, needle),
+      words: commandText(spec),
       run: () => handlers[id]?.(),
     };
   });
@@ -229,8 +233,8 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
     const commands = [...paletteCommands(onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];
-    return [...commands, ...threads]
-      .filter((entry) => entry.label.toLowerCase().includes(needle) || entry.matches?.(needle)).slice(0, PALETTE_LIMIT);
+    return typedFilter([...commands, ...threads], query, (entry) => entry.label.toLowerCase().includes(needle) || !!entry.matches?.(needle),
+      ({ label, hint, words }) => [label, hint, words].join("\n")).slice(0, PALETTE_LIMIT);
   }, [threads, first, query, onOpenThread, startChat, panels, claude]);
   /** 글을 쓰기 전에 스레드 다음에 오는 첫 명령의 자리이다. */
   const firstCommand = term ? -1 : named.findIndex(({ id }) => id === PALETTE_ORDER[0]);

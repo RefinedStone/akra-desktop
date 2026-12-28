@@ -72,6 +72,15 @@ try {
   assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), []);
   await input.fill("새 스레드");
   assert.equal((await lines())[0], "새 스레드");
+  // "터미널"을 치는 동안의 글자이다. 목록이 비었다가 돌아오면 줄이 번쩍인다.
+  for (const typed of ["ㅌ", "터", "텀", "터미", "터민", "터미너", "터미널"]) {
+    await input.fill(typed);
+    assert.equal((await lines()).some((line) => line.startsWith("터미널")), true, `"${typed}" keeps the terminal command`);
+  }
+  await input.fill("작업 9ㅂ");
+  assert.equal((await lines())[0], "작업 9번", "a thread stays while its name is typed");
+  await input.fill("다크 모ㄷ");
+  assert.equal((await lines()).length, 1, "a command stays while its other name is typed");
   console.log("PASS a search finds commands, and threads by name and folder");
   await page.keyboard.press("Escape");
 

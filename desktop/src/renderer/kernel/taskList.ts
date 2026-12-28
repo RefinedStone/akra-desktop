@@ -1,6 +1,7 @@
 // 작업 목록과 결과의 순수 계산이다 (plan 54). 화면은 `TaskEditor` 와 `TaskResultView` 에 있다.
 import { t } from "../../shared/i18n";
 import type { PlanningCriterionEvidenceState, PlanningTaskDetails, PlanningTaskStatus, TaskCriterionEvidenceState } from "../../shared/kernel-protocol/generated";
+import { typedFilter } from "../design/typedFilter";
 import { relativeTime } from "../git/gitGraph";
 import type { TaskFields } from "./protocol";
 import type { TaskResultAnswer } from "./taskAuthoring";
@@ -66,8 +67,8 @@ export function agoLabel(at: string): string {
 /** 찾는 글이 있으면 끝난 작업까지 제목과 작업 ID 로 찾는다. 없으면 열린 작업이나 끝난 작업만 준다. */
 export function taskRows(tasks: readonly PlanningTaskDetails[], search: string, closed: boolean): PlanningTaskDetails[] {
   const wanted = search.trim().toLowerCase();
-  return tasks
-    .filter((task) => wanted ? `${task.fields.title}\n${task.task_id}`.toLowerCase().includes(wanted) : isClosedTask(task) === closed)
+  const text = (task: PlanningTaskDetails) => `${task.fields.title}\n${task.task_id}`;
+  return typedFilter(tasks, search, (task) => wanted ? text(task).toLowerCase().includes(wanted) : isClosedTask(task) === closed, text)
     .sort((a, b) => ORDER.indexOf(taskStatus(a)) - ORDER.indexOf(taskStatus(b)) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
 }
 

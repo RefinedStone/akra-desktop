@@ -21,6 +21,7 @@ import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZOOM_SCOPES, type ZoomScope } from "../../shared/zoom";
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
+import { typedFilter } from "../design/typedFilter";
 import { Slot } from "../slots";
 import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
@@ -427,8 +428,9 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
   useEffect(() => {
     if (setupVisible && !document.activeElement?.closest("dialog button, dialog input, dialog summary")) focusSetup(body.current!);
   }, [chatgptMissing]);
-  const rows = entries.filter(row => setupVisible ? row.id === (chatgptMissing ? "gateway" : "remote-write-chatgpt-poc")
-    : matchesSetting([SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""], query));
+  const texts = (row: SettingRow) => [SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""];
+  const rows = setupVisible ? entries.filter(row => row.id === (chatgptMissing ? "gateway" : "remote-write-chatgpt-poc"))
+    : typedFilter(entries, query, row => matchesSetting(texts(row), query), row => texts(row).join(" "));
   return <div className="settings-page">
     <nav className="settings-nav" aria-label={t("views.settingsGroups")}>
       <div className="palette-input">

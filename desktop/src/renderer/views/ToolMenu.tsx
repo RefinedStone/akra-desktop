@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { matchZoom } from "../design/matchZoom";
+import { typedFilter } from "../design/typedFilter";
 import { isPanelId, type Panel, panelGroups, type PanelId } from "../extensions/panelDefinitions";
 import { openSettings, togglePanel, useUiStore } from "../session/uiStore";
 
@@ -36,7 +37,7 @@ export function ToolMenu({ tools, label, name, testId, className, top }: {
   const opener = useRef<HTMLButtonElement>(null);
   const [filter, search] = useState("");
   const panel = useUiStore(state => state.panel);
-  const entries = tools.filter(tool => tool.label.toLowerCase().includes(filter.trim().toLowerCase()));
+  const entries = typedFilter(tools, filter, tool => tool.label.toLowerCase().includes(filter.trim().toLowerCase()), tool => tool.label);
   function close() {
     popup.current?.hidePopover();
     opener.current?.focus();
