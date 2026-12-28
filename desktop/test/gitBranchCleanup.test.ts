@@ -51,6 +51,11 @@ describe("merged branches of this computer", () => {
     execFileSync("git", ["init", "-q", "-b", "main", app], { windowsHide: true });
     git("remote", "add", "origin", "https://github.com/sample/app.git");
     commit("first");
+    // 기준에 있다가 되돌린 변경이다. 그 뒤에 갈라진 브랜치가 다시 넣었으면 아직 합쳐지지 않았다.
+    commit("undone");
+    git("revert", "--no-edit", "HEAD");
+    branch("feat/redone", "undone");
+    git("switch", "-q", "main");
     pull("feat/squashed", 1, branch("feat/squashed", "one")[0]!);
     pull("feat/behind", 2, branch("feat/behind", "two", "three")[1]!);
     git("reset", "-q", "--hard", "HEAD~1");
