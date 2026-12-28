@@ -25,5 +25,6 @@ describe("readLeftover", () => {
     const unknown = new JsonRpcError(-32601, "unknown method");
     expect(await readLeftover(ask({ "thread/queue/list": unknown, "thread/goal/get": unknown }), "t")).toBeNull();
     await expect(readLeftover(ask({ ...empty, "thread/queue/list": new Error("closed") }), "t")).rejects.toThrow("closed");
+    await expect(readLeftover(ask({ ...empty, "thread/goal/get": new JsonRpcError(-32603, "database is locked") }), "t")).rejects.toThrow("locked");
   });
 });
