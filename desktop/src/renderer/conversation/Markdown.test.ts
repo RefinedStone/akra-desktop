@@ -43,7 +43,7 @@ describe("Markdown", () => {
     expect(local).toContain('<a href="#" title="C:/work/app.ts:12" data-file="C:/work/app.ts"');
   });
 
-  it("asks for the written issue numbers only, and keeps the text when nothing is known", () => {
+  it("keeps the text of written issue numbers when their repository is not known", () => {
     const text = "#4420 과 (#12), PR #7, 색 #000 #123456, acme/app#99, a#33, [#55](https://example.com), `#66`";
     const shown = render(text);
     expect(shown).toContain("<p>#4420 과 (#12), PR #7, 색 #000 #123456, acme/app#99, a#33, <a ");

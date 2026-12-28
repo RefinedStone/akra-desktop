@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { answerMediaUrl, serveAnswerMedia } from "../src/main/answerMedia";
 import { findAnswerFiles, leadsToNetwork, openablePath, readAnswerDocument, readAnswerImage, resolveAnswerFile } from "../src/main/answerFile";
@@ -57,6 +57,9 @@ it("finds a file by the end of its path only when the repository has one such fi
     expect(await find(root, "#42")).toEqual([null]);
     git("remote", "add", "origin", "git@github.com:acme/app.git");
     expect(await find(root, "#42", "main.ts", "#0")).toEqual(["https://github.com/acme/app/issues/42", join(root, "web/main.ts"), null]);
+    // Git 을 실행하지 못해도 폴더에 있는 파일은 찾는다.
+    vi.stubEnv("PATH", "");
+    try { expect(await find(root, head!, "web/main.ts", "#42")).toEqual([null, join(root, "web/main.ts"), null]); } finally { vi.unstubAllEnvs(); }
     for (const names of ["a.ts", [1], Array(201).fill("a.ts")]) await expect(findAnswerFiles(root, names)).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
