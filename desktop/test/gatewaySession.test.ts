@@ -1032,11 +1032,12 @@ describe("account usage limits (#2821)", () => {
   };
 
   type LimitsReply = { result?: unknown; error?: { code: number; message: string } };
-  async function connectWithLimits(reply: LimitsReply | (() => LimitsReply)) {
+  async function connectWithLimits(reply: LimitsReply | (() => LimitsReply), consume?: (key: string) => LimitsReply) {
     const { useAccountLimits } = await import("../src/renderer/session/accountLimits");
     useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null, resets: 0 });
     const fake = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, {
-      appServer: (method) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply) : undefined),
+      appServer: (method, params) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply)
+        : method === "account/rateLimitResetCredit/consume" ? consume?.((params as { idempotencyKey: string }).idempotencyKey) : undefined),
     });
     cleanups.push(() => fake.close());
     const { connection, bridge } = connectBridge(fake.endpoint);
@@ -1080,6 +1081,28 @@ describe("account usage limits (#2821)", () => {
     await waitFor(() => fake.receivedMethods.filter((method) => method === "account/rateLimits/read").length === 2);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(useAccountLimits.getState()).toMatchObject({ status: "ready", snapshot: { primary: { usedPercent: 100 } } });
+  });
+
+  it("uses the same key until it knows how a reset ended", async () => {
+    const limits = (usedPercent: number, ordinaryUsageAllowed: boolean | null): LimitsReply =>
+      ({ result: { rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent } }, ordinaryUsageAllowed, accountId: "a", rateLimitResetCredits: { availableCount: 2 } } });
+    const full = limits(100, false), lost: LimitsReply = { error: { code: -32603, message: "timed out" } };
+    const keys: string[] = [];
+    let now = full, after = full;
+    const { session } = await connectWithLimits(() => now, (key) => { keys.push(key); now = after; return lost; });
+    // 답을 잃었고 다시 읽은 한도도 그대로이거나, 사용률만 낮고 쓸 수 있다는 말이 없으면 모르는 것이다.
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    after = limits(0, null);
+    await expect(session.resetLimit("a")).rejects.toThrow("timed out");
+    expect(keys[1]).toBe(keys[0]);
+    // 풀린 것을 알았으면 다음에 다 쓴 한도는 새 부탁이다.
+    expect(await session.resetLimit("a")).toBe("nothingToReset");
+    now = full;
+    after = limits(0, true);
+    expect(await session.resetLimit("b")).toBe("accountChanged");
+    expect(await session.resetLimit("a")).toBe("reset");
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it("offers the resets of the account only for a used-up window", async () => {
