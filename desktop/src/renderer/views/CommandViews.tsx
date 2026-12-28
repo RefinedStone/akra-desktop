@@ -7,7 +7,7 @@ import { focusComposer } from "../conversation/addToDraft";
 import { matchRanges } from "../conversation/find";
 import { Icon, type IconName } from "../design/icons";
 import { Overlay } from "../design/Overlay";
-import type { Panel } from "../extensions/panelDefinitions";
+import { type Panel, panelText } from "../extensions/panelDefinitions";
 import { openCommitActions } from "../git/openCommitActions";
 import { nextAttentionPlace, type AttentionPlace } from "../kernel/attentionNavigation";
 import { currentFleet } from "../kernel/fleetFeed";
@@ -231,8 +231,10 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
       { id: "chatgpt-goal", icon: "stack", label: t("views.startGoalChatgpt"), hint: t("views.newGoal"), run: () => startChat("goal") },
     ];
     const dots: PaletteEntry[] = [{ id: "dots-cloud", icon: "sparkle", label: t("views.toggleDots"), hint: "", run: () => void toggleDotsCloud() }];
-    const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id))
-      .map<PaletteEntry>(({ id, icon, label }) => ({ id, icon, label: t("views.panelNamed", { name: label }), hint: "", run: () => togglePanel(id) }));
+    const tools = panels.filter(({ id }) => !COMMANDS.some((spec) => spec.id === id)).map<PaletteEntry>((panel) => {
+      const words = panelText(panel);
+      return { id: panel.id, icon: panel.icon, label: t("views.panelNamed", { name: panel.label }), hint: "", words, matches: (text) => words.toLowerCase().includes(text), run: () => togglePanel(panel.id) };
+    });
     const commands = [...paletteCommands(PALETTE_ORDER, onOpenThread), ...tools, ...chat, ...dots];
     const needle = query.trim().toLowerCase();
     if (!needle) return [...threads.filter(({ id }) => first.includes(id)), ...commands];

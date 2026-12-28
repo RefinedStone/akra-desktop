@@ -1443,7 +1443,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   title, the folder, and the branch before its buttons go to a second line. It shows the review button, the pinned tools, and
   the tools with something to report (documents, tech blog). The command palette opens every panel that is
   available now (`availablePanels`) and also finds commands by their id and by common words such as "linear" or
-  "다크 모드" (`desktop/src/shared/commands.ts`). "위임" opens Tunnel while delegation is off.
+  "다크 모드" (`desktop/src/shared/commands.ts`). The "도구" and "+N" menus find a panel by the same words. "위임" opens Tunnel while delegation is off.
   After the matching commands and threads, and before the matches in the text of conversations, it also shows what is not in its first list: the shortcut window, the connection diagnostics, the sidebar
   and the right panel, and each setting ("폰트", "절전"). A setting opens the settings at its group. The settings of one connection
   (hosts, extensions) are not in the palette. The settings search knows the same words.

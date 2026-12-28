@@ -1,3 +1,4 @@
+import { COMMANDS } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 
 /** 화면 ID의 유일한 정의. manifest는 실행 코드 경로를 지정하지 않는다. */
@@ -18,9 +19,9 @@ export const corePanels = [
 ] as const satisfies readonly { id: string; label: string; icon: string; testId: string }[];
 
 export const extensionPanels = [
-  { id: "akra.tech-blog", version: 3, scope: "repository", label: t("extensions.blog"), icon: "book", testId: "tech-blog-toggle" },
-  { id: "akra.storage-analysis", version: 1, scope: "local_user", label: t("extensions.tabStorage"), icon: "folder", testId: "storage-toggle" },
-] as const satisfies readonly { id: string; version: number; scope: string; label: string; icon: string; testId: string }[];
+  { id: "akra.tech-blog", version: 3, scope: "repository", label: t("extensions.blog"), words: t("extensions.blogWords"), icon: "book", testId: "tech-blog-toggle" },
+  { id: "akra.storage-analysis", version: 1, scope: "local_user", label: t("extensions.tabStorage"), words: t("extensions.storageWords"), icon: "folder", testId: "storage-toggle" },
+] as const satisfies readonly { id: string; version: number; scope: string; label: string; words: string; icon: string; testId: string }[];
 
 export const lazyCorePanels = [
   { id: "skills", label: t("extensions.tabSkills"), icon: "stack", testId: "skills-toggle" },
@@ -40,6 +41,9 @@ export const panels: readonly Panel[] = panelGroups.flatMap(({ ids }) => ids.map
 export type ExtensionPanelId = typeof extensionPanels[number]["id"];
 export type RegisteredPanelId = ExtensionPanelId | typeof lazyCorePanels[number]["id"];
 export const panelForExtension = (id: string | null) => extensionPanels.find(panel => panel.id === id);
+/** 패널을 찾는 글이다: 이름과 다른 말. 명령이 있는 패널은 그 명령의 다른 말을 쓴다. */
+export const panelText = (panel: Panel): string =>
+  [panel.label, "words" in panel ? panel.words : COMMANDS.find(({ id }) => id === panel.id)?.words].filter(Boolean).join("\n");
 export const registeredPanel = (id: string | null) => [...extensionPanels, ...lazyCorePanels].find(panel => panel.id === id);
 /** 지금 쓸 수 있는 패널이다. 도구 메뉴, 패널 탭, 팔레트가 같이 쓴다. */
 export const availablePanels = (on: { goal: boolean; delegation: boolean; dotJobs: boolean; extensions: readonly string[] }): readonly Panel[] =>
