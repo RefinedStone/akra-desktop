@@ -91,7 +91,7 @@ const NO_IMAGES: readonly ImageAttachment[] = [];
 const TYPING_TARGETS = "input, textarea, select, button, a[href], [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
 
 /** 이 안에서 붙여 넣는 것은 그 칸의 것이다. 단추에는 붙여 넣을 곳이 없으므로 입력창으로 간다. */
-const PASTE_TARGETS = "input, textarea, select, [contenteditable], .terminal-body, .right-panel, .overlay, dialog";
+const PASTE_TARGETS = "input, textarea, select, [contenteditable], .terminal-dock, .right-panel, .dot-dock, .overlay, dialog";
 
 /** 두 번째 Esc 를 기다리는 시간이다. */
 const STOP_KEY_MS = 3_000;
