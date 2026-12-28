@@ -76,6 +76,9 @@ describe("merged branches of this computer", () => {
     // rebase 로 합쳐서 같은 변경의 번호만 다르다.
     commit("other");
     git("cherry-pick", "feat/rebased");
+    // 같은 파일을 크게 바꾸었다가 되돌린 커밋이다. 둘의 변경을 더하면 한 번에 읽는 한도를 넘는다.
+    commit("nine", "a long line of a generated file\n".repeat(300_000));
+    commit("nine");
     // 기준에는 들여쓰기가 다른 것이 들어갔다. git 의 비교는 공백이 다른 변경도 같다고 한다.
     commit("indent.py", "if a:\n    b()\n    c()\n");
     git("switch", "-q", "-c", "feat/indent", "main~1");

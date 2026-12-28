@@ -90,6 +90,17 @@ async function commitsByFiles(cwd: string, base: string): Promise<Map<string, st
   return found;
 }
 
+/** 커밋마다 변경의 번호이다. 답이 너무 길면 나누어 읽는다. 혼자서도 긴 커밋과 병합 커밋은 없다. */
+async function patchIds(cwd: string, commits: readonly string[]): Promise<Map<string, string>> {
+  const patches = await runGit(cwd, ["diff-tree", "--stdin", "--root", "--full-index", "-p"], OUTPUT_LIMIT, { stdin: `${commits.join("\n")}\n` });
+  if (patches.truncated && commits.length > 1) {
+    const half = commits.length >> 1;
+    return new Map([...await patchIds(cwd, commits.slice(0, half)), ...await patchIds(cwd, commits.slice(half))]);
+  }
+  if (patches.code !== 0 || patches.truncated) return new Map();
+  return new Map((await gitLines(cwd, ["patch-id", "--verbatim"], patches.stdout))?.map((line) => line.split(" ").reverse() as [string, string]));
+}
+
 /**
  * `base` 에 없는 커밋마다 같은 변경을 한 커밋이 갈라진 뒤의 `base` 에 있다. rebase 로 합치면 커밋의 번호가 바뀐다. 같은 파일을 바꾼
  * 커밋만 공백까지 비교한다. 병합 커밋은 짝을 찾지 못하므로 남은 것으로 본다.
@@ -102,9 +113,7 @@ async function hasEveryChange(cwd: string, base: string, oid: string, baseCommit
   if (sameFiles.some((commits) => !commits.length)) return false;
   const later = new Set(await gitLines(cwd, ["rev-list", `${oid}..${base}`]));
   const alike = sameFiles.map((commits) => commits.filter((commit) => later.has(commit)));
-  const patches = await runGit(cwd, ["diff-tree", "--stdin", "--root", "--full-index", "-p"], OUTPUT_LIMIT, { stdin: `${[...new Set([...own, ...alike.flat()])].join("\n")}\n` });
-  if (patches.code !== 0 || patches.truncated) return false;
-  const ids = new Map((await gitLines(cwd, ["patch-id", "--verbatim"], patches.stdout))?.map((line) => line.split(" ").reverse() as [string, string]));
+  const ids = await patchIds(cwd, [...new Set([...own, ...alike.flat()])]);
   return own.every((commit, index) => ids.has(commit) && alike[index]!.some((each) => ids.get(each) === ids.get(commit)));
 }
 
