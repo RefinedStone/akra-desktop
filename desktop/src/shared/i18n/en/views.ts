@@ -218,6 +218,7 @@ export const views = {
   "views.keepAwakeHint": "The computer does not sleep while an agent works. The screen can turn off.",
   "views.changing": "Changing…",
   "views.turningOff": "Turning off…",
+  "views.cleanUpAgain": "Clean up again",
   "views.settingsGroups": "Settings groups",
   "views.findSettings": "Find settings",
   "views.chatgptMissing": "This Gateway has no ChatGPT. Connect to a Gateway with the ChatGPT feature on.",

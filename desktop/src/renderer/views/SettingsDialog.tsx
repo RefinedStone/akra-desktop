@@ -323,12 +323,14 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
 function ExtensionControl({ extensions, id, enabled, compatible, lifecycle }: { extensions: RepositoryExtensions; id: string; enabled: boolean; compatible: boolean; lifecycle: string }) {
   const [error, setError] = useState("");
   const panel = panelForExtension(id);
+  // 정리하지 못한 확장은 커널이 켜지 않는다. 끄기를 다시 보내면 커널이 정리를 다시 한다.
+  const failed = lifecycle === "error" && compatible;
   return <div>
     <div className="segmented">
       <button disabled={!extensions.ready || (!compatible && !enabled) || extensions.pending.includes(id) || lifecycle === "disabling"} aria-pressed={enabled} onClick={async () => {
         setError("");
-        try { await extensions.configure(id, !enabled); } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
-      }}>{extensions.pending.includes(id) ? t("views.changing") : lifecycle === "disabling" ? t("views.turningOff") : enabled ? t("common.turnOff") : t("common.turnOn")}</button>
+        try { await extensions.configure(id, failed ? false : !enabled); } catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+      }}>{extensions.pending.includes(id) ? t("views.changing") : lifecycle === "disabling" ? t("views.turningOff") : failed ? t("views.cleanUpAgain") : enabled ? t("common.turnOff") : t("common.turnOn")}</button>
       {enabled && lifecycle === "enabled" && extensions.enabledIds.includes(id) && panel && <button onClick={() => openPanel(panel.id)}>{t("common.open")}</button>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -472,6 +474,8 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       ...panel, enabled: false, desired_enabled: false, compatible: true, lifecycle: "disabled", compatibility_reason: null, error: null, revision: 0, generation: 0,
     }));
     for (const item of items) {
+      // 확장을 만드는 사람이 명령줄에서 쓰는 본보기이다. 앱에서 할 수 있는 일이 없다.
+      if (item.id === "akra.example") continue;
       const panel = panelForExtension(item.id);
       const scopeName = scope === "local_user" ? t("views.scopeUser") : t("views.scopeRepository");
       const problem = [item.lifecycle === "error" ? t("views.transitionError") : "", source.error || item.error || item.compatibility_reason].filter(Boolean).join(" · ");

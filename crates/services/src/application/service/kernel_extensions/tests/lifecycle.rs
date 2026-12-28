@@ -181,6 +181,45 @@ fn cleanup_failure_stays_visible_and_disable_can_retry_before_reenable() {
 }
 
 #[test]
+fn an_enabled_extension_leaves_the_error_when_a_later_cleanup_succeeds() {
+    let handler = Arc::new(TestHandler::default());
+    handler.panic_worker.store(true, Ordering::Release);
+    handler.fail_cleanup.store(true, Ordering::Release);
+    let store = Arc::new(MemoryStore::default());
+    let host = service(store.clone(), handler.clone());
+    enable(&host);
+    let failed = call(&host, "work", json!({"text":"panic"}), Some("panic")).unwrap();
+    let id = failed["id"].as_str().unwrap();
+    wait_until(|| host.catalog()[0].lifecycle == ExtensionLifecycle::Error);
+    assert_eq!(
+        host.job("akra.test", id).unwrap().cleanup,
+        ExtensionCleanupState::Failed
+    );
+
+    // A restart that still cannot clean up keeps the error and its reason.
+    let still = service(store.clone(), handler.clone());
+    assert_eq!(still.catalog()[0].lifecycle, ExtensionLifecycle::Error);
+    assert!(still.catalog()[0].error.is_some());
+
+    // An older release completed the cleanup and left the error behind.
+    let mut stuck = store.load().unwrap();
+    stuck.jobs.get_mut(id).unwrap().cleanup = ExtensionCleanupState::Complete;
+    store.save(&stuck).unwrap();
+    let healed = service(store.clone(), handler.clone());
+    assert!(healed.catalog()[0].enabled && healed.catalog()[0].error.is_none());
+
+    // The cleanup of this release does the same without a second restart.
+    stuck.jobs.get_mut(id).unwrap().cleanup = ExtensionCleanupState::Failed;
+    store.save(&stuck).unwrap();
+    handler.fail_cleanup.store(false, Ordering::Release);
+    handler.panic_worker.store(false, Ordering::Release);
+    handler.release.store(true, Ordering::Release);
+    let host = service(store, handler);
+    assert!(host.catalog()[0].enabled && host.catalog()[0].error.is_none());
+    call(&host, "work", json!({"text":"again"}), Some("again")).unwrap();
+}
+
+#[test]
 fn retention_cleanup_racing_disable_finishes_once_and_allows_reenable() {
     let handler = Arc::new(TestHandler::default());
     handler.release.store(true, Ordering::Release);

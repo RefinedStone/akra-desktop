@@ -46,7 +46,7 @@ impl ExtensionService {
                 self.cleanup_job(&context, &job)?;
                 // Disable may have returned while this sweep owned the cleanup claim.
                 // Re-evaluate only the terminal condition, without retrying any callback.
-                self.finish_disable_if_clean(&job.extension)?;
+                self.settle_if_clean(&job.extension)?;
             }
         }
         let mut state = self.lock();
