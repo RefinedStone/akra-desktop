@@ -34,7 +34,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/queue/list") return { result: { data: params.threadId === "both" ? queued : [], nextCursor: null } };
     if (method === "thread/queue/delete") { queued = []; return { result: { deleted: true } }; }
     if (method === "thread/goal/get") return { result: { goal: goals[params.threadId] ?? null } };
-    if (method === "thread/goal/set") { calls.push(`goal ${params.status}`); return { result: { goal: goals[params.threadId] = { ...goals[params.threadId], status: params.status } } }; }
+    if (method === "thread/goal/set") { calls.push(`goal ${params.status}`); return { result: { goal: goals[params.threadId] = { ...goal(params.threadId, params.status, params.objective), ...goals[params.threadId], status: params.status } } }; }
     if (method === "thread/goal/clear") { calls.push("goal clear"); delete goals[params.threadId]; return { result: { cleared: true } }; }
     if (method === "turn/interrupt") { calls.push("interrupt"); return { result: {} }; }
     return undefined;
@@ -89,6 +89,14 @@ try {
   await line.waitFor({ state: "detached" });
   assert.equal(calls.at(-1), "goal clear");
   console.log("PASS the goal continues and is deleted from the line");
+
+  // 잘못 지웠으면 되돌린다. 켜서 되살리면 부탁하지 않은 턴을 시작하므로 멈춘 채로 되살린다.
+  await page.getByText("Codex 목표를 지웠습니다.").waitFor();
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await until("goal paused");
+  await button.getByText("Codex 목표 · 멈춤").waitFor();
+  assert.equal(goals.working.objective, "모든 시험이 통과할 때까지 고치기. 시험을 지우거나 건너뛰지 않기.");
+  console.log("PASS a deleted goal comes back paused");
 
   await open("plain");
   assert.equal(await line.count(), 0, "a goal belongs to its conversation");

@@ -1802,7 +1802,7 @@ export function App() {
                   editor={writerElsewhere && writerCard}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
-                  <CodexGoalLine change={async (threadId, status) => session.current?.changeCodexGoal(threadId, status)} />
+                  <CodexGoalLine change={async (threadId, status) => session.current?.changeCodexGoal(threadId, status)} restore={async (goal) => session.current?.restoreCodexGoal(goal)} />
                   <RunningCommandsLine read={runningCommands} stop={stopCommand} />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}

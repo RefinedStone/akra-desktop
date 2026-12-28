@@ -4,6 +4,7 @@ import { useState } from "react";
 import { t } from "../../shared/i18n";
 import { useDesktopStore } from "../session/desktopStore";
 import { toast } from "../session/uiStore";
+import { rememberPrompt } from "./promptHistory";
 
 export interface LeftoverActions {
   clearQueued(ids: readonly string[]): Promise<void>;
@@ -20,6 +21,12 @@ export function LeftoverCard({ actions }: { actions: LeftoverActions }) {
     setBusy(true);
     void work.catch((error: unknown) => toast(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false));
   };
+  const clear = async () => {
+    // Codex 의 예약에 되돌려 넣으면 그 사이에 연결된 대화가 바로 시작한다. 그래서 글만 다시 부를 수 있게 한다.
+    for (const { text } of queued) rememberPrompt(text);
+    await actions.clearQueued(queued.map(({ id }) => id));
+    toast(t("conversation.leftoverCleared", { count: queued.length }));
+  };
   return (
     <section className="queued-inputs" aria-label={t("conversation.leftover")} data-testid="leftover-card">
       <strong>{t("conversation.leftover")}</strong> <span className="muted">{t("conversation.leftoverHint")}</span>
@@ -28,7 +35,7 @@ export function LeftoverCard({ actions }: { actions: LeftoverActions }) {
         {goal !== null && <li><span className="badge">{t("conversation.leftoverGoal")}</span><span className="queued-input-text" title={goal}>{goal}</span></li>}
       </ol>
       <div className="leftover-actions">
-        {queued.length > 0 && <button type="button" className="button" disabled={busy} onClick={() => run(actions.clearQueued(queued.map(({ id }) => id)))}>{t("conversation.leftoverClear", { count: queued.length })}</button>}
+        {queued.length > 0 && <button type="button" className="button" disabled={busy} onClick={() => run(clear())}>{t("conversation.leftoverClear", { count: queued.length })}</button>}
         {goal !== null && <button type="button" className="button" disabled={busy} onClick={() => run(actions.pauseGoal())}>{t("conversation.leftoverPause")}</button>}
         <button type="button" className="button" disabled={busy} onClick={() => run(actions.start())}>{t("conversation.leftoverStart")}</button>
       </div>
