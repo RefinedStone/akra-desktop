@@ -214,7 +214,7 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
       <select aria-label="분석할 드라이브" value={model.volumeId} onChange={event => { model.interaction.current++; model.setVolumeId(event.target.value); }} disabled={!enabled || model.busy || model.restoring || isActiveJob(job)}>
         {!model.volumes.length && <option value="">드라이브 확인 중</option>}
         {model.volumeId && !model.volumes.some(volume => volume.id === model.volumeId) && <option value={model.volumeId} disabled>선택한 드라이브 · 현재 목록에 없음</option>}
-        {model.volumes.map(volume => <option key={volume.id} value={volume.id} disabled={!volume.supported}>{volume.label} · {volume.root_path}{!volume.supported ? " · 지원 안 함" : ""}</option>)}
+        {model.volumes.map(volume => <option key={volume.id} value={volume.id} disabled={!volume.supported}>{volume.label !== volume.root_path && `${volume.label} · `}{volume.root_path}{!volume.supported ? " · 지원 안 함" : ""}</option>)}
       </select>
       <button type="button" onClick={() => void model.scan()} disabled={!enabled || model.busy || model.restoring || !scanVolumeAvailable || isActiveJob(job)}>{model.busy || model.restoring ? "확인 중…" : model.snapshot ? "다시 분석" : "분석"}</button>
       {isActiveJob(job) && <button type="button" disabled={model.busy || job?.state === "cancelling"} onClick={() => void model.cancel()}>공유 분석 취소</button>}

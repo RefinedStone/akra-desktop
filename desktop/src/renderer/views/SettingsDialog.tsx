@@ -1,6 +1,7 @@
 // 설정 화면이다 (plan 26 S1, plan 52). 앱 창을 모두 쓴다. 묶음이 한 번에 이어지고 왼쪽 목차가 지금 자리를 따라온다.
 // 값은 main 이 저장하고 모든 창에 적용한다. 찾는 칸은 항목의 이름, 설명, 묶음 이름에서 찾는다.
 import { isValidElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { locale, t } from "../../shared/i18n";
 import { T } from "../design/T";
 import type { AuxiliaryKindUsage, AuxiliaryUsageSnapshot, TokenObservation } from "../session/auxiliaryUsage";
@@ -393,7 +394,9 @@ function SettingItem({ row, full }: { row: SettingRow; full: boolean }) {
 /** 왼쪽 목차와 모든 묶음이다. */
 function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries: readonly SettingRow[]; chatSetup?: ChatSetup | null; remoteHosts: string; writeHosts: readonly string[] }) {
   const start = useUiStore((state) => state.settingsGroup);
-  const [query, setQuery] = useState(chatSetup ? "chatgpt-poc" : "");
+  const [query, setQuery] = useState("");
+  // 대화를 시작하려고 연 설정은 필요한 항목만 보인다. 찾거나 묶음을 고르면 보통 설정이다.
+  const [setup, setSetup] = useState(!!chatSetup);
   const [current, setCurrent] = useState<string>(start ?? "screen");
   const body = useRef<HTMLDivElement>(null);
   /** 목차로 옮긴 스크롤 위치이다. 끝의 묶음은 맨 위까지 못 올라오므로, 그 위치에서는 누른 묶음을 고른 것으로 둔다. */
@@ -416,8 +419,9 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
     const now = atEnd ? shown.at(-1) : shown.filter((section) => section.getBoundingClientRect().top <= line).at(-1);
     if (now?.dataset.group) setCurrent(now.dataset.group);
   };
-  const setupVisible = chatSetup && query === "chatgpt-poc";
-  const rows = entries.filter(row => setupVisible ? row.id === "remote-write-chatgpt-poc"
+  const setupVisible = chatSetup && setup && !query;
+  const chatgptMissing = !remoteHosts.split(",").includes("chatgpt-poc");
+  const rows = entries.filter(row => setupVisible ? row.id === (chatgptMissing ? "gateway" : "remote-write-chatgpt-poc")
     : matchesSetting([SETTINGS_GROUPS.find(({ id }) => id === row.group)!.name, row.label, row.hint, row.detail ?? ""], query));
   return <div className="settings-page">
     <nav className="settings-nav" aria-label={t("views.settingsGroups")}>
@@ -426,7 +430,7 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
         <input aria-label={t("views.findSettings")} value={query} placeholder={t("views.findSettings")} onChange={(event) => setQuery(event.target.value)} data-testid="settings-search" />
       </div>
       {SETTINGS_GROUPS.map(({ id, name, icon }) => (
-        <button key={id} type="button" aria-current={!query && id === current ? "true" : undefined} disabled={!!query} onClick={() => go(id)} data-testid={`settings-nav-${id}`}>
+        <button key={id} type="button" aria-current={!query && !setupVisible && id === current ? "true" : undefined} disabled={!!query} onClick={() => { flushSync(() => setSetup(false)); go(id); }} data-testid={`settings-nav-${id}`}>
           <Icon name={icon} size={14} />{name}
         </button>
       ))}
@@ -434,7 +438,7 @@ function SettingsList({ entries, chatSetup, remoteHosts, writeHosts }: { entries
     <div className="settings-body" ref={body} onScroll={follow}>
       {setupVisible && <section className="chat-setup">
         <h3>{chatSetup.label}</h3>
-        {!remoteHosts.split(",").includes("chatgpt-poc") ? <p role="status">
+        {chatgptMissing ? <p role="status">
           {t("views.chatgptMissing")}
           <details><summary>{t("views.howToConnect")}</summary><T k="views.chatgptEnv" values={{ variable: <code>AKRA_CHATGPT_SHIM=1</code>, file: <code>~/.akra/chatgpt-shim/enabled</code>, home: <code>AKRA_HOME</code> }} /></details>
         </p> : !writeHosts.includes("chatgpt-poc")
@@ -472,7 +476,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
     const node = dialog.current!;
     const trigger = document.activeElement;
     node.showModal();
-    node.querySelector<HTMLInputElement>(".palette-input input")?.focus();
+    node.querySelector<HTMLElement>(chatSetup ? ".settings-body :is(input, button, summary)" : ".palette-input input")?.focus();
     return () => {
       node.close();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });

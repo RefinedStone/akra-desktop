@@ -117,14 +117,19 @@ try {
   check("home opens the exact permission without enabling it", !(await write.isChecked()));
   check("the setup does not include similarly named hosts",
     await setup.getByTestId(`settings-remote-write-${SECOND_HOST}`).count() === 0);
-  const search = setup.getByTestId("settings-search");
-  await search.press("Tab");
-  check("the permission follows the filter", await write.evaluate(el => document.activeElement === el));
+  // 내부 이름을 찾는 칸에 적지 않는다. 묶음도 누를 수 있다.
+  check("the setup leaves the search empty and the groups usable", (await setup.getByTestId("settings-search").inputValue()) === ""
+    && await setup.getByTestId("settings-nav-screen").isEnabled());
+  check("the setup starts at the permission", await write.evaluate(el => document.activeElement === el));
   await page.keyboard.press("Tab");
   check("the next tab returns to the dialog close button",
     await setup.getByTitle("닫기").evaluate(el => document.activeElement === el));
   await page.keyboard.press("Shift+Tab");
   check("reverse tab returns to the permission", await write.evaluate(el => document.activeElement === el));
+  await setup.getByTestId("settings-nav-notify").click();
+  check("a group leaves the setup and goes there", (await setup.locator(".chat-setup").count()) === 0
+    && (await setup.locator(".settings-nav [aria-current]").innerText()) === "알림과 전원"
+    && await setup.locator('[data-group="notify"]').evaluate((node) => node.getBoundingClientRect().bottom <= node.closest(".settings-body").getBoundingClientRect().bottom + 1));
   await setup.getByTitle("닫기").click();
   for (const name of ["목표", "ChatGPT"]) {
     await page.keyboard.press(mod + "+k");
