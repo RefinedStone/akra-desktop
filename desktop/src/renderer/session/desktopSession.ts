@@ -70,6 +70,7 @@ import { parseTurnContextProposal, type TurnContextApproval, type TurnContextPro
 import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
 import type { ExperimentalConnection } from "./experimentalConnection";
+import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
@@ -1863,6 +1864,21 @@ export class DesktopSession {
     this.receipts.seen(threadId, readState.revision);
     const history = this.history?.();
     if (history && await history.ready()) await history.request("thread/readState/update", { threadId, operation: { type: "read" }, expectedRevision: readState.revision });
+  }
+
+  /** 턴이 끝난 뒤에도 이 스레드에서 도는 명령이다. */
+  async runningCommands(threadId: string): Promise<RunningCommand[]> {
+    const history = this.history?.();
+    if (!history || !(await history.ready())) return [];
+    return (await history.request<{ data: RunningCommand[] }>("thread/backgroundTerminals/list", { threadId, limit: 100 })).data;
+  }
+
+  /** 도는 명령을 멈춘다. 서버는 이미 끝난 명령에도 `terminated: false` 로 답한다. 그래서 아직 도는지 다시 읽는다. */
+  async stopCommand(threadId: string, processId: string): Promise<void> {
+    const history = this.history?.();
+    if (!history || !(await history.ready())) throw new Error(t("session.gatewayClosed"));
+    const { terminated } = await history.request<{ terminated: boolean }>("thread/backgroundTerminals/terminate", { threadId, processId });
+    if (!terminated && (await this.runningCommands(threadId)).some((command) => command.processId === processId)) throw new Error(t("session.commandStillRuns"));
   }
 
   /** 사람이 읽지 않음으로 표시했다. Codex 에도 적어서 Codex 앱에서도 보이게 한다. 적지 못하는 Codex 이면 이 PC 의 표시만 남는다. */

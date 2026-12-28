@@ -42,6 +42,7 @@ import { TurnCommits } from "./TurnCommits";
 import { findNeedle, findTurns, findWork, foundLine, oneLine, shownAnswer, stepText } from "./find";
 import { findRanges, showInside } from "./findRanges";
 import { ItemView } from "./ItemView";
+import { useRunningCommands } from "./RunningCommands";
 import { SeenPictures } from "./SeenPictures";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
@@ -161,6 +162,12 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
 }
 
 /** 보존된 실행 출력과 오류를 보여 준다. */
+/** 끝을 모르는 단계의 표시이다. 턴보다 오래 도는 명령이면 그렇게 적는다. */
+function StepUnended({ id, children }: { id: string; children: ReactNode }) {
+  const running = useRunningCommands((state) => state.commands.some((command) => command.itemId === id));
+  return <span className={running ? "badge" : "badge badge-warn"}>{running ? t("conversation.stillRunning") : children}</span>;
+}
+
 const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }: { step: StepItem; turnStatus: TurnStatus; defaultOpen: boolean; onTouch(id: string): void }) {
   const status = stepStatus(step, turnStatus);
   // 자세히 보기는 모든 줄을 편다. 하위 작업의 줄은 펼 때마다 서버에 묻고, 한 턴에 수백 줄일 수 있다. 그래서 사람이 펼 때만 읽는다.
@@ -202,8 +209,9 @@ const StepRow = memo(function StepRow({ step, turnStatus, defaultOpen, onTouch }
         {status === "running" && <span className="spinner" role="img" aria-label={t("common.runningNow")} />}
         {/* 성공은 표시하지 않는다. 단계의 96% 가 성공이어서, 표시하면 실패가 묻히고 명령이 먼저 잘린다. */}
         {status === "failed" && <span className="badge badge-bad">{"status" in step && step.status === "declined" ? t("conversation.declined") : t("common.failed")}</span>}
-        {status === "interrupted" && <span className="badge badge-warn">{t("conversation.interrupted")}</span>}
-        {status === "unknown" && !advisory && <span className="badge badge-warn">{unverified ? t("conversation.runUnconfirmed") : t("conversation.notConfirmed")}</span>}
+        {(status === "interrupted" || (status === "unknown" && !advisory)) && <StepUnended id={step.id}>
+          {status === "interrupted" ? t("conversation.interrupted") : unverified ? t("conversation.runUnconfirmed") : t("conversation.notConfirmed")}
+        </StepUnended>}
         {/* Tunnel 의 같은 사용자 기록이다. 확인된 결과로 보이지 않게 "참고" 를 붙인다 (plan 37 D1 결정 가). */}
         {advisory && <span className="badge badge-warn" data-testid="step-advisory" title={t("conversation.tunnelUnverified")}>{t("conversation.reference", { label: advisory.label })}</span>}
         {durationMs !== null && <span className="step-duration">{formatDuration(durationMs)}</span>}

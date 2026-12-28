@@ -1919,6 +1919,34 @@ a {
   font-size: var(--text-s);
 }
 
+.running-commands .subtle-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-half);
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.running-commands code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.running-commands ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.running-commands li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+
 .dot-jobs {
   padding: var(--space-3) var(--space-4);
 }

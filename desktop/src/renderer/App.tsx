@@ -113,6 +113,7 @@ import { DelegationPanel } from "./work/DelegationPanel";
 import { PrReviewResult, type PrReviewMode, type StoredPrReview } from "./work/PrReviewResult";
 import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
+import { RunningCommandsLine } from "./conversation/RunningCommands";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { threadFiles } from "./work/threadFiles";
@@ -1230,6 +1231,8 @@ export function App() {
   }, []);
   const readLastTurn = useCallback(async (threadId: string) => await session.current?.readLastTurn(threadId) ?? null, []);
   const readImage = useCallback((threadId: string, image: ThreadImageRef) => session.current!.readImage(threadId, image), []);
+  const runningCommands = useCallback(async (threadId: string) => await session.current?.runningCommands(threadId) ?? [], []);
+  const stopCommand = useCallback(async (threadId: string, processId: string) => session.current?.stopCommand(threadId, processId), []);
   const recheckConfig = useCallback(async () => await session.current?.checkConfig() ?? null, []);
   const reuseInDraft = useCallback((text: string, images?: readonly string[]) => {
     const threadId = useDesktopStore.getState().openThreadId;
@@ -1792,6 +1795,7 @@ export function App() {
                   editor={writerElsewhere && writerCard}
                   after={(draft) => <DotSendButton draft={draft} />} above={<>
                   <DotJobsLine />
+                  <RunningCommandsLine read={runningCommands} stop={stopCommand} />
                   {mergedPr && cleanupIdentity && openThreadId && tree.cwd && <MergedThreadOffer
                     key={cleanupIdentity} identity={cleanupIdentity}
                     number={mergedPr.number} returnTo={returnTo?.name}
