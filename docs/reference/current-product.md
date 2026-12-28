@@ -1454,8 +1454,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   with status `dropped` and reason `task_finished` (its task is already done or cancelled) or
   `rejected_again` (the one resend was refused again; the task stays queued). The `planning` and
   `parallel` queries and events carry the planning
-  queue and the parallel state (pool, agents, merge queue, PR validation); `refresh_planning` reads the
-  queue again. The `attention` query lists demands from kernel activity, planning, PR validation,
+  queue and the parallel state (pool, agents, merge queue, PR validation). The kernel reads the queue when it starts;
+  `refresh_planning` reads it again. The `attention` query lists demands from kernel activity, planning, PR validation,
   open issue decisions, retained turn receipts and current delivery waits. Each item has `id`,
   `cause`, `subject`, `revision`, `summary`, `next`, and an optional source timestamp `updated_at`.
   A decision uses its existing ID and revision, and includes the issue coordinate for navigation.
