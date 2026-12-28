@@ -1140,13 +1140,13 @@ ipcMain.handle(IPC_CHANNELS.providerOpenExternal, (event, request: unknown) =>
 function requireSkillSender(event: IpcMainInvokeEvent): void {
   if (!BrowserWindow.fromWebContents(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error(t("main.skillsNoWindow"));
 }
-ipcMain.handle(IPC_CHANNELS.skillsList, (event, request: unknown) => { requireSkillSender(event); return skills.list(request); });
+ipcMain.handle(IPC_CHANNELS.skillsList, (event, request: unknown) => { requireSkillSender(event); return skills.list(request, event.sender); });
 ipcMain.handle(IPC_CHANNELS.skillsLink, (event, identity: unknown, source: unknown) => { requireSkillSender(event); return skills.link(identity, source); });
 ipcMain.handle(IPC_CHANNELS.skillsCheck, (event, identity: unknown) => { requireSkillSender(event); return skills.check(identity); });
 ipcMain.handle(IPC_CHANNELS.skillsLinkAll, (event, links: unknown) => { requireSkillSender(event); return skills.linkAll(links); });
 ipcMain.handle(IPC_CHANNELS.skillsCheckAll, (event, identities: unknown) => { requireSkillSender(event); return skills.checkAll(identities); });
-ipcMain.handle(IPC_CHANNELS.skillsRead, (event, identity: unknown) => { requireSkillSender(event); return skills.read(identity); });
-ipcMain.handle(IPC_CHANNELS.skillsFind, (event, repository: unknown) => { requireSkillSender(event); return skills.find(repository); });
+ipcMain.handle(IPC_CHANNELS.skillsRead, (event, identity: unknown) => { requireSkillSender(event); return skills.read(identity, event.sender); });
+ipcMain.handle(IPC_CHANNELS.skillsFind, (event, repository: unknown) => { requireSkillSender(event); return skills.find(repository, event.sender); });
 ipcMain.handle(IPC_CHANNELS.skillsPreview, (event, identity: unknown) => { requireSkillSender(event); return skills.preview(identity); });
 ipcMain.handle(IPC_CHANNELS.skillsApply, (event, identity: unknown, approval: unknown) => {
   requireSkillSender(event);
