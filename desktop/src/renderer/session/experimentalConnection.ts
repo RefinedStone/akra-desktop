@@ -27,7 +27,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function within<T>(timeoutMs: number, work: Promise<T>, what: string): Promise<T> {
+export function within<T>(timeoutMs: number, work: Promise<T>, what: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${what}: timeout`)), timeoutMs);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
