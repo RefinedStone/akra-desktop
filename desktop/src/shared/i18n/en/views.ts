@@ -38,6 +38,8 @@ export const views = {
   "views.limitResetUnread": "Could not read the usage limit now, so nothing was reset.",
   "views.limitResetAccount": "The Codex account changed meanwhile, so nothing was reset.",
   "views.limitResetUnknown": "Could not confirm the reset. Check the usage in the sidebar before you press it again. ({reason})",
+  "views.keyRename": "Rename the focused or open thread",
+  "views.keyFindNext": "Next or previous match of the search",
   "views.keyChoose": "Select several threads in the sidebar and archive them together",
   "views.keyClose": "Close the dialog or the right panel, or the window when nothing is open",
   "views.configRead": "Read the Codex settings. You can open conversations now.",

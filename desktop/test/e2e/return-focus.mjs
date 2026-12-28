@@ -154,7 +154,19 @@ try {
   await focused(page.getByTestId("thread-rename-input"), "renaming");
   await page.keyboard.press("Escape");
   await focused(row("둘"), "cancelling the new name");
+  await row("둘").press("F2");
+  await focused(page.getByTestId("thread-rename-input"), "F2 on a row");
+  await page.keyboard.press("Escape");
+  await focused(row("둘"), "cancelling the new name");
   console.log("PASS the thread menu and the name field give the focus back to the row");
+  // 줄에 포커스가 없으면 열린 스레드이다.
+  const openTitle = await page.locator(".thread.selected .thread-title").innerText();
+  await composer.press("F2");
+  await focused(page.getByTestId("thread-rename-input"), "F2 in the message box");
+  assert.equal(await page.getByTestId("thread-rename-input").inputValue(), openTitle);
+  await page.keyboard.press("Escape");
+  await focused(composer, "cancelling the new name of the open thread");
+  console.log("PASS F2 renames the focused thread, or the open one");
 
   // Esc 는 맨 위에 뜬 것만 닫는다. 뒤에 열린 찾기 막대는 다음 Esc 가 닫는다.
   await composer.focus();

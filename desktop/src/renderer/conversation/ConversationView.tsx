@@ -1297,10 +1297,10 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               {findingOlder ? t("conversation.findingOlder") : olderError ? t("conversation.findFailed") : t("conversation.findOlder")}
             </button>
           )}
-          <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => goToHit(-1)} disabled={matches.length === 0}>
+          <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => goToHit(-1)} data-find-step="-1" disabled={matches.length === 0}>
             {t("conversation.previous")}
           </button>
-          <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => goToHit(1)} disabled={matches.length === 0}>
+          <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => goToHit(1)} data-find-step="1" disabled={matches.length === 0}>
             {t("conversation.next")}
           </button>
           <button type="button" className="icon-button" title={t("conversation.closeKey")} onClick={() => useUiStore.setState({ findOpen: false })}>

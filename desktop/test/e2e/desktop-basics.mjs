@@ -158,6 +158,14 @@ try {
   await page.keyboard.press("ControlOrMeta+BracketRight");
   await page.getByTestId("conversation").waitFor({ timeout: 5_000 });
   check("the forward shortcut reopens the thread", await page.getByTestId("nav-forward").isDisabled());
+  // macOS 의 Option+화살표는 낱말로 옮기는 글쇠이다.
+  if (process.platform !== "darwin") {
+    await page.keyboard.press("Alt+ArrowLeft");
+    await page.getByTestId("home").waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Alt+ArrowRight");
+    await page.getByTestId("conversation").waitFor({ timeout: 5_000 });
+    check("Alt+Left and Alt+Right move through the history", await page.getByTestId("nav-forward").isDisabled());
+  }
 
   await page.getByTestId("approval-accept").click();
   await page.locator('[data-testid="turn"][data-status="completed"]').last().waitFor({ timeout: 15_000 });

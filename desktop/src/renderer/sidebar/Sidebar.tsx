@@ -777,6 +777,19 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
   // 줄이 아니라 여기에 둔다: AI 제목 후보를 기다리는 동안 그 줄이 짧은 목록에서 빠질 수 있다.
   const [renames, setRenames] = useState<Readonly<Record<string, boolean | string>>>({});
   const setRenaming = useCallback((id: string, value: boolean | string) => setRenames((current) => ({ ...current, [id]: value })), []);
+  // F2 는 포커스가 있는 줄의 이름을 바꾼다. 없으면 열린 스레드의 줄이다. 줄이 보이지 않으면 바꿀 칸도 없다.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F2" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !threadActions || useDesktopStore.getState().connection?.phase !== "connected"
+        || document.querySelector("dialog:modal") || (event.target instanceof Element && event.target.closest(".terminal-body"))) return;
+      const row = document.activeElement?.closest<HTMLElement>("[data-thread-id]") ?? list.current?.querySelector<HTMLElement>(".thread.selected[data-thread-id]");
+      if (!row?.dataset.threadId || !row.checkVisibility()) return;
+      event.preventDefault();
+      setRenaming(row.dataset.threadId, true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [threadActions, setRenaming]);
   const freeze = () => setFrozen({ folders: listed.map(folder => folder.cwd), threads: both.map(row => row.thread.id),
     tall: new Set(recent.filter(row => needsSecondLine(row, usual.get(row.thread.cwd))).map(row => row.thread.id)),
     groups: new Map(both.map(row => [row.thread.id, row.group])) });

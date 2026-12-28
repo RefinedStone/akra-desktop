@@ -323,6 +323,8 @@ const INPUT_KEYS = [
   [`${MOD_KEY}⏎`, t("views.keySendAfter")],
   ["Esc Esc", t("views.keyStop")],
   [EFFORT_KEYS, t("views.keyEffort")],
+  ["F2", t("views.keyRename")],
+  ["F3 · ⇧F3", t("views.keyFindNext")],
   [`${MOD_KEY}⏎`, t("views.keyAllow")],
   [`${MOD_KEY}⌫`, t("views.keyDeny")],
 ] as const;
@@ -375,6 +377,20 @@ function closeTopmost(): boolean {
   return true;
 }
 
+/** 다른 데스크톱 앱에서 익은 글쇠이다: F3 은 다음 자리(Shift 는 앞 자리), Alt+화살표는 뒤로와 앞으로. 터미널에서는 셸의 것이고, macOS 의 Option+화살표는 낱말로 옮긴다. */
+function pressedWindowKey(event: KeyboardEvent, onNavigate: (delta: -1 | 1) => void): boolean {
+  if (event.metaKey || event.ctrlKey || (event.target instanceof Element && event.target.closest(".terminal-body"))) return false;
+  if (event.key === "F3" && !event.altKey) {
+    const bar = (document.activeElement?.closest(".answer-document") ?? document).querySelector(".find-bar");
+    if (bar) bar.querySelector<HTMLButtonElement>(`[data-find-step="${event.shiftKey ? -1 : 1}"]`)?.click();
+    else commandHandlers().find?.();
+    return true;
+  }
+  if (!event.altKey || event.shiftKey || MOD_KEY === "⌘" || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return false;
+  onNavigate(event.key === "ArrowLeft" ? -1 : 1);
+  return true;
+}
+
 /** 전역 단축키이다. 입력창에 글을 쓰는 중에도 동작한다. `onNavigate` 는 이동 기록에서 뒤(-1)나 앞(1)으로 간다. */
 export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): void {
   useEffect(() => {
@@ -395,6 +411,7 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
         useUiStore.setState(({ overlay }) => (overlay === null ? { findOpen: false } : { overlay: null }));
         return;
       }
+      if (pressedWindowKey(event, onNavigate)) { event.preventDefault(); return; }
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       // 터미널 안의 Ctrl 조합은 셸의 것이다 (Ctrl+K, Ctrl+N 등). Ctrl+` 만 받는다.
       const inTerminal = event.target instanceof Element && event.target.closest(".terminal-body") !== null;
