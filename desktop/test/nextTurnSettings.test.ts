@@ -346,6 +346,13 @@ describe("next turn model settings", () => {
     expect(next.collaborationMode).toBeNull();
     settings.accepted(next);
     expect(settings.snapshot("t").currentPolicy.mode).toBe("plan");
+    // 끄는 동안 다시 계획 모드를 고르면 그것은 다음 턴의 선택이다. 화면은 지금 값을 고른 것을 null 로 적는다.
+    settings.setPolicy("t", "mode", "default");
+    const off = settings.prepare("t");
+    settings.setPolicy("t", "mode", null);
+    settings.modeApplied(off);
+    expect(settings.snapshot("t").currentPolicy.mode).toBe("default");
+    expect(settings.prepare("t").collaborationMode?.mode).toBe("plan");
     // 서버가 모르는 방식은 미확인이다.
     settings.observeSnapshot("t", "model-a", "low", undefined, { collaborationMode: { mode: "future" } });
     expect(settings.snapshot("t").currentPolicy.mode).toBeNull();
