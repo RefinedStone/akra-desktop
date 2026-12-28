@@ -66,9 +66,12 @@ try {
   await row("one-in-gone").click();
   await missing.waitFor();
   assert.equal(await terminal.count(), 0);
+  await page.getByTestId("composer-input").fill("쓰다 만 질문");
   await row("two-in-kept").click();
   await terminal.waitFor();
   await missing.waitFor({ state: "detached" });
+  await row("one-in-gone").getByTestId("unsent-mark").waitFor();
+  assert.equal(await page.getByTestId("unsent-mark").count(), 1);
   await row("one-in-gone").click();
   await missing.waitFor();
   await mkdir(gone);

@@ -318,13 +318,24 @@ try {
   await page.getByTestId("composer-send").click();
   await page.getByTestId("gateway-info").getByText("started", { exact: true }).waitFor();
   assert.deepEqual(starts, [app1]);
+  await page.getByTestId("thread-entry").filter({ hasText: "in-beta" }).click();
+  await page.getByTestId("gateway-info").getByText("in-beta", { exact: true }).waitFor();
+  await input.fill("   ");
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
+  await page.getByTestId("gateway-info").getByText("in-alpha", { exact: true }).waitFor();
+  await input.fill("다시 켜도 남는 질문");
   await page.getByTestId("new-folder-thread").click();
   await input.fill("보내지 않은 글");
+  // 예전 앱은 대화의 ID 만으로 초안을 적었다. 그 대화를 열 때 옮긴다.
+  await page.evaluate(() => localStorage.setItem("akra.drafts", JSON.stringify({ "in-gone": "예전 초안" })));
   await page.waitForTimeout(500);
   await app.close();
   ({ page, input, picked } = await open());
   await picked(app1);
   assert.equal(await input.inputValue(), "보내지 않은 글");
+  const marked = page.getByTestId("thread-entry").filter({ has: page.getByTestId("unsent-mark") });
+  await marked.nth(1).waitFor();
+  assert.deepEqual((await marked.allInnerTexts()).map((text) => /in-\w+/.exec(text)[0]).sort(), ["in-alpha", "in-gone"]);
   console.log("PASS an unsent prompt comes back with its folder after a restart");
 
   await app.close();
