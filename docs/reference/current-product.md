@@ -1335,7 +1335,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   In the composer, Alt + , and Alt + . (⌥ on macOS) lower and raise the reasoning effort one level, as in the Codex CLI.
   The folder list of the new-thread screen has a search field when it has more than 8 folders, and says when the chosen folder is not on this PC.
   The new-thread screen has the same model, reasoning effort, and permission buttons. They show the Codex defaults of
-  the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. The choice goes
+  the chosen folder (`config/read`), and "기본 모델" or "기본 권한" when Codex decides the value later. Desktop reads them again
+  when the user comes back to the window, because the Codex app can change them. The choice goes
   into the first message of that thread only: the next new thread starts from the defaults again. A permission that is
   wider than the default asks before the thread is made, and asks again after a change of folder.
   The change card of a turn has one line for each file: the name, the folder, and the lines of all edits of that turn.
@@ -1369,7 +1370,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A web search step names the page that it opened. Opened, it lists the pages that Codex found, with links to the default browser.
   A link to a markdown document in an answer opens the document in the "문서" panel, so a person can read it and write
   the next message. Its tables and pictures are drawn, its links start from its own folder, and the app reads it again
-  when a turn starts or ends. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
+  when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in VS Code. The limit is 2 MB.
   The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
