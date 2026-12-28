@@ -69,10 +69,13 @@ function needsSecondLine({ thread, group }: AttentionThread, usual: string | nul
   return group === "mine" || group === "read" || (thread.branch !== null && thread.branch !== usual);
 }
 
-/** 보내지 않은 글이나 의견, 그림이 이 대화의 입력창에 남아 있으면 연필을 보인다. */
-function UnsentMark({ draftKey, imageKey = draftKey }: { draftKey: string; imageKey?: string }) {
-  const written = useUiStore((state) => Boolean(state.drafts[draftKey]?.trim()) || (state.fileLists[draftKey] ?? []).some((file) => file.included));
-  const pictured = useImageDrafts((state) => (state.images[imageKey]?.length ?? 0) > 0);
+/**
+ * 보내지 않은 글이나 의견, 그림이 이 대화의 입력창에 남아 있으면 연필을 보인다. Codex 의 그림과, 아직 옮기지 않은 예전 초안은
+ * `legacyKey` 에 있다. 입력창이 열 때 옮긴다 (`migrateThreadDraft`).
+ */
+function UnsentMark({ draftKey, legacyKey = draftKey }: { draftKey: string; legacyKey?: string }) {
+  const written = useUiStore((state) => Boolean((state.drafts[draftKey] ?? state.drafts[legacyKey])?.trim()) || (state.fileLists[draftKey] ?? []).some((file) => file.included));
+  const pictured = useImageDrafts((state) => (state.images[legacyKey]?.length ?? 0) > 0);
   if (!written && !pictured) return null;
   return <span role="img" title={t("sidebar.unsent")} aria-label={t("sidebar.unsent")} data-testid="unsent-mark"><Icon name="pencil" size={11} /> </span>;
 }
@@ -159,7 +162,7 @@ function ThreadRow({ thread, folder, place, secondLine, usual, renaming, onRenam
           )}
         </span>
         <span className="thread-age">
-          {!selected && <UnsentMark draftKey={targetKey({ hostId: endpoint, worktree: folder, threadId: thread.id })} imageKey={thread.id} />}
+          {!selected && <UnsentMark draftKey={targetKey({ hostId: endpoint, worktree: folder, threadId: thread.id })} legacyKey={thread.id} />}
           {mark === "approval" ? (
             <span className="badge badge-warn" data-testid="approval-badge">
               {t("sidebar.approval")}
