@@ -1,3 +1,4 @@
+import { confirmationText } from "./confirmationText";
 import { t } from "../shared/i18n";
 import type { CommandResponse } from "../shared/kernel-protocol/generated";
 import type { IssueConfirmationResponse } from "../shared/issueConfirmation";
@@ -171,9 +172,10 @@ export class IssueConfirmationService {
 }
 
 function confirmationDisplay(value: unknown): ConfirmationDisplay | undefined {
-  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label"]) ||
+  if (!isRecord(value) || !onlyFields(value, ["message", "detail", "confirm_label", "text"]) ||
     !text(value.message, 8_192) || !text(value.detail, 32_768, true) || !text(value.confirm_label, 256)) return;
-  return { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
+  const own = confirmationText(value.text);
+  return own ?? { message: value.message, detail: value.detail, confirm_label: value.confirm_label };
 }
 
 function confirmationResponse(value: unknown): IssueConfirmationResponse | undefined {

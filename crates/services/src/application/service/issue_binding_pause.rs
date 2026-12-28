@@ -2,14 +2,15 @@
 use super::issue_automation_policy::IssueAutomationPolicyService;
 use super::issue_binding_admission::IssueBindingAdmission;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
-    IssueConfirmationTarget, VerifiedHumanConfirmation,
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
+    VerifiedHumanConfirmation,
 };
 use crate::application::port::outbound::issue_automation_store_port::IssueAutomationStorePort;
 use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
 use crate::domain::issue_automation::IssueAutomationBindingId;
 use crate::domain::issue_automation::autonomy::validate_command_id;
 use crate::domain::issue_automation::binding_pause::*;
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use anyhow::{Result, anyhow, bail};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -129,14 +130,11 @@ impl IssueBindingPauseService {
         let basis = self.current_resume_basis(binding_id)?;
         Ok(IssueConfirmationPreview {
             target: self.target(command_id, binding_id, expected_revision, basis.clone()),
-            display: IssueConfirmationDisplay {
-                message: "이 바인딩의 이슈 자동화를 다시 시작할까요?".into(),
-                detail: format!(
-                    "바인딩: {binding_id}\n현재 자율 수준: {:?}\n현재 정책으로 새 허가를 판정합니다. 정지 전에 쓰던 허가와 지연된 요청은 재사용하지 않으며, 작업별 보류·인계·취소 상태는 유지합니다.",
-                    basis.effective_level
-                ),
-                confirm_label: "자동화 재개".into(),
-            },
+            display: IssueConfirmationText::BindingResume {
+                binding_id: binding_id.to_string(),
+                level: basis.effective_level,
+            }
+            .into(),
         })
     }
 

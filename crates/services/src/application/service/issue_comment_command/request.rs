@@ -5,8 +5,7 @@ use anyhow::{Result, anyhow, bail};
 use super::{IssueCommentCommandService, is_open_tracked_github_issue};
 use crate::application::port::inbound::stored_command_port::StoredCommandContext;
 use crate::application::port::inbound::stored_command_port::issue_confirmation::{
-    IssueConfirmationDisplay, IssueConfirmationError, IssueConfirmationPreview,
-    IssueConfirmationTarget,
+    IssueConfirmationError, IssueConfirmationPreview, IssueConfirmationTarget,
 };
 use crate::application::port::outbound::issue_work_execution_port::IssueWorkExecutionPort;
 use crate::domain::issue_automation::collection::IssueCollectionItem;
@@ -15,6 +14,7 @@ use crate::domain::issue_automation::comment_command::{
     IssueCommentRequestBasis, IssueCommentRequestKey, IssueCommentRequestStatus,
     StoredIssueCommentRequest,
 };
+use crate::domain::issue_automation::confirmation::IssueConfirmationText;
 use crate::domain::issue_automation::coordinator::issue_work_order_id;
 use crate::domain::issue_automation::intervention::{
     IssueInterventionAction, IssueInterventionReceipt,
@@ -37,14 +37,13 @@ impl IssueCommentCommandService {
         let (request, record) = self.pending_request(key)?;
         Ok(IssueConfirmationPreview {
             target: self.target(&request)?,
-            display: IssueConfirmationDisplay {
-                message: "기록된 이슈 댓글 요청을 한 번 적용할까요?".into(),
-                detail: format!(
-                    "이슈: {}\n댓글: {}\n작성자: {}\n요청: {:?}",
-                    key.issue.issue_id, key.comment_id, record.author_id, record.kind
-                ),
-                confirm_label: "요청 적용".into(),
-            },
+            display: IssueConfirmationText::CommentRequest {
+                issue_id: key.issue.issue_id.clone(),
+                comment_id: key.comment_id.clone(),
+                author_id: record.author_id.clone(),
+                request: record.kind,
+            }
+            .into(),
         })
     }
 

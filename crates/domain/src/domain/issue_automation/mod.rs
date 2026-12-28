@@ -10,6 +10,7 @@ pub mod binding_pause;
 pub mod closure;
 pub mod collection;
 pub mod comment_command;
+pub mod confirmation;
 pub mod coordinator;
 pub mod criteria;
 pub mod execution;
