@@ -16,6 +16,7 @@ import { accountServiceHost, closeChat, closeDot, isDotDockVisible, MOD_KEY, ope
 import { useShownFolder } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
 import { limitWindows, resetLabel, useAccountLimits, windowLabel } from "../session/accountLimits";
+import { LimitResetButton } from "../views/LimitResetButton";
 import { DotAvatar } from "../views/DotChat";
 import { DiagnosticsDialog } from "../views/DiagnosticsDialog";
 import { useZoomFactor, zoomStyle } from "../views/useZoom";
@@ -199,6 +200,7 @@ function AccountLimitsLine() {
           </span>
         );
       })}
+      <LimitResetButton className="subtle-button" />
     </p>
   );
 }

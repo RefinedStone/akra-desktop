@@ -95,6 +95,7 @@ import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
 import { announceNewFeatures, NewFeaturesDialog } from "./views/NewFeaturesDialog";
+import { LimitResetContext } from "./views/LimitResetButton";
 import { SettingsDialog } from "./views/SettingsDialog";
 import { useAppSettings } from "./views/useAppSettings";
 import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
@@ -1231,6 +1232,7 @@ export function App() {
   const signIn = useCallback(() => {
     void session.current?.startCodexLogin().then(url => { if (url) window.akra.github.openExternal(url); });
   }, []);
+  const resetLimit = useCallback(() => session.current?.resetLimit() ?? Promise.reject(new Error(GATEWAY_OFFLINE)), []);
   const readLastTurn = useCallback(async (threadId: string) => await session.current?.readLastTurn(threadId) ?? null, []);
   const readImage = useCallback((threadId: string, image: ThreadImageRef) => session.current!.readImage(threadId, image), []);
   const runningCommands = useCallback(async (threadId: string) => await session.current?.runningCommands(threadId) ?? [], []);
@@ -1751,6 +1753,7 @@ export function App() {
   };
 
   return (
+    <LimitResetContext value={resetLimit}>
     <div className="shell">
       {/* 숨길 때 내리지 않는다. 묶는 기준, 고른 스레드, 스크롤이 남는다. */}
       {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area={t("app.areaSidebar")}><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} onReadSessionId={readSessionId} threadActions={threadActions} /></Slot></AreaBoundary></div>}
@@ -1995,5 +1998,6 @@ export function App() {
         }} /></Slot>}
       <McpWriteApprovals onAnswer={async (id, approve) => session.current?.answerMcpWrite(id, approve)} />
     </div>
+    </LimitResetContext>
   );
 }

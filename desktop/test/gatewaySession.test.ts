@@ -1034,7 +1034,7 @@ describe("account usage limits (#2821)", () => {
   type LimitsReply = { result?: unknown; error?: { code: number; message: string } };
   async function connectWithLimits(reply: LimitsReply | (() => LimitsReply)) {
     const { useAccountLimits } = await import("../src/renderer/session/accountLimits");
-    useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null });
+    useAccountLimits.setState({ status: "unknown", snapshot: null, allowed: null, accountId: null, resets: 0 });
     const fake = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, {
       appServer: (method) => (method === "account/rateLimits/read" ? (typeof reply === "function" ? reply() : reply) : undefined),
     });
@@ -1080,6 +1080,15 @@ describe("account usage limits (#2821)", () => {
     await waitFor(() => fake.receivedMethods.filter((method) => method === "account/rateLimits/read").length === 2);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(useAccountLimits.getState()).toMatchObject({ status: "ready", snapshot: { primary: { usedPercent: 100 } } });
+  });
+
+  it("offers the resets of the account only for a used-up window", async () => {
+    const { applyAccountLimitsRead, usableResets, useAccountLimits } = await import("../src/renderer/session/accountLimits");
+    const offered = (usedPercent: number, rateLimitResetCredits: unknown) => {
+      applyAccountLimitsRead({ rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent } }, rateLimitResetCredits });
+      return usableResets(useAccountLimits.getState());
+    };
+    expect([offered(100, { availableCount: 2 }), offered(99, { availableCount: 2 }), offered(100, null), offered(100, { availableCount: "x" })]).toEqual([2, 0, 0, 0]);
   });
 
   it("says that a used-up limit is open only when the server allows the same account", async () => {

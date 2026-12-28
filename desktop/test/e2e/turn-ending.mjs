@@ -23,17 +23,26 @@ const turns = [
   turn("first", "interrupted", [user("u1", "처음 부탁")]),
   turn("second", "failed", [user("u2", fromApp)], { message: "stream disconnected before completion", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: null, misalignment: null }),
 ];
-const sent = [];
+const sent = [], resetKeys = [];
+/** 계정에 있는 초기화권의 수이다. */
+let resets = 0;
 const windowOf = (usedPercent, seconds) => ({ usedPercent, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + seconds });
 const snapshot = (primary) => ({ limitId: "codex", limitName: null, normalModelSlug: null, primary, secondary: null, credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null });
 let limits = snapshot(windowOf(90, 18_000));
 const account = { type: "chatgpt", email: "person@example.com", planType: "plus", workspaceName: null };
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
-  appServer(method) {
+  appServer(method, params) {
     if (method.startsWith("turn/")) sent.push(method);
+    if (method === "account/rateLimitResetCredit/consume") {
+      resetKeys.push(params.idempotencyKey);
+      if (resetKeys.length === 1) return { error: { code: -32603, message: "rate limit reset consume timed out" } };
+      resets -= 1;
+      limits = snapshot(windowOf(0, 18_000));
+      return { result: { outcome: "reset" } };
+    }
     if (method === "account/read") return { result: { account, userId: null, requiresOpenaiAuth: true } };
     if (method === "account/login/start") return { result: { type: "chatgpt", loginId: "login", authUrl: "https://auth.openai.com/oauth/authorize?state=1" } };
-    if (method === "account/rateLimits/read") return { result: { rateLimits: limits, ordinaryUsageAllowed: limits.primary.usedPercent < 100, accountId: "account" } };
+    if (method === "account/rateLimits/read") return { result: { rateLimits: limits, ordinaryUsageAllowed: limits.primary.usedPercent < 100, accountId: "account", rateLimitResetCredits: { availableCount: resets, credits: null } } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, turns: [] } } };
     if (method === "thread/turns/list") return { result: { data: [...turns].reverse(), nextCursor: null, backwardsCursor: null } };
   },
@@ -98,6 +107,32 @@ try {
   await page.getByText("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByTestId("account-limits").getByText("5시간 0%", { exact: false }).waitFor();
   console.log("PASS a turn that used up the limit names the time, and the reset is shown");
+
+  // 계정에 초기화권이 있으면 막힌 자리에서 바로 푼다. 초기화권은 돌아오지 않으므로 먼저 묻고, 답을 받지 못했으면 같은 열쇠로 다시 보낸다.
+  const reset = page.getByTestId("turn-ending").last().getByTestId("limit-reset");
+  assert.equal(await page.getByTestId("limit-reset").count(), 0, "an account without a reset sees no button");
+  notify("turn/started", { turn: turn("limited", "inProgress", []) });
+  limits = snapshot(windowOf(100, 18_000));
+  resets = 2;
+  notify("turn/completed", { turn: turn("limited", "failed", [], { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded", additionalDetails: null, misalignment: null }) });
+  await reset.filter({ hasText: "한도 지금 초기화 · 초기화권 2개" }).waitFor();
+  assert.equal(await page.getByTestId("account-limits").getByTestId("limit-reset").count(), 1, "the limit in the sidebar offers it too");
+  if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "limit-reset.png") });
+  const answer = async (name) => {
+    await reset.click();
+    await page.getByTestId("confirm").getByText("초기화권 2개 가운데 하나를 씁니다.", { exact: false }).waitFor();
+    await page.getByTestId("confirm").getByRole("button", { name, exact: true }).click();
+  };
+  await answer("취소");
+  await answer("지금 초기화");
+  await page.getByText("한도를 초기화했는지 확인하지 못했습니다.", { exact: false }).waitFor();
+  await answer("지금 초기화");
+  await page.getByTestId("account-limits").getByText("5시간 0%", { exact: false }).waitFor();
+  await page.getByText("Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.", { exact: true }).last().waitFor();
+  assert.equal(resetKeys.length, 2, "a cancelled question sends nothing");
+  assert.equal(resetKeys[0], resetKeys[1], "a repeated try does not use a second reset");
+  assert.equal(await page.getByTestId("limit-reset").count(), 0);
+  console.log("PASS a used-up limit is reset at once with a reset of the account");
 
   // 로그인이 풀린 턴은 네트워크를 말하지 않고, 그 자리에서 로그인하게 한다.
   await app.evaluate(({ shell }) => { globalThis.opened = []; shell.openExternal = async (url) => { globalThis.opened.push(url); }; });
