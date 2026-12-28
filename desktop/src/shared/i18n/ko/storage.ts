@@ -173,7 +173,7 @@ export const storage = {
   "storage.errorVolumeChanged": "분석하는 동안 디스크가 바뀌었습니다. 다시 분석하세요.",
   "storage.errorVolumeUnknown": "이 위치가 어느 디스크에 있는지 확인하지 못했습니다.",
   "storage.errorVolumeMissing": "디스크를 찾지 못했습니다. 연결되어 있는지 확인하세요.",
-  "storage.errorLowSpace": "Akra 의 분석 파일을 두는 디스크에 1 GB 도 남지 않아서 멈췄고, 만들던 파일은 지웠습니다. 공간을 비운 뒤 다시 분석하세요.",
+  "storage.errorLowSpace": "Akra 의 분석 파일을 두는 디스크에 1 GB 도 남지 않아서 멈췄습니다. 만들던 파일은 Akra 가 지웁니다. 공간을 비운 뒤 다시 분석하세요.",
   "storage.errorSystem": "이 운영체제에서는 저장 공간을 분석할 수 없습니다.",
   "storage.errorLive": "진행 중인 분석을 읽지 못했습니다.",
   "storage.errorPriority": "먼저 볼 폴더로 넣지 못했습니다. 분석이 끝났을 수 있습니다.",

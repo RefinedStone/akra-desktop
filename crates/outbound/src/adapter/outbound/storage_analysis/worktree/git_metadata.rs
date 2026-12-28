@@ -77,13 +77,12 @@ fn lexical(path: &Path) -> PathBuf {
 pub(super) fn prepare(db: &StorageIndex) -> Result<()> {
     let tx = db.conn.unchecked_transaction()?;
     tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS git_observed_paths(path_key TEXT PRIMARY KEY,node INTEGER NOT NULL);
-         CREATE INDEX IF NOT EXISTS git_observed_node ON git_observed_paths(node);
+        "CREATE TABLE IF NOT EXISTS git_observed_paths(path_key TEXT PRIMARY KEY,node INTEGER NOT NULL) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS git_worktree_cache(common_key TEXT PRIMARY KEY,records BLOB);",
     )?;
     {
         let mut rows =
-            tx.prepare("SELECT id,path FROM nodes WHERE kind IN ('file','directory') ORDER BY id")?;
+            tx.prepare("SELECT id,path FROM nodes WHERE kind='directory' ORDER BY id")?;
         let mut insert = tx.prepare("INSERT INTO git_observed_paths VALUES(?1,?2) ON CONFLICT(path_key) DO UPDATE SET node=-1")?;
         for row in rows.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
@@ -117,23 +116,58 @@ pub(super) fn runtime_node(db: &StorageIndex, candidate: &Path) -> Result<Option
     );
     Ok(Some(id))
 }
+/// Only folders are in `git_observed_paths`. A file is found by its name in its folder.
+fn observed_node(db: &StorageIndex, path: &Path) -> Result<Option<i64>> {
+    let folder = |path: &Path| {
+        db.conn
+            .query_row(
+                "SELECT node FROM git_observed_paths WHERE path_key=?1",
+                [key(path)],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+    };
+    if let Some(node) = folder(path)? {
+        return Ok(Some(node));
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(None);
+    };
+    let Some(parent) = folder(parent)? else {
+        return Ok(None);
+    };
+    let name = key(Path::new(name));
+    let mut files = db
+        .conn
+        .prepare("SELECT id,name FROM nodes WHERE parent=?1 AND kind='file'")?;
+    let mut found = None;
+    for row in files.query_map([parent], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (id, each) = row?;
+        if key(Path::new(&each)) == name && found.replace(id).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(found)
+}
 fn observed(
     db: &StorageIndex,
     path: &Path,
     root: &Path,
 ) -> Result<(PathBuf, native::NativeMetadata)> {
-    let record: Option<(String, bool, i64, String)> = db
+    let node = observed_node(db, path)?.context("storage_git_metadata_unobserved")?;
+    let record: Option<(bool, i64, String)> = db
         .conn
         .query_row(
-            "SELECT n.path,n.unknown,n.pending,n.object_key FROM git_observed_paths p
-         JOIN nodes n ON n.id=p.node WHERE p.path_key=?1",
-            [key(path)],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            "SELECT unknown,pending,object_key FROM nodes WHERE id=?1",
+            [node],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let (path, unknown, pending, identity) = record.context("storage_git_metadata_unobserved")?;
+    let (unknown, pending, identity) = record.context("storage_git_metadata_unobserved")?;
     ensure!(!unknown && pending == 0, "storage_git_metadata_unverified");
-    let path = PathBuf::from(path);
+    let path = db.path(&format!("n{node}"))?;
     let metadata = native::metadata(&path, root, None)?;
     ensure!(
         metadata.issue.is_none() && metadata.identity.as_deref() == Some(identity.as_str()),

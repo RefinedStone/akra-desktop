@@ -91,11 +91,11 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
             .any(|n| n.kind == StorageNodeKind::SharedFiles)
     );
     // Only a file with a second path needs a place in the table of shared files.
-    let keys: i64 = Connection::open(fixture.index.join("fixture/index.sqlite3"))
+    let shared: i64 = Connection::open(fixture.index.join("fixture/index.sqlite3"))
         .unwrap()
-        .query_row("SELECT count(key) FROM objects", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM objects", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(keys, 1);
+    assert_eq!(shared, 1);
     let mut all = query("fixture", "n1");
     all.recursive = true;
     let files = adapter.list_files(&all).unwrap().items;
@@ -119,15 +119,62 @@ fn storage_analysis_real_metadata_hardlinks_and_no_reenumeration() {
 }
 
 #[test]
+fn storage_analysis_counts_a_file_that_moves_during_the_scan_once() {
+    let f = Fixture::new();
+    let mut db = synthetic(&f, "moved");
+    let seen = |parent, name: &str, bytes, identity: &str| {
+        db.record(Observation {
+            parent,
+            name: name.into(),
+            path: name.into(),
+            directory: false,
+            logical: bytes,
+            allocated: Some(bytes),
+            identity: Some(identity.into()),
+            one_path: true,
+            issue: None,
+        })
+        .unwrap();
+    };
+    let (from, to) = (directory(&db, 1, "from"), directory(&db, 1, "to"));
+    seen(from, "stays", 100, "stays");
+    seen(from, "old-name", 4096, "moves");
+    seen(to, "new-name", 4096, "moves");
+    seen(from, "small", 10, "grows");
+    seen(to, "large", 20, "grows");
+    finish(&mut db);
+    assert_eq!(db.known_total.get(), 4196);
+    let root = db.get_node("n1", None).unwrap();
+    assert_eq!(root.known_bytes(), 4196);
+    assert!(root.issues.iter().any(|i| i.code == "metadata_changed"));
+    let known = |id| db.get_node(&format!("n{id}"), None).unwrap().known_bytes();
+    assert_eq!((known(from), known(to)), (100, 0));
+}
+
+#[test]
 fn storage_analysis_stops_before_the_disk_is_full() {
+    static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let fixture = Fixture::new();
-    fs::write(fixture.source.join("a.bin"), vec![1_u8; 8192]).unwrap();
+    for name in 0..400 {
+        fs::write(fixture.source.join(format!("{name}.bin")), "").unwrap();
+    }
     let mut adapter = fixture.adapter();
-    adapter.min_free_bytes = u64::MAX;
+    // Another program takes the space after the first file.
+    adapter.free_bytes = |_| match READS.fetch_add(1, Ordering::Relaxed) {
+        0 => Some(u64::MAX),
+        _ => Some(MIN_FREE_BYTES),
+    };
     let error = adapter
         .scan(&request("full"), &AtomicBool::new(false), &|_| {})
         .unwrap_err();
     assert_eq!(error.to_string(), "storage_low_space");
+    let written: i64 = Connection::open(fixture.index.join("full/index.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM nodes WHERE kind='file'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(written < 400, "{written}");
     // The host removes the index of a failed scan.
     adapter.cleanup("full").unwrap();
     assert!(!fixture.index.join("full").exists());

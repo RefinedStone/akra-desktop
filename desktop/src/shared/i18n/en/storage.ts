@@ -176,7 +176,7 @@ export const storage = {
   "storage.errorVolumeChanged": "The disk changed during the analysis. Analyze again.",
   "storage.errorVolumeUnknown": "It is not known which disk this location is on.",
   "storage.errorVolumeMissing": "The disk was not found. Check that it is connected.",
-  "storage.errorLowSpace": "Less than 1 GB is left on the disk that holds the analysis file of Akra. The analysis stopped and its file was removed. Free some space, then analyze again.",
+  "storage.errorLowSpace": "Less than 1 GB is left on the disk that holds the analysis file of Akra. The analysis stopped, and Akra removes its file. Free some space, then analyze again.",
   "storage.errorSystem": "Storage cannot be analyzed on this operating system.",
   "storage.errorLive": "Could not read the running analysis.",
   "storage.errorPriority": "Could not put the folder first. The analysis may have ended.",

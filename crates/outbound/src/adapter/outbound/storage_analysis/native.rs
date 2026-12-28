@@ -329,8 +329,9 @@ pub(super) fn metadata(
             (
                 format!("{:016x}", info.VolumeSerialNumber),
                 Some(format!(
-                    "{:016x}-{:02x?}",
-                    info.VolumeSerialNumber, info.FileId.Identifier
+                    "{:x}-{:x}",
+                    info.VolumeSerialNumber,
+                    u128::from_le_bytes(info.FileId.Identifier)
                 )),
             )
         } else {
