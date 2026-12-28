@@ -1,3 +1,4 @@
+import { t } from "../../shared/i18n";
 import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { asksPermission } from "../conversation/approvals";
 import { withoutSetup } from "../conversation/commandText";
@@ -5,10 +6,10 @@ import { allThreads, threadMark, type ListedThread, type ThreadMark, type Thread
 import type { WorkspaceFolder } from "../session/desktopStore";
 
 export const ATTENTION_GROUPS = [
-  { id: "mine", title: "내 차례" },
-  { id: "read", title: "읽을 것" },
-  { id: "working", title: "작업 중" },
-  { id: "rest", title: "나머지" },
+  { id: "mine", title: t("sidebar.groupMine") },
+  { id: "read", title: t("sidebar.groupRead") },
+  { id: "working", title: t("sidebar.groupWorking") },
+  { id: "rest", title: t("sidebar.groupRest") },
 ] as const;
 
 type Group = (typeof ATTENTION_GROUPS)[number]["id"];
@@ -16,15 +17,15 @@ type Group = (typeof ATTENTION_GROUPS)[number]["id"];
 export type AttentionThread = { thread: ListedThread; mark: ThreadMark; group: Group; reason: string };
 
 const FALLBACK: Record<ThreadMark, { group: Group; reason: string }> = {
-  approval: { group: "mine", reason: "승인 대기" },
-  question: { group: "mine", reason: "답변 대기" },
-  failed: { group: "mine", reason: "턴 실패" },
-  unread: { group: "read", reason: "읽지 않음" },
-  running: { group: "working", reason: "작업 진행 중" },
+  approval: { group: "mine", reason: t("sidebar.awaitingApproval") },
+  question: { group: "mine", reason: t("sidebar.awaitingAnswer") },
+  failed: { group: "mine", reason: t("sidebar.turnFailed") },
+  unread: { group: "read", reason: t("sidebar.unread") },
+  running: { group: "working", reason: t("sidebar.working") },
   idle: { group: "rest", reason: "" },
 };
 
-const IN_TERMINAL: Partial<Record<ThreadMark, string>> = { approval: "터미널에서 승인 대기", question: "터미널에서 답변 대기", running: "터미널에서 작업 중" };
+const IN_TERMINAL: Partial<Record<ThreadMark, string>> = { approval: t("sidebar.terminalApproval"), question: t("sidebar.terminalAnswer"), running: t("sidebar.terminalRunning") };
 
 /** 이어서 할 순서이다: 내 차례, 읽을 것, 작업 중, 나머지. 묶음 안에서는 최근 것이 앞이다. */
 export function resumeOrder<Row extends AttentionThread>(rows: readonly Row[]): Row[] {
@@ -55,13 +56,13 @@ export function attentionThreads(
       const asked = approval.questions?.[0]?.question ?? approval.elicitation?.message;
       const detail = asked ?? (approval.command ? withoutSetup(approval.command) : approval.tool?.name ?? approval.reason);
       if (detail) {
-        const label = asksPermission(approval) ? "승인 필요" : "답변 필요";
+        const label = asksPermission(approval) ? t("sidebar.approvalNeeded") : t("sidebar.answerNeeded");
         return { thread, mark, group: "mine", reason: label + " · " + detail };
       }
     }
     if (reason) return { thread, mark, group: "mine", reason };
     if (marks.terminals?.[thread.id] === mark) return { thread, mark, ...fallback, reason: IN_TERMINAL[mark]! };
-    if (mark === "running" && marks.elsewhereThreadIds?.includes(thread.id)) return { thread, mark, ...fallback, reason: "다른 앱에서 작업 중" };
+    if (mark === "running" && marks.elsewhereThreadIds?.includes(thread.id)) return { thread, mark, ...fallback, reason: t("sidebar.workingElsewhere") };
     const recap = mark === "idle" || mark === "unread" ? thread.recap : undefined;
     return { thread, mark, ...fallback, ...(recap ? { reason: recap } : {}) };
   });

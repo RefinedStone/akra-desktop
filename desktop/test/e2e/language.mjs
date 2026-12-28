@@ -26,12 +26,13 @@ async function shown(language) {
     args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   try {
     const page = await app.firstWindow();
-    await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+    await page.getByTestId("connection-phase").filter({ hasText: language ? "Connected" : "연결됨" }).waitFor({ timeout: 30_000 });
     await page.evaluate((views) => localStorage.setItem("akra.savedViews", JSON.stringify(views)), saved);
     await clickTool(page, "saved-views-toggle");
     await page.getByTestId("saved-view").waitFor({ timeout: 10_000 });
     return {
       lang: await page.evaluate(() => document.documentElement.lang),
+      newThread: await page.getByTestId("new-folder-thread").innerText(),
       panel: await page.getByTestId("saved-views-panel").innerText(),
       // 본 창이 아니라고 보면 main 이 이 요청을 거절한다.
       toolHosts: await page.evaluate(() => window.akra.tunnel.toolHosts().then(() => "answered", (error) => error.message)),
@@ -45,8 +46,10 @@ async function shown(language) {
 try {
   const [korean, english] = await Promise.all([shown(undefined), shown("en")]);
   assert.equal(korean.lang, "ko");
+  assert.match(korean.newThread, /^새 스레드/);
   assert.match(korean.panel, /^저장한 보기\n[\s\S]*2026\. 12\. 28\.[\s\S]* 저장 · 원격 호스트 cloud · 로컬 파일을 열 수 없습니다\. 삭제$/);
   assert.equal(english.lang, "en");
+  assert.match(english.newThread, /^New thread/);
   assert.match(english.panel, /^Saved views\n[\s\S]*Saved 12\/28\/2026, [\s\S]* · Remote host cloud · Local files cannot be opened\. Delete$/);
   assert.doesNotMatch(english.panel, /[가-힣]/);
   assert.deepEqual([korean.toolHosts, english.toolHosts], ["answered", "answered"], "the language in the address does not change which window may ask");
