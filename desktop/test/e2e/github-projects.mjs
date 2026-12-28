@@ -102,6 +102,11 @@ try {
   await pulls.nth(1).getByTestId("github-hand-off").click();
   check("a review request fills the composer in the folder of its repository", await waitForDraft("https://github.com/sample/widgets/pull/31 을 리뷰해 주세요. 변경은 `gh pr diff 31 --repo sample/widgets` 로 읽으세요.")
     && (await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
+  await pulls.nth(0).getByTestId("github-hand-off").click();
+  check("a review request without a folder here leaves the folder to choose", await waitForDraft("https://github.com/sample/lib/pull/31 을 리뷰해 주세요.")
+    && !(await page.locator(".home-pickers").innerText()).includes("/work/example-app"));
+  const asked = await composer.inputValue();
+  check("the request forbids changes and holds no text of the PR", asked.split("코드를 고치거나 GitHub 에 글을 남기지 마세요.").length === 3 && !asked.includes("Asked PR"), asked);
   check("a review request is not sent", !gateway.receivedMethods.includes("turn/start"));
   // 읽는 데 몇 초가 걸린다. 그동안, 다시 열 때, 읽지 못했을 때 앞의 목록을 둔다.
   await app.evaluate(() => { globalThis.reviewRequests = []; globalThis.summaryHeld = new Promise((_done, fail) => { globalThis.failSummary = () => fail(new Error("fixture gh failed")); }); });
