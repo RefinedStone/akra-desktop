@@ -19,6 +19,7 @@ import { isDockOpen, openPanel, setDraft, setFormDraft, toast, useFormDraft, use
 import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import { GoalHost, GoalPullControl } from "./GoalHost";
+import { useAction } from "./useAction";
 import "./GoalPanel.css";
 
 type Props = { newGoal(draft: string, again?: { device: string }): void; session?: DesktopSession; backendId: string; openThread(id: string): void };
@@ -713,6 +714,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
   const goal = local.find(item => item.id === selected) ?? goalOf(goals, threadId);
   const [readiness, setReadiness] = useState<GoalReadiness>();
   const check = useRef(0);
+  const sending = useAction(), recheck = useAction();
   const readReadiness = useCallback(async () => {
     const seq = ++check.current;
     const state = await session.goalReadiness(threadId).catch(() => "accountUnverified" as const);
@@ -749,7 +751,13 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
     setCreating(false);
     panel.current?.focus();
   }, [threadId, target, goals]);
+  // 계정 확인은 몇 초가 걸릴 수 있다. 그동안 잠그지 않으면 두 번째로 누른 것이 성공한 요청 뒤에 오류를 남긴다.
   const send: Send = async input => {
+    let accepted = false;
+    await sending.run(async () => { accepted = await dispatch(input); });
+    return accepted;
+  };
+  const dispatch: Send = async input => {
     if (useGoalFeed.getState().busy || offline) return false;
     setError("");
     try {
@@ -774,7 +782,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
   const account = readiness && !ready && !offline && <div className="goal-account" data-testid="goal-auth-readiness">
     <span role="status">{goalReadinessLabels[readiness]}</span>
     <button type="button" onClick={() => void openLogin()}>{t("work.openLogin")}</button>
-    <button type="button" onClick={() => void readReadiness()}>{t("work.checkSignInAgain")}</button>
+    <button type="button" disabled={recheck.busy} onClick={() => void recheck.run(async () => { await readReadiness(); })}>{recheck.busy ? t("common.checking") : t("work.checkSignInAgain")}</button>
   </div>;
   const problems = (offline || error) && <>
     {offline && <p role="alert">{[t("work.updateFailed", { reason: offline }), checkedAt > 0 && t("work.lastCheck", { time: new Date(checkedAt).toLocaleString(locale()) })].filter(Boolean).join(" · ")}</p>}
@@ -789,7 +797,7 @@ function GoalView({ session, backendId, openThread, newGoal, threadId, empty }: 
       }}>{t("work.backToChat")}</button>
       <span>{t("work.sendDraftYourself")}</span>
     </div>}
-    <fieldset disabled={busy || !!offline || !goals}>
+    <fieldset disabled={busy || sending.busy || !!offline || !goals}>
       {goal ? <GoalDetails key={goal.id} goal={goal} session={session} send={send} threadId={threadId} openThread={openThread} now={checkedAt} executionReady={ready}
         head={local.length === 1 ? <h3>{goal.goal}</h3>
           : <select aria-label={t("work.chooseGoal")} value={goal.id} onChange={event => { select(event.target.value); setCreating(false); }}>

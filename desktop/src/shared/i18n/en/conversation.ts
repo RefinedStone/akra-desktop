@@ -641,7 +641,7 @@ export const conversation = {
   "conversation.showSpaces": "Show spaces",
   "conversation.oldNotChoosable": "You cannot choose lines on the old side: {reason}.",
   "conversation.newNotChoosable": "You cannot choose lines on the new side: {reason}.",
-  "conversation.compactNotStarted": "Could not start the compaction.",
+  "conversation.compactConnecting": "Connecting…",
   "conversation.compactHint": "The engine makes the earlier conversation shorter. This can use your model quota.",
   "conversation.contextCompact": "Context {percent}% used, compact",
   "conversation.context": "Context",

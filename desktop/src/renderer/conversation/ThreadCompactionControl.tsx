@@ -5,6 +5,7 @@ import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
 import { useDesktopStore } from "../session/desktopStore";
 import type { ThreadCompactionController } from "../session/threadCompaction";
+import { useAction } from "../work/useAction";
 import "./threadCompaction.css";
 
 interface CompactionProps { controller: ThreadCompactionController; threadId: string }
@@ -15,16 +16,14 @@ function CompactionMenu({ controller, threadId, close }: CompactionProps & { clo
   useDesktopStore(state => state.writerElsewhere);
   useDesktopStore(state => state.transcript);
   useSyncExternalStore(controller.subscribe, () => controller.snapshot(threadId));
-  const [failure, setFailure] = useState<string | null>(null);
+  const { busy, error: failure, run } = useAction();
   const unavailable = controller.unavailableReason(threadId);
-  const submit = () => {
-    void controller.prepare().then(() => { controller.start(threadId); close(); })
-      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : t("conversation.compactNotStarted")));
-  };
+  // 보기만 하던 큰 대화는 연결하는 데 몇 초가 걸린다.
+  const submit = () => void run(async () => { await controller.prepare(); controller.start(threadId); close(); });
   return <>
     <p>{unavailable ?? t("conversation.compactHint")}</p>
     {failure && <p className="error" role="alert">{failure}</p>}
-    <div className="pop-actions"><button type="button" className="button" data-testid="compact-start" disabled={unavailable !== null} onClick={submit}>{t("conversation.compact")}</button></div>
+    <div className="pop-actions"><button type="button" className="button" data-testid="compact-start" disabled={busy || unavailable !== null} onClick={submit}>{busy ? t("conversation.compactConnecting") : t("conversation.compact")}</button></div>
   </>;
 }
 

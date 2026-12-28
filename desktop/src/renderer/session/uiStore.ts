@@ -313,7 +313,8 @@ export function dismissToast(id: number): void {
   set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
 }
 
-export function toast(text: string, run?: () => void, label = t("common.undo")): void {
+/** 돌려준 번호로 `dismissToast` 를 부르면 시간이 되기 전에 닫힌다. */
+export function toast(text: string, run?: () => void, label = t("common.undo")): number {
   toastCounter += 1;
   const id = toastCounter;
   set((state) => ({ toasts: [...state.toasts, { id, text, action: run && { label, run } }].slice(-TOASTS_SHOWN) }));
@@ -326,6 +327,7 @@ export function toast(text: string, run?: () => void, label = t("common.undo")):
     window.clearInterval(timer);
     dismissToast(id);
   }, TOAST_TICK_MS);
+  return id;
 }
 
 function reviewAfterNavigation(state: UiState): Partial<UiState> {

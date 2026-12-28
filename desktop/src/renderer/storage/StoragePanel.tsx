@@ -178,8 +178,8 @@ export default function StoragePanel({ call, epoch, scopeKey, threadId, enabled 
   </div>;
 
   return <section className="storage-panel" data-testid="storage-panel" aria-label={t("storage.analyzer")}>
-    {/* 화면 읽기 프로그램은 먼저 있던 요소의 바뀐 글만 읽으므로, 분석의 상태를 알리는 요소는 늘 둔다. */}
-    <p className="visually-hidden" role="status">{job && [jobLabels[job.state], active && soFar].filter(Boolean).join(" · ")}</p>
+    {/* 화면 읽기 프로그램은 먼저 있던 요소의 바뀐 글만 읽으므로, 분석의 상태를 알리는 요소는 늘 둔다. 파일 수는 계속 바뀌므로 넣지 않는다. */}
+    <p className="visually-hidden" role="status">{job && jobLabels[job.state]}</p>
     {(volumes?.length ?? 0) > 0 && <header className="storage-disk">
       <div className="storage-line">
         {volumes!.length === 1 && !missing ? <strong className="storage-ellipsis" title={volume?.root_path}>{volume?.label}</strong>

@@ -638,7 +638,7 @@ export const conversation = {
   "conversation.showSpaces": "공백 표시",
   "conversation.oldNotChoosable": "변경 전의 줄은 고를 수 없습니다: {reason}.",
   "conversation.newNotChoosable": "변경 후의 줄은 고를 수 없습니다: {reason}.",
-  "conversation.compactNotStarted": "압축을 시작하지 못했습니다.",
+  "conversation.compactConnecting": "대화 연결 중…",
   "conversation.compactHint": "엔진이 앞 대화를 줄입니다. 모델 사용량이 발생할 수 있습니다.",
   "conversation.contextCompact": "문맥 {percent}% 사용, 압축",
   "conversation.context": "문맥",
