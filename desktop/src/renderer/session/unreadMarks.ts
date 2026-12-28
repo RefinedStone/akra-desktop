@@ -13,6 +13,12 @@ function parse(text: string | null): { unread: string[]; receipts: string[] } {
   } catch { return { unread: [], receipts: [] }; }
 }
 
+/** 읽지 않은 대화마다, 사람이 붙인 것이 아니면 true 이다. */
+function marks(unread: readonly string[], receipts: readonly string[]): Map<string, boolean> {
+  const own = new Set(receipts);
+  return new Map(unread.map((id) => [id, own.has(id)]));
+}
+
 /** 지난번의 표시를 되돌리고, 바뀔 때마다 적고, 다른 창이 바꾼 것을 받는다. 접속하기 전에 부른다. 끄는 함수를 돌려준다. */
 export function keepUnread(store: DesktopStore, name: "codex" | "claude"): () => void {
   const key = `akra.desktop.unread.${name}`;
@@ -24,12 +30,14 @@ export function keepUnread(store: DesktopStore, name: "codex" | "claude"): () =>
   let receiving = false;
   const stop = store.subscribe(({ unreadThreadIds, receiptUnreadIds }, before) => {
     if (receiving || (unreadThreadIds === before.unreadThreadIds && receiptUnreadIds === before.receiptUnreadIds)) return;
+    const was = marks(before.unreadThreadIds, before.receiptUnreadIds), now = marks(unreadThreadIds, receiptUnreadIds);
+    const changed = (id: string) => was.get(id) !== now.get(id);
     try {
       const saved = parse(localStorage.getItem(key));
-      const mine = new Set([...before.unreadThreadIds, ...unreadThreadIds]);
-      const unread = [...saved.unread.filter((id) => !mine.has(id)), ...unreadThreadIds].slice(-LIMIT);
-      // 읽은 대화도 receiptUnreadIds 에 남아 있다. 남길 표시의 것만 적어야 구별이 잘리지 않는다.
-      const receipts = unread.filter((id) => (mine.has(id) ? receiptUnreadIds : saved.receipts).includes(id));
+      const kept = marks(saved.unread, saved.receipts);
+      // 바뀌지 않은 표시는 저장소의 것을 따른다. 다른 창이 지운 것을 아직 듣지 못했을 수 있다.
+      const unread = [...saved.unread.filter((id) => !changed(id)), ...unreadThreadIds.filter(changed)].slice(-LIMIT);
+      const receipts = unread.filter((id) => (changed(id) ? now : kept).get(id));
       localStorage.setItem(key, JSON.stringify({ unread, receipts }));
     } catch { /* 저장하지 못하면 이번에만 보인다. */ }
   });

@@ -47,10 +47,10 @@ it("takes the marks of another window and never writes over them", () => {
   expect(store.getState().unreadThreadIds).toEqual(["mine", "theirs"]);
   otherWrites(["theirs"]);
   expect(store.getState().unreadThreadIds).toEqual(["theirs"]);
-  // 다른 창이 적은 것을 아직 듣지 못했다.
-  saved.set(KEY, JSON.stringify({ unread: ["theirs", "unheard"], receipts: ["unheard"] }));
+  // 다른 창이 붙이고 지운 것을 아직 듣지 못했다.
+  saved.set(KEY, JSON.stringify({ unread: ["unheard"], receipts: ["unheard"] }));
   store.getState().markThreadUnread("again");
-  expect(JSON.parse(saved.get(KEY)!)).toEqual({ unread: ["unheard", "theirs", "again"], receipts: ["unheard"] });
+  expect(JSON.parse(saved.get(KEY)!)).toEqual({ unread: ["unheard", "again"], receipts: ["unheard"] });
   stop();
 });
 
@@ -99,9 +99,9 @@ it("keeps who made the oldest mark when more than 500 threads had one", () => {
   useDesktopStore.getState().syncUnread(all, []);
   useDesktopStore.getState().setOpenThread("t500");
   stop = restart(stop);
-  expect(useDesktopStore.getState().unreadThreadIds).toHaveLength(500);
-  useDesktopStore.getState().syncUnread([], ["t0"]);
-  expect(useDesktopStore.getState().unreadThreadIds).not.toContain("t0");
+  expect(useDesktopStore.getState().unreadThreadIds).toHaveLength(499);
+  useDesktopStore.getState().syncUnread([], ["t1"]);
+  expect(useDesktopStore.getState().unreadThreadIds).not.toContain("t1");
   stop();
 });
 
