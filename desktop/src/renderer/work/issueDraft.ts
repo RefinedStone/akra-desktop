@@ -1,6 +1,6 @@
 // 이슈 초안의 자료이다 (#2426). Gateway 의 이슈 초안 메서드가 정책과 템플릿을 읽고, 글을 가리고, 검사하고, 게시 의도를
 // 기록한 뒤 게시한다. 여기서는 답의 모양과, 화면이 쓰는 작은 규칙만 둔다. 로컬 글을 저장하거나 기록하지 않는다.
-import { kernelTextOf, t } from "../../shared/i18n";
+import { kernelReasonOf, kernelTextOf, t } from "../../shared/i18n";
 
 export const ISSUE_METHOD = {
   open: "akra/issue/open",
@@ -125,9 +125,8 @@ export function expectedGateText({ gate, action, off, summary, actionSummary }: 
 export const readinessModesText = ({ effectiveMode, assumedMode }: ReadinessAssessment): string =>
   t("work.readinessModes", { effective: kernelTextOf(`policyMode.${effectiveMode}`, effectiveMode), assumed: kernelTextOf(`policyMode.${assumedMode}`, assumedMode) });
 
-/** 글이 따로 없는 code 는 게시한 뒤에 확인하는 조건이다. */
 export const readinessReasonText = ({ code, summary }: ReadinessAssessment["reasons"][number]): string =>
-  kernelTextOf(`readinessReason.${code}` as "readinessReason.other", kernelTextOf("readinessReason.other", summary));
+  kernelReasonOf(`readinessReason.${code}` as "readinessReason.other", "readinessReason.other", summary);
 
 export type IssueReadinessDisplay = IssueDraftReadiness | { status: "pending" } | { status: "unavailable" };
 

@@ -1,4 +1,4 @@
-import { kernelTextOf, language, t } from "../../shared/i18n";
+import { kernelReasonOf, kernelTextOf, language, t } from "../../shared/i18n";
 import type { IssueActionState, IssueAutomationPolicyProblemState, IssueAutomationPolicySettingState, IssueAutonomyChoiceState, IssueDecisionResolutionReasonState, IssueExecutionDetailState, IssueListReason, IssueTimelineEntryState, IssueTriageReasonState } from "./protocol";
 
 /** 목록의 이유이다. 작업 상태나 판정 이유의 code 가 없으면 옛 Gateway 이므로 받은 글을 보인다. */
@@ -57,11 +57,10 @@ export function policySettingText({ key, label }: Pick<IssueAutomationPolicySett
   return modeText && riskText && gateText ? t("kernel.policyGateSetting", { mode: modeText, risk: riskText, gate: gateText }) : label;
 }
 
-/** 글이 따로 없는 이유는 `other` 이다. 화면은 이유의 code 도 함께 보인다. */
+/** 이 앱이 모르는 이유이면 받은 설명과 다음 행동을 함께 보인다. */
 export function policyProblemText({ scope, reason, summary, next_summary }: IssueAutomationPolicyProblemState): { summary: string; next: string } {
+  const own = kernelReasonOf(`policyProblem.${reason}` as "policyProblem.other", "policyProblem.other", summary);
+  if (own === summary) return { summary, next: next_summary };
   const next = scope !== "effective" && reason === "source_unavailable" ? `${scope}_unavailable` as const : scope;
-  return {
-    summary: kernelTextOf(`policyProblem.${reason}` as "policyProblem.other", kernelTextOf("policyProblem.other", summary)),
-    next: kernelTextOf(`policyProblemNext.${next}`, next_summary),
-  };
+  return { summary: own, next: kernelTextOf(`policyProblemNext.${next}`, next_summary) };
 }

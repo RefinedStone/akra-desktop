@@ -9,6 +9,7 @@ export function readinessAnswer({ mark, readiness = "ready", missingSections = m
       effectiveMode: "observe", assumedMode: "propose", modeSummary: "Sent modes",
       expectedGates: [
         { gate: "merge", action: "human", off: false, summary: "Sent merge", actionSummary: "Sent action" },
+        { gate: "close", action: "human", off: true, summary: "Sent close", actionSummary: "Sent action" },
         { gate: "start", action: "human", off: false, summary: "Sent start", actionSummary: "Sent action" },
       ],
       reasons: [{ code: "execution_grant_required", summary: "Sent reason" }],
@@ -81,7 +82,7 @@ export async function exerciseReadiness({ page, panel, fixture, requests, previe
   check("현재 서버 준비 결과를 별도 표시한다", await markIs("현재 서버 준비 결과") && (await assessed.innerText()).includes("준비 조건을 충족합니다."));
   const gateText = await panel.getByTestId("issue-draft-readiness-gates").innerText();
   check("예상 관문은 서버 순서를 지키고 code 의 글을 표시한다",
-    gateText.indexOf("통합") >= 0 && gateText.indexOf("통합") < gateText.indexOf("시작") && gateText.includes("사람 확인") &&
+    gateText.indexOf("통합") >= 0 && gateText.indexOf("통합") < gateText.indexOf("시작") && gateText.includes("사람 확인") && /이슈 닫기\s+닫기 꺼짐/.test(gateText) &&
     (await readiness.innerText()).includes("실행 허가가 아닙니다."));
   check("예상 위험도는 renderer에서 판정하지 않는다",
     (await panel.getByTestId("issue-draft-readiness-risk").innerText()).includes("높음"));

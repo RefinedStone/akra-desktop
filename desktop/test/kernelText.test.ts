@@ -8,6 +8,7 @@ import { actionReasonText, autonomyReasonText, issueReasonText, policyProblemTex
 import type { IssueListReason, IssueTriageReasonState } from "../src/renderer/kernel/protocol";
 import { expectedGateText, readinessReasonText } from "../src/renderer/work/issueDraft";
 import { setLanguage } from "../src/shared/i18n";
+import { kernelText as english } from "../src/shared/i18n/en/kernelText";
 import { kernelText } from "../src/shared/i18n/ko/kernelText";
 
 afterEach(() => setLanguage("ko"));
@@ -75,6 +76,9 @@ it("has a text for each policy setting and each reason that the kernel names", (
   expect(settings).toContain("budget.max_running");
   expect(codesOf("policySetting")).toEqual(settings);
   const problems = service("issue_automation_policy/inspection.rs").split("let summary = match error.reason")[1]!.split("};")[0]!;
+  // 글이 따로 없는 code 의 일반 글이다. 이 글이 다르면 화면은 새 이유로 본다.
+  expect(service("issue_automation_policy/inspection.rs")).toContain(`"${english["policyProblem.other"]}"`);
+  expect(service("issue_draft/readiness.rs")).toContain(`"${english["readinessReason.other"]}"`);
   expect(codesOf("policyProblem")).toEqual([...found(problems, /"(\w+)" =>/g), "other"].sort());
   const reasons = service("issue_draft/readiness.rs").split("fn reason_summary")[1]!;
   expect(codesOf("readinessReason")).toEqual([...found(reasons, /"(\w+)" =>/g), "other"].sort());
@@ -91,7 +95,8 @@ it("tells a policy file that cannot be read from a wrong value", () => {
   const problem = { scope: "user", field: "policy", reason: "source_unavailable", summary: "sent", next_summary: "sent next", file_scopes: ["user"] } as const;
   const text = (change: object) => policyProblemText({ ...problem, file_scopes: ["user"], ...change });
   expect(text({}).next).toBe("사용자 자동화 정책의 위치와 파일 접근 조건을 확인한 뒤 다시 불러오세요.");
-  expect(text({ reason: "out_of_range" })).toEqual({ summary: "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다.", next: "사용자 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요." });
+  expect(text({ reason: "from_a_newer_gateway" })).toEqual({ summary: "sent", next: "sent next" });
+  expect(text({ reason: "out_of_range", summary: english["policyProblem.other"] })).toEqual({ summary: "자동화 정책 값이 지원하는 형식이나 제한을 만족하지 않습니다.", next: "사용자 자동화 정책 파일의 해당 설정을 수정한 뒤 다시 불러오세요." });
 });
 
 it("says that the close gate is off, also when only an older Gateway knows it", () => {
@@ -99,5 +104,9 @@ it("says that the close gate is off, also when only an older Gateway knows it", 
   expect(expectedGateText({ ...close, off: true })).toEqual({ gate: "이슈 닫기", action: "닫기 꺼짐" });
   expect(expectedGateText({ ...close, off: false }).action).toBe("사람 확인");
   expect(expectedGateText(close).action).toBe("sent off");
-  expect(readinessReasonText({ code: "issue_closed", summary: "sent" })).toBe("게시 후 현재 이슈의 조건을 다시 확인해야 합니다.");
+  expect(readinessReasonText({ code: "issue_closed", summary: english["readinessReason.other"] })).toBe("게시 후 현재 이슈의 조건을 다시 확인해야 합니다.");
+  expect(readinessReasonText({ code: "from_a_newer_gateway", summary: "sent" })).toBe("sent");
+  setLanguage("en");
+  expect(expectedGateText({ ...close, off: true })).toEqual({ gate: "Close issue", action: "Close is off" });
+  expect(readinessReasonText({ code: "from_a_newer_gateway", summary: "sent" })).toBe("sent");
 });

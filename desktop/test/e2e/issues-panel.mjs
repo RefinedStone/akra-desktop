@@ -192,7 +192,7 @@ const policyAnswer = () => policyBlocked ? {
     scope: "project",
     field: "budget.max_running",
     reason: "out_of_range",
-    summary: "Sent problem",
+    summary: "A value of the automation policy does not have a supported format or is not in the limits.",
     next_summary: "Sent next",
     file_scopes: ["project"],
   },
