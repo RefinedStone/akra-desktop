@@ -187,6 +187,20 @@ try {
   await page.getByTestId("task-editor-save").click();
   await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
   assert.deepEqual(tasks.find((t) => t.task_id === "task-existing").fields, { ...fields, title: "Edited existing task" });
+  assert.equal(await page.locator("#task-editor-state").isDisabled(), true, "a finished task cannot be opened again");
+  // 만든 작업을 실행 대기로 넘긴다. 끝내는 상태는 저장하기 전에 다시 열 수 없다고 말한다.
+  const state = page.locator("#task-editor-state"), note = page.getByTestId("task-editor-state-note");
+  await openTask(page, "created-task-1");
+  assert.equal(await state.inputValue(), "awaiting_user");
+  await state.selectOption({ label: "실행 대기" });
+  await note.filter({ hasText: "켜져 있으면 곧 시작합니다" }).waitFor();
+  await page.getByTestId("task-editor-save").click();
+  await page.getByTestId("task-editor-notice").filter({ hasText: "저장했습니다." }).waitFor();
+  assert.equal(tasks.find((t) => t.task_id === "created-task-1").fields.status, "ready");
+  await state.selectOption({ label: "취소" });
+  await note.filter({ hasText: "다시 열 수 없습니다" }).waitFor();
+  await state.selectOption({ label: "실행 대기" });
+  assert.equal(await page.getByTestId("task-editor-save").isDisabled(), true, "the saved state again leaves nothing to save");
   // 고치던 내용은 묻지 않고 사라지지 않는다. Escape 를 거듭 눌러도 같다.
   await openTask(page, "task-existing");
   const editorDialog = page.getByTestId("task-editor");
