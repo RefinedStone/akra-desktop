@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { chosenEditor, findByAddress, findJetBrains, openWith, programFolders } from "../src/main/editors";
@@ -20,20 +20,26 @@ describe("editors", () => {
     expect(findByAddress(() => false)).toEqual([]);
   });
 
-  it.runIf(process.platform === "win32")("finds the newest JetBrains product of this computer", () => inFolder(async (root) => {
-    for (const name of ["PyCharm 2023.1.6", "PyCharm 2024.10", "PyCharm 2024.3", "WebStorm 2026.1"]) {
+  it("finds the newest JetBrains product, but the first one on PATH wins", () => inFolder(async (root) => {
+    for (const name of ["PyCharm 2023.1.6", "PyCharm 2024.10", "PyCharm 2024.3", "WebStorm 2025.1", "WebStorm 2026.1"]) {
       await mkdir(join(root, "JetBrains", name, "bin"), { recursive: true });
       await writeFile(join(root, "JetBrains", name, "bin", name.startsWith("PyCharm") ? "pycharm64.exe" : "webstorm64.exe"), "");
     }
     // 폴더는 편집기가 아니다. 상대 경로의 PATH 는 보지 않는다.
     await mkdir(join(root, "JetBrains", "Rider 2026.1", "bin", "rider64.exe"), { recursive: true });
-    const folders = await programFolders("win32", { ProgramFiles: root, PATH: "bin" });
+    const bin = (name: string) => join(root, "JetBrains", name, "bin");
+    const folders = await programFolders("win32", { ProgramFiles: root, PATH: ["bin", bin("WebStorm 2025.1"), bin("WebStorm 2026.1")].join(delimiter) });
     expect(folders).not.toContain("bin");
     expect(await findJetBrains(folders, "win32")).toEqual([
-      { id: "webstorm", name: "WebStorm", executable: join(root, "JetBrains", "WebStorm 2026.1", "bin", "webstorm64.exe") },
-      { id: "pycharm", name: "PyCharm", executable: join(root, "JetBrains", "PyCharm 2024.10", "bin", "pycharm64.exe") },
+      { id: "webstorm", name: "WebStorm", executable: join(bin("WebStorm 2025.1"), "webstorm64.exe") },
+      { id: "pycharm", name: "PyCharm", executable: join(bin("PyCharm 2024.10"), "pycharm64.exe") },
     ]);
   }));
+
+  it("looks at PATH on every system", async () => {
+    const PATH = [resolve("/tools/one"), resolve("/tools/two")].join(delimiter);
+    for (const platform of ["darwin", "linux", "win32"] as const) expect((await programFolders(platform, { PATH })).slice(0, 2)).toEqual(PATH.split(delimiter));
+  });
 
   it("uses the first editor when the chosen one is gone, and none for the file manager", () => {
     const found = [{ id: "vscode", name: "VS Code" }, { id: "zed", name: "Zed" }];
