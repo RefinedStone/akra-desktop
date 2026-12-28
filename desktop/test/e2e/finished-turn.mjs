@@ -25,15 +25,17 @@ const quiet = [{ type: "sleep", id: "nap", durationMs: 45_000 }, agent("explorer
   { type: "collabAgentToolCall", id: "join", tool: "wait", status: "completed", senderThreadId: "finished", receiverThreadIds: [], prompt: null, model: null, reasoningEffort: null, agentsStates: {} },
   { type: "contextCompaction", id: "compact" }, say("browser", '::browser-complete{title="주문 확인"}', "commentary")];
 const done = (id, items) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 61, durationMs: 60_000, items });
-const picture = (id) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result: "" });
+const picture = (id, result) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result });
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 /** 하위 작업의 마지막 턴이다. `explorer` 의 첫 읽기는 실패한다. */
 const agents = { explorer: done("e", [say("e-answer", "부르는 곳은 두 곳입니다", "final_answer")]), writer: { ...done("w", [say("w-note", "시험을 씁니다", "commentary")]), status: "inProgress" }, silent: done("s", []) };
 const agentReads = [];
-const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live"), picture("one"), run("between"), picture("two")] };
+const running = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask("live-ask", "셋째 부탁"), ...work("live"), picture("one", ""), run("between"), picture("two", PIXEL)] };
 const threads = {
   finished: [done("marked", [ask("marked-ask", "둘째 부탁"), ...work("marked"), ...quiet, say("marked-answer", "둘째 답입니다", "final_answer")]),
     done("unmarked", [ask("unmarked-ask", "첫째 부탁"), say("unmarked-say", "표시 없는 글", null), run("unmarked-run"), say("unmarked-answer", "첫째 답입니다", null)])],
   bottom: [running],
+  looking: [running],
   reading: [running],
 };
 const listing = Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
@@ -146,6 +148,19 @@ try {
   await page.waitForFunction(() => document.querySelector("[data-testid=turn-work]")?.getAttribute("aria-expanded") === "false");
   assert.equal(await page.getByTestId("item-pictures").count(), 1, "the pictures come together after the work");
   console.log("PASS a turn that ends while the person looks at the bottom folds its work");
+
+  await open("looking");
+  await page.getByText("live 단계 19 을 살핍니다").waitFor();
+  await frames(4);
+  await page.getByTestId("generated-image").evaluate((element) => element.click());
+  await page.getByTestId("picture-view").waitFor();
+  finish("looking");
+  await page.getByText("셋째 답입니다", { exact: true }).waitFor();
+  await frames(3);
+  assert.equal(await page.getByTestId("picture-view").count(), 1, "the large view stays open");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("picture-view").waitFor({ state: "detached" });
+  console.log("PASS a turn that ends while the person looks at a large picture keeps it");
 
   await open("reading");
   const line = page.getByText("live 단계 2 을 살핍니다");

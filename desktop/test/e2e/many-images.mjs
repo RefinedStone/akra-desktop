@@ -77,6 +77,10 @@ try {
   assert.deepEqual([await drawnTurn.getByTestId("turn-work").count(), await pictures.count()], [1, 23], "one line of work, then the last pictures");
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "last-images.png") });
   const earlier = page.getByRole("button", { name: "앞의 그림 276장 보기" });
+  // 확대한 대화에서도 보던 그림은 제자리에 있다.
+  const zoom = () => page.getByTestId("conversation").evaluate((element) => element.currentCSSZoom);
+  await page.evaluate(() => { for (let step = 0; step < 3; step += 1) window.akra.zoom.step("thread", "in"); });
+  while (await zoom() < 1.2) await page.waitForTimeout(50);
   await earlier.scrollIntoViewIfNeeded();
   const p276 = page.locator('[data-testid="generated-image"] img[style*="376 / 200"]'), top = async () => Math.round((await p276.boundingBox()).y);
   const before = await top();
@@ -84,6 +88,8 @@ try {
   await earlier.waitFor({ state: "detached" });
   await page.waitForTimeout(500);
   assert.ok(Math.abs(await top() - before) < 4, `the pictures stay in their place (${before} -> ${await top()})`);
+  await page.evaluate(() => window.akra.zoom.step("thread", "reset"));
+  while (await zoom() !== 1) await page.waitForTimeout(50);
   await page.getByTestId("conversation").evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
   const drawn = page.locator('[data-testid="generated-image"] img[src^="data:image/png"]');
   await drawn.last().waitFor();
