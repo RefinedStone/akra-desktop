@@ -1,8 +1,26 @@
-.kernel-line { display: flex; align-items: baseline; gap: var(--space-2); }
-.kernel-line > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.kernel-line > :not(:first-child) { flex: none; }
-.kernel-line > .badge, .kernel-line > .work-badge { font-size: var(--text-s); }
-[data-testid="kernel-panel"] h4 { margin: var(--space-2) 0 0; color: var(--text-2); font-size: var(--text-s); }
+/* Akra 패널이다 (plan 61). "확인할 것" 의 줄은 현황판의 줄(`.fleet-row`)과 같은 모양이다. */
+[data-testid="kernel-panel"] { height: 100%; }
 [data-testid="kernel-panel"] .work-section p { margin: var(--space-1) 0; }
-[data-testid="kernel-panel"] .work-section + .work-section { border-top: 1px solid var(--line); }
-[data-testid="kernel-panel"] .work-section > ul > .work-item:last-child { border-bottom: 0; }
+.akra-body { padding: var(--space-3); }
+.akra-section + .akra-section { margin-top: var(--space-4); }
+.akra-section > h3 { margin: 0 0 var(--space-2); font-size: var(--text-m); }
+.akra-section > p { margin: 0; }
+.akra-calm { margin: 0 0 var(--space-4); color: var(--text-2); }
+.akra-section + .akra-calm { margin-top: var(--space-4); }
+.akra-body .fleet-row { gap: var(--space-2) var(--space-3); }
+.akra-body .fleet-text p { margin: 0; }
+.akra-open { grid-column: 1 / -1; min-width: 0; }
+.fleet-row > .akra-open { grid-column: 2 / -1; }
+.akra-rows { margin: 0; padding: 0; list-style: none; }
+.akra-rows > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-half) var(--space-3); padding: var(--space-1-half) 0; overflow-wrap: anywhere; }
+.akra-rows > li + li { border-top: 1px solid var(--line); }
+.akra-rows > li > p { grid-column: 1 / -1; margin: 0; font-size: var(--text-s); }
+.akra-facts { color: var(--text-2); font-size: var(--text-s); }
+.akra-facts.warning { color: var(--warn); }
+.akra-facts > * + *::before { content: " · "; }
+.work-link.akra-criteria { color: inherit; font-size: inherit; font-weight: inherit; }
+.akra-note { margin: var(--space-2) 0 0; color: var(--text-2); font-size: var(--text-s); }
+.akra-note p { margin: var(--space-1) 0 0; }
+.akra-parallel { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); font-size: var(--text-s); }
+.akra-parallel > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.akra-parallel p { margin: var(--space-1) 0 0; }

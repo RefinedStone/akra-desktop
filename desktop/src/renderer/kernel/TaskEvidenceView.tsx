@@ -162,24 +162,27 @@ export function TaskCriteriaList({ taskId, snapshot, freshness, ...actions }: Ta
   );
 }
 
-/** Akra 패널의 작업 한 줄 아래에 있다. 접힌 줄이 "몇 개 가운데 몇 개" 로 답한다. */
-export function TaskEvidenceView({ taskId, snapshot, freshness, ...actions }: TaskEvidenceViewProps) {
+/** 완료 기준의 짧은 답이다. 지금 값이 아니면 그렇다고 적고 실패의 수를 말하지 않는다. 기준이 없으면 null 이다. */
+export function criteriaSummary({ snapshot, freshness }: Pick<TaskEvidenceViewProps, "snapshot" | "freshness">, taskId: string): { text: string; total: number; failed: number } | null {
+  if (snapshot == null) return null;
   const task = taskOf(snapshot, taskId);
-  const confirmed = task?.criteria.filter((entry) => criterionOutcome(entry).tone === "confirmed").length;
-  const failed = task?.criteria.filter((entry) => criterionOutcome(entry).tone === "failed").length ?? 0;
-  const summaryState = freshness === "refreshing" ? "확인 중" : freshness === "stale" ? "마지막 조회"
-    : snapshot == null ? "미제공" : snapshot.unavailable || task?.unavailable ? "확인 불가"
-      : !task ? (snapshot.truncated ? "조회 범위 밖" : "항목 없음") : null;
+  if (snapshot.unavailable || task?.unavailable) return { text: "기준 확인 불가", total: 0, failed: 0 };
+  if (!task) return snapshot.truncated ? { text: "기준 조회 범위 밖", total: 0, failed: 0 } : null;
+  const total = task.criteria.length;
+  if (total === 0) return null;
+  const tones = task.criteria.map((entry) => criterionOutcome(entry).tone);
+  const text = `기준 ${tones.filter((tone) => tone === "confirmed" || tone === "waived").length}/${total}`;
+  if (freshness !== "current") return { text: `${freshness === "refreshing" ? "확인 중" : "마지막 조회"}: ${text}`, total, failed: 0 };
+  return { text, total, failed: tones.filter((tone) => tone === "failed").length };
+}
+
+/** Akra 패널의 줄에서 펼친 완료 기준이다. */
+export function TaskEvidenceView({ taskId, freshness, ...rest }: TaskEvidenceViewProps) {
   const warning = FRESHNESS_LABEL[freshness];
   return (
-    <details className="task-evidence" data-testid="task-evidence" data-task-id={taskId} data-freshness={freshness}>
-      <summary>
-        완료 기준{!task ? "" : task.criteria.length === 0 ? " 없음" : task.unavailable ? ` ${task.criteria.length}개` : ` ${task.criteria.length}개 가운데 ${confirmed}개 확인`}
-        {failed > 0 && !task?.unavailable && <span className="task-evidence-failed"> · {failed}개 실패</span>}
-        {summaryState && <span className="muted"> · {summaryState}</span>}
-      </summary>
+    <div className="task-evidence" data-testid="task-evidence" data-task-id={taskId} data-freshness={freshness}>
       {warning && <p className="warning" data-testid="task-evidence-freshness">{warning}</p>}
-      <TaskCriteriaList taskId={taskId} snapshot={snapshot} freshness={freshness} {...actions} />
-    </details>
+      <TaskCriteriaList taskId={taskId} freshness={freshness} {...rest} />
+    </div>
   );
 }

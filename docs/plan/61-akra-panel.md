@@ -1,6 +1,6 @@
 # 61. Akra 패널에서 사람을 기다리는 것부터 보이기
 
-상태: **결정됨**. 사용자가 시안 A (확인할 것 먼저) 를 골랐다 (2026-12-28) · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `5db0f60a2` (origin/dev) ·
+상태: **완료**. 사용자가 고른 시안 A (확인할 것 먼저) 가 제품의 모양이다 (2026-12-28) · 기준일: 2026-12-28 (Asia/Seoul) · 기준 커밋: `5db0f60a2` (origin/dev) ·
 관련: [plan 44 화면 시나리오](44-plan-screen-scenarios.md), [plan 53 현황판](53-fleet-board.md), [plan 54 작업 편집](54-task-editor.md),
 [plan 60 다국어 지원](60-localization.md)
 
@@ -45,6 +45,12 @@ Akra 패널은 커널의 값을 종류별로 늘어놓는다: 일이 남은 대�
 1. 커널의 `ParallelAgent` 에 `task_id` 를 더한다. 없으면 화면은 작업과 워커를 잇지 않고 둘 다 보인다.
 2. 고른 시안을 `kernel/KernelPanel.tsx` 에 구현한다. 확인할 것을 누르면 현황판과 같은 곳을 연다 (`App.tsx` 의 `onOpenItem`). PR 은 GitHub 에서 연다. 확인할 것의 줄은 현황판의 줄과 같은 모양을 쓴다.
 3. 화면 시험 `kernel-panel`, `task-results`, `akra-references` 를 새 모양에 맞춘다. [current product](../reference/current-product.md) 를 고친다. 같은 시나리오로 다시 잰다.
+
+세 단계를 한 PR 에서 구현했다. 구현하면서 정한 것:
+
+- 승인, 막힌 PR 검증, 멈춘 작업자는 확인 항목을 읽지 못한 때에도 보인다. 다른 질의에서 같은 사실을 알기 때문이다.
+- 멈춘 작업자의 대화에 있는 턴 실패는 작업자의 줄이 말한다. 두 줄로 적지 않는다.
+- 커널의 상태 글(`parallel.status`)은 막힌 때에만 보인다. 잘 도는 때의 글은 화면의 다른 값과 같은 말이다.
 
 ## 5. 사용자 화면
 

@@ -17036,6 +17036,12 @@
         "summary": {
           "type": "string"
         },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task_title": {
           "type": "string"
         },

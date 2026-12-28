@@ -309,12 +309,16 @@ sub-agents that this turn started. It leaves every other request to the client t
   task mutations record only task ID and planning revision. Recovery is read-only; missing, expired,
   legacy or interrupted records leave the outcome unresolved and never create another task.
   Criteria storage does not execute validation or change the existing delivery gates.
-- The Akra panel lists conversations with work left (approvals first), parallel execution, and the active tasks
-  (`desktop/src/renderer/kernel/KernelPanel.tsx`). A conversation title opens that conversation; a task title opens
-  that task in the task window. Failed and blocked workers come first. A task's closed line says how many criteria are
-  confirmed and how many failed. The panel and the result tab share one criteria list
+- The Akra panel starts with what waits for a person in this repository, then the running work, then the next tasks
+  (`desktop/src/renderer/kernel/KernelPanel.tsx`, `akraLooks.ts`). "확인할 것" joins the kernel's `attention` items with
+  pending approvals, a blocked or failed PR validation, and stopped workers. Each line opens the place where the person
+  acts. If the attention read fails, the panel says so and does not say that there is nothing to check. A task proposal
+  is not in this list; the panel shows only the number of proposals. `ParallelAgent.task_id` joins a worker to its
+  task, so that a task is on one line. Without the ID, the panel shows both lines. A line shows how many criteria are
+  confirmed or waived and how many failed, and opens them in place. The panel and the result tab share one criteria list
   (`desktop/src/renderer/kernel/TaskEvidenceView.tsx`): an open criterion has its actions (check by Akra, open
-  evidence, human verdict, waive), and IDs, SHAs and exact times are in "기록 정보".
+  evidence, human verdict, waive), and IDs, SHAs and exact times are in "기록 정보". The parallel run state and its
+  button stay in a bar at the bottom. The refresh button also reads the attention items again.
 - The result tab of the task window reads stored execution, delivery and PR results. It answers each
   acceptance criterion first and names who confirmed it: Akra, a person, or only the worker's report.
   IDs and commit SHAs are in closed details (`desktop/src/renderer/kernel/TaskResultView.tsx`).

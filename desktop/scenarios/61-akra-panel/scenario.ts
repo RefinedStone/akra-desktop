@@ -4,8 +4,8 @@ import type { Scenario, ScenarioStage } from "../../src/renderer/scenario/scenar
 import { answer, REPLY, WORKSPACE } from "./core";
 import { AkraPanelA } from "./variants/A";
 
-/** `text` 는 보여야 하는 패널의 글이다. 숨긴 제품 패널에 없는 글만 적는다. */
-const stage = (name: string, text: readonly string[], testId = "akra-variant"): ScenarioStage =>
+/** `text` 는 패널에 보여야 하는 글이다. */
+const stage = (name: string, text: readonly string[], testId = "akra-look"): ScenarioStage =>
   ({ name, steps: [{ click: "thread-entry" }], expect: { testIds: [testId], text: [REPLY, ...text] } });
 
 export const scenario: Scenario = {
@@ -13,9 +13,9 @@ export const scenario: Scenario = {
   ui: { homeCwd: WORKSPACE, panel: "kernel" },
   // 확인할 것이 있을 때, 일만 돌 때, 확인할 것을 읽지 못했을 때, 병렬 실행을 끄고 일도 없을 때이다.
   stages: [
-    stage("busy", ["작업이 답을 기다립니다", "작업자가 멈춤 · 시험 2개가 실패해서 멈췄습니다."]),
-    stage("calm", [], "akra-task"), stage("unknown", ["확인할 것을 읽지 못했습니다. 새로 고침을 누르세요."], "akra-unknown"),
-    stage("off", [], "akra-task"),
+    stage("busy", ["완료 기준 3개 중 1개 실패", "작업이 답을 기다립니다", "작업자가 멈춤 · 시험 2개가 실패해서 멈췄습니다."]),
+    stage("calm", ["다음 작업 3"], "akra-calm"), stage("unknown", ["확인할 것을 읽지 못했습니다. 새로 고침을 누르세요."], "akra-unknown"),
+    stage("off", ["준비된 작업이 저절로 시작되지 않습니다"], "kernel-task"),
   ],
   answer,
   variants: [{ id: "A", label: "A · 확인할 것 먼저", slots: { "kernel-panel": AkraPanelA } }],

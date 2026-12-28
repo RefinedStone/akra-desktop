@@ -1455,11 +1455,13 @@ fn parallel_state_carries_the_supervisor_board() {
         "editing tests",
     );
     agent.thread_id = Some("thread-9".to_string());
+    let unknown = agent.clone();
+    let agent = agent.with_lease_identity("task-2", "session-1", None);
     let snapshot = ParallelModeSupervisorSnapshot::new(
         ParallelModeSupervisorState::Supervise,
         "/repo",
         ParallelModePoolBoardSnapshot::new(2, "pool", "reconciled", Vec::new()),
-        ParallelModeAgentRosterSnapshot::new(vec![agent], "no agents"),
+        ParallelModeAgentRosterSnapshot::new(vec![agent, unknown], "no agents"),
         ParallelModeSupervisorDetailSnapshot::new(None, "no session"),
         ParallelModeDistributorSnapshot::new(
             vec![ParallelModeDistributorQueueItem::new(
@@ -1497,13 +1499,24 @@ fn parallel_state_carries_the_supervisor_board() {
         json!([{
             "agent_id": "agent-1",
             "thread_id": "thread-9",
+            "task_id": "task-2",
             "task_title": "task task-2",
             "slot_id": "slot-1",
             "branch": "akra/task-2",
             "state": "running",
             "duration": "3m",
             "summary": "editing tests"
-        }])
+        }, {
+            "agent_id": "agent-1",
+            "thread_id": "thread-9",
+            "task_title": "task task-2",
+            "slot_id": "slot-1",
+            "branch": "akra/task-2",
+            "state": "running",
+            "duration": "3m",
+            "summary": "editing tests"
+        }]),
+        "an agent without a lease identity has no task id"
     );
     assert_eq!(supervisor["merge_head"], json!("head: task-2"));
     assert_eq!(
@@ -2869,6 +2882,7 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
                 agents: vec![ParallelAgent {
                     agent_id: "agent-1".to_string(),
                     thread_id: Some("thread-2".to_string()),
+                    task_id: Some("task-1".to_string()),
                     task_title: "Task".to_string(),
                     slot_id: "slot-1".to_string(),
                     branch: "akra-agent/slot-1".to_string(),

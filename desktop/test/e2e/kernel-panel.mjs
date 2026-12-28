@@ -189,15 +189,23 @@ try {
   await page.getByTestId("kernel-task").first().waitFor({ timeout: 10_000 });
   check("the planning queue renders", (await page.getByTestId("kernel-task").count()) === 2);
   check("parallel mode and agents render", (await page.getByTestId("kernel-parallel-mode").textContent())?.includes("켜짐") === true);
-  check("the parallel agent and merge queue render", (await page.getByTestId("kernel-agent").count()) === 2 && (await page.getByTestId("kernel-merge-item").count()) === 1);
+  // 멈춘 작업자는 "확인할 것" 에, 도는 작업자는 "하는 중" 에 있다 (plan 61).
+  const look = (source) => page.locator(`[data-testid="akra-look"][data-source="${source}"]`);
+  check("the running agent and the merge queue render", (await page.getByTestId("kernel-agent").count()) === 1 && (await page.getByTestId("kernel-merge-item").count()) === 1);
   check("the merge queue names its step in words", (await page.getByTestId("kernel-merge-item").textContent())?.includes("PR 대기") === true);
   check("the panel asks the kernel to read the planning queue", gateway.receivedMethods.includes("akra/kernel/command"));
 
-  await page.getByTestId("kernel-thread").waitFor({ timeout: 10_000 });
-  const threadRow = (await page.getByTestId("kernel-thread").textContent()) ?? "";
-  check("the thread that waits for an answer is a link", (await page.getByTestId("kernel-thread").getByRole("button").count()) === 1);
+  await look("thread").waitFor({ timeout: 10_000 });
+  const threadRow = (await look("thread").textContent()) ?? "";
+  check("the thread that waits for an answer comes first and opens by its title and its button",
+    (await page.getByTestId("akra-look").first().getAttribute("data-source")) === "thread" && (await look("thread").getByRole("button").count()) === 2);
+  check("the same thread is not listed again as running", (await page.getByTestId("kernel-thread").count()) === 0);
+  await page.getByTestId("akra-unknown").filter({ hasText: "확인할 것을 읽지 못했습니다" }).waitFor();
+  check("a failed attention read is not shown as nothing to check", (await page.getByTestId("akra-calm").count()) === 0);
   check("a thread_activity event shows the running thread with its approval", threadRow.includes("승인 대기: run tests"));
 
+  const taskRow = page.locator('[data-testid="kernel-task"][data-task-id="task-1"]');
+  const evidenceToggle = taskRow.getByTestId("task-criteria-toggle");
   const evidenceCard = page.locator('[data-testid="task-evidence"][data-task-id="task-1"]');
   const evidenceStatus = evidenceCard.getByTestId("task-evidence-status").first();
   const criterion = evidenceCard.getByTestId("task-evidence-criterion").first();
@@ -205,8 +213,8 @@ try {
     const summary = criterion.locator("summary").first();
     if (!(await summary.evaluate((element) => element.parentElement.open))) await summary.click();
   };
-  await evidenceCard.locator("summary").first().focus();
-  await evidenceCard.locator("summary").first().press("Enter");
+  await evidenceToggle.focus();
+  await evidenceToggle.press("Enter");
   await evidenceStatus.filter({ hasText: /^작업자 보고: 통과$/ }).waitFor();
   await openCriterion();
   check("the evidence card opens by keyboard and shows the agreed criterion",
@@ -215,12 +223,9 @@ try {
     (await evidenceCard.innerText()).includes("fixture-worker")
     && (await evidenceCard.innerText()).includes("사람이 면제"));
   check("ids and hashes stay folded until the record is opened", !(await evidenceCard.innerText()).includes("f".repeat(64)));
-  check("the folded line answers how many criteria are confirmed",
-    (await evidenceCard.locator("summary").first().innerText()).includes("완료 기준 2개 가운데 0개 확인"));
-  const emptyEvidence = page.locator('[data-testid="task-evidence"][data-task-id="task-2"]');
-  await emptyEvidence.locator("summary").first().click();
-  check("an explicitly empty criterion list is identified",
-    (await emptyEvidence.innerText()).includes("완료 기준이 없습니다."));
+  check("the task line counts confirmed and waived criteria, not worker reports", (await evidenceToggle.innerText()) === "기준 1/2");
+  check("a task without criteria has nothing to open",
+    (await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').getByTestId("task-criteria-toggle").count()) === 0);
   if (process.env.AKRA_EVIDENCE_SCREENSHOT) {
     // Hidden Windows windows use Electron capturePage, as in the other screen fixtures.
     await evidenceCard.evaluate((element) => element.scrollIntoView({ block: "start" }));
@@ -265,7 +270,7 @@ try {
   const commandsBeforeEvidence = planningRefreshes();
   gateway.sendKernelEvent(evidenceRecorded(oldReceipt, 50));
   await evidenceStatus.filter({ hasText: /^작업자 보고: 실패$/ }).waitFor();
-  check("a failed criterion is named on the folded line", (await evidenceCard.locator("summary").first().innerText()).includes("1개 실패"));
+  check("a failed criterion is named on the task line", (await evidenceToggle.innerText()).includes("1개 실패"));
   await openCriterion();
   check("recorded evidence triggers a query instead of projecting its older pass receipt",
     planningReads() > readsBeforeEvidence && (await evidenceCard.innerText()).includes("query-worker"));
@@ -354,18 +359,12 @@ try {
   check("unavailable artifacts do not present a current pass", await hostStatus.getAttribute("data-current") === "false");
   check("the panel says why the result cannot be read", (await page.getByTestId("task-host-unavailable").innerText()) === "증거 파일을 찾지 못했습니다.");
 
-  // 워커 상태판 (#2378): 두 워커의 상태와 worktree 를 한 화면에서 구분하고, 실패한 워커에서 실패 카드와 로그로 간다.
-  const workers = page.getByTestId("kernel-agent");
-  const workerTexts = await workers.allInnerTexts();
-  check(
-    "two workers show their own status and worktree, and the failed one is first",
-    (await workers.nth(0).getAttribute("data-status")) === "failed" &&
-      (await workers.nth(1).getAttribute("data-status")) === "running" &&
-      workerTexts[0]?.includes("slot-2 · akra/task-1") === true &&
-      workerTexts[0]?.includes("tests failed") === true &&
-      workerTexts[1]?.includes("slot-1 · akra/task-2") === true,
-  );
-  check("a worker without a thread has no link", (await workers.nth(1).getByRole("button").count()) === 0);
+  // 작업자 (#2378): 실패한 작업자는 확인할 것이고, 거기에서 실패 카드와 로그로 간다. 도는 작업자는 자리와 브랜치를 안다.
+  const failedWorker = look("worker"), runningWorker = page.getByTestId("kernel-agent");
+  check("the failed worker says why it stopped", (await failedWorker.innerText()).includes("작업자가 멈춤 · tests failed"));
+  check("the running worker says what it does and names its worktree", (await runningWorker.innerText()).includes("editing tests")
+    && (await runningWorker.getAttribute("title")) === "slot-1 · akra/task-2");
+  check("a worker without a thread has no link", (await runningWorker.getByRole("button").count()) === 0);
   // 작업의 제목은 그 작업의 내용과 결과를 연다.
   await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').getByRole("button").first().click();
   await page.getByTestId("task-editor").waitFor();
@@ -373,7 +372,7 @@ try {
   check("the task title opens that task in the editor", (await page.locator("#task-editor-task-title").inputValue()) === "Write the e2e");
   await page.keyboard.press("Escape");
   await page.getByTestId("task-editor").waitFor({ state: "detached" });
-  await workers.nth(0).getByRole("button").click();
+  await failedWorker.getByRole("button", { name: "대화 열기" }).click();
   const failedCard = page.locator('[data-testid="item-command"][data-status="failed"]');
   await failedCard.waitFor({ timeout: 10_000 });
   check("the failed card starts folded", (await failedCard.locator(".step-output").count()) === 0);
@@ -394,15 +393,14 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="kernel-parallel-control"]')?.disabled === true);
   if (!releaseParallelReply) throw new Error("the explicit stop command did not reach the fake kernel");
   releaseParallelReply(false, "parallel mode disabled");
-  await parallelControl.filter({ hasText: "병렬 실행 시작" }).waitFor();
+  await parallelControl.filter({ hasText: /^시작$/ }).waitFor();
   check("stop is confirmed by the kernel query", (await page.getByTestId("kernel-parallel-mode").innerText()).includes("꺼짐"));
 
   rejectNextParallel = true;
   await parallelControl.click();
   await page.getByTestId("kernel-parallel-error").filter({ hasText: "synthetic control failure" }).waitFor();
   check("failed start shows uncertainty without enabling the pool", await parallelControl.isDisabled()
-    && (await page.getByTestId("kernel-parallel-mode").innerText()).includes("확인 필요")
-    && (await page.getByTestId("kernel-parallel-mode").innerText()).includes("꺼짐"));
+    && (await page.getByTestId("kernel-parallel-mode").innerText()).includes("꺼짐 (마지막 확인)"));
   await page.getByTestId("kernel-panel").getByRole("button", { name: "새로 고침" }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="kernel-parallel-control"]')?.disabled === false);
   const startReceived = waitForParallelCommand();
@@ -411,25 +409,41 @@ try {
   await parallelControl.filter({ hasText: "시작 요청 중" }).waitFor();
   if (!releaseParallelReply) throw new Error("the explicit start command did not reach the fake kernel");
   releaseParallelReply(false, "parallel readiness blocked: public repository requires parent opt-in");
-  await parallelControl.filter({ hasText: "병렬 실행 시작" }).waitFor();
-  await page.getByTestId("kernel-parallel-status").filter({ hasText: "public repository requires parent opt-in" }).waitFor();
-  check("accepted start does not hide a readiness failure", (await page.getByTestId("kernel-parallel-mode").innerText()).includes("꺼짐")
-    && (await page.getByTestId("kernel-parallel-notice").innerText()).includes("접수"));
+  await parallelControl.filter({ hasText: /^시작$/ }).waitFor();
+  await page.getByTestId("kernel-parallel-reason").filter({ hasText: "병렬 실행이 막혔습니다." }).waitFor();
+  await page.getByText("커널이 알린 이유", { exact: true }).click();
+  await page.getByText("public repository requires parent opt-in").waitFor();
+  check("accepted start does not hide a readiness failure", (await page.getByTestId("kernel-parallel-mode").innerText()).includes("꺼짐"));
   kernel.queries.parallel = { type: "parallel", enabled: true, status: "parallel ready" };
   gateway.sendKernelEvent(kernel.queries.parallel);
-  await parallelControl.filter({ hasText: "병렬 실행 중단" }).waitFor();
+  await parallelControl.filter({ hasText: /^중단$/ }).waitFor();
   check("the applied parallel state follows kernel events", (await page.getByTestId("kernel-parallel-mode").innerText()).includes("켜짐"));
   const blocked = (notice) => ({ type: "parallel", enabled: false, supervisor: { state: "prepare", agents: [], merge_head: "", merge_queue: [], notice,
     pool: { configured: 3, idle: 0, leased: 0, running: 0, awaiting_cleanup: 0, blocked: 0, missing: 0, unavailable: 0, exhausted: false } } });
   gateway.sendKernelEvent(blocked("akra branch: blocked / cause: git remote get-url --push origin failed: error: No such remote 'origin' / next action: repair the frozen GitHub delivery target"));
   await page.getByTestId("kernel-parallel-reason").filter({ hasText: "이 저장소에는 원격이 없습니다" }).waitFor();
-  check("a blocked parallel run says the reason and keeps the start button", (await parallelControl.innerText()) === "병렬 실행 시작");
+  check("a blocked parallel run says the reason and keeps the start button", (await parallelControl.innerText()) === "시작");
   gateway.sendKernelEvent(blocked("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode"));
   await page.getByTestId("kernel-parallel-outside").waitFor();
   check("a folder without Git does not offer a parallel run", (await parallelControl.count()) === 0);
   gateway.sendKernelEvent({ ...blocked("git repo: blocked / cause: parallel mode only runs inside a git repository / next action: open a git-backed workspace before enabling parallel mode"), enabled: true });
-  await parallelControl.filter({ hasText: "병렬 실행 중단" }).waitFor();
+  await parallelControl.filter({ hasText: /^중단$/ }).waitFor();
   check("a parallel run that is on can be stopped in a folder without Git", await parallelControl.isEnabled());
+  // 작업자가 맡은 작업의 id 를 알면 그 작업은 한 줄이다. 확인 항목이 오면 작업의 줄은 "확인할 것" 으로 옮겨 간다.
+  const agent = { agent_id: "agent-1", task_id: "task-2", task_title: "Write the e2e", slot_id: "slot-1", branch: "akra/task-2", state: "running", duration: "2m", summary: "editing tests" };
+  gateway.sendKernelEvent({ type: "parallel", enabled: true, supervisor: { state: "supervise", agents: [agent], merge_head: "", merge_queue: [],
+    pool: { configured: 2, idle: 1, leased: 1, running: 1, awaiting_cleanup: 0, blocked: 0, missing: 0, unavailable: 0, exhausted: false } } });
+  await page.locator('[data-testid="kernel-agent"][data-task-id="task-2"]').waitFor();
+  check("a task that a worker does is not listed again", (await page.locator('[data-testid="kernel-task"][data-task-id="task-2"]').count()) === 0);
+  kernel.queries.attention = { type: "attention", items: [{ id: "task:task-1:1", revision: "1", cause: "criteria_not_met", subject: { kind: "task", id: "task-1" }, summary: "Show kernel events", next: [] }] };
+  await page.getByTestId("kernel-panel").getByRole("button", { name: "새로 고침" }).click();
+  await look("task").waitFor();
+  check("the refresh button reads what to check, and the task moves there with its criteria open",
+    (await taskRow.count()) === 0 && (await look("task").getByTestId("task-evidence").count()) === 1 && (await page.getByTestId("akra-unknown").count()) === 0);
+  await look("task").getByRole("button", { name: "작업 열기" }).click();
+  await page.locator('[data-testid="task-editor-row"][data-task-id="task-1"][aria-current="true"]').waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("task-editor").waitFor({ state: "detached" });
   check("parallel commands never send model requests from the renderer", !requests.some(({ method }) =>
     method === "turn/start" || method === "turn/steer"));
 

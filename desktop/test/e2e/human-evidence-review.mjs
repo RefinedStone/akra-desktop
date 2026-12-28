@@ -94,7 +94,7 @@ try {
   await page.getByTestId("thread-entry").first().click();
   await clickTool(page, "kernel-toggle");
   const evidence = page.getByTestId("kernel-panel").locator('[data-testid="task-evidence"][data-task-id="task-1"]');
-  await evidence.locator("summary").first().click();
+  await page.locator('[data-testid="kernel-panel"] [data-task-id="task-1"]').getByTestId("task-criteria-toggle").click();
   await evidence.getByTestId("task-evidence-criterion").locator("summary").first().click();
   const writes = () => gateway.receivedMethods.filter((method) => ["akra/kernel/command", "akra/kernel/command_confirmed"].includes(method));
   const writesBefore = writes();
