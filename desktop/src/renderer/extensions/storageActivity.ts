@@ -9,7 +9,7 @@ const QUIET_MS = 1000;
 
 /** 처음 읽은 상태는 이 창이 열리기 전의 일이므로 알리지 않는다. */
 export function useStorageEnded(extensions: RepositoryExtensions, onEnded: (job: ExtensionJob) => void): void {
-  const seen = useRef<{ kernel: string | null; scan: string } | null>(null);
+  const seen = useRef<{ kernel: string | null; ended: ReadonlySet<string> } | null>(null);
   const notify = useRef(onEnded);
   notify.current = onEnded;
   const { kernel, invoke, epoch } = extensions;
@@ -22,11 +22,11 @@ export function useStorageEnded(extensions: RepositoryExtensions, onEnded: (job:
     const timer = setTimeout(() => {
       invoke<{ jobs: ExtensionJob[] }>(STORAGE_EXTENSION, "jobs").then(({ jobs }) => {
         if (!active) return;
-        const newest = scanJobs(jobs)[0], scan = newest ? `${newest.id} ${newest.state}` : "";
-        const ended = newest?.state === "completed" || newest?.state === "failed";
-        const changed = !first && seen.current?.scan !== scan;
-        seen.current = { kernel, scan };
-        if (newest && ended && changed) notify.current(newest);
+        // 다른 창이 바로 새 분석을 시작했을 수 있다. 가장 새 작업만 보면 앞 분석의 끝을 놓친다.
+        const ended = scanJobs(jobs).filter(({ state }) => state === "completed" || state === "failed");
+        const known = first ? null : seen.current?.ended;
+        seen.current = { kernel, ended: new Set(ended.map(({ id }) => id)) };
+        if (known) for (const job of ended.reverse()) if (!known.has(job.id)) notify.current(job);
       }).catch(() => undefined);
     }, first ? 0 : QUIET_MS);
     return () => { active = false; clearTimeout(timer); };

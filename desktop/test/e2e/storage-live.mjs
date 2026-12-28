@@ -11,7 +11,7 @@ import * as fake from "../fake-gateway/fakeGateway.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-storage-live-e2e-"));
 const kernel = "local-user-live-storage", extension = "akra.storage-analysis";
-let lifecycle = "enabled", job = null, scans = 0, cancellations = 0, priorityCalls = 0, queueFull = true, revision = 1;
+let lifecycle = "enabled", job = null, earlier = [], scans = 0, cancellations = 0, priorityCalls = 0, queueFull = true, revision = 1;
 let delayedChildren = null, childEntered = null;
 const actions = [];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -25,7 +25,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     assert.equal(params.extension, extension);
     const input = params.input ?? {}; actions.push(params.action);
     if (params.action === "volumes") return { result: { volumes: [{ id: "other-volume", label: "다른 드라이브", root_path: "D:\\", kind: "ssd", supported: true }, { id: "stable-volume", label: "진행 테스트 드라이브", root_path: "C:\\", kind: "ssd", supported: true, capacity_bytes: "1000000000000", available_bytes: "200000000000" }] } };
-    if (params.action === "jobs") return { result: { jobs: job ? [job] : [] } };
+    if (params.action === "jobs") return { result: { jobs: job ? [job, ...earlier] : [] } };
     if (params.action === "scan") {
       assert.equal(input.volume_id, "stable-volume");
       scans++;
@@ -193,10 +193,12 @@ try {
   await live.locator('[data-live-node-id="n2"]').waitFor();
   await clickTool(view, "storage-toggle");
   await live.waitFor({ state: "hidden" });
-  end({ state: "completed", cleanup: "pending", result: { id: "done", volume_id: "stable-volume" } });
+  // 다른 창이 바로 다음 분석을 시작했다.
+  earlier = [{ ...job, state: "completed", cleanup: "pending", result: { id: "done", volume_id: "stable-volume" } }];
+  end({ id: "running-job-next", state: "running", created_at_ms: 3 });
   await toast.filter({ hasText: "저장 공간 분석이 끝났습니다." }).waitFor();
   // 정리하지 못한 색인은 확장을 오류로 만든다. 패널은 열 수 없으므로 확장 설정으로 간다.
-  job = { ...job, id: "running-job-uncleaned", state: "running", created_at_ms: 2, result: null };
+  job = { ...job, id: "running-job-uncleaned", state: "running", created_at_ms: 4, result: null };
   lifecycle = "error"; revision++;
   end({ ...failed, error: "cleanup failed: busy", cleanup: "failed" });
   await toast.filter({ hasText: "저장 공간 분석이 멈췄습니다. cleanup failed: busy" }).getByRole("button", { name: "보기", exact: true }).click();
