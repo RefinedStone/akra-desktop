@@ -11,7 +11,7 @@ export const extensions = {
   "extensions.askLonger": "더 자세히",
   "extensions.askBeginner": "처음 보는 사람도 읽게",
   "extensions.blog": "기술 블로그",
-  "extensions.blogWords": "글 포스트 blog post",
+  "extensions.blogWords": "포스트 blog post",
   "extensions.readingCommits": "커밋을 읽는 중입니다.",
   "extensions.busyArticle": "다른 글을 만드는 중입니다.",
   "extensions.chooseCommit": "커밋을 1개 이상 고르세요.",
