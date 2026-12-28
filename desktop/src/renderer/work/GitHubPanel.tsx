@@ -1,5 +1,6 @@
 // GitHub 업무 패널이다 (R4). 저장소별로 묶은 내 PR(CI, 해결 안 된 리뷰)과 나에게 온 리뷰 요청을 보여 준다. 열 때와 "새로 고침" 때만 읽고, 읽는 동안 앞의 목록을 둔다.
-// "스레드로 넘기기" 는 충돌, 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드를 만들고 입력창만 채운다. 보내기는 사용자가 한다.
+// "스레드로 넘기기" 는 충돌, 실패한 CI 검사, 해결되지 않은 리뷰 코멘트, 마지막 커밋 뒤의 글로 새 스레드를 만들고 입력창만 채운다. 리뷰 요청이면
+// 리뷰를 부탁하는 글이다. 보내기는 사용자가 한다.
 import type { GitHubBridge, GitHubPullRequest } from "../../shared/bridge";
 import { locale, t } from "../../shared/i18n";
 import { relativeAge } from "../sidebar/threadStatus";
@@ -14,11 +15,14 @@ function PullRequestRow({
   pull,
   github,
   grouped = false,
+  review = false,
   onHandOff,
 }: {
   pull: GitHubPullRequest;
   /** 저장소 이름이 묶음의 제목에 있다. */
   grouped?: boolean;
+  /** 나에게 온 리뷰 요청이다. 할 일이 언제나 있다. */
+  review?: boolean;
   github: GitHubBridge;
   onHandOff?(pull: GitHubPullRequest): Promise<void>;
 }) {
@@ -48,8 +52,8 @@ function PullRequestRow({
             {t("work.newComments", { count: pull.newComments })}
           </span>
         )}
-        {onHandOff && needsWork && (
-          <button type="button" onClick={() => void handOff()} disabled={busy} data-testid="github-hand-off">
+        {onHandOff && (review || needsWork) && (
+          <button type="button" title={review ? t("work.reviewToThreadHint") : undefined} onClick={() => void handOff()} disabled={busy} data-testid="github-hand-off">
             {busy ? t("common.loading") : t("work.toThread")}
           </button>
         )}
@@ -59,9 +63,10 @@ function PullRequestRow({
   );
 }
 
-export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: {
+export function GitHubPanel({ github, onHandOff, onReview, currentRepository, onCreate }: {
   github: GitHubBridge;
   onHandOff(pull: GitHubPullRequest): Promise<void>;
+  onReview(pull: GitHubPullRequest): Promise<void>;
   currentRepository?: string | null;
   onCreate?(): Promise<void>;
 }) {
@@ -75,7 +80,7 @@ export function GitHubPanel({ github, onHandOff, currentRepository, onCreate }: 
       {requests.length === 0 && <p className="muted">{t("work.noReviewRequests")}</p>}
       <ul>
         {requests.map((pull) => (
-          <PullRequestRow key={pull.url} pull={pull} github={github} />
+          <PullRequestRow key={pull.url} pull={pull} github={github} review onHandOff={onReview} />
         ))}
       </ul>
     </section>
