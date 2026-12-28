@@ -220,7 +220,7 @@ export const views = {
   "views.findSettings": "설정 찾기",
   "views.chatgptMissing": "Gateway에 ChatGPT가 없습니다. ChatGPT 기능을 켠 Gateway에 연결하세요.",
   "views.howToConnect": "연결 방법",
-  "views.chatgptEnv": "Gateway 시작 환경에 {variable}을 설정하거나, 빈 파일 {file} 을 만드세요. 그다음 설정 > 연결에서 Gateway 를 다시 시작하세요.",
+  "views.chatgptEnv": "Gateway 시작 환경에 {variable}을 설정하거나, 빈 파일 {file} 을 만드세요({home} 을 정했으면 ~/.akra 대신 그 폴더입니다). 그다음 설정 > 연결에서 Gateway 를 다시 시작하세요.",
   "views.gatewayHint": "Codex 나 Akra 의 설정을 바꾼 뒤 다시 시작하면 적용됩니다.",
   "views.gatewayDetail": "앱과 Codex 를 잇는 프로그램입니다. 앱을 닫아도 10분 동안 떠 있습니다. 대화, 쓰던 글, 앱 안의 터미널은 그대로 남습니다. 일하는 중에는 다시 시작하지 않습니다.",
   "views.gatewayRestart": "다시 시작",
