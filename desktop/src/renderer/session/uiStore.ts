@@ -424,9 +424,14 @@ export function setFileList(key: string, files: readonly FileAttachment[]): void
   saveContents(key, useUiStore.getState().drafts[key] ?? "", files);
 }
 
-/** 다른 곳으로 넘긴 글과 의견을 한 번에 지운다. 나누어 지우면 첫 저장이 다른 창의 새 초안을 덮는다. 빼 둔 의견은 넘기지 않았으므로 남긴다. */
+/** 다른 곳으로 넘긴 글과 의견을 지운다. 빼 둔 의견은 넘기지 않았으므로 남긴다. */
 export function clearHandedDraft(key: string): void {
-  saveContents(key, "", (useUiStore.getState().fileLists[key] ?? []).filter((file) => !file.included), true);
+  clearSentDraft(key, "", (useUiStore.getState().fileLists[key] ?? []).filter((file) => file.included));
+}
+
+/** 보낸 글과 첨부를 한 번에 지운다. 나누어 지우면 첫 저장이 다른 창의 새 초안을 덮는다. `text` 는 보낸 뒤에 쓴 글이다. */
+export function clearSentDraft(key: string, text: string, sent: readonly FileAttachment[]): void {
+  saveContents(key, text, (useUiStore.getState().fileLists[key] ?? []).filter((file) => !sent.includes(file)), true);
 }
 
 function saveContents(key: string, text: string, files: readonly FileAttachment[], handed = false): void {
