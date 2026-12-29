@@ -263,6 +263,8 @@ export async function startFakeGateway(
     dotMessages?: unknown[];
     /** 장부가 Akra 가 보냈다고 아는 메시지의 id 이다 (`akra/dots/throws`). 없으면 모르는 method 로 답한다. */
     dotSentByAkra?: string[];
+    /** `akra/dots/throws` 의 답을 늦춘다. 답은 물은 때의 장부이다. */
+    beforeDotThrows?(): Promise<void> | undefined;
     /** 글이 있으면 `akra/dots/messages` 가 이 오류로 답한다. */
     dotMessagesError?(): string | undefined;
     /** `akra/dots/send` 를 처리하기 전에 기다린다. 거절하면 오류로 답하고 방에 넣지 않는다. */
@@ -430,7 +432,8 @@ export async function startFakeGateway(
       }
       if (remote && hasId && options.dotSentByAkra && message.method === "akra/dots/throws") {
         const throws = options.dotSentByAkra.map((messageId) => ({ attempt: { throw: { messages: [{ sent: { messageId, at: 0 } }] } }, receipts: [] }));
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { throws } }));
+        const answer = JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { throws } });
+        void Promise.resolve(options.beforeDotThrows?.()).then(() => socket.send(answer));
         return;
       }
       if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/watch") {

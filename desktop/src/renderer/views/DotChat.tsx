@@ -235,7 +235,12 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
   const roomMessages = state.phase === "loaded" ? state.messages : undefined;
   useEffect(() => {
     if (roomMessages === undefined) return;
-    request<ThrowsResult>(AKRA_WORK_METHODS.throws, {}).then((result) => setSentByAkra(akraMessageIds(result)), () => undefined);
+    // 늦게 온 앞의 답이 새 표시를 지우지 않는다.
+    let current = true;
+    request<ThrowsResult>(AKRA_WORK_METHODS.throws, {}).then((result) => current && setSentByAkra(akraMessageIds(result)), () => undefined);
+    return () => {
+      current = false;
+    };
   }, [roomMessages, request]);
   // 방이 바뀌거나 화면을 떠나면 진행 중인 읽기의 답을 쓰지 않는다.
   useEffect(

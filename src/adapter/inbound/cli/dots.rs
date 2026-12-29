@@ -32,6 +32,7 @@ pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
         &mut std::io::stdin().lock(),
         crate::composition::production::dots_cli_request,
         stdout,
+        &mut std::io::stderr(),
     )
 }
 
@@ -40,6 +41,7 @@ fn run_with(
     input: &mut dyn Read,
     request: impl Fn(&str, Value) -> Result<Value>,
     stdout: &mut impl Write,
+    stderr: &mut dyn Write,
 ) -> Result<i32> {
     let (code, value) = match args {
         [command] if command == "throws" => {
@@ -57,6 +59,12 @@ fn run_with(
         }
         [command, rest @ ..] if command == "throw" => {
             let params = parse_throw(rest, input)?;
+            // 답을 기다리다 멈춰도 Gateway 는 계속 던진다. 다시 부를 id 를 보내기 전에 알린다.
+            writeln!(
+                stderr,
+                "If this command stops, repeat it with --id {}",
+                params.id
+            )?;
             let value = throw(&params, request);
             (i32::from(value["delivery"] != "sent"), value)
         }
@@ -115,7 +123,8 @@ fn report(record: &ThrowRecord) -> Value {
 fn readable(error: anyhow::Error) -> anyhow::Error {
     match error.downcast::<KernelCallError>() {
         Ok(refusal) if refusal.code == METHOD_NOT_FOUND => anyhow::anyhow!(
-            "the running Gateway cannot throw to a dot; turn on Dots in Akra Desktop, then restart the Gateway"
+            "the running Gateway cannot throw to a dot; turn on Dots in Akra Desktop, then restart the Gateway. \
+             If Dots is on, the Gateway could not open its ledger: look at the `akra-work` folder of the Akra home"
         ),
         Ok(refusal) => anyhow::anyhow!(refusal.message),
         Err(error) => error,
@@ -186,6 +195,7 @@ mod tests {
             &mut "piped task".as_bytes(),
             |method, params| answer(method, params),
             &mut stdout,
+            &mut std::io::sink(),
         )
         .unwrap();
         (code, serde_json::from_slice(&stdout).unwrap())
@@ -279,8 +289,36 @@ mod tests {
                 &mut std::io::empty(),
                 |_, _| panic!("no request"),
                 &mut Vec::new(),
+                &mut std::io::sink(),
             );
             assert!(result.is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn the_id_is_shown_before_anything_is_sent() {
+        let throw = |stderr: &mut dyn Write, request: &dyn Fn(Value) -> Result<Value>| {
+            run_with(
+                &["throw".into(), "task".into()],
+                &mut std::io::empty(),
+                |_, params| request(params),
+                &mut Vec::new(),
+                stderr,
+            )
+        };
+        let mut no_room: &mut [u8] = &mut [];
+        assert!(throw(&mut no_room, &|_| panic!("the id is not shown")).is_err());
+
+        let (seen, mut stderr) = (RefCell::new(String::new()), Vec::new());
+        throw(&mut stderr, &|params| {
+            *seen.borrow_mut() = params["id"].as_str().unwrap().to_owned();
+            Ok(record())
+        })
+        .unwrap();
+        let shown = String::from_utf8(stderr).unwrap();
+        assert!(
+            shown.ends_with(&format!("--id {}\n", seen.borrow())),
+            "{shown}"
+        );
     }
 }
