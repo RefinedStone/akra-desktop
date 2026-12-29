@@ -2,6 +2,7 @@
 //! app-server executable. No live model, repository or credential is used.
 #![cfg(unix)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex, atomic::AtomicBool};
 use std::time::Duration;
 
@@ -37,6 +38,8 @@ struct Ledger {
     attempt: Attempt,
     saved: Mutex<Option<Snapshot>>,
     concurrent: Option<Barrier>,
+    conflicts: AtomicUsize,
+    storage_failure: bool,
 }
 
 impl AkraWorkStorePort for Ledger {
@@ -70,6 +73,21 @@ impl AkraWorkStorePort for Ledger {
         let current = saved.as_ref().map_or(self.work.version, |s| s.work.version);
         if work.version != current {
             return Err(Error::Stale);
+        }
+        if change.receipt.is_some() {
+            if self.storage_failure {
+                return Err(Error::Storage(anyhow::anyhow!("disk")));
+            }
+            if self
+                .conflicts
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                let fresh = &mut saved.as_mut().unwrap().work;
+                fresh.version += 1;
+                fresh.budget.until += 1;
+                return Err(Error::Stale);
+            }
         }
         work.version += 1;
         assert_eq!(change.attempts.len(), 1);
@@ -119,6 +137,8 @@ impl Ledger {
             attempt,
             saved: Mutex::default(),
             concurrent: None,
+            conflicts: AtomicUsize::new(0),
+            storage_failure: false,
         }
     }
 
@@ -380,7 +400,21 @@ impl AkraWorkBotPort for EditingBot<'_> {
 
 #[test]
 fn concurrent_edits_stop_or_head_change_discard_the_late_artifact_without_replaying() {
-    let edits: [fn(&mut Snapshot); 5] = [
+    let edits: [fn(&mut Snapshot); 9] = [
+        |s| s.work.check = Some("새 기준".into()),
+        |s| s.work.goal.push('!'),
+        |s| s.work.decisions[0].answer = Some("다른 사람".into()),
+        |s| {
+            s.receipt = Some(Receipt {
+                attempt_id: s.attempt.id.clone(),
+                revision: s.attempt.revision,
+                result: ReceiptResult::Pass,
+                refs: vec![],
+                touches: vec![],
+                target: None,
+                line: "먼저 적은 답".into(),
+            })
+        },
         |s| s.work.chunks[1].revision += 1,
         |s| s.work.stage = WorkStage::Stopped,
         |s| s.work.chunks[1].pull.as_mut().unwrap().head_sha.push('c'),
@@ -415,7 +449,13 @@ fn concurrent_edits_stop_or_head_change_discard_the_late_artifact_without_replay
                 .contains("akra_attempt_not_pending")
         );
         let saved = ledger.snapshot();
-        assert!(saved.receipt.is_none() && saved.attempt.findings.is_empty());
+        assert!(
+            saved
+                .receipt
+                .as_ref()
+                .is_none_or(|r| r.line == "먼저 적은 답")
+        );
+        assert!(saved.attempt.findings.is_empty());
         assert_eq!(saved.work.version, ledger.work.version + 2);
     }
 }
@@ -526,5 +566,56 @@ fn plan_writers_never_overwrite_a_new_revision() {
             Some(Error::Stale)
         ));
         assert!(ledger.snapshot().receipt.is_none());
+    }
+}
+
+#[test]
+fn repeated_cas_conflicts_never_duplicate_the_artifact_or_retry_a_storage_failure() {
+    for role in [Role::Plan, Role::Split] {
+        for (conflicts, disk) in [(6, false), (7, false), (2, true)] {
+            let mut ledger = Ledger::new(role);
+            ledger.conflicts = AtomicUsize::new(conflicts);
+            ledger.storage_failure = disk;
+            let bot = EditingBot {
+                ledger: &ledger,
+                edit: |s| s.work.budget.sends_left = 0,
+            };
+            let input = if role == Role::Plan {
+                SpecialistInput::Plan { facts: &[] }
+            } else {
+                SpecialistInput::Split { code: "" }
+            };
+            let result = ledger.invoke(&bot, input, &[]);
+            let saved = ledger.snapshot();
+            if disk || conflicts == 7 {
+                if disk {
+                    assert!(matches!(
+                        result.unwrap_err().downcast_ref::<Error>(),
+                        Some(Error::Storage(_))
+                    ));
+                    assert_eq!(ledger.conflicts.load(Ordering::Relaxed), conflicts);
+                } else {
+                    assert!(matches!(
+                        result.unwrap_err().downcast_ref::<Error>(),
+                        Some(Error::Stale)
+                    ));
+                }
+                assert!(saved.receipt.is_none());
+                assert_eq!(saved.work.revision, ledger.work.revision);
+                assert_eq!(saved.attempt.state, AttemptState::Thrown);
+            } else {
+                assert_eq!(saved.receipt, Some(result.unwrap()));
+                assert_eq!(saved.work.revision, ledger.work.revision + 1);
+                assert_eq!(saved.work.budget.until, ledger.work.budget.until + 6);
+                assert_eq!(
+                    saved.work.decisions.len(),
+                    ledger.work.decisions.len() + usize::from(role == Role::Plan)
+                );
+                assert_eq!(
+                    saved.work.chunks.len(),
+                    ledger.work.chunks.len() + if role == Role::Split { 2 } else { 0 }
+                );
+            }
+        }
     }
 }

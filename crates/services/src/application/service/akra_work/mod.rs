@@ -148,7 +148,8 @@ impl SpecialistService<'_> {
                         .receipts(work_id)?
                         .iter()
                         .any(|r| r.attempt_id == attempt_id)
-                    || prompt::prepare(&work, &attempt, &input, models).is_err()
+                    || !prompt::prepare(&work, &attempt, &input, models)
+                        .is_ok_and(|current| attempt.role != Role::Review || current == prompt)
                 {
                     return Err(AkraWorkStoreError::Stale.into());
                 }
