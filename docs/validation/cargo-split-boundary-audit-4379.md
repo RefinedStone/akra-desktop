@@ -12,7 +12,7 @@
 현재 그래프에서 실패한다는 이유만으로 소스 검사를 없앨 동등성 근거는 없다.
 
 감사 중 서비스 I/O 검사에서 `use std::{fs as disk}`를 놓치는 것을 실제 변이로 확인했다.
-기존 문자/AST 검사는 그대로 두고, 기존 semantic-path 분석기로 그룹 import와 별칭도 검사한다.
+기존 문자/AST 검사는 그대로 두고, 기존 AST 방문기의 use-tree 정규화로 그룹 import와 leaf 별칭도 검사한다.
 추가 대조군 시험 1건은 정상 포트/값 타입, 시험 모듈, 주석/문자열을 함께 구분한다.
 서비스·커널·Gateway의 제품 동작, Cargo manifest/lockfile, CI 정책은 변경하지 않는다.
 
@@ -25,7 +25,7 @@
 | --- | --- | --- | --- |
 | 패키지는 허용된 아래 계층만 의존, services ↔ outbound 금지 (Plan 50 §3) | 선언하지 않은 외부 crate 경로는 해석 실패. 일반 dependency 순환은 Cargo가 거절한다. **새로운 비순환 의존성의 업무상 방향은 모른다.** | `scripts/ci-crate-ownership.json`의 허용 그래프 + `check_crate_boundaries.mjs`. metadata의 normal/dev/build, optional, rename된 의존성도 원래 package 이름으로 판단 | **유지.** 현재 import 실패와 manifest에 edge를 추가한 뒤의 정책 거절은 서로 다른 보장이다. 외부 라이브러리 전체의 순수성을 검사하는 도구는 아니다. |
 | domain/ports/services의 소스 계층 방향 (Plan 50 §3, §6.4) | 현 manifest 아래의 일부 역참조는 컴파일 실패 | AB `domain_layer_has_no_application_core_or_adapter_dependencies`, `application_layer_has_no_concrete_adapter_dependencies`, `application_ports_do_not_depend_on_service_implementations_or_outer_layers`, `layer_crate_sources_with_their_tests_do_not_look_outward` | **유지.** manifest·reexport가 함께 바뀌는 경우와 root 안의 경계까지 컴파일러가 동일하게 막는다는 증거가 없다. 시험 포함 범위도 서로 다르다. |
-| 도메인 순수성, 서비스 직접 파일/프로세스/환경 I/O 금지 | `std::fs`, `std::process`, `std::env`는 Cargo edge를 추가하지 않아도 사용 가능. 하위 platform의 공개 함수도 호출 가능 | AB `domain_layer_has_no_runtime_ui_or_io_dependencies`, `application_services_have_no_direct_infrastructure_io`, Goal의 text + semantic 검사 | **유지·보완.** 메서드/매크로 토큰용 기존 검사를 남기고 서비스 semantic-path 검사를 추가한다. Goal은 시간/런타임까지 제한하므로 일반 서비스 규칙과 합치지 않는다. |
+| 도메인 순수성, 서비스 직접 파일/프로세스/환경 I/O 금지 | `std::fs`, `std::process`, `std::env`는 Cargo edge를 추가하지 않아도 사용 가능. 하위 platform의 공개 함수도 호출 가능 | AB `domain_layer_has_no_runtime_ui_or_io_dependencies`, `application_services_have_no_direct_infrastructure_io`, Goal의 text + semantic 검사 | **유지·보완.** 메서드/매크로 토큰용 기존 검사를 남기고 서비스 import/path 정규화 검사를 추가한다. Goal은 시간/런타임까지 제한하므로 일반 서비스 규칙과 합치지 않는다. |
 | 경계 분석에 쓰이는 경로, root facade와 이동 후 소유권 | reexport, 같은 crate의 모듈 및 추가 공개 함수는 유효한 Rust | AB `root_names_the_layer_crates_only_through_its_reexports`, `layer_crates_name_each_other_only_through_their_reexports`, `root_*_modules_hold_only_tests` | **유지.** 다른 규칙이 관찰하는 경로 밖으로 제품 코드가 빠지는 것을 막는다. 단순히 Cargo 분리와 겹치는 검사가 아니다. |
 | 확인 증거의 외부 직접 생성·역직렬화 (Plan 50 §6.2) | private field와 없는 `Deserialize` 구현이 각각 직접 생성과 serde 역직렬화를 차단 | `crates/ports/src/lib.rs`: `VaultUserConfirmation`, `VerifiedHumanConfirmation` 각각 직접 생성/역직렬화 compile-fail과 정상 대조군 | **유지.** 4개 거절 예제와 4개 정상 예제는 compiler/API 계약이다. 승인 절차가 실제 수행됐다는 보장은 아니다. |
 | 확인 증거의 발급 주체·수명 | 공개 `BrokerVerifiedAction` 구현, `VerifiedHumanConfirmation::from_verified`, `VaultGrantLedger` 생성 자체는 허용 | GS `human_confirmation_evidence_is_issued_only_after_the_broker_reply`, `vault_confirmation_evidence_comes_only_from_the_unlock_service_ledger` | **유지.** private field 검사와 독립적이다. 이름/파일/횟수 검사는 리팩터링에 민감하지만 AST 대체의 동등성이 입증되지 않았으므로 완화하지 않는다. |
@@ -51,7 +51,8 @@ broker 호출, 실제 확인 증거 발급은 하지 않았다. **컴파일과 �
   `VerifiedHumanConfirmation::from_verified`에 전달하는 미호출 함수이다.
 - 별칭 I/O 변이는 `use std::{fs as a3_disk};`와 `a3_disk::read_to_string(...)`.
 
-[기계 판독 결과와 복구 해시](artifacts/architecture-boundary-audit-4379/results.json).
+[기계 판독 결과와 복구 해시](artifacts/architecture-boundary-audit-4379/results.json),
+[정확한 변이 소스와 관측 진단](artifacts/architecture-boundary-audit-4379/mutations.md).
 정책 열의 실패는 의도한 위반 검출이다. 실행 오류를 검출 성공으로 세지 않고,
 종료 코드와 해당 진단(금지 edge 또는 정확히 1개 실패)을 함께 확인했다.
 
@@ -95,9 +96,22 @@ broker 호출, 실제 확인 증거 발급은 하지 않았다. **컴파일과 �
 - UI/CLI 제품 동작이 아닌 검사 자체의 변경이다. 사용자가 실행하는 Cargo test 진입점으로 검증한다.
   Electron E2E, Linux/macOS 로컬 실행, 전체 제품 회귀 시험은 이 로컬 결과에 포함하지 않는다.
 
+## 독립 리뷰의 P3 대응
+
+첫 구현 `11b0d4d53`의 파일 전체 alias 확장은 실제 오탐을 만들었다. 한 모듈의 `use std as platform`을
+형제 모듈의 로컬 `platform::fs::count()`에도 적용했다. 미호출 함수를 넣은 실제 compile은 통과했지만
+새 정책 검사가 `std::fs::count`로 잘못 거절한 것을 재현했다.
+
+새 서비스 보완 검사만 전역 alias 확장을 쓰지 않고 정규화된 use-tree와 직접 경로를 읽도록 좁혔다.
+`std::{fs as disk}`는 import 자체가 `std::fs`이므로 계속 거절한다. 형제 모듈 정상 대조군을 추가하고,
+다른 기존 semantic 검사들의 동작은 바꾸지 않았다. 스코프를 갖춘 전체 Rust resolver를 만들지 않는다.
+
 ## 한계
 
 대표 위반의 전후 탐지와 대조군 통과는 확인할 수 있지만, 모든 Rust 표현의 완전한 탐지는 증명하지 않는다.
 문자 검사는 모든 import 정규화를 하지 못하고, semantic-path 분석은 타입 해석·임의 매크로 확장을 하지 않는다.
+새 보완 검사는 `use std as platform; platform::fs::read(...)`처럼 crate 전체를 별칭으로 만든 뒤
+호출하는 경우와 `self::`/`super::`를 통한 별칭 해석을 새로 보장하지 않는다. 이 한계는
+원래 117개 검사보다 탐지력을 줄인 것이 아니며, 첫 구현의 불완전한 전역 추론을 보장으로 주장하지 않는다.
 따라서 두 검사 중 어느 것도 이번 감사에서 제거하지 않는다. 미래 대체는 같은 실제 위반과 정상 대조군을
 기존 검사와 후보 검사 양쪽에 실행하고, 예외·시험 범위와 CI 선택까지 맞춘 뒤 판단해야 한다.
