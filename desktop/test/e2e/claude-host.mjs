@@ -608,6 +608,19 @@ try {
   await page.keyboard.type("b");
   for (let tries = 0; tries < 100 && !(await typedLines()).endsWith("3 b"); tries += 1) await page.waitForTimeout(50);
   check("Shift+Enter in the tab of a conversation is a new line, and does not send", (await typedLines()) === "3 a|3 \n|3 b", await typedLines());
+  // 한글 입력기는 조합을 끝내자마자 Enter 를 준다. xterm 은 조합한 글자를 조금 뒤에 보내므로, 줄바꿈이 앞서면 안 된다.
+  await page.evaluate(async () => {
+    const area = document.activeElement;
+    area.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    area.value += "요";
+    area.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: "요" }));
+    await new Promise((done) => setTimeout(done, 30)); // xterm 은 조합한 글의 끝 자리를 조금 뒤에 안다.
+    area.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "요" }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter", keyCode: 13, shiftKey: true }));
+  });
+  await page.keyboard.press("Enter");
+  for (let tries = 0; tries < 100 && !(await typedLines()).endsWith("3 \r"); tries += 1) await page.waitForTimeout(50);
+  check("the new line comes after the letter that the input method just finished, and Enter still sends", (await typedLines()) === "3 요|3 \n|3 \r", JSON.stringify(await typedLines()));
   await input.press("ArrowUp");
   check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
   // 일하는 Claude 의 탭은 묻고 닫는다. 쉬는 때에는 묻지 않는다.

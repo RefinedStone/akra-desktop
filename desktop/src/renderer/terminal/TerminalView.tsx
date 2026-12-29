@@ -78,15 +78,11 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     terminal.open(container);
     container.akraTerminal = terminal;
     openLinks(terminal, container);
+    let newLine = false;
     terminal.attachCustomKeyEventHandler((event) => {
+      // Claude Code 의 입력창에서 Shift+Enter 이다. xterm 은 Enter 와 같게 보내서 쓰던 글을 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
+      if (event.type === "keydown") newLine = threadId !== undefined && event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
       if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
-      // Claude Code 의 입력창이다. xterm 은 Shift+Enter 를 Enter 와 같게 보내서 쓰던 글을 보낸다. Claude Code 가 어느 터미널에서나 줄바꿈으로 받는
-      // Ctrl+J 를 대신 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
-      if (threadId !== undefined && event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-        if (event.type === "keydown") terminal.input("\n");
-        return false;
-      }
       const key = clipboardKey(event, terminal.hasSelection());
       if (key === "copy") {
         event.preventDefault();
@@ -166,7 +162,9 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     let used = false;
     /** 셸이 시작되기 전에 친 글이다. 시작하면 보낸다. 시작했거나 못 했으면 null 이다. */
     let early: string | null = "";
-    const input = terminal.onData((data) => {
+    const input = terminal.onData((sent) => {
+      // Claude Code 가 어느 터미널에서나 줄바꿈으로 받는 Ctrl+J 이다. 키를 가로채면 조합하던 마지막 한글보다 앞서 간다.
+      const data = newLine && sent === "\r" ? "\n" : sent;
       // ESC 로 시작하는 것은 xterm 이 셸에 스스로 하는 대답이거나, Enter 없이는 실행되지 않는 키이다.
       if (!used && !data.startsWith("\x1b")) {
         used = true;
