@@ -1,4 +1,4 @@
-//! 순환 (`CycleService`) 을 부르는 곳이다 (plan 65 C4, #4449). 부르는 때는 본 것을 적은 뒤, 사람이 말한 뒤, 켜졌을 때, 순환이
+//! 순환 (`PlanService`, `CycleService`) 을 부르는 곳이다 (plan 65 C4, #4449). 부르는 때는 본 것을 적은 뒤, 사람이 말한 뒤, 켜졌을 때, 순환이
 //! 정한 시각, 예산이 끝나는 시각뿐이다: 장부를 돌아가며 읽지 않는다. 일마다 하나씩 돌므로 오래 걸리는 검토가 다른 일과 보기를
 //! 막지 않는다.
 use std::collections::BTreeMap;
@@ -11,6 +11,7 @@ use tokio::sync::watch;
 
 use super::AkraWorkHost;
 use super::observe::wait_for;
+use super::plan::StopOnDrop;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
@@ -53,6 +54,8 @@ struct Cycle {
     /// 돌고 있거나 다시 부를 시각이 있다. 예산이 끝나는 시각은 아니다: 그때 하는 것은 장부에 적는 것뿐이고, 꺼져 있었으면 켜질
     /// 때 적는다. 하루까지 Gateway 의 유휴 종료와 교체를 막지 않는다.
     busy: bool,
+    /// 지금 부르는 기획을 멈추는 표시이다. 부를 때마다 새것이다: 껐다가 바로 켜도 앞의 것은 멈춘 채이다.
+    cancel: Arc<AtomicBool>,
 }
 
 impl Cycles {
@@ -70,8 +73,31 @@ impl Cycles {
             return None;
         }
         let (wake, woken) = watch::channel(());
-        cycles.insert(work_id.into(), Cycle { wake, busy: true });
+        let cycle = Cycle {
+            wake,
+            busy: true,
+            cancel: Arc::default(),
+        };
+        cycles.insert(work_id.into(), cycle);
         Some(woken)
+    }
+
+    /// 설정을 읽기 전에 부른다. 그 뒤에 바뀐 설정은 이 표시로 온다.
+    fn begin(&self, work_id: &str) -> Arc<AtomicBool> {
+        let cancel = Arc::<AtomicBool>::default();
+        let mut cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cycle) = cycles.get_mut(work_id) {
+            cycle.cancel = cancel.clone();
+        }
+        cancel
+    }
+
+    /// 앞의 설정으로 부르던 기획을 멈춘다. 만들기와 검토는 멈추지 않는다: 다음 호출이 설정을 다시 읽는다.
+    pub(super) fn stop_planning(&self) {
+        let cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        for cycle in cycles.values() {
+            cycle.cancel.store(true, Ordering::Release);
+        }
     }
 
     /// 그 사이에 부른 것이 있으면 아직 쉬는 것이 아니다.
@@ -86,7 +112,7 @@ impl Cycles {
 impl AkraWorkHost {
     /// 켜졌을 때 한 번 모든 일을 찾는다. 장부를 읽지 못하면 다시 읽는다: 아직 시도가 없는 일은 보는 쪽도 깨우지 않는다.
     pub(super) fn find_cycles(self: &Arc<Self>) {
-        if self.cycle.is_none() {
+        if !self.has_steps() {
             return;
         }
         self.cycles.finding.store(true, Ordering::Release);
@@ -95,13 +121,13 @@ impl AkraWorkHost {
 
     /// 끝나지 않은 모든 일의 다음을 보게 한다. 장부를 읽었는지 답한다.
     pub(super) fn start_cycles(self: &Arc<Self>) -> bool {
-        if self.cycle.is_none() {
+        if !self.has_steps() {
             return true;
         }
         let read = || Ok::<_, anyhow::Error>((self.store.works()?, self.store.attempts(None)?));
         match read() {
             Ok((works, attempts)) => {
-                for work in works.iter().filter(|work| needs_step(work, &attempts)) {
+                for work in works.iter().filter(|work| self.has_step(work, &attempts)) {
                     self.start_cycle(&work.id);
                 }
                 true
@@ -115,7 +141,7 @@ impl AkraWorkHost {
 
     /// 이 일의 다음을 보게 한다. 기다리지 않는다.
     pub(super) fn start_cycle(self: &Arc<Self>, work_id: &str) {
-        if self.cycle.is_none() {
+        if !self.has_steps() {
             return;
         }
         if let Some(woken) = self.cycles.wake(work_id) {
@@ -123,15 +149,29 @@ impl AkraWorkHost {
         }
     }
 
+    fn has_steps(&self) -> bool {
+        self.cycle.is_some() || self.planner.get().is_some()
+    }
+
+    fn has_step(&self, work: &Work, attempts: &[Attempt]) -> bool {
+        match work.stage {
+            WorkStage::Deciding => self.planner.get().is_some(),
+            _ => self.cycle.is_some() && needs_step(work, attempts),
+        }
+    }
+
     /// 다음 하나를 하고, 예산이 끝나는 시각도 준다. 네트워크와 모델을 기다린다.
-    fn step(&self, work_id: &str) -> Result<(Step, Option<i64>)> {
-        let connection = self.cycle.as_ref().context("akra_cycle_off")?;
+    fn step(&self, work_id: &str, cancel: &AtomicBool) -> Result<(Step, Option<i64>)> {
         let read = || self.store.work(work_id)?.context("akra_work_missing");
         let before = read()?;
         let attempts = self.store.attempts(Some(work_id))?;
-        if !needs_step(&before, &attempts) {
+        if !self.has_step(&before, &attempts) {
             return Ok((Step::Idle, None));
         }
+        if before.stage == WorkStage::Deciding {
+            return Ok((self.plan(work_id, cancel)?, None));
+        }
+        let connection = self.cycle.as_ref().context("akra_cycle_off")?;
         if matches!(before.stage, WorkStage::Done | WorkStage::Stopped) {
             let closed = close_rest(self.store.as_ref(), &before, &attempts)?;
             self.changes.send_replace(());
@@ -251,8 +291,10 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
         let Some(owner) = host.upgrade() else { return };
         woken.mark_unchanged();
         let (worker, id) = (owner.clone(), work_id.clone());
+        let stop = StopOnDrop(owner.cycles.begin(&work_id));
+        let cancel = stop.0.clone();
         let stepped = tokio::task::spawn_blocking(move || {
-            let stepped = worker.step(&id);
+            let stepped = worker.step(&id, &cancel);
             match &stepped {
                 Ok(_) => failures = 0,
                 Err(error) => {
@@ -267,6 +309,7 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
             (stepped.ok(), failures)
         })
         .await;
+        drop(stop);
         let now = (owner.now)();
         // 도중에 멈춘 것 (panic) 도 실패이다.
         let (stepped, failed) = stepped.unwrap_or((None, failures + 1));

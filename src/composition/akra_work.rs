@@ -8,6 +8,7 @@ use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
 use crate::adapter::outbound::app_server::codex_thread::CodexThreadBackend;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
@@ -94,7 +95,13 @@ pub(crate) fn build_host(
         }
     });
     host.start_observing();
-    host.start_listening(Arc::new(CodexThreadBackend::default()), settings);
+    let bot = Arc::new(CodexThreadBackend::default());
+    host.start_planning(
+        bot.clone(),
+        settings.clone(),
+        Arc::new(GitAkraWorkCodeAdapter),
+    );
+    host.start_listening(bot, settings);
     Some(host)
 }
 

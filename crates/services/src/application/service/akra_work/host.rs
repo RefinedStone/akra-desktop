@@ -1,10 +1,11 @@
 //! Akra 에게 맡긴 일의 호스트이다 (plan 65): 대화 장부, dot 던지기와 결과 관찰.
-//! 조각을 만들고 검토하고 합치는 순환은 켰을 때만 돈다. 기획과 쪼개기의 순환은 아직 시작하지 않는다.
+//! 기획과 쪼개기는 Codex 가 켜져 있으면 돈다. 조각을 만들고 검토하고 합치는 순환은 따로 켰을 때만 돈다.
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
 mod conversation;
 mod cycle;
 mod listen;
 mod observe;
+mod plan;
 pub use cycle::CycleConnection;
 
 use std::collections::BTreeSet;
@@ -35,6 +36,9 @@ use crate::domain::akra_work::{Budget, Chunk, ChunkState, Work, WorkRepository, 
 /// 첫 말 하나, 묻기 둘 (답이 없을 때, 찾은 PR 이 이 일의 것인지), 고칠 것 둘이다 (plan 65 D2 §6).
 const THROW_SENDS: u32 = 5;
 const THROW_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
+/// 기획하는 일이다: 기획과 쪼개기에 열 번쯤, 조각마다 만들기, 묻기, 고치기, 검토에 여덟 번쯤 부른다.
+const WORK_SENDS: u32 = 60;
+const WORK_LIFETIME_MS: i64 = 7 * THROW_LIFETIME_MS;
 const TITLE_MAX_CHARS: usize = 80;
 const ID_MAX_BYTES: usize = 128;
 
@@ -49,6 +53,7 @@ pub struct AkraWorkHost {
     cycle: Option<CycleConnection>,
     cycles: cycle::Cycles,
     listener: OnceLock<listen::Listener>,
+    planner: OnceLock<plan::Planner>,
     observing: AtomicBool,
     reading: AtomicBool,
     paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
@@ -76,6 +81,7 @@ impl AkraWorkHost {
             cycle,
             cycles: cycle::Cycles::default(),
             listener: OnceLock::new(),
+            planner: OnceLock::new(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             paused_wakes: Mutex::new(BTreeSet::new()),
@@ -204,6 +210,13 @@ impl AkraWorkHost {
         }
     }
 
+    fn work_budget(&self) -> Budget {
+        Budget {
+            sends_left: WORK_SENDS,
+            until: (self.now)() + WORK_LIFETIME_MS,
+        }
+    }
+
     fn answer_throw(&self, params: Value) -> Result<Value, AkraWorkRequestError> {
         let request: ThrowRequest = parse(params)?;
         // 도중에 멈춰도 적은 시도가 있으면 갔을 수 있다. 거절이 아니라 그 기록으로 답한다.
@@ -271,8 +284,10 @@ impl AkraWorkHostPort for AkraWorkHost {
 
     fn engines_changed(self: Arc<Self>) {
         self.stop_listening();
+        self.cycles.stop_planning();
         self.changes.send_replace(());
         self.listen();
+        self.start_cycles();
     }
 
     /// 듣고 있거나, 마감이나 순환이 다시 볼 시각이 남아 있으면 Gateway 의 유휴 종료를 막는다. 그 뒤에는 사람이 다시 볼 수 있다.

@@ -87,7 +87,7 @@ fn split_rejects_invented_decisions_and_forward_dependencies() {
     ] {
         let split: split::Split = serde_json::from_value(json!({"chunks":[{
             "task":"a","title":"a","expectedLines":10,"model":"","effort":"","needs":needs,"keeps":keeps
-        }]})).unwrap();
+        }],"unneeded":[]})).unwrap();
         assert!(
             split
                 .apply(&mut work.clone(), "a", ReceiptResult::Ready, &[])

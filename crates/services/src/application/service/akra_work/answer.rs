@@ -1,5 +1,5 @@
 pub(super) mod plan;
-mod split;
+pub(super) mod split;
 
 use super::SpecialistInput;
 use super::output_schema::output_schema;
@@ -89,7 +89,7 @@ pub(super) fn record(
     );
     let mut touches: Vec<_> = attempt.chunk_id.iter().cloned().collect();
     let target = match input {
-        Plan { facts } => {
+        Plan { facts, .. } => {
             let plan: plan::Plan = serde_json::from_value(artifact)?;
             plan.apply(work, &attempt.id, result, facts)?;
             Some(ReceiptTarget::Plan {

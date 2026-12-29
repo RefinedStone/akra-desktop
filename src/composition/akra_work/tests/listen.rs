@@ -4,9 +4,8 @@ use crate::application::port::inbound::akra_work_host_port::{
     Listening, ReadResponse, SayResponse, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
-use crate::application::port::outbound::akra_work_store_port::WorkChange;
+use crate::domain::akra_work::Speaker;
 use crate::domain::akra_work::engine::EngineSettings;
-use crate::domain::akra_work::{Speaker, Work, WorkStage};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -339,47 +338,6 @@ async fn speech_that_was_heard_and_failed_waits_for_a_retry_or_new_speech() {
     let heard = talk.until(|read| read.listening.is_none()).await;
     assert_eq!(replies(&heard)[1], ("함께 답합니다", &[2, 4][..]));
     assert_eq!(talk.calls(), 3);
-}
-
-#[tokio::test]
-async fn a_request_to_build_is_noted_and_never_said_to_be_started() {
-    let talk = Talk::new();
-    talk.say("후기 기능을 만들어 줘", Some(FOLDER)).await;
-    talk.answer(Answer::Turn("plan", "기획을 시작했습니다"));
-    let noted = talk.until(|read| !read.works.is_empty()).await;
-    let view = &noted.works[0];
-    assert_eq!(view.work.goal, "후기 기능을 만들어 줘");
-    assert_eq!(view.work.stage, WorkStage::Deciding);
-    assert!(view.not_started);
-    assert_eq!(
-        noted.said[1].work_id.as_deref(),
-        Some(view.work.id.as_str())
-    );
-    assert_eq!(
-        noted.said[1].text,
-        "할 일로 적어 두었습니다. 기획은 아직 시작할 수 없습니다."
-    );
-    let ledger = SqliteAkraWorkStore::open(&work_directory(&talk.world.home.0)).unwrap();
-    assert!(ledger.attempts(None).unwrap().is_empty());
-    assert_eq!(talk.world.dots.sends(), 0);
-
-    // 하던 일을 다시 기획해 달라고 해도 하던 조각을 멈추지 않는다.
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/akra_work_contract_v1.json"
-    ))
-    .unwrap();
-    let mut doing: Work = serde_json::from_value(
-        fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
-    )
-    .unwrap();
-    doing.version = 0;
-    doing.repository = view.work.repository.clone();
-    ledger.save(&mut doing, WorkChange::default()).unwrap();
-    talk.say("일 w-1", Some(FOLDER)).await;
-    talk.answer(Answer::Turn("plan", "다시 기획합니다"));
-    let after = talk.until(|read| read.said.len() == 4).await;
-    assert!(after.said[3].text.contains("아직 할 수 없습니다"));
-    assert_eq!(ledger.work("w-1").unwrap(), Some(doing));
 }
 
 #[tokio::test]

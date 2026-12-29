@@ -29,7 +29,7 @@ use crate::domain::akra_work::pull_facts::PullContextRejection;
 use crate::domain::akra_work::pull_merge::{
     PullMergeDecision, PullMergeRejection, RequiredCheckStatus, SensitiveChange,
 };
-use crate::domain::akra_work::{Chunk, ChunkState, Question, Work, WorkStage};
+use crate::domain::akra_work::{Chunk, ChunkState, Question, QuestionOption, Work, WorkStage};
 use crate::domain::github_review::GithubPullRequestTarget;
 
 /// 같은 PR 을 고치게 하는 횟수이다 (D2 §6).
@@ -42,7 +42,11 @@ const REVIEW_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REVIEW_TIMEOUT_MS: i64 = 10 * 60_000;
 const READ_TRIES: usize = 8;
 /// 조각이 아니라 일 전체에 대한 물음이다.
-const WHOLE: &str = "whole";
+pub(super) const WHOLE: &str = "whole";
+/// 예산이 끝나 멈춘 물음이다. 이것에만 이어서 하는 선택지가 있다.
+pub(super) const SPENT: &str =
+    "맡길 수 있는 횟수나 시간이 끝나 멈췄습니다. 이어서 할지 말씀해 주세요.";
+pub(super) const MORE: &str = "more";
 
 pub struct CycleService<'a> {
     pub review: ReviewService<'a>,
@@ -100,7 +104,7 @@ impl CycleService<'_> {
             return Ok(Step::Idle);
         }
         match now.work.stage {
-            // 기획과 쪼개기의 순환이 한다 (#4451).
+            // `PlanService` 가 한다.
             WorkStage::Deciding => Ok(Step::Idle),
             WorkStage::Done | WorkStage::Stopped => {
                 close_rest(self.ledger(), &now.work, &now.attempts)
@@ -673,7 +677,7 @@ impl CycleService<'_> {
     /// 새로 부르지 않고 사람에게 물을 까닭이다. 검토할 곳이 없으면 하던 일도 멈춘다 (D2 §7).
     fn halted(&self, work: &Work) -> Option<&'static str> {
         if !work.budget.can_send((self.now)()) {
-            return Some("맡길 수 있는 횟수나 시간이 끝나 멈췄습니다. 이어서 할지 말씀해 주세요.");
+            return Some(SPENT);
         }
         let codex_on = self.review.settings.load().allows(Engine::Codex, None);
         (!codex_on).then_some("설정에서 Codex 가 꺼져 있어 멈췄습니다. 켜면 이어서 합니다.")
@@ -739,7 +743,7 @@ impl Now {
     }
 
     /// 이 시도의 마지막 영수증이다.
-    fn receipt(&self, attempt_id: &str) -> Option<&Receipt> {
+    pub(super) fn receipt(&self, attempt_id: &str) -> Option<&Receipt> {
         let mut receipts = self.receipts.iter().rev();
         receipts.find(|receipt| receipt.attempt_id == attempt_id)
     }
@@ -885,12 +889,20 @@ pub(super) fn put_question(work: &mut Work, about: &str, text: Option<String>) -
         return false;
     }
     work.questions.retain(|question| !asked(question));
-    work.questions.extend(text.map(|text| Question {
-        // 답한 물음의 id 를 다시 쓰지 않는다.
-        id: format!("{work_id}/cycle/{about}/{}", work.version),
-        decision_id: None,
-        text,
-        options: Vec::new(),
+    work.questions.extend(text.map(|text| {
+        Question {
+            // 답한 물음의 id 를 다시 쓰지 않는다.
+            id: format!("{work_id}/cycle/{about}/{}", work.version),
+            decision_id: None,
+            options: (text == SPENT)
+                .then(|| QuestionOption {
+                    id: MORE.into(),
+                    label: "이어서 하기".into(),
+                })
+                .into_iter()
+                .collect(),
+            text,
+        }
     }));
     true
 }
@@ -925,10 +937,11 @@ pub(super) fn save(
 }
 
 /// 사람이 `akra dots throw` 로 던진 일이다. 검토하거나 합치지 않는다. 장부에 표시가 없으므로 호스트가 그 일에만 붙이는
-/// 조각의 id 로 안다.
-fn thrown_by_person(work: &Work) -> bool {
+/// 조각의 id 로 안다. 사람이 그 일을 다시 기획하게 했으면 그 조각은 빠지고 순환의 일이 된다.
+pub(super) fn thrown_by_person(work: &Work) -> bool {
     let id = format!("{}/chunk", work.id);
-    work.chunks.iter().any(|chunk| chunk.id == id)
+    let mut chunks = work.chunks.iter();
+    chunks.any(|chunk| chunk.id == id && chunk.state != ChunkState::Dropped)
 }
 
 fn cancelled(cancel: &AtomicBool) -> bool {

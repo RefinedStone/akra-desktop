@@ -106,7 +106,6 @@ fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
             repository: w.repository,
             project: w.project,
             budget: w.budget,
-            planning: true,
         },
         &AtomicBool::new(false),
         Duration::from_secs(1),
@@ -187,6 +186,11 @@ fn omission_is_retried_only_once_without_losing_a_later_valid_turn() {
 fn only_dependent_work_moves_and_its_old_attempt_cannot_win() {
     setup(|db, bot| {
         let mut w = work();
+        // 앞의 것은 빠질 조각을 기다리고, 뒤의 것은 그 결정과 관계없다.
+        let mut waits = w.chunks[2].clone();
+        waits.id = "c-waits".into();
+        waits.needs = vec!["c-write".into()];
+        w.chunks.insert(2, waits);
         let mut attempt: Attempt =
             serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
         attempt.id = "a-2".into();
@@ -212,11 +216,13 @@ fn only_dependent_work_moves_and_its_old_attempt_cannot_win() {
         assert_eq!(changed.revision, w.revision + 1);
         assert_eq!(changed.stage, WorkStage::Deciding);
         assert_eq!(changed.chunks[0], w.chunks[0]);
-        assert_eq!(changed.chunks[2..], w.chunks[2..]);
-        let revised = &changed.chunks[1];
-        assert_eq!(revised.state, ChunkState::Waiting);
-        assert!(revised.attempt_id.is_none() && revised.pull.is_none());
-        assert_eq!(revised.revision, changed.revision);
+        assert_eq!(changed.chunks[3..], w.chunks[3..]);
+        assert!(!w.chunks[2].keeps.contains(&"d-who".into()));
+        for revised in &changed.chunks[1..3] {
+            assert_eq!(revised.state, ChunkState::Dropped);
+            assert!(revised.attempt_id.is_none() && revised.pull.is_none());
+            assert_eq!(revised.revision, changed.revision);
+        }
         assert_eq!(db.attempts(None).unwrap()[0].state, AttemptState::Dropped);
     });
 }
@@ -254,7 +260,6 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
             repository: w.repository,
             project: w.project,
             budget: w.budget,
-            planning: true,
         };
         context.budget.sends_left = 0;
         let service = ListenService::new(db.clone(), bot.clone(), bot.clone());

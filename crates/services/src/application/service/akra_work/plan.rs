@@ -1,35 +1,40 @@
-//! 기획의 순환이다 (plan 65 §4.2, #4451): 장부를 읽고 다음 하나만 한다. 기획 봇이 정할 것과 한 장을 적고, 코드에서 알 수 있는
-//! 것은 탐색이 찾아 기획으로 돌아가고, 사람만 정할 것은 묻는다. 모두 읽기만 한다: 던지거나 합치지 않는다.
+//! 기획과 쪼개기의 순환이다 (plan 65 §4.2, #4451): 장부를 읽고 다음 하나만 한다. 기획 봇이 정할 것과 한 장을 적고, 코드에서
+//! 알 수 있는 것은 탐색이 찾아 기획으로 돌아가고, 사람만 정할 것은 묻는다. 모두 정하면 조각으로 나누고, 조각이 많으면 검토한
+//! 뒤에 `Doing` 으로 옮긴다. 거기부터는 `CycleService` 가 한다. 모두 읽기만 한다: 던지거나 합치지 않는다.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use super::answer::plan::question;
-use super::cycle::{Now, Step, put_question, read, save};
+use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
-use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, Role};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, Finding, Receipt, ReceiptResult, ReceiptTarget, Role,
+};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
 use crate::domain::akra_work::next::{Next, Progress, next};
-use crate::domain::akra_work::{DecidedBy, Decision, Work, WorkStage};
+use crate::domain::akra_work::{
+    Chunk, ChunkState, DecidedBy, Decision, Said, Speaker, Work, WorkStage,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// 기획에 대한 물음이다. 결정의 물음은 기획 봇이 결정과 함께 적는다.
-const ABOUT: &str = "plan";
+const TITLE_MAX_CHARS: usize = 80;
+const NOTHING_LEFT: &str =
+    "결정이 바뀌어 만들 것이 남지 않았습니다. 그만둘지, 다른 것을 만들지 말씀해 주세요.";
 const TWICE: &str =
     "기획을 두 번 해 보았지만 하지 못해 멈췄습니다. 다시 할지, 바꿀 것이 있는지 말씀해 주세요.";
-const SPENT: &str = "부를 수 있는 횟수나 시간이 끝나 기획을 멈췄습니다. 이어서 할지 말씀해 주세요.";
 
 pub struct PlanService<'a> {
     pub specialist: SpecialistService<'a>,
     pub settings: &'a dyn EngineSettingsPort,
     pub code: &'a dyn AkraWorkCodePort,
-    /// 지금 목록에 있는 모델이다. 고른 모델이 여기에 없으면 Codex 의 기본으로 부른다.
-    pub models: &'a [ModelChoice],
+    /// 조각을 이어서 만드는 순환이 켜져 있다. 아니면 나눈 것을 적고 시작하지 않았다고 말한다.
+    pub building: bool,
     pub now: &'a (dyn Fn() -> i64 + Send + Sync),
 }
 
@@ -44,7 +49,7 @@ impl PlanService<'_> {
             return Ok(Step::Idle);
         }
         // 부른 적이 없는 일은 기획을 켜기 전에 적어만 둔 것이다. 사람이 다시 말할 때 시작한다.
-        let Some(last) = now.attempts.iter().rev().find(|it| plans(it)) else {
+        let Some(last) = now.attempts.iter().rev().find(|it| plans(work_id, it)) else {
             return Ok(Step::Idle);
         };
         match last.state {
@@ -52,8 +57,11 @@ impl PlanService<'_> {
             AttemptState::Passed if last.role == Role::Explore => {
                 self.reserve(&now, None, Role::Plan)
             }
-            AttemptState::Passed => self.follow(&now),
-            // 끄거나 말이 바뀌어 버린 것이다. 실패로 세지 않는다.
+            AttemptState::Passed => self.follow(&now, last),
+            // 끄거나 말이 바뀌어 버린 것이다. 실패로 세지 않는다. 나눈 뒤에 결정이 바뀌었으면 검토하기 전에 다시 나눈다.
+            AttemptState::Dropped if outdated_review(&now.work, last) => {
+                self.reserve(&now, None, Role::Split)
+            }
             AttemptState::Dropped => self.reserve(&now, None, last.role),
             // 이미 물었다.
             AttemptState::Failed | AttemptState::Moved => Ok(Step::Idle),
@@ -66,31 +74,51 @@ impl PlanService<'_> {
         let mut work = now.work.clone();
         // 예약한 뒤에 꺼졌다가 마감이 지나 켜질 수 있다. 횟수는 예약할 때 이미 셌으므로 시각만 본다.
         if (self.now)() >= work.budget.until {
-            put_question(&mut work, ABOUT, Some(SPENT.into()));
+            put_question(&mut work, WHOLE, Some(SPENT.into()));
             return self.save(&mut work, &[closed(attempt, AttemptState::Dropped)]);
         }
+        if outdated_review(&work, attempt) {
+            return self.close(&work, attempt, AttemptState::Dropped);
+        }
         // 아직 부르지 않았으므로 그 사이에 바뀐 문장과 결정을 그대로 받는다.
-        if put_question(&mut work, ABOUT, None) || attempt.revision != work.revision {
+        if attempt.revision != work.revision {
             let mut attempt = attempt.clone();
             attempt.revision = work.revision;
             return self.save(&mut work, &[attempt]);
         }
-        let (facts, paths);
-        let input = if attempt.role == Role::Explore {
-            let repository = work.repository.as_ref();
-            paths = self
-                .code
-                .paths(repository.context("akra_repository_missing")?)?;
-            SpecialistInput::Explore { paths: &paths }
-        } else {
-            facts = self.facts(now)?;
-            SpecialistInput::Plan { facts: &facts }
+        let (facts, paths, code);
+        let returned = now.returned(&work.id);
+        let input = match attempt.role {
+            Role::Explore => {
+                let repository = work.repository.as_ref();
+                paths = self
+                    .code
+                    .paths(repository.context("akra_repository_missing")?)?;
+                SpecialistInput::Explore { paths: &paths }
+            }
+            Role::Split => {
+                code = serde_json::to_string(&self.facts(now)?)?;
+                SpecialistInput::Split {
+                    code: &code,
+                    returned: &returned,
+                }
+            }
+            Role::Review => SpecialistInput::ReviewPlan,
+            _ => {
+                facts = self.facts(now)?;
+                SpecialistInput::Plan {
+                    facts: &facts,
+                    returned: &returned,
+                }
+            }
         };
+        // 설정이 저장할 때 목록에 있는지 본 것이다. 쪼개기에는 고른 것이 없다: 조각을 만들 모델은 봇이 정하지 않는다.
+        let models: Vec<ModelChoice> = attempt.model.clone().into_iter().collect();
         let request = SpecialistRequest {
             work_id: &work.id,
             attempt_id: &attempt.id,
             input,
-            models: self.models,
+            models: &models,
         };
         let Err(error) = self.specialist.run(request, cancel, TIMEOUT) else {
             return Ok(Step::Moved);
@@ -132,8 +160,8 @@ impl PlanService<'_> {
         Ok(facts.collect())
     }
 
-    /// 기획이 끝났다. 사람을 기다리는 물음이 있어도 조사할 것이 있으면 이어서 조사한다.
-    fn follow(&self, now: &Now) -> Result<Step> {
+    /// 봇 하나가 끝났다. 사람을 기다리는 물음이 있어도 조사할 것이 있으면 이어서 조사한다. 정할 것이 남아 있으면 나누지 않는다.
+    fn follow(&self, now: &Now, last: &Attempt) -> Result<Step> {
         let looked = |decision: &Decision| {
             let mut explored = now.attempts.iter().filter(|it| explored(it));
             now.work.repository.is_none() || explored.any(|it| it.revision >= decision.revision)
@@ -153,8 +181,134 @@ impl PlanService<'_> {
         if open.next().is_some() {
             return self.reserve(now, None, Role::Explore);
         }
-        // 사람을 기다리거나, 모두 정했다. 정한 뒤의 쪼개기는 다음 조각이다 (#4451).
-        Ok(Step::Idle)
+        if now.work.decisions.iter().any(|it| it.answer.is_none()) {
+            return self.ask(now, None);
+        }
+        let receipt = now.receipt(&last.id).context("akra_receipt_missing")?;
+        match (last.role, receipt.result) {
+            (Role::Plan, ReceiptResult::Small) => self.build_small(now, last),
+            (Role::Plan, _) => self.reserve(now, None, Role::Split),
+            _ => self.divided(now, last, receipt),
+        }
+    }
+
+    /// 나눈 것이나 그 검토의 다음이다. 순서는 `next` 의 표가 정한다.
+    fn divided(&self, now: &Now, last: &Attempt, receipt: &Receipt) -> Result<Step> {
+        let sent_back = |result: ReceiptResult| {
+            let round = now.round(&now.work.id).into_iter();
+            round
+                .filter(|(_, receipt)| receipt.result == result)
+                .count()
+        };
+        let progress = Progress {
+            now: (self.now)(),
+            target: receipt.target.as_ref(),
+            plan_fixes: u32::from(sent_back(ReceiptResult::Fix) > 1),
+            ..Progress::default()
+        };
+        let left = |chunk: &Chunk| !matches!(chunk.state, ChunkState::Merged | ChunkState::Dropped);
+        let current = receipt.target
+            == Some(ReceiptTarget::Plan {
+                revision: now.work.revision,
+            });
+        if current && receipt.result == ReceiptResult::Ready && !now.work.chunks.iter().any(left) {
+            // 바뀐 결정에 더 만들 것이 없다. 합친 것이 있으면 순환이 처음부터 다시 본다.
+            let mut chunks = now.work.chunks.iter();
+            return if chunks.any(|chunk| chunk.state == ChunkState::Merged) {
+                self.start(now.work.clone())
+            } else {
+                self.ask(now, Some(NOTHING_LEFT.into()))
+            };
+        }
+        match next(&now.work, last, Some(receipt), &progress) {
+            Next::Build(_) | Next::Wait => self.start(now.work.clone()),
+            Next::Review(ReceiptTarget::Plan { .. }) => self.reserve(now, None, Role::Review),
+            // 같은 곳에서 거듭 돌지 않는다.
+            Next::Call(Role::Plan) if sent_back(ReceiptResult::Gap) < 2 => {
+                let mut work = now.work.clone();
+                // 검토가 돌려보낸 조각이다. 다시 나눌 때 남겨 두지 않는다.
+                let waiting = work.chunks.iter_mut();
+                for chunk in waiting.filter(|it| it.state == ChunkState::Waiting) {
+                    chunk.state = ChunkState::Dropped;
+                    chunk.note = Some("다시 나눴습니다.".into());
+                }
+                self.reserve_in(work, now, None, Role::Plan)
+            }
+            // 나눈 뒤에 결정이 바뀌었다. 합친 조각이 지키던 것이면 되돌리는 조각이 더해진다.
+            Next::Ignore => self.reserve(now, None, Role::Split),
+            _ if !now.work.budget.can_send(progress.now) => self.ask(now, Some(SPENT.into())),
+            _ => {
+                let why = now.returned(&now.work.id).join("; ");
+                let why = format!(
+                    "일을 조각으로 나누지 못해 멈췄습니다: {why}. 어떻게 할지 말씀해 주세요."
+                );
+                self.ask(now, Some(why))
+            }
+        }
+    }
+
+    /// 정할 것이 없는 일은 나누지 않고 조각 하나로 만든다. 이미 합친 것이 있으면 남은 것을 나누는 봇이 본다.
+    fn build_small(&self, now: &Now, plan: &Attempt) -> Result<Step> {
+        let mut work = now.work.clone();
+        let started =
+            |chunk: &Chunk| !matches!(chunk.state, ChunkState::Waiting | ChunkState::Dropped);
+        if work.chunks.iter().any(started) {
+            return self.reserve(now, None, Role::Split);
+        }
+        let title = work.goal.lines().next().unwrap_or_default();
+        work.chunks.push(Chunk {
+            id: format!("{}/chunk/0", plan.id),
+            title: title.chars().take(TITLE_MAX_CHARS).collect(),
+            task: work.goal.clone(),
+            needs: Vec::new(),
+            keeps: Vec::new(),
+            // 나누지 않은 일이므로 모른다.
+            expected_lines: 0,
+            model: None,
+            revision: work.revision,
+            state: ChunkState::Waiting,
+            note: None,
+            attempt_id: None,
+            pull: None,
+        });
+        self.start(work)
+    }
+
+    /// 조각이 정해졌다. 순환이 꺼져 있으면 시작했다고 말하지 않는다.
+    fn start(&self, mut work: Work) -> Result<Step> {
+        work.stage = WorkStage::Doing;
+        put_question(&mut work, WHOLE, None);
+        let waiting = work.chunks.iter();
+        let count = waiting
+            .filter(|chunk| chunk.state == ChunkState::Waiting)
+            .count();
+        let said = Said {
+            number: 0,
+            who: Speaker::Akra,
+            text: format!(
+                "만들 것을 조각 {count}개로 나눠 적었습니다. 만들기는 꺼져 있어 시작하지 않았습니다."
+            ),
+            at: (self.now)(),
+            work_id: Some(work.id.clone()),
+            workspace: work.repository.as_ref().map(|it| it.workspace.clone()),
+            answers: Vec::new(),
+        };
+        let change = WorkChange {
+            said: (!self.building && count > 0).then_some(&said),
+            ..WorkChange::default()
+        };
+        save(self.ledger(), &mut work, change)?;
+        Ok(Step::Moved)
+    }
+
+    /// 물을 것을 한 번 적거나, 까닭이 없어진 물음을 지운다. 그대로면 기다린다.
+    fn ask(&self, now: &Now, text: Option<String>) -> Result<Step> {
+        let mut work = now.work.clone();
+        if put_question(&mut work, WHOLE, text) {
+            self.save(&mut work, &[])
+        } else {
+            Ok(Step::Idle)
+        }
     }
 
     /// 부르고 답을 적지 못했다: 모양이 틀렸거나, 끊겼거나, 그 사이에 말이 바뀌었다.
@@ -164,9 +318,13 @@ impl PlanService<'_> {
                 && it.role == attempt.role
                 && it.revision == attempt.revision
         });
+        let reviewed = ReceiptTarget::Plan {
+            revision: attempt.revision,
+        };
         let progress = Progress {
             now: (self.now)(),
             retried,
+            target: (attempt.role == Role::Review).then_some(&reviewed),
             ..Progress::default()
         };
         match next(&now.work, attempt, None, &progress) {
@@ -179,7 +337,7 @@ impl PlanService<'_> {
                 } else {
                     SPENT
                 };
-                put_question(&mut work, ABOUT, Some(why.into()));
+                put_question(&mut work, WHOLE, Some(why.into()));
                 self.save(&mut work, &[closed(attempt, AttemptState::Failed)])
             }
         }
@@ -187,27 +345,35 @@ impl PlanService<'_> {
 
     /// 예산을 세고 새 시도를 적는다. 부르는 것은 다음 `step` 이다. 실패한 시도는 같은 쓰기에서 닫는다.
     fn reserve(&self, now: &Now, failed: Option<&Attempt>, role: Role) -> Result<Step> {
-        let mut work = now.work.clone();
+        self.reserve_in(now.work.clone(), now, failed, role)
+    }
+
+    /// `work` 는 함께 적을 `now` 의 일이다.
+    fn reserve_in(
+        &self,
+        mut work: Work,
+        now: &Now,
+        failed: Option<&Attempt>,
+        role: Role,
+    ) -> Result<Step> {
         let at = (self.now)();
         if !work.budget.reserve_send(at) {
-            return if put_question(&mut work, ABOUT, Some(SPENT.into())) {
-                self.save(&mut work, &[])
-            } else {
-                Ok(Step::Idle)
-            };
+            return self.ask(now, Some(SPENT.into()));
         }
-        put_question(&mut work, ABOUT, None);
+        put_question(&mut work, WHOLE, None);
         let mut attempts: Vec<Attempt> = failed
             .map(|it| closed(it, AttemptState::Failed))
             .into_iter()
             .collect();
         attempts.push(Attempt {
-            id: format!("{}/plan/{}", work.id, now.attempts.len()),
+            id: format!("{}{}", own(&work.id), now.attempts.len()),
             work_id: work.id.clone(),
             chunk_id: None,
             role,
             engine: Engine::Codex,
-            model: self.settings.load().plan,
+            model: matches!(role, Role::Plan | Role::Explore)
+                .then(|| self.settings.load().plan)
+                .flatten(),
             revision: work.revision,
             started_at: at,
             state: AttemptState::Sending,
@@ -239,8 +405,54 @@ impl PlanService<'_> {
     }
 }
 
-fn plans(attempt: &Attempt) -> bool {
-    attempt.chunk_id.is_none() && matches!(attempt.role, Role::Plan | Role::Explore)
+impl Now {
+    /// 사람이 마지막으로 시킨 기획부터 답한 것이다. 새것이 먼저이다.
+    fn round(&self, work_id: &str) -> Vec<(&Attempt, &Receipt)> {
+        let mut round = Vec::new();
+        for attempt in self.attempts.iter().rev().filter(|it| plans(work_id, it)) {
+            if let Some(receipt) = self.receipt(&attempt.id) {
+                round.push((attempt, receipt));
+            }
+            if !attempt.id.starts_with(&own(work_id)) {
+                break;
+            }
+        }
+        round
+    }
+
+    /// 마지막으로 나눈 것을 돌려보낸 까닭이다. 다시 나눈 뒤에는 없다.
+    fn returned(&self, work_id: &str) -> Vec<String> {
+        for (attempt, receipt) in self.round(work_id) {
+            match (attempt.role, receipt.result) {
+                (Role::Split, ReceiptResult::Gap) => return vec![receipt.line.clone()],
+                (Role::Review, ReceiptResult::Fix) => {
+                    let found = attempt.findings.iter();
+                    return found
+                        .map(|it| format!("{} ({})", it.text, it.source))
+                        .collect();
+                }
+                (Role::Split | Role::Review, _) => break,
+                _ => {}
+            }
+        }
+        Vec::new()
+    }
+}
+
+/// 이 서비스가 부르는 시도의 id 앞부분이다. 사람이 시킨 기획은 듣기가 다른 id 로 적는다.
+fn own(work_id: &str) -> String {
+    format!("{work_id}/plan/")
+}
+
+/// 합친 것의 검토는 `CycleService` 의 것이다.
+fn plans(work_id: &str, attempt: &Attempt) -> bool {
+    let review = attempt.role == Role::Review && attempt.id.starts_with(&own(work_id));
+    attempt.chunk_id.is_none()
+        && (review || matches!(attempt.role, Role::Plan | Role::Explore | Role::Split))
+}
+
+fn outdated_review(work: &Work, attempt: &Attempt) -> bool {
+    attempt.role == Role::Review && attempt.revision != work.revision
 }
 
 fn explored(attempt: &Attempt) -> bool {

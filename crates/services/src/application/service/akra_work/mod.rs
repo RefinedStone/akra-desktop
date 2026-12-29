@@ -25,8 +25,10 @@ use crate::domain::akra_work::engine::{Engine, ModelChoice};
 use anyhow::{Context, Result, ensure};
 
 pub enum SpecialistInput<'a> {
+    /// `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
     Plan {
         facts: &'a [Finding],
+        returned: &'a [String],
     },
     /// `paths` 는 읽어도 되는 파일이다. 물음에 답할 파일을 고른다. 내용은 코드가 읽는다.
     Explore {
@@ -34,6 +36,7 @@ pub enum SpecialistInput<'a> {
     },
     Split {
         code: &'a str,
+        returned: &'a [String],
     },
     ReviewPlan,
     ReviewPull {

@@ -378,7 +378,9 @@ async fn answering_a_decision_retires_only_its_active_chunk_and_attempt() {
     assert_eq!(said[0].number, ack.number);
     assert!(updated.questions.is_empty());
     assert_eq!(updated.revision, work.revision + 1);
-    assert_eq!(updated.chunks[0].state, ChunkState::Waiting);
+    // 앞의 답으로 쓴 할 일을 그대로 다시 시키지 않는다. 새 답으로 다시 나눈다.
+    assert_eq!(updated.stage, WorkStage::Deciding);
+    assert_eq!(updated.chunks[0].state, ChunkState::Dropped);
     assert_eq!(updated.chunks[0].revision, updated.revision);
     assert!(updated.chunks[0].attempt_id.is_none());
     assert!(updated.chunks[0].pull.is_none());

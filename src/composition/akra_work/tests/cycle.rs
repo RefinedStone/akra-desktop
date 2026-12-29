@@ -6,7 +6,7 @@ use super::*;
 use crate::application::port::inbound::akra_work_host_port::WORK_SAY_METHOD;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
-use crate::domain::akra_work::attempt::Attempt;
+use crate::domain::akra_work::attempt::{Attempt, Receipt};
 use crate::domain::akra_work::{Budget, Chunk, ChunkState, Work, WorkStage};
 
 type DuringReview = Box<dyn FnOnce() + Send>;
@@ -35,7 +35,7 @@ impl AkraWorkBotPort for FakeReviewBot {
 }
 
 /// 조각마다 id 와 먼저 끝나야 하는 것이다.
-fn work(id: &str, chunks: &[(&str, &[&str])]) -> Work {
+pub(super) fn work(id: &str, chunks: &[(&str, &[&str])]) -> Work {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/akra_work_contract_v1.json"
     ))
@@ -78,6 +78,24 @@ fn work(id: &str, chunks: &[(&str, &[&str])]) -> Work {
     work
 }
 
+/// 조각 없는 시도 하나이다.
+pub(super) fn attempt() -> Attempt {
+    serde_json::from_value(
+        json!({"id": "", "workId": "", "chunkId": null, "role": "plan",
+        "engine": "codex", "model": null, "revision": 1, "startedAt": START, "state": "passed",
+        "throw": null, "candidates": [], "linked": null, "findings": []}),
+    )
+    .unwrap()
+}
+
+pub(super) fn split_receipt(attempt: &Attempt) -> Receipt {
+    serde_json::from_value(
+        json!({"attemptId": attempt.id, "result": "ready", "line": "나눔",
+        "refs": [], "touches": [], "target": {"kind": "plan", "revision": 1}, "revision": 1}),
+    )
+    .unwrap()
+}
+
 fn pull_ref(number: u64) -> PullRef {
     PullRef {
         repository_id: "repo-sample-1".into(),
@@ -87,7 +105,7 @@ fn pull_ref(number: u64) -> PullRef {
 }
 
 /// 멈춘 시계에서 1초씩 간다.
-async fn until(what: impl Fn() -> bool) {
+pub(super) async fn until(what: impl Fn() -> bool) {
     let waiting = async {
         while !what() {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -97,13 +115,24 @@ async fn until(what: impl Fn() -> bool) {
     tokio::time::timeout(day, waiting).await.unwrap();
 }
 
-async fn minutes(count: u64) {
+/// 실제 시계로 기다린다.
+pub(super) async fn soon(what: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !what() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+pub(super) async fn minutes(count: u64) {
     tokio::time::sleep(Duration::from_secs(60 * count)).await;
 }
 
 impl World {
     /// 순환을 켜고 일을 장부에 둔다. 아직 돌지 않는다.
-    fn cycling(works: Vec<Work>) -> Self {
+    pub(super) fn cycling(works: Vec<Work>) -> Self {
         let mut world = Self::new();
         let mut settings = world.settings.load();
         settings.on = vec![Engine::Dot, Engine::Codex];
@@ -121,7 +150,7 @@ impl World {
     }
 
     /// 장부의 시계가 멈춘 시계를 따라간다.
-    fn start(&self) {
+    pub(super) fn start(&self) {
         let clock = self.clock.clone();
         tokio::spawn(async move {
             loop {
@@ -132,17 +161,17 @@ impl World {
         self.host().start_observing();
     }
 
-    async fn reopen(&mut self) {
+    pub(super) async fn reopen(&mut self) {
         self.stop().await;
         self.restart();
         self.host().start_observing();
     }
 
-    fn ledger(&self) -> SqliteAkraWorkStore {
+    pub(super) fn ledger(&self) -> SqliteAkraWorkStore {
         SqliteAkraWorkStore::open(&work_directory(&self.home.0)).unwrap()
     }
 
-    fn work_of(&self, id: &str) -> Work {
+    pub(super) fn work_of(&self, id: &str) -> Work {
         self.ledger().work(id).unwrap().unwrap()
     }
 
@@ -154,7 +183,7 @@ impl World {
             .collect()
     }
 
-    fn is_done(&self, id: &str) -> bool {
+    pub(super) fn is_done(&self, id: &str) -> bool {
         self.work_of(id).stage == WorkStage::Done
     }
 
@@ -162,7 +191,7 @@ impl World {
         self.bot.calls.load(Ordering::SeqCst)
     }
 
-    fn merged(&self) -> Vec<(u64, String)> {
+    pub(super) fn merged(&self) -> Vec<(u64, String)> {
         let merges = self.github.merges.lock().unwrap();
         merges
             .iter()
@@ -174,7 +203,7 @@ impl World {
     }
 
     /// Akra 가 방에 마지막으로 한 말의 id 와 글이다.
-    fn last_said(&self) -> (String, String) {
+    pub(super) fn last_said(&self) -> (String, String) {
         let room = self.dots.room.lock().unwrap();
         let said = room.iter().rev().find(|message| !message.from_dot);
         let said = said.unwrap();
@@ -182,7 +211,7 @@ impl World {
     }
 
     /// dot 이 마지막 말에 PR 로 답한다.
-    fn answer_with(&self, number: u64) {
+    pub(super) fn answer_with(&self, number: u64) {
         self.pull(number);
         self.reply(&format!("#{number}"), &self.last_said().0);
     }
@@ -201,7 +230,7 @@ impl World {
     }
 
     /// 밖으로 나간 것이 하나도 없다.
-    fn assert_nothing_went_out(&self) {
+    pub(super) fn assert_nothing_went_out(&self) {
         assert_eq!(self.dots.sends(), 0);
         assert_eq!(self.reviews(), 0);
         assert!(self.kernel.jobs.lock().unwrap().is_empty());
@@ -523,15 +552,6 @@ impl AkraWorkBotPort for OfflineEar {
 /// 시계를 멈추지 않는다.
 #[tokio::test]
 async fn speech_wakes_the_listener_and_the_cycle_unless_the_settings_are_unreadable() {
-    async fn soon(what: impl Fn() -> bool) {
-        tokio::time::timeout(Duration::from_secs(20), async {
-            while !what() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-    }
     let world = World::cycling(vec![work("w-1", &[("c-1", &[])])]);
     let file = work_directory(&world.home.0).join("engine-settings.db");
     let saved = std::fs::read(&file).unwrap();
@@ -657,13 +677,6 @@ async fn an_unknown_merge_is_not_sent_again_after_a_restart() {
 /// 실제 시계이다: 검토 하나가 답하지 않는 동안 멈춘 시계는 가지 않는다.
 #[tokio::test]
 async fn a_long_review_blocks_neither_the_looks_nor_another_work() {
-    async fn soon(what: impl Fn() -> bool) {
-        let end = std::time::Instant::now() + Duration::from_secs(10);
-        while !what() {
-            assert!(std::time::Instant::now() < end);
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
     let works = vec![work("w-1", &[("c-1", &[])]), work("w-2", &[("d-1", &[])])];
     let world = World::cycling(works);
     let (answer, answered) = std::sync::mpsc::channel::<()>();
