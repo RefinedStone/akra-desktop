@@ -12,7 +12,7 @@ fn attach_defaults_to_durable_and_accepts_explicit_transient_clients() {
     assert_eq!(serde_json::to_value(transient).unwrap()["transient"], true);
 }
 
-fn sample_commands() -> Vec<KernelCommand> {
+pub(crate) fn sample_commands() -> Vec<KernelCommand> {
     vec![
         KernelCommand::LoadSessions {},
         KernelCommand::RenameSession {
