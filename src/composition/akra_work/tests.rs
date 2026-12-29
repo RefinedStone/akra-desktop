@@ -174,6 +174,8 @@ impl Drop for Home {
 }
 
 mod conversation;
+mod review;
+use review::FakeReviewBot;
 
 pub(crate) struct World {
     clock: Arc<AtomicI64>,
@@ -181,6 +183,12 @@ pub(crate) struct World {
     settings: Arc<SqliteEngineSettingsStore>,
     github: Arc<FakeGithub>,
     repository_down: Arc<AtomicBool>,
+    repository_changed: Arc<AtomicBool>,
+    branch_changed: Arc<AtomicBool>,
+    workspace_changed: Arc<AtomicBool>,
+    account_changed: Arc<AtomicBool>,
+    bot: Arc<FakeReviewBot>,
+    review_enabled: bool,
     host: Option<Arc<AkraWorkHost>>,
     home: Home,
 }
@@ -205,6 +213,12 @@ impl World {
             github: Arc::new(FakeGithub::default()),
             settings: Arc::new(SqliteEngineSettingsStore::new(work_directory(&home.0))),
             repository_down: Arc::default(),
+            repository_changed: Arc::default(),
+            branch_changed: Arc::default(),
+            workspace_changed: Arc::default(),
+            account_changed: Arc::default(),
+            bot: Arc::new(FakeReviewBot::default()),
+            review_enabled: false,
             host: None,
             home,
         };
@@ -232,23 +246,61 @@ impl World {
         self.dots.on_send(OnSend::Answer);
         self.dots.room_down.store(false, Ordering::SeqCst);
         let (clock, repository_down) = (self.clock.clone(), self.repository_down.clone());
+        let repository_changed = self.repository_changed.clone();
+        let branch_changed = self.branch_changed.clone();
+        let workspace_changed = self.workspace_changed.clone();
+        let account_changed = self.account_changed.clone();
         let host = open_host(
             &self.home.0,
             self.dots.clone(),
             self.settings.clone(),
-            Arc::new(|| Some(ACCOUNT.to_owned())),
-            {
-                let github = self.github.clone();
-                Box::new(move |_| Ok(github.clone()))
+            Arc::new(move || {
+                Some(
+                    if account_changed.load(Ordering::SeqCst) {
+                        "other-account"
+                    } else {
+                        ACCOUNT
+                    }
+                    .to_owned(),
+                )
+            }),
+            PullConnections {
+                reader: {
+                    let github = self.github.clone();
+                    Box::new(move |_| Ok(github.clone()))
+                },
+                review: Some((
+                    self.bot.clone(),
+                    ReviewPolicy {
+                        enabled: self.review_enabled,
+                        development_branch: Some("develop".into()),
+                        integration_branch: None,
+                    },
+                )),
             },
             Box::new(move |workspace| {
                 if repository_down.load(Ordering::SeqCst) {
                     bail!("akra_repository_unreadable");
                 }
                 let repository = WorkRepository {
-                    id: "repo-sample-1".into(),
-                    workspace: workspace.to_owned(),
-                    base_branch: "develop".into(),
+                    id: if repository_changed.load(Ordering::SeqCst) {
+                        "other-id"
+                    } else {
+                        "repo-sample-1"
+                    }
+                    .into(),
+                    workspace: if workspace_changed.load(Ordering::SeqCst) {
+                        "/other/workspace"
+                    } else {
+                        workspace
+                    }
+                    .to_owned(),
+                    base_branch: if branch_changed.load(Ordering::SeqCst) {
+                        "release"
+                    } else {
+                        "develop"
+                    }
+                    .into(),
                 };
                 Ok(("sample/booking".to_owned(), repository))
             }),
@@ -458,6 +510,9 @@ struct FakeGithub {
     pulls: Mutex<Vec<GithubPullRequestObservation>>,
     reads: std::sync::atomic::AtomicUsize,
     listings: std::sync::atomic::AtomicUsize,
+    merges: Mutex<Vec<GithubPullRequestMergeRequest>>,
+    allow_merge: AtomicBool,
+    merge_unknown: AtomicBool,
 }
 impl GithubPullRequestPort for FakeGithub {
     fn find_opened_since(
@@ -492,9 +547,15 @@ impl GithubPullRequestPort for FakeGithub {
     }
     fn merge(
         &self,
-        _: &GithubPullRequestMergeRequest,
+        request: &GithubPullRequestMergeRequest,
     ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
-        panic!("C2 does not merge")
+        assert!(
+            self.allow_merge.load(Ordering::SeqCst),
+            "disabled C4 must not merge"
+        );
+        self.merges.lock().unwrap().push(request.clone());
+        // Return unknown after dispatch to prove the durable claim prevents a second write.
+        Ok(GithubPullRequestMergeOutcome::Unknown)
     }
 }
 impl World {

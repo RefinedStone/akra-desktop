@@ -11,11 +11,13 @@ use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
-use crate::application::service::akra_work::host::AkraWorkHost;
+use crate::application::service::akra_work::host::{AkraWorkHost, ReviewConnection};
 use crate::application::service::akra_work::look::{LookService, PullReader};
+use crate::application::service::akra_work::review::ReviewPolicy;
 use crate::configuration::{
     ResolvedAkraConfig, SettingKey, SettingOrigin, current_process_config_for_workspace,
 };
@@ -24,6 +26,12 @@ use crate::domain::akra_work::WorkRepository;
 type AccountReader = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type RepositoryReader = Box<dyn Fn(&str) -> Result<(String, WorkRepository)> + Send + Sync>;
+
+struct PullConnections {
+    reader: PullReader,
+    /// Not installed in production until C3 establishes the response contract.
+    review: Option<(Arc<dyn AkraWorkBotPort>, ReviewPolicy)>,
+}
 
 /// 일의 장부와 엔진 설정의 폴더이다. 홈은 0700 이 아닐 수 있고, 둘은 비공개가 아닌 폴더를 고치지 않고 거절한다.
 pub(crate) fn work_directory(home: &Path) -> PathBuf {
@@ -43,17 +51,20 @@ pub(crate) fn build_host(
             settings,
             // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
             Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
-            Box::new(|work| {
-                let repo = work
-                    .repository
-                    .as_ref()
-                    .context("akra_repository_missing")?;
-                Ok(Arc::new(
-                    GithubPullRequestAdapter::from_local_github_credentials(Path::new(
-                        &repo.workspace,
-                    ))?,
-                ))
-            }),
+            PullConnections {
+                review: None,
+                reader: Box::new(|work| {
+                    let repo = work
+                        .repository
+                        .as_ref()
+                        .context("akra_repository_missing")?;
+                    Ok(Arc::new(
+                        GithubPullRequestAdapter::from_local_github_credentials(Path::new(
+                            &repo.workspace,
+                        ))?,
+                    ))
+                }),
+            },
             Box::new(move |workspace| read_repository(&github_home, workspace)),
             Arc::new(|| chrono::Utc::now().timestamp_millis()),
         )
@@ -80,7 +91,7 @@ fn open_host(
     dots: Arc<dyn DotsPort>,
     settings: Arc<dyn EngineSettingsPort>,
     account: AccountReader,
-    pulls: PullReader,
+    pulls: PullConnections,
     repository: RepositoryReader,
     now: Clock,
 ) -> Result<Arc<AkraWorkHost>> {
@@ -89,7 +100,7 @@ fn open_host(
     let throw_account = account.clone();
     let throws = Arc::new(DotThrowService::new(
         store.clone(),
-        settings,
+        settings.clone(),
         dots.clone(),
         Box::new(move || throw_account()),
         Box::new(move || clock()),
@@ -98,7 +109,7 @@ fn open_host(
     let look = LookService::new(
         store.clone(),
         dots,
-        pulls,
+        pulls.reader,
         throws.clone(),
         Box::new(move || account()),
         Box::new(move || look_clock()),
@@ -109,6 +120,11 @@ fn open_host(
         look,
         repository,
         Box::new(move || now()),
+        pulls.review.map(|(bot, policy)| ReviewConnection {
+            bot,
+            settings,
+            policy,
+        }),
     ))
 }
 

@@ -3,6 +3,8 @@
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
 mod conversation;
 mod observe;
+mod review;
+pub use review::ReviewConnection;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -43,6 +45,7 @@ pub struct AkraWorkHost {
     store: Arc<dyn AkraWorkStorePort>,
     throws: Arc<DotThrowService>,
     look: LookService,
+    review: Option<ReviewConnection>,
     observing: AtomicBool,
     reading: AtomicBool,
     paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
@@ -61,11 +64,13 @@ impl AkraWorkHost {
         look: LookService,
         repository: RepositoryReader,
         now: Clock,
+        review: Option<ReviewConnection>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             throws,
             look,
+            review,
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             paused_wakes: Mutex::new(BTreeSet::new()),

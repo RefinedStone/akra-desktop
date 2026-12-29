@@ -61,7 +61,13 @@ impl AkraWorkHost {
         else {
             return Ok(());
         };
-        self.look.look(id, &attempt.id, &work.project, wake)?;
+        if self
+            .look
+            .look(id, &attempt.id, &work.project, wake)?
+            .is_some()
+        {
+            self.review_observed(id, &attempt.id);
+        }
         self.changes.send_replace(());
         Ok(())
     }
@@ -115,7 +121,19 @@ impl AkraWorkHost {
         {
             return;
         }
-        tokio::spawn(run(Arc::downgrade(self), self.changes.subscribe()));
+        let host = Arc::downgrade(self);
+        let changes = self.changes.subscribe();
+        if self.review.as_ref().is_some_and(|r| r.policy.enabled) {
+            // Only an explicitly installed review connection adds a recovery wake.
+            tokio::spawn(async move {
+                if let Some(owner) = host.upgrade() {
+                    let _ = tokio::task::spawn_blocking(move || owner.recover_reviews()).await;
+                }
+                run(host, changes).await;
+            });
+        } else {
+            tokio::spawn(run(host, changes));
+        }
     }
 }
 
@@ -417,6 +435,7 @@ async fn look(host: &Arc<AkraWorkHost>, job: &Job, wake: LookWake) -> bool {
         };
         match observed {
             Ok(true) => {
+                worker.review_observed(&job.work, &job.attempt);
                 worker.changes.send_replace(());
                 true
             }

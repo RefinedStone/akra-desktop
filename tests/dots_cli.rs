@@ -234,6 +234,7 @@ fn host(home: &Home, room: Arc<FakeRoom>) -> Arc<AkraWorkHost> {
             ))
         }),
         Box::new(move || now.load(Ordering::SeqCst)),
+        None,
     )
 }
 async fn observed_host(home: &Home) -> Arc<AkraWorkHost> {
