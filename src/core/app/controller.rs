@@ -59,6 +59,33 @@ impl CoreController {
         self.state.snapshot()
     }
 
+    /// Read the correlation owner; the journal must not infer it from an unrelated last record.
+    pub(in crate::core) fn effect_operation(&self, effect: &CoreEffect) -> Option<(i64, String)> {
+        match effect {
+            CoreEffect::PrepareManualPrompt(request) => {
+                let addressed = self
+                    .planning
+                    .addressed_thread_prompt(&request.correlation)?;
+                Some((addressed.op_id?, addressed.thread_id))
+            }
+            CoreEffect::SubmitTurn {
+                correlation,
+                request,
+            } => Some((
+                self.conversation_turn.operation_of_turn(*correlation)?,
+                request.thread_id.clone().unwrap_or_default(),
+            )),
+            CoreEffect::SteerTurn {
+                correlation,
+                request,
+            } => Some((
+                self.conversation_turn.operation_of_steer(*correlation)?,
+                request.thread_id.clone(),
+            )),
+            _ => None,
+        }
+    }
+
     fn shared_snapshot(&self) -> Arc<AppSnapshot> {
         self.state.shared_snapshot()
     }

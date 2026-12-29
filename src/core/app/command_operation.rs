@@ -103,6 +103,13 @@ impl CommandOperationTracker {
     }
 
     /// 그 효과를 기다리던 명령을 꺼낸다. 명령에서 오지 않은 효과(TUI 의 명령, 커널 안의 다시 보내기)는 `None` 이다.
+    pub(super) fn operation(&self, key: &CommandEffectKey) -> Option<&OpenCommandOperation> {
+        self.open
+            .iter()
+            .find(|(open, _)| open == key)
+            .map(|(_, operation)| operation)
+    }
+
     pub(super) fn complete(&mut self, key: &CommandEffectKey) -> Option<OpenCommandOperation> {
         let index = self.open.iter().position(|(open, _)| open == key)?;
         Some(self.open.remove(index).1)
