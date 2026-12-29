@@ -1,9 +1,12 @@
 //! Akra 에게 맡긴 일의 값이다 (plan 65 V1, #4436). 저장소를 넘으므로 Gateway 의 사용자 장부가 가진다.
-//! 값의 모양만 있다. 다음 봇, 잇기, 합치기의 규칙은 이 폴더의 다른 파일이 더한다 (#4440, #4441).
+//! 영수증 뒤의 순서와 예산, 맡길 곳은 이 폴더에서 정한다 (#4441).
 //! 시각은 모두 epoch 밀리초이다. id 는 장부에서 하나뿐인 불투명한 글자이다.
 
 pub mod attempt;
+mod budget;
 pub mod engine;
+pub mod next;
+pub mod routing;
 pub mod sheet;
 
 use serde::{Deserialize, Serialize};
