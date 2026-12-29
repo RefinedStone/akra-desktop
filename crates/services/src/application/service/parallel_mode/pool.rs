@@ -43,6 +43,7 @@ pub mod normalization_recovery;
 pub mod paths;
 mod reconcile;
 mod slot_inspection;
+pub(super) mod start_commit;
 
 use self::allocation_lock::POOL_MUTATION_LOCK_FILE;
 pub(super) use self::allocation_lock::{

@@ -37,7 +37,10 @@ fn append_work_order_instructions(
 fn slot_lease_request_from_handoff(
     handoff: &ParallelTurnSlotLeaseHandoff,
 ) -> ParallelModeSlotLeaseRequest {
-    ParallelModeSlotLeaseRequest::from_task_identity(&handoff.task_id, &handoff.task_title)
+    let mut request =
+        ParallelModeSlotLeaseRequest::from_task_identity(&handoff.task_id, &handoff.task_title);
+    request.start_commit_sha = handoff.start_commit_sha.clone();
+    request
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 /*
@@ -1738,5 +1741,16 @@ mod tests {
         assert_eq!(request.task_title, "Move slot lease request out of TUI");
         assert_eq!(request.agent_id, "agent-task-r1-turn-bridge");
         assert_eq!(request.task_slug, "task-r1-turn-bridge");
+    }
+    #[test]
+    fn start_commit_kernel_handoff_reaches_the_slot_request_unchanged() {
+        for start in ["a".repeat(40), String::new(), "HEAD".into()] {
+            let handoff =
+                ParallelTurnSlotLeaseHandoff::new("task", "Task").with_start_commit_sha(&start);
+            assert_eq!(
+                slot_lease_request_from_handoff(&handoff).start_commit_sha,
+                Some(start)
+            );
+        }
     }
 }

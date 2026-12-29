@@ -1668,3 +1668,40 @@ fn live_defaults() -> ParallelModeLiveSessionDetailDefaults<'static> {
         authority_refresh_outcome: "authority unavailable",
     }
 }
+
+#[test]
+fn start_commit_is_optional_and_round_trips_in_the_lease() {
+    let request = ParallelModeSlotLeaseRequest::from_task_identity("task", "Task");
+    assert!(request.start_commit_sha.is_none());
+    let start = "a".repeat(40);
+    assert_eq!(
+        request.with_start_commit_sha(&start).start_commit_sha,
+        Some(start.clone())
+    );
+    let legacy = lease(
+        "slot-1",
+        "task",
+        "Task",
+        "agent",
+        ParallelModeSlotLeaseState::Leased,
+        "now",
+        None,
+    );
+    let json = serde_json::to_string(&legacy).unwrap();
+    assert!(!json.contains("start_commit_sha"));
+    assert!(
+        serde_json::from_str::<ParallelModeSlotLeaseSnapshot>(&json)
+            .unwrap()
+            .start_commit_sha
+            .is_none()
+    );
+    let selected = legacy.with_start_commit_sha(Some(start.clone()));
+    let restored: ParallelModeSlotLeaseSnapshot =
+        serde_json::from_str(&serde_json::to_string(&selected).unwrap()).unwrap();
+    assert_eq!(restored.start_commit_sha, Some(start));
+    assert_eq!(restored, selected);
+    assert!(!restored.same_generation_as(&restored.clone().with_start_commit_sha(None)));
+    assert!(
+        !restored.same_generation_as(&restored.clone().with_start_commit_sha(Some("b".repeat(40))))
+    );
+}
