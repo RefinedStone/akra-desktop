@@ -1,0 +1,19 @@
+[
+  { "text": "완료 보고를 읽는다", "source": "userReview", "auto": true, "manual": "judgment", "merge": true, "review": true },
+  { "text": "UI: check the layout", "source": "userReview", "auto": true, "manual": "judgment", "merge": true, "review": true },
+  { "text": "file:result.txt", "source": "workspaceFile", "auto": false, "manual": "unavailableFile", "merge": false, "review": false },
+  { "text": "contains:src/a:b:c", "source": "workspaceFile", "auto": false, "manual": "unavailableFile", "merge": false, "review": false },
+  { "text": "changes-only:src/, .github/workflows", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false },
+  { "text": "host-check:task:tests", "source": "hostVerification", "auto": false, "manual": null, "merge": false, "review": false },
+  { "text": "ci-check:6:Tests", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false },
+  { "text": "pr-merge:6", "source": "githubCheck", "auto": false, "manual": null, "merge": true, "review": false },
+  { "text": "pr-review:6", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": true },
+  { "text": "file:", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "file:../outside", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "contains:a: ", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "changes-only:.git/config", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "host-check:missing", "source": "hostVerification", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "ci-check:0:Tests", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "pr-review:0", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "pr-merge:dev", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true }
+]

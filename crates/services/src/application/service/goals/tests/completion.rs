@@ -854,3 +854,84 @@ fn manual_file_confirmation_rejects_changed_identity_and_activity_at_each_observ
         }
     }
 }
+
+#[test]
+fn legacy_criteria_keep_the_same_manual_and_pull_choices_as_desktop() {
+    let (journal, mut driver) = (Journal::default(), Driver::default());
+    ready(&journal, &mut driver);
+    let mut old = json!(journal.load().unwrap());
+    old.as_object_mut().unwrap().remove("schema");
+    old.as_object_mut().unwrap().remove("controls");
+    for field in ["verified", "budget", "initialOptions"] {
+        old["goals"][0].as_object_mut().unwrap().remove(field);
+    }
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../../../../tests/fixtures/goal_criteria.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let text = case["text"].as_str().unwrap();
+        old["goals"][0]["tasks"][0]["acceptanceCriteria"] = json!([text]);
+        let book: Book = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(book.schema, 0);
+        let mut goal = book.goals[0].clone();
+        goal.phase = Phase::Verify;
+        let mut draft = goal.clone();
+        assert_eq!(
+            plan::approve(&mut draft, 10, "test").is_ok(),
+            case["invalid"] != true,
+            "{text}"
+        );
+        let mut record = verified(&goal);
+        record.criteria[0].source = CriterionSource::for_criterion(text);
+        assert_eq!(json!(record.criteria[0].source), case["source"], "{text}");
+        goal.verification = Some(record.clone());
+        assert_eq!(
+            goal.can_finish_step(StepCompletion::Verified),
+            case["invalid"] != true && !goal.tasks[0].requires_pull(),
+            "{text}"
+        );
+        record.status = CriterionStatus::Unavailable;
+        record.criteria[0].status = CriterionStatus::Unavailable;
+        goal.verification = Some(record);
+        assert_eq!(
+            goal.can_finish_step(StepCompletion::UserConfirmed),
+            case["manual"] == "judgment",
+            "{text}"
+        );
+        assert_eq!(
+            goal.can_finish_step(StepCompletion::UserConfirmedUnavailableFiles),
+            case["manual"] == "unavailableFile",
+            "{text}"
+        );
+
+        // A second, qualitative criterion fills the required merge slot when testing review.
+        let task = &mut goal.tasks[0];
+        task.acceptance_criteria.push("merge".into());
+        let link = |merge_index, review_index, number| PullLink {
+            repository: "org/repo".into(),
+            base: "dev".into(),
+            head: "a".repeat(40),
+            number,
+            merge_index,
+            review_index,
+        };
+        assert_eq!(link(0, None, 6).valid_for(task), case["merge"], "{text}");
+        assert_eq!(
+            link(1, Some(0), 6).valid_for(task),
+            case["review"],
+            "{text}"
+        );
+        assert_eq!(
+            link(0, None, 7).valid_for(task),
+            case["manual"] == "judgment",
+            "{text}"
+        );
+        assert_eq!(
+            link(1, Some(0), 7).valid_for(task),
+            case["manual"] == "judgment",
+            "{text}"
+        );
+        assert_eq!(json!(task)["acceptanceCriteria"], json!([text, "merge"]));
+    }
+}

@@ -91,9 +91,8 @@ pub(super) fn repeats_failure(
 pub(super) fn recheck_limit(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room) -> bool {
     let task = &g.tasks[g.index];
     let Some(index) = task
-        .acceptance_criteria
-        .iter()
-        .position(|s| s.starts_with(CHANGES_ONLY))
+        .criteria()
+        .position(|c| matches!(c, GoalCriterion::ChangesOnly(_)))
     else {
         return true;
     };
@@ -117,11 +116,10 @@ pub(super) fn check(
     changes: Option<&StepChanges>,
     room: &Room,
 ) -> Evidence {
-    let Some(allowed) = task
-        .acceptance_criteria
-        .iter()
-        .find_map(|criterion| allowed_paths(criterion))
-    else {
+    let Some(allowed) = task.criteria().find_map(|c| match c {
+        GoalCriterion::ChangesOnly(paths) => paths,
+        _ => None,
+    }) else {
         return Evidence::NeedsReview;
     };
     let Some(changes) =
