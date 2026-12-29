@@ -995,6 +995,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   /** 턴으로 옮긴 뒤 그 안의 자리로 더 옮긴다. 턴의 높이를 재는 동안에는 자리가 바뀌므로, 두 프레임이 같을 때까지 기다린다. */
   const reveal = (rectOf: () => DOMRect | undefined, distance: (rect: DOMRect, view: DOMRect) => number) => {
     const turn = ++reveals.current;
+    aimed.current = null;
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
     revealing.current = true;
@@ -1247,17 +1248,20 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   }
 
   const toBottom = () => {
+    // 아직 가는 중인 질문이 화면을 되돌리지 않게 한다.
+    reveals.current += 1;
+    revealing.current = false;
     followBottom.current = true;
     setAtBottom(true);
     virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
   };
   const goToQuestion = (turnId: string) => {
-    aimed.current = turnId;
     followBottom.current = false;
     virtualizer.scrollToIndex(turns.findIndex(({ id }) => id === turnId), { align: "start" });
     // 가는 동안 이전 턴이 앞에 붙으면 순번이 바뀌므로 그릴 때마다 찾는다.
     reveal(() => scrollRef.current?.querySelector(`.turn-row[data-index="${virtualizer.getVirtualItems().find(({ key }) => key === turnId)?.index}"] .user-message`)?.getBoundingClientRect(),
       (rect, view) => rect.top - view.top - QUESTION_MARGIN_PX);
+    aimed.current = turnId;
   };
   const stepQuestion = (step: -1 | 1) => {
     const view = scrollRef.current, questions = questionsOf(turns), aim = revealing.current ? aimed.current : null;

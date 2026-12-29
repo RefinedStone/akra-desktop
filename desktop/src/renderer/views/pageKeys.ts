@@ -24,6 +24,8 @@ export function stepQuestionByKey(event: KeyboardEvent): void {
   // 터미널에서는 셸의 키이고, 목록 상자에서는 여는 키이고, macOS 에서는 쓰던 글의 문단을 옮기는 키이다.
   if (target instanceof HTMLSelectElement || (target instanceof Element && target.closest(".terminal-body"))
     || (navigator.userAgent.includes("Mac") && target instanceof HTMLTextAreaElement && target.value !== "")) return;
+  // 옆 칸의 dot 과 이야기하는 중이면 뒤의 대화를 옮기지 않는다.
+  if (target instanceof Element && target.closest("aside")?.querySelector(".conversation")) return;
   const button = document.querySelector<HTMLElement>(`[data-question-step="${event.key === "ArrowUp" ? -1 : 1}"]`);
   if (!button?.checkVisibility() || document.querySelector("dialog:modal")) return;
   event.preventDefault();
