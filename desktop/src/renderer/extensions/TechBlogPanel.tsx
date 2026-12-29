@@ -400,7 +400,7 @@ function Editor({ article, edit, working, act, onDone, children }: Omit<ViewProp
     {children}
     <details><summary>{t("extensions.figures", { number: article.figures.length })}</summary>
       <ul>{article.figures.map(f => <li key={f.id}><code>{`![${f.alt}](${f.path})`}</code></li>)}</ul>
-      <label>{t("extensions.caption")}<input value={caption} onChange={e => setCaption(e.target.value)} /></label>
+      <label>{t("extensions.caption")}<input spellCheck value={caption} onChange={e => setCaption(e.target.value)} /></label>
       <label>PNG<input type="file" accept="image/png" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
       <button type="button" className="button" disabled={working || !!edit || !file || !caption.trim()} onClick={() => void attach()}>{t("extensions.addFigure")}</button>
       {edit && <p className="muted">{t("extensions.addFigureHint")}</p>}
