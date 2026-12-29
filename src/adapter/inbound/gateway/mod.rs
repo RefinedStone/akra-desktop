@@ -5,6 +5,7 @@
 //! 순수 중계는 application use case 가 아니므로 inbound port 없이 composition 이 조립한 outbound port 를
 //! 쓴다. Telegram 입구가 `TelegramBotPort` 를 쓰는 것과 같은 구조이다.
 
+mod akra_work;
 mod auxiliary_sources;
 mod chat_page_driver;
 mod chats;
@@ -258,6 +259,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         conversation_workspaces,
         issue_handoff,
         dots,
+        akra_work,
         chats,
         issue_drafts,
         delegations,
@@ -302,6 +304,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             conversation_workspaces: Some(conversation_workspaces),
             issue_handoff: Some(issue_handoff),
             dots,
+            akra_work,
             chats,
             issue_drafts: Some(issue_drafts),
         },

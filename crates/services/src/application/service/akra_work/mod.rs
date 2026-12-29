@@ -2,6 +2,7 @@
 //! scheduling and retries. A successful call exposes only the ledger receipt.
 mod answer;
 pub mod dot_throw;
+pub mod host;
 pub mod listen;
 mod prompt;
 pub mod review;

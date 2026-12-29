@@ -1,0 +1,251 @@
+//! Akra 에게 맡긴 일의 호스트이다 (plan 65, #4446). 지금은 dot 에게 던지기와 그 기록에만 답한다. `akra/work/*` 는
+//! #4451 이, 결과를 가서 보는 일은 #4447 이 더한다.
+//! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use futures_util::future::BoxFuture;
+use futures_util::stream::{self, BoxStream};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::sync::watch;
+
+use super::dot_throw::DotThrowService;
+use crate::application::port::inbound::akra_work_host_port::{
+    AkraWorkHostPort, AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, ThrowRecord,
+    ThrowRequest, ThrowsResponse,
+};
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, AkraWorkStorePort,
+};
+use crate::domain::akra_work::attempt::{Attempt, Receipt};
+use crate::domain::akra_work::{Budget, Chunk, ChunkState, Work, WorkRepository, WorkStage};
+
+/// 첫 말 하나, 묻기 둘 (답이 없을 때, 찾은 PR 이 이 일의 것인지), 고칠 것 둘이다 (plan 65 D2 §6).
+const THROW_SENDS: u32 = 5;
+const THROW_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
+const TITLE_MAX_CHARS: usize = 80;
+const ID_MAX_BYTES: usize = 128;
+
+type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
+/// 폴더가 속한 저장소의 이름 (`owner/name`) 과 저장소이다.
+type RepositoryReader = Box<dyn Fn(&str) -> anyhow::Result<(String, WorkRepository)> + Send + Sync>;
+
+pub struct AkraWorkHost {
+    store: Arc<dyn AkraWorkStorePort>,
+    throws: DotThrowService,
+    repository: RepositoryReader,
+    now: Clock,
+    /// 같은 id 의 두 요청이 함께 오면 뒤의 것은 앞의 것이 남긴 기록을 받는다.
+    throwing: Mutex<()>,
+    changes: watch::Sender<()>,
+}
+
+impl AkraWorkHost {
+    /// `throws` 는 같은 `store` 로 만든 것이다.
+    pub fn new(
+        store: Arc<dyn AkraWorkStorePort>,
+        throws: DotThrowService,
+        repository: RepositoryReader,
+        now: Clock,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            throws,
+            repository,
+            now,
+            throwing: Mutex::new(()),
+            changes: watch::Sender::default(),
+        })
+    }
+
+    /// 앞의 실행이 보냈는지 모르는 말을 방에서 찾아 적는다. 다시 보내지 않는다. 네트워크를 기다린다.
+    pub fn settle_unknown(&self) -> Result<(), AkraWorkStoreError> {
+        for attempt in self.store.attempts(None)? {
+            if attempt.state.is_closed() || !has_unknown_message(&attempt) {
+                continue;
+            }
+            match self.throws.settle(&attempt.work_id, &attempt.id) {
+                Ok(_) => self.changes.send_replace(()),
+                Err(error) => {
+                    tracing::warn!(%error, attempt = %attempt.id, "the dot message is not confirmed");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn throw(&self, request: &ThrowRequest) -> Result<ThrowRecord, AkraWorkRequestError> {
+        let _one = self.throwing.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = self.record(&request.id).map_err(refused)? {
+            // 방을 읽지 못해도 있는 기록은 돌려준다: 앞의 요청이 보냈을 수 있으므로 거절이 아니다.
+            let settled = self
+                .throws
+                .settle(&known.attempt.work_id, &known.attempt.id);
+            return Ok(ThrowRecord {
+                attempt: settled.unwrap_or(known.attempt),
+                ..known
+            });
+        }
+        let work = self.new_work(request)?;
+        let attempt = self
+            .throws
+            .throw_new(work, &chunk_id(&request.id), &attempt_id(&request.id));
+        self.changes.send_replace(());
+        Ok(ThrowRecord {
+            attempt: attempt.map_err(refused)?,
+            receipts: Vec::new(),
+        })
+    }
+
+    /// 이 id 로 던진 기록이다. 영수증을 먼저 읽는다: 시도는 읽은 영수증보다 오래된 것이 아니다.
+    fn record(&self, id: &str) -> Result<Option<ThrowRecord>, AkraWorkStoreError> {
+        let receipts = self.store.receipts(id)?;
+        let attempts = self.store.attempts(Some(id))?;
+        let attempt = attempts
+            .into_iter()
+            .find(|attempt| attempt.id == attempt_id(id));
+        Ok(attempt.map(|attempt| with_receipts(attempt, &receipts)))
+    }
+
+    fn all_throws(&self) -> Result<ThrowsResponse, AkraWorkStoreError> {
+        let mut receipts = Vec::new();
+        for work in self.store.works()? {
+            receipts.extend(self.store.receipts(&work.id)?);
+        }
+        let attempts = self.store.attempts(None)?;
+        let throws = attempts
+            .into_iter()
+            .filter(|attempt| attempt.throw.is_some())
+            .map(|attempt| with_receipts(attempt, &receipts))
+            .collect();
+        Ok(ThrowsResponse { throws })
+    }
+
+    /// 조각 하나인 일이다. 기획을 거치지 않으므로 정한 것과 한 장이 없다.
+    fn new_work(&self, request: &ThrowRequest) -> Result<Work, AkraWorkRequestError> {
+        let id = &request.id;
+        if id.is_empty() || id.len() > ID_MAX_BYTES || id.chars().any(char::is_control) {
+            return Err(refused("akra_work_id_invalid"));
+        }
+        let task = request.task.trim();
+        let title: String = task
+            .lines()
+            .next()
+            .ok_or_else(|| refused("akra_task_missing"))?
+            .chars()
+            .take(TITLE_MAX_CHARS)
+            .collect();
+        let (project, repository) =
+            (self.repository)(&request.workspace).map_err(|error| refused(format!("{error:#}")))?;
+        Ok(Work {
+            id: id.clone(),
+            version: 0,
+            project,
+            repository: Some(repository),
+            goal: title.clone(),
+            check: None,
+            revision: 1,
+            stage: WorkStage::Doing,
+            decisions: Vec::new(),
+            chunks: vec![Chunk {
+                id: chunk_id(id),
+                title,
+                task: task.to_owned(),
+                needs: Vec::new(),
+                keeps: Vec::new(),
+                // 나누지 않은 일이므로 모른다.
+                expected_lines: 0,
+                model: None,
+                revision: 1,
+                state: ChunkState::Waiting,
+                note: None,
+                attempt_id: None,
+                pull: None,
+            }],
+            questions: Vec::new(),
+            sheet: Vec::new(),
+            budget: Budget {
+                sends_left: THROW_SENDS,
+                until: (self.now)() + THROW_LIFETIME_MS,
+            },
+        })
+    }
+
+    fn answer_throw(&self, params: Value) -> Result<Value, AkraWorkRequestError> {
+        let request: ThrowRequest = parse(params)?;
+        // 도중에 멈춰도 적은 시도가 있으면 갔을 수 있다. 거절이 아니라 그 기록으로 답한다.
+        let thrown = catch_unwind(AssertUnwindSafe(|| self.throw(&request))).unwrap_or_else(|_| {
+            self.record(&request.id)
+                .map_err(refused)?
+                .ok_or_else(|| refused("akra_request_stopped"))
+        });
+        value(thrown?)
+    }
+}
+
+impl AkraWorkHostPort for AkraWorkHost {
+    fn request(
+        self: Arc<Self>,
+        method: String,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, AkraWorkRequestError>> {
+        Box::pin(async move {
+            // 던지기는 네트워크를, 읽기는 파일을 기다린다.
+            tokio::task::spawn_blocking(move || match method.as_str() {
+                DOTS_THROW_METHOD => self.answer_throw(params),
+                DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
+                _ => Err(AkraWorkRequestError::Unsupported),
+            })
+            .await
+            .unwrap_or_else(|_| Err(refused("akra_request_stopped")))
+        })
+    }
+
+    fn changes(&self) -> BoxStream<'static, ()> {
+        Box::pin(stream::unfold(
+            self.changes.subscribe(),
+            |mut changes| async move { Some((changes.changed().await.ok()?, changes)) },
+        ))
+    }
+
+    /// 요청이 끝난 뒤에 혼자 이어 하는 일은 아직 없다. 요청은 Gateway 가 센다.
+    fn has_pending_work(&self) -> bool {
+        false
+    }
+}
+
+fn chunk_id(work_id: &str) -> String {
+    format!("{work_id}/chunk")
+}
+
+fn attempt_id(work_id: &str) -> String {
+    format!("{work_id}/dot")
+}
+
+fn has_unknown_message(attempt: &Attempt) -> bool {
+    let throw = attempt.throw.as_ref();
+    throw.is_some_and(|throw| throw.messages.iter().any(|message| message.sent.is_none()))
+}
+
+fn with_receipts(attempt: Attempt, receipts: &[Receipt]) -> ThrowRecord {
+    let receipts = receipts
+        .iter()
+        .filter(|receipt| receipt.attempt_id == attempt.id)
+        .cloned()
+        .collect();
+    ThrowRecord { attempt, receipts }
+}
+
+fn parse<T: DeserializeOwned>(params: Value) -> Result<T, AkraWorkRequestError> {
+    serde_json::from_value(params).map_err(refused)
+}
+
+fn value(answer: impl Serialize) -> Result<Value, AkraWorkRequestError> {
+    serde_json::to_value(answer).map_err(refused)
+}
+
+fn refused(reason: impl std::fmt::Display) -> AkraWorkRequestError {
+    AkraWorkRequestError::Refused(reason.to_string())
+}

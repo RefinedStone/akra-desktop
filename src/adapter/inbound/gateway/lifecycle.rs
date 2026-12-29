@@ -106,11 +106,13 @@ pub(super) async fn no_work(
     let kernels = kernels.clone();
     let delegations = services.delegations.clone();
     let goals = services.goals.clone();
+    let akra_work = services.akra_work.clone();
     let check = tokio::task::spawn_blocking(move || {
         !delegations.has_pending_work()
             && kernels.can_stop_gateway(Instant::now())
             && !hosts.has_pending_work()
             && !goals.is_some_and(|(_, goals)| goals.has_pending_work())
+            && !akra_work.is_some_and(|work| work.has_pending_work())
     });
     // A blocked read, failed worker or inaccessible store is not evidence of idleness.
     matches!(timeout(STOP_TIMEOUT, check).await, Ok(Ok(true)))
