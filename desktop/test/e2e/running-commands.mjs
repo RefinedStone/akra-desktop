@@ -31,6 +31,8 @@ const stops = [];
 const left = [];
 /** 참이면 목록의 요청에 답하지 않는다. */
 let silent = false, asked = 0;
+/** 참이면 목록을 읽다가 서버의 안에서 오류가 난다. */
+let broken = false;
 /** 멈추지 못하는 명령이다. */
 let stubborn = "4103";
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -40,6 +42,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "thread/unsubscribe") { left.push(params.threadId); return { result: { status: "unsubscribed" } }; }
     if (method === "thread/turns/list") return { result: { data: threads[params.threadId], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/backgroundTerminals/list" && silent) { asked += 1; return null; }
+    if (method === "thread/backgroundTerminals/list" && broken) return { error: { code: -32603, message: "internal error" } };
     if (method === "thread/backgroundTerminals/list") return running[params.threadId] ? { result: { data: running[params.threadId], nextCursor: null } } : { error: { code: -32600, message: `thread not found: ${params.threadId}` } };
     if (method === "thread/backgroundTerminals/terminate") {
       stops.push(params);
@@ -77,7 +80,7 @@ try {
   await open("live");
   await page.getByTestId("item-command").waitFor();
   assert.equal(await line.count(), 0, "a running turn shows its command itself");
-  while (await app.evaluate(() => globalThis.counted.length) === 0) await page.waitForTimeout(50);
+  for (let tries = 0; tries < 200 && await app.evaluate(() => globalThis.counted.length) === 0; tries += 1) await page.waitForTimeout(50);
   assert.deepEqual(await app.evaluate(() => [...new Set(globalThis.counted)]), [0], "closing the window during a turn asks nothing new");
   gateway.sendAppServerNotification("item/completed", { threadId: "live", turnId: "live", completedAtMs: 1, item: answer });
   gateway.sendAppServerNotification("turn/completed", { threadId: "live", turn: { ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
@@ -91,14 +94,21 @@ try {
 
   // 다른 대화를 보고 와도 서버는 돈다. 떠난 대화의 구독을 끝내지 않는다.
   threads.live = [{ ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [...live.items, answer] }];
-  await open("elsewhere");
+  const warns = /에이전트가 켜 둔 명령 1개 \(창을 닫고 1분 뒤에 종료될 수 있음\)/;
+  await page.getByTestId("fleet-open").click();
   await line.waitFor({ state: "detached" });
+  assert.match(await exitQuestion(), warns, "the board hides the line, not the command");
+  broken = true;
+  await open("elsewhere");
+  await page.getByTestId("composer-input").waitFor();
   await page.waitForTimeout(500);
   assert.deepEqual(left, [], "a conversation whose command runs keeps its subscription");
-  assert.match(await exitQuestion(), /에이전트가 켜 둔 명령 1개 \(창을 닫으면 1분 뒤에 종료\)/);
+  assert.match(await exitQuestion(), warns, "a failed read does not hide a known command");
   await open("live");
   await line.waitFor();
-  assert.match(await exitQuestion(), /에이전트가 켜 둔 명령 1개/, "a command that the person sees again counts once");
+  await page.waitForTimeout(300);
+  assert.match(await exitQuestion(), warns, "a command that the person sees again counts once");
+  broken = false;
 
   await button.click();
   await list.getByRole("button", { name: "멈추기" }).click();
@@ -126,7 +136,7 @@ try {
   // 답을 받기 전에 접속이 끊기면 줄을 그대로 두고 다시 묻는다. 멈춘 명령은 그때 빠진다.
   silent = true;
   await list.getByRole("button", { name: "멈추기" }).click();
-  while (asked === 0) await page.waitForTimeout(50);
+  for (let tries = 0; tries < 200 && asked === 0; tries += 1) await page.waitForTimeout(50);
   gateway.disconnectClients("experimental");
   await page.waitForTimeout(500);
   assert.equal(await line.count(), 1, "a lost connection does not hide the line");

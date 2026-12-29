@@ -1,61 +1,60 @@
 // 턴이 끝난 뒤에도 도는 명령이다. 에이전트가 켜 둔 개발 서버 같은 것이다. 입력창 위에 한 줄로 알리고, 여기서 멈춘다.
 import { useEffect, useState } from "react";
-import { create } from "zustand";
 
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { PopButton } from "../design/PopButton";
-import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { useDesktopStore } from "../session/desktopStore";
-import type { RunningCommand } from "../session/runningCommand";
+import { refused } from "../session/leftover";
+import { outlivingCommands, type RunningCommand, setRunningCommands, useRunningCommands } from "../session/runningCommand";
 import { toast } from "../session/uiStore";
 import { stepSummary, type StepItem } from "./turnBlocks";
 
 /** 서버는 끝난 것을 알리지 않는다. 도는 명령이 있는 동안에만 다시 읽는다. */
 const REREAD_MS = 10_000;
 
-/** 열린 스레드의 것이다. */
-export const useRunningCommands = create<{ commands: readonly RunningCommand[] }>(() => ({ commands: [] }));
+type Read = (threadId: string) => Promise<readonly RunningCommand[]>;
 
-/** 진행 중인 턴이 켠 명령은 그 턴의 단계에 보인다. 그 밖의 것이 턴보다 오래 도는 명령이다. */
-export function outlivingCommands(): readonly RunningCommand[] {
-  const { commands } = useRunningCommands.getState(), turn = useDesktopStore.getState().transcript?.turns.at(-1);
-  return turn?.status === "inProgress" ? commands.filter(({ itemId }) => !turn.items.some((item) => item.id === itemId)) : commands;
-}
+/** 서버가 거절하면 도는 명령이 없는 것이다. 답을 받지 못했으면 앞의 목록을 둔다. */
+const refresh = async (threadId: string, read: Read, current = () => true) => {
+  const commands = await read(threadId).catch(refused).then((list) => list ?? [], () => null);
+  if (commands && current()) setRunningCommands(threadId, commands);
+  return commands;
+};
 
 const title = ({ command, cwd }: RunningCommand) => stepSummary({ type: "commandExecution", command, cwd, commandActions: [] } as unknown as StepItem);
 
-export function RunningCommandsLine({ read, stop }: { read(threadId: string): Promise<readonly RunningCommand[]>; stop(threadId: string, processId: string): Promise<void> }) {
+/** 열린 스레드의 명령을 읽는다. 새 대화 화면이나 현황판을 보는 동안에도 읽는다: 창을 닫기 전에 이 수를 묻는다. */
+export function RunningCommandsWatch({ read }: { read: Read }) {
   const threadId = useDesktopStore((state) => state.openThreadId);
   const connected = useDesktopStore((state) => state.connection?.phase === "connected");
-  const turn = useDesktopStore((state) => state.transcript?.turns.at(-1));
-  const [reads, setReads] = useState(0);
-  const [stopping, setStopping] = useState<string | null>(null);
-  useRunningCommands((state) => state.commands);
-  const status = turn?.status;
+  const status = useDesktopStore((state) => state.transcript?.turns.at(-1)?.status);
   useEffect(() => {
     if (!threadId || !connected || !status) return;
     let current = true, timer: number | undefined;
     const look = async () => {
-      // 서버가 거절하면 알릴 것이 없다. 답을 받지 못했으면 앞의 목록을 두고 다시 묻는다.
-      const commands = await read(threadId).catch((error: unknown) => error instanceof JsonRpcError ? [] : null);
-      if (!current) return;
-      if (commands) useRunningCommands.setState({ commands });
-      if (commands?.length !== 0) timer = window.setTimeout(() => void look(), REREAD_MS);
+      const commands = await refresh(threadId, read, () => current);
+      if (current && commands?.length !== 0) timer = window.setTimeout(() => void look(), REREAD_MS);
     };
     void look();
     return () => { current = false; window.clearTimeout(timer); };
-  }, [threadId, connected, status, reads, read]);
-  useEffect(() => () => useRunningCommands.setState({ commands: [] }), [threadId]);
+  }, [threadId, connected, status, read]);
+  return null;
+}
 
-  const commands = outlivingCommands();
+export function RunningCommandsLine({ read, stop }: { read: Read; stop(threadId: string, processId: string): Promise<void> }) {
+  const threadId = useDesktopStore((state) => state.openThreadId);
+  const turn = useDesktopStore((state) => state.transcript?.turns.at(-1));
+  const [stopping, setStopping] = useState<string | null>(null);
+  useRunningCommands((state) => state.byThread);
+  const commands = threadId ? outlivingCommands(threadId, turn) : [];
   if (!threadId || commands.length === 0) return null;
   const end = async ({ processId }: RunningCommand) => {
     setStopping(processId);
     try { await stop(threadId, processId); }
     catch (error) { toast(t("conversation.commandNotStopped", { reason: error instanceof Error ? error.message : String(error) })); }
     setStopping(null);
-    setReads((count) => count + 1);
+    await refresh(threadId, read);
   };
   return (
     <div className="running-commands" data-testid="running-commands">

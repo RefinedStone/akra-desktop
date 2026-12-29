@@ -34,6 +34,7 @@ import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
 import { createDesktopAgentHandler, desktopAgentScope } from "./agentUi/desktopAgentScreen";
 import { answerUiCall, useAgentUi } from "./agentUi/agentUiHost";
+import { outlivingCommands, useRunningCommands } from "./session/runningCommand";
 import { useSettings } from "./session/settingsStore";
 import { ApprovalPrompt } from "./conversation/ApprovalPrompt";
 import { AsyncQuestionCards } from "./conversation/AsyncQuestionCards";
@@ -123,7 +124,7 @@ import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
 import { CodexGoalLine } from "./conversation/CodexGoalLine";
 import { type LeftoverActions, LeftoverCard } from "./conversation/LeftoverCard";
-import { outlivingCommands, RunningCommandsLine, useRunningCommands } from "./conversation/RunningCommands";
+import { RunningCommandsLine, RunningCommandsWatch } from "./conversation/RunningCommands";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { threadFiles } from "./work/threadFiles";
@@ -757,7 +758,6 @@ export function App() {
     created.onQueueStopped = tellQueueStopped("local");
     created.start();
     session.current = created;
-    created.onLeftCommands = reportReservations;
     const unqueue = created.nextTurnQueue.subscribe(reportReservations), uncount = useRunningCommands.subscribe(reportReservations);
     return () => {
       unqueue();
@@ -797,8 +797,12 @@ export function App() {
       if (host !== shown) left?.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
   }), []);
-  const reportReservations = () => window.akra.settings.reportReservations([session.current, ...remoteSessions.current.values()]
-    .reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0), outlivingCommands().length + (session.current?.leftCommands() ?? 0));
+  const reportReservations = () => {
+    const { openThreadId, transcript } = useDesktopStore.getState(), turn = transcript?.turns.at(-1);
+    window.akra.settings.reportReservations(
+      [session.current, ...remoteSessions.current.values()].reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0),
+      Object.keys(useRunningCommands.getState().byThread).reduce((sum, id) => sum + outlivingCommands(id, id === openThreadId ? turn : undefined).length, 0));
+  };
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
   const accountHost = accountServiceHost(remoteAgents, remoteHosts);
@@ -1818,6 +1822,7 @@ export function App() {
       {sidebarOpen && <div style={{ display: sidebarShown ? "contents" : "none" }}><AreaBoundary area={t("app.areaSidebar")}><Slot name="sidebar"><Sidebar onOpenThread={openThread} onOpenRemoteThread={openRemoteThread} onStartRemoteThread={startRemoteThread} onLoadToolHosts={loadToolHosts} onReloadChats={reloadChats} onReloadRemoteThreads={reloadRemoteThreads} onReadSessionId={readSessionId} threadActions={threadActions} /></Slot></AreaBoundary></div>}
       <div className="workspace">
         <Slot name="top-bar"><TopBar sidebarShown={sidebarShown} goalVisible={goalVisible} onNavigate={navigate} onFork={forkOpenThread} tree={tree} documentCount={(shownDocuments.phase === "loaded" ? shownDocuments.documents.length : 0) + fileCount} changedDocumentCount={shownDocuments.phase === "loaded" ? changedCount(shownDocuments.documents) : 0} delegationEnabled={delegationEnabled} enabledExtensions={enabledExtensions} blog={blog} /></Slot>
+        <RunningCommandsWatch read={runningCommands} />
         <SessionBanner />
         <ConfigProblemBanner recheck={recheckConfig} />
         <Toasts />

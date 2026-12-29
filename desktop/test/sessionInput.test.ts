@@ -12,6 +12,7 @@ import type { IsolatedWorkspaceStarter } from "../src/renderer/session/isolatedW
 import { type DesktopState, mergeWorkspaceFolders, moveWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
 import { JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
+import { setRunningCommands, useRunningCommands } from "../src/renderer/session/runningCommand";
 
 interface Sent {
   id?: number | string;
@@ -1755,14 +1756,14 @@ describe("subscription of the thread that the window leaves", () => {
   it("keeps it while a command of the agent runs, because Codex ends the command of a conversation that nobody has", async () => {
     const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
     const answers = withHistory(h, { commands: [command], goal: null });
-    const counts: number[] = [];
-    h.session.onLeftCommands = () => counts.push(h.session.leftCommands());
+    const known = () => useRunningCommands.getState().byThread.t1?.length ?? 0;
+    setRunningCommands("t1", [command, command]);
     vi.useFakeTimers();
     try {
       void h.session.openThread("b");
       await vi.advanceTimersByTimeAsync(61_000);
       expect(unsubscribed(h)).toEqual([]);
-      expect(counts).toEqual([1, 1]);
+      expect(known()).toBe(1);
       // 확인하지 못한 것은 없는 것이 아니다.
       const unsure = [{ commands: new Error("no answer") }, { commands: new JsonRpcError(-32603, "internal") }, { commands: [], goal: new Error("no answer") }, { goal: null, ready: false }];
       for (const each of unsure) {
@@ -1770,6 +1771,7 @@ describe("subscription of the thread that the window leaves", () => {
         await vi.advanceTimersByTimeAsync(60_000);
         expect(unsubscribed(h)).toEqual([]);
       }
+      expect(known()).toBe(0); // 셋째에서 없다고 확인했다.
       answers.ready = true;
       // 다른 대화의 소식이 다시 볼 때를 미루지 않는다.
       h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
@@ -1777,7 +1779,6 @@ describe("subscription of the thread that the window leaves", () => {
       h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "idle" } } });
       await vi.advanceTimersByTimeAsync(0);
       expect(unsubscribed(h)).toEqual(["t1"]);
-      expect(counts.at(-1)).toBe(0);
       h.session.stop();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -1832,9 +1833,7 @@ describe("subscription of the thread that the window leaves", () => {
     const answers = withHistory(h, { commands: [command], goal: null });
     await leave(h);
     answers.commands = [];
-    expect(h.session.leftCommands()).toBe(1);
     await leave(h, "t1");
-    expect(h.session.leftCommands()).toBe(0); // 화면이 센다.
     await ended(h, "thread/status/changed", { status: { type: "idle" } });
     expect(unsubscribed(h)).not.toContain("t1");
     await leave(h);

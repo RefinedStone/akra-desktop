@@ -79,7 +79,7 @@ import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } 
 import { type ExperimentalConnection, within } from "./experimentalConnection";
 import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
 import { type Leftover, readLeftover, refused } from "./leftover";
-import type { RunningCommand } from "./runningCommand";
+import { outlivingCommands, type RunningCommand, setRunningCommands } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
@@ -383,8 +383,8 @@ export class DesktopSession {
   private holding: { generation: number; done: Promise<void> } | null = null;
   /** 보낼 글이 연결을 기다리는 대화이다. */
   private readonly sendsWaiting = new Map<string, OpenedThread | null>();
-  /** 떠났지만 할 일이 남아서 구독을 끝내지 않은 대화와, 거기에서 도는 명령의 수이다. */
-  private readonly keptLeft = new Map<string, number>();
+  /** 떠났지만 할 일이 남아서 구독을 끝내지 않은 대화이다. */
+  private readonly keptLeft = new Set<string>();
   private keptLeftTimer: ReturnType<typeof setTimeout> | undefined;
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
@@ -430,8 +430,6 @@ export class DesktopSession {
   agentUi: { enabled(): boolean } | null = null;
   /** 예약을 보내지 못하고 멈췄다. App 이 넣는다. */
   onQueueStopped: ((threadId: string, reason: string) => void) | null = null;
-  /** 떠난 대화에서 도는 명령의 수를 다시 읽었다. */
-  onLeftCommands: (() => void) | null = null;
   /** 그림 없이 기록을 읽는 둘째 접속이다. 처음 부를 때 연다. 로컬 창의 세션만 App 이 넣는다. */
   history: (() => Pick<ExperimentalConnection, "ready" | "request">) | null = null;
   /** 창이 성공적으로 연 대화의 UI 등록. 다른 창의 claim은 main이 따로 보유한다. */
@@ -548,8 +546,9 @@ export class DesktopSession {
         this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
+        // 구독이 끊겼으므로 떠난 대화의 명령도 끝난다.
+        for (const threadId of this.keptLeft) if (this.store.getOpenThreadId() !== threadId) setRunningCommands(threadId, []);
         this.keptLeft.clear();
-        this.onLeftCommands?.();
         // A new connection has new Gateway sources: a saved title source cannot be authorized again.
         this.titleSources.clear();
         if (!this.connected) this.provisionalTitles.clear();
@@ -826,7 +825,7 @@ export class DesktopSession {
       if (writerElsewhere) throw new Error(WRITER_ELSEWHERE_SEND_ERROR);
       if (thread.status.type === "active") throw new Error(t("session.turnChanged"));
       this.assertTurnSubmissionAvailable(threadId);
-      this.keepLeft(threadId);
+      this.keptLeft.add(threadId);
       return (await this.startTextTurn(threadId, text, { images, beforeSend: undefined })).turn?.id;
     } catch (error) {
       // 턴이 시작했는지 모르면 구독을 남긴다. 보내지 않은 것이 분명하면 잠금을 돌려준다.
@@ -855,7 +854,7 @@ export class DesktopSession {
       return;
     }
     this.assertWritable("turn/start");
-    this.keepLeft(threadId);
+    this.keptLeft.add(threadId);
     await this.startTextTurn(threadId, text.trim(), { images, beforeSend: undefined });
   }
 
@@ -1373,7 +1372,7 @@ export class DesktopSession {
    */
   private async release(threadId: string): Promise<void> {
     const waits = this.fullWrites();
-    if (waits) this.keepLeft(threadId);
+    if (waits) this.keptLeft.add(threadId);
     await null; // 부른 쪽이 화면의 대화를 바꾼 뒤에 본다.
     const done = !waits || await this.nothingLeft(threadId);
     // 묻는 동안 다시 열었거나, 일이 생겼거나, 접속이 바뀌었다.
@@ -1381,22 +1380,13 @@ export class DesktopSession {
     if (!done) {
       this.keptLeftTimer ??= setTimeout(() => {
         this.keptLeftTimer = undefined;
-        for (const id of this.keptLeft.keys()) this.releaseLeft(id);
+        for (const id of this.keptLeft) this.releaseLeft(id);
       }, KEPT_LEFT_MS);
       return;
     }
     this.keptLeft.delete(threadId);
+    setRunningCommands(threadId, []);
     await this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
-  }
-
-  private keepLeft(threadId: string): void {
-    this.keptLeft.set(threadId, this.keptLeft.get(threadId) ?? 0);
-  }
-
-  /** 떠난 대화에서 도는 명령의 수이다. 지금 보는 대화는 화면이 센다. */
-  leftCommands(): number {
-    const shown = this.store.getOpenThreadId();
-    return [...this.keptLeft].reduce((sum, [threadId, count]) => sum + (threadId === shown ? 0 : count), 0);
   }
 
   /** 떠난 대화의 일이 끝났을 수 있다. 알림과 예약의 상태를 모두 반영한 뒤에 본다. */
@@ -1414,10 +1404,9 @@ export class DesktopSession {
     const history = this.history?.();
     if (!history) return true;
     try {
-      const count = (await this.runningCommands(threadId).catch(refused))?.length ?? 0;
-      if (this.keptLeft.has(threadId)) this.keptLeft.set(threadId, count);
-      this.onLeftCommands?.();
-      if (count > 0) return false;
+      const commands = await this.runningCommands(threadId).catch(refused) ?? [];
+      if (this.keptLeft.has(threadId)) setRunningCommands(threadId, commands);
+      if (commands.length > 0) return false;
       return await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list") === null;
     } catch {
       return false;
@@ -1823,10 +1812,12 @@ export class DesktopSession {
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
     if (previousId && previousId !== nextThreadId) {
       this.titleSources.delete(previousId);
+      // 도는 턴의 명령은 턴과 함께 끝난다. 턴이 끝나면 세션이 다시 읽는다.
+      setRunningCommands(previousId, outlivingCommands(previousId, this.store.getTranscript()?.turns.at(-1)));
       this.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId) {
-      if (this.fullWrites()) this.keepLeft(previousId);
+      if (this.fullWrites()) this.keptLeft.add(previousId);
       if (this.runningTurnId(previousId) === null && !this.hasWork(previousId)) void this.release(previousId);
     }
   }

@@ -20,6 +20,7 @@ import { loginStep, useCodexLogin } from "../session/codexLogin";
 import { terminalOfOpenThread } from "../session/claudeTerminals";
 import type { ThreadImageRef } from "../session/turnPages";
 import { ConversationStoreContext, openThreadTitle, useConversationStore } from "../session/desktopStore";
+import { useRunningCommands } from "../session/runningCommand";
 import { useSettings } from "../session/settingsStore";
 import { openReview, progressToast, toast, useUiStore } from "../session/uiStore";
 import { AgentAnswerContext, AgentAskCard } from "./AgentAskCard";
@@ -46,7 +47,6 @@ import { TurnCommits } from "./TurnCommits";
 import { findNeedle, findTurns, findWork, foundLine, oneLine, shownAnswer, stepText } from "./find";
 import { findRanges, showInside } from "./findRanges";
 import { ItemView } from "./ItemView";
-import { useRunningCommands } from "./RunningCommands";
 import { SeenPictures } from "./SeenPictures";
 import { Slot } from "../slots";
 import { Picture } from "../design/Picture";
@@ -172,7 +172,7 @@ function AgentAnswer({ threadId, read }: { threadId: string; read: ReadLastTurn 
 /** 보존된 실행 출력과 오류를 보여 준다. */
 /** 끝을 모르는 단계의 표시이다. 턴보다 오래 도는 명령이면 그렇게 적는다. */
 function StepUnended({ id, children }: { id: string; children: ReactNode }) {
-  const running = useRunningCommands((state) => state.commands.some((command) => command.itemId === id));
+  const running = useRunningCommands((state) => Object.values(state.byThread).some((commands) => commands.some((command) => command.itemId === id)));
   return <span className={running ? "badge" : "badge badge-warn"}>{running ? t("conversation.stillRunning") : children}</span>;
 }
 
