@@ -4,10 +4,23 @@ import type { IBuffer, ILink, ILinkHandler, Terminal } from "@xterm/xterm";
 import { t } from "../../shared/i18n";
 import { MOD_KEY } from "../session/uiStore";
 
-/** 주소에 쓰는 ASCII 글자만 받는다: 뒤에 붙은 한국어 조사와 문장 부호는 주소가 아니다. */
-const URL_TEXT = /https?:\/\/[^\s"'<>`{}|\\^\u0080-\uffff]*[^\s"'<>`{}|\\^\u0080-\uffff.,:;!?()[\]]/gi;
+/** 주소에 쓰는 ASCII 글자만 받는다: 뒤에 붙은 한국어 조사는 주소가 아니다. */
+const URL_TEXT = /https?:\/\/[^\s"'<>`{}|\\^\u0080-\uffff]+/gi;
 /** 화면 폭에서 넘친 줄을 위아래로 이만큼만 잇는다. 줄바꿈 없는 큰 출력에서 마우스를 움직일 때마다 전부 읽지 않는다. */
 const MAX_ROWS = 20;
+
+/** 짝이 없는 닫는 괄호부터와 끝의 문장 부호는 주소를 감싼 글의 것이다. */
+function withoutSentence(text: string): string {
+  let round = 0, square = 0, end = 0;
+  for (; end < text.length; end += 1) {
+    if (text[end] === "(") round += 1;
+    else if (text[end] === "[") square += 1;
+    else if (text[end] === ")" && --round < 0) break;
+    else if (text[end] === "]" && --square < 0) break;
+  }
+  while (".,:;!?([".includes(text[end - 1]!)) end -= 1;
+  return text.slice(0, end);
+}
 
 /** `row`(1부터)를 지나는 주소와 그 칸이다. 화면 폭에서 넘친 줄은 한 줄로 본다. */
 export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILink, "text" | "range">[] {
@@ -28,7 +41,9 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
     }
   }
   return [...text.matchAll(URL_TEXT)]
-    .map((match) => ({ text: match[0], range: { start: cells[match.index]!, end: cells[match.index + match[0].length - 1]! } }))
+    .map((match) => ({ at: match.index, url: withoutSentence(match[0]) }))
+    .filter(({ url }) => URL.canParse(url))
+    .map(({ at, url }) => ({ text: url, range: { start: cells[at]!, end: cells[at + url.length - 1]! } }))
     .filter(({ range }) => range.start.y <= row && row <= range.end.y);
 }
 
