@@ -58,3 +58,13 @@ it("그만두라고 한 dot 의 결과는 맥락에 들어가지 않는다", () 
   expect(world.said.some((each) => each.tag === "먼저 알림" && each.text.includes("제주"))).toBe(false);
   expect(world.pieces.length).toBe(before + 1); // 알림 방식 하나만 늘었다
 });
+
+it("멈추지 않고 기다려도 모든 봇이 돌아온다", () => {
+  let world = choose(worldAt("unsure"), "toKeycap");
+  const line = nextLine(world);
+  expect(line).toContain("제주");
+  world = say(world, line!);
+  for (let second = 0; second < 20; second += 1) world = tick(world);
+  expect(world.bots).toEqual([]);
+  expect(world.pieces.some((each) => each.text.includes("제주"))).toBe(true);
+});
