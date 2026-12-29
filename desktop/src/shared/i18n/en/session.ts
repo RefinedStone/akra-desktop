@@ -35,7 +35,7 @@ export const session = {
   "session.signInFailedBecause": "Could not sign in: {reason}",
   "session.signInFailed": "Could not sign in.",
   "session.codexVersionNote": "The screens of this Akra were made for Codex {built}. You use Codex {used}. If something is missing or looks different, this difference can be the cause.",
-  "session.writerElsewhereSend": "Not sent, because another Codex app has this conversation open. Continue in a chat branch, or close that app and send again.",
+  "session.writerElsewhereSend": "Not sent, because another Codex app has this conversation open. Continue in a fork, or close that app and send again.",
   "session.writerElsewhere": "Another Codex app has this conversation open. Do it in that app, or close that app and try again.",
   "session.forkNoTurn": "You cannot fork a conversation that has no ended turn.",
   "session.forkUnknown": "Could not confirm the result of the fork. First look in the sidebar for a conversation with the \"Fork\" mark. If you fork again, you can get one more conversation.",

@@ -32,7 +32,7 @@ export const session = {
   "session.signInFailedBecause": "로그인하지 못했습니다: {reason}",
   "session.signInFailed": "로그인하지 못했습니다.",
   "session.codexVersionNote": "이 Akra 의 화면은 Codex {built} 에 맞춰 만들었습니다. 지금 쓰는 Codex 는 {used} 입니다. 보이지 않거나 다르게 보이는 것이 있으면 이 차이 때문일 수 있습니다.",
-  "session.writerElsewhereSend": "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 채팅 브랜치에서 이어 가거나, 그 앱을 닫은 뒤에 다시 보내세요.",
+  "session.writerElsewhereSend": "다른 Codex 앱이 이 대화를 열고 있어서 보내지 못했습니다. 대화 분기로 이어 가거나, 그 앱을 닫은 뒤에 다시 보내세요.",
   "session.writerElsewhere": "다른 Codex 앱이 이 대화를 열고 있습니다. 그 앱에서 하거나, 그 앱을 닫은 뒤에 다시 하세요.",
   "session.forkNoTurn": "끝난 턴이 없는 대화는 분기할 수 없습니다.",
   "session.forkUnknown": "분기 결과를 확인하지 못했습니다. 사이드바에서 '분기' 표시가 있는 대화를 먼저 확인하세요. 다시 분기하면 대화가 하나 더 생길 수 있습니다.",

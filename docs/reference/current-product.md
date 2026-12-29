@@ -2004,12 +2004,12 @@ The Gateway records the external documents that a thread mentions, without a mod
   the line and the reason of Codex, "파일 열기" and "다시 확인". `configWarning` only starts the check, because app-server repeats the
   warning of its own start on each connection. The answer of `experimentalFeature/list` tells the present file and line. Desktop asks
   again when the person comes back to the window (`desktop/src/renderer/session/configProblem.ts`).
-  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "채팅 브랜치".
+  Conversation fork (#2625, first slice): the writer-lock card and the top bar of a normal local thread both show "대화 분기".
   The lock card explains that the fork shares the original working directory, and a fork from it moves the unsent text and images to
   the fork. Line comments move as text (place, code, comment), because an attachment belongs to its thread. Both send one official `thread/fork` through the existing
   Gateway path with `lastTurnId` pinned to the newest finished turn (completed, interrupted, or failed) read just
   before the request, `excludeTurns: true`, and `ephemeral: false`. A turn that is still running is not copied.
-  "여기서 갈래" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 갈래" on a question
+  "여기서 분기" in the conversation menu pins `lastTurnId` to the finished turn under the pointer. "고쳐서 분기" on a question
   (on hover and in the menu) pins the turn before it and puts the text and the images of the question in the draft of the new
   thread. It sends nothing, and files that later turns changed stay changed. The first question that was read has no such button.
   The source gets only `thread/read` and `thread/turns/list`: no resume, turn, or unsubscribe. No prompt is sent

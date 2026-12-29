@@ -272,7 +272,7 @@ export const conversation = {
   "conversation.failedCount": "{count} failed",
   "conversation.messageBox": "Message",
   "conversation.messageCopied": "Copied the message",
-  "conversation.editAndForkHint": "Makes a new fork of the conversation up to this question and puts the question in the composer. It is not sent.",
+  "conversation.editAndForkHint": "Forks the conversation up to this question and puts the question in the composer. It is not sent.",
   "conversation.thinking": "Thinking:",
   "conversation.sentImage": "Sent image",
   "conversation.pastedText": "Pasted text",
