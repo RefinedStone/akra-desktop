@@ -2,7 +2,7 @@ use crate::domain::akra_work::attempt::{Finding, ReceiptResult};
 use crate::domain::akra_work::sheet::{
     MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
 };
-use crate::domain::akra_work::{DecidedBy, Decision, Work};
+use crate::domain::akra_work::{DecidedBy, Decision, Question, QuestionOption, Work};
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -24,6 +24,7 @@ struct Proposal {
     by: DecidedBy,
     source: String,
     check: String,
+    options: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -34,8 +35,26 @@ struct Section {
     folded: bool,
 }
 
+const MAX_OPTIONS: usize = 4;
+
 fn nonempty(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
+}
+
+/// 결정 하나를 사람에게 묻는다. 결정마다 한 번만 물으므로 id 가 다시 쓰이지 않는다.
+pub(in super::super) fn question(decision_id: &str, ask: &str, options: Vec<String>) -> Question {
+    let id = format!("{decision_id}/question");
+    let options = options.into_iter().filter(|label| !label.trim().is_empty());
+    let options = options.enumerate().map(|(i, label)| QuestionOption {
+        id: format!("{id}/{i}"),
+        label,
+    });
+    Question {
+        decision_id: Some(decision_id.into()),
+        text: ask.into(),
+        options: options.collect(),
+        id,
+    }
 }
 
 impl Plan {
@@ -93,6 +112,12 @@ impl Plan {
                     "akra_unanswered_decision"
                 );
             }
+            let asks_person = by == DecidedBy::Person && answer.is_none();
+            ensure!(
+                proposal.options.len() <= MAX_OPTIONS
+                    && (asks_person || proposal.options.is_empty()),
+                "akra_invalid_options"
+            );
             if let Some(d) = work.decisions.iter_mut().find(|d| d.ask == ask) {
                 ensure!(
                     !d.locked && d.answer.is_none() && d.by == by && answer.is_some(),
@@ -103,8 +128,13 @@ impl Plan {
                 d.check = check;
                 d.revision = revision;
             } else {
+                let decision_id = format!("{id}/decision/{i}");
+                if asks_person {
+                    work.questions
+                        .push(question(&decision_id, &ask, proposal.options));
+                }
                 work.decisions.push(Decision {
-                    id: format!("{id}/decision/{i}"),
+                    id: decision_id,
                     ask,
                     answer,
                     by,

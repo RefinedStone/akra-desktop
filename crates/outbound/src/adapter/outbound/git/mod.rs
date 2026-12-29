@@ -1,3 +1,4 @@
+pub mod akra_work_code;
 pub mod issue_assessment_evidence;
 /*
  * git outbound adapter는 parallel mode가 필요로 하는 로컬 Git 런타임 조작을 구현한다.

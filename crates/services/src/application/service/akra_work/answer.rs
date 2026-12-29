@@ -1,7 +1,8 @@
-mod plan;
+pub(super) mod plan;
 mod split;
 
 use super::SpecialistInput;
+use crate::application::port::outbound::akra_work_code_port::MAX_CODE_FILES;
 use crate::domain::akra_work::Work;
 use crate::domain::akra_work::attempt::{
     Attempt, Finding, RECEIPT_LINE_MAX_CHARS, Receipt, ReceiptResult, ReceiptTarget,
@@ -11,6 +12,7 @@ use anyhow::{Result, ensure};
 use schemars::{JsonSchema, Schema, generate::SchemaSettings, transform::RecursiveTransform};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +36,12 @@ struct Citation {
     source: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Picked {
+    paths: Vec<String>,
+}
+
 fn contract<T: JsonSchema>(results: &[&str]) -> Value {
     let settings =
         SchemaSettings::draft2020_12().with_transform(RecursiveTransform(|s: &mut Schema| {
@@ -52,6 +60,7 @@ pub(super) fn schema(input: &SpecialistInput<'_>) -> Value {
     use SpecialistInput::*;
     match input {
         Plan { .. } => contract::<plan::Plan>(&["ready", "person", "facts", "small"]),
+        Explore { .. } => contract::<Picked>(&["done"]),
         Split { .. } => contract::<split::Split>(&["ready", "gap"]),
         ReviewPull { .. } => contract::<Evidence>(&["pass", "fix", "resplit"]),
         ReviewPlan | ReviewIntegrated { .. } => contract::<Evidence>(&["pass", "fix"]),
@@ -94,6 +103,12 @@ pub(super) fn record(
                 revision: work.revision,
             })
         }
+        Explore { paths } => {
+            let picked: Picked = serde_json::from_value(artifact)?;
+            attempt.findings = picked.checked(&attempt.id, paths);
+            line = format!("읽을 파일 {}개", attempt.findings.len());
+            None
+        }
         Split { .. } => {
             let split: split::Split = serde_json::from_value(artifact)?;
             touches = split.apply(work, &attempt.id, result, models)?;
@@ -131,6 +146,24 @@ pub(super) fn record(
         target,
         revision: attempt.revision,
     })
+}
+
+impl Picked {
+    /// 준 목록에 없는 경로는 버린다. 봇이 읽을 곳을 넓히지 못한다.
+    fn checked(self, id: &str, offered: &[String]) -> Vec<Finding> {
+        let picked: BTreeSet<_> = self
+            .paths
+            .into_iter()
+            .filter(|path| offered.contains(path))
+            .take(MAX_CODE_FILES)
+            .collect();
+        let findings = picked.into_iter().enumerate().map(|(i, path)| Finding {
+            id: format!("{id}/finding/{i}"),
+            text: path.clone(),
+            source: path,
+        });
+        findings.collect()
+    }
 }
 
 impl Citation {

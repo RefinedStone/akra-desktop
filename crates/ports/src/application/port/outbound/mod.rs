@@ -6,6 +6,7 @@
 pub mod agent_backend_port;
 // akra work store port 는 Gateway 의 사용자 장부에 일, 시도, 영수증, 말을 적는다 (plan 65).
 pub mod akra_work_bot_port;
+pub mod akra_work_code_port;
 pub mod akra_work_kernel_port;
 pub mod akra_work_store_port;
 pub mod app_server_prompt_log_port;

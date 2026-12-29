@@ -471,7 +471,7 @@ The last row is a contract, not shipped behavior. The Gateway decides **what is 
 repositories; each repository kernel decides **how it runs and what was verified**, and reports results
 as events. The rules of that loop belong to domain and application services, so a Gateway handler only
 receives a request and calls the inbound port. The types are `domain::akra_work`, the ports are `AkraWorkHostPort`, `AkraWorkStorePort`,
-`AkraWorkKernelPort` and `EngineSettingsPort`, and `tests/fixtures/akra_work_contract_v1.json` holds the sample messages that
+`AkraWorkKernelPort`, `AkraWorkCodePort` and `EngineSettingsPort`, and `tests/fixtures/akra_work_contract_v1.json` holds the sample messages that
 the Rust and Desktop tests share. See [plan 65 §4.1](../plan/65-borrowed-context.md#41-누가-무엇을-가지는가).
 
 State that affects an invariant or must survive restart cannot live only in TUI state. Rendering or

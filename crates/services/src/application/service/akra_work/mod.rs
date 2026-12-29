@@ -7,6 +7,7 @@ pub mod hand_over;
 pub mod host;
 pub mod listen;
 pub mod look;
+pub mod plan;
 mod prompt;
 pub mod review;
 
@@ -25,6 +26,10 @@ use anyhow::{Context, Result, ensure};
 pub enum SpecialistInput<'a> {
     Plan {
         facts: &'a [Finding],
+    },
+    /// `paths` 는 읽어도 되는 파일이다. 물음에 답할 파일을 고른다. 내용은 코드가 읽는다.
+    Explore {
+        paths: &'a [String],
     },
     Split {
         code: &'a str,
@@ -48,6 +53,7 @@ impl SpecialistInput<'_> {
     fn role(&self) -> Role {
         match self {
             Self::Plan { .. } => Role::Plan,
+            Self::Explore { .. } => Role::Explore,
             Self::Split { .. } => Role::Split,
             Self::ReviewPlan | Self::ReviewPull { .. } | Self::ReviewIntegrated { .. } => {
                 Role::Review
