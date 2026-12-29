@@ -8,7 +8,7 @@ import { MOD_KEY } from "../session/uiStore";
  * 한글처럼 ASCII 가 아닌 글자는 구분 글자 뒤에서만 주소로 본다(`/wiki/문서`, `?q=코틀린`). 영문이나 숫자 뒤에 붙은 것과 조사는
  * 주소를 감싼 글이다(`localhost:3000에서`, `/에서`).
  */
-const URL_TEXT = /https?:\/\/(?:[!#-&(-;=?-[\]_a-z~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
+const URL_TEXT = /https?:\/\/(?:[\w!#$%&()*+,\-./:;=?@[\]~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
 /** 화면 폭에서 넘친 줄을 위아래로 이만큼만 잇는다. 줄바꿈 없는 큰 출력에서 마우스를 움직일 때마다 전부 읽지 않는다. */
 const MAX_ROWS = 100;
 
@@ -31,7 +31,7 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
   while (first > 0 && row - first <= MAX_ROWS && buffer.getLine(first)?.isWrapped) first -= 1;
   let text = "";
   /** `text` 의 글자마다 그 칸이다. 넓은 글자는 두 칸이고, 한 칸에 글자가 여럿일 수 있다. */
-  const cells: { x: number; y: number }[] = [];
+  const cells: { x: number; last: number; y: number }[] = [];
   let next = first;
   for (; next < row + MAX_ROWS; next += 1) {
     const at = next, line = buffer.getLine(at);
@@ -39,9 +39,11 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
     for (let x = 0; x < line.length; x += 1) {
       const cell = line.getCell(x);
       if (!cell || cell.getWidth() === 0) continue;
+      // 두 칸 글자가 마지막 한 칸에 들어가지 못해 다음 줄로 갔다. 그 빈칸은 글이 아니다.
+      if (x === line.length - 1 && cell.getChars() === "" && buffer.getLine(at + 1)?.isWrapped && buffer.getLine(at + 1)?.getCell(0)?.getWidth() === 2) continue;
       const chars = cell.getChars() || " ";
       text += chars;
-      for (let part = 0; part < chars.length; part += 1) cells.push({ x: x + 1, y: at + 1 });
+      for (let part = 0; part < chars.length; part += 1) cells.push({ x: x + 1, last: x + cell.getWidth(), y: at + 1 });
     }
   }
   // 한도에서 잘린 줄의 끝에 닿은 주소는 앞이나 뒤가 더 있어서 다른 주소이다.
@@ -50,7 +52,8 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
     .filter((match) => !(cutBefore && !/\s/.test(text.slice(0, match.index))) && !(cutAfter && match.index + match[0].length === text.length))
     .map((match) => ({ at: match.index, url: withoutSentence(match[0]) }))
     .filter(({ url }) => URL.canParse(url))
-    .map(({ at, url }) => ({ text: url, range: { start: cells[at]!, end: cells[at + url.length - 1]! } }))
+    .map(({ at, url }) => ({ text: url, first: cells[at]!, end: cells[at + url.length - 1]! }))
+    .map(({ text: url, first: from, end }) => ({ text: url, range: { start: { x: from.x, y: from.y }, end: { x: end.last, y: end.y } } }))
     .filter(({ range }) => range.start.y <= row && row <= range.end.y);
 }
 
