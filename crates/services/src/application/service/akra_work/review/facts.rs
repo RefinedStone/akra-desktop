@@ -99,8 +99,8 @@ pub fn merge_facts(
     }
 }
 
-// Keep automatic classification narrow. Unrecognized formats and incomplete
-// content must never become ordinary by the absence of a sensitive keyword.
+// The provider proves patch completeness; ordinary code then goes through the
+// independent review and CI. Sensitive paths/content still require a person.
 fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
     use SensitiveChange::*;
     let mut known = !files.is_empty();
@@ -131,8 +131,25 @@ fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
                 Some(Permissions)
             } else if matches!(
                 name,
-                "build.rs" | "setup.py" | "cargo.toml" | "pyproject.toml" | ".npmrc" | "makefile"
-            ) || path.contains("install")
+                "build.rs"
+                    | "setup.py"
+                    | "cargo.toml"
+                    | "package.json"
+                    | "pyproject.toml"
+                    | ".npmrc"
+                    | "makefile"
+                    | "pipfile"
+                    | "gemfile"
+                    | "go.mod"
+                    | "pom.xml"
+                    | "build.gradle"
+                    | "build.gradle.kts"
+                    | "composer.json"
+                    | "deno.json"
+                    | "deno.jsonc"
+            ) || name.contains("lock")
+                || (name.starts_with("requirements") && name.ends_with(".txt"))
+                || path.contains("install")
             {
                 Some(DependencyInstallScripts)
             } else {
@@ -141,38 +158,11 @@ fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
             if let Some(reason) = sensitive {
                 return ChangeRisk::NeedsPerson(reason);
             }
-            // No code or configuration is classified by extension alone.
-            // Only literal prose files under docs/ can pass this first policy.
-            known &= path.starts_with("docs/")
-                && (path.ends_with(".md") || path.ends_with(".txt"))
-                && path.split('/').all(|part| {
-                    !part.is_empty()
-                        && !part.starts_with('.')
-                        && part
-                            .chars()
-                            .all(|c| c.is_alphanumeric() || "-_.".contains(c))
-                });
         }
         let Some(patch) = file.patch.as_deref().filter(|p| !p.trim().is_empty()) else {
             known = false;
             continue;
         };
-        let mut prose = false;
-        for line in patch.lines() {
-            if line.starts_with("@@ ") || line.starts_with(' ') {
-                continue;
-            }
-            let Some(body) = line.strip_prefix(['+', '-']) else {
-                known = false;
-                continue;
-            };
-            // Exclude markup, directives, front matter and executable text.
-            known &= body
-                .chars()
-                .all(|c| c.is_alphabetic() || " .,?!".contains(c));
-            prose |= body.chars().any(char::is_alphabetic);
-        }
-        known &= prose && patch.starts_with("@@ ");
         let text = patch.to_lowercase();
         for (reason, markers) in [
             (

@@ -868,3 +868,95 @@ fn truncated_or_unattributed_patches_are_never_complete() {
         assert!(row.complete_patch().is_none());
     }
 }
+
+#[test]
+fn automated_merge_uses_live_branch_tip_not_the_old_or_absent_pr_base_sha() {
+    for old_base in [json!(HEAD), Value::Null] {
+        let mut pr = open();
+        pr["base"]["sha"] = old_base;
+        pr["draft"] = json!(false);
+        let mut tip = protection(json!([]));
+        tip["name"] = json!("release/1");
+        tip["commit"] = json!({"sha":MERGE});
+        let (port, fake) = readable(vec![], json!([]))
+            .on(PULL, [pr])
+            .on(BRANCH, [tip])
+            .on(
+                "/repos/acme/widgets",
+                [json!({"node_id":"R_base","permissions":{"push":true}})],
+            )
+            .on_merge(Ok((200, Ok(answer(json!({"merged":true,"sha":NEW_HEAD}))))))
+            .port();
+        assert_eq!(port.read(&target()).unwrap().base_sha, Some(sha(MERGE)));
+        let mut req = request();
+        req.expected_base = Some(("R_base".into(), sha(MERGE)));
+        assert_eq!(
+            port.merge(&req).unwrap(),
+            GithubPullRequestMergeOutcome::Merged {
+                merge_sha: sha(NEW_HEAD)
+            }
+        );
+        assert_eq!(fake.sent(), 1);
+    }
+}
+
+#[test]
+fn live_branch_lookup_rejects_wrong_names_invalid_shas_and_missing_reads() {
+    for tip in [
+        json!({"name":"other","commit":{"sha":MERGE}}),
+        json!({"name":"release/1","commit":{"sha":"bad"}}),
+        json!({}),
+    ] {
+        let mut pr = open();
+        pr["draft"] = json!(false);
+        let (port, fake) = FakeGithub::default()
+            .on(PULL, [pr])
+            .on(BRANCH, [tip])
+            .port();
+        assert!(port.read(&target()).unwrap().base_sha.is_none());
+        let mut req = request();
+        req.expected_base = Some(("R_base".into(), sha(MERGE)));
+        assert_eq!(
+            port.merge(&req).unwrap(),
+            GithubPullRequestMergeOutcome::BlockedByRules
+        );
+        assert_eq!(fake.sent(), 0);
+    }
+}
+
+#[test]
+fn complete_patches_include_every_hunk_and_unchanged_context_line() {
+    for (patch, added, removed) in [
+        ("@@ -1 +1 @@\n-a\n+b", 1, 1),
+        ("@@ -0,0 +1,2 @@\n+a\n+b", 2, 0),
+        ("@@ -1,2 +0,0 @@\n-a\n-b", 0, 2),
+        (
+            "@@ -1,2 +1,2 @@ function\n same\n-a\n+b\n@@ -9 +9 @@\n-c\n+d",
+            2,
+            2,
+        ),
+        (
+            "@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n\\ No newline at end of file",
+            1,
+            1,
+        ),
+    ] {
+        let row: FileRow = serde_json::from_value(json!({"filename":"src/f.rs",
+            "status":"modified", "patch":patch, "additions":added, "deletions":removed}))
+        .unwrap();
+        assert_eq!(row.complete_patch().as_deref(), Some(patch), "{patch}");
+    }
+    for (status, patch) in [
+        ("modified", "@@ -1,2 +1,2 @@\n-a\n+b"),
+        ("modified", "@@ -1 +1 @@\n-a\n+b\n extra"),
+        ("modified", "@@ -x +1 @@\n-a\n+b"),
+        ("modified", "@@ -1,2 +1,2 @@\n-a\n+b\n@@ -9,0 +9,0 @@"),
+        ("unknown", "@@ -1 +1 @@\n-a\n+b"),
+        ("modified", "Binary files a and b differ"),
+    ] {
+        let row: FileRow = serde_json::from_value(json!({"filename":"src/f.rs",
+            "status":status, "patch":patch, "additions":1, "deletions":1}))
+        .unwrap();
+        assert!(row.complete_patch().is_none(), "{status}: {patch}");
+    }
+}
