@@ -1,6 +1,7 @@
 //! One linked PR, one isolated review, then a fresh B2 decision. No polling,
 //! dot sends or automatic recovery of a merge with an unknown outcome.
 pub mod facts;
+mod risk_paths;
 
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_store_port::{EngineSettingsPort, WorkChange};

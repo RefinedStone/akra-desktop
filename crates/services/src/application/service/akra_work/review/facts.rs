@@ -106,56 +106,7 @@ fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
     let mut known = !files.is_empty();
     for file in files {
         for path in std::iter::once(&file.path).chain(file.previous_path.iter()) {
-            let path = path.to_lowercase();
-            let name = path.rsplit('/').next().unwrap_or_default();
-            let sensitive = if path.contains(".github/workflows/")
-                || path.contains(".github/actions/")
-                || name.contains("gitlab-ci")
-                || name == "jenkinsfile"
-            {
-                Some(CiConfiguration)
-            } else if path.starts_with(".github/")
-                || path.contains("ruleset")
-                || matches!(name, "codeowners" | ".gitattributes" | ".gitmodules")
-            {
-                Some(RepositoryRules)
-            } else if ["secret", "credential", ".env", ".pem", ".key"]
-                .iter()
-                .any(|s| path.contains(s))
-            {
-                Some(Secrets)
-            } else if ["permission", "auth", "policy", "access", "privilege"]
-                .iter()
-                .any(|s| path.contains(s))
-            {
-                Some(Permissions)
-            } else if matches!(
-                name,
-                "build.rs"
-                    | "setup.py"
-                    | "cargo.toml"
-                    | "package.json"
-                    | "pyproject.toml"
-                    | ".npmrc"
-                    | "makefile"
-                    | "pipfile"
-                    | "gemfile"
-                    | "go.mod"
-                    | "pom.xml"
-                    | "build.gradle"
-                    | "build.gradle.kts"
-                    | "composer.json"
-                    | "deno.json"
-                    | "deno.jsonc"
-            ) || name.contains("lock")
-                || (name.starts_with("requirements") && name.ends_with(".txt"))
-                || path.contains("install")
-            {
-                Some(DependencyInstallScripts)
-            } else {
-                None
-            };
-            if let Some(reason) = sensitive {
+            if let Some(reason) = super::risk_paths::sensitive_path(path) {
                 return ChangeRisk::NeedsPerson(reason);
             }
         }
