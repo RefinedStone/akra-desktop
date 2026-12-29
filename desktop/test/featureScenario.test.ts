@@ -1,7 +1,7 @@
 // plan 65 의 큰 일 시안이다: 조각 사이의 판단 규칙이 그림과 같은지 본다.
 import { expect, it } from "vitest";
 
-import { choose, finished, holding, needsMe, nextLine, open, roughTokens, say, STAGES, tick, worldAt, type World } from "../scenarios/65-feature/core";
+import { choose, finished, needsMe, nextLine, open, say, STAGES, tick, worldAt, type World } from "../scenarios/65-feature/core";
 
 const run = (world: World, seconds: number) => { let now = world; for (let at = 0; at < seconds; at += 1) now = tick(now); return now; };
 
@@ -39,17 +39,16 @@ it("모든 단계가 만들어지고, 사람이 정한 것은 두 개뿐이다",
 });
 
 it("정한 것마다 맡은 조각이 있다", () => {
-  const { decisions, chunks } = worldAt("throw");
+  const { decisions, chunks } = worldAt("build");
   const kept = new Set(chunks.flatMap((each) => each.keeps));
   expect(decisions.filter((each) => !kept.has(each.id)).map((each) => each.id)).toEqual([]);
 });
 
-it("일이 길어져도 Akra 가 들고 있는 것은 커지지 않는다", () => {
-  let world = choose(worldAt("ask"), "below");
-  const sizes: number[] = [];
-  for (let second = 0; second < 90; second += 1) { world = tick(world); sizes.push(roughTokens(holding(world))); }
-  expect(world.receipts.length).toBeGreaterThan(6);
-  expect(Math.max(...sizes)).toBeLessThan(100);
+it("사용자에게 보이는 글에 안에서 쓰는 것의 이름이 없다", () => {
+  for (const name of STAGES) {
+    const { said, chunks, decisions, desk } = worldAt(name);
+    expect(JSON.stringify([said, chunks.map((each) => [each.title, each.note]), decisions, desk?.doing])).not.toMatch(/dot|Codex|봇|영수증/i);
+  }
 });
 
 it("dot 이 끝났다고 말한 것만으로는 합치지 않는다", () => {
@@ -65,8 +64,8 @@ it("dot 이 끝났다고 말한 것만으로는 합치지 않는다", () => {
   expect(finished(world)).toBe(5);
 });
 
-it("던진 말마다 dot 이 답하지는 않고, 조용한 조각은 Codex 가 이어받는다", () => {
-  const { chunks, room } = worldAt("done");
-  expect(chunks.filter((each) => each.by === "Codex").map((each) => each.id)).toEqual(["show"]);
+it("Akra 가 던진 말마다 dot 이 답하지는 않아도 일은 끝난다", () => {
+  const { room, final } = worldAt("done");
   expect(room.filter((each) => each.who === "dot").length).toBeLessThan(room.filter((each) => each.who === "akra").length);
+  expect(final).toBe(0);
 });

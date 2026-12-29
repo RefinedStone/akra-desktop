@@ -1,26 +1,34 @@
-// plan 65: 큰 일 하나를 맡긴다. Akra 가 사람 대신 dot 방에 말을 걸고, 저장소를 보고, 다음을 시킨다.
+// plan 65: 큰 일 하나를 맡긴다. 다음 단계는 Akra 가 시킨다. 안에서 dot 을 쓰는 일은 보이지 않고, 기존 dot 방을 여는 단추만 있다.
 // 열기: `npm run scenario -- 65-feature` · 찍기: `npm run scenario:capture -- 65-feature`
-import type { Scenario, StageExpect } from "../../src/renderer/scenario/scenarioBridge";
-import { answer, WORKSPACE } from "../65-context/core";
-import { STAGES, type StageName } from "./core";
+import type { GatewayAnswer, Scenario, StageExpect } from "../../src/renderer/scenario/scenarioBridge";
+import { BASE_SCENARIO } from "../../src/renderer/scenario/baseScenario";
+import { WORKSPACE } from "../65-context/core";
+import { answerDots, ROOM, STAGES, type StageName } from "./core";
 import { LivePlan } from "./variants/C";
 
 const TEXT: Record<StageName, readonly string[]> = {
   start: [],
-  plan: ["dot 에게 기획을 맡겼습니다.", "정할 것을 모두 뽑아 주세요."],
+  plan: ["기획부터 하겠습니다."],
   ask: ["키캡 후기", "조사 중", "후기를 어디에 보일까요?"],
-  split: ["dot 이 기획을 PR 크기로 나눈다"],
-  throw: ["2번과 3번을 dot 에게 던짐", "별점은 넣지 않습니다."],
-  again: ["dot 에게 다시 말함", "조용함", "#42 봤습니다."],
+  split: ["만들 순서를 정하고 있습니다"],
+  build: ["합침", "만드는 중"],
+  again: ["예약을 취소한 사람도 쓸 수 있어서 고칩니다"],
   change: ["그것만 멈췄습니다.", "결정이 바뀌어 뺌"],
-  takeover: ["두 번 조용해서 Codex 가 이어받음"],
   done: ["정한 것 8개를 모두 지킵니다."],
 };
+
+/** 기존 dot 방을 열 수 있도록 원격 호스트 하나와 dot 하나가 있다. */
+function answer(method: string, params: unknown): GatewayAnswer | undefined {
+  if (method !== "akra/gateway/info") return answerDots(method);
+  const base = BASE_SCENARIO.answer(method, params);
+  return base && "result" in base ? { result: { ...(base.result as object), hosts: [{ id: ROOM.host }] } } : base;
+}
 
 export const scenario: Scenario = {
   label: "plan 65 · 큰 일을 맡긴다",
   ui: { homeCwd: WORKSPACE },
   stages: [{ name: "start", expect: { testIds: ["feature-input"] } }, ...STAGES.slice(1).map((name) => ({ name, expect: { testIds: ["feature-input"] } }))],
   answer,
+  bridge: { "dots.getEnabled": true, "dots.isSendAllowed": false },
   variants: [{ id: "C", label: "C · 살아 있는 기획 한 장", slots: { main: LivePlan }, stages: Object.fromEntries(STAGES.map((name): [string, { steps: []; expect: StageExpect }] => [name, { steps: [], expect: { testIds: ["feature-talk", "feature-plan"], text: [...TEXT[name]] } }])) }],
 };
