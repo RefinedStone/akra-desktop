@@ -4,6 +4,11 @@ import type { sidebar as ko } from "../ko/sidebar";
 export const sidebar = {
   "sidebar.unarchived": "Restored \"{title}\" to the list.",
   "sidebar.unarchiveFailedBecause": "Could not restore the conversation: {reason}",
+  "sidebar.delete": "Delete permanently",
+  "sidebar.deleteNamed": "Delete \"{title}\" permanently",
+  "sidebar.askDelete": "Delete the conversation \"{title}\" permanently?\n\nThis also deletes the records of the agents that it started and your unsent text. It disappears from the Codex app too, and you cannot undo this. The files in the folder stay.",
+  "sidebar.deleteFailedBecause": "Could not delete the conversation: {reason}",
+  "sidebar.deleteRestored": "It was restored to the list in the meantime.",
   "sidebar.archivedThreads": "Archived conversations",
   "sidebar.archivedReadFailed": "Could not read the archived conversations: {reason}",
   "sidebar.archivedEmpty": "No archived conversations.",

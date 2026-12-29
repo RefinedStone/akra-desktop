@@ -25,6 +25,8 @@ const requests = [];
 const restored = [];
 let releaseRestore = null;
 let failUnarchive = true;
+let failDelete = true;
+const deleted = [];
 // 보관한 스레드의 두 쪽이다. 둘째 쪽은 첫 쪽의 스레드를 다시 준다.
 const archivedThreads = ["a", "b", "c"].map((id, index) => ({ ...listed, id: `archived-${id}`, name: `보관한 대화 ${id}`, updatedAt: listed.updatedAt - index }));
 const failArchivedPages = [null, "page-2"];
@@ -49,17 +51,24 @@ const gateway = await fake.startFakeGateway(endpoint, [external, fake.APPROVAL_T
         failArchivedPages.shift();
         return { error: { code: -32000, message: "목록 오류" } };
       }
-      const kept = archivedThreads.filter((thread) => !restored.includes(thread.id));
+      const kept = archivedThreads.filter((thread) => !restored.includes(thread.id) && !deleted.includes(thread.id));
       return { result: params.cursor ? { data: kept.slice(1), nextCursor: null, backwardsCursor: null } : { data: kept.slice(0, 2), nextCursor: "page-2", backwardsCursor: null } };
     }
     const archived = archivedThreads.find((thread) => thread.id === params?.threadId);
+    if (method === "thread/read" && archived) return { result: { thread: { ...archived, turns: [] } } };
     if (method === "thread/resume" && archived) return { result: { thread: { ...archived, turns: [] } } };
     if (method === "thread/turns/list" && archived) {
       return { result: { data: [{ id: `turn-${archived.id}`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1000,
         items: [{ type: "agentMessage", id: `answer-${archived.id}`, text: `${archived.name} 의 답` }] }], nextCursor: null, backwardsCursor: null } };
     }
-    if (!["thread/name/set", "thread/archive", "thread/unarchive"].includes(method)) return undefined;
+    if (!["thread/name/set", "thread/archive", "thread/unarchive", "thread/delete"].includes(method)) return undefined;
     requests.push({ method, params });
+    if (method === "thread/delete" && failDelete) {
+      failDelete = false;
+      return { error: { code: -32000, message: "삭제 오류" } };
+    }
+    if (method === "thread/delete") deleted.push(params.threadId);
+    if (method === "thread/archive" && archived) restored.splice(restored.indexOf(archived.id), 1);
     if (method === "thread/unarchive" && params.threadId.startsWith("archived-")) {
       restored.push(params.threadId);
       return { result: { thread: archived }, ...(params.threadId === "archived-b" && { replyAfter: new Promise((resolve) => { releaseRestore = resolve; }) }) };
@@ -162,6 +171,43 @@ try {
   await page.getByTestId("thread-entry").filter({ hasText: "보관한 대화 b" }).waitFor({ timeout: 5_000 });
   await page.getByText("‘보관한 대화 b’ 을(를) 목록에 되돌렸습니다.").waitFor({ timeout: 5_000 });
   check("a late restore does not pull the person away from the screen they moved to", (await page.getByTestId("conversation").count()) === 0);
+
+  // 보관한 대화는 물은 뒤에만 지운다. 보내지 않은 글도 함께 지운다.
+  await page.getByRole("button", { name: "‘보관한 대화 a’ 되돌리기" }).click();
+  const deletable = page.getByTestId("thread-entry").filter({ hasText: "보관한 대화 a" });
+  await deletable.waitFor({ timeout: 5_000 });
+  await page.getByTestId("conversation").getByText("보관한 대화 a 의 답").waitFor({ timeout: 5_000 });
+  await page.getByTestId("composer-input").fill("지울 대화의 글");
+  const saved = () => page.evaluate(() => JSON.stringify(localStorage).includes("지울 대화의 글"));
+  check("the text for the conversation is kept as a draft", await saved());
+  await deletable.click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  const deleting = page.getByRole("button", { name: "‘보관한 대화 a’ 영구히 지우기" });
+  await deleting.waitFor({ timeout: 5_000 });
+  const deletions = () => requests.filter((request) => request.method === "thread/delete");
+  await deleting.click();
+  await page.getByTestId("confirm").getByText("되돌릴 수 없습니다").waitFor();
+  await page.keyboard.press("Enter");
+  await page.getByTestId("confirm").waitFor({ state: "detached" });
+  check("the question about a deletion starts on cancel", deletions().length === 0 && (await archivedRows.count()) === 1);
+  const remove = async () => { await deleting.and(page.locator(":enabled")).click(); await page.getByTestId("confirm").getByRole("button", { name: "영구히 지우기" }).click(); };
+  await remove();
+  await page.getByText("대화를 지우지 못했습니다: 삭제 오류").waitFor({ timeout: 5_000 });
+  check("a refused deletion keeps the conversation and its draft", (await archivedRows.count()) === 1 && await saved());
+  // 묻는 동안 다른 창에서 되돌린 대화는 다시 쓰는 대화이다.
+  await deleting.and(page.locator(":enabled")).click();
+  restored.push("archived-a");
+  gateway.sendAppServerNotification("thread/unarchived", { threadId: "archived-a" });
+  await deletable.waitFor({ timeout: 5_000 });
+  await page.getByTestId("confirm").getByRole("button", { name: "영구히 지우기" }).click();
+  await page.getByText("그사이에 목록으로 되돌린 대화입니다.").waitFor({ timeout: 5_000 });
+  check("a conversation that came back while the question was open is not deleted", deletions().length === 1);
+  await deletable.click({ button: "right" });
+  await page.getByTestId("thread-menu-archive").click();
+  await deleting.waitFor({ timeout: 5_000 });
+  await remove();
+  await archivedRows.first().waitFor({ state: "detached", timeout: 5_000 });
+  check("a deletion sends the official request and removes the draft", deletions().at(-1).params.threadId === "archived-a" && !(await saved()));
   await page.getByTestId("archived-toggle").click();
 
   // 사이드바를 확대해도 메뉴는 누른 자리에 열린다. 창보다 아래로 넘치면 창의 아래 끝에 붙는다.

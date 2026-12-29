@@ -1368,6 +1368,12 @@ export class DesktopSession {
     this.store.mergeFolders(groupThreadsByCwd([response.thread]));
   }
 
+  /** 보관한 대화의 기록을 지운다. 서버는 그 대화가 시킨 에이전트의 기록도 함께 지우고, 되돌리는 요청은 없다. */
+  async deleteThread(threadId: string): Promise<void> {
+    this.assertWritable("thread/delete");
+    await this.client.request("thread/delete", { threadId }).catch((error: unknown) => { throw archiveError(error); });
+  }
+
   /** 보관한 스레드를 최근 순서로 한 쪽 읽는다. 사이드바의 목록에는 넣지 않는다. */
   async listArchivedThreads(cursor: string | null): Promise<{ folders: WorkspaceFolder[]; nextCursor: string | null }> {
     const response = await this.client.request<ThreadListResponse>("thread/list", {

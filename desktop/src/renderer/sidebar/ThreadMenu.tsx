@@ -16,6 +16,8 @@ export interface ThreadActions {
   rename(threadId: string, name: string): Promise<void>;
   archive(threadId: string): Promise<void>;
   unarchive(threadId: string): Promise<void>;
+  /** 보관한 대화를 지운다. 되돌릴 수 없으므로 부르기 전에 묻는다. */
+  remove(threadId: string): Promise<void>;
   pin(threadId: string, pinned: boolean): Promise<void>;
   markUnread(threadId: string): void;
   /** 보관한 스레드의 한 쪽이다. 처음은 `null` 로 읽는다. */
