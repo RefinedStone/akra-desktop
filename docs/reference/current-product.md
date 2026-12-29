@@ -794,6 +794,7 @@ Desktop or Gateway host sends it yet; that is #4449.
 - One `attempt_id` is one task and one run. The kernel keeps it as the id of a work order. The same id
   returns the same task, also after a lost reply or a restart of the Gateway or the kernel. The first
   input stays. To try again, send a new `attempt_id`.
+  A task that the `remediate` mode of the PR validation adds to the same work order does not run.
 - `base_branch` must be the integration branch of the repository. Another branch is rejected with
   `base_branch_mismatch` and nothing is stored. The command needs a running kernel; without one it is
   rejected with `kernel_unreachable`.

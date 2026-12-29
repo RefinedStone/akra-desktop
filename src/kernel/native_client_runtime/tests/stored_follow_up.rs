@@ -52,6 +52,7 @@ fn expected(kind: KernelCommandKind) -> StoredFollowUp {
         }
         DecidePrCreationOffer => StoredFollowUp::PrCreation,
         CreateTask
+        | HandOverWork
         | UpdateTask
         | DeleteTask
         | CreateDirection
@@ -174,7 +175,7 @@ fn every_stored_command_runs_only_its_recovery_on_error_and_declared_rejections(
             assert_eq!(run(&command, Some(rejected)).len(), 2);
         }
     }
-    assert_eq!(variants.len(), 23);
+    assert_eq!(variants.len(), 24);
 }
 
 #[test]

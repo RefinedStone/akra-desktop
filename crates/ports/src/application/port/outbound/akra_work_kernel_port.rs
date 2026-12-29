@@ -29,7 +29,8 @@ pub enum HandOverOutcome {
         reason: String,
         message: String,
     },
-    /// 받았는지 모른다. 시작하지 않은 것으로 보지 않는다. 같은 id 로 다시 보내면 안전하다.
+    /// 받았는지 모른다. 시작하지 않은 것으로 보지 않는다. 같은 id 로 다시 보내면 안전하다. kernel 에 닿지 못한
+    /// 것도 이것이다: 답을 잃은 앞의 요청을 그 kernel 이 뒤에 처리할 수 있다.
     Unknown { detail: String },
 }
 

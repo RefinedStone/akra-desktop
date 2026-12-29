@@ -141,11 +141,7 @@ fn an_answer_that_does_not_come_back_is_unknown() {
 
 #[test]
 fn a_refusal_counts_only_when_the_kernel_has_no_record_of_the_attempt() {
-    for reason in [
-        "kernel_unreachable",
-        "planning_locked",
-        "base_branch_mismatch",
-    ] {
+    for reason in ["planning_locked", "base_branch_mismatch"] {
         let kernel = FakeKernel::answering([rejected(reason)], [not_known()]);
         assert_eq!(
             hand_over(&kernel, None),
@@ -167,6 +163,23 @@ fn a_refusal_counts_only_when_the_kernel_has_no_record_of_the_attempt() {
         hand_over(&kernel, Some("abc")),
         HandOverOutcome::Refused { reason, .. } if reason == "invalid_request"
     ));
+
+    // 앞의 호출은 답을 잃었고 아직 kernel 의 줄에 있다. 그 뒤에 닿지 못한 것은 시작하지 않았다는 증거가 아니다.
+    let kernel = FakeKernel::answering(
+        [
+            Err(anyhow!("timed out")),
+            rejected("kernel_unreachable"),
+            accepted(),
+        ],
+        [not_known()],
+    );
+    for _ in 0..2 {
+        assert!(matches!(
+            hand_over(&kernel, None),
+            HandOverOutcome::Unknown { .. }
+        ));
+    }
+    assert_eq!(hand_over(&kernel, None), HandOverOutcome::Accepted);
 
     // 앞의 호출이 맡긴 뒤에 Gateway 가 꺼졌다.
     let kernel = FakeKernel::answering(

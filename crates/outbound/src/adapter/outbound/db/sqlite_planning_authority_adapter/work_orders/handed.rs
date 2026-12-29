@@ -12,6 +12,7 @@ use crate::domain::handed_work::{
     HANDED_WORK_ORIGIN, HandedWork, HandedWorkDelivery, HandedWorkFailure, HandedWorkRecords,
     HandedWorkState, HandedWorkTerms,
 };
+use crate::domain::parallel_mode::ParallelModeSlotLeaseSnapshot;
 
 fn connect(workspace: &str) -> Result<Connection> {
     let location =
@@ -170,18 +171,40 @@ pub(in super::super) fn settle_removed(
 }
 
 /// 시도 하나는 한 번만 돈다. 시작한 뒤에는 slot 을 쥔 동안만 허가한다. 그래서 kernel 이 죽었다 살아나도 끝난 시도가
-/// 다시 돌지 않는다.
+/// 다시 돌지 않고, PR 검증이 같은 시도에 더한 작업도 돌지 않는다.
 pub(super) fn may_run(connection: &Connection, attempt_id: &str, task_id: &str) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM planning_work_order_handed_work
                 WHERE work_order_id=?1 AND json_extract(outcome,'$.state')='failed')
             AND (NOT EXISTS(SELECT 1 FROM planning_work_order_started_tasks
-                    WHERE work_order_id=?1 AND task_id=?2)
+                    WHERE work_order_id=?1)
                 OR EXISTS(SELECT 1 FROM runtime_slot_leases
                     WHERE json_extract(content,'$.task_id')=?2))",
         params![attempt_id, task_id],
         |row| row.get(0),
     )?)
+}
+
+/// 조건을 본 뒤 slot 을 잡는 사이에 통합 브랜치의 설정이 바뀔 수 있다. 그래서 lease 를 적는 거래에서 굳힌 대상을 본다.
+pub(in super::super) fn require_frozen_base(
+    transaction: &Transaction<'_>,
+    lease: &ParallelModeSlotLeaseSnapshot,
+) -> Result<()> {
+    ensure_work_order_tables(transaction)?;
+    let Some(work) = read(transaction, &lease.task_id)? else {
+        return Ok(());
+    };
+    let frozen = lease
+        .delivery_target
+        .as_ref()
+        .map(|target| target.integration_branch.as_str());
+    if frozen != Some(work.terms.base_branch.as_str()) {
+        bail!(
+            "handed work was refused: the slot delivers to {frozen:?}, not to `{}`",
+            work.terms.base_branch
+        );
+    }
+    Ok(())
 }
 
 fn handed_attempt(connection: &Connection, task_id: &str) -> Result<Option<String>> {

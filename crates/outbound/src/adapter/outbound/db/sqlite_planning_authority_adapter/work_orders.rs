@@ -28,8 +28,9 @@ pub(super) use action::{
 mod execution;
 mod handed;
 pub(super) use handed::{
-    fail as fail_handed_work, load as load_handed_work, settle as settle_handed_work,
-    settle_pull as settle_handed_pull, settle_removed as settle_removed_handed_work,
+    fail as fail_handed_work, load as load_handed_work, require_frozen_base as require_handed_base,
+    settle as settle_handed_work, settle_pull as settle_handed_pull,
+    settle_removed as settle_removed_handed_work,
 };
 mod validation_links;
 mod validation_recovery;

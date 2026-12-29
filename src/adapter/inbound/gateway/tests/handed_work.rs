@@ -156,12 +156,12 @@ async fn one_attempt_stays_one_task_through_lost_replies_and_restarts() {
             HandOverOutcome::Refused { reason, .. } if reason == "base_branch_mismatch"
         ));
 
-        // Gateway 가 꺼져 있으면 새 일은 받지 않고, 이미 맡긴 일은 장부에서 읽는다.
+        // Gateway 가 꺼져 있으면 새 일은 받았는지 모르고, 이미 맡긴 일은 장부에서 읽는다.
         gateway.kernels.shutdown();
         gateway.stopped.store(true, Ordering::Relaxed);
         assert!(matches!(
             hand_over(&adapter, &repository, "attempt-2"),
-            HandOverOutcome::Refused { reason, .. } if reason == "kernel_unreachable"
+            HandOverOutcome::Unknown { .. }
         ));
         assert_eq!(
             hand_over(&adapter, &repository, "attempt-1"),

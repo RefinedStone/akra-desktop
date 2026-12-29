@@ -7,8 +7,9 @@ use crate::domain::handed_work::{
     HANDED_WORK_ORIGIN, HandedWork, HandedWorkFailure, HandedWorkState, HandedWorkTerms,
 };
 use crate::domain::parallel_mode::{
-    ParallelModeAgentSessionDetailSnapshot, ParallelModePoolResetPolicy,
-    ParallelModePoolResetReport, ParallelModePoolResetRunId,
+    ParallelModeAgentSessionDetailSnapshot, ParallelModeDeliveryTargetSnapshot,
+    ParallelModePoolResetPolicy, ParallelModePoolResetReport, ParallelModePoolResetRunId,
+    ParallelModeRepositoryVisibility, ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState,
 };
 
 use super::super::handed;
@@ -72,10 +73,18 @@ fn settle(workspace: &str, task_id: &str, state: &HandedWorkState) {
 }
 
 fn permit(workspace: &str, stage: PlanningWorkPermitStage) -> PlanningWorkPermitDecision {
+    permit_for(workspace, "handed-task", stage)
+}
+
+fn permit_for(
+    workspace: &str,
+    task_id: &str,
+    stage: PlanningWorkPermitStage,
+) -> PlanningWorkPermitDecision {
     PlanningWorkPermitRepositoryPort::check_work_order_permit_for_task(
         &SqlitePlanningAuthorityAdapter::new(),
         workspace,
-        "handed-task",
+        task_id,
         stage,
         None,
     )
@@ -245,4 +254,60 @@ fn a_pool_reset_does_not_end_an_attempt_that_waits() {
     let workspace = handed_over("handed-reset-waiting");
     SqlitePlanningAuthorityAdapter::clear_parallel_runtime_projections(&workspace, "test").unwrap();
     assert_eq!(outcome(&workspace), None);
+}
+
+#[test]
+fn a_task_that_joins_a_started_attempt_later_does_not_run() {
+    let workspace = handed_over("handed-supplemental");
+    // PR 검증의 `remediate` 는 같은 work order 에 새 작업을 더한다.
+    let connection = connection(&workspace);
+    connection
+        .execute_batch(
+            "INSERT INTO planning_work_order_tasks (task_id, work_order_id, ordinal)
+                 VALUES ('ordinary-task', 'attempt-1', 1);
+             INSERT INTO planning_work_order_started_tasks
+                 (work_order_id, task_id, first_session_key)
+                 VALUES ('attempt-1', 'handed-task', 'run-1');",
+        )
+        .unwrap();
+
+    assert!(matches!(
+        permit_for(
+            &workspace,
+            "ordinary-task",
+            PlanningWorkPermitStage::Dispatch
+        ),
+        PlanningWorkPermitDecision::Denied(_)
+    ));
+}
+
+#[test]
+fn a_slot_that_delivers_to_another_branch_does_not_take_the_attempt() {
+    let workspace = handed_over("handed-frozen-base");
+    let lease = |branch: &str| {
+        let lease = ParallelModeSlotLeaseSnapshot::new(
+            "slot-1",
+            "handed-task",
+            "Task",
+            "agent",
+            "agent/slot-1",
+            "/tmp/synthetic/slot-1",
+            ParallelModeSlotLeaseState::Leased,
+            "2026-12-29T00:00:00Z",
+            None,
+        )
+        .with_lease_generation("b".repeat(64))
+        .with_delivery_target(ParallelModeDeliveryTargetSnapshot::new(
+            "origin",
+            "synthetic/repository",
+            ParallelModeRepositoryVisibility::Private,
+            branch,
+            "a".repeat(40),
+        ));
+        SqlitePlanningAuthorityAdapter::upsert_runtime_slot_lease(&workspace, &lease)
+    };
+
+    let refused = lease("release").unwrap_err().to_string();
+    assert!(refused.contains("handed work was refused"), "{refused}");
+    lease("dev").unwrap();
 }
