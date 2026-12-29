@@ -7,6 +7,7 @@ type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
 type Journal = Pick<Storage, "getItem" | "setItem">;
 export interface AkraSessionDraft {
   text: string;
+  savedDraft?: string;
   revision: number;
   submitted?: { id: string; revision: number; params: SayParams };
 }
@@ -180,7 +181,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         const locks = readJournal(storage).rows;
         if (!uninstall) {
           uninstall = installAkraSurface(source, {
-            draft: draft.text, draftRevision: draft.revision, resends,
+            draft: draft.text, savedDraft: draft.savedDraft ?? "", draftRevision: draft.revision, resends,
             sendFailed: locks.some(row => row.key === "say") ? "unknown" : null,
             answers: Object.fromEntries(locks.filter(row => row.key !== "say").map(row => [row.key, "unknown" as const])),
           });
@@ -297,6 +298,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     if (isCurrent()) {
       const state = useAkraSurface.getState();
       draft.text = state.draft;
+      draft.savedDraft = state.savedDraft;
       draft.revision = state.draftRevision;
     }
     disposed = true;

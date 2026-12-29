@@ -12,6 +12,7 @@ const root = resolve(import.meta.dirname, "../..");
 const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fixtures/akra_work_contract_v1.json"), "utf8")).methods.read.results;
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
 let concealAnswer = true;
+const rejected = [];
 let state = { works: [], said: [] };
 const reads = [], writes = [], dropped = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
@@ -33,6 +34,10 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
       dropped.push({ method, params });
       gateway.disconnectClients(); // No journal entry and no acknowledgement.
       return {};
+    }
+    if (method === "akra/work/say" && params.text === "거절된 원문") {
+      rejected.push(params);
+      return { error: { code: rejected.length === 1 ? -32603 : -32602, message: "fixture" } };
     }
     writes.push({ method, params });
     if (method === "akra/work/say") {
@@ -134,6 +139,22 @@ try {
   assert.equal(await resend().count(), 0);
   assert.equal(await page.getByTestId("akra-input").inputValue(), "");
   assert.equal(writes.length, 3);
+
+  await page.getByTestId("akra-input").fill("거절된 원문");
+  await page.getByTestId("akra-send").click();
+  await resend().waitFor();
+  await page.getByTestId("akra-input").fill("다음 초안");
+  await resend().click();
+  const swap = page.getByRole("button", { name: "입력창 글과 바꾸기" });
+  await swap.waitFor();
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "다음 초안");
+  await swap.click();
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "거절된 원문");
+  await swap.click();
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "다음 초안");
+  assert.equal(rejected.length, 2);
+  assert.deepEqual(rejected[0], rejected[1]);
+  assert.equal(await pendingCount(), 0);
 } finally {
   if (app) await closeApp(app);
   await gateway.close();

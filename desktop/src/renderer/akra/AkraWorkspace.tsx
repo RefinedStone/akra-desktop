@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 
 import type { Question, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
-import { activeWork, answerQuestion, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
@@ -70,6 +70,7 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
   const work = activeWork(snapshot);
   const sheet = work;
   const draft = useAkraSurface((state) => state.draft);
+  const savedDraft = useAkraSurface(state => state.savedDraft);
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
   const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
@@ -103,6 +104,10 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
           ? offer.submitted.params.text !== draft.trim() && t("akra.previousMessage", { text: offer.submitted.params.text })
           : t("akra.reenter")}</p>
           : failed && <p role="alert">{t(failed === "unknown" ? "akra.sendUnknown" : "akra.sendRejected")}</p>}
+        {savedDraft && failed !== "unknown" && <div className="akra-line">
+          <p className="akra-resend">{t("akra.savedDraft", { text: savedDraft })}</p>
+          <button type="button" disabled={sending} onClick={restoreDraft}>{t(draft ? "akra.swapDraft" : "akra.restoreDraft")}</button>
+        </div>}
       </form>
     </section>
     {sheet && <Sheet key={sheet.work.id} view={sheet} source={source} />}
