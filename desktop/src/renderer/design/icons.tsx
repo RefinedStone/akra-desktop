@@ -2,6 +2,7 @@
 const PATHS = {
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",
+  trash: "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5",
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20.5 20.5l-4.6-4.6",
   sidebar: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16",

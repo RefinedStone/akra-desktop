@@ -1952,6 +1952,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Archived threads: the sidebar ends with the closed section "보관한 대화". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
   official `thread/unarchive`, puts the thread back in the list and opens it.
+  "영구히 지우기" on the same line asks first and then sends the official `thread/delete`: Codex removes the record of the thread and
+  of the agents that it started, and Desktop removes the unsent text. There is no undo. A thread that is not archived has no such button.
   Sent messages: a user message draws its images (a click shows one at the size of the window) and names its files with their lines, notes and
   the viewed location. The JSON that carries files to the model is not shown, also not in the thread title. A message of more
   than 20 lines or 2,000 characters shows its first 12 lines until the user clicks "모두 보기". A search in the conversation unfolds it.
