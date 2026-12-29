@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 
 import type { Question, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
-import { activeWork, answerQuestion, sendDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, answerQuestion, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
+
+const STAGE_LABEL = { deciding: "akra.stage.deciding", doing: "akra.stage.doing", checking: "akra.stage.checking", done: "akra.stage.done", stopped: "akra.stage.stopped" } as const;
 
 function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
   const folds = useAkraSurface((state) => state.folds);
@@ -23,6 +25,7 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
         {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
       </div>
       <p className="akra-dim">{work.project}</p>
+      <p className="akra-state" data-testid="akra-stage" role="status">{t(STAGE_LABEL[work.stage])}</p>
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
       {work.sheet.map((part) => {
         const open = folds[foldKey(work.id, part.id)] ?? !part.folded;
@@ -54,7 +57,7 @@ function Choice({ workId, question, source }: { workId: string; question: Questi
 export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource; workspace: string | null }) {
   const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
   const work = activeWork(snapshot);
-  const sheet = work && work.work.sheet.length > 0 ? work : null;
+  const sheet = work;
   const draft = useAkraSurface((state) => state.draft);
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
@@ -77,7 +80,7 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
         {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source} />)}
       </div>
       <form className="akra-composer" onSubmit={(event) => void submit(event)}>
-        <div className="akra-line"><input value={draft} onChange={(event) => useAkraSurface.setState({ draft: event.target.value })}
+        <div className="akra-line"><input value={draft} onChange={(event) => setDraft(event.target.value)}
           aria-label={t("akra.sayTo")} placeholder={t("akra.placeholder")} data-testid="akra-input"
           onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
           <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button></div>

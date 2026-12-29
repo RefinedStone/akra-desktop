@@ -80,6 +80,20 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);
   passed("existing room button only opens supplied room, never creates or sends");
 
+  await page.evaluate(() => {
+    const f = window.__akraSheetFixture, snapshot = structuredClone(f.source.getSnapshot());
+    snapshot.works[0].work.sheet = [];
+    f.publish(snapshot);
+  });
+  assert.equal(await page.getByTestId("akra-sheet").count(), 1);
+  assert.equal(await page.getByTestId("akra-stage").innerText(), "하는 중");
+  await page.getByTestId("akra-open-room").click();
+  assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.rooms), [
+    { dotId: "dot-1", roomId: "room-1" }, { dotId: "dot-1", roomId: "room-1" },
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);
+  passed("empty work sheet keeps stage and existing-room callback without sending");
+
   await page.evaluate(() => window.__akraSheetFixture.hold());
   await page.getByTestId("akra-input").fill("첫 메시지");
   await page.getByTestId("akra-send").click();
@@ -95,6 +109,18 @@ try {
   assert.equal(await page.getByTestId("akra-input").inputValue(), "보내는 동안 다음 말");
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
   passed("sending does not disable typing or erase a newer draft");
+
+  await page.evaluate(() => window.__akraSheetFixture.hold());
+  await page.getByTestId("akra-input").fill("계속");
+  await page.getByTestId("akra-send").click();
+  await page.getByTestId("akra-input").fill("");
+  await page.getByTestId("akra-input").fill("계속");
+  await page.evaluate(() => window.__akraSheetFixture.release());
+  await page.waitForFunction(() => !document.querySelector('[data-testid="akra-send"]').disabled);
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "계속");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 2);
+  passed("same-text ABA input survives the earlier acknowledgement");
+  await page.getByTestId("akra-input").fill("보내는 동안 다음 말");
 
   await page.evaluate(() => window.__akraSheetFixture.fail(true));
   await page.getByTestId("akra-send").click();
@@ -204,6 +230,20 @@ try {
   });
   assert.equal(visible, true);
   passed("150-percent narrow window retains usable composer");
+  const table = page.locator(".akra-table-scroll");
+  await table.scrollIntoViewIfNeeded();
+  const before = await table.evaluate((node) => ({ width: node.clientWidth, content: node.scrollWidth, left: node.scrollLeft }));
+  assert.ok(before.content > before.width, "the actual table must overflow at 150 percent");
+  await table.focus();
+  await page.keyboard.press("End");
+  await table.evaluate((node) => { node.scrollLeft = node.scrollWidth; });
+  const after = await table.evaluate((node) => {
+    const region = node.getBoundingClientRect(), last = node.querySelector("th:last-child").getBoundingClientRect();
+    return { left: node.scrollLeft, right: last.right, regionRight: region.right, lastLeft: last.left, regionLeft: region.left };
+  });
+  assert.ok(after.left > before.left, "horizontal scroll moved");
+  assert.ok(after.right <= after.regionRight + 1 && after.lastLeft >= after.regionLeft - 1, "last column is reachable within table viewport");
+  passed("150-percent table overflows, scrolls horizontally, and exposes its last column");
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__akraScenario.missing), []);
