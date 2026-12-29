@@ -2171,7 +2171,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   moves to the body views once. The command "새 기능" lists the Desktop features of the last 30 days. The build reads them from the
   `feat(desktop)` commit titles, so a build without Git history has an empty list. The first start of a build with newer features says so once. A saved window that the displays now show only partly opens moved and shrunk into the display it overlaps most. The macOS window buttons follow only the top bar factor. On macOS the main window has an inset title
   bar. A right-click menu gives the edit commands, spelling suggestions, "링크 복사", and "이미지 복사" in the app window and
-  the browser panel. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
+  the browser panel. The Korean screen checks the spelling only of texts for other people (commit message, pull request, issue, blog draft), because the
+  Korean dictionary refuses common developer words. The window title names the open conversation and its folder ("대화 - 폴더 - Akra ADE"), so the taskbar and
   the window switcher tell several windows apart. Each window keeps a navigation history of views and opened threads (top-bar buttons,
   `Cmd/Ctrl` `[` `]`, `Alt+←` / `Alt+→` except on macOS, mouse back and forward buttons; a deleted thread is skipped). `F2` renames the
   focused thread of the sidebar, or the open one. `F3` / `Shift+F3` go to the next / previous match of the open find bar, and open it when it is closed. `Cmd/Ctrl+L` goes to the input from any panel

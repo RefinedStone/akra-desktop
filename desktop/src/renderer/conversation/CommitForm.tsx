@@ -62,7 +62,7 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
   });
   return (
     <form className="work-form commit-form" data-testid="commit-form" onSubmit={(event) => { event.preventDefault(); commit(); }}>
-      <textarea aria-label={t("conversation.commitMessage")} placeholder={t("conversation.commitMessage")} title={t("conversation.commitKey")} value={message} readOnly={busy} data-delivery-action="commit"
+      <textarea spellCheck aria-label={t("conversation.commitMessage")} placeholder={t("conversation.commitMessage")} title={t("conversation.commitKey")} value={message} readOnly={busy} data-delivery-action="commit"
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />

@@ -54,6 +54,7 @@ async function shown(language) {
       menu, choice, clipped,
       restore: [await restore.evaluate(() => document.documentElement.lang), await restore.title(), await restore.locator("#root").innerText()],
       lang: await page.evaluate(() => document.documentElement.lang),
+      spelling: await page.evaluate(() => [...document.querySelectorAll("textarea, input:not([type]), input[type=text], input[type=search]")].map((field) => field.spellcheck)),
       newThread: await page.getByTestId("new-folder-thread").innerText(),
       // 앱 메뉴는 main 이 그린다. 명령 표는 언어를 정한 뒤에 읽어야 한다.
       newWindow: await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? []).find((item) => item.accelerator === "CmdOrCtrl+Shift+N")?.label),
@@ -71,6 +72,9 @@ async function shown(language) {
 try {
   const [korean, english] = await Promise.all([shown(undefined), shown("en")]);
   assert.equal(korean.lang, "ko");
+  // 한국어 사전은 개발 낱말을 틀렸다고 한다. AI 에게 쓰는 글과 검색칸은 검사하지 않는다.
+  assert(korean.spelling.length > 0 && !korean.spelling.includes(true), String(korean.spelling));
+  assert(english.spelling.length > 0 && english.spelling.includes(true), String(english.spelling));
   assert.match(korean.newThread, /^새 대화/);
   assert.match(korean.panel, /^저장한 보기\n[\s\S]*2026\. 12\. 28\.[\s\S]* 저장 · 원격 호스트 cloud · 로컬 파일을 열 수 없습니다\. 삭제$/);
   assert.equal(english.lang, "en");
