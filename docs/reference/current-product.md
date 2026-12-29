@@ -2181,6 +2181,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   it reads the earlier turns first, and copies nothing when it cannot read them all. A conversation that was read only as a summary
   is copied with a notice that messages sent during a turn are missing.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
+  `Ctrl+J` and ``Ctrl+` `` hide the terminal also when it has the focus. In a tab that this app opened for a Claude conversation, `Ctrl+J` is the new line of Claude Code.
   `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
   output to the draft of the open thread as a code block; it does not send.
   In an empty composer the arrow keys recall sent prompts (kept in the window's local storage). While the

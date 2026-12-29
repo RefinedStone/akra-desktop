@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, PALETTE_SEARCHED, type CommandSpec } from "../src/shared/commands";
+import { command, COMMANDS, commandForKey, commandMatches, PALETTE_ORDER, PALETTE_SEARCHED, shellGivesUp, type CommandSpec } from "../src/shared/commands";
 import { availablePanels } from "../src/renderer/extensions/panelDefinitions";
 
 /**
@@ -66,5 +66,8 @@ describe("command table (#2840)", () => {
     expect(commandForKey("KeyK")).toBe("palette");
     expect(commandForKey("Backquote")).toBe("terminal");
     expect(commandForKey("KeyQ")).toBeNull();
+    // 터미널 안에서는 여닫는 글쇠만 앱의 것이다. Ctrl+J 를 쓰는 곳에서는 Ctrl+` 만 받는다.
+    expect(["KeyJ", "Backquote", "KeyK", "KeyN"].filter((code) => shellGivesUp(code, false))).toEqual(["KeyJ", "Backquote"]);
+    expect(["KeyJ", "Backquote", "KeyK", "KeyN"].filter((code) => shellGivesUp(code, true))).toEqual(["Backquote"]);
   });
 });
