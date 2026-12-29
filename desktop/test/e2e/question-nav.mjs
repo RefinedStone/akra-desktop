@@ -74,6 +74,12 @@ try {
   await open("single");
   await page.getByText("답 1 줄 31", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("question-bar").count(), 0, "one question is already the title of the thread");
+  // 줄이 없어도 키는 긴 답의 처음과 끝으로 간다.
+  await page.getByTestId("composer-input").press("Alt+ArrowUp");
+  await atTop(1);
+  await settled();
+  await page.getByTestId("composer-input").press("Alt+ArrowDown");
+  await page.waitForFunction(() => { const view = document.querySelector("[data-testid=conversation]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
 
   await open("brief");
   await page.getByText("짧은 답 1", { exact: true }).waitFor();

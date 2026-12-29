@@ -36,8 +36,8 @@ export function QuestionBar({ turns, topTurnId, older, onGoTo, onStep }: {
           {question.askedAt !== null && <span className="menu-hint">{relativeAge(question.askedAt, Date.now())}</span>}
         </button>)}
       </div>}</PopMenu>
-      <button type="button" className="icon-button" title={t("conversation.previousQuestion", { key: QUESTION_KEYS[0] })} onClick={() => onStep(-1)} data-question-step="-1"><Icon name="chevronUp" size={13} /></button>
-      <button type="button" className="icon-button" title={t("conversation.nextQuestion", { key: QUESTION_KEYS[1] })} onClick={() => onStep(1)} data-question-step="1"><Icon name="chevronDown" size={13} /></button>
+      <button type="button" className="icon-button" title={t("conversation.previousQuestion", { key: QUESTION_KEYS[0] })} onClick={() => onStep(-1)}><Icon name="chevronUp" size={13} /></button>
+      <button type="button" className="icon-button" title={t("conversation.nextQuestion", { key: QUESTION_KEYS[1] })} onClick={() => onStep(1)}><Icon name="chevronDown" size={13} /></button>
     </div>
   </nav>;
 }

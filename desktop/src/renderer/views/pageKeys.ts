@@ -1,5 +1,7 @@
 // 보낸 뒤에도 포커스는 입력창에 있다. 거기에서 누른 PageUp 과 PageDown 은 그 대화를 넘긴다. Ctrl+A 는 누른 글만 고른다.
 
+import { STEP_QUESTION } from "../conversation/questionNav";
+
 /** 한 번에 넘기는 화면의 비율이다. 읽던 줄이 조금 남는다. */
 const PAGE_STEP = 0.9;
 
@@ -26,10 +28,8 @@ export function stepQuestionByKey(event: KeyboardEvent): void {
     || (navigator.userAgent.includes("Mac") && target instanceof HTMLTextAreaElement && target.value !== "")) return;
   // 옆 칸의 dot 과 이야기하는 중이면 뒤의 대화를 옮기지 않는다.
   if (target instanceof Element && target.closest("aside")?.querySelector(".conversation")) return;
-  const button = document.querySelector<HTMLElement>(`[data-question-step="${event.key === "ArrowUp" ? -1 : 1}"]`);
-  if (!button?.checkVisibility() || document.querySelector("dialog:modal")) return;
-  event.preventDefault();
-  button.click();
+  if (document.querySelector("dialog:modal")) return;
+  if (!window.dispatchEvent(new CustomEvent(STEP_QUESTION, { cancelable: true, detail: event.key === "ArrowUp" ? -1 : 1 }))) event.preventDefault();
 }
 
 /** Ctrl+A 가 한 번에 고르는 글이다. 대화 전체는 없다: 긴 대화는 화면 근처의 턴만 그리므로 일부만 고르게 된다. `[data-code]` 는 변경 보기의 한쪽이다. */
