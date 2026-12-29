@@ -160,6 +160,7 @@ fn run_operator(
                 || command == std::ffi::OsStr::new("kernel")
                 || command == std::ffi::OsStr::new("evidence")
                 || command == std::ffi::OsStr::new("web")
+                || command == std::ffi::OsStr::new("dots")
                 || command == std::ffi::OsStr::new("gateway")
         })
     {
@@ -169,7 +170,7 @@ fn run_operator(
         let words = words.filter_map(|word| word.to_str()).collect::<Vec<_>>();
         if !invocation.overrides.is_empty()
             && let [
-                command @ ("kernel" | "web" | "gateway" | "evidence"),
+                command @ ("kernel" | "web" | "dots" | "gateway" | "evidence"),
                 rest @ ..,
             ] = words.as_slice()
             && rest.first() != Some(&"inspect")

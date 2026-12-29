@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
  * 그래서 CLI, admin API, automation tool이 같은 planning/parallel-mode 계약을 공유한다.
  */
 mod context;
+mod dots;
 mod evidence_maintenance;
 mod extensions;
 pub(crate) mod git_protect;
@@ -85,6 +86,7 @@ where
             Ok(if result["status"] == "ok" { 0 } else { 1 })
         }
         [command, rest @ ..] if command == OsStr::new("web") => web_conversation::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("dots") => dots::run(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("gateway") => run_gateway(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("extensions") => {
             extensions::run(rest, stdout)
@@ -139,6 +141,7 @@ where
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
             writeln!(stdout, "{GATEWAY_USAGE}")?;
             writeln!(stdout, "{}", web_conversation::USAGE)?;
+            writeln!(stdout, "{}", dots::USAGE)?;
             writeln!(
                 stdout,
                 "Usage: akra kernel goal <models|tool_hosts|list_threads|list>"
