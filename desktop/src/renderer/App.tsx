@@ -148,6 +148,15 @@ function errorText(error: unknown): string {
 
 let lastOpenedFile: AnswerFile | null = null;
 /** 없는 파일은 이유와 경로를 알린다. `from` 은 링크가 있는 문서이다. */
+/** 보고 있지 않은 대화의 예약이 멈추면 알린다. 보고 있으면 입력창 위의 목록에 까닭이 있다. */
+const tellQueueStopped = (host: string) => (threadId: string, reason: string): void => queueMicrotask(() => {
+  // 떠나면서 멈춘 예약은 새 대화가 화면에 온 뒤에 본다.
+  const state = (host === "local" ? useDesktopStore : remoteHostStore(host)).getState();
+  if (conversationHost(useUiStore.getState()) === host && state.openThreadId === threadId) return;
+  const title = state.folders.flatMap((folder) => folder.threads).find((thread) => thread.id === threadId)?.title;
+  toast(t("app.queueStopped", { title: title || t("common.untitled"), reason }));
+});
+
 function openLinkedFile(folder: string, file: AnswerFile, from: ShownDocument | null): void {
   const revision = useUiStore.getState().navigationRevision;
   lastOpenedFile = file;
@@ -745,6 +754,7 @@ export function App() {
     created.agentUi = { enabled: () => useSettings.getState().agentUi };
     created.history = () => experimentalConnection(window.akra.remote, CLIENT_VERSION);
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
+    created.onQueueStopped = tellQueueStopped("local");
     created.start();
     session.current = created;
     const unqueue = created.nextTurnQueue.subscribe(reportReservations);
@@ -776,13 +786,13 @@ export function App() {
   // 사용자가 쓰기를 허용한 호스트는 Dots 와 따로 보이고, 제한된 쓰기만 한다 (plan 37 A2).
   const remoteSessions = useRef(new Map<string, DesktopSession>());
   // Codex 와 Claude 의 입력창은 예약을 창의 메모리에 둔다. main 은 창을 닫기 전에 건수로 묻는다. 글은 보내지 않는다.
-  // 다음 턴 예약은 화면에 있는 대화에서만 저절로 이어진다. 세션은 자기 호스트의 대화만 안다. 그래서 다른 호스트의 대화가 화면에 오면
-  // 떠난 세션의 예약을 여기서 보류한다. 스레드가 아닌 화면은 대화를 떠난 것이 아니다.
+  // 첨부가 있는 예약은 그 대화를 보는 동안에만 저절로 이어진다. 세션은 자기 호스트의 대화만 안다. 그래서 다른 호스트의 대화가 화면에
+  // 오면 떠난 세션의 것을 여기서 보류한다. 스레드가 아닌 화면은 대화를 떠난 것이 아니다.
   useEffect(() => useUiStore.subscribe((now, before) => {
     const shown = conversationHost(now);
     if (!shown || shown === conversationHost(before)) return;
     for (const [host, left] of [["local", session.current] as const, ...remoteSessions.current]) {
-      if (host !== shown) left?.nextTurnQueue.pauseAll(t("session.queueMoved"));
+      if (host !== shown) left?.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
   }), []);
   const reportReservations = () => window.akra.settings.reportReservations([session.current, ...remoteSessions.current.values()]
@@ -825,6 +835,7 @@ export function App() {
         if (host === CHATGPT_POC_HOST) created.allowChatgptApprovals();
         if (host === CLAUDE_HOST) created.allowClaudeApprovals();
         created.nextTurnQueue.subscribe(reportReservations);
+        created.onQueueStopped = tellQueueStopped(host);
         created.start();
         return created;
       },

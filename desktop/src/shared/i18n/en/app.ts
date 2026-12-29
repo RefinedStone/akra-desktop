@@ -78,6 +78,7 @@ export const app = {
   "app.areaPanel": "this panel",
   "app.limitReset": "The Codex usage limit was reset. You can continue.",
   "app.queuedImage": "Queued image",
+  "app.queueStopped": "The queue in '{title}' is waiting. {reason}",
   "app.queueReturned": { one: "Put {count} queued message that was not sent back in the composer of its conversation.", other: "Put {count} queued messages that were not sent back in the composers of their conversations." },
   "app.remoteSendUnknown": "Unknown whether the message to the remote host {host} was sent. Connect again and check the history.",
   "app.remoteDisconnected": "Not connected to the remote host.",

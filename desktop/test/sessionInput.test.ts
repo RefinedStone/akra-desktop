@@ -494,6 +494,86 @@ describe("queued session input", () => {
     session.stop();
   });
 
+  describe("a reservation of a conversation that the person left", () => {
+    const attachment = { scope: "s", prepare: () => new Promise<never>(() => {}) };
+    function left(reserve: (session: ReturnType<typeof harness>["session"]) => void) {
+      const h = harness();
+      h.emitState("connected");
+      h.openWith(transcript("inProgress"));
+      const stopped: [string, string][] = [];
+      h.session.onQueueStopped = (threadId, reason) => stopped.push([threadId, reason]);
+      reserve(h.session);
+      void h.session.openThread("t2");
+      const starts = () => h.sent.filter((message) => message.method === "turn/start").map(({ params }) => params as { threadId: string; input: { text: string }[] });
+      const finish = async (id: string, status = "completed") => {
+        h.receive({ method: "turn/completed", params: { threadId: "t1", turn: { id, status, items: [], error: null } } });
+        await flush();
+      };
+      return { ...h, stopped, starts, finish };
+    }
+
+    it("goes one by one after each turn, and the open conversation stays", async () => {
+      const { session, state, stopped, starts, finish, replyTo, sent } = left((session) => { session.queueMessage("first"); session.queueMessage("second"); });
+      expect(starts()).toHaveLength(0);
+      await finish("turn-1");
+      expect(starts().map(({ threadId, input }) => [threadId, input[0]?.text])).toEqual([["t1", "first"]]);
+      replyTo("turn/start", { turn: { id: "turn-2" } });
+      await flush();
+      expect(starts()).toHaveLength(1);
+      await finish("turn-2");
+      expect(starts().map(({ input }) => input[0]?.text)).toEqual(["first", "second"]);
+      expect(state.openThreadId).toBe("t2");
+      expect(stopped).toEqual([]);
+      expect(sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+      session.stop();
+    });
+
+    it("waits while the person opens it again, and goes when it is read", async () => {
+      const { session, starts, finish, replyTo } = left((session) => session.queueMessage("after the reading"));
+      const back = session.openThread("t1");
+      await finish("turn-1");
+      expect(starts()).toHaveLength(0);
+      replyTo("thread/resume", { thread: { id: "t1", name: "t", preview: "", cwd: "/work/example-app", status: { type: "idle" },
+        turns: [{ id: "turn-1", status: "completed", items: [], error: null }] } });
+      await back;
+      expect(starts()).toHaveLength(1);
+      session.stop();
+    });
+
+    it("goes when the person leaves again before it is read", async () => {
+      const { session, starts, finish, sent } = left((session) => session.queueMessage("still goes"));
+      void session.openThread("t1");
+      await finish("turn-1");
+      void session.openThread("t2");
+      expect(starts().map(({ threadId }) => threadId)).toEqual(["t1"]);
+      expect(sent.filter((message) => message.method === "thread/unsubscribe" && (message.params as { threadId: string }).threadId === "t1")).toEqual([]);
+      session.stop();
+    });
+
+    it("stops and tells why when the turn fails", async () => {
+      const { session, stopped, starts, finish } = left((session) => session.queueMessage("not after a failure"));
+      await finish("turn-1", "failed");
+      expect(starts()).toHaveLength(0);
+      expect(stopped).toEqual([["t1", expect.stringContaining("턴이 중단되거나 실패해")]]);
+      session.stop();
+    });
+
+    it("waits for the person when it has attachments, and after a lost connection", async () => {
+      const files = left((session) => session.queueMessage("look at the file", attachment));
+      await files.finish("turn-1");
+      expect(files.starts()).toHaveLength(0);
+      expect(files.session.nextTurnQueue.snapshot("t1").paused).toContain("첨부");
+      expect(files.stopped).toEqual([["t1", expect.stringContaining("첨부")]]);
+      files.session.stop();
+      const cut = left((session) => session.queueMessage("not after a cut"));
+      cut.emitState("disconnected"); cut.emitState("connected");
+      await cut.finish("turn-1");
+      expect(cut.starts()).toHaveLength(0);
+      expect(cut.session.nextTurnQueue.snapshot("t1").paused).toContain("연결이 끊겨");
+      cut.session.stop();
+    });
+  });
+
   it("pauses reservations before interrupt and does not dispatch on the cancelled turn", async () => {
     const { session, sent, receive, replyTo, openWith, emitState } = harness();
     emitState("connected");
@@ -1927,6 +2007,18 @@ describe("a thread that no one has open", () => {
       await expect(sending).rejects.toThrow("대화를 옮겨서");
       expect(resumed()).toEqual(["other"]);
       expect(asked("turn/start")).toBe(0);
+    });
+
+    it("keeps a reservation that waited for the subscription", async () => {
+      const h = await viewed();
+      h.session.nextTurnQueue.enqueue("old", "아직 보내지 않은 예약", null);
+      await flush();
+      expect(h.asked("thread/resume")).toBe(1);
+      void h.session.openThread("other");
+      h.receive({ jsonrpc: "2.0", id: h.sent.find((message) => message.method === "thread/resume")?.id, result: { thread: thread(5, "idle") } });
+      await flush();
+      expect(h.asked("turn/start")).toBe(0);
+      expect(h.session.nextTurnQueue.snapshot("old")).toMatchObject({ items: [{ state: "queued" }], paused: expect.stringContaining("대화를 옮겨서") });
     });
 
     it("does not take a lost connection for a move", async () => {
