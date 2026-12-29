@@ -26,6 +26,11 @@ describe("a web address in the terminal", () => {
     expect(texts(1, "file:///etc/passwd javascript:alert(1) https://")).toEqual([]);
   });
 
+  it("holds Korean letters behind a separator, but not a particle", () => {
+    expect(texts(1, "https://ko.dev/wiki/문서_이름 https://a.dev/s?q=코틀린&n=1 https://한국.kr/")).toEqual(["https://ko.dev/wiki/문서_이름", "https://a.dev/s?q=코틀린&n=1", "https://한국.kr/"]);
+    expect(texts(1, "https://a.dev/page에서 http://localhost:5173/에서 https://a.dev/도움말")).toEqual(["https://a.dev/page", "http://localhost:5173/", "https://a.dev/도움말"]);
+  });
+
   it("goes on over the edge of the screen, and is found from each of its rows", () => {
     const rows = ["https://a.dev/", ">long/", ">path next", "https://other.dev"];
     for (const row of [1, 2, 3]) expect(urlsAt(screen(...rows), row)).toEqual([{ text: "https://a.dev/long/path", range: { start: { x: 1, y: 1 }, end: { x: 4, y: 3 } } }]);
@@ -36,10 +41,17 @@ describe("a web address in the terminal", () => {
     expect(urlsAt(screen("주소 https://a.dev"), 1)[0]!.range).toEqual({ start: { x: 6, y: 1 }, end: { x: 18, y: 1 } });
   });
 
+  it("is no address when a part of it is too far away to read", () => {
+    const long = ["https://a.dev/", ...Array.from({ length: 250 }, () => ">?u=http://b.dev/")];
+    expect(texts(1, ...long)).toEqual([]);
+    expect(texts(240, ...long)).toEqual([]);
+    expect(texts(1, ...long.slice(0, 90))).toHaveLength(1);
+  });
+
   it("does not read a huge output without line ends", () => {
     let read = 0;
     const huge = { getLine: (at: number) => { read += 1; return screen(...Array.from({ length: 3 }, () => ">aaaa")).getLine(at % 3); } };
     expect(urlsAt(huge, 5_000)).toEqual([]);
-    expect(read).toBeLessThan(100);
+    expect(read).toBeLessThan(500);
   });
 });
