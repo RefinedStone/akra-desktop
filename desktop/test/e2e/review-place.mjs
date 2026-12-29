@@ -28,10 +28,14 @@ const repository = async (name) => {
     Array.from({ length: 80 }, (_, line) => `const ${name}_${file.slice(5, 7)}_${line} = ${changed && line % 2 ? "after" : "before"};`).join("\n") + "\n")));
   await git("init", "-q", "-b", "main");
   await git("config", "core.autocrlf", "false");
+  // 이 파일의 diff 는 5,000줄을 넘어서 1,000줄씩 나누어 보인다.
+  const long = (word) => writeFile(join(folder, "long.txt"), Array.from({ length: 3000 }, (_, line) => `${word} ${line}`).join("\n") + "\n");
   await write(false);
+  await long("before");
   await git("add", ".");
   await git("commit", "-qm", "files");
   await write(true);
+  await long("after");
   return folder;
 };
 const folders = { first: await repository("first"), second: await repository("second") };
@@ -106,12 +110,41 @@ try {
   await stays("after another conversation");
   console.log("PASS each folder has its own opened files and place");
 
-  // 사람이 움직인 뒤에는 되돌리지 않는다. 모두 접으면 다시 열어도 접혀 있다.
+  // 파일의 내용이 오기 전에 사람이 움직이면 그 자리에 둔다.
+  await app.evaluate(({ ipcMain }) => {
+    const read = ipcMain._invokeHandlers.get("akra:git-file-diff");
+    const ready = new Promise((resolve) => { globalThis.sendDiffs = resolve; });
+    ipcMain.removeHandler("akra:git-file-diff");
+    ipcMain.handle("akra:git-file-diff", async (...request) => { await ready; return read(...request); });
+  });
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await toggle.click();
+  await file("file-07.ts").locator("details[open]").waitFor();
   await panel.hover();
-  await page.mouse.wheel(0, -200);
-  await page.waitForTimeout(300);
-  await file("file-01.ts").locator("summary").first().evaluate((line) => line.click());
-  await lines("file-01.ts").first().waitFor({ state: "detached" });
+  await page.mouse.wheel(0, -2000);
+  await page.waitForFunction(() => document.querySelector(".panel-body").scrollTop === 0);
+  await app.evaluate(() => globalThis.sendDiffs());
+  await lines("file-07.ts").first().waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await panel.evaluate((box) => box.scrollTop), 0, "late contents do not move the place that the person chose");
+  console.log("PASS the place that the person chooses wins over the remembered place");
+
+  // 나누어 보이는 긴 diff 는 보던 쪽도 같다.
+  const long = file("long.txt"), box = long.getByTestId("diff-lines");
+  const first = () => box.evaluate((lines) => [...lines.querySelectorAll(".diff-line")].find((line) => line.getBoundingClientRect().bottom > lines.getBoundingClientRect().top)?.textContent);
+  await long.locator("summary").first().click();
+  await long.getByRole("button", { name: "뒤의 1,000줄" }).click();
+  await box.evaluate((lines) => { lines.scrollTop = 2000; });
+  await page.waitForTimeout(400);
+  const read = await first();
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await toggle.click();
+  await box.waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await first(), read, "the same page of a long diff");
+  console.log("PASS a long diff opens at the page that the person read");
+
+  // 모두 접으면 다시 열어도 접혀 있다.
   await pickView(page, "review-collapse-all");
   await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
   await toggle.click();

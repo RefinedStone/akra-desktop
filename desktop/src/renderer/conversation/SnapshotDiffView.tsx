@@ -156,7 +156,8 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const pending = usePendingComments(snapshot);
   const view = useId();
   const writing = useWritingRange(view, snapshot);
-  const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap }), [selectedLines, fromEngine, wrap]);
+  const pageKey = `${cwd}\0${snapshot.source}\0${file.path}`;
+  const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap, pageKey }), [selectedLines, fromEngine, wrap, pageKey]);
   const rangeIsValid = typeof start === "number" && typeof end === "number" &&
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
   if (selection && (selection.snapshotId !== snapshot.snapshotId || selection.source !== snapshot.source ||
