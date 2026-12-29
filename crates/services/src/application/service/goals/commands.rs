@@ -1,69 +1,79 @@
 use super::*;
+use crate::application::port::inbound::goal_host_port::GoalConfirmation;
 pub(super) fn apply(
     service: &GoalService,
     book: &mut Book,
     executor: &mut dyn GoalExecutorPort,
-    p: &Value,
+    command: &GoalChange,
     now: i64,
 ) -> Result<()> {
-    let action = p["action"].as_str().unwrap_or_default();
-    if action == "handoff" {
-        return super::handoff::prepare(book, executor, service.verifier.as_ref(), p, now);
+    use GoalOperation::*;
+    let action = &command.operation;
+    if let Handoff(to) = action {
+        return super::handoff::prepare(
+            book,
+            executor,
+            service.verifier.as_ref(),
+            command,
+            to,
+            now,
+        );
     }
     let index = book
         .goals
         .iter()
-        .position(|g| p["id"] == g.id)
+        .position(|g| command.id == g.id)
         .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
     let gate = project_gate(&book.goals, &book.goals[index]);
     let g = &mut book.goals[index];
-    if action == "approve"
+    if matches!(action, Approve)
         && g.approved
         && g.plan_version > 0
-        && p["revision"].as_u64() == Some(g.plan_version)
+        && command.revision == g.plan_version
     {
         return Ok(());
     }
     ensure!(
-        p["revision"].as_u64() == Some(g.revision),
+        command.revision == g.revision,
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
     if g.approved
         && let Some(reason) = gate.hold_reason()
     {
-        if matches!(action, "resume" | "confirm" | "rework" | "linkPr") {
+        if matches!(action, Resume | Confirm(_) | Rework { .. } | LinkPr(_)) {
             anyhow::bail!(reason);
         }
-        if action == "check" && (g.pull.is_some() || g.phase == Phase::Verify && g.active.is_none())
+        if matches!(action, Check)
+            && (g.pull.is_some() || g.phase == Phase::Verify && g.active.is_none())
         {
             return Ok(());
         }
     }
-    if action == "capacity" {
+    if let Capacity(change) = action {
         backend_matches(executor, g)?;
         let room = executor.room(&g.thread_id)?;
         ensure!(
             !room.remote && room.host == g.host && room.cwd == g.scope && room.target == g.target,
             "기존 방과 호스트를 확인하세요"
         );
-        return executor.configure_capacity(&g.thread_id, p);
+        return executor.configure_capacity(&g.thread_id, change);
     }
-    if action == "linkPr" {
-        return super::pull::link(executor, g, p, now);
+    if let LinkPr(link) = action {
+        return super::pull::link(executor, g, link, now);
     }
     // A coordinator request is not `active`, so the stop below cannot reach it (#3744).
-    if matches!(action, "stop" | "cancel") && super::coordinate::sent(g) {
+    if matches!(action, Stop | Cancel { .. }) && super::coordinate::sent(g) {
         super::coordinate::withdraw(executor, g, now);
-        if action == "stop" {
+        if matches!(action, Stop) {
             return Ok(());
         }
     }
-    let human_answer = action == "answer" && g.human_boundary_pending();
+    let human_answer = matches!(action, Answer(_)) && g.human_boundary_pending();
     ensure!(
-        !g.human_boundary_pending() || !matches!(action, "confirm" | "rework" | "resume"),
+        !g.human_boundary_pending() || !matches!(action, Confirm(_) | Rework { .. } | Resume),
         "원본 응답과 외부 실행 종료 확인 뒤 질문에 직접 답하세요."
     );
-    if matches!(action, "confirm" | "rework" | "resume" | "answer")
+    if matches!(action, Confirm(_) | Rework { .. } | Resume | Answer(_))
         && matches!(g.phase, Phase::Blocked | Phase::Verify)
         && pr_evidence_required(g)
         && !human_answer
@@ -71,21 +81,21 @@ pub(super) fn apply(
         anyhow::bail!("먼저 PR을 연결해 확인하세요");
     }
     if g.pull.is_some() {
-        if action == "check" && g.phase == Phase::Blocked {
+        if matches!(action, Check) && g.phase == Phase::Blocked {
             super::pull::reconcile(service, executor, g, now);
             return Ok(());
         }
         ensure!(
-            human_answer || matches!(action, "cancel" | "auto"),
+            human_answer || matches!(action, Cancel { .. } | Auto(_)),
             "연결된 PR 검증 중 · 전송 중단"
         );
     }
     ensure!(
-        !g.handoff_pending() || matches!(action, "check" | "cancel"),
+        !g.handoff_pending() || matches!(action, Check | Cancel { .. }),
         "새 대화의 실행권을 먼저 확인하세요."
     );
     ensure!(
-        action != "cancel"
+        !matches!(action, Cancel { .. })
             || !g
                 .handoff
                 .as_ref()
@@ -94,16 +104,16 @@ pub(super) fn apply(
     );
     use Phase::*;
     ensure!(
-        !g.opening_room || matches!(action, "check" | "cancel" | "auto" | "autoHandoff"),
+        !g.opening_room || matches!(action, Check | Cancel { .. } | Auto(_) | AutoHandoff(_)),
         "새 대화 생성 확인 중"
     );
-    if matches!(action, "confirm" | "rework" | "cancel") && g.execution.is_some() {
+    if matches!(action, Confirm(_) | Rework { .. } | Cancel { .. }) && g.execution.is_some() {
         ensure!(
             super::reconciliation::may_continue(executor, g),
             "기존 호스트 실행 확인 필요"
         );
     }
-    if action == "confirm" && p["unavailableConfirmed"] == true {
+    if matches!(action, Confirm(GoalConfirmation::UnavailableFiles)) {
         ensure!(
             !g.process_unconfirmed,
             "동일한 방에서 외부 실행이 종료됐음을 먼저 확인하세요."
@@ -111,24 +121,27 @@ pub(super) fn apply(
     }
     if g.process_unconfirmed
         && g.active.is_none()
-        && matches!(action, "confirm" | "rework" | "cancel")
+        && matches!(action, Confirm(_) | Rework { .. } | Cancel { .. })
     {
         let room = executor.room(&g.thread_id)?;
         ensure!(
-            p["confirmed"] == true && !room.busy && room.last == g.last && room.target == g.target,
+            matches!(
+                action,
+                Confirm(GoalConfirmation::Explicit)
+                    | Cancel { confirmed: true }
+                    | Rework { confirmed: true }
+            ) && !room.busy
+                && room.last == g.last
+                && room.target == g.target,
             "동일한 방에서 외부 실행이 종료됐음을 먼저 확인하세요."
         );
         g.process_unconfirmed = false;
     }
     g.preserve_failed_verification();
     match action {
-        "answer" => {
-            let reply = p["answer"].as_str().unwrap_or_default().trim();
+        Answer(reply) => {
             ensure!(
-                decision_question(g).is_some()
-                    && p["confirmed"] == true
-                    && !reply.is_empty()
-                    && reply.chars().count() <= 1000,
+                decision_question(g).is_some(),
                 "현재 단계의 질문과 답변을 확인하세요."
             );
             // A stopped coordinator may have finished after the stop. Pin
@@ -157,13 +170,10 @@ pub(super) fn apply(
                 g.change(Queued, "사용자 답변 반영 · 현재 단계 재개 대기", now);
             }
         }
-        "retryNotSent" => retry_not_sent(g, executor, p, now)?,
-        "confirmProcesses"
-            if g.phase == Uncertain && g.process_unconfirmed && g.active.is_some() =>
-        {
+        RetryNotSent => retry_unsent(g, executor, now)?,
+        ConfirmProcesses if g.phase == Uncertain && g.process_unconfirmed && g.active.is_some() => {
             ensure!(
-                p["confirmed"] == true
-                    && g.approved
+                g.approved
                     && !g.stop_requested
                     && !g.pending_evidence
                     && g.verification.is_none()
@@ -202,18 +212,14 @@ pub(super) fn apply(
             )?;
             *g = candidate;
         }
-        "confirmProcesses" | "check"
+        ConfirmProcesses | Check
             if g.phase == Verify
                 && (g.process_unconfirmed || g.human_boundary_pending())
                 && g.active.is_none()
                 && !g.pending_evidence
                 && g.verification.is_none() =>
         {
-            let manual = action == "confirmProcesses";
-            ensure!(
-                !manual || p["confirmed"] == true,
-                "외부 실행 종료 확인이 필요합니다."
-            );
+            let manual = matches!(action, ConfirmProcesses);
             service.recheck_processes(
                 executor,
                 g,
@@ -225,16 +231,16 @@ pub(super) fn apply(
                 },
             )?;
         }
-        "check" => {
+        Check => {
             let _ = executor.room(&g.thread_id)?;
             g.recheck_completion(now);
         }
-        "edit" if super::plan::can_edit(g) => super::plan::edit(g, p, now)?,
-        "approve" if g.phase == Review => {
-            super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?
+        Edit { tasks, reason } if super::plan::can_edit(g) => {
+            super::plan::edit(g, tasks, reason.as_deref(), now)?
         }
-        "autoHandoff" if !matches!(g.phase, Done | Cancelled) && !g.handoff_used => {
-            g.auto_handoff = p["enabled"] == true;
+        Approve if g.phase == Review => super::plan::approve(g, now, "계획 승인 · 실행 순서 대기")?,
+        AutoHandoff(enabled) if !matches!(g.phase, Done | Cancelled) && !g.handoff_used => {
+            g.auto_handoff = *enabled;
             g.revision += 1;
             g.record_event(
                 EventKind::Status,
@@ -246,8 +252,8 @@ pub(super) fn apply(
                 now,
             );
         }
-        "auto" if !matches!(g.phase, Done | Cancelled) => {
-            g.auto = p["enabled"] == true;
+        Auto(enabled) if !matches!(g.phase, Done | Cancelled) => {
+            g.auto = *enabled;
             g.revision += 1;
             let note = if g.auto {
                 "완전 자동화 켬"
@@ -260,7 +266,7 @@ pub(super) fn apply(
                 let _ = super::plan::approve(g, now, "완전 자동화 · 계획 자동 승인");
             }
         }
-        "pause" if matches!(g.phase, Queued | Running | Planning) => {
+        Pause if matches!(g.phase, Queued | Running | Planning) => {
             if let Some(status) = &mut g.recovery {
                 status.state = RecoveryState::AwaitingUser;
                 status.next_action = RecoveryAction::Confirm;
@@ -268,7 +274,7 @@ pub(super) fn apply(
             }
             g.change(Paused, "사용자 일시정지 · 진행 중 요청은 유지", now)
         }
-        "resume" if g.phase == Paused => {
+        Resume if g.phase == Paused => {
             let phase = if g.active.is_none() {
                 Queued
             } else if g.approved {
@@ -281,7 +287,7 @@ pub(super) fn apply(
             }
             g.change(phase, "사용자 재개", now);
         }
-        "resume" if g.phase == Blocked && g.active.is_none() && decision_question(g).is_none() => {
+        Resume if g.phase == Blocked && g.active.is_none() && decision_question(g).is_none() => {
             let fallback = executor
                 .model_fallback(&g.thread_id)
                 .filter(|backend| g.approved && *backend != g.backend);
@@ -310,24 +316,19 @@ pub(super) fn apply(
                 g.change(Review, "계획 검토 대기", now)
             }
         }
-        "stop"
-            if g.active.is_some()
-                && (matches!(g.phase, Running | Planning | Paused)
-                    || g.phase == Uncertain
-                        && g.recovery.is_some_and(|status| status.can_stop)) =>
+        Stop if g.active.is_some()
+            && (matches!(g.phase, Running | Planning | Paused)
+                || g.phase == Uncertain && g.recovery.is_some_and(|status| status.can_stop)) =>
         {
             g.stop_requested = true;
             g.change(Stopping, "중지 요청 기록", now);
         }
-        "confirm" if g.phase == Verify && g.active.is_none() => {
-            let completion = if p["unavailableConfirmed"] == true {
-                ensure!(
-                    p["confirmed"] == true,
-                    "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
-                );
-                StepCompletion::UserConfirmedUnavailableFiles
-            } else {
-                StepCompletion::UserConfirmed
+        Confirm(confirmation) if g.phase == Verify && g.active.is_none() => {
+            let completion = match confirmation {
+                GoalConfirmation::UnavailableFiles => StepCompletion::UserConfirmedUnavailableFiles,
+                GoalConfirmation::Judgment | GoalConfirmation::Explicit => {
+                    StepCompletion::UserConfirmed
+                }
             };
             ensure!(
                 g.can_finish_step(completion),
@@ -348,7 +349,7 @@ pub(super) fn apply(
             };
             super::handoff::finish_step(service.verifier.as_ref(), g, &room, completion, now);
         }
-        "rework" if g.phase == Verify && g.active.is_none() => {
+        Rework { .. } if g.phase == Verify && g.active.is_none() => {
             g.verification = None;
             if let Some(attempt) = g
                 .continuations
@@ -363,7 +364,7 @@ pub(super) fn apply(
                 .ok_or_else(|| anyhow!("보완 횟수 초과"))?;
             g.change(Queued, "사용자 보완 요청", now);
         }
-        "cancel"
+        Cancel { confirmed }
             if matches!(
                 g.phase,
                 Uncertain | Blocked | Stopped | Paused | Queued | Review | Verify
@@ -371,9 +372,7 @@ pub(super) fn apply(
         {
             if g.active.is_some() {
                 ensure!(
-                    g.phase == Uncertain
-                        && p["confirmed"] == true
-                        && !executor.room(&g.thread_id)?.busy,
+                    g.phase == Uncertain && *confirmed && !executor.room(&g.thread_id)?.busy,
                     "진행 중인 요청을 먼저 중지하세요."
                 );
             }
@@ -383,7 +382,20 @@ pub(super) fn apply(
             g.recovery = None;
             g.change(Cancelled, "사용자 취소", now);
         }
-        _ => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
+        Approve
+        | Resume
+        | Confirm(_)
+        | Rework { .. }
+        | Stop
+        | Cancel { .. }
+        | Pause
+        | Auto(_)
+        | AutoHandoff(_)
+        | Edit { .. }
+        | ConfirmProcesses
+        | LinkPr(_)
+        | Capacity(_)
+        | Handoff(_) => anyhow::bail!("현재 상태에서는 이 작업을 수행할 수 없습니다."),
     }
     Ok(())
 }
@@ -413,20 +425,30 @@ fn pr_evidence_required(g: &Goal) -> bool {
     g.tasks.get(g.index).is_some_and(Task::requires_pull)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CoordinatorAnswer {
+    pub id: String,
+    pub revision: u64,
+    pub plan_version: u64,
+    pub task_id: Option<String>,
+    pub answer: String,
+}
+
 /// Applies the first valid coordinator answer to the current question (#3743). The question is
 /// pinned by revision, plan version and step; a later or stale answer finds no question.
 pub(super) fn advise(
     book: &mut Book,
     executor: &mut dyn GoalExecutorPort,
-    p: &Value,
+    p: &CoordinatorAnswer,
     now: i64,
 ) -> Result<()> {
     let g = book
         .goals
         .iter_mut()
-        .find(|g| p["id"] == g.id)
+        .find(|g| p.id == g.id)
         .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
-    let answer = p["answer"].as_str().unwrap_or_default().trim();
+    let answer = p.answer.trim();
     let question = decision_question(g);
     let task_id = g.tasks.get(g.index).map(|task| task.id.clone());
     ensure!(
@@ -436,9 +458,9 @@ pub(super) fn advise(
             && super::coordinate::current(g).is_none_or(|c| {
                 c.state == CoordinationState::Answered && c.revision == g.revision
             })
-            && p["revision"].as_u64() == Some(g.revision)
-            && p["planVersion"].as_u64() == Some(g.plan_version)
-            && p["taskId"].as_str() == task_id.as_deref()
+            && p.revision == g.revision
+            && p.plan_version == g.plan_version
+            && p.task_id == task_id
             && !answer.is_empty()
             && answer.chars().count() <= 1000,
         "현재 질문의 목표 버전과 단계가 아닙니다."
@@ -535,19 +557,6 @@ pub(super) fn can_retry_not_sent(g: &Goal) -> bool {
                     | RecoveryState::AccountUnverified
             )
         })
-}
-
-fn retry_not_sent(
-    g: &mut Goal,
-    executor: &dyn GoalExecutorPort,
-    p: &Value,
-    now: i64,
-) -> Result<()> {
-    ensure!(
-        p["confirmed"] == true && can_retry_not_sent(g),
-        "확정 미전송 단계만 다시 요청할 수 있습니다."
-    );
-    retry_unsent(g, executor, now)
 }
 
 /// Queues the current step again after a proven no-send receipt.

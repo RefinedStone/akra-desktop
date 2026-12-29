@@ -1,5 +1,6 @@
 //! Local host queue control. Only aggregated counts and a revision token cross IPC.
 use super::*;
+use crate::application::port::goal_protocol::{CapacityChange, CapacityOperation};
 use rusqlite::OptionalExtension;
 use serde_json::json;
 
@@ -123,35 +124,30 @@ pub(super) fn status(root: &Path, marker: &Path, thread: &str, now: i64) -> Resu
     )
 }
 
-fn update(root: &Path, marker: &Path, p: &Value) -> Result<()> {
+fn update(root: &Path, marker: &Path, p: &CapacityChange) -> Result<()> {
     let mut db = open(root, true)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let (token, stopped, rev) = identity(&tx, marker)?;
     ensure!(
-        p["confirmed"] == true && p["token"] == token && p["hostRevision"] == rev,
+        p.token == token && p.host_revision == rev,
         "다른 창에서 변경됐습니다. 호스트 상태를 다시 확인하세요."
     );
-    let stop = match p["operation"].as_str() {
-        Some("stop") => true,
-        Some("resume") if stopped => false,
-        Some("limits") => {
-            let (n, m, t) = (
-                checked(&p["room"])?,
-                checked(&p["managed"])?,
-                checked(&p["total"])?,
-            );
-            ensure!(
-                n <= m && m <= t,
-                "대화 ≤ ADE ≤ 호스트 순서로 한도를 지정하세요"
-            );
+    let stop = match p.operation {
+        CapacityOperation::Stop => true,
+        CapacityOperation::Resume if stopped => false,
+        CapacityOperation::Limits {
+            room: n,
+            managed: m,
+            total: t,
+        } => {
             tx.execute("INSERT OR REPLACE INTO capacity_override(id,room,managed,total) VALUES(1,?1,?2,?3)",[n,m,t])?;
             stopped
         }
-        Some("reset") => {
+        CapacityOperation::Reset => {
             tx.execute("DELETE FROM capacity_override WHERE id=1", [])?;
             stopped
         }
-        _ => anyhow::bail!("호스트 제어 요청 확인 필요"),
+        CapacityOperation::Resume => anyhow::bail!("호스트 제어 요청 확인 필요"),
     };
     ensure!(
         tx.execute(
@@ -183,7 +179,10 @@ pub(in crate::adapter::outbound::chatgpt_shim) fn inspect(
         .and_then(|r| status(&r, &marker, thread, now).ok())
         .unwrap_or_else(|| json!({"reason":"unavailable"}))
 }
-pub(in crate::adapter::outbound::chatgpt_shim) fn change(dir: &Path, p: &Value) -> Result<()> {
+pub(in crate::adapter::outbound::chatgpt_shim) fn change(
+    dir: &Path,
+    p: &CapacityChange,
+) -> Result<()> {
     let r = root().ok_or_else(|| anyhow::anyhow!("호스트 확인 필요"))?;
     update(&r, &dir.join("managed-v1.json"), p)
 }
@@ -209,20 +208,29 @@ fn managed_capacity_stop_race_meter_and_restart() {
     .unwrap();
     let read = || status(&dir, &marker, "mine", 100).unwrap();
     let view = read();
-    let mut req =
-        json!({"confirmed":true,"operation":"stop","hostRevision":0,"token":view["token"]});
+    let mut req = CapacityChange {
+        token: view["token"].as_str().unwrap().to_owned(),
+        host_revision: 0,
+        operation: CapacityOperation::Stop,
+    };
     update(&dir, &marker, &req).unwrap();
     assert_eq!(read()["reason"], "stopped");
-    req["operation"] = json!("resume");
+    req.operation = CapacityOperation::Resume;
     assert!(update(&dir, &marker, &req).is_err());
     assert_eq!(read()["ade"], 1);
     assert_eq!(read()["waiting"], 1);
     assert!(!read().to_string().contains("other"));
-    req["hostRevision"] = json!(1);
+    req.host_revision = 1;
     update(&dir, &marker, &req).unwrap();
-    let mut limits = json!({"confirmed":true,"operation":"limits","hostRevision":2,"token":view["token"],"room":3,"managed":2,"total":4});
-    assert!(update(&dir, &marker, &limits).is_err());
-    limits["room"] = json!(2);
+    let mut limits = CapacityChange {
+        host_revision: 2,
+        operation: CapacityOperation::Limits {
+            room: 2,
+            managed: 2,
+            total: 4,
+        },
+        ..req
+    };
     update(&dir, &marker, &limits).unwrap();
     assert_eq!(read()["total"], 4);
     fs::write(dir.join("limits.json"), r#"{"outsideMeter":true}"#).unwrap();
@@ -237,8 +245,8 @@ fn managed_capacity_stop_race_meter_and_restart() {
     fs::write(dir.join("outside.json"), r#"{"at":99,"active":5}"#).unwrap();
     assert_eq!(read()["reason"], "external");
     assert_eq!(read()["external"], 5);
-    limits["hostRevision"] = json!(3);
-    limits["operation"] = json!("reset");
+    limits.host_revision = 3;
+    limits.operation = CapacityOperation::Reset;
     update(&dir, &marker, &limits).unwrap();
     assert_eq!(read()["room"], 1);
     drop(db);

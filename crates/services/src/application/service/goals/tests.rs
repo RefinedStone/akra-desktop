@@ -2752,3 +2752,69 @@ fn control_receipts_keep_only_the_newest_keys() {
     assert_eq!(book.controls.len(), CONTROL_RECEIPTS);
     assert_eq!(book.controls[0].key, "3");
 }
+
+// Exercise the same wire conversion as the Gateway for legacy client fixtures.
+impl GoalService {
+    fn control(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        use crate::application::port::inbound::goal_host_port::{GoalRequest, GoalRequestError};
+        match GoalRequest::parse("goal/control", p.clone()) {
+            Ok(GoalRequest::Control(command)) => self.execute(executor, command, now),
+            Err(GoalRequestError::Refused(reason)) => Err(anyhow!(reason)),
+            _ => unreachable!(),
+        }
+    }
+
+    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
+        let mut book = self.load()?;
+        commands::advise(
+            &mut book,
+            executor,
+            &serde_json::from_value(p.clone())?,
+            now,
+        )?;
+        self.save(&mut book)?;
+        Ok(Self::snapshot(&book))
+    }
+}
+
+#[test]
+fn invalid_controls_leave_the_ledger_and_execution_untouched_and_stop_stays_urgent() {
+    let (journal, mut driver) = (Journal::default(), Driver::default());
+    ready(&journal, &mut driver);
+    let host = service(&journal);
+    host.tick(&mut driver, 12).unwrap();
+    let before = journal.load().unwrap();
+    let g = &before.goals[0];
+    assert_eq!(g.phase, Phase::Running);
+    let stop =
+        json!({"action":"stop","id":g.id,"revision":g.revision,"requestKey":"stop-this-goal-1"});
+    for (key, value) in [
+        ("id", Value::Null),
+        ("id", json!("")),
+        ("revision", json!("1")),
+        ("revision", json!(-1)),
+        ("revision", json!(1.5)),
+        ("revision", json!(g.revision + 1)),
+        ("action", json!("unknown")),
+        ("action", json!("advise")),
+        ("enabled", json!(true)),
+    ] {
+        let mut bad = stop.clone();
+        if value.is_null() {
+            bad.as_object_mut().unwrap().remove(key);
+        } else {
+            bad[key] = value;
+        }
+        assert!(host.control(&mut driver, &bad, 13).is_err(), "{bad}");
+        assert_eq!(journal.load().unwrap(), before);
+        assert_eq!(driver.sends.len(), 2);
+    }
+    *host.publishing.lock().unwrap() = Some(g.id.clone());
+    host.control(&mut driver, &stop, 14).unwrap();
+    assert_eq!(item(&journal).phase, Phase::Stopping);
+    assert!(item(&journal).stop_requested);
+    assert_eq!(
+        host.control(&mut driver, &stop, 15).unwrap()["replayed"],
+        true
+    );
+}

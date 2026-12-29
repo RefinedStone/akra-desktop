@@ -70,26 +70,27 @@ pub(super) fn prepare(
     book: &mut Book,
     executor: &dyn GoalExecutorPort,
     verifier: &dyn GoalVerifierPort,
-    p: &Value,
+    command: &GoalChange,
+    to: &str,
     now: i64,
 ) -> Result<()> {
-    let to = p["threadId"].as_str().unwrap_or_default();
     ensure!(
-        p["confirmed"] == true
-            && !to.is_empty()
-            && !book.goals.iter().any(|g| g.thread_id == to
-                || g.previous_rooms.iter().any(|t| t == to)
-                || g.handoff.as_ref().is_some_and(|handoff| handoff.to == to)),
+        !book.goals.iter().any(|g| g.thread_id == to
+            || g.previous_rooms.iter().any(|t| t == to)
+            || g.handoff.as_ref().is_some_and(|handoff| handoff.to == to)),
         "기존 실행 종료와 새 대화를 확인하세요."
     );
     ensure!(
-        !book.goals.iter().any(|g| p["id"] != g.id && g.holds_slot()),
+        !book
+            .goals
+            .iter()
+            .any(|g| command.id != g.id && g.holds_slot()),
         "다른 목표가 실행 중입니다."
     );
     let g = book
         .goals
         .iter_mut()
-        .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+        .find(|g| command.id == g.id && command.revision == g.revision)
         .ok_or_else(|| anyhow!("목표나 버전이 변경됐습니다."))?;
     ensure!(
         g.approved

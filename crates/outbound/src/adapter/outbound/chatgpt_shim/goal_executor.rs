@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::host::ChatgptShimState;
 use super::{ChatgptShimGatewayUpstream, lock, spawn_turns};
+use crate::application::port::goal_protocol::CapacityChange;
 use crate::application::port::outbound::goal_port::{
     GoalAdmission, GoalBackend, GoalBackendPort, GoalExecutionPort, GoalExecutorPort, GoalOwner,
 };
@@ -110,7 +111,7 @@ impl GoalExecutorPort for GoalExecutor<'_> {
         self.state().capacity(thread, now)
     }
 
-    fn configure_capacity(&self, thread: &str, command: &Value) -> Result<()> {
+    fn configure_capacity(&self, thread: &str, command: &CapacityChange) -> Result<()> {
         self.state().configure_capacity(thread, command)
     }
 

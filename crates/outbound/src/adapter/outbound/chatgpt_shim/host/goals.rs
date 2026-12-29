@@ -1,6 +1,7 @@
 //! Bind one intent to one durable driver request. Never retry turn/start on a lost reply.
 //! The goal host reaches this state through `goal_executor.rs`.
 use super::*;
+use crate::application::port::goal_protocol::CapacityChange;
 use crate::application::port::outbound::goal_port::RoomChanged;
 use crate::domain::delegation::{AccountMatch, BackendState, ChatBackendStatus, TunnelReadiness};
 use crate::domain::goal::{
@@ -264,7 +265,7 @@ impl ChatgptShimState {
             now,
         )
     }
-    pub fn configure_capacity(&self, thread: &str, command: &Value) -> Result<()> {
+    pub fn configure_capacity(&self, thread: &str, command: &CapacityChange) -> Result<()> {
         let tools = self
             .store
             .thread(thread)

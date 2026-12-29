@@ -1,4 +1,5 @@
 //! The host supplies a scoped execution capability, never a generic shell.
+use crate::application::port::goal_protocol::CapacityChange;
 use crate::domain::goal::{
     Evidence, ExecutionIntent, GoalReadiness, GoalVerificationSource, Room, Sample, Task,
     VerificationEvidence,
@@ -115,7 +116,7 @@ pub trait GoalExecutorPort: GoalBackendPort {
     fn capacity(&self, _thread: &str, _now: i64) -> Value {
         Value::Null
     }
-    fn configure_capacity(&self, _thread: &str, _command: &Value) -> Result<()> {
+    fn configure_capacity(&self, _thread: &str, _command: &CapacityChange) -> Result<()> {
         anyhow::bail!("호스트 제어 미지원")
     }
     fn allocation_ready(&self, _thread: &str, _recovery: bool) -> bool {
