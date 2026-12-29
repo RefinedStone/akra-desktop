@@ -348,6 +348,34 @@ try {
   await page.getByTestId("browser-message").waitFor({ timeout: 5_000 });
   check("non-http addresses are refused", true);
 
+  // 개발 서버가 꺼져 있으면 까닭과 "다시 시도"가 있다. 서버를 켜고 누르면 페이지가 열리고 글은 없어진다.
+  const failure = page.getByTestId("browser-failure");
+  const devServer = createServer((_request, response) => response.end("<title>dev server</title>"));
+  const listen = (port) => new Promise((resolve) => devServer.listen(port, "127.0.0.1", resolve));
+  const closeServer = () => new Promise((resolve) => { devServer.close(resolve); devServer.closeAllConnections(); });
+  await listen(0);
+  const devPort = devServer.address().port;
+  await closeServer();
+  await page.getByTestId("browser-address").fill(`localhost:${devPort}`);
+  await page.getByTestId("browser-address").press("Enter");
+  await failure.filter({ hasText: `localhost:${devPort} 에 연결할 수 없습니다.` }).waitFor({ timeout: 10_000 });
+  check("the refused address is no longer named", (await page.getByTestId("browser-message").count()) === 0);
+  await clickTool(page, "browser-toggle");
+  await failure.waitFor({ state: "detached" });
+  await clickTool(page, "browser-toggle");
+  await failure.waitFor({ timeout: 10_000 });
+  check("a reopened panel still says why the page is empty", true);
+  await listen(devPort);
+  await page.getByTestId("browser-retry").click();
+  await page.locator('[data-testid="browser-slot"][title="dev server"]').waitFor({ timeout: 10_000 });
+  check("a page that opens takes the failure away", (await failure.count()) === 0);
+  await app.evaluate(({ webContents }, port) => webContents.getAllWebContents().find((each) => each.getURL().includes(`:${port}/`)).forcefullyCrashRenderer(), devPort);
+  await failure.filter({ hasText: "페이지가 멈췄습니다." }).waitFor({ timeout: 10_000 });
+  await page.getByTestId("browser-retry").click();
+  await failure.waitFor({ state: "detached", timeout: 10_000 });
+  check("a crashed page opens again", (await page.getByTestId("browser-slot").getAttribute("title")) === "dev server");
+  await closeServer();
+
   // 페이지는 main 의 보기라서 renderer 의 대화 상자 위에 그려진다. 팔레트가 열린 동안 보기를 숨기고, 닫으면 같은 페이지를 다시 보인다.
   const nativeView = () => app.evaluate(({ BrowserWindow }) => {
     const view = BrowserWindow.getAllWindows()[0].contentView.children.find((child) => child.webContents);

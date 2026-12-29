@@ -318,9 +318,12 @@ export interface BrowserState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  /** 마지막 페이지 열기 실패이다. */
-  error: string | null;
+  /** 지금 페이지를 열지 못한 까닭이다. 다시 읽기 시작하면 없어진다. */
+  error: BrowserFailure | null;
 }
+
+/** `code` 는 Chromium 의 이름(`ERR_CONNECTION_REFUSED`)이나 페이지의 프로세스가 끝난 까닭(`crashed`)이다. */
+export interface BrowserFailure { code: string; url: string }
 
 /** 어느 창에서 프로필을 지우려고 그 페이지를 닫았다. 화면은 설정을 다시 읽고 보기를 다시 연다. */
 export interface BrowserSettingsChanged { settingsChanged: true }
