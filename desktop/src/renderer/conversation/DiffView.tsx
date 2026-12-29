@@ -6,7 +6,7 @@ import type { GitPictures } from "../../shared/bridge";
 import { locale, t } from "../../shared/i18n";
 import { ChangedPictures, isPicturePath } from "./ChangedPictures";
 import { type DiffFile, type DiffLine, patchText } from "./diff";
-import { setDiffStyle, useDiffStyle } from "./diffStyle";
+import { setDiffStyle, useDiffStyle, useDiffWrap } from "./diffStyle";
 
 const PatchDiffView = lazy(() => import("./PatchDiffView"));
 
@@ -16,7 +16,6 @@ export interface DiffLineNote { readonly side: "old" | "new"; readonly line: num
 export interface DiffInteraction {
   readonly selectedLines: SelectedLineRange | null;
   readonly onLineSelected: (range: SelectedLineRange | null) => void;
-  readonly wrap: boolean;
   /** 아주 긴 diff 에서 보던 쪽을 기억하는 이름이다. */
   readonly pageKey?: string;
 }
@@ -41,7 +40,8 @@ export function DiffCounts({ added, removed }: { added: number; removed: number 
 /** 보던 쪽의 첫 줄이다. 변경 패널을 닫았다 열어도 같은 쪽을 보인다. 창의 메모리에만 둔다. */
 const pages = new Map<string, number>();
 
-function DiffLines({ lines, wrap = false, pageKey }: { lines: DiffLine[]; wrap?: boolean; pageKey?: string }) {
+function DiffLines({ lines, pageKey }: { lines: DiffLine[]; pageKey?: string }) {
+  const wrap = useDiffWrap();
   const [offset, setOffset] = useState(() => {
     const first = pageKey === undefined ? 0 : pages.get(pageKey) ?? 0;
     return first < lines.length ? first : 0;
@@ -97,7 +97,7 @@ export function DiffBody({ file, interaction, notes = [] }: { file: DiffFile; in
   const plain = <>
     {notes.map(({ side, line, node }) => <Fragment key={`${side}:${line}`}>{node}</Fragment>)}
     {interaction && <p role="status">{t("conversation.typeLines")}</p>}
-    <DiffLines key={file.path} lines={file.lines} wrap={interaction?.wrap} pageKey={interaction?.pageKey} />
+    <DiffLines key={file.path} lines={file.lines} pageKey={interaction?.pageKey} />
   </>;
   const patch = selectablePatch(file);
   if (patch === null) return plain;

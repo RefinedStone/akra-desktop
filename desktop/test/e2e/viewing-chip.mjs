@@ -100,9 +100,9 @@ try {
   await clickTool(page, "git-graph-toggle");
   await chip.waitFor({ state: "detached" });
   assert.equal(await send("panel closed"), "panel closed", "a closed panel attaches nothing");
+  // 다시 연 패널은 보던 커밋을 연다. 칩은 꺼져 있다.
   await clickTool(page, "git-graph-toggle");
-  await page.getByTestId("git-graph-row").first().waitFor({ timeout: 15_000 });
-  await rowWith("Main work").locator(".git-row-time").click();
+  await page.getByTestId("git-commit-detail").waitFor({ timeout: 15_000 });
   await chip.waitFor();
   assert.equal(await chip.getAttribute("aria-pressed"), "false", "closing the panel turned the chip off");
   assert.equal(await send("reopened"), "reopened", "a reopened panel does not attach on its own");

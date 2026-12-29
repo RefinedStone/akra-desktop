@@ -28,7 +28,7 @@ export function ReviewA({ stage }: VariantProps) {
             <Seen review={review} path={file.path} onSeen={() => open && review.show(null)} />
             <FileMenu file={file} />
           </header>
-          {open && <Hunks file={file} wrap={review.wrap} current={review.hunk} />}
+          {open && <Hunks file={file} current={review.hunk} />}
         </article>;
       })}</div>
       <Commits />
