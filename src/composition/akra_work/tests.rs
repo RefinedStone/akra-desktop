@@ -12,7 +12,9 @@ use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
     EngineSettingsHostPort, ThrowRecord, ThrowsResponse, UpdateEnginesRequest,
 };
-use crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort;
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStorePort, EngineModelCatalogPort,
+};
 use crate::application::port::outbound::dots_port::{
     DotActivityItem, DotActivityTopicPage, DotLiveListener, DotLiveState, DotMessage,
     DotMessagePage, DotRoomMessages, DotSendReceipt, DotSummary,
@@ -726,6 +728,59 @@ async fn restart_consumes_missed_deadlines_once_without_polling_or_resending() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(world.throws().await[0].receipts.len(), 1);
     assert_eq!(world.github.listings.load(Ordering::SeqCst), 1);
+}
+
+/// 영수증을 새로 적지 않고 재촉만 적은 채로 꺼져도, 파일의 장부에서 읽어 한 번만 묻는다.
+#[tokio::test]
+async fn a_question_without_a_new_receipt_survives_restarts_and_is_asked_once() {
+    async fn until(what: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !what() {
+            assert!(std::time::Instant::now() < end);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    let mut world = World::new();
+    world.throw("w-1").await.unwrap();
+    world.reply("맡기겠습니다", "msg-1");
+    let look = json!({ "id": "w-1" });
+    let first: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, look).await.unwrap();
+    assert_eq!(first.receipts.len(), 1);
+    // 같은 방에 방금 다른 말을 했으므로 묻는 것은 1분 뒤로 밀린다.
+    let started = world.clock.fetch_add(MINUTE * 16, Ordering::SeqCst);
+    world.throw("w-2").await.unwrap();
+    world.host().start_observing();
+    let store = SqliteAkraWorkStore::open(&work_directory(&world.home.0)).unwrap();
+    let pending = || {
+        let attempts = store.attempts(Some("w-1")).unwrap();
+        let state = attempts[0].observation.clone().unwrap();
+        state.pending_nudge.is_some()
+    };
+    until(pending).await;
+    assert_eq!(world.dots.sends(), 2);
+    for minutes in [18, 50] {
+        world
+            .clock
+            .store(started + MINUTE * minutes, Ordering::SeqCst);
+        world.restart();
+        world.host().start_observing();
+        until(|| !pending() && world.dots.sends() >= 3).await;
+    }
+    until(|| {
+        store.attempts(Some("w-1")).unwrap()[0]
+            .observation
+            .as_ref()
+            .unwrap()
+            .deadlines_seen
+            == 3
+    })
+    .await;
+    let asked = store.attempts(Some("w-1")).unwrap()[0]
+        .throw
+        .clone()
+        .unwrap();
+    assert_eq!(asked.messages.len(), 2);
+    assert_eq!(store.receipts("w-1").unwrap(), first.receipts);
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@ use crate::application::port::outbound::dots_port::{
     DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessagePage, DotRoomMessages,
     DotSendReceipt,
 };
-use crate::domain::akra_work::attempt::Receipt;
+use crate::domain::akra_work::attempt::{LinkedBy, LinkedPull, PullRef, Receipt};
 use crate::domain::akra_work::engine::EngineSettings;
 use crate::domain::akra_work::{DecidedBy, Said, WorkRepository};
 
@@ -997,6 +997,51 @@ fn messages_are_a_minute_apart_and_at_most_three_throws_are_open() {
     world.wait(MIN_GAP_MS);
     world.store.set_state("a-1", AttemptState::Passed);
     fourth().unwrap();
+}
+
+/// `akra dots throw` 로 던진 일은 사람도 순환도 닫지 않는다. 잇지 못한 셋이 자리를 영원히 막으면 안 된다.
+#[test]
+fn a_throw_that_used_all_its_deadlines_without_a_link_frees_its_place() {
+    let world = World::new();
+    for (chunk_id, attempt_id) in [("c-1", "a-1"), ("c-2", "a-2"), ("c-3", "a-3")] {
+        world.service.throw("w-1", chunk_id, attempt_id).unwrap();
+        world.wait(MIN_GAP_MS);
+    }
+    let edit = |change: &dyn Fn(&mut Attempt)| {
+        change(&mut world.store.attempts.lock().unwrap()[0]);
+    };
+    let seen = |count| {
+        edit(&|attempt| {
+            let state = attempt.observation.get_or_insert_default();
+            state.deadlines_seen = count;
+        })
+    };
+    let fourth = || world.service.throw("w-1", "c-4", "a-4");
+    let refused = || matches!(fourth(), Err(DotThrowError::TooManyOpen));
+    for count in 0..3 {
+        seen(count);
+        assert!(refused(), "{count}");
+    }
+    seen(3);
+    // 고치는 중이거나 이어진 던지기는 마감을 다 보아도 센다.
+    edit(&|attempt| attempt.state = AttemptState::Again);
+    assert!(refused());
+    let pull = PullRef {
+        repository_id: "repo".into(),
+        number: 42,
+        head_sha: "head".into(),
+    };
+    edit(&|attempt| {
+        attempt.state = AttemptState::Looking;
+        attempt.linked = Some(LinkedPull {
+            pull: pull.clone(),
+            linked_by: LinkedBy::Branch,
+        });
+    });
+    assert!(refused());
+    edit(&|attempt| attempt.linked = None);
+    fourth().unwrap();
+    assert_eq!(world.dots.calls(), 4);
 }
 
 /// 답을 잃은 말도 1분을 센다. 그 시각은 장부에 없다. 다시 켜져도 센다.

@@ -518,11 +518,18 @@ impl Fixture {
     fn look(&self) -> Receipt {
         let now = self.now.load(Ordering::SeqCst);
         let due = next_deadline(&self.attempt(), now) == Some(now);
-        self.wake(if due {
-            LookWake::Deadline
-        } else {
-            LookWake::Person
-        })
+        if !due {
+            return self.wake(LookWake::Person);
+        }
+        let look = || {
+            self.service()
+                .look("work", "attempt", REPO, LookWake::Deadline)
+        };
+        // The host looks again while the result is unknown.
+        (0..MAX_UNREAD_LOOKS)
+            .find_map(|_| look().ok())
+            .unwrap_or_else(|| look().unwrap())
+            .unwrap()
     }
     fn wake(&self, wake: LookWake) -> Receipt {
         self.service()
@@ -850,6 +857,8 @@ fn ambiguous_two_proven_pulls_never_choose_one_arbitrarily() {
 mod branch;
 #[path = "edge_tests.rs"]
 mod edges;
+#[path = "unread_tests.rs"]
+mod unread;
 
 #[path = "review_tests.rs"]
 mod review_regressions;

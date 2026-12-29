@@ -1229,8 +1229,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   writes that `--id` on stderr before it sends. The dot chat shows
   "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. C2 (#4447)
   observes at a new completed-turn/working-to-idle live signal, at 5/15/45 minutes, or on `look`. Missed deadlines are
-  consumed together on restart; there is no repeating read timer. The first message
-  asks for one branch name that the code makes from the attempt id. A PR is linked by one proof: its head branch in the
+  consumed together on restart; there is no repeating read timer. A deadline whose result stays unknown is not used up:
+  the host looks again after 1, 2, and 4 seconds, counts these looks in the ledger, and then uses it up. After the last
+  one the ledger shows `deadlinesSeen: 3` with the `uncertain` receipt. The first message asks for one branch name that the code makes from the attempt id. A PR is linked by one proof: its head branch in the
   same repository is exactly that name and no other PR has it, or native reply metadata of this throw names the PR. An
   attempt thrown without a branch name needs the reply. The repository, base branch, opening time, and other links must
   match too; an unreadable result stays uncertain. It records a receipt only when the result changed. It asks at most
@@ -1239,8 +1240,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   thrown without a branch name. A dot ends its turn within seconds and works after it, so a live signal or `look` only
   reads. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too, and a
   reserved request is only settled, never resent. The host never merges or starts another task. A passed throw
-  frees a slot and stops automatic observations;
-  `look` can explicitly recheck it. Up to three unresolved throws are allowed
+  stops automatic observations; `look` can explicitly recheck it. Up to three throws can wait for a result. A passed
+  throw, and one that used all its deadlines without a linked PR, do not count; a linked one and one under repair do
   (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and

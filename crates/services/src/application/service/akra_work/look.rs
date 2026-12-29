@@ -34,6 +34,8 @@ use crate::domain::akra_work::{ChunkState, Work, WorkStage};
 use crate::domain::github_review::GithubPullRequestTarget;
 
 const DEADLINES: [i64; 3] = [5 * 60_000, 15 * 60_000, 45 * 60_000];
+/// The host waits 1, 2 and 4 seconds between these looks (`LocalRetry`).
+const MAX_UNREAD_LOOKS: u8 = 3;
 const NUDGE_KEY: &str = "observe-evidence";
 const MAX_PULLS: usize = 100;
 
@@ -52,6 +54,7 @@ pub fn next_deadline(attempt: &Attempt, now: i64) -> Option<i64> {
     deadlines(attempt).next().map(|at| at.max(now))
 }
 
+/// Empty: every deadline has been used, or the attempt is not observed.
 pub(super) fn deadlines(attempt: &Attempt) -> impl Iterator<Item = i64> + '_ {
     let seen = if attempt.state.is_closed() || attempt.engine != Engine::Dot {
         DEADLINES.len()
@@ -268,9 +271,21 @@ impl LookService {
         if let LookWake::Completed(at) = wake {
             state.completed_turn = state.completed_turn.max(Some(at));
         }
+        // An unknown result neither uses up the deadline nor drops the question: the host looks again.
+        // The count is on disk, so events and restarts cannot make the retries endless. After the last
+        // one the ledger shows the used deadline and the uncertain receipt.
+        let unknown = receipt.result == ReceiptResult::Uncertain;
+        let asked = nudge_recorded(&attempt, NUDGE_KEY);
+        let timed = matches!(wake, LookWake::Deadline | LookWake::Nudge);
+        let again = unknown
+            && state.unread_looks < MAX_UNREAD_LOOKS
+            && (wake == LookWake::Deadline || (wake == LookWake::Nudge && !asked));
+        if timed {
+            state.unread_looks = if again { state.unread_looks + 1 } else { 0 };
+        }
         // One deadline wake consumes every deadline already due, so startup catch-up runs once. An
         // event or a person's look consumes none: it would use up the wake that may ask.
-        if wake == LookWake::Deadline {
+        if wake == LookWake::Deadline && !again {
             state.deadlines_seen = state.deadlines_seen.max(
                 DEADLINES
                     .iter()
@@ -292,7 +307,7 @@ impl LookService {
         // Only a deadline opens the question. Other wakes leave an open one to its own timer.
         if (wake == LookWake::Deadline || state.pending_nudge.is_some())
             && state.deadlines_seen >= asks_from
-            && !nudge_recorded(&attempt, NUDGE_KEY)
+            && !asked
         {
             let ask = match (branch, attempt.candidates.as_slice()) {
                 (Some(branch), _) => format!(
@@ -317,7 +332,7 @@ impl LookService {
                 ready_at,
                 storage_retries,
             });
-        } else {
+        } else if !unknown || asked || (timed && !again) {
             state.pending_nudge = None;
         }
         attempt.observation = Some(state);
@@ -348,7 +363,8 @@ impl LookService {
                 said: None,
             },
         )?;
-        if matches!(wake, LookWake::Deadline | LookWake::Nudge)
+        anyhow::ensure!(!again, "akra_look_unknown");
+        if timed
             && attempt
                 .observation
                 .as_ref()
