@@ -137,7 +137,8 @@ mod tests {
     use serde::de::DeserializeOwned;
 
     use super::*;
-    use crate::domain::akra_work::sheet::{SheetBody, SheetPart};
+    use crate::domain::akra_work::sheet::{RowMark, SheetBody, SheetPart};
+    use crate::domain::akra_work::{ChunkState, WorkStage};
 
     /// 값이 정해진 글자인 칸이다. 모르는 글자는 거절해야 한다.
     const CLOSED_KEYS: &[&str] = &[
@@ -259,6 +260,16 @@ mod tests {
         let ledger = &contract()["ledger"];
         assert_closed::<Vec<Attempt>>(&ledger["attempts"]);
         assert_closed::<Vec<Receipt>>(&ledger["receipts"]);
+    }
+
+    /// 화면이 이름을 붙이는 값의 목록이다. Desktop 시험이 자기 목록과 견준다.
+    #[test]
+    fn the_listed_values_are_known() {
+        let values = &contract()["values"];
+        assert_closed::<Vec<WorkStage>>(&values["workStage"]);
+        assert_closed::<Vec<ChunkState>>(&values["chunkState"]);
+        assert_closed::<Vec<RowMark>>(&values["rowMark"]);
+        assert_eq!(serde_json::to_value(Engine::ALL).unwrap(), values["engine"]);
     }
 
     #[test]
