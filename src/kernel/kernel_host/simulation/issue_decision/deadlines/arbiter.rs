@@ -189,10 +189,15 @@ fn kernel_simulation_arbiter_uses_exact_short_deadlines_and_one_durable_resoluti
     assert_eq!(count(&log, "issue_decision_arbiter_finished"), 1);
     assert_eq!(model.forgotten(), vec![requests[0].attempt_id.clone()]);
     let records = log.0.lock().unwrap();
-    let (outcome, at) = records
+    let (event_id, outcome, at) = records
         .iter()
         .find_map(|record| match &record.event {
-            KernelEvent::IssueDecisionArbiterFinished { outcome, at, .. } => Some((outcome, at)),
+            KernelEvent::IssueDecisionArbiterFinished {
+                event_id,
+                outcome,
+                at,
+                ..
+            } => Some((event_id.clone(), outcome, at)),
             _ => None,
         })
         .unwrap();
@@ -202,6 +207,11 @@ fn kernel_simulation_arbiter_uses_exact_short_deadlines_and_one_durable_resoluti
             .unwrap()
             .timestamp_millis(),
         (START_UTC_MS + 9_000) as i64
+    );
+    drop(records);
+    assert!(
+        log.has_issue_work_event(&fixture.workspace, &event_id)
+            .unwrap()
     );
 }
 

@@ -76,6 +76,10 @@ impl Drop for WriteAttempt {
 pub(crate) struct WriteBarrier(pub(crate) Vec<WriteReceipt>);
 
 impl WriteBarrier {
+    pub(in crate::kernel) fn failed() -> Self {
+        Self(vec![WriteReceipt::new(WriteOutcome::Failed)])
+    }
+
     pub(crate) fn poll(&self, waker: &CoreInputWaker) -> WriteOutcome {
         let mut result = WriteOutcome::Written;
         for receipt in &self.0 {

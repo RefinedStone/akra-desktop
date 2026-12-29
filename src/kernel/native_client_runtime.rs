@@ -65,11 +65,10 @@ use crate::domain::issue_automation::collection::{
 };
 use crate::domain::issue_work::IssueReference;
 use crate::domain::kernel_event::{
-    APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, CALLER_NAME_MAX_CHARS, COMMAND_KINDS,
-    CommandMemory, CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage,
-    OPERATION_KINDS, OperationReceipt, OperationStatus, ReasonCode, RecordedKernelEvent,
-    THREAD_PROMPT_QUEUE_KINDS, command_failure_detail, open_approvals, open_queued_thread_prompts,
-    restart_closures,
+    APPROVAL_KINDS, AUTO_FOLLOW_KINDS, ApprovalResolution, COMMAND_KINDS, CommandMemory,
+    CommandRecall, KernelCommandDescriptor, KernelEvent, KernelEventPage, OPERATION_KINDS,
+    OperationReceipt, OperationStatus, ReasonCode, RecordedKernelEvent, THREAD_PROMPT_QUEUE_KINDS,
+    command_failure_detail, open_approvals, open_queued_thread_prompts, restart_closures,
 };
 use crate::domain::planning::PostTurnContinuationAction;
 use crate::kernel::core_effect_runner::CoreEffectRunner;
@@ -77,6 +76,7 @@ use crate::kernel::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
 };
 use crate::kernel::kernel_event_recorder::WriteOutcome;
+use crate::kernel::stored_command_recording::StoredFollowUp;
 use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
 use feature::KernelFeature;
 use journal::KernelJournal;
@@ -819,8 +819,7 @@ impl NativeClientRuntime {
             .cloned()
             .collect();
         recorded_effect::merge_failure_records(&mut events, failure_records);
-        let recorded = !events.is_empty();
-        self.journal.record(events);
+        let batch = self.journal.record_for_effects(events);
         let held = self.core.runtime.take_held_effects();
         if !held.is_empty() {
             let sequence = self.journal.last_sequence();
@@ -829,7 +828,7 @@ impl NativeClientRuntime {
                 let operation = held.operation;
                 let barrier = self
                     .journal
-                    .effect_barrier(recorded, operation.as_ref().map(|(id, _)| *id));
+                    .effect_barrier(&batch, operation.as_ref().map(|(id, _)| *id));
                 let queue_settlement = match &effect {
                     CoreEffect::SubmitTurn { request, .. } => settlements
                         .iter()
@@ -1361,26 +1360,7 @@ impl NativeClientRuntime {
         human_confirmation: Option<VerifiedHumanConfirmation>,
     ) -> ClientCommandDispatch {
         let kind = command.kind();
-        let is_issue_command = matches!(
-            &command,
-            StoredCommand::SetIssueAutomationMode { .. }
-                | StoredCommand::SetIssueAutonomy { .. }
-                | StoredCommand::SetIssueBindingPaused { .. }
-                | StoredCommand::RetryIssueAccountQuota { .. }
-                | StoredCommand::AnswerIssueDecision { .. }
-                | StoredCommand::AskIssueDecision { .. }
-                | StoredCommand::InterveneIssue { .. }
-                | StoredCommand::ApplyIssueCommentRequest { .. }
-        );
-        let is_binding_pause_command =
-            matches!(&command, StoredCommand::SetIssueBindingPaused { .. });
-        let is_evidence_command = matches!(
-            &command,
-            StoredCommand::PrepareEvidence { .. }
-                | StoredCommand::RecordEvidence { .. }
-                | StoredCommand::WaiveCriterion { .. }
-                | StoredCommand::RequestTaskVerification { .. }
-        );
+        let follow_up = StoredFollowUp::for_command(&command);
         let context =
             crate::application::port::inbound::stored_command_port::StoredCommandContext {
                 caller: caller.map(str::to_string),
@@ -1452,14 +1432,10 @@ impl NativeClientRuntime {
                 observer.request_sync(Instant::now());
             }
         }
-        if is_binding_pause_command {
-            self.published_issue_change = true;
-        }
-        if let StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) = &end {
+        if follow_up == StoredFollowUp::PrCreation
+            && let StoredCommandEnd::Finished(StoredCommandOutcome::Done(result)) = &end
+        {
             self.record_pr_creation_decision(result);
-        }
-        if is_issue_command {
-            self.refresh_issue_autonomy_keepalive();
         }
         let rejection = match &end {
             StoredCommandEnd::Finished(StoredCommandOutcome::Rejected(rejection)) => {
@@ -1477,23 +1453,7 @@ impl NativeClientRuntime {
         if let Some(event) = records.closing {
             self.record_command_closing(event);
         }
-        if is_binding_pause_command {
-            self.drain_binding_pause_outbox(Instant::now());
-        }
-        if is_evidence_command {
-            self.catch_up_features(Instant::now());
-        }
-        let outcome =
-            match workspace_directory.filter(|_| !is_issue_command && !is_evidence_command) {
-                Some(workspace_directory) => self.dispatch_client_event(NativeClientEvent::core(
-                    CoreInput::Command(AppCommand::RefreshPlanningRuntime {
-                        workspace_directory,
-                    }),
-                )),
-                None => NativeClientDispatchOutcome::Parallel(
-                    NativeParallelDispatchOutcome::from_events(Vec::new()),
-                ),
-            };
+        let outcome = self.after_stored_command(follow_up, workspace_directory);
         ClientCommandDispatch::Ran {
             outcome,
             operation: op_id.map(|op_id| OperationReceipt {
@@ -1503,6 +1463,35 @@ impl NativeClientRuntime {
             }),
             stored: Some(end),
         }
+    }
+
+    fn after_stored_command(
+        &mut self,
+        follow_up: StoredFollowUp,
+        workspace_directory: Option<String>,
+    ) -> NativeClientDispatchOutcome {
+        match follow_up {
+            StoredFollowUp::BindingPause => {
+                self.published_issue_change = true;
+                self.refresh_issue_autonomy_keepalive();
+                self.drain_binding_pause_outbox(Instant::now());
+            }
+            StoredFollowUp::Issue => self.refresh_issue_autonomy_keepalive(),
+            StoredFollowUp::Evidence => self.catch_up_features(Instant::now()),
+            StoredFollowUp::PrCreation => (),
+            StoredFollowUp::RefreshPlanning => {
+                if let Some(workspace_directory) = workspace_directory {
+                    return self.dispatch_client_event(NativeClientEvent::core(
+                        CoreInput::Command(AppCommand::RefreshPlanningRuntime {
+                            workspace_directory,
+                        }),
+                    ));
+                }
+            }
+        }
+        NativeClientDispatchOutcome::Parallel(
+            NativeParallelDispatchOutcome::from_events(Vec::new()),
+        )
     }
 
     /*
@@ -1572,20 +1561,9 @@ impl NativeClientRuntime {
                 CommandRecall::Unknown => {}
             }
         }
-        let op_id = self.journal.last_sequence() + 1;
-        self.journal.record(vec![KernelEvent::CommandReceived {
-            op_id,
-            command: descriptor.command.name().to_string(),
-            thread_id: descriptor.thread_id.clone(),
-            fingerprint: descriptor.fingerprint.clone(),
-            idempotency_key: descriptor.idempotency_key.clone(),
-            // 받을 때의 규칙을 적는다. 연산의 상태는 이 값으로 계산한다 (plan 18 K4-4).
-            completion: Some(descriptor.command.spec().completion),
-            caller: descriptor
-                .caller
-                .as_deref()
-                .map(|caller| caller.chars().take(CALLER_NAME_MAX_CHARS).collect()),
-        }]);
+        let Ok(op_id) = self.journal.receive_command(descriptor) else {
+            return CommandAdmission::KeyUnavailable;
+        };
         if let Some(key) = &descriptor.idempotency_key {
             self.command_memory
                 .remember(key, op_id, &descriptor.fingerprint);
@@ -2029,14 +2007,8 @@ impl NativeClientRuntime {
             self.issue_work_outbox_waits = true;
             return;
         }
-        let Some((log, workspace)) = self.journal.log() else {
-            return;
-        };
-        let stored = log.has_issue_work_event(workspace, &event_id);
         let result = (|| -> anyhow::Result<()> {
-            if !stored? {
-                self.journal.append_now(event)?;
-            }
+            self.journal.commit_fact(event)?;
             if let Some(coordinator) = self
                 .issue_collection
                 .as_ref()
@@ -2177,6 +2149,7 @@ mod issue_observer_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     mod binding_pause;
+    mod stored_follow_up;
     use std::cell::Cell;
     use std::sync::Arc;
 

@@ -7,12 +7,13 @@ use std::sync::Arc;
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::core::runtime::CoreInputWaker;
 use crate::domain::kernel_event::{
-    KernelEvent, KernelEventPage, KernelEventStream, MAX_KERNEL_EVENT_PAGE, OperationStatus,
-    RecordedKernelEvent,
+    CALLER_NAME_MAX_CHARS, KernelCommandDescriptor, KernelEvent, KernelEventPage,
+    KernelEventStream, MAX_KERNEL_EVENT_PAGE, OperationStatus, RecordedKernelEvent,
 };
 use crate::kernel::kernel_event_recorder::{
     KernelEventRecorder, WriteBarrier, WriteOutcome, WriteReceipt,
 };
+use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
 
 /// 조회가 저장소 뒤에 잇는 최근 기록의 수이다. 기록기는 바이트 한도라서 이보다 많은 사건이 대기할 수 있다.
 const RECENT_RECORDS: usize = 2048;
@@ -30,19 +31,61 @@ pub(crate) struct KernelJournal {
      * 저장소에서 읽은 기록 뒤에 이 값을 잇는다. 그래서 명령의 답을 받자마자 조회해도 그 명령이 보인다.
      */
     recent: VecDeque<RecordedKernelEvent>,
-    last_write: WriteBarrier,
     command_writes: HashMap<i64, WriteReceipt>,
 }
 
 struct JournalStore {
     log: Arc<dyn KernelEventLogPort>,
     workspace_dir: String,
-    recorder: KernelEventRecorder,
+    // The command-only owner writes synchronously and has no background worker.
+    recorder: Option<KernelEventRecorder>,
     /// 기록을 붙인 이 커널 실행의 cursor 범위이다 (#3738).
-    stream: KernelEventStream,
+    stream: Option<KernelEventStream>,
+}
+
+enum Outbox<'a> {
+    Evidence,
+    BindingPause,
+    IssueWork(&'a str),
+}
+
+fn outbox(event: &KernelEvent) -> Option<Outbox<'_>> {
+    if event.task_evidence_event_id().is_some() {
+        Some(Outbox::Evidence)
+    } else if event.issue_binding_pause_event_id().is_some() {
+        Some(Outbox::BindingPause)
+    } else {
+        event.issue_work_event_id().map(Outbox::IssueWork)
+    }
+}
+
+/// Both outcomes are durable. Only new commits publish to live clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::kernel) enum FactCommit {
+    Appended,
+    AlreadyStored,
 }
 
 impl KernelJournal {
+    /// Called under the same repository lock as the live kernel. No client
+    /// stream, asynchronous recorder or pending publications are needed.
+    pub(crate) fn command_only(
+        log: Arc<dyn KernelEventLogPort>,
+        workspace_dir: &str,
+    ) -> anyhow::Result<Self> {
+        let last_sequence = log.last_kernel_event_sequence(workspace_dir)?;
+        Ok(Self {
+            last_sequence,
+            store: Some(JournalStore {
+                log,
+                workspace_dir: workspace_dir.to_owned(),
+                recorder: None,
+                stream: None,
+            }),
+            ..Self::default()
+        })
+    }
+
     /// `last_sequence` 는 저장된 기록의 끝이다. 새 기록은 그 뒤의 번호를 받는다.
     pub(in crate::kernel) fn attach(
         &mut self,
@@ -52,13 +95,16 @@ impl KernelJournal {
     ) {
         self.last_sequence = last_sequence;
         self.store = Some(JournalStore {
-            recorder: KernelEventRecorder::start(log.clone(), workspace_dir.to_string()),
+            recorder: Some(KernelEventRecorder::start(
+                log.clone(),
+                workspace_dir.to_string(),
+            )),
             log,
             workspace_dir: workspace_dir.to_string(),
-            stream: KernelEventStream {
+            stream: Some(KernelEventStream {
                 id: format!("{:032x}", rand::random::<u128>()),
                 base: last_sequence,
-            },
+            }),
         });
     }
 
@@ -68,6 +114,8 @@ impl KernelJournal {
             .as_mut()
             .unwrap()
             .recorder
+            .as_mut()
+            .unwrap()
             .set_pending_limit_for_test(limit);
     }
 
@@ -76,18 +124,41 @@ impl KernelJournal {
         self.command_writes.len()
     }
 
-    pub(super) fn is_attached(&self) -> bool {
+    pub(in crate::kernel) fn is_attached(&self) -> bool {
         self.store.is_some()
     }
 
-    /// 붙인 저장소와 그 작업 공간이다.
-    pub(in crate::kernel) fn log(&self) -> Option<(&Arc<dyn KernelEventLogPort>, &str)> {
-        self.store
-            .as_ref()
-            .map(|store| (&store.log, store.workspace_dir.as_str()))
+    pub(in crate::kernel) fn workspace(&self) -> Option<&str> {
+        self.store.as_ref().map(|s| s.workspace_dir.as_str())
     }
 
-    pub(super) fn last_sequence(&self) -> i64 {
+    pub(crate) fn load(&self, kinds: &[&str]) -> anyhow::Result<Vec<KernelEvent>> {
+        let store = self.attached()?;
+        store.log.load_kernel_events(&store.workspace_dir, kinds)
+    }
+
+    pub(super) fn issue_records(
+        &self,
+        issue: &crate::domain::issue_work::IssueReference,
+        limit: usize,
+    ) -> anyhow::Result<Option<Vec<RecordedKernelEvent>>> {
+        let store = self.attached()?;
+        store
+            .log
+            .load_recent_issue_kernel_events(&store.workspace_dir, issue, limit)
+    }
+
+    fn attached(&self) -> anyhow::Result<&JournalStore> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the kernel event log is not attached"))
+    }
+
+    fn recorder(&self) -> Option<&KernelEventRecorder> {
+        self.store.as_ref()?.recorder.as_ref()
+    }
+
+    pub(in crate::kernel) fn last_sequence(&self) -> i64 {
         self.last_sequence
     }
 
@@ -95,127 +166,198 @@ impl KernelJournal {
         &self.recent
     }
 
-    /// 사건에 번호를 붙여 기록기에 넘기고, 클라이언트에 보낼 자리에 둔다. 기록기는 따로 쓴다.
-    pub(crate) fn record(&mut self, events: Vec<KernelEvent>) {
-        if self.store.is_none() || events.is_empty() {
-            return;
-        }
-        let recorded_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
-        let records: Vec<_> = events
-            .into_iter()
-            .map(|event| {
-                self.last_sequence += 1;
-                RecordedKernelEvent {
-                    sequence: self.last_sequence,
-                    recorded_at: recorded_at.clone(),
-                    event,
-                }
-            })
-            .collect();
-        if let Some(store) = &self.store {
-            // A submit also depends on its command identity, not just its own settlement.
-            // Successful command receipts can be forgotten; active barriers own their clones.
-            self.command_writes
-                .retain(|_, receipt| receipt.outcome() != WriteOutcome::Written);
-            let receipt = store.recorder.record(records.clone());
-            for record in &records {
-                match record.event {
-                    KernelEvent::CommandReceived {
-                        op_id, ref command, ..
-                    } if command
-                        == crate::domain::kernel_spec::KernelCommandKind::SubmitPrompt.name()
-                        || command
-                            == crate::domain::kernel_spec::KernelCommandKind::SteerTurn.name() =>
-                    {
-                        self.command_writes.insert(op_id, receipt.clone());
-                    }
-                    KernelEvent::CommandCompleted { op_id, .. }
-                    | KernelEvent::CommandRejected { op_id, .. }
-                    | KernelEvent::TurnEnded {
-                        op_id: Some(op_id), ..
-                    } => {
-                        self.command_writes.remove(&op_id);
-                    }
-                    _ => {}
-                }
-            }
-            self.last_write = WriteBarrier(vec![receipt]);
-        }
-        self.publish(records);
+    fn checked_sequence(&self, count: i64) -> anyhow::Result<i64> {
+        self.last_sequence
+            .checked_add(count)
+            .ok_or_else(|| anyhow::anyhow!("kernel event sequence exhausted"))
     }
 
-    /// Exact append receipts required by the effects emitted in this dispatch.
-    pub(super) fn effect_barrier(&self, recorded: bool, op_id: Option<i64>) -> WriteBarrier {
-        let mut barrier = if recorded {
-            self.last_write.clone()
-        } else {
-            WriteBarrier::default()
+    /// Reserve the whole batch before any I/O. An ambiguous or failed write
+    /// consumes its range so no later event in this run reuses the same id.
+    fn number(&mut self, events: Vec<KernelEvent>) -> anyhow::Result<Vec<RecordedKernelEvent>> {
+        let start = self.last_sequence;
+        self.last_sequence = self.checked_sequence(i64::try_from(events.len())?)?;
+        let recorded_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        Ok(events
+            .into_iter()
+            .enumerate()
+            .map(|(offset, event)| RecordedKernelEvent {
+                sequence: start + offset as i64 + 1,
+                recorded_at: recorded_at.clone(),
+                event,
+            })
+            .collect())
+    }
+
+    /// The operation id is the sequence of the admission itself. A command-only
+    /// owner must also be able to record a closing event before doing any work.
+    pub(crate) fn receive_command(
+        &mut self,
+        descriptor: &KernelCommandDescriptor,
+    ) -> anyhow::Result<i64> {
+        self.attached()?;
+        let op_id = self.checked_sequence(1)?;
+        let event = KernelEvent::CommandReceived {
+            op_id,
+            command: descriptor.command.name().to_string(),
+            thread_id: descriptor.thread_id.clone(),
+            fingerprint: descriptor.fingerprint.clone(),
+            idempotency_key: descriptor.idempotency_key.clone(),
+            completion: Some(descriptor.command.spec().completion),
+            caller: descriptor
+                .caller
+                .as_deref()
+                .map(|name| name.chars().take(CALLER_NAME_MAX_CHARS).collect()),
         };
+        if self.recorder().is_some() {
+            self.record(vec![event]);
+        } else {
+            self.checked_sequence(2)?;
+            self.append_confirmed(vec![event])?;
+        }
+        Ok(op_id)
+    }
+
+    /// Ordinary observations can be visible before persistence finishes.
+    pub(in crate::kernel) fn record(&mut self, events: Vec<KernelEvent>) {
+        self.record_for_effects(events);
+    }
+
+    /// Return the exact batch receipt to this dispatch. No later write,
+    /// including an immediate append, can stand in for a failed dependency.
+    pub(super) fn record_for_effects(&mut self, events: Vec<KernelEvent>) -> WriteBarrier {
+        if self.recorder().is_none() || events.is_empty() {
+            return WriteBarrier::default();
+        }
+        if events.iter().any(|event| outbox(event).is_some()) {
+            tracing::error!("outbox facts require a confirmed journal write");
+            return WriteBarrier::failed();
+        }
+        let Ok(records) = self.number(events) else {
+            tracing::error!("kernel event sequence exhausted");
+            return WriteBarrier::failed();
+        };
+        // A submit also depends on its command identity, not just its own settlement.
+        // Successful command receipts can be forgotten; active barriers own their clones.
+        self.command_writes
+            .retain(|_, receipt| receipt.outcome() != WriteOutcome::Written);
+        let receipt = self
+            .recorder()
+            .expect("attached live journal")
+            .record(records.clone());
+        for record in &records {
+            match record.event {
+                KernelEvent::CommandReceived {
+                    op_id, ref command, ..
+                } if command
+                    == crate::domain::kernel_spec::KernelCommandKind::SubmitPrompt.name()
+                    || command
+                        == crate::domain::kernel_spec::KernelCommandKind::SteerTurn.name() =>
+                {
+                    self.command_writes.insert(op_id, receipt.clone());
+                }
+                KernelEvent::CommandCompleted { op_id, .. }
+                | KernelEvent::CommandRejected { op_id, .. }
+                | KernelEvent::TurnEnded {
+                    op_id: Some(op_id), ..
+                } => {
+                    self.command_writes.remove(&op_id);
+                }
+                _ => {}
+            }
+        }
+        self.publish(records);
+        WriteBarrier(vec![receipt])
+    }
+
+    pub(super) fn effect_barrier(&self, batch: &WriteBarrier, op_id: Option<i64>) -> WriteBarrier {
+        let mut barrier = batch.clone();
         if let Some(receipt) = op_id.and_then(|id| self.command_writes.get(&id)) {
             barrier.0.push(receipt.clone());
         }
         barrier
     }
 
-    /*
-     * 사건 하나를 바로 저장한다. 돌아오면 저장되어 있다. outbox 사실은 저장된 뒤에만 ack 하므로 이 길을 쓴다. 앞선
-     * sequence 가 뒤늦게 저장되면 안 되므로, 부르는 쪽이 먼저 `is_caught_up` 을 본다. 실패한 번호는 다시 쓰지 않는다.
-     */
-    pub(super) fn append_now(&mut self, event: KernelEvent) -> anyhow::Result<()> {
-        let store = self
-            .store
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("the kernel event log is not attached"))?;
-        self.last_sequence = self
-            .last_sequence
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("kernel event sequence exhausted"))?;
-        let record = RecordedKernelEvent {
-            sequence: self.last_sequence,
-            recorded_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
-            event,
+    /// Outbox receipts are checked against the durable log, never against the
+    /// recent observation cache. Only a successful result permits an ACK.
+    pub(in crate::kernel) fn commit_fact(
+        &mut self,
+        event: KernelEvent,
+    ) -> anyhow::Result<FactCommit> {
+        let store = self.attached()?;
+        anyhow::ensure!(self.is_caught_up(), "earlier journal writes are pending");
+        let workspace = &store.workspace_dir;
+        let stored = match outbox(&event) {
+            Some(Outbox::Evidence) => store.log.has_task_evidence_event(workspace, &event)?,
+            Some(Outbox::BindingPause) => {
+                store.log.has_issue_binding_pause_event(workspace, &event)?
+            }
+            Some(Outbox::IssueWork(id)) => store.log.has_issue_work_event(workspace, id)?,
+            None => anyhow::bail!("expected a durable outbox event"),
         };
-        store
-            .log
-            .append_kernel_events(&store.workspace_dir, std::slice::from_ref(&record))?;
-        self.publish(vec![record]);
-        Ok(())
+        if stored {
+            return Ok(FactCommit::AlreadyStored);
+        }
+        self.append_confirmed(vec![event])?;
+        Ok(FactCommit::Appended)
     }
 
-    /// 다른 함수가 직접 저장할 때 쓰는 저장소, 작업 공간, 마지막 번호이다. 그 함수는 번호를 올리며 저장하고, 부르는
-    /// 쪽은 저장된 기록을 `publish` 에 넘긴다.
-    pub(in crate::kernel) fn direct_append(
+    pub(crate) fn finish_command_only(
         &mut self,
-    ) -> Option<(&dyn KernelEventLogPort, &str, &mut i64)> {
-        let store = self.store.as_ref()?;
-        Some((
-            store.log.as_ref(),
-            &store.workspace_dir,
-            &mut self.last_sequence,
-        ))
+        op_id: i64,
+        descriptor: &KernelCommandDescriptor,
+        end: StoredCommandRecordEnd<'_>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.attached()?.recorder.is_none(),
+            "live commands use the recorder"
+        );
+        let events = stored_command_recording::command_only(
+            op_id,
+            &descriptor.thread_id,
+            descriptor.caller.as_deref(),
+            end,
+        );
+        self.append_confirmed(events.collect())
+    }
+
+    fn append_confirmed(&mut self, events: Vec<KernelEvent>) -> anyhow::Result<()> {
+        anyhow::ensure!(self.is_caught_up(), "earlier journal writes are pending");
+        let records = self.number(events)?;
+        let store = self.attached()?;
+        store
+            .log
+            .append_kernel_events(&store.workspace_dir, &records)?;
+        if store.recorder.is_some() {
+            self.publish(records);
+        }
+        Ok(())
     }
 
     /// 기록기가 받은 사건을 모두 썼다. 기다리지 않는다.
     pub(in crate::kernel) fn is_caught_up(&self) -> bool {
-        self.store
-            .as_ref()
-            .is_none_or(|store| store.recorder.is_caught_up())
+        self.recorder()
+            .is_none_or(KernelEventRecorder::is_caught_up)
     }
 
     /// `sequence` 까지 쓰기가 끝났다 (#3934). 아직이면 끝날 때 `waker` 를 깨운다. 저장소가 없으면 기다릴 것이 없다.
     pub(super) fn has_written(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
-        self.store
-            .as_ref()
-            .is_none_or(|store| store.recorder.has_finished(sequence, waker))
+        self.recorder()
+            .is_none_or(|recorder| recorder.has_finished(sequence, waker))
     }
 
     /// 저장했거나 기록기에 넘긴 기록을 조회와 클라이언트에 보이게 한다.
-    pub(in crate::kernel) fn publish(&mut self, records: Vec<RecordedKernelEvent>) {
+    fn publish(&mut self, records: Vec<RecordedKernelEvent>) {
         self.recent.extend(records.iter().cloned());
         while self.recent.len() > RECENT_RECORDS {
             self.recent.pop_front();
         }
         self.published.extend(records);
+    }
+
+    #[cfg(test)]
+    pub(super) fn publish_for_test(&mut self, records: Vec<RecordedKernelEvent>) {
+        self.publish(records);
     }
 
     pub(in crate::kernel) fn take_published(&mut self) -> Vec<RecordedKernelEvent> {
@@ -240,7 +382,9 @@ impl KernelJournal {
         // read does not mean the page includes it. A finished gap (e.g. a failed
         // append) cannot be filled by waiting for a later batch.
         let recent_after = self.recent.front().map_or(0, |record| record.sequence - 1);
-        let pending_prefix = store.recorder.pending_through(recent_after);
+        let pending_prefix = self
+            .recorder()
+            .and_then(|r| r.pending_through(recent_after));
         let stored_end = store.log.last_kernel_event_sequence(&store.workspace_dir)?;
         let mut page = store
             .log
@@ -261,12 +405,12 @@ impl KernelJournal {
             }
         }
         // An empty retry page must still explain the delay if the writer just drained.
-        page.recorder = Some(
+        page.recorder = self.recorder().map(|recorder| {
             pending_prefix
                 .filter(|_| page.next_after == after)
-                .unwrap_or_else(|| store.recorder.health()),
-        );
-        page.stream = Some(store.stream.clone());
+                .unwrap_or_else(|| recorder.health())
+        });
+        page.stream = store.stream.clone();
         Ok(page)
     }
 
