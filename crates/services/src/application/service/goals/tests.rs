@@ -3,6 +3,7 @@ mod acceptance;
 mod autonomy;
 mod changes;
 mod clock;
+mod completion;
 mod projection;
 
 #[test]
@@ -168,16 +169,27 @@ impl GoalVerifierPort for Verifier {
     fn verify(
         &self,
         _: &Room,
-        _: &Task,
+        task: &Task,
         attempt: VerifyGoalAttempt<'_>,
         report: &str,
     ) -> VerificationEvidence {
-        test_evidence(match report {
+        let mut facts = test_evidence(match report {
             "missing" | "partial" | "part" | "still" => Evidence::Fail("missing test".into()),
             "ready" => Evidence::Pass,
             "manual" if attempt.accept_user_review => Evidence::Pass,
             _ => Evidence::NeedsReview,
-        })
+        });
+        facts.criteria = task
+            .acceptance_criteria
+            .iter()
+            .enumerate()
+            .map(|(index, text)| CriterionVerification {
+                index,
+                source: CriterionSource::for_criterion(text),
+                status: CriterionStatus::from(&facts.result),
+            })
+            .collect();
+        facts
     }
 }
 
@@ -1616,11 +1628,17 @@ fn plan40_pending_file_verification_reloads_the_ended_attempt_after_page_expiry(
             _: &str,
         ) -> VerificationEvidence {
             self.checks.fetch_add(1, Ordering::Relaxed);
-            test_evidence(if self.readable.load(Ordering::Relaxed) {
+            let mut facts = test_evidence(if self.readable.load(Ordering::Relaxed) {
                 Evidence::Pass
             } else {
                 Evidence::Pending
-            })
+            });
+            facts.criteria.push(CriterionVerification {
+                index: 0,
+                source: CriterionSource::UserReview,
+                status: CriterionStatus::from(&facts.result),
+            });
+            facts
         }
     }
 
@@ -2162,6 +2180,7 @@ fn plan40_full_automation_confirms_a_passed_step_left_in_verify() {
     assert_eq!((g.phase, g.index), (Phase::Verify, 0));
     let record = g.verification.as_mut().unwrap();
     record.status = CriterionStatus::Passed;
+    record.criteria[0].status = CriterionStatus::Passed;
     s.tick(&mut d, 14).unwrap();
     assert_eq!(item(&j).index, 0, "a manual goal waits for a person");
     book.goals[0].auto = true;

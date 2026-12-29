@@ -73,3 +73,13 @@ it("keeps machine criteria out of both pull selectors without renumbering the re
     { text: "merge", i: 5 }, { text: "pr-review:6", i: 6 },
   ]);
 });
+
+it("keeps a dependent goal on hold through resume, confirmation and PR linking", () => {
+  for (const projectGate of ["wait", "broken"] as const) {
+    const held = at({ phase: "blocked", projectGate });
+    expect(held.main).toBeNull();
+    expect(held.menu).not.toContain("linkPr");
+    expect(held.menu).toContain("cancel");
+    expect(at({ phase: "verify", projectGate })).toMatchObject({ main: null, side: [] });
+  }
+});

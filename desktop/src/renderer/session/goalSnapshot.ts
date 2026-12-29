@@ -75,13 +75,14 @@ const pull = fields({
   })),
 });
 const verification = fields({
-  taskId: id, attempt: count, status: named(criterionStatusLabels),
+  taskId: id, planVersion: optional(count), attempt: count, status: named(criterionStatusLabels),
   source: nullable(fields({ githubRepository: nullable(text) })), nextCheckAt: time,
   criteria: array(fields({ index: count, source: named(criterionSourceLabels), status: named(criterionStatusLabels) })),
 });
 
 const goal = translated(fields({
   id, revision: count, threadId: id, goal: text, phase: named(goalPhases), reason: text, backend: text, host: text,
+  projectGate: optional(oneOf("wait", "broken")), planVersion: optional(count), sequence: optional(count),
   project: optional(fields({ id, after: optional(array(id)) })), backendId: optional(id),
   tasks: array(task), index: count, resumes: count, calls: count, available: flag,
   startedAt: integer, progressAt: integer, toolAt: time, responseAt: time,

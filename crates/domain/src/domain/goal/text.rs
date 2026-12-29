@@ -145,6 +145,7 @@ kernel_texts! {
         PublishStablePlan => "You can publish only an approved plan that is not changing.",
         HandoffStopped => "Automatic handover stopped · Check the existing conversation and the new one",
         TargetRechecking => "Checking again what the existing request must verify",
+        ParentPending => "Complete the prerequisite goal first, then check again.",
         ParentGone => "The prerequisite goal was cancelled or does not exist · Check the project",
         BudgetSpent => "The approved number of requests or time is used · Not sent · Check the result, then resume to continue",
         RoomOrTurnChanged => "The conversation or its latest turn changed · Check the target",
@@ -520,6 +521,7 @@ impl GoalText {
             Self::PublishStablePlan => "안정된 승인 계획만 게시할 수 있습니다.",
             Self::HandoffStopped => "자동 인계 중단 · 기존 대화와 새 방을 확인하세요",
             Self::TargetRechecking => "기존 요청의 검증 대상을 다시 확인하는 중",
+            Self::ParentPending => "선행 목표를 먼저 완료한 뒤 다시 확인하세요.",
             Self::ParentGone => "선행 목표가 취소되었거나 없습니다 · 프로젝트 확인 필요",
             Self::BudgetSpent => {
                 "승인한 요청 횟수 또는 시간 소진 · 보내지 않음 · 결과를 확인하고 계속하려면 재개하세요"

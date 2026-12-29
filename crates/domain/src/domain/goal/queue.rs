@@ -621,8 +621,8 @@ impl Goal {
         }
         self.pull_history.push(binding);
     }
-    pub fn finish_step(&mut self, now: i64) {
-        if self.human_boundary_pending() || self.hold_unfinished_goal(now) {
+    pub fn finish_step(&mut self, completion: super::StepCompletion, now: i64) {
+        if !self.can_finish_step(completion) || self.hold_unfinished_goal(now) {
             return;
         }
         let next = self.checkpoint_field("nextTaskId");

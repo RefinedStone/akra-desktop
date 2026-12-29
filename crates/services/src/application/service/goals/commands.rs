@@ -10,11 +10,13 @@ pub(super) fn apply(
     if action == "handoff" {
         return super::handoff::prepare(book, executor, service.verifier.as_ref(), p, now);
     }
-    let g = book
+    let index = book
         .goals
-        .iter_mut()
-        .find(|g| p["id"] == g.id)
+        .iter()
+        .position(|g| p["id"] == g.id)
         .ok_or_else(|| anyhow!("목표를 찾을 수 없습니다."))?;
+    let gate = project_gate(&book.goals, &book.goals[index]);
+    let g = &mut book.goals[index];
     if action == "approve"
         && g.approved
         && g.plan_version > 0
@@ -26,6 +28,17 @@ pub(super) fn apply(
         p["revision"].as_u64() == Some(g.revision),
         "다른 창에서 변경됐습니다. 최신 상태를 확인하세요."
     );
+    if g.approved
+        && let Some(reason) = gate.hold_reason()
+    {
+        if matches!(action, "resume" | "confirm" | "rework" | "linkPr") {
+            anyhow::bail!(reason);
+        }
+        if action == "check" && (g.pull.is_some() || g.phase == Phase::Verify && g.active.is_none())
+        {
+            return Ok(());
+        }
+    }
     if action == "capacity" {
         backend_matches(executor, g)?;
         let room = executor.room(&g.thread_id)?;
@@ -294,31 +307,21 @@ pub(super) fn apply(
         }
         "confirm" if g.phase == Verify && g.active.is_none() => {
             ensure!(
-                !g.pending_evidence
-                    && g.verification.as_ref().is_none_or(|record| {
-                        matches!(
-                            record.status,
-                            CriterionStatus::Passed | CriterionStatus::Unavailable
-                        ) && record.criteria.iter().all(|criterion| {
-                            criterion.status == CriterionStatus::Passed
-                                || (criterion.status == CriterionStatus::Unavailable
-                                    && criterion.source == CriterionSource::UserReview)
-                        })
-                    }),
+                g.can_finish_step(StepCompletion::UserConfirmed),
                 "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
             );
             let room = executor.room(&g.thread_id)?;
             ensure!(
-                !g.tasks[g.index].limits_changes()
-                    || super::changes::check(
-                        service.verifier.as_ref(),
-                        &g.tasks[g.index],
-                        g.changes.as_ref(),
-                        &room,
-                    ) == Evidence::Pass,
+                super::changes::recheck_limit(service.verifier.as_ref(), g, &room),
                 "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
             );
-            super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
+            super::handoff::finish_step(
+                service.verifier.as_ref(),
+                g,
+                &room,
+                StepCompletion::UserConfirmed,
+                now,
+            );
         }
         "rework" if g.phase == Verify && g.active.is_none() => {
             g.verification = None;

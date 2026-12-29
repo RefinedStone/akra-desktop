@@ -276,6 +276,8 @@ export const work = {
   "work.leaseUnknown": "대상 대화의 실행권 미확인",
   "work.leaseChecking": "대상 대화의 실행권 확인 중",
   "work.openHandoffTarget": "인계 대상 대화 열기",
+  "work.projectBroken": "선행 목표가 취소되었거나 없습니다. 프로젝트의 선행 목표를 확인하고 필요하면 이 목표를 취소하세요.",
+  "work.verificationRequired": "현재 단계의 검증 근거가 부족합니다. 완료 기준을 확인한 뒤 보완을 요청하세요.",
   "work.handoffHow": "같은 기기의 빈 대화에서 ‘다른 대화의 목표’를 열어 인계할 수 있습니다.",
   "work.hideReport": "보고 접기",
   "work.showReport": "보고 보기",

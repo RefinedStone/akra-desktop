@@ -121,28 +121,21 @@ impl GoalService {
     }
 }
 
+/// Recheck the project before consuming a saved verification, including after restart.
+fn eligible_goal(book: &mut Book, ready: impl Fn(&Goal) -> bool) -> Option<&mut Goal> {
+    let index = book
+        .goals
+        .iter()
+        .position(|g| ready(g) && project_gate(&book.goals, g) == ProjectGate::Open)?;
+    book.goals.get_mut(index)
+}
+
 /// Full automation confirms this step in the next `tick`. `pace` uses the same rule.
 fn confirms_step(g: &Goal) -> bool {
     g.auto
         && g.phase == Phase::Verify
-        && g.active.is_none()
-        && !g.process_unconfirmed
-        && !g.human_boundary_pending()
-        && !g.pending_evidence
-        && !g.stop_requested
         && !g.handoff_pending()
-        && g.verification.as_ref().is_some_and(|record| {
-            record.status == CriterionStatus::Passed
-                && record.plan_version == g.plan_version
-                && record.attempt == g.sequence
-                && g.tasks
-                    .get(g.index)
-                    .is_some_and(|task| task.id == record.task_id)
-                && record
-                    .criteria
-                    .iter()
-                    .all(|criterion| criterion.status == CriterionStatus::Passed)
-        })
+        && g.can_finish_step(StepCompletion::Verified)
 }
 
 /// Full automation looks for the end of the answer's processes in every `tick`. `pace` uses the same rule.
@@ -227,8 +220,10 @@ impl GoalService {
             let before = book.clone();
             commands::apply(self, &mut book, executor, p, now)?;
             if p["action"] == "check"
-                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+                && let Some(index) = book.goals.iter().position(|g| p["id"] == g.id)
             {
+                let gate = project_gate(&book.goals, &book.goals[index]);
+                let g = &mut book.goals[index];
                 if g.phase == Phase::Queued && g.process_unconfirmed && g.active.is_none() {
                     reconciliation::recheck_queue(executor, g, now);
                 } else if g.handoff_pending()
@@ -238,8 +233,9 @@ impl GoalService {
                 {
                     handoff::reconcile(executor, self.verifier.as_ref(), g, now);
                 } else if g.active.is_some() && g.phase != Phase::Paused {
-                    self.observe(executor, g, now)?;
-                } else if g.phase == Phase::Verify
+                    self.observe(executor, g, gate, now)?;
+                } else if gate == ProjectGate::Open
+                    && g.phase == Phase::Verify
                     && (g.pending_evidence || g.verification.is_some())
                 {
                     self.recheck_pending_evidence(executor, g, now)?;
@@ -249,7 +245,7 @@ impl GoalService {
             // rechecks a finished verification without pending evidence.
             if p["action"] == "auto"
                 && p["enabled"] == true
-                && let Some(g) = book.goals.iter_mut().find(|g| p["id"] == g.id)
+                && let Some(g) = eligible_goal(&mut book, |g| p["id"] == g.id)
                 && g.phase == Phase::Verify
                 && g.active.is_none()
                 && g.verification.is_some()
@@ -442,17 +438,19 @@ impl GoalService {
             .goals
             .iter()
             .any(|g| g.active.is_some() && g.stop_requested)
-            && let Some(g) = book
+            && let Some((index, _)) = book
                 .goals
-                .iter_mut()
-                .filter(|g| {
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| {
                     g.phase == Phase::Blocked
                         && !g.stop_requested
                         && g.pull.as_ref().is_some_and(|b| b.next_check_at <= now)
+                        && project_gate(&book.goals, g) == ProjectGate::Open
                 })
-                .min_by_key(|g| g.pull.as_ref().map(|b| b.next_check_at))
+                .min_by_key(|(_, g)| g.pull.as_ref().map(|b| b.next_check_at))
         {
-            pull::reconcile(self, executor, g, now);
+            pull::reconcile(self, executor, &mut book.goals[index], now);
             self.save(&mut book)?;
         }
         if let Some(index) = book.goals.iter().position(|g| {
@@ -465,7 +463,9 @@ impl GoalService {
             }
             return Ok(());
         }
-        if let Some(g) = book.goals.iter_mut().find(|g| g.active.is_some()) {
+        if let Some(index) = book.goals.iter().position(|g| g.active.is_some()) {
+            let gate = project_gate(&book.goals, &book.goals[index]);
+            let g = &mut book.goals[index];
             let early = !g.stop_requested && g.next_probe_at().is_some_and(|at| now < at);
             if g.phase == Phase::Paused {
                 return Ok(());
@@ -485,7 +485,7 @@ impl GoalService {
                 return self.save(&mut book);
             }
             let before = g.clone();
-            self.observe(executor, g, now)?;
+            self.observe(executor, g, gate, now)?;
             // The deadline spaces out the retries of an unknown request and protects their budget. The end of the
             // request does not wait for it, so an early look keeps only an end.
             let keep = !early || g.active.is_none();
@@ -495,7 +495,7 @@ impl GoalService {
             return Ok(());
         }
         // A terminal page with no evidence of host termination still owns the slot.
-        if let Some(g) = book.goals.iter_mut().find(|goal| {
+        if let Some(g) = eligible_goal(&mut book, |goal| {
             goal.phase == Phase::Verify
                 && goal.pending_evidence
                 && goal
@@ -518,13 +518,27 @@ impl GoalService {
             return Ok(());
         }
         // Full automation confirms a step whose current verification passed, as a person would.
-        if let Some(g) = book.goals.iter_mut().find(|g| confirms_step(g)) {
+        if let Some(g) = eligible_goal(&mut book, confirms_step) {
             let room = executor.room(&g.thread_id)?;
-            handoff::finish_step(self.verifier.as_ref(), g, &room, now);
+            if !changes::recheck_limit(self.verifier.as_ref(), g, &room) {
+                g.change(
+                    Phase::Verify,
+                    "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요.",
+                    now,
+                );
+                return self.save(&mut book);
+            }
+            handoff::finish_step(
+                self.verifier.as_ref(),
+                g,
+                &room,
+                StepCompletion::Verified,
+                now,
+            );
             return self.save(&mut book);
         }
         // Full automation does not wait for a person to confirm that the answer's processes ended.
-        if let Some(g) = book.goals.iter_mut().find(|g| rechecks_processes(g)) {
+        if let Some(g) = eligible_goal(&mut book, rechecks_processes) {
             let before = g.clone();
             // A failed check leaves the step as it was. A person can still confirm it.
             if self
@@ -583,7 +597,10 @@ impl GoalService {
             .map(|g| project_gate(&book.goals, g))
             .collect();
         if let Some(g) = book.goals.iter_mut().zip(&gates).find_map(|(g, gate)| {
-            (g.phase == Phase::Queued && g.approved && *gate == ProjectGate::Broken).then_some(g)
+            (matches!(g.phase, Phase::Queued | Phase::Verify)
+                && g.approved
+                && *gate == ProjectGate::Broken)
+                .then_some(g)
         }) {
             g.change(
                 Phase::Blocked,

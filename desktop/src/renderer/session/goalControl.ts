@@ -160,6 +160,9 @@ interface GoalPull {
   receipt?: { mergeCommit: string; mergedAt: number; mergedBy: string; reviewer?: string | null; observedAt: number } | null;
 }
 export interface Goal extends GoalKey {
+  projectGate?: "wait" | "broken";
+  planVersion?: number;
+  sequence?: number;
   pull?: GoalPull;
   pullHistory?: GoalPull[];
   capacity?: HostCapacity;
@@ -212,6 +215,7 @@ export interface Goal extends GoalKey {
   available: boolean;
   pendingEvidence?: boolean;
   verification?: {
+    planVersion?: number;
     taskId: string;
     attempt: number;
     status: keyof typeof criterionStatusLabels;
@@ -275,11 +279,19 @@ export function criterionSource(text: string): keyof typeof criterionSourceLabel
 }
 
 export function canConfirmVerification(goal: Goal) {
-  if (goal.pendingEvidence) return false;
-  const verification = goal.verification;
-  return !verification || (["passed", "unavailable"].includes(verification.status)
-    && verification.criteria.every(criterion => criterion.status === "passed"
-      || (criterion.status === "unavailable" && criterion.source === "userReview")));
+  const task = goal.tasks[goal.index];
+  if (goal.projectGate || goal.pendingEvidence || goal.pull || !task?.acceptanceCriteria.length
+    || task.acceptanceCriteria.some(text => /^pr-(merge|review):/.test(text))) return false;
+  const record = goal.verification;
+  if (!record) return task.acceptanceCriteria.every(text => criterionSource(text) === "userReview");
+  const awaitingUser = record.status === "unavailable"
+    && record.criteria.some(row => row.source === "userReview" && row.status === "unavailable");
+  if (record.taskId !== task.id || record.planVersion !== goal.planVersion || record.attempt !== goal.sequence
+    || (record.status !== "passed" && !awaitingUser)
+    || record.criteria.length !== task.acceptanceCriteria.length) return false;
+  return task.acceptanceCriteria.every((text, index) => record.criteria.some(row =>
+    row.index === index && row.source === criterionSource(text)
+    && (row.status === "passed" || (row.status === "unavailable" && row.source === "userReview"))));
 }
 
 export function goalStatus(goal: Goal) {

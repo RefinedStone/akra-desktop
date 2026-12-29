@@ -63,8 +63,8 @@ it("keeps merge history separate from review evidence and preserves user-only co
     receipt: { mergeCommit: "b".repeat(40), mergedAt: 5, mergedBy: "person", observedAt: 6, reviewer: null },
   };
   const verify = (source: string) => view({
-    phase: "verify", pullHistory: [pull],
-    verification: { taskId: "T1", attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
+    phase: "verify", sequence: 1, planVersion: 2, pullHistory: [pull],
+    verification: { taskId: "T1", planVersion: 2, attempt: 1, status: "unavailable", criteria: [{ index: 0, source, status: "unavailable" }] },
   });
   expect(verify("githubCheck").pullHistory).toEqual([pull]);
   expect(canConfirmVerification(verify("githubCheck"))).toBe(false);

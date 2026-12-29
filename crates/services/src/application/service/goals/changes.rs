@@ -86,6 +86,30 @@ pub(super) fn repeats_failure(
     repeated
 }
 
+/// A stored pass can outlive the workspace it checked. A failed automatic confirmation
+/// must also retire that pass, otherwise every tick would select the same step.
+pub(super) fn recheck_limit(verifier: &dyn GoalVerifierPort, g: &mut Goal, room: &Room) -> bool {
+    let task = &g.tasks[g.index];
+    let Some(index) = task
+        .acceptance_criteria
+        .iter()
+        .position(|s| s.starts_with(CHANGES_ONLY))
+    else {
+        return true;
+    };
+    let result = check(verifier, task, g.changes.as_ref(), room);
+    if result == Evidence::Pass {
+        return true;
+    }
+    if let Some(record) = &mut g.verification {
+        record.status = CriterionStatus::from(&result);
+        if let Some(row) = record.criteria.iter_mut().find(|row| row.index == index) {
+            row.status = record.status;
+        }
+    }
+    false
+}
+
 /// `NeedsReview` without a limit: the caller has no such criterion to fill in.
 pub(super) fn check(
     verifier: &dyn GoalVerifierPort,

@@ -279,6 +279,8 @@ export const work = {
   "work.leaseUnknown": "Not confirmed that the target conversation can run it",
   "work.leaseChecking": "Checking that the target conversation can run it",
   "work.openHandoffTarget": "Open the conversation that takes over",
+  "work.projectBroken": "A prerequisite was cancelled or is missing. Check the project prerequisites and cancel this goal if necessary.",
+  "work.verificationRequired": "Verification is missing or incomplete for this step. Check the criteria and request rework.",
   "work.handoffHow": "In an empty conversation on the same device, open \"Goals in other conversations\" to hand it over.",
   "work.hideReport": "Hide the report",
   "work.showReport": "Show the report",

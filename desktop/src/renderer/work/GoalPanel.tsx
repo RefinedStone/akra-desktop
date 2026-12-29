@@ -8,7 +8,7 @@ import type { DesktopSession } from "../session/desktopSession";
 import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
-  artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, criterionLabel, criterionSourceLabels, criterionStatusLabels,
+  artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, criterionLabel, criterionSource, criterionSourceLabels, criterionStatusLabels,
   canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabel, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
@@ -215,13 +215,13 @@ function localTunnelLabel(observation: TunnelObservation | null, now: number) {
   return [t("work.pcTunnel", { state: connection }), poll && t("work.controlContact", { time: ago(poll, now) })].filter(Boolean).join(" · ");
 }
 
-/** 완료 기준마다의 결과이다. 검증 기록이 없으면 기준을 모두 직접 확인한다. */
+/** 완료 기준마다의 결과이다. 기록이 없어도 각 기준에 필요한 근거를 보여 준다. */
 function Criteria({ goal }: { goal: Goal }) {
   const record = goal.verification;
   const task = goal.tasks.find(item => item.id === record?.taskId) ?? goal.tasks[goal.index];
   const repository = record?.source?.githubRepository;
   const criteria: NonNullable<Goal["verification"]>["criteria"] = record?.criteria
-    ?? task?.acceptanceCriteria.map((_, index) => ({ index, source: "userReview", status: "unavailable" })) ?? [];
+    ?? task?.acceptanceCriteria.map((text, index) => ({ index, source: criterionSource(text), status: "unavailable" })) ?? [];
   return <ul className="goal-criteria" aria-label={t("work.criteriaResults")}>
     {criteria.map(({ index, source, status }) => {
       const name = task?.acceptanceCriteria[index];
@@ -544,10 +544,13 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
         </div>}
         {phase === "verify" && <>
           <Criteria goal={goal} />
+          {!goal.projectGate && !goal.pendingEvidence && !goal.processUnconfirmed && !canConfirmVerification(goal) &&
+            <small>{t("work.verificationRequired")}</small>}
           {report && goal.report && <pre>{goal.report}</pre>}
         </>}
         {main === "answer" && <GoalDecision key={goal.index + "/" + goal.decisionQuestion} goal={goal} send={send} ready={executionReady} />}
-        {!goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !pending &&
+        {goal.projectGate && <small>{goal.projectGate === "broken" ? t("work.projectBroken") : t("goalText.parent_pending")}</small>}
+        {!goal.projectGate && !goal.decisionQuestion && !goal.pull && ["blocked", "stopped"].includes(phase) && !pending &&
           <small>{t("work.handoffHow")}</small>}
         {(main !== null && main !== "answer" || side.length > 0 || again || !newGoal.menu) && <div className="goal-actions goal-moves">
           {main && button(main)}{side.map(button)}

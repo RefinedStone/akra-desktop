@@ -254,7 +254,13 @@ pub(super) fn reconcile(
             "GitHub {}#{} · {} → {} · {}",
             link.repository, link.number, link.head, link.base, receipt.merge_commit
         ));
-        super::handoff::finish_step(service.verifier.as_ref(), g, &room, now);
+        super::handoff::finish_step(
+            service.verifier.as_ref(),
+            g,
+            &room,
+            StepCompletion::MergedPull,
+            now,
+        );
     } else {
         g.change(
             Phase::Blocked,

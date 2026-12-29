@@ -583,6 +583,15 @@ try {
   await restored.getByText("자동 재개 1회", { exact: true }).waitFor();
   await restored.getByRole("button", { name: /^실행 기록/ }).click();
   await restored.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
+  change({ phase: "blocked", projectGate: "broken", reason: "선행 목표가 취소되었거나 없습니다", verification: null });
+  await restored.getByText(/프로젝트의 선행 목표를 확인하고/).waitFor();
+  assert.equal(await restored.getByRole("button", { name: "재개", exact: true }).count(), 0);
+  change({ phase: "verify", reason: "결과 확인 필요" });
+  await restored.locator(".goal-reason").getByText("결과 확인 필요").waitFor();
+  assert.equal(await restored.getByRole("button", { name: "검증 통과 확인" }).count(), 0);
+  change({ projectGate: undefined });
+  await restored.getByText(/현재 단계의 검증 근거가 부족합니다/).waitFor();
+  assert.ok(await restored.getByRole("button", { name: "검증 통과 확인" }).isDisabled());
   change({
     revision: 11, phase: "blocked", reason: "인계 대상 대화 확인 필요",
     handoff: { stage: "unconfirmed", to: "synthetic-empty-room" },

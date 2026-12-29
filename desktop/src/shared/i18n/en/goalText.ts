@@ -137,6 +137,7 @@ export const goalText = {
   "goalText.publish_stable_plan": "You can publish only an approved plan that is not changing.",
   "goalText.handoff_stopped": "Automatic handover stopped · Check the existing conversation and the new one",
   "goalText.target_rechecking": "Checking again what the existing request must verify",
+  "goalText.parent_pending": "Complete the prerequisite goal first, then check again.",
   "goalText.parent_gone": "The prerequisite goal was cancelled or does not exist · Check the project",
   "goalText.budget_spent": "The approved number of requests or time is used · Not sent · Check the result, then resume to continue",
   "goalText.room_or_turn_changed": "The conversation or its latest turn changed · Check the target",

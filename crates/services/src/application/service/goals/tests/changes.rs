@@ -439,7 +439,7 @@ fn a_plan_with_a_path_that_leaves_the_repository_is_refused() {
     }
 }
 
-struct Merged;
+pub(super) struct Merged;
 
 impl GoalPullReaderPort for Merged {
     fn observe(&self, _: &Room, _: &GoalPull, _: &str) -> PullObservation {
@@ -456,7 +456,7 @@ impl GoalPullReaderPort for Merged {
     }
 }
 
-fn pull_request(g: &Goal, merge: usize, review: Option<usize>) -> Value {
+pub(super) fn pull_request(g: &Goal, merge: usize, review: Option<usize>) -> Value {
     json!({"action":"linkPr","id":g.id,"revision":g.revision,"confirmed":true,
         "link":{"repository":"o/r","base":"dev","number":6,"head":"a".repeat(40),
             "mergeIndex":merge,"reviewIndex":review}})
@@ -582,4 +582,29 @@ fn pull_rechecks_the_change_limit_and_finishes_once_with_independent_review() {
         ),
         (1, 1, 2)
     );
+}
+
+#[test]
+fn a_restored_automatic_confirmation_rechecks_the_same_files_as_a_person() {
+    let files = Files::default();
+    let (j, mut d) = start(&files, &limited_tasks());
+    files.write("src/a.rs", "ok");
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    g.last = g.active.take();
+    g.phase = Phase::Verify;
+    g.verification = Some(super::completion::verified(g));
+    j.save(&mut book).unwrap();
+    files.write("outside.txt", "later");
+    let host = files.host(&j);
+    let p = json!({"action":"confirm","id":"one","revision":item(&j).revision});
+    assert!(host.control(&mut d, &p, 5).is_err());
+    host.tick(&mut d, 6).unwrap();
+    let held = item(&j);
+    assert_eq!((held.phase, held.index), (Phase::Verify, 0));
+    assert_eq!(
+        held.verification.unwrap().criteria[0].status,
+        CriterionStatus::Failed
+    );
+    assert_eq!(d.sends.len(), 2);
 }
