@@ -227,3 +227,61 @@ fn a_reopened_parent_holds_an_in_flight_result_and_a_linked_pull() {
         );
     }
 }
+
+#[test]
+fn confirming_processes_checks_machine_criteria_without_resending_the_step() {
+    for (action, report_text, status) in [
+        ("confirmProcesses", "ready", CriterionStatus::Passed),
+        ("confirmProcesses", "missing", CriterionStatus::Failed),
+        ("check", "ready", CriterionStatus::Passed),
+        ("check", "missing", CriterionStatus::Failed),
+    ] {
+        let (j, mut d) = (Journal::default(), Driver::default());
+        ready(&j, &mut d);
+        let mut book = j.load().unwrap();
+        book.goals[0].tasks.truncate(1);
+        book.goals[0].tasks[0].acceptance_criteria = vec!["file:result.txt".into()];
+        j.save(&mut book).unwrap();
+        service(&j).tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", "done", report_text);
+        service(&j).tick(&mut d, 13).unwrap();
+        let before = item(&j);
+        assert!(before.process_unconfirmed && before.verification.is_none());
+        assert!(command(&j, &mut d, "confirm").is_err());
+        if action == "check" {
+            d.observed = Some(Activity {
+                available: true,
+                calls: 1,
+                terminal: true,
+                account_match: AccountMatch::Match,
+                room_match: Some(true),
+                marker_observed_at: Some(40),
+                observed_at: 40,
+                ..Activity::default()
+            });
+        }
+        command(&j, &mut d, action).unwrap();
+        let checked = item(&j);
+        assert_eq!(checked.phase, Phase::Verify);
+        assert!(!checked.process_unconfirmed);
+        let record = checked.verification.as_ref().unwrap();
+        assert!(record.matches_step(&before));
+        assert_eq!(record.status, status);
+        assert_eq!(record.criteria[0].source, CriterionSource::WorkspaceFile);
+        if action == "confirmProcesses" {
+            command(&j, &mut d, "check").unwrap();
+            assert_eq!(item(&j).verification, checked.verification);
+        }
+        assert_eq!(
+            command(&j, &mut d, "confirm").is_ok(),
+            status == CriterionStatus::Passed
+        );
+        service(&j).tick(&mut d, 41).unwrap();
+        assert_eq!(
+            item(&j).phase == Phase::Done,
+            status == CriterionStatus::Passed
+        );
+        assert_eq!(d.sends.len(), 2);
+    }
+}

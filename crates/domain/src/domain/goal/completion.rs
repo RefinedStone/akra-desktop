@@ -92,7 +92,7 @@ impl Goal {
 }
 
 impl Task {
-    fn only_user_review(&self) -> bool {
+    pub fn only_user_review(&self) -> bool {
         self.acceptance_criteria
             .iter()
             .all(|text| CriterionSource::for_criterion(text) == CriterionSource::UserReview)
