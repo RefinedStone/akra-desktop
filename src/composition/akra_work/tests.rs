@@ -607,6 +607,7 @@ impl World {
                     url: format!("https://github.com/sample/booking/pull/{number}"),
                     base_branch: "develop".into(),
                     head_repository_id: Some("repo-sample-1".into()),
+                    head_branch: "work/42".into(),
                     head_sha: sha.clone(),
                     opened_at: DateTime::from_timestamp_millis(self.clock.load(Ordering::SeqCst))
                         .unwrap(),

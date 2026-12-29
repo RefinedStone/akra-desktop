@@ -884,7 +884,7 @@
                   {
                     "requestId": "m-1",
                     "kind": "first",
-                    "text": "체험을 마친 사람이 후기를 쓰는 화면을 만들어 PR 로 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요.",
+                    "text": "체험을 마친 사람이 후기를 쓰는 화면을 만들어 PR 로 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요. 작업 브랜치의 이름은 `akra/d72e654c3645` 로 해 주세요.",
                     "sent": {
                       "messageId": "msg-1",
                       "at": 1798506600000,
@@ -922,7 +922,7 @@
                   "number": 42,
                   "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                 },
-                "linkedBy": "reply"
+                "linkedBy": "branch"
               },
               "findings": []
             },

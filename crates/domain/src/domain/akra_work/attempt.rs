@@ -162,6 +162,8 @@ pub enum LinkedBy {
     /// 던진 메시지에 dot 이 단 답장에 그 PR 이 있다.
     Reply,
     Person,
+    /// PR 의 head 브랜치가 던질 때 부탁한 이름 (`work_branch`) 과 같다.
+    Branch,
     /// Akra 의 배달 코드가 이 시도의 커밋으로 직접 연 PR 이다. Codex 처럼 저장소 kernel 이 실행한 시도에만 쓴다.
     Delivery,
 }

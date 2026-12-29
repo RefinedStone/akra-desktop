@@ -106,6 +106,13 @@ fn unknowns_and_unsafe_states_never_produce_merge_permission() {
             R::InvalidLinkProvenance,
         ),
         (
+            |f| {
+                f.attempt.linked.as_mut().unwrap().linked_by = LinkedBy::Branch;
+                f.attempt.engine = Engine::Codex;
+            },
+            R::InvalidLinkProvenance,
+        ),
+        (
             |f| f.pull.pull.head_sha = "new-head".into(),
             R::LinkedHeadChanged,
         ),

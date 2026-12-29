@@ -23,6 +23,56 @@ fn direct_reply_and_explicit_person_link_only_the_exact_pull() {
 }
 
 #[test]
+fn only_the_exact_branch_that_the_throw_asked_for_is_evidence() {
+    use PullLinkRejection as R;
+    let asked = work_branch("attempt-a");
+    assert_ne!(asked, work_branch("attempt-b"));
+    let mut f = Fixture::new();
+    let proof = f.branch(&asked);
+    assert_eq!(
+        decide(&f, Some(&proof)),
+        PullLinkDecision::Linked(LinkedPull {
+            pull: f.pull.pull.clone(),
+            linked_by: LinkedBy::Branch
+        })
+    );
+    for other in [
+        work_branch("attempt-b"),
+        asked.to_uppercase(),
+        format!("{asked}-2"),
+        format!("refs/heads/{asked}"),
+        String::new(),
+    ] {
+        let proof = f.branch(&other);
+        assert_eq!(
+            decide(&f, Some(&proof)),
+            PullLinkDecision::Rejected(R::BranchNotAsked),
+            "{other}"
+        );
+    }
+    f.pull.head_repository_id = Some("fork-node".into());
+    assert_eq!(
+        decide(&f, Some(&proof)),
+        PullLinkDecision::Rejected(R::Context(PullContextRejection::ForkNotSupported))
+    );
+    // A throw from before the rule did not name a branch.
+    let mut old = Fixture::new();
+    let proof = old.branch(&asked);
+    old.attempt.throw.as_mut().unwrap().messages[0].text = "build".into();
+    assert_eq!(
+        decide(&old, Some(&proof)),
+        PullLinkDecision::Rejected(R::BranchNotAsked)
+    );
+    // Codex attempts have no throw.
+    old.attempt.engine = Engine::Codex;
+    old.attempt.throw = None;
+    assert_eq!(
+        decide(&old, Some(&proof)),
+        PullLinkDecision::Rejected(R::BranchNotAsked)
+    );
+}
+
+#[test]
 fn singleton_candidate_stays_unlinked_and_asks_only_once() {
     let mut f = Fixture::new();
     f.attempt.candidates.push(Candidate {
