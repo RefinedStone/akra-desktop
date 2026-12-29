@@ -465,6 +465,14 @@ row requires the exact locally admitted correlation.
 | task/direction/queue authority, leases, session records, delivery claims | SQLite-backed stores |
 | eligibility, capacity, retry, validation, stale-event decisions | domain |
 | delivered frame, transcript viewport trust, frame receipt, terminal recovery | terminal transaction/adapter |
+| proposed (plan 65): works, decisions, attempts, receipts and lines that cross repositories | Gateway user ledger |
+
+The last row is a contract, not shipped behavior. The Gateway decides **what is wanted** across
+repositories; each repository kernel decides **how it runs and what was verified**, and reports results
+as events. The rules of that loop belong to domain and application services, so a Gateway handler only
+receives a request and calls the inbound port. The types are `domain::akra_work`, the ports are `AkraWorkHostPort`, `AkraWorkStorePort` and
+`EngineSettingsPort`, and `tests/fixtures/akra_work_contract_v1.json` holds the sample messages that
+the Rust and Desktop tests share. See [plan 65 §4.1](../plan/65-borrowed-context.md#41-누가-무엇을-가지는가).
 
 State that affects an invariant or must survive restart cannot live only in TUI state. Rendering or
 focus state should not be promoted to domain authority. Adapter-local presentation state must not
