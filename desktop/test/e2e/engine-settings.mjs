@@ -13,13 +13,13 @@ const executablePath = createRequire(import.meta.url)("electron");
 const userData = mkdtempSync(join(tmpdir(), "akra-engine-settings-"));
 let settings = { on: ["codex"], dotId: null, plan: null };
 let supported = true, modelsAvailable = true, catalogFailed = false, rejectWrite = false;
-let updates = 0, readDelay = 0;
+let updates = 0, readDelay = 0, serverCatalogFailed = false;
 const models = ["fixture-alpha", "fixture-beta"].map((model, index) => ({ model, displayName: model,
   supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }, { reasoningEffort: "high", description: "High" }],
   defaultReasoningEffort: "medium", isDefault: index === 0 }));
 const dots = ["a", "b"].map(id => ({ id: `fixture-dot-${id}`, displayName: `Fixture Dot ${id.toUpperCase()}`, messagingRoomId: `fixture-room-${id}`, paused: false }));
 const read = () => {
-  if (!modelsAvailable) settings = { ...settings, plan: null };
+  if (!modelsAvailable && !serverCatalogFailed) settings = { ...settings, plan: null };
   return { settings, ready: ["dot", "codex"] };
 };
 const endpoint = uniqueTestEndpoint();
@@ -98,7 +98,41 @@ try {
       check("slow catalog fallback still permits revoking Dot without losing the plan");
     }
 
-    modelsAvailable = false;
+    // Gateway validation fails transiently, while Desktop's separate model/list
+    // succeeds without the saved model. Do not claim a persisted reset.
+    serverCatalogFailed = true; modelsAvailable = false;
+    const beforeMissing = updates;
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-plan-unavailable").waitFor();
+    assert.equal(await page.getByTestId("engine-plan-auto").getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByTestId("engine-plan-manual").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByTestId("engine-model").inputValue(), "fixture-beta");
+    assert.equal(await page.getByTestId("engine-effort").inputValue(), "high");
+    assert.equal(settings.plan.model, "fixture-beta");
+    assert.equal(updates, beforeMissing);
+    modelsAvailable = true;
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-model").locator('option[value="fixture-beta"]:not([disabled])').waitFor({ state: "attached" });
+    await page.getByTestId("engine-plan-unavailable").waitFor({ state: "detached" });
+    assert.equal(await page.getByTestId("engine-model").inputValue(), "fixture-beta");
+    check(language + ": missing renderer model preserves the saved manual selection without writing");
+
+    const efforts = models[1].supportedReasoningEfforts;
+    models[1].supportedReasoningEfforts = efforts.filter(effort => effort.reasoningEffort !== "high");
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-plan-unavailable").waitFor();
+    assert.equal(await page.getByTestId("engine-effort").inputValue(), "high");
+    assert.equal(settings.plan.effort, "high");
+    assert.equal(updates, beforeMissing);
+    await page.getByTestId("engine-plan-auto").click();
+    await wait(() => settings.plan === null);
+    assert.equal(await page.getByTestId("engine-plan-auto").getAttribute("aria-pressed"), "true");
+    models[1].supportedReasoningEfforts = efforts;
+    check(language + ": missing effort remains visible until explicit Automatic is saved");
+
+    await page.getByTestId("engine-plan-manual").click();
+    await wait(() => settings.plan !== null);
+    serverCatalogFailed = false; modelsAvailable = false;
     await page.getByTestId("engine-refresh").click();
     await page.getByTestId("engine-model").waitFor({ state: "detached" });
     assert.equal(await page.getByTestId("engine-plan-auto").getAttribute("aria-pressed"), "true");

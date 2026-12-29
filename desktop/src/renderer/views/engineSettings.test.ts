@@ -100,6 +100,21 @@ describe("engine settings", () => {
     expect(source.snapshot().dotsUnavailable).toBe(true);
     await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("failed"));
   });
+  it("preserves the server manual choice when the independent model list omits it", async () => {
+    const saved = { ...defaults(), settings: { ...defaults().settings,
+      plan: { model: "saved-but-missing", effort: "high" } } };
+    const request = vi.fn(async (method: string) => method === "model/list"
+      ? { data: [], nextCursor: null } : method === "akra/dots/list" ? list(method) : saved);
+    const source = new EngineSettingsController(request);
+    source.connectionChanged(true); await source.refresh();
+    await vi.waitFor(() => expect(source.models.catalogSnapshot().phase).toBe("ready"));
+    expect(source.snapshot().value).toEqual(saved);
+    expect(request.mock.calls.some(([method]) => method === AKRA_WORK_METHODS.updateEngines)).toBe(false);
+    await source.update({ on: [] });
+    expect(request).toHaveBeenLastCalledWith(AKRA_WORK_METHODS.updateEngines, {
+      ...saved.settings, on: [], expected: saved.settings,
+    });
+  });
   it("reads all model pages without accepting partial catalogue results", async () => {
     const source = new EngineSettingsController(async (method, params) => method === "model/list"
       ? { data: [model], nextCursor: "repeat" } : list(method));

@@ -24,8 +24,8 @@ export function useEngineSettingsRows(source?: EngineSettingsController): Settin
   const models = catalog.models.filter(model => model.efforts.length > 0);
   const chosen = models.find(model => model.model === settings?.plan?.model);
   const availablePlan = !!chosen?.efforts.some(effort => effort.value === settings?.plan?.effort);
-  const plan = catalog.phase === "ready" && !availablePlan ? null : settings?.plan;
-  const modelReset = settings?.plan && catalog.phase === "ready" && !availablePlan;
+  const plan = settings?.plan;
+  const savedPlanUnavailable = settings?.plan && catalog.phase === "ready" && !availablePlan;
   const auto = () => void source?.update({ plan: null });
   const status = state.phase === "unavailable" ? t("engineSettings.unavailable")
     : state.phase === "offline" ? t("engineSettings.offline")
@@ -59,12 +59,12 @@ export function useEngineSettingsRows(source?: EngineSettingsController): Settin
       {plan && <>
         <select aria-label={t("engineSettings.model")} data-testid="engine-model" value={plan.model} disabled={!ready || catalog.phase !== "ready"}
           onChange={event => { const model = models.find(each => each.model === event.target.value)!; void source?.update({ plan: { model: model.model, effort: model.defaultEffort ?? model.efforts[0]!.value } }); }}>
-          {!chosen && <option value={plan.model}>{plan.model}</option>}
+          {!chosen && <option value={plan.model} disabled>{plan.model}</option>}
           {models.map(model => <option key={model.model} value={model.model}>{model.name}</option>)}
         </select>
         <select aria-label={t("engineSettings.effort")} data-testid="engine-effort" value={plan.effort} disabled={!ready || catalog.phase !== "ready"}
           onChange={event => void source?.update({ plan: { ...plan, effort: event.target.value } })}>
-          {!chosen && <option value={plan.effort}>{plan.effort}</option>}
+          {!availablePlan && <option value={plan.effort} disabled>{plan.effort}</option>}
           {chosen?.efforts.map(effort => <option key={effort.value} value={effort.value}>{effort.value}</option>)}
         </select>
       </>}
@@ -73,7 +73,7 @@ export function useEngineSettingsRows(source?: EngineSettingsController): Settin
         <button type="button" className={plan ? "selected" : undefined} aria-pressed={!!plan} disabled={!ready || catalog.phase !== "ready" || !models.length} data-testid="engine-plan-manual"
           onClick={() => { if (plan) return; const model = models.find(each => each.isDefault) ?? models[0]!; void source?.update({ plan: { model: model.model, effort: model.defaultEffort ?? model.efforts[0]!.value } }); }}>{t("engineSettings.manual")}</button>
       </div>
-      {modelReset && <span role="status">{t("engineSettings.modelReset")}</span>}
+      {savedPlanUnavailable && <span role="status" data-testid="engine-plan-unavailable">{t("engineSettings.savedPlanUnavailable")}</span>}
       {(catalog.phase === "failed" || catalog.phase === "ready" && !models.length) && <span role="status">{t("engineSettings.modelsUnavailable")}</span>}
     </div> });
   return rows;

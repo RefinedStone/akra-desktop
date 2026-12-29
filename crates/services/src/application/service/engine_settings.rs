@@ -14,7 +14,8 @@ pub struct EngineSettingsService {
     store: Arc<dyn EngineSettingsPort>,
     models: Arc<dyn EngineModelCatalogPort>,
     dots: Option<Arc<dyn DotsPort>>,
-    serial: Mutex<()>,
+    // Changes on every completed write, including an explicit no-op revocation.
+    serial: Mutex<u64>,
 }
 
 impl EngineSettingsService {
@@ -27,7 +28,7 @@ impl EngineSettingsService {
             store,
             models,
             dots,
-            serial: Mutex::new(()),
+            serial: Mutex::new(0),
         }
     }
 
@@ -41,30 +42,35 @@ impl EngineSettingsService {
         }
     }
 
-    fn current(&self) -> anyhow::Result<EngineSettings> {
-        let _guard = self
+    fn current(&self) -> anyhow::Result<(EngineSettings, u64)> {
+        let generation = self
             .serial
             .lock()
             .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
-        Ok(self.store.load())
+        Ok((self.store.load(), *generation))
     }
 }
 
 impl EngineSettingsHostPort for EngineSettingsService {
     fn read(&self) -> anyhow::Result<EnginesResponse> {
-        let mut settings = self.current()?;
+        let (mut settings, generation) = self.current()?;
         if let Some(choice) = settings.plan.as_ref()
             && matches!(self.models.supports(choice), Ok(false))
         {
             // A confirmed missing choice reverts to Auto. A temporary catalog
             // failure retains the saved choice so revocation never needs a model read.
-            let _guard = self
+            let mut guard = self
                 .serial
                 .lock()
                 .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
-            anyhow::ensure!(self.store.load() == settings, StaleEngineSettings);
+            anyhow::ensure!(
+                *guard == generation && self.store.load() == settings,
+                StaleEngineSettings
+            );
             settings.plan = None;
+            let next = guard.checked_add(1).ok_or(StaleEngineSettings)?;
             self.store.save(&settings)?;
+            *guard = next;
         }
         Ok(Self::response(settings))
     }
@@ -72,7 +78,7 @@ impl EngineSettingsHostPort for EngineSettingsService {
     fn update(&self, request: UpdateEnginesRequest) -> anyhow::Result<EnginesResponse> {
         let settings = request.settings();
         anyhow::ensure!(settings.valid(), "invalid or unavailable engine settings");
-        let before = self.current()?;
+        let (before, generation) = self.current()?;
         if let Some(expected) = request.expected {
             anyhow::ensure!(expected == before, StaleEngineSettings);
         }
@@ -111,13 +117,20 @@ impl EngineSettingsHostPort for EngineSettingsService {
             );
         }
         // A different request may revoke the grant while the provider is being
-        // read. Recheck the exact snapshot under the write lock before committing.
-        let _guard = self
+        // read. A no-op OFF or OFF -> ON -> OFF is still a revocation barrier.
+        // The generation protects admitted requests; the optional wire expected
+        // remains value-based for A1 compatibility, not a durable client revision.
+        let mut guard = self
             .serial
             .lock()
             .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
-        anyhow::ensure!(self.store.load() == before, StaleEngineSettings);
+        anyhow::ensure!(
+            *guard == generation && self.store.load() == before,
+            StaleEngineSettings
+        );
+        let next = guard.checked_add(1).ok_or(StaleEngineSettings)?;
         self.store.save(&settings)?;
+        *guard = next;
         Ok(Self::response(settings))
     }
 
@@ -416,5 +429,95 @@ mod tests {
                 .is::<StaleEngineSettings>()
         );
         assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+    }
+    fn slow_grant_cannot_cross_revocation(aba: bool, with_expected: bool) {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        struct SlowCatalog {
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl EngineModelCatalogPort for SlowCatalog {
+            fn supports(&self, _: &ModelChoice) -> anyhow::Result<bool> {
+                self.entered.send(())?;
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))?;
+                Ok(true)
+            }
+        }
+        let store = Arc::new(Memory::default());
+        let before = EngineSettings {
+            dot_id: Some("chosen".into()),
+            ..EngineSettings::default()
+        };
+        store.save(&before).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let service = Arc::new(EngineSettingsService::new(
+            store.clone(),
+            Arc::new(SlowCatalog {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+            Some(Arc::new(Dots)),
+        ));
+        let worker = service.clone();
+        let expected = with_expected.then(|| before.clone());
+        let thread = std::thread::spawn(move || {
+            worker.update(request(
+                EngineSettings {
+                    on: vec![Engine::Dot, Engine::Codex],
+                    dot_id: Some("chosen".into()),
+                    plan: Some(ModelChoice {
+                        model: "advertised".into(),
+                        effort: "advertised-effort".into(),
+                    }),
+                },
+                expected,
+            ))
+        });
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if aba {
+            service
+                .update(request(
+                    EngineSettings {
+                        on: vec![Engine::Dot, Engine::Codex],
+                        ..before.clone()
+                    },
+                    Some(before.clone()),
+                ))
+                .unwrap();
+            assert!(service.allows_send(Engine::Dot, Some("chosen")));
+        }
+        // Successful explicit OFF must win even when the final value equals the
+        // original snapshot. No catalog read is needed for either revocation.
+        service.update(request(before.clone(), None)).unwrap();
+        release_tx.send(()).unwrap();
+        assert!(
+            thread
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .is::<StaleEngineSettings>()
+        );
+        assert_eq!(store.load(), before);
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+    }
+
+    #[test]
+    fn a_noop_off_write_invalidates_an_inflight_grant() {
+        for with_expected in [false, true] {
+            slow_grant_cannot_cross_revocation(false, with_expected);
+        }
+    }
+
+    #[test]
+    fn an_off_on_off_aba_invalidates_an_inflight_grant() {
+        for with_expected in [false, true] {
+            slow_grant_cannot_cross_revocation(true, with_expected);
+        }
     }
 }
