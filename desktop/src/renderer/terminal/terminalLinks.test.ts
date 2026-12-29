@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../session/uiStore", () => ({ MOD_KEY: "Ctrl+" }));
-import { filesAt, urlsAt } from "./terminalLinks";
+import { fileLinks, filesAt, urlsAt } from "./terminalLinks";
 
 /** 줄마다 글이다. `>` 로 시작하면 앞줄에서 넘친 줄이다. 한글은 두 칸이다. `∅` 는 글이 없는 칸이다. */
 const screen = (...rows: string[]) => ({
@@ -89,6 +89,33 @@ describe("a file in the terminal", () => {
   it("covers the line number, also over the edge of the screen", () => {
     expect(filesAt(screen("in a.ts(12,5)"), 1)[0]).toMatchObject({ text: "a.ts(12,5)", range: { start: { x: 4, y: 1 }, end: { x: 13, y: 1 } } });
     for (const row of [1, 2]) expect(filesAt(screen("x src/lo", ">ng.ts:12 y"), row)).toEqual([{ text: "src/long.ts:12", path: "src/long.ts", line: 12, range: { start: { x: 3, y: 1 }, end: { x: 8, y: 2 } } }]);
+  });
+
+  it("is a link only when it exists, and never on a line that was printed again meanwhile", async () => {
+    vi.useFakeTimers();
+    const terminal = { buffer: { active: screen("a.ts:12 none.ts") } };
+    const opened: unknown[] = [];
+    const links = fileLinks(terminal, { find: (names) => Promise.resolve(names.map((name) => name === "none.ts" ? null : `/work/${name}`)), open: (...file) => opened.push(file) },
+      { wanted: (event) => event.ctrlKey, show: () => undefined, leave: () => undefined });
+    const given: (string[] | undefined)[] = [];
+    const ask = () => links.provideLinks(1, (found) => {
+      given.push(found?.map(({ text }) => text));
+      for (const ctrlKey of [false, true]) found?.[0]?.activate({ ctrlKey } as MouseEvent, "");
+    });
+    ask();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(given).toEqual([["a.ts:12"]]);
+    expect(opened).toEqual([["/work/a.ts", 12]]);
+    ask();
+    terminal.buffer.active = screen("b.ts:20 none.ts");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(given).toEqual([["a.ts:12"], undefined]);
+    // 마우스가 다른 줄로 간 뒤의 답은 버린다.
+    ask();
+    ask();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(given).toEqual([["a.ts:12"], undefined, ["b.ts:20"]]);
+    vi.useRealTimers();
   });
 
   it("does not take long on a long word", () => {

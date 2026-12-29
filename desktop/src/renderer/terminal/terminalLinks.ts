@@ -1,5 +1,5 @@
 // 터미널에 찍힌 웹 주소와 파일이다. 보통 글의 주소와 프로그램이 링크로 보낸 주소(OSC 8)를 같은 방법으로 연다.
-import type { IBuffer, ILink, ILinkHandler, Terminal } from "@xterm/xterm";
+import type { IBuffer, ILink, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
 
 import { t } from "../../shared/i18n";
 import { MOD_KEY } from "../session/uiStore";
@@ -140,17 +140,30 @@ export function openLinks(terminal: Terminal, container: HTMLElement, files: Ter
       leave: (event, url) => handler.leave?.(event, url, link.range),
     }))),
   });
+  terminal.registerLinkProvider(fileLinks(terminal, files, { wanted, show, leave }));
+}
+
+interface FileLinkActions {
+  wanted(event: MouseEvent): boolean;
+  show(target: string): void;
+  leave(): void;
+}
+
+/** 있는 파일만 링크로 준다. 마우스가 머문 줄의 이름을 찾는다. */
+export function fileLinks(terminal: { buffer: { active: Buffer } }, files: TerminalFiles, { wanted, show, leave }: FileLinkActions): ILinkProvider {
   let asked = 0;
-  terminal.registerLinkProvider({
+  return {
     provideLinks: (row, found) => {
       const turn = ++asked;
       const written = filesAt(terminal.buffer.active, row);
       if (written.length === 0) return found(undefined);
       setTimeout(() => {
         if (turn !== asked) return;
-        files.find(written.map(({ path }) => path)).catch(() => []).then((paths) => {
+        void files.find(written.map(({ path }) => path)).catch(() => []).then((paths) => {
           // 마우스가 다른 줄로 갔다. 늦은 답은 그 줄의 링크를 지운다.
           if (turn !== asked) return;
+          // 찾는 동안 이 줄이 다시 찍혔다. 옛 링크는 새 글 위에서 다른 파일을 연다.
+          if (JSON.stringify(filesAt(terminal.buffer.active, row)) !== JSON.stringify(written)) return found(undefined);
           found(written.flatMap(({ text, range, line }, index) => {
             const path = paths[index];
             // 같은 이름의 다른 파일일 수 있어서 찾은 파일의 경로를 먼저 보인다.
@@ -159,5 +172,5 @@ export function openLinks(terminal: Terminal, container: HTMLElement, files: Ter
         });
       }, REST_MS);
     },
-  });
+  };
 }
