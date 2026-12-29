@@ -299,6 +299,15 @@ function settingsRows(settings: AppSettings, theme: ThemeChoice, readAuxiliaryUs
         onChange={conversationDetail => updateSettings({ conversationDetail })} testId="settings-conversation-detail" />,
     },
     {
+      id: "send-key",
+      group: "chat",
+      label: t("views.sendKey"),
+      hint: t(settings.sendKey === "enter" ? "views.sendKeyEnter" : "views.sendKeyMod", { key: MOD_KEY }),
+      control: <Segmented value={settings.sendKey}
+        options={[["enter", "Enter"], ["mod-enter", `${MOD_KEY}Enter`]]}
+        onChange={sendKey => updateSettings({ sendKey })} testId="settings-send-key" />,
+    },
+    {
       id: "editor",
       group: "chat",
       label: t("views.editor"),

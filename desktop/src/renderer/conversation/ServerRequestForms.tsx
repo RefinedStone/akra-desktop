@@ -9,6 +9,7 @@ import type { ToolRequestUserInputQuestion } from "../../shared/protocol/generat
 import { T } from "../design/T";
 import { type ElicitationField, type ElicitationRequest, elicitationResponse, keptAnswers, userInputResponse } from "./approvals";
 import { initialElicitationValue, validateElicitation } from "../../shared/elicitation";
+import { useSettings } from "../session/settingsStore";
 import { isSendKey } from "./composerKeys";
 import { Markdown } from "./Markdown";
 
@@ -81,7 +82,7 @@ function QuestionInput({ question, value, onChange }: {
       {(options.length === 0 || other) && (question.isSecret
         ? <input type="password" {...text} onChange={(event) => onChange(event.target.value)} />
         : <textarea rows={1} {...text} onChange={(event) => onChange(event.target.value)} onKeyDown={(event) => {
-          if (!isSendKey(event)) return;
+          if (!isSendKey(event, useSettings.getState().sendKey)) return;
           event.preventDefault();
           event.currentTarget.form?.requestSubmit();
         }} />)}

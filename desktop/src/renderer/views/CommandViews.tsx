@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER, PALETTE_SEARCHED, shellGivesUp } from "../../shared/commands";
 import { t } from "../../shared/i18n";
+import type { SendKey } from "../../shared/settings";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
 import { matchRanges } from "../conversation/find";
@@ -17,6 +18,7 @@ import { CLAUDE_HOST, groupThreadsByCwd, lastUsedAt } from "../session/desktopSe
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
+import { useSettings } from "../session/settingsStore";
 import { closePanel, EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, TERMINAL_FIND_KEYS, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { typedFilter } from "../design/typedFilter";
 import { StatusMark } from "../sidebar/Sidebar";
@@ -324,30 +326,31 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
 }
 
 /** 명령 표에 없는 입력 규칙이다. 단축키 창에만 보인다. */
-const INPUT_KEYS = [
+const inputKeys = (sendKey: SendKey): ReadonlyArray<readonly [string, string]> => [
   ["↑ · ↓", t("views.keyPreviousPrompt")],
   ["PgUp · PgDn", t("views.keyPage")],
   [QUESTION_KEYS.join(" · "), t("views.keyQuestions")],
-  ["⏎", t("views.keySend")],
-  ["⇧⏎", t("views.keyNewLine")],
-  [`${MOD_KEY}⏎`, t("views.keySendAfter")],
+  [sendKey === "enter" ? "⏎" : `${MOD_KEY}⏎`, t("views.keySend")],
+  [sendKey === "enter" ? "⇧⏎" : "⏎", t("views.keyNewLine")],
+  [sendKey === "enter" ? `${MOD_KEY}⏎` : `${MOD_KEY}⇧⏎`, t("views.keySendAfter")],
   ["Esc Esc", t("views.keyStop")],
   [EFFORT_KEYS, t("views.keyEffort")],
   ["F2", t("views.keyRename")],
   ["F3 · ⇧F3", t("views.keyFindNext")],
   [`${MOD_KEY}⏎`, t("views.keyAllow")],
   [`${MOD_KEY}⌫`, t("views.keyDeny")],
-] as const;
+];
 
-const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
+const shortcuts = (sendKey: SendKey): ReadonlyArray<readonly [string, string]> => [
   ...COMMANDS.filter((spec) => (spec.keys || spec.accelerator) && spec.keyLabel).map((spec) => [`${MOD_KEY}${spec.keyLabel}`, spec.title] as const),
-  ...INPUT_KEYS,
+  ...inputKeys(sendKey),
   [CHOOSE_KEYS, t("views.keyChoose")],
   [TERMINAL_FIND_KEYS, t("terminal.find")],
   [`${MOD_KEY}W`, t("views.keyClose")],
 ];
 
 export function ShortcutsDialog() {
+  const sendKey = useSettings((state) => state.sendKey);
   const close = () => useUiStore.setState({ overlay: null });
   return (
     <Overlay close={close}>
@@ -359,7 +362,7 @@ export function ShortcutsDialog() {
           </button>
         </header>
         <dl>
-          {SHORTCUTS.map(([keys, label]) => (
+          {shortcuts(sendKey).map(([keys, label]) => (
             <div key={label}>
               <dt>
                 <kbd>{keys}</kbd>

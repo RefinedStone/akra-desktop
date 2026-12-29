@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { contextMenuItems, type ContextTarget } from "../src/main/contextMenuItems";
 import { loadWindowState, parseWindowState, saveWindowState, visibleBounds } from "../src/main/windowState";
 import type { PendingApproval } from "../src/renderer/conversation/approvals";
-import { addPrompt, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
+import { addPrompt, isNewLineKey, isReserveKey, isSendKey, recallCursor } from "../src/renderer/conversation/composerKeys";
 import { findTurns, findWork, foundLine, matchOffsets, matchRanges } from "../src/renderer/conversation/find";
 import type { TurnView } from "../src/renderer/conversation/transcript";
 import { attentionEvents } from "../src/renderer/session/attention";
@@ -234,13 +234,20 @@ describe("find in conversation", () => {
 });
 
 describe("composer keys", () => {
-  const key = (fields: Record<string, unknown> = {}) => ({ key: "Enter", shiftKey: false, ctrlKey: false, metaKey: false, keyCode: 13, nativeEvent: { isComposing: false }, ...fields });
+  const key = (fields: Record<string, unknown> = {}) => ({ key: "Enter", altKey: false, shiftKey: false, ctrlKey: false, metaKey: false, keyCode: 13, nativeEvent: { isComposing: false }, ...fields });
 
   it("does not send on the Enter that ends an IME composition", () => {
-    expect(isSendKey(key())).toBe(true);
-    expect(isSendKey(key({ shiftKey: true }))).toBe(false);
-    expect(isSendKey(key({ nativeEvent: { isComposing: true } }))).toBe(false);
-    expect(isSendKey(key({ keyCode: 229 }))).toBe(false);
+    expect(isSendKey(key(), "enter")).toBe(true);
+    expect(isSendKey(key({ nativeEvent: { isComposing: true } }), "enter")).toBe(false);
+    expect(isSendKey(key({ keyCode: 229 }), "enter")).toBe(false);
+  });
+
+  it("gives each Enter one meaning for both send keys", () => {
+    const meaning = (sendKey: "enter" | "mod-enter", fields = {}) =>
+      [isSendKey(key(fields), sendKey) && "send", isReserveKey(key(fields), sendKey) && "reserve", isNewLineKey(key(fields), sendKey) && "line"].filter(Boolean).join();
+    const presses = [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }];
+    expect(presses.map((fields) => meaning("enter", fields))).toEqual(["send", "line", "reserve", "reserve", ""]);
+    expect(presses.map((fields) => meaning("mod-enter", fields))).toEqual(["line", "line", "send", "send", "reserve"]);
   });
 
   it("walks the sent prompts from the newest to the oldest and back to an empty input", () => {
