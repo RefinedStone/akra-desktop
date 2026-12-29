@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
-use crate::application::port::outbound::akra_work_store_port::{AkraWorkStorePort, WorkChange};
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, AkraWorkStorePort, WorkChange,
+};
 use crate::domain::akra_work::WorkStage;
 use crate::domain::akra_work::attempt::{AttemptState, Finding, PullRef, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
@@ -120,20 +122,55 @@ impl SpecialistService<'_> {
             cancellation,
             timeout,
         )?;
-        let receipt = answer::record(&mut work, &mut attempt, &input, models, &schema, &output)?;
-        // The specialist returned a valid artifact. This is not the verdict
-        // on the builder's attempt, which is owned by the host.
-        attempt.state = AttemptState::Passed;
-        // Save against the version returned by the claim. A concurrent edit
-        // rejects both the artifact and the receipt.
-        self.ledger.save(
-            &mut work,
-            WorkChange {
-                attempts: &[attempt],
-                receipt: Some(&receipt),
-                said: None,
-            },
-        )?;
-        Ok(receipt)
+        // Only retry the local transaction. Never issue a second turn or apply
+        // the same artifact twice to a partially mutated copy of the work.
+        let owner = |work: &crate::domain::akra_work::Work| {
+            work.chunks
+                .iter()
+                .find(|c| Some(&c.id) == attempt.chunk_id.as_ref())
+                .and_then(|c| c.attempt_id.clone())
+        };
+        let original_owner = owner(&work);
+        for retry in 0..8 {
+            if retry > 0 {
+                work = self
+                    .ledger
+                    .work(work_id)?
+                    .ok_or(AkraWorkStoreError::Stale)?;
+                // A pull review follows its chunk revision, not unrelated
+                // decisions. Other specialists follow the plan revision.
+                if matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
+                    || work.id != work_id
+                    || owner(&work) != original_owner
+                    || !self.ledger.attempts(Some(work_id))?.contains(&attempt)
+                    || self
+                        .ledger
+                        .receipts(work_id)?
+                        .iter()
+                        .any(|r| r.attempt_id == attempt_id)
+                    || prompt::prepare(&work, &attempt, &input, models).is_err()
+                {
+                    return Err(AkraWorkStoreError::Stale.into());
+                }
+            }
+            let mut completed = attempt.clone();
+            let receipt =
+                answer::record(&mut work, &mut completed, &input, models, &schema, &output)?;
+            // The host still owns the verdict on the builder.
+            completed.state = AttemptState::Passed;
+            match self.ledger.save(
+                &mut work,
+                WorkChange {
+                    attempts: &[completed],
+                    receipt: Some(&receipt),
+                    said: None,
+                },
+            ) {
+                Ok(()) => return Ok(receipt),
+                Err(AkraWorkStoreError::Stale) => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
     }
 }
