@@ -34,11 +34,14 @@ try {
   // 진짜 셸은 Windows 에서 사용자 화면에 창을 띄울 수 있다. main 의 터미널 요청을 가짜로 받는다.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("akra:terminal-open");
-    const start = new Promise((resolve) => { globalThis.startShell = resolve; });
-    ipcMain.handle("akra:terminal-open", async (_event, { cwd }) => { await start; return { ok: true, id: 1, cwd: cwd ?? "fixture", shell: "fixture" }; });
+    globalThis.shells = [];
+    ipcMain.handle("akra:terminal-open", (_event, { cwd }) => new Promise((resolve) => {
+      const id = globalThis.shells.length + 1;
+      globalThis.shells.push((answer) => resolve({ ok: true, id, cwd: cwd ?? "fixture", shell: "fixture", ...answer }));
+    }));
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
     globalThis.shellInput = "";
-    ipcMain.on("akra:terminal-write", (_event, _id, data) => { globalThis.shellInput += data; });
+    ipcMain.on("akra:terminal-write", (_event, id, data) => { globalThis.shellInput += id === 1 ? data : `<${id}${data}>`; });
   });
   page.setDefaultTimeout(20_000);
   const row = (name) => page.getByTestId("thread-entry").filter({ hasText: name });
@@ -222,7 +225,7 @@ try {
   await page.keyboard.press("ControlOrMeta+j");
   await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
   await page.keyboard.type("git st");
-  await app.evaluate(() => globalThis.startShell());
+  await app.evaluate(() => globalThis.shells[0]());
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal-view]"));
   for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.shellInput) !== "git st"; tries += 1) await page.waitForTimeout(50);
   // 연 글쇠로 닫는다. 셸에서 Ctrl+J 는 Enter 라서, 셸로 가면 쓰던 명령을 실행한다. 다른 Ctrl 조합은 셸의 것이다.
@@ -230,6 +233,26 @@ try {
   await page.keyboard.press("ControlOrMeta+j");
   await focused(composer, "hiding the terminal with the key that opened it");
   assert.equal(await app.evaluate(() => globalThis.shellInput), "git st\v");
+  // 폴더가 없어서 셸이 다른 폴더에서 열렸거나 셸이 시작하지 못했으면, 미리 친 글은 가지 않고 까닭을 말한다.
+  for (const [index, answer, words] of [[1, { cwd: "/somewhere/else" }, "폴더가 없어서 실행하지 않았습니다"], [2, { ok: false, message: "모의 실패" }, "모의 실패"]]) {
+    await page.keyboard.press("Control+Backquote");
+    await page.getByTestId("terminal-add").click();
+    await page.waitForFunction(() => {
+      const views = [...document.querySelectorAll("[data-testid=terminal-view]")];
+      return views.length === 2 && document.activeElement?.closest("[data-testid=terminal-view]") === views[1];
+    });
+    await page.keyboard.type("rm x\r");
+    await app.evaluate((_electron, [at, given]) => globalThis.shells[at](given), [index, answer]);
+    await page.waitForFunction((text) => {
+      const buffer = [...document.querySelectorAll("[data-testid=terminal-view]")].at(-1)?.akraTerminal?.buffer.active;
+      return buffer && Array.from({ length: buffer.length }, (_, line) => buffer.getLine(line)?.translateToString() ?? "").join("").includes(text);
+    }, words);
+    assert.equal(await app.evaluate(() => globalThis.shellInput), "git st\v", "the early text does not run in another folder");
+    await page.getByTestId("terminal-close").last().click();
+    await page.keyboard.press("Control+Backquote");
+    await page.getByTestId("terminal-dock").waitFor({ state: "hidden" });
+    await composer.focus();
+  }
   await page.keyboard.press("Control+Backquote");
   await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
   await page.keyboard.press("Control+Backquote");
