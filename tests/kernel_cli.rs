@@ -263,7 +263,8 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
         );
     }
     for args in [
-        &["extensions", "list", "--json"][..],
+        &["dots", "throws", "--json"][..],
+        &["extensions", "list", "--json"],
         &[
             "extensions",
             "call",
@@ -355,6 +356,20 @@ fn cli_gateway_activation_is_local_and_separates_reads_storage_and_execution() {
                 .as_str()
                 .is_some_and(|message| message.contains("no-such-launcher")),
             "{response}"
+        );
+    }
+    // The Windows pipe name belongs to the user, and this test must not throw through the Gateway of a developer.
+    #[cfg(unix)]
+    {
+        let thrown = json(
+            cli(&["dots", "throw", "fixture", "--id", "w-1"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(
+            [&thrown["id"], &thrown["delivery"]],
+            ["w-1", "not_sent"],
+            "{thrown}"
         );
     }
     let _ = std::fs::remove_dir_all(root);
