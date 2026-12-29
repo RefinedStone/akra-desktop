@@ -1494,7 +1494,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A document that a link in a document opened goes back to that document with "‹"; the first document goes back to the list. Each conversation keeps
   its open document, and each document opens at the paragraph that the person read last, in the memory of the window (`desktop/src/renderer/conversation/documentPlace.ts`).
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
-  or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
+  or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). A full path of a file or a folder that exists is a link too; a folder is shown in the file manager. Other code stays code.
   In an answer, a commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.
   A number of two to five digits written as `#4420` is a link to that issue or pull request, when `origin` is on GitHub. Akra does not check that the number exists.
   Another file link, or a link to a line, opens the file at its line in the editor of the setting "파일을 여는 편집기", or shows it in the

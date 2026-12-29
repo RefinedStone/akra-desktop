@@ -83,10 +83,13 @@ function decoded(text: string): string {
   try { return decodeURIComponent(text); } catch { return text; } // 이름에 `%` 가 있는 파일이다.
 }
 
-/** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`. 그런 파일이 있는지는 모른다. */
+/** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`, `C:/work/app`. 그런 것이 있는지는 모른다. */
 export function writtenFile(code: string): AnswerFile | null {
-  const [, path, line] = /^((?:[A-Za-z]:(?=[\\/]))?[^\s:*?"<>|]*\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
-  return !path || /^[\\/]{2}/.test(path) ? null : { path, line: line ? Number(line) : null };
+  if (/^[\\/]{2}/.test(code)) return null;
+  const [, path, line] = /^((?:[A-Za-z]:[\\/][^:*?"<>|\n]*|[^\s:*?"<>|]*)\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
+  if (path) return { path, line: line ? Number(line) : null };
+  // 절대 경로는 폴더일 수 있다.
+  return /^(?:[A-Za-z]:[\\/]|\/[^/]+\/)[^:*?"<>|\n]+$/.test(code) ? { path: code, line: null } : null;
 }
 
 /** 코드로 적은 글이 커밋의 해시인가이다. 그런 커밋이 있는지는 모른다. */

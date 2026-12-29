@@ -45,6 +45,8 @@ it("finds a file by the end of its path only when the repository has one such fi
     expect(await find(join(root, "app"), "src/index.ts", "main.ts", "src\\main.ts", "./main.ts")).toEqual(["app/src/index.ts", "app/src/main.ts", "app/src/main.ts", "app/src/main.ts"].map((path) => join(root, path)));
     expect(await find(root, "index.ts", "web/src/index.ts", "gone.ts", "built.ts", "ain.ts", "app/src", "../main.ts", "/main.ts", "//server/a.ts", "")).toEqual([null, join(root, "web/src/index.ts"), null, null, null, null, null, null, null, null]);
     expect(await find(join(root, "removed"), "main.ts", join(root, "app/src/main.ts"))).toEqual([null, join(root, "app/src/main.ts")]);
+    // 절대 경로는 폴더여도 된다. `src` 같은 말은 폴더의 이름이 아닐 때가 많다.
+    expect(await find(join(root, "app"), join(root, "web"), `${root}/web/src/`, join(root, "gone"), "src")).toEqual([join(root, "web"), join(root, "web/src"), null, null]);
     // 옮긴 파일의 앞 자리는 스테이지할 때까지 목록에 남는다.
     await rename(join(root, "app/src/main.ts"), join(root, "web/main.ts"));
     expect(await find(root, "main.ts")).toEqual([join(root, "web/main.ts")]);
