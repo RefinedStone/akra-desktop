@@ -1789,8 +1789,8 @@ fn a_question_that_is_not_decided_goes_back_to_the_plan() {
         (plan.role, plan.state, plan.revision),
         (Role::Plan, AttemptState::Sending, work.revision)
     );
-    // 앞에서 돌려보낸 횟수를 잇지 않는 새 차례이다.
-    assert_eq!(plan.id, format!("{builder}/asks/dot-1/plan"));
+    // 앞에서 돌려보낸 횟수를 잇지 않는 새 차례이다. 조각의 id 는 `{일}/plan/` 으로 시작한다.
+    assert_eq!(plan.id, format!("asked/{builder}/asks/dot-1"));
     // 읽기 하나와 기획 하나이다.
     assert_eq!(work.budget.sends_left, left - 2);
     let said = world.said();
@@ -1865,12 +1865,10 @@ fn the_end_of_a_long_report_is_read() {
     world.sees_words("c-1", 1);
     world.run();
     let said = world.reads()[0]["said"].clone();
-    let [only] = said.as_array().unwrap().as_slice() else {
-        panic!("{said}");
-    };
-    let only = only.as_str().unwrap();
-    assert_eq!(only.chars().count(), 6_000);
-    assert!(only.ends_with("후기는 누가 쓰나요?"));
+    assert_eq!(said[0], "앞의 말");
+    let report = said[1].as_str().unwrap();
+    assert_eq!(report.chars().count(), 2_000);
+    assert!(report.ends_with("후기는 누가 쓰나요?"));
 
     let world = World::one();
     world.run();
@@ -1898,6 +1896,79 @@ fn new_words_between_the_steps_do_not_orphan_the_read() {
     assert_eq!((world.reads().len(), world.said().len()), (1, 2));
     // 읽기 하나와 답 하나이다.
     assert_eq!(world.work().budget.sends_left, left - 2);
+}
+
+/// 읽은 뒤, 답하기 전에 온 물음은 답에 가려지지 않는다.
+#[test]
+fn a_question_that_comes_before_the_answer_is_read_next() {
+    let world = World::one();
+    world.run();
+    world.dot_says("dot-1", "후기는 누가 쓰나요?", None);
+    world.sees_words("c-1", 1);
+    world.will_understand(understood("ready", &["d-who"]));
+    world.step();
+    world.step();
+    assert_eq!((world.reads().len(), world.said().len()), (1, 1));
+    world.dot_says("dot-2", "사진은 몇 장까지 받을까요?", None);
+    assert!(matches!(world.run(), Step::Again { .. }));
+    assert_eq!((world.reads().len(), world.said().len()), (1, 2));
+    world.clock.fetch_add(10 * MINUTE, SeqCst);
+    world.will_understand(understood("asked", &[]));
+    world.run();
+    assert_eq!(
+        world.reads()[1]["said"],
+        json!(["사진은 몇 장까지 받을까요?"])
+    );
+    assert_eq!(world.work().stage, WorkStage::Deciding);
+}
+
+/// 재촉한 뒤 dot 이 말이 없어도 그 앞의 물음을 읽는다.
+#[test]
+fn a_question_that_waited_for_its_turn_is_read_after_the_nudge() {
+    let world = World::one();
+    world.run();
+    world.dot_says("dot-1", "맡기겠습니다", None);
+    world.sees_words("c-1", 1);
+    world.run();
+    world.dot_says("dot-2", "후기는 누가 쓰나요?", None);
+    assert!(matches!(world.run(), Step::Again { .. }));
+    world.clock.fetch_add(10 * MINUTE, SeqCst);
+    let nudge = FollowUp::Nudge {
+        key: "observe-evidence",
+        ask: "PR 이 보이지 않습니다.",
+    };
+    let builder = world.builder("c-1").id;
+    let nudged = world.throws().follow_up("w-1", &builder, nudge).unwrap();
+    assert_eq!(nudged.state, AttemptState::Quiet);
+    world.will_understand(understood("ready", &["d-who"]));
+    world.run();
+    assert_eq!((world.reads().len(), world.said().len()), (2, 3));
+}
+
+/// 다른 일에 방금 말했으면 조각을 빼기 전에 기다린다. 빼고 나면 그만하라고 다시 말할 때가 없다.
+#[test]
+fn a_chunk_is_dropped_only_when_the_dot_can_be_told_to_stop() {
+    let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &[])]);
+    world.run();
+    world.dot_says("dot-1", "사진은 몇 장까지 받을까요?", Some("msg-1"));
+    world.sees_words("c-1", 1);
+    world.will_understand(understood("asked", &[]));
+    world.step();
+    world.step();
+    assert_eq!(world.reads().len(), 1);
+    world.clock.fetch_add(MINUTE + MINUTE / 2, SeqCst);
+    let other = FollowUp::Nudge {
+        key: "other",
+        ask: "어디까지 했나요?",
+    };
+    let builder = world.builder("c-2").id;
+    world.throws().follow_up("w-1", &builder, other).unwrap();
+    world.clock.fetch_sub(MINUTE / 2, SeqCst);
+    assert!(matches!(world.step(), Step::Again { .. }));
+    assert_eq!(world.work().stage, WorkStage::Doing);
+    world.run();
+    assert_eq!(world.work().stage, WorkStage::Deciding);
+    assert!(world.said().last().unwrap().contains("이제 그만"));
 }
 
 /// 답한 결정은 조각이 지킬 것이 된다. 뒤에 바뀌면 이 조각도 다시 나눈다.

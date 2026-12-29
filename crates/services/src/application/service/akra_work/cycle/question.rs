@@ -58,7 +58,10 @@ impl CycleService<'_> {
         {
             return Ok(Some(told));
         }
-        let words = match self.codex.dots.words(builder) {
+        // 답은 읽은 것까지만 답한다. 그 사이에 온 말은 다음에 읽는다.
+        let passed = reads.clone().rfind(|it| it.state == AttemptState::Passed);
+        let since = passed.and_then(|it| it.id.strip_prefix(&read_of));
+        let words = match self.codex.dots.words(builder, since) {
             Ok(Some(words)) => words,
             Ok(None) => return Ok(None),
             Err(error) => {
@@ -218,6 +221,10 @@ impl CycleService<'_> {
         if asks.count() > MAX_RETURNS {
             return Ok(Act::Ask(format!("맡은 봇이 묻습니다: {}", asked.line)));
         }
+        // 빼고 나면 이 조각은 다시 보지 않는다. 그만하라고 바로 말할 수 있을 때 뺀다.
+        if let Some(at) = self.codex.dots.ready_at()? {
+            return Ok(Act::Again(at));
+        }
         let (mut work, at) = (now.work.clone(), (self.now)());
         if !work.budget.reserve_send(at) {
             return Ok(Act::Moved);
@@ -235,8 +242,9 @@ impl CycleService<'_> {
         )?;
         let model = self.review.settings.load().plan;
         changes.push(Attempt {
-            // `plan::own` 이 아닌 id 는 새 차례이다: 앞에서 돌려보낸 횟수를 잇지 않는다.
-            id: format!("{}/plan", asked.attempt_id),
+            // `plan::own` 으로 시작하지 않는 id 는 새 차례이다: 앞에서 돌려보낸 횟수를 잇지 않는다. 조각과 시도의 id 는
+            // 그것으로 시작한다.
+            id: format!("asked/{}", asked.attempt_id),
             ..reserved(&work, now, Role::Plan, model, at)
         });
         let change = WorkChange {
