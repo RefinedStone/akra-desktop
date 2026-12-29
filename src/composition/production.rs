@@ -1302,6 +1302,7 @@ fn stored_command_port_with_verification(
             store,
         ))
         .with_task_evidence(super::task_evidence::build(workspace_dir))
+        .with_handed_work(super::handed_work::build())
         .with_parallel_agent_profiles(ParallelAgentProfileService::new(Arc::new(
             FilesystemParallelAgentProfileRepositoryAdapter::new(),
         )))

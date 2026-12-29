@@ -73,6 +73,13 @@ pub(crate) fn sample_commands() -> Vec<KernelCommand> {
         KernelCommand::CreateTask {
             task: sample_task_fields(),
         },
+        KernelCommand::HandOverWork {
+            attempt_id: "attempt-1".into(),
+            title: "Add the button".into(),
+            task: "Write the button.".into(),
+            base_branch: "dev".into(),
+            start_commit_sha: Some("a".repeat(40)),
+        },
         KernelCommand::UpdateTask {
             task_id: "task-1".to_string(),
             task: sample_task_fields(),
@@ -876,7 +883,7 @@ fn events_and_description_have_stable_wire_shapes() {
         ])
     );
     let queries = describe().queries;
-    assert_eq!(queries.len(), 24);
+    assert_eq!(queries.len(), 25);
     for (name, query) in queries.iter().map(|query| query.name).zip([
         KernelQuery::Delegations {
             source_thread_id: None,
@@ -897,6 +904,9 @@ fn events_and_description_have_stable_wire_shapes() {
         KernelQuery::ListTasks {},
         KernelQuery::TaskResult {
             task_id: "task-1".into(),
+        },
+        KernelQuery::HandedWork {
+            attempt_id: "attempt-1".into(),
         },
         KernelQuery::TaskUsage {
             task_id: "task-1".into(),
@@ -2746,6 +2756,9 @@ fn real_wire_values_match_the_schemas_of_the_spec() {
         KernelQuery::ListTasks {},
         KernelQuery::TaskResult {
             task_id: "task-1".into(),
+        },
+        KernelQuery::HandedWork {
+            attempt_id: "attempt-1".into(),
         },
         KernelQuery::TaskUsage {
             task_id: "task-1".into(),

@@ -174,6 +174,9 @@ change or parallel work holds the planning data. `akra kernel query planning` an
 store when no kernel runs, so a client can read the current revision. An object field goes as
 JSON text: `akra kernel planning create_task --task '{"title":"..."}' --json`.
 
+`hand_over_work` and the `handed_work` query are the kernel side of plan 65 C5; see
+[Work that Akra hands over](#work-that-akra-hands-over).
+
 The direction commands follow the same rules. `create_direction` makes the id from the title.
 `update_direction` replaces the whole direction (a missing summary becomes the title and a
 missing state becomes `active`) and fails when no direction has that id. `delete_direction`
@@ -780,6 +783,33 @@ implementation-plus-planning path has no global one-turn guarantee.
   range are frozen before delivery. Drift blocks instead of falling back to mutable checkout state.
 - Human review is required by default. Public-repository or autonomous delivery requires an exact
   parent-process opt-in; repository configuration cannot grant either permission.
+
+### Work that Akra hands over
+
+`hand_over_work` gives one chunk of work to the parallel mode of a repository (plan 65 C5, #4450). No
+Desktop or Gateway host sends it yet; that is #4449.
+
+- The input is `attempt_id`, `title`, `task`, `base_branch`, and an optional `start_commit_sha` (a full SHA).
+  There is no model field: a worker uses the model of its parallel agent profile.
+- One `attempt_id` is one task and one run. The kernel keeps it as the id of a work order. The same id
+  returns the same task, also after a lost reply or a restart of the Gateway or the kernel. The first
+  input stays. To try again, send a new `attempt_id`.
+- `base_branch` must be the integration branch of the repository. Another branch is rejected with
+  `base_branch_mismatch` and nothing is stored. The command needs a running kernel; without one it is
+  rejected with `kernel_unreachable`.
+- The work starts without another approval, but only while parallel mode is on and a slot is free.
+- The worker starts on a new `akra-agent/...` branch: at `start_commit_sha`, or at the tip of the integration
+  branch. A start commit that cannot be used ends the attempt. It never falls back to another commit.
+- The delivery pushes the branch and opens a new pull request. It does not merge that pull request, also not
+  with `AKRA_PARALLEL_AUTONOMOUS_DELIVERY=1`, because this work order has no `integrate` permit.
+  The delivery row then shows `permit_missing: integrate`, other tasks go on, and the slot stays in use.
+- `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
+  commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
+  whether the pull request is merged. An attempt that failed does not run again. A missing `work` means that
+  the records cannot be read.
+- A kernel that stops during a run ends the attempt as `run_interrupted` when the next pool reconciliation
+  releases the slot. Where the end of the worker processes cannot be proven (see the macOS and Linux rule
+  above), the slot stays in use and the answer stays `running`.
 
 The local Admin graphic dashboard keeps those facts passive, but its harness controls are real
 application commands. CSRF-protected browser actions can enable the automation epoch, request the

@@ -6,6 +6,9 @@
  * application port/service 계약에 연결한다.
  */
 pub(crate) mod akra_work;
+// Akra 가 일 조각을 저장소 kernel 에 맡기는 길이다 (plan 65 C5). #4449 의 호스트가 부르기 전까지는 시험만 쓴다.
+#[allow(dead_code)]
+pub(crate) mod akra_work_kernel;
 pub(crate) mod attention;
 pub(crate) mod pr_creation_offer;
 // ChatGPT PoC shim host 등록 (plan 37 A1). 임시 기능이다. 제거 단위의 일부이다.
@@ -14,6 +17,7 @@ pub(crate) mod claude_host;
 pub(crate) mod conversation_auxiliary;
 pub(crate) mod conversation_workspace;
 pub(crate) mod desktop_restore;
+pub(crate) mod handed_work;
 pub(crate) mod issue_collection;
 pub(crate) mod issue_confirmation;
 pub(crate) mod issue_work_execution;

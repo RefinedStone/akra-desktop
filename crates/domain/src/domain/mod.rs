@@ -14,6 +14,8 @@ pub mod conversation_runtime_envelope;
 pub mod conversation_stream;
 pub mod delegation;
 pub mod goal_orchestration;
+// handed_work 는 Akra 가 저장소 kernel 에 맡긴 일 조각의 값과 그 끝이다 (plan 65 C5).
+pub mod handed_work;
 pub mod runtime_capabilities;
 // kernel_event 는 커널의 판단 사건이다. 추가 전용 기록에 쓰고 재시작할 때 판단 상태를 되돌린다 (plan 19 Q3).
 pub mod kernel_event;

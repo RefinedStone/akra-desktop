@@ -15,6 +15,7 @@ use crate::application::port::outbound::parallel_mode_runtime_event_log_port::Pa
 #[cfg(any(test, feature = "test-support"))]
 use crate::application::port::outbound::parallel_mode_runtime_event_log_port::ParallelModeRuntimeEventLogRequest;
 use crate::application::port::outbound::planning_task_repository_port::PlanningTaskAuthorityCommitResult;
+use crate::domain::handed_work::{HandedWork, HandedWorkFailure};
 #[cfg(any(test, feature = "test-support"))]
 use crate::domain::parallel_mode::ParallelModeRuntimeEventsSnapshot;
 use crate::domain::parallel_mode::{
@@ -691,6 +692,21 @@ use crate::application::port::outbound::planning_work_order_repository_port::{
 };
 
 pub trait PlanningAuthorityPort: ParallelModeRuntimeEventLogPort + Send + Sync {
+    /// Akra 가 맡긴 일의 조건과 진행이다 (plan 65 C5). 다른 작업이면 없다.
+    fn handed_work_for_task(&self, _workspace: &str, _task_id: &str) -> Result<Option<HandedWork>> {
+        Ok(None)
+    }
+
+    /// 봇이 시작하기 전에 정해진 실패를 적는다. 그 시도는 다시 배정되지 않는다.
+    fn fail_handed_work(
+        &self,
+        _workspace: &str,
+        _task_id: &str,
+        _reason: HandedWorkFailure,
+    ) -> Result<()> {
+        anyhow::bail!("handed work is unavailable")
+    }
+
     /// None is a confirmed task without work-order lineage, never an unknown issue origin.
     fn worker_action_identity_for_task(
         &self,

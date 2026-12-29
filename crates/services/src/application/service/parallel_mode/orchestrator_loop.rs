@@ -515,7 +515,10 @@ pub fn dispatch_parallel_queue_pool(
                 continue;
             }
         };
-        match service.acquire_slot_lease(workspace_directory, lease_request) {
+        let lease = service
+            .with_handed_work_terms(workspace_directory, lease_request)
+            .and_then(|request| service.acquire_slot_lease(workspace_directory, request));
+        match lease {
             Ok(lease) => {
                 // A task that got no slot leaves its profile to the next task.
                 if let Some(profile) = selected_profile.as_ref() {
@@ -575,7 +578,12 @@ pub fn dispatch_parallel_queue_pool(
                 outcome.launched_task_ids.push(handoff.task.task_id.clone());
                 launched_titles.push(handoff.task.task_title);
             }
-            Err(error) => blocked_details.push(format!("{}: {error}", handoff.task.task_id)),
+            Err(error) => {
+                let task_id = &handoff.task.task_id;
+                let error =
+                    service.settle_refused_start_commit(workspace_directory, task_id, error);
+                blocked_details.push(format!("{task_id}: {error}"));
+            }
         }
     }
     let launched_count = launched_titles.len();

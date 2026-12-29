@@ -96,6 +96,8 @@ spec_names! {
             "Exempt one criterion in the exact current acceptance scope after a verified Desktop human confirmation. Code changes alone do not revoke this exemption; an acceptance scope change does. This does not approve Spec, Delivery or Integrate. Reuse request_id to recover the same receipt.";
         CreateTask => "create_task",
             "Add a planning task as the operator, optionally with acceptance criteria. Missing or null acceptance starts empty; acceptance_revision is host-owned and is not an input. The answer carries the new task id and the new planning revision.";
+        HandOverWork => "hand_over_work",
+            "Hand one chunk of Akra work to the parallel mode of this repository. One `attempt_id` is one run: sending it again keeps the first task and never starts a second one, also after a restart. The worker starts on a new branch, from `start_commit_sha` when it is given, and the kernel opens a new pull request to `base_branch` but does not merge it. `base_branch` must be the integration branch of the repository. Read `handed_work` for the result. The work waits while parallel mode is off.";
         UpdateTask => "update_task",
             "Change a planning task as the operator. The title, the priority reason, and the references are replaced; a missing direction, description, status, or priority keeps its value. Missing or null acceptance keeps the agreed criteria; an empty array clears them. acceptance_revision is host-owned and is not an input. `expected_planning_revision` is the revision that the sender read; a different current revision rejects the command.";
         DeleteTask => "delete_task",
@@ -260,6 +262,8 @@ spec_names! {
             "The planning data changed after the sender read it: `expected_planning_revision` is not the current revision. Nothing was changed. `message` gives both revisions.";
         PlanningLocked => "planning_locked",
             "Another change or parallel work holds the planning data that the command needs. Nothing was changed. `message` names the holder.";
+        BaseBranchMismatch => "base_branch_mismatch",
+            "The kernel opens pull requests only to the integration branch of the repository, and `base_branch` is another branch. No work was taken. `message` names both branches.";
         NotYetObserved => "not_yet_observed",
             "The issue has no current provider observation.";
         SourceUnavailable => "source_unavailable",
@@ -435,6 +439,7 @@ impl KernelCommandKind {
             | Self::RecordEvidence
             | Self::WaiveCriterion
             | Self::CreateTask
+            | Self::HandOverWork
             | Self::UpdateTask
             | Self::DeleteTask
             | Self::CreateDirection
@@ -624,6 +629,17 @@ impl KernelCommandKind {
                 Keyed,
                 &[Reason::PlanningLocked],
             ),
+            // 시도 id 가 작업을 가리키므로 멱등 키 없이도 두 번 시작하지 않는다.
+            Self::HandOverWork => (
+                CommandScope::Planning,
+                Write,
+                Natural,
+                &[
+                    Reason::KernelUnreachable,
+                    Reason::PlanningLocked,
+                    Reason::BaseBranchMismatch,
+                ],
+            ),
             Self::ExportPlanningFiles => (
                 CommandScope::Planning,
                 Write,
@@ -692,6 +708,7 @@ impl KernelCommandKind {
                 | Self::SetIssueBindingPaused
                 | Self::RetryIssueAccountQuota
                 | Self::DecidePrCreationOffer
+                | Self::HandOverWork
                 | Self::SyncIssues
                 | Self::SubmitDelegation
                 | Self::CancelDelegation
@@ -931,6 +948,7 @@ mod tests {
                 "rejected_again",
                 "planning_revision_stale",
                 "planning_locked",
+                "base_branch_mismatch",
                 "not_yet_observed",
                 "source_unavailable",
                 "metadata_incomplete",

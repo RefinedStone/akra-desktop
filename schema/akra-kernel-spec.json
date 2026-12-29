@@ -1279,6 +1279,85 @@
       }
     },
     {
+      "name": "hand_over_work",
+      "scope": "planning",
+      "state": "runtime",
+      "summary": "Hand one chunk of Akra work to the parallel mode of this repository. One `attempt_id` is one run: sending it again keeps the first task and never starts a second one, also after a restart. The worker starts on a new branch, from `start_commit_sha` when it is given, and the kernel opens a new pull request to `base_branch` but does not merge it. `base_branch` must be the integration branch of the repository. Read `handed_work` for the result. The work waits while parallel mode is off.",
+      "effect": "write",
+      "idempotency": "natural",
+      "rejections": [
+        "kernel_unreachable",
+        "planning_locked",
+        "base_branch_mismatch"
+      ],
+      "completion": "records",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "base_branch": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "start_commit_sha": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": {
+            "const": "hand_over_work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id",
+          "title",
+          "task",
+          "base_branch"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "$ref": "#/$defs/CommandResponse"
+      },
+      "result": {
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "work_handed_over",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "task_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
       "name": "update_task",
       "scope": "planning",
       "state": "store",
@@ -3767,6 +3846,56 @@
         },
         "required": [
           "type"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "handed_work",
+      "summary": "What became of one attempt that hand_over_work sent: not_known, waiting, running, pull with the number and the head commit, or failed with a reason. It is read from stored records, so a restart does not change it. A missing work means that the records cannot be read; it does not mean not_known.",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "type": {
+            "const": "handed_work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id"
+        ],
+        "type": "object"
+      },
+      "output": {
+        "properties": {
+          "attempt_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "handed_work",
+            "type": "string"
+          },
+          "work": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HandedWorkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "attempt_id"
         ],
         "type": "object"
       }
@@ -6614,6 +6743,15 @@
       ]
     },
     {
+      "name": "base_branch_mismatch",
+      "summary": "The kernel opens pull requests only to the integration branch of the repository, and `base_branch` is another branch. No work was taken. `message` names both branches.",
+      "next": [
+        {
+          "step": "ask_user"
+        }
+      ]
+    },
+    {
       "name": "not_yet_observed",
       "summary": "The issue has no current provider observation.",
       "next": [
@@ -7889,6 +8027,22 @@
         },
         {
           "properties": {
+            "task_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "work_handed_over",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "task_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "planning_revision": {
               "format": "int64",
               "type": "integer"
@@ -9140,6 +9294,120 @@
         "workspace"
       ],
       "type": "object"
+    },
+    "HandedWorkFailure": {
+      "oneOf": [
+        {
+          "const": "start_commit_unavailable",
+          "type": "string"
+        },
+        {
+          "const": "base_branch_changed",
+          "type": "string"
+        },
+        {
+          "const": "startup_failed",
+          "type": "string"
+        },
+        {
+          "const": "run_failed",
+          "type": "string"
+        },
+        {
+          "const": "run_interrupted",
+          "type": "string"
+        },
+        {
+          "const": "delivery_blocked",
+          "type": "string"
+        },
+        {
+          "const": "no_pull_request",
+          "type": "string"
+        },
+        {
+          "const": "task_closed",
+          "type": "string"
+        }
+      ]
+    },
+    "HandedWorkState": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "not_known",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "waiting",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "running",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "head_sha": {
+              "type": "string"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "pull",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "number",
+            "head_sha"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/HandedWorkFailure"
+            },
+            "state": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "HumanConfirmationSubmission": {
       "additionalProperties": false,
@@ -13530,6 +13798,52 @@
         {
           "additionalProperties": false,
           "properties": {
+            "attempt_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "base_branch": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "start_commit_sha": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "task": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "type": {
+              "const": "hand_over_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id",
+            "title",
+            "task",
+            "base_branch"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "expected_planning_revision": {
               "format": "int64",
               "type": "integer"
@@ -14952,6 +15266,26 @@
         {
           "additionalProperties": false,
           "properties": {
+            "attempt_id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "type": {
+              "const": "handed_work",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "task_id": {
               "maxLength": 4096,
               "minLength": 1,
@@ -15428,6 +15762,32 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "attempt_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "handed_work",
+              "type": "string"
+            },
+            "work": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HandedWorkState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "attempt_id"
           ],
           "type": "object"
         },
@@ -18396,6 +18756,7 @@
         "rejected_again",
         "planning_revision_stale",
         "planning_locked",
+        "base_branch_mismatch",
         "not_yet_observed",
         "source_unavailable",
         "metadata_incomplete",

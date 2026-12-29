@@ -18,6 +18,7 @@ use super::super::table_exists;
 use super::test_support::*;
 use super::{SqlitePlanningAuthorityAdapter, ensure_work_order_tables};
 
+mod handed;
 mod lineage;
 mod permits;
 mod transactions;
