@@ -187,6 +187,14 @@ try {
   assert.equal(summaryCalls(), beforeFilter);
   console.log("PASS metadata-only native connect, cancelled reconnect keeps account/cache, and filters never fetch");
 
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await page.getByTestId("linear-panel").waitFor({ state: "detached" });
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("linear-issue").first().waitFor();
+  assert.equal(await page.getByTestId("linear-cycle").isChecked(), true);
+  assert.equal(await page.getByTestId("linear-issue").count(), 1);
+  console.log("PASS the filters stay when the panel closes");
+
   for (const width of [1440, 900]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 900), width);
     await page.waitForFunction(width => innerWidth === width, width);

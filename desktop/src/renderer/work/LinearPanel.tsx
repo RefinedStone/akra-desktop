@@ -72,6 +72,9 @@ function IssueRow({
   );
 }
 
+/** 마지막에 고른 필터이다. 다른 연결에는 쓰지 않는다. 패널을 닫거나 다른 탭에 갔다 와도 남고, 앱을 끄면 잊는다. */
+let lastFilters: { readonly scope: string; readonly filters: LinearFilters } | null = null;
+
 export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHandOff(issue: LinearIssue): Promise<void> }) {
   const connection = useProviderConnection(linear);
   const { state, busy, run } = connection;
@@ -104,13 +107,18 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
   useEffect(() => {
     mounted.current = true;
     request.current++;
-    setSummary(null); setFilters(NO_FILTERS); setListError(null);
+    const kept = lastFilters !== null && lastFilters.scope === scope ? lastFilters.filters : NO_FILTERS;
+    setSummary(null); setFilters(kept); setListError(null);
     setLoading(Boolean(scope));
-    if (scope) void load(NO_FILTERS, true);
+    if (scope) void load(kept, true);
     return () => { mounted.current = false; request.current++; };
   }, [linear, load, scope]);
 
-  const filter = (next: LinearFilters) => { setFilters(next); void load(next, false); };
+  const filter = (next: LinearFilters) => {
+    if (scope) lastFilters = { scope, filters: next };
+    setFilters(next);
+    void load(next, false);
+  };
   const groups = new Map<string, { name: string; issues: LinearIssue[] }>();
   for (const issue of summary?.issues ?? []) {
     const group = groups.get(issue.state.id) ?? { name: issue.state.name, issues: [] };
