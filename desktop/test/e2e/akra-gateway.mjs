@@ -13,7 +13,7 @@ const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fix
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
 let concealAnswer = true;
 let state = { works: [], said: [] };
-const reads = [], writes = [], rooms = [], watches = [];
+const reads = [], writes = [], dropped = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   dots: [{ id: "dot-1", displayName: "Fixture", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }],
@@ -29,8 +29,18 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
       if (concealAnswer && writes.length === 2) return { result: { works: deciding.works, said: state.said.slice(0, 2).filter(item => item.number > params.after) } };
       return { result: { works: state.works, said: state.said.filter(item => item.number > params.after) } };
     }
+    if (!dropped.some(request => request.method === method)) {
+      dropped.push({ method, params });
+      gateway.disconnectClients(); // No journal entry and no acknowledgement.
+      return {};
+    }
     writes.push({ method, params });
     if (method === "akra/work/say") {
+      if (state.said.length) {
+        state.said.push({ ...deciding.said[0], ...params, number: 5 });
+        gateway.disconnectClients(); // Only the acknowledgement was lost this time.
+        return {};
+      }
       state = structuredClone(deciding);
       state.said[0].workspace = params.workspace;
       return { result: { number: 1 } };
@@ -53,11 +63,32 @@ async function open() {
 }
 try {
   let page = await open();
+  const pendingCount = () => page.evaluate(() => JSON.parse(localStorage.getItem("akra.work.outstanding.v1")).rows.length);
+  const reconnect = async () => {
+    await page.getByTestId("akra-open").waitFor({ state: "hidden" });
+    await page.getByTestId("akra-open").click();
+  };
+  const resend = () => page.getByTestId("akra-workspace").getByRole("button", { name: "다시 보내기", exact: true });
   await page.getByTestId("akra-input").fill(deciding.said[0].text);
   await page.getByTestId("akra-send").click();
+  await reconnect();
+  await page.getByText("전달되지 않은 것 같습니다.", { exact: true }).waitFor();
+  assert.equal(await pendingCount(), 1);
+  assert.equal(await page.getByTestId("akra-input").inputValue(), deciding.said[0].text);
+  await page.getByTestId("akra-input").press("Enter");
+  assert.equal(writes.length, 0);
+  await resend().click();
+  await page.getByTestId("akra-pick-below").waitFor();
+  assert.deepEqual(writes, [dropped[0]]);
+  assert.equal(await pendingCount(), 0);
   await page.getByTestId("akra-pick-below").click();
-  await page.getByTestId("akra-choice").getByRole("alert").waitFor();
-  const pendingCount = () => page.evaluate(() => JSON.parse(localStorage.getItem("akra.work.outstanding.v1")).rows.length);
+  await reconnect();
+  await resend().waitFor();
+  assert.equal(await page.getByTestId("akra-pick-below").getAttribute("aria-pressed"), "true");
+  assert.equal(writes.length, 1);
+  await resend().click();
+  await resend().waitFor();
+  assert.deepEqual(writes, dropped);
   assert.equal(await pendingCount(), 1);
   assert.equal(writes.length, 2);
   assert.ok(reads.includes(2));
@@ -96,6 +127,13 @@ try {
   await page.getByTestId("dot-message").filter({ hasText: "다시 붙은 방의 답" }).waitFor();
   assert.equal(writes.length, 2);
   assert.equal(reads.filter(n => n === 0).length, initialReads + 1);
+  await page.getByTestId("akra-send").click();
+  await reconnect();
+  await page.getByTestId("akra-talk").getByText("아직 보내지 않은 초안").waitFor();
+  assert.equal(await pendingCount(), 0);
+  assert.equal(await resend().count(), 0);
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "");
+  assert.equal(writes.length, 3);
 } finally {
   if (app) await closeApp(app);
   await gateway.close();

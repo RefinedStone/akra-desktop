@@ -44,13 +44,24 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
 function Choice({ workId, question, source }: { workId: string; question: Question; source: AkraSurfaceSource }) {
   const key = JSON.stringify([workId, question.id]);
   const status = useAkraSurface((state) => state.answers[key]);
+  const offer = useAkraSurface(state => status === "unknown" ? state.resends[key] : undefined);
+  const [selection, setSelection] = useState<{ id: string; optionId: string }>();
+  const selected = offer?.optionId ?? (selection && selection.id === offer?.id
+    ? question.options.find(option => option.id === selection.optionId)?.id : undefined);
   const pending = status === "pending" || status === "sent" || status === "unknown";
   const failed = status === "unknown" || status === "rejected";
-  const pick = (optionId: string) => answerQuestion(source, key, { workId, questionId: question.id, optionId });
+  const pick = (optionId: string, resendId?: string) => answerQuestion(source, key, { workId, questionId: question.id, optionId }, resendId);
   return <div className="akra-choice" data-testid="akra-choice">
     <p>{question.text}</p><div className="akra-options">{question.options.map((option) =>
-      <button key={option.id} type="button" disabled={pending} onClick={() => void pick(option.id)} data-testid={`akra-pick-${option.id}`}>{option.label}</button>)}</div>
-    {failed && <p role="alert">{t(status === "unknown" ? "akra.answerUnknown" : "akra.answerRejected")}</p>}
+      <button key={option.id} type="button" disabled={pending && (!offer || !!offer.optionId)} aria-pressed={offer && option.id === selected}
+        onClick={() => offer ? setSelection({ id: offer.id, optionId: option.id }) : void pick(option.id)}
+        data-testid={`akra-pick-${option.id}`}>{option.label}</button>)}</div>
+    {offer ? <div className="akra-line">
+      <p role="alert">{t("akra.notDelivered")} {!selected && t("akra.reselect")}</p>
+      <button type="button" className="primary" disabled={!selected} onClick={() => selected && void pick(selected, offer.id)}>
+        {t("akra.resend")}
+      </button>
+    </div> : failed && <p role="alert">{t(status === "unknown" ? "akra.answerUnknown" : "akra.answerRejected")}</p>}
   </div>;
 }
 
@@ -61,6 +72,7 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
   const draft = useAkraSurface((state) => state.draft);
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
+  const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
   const talk = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const questions = work?.work.questions;
@@ -83,9 +95,14 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
         <div className="akra-line"><input value={draft} onChange={(event) => setDraft(event.target.value)}
           aria-label={t("akra.sayTo")} placeholder={t("akra.placeholder")} data-testid="akra-input"
           onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
-          <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button></div>
+          {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
+            onClick={() => void sendDraft(source, workspace, offer.id)}>{t("akra.resend")}</button>
+            : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
         <p className="akra-dim">{t("akra.keepTalking")}</p>
-        {failed && <p role="alert">{t(failed === "unknown" ? "akra.sendUnknown" : "akra.sendRejected")}</p>}
+        {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
+          ? offer.submitted.params.text !== draft.trim() && t("akra.previousMessage", { text: offer.submitted.params.text })
+          : t("akra.reenter")}</p>
+          : failed && <p role="alert">{t(failed === "unknown" ? "akra.sendUnknown" : "akra.sendRejected")}</p>}
       </form>
     </section>
     {sheet && <Sheet key={sheet.work.id} view={sheet} source={source} />}

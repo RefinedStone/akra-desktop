@@ -46,6 +46,8 @@
 .akra-table :is(th, td) { padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); text-align: left; min-width: 64px; }
 .akra-table th { color: var(--text-3); font-size: var(--text-s); font-weight: 500; }
 .akra-choice { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-m); background: var(--warn-bg); }
+.akra-resend { overflow-wrap: anywhere; max-height: 6em; overflow-y: auto; }
+.akra-options button[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-active); }
 .akra-options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 @container (max-width: 620px) {
   .akra-talk { flex-basis: 50%; }

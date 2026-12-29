@@ -10,7 +10,10 @@ drive subsequent reads. Reconnect starts at zero. Before dispatch we save a
 cursor and a digest of the expected user line, never the text. A matching new
 line can settle a lost acknowledgement. For an answer the original question
 must also be gone. A1 has no client write ID, so identical lines from another
-writer cannot be distinguished. Missing evidence keeps retries locked.
+writer cannot be distinguished. After a complete read with no matching line,
+only the Resend button can replace the outstanding write. A late original
+write can still produce a duplicate. The session keeps the original message
+and workspace in memory. After an app restart, enter the message again.
 
 The room button checks both IDs with the local Gateway and opens the existing
 DotDock. It does not need remote sidebar discovery or a new delegation.
@@ -26,8 +29,8 @@ WebSocket Gateway, including close, reopen, notification and reconnection.
   rejection can throw `AkraWriteNotSent`; any other rejection is treated as an
   unknown outcome and locks retries across screen navigation.
 - Reconcile unknown writes before installing a replacement source, also after
-  reconnect/restart. B7 has no manual force-resend or unverified unlock. Durable
-  write identity and recovery belong to C7/the host, not this transient UI.
+  reconnect/restart. A resend must still match the outstanding row ID under the
+  journal lock. An answer also requires the original question to remain open.
 - A question's identity is `workId + questionId`, independent of wording/labels.
   A new question needs a new ID; UI text changes never release a write lock.
 - `openRoom` opens exactly the supplied existing `dotId + roomId`. It must not
