@@ -173,7 +173,18 @@ pub fn select_permitted_queue_head(
         context.distributor_queue_records[index] = record;
         return Ok(Some(index));
     }
-    Ok(None)
+    // 보낼 것이 없어도, slot 을 돌려줄 맡긴 일이 있으면 복구를 한 번 돌린다.
+    Ok(allow_cleanup_probe
+        .then(|| {
+            context.distributor_queue_records.iter().position(|record| {
+                super::delivered_slot::is_delivered_handed_work(
+                    authority,
+                    &context.repo_root,
+                    record,
+                )
+            })
+        })
+        .flatten())
 }
 
 /// A new grant re-arms only this task. A lost CAS invalidates the caller's queue snapshot.

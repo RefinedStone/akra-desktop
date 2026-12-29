@@ -803,12 +803,16 @@ Desktop or Gateway host sends it yet; that is #4449.
   branch. A start commit that cannot be used ends the attempt. It never falls back to another commit.
 - The delivery pushes the branch and opens a new pull request. It does not merge that pull request, also not
   with `AKRA_PARALLEL_AUTONOMOUS_DELIVERY=1`, because this work order has no `integrate` permit.
-  The delivery row then shows `permit_missing: integrate`, other tasks go on, and the slot stays in use.
+  The kernel does not use the slot after that, so the next tick returns it to idle and the next work starts
+  while the pull request is still open. The delivery row shows `permit_missing: integrate` until then, and
+  `done` after it. The local `akra-agent/...` branch stays. The slot stays in use when the kernel cannot read
+  that the head of the pull request is the delivered commit, or when the slot has changes that are not in a
+  commit. The kernel tries again in each 5-minute window.
 - `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
   commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
-  whether the pull request is merged. A blocked delivery that the kernel tries again by itself is `running`.
-  An attempt that failed does not run again. A missing `work` means that
-  the records cannot be read.
+  whether the pull request is merged or closed later. The caller reads that from GitHub. A blocked delivery
+  that the kernel tries again by itself is `running`. An attempt that failed does not run again. A missing
+  `work` means that the records cannot be read.
 - A kernel that stops during a run ends the attempt as `run_interrupted` when the next pool reconciliation
   releases the slot. Where the end of the worker processes cannot be proven (see the macOS and Linux rule
   above), the slot stays in use and the answer stays `running`.

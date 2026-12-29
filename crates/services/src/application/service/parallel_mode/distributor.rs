@@ -52,10 +52,12 @@ const MAX_DISTRIBUTOR_SOURCE_COMMITS: usize = 128;
 const DISTRIBUTOR_ENQUEUE_LOCK_TIMEOUT: Duration = Duration::from_secs(120);
 const DISTRIBUTOR_ENQUEUE_LOCK_RETRY: Duration = Duration::from_millis(25);
 pub type ParallelModeDistributorQueueRecord = PlanningAuthorityDistributorQueueRecord;
+mod delivered_slot;
 pub mod delivery;
 mod evidence;
 pub mod work_permits;
 
+use self::delivered_slot::is_delivered_handed_work;
 use self::evidence::{is_evidence_wait, recheck_evidence_wait};
 
 use self::work_permits::{
@@ -1703,6 +1705,15 @@ impl ParallelModeDistributorService {
                 context.distributor_queue_records[index] = record;
                 continue;
             }
+            if self.return_delivered_handed_slot(
+                &context,
+                matching_lease.as_ref(),
+                &mut record,
+                &integration_target.commit_sha,
+            )? {
+                context.distributor_queue_records[index] = record;
+                continue;
+            }
             if is_evidence_wait(&record) {
                 // A verified past remote effect only needs cleanup. Do not require new
                 // evidence to acknowledge it after a crash or an external recovery push.
@@ -2029,6 +2040,17 @@ impl ParallelModeDistributorService {
             .planning_authority
             .load_runtime_projections(workspace_dir)
             .map_err(|error| error.to_string())?;
+        // PR 을 연 맡긴 일의 slot 은 다음 tick 이 돌려준다. 돌려주지 못했으면 재시도 시계로 다시 한다.
+        let delivered_slot = projections
+            .distributor_queue_records
+            .iter()
+            .find(|record| {
+                is_delivered_handed_work(self.planning_authority.as_ref(), workspace_dir, record)
+            })
+            .map(|record| {
+                let window = now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS;
+                format!("delivered-slot|{}|{window}", record.queue_item_id)
+            });
         for record in &projections.distributor_queue_records {
             // 실제 배송(`select_permitted_queue_head`)이 건너뛰는 record는 여기서도 자리를 내준다.
             if record.queue_state == ParallelModeQueueItemState::Done
@@ -2044,18 +2066,20 @@ impl ParallelModeDistributorService {
             {
                 continue;
             }
-            return Ok(distributor_retry_is_due(record, now).then(|| {
-                format!(
-                    "delivery-retry|{}|{}|{}|{}|{}",
-                    record.queue_item_id,
-                    record.queue_state.label(),
-                    record.retry_attempts,
-                    record.retry_not_before.as_deref().unwrap_or_default(),
-                    now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
-                )
-            }));
+            return Ok(distributor_retry_is_due(record, now)
+                .then(|| {
+                    format!(
+                        "delivery-retry|{}|{}|{}|{}|{}",
+                        record.queue_item_id,
+                        record.queue_state.label(),
+                        record.retry_attempts,
+                        record.retry_not_before.as_deref().unwrap_or_default(),
+                        now.timestamp() / DISTRIBUTOR_RETRY_MAX_DELAY_SECS
+                    )
+                })
+                .or(delivered_slot));
         }
-        Ok(None)
+        Ok(delivered_slot)
     }
 
     pub(super) fn pending_work_order_permit_rearm_signature(
