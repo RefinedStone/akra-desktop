@@ -12,6 +12,7 @@ use crate::domain::akra_work::{ChunkState, Work, WorkStage};
 use std::time::Duration;
 
 const FOLDER: &str = "/work/sample-booking";
+const LEFT_OUT: &str = "받지 않는다";
 
 /// 자료의 모양으로 역할을 안다. 물음 하나, 조사 하나, 조각 둘인 이야기이다.
 #[derive(Default)]
@@ -66,8 +67,14 @@ impl AkraWorkBotPort for Bot {
             json!({"result": "done", "line": "고름", "artifact": {"paths": ["app/reserve.rs"]}})
         } else if data.get("code").is_some() {
             self.note("split");
-            let owed = data["owed"].as_array().unwrap();
-            let chunks: Vec<_> = owed
+            // 뺀 것은 조각이 되지 않고, 첫 조각이 지킬 것이 된다.
+            let left_out = |id: &&Value| {
+                let mut decisions = data["decisions"].as_array().unwrap().iter();
+                decisions.any(|it| it["id"] == **id && it["answer"] == LEFT_OUT)
+            };
+            let (out, owed): (Vec<&Value>, Vec<&Value>) =
+                data["owed"].as_array().unwrap().iter().partition(left_out);
+            let mut chunks: Vec<_> = owed
                 .iter()
                 .enumerate()
                 .map(|(at, id)| {
@@ -77,6 +84,9 @@ impl AkraWorkBotPort for Bot {
                         "keeps": [id], "expectedLines": 40, "model": "", "effort": ""})
                 })
                 .collect();
+            for id in out {
+                chunks[0]["keeps"].as_array_mut().unwrap().push(id.clone());
+            }
             json!({"result": "ready", "line": "나눔", "artifact": {"chunks": chunks, "unneeded": []}})
         } else {
             self.note("plan");
@@ -212,6 +222,44 @@ async fn one_sentence_becomes_chunks_and_the_first_is_thrown_only_when_the_cycle
         assert_eq!(told.count(), 1);
         world.assert_nothing_went_out();
     }
+}
+
+/// 시안의 "아, 사진은 빼자" 이다. 기획하는 동안 뺀 것은 조각이 되지 않고, 맡는 쪽은 새 답만 듣는다.
+#[tokio::test]
+async fn what_is_left_out_during_the_plan_is_neither_split_nor_asked_for() {
+    let world = World::cycling(vec![]);
+    let bot = Arc::new(Bot::default());
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say(&world, "예약한 사람이 후기를 쓰게 해 줘").await;
+    soon(|| bot.calls("plan") == 2 && !world.host().has_pending_work()).await;
+    let work = planned(&world).unwrap();
+    let left_out = work.decisions[1].clone();
+    assert_eq!(left_out.answer.as_deref(), Some("남는다"));
+
+    bot.will_hear(["decide", &work.id, &left_out.id, LEFT_OUT]);
+    say(&world, "아, 그건 빼자").await;
+    let answered = || planned(&world).unwrap().decisions[1].answer.clone();
+    soon(|| answered().as_deref() == Some(LEFT_OUT) && !world.host().has_pending_work()).await;
+    // 물음이 하나 남아 있으므로 아직 나누지도 시작하지도 않는다.
+    assert_eq!(bot.calls("split"), 0);
+    world.assert_nothing_went_out();
+
+    bot.will_hear(["talk", &work.id, "", ""]);
+    let question = planned(&world).unwrap().questions.remove(0);
+    let chosen = json!({"workId": work.id, "questionId": question.id,
+        "optionId": question.options[0].id});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
+        .await
+        .unwrap();
+    soon(|| world.dots.sends() == 1).await;
+    let work = planned(&world).unwrap();
+    assert_eq!((work.stage, work.chunks.len()), (WorkStage::Doing, 1));
+    let told = world.last_said().1;
+    assert!(
+        told.contains(LEFT_OUT) && !told.contains("남는다"),
+        "{told}"
+    );
 }
 
 #[tokio::test]
