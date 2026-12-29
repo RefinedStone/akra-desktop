@@ -100,6 +100,9 @@ try {
     };
   }, responses);
   const page = await app.firstWindow();
+  // 다른 diff 에서 "긴 줄 바꾸기" 를 켠 상태이다.
+  await page.evaluate(() => window.localStorage.setItem("akra.diffLongLines", "wrap"));
+  await page.reload();
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await clickTool(page, "skills-toggle");
   await page.getByTestId("skills-panel").waitFor({ timeout: 10_000 });
@@ -218,6 +221,7 @@ try {
   check(`the preview lists per-file changes of this skill only (${previewFiles.join(" | ")})`, previewFiles.join("|") === "수정 SKILL.md 동작 변경 가능|삭제 notes.md|추가 scripts/run.sh 동작 변경 가능");
   await caveman.getByTestId("skill-diff").first().getByText("caveman v2").first().waitFor({ timeout: 15_000 });
   check("the preview opens the first file", true);
+  check("long lines wrap as in every other diff", (await caveman.getByTestId("skill-diff").first().locator("[data-overflow]").first().getAttribute("data-overflow")) === "wrap");
   console.log("--- skill row text (preview open) ---");
   console.log(await caveman.innerText());
   console.log("----------------------------");
