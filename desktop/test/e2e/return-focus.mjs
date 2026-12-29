@@ -281,6 +281,12 @@ try {
   await place("2/2", ["fail", true]);
   await findField.fill("nowhere");
   await place("없음", ["", false]);
+  // 단추에 초점이 있어도 찾는 글쇠와 Esc 는 이 막대의 것이다.
+  await finder.getByRole("button", { name: "닫기" }).focus();
+  await page.keyboard.press("ControlOrMeta+f");
+  await focused(findField, "the find key inside the bar of the terminal");
+  assert.equal(await page.getByTestId("find-bar").count(), 0);
+  await finder.getByRole("button", { name: "닫기" }).focus();
   await page.keyboard.press("Escape");
   assert.equal(await finder.count(), 0);
   await focused(page.locator(".xterm-helper-textarea").first(), "closing find in the terminal");
