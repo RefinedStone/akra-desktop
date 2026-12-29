@@ -409,7 +409,7 @@ fn manual_unavailable() -> (Journal, Driver) {
     (j, d)
 }
 
-fn attest(host: &GoalService, j: &Journal, d: &mut Driver) -> Result<Value> {
+fn attest(host: &GoalService, j: &Journal, d: &mut dyn GoalExecutorPort) -> Result<Value> {
     let g = item(j);
     host.control(
         d,
@@ -717,4 +717,140 @@ fn an_independent_step_cannot_erase_the_deferred_steps_failed_files() {
     );
     assert!(attest(&service(&j), &j, &mut d).is_err());
     assert_eq!(item(&j).index, 1);
+}
+
+struct ConfirmationRace {
+    inner: Driver,
+    reads: std::cell::Cell<usize>,
+    at: usize,
+    case: &'static str,
+}
+impl crate::application::port::outbound::goal_port::GoalBackendPort for ConfirmationRace {
+    fn goal_backend(&self) -> crate::application::port::outbound::goal_port::GoalBackend {
+        let mut backend = self.inner.goal_backend();
+        if self.reads.get() >= self.at && self.case == "backend-id" {
+            backend.id = "other";
+        }
+        backend
+    }
+}
+impl GoalExecutorPort for ConfirmationRace {
+    fn host_evidence(&self, intent: &ExecutionIntent) -> HostEvidence {
+        if self.reads.get() >= self.at && self.case == "host-active" {
+            HostEvidence::Active
+        } else if self.reads.get() >= self.at && self.case == "host-unknown" {
+            HostEvidence::Unknown
+        } else {
+            self.inner.host_evidence(intent)
+        }
+    }
+    fn transfer(&mut self, from: &str, to: &str) -> Result<()> {
+        self.inner.transfer(from, to)
+    }
+    fn submit(&mut self, room: &Room, key: &str, text: &str, planning: bool) -> Result<()> {
+        self.inner.submit(room, key, text, planning)
+    }
+    fn stop(&mut self, thread: &str, key: &str) -> Result<()> {
+        self.inner.stop(thread, key)
+    }
+    fn room(&self, thread: &str) -> Result<Room> {
+        self.reads.set(self.reads.get() + 1);
+        let mut room = self.inner.room(thread)?;
+        if self.reads.get() >= self.at {
+            match self.case {
+                "busy" => room.busy = true,
+                "cursor" => room.last = Some("new-turn".into()),
+                "host" => room.host = "other".into(),
+                "backend" => room.backend = "other".into(),
+                "scope" => room.cwd = "other".into(),
+                "thread" => room.thread_id = "other".into(),
+                "target" => room.target.as_mut().unwrap().account_id = "other".into(),
+                _ => {}
+            }
+        }
+        Ok(room)
+    }
+    fn sample(&self, thread: &str, key: &str, now: i64) -> Sample {
+        let mut sample = self.inner.sample(thread, key, now);
+        if self.reads.get() < self.at {
+            return sample;
+        }
+        match self.case {
+            "running" => sample.activity.running = true,
+            "pending" => sample.activity.pending = true,
+            "approval" => sample.activity.approval = true,
+            "identity" => sample.activity.identity_unconfirmed = true,
+            "terminal-write" => sample.activity.terminal_write_failed = true,
+            "account" => sample.activity.account_match = AccountMatch::Mismatch,
+            "room-match" => sample.activity.room_match = Some(false),
+            "not-complete" => sample.state = Outcome::Missing,
+            field => {
+                if let Outcome::Complete { answer, exact } = &mut sample.state {
+                    if field == "inexact" {
+                        *exact = false;
+                    }
+                    let mut report: Value = serde_json::from_str(answer).unwrap();
+                    match field {
+                        "task" => report["taskId"] = json!("T-other"),
+                        "status" => report["status"] = json!("incomplete"),
+                        "process" => report["processesFinished"] = json!(false),
+                        "checkpoint" => report["checkpoint"] = json!("changed"),
+                        _ => {}
+                    }
+                    *answer = report.to_string();
+                }
+            }
+        }
+        sample
+    }
+}
+
+#[test]
+fn manual_file_confirmation_rejects_changed_identity_and_activity_at_each_observation() {
+    for at in [2, 1] {
+        for case in [
+            "busy",
+            "cursor",
+            "host",
+            "backend",
+            "scope",
+            "thread",
+            "target",
+            "backend-id",
+            "host-active",
+            "host-unknown",
+            "running",
+            "pending",
+            "approval",
+            "identity",
+            "terminal-write",
+            "account",
+            "room-match",
+            "not-complete",
+            "inexact",
+            "task",
+            "status",
+            "process",
+            "checkpoint",
+        ] {
+            let (j, inner) = manual_unavailable();
+            let before = j.load().unwrap();
+            let mut driver = ConfirmationRace {
+                inner,
+                reads: std::cell::Cell::new(0),
+                at,
+                case,
+            };
+            assert!(
+                attest(&service(&j), &j, &mut driver).is_err(),
+                "observation={at}, case={case}"
+            );
+            assert_eq!(
+                j.load().unwrap(),
+                before,
+                "no audit/index/proof mutation: observation={at}, case={case}"
+            );
+            assert_eq!(driver.inner.sends.len(), 2);
+        }
+    }
 }

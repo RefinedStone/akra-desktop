@@ -75,6 +75,52 @@ fn matches_recheck_room(g: &Goal, room: &Room) -> bool {
         && room.cwd == g.scope
 }
 
+// A slow verifier releases the executor between reads. Use the same settled-room
+// validation before and after it, then finish with the final validated observation.
+fn settled_manual_file_room(
+    executor: &dyn GoalExecutorPort,
+    g: &Goal,
+    now: i64,
+) -> Result<(Room, Option<i64>)> {
+    let room = executor.room(&g.thread_id)?;
+    backend_matches(executor, g)?;
+    ensure!(
+        matches_recheck_room(g, &room) && room.thread_id == g.thread_id,
+        "실행 대상 변경"
+    );
+    ensure!(
+        super::reconciliation::may_continue(executor, g),
+        "호스트 종료 증거가 필요합니다."
+    );
+    let key = g
+        .last
+        .as_deref()
+        .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+    let sample = executor.sample(&g.thread_id, key, now);
+    let a = &sample.activity;
+    let report = match sample.state {
+        Outcome::Complete {
+            answer,
+            exact: true,
+        } => g.current_report(&answer),
+        _ => None,
+    };
+    ensure!(
+        report.is_some_and(|report| report.status == "done"
+            && report.processes_finished
+            && Some(report.checkpoint.as_str()) == g.report.as_deref())
+            && !a.running
+            && !a.pending
+            && !a.approval
+            && !a.terminal_write_failed
+            && !a.identity_unconfirmed
+            && a.account_match != AccountMatch::Mismatch
+            && a.room_match != Some(false),
+        "동일 요청의 종료와 도구 상태 재확인 필요"
+    );
+    Ok((room, a.send_started_at))
+}
+
 impl GoalService {
     pub(super) fn recheck_processes(
         &self,
@@ -318,52 +364,26 @@ impl GoalService {
         executor: &dyn GoalExecutorPort,
         g: &mut Goal,
         now: i64,
-    ) -> Result<bool> {
-        backend_matches(executor, g)?;
-        let room = executor.room(&g.thread_id)?;
-        ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
-        ensure!(
-            super::reconciliation::may_continue(executor, g),
-            "호스트 종료 증거가 필요합니다."
-        );
+    ) -> Result<Option<Room>> {
+        let (room, send_started_at) = settled_manual_file_room(executor, g, now)?;
         let previous = g
             .verification
             .clone()
             .ok_or_else(|| anyhow!("검증 대상 단계 변경"))?;
-        let key = g
-            .last
-            .as_deref()
-            .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
-        let sample = executor.sample(&g.thread_id, key, now);
-        let a = &sample.activity;
-        let report = match sample.state {
-            Outcome::Complete {
-                answer,
-                exact: true,
-            } => g.current_report(&answer),
-            _ => None,
-        };
-        ensure!(
-            report.is_some_and(|report| report.status == "done"
-                && report.processes_finished
-                && Some(report.checkpoint.as_str()) == g.report.as_deref())
-                && !a.running
-                && !a.pending
-                && !a.approval
-                && !a.terminal_write_failed
-                && !a.identity_unconfirmed
-                && a.account_match != AccountMatch::Mismatch
-                && a.room_match != Some(false),
-            "동일 요청의 종료와 도구 상태 재확인 필요"
-        );
-        self.record_verification(g, &room, now, false, a.send_started_at);
+        self.record_verification(g, &room, now, false, send_started_at);
         let unchanged = g.verification.as_ref().is_some_and(|current| {
             current.status == previous.status
                 && current.criteria == previous.criteria
                 && current.source == previous.source
         });
         if unchanged && g.can_finish_step(StepCompletion::UserConfirmedUnavailableFiles) {
-            return Ok(true);
+            ensure!(
+                super::changes::recheck_limit(self.verifier.as_ref(), g, &room),
+                "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
+            );
+            let (final_room, final_started_at) = settled_manual_file_room(executor, g, now)?;
+            ensure!(final_started_at == send_started_at, "실행 대상 변경");
+            return Ok(Some(final_room));
         }
         g.change_with_event(
             Phase::Verify,
@@ -371,7 +391,7 @@ impl GoalService {
             now,
             EventKind::Verification,
         );
-        Ok(false)
+        Ok(None)
     }
 
     fn record_verification(
