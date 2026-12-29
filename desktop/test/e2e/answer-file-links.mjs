@@ -107,6 +107,16 @@ try {
   assert.deepEqual(await box(view.locator("img")), [1600, 900]);
   assert.ok((await scrolled()).every((part) => part > 0.95), "the pressed place is in view");
   assert.ok(await view.getByTestId("picture-close").evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), "the buttons stay in view");
+  // 실제 크기에서 화살표 키는 앞뒤 그림으로 가지 않고 스크롤한다. 단추로 간 그림은 창에 맞춘다.
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => { const { scrollLeft, scrollWidth, clientWidth } = document.querySelector(".picture-area"); return scrollLeft < scrollWidth - clientWidth - 10; });
+  assert.equal(await view.locator("output").innerText(), "3 / 3");
+  await view.getByTitle("이전 그림 (←)").click();
+  await view.locator("output").filter({ hasText: "2 / 3" }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await view.locator("output").filter({ hasText: "3 / 3" }).waitFor();
+  assert.deepEqual(await box(view.locator("img")), [wide, high]);
+  await view.locator("img").click();
   await page.keyboard.press("Home");
   await page.waitForFunction(() => document.querySelector(".picture-area").scrollTop === 0);
   await view.locator("img").click();
