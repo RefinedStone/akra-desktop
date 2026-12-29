@@ -17,6 +17,8 @@ const FOLDER: &str = "/work/sample-booking";
 #[derive(Default)]
 struct Bot {
     called: Mutex<Vec<&'static str>>,
+    /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
+    returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
     hold: AtomicBool,
     /// 답을 남기지 못한다.
@@ -79,6 +81,7 @@ impl AkraWorkBotPort for Bot {
         } else {
             self.note("plan");
             anyhow::ensure!(!self.broken.load(Ordering::SeqCst), "broken");
+            self.returned.lock().unwrap().push(data["returned"].clone());
             while self.hold.load(Ordering::SeqCst) {
                 anyhow::ensure!(!cancel.load(Ordering::SeqCst), "interrupted");
                 std::thread::sleep(Duration::from_millis(5));
@@ -366,4 +369,77 @@ async fn the_answer_that_extends_the_budget_calls_a_failed_last_plan_again() {
         world.work_of("said-1").questions[0].text,
         "어디에 보일까요?"
     );
+}
+
+/// dot 이 기획에 없는 것을 묻는다 (D2 §6). 기획이 사람에게 묻고, 답하면 새 답을 가진 조각을 다시 던진다.
+#[tokio::test(start_paused = true)]
+async fn a_question_of_the_dot_reaches_the_person_and_the_answer_goes_out_with_a_new_throw() {
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.decisions.truncate(1);
+    work.decisions[0].locked = false;
+    work.chunks[0].keeps = vec![work.decisions[0].id.clone()];
+    let world = World::cycling(vec![work]);
+    let bot = Arc::new(Bot::default());
+    let settings = world.settings.clone();
+    world
+        .host()
+        .start_planning(bot.clone(), settings, Arc::new(Code));
+    world.start();
+    until(|| world.dots.sends() == 1).await;
+    let line = "후기를 어디에 보이나";
+    let asked = json!({"result": "asked", "line": line, "artifact": {"decisions": []}});
+    *world.bot.understood.lock().unwrap() = Some(asked);
+    world.reply("어디에 보일까요?", &world.last_said().0);
+    until(|| world.work_of("w-1").questions.len() == 1 && !world.host().has_pending_work()).await;
+    assert_eq!(world.dots.sends(), 1, "답하기 전에는 다시 시키지 않는다");
+    let returned = bot.returned.lock().unwrap().clone();
+    assert_eq!(
+        returned,
+        [json!([format!("맡은 봇이 물었다: {line}")]), json!([])]
+    );
+
+    let mut work = world.work_of("w-1");
+    assert_eq!(work.chunks[0].state, ChunkState::Dropped);
+    let question = work.questions.remove(0);
+    let chosen = json!({"workId": "w-1", "questionId": question.id,
+        "optionId": question.options[0].id});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
+        .await
+        .unwrap();
+    for (sends, number) in [(2, 41), (3, 42), (4, 43)] {
+        until(|| world.dots.sends() == sends).await;
+        minutes(1).await;
+        world.answer_with(number);
+        until(|| world.merged().len() == sends - 1).await;
+    }
+    until(|| world.is_done("w-1")).await;
+    let room = world.dots.room.lock().unwrap();
+    assert!(
+        room.iter()
+            .any(|it| !it.from_dot && it.text.contains("상품 화면"))
+    );
+}
+
+/// 정해 둔 것을 물으면 같은 던지기에 답하고, 그 던지기가 끝까지 간다.
+#[tokio::test(start_paused = true)]
+async fn a_question_that_is_already_decided_does_not_reach_the_person() {
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.decisions.truncate(1);
+    work.decisions[0].locked = false;
+    let decision = work.decisions[0].clone();
+    work.chunks[0].keeps = vec![decision.id.clone()];
+    let world = World::cycling(vec![work]);
+    world.start();
+    until(|| world.dots.sends() == 1).await;
+    let ready =
+        json!({"result": "ready", "line": "정함", "artifact": {"decisions": [decision.id]}});
+    *world.bot.understood.lock().unwrap() = Some(ready);
+    world.reply("누가 쓰나요?", &world.last_said().0);
+    until(|| world.dots.sends() == 2).await;
+    assert!(world.last_said().1.contains(&decision.answer.unwrap()));
+    minutes(1).await;
+    world.answer_with(41);
+    until(|| world.is_done("w-1")).await;
+    assert_eq!((world.dots.sends(), world.merged().len()), (2, 1));
+    assert!(world.work_of("w-1").questions.is_empty());
 }

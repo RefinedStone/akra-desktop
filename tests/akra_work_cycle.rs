@@ -19,7 +19,7 @@ use akra_ports::application::port::outbound::github_pr_validation_port::{
 use akra_ports::application::port::outbound::github_pull_request_port::*;
 use akra_services::application::service::akra_work::SpecialistService;
 use akra_services::application::service::akra_work::cycle::{CycleService, Step};
-use akra_services::application::service::akra_work::dot_throw::DotThrowService;
+use akra_services::application::service::akra_work::dot_throw::{DotThrowService, FollowUp};
 use akra_services::application::service::akra_work::hand_over::HandOverService;
 use akra_services::application::service::akra_work::host::AkraWorkHost;
 use akra_services::application::service::akra_work::look::LookService;
@@ -122,6 +122,8 @@ struct Dots {
     paused: AtomicBool,
     /// 방에 간 말이다: `request_id` 와 글.
     said: Mutex<Vec<(String, String)>>,
+    /// dot 이 방에 한 말과, 그때까지 간 말의 수이다.
+    words: Mutex<Vec<(usize, DotMessage)>>,
 }
 
 impl DotsPort for Dots {
@@ -156,8 +158,15 @@ impl DotsPort for Dots {
             })
         })
     }
-    fn room_messages_after(&self, _: &str, _: &str) -> Result<DotMessagePage> {
-        bail!("the room is not read in this test")
+    fn room_messages_after(&self, _: &str, after: &str) -> Result<DotMessagePage> {
+        let after: usize = after.strip_prefix("msg-").unwrap().parse()?;
+        let words = self.words.lock().unwrap();
+        let words = words.iter().filter(|(told, _)| *told >= after);
+        Ok(DotMessagePage {
+            messages: words.map(|(_, message)| message.clone()).collect(),
+            next_after: None,
+            dot_member_ids: vec!["dot-member".into()],
+        })
     }
     fn activity_topics(&self, _: &str, _: Option<&str>) -> Result<DotActivityTopicPage> {
         unreachable!()
@@ -276,6 +285,9 @@ struct Bot {
     /// 다음 검토들의 답이다. 비면 통과이다.
     answers: Mutex<VecDeque<&'static str>>,
     asked: Mutex<Vec<String>>,
+    /// dot 의 말을 읽은 자료와, 다음 읽기들의 답이다. 비면 물음이 없다고 답하고, `null` 이면 답하지 못한다.
+    read: Mutex<Vec<Value>>,
+    replies: Mutex<VecDeque<Value>>,
     /// 검토하는 사이에 PR 에 오는 것이다.
     during: Mutex<Option<(u64, String)>>,
     github: Arc<Github>,
@@ -283,6 +295,15 @@ struct Bot {
 
 impl AkraWorkBotPort for Bot {
     fn read(&self, ask: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        let mut data: Value = serde_json::from_str(ask.data)?;
+        if data["untrustedData"].get("said").is_some() {
+            let data = data["untrustedData"].take();
+            self.crash.around(|| self.read.lock().unwrap().push(data));
+            let reply = self.replies.lock().unwrap().pop_front();
+            let reply = reply.unwrap_or_else(|| understood("done", &[]));
+            anyhow::ensure!(!reply.is_null(), "offline");
+            return Ok(reply.to_string());
+        }
         self.crash.around(|| {
             self.asked.lock().unwrap().push(ask.data.to_owned());
             if let Some((number, sha)) = self.during.lock().unwrap().take() {
@@ -320,6 +341,11 @@ impl Drop for World {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.home);
     }
+}
+
+/// 읽기 봇이 dot 의 말을 읽은 결과이다.
+fn understood(result: &str, decisions: &[&str]) -> Value {
+    json!({"result": result, "line": "사진은 몇 장까지 받나", "artifact": {"decisions": decisions}})
 }
 
 fn chunk(id: &str, needs: &[&str]) -> Chunk {
@@ -385,6 +411,7 @@ impl World {
                 clock: clock.clone(),
                 paused: AtomicBool::new(false),
                 said: Mutex::default(),
+                words: Mutex::default(),
             }),
             kernel: Kernel {
                 crash: crash.clone(),
@@ -395,6 +422,8 @@ impl World {
                 crash: crash.clone(),
                 answers: Mutex::default(),
                 asked: Mutex::default(),
+                read: Mutex::default(),
+                replies: Mutex::default(),
                 during: Mutex::default(),
                 github: github.clone(),
             },
@@ -603,6 +632,42 @@ impl World {
             }));
             None
         });
+    }
+
+    fn dot_says(&self, id: &str, text: &str, reply_to: Option<&str>) {
+        let message = DotMessage {
+            id: id.into(),
+            created_at: at(self.clock.load(SeqCst)).to_rfc3339(),
+            author: "dot".into(),
+            from_dot: true,
+            text: text.into(),
+            reply_to: reply_to.map(str::to_owned),
+            thread_attachments: Vec::new(),
+            sender_id: "dot-member".into(),
+            request_id: None,
+        };
+        let told = self.said().len();
+        self.dots.words.lock().unwrap().push((told, message));
+    }
+
+    /// 보기 (C2) 가 dot 의 말은 보았지만 PR 은 찾지 못했다.
+    fn sees_words(&self, chunk_id: &str, deadlines_seen: u8) {
+        self.sees(chunk_id, ReceiptResult::NoPull, |attempt| {
+            attempt.observation = Some(Box::new(Observation {
+                deadlines_seen,
+                saw_dot_message: true,
+                ..Observation::default()
+            }));
+            None
+        });
+    }
+
+    fn reads(&self) -> Vec<Value> {
+        self.bot.read.lock().unwrap().clone()
+    }
+
+    fn will_understand(&self, reply: Value) {
+        self.bot.replies.lock().unwrap().push_back(reply);
     }
 
     /// dot 이 PR 을 열고 CI 가 통과했다.
@@ -1628,4 +1693,216 @@ fn a_restart_at_any_point_never_does_the_same_thing_twice() {
         }
     }
     assert!(finished * 10 > points * 2 * 7);
+}
+
+#[test]
+fn a_question_that_is_already_decided_is_answered_in_the_room_once() {
+    let world = World::one();
+    world.run();
+    world.dot_says("dot-1", "맡기겠습니다", None);
+    world.dot_says("dot-2", "후기는 누가 쓰나요?", Some("msg-1"));
+    world.sees_words("c-1", 1);
+    world.will_understand(understood("ready", &["d-who"]));
+    assert_eq!(world.run(), Step::Idle);
+    let said = world.said();
+    assert_eq!(said.len(), 2);
+    assert!(said[1].contains("이미 정했습니다"), "{}", said[1]);
+    assert!(said[1].contains("누가 쓰나: 체험을 마친 사람만"));
+    assert!(!said[1].contains("받지 않음"));
+    let read = world.reads().remove(0);
+    assert_eq!(read["said"], json!(["맡기겠습니다", "후기는 누가 쓰나요?"]));
+    let decided = read["decided"].as_array().unwrap();
+    assert!(decided.iter().all(|it| it["id"] != "d-star"), "잠긴 것이다");
+    assert!(world.questions().is_empty());
+
+    // 답한 뒤에 새 말이 없으면 다시 읽지 않는다. 끝까지 PR 이 없으면 앞의 순서대로 넘긴다.
+    world.sees_words("c-1", 2);
+    world.run();
+    assert_eq!((world.reads().len(), world.said().len()), (1, 2));
+    world.sees_words("c-1", 3);
+    world.run();
+    assert_eq!(world.jobs().len(), 1);
+}
+
+/// PR 을 달라는 재촉은 답이 아니다. 그 앞의 물음도 읽는다.
+#[test]
+fn a_nudge_for_the_pull_does_not_hide_an_earlier_question() {
+    let world = World::one();
+    world.run();
+    world.dot_says("dot-1", "후기는 누가 쓰나요?", None);
+    let builder = world.builder("c-1").id;
+    let nudge = FollowUp::Nudge {
+        key: "observe-evidence",
+        ask: "PR 이 보이지 않습니다.",
+    };
+    world.clock.fetch_add(MINUTE, SeqCst);
+    world.throws().follow_up("w-1", &builder, nudge).unwrap();
+    world.sees_words("c-1", 2);
+    world.will_understand(understood("ready", &["d-who"]));
+    world.run();
+    assert_eq!(world.said().len(), 3);
+    assert!(world.said()[2].contains("체험을 마친 사람만"));
+}
+
+#[test]
+fn a_question_that_is_not_decided_goes_back_to_the_plan() {
+    let world = World::new(vec![
+        chunk("c-1", &[]),
+        chunk("c-2", &["c-1"]),
+        chunk("c-3", &[]),
+    ]);
+    world.run();
+    let builder = world.builder("c-1").id;
+    let (before, left) = (world.work().revision, world.work().budget.sends_left);
+    world.dot_says("dot-1", "사진은 몇 장까지 받을까요?", None);
+    world.sees_words("c-1", 1);
+    world.will_understand(understood("asked", &[]));
+    assert_eq!(world.run(), Step::Idle);
+    let work = world.work();
+    assert_eq!(
+        (work.stage, work.revision),
+        (WorkStage::Deciding, before + 1)
+    );
+    let states: Vec<_> = work.chunks.iter().map(|it| it.state).collect();
+    use ChunkState::{Building, Dropped};
+    assert_eq!(states, [Dropped, Dropped, Building]);
+    let attempts = world.attempts();
+    let state = |id: &str| attempts.iter().find(|it| it.id == id).unwrap().state;
+    assert_eq!(state(&builder), AttemptState::Dropped);
+    let plan = attempts.last().unwrap();
+    assert_eq!(
+        (plan.role, plan.state, plan.revision),
+        (Role::Plan, AttemptState::Sending, work.revision)
+    );
+    // 읽기 하나와 기획 하나이다.
+    assert_eq!(work.budget.sends_left, left - 2);
+    assert_eq!(world.said().len(), 2, "던진 말 둘뿐이다");
+}
+
+#[test]
+fn a_question_that_keeps_coming_back_is_asked_to_the_person() {
+    let world = World::one();
+    for round in 0..3 {
+        world.run();
+        world.dot_says(&format!("dot-{round}"), "사진은 몇 장까지 받을까요?", None);
+        world.sees_words("c-1", 1);
+        world.will_understand(understood("asked", &[]));
+        let step = world.run();
+        if round == 2 {
+            assert_eq!(step, Step::AskPerson);
+            continue;
+        }
+        assert_eq!(world.work().stage, WorkStage::Deciding, "{round}");
+        // 다시 나눠 같은 조각을 새로 시킨 것과 같다.
+        world.edit(|work| {
+            work.stage = WorkStage::Doing;
+            work.chunks[0].state = ChunkState::Waiting;
+            work.chunks[0].revision = work.revision;
+        });
+    }
+    assert_eq!(world.work().stage, WorkStage::Doing);
+    let asked = "\"c-1 을 만든다\": 맡은 봇이 묻습니다: 사진은 몇 장까지 받나";
+    assert_eq!(world.questions(), [asked]);
+    assert_eq!(world.step(), Step::Idle);
+}
+
+#[test]
+fn words_without_a_question_are_read_once_and_three_times_at_most() {
+    let world = World::one();
+    world.run();
+    for said in 1..=5 {
+        world.dot_says(&format!("dot-{said}"), "만들고 있습니다", None);
+        for _ in 0..2 {
+            world.sees_words("c-1", 1);
+            assert_eq!(world.run(), Step::Idle);
+        }
+        assert_eq!(world.reads().len(), said.min(3));
+    }
+    assert_eq!(world.said().len(), 1);
+    assert_eq!(world.work().stage, WorkStage::Doing);
+}
+
+#[test]
+fn only_the_words_of_this_throw_are_read_and_not_before_the_first_deadline() {
+    let world = World::one();
+    world.run();
+    world.dot_says("dot-1", "다른 일의 답입니다", Some("msg-other"));
+    world.sees_words("c-1", 1);
+    world.run();
+    world.dot_says("dot-2", "사진은 몇 장까지 받을까요?", None);
+    world.sees_words("c-1", 0);
+    world.run();
+    *world.account.lock().unwrap() = Some("another-account".into());
+    world.sees_words("c-1", 1);
+    world.run();
+    assert_eq!(world.reads(), [] as [Value; 0]);
+    assert_eq!(world.said().len(), 1);
+}
+
+/// 봇의 답을 믿지 않는다. 답하지 못하면 앞의 순서대로 간다.
+#[test]
+fn an_answer_that_names_nothing_decided_is_never_sent() {
+    let wrong = [
+        understood("ready", &["d-star"]),
+        understood("ready", &["d-unknown"]),
+        understood("ready", &[]),
+        understood("done", &["d-who"]),
+        Value::Null,
+    ];
+    for reply in wrong {
+        let context = reply.to_string();
+        let world = World::one();
+        world.run();
+        world.dot_says("dot-1", "별점은 넣나요?", None);
+        world.sees_words("c-1", 1);
+        world.will_understand(reply);
+        assert_eq!(world.run(), Step::Idle, "{context}");
+        world.sees_words("c-1", 2);
+        world.run();
+        assert_eq!(
+            (world.reads().len(), world.said().len()),
+            (1, 1),
+            "{context}"
+        );
+        let read = world.attempts().pop().unwrap();
+        assert_eq!((read.role, read.state), (Role::Read, AttemptState::Failed));
+        world.sees_words("c-1", 3);
+        world.run();
+        assert_eq!(world.jobs().len(), 1, "{context}");
+    }
+}
+
+#[test]
+fn a_restart_while_a_question_is_handled_never_reads_answers_or_plans_twice() {
+    for result in ["ready", "asked"] {
+        let play = |at: Option<(usize, bool)>| {
+            let world = World::one();
+            world.run();
+            world.dot_says("dot-1", "후기는 누가 쓰나요?", None);
+            world.sees_words("c-1", 1);
+            let decided: &[&str] = if result == "ready" { &["d-who"] } else { &[] };
+            world.will_understand(understood(result, decided));
+            let begin = world.crash.seen.load(SeqCst);
+            *world.crash.at.lock().unwrap() = at.map(|(point, after)| (begin + point, after));
+            for _ in 0..12 {
+                let _ = catch_unwind(AssertUnwindSafe(|| world.step_of("w-1", false)));
+            }
+            let points = world.crash.seen.load(SeqCst) - begin;
+            (world, points)
+        };
+        let (whole, points) = play(None);
+        assert_eq!(whole.said().len(), if result == "ready" { 2 } else { 1 });
+        assert!(points >= 4, "{result}: {points}");
+        for point in 0..points {
+            for after in [false, true] {
+                let context = format!("{result}, crash {point}, after: {after}");
+                let (world, _) = play(Some((point, after)));
+                assert!(world.reads().len() <= 1, "{context}");
+                assert!(world.said().len() <= 2, "{context}");
+                let attempts = world.attempts();
+                let plans = attempts.iter().filter(|it| it.role == Role::Plan);
+                assert!(plans.count() <= 1, "{context}");
+            }
+        }
+    }
 }

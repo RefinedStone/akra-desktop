@@ -59,7 +59,7 @@ pub enum AttemptState {
     Looking,
     /// 고쳐 달라고 다시 말했다.
     Again,
-    /// 답도 흔적도 없어 한 번 물었다.
+    /// 답도 흔적도 없어 한 번 물었거나, dot 의 물음에 답했다.
     Quiet,
     /// 결과가 통과했다. 합치기 전에 커밋이 늘면 `Looking` 으로 돌아간다.
     Passed,
