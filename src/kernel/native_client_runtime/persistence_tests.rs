@@ -26,6 +26,7 @@ struct FaultLog {
     fail_every_append: bool,
     pause_once: Mutex<Option<mpsc::Receiver<()>>>,
     panic_once: Mutex<Option<PanicGate>>,
+    unsupported_sequence: Option<i64>,
     after_page_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -97,8 +98,12 @@ impl KernelEventLogPort for FaultLog {
             after_read();
         }
         Ok(KernelEventPage {
+            // SQLite advances past a row even when this binary cannot decode it.
             next_after: records.last().map_or(after, |r| r.sequence),
-            records,
+            records: records
+                .into_iter()
+                .filter(|r| Some(r.sequence) != self.unsupported_sequence)
+                .collect(),
             recorder: None,
             stream: None,
         })
