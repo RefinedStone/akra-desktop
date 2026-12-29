@@ -1413,6 +1413,11 @@
   .diff-patch {
     forced-color-adjust: none;
   }
+
+  /* 줄에 붙은 의견과 그 단추는 코드가 아니다. */
+  .diff-patch [slot] {
+    forced-color-adjust: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
