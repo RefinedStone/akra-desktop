@@ -5,6 +5,8 @@ pub mod automation;
 pub mod pr_validation;
 // pull_request adapter는 밖에서 열린 PR 을 찾고, 읽고, head SHA 를 지정해 합친다. 아직 연결한 곳이 없다 (#4437).
 pub mod pull_request;
+// repository 는 저장소의 고유 id 와 기본 브랜치를 읽는다 (#4446).
+pub mod repository;
 // review_poller adapter는 PR review/comment activity를 읽는 outbound boundary다.
 // automation과 읽기 전용 polling을 별도 module로 나누어 GitHub 작업의 책임을 분리한다.
 pub mod review_poller;
