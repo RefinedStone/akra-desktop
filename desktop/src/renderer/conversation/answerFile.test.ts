@@ -39,9 +39,10 @@ it("asks for the names of one drawing together, and again when a turn starts or 
 
 it("starts the links of a document from its folder, also at the root", () => {
   const next = (document: string) => fullPath(folderOf(document), "next.md");
-  expect(["C:/docs/a.md", "C:\\docs\\a.md", "C:/a.md", "/a.md"].map(next)).toEqual(["C:/docs/next.md", "C:\\docs/next.md", "C:/next.md", "/next.md"]);
+  expect(["C:/docs/a.md", "C:\\docs\\a.md", "C:/a.md", "/a.md"].map(next)).toEqual(["C:/docs/next.md", "C:/docs/next.md", "C:/next.md", "/next.md"]);
   expect([folderOf("C:/a.md"), folderOf("/a.md")]).toEqual(["C:/", "/"]);
   expect(fullPath("C:/work", "/home/a.md")).toBe("/home/a.md");
+  expect([fullPath("C:\\work\\docs\\", "../README.md"), fullPath("/work/docs", "./../docs//a.md"), fullPath("/", "../a.md")]).toEqual(["C:/work/README.md", "/work/docs/a.md", "/a.md"]);
 });
 
 it("shows the properties at the start of a document as code", () => {
