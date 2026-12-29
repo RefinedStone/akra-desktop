@@ -11,6 +11,7 @@ export const terminal = {
   "terminal.new": "새 터미널",
   "terminal.quote": "고른 출력을 대화에 넣기",
   "terminal.hide": "터미널 숨기기",
+  "terminal.openLink": "{key}클릭으로 열기",
   "terminal.copied": "고른 출력을 복사했습니다",
   "terminal.shellEnded": "[셸이 끝났습니다: 종료 코드 {code}]",
   "terminal.shellFailed": "셸을 열 수 없습니다: {reason}",

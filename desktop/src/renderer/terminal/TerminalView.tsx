@@ -14,6 +14,7 @@ import { useSettings } from "../session/settingsStore";
 import { useUiStore } from "../session/uiStore";
 import { conversationTerminals } from "./conversationTerminals";
 import { shellPath } from "./shellPath";
+import { openLinks } from "./terminalLinks";
 import { watchCommands } from "./terminalSettled";
 
 export interface TerminalViewProps {
@@ -76,6 +77,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     terminal.loadAddon(fit);
     terminal.open(container);
     container.akraTerminal = terminal;
+    openLinks(terminal, container);
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
       const key = clipboardKey(event, terminal.hasSelection());
