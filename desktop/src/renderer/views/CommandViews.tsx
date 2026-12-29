@@ -46,6 +46,9 @@ const PALETTE_LIMIT = 50;
 /** 글을 쓰기 전에 명령 위에 보일 스레드의 수이다. */
 const PALETTE_THREADS = 6;
 
+/** "다음 할 일이나 새 답"이 연, 읽지 않았던 대화이다. */
+let readByCommand: string | null = null;
+
 /**
  * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 메뉴가 맡는 명령(확대, 새 창)은 main 이
  * 처리한다. `onNavigate` 는 단축키에서만 준다.
@@ -57,12 +60,15 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
       const claude = view === "remote" && remoteHost === CLAUDE_HOST;
       const threadId = (claude ? remoteHostStore(CLAUDE_HOST) : useDesktopStore).getState().openThreadId;
       const here: AttentionPlace | null = view === "fleet" ? { view } : (view === "thread" || claude) && threadId ? { view: "thread", threadId } : null;
-      const { rows, complete } = currentFleet();
-      const next = nextAttentionPlace(rows, here);
+      const { rows, unread, complete } = currentFleet();
+      const next = nextAttentionPlace(rows, unread, here, here?.view === "thread" && here.threadId === readByCommand);
       if (!next || JSON.stringify(next) === JSON.stringify(here)) {
         toast(!complete ? t("views.nextIncomplete") : next ? t("views.nextNoOther") : t("views.nextNone"));
       } else if (next.view === "fleet") showView("fleet");
-      else onOpenThread?.(next.threadId);
+      else {
+        readByCommand = unread.includes(next.threadId) ? next.threadId : null;
+        onOpenThread?.(next.threadId);
+      }
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => openNewThread(),

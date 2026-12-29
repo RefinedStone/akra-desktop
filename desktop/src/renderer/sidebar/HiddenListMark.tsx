@@ -33,7 +33,7 @@ export function SidebarToggle({ shown }: { shown: boolean }) {
   const waiting = shown ? [] : rows.filter((row) => row.mark === "approval" || row.mark === "question" || !seen.current.has(keyOf(row)));
   const title = t("app.sidebarKey", { key: MOD_KEY });
   return (
-    <button type="button" className="icon-button sidebar-toggle" title={waiting.length > 0 ? `${title} · ${t("sidebar.waitingCount", { count: waiting.length })}` : title}
+    <button type="button" className="icon-button sidebar-toggle" title={waiting.length > 0 ? `${title} · ${t("sidebar.waitingCount", { count: waiting.length, key: MOD_KEY })}` : title}
       onClick={toggleSidebar} aria-expanded={shown} data-testid="sidebar-toggle">
       <Icon name="sidebar" />
       {waiting.length > 0 && <span className={`status-mark status-mark-${urgent(waiting)}`} data-testid="sidebar-waiting" />}
