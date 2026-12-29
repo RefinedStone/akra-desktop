@@ -8,7 +8,7 @@ import { MOD_KEY } from "../session/uiStore";
  * 한글처럼 ASCII 가 아닌 글자는 구분 글자 뒤에서만 주소로 본다(`/wiki/문서`, `?q=코틀린`). 영문이나 숫자 뒤에 붙은 것과 조사는
  * 주소를 감싼 글이다(`localhost:3000에서`, `/에서`).
  */
-const URL_TEXT = /https?:\/\/(?:[\w!#$%&()*+,\-./:;=?@[\]~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
+const URL_TEXT = /https?:\/\/(?:[\w!#$%&'()*+,\-./:;=?@[\]~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
 /** 화면 폭에서 넘친 줄을 위아래로 이만큼만 잇는다. 줄바꿈 없는 큰 출력에서 마우스를 움직일 때마다 전부 읽지 않는다. */
 const MAX_ROWS = 100;
 
@@ -21,7 +21,7 @@ function withoutSentence(text: string): string {
     else if (text[end] === ")" && --round < 0) break;
     else if (text[end] === "]" && --square < 0) break;
   }
-  while (".,:;!?([".includes(text[end - 1]!)) end -= 1;
+  while (".,:;!?'*([".includes(text[end - 1]!)) end -= 1;
   return text.slice(0, end);
 }
 
@@ -50,7 +50,7 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
   const cutBefore = first > 0 && buffer.getLine(first)?.isWrapped, cutAfter = buffer.getLine(next)?.isWrapped;
   return [...text.matchAll(URL_TEXT)]
     .filter((match) => !(cutBefore && !/\s/.test(text.slice(0, match.index))) && !(cutAfter && match.index + match[0].length === text.length))
-    .map((match) => ({ at: match.index, url: withoutSentence(match[0]) }))
+    .map((match) => ({ at: match.index, url: withoutSentence(text[match.index - 1] === "'" ? match[0].split("'")[0]! : match[0]) }))
     .filter(({ url }) => URL.canParse(url))
     .map(({ at, url }) => ({ text: url, first: cells[at]!, end: cells[at + url.length - 1]! }))
     .map(({ text: url, first: from, end }) => ({ text: url, range: { start: { x: from.x, y: from.y }, end: { x: end.last, y: end.y } } }))
