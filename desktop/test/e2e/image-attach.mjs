@@ -89,6 +89,20 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="attachments"]') === null, null, { timeout: 5_000 });
   check("the attachments clear after sending", true);
 
+  // 읽지 못한 까닭은 읽기가 끝나도 남는다. ↑ 로 앞의 글을 불러오면 없어진다.
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function () { FileReader.prototype.readAsDataURL = read; setTimeout(() => this.onerror(), 50); };
+  });
+  await paste(page, [{ name: "broken.png", type: "image/png", size: 64 }]);
+  await reason.filter({ hasText: "broken.png" }).waitFor({ timeout: 5_000 });
+  await page.waitForTimeout(500);
+  check("the reason of a failed read stays after the reading ends", (await reason.count()) === 1);
+  await box.press("ArrowUp");
+  await reason.waitFor({ state: "detached", timeout: 5_000 });
+  check("a recalled message takes the old reason away", await box.inputValue() === "이 화면을 보세요");
+  await box.fill("");
+
   // 보낸 메시지에는 내부 이름이 아니라 이미지가 보인다.
   const picture = await page.evaluate(() => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 600, height: 400 });

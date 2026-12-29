@@ -162,7 +162,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     migrateThreadDraft(legacyKey, draftKey);
   }, [legacyKey, draftKey]);
   const sending = useComposerRequests((state) => state.pendingKeys.includes(draftKey));
-  const setDraft = (text: string) => setDraftFor(draftKey, text);
+  /** 사람이 글을 바꿨다. 앞의 글에 대한 오류는 지운다. */
+  const setDraft = (text: string) => { setError(null); setDraftFor(draftKey, text); };
   const inserted = useMemo(() => new InsertedText(useUiStore.getState().drafts[draftKey] ?? ""), [draftKey]);
   useLayoutEffect(() => inserted.shown(draft), [inserted, draft]);
   /** 글도 쓸 수 없다. 연결만 끊겼으면 초안은 이 기기에 있으므로 이어서 쓴다. 그때 막는 것은 요청을 보내는 일이다. */
@@ -306,7 +307,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   useEffect(() => {
     if (!viewing) setViewingOn(false);
   }, [viewing]);
-  // "읽는 중", "여는 중"은 그 일이 끝나면 사실이 아니다. 다른 까닭은 글이나 첨부를 바꿀 때 지운다.
+  // "읽는 중", "여는 중"은 그 일이 끝나면 사실이 아니다. 다른 까닭은 사람이 글이나 첨부를 바꿀 때 지운다.
   const readingImages = useImageDrafts((state) => (state.reading[legacyKey] ?? 0) > 0);
   useEffect(() => {
     setError((shown) => (shown === t("conversation.readingImages") && !readingImages) || (shown === t("conversation.opening") && legacyKey) ? null : shown);
@@ -330,7 +331,8 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     const written = useUiStore.getState().drafts[draftKey] ?? "";
     const next = insertPaths(written, input.current?.selectionStart ?? written.length, paths,
       home ? useUiStore.getState().homeCwd : localThreadCwd());
-    flushSync(() => setDraft(next.text));
+    // 함께 놓은 그림을 거절한 까닭은 남긴다.
+    flushSync(() => setDraftFor(draftKey, next.text));
     input.current?.focus();
     input.current?.setSelectionRange(next.caret, next.caret);
   };
@@ -787,7 +789,6 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             onChange={(event) => {
               prediction?.invalidate();
               if (!home) actions.onWrite?.();
-              setError(null);
               setDraft(event.target.value);
               if (isAgentFilling()) {
                 // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
