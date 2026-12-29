@@ -37,6 +37,7 @@ export function BranchCleanup({ cwd, close, onDeleted }: { cwd: string; close():
   });
   const remove = () => {
     setDeleting(true);
+    setFailure(null);
     window.akra.gitDeleteBranches(cwd, branches.filter(({ name }) => chosen.has(name))).then((result) => {
       onDeleted();
       if (!result.ok) return setFailure(result.message);

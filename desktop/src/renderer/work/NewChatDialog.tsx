@@ -58,6 +58,7 @@ export function NewChatDialog({ start, session, create, close }: {
       <button type="button" className="button" disabled={pending} onClick={close}>{t("common.cancel")}</button>
       <button type="button" className="button primary" disabled={!hosts || pending} onClick={() => {
         setPending(true);
+        setError("");
         void create(device || null, copy ? start.draft ?? "" : "").catch(cause => {
           setPending(false);
           setError(cause instanceof Error ? cause.message : String(cause));

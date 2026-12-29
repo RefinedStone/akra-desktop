@@ -306,8 +306,14 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   useEffect(() => {
     if (!viewing) setViewingOn(false);
   }, [viewing]);
+  // "읽는 중", "여는 중"은 그 일이 끝나면 사실이 아니다. 다른 까닭은 글이나 첨부를 바꿀 때 지운다.
+  const readingImages = useImageDrafts((state) => (state.reading[legacyKey] ?? 0) > 0);
+  useEffect(() => {
+    setError((shown) => (shown === t("conversation.readingImages") && !readingImages) || (shown === t("conversation.opening") && legacyKey) ? null : shown);
+  }, [readingImages, legacyKey]);
   const attachFiles = (files: readonly File[]) => {
     prediction?.invalidate();
+    setError(null);
     if (!legacyKey) {
       setError(t("conversation.opening"));
       return;
@@ -751,6 +757,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
                   <img src={image.url} alt={image.name} />
                   <button type="button" className="icon-button" title={t("conversation.removeNamed", { name: image.name })} aria-label={t("conversation.removeNamed", { name: image.name })}
                     onClick={() => {
+                      setError(null);
                       const putBack = putBackLater(attachments, image, (item) => item.id);
                       changeImages(legacyKey, (current) => current.filter((item) => item.id !== image.id));
                       toast(t("conversation.imageRemoved"), () => changeImages(legacyKey, putBack));
@@ -780,6 +787,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             onChange={(event) => {
               prediction?.invalidate();
               if (!home) actions.onWrite?.();
+              setError(null);
               setDraft(event.target.value);
               if (isAgentFilling()) {
                 // 모델이 넣은 글의 `@` 는 파일 찾기 요청을 보내지 않는다 (plan 36 §5.3 조건 1). 지금 언급을 기억해 두어
