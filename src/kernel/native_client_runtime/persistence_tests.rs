@@ -1,3 +1,5 @@
+mod history;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -24,6 +26,7 @@ struct FaultLog {
     fail_every_append: bool,
     pause_once: Mutex<Option<mpsc::Receiver<()>>>,
     panic_once: Mutex<Option<PanicGate>>,
+    after_page_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl KernelEventLogPort for FaultLog {
@@ -90,6 +93,9 @@ impl KernelEventLogPort for FaultLog {
             .take(limit)
             .cloned()
             .collect();
+        if let Some(after_read) = self.after_page_read.lock().unwrap().take() {
+            after_read();
+        }
         Ok(KernelEventPage {
             next_after: records.last().map_or(after, |r| r.sequence),
             records,

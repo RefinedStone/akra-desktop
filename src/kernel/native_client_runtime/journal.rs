@@ -14,7 +14,7 @@ use crate::kernel::kernel_event_recorder::{
     KernelEventRecorder, WriteBarrier, WriteOutcome, WriteReceipt,
 };
 
-/// 연산 조회가 저장소 뒤에 잇는 최근 기록의 수이다 (plan 18 K4-4). 기록기가 아직 쓰지 못한 기록을 덮을 만큼이면 된다.
+/// 조회가 저장소 뒤에 잇는 최근 기록의 수이다. 기록기는 바이트 한도라서 이보다 많은 사건이 대기할 수 있다.
 const RECENT_RECORDS: usize = 2048;
 
 /// 저장소 커널만 저장소를 붙인다. 붙이지 않은 기록은 사건을 버린다.
@@ -206,7 +206,7 @@ impl KernelJournal {
     pub(super) fn has_written(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
         self.store
             .as_ref()
-            .is_none_or(|store| store.recorder.has_finished(sequence, waker))
+            .is_none_or(|store| store.recorder.has_finished(sequence, Some(waker)))
     }
 
     /// 저장했거나 기록기에 넘긴 기록을 조회와 클라이언트에 보이게 한다.
@@ -236,13 +236,22 @@ impl KernelJournal {
             });
         };
         let limit = limit.clamp(1, MAX_KERNEL_EVENT_PAGE);
-        // Read the durable boundary first. A writer completing between these reads cannot
-        // make the query lose the recent records that woke an event waiter.
+        // Snapshot progress before both reads. Finishing a write after the page was
+        // read does not mean the page includes it. A finished gap (e.g. a failed
+        // append) cannot be filled by waiting for a later batch.
+        let recent_after = self.recent.front().map_or(0, |record| record.sequence - 1);
+        let pending_prefix = (after < recent_after
+            && !store.recorder.has_finished(recent_after, None))
+        .then(|| store.recorder.health());
         let stored_end = store.log.last_kernel_event_sequence(&store.workspace_dir)?;
         let mut page = store
             .log
             .load_kernel_events_after(&store.workspace_dir, after, limit)?;
-        if page.next_after >= stored_end {
+        // Keep the store's cursor, including skipped unknown rows. A reader short
+        // of a still-pending prefix must retry here instead of jumping to recent.
+        if page.next_after >= stored_end
+            && (pending_prefix.is_none() || page.next_after >= recent_after)
+        {
             for record in &self.recent {
                 if page.records.len() == limit {
                     break;
@@ -253,7 +262,10 @@ impl KernelJournal {
                 }
             }
         }
-        page.recorder = Some(store.recorder.health());
+        // An empty retry page must still explain the delay if the writer just drained.
+        page.recorder = pending_prefix
+            .filter(|_| page.next_after == after)
+            .or_else(|| Some(store.recorder.health()));
         page.stream = Some(store.stream.clone());
         Ok(page)
     }
