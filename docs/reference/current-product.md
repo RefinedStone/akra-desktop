@@ -805,7 +805,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   The delivery row then shows `permit_missing: integrate`, other tasks go on, and the slot stays in use.
 - `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
   commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
-  whether the pull request is merged. An attempt that failed does not run again. A missing `work` means that
+  whether the pull request is merged. A blocked delivery that the kernel tries again by itself is `running`.
+  An attempt that failed does not run again. A missing `work` means that
   the records cannot be read.
 - A kernel that stops during a run ends the attempt as `run_interrupted` when the next pool reconciliation
   releases the slot. Where the end of the worker processes cannot be proven (see the macOS and Linux rule

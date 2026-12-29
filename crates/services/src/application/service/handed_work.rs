@@ -9,6 +9,7 @@ use crate::application::port::inbound::stored_command_port::StoredCommandRejecti
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkOrderRepositoryPort;
+use crate::application::service::parallel_mode::distributor::blocked_delivery_retries;
 use crate::application::service::planning::task_mutation::PlanningTaskCreateInput;
 use crate::application::service::planning::{PlanningWorkOrderRequest, PlanningWorkOrderService};
 use crate::domain::handed_work::{
@@ -124,22 +125,13 @@ impl HandedWorkService {
         Ok(HandedWorkState::from_records(HandedWorkRecords {
             work,
             task,
-            leased: runtime
-                .slot_leases
-                .values()
-                .any(|lease| lease.task_id == task_id),
-            session: runtime
-                .session_details
-                .iter()
-                .filter(|session| session.task_id == task_id)
-                .max_by(|left, right| left.lease_started_at.cmp(&right.lease_started_at)),
+            leased: runtime.has_lease(task_id),
+            session: runtime.latest_session(task_id),
             delivery: runtime
-                .distributor_queue_records
-                .iter()
-                .rfind(|record| record.task_id == task_id)
+                .latest_delivery(task_id)
                 .map(|record| HandedWorkDelivery {
                     state: record.queue_state,
-                    waits: record.evidence_wait.is_some() || record.retry_not_before.is_some(),
+                    waits: record.evidence_wait.is_some() || blocked_delivery_retries(record),
                 }),
         }))
     }

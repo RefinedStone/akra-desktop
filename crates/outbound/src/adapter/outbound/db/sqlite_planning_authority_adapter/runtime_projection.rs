@@ -3077,6 +3077,7 @@ impl SqlitePlanningAuthorityAdapter {
         let slot_rows = transaction
             .execute("DELETE FROM runtime_slot_leases", [])
             .context("failed to clear runtime slot leases")?;
+        super::work_orders::settle_removed_handed_work(&transaction, |_| true)?;
         let invalid_rows = transaction
             .execute("DELETE FROM runtime_invalid_slot_leases", [])
             .context("failed to clear invalid runtime slot leases")?;
@@ -3255,6 +3256,14 @@ impl SqlitePlanningAuthorityAdapter {
                 )
                 .with_context(|| format!("failed to clear invalid reset slot lease `{slot_id}`"))?;
         }
+
+        super::work_orders::settle_removed_handed_work(&transaction, |key| {
+            report
+                .reset_session_keys
+                .iter()
+                .chain(&report.reset_queue_item_ids)
+                .any(|removed| removed == key)
+        })?;
 
         for session_key in &report.reset_session_keys {
             session_rows += transaction
@@ -3738,7 +3747,7 @@ fn read_runtime_pr_validation_revision(connection: &Connection) -> Result<i64> {
 
 // runtime projection 테이블들을 한 번씩 읽어 application port가 요구하는 snapshot 구조로 조립한다.
 // 저장 함수들은 table별 current row를 유지하고, 이 함수는 그 row들을 domain/application 타입으로 되돌리는 반대편이다.
-fn load_runtime_projection_snapshot(
+pub(super) fn load_runtime_projection_snapshot(
     // 호출자가 이미 authority DB를 열어 전달한다. 이 helper는 위치 해석을 모르고 row 조립에만 집중한다.
     connection: &Connection,
 ) -> Result<PlanningAuthorityRuntimeProjectionSnapshot> {

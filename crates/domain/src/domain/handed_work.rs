@@ -94,7 +94,7 @@ pub struct HandedWorkRecords<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HandedWorkDelivery {
     pub state: ParallelModeQueueItemState,
-    /// 증거나 다시 시도할 때를 기다린다. 막힌 것이 아니다.
+    /// 증거를 기다리거나 kernel 이 스스로 다시 시도한다. 끝난 것이 아니다.
     pub waits: bool,
 }
 

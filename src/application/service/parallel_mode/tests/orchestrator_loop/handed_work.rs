@@ -282,6 +282,52 @@ fn finished_work_leaves_a_new_pull_request_open() {
 }
 
 #[test]
+fn a_blocked_delivery_is_a_failure_only_when_the_kernel_stops_trying() {
+    let kernel = Kernel::new("handed-blocked");
+    *kernel.github.ensure_error.lock().unwrap() = Some("GitHub did not answer".into());
+    kernel.hand_over(ATTEMPT, None).unwrap();
+    let (_launched, events) =
+        kernel.dispatch(Arc::new(CompletingParallelAgentWorkerPort::default()));
+    finished(&events);
+    kernel
+        .service()
+        .process_distributor_queue(&kernel.workspace)
+        .unwrap();
+
+    // 처음 막힌 배달은 다시 시도할 시각이 아직 없다. 그래도 kernel 이 다시 시도하므로 끝이 아니다.
+    let first = kernel.runtime().distributor_queue_records.remove(0);
+    assert_eq!(first.queue_state, ParallelModeQueueItemState::Blocked);
+    assert_eq!(first.retry_not_before, None);
+    assert_eq!(kernel.look(), HandedWorkState::Running, "{first:#?}");
+
+    let store = SqlitePlanningAuthorityAdapter::new();
+    let record = |change: &dyn Fn(&mut PlanningAuthorityDistributorQueueRecord)| {
+        let mut record = first.clone();
+        change(&mut record);
+        PlanningAuthorityPort::upsert_runtime_distributor_queue_record(
+            &store,
+            &kernel.workspace,
+            &record,
+        )
+        .unwrap();
+    };
+    let blocked = failed(HandedWorkFailure::DeliveryBlocked);
+    record(&|record| record.integration_note = "the source branch moved".into());
+    assert_eq!(kernel.look(), blocked);
+    record(&|record| {
+        record.retry_attempts = 8;
+        record.retry_not_before = Some("2026-01-01T00:00:00Z".into());
+    });
+    assert_eq!(kernel.look(), blocked);
+
+    store
+        .clear_parallel_runtime_projections(&kernel.workspace, "handed work test")
+        .unwrap();
+    assert_eq!(kernel.look(), blocked);
+    kernel.assert_never_runs_again();
+}
+
+#[test]
 fn a_worker_that_does_not_start_is_not_tried_again() {
     let kernel = Kernel::new("handed-startup");
     kernel.hand_over(ATTEMPT, None).unwrap();
