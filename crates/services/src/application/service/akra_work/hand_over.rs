@@ -31,7 +31,7 @@ pub struct HandOverService<'a> {
 pub enum HandOver {
     /// Codex 의 시도이다. PR 이 열렸으면 `linked` 가 있다. 그 뒤의 새 커밋은 부르는 쪽이 GitHub 에서 읽어 적는다.
     Going(Attempt),
-    /// kernel 이 받았는지 모른다. 시도는 `Sending` 이다. 어느 메서드든 다시 부르면 같은 id 로 이어 간다.
+    /// kernel 이 받았는지 모른다. `observe` 가 아닌 메서드를 다시 부르면 같은 id 로 이어 간다.
     Unknown { detail: String },
     /// Codex 의 시도가 실패로 닫혔다. 까닭은 영수증에 있다. 다시 부르면 같은 영수증이다.
     Failed(Receipt),
@@ -143,10 +143,37 @@ impl HandOverService<'_> {
     }
 
     /// 넘긴 조각의 끝을 kernel 에서 읽어 적는다. PR 을 잇기만 한다: CI 를 보지 않으므로 `Done` 영수증은 쓰지 않는다.
+    /// kernel 이 모르는 시도는 장부를 다시 읽고 같은 id 로 다시 보낸다.
     pub fn look(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
-        let looked = self.look_at_kernel(work_id, chunk_id);
+        let looked = self.look_at_kernel(work_id, chunk_id, true);
         self.stop_dot(work_id, chunk_id);
         looked
+    }
+
+    /// `look` 과 같지만 밖으로 아무것도 보내지 않는다. kernel 이 모르는 시도는 `Unknown` 이다.
+    pub(super) fn observe(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
+        self.look_at_kernel(work_id, chunk_id, false)
+    }
+
+    /// kernel 을 읽는 동안 사람이 일을 멈추거나 조각이 다른 시도로 갔을 수 있다. 그러면 보내지 않는다.
+    fn send_again(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        attempt_id: &str,
+    ) -> Result<HandOver, HandOverError> {
+        let current = self.current(work_id, chunk_id)?;
+        let handed = current
+            .handed()?
+            .filter(|handed| handed.id == attempt_id)
+            .ok_or(HandOverError::OtherAttempt)?;
+        if handed.state == AttemptState::Failed {
+            return self.failed(handed);
+        }
+        if handed.linked.is_some() {
+            return Ok(HandOver::Going(handed.clone()));
+        }
+        self.send(&current, handed)
     }
 
     fn start_codex(
@@ -192,7 +219,12 @@ impl HandOverService<'_> {
         Err(AkraWorkStoreError::Stale.into())
     }
 
-    fn look_at_kernel(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
+    fn look_at_kernel(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        sends: bool,
+    ) -> Result<HandOver, HandOverError> {
         let current = self.current(work_id, chunk_id)?;
         let handed = current.handed()?.ok_or(HandOverError::OtherAttempt)?;
         if handed.state == AttemptState::Failed {
@@ -207,8 +239,11 @@ impl HandOverService<'_> {
             .look(current.repository()?, &handed.id)
             .map_err(HandOverError::Kernel)?;
         match seen {
-            // 앞의 요청이 아직 가는 중일 수 있다. 실패로 닫지 않고 같은 id 로 다시 보낸다.
-            KernelWork::NotKnown => self.send(&current, handed),
+            // 앞의 요청이 아직 가는 중일 수 있다. 실패로 닫지 않는다.
+            KernelWork::NotKnown if sends => self.send_again(work_id, chunk_id, &handed.id),
+            KernelWork::NotKnown => Ok(HandOver::Unknown {
+                detail: "the kernel does not know the attempt".into(),
+            }),
             KernelWork::Waiting | KernelWork::Running => Ok(HandOver::Going(handed.clone())),
             KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
             KernelWork::Failed(failure) => {

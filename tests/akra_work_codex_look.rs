@@ -1,7 +1,7 @@
 //! 가짜 kernel 과 가짜 GitHub, 실제 SQLite 장부로 Codex 의 PR 을 본다. 실제 계정과 kernel 은 부르지 않는다.
 use akra_domain::domain::akra_work::attempt::*;
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings};
-use akra_domain::domain::akra_work::{Work, WorkRepository};
+use akra_domain::domain::akra_work::{Work, WorkRepository, WorkStage};
 use akra_domain::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
@@ -14,7 +14,9 @@ use akra_ports::application::port::outbound::github_pr_validation_port::{
 };
 use akra_ports::application::port::outbound::github_pull_request_port::*;
 use akra_services::application::service::akra_work::dot_throw::DotThrowService;
-use akra_services::application::service::akra_work::hand_over::{HandOver, HandOverService};
+use akra_services::application::service::akra_work::hand_over::{
+    HandOver, HandOverError, HandOverService,
+};
 use akra_services::application::service::akra_work::host::AkraWorkHost;
 use akra_services::application::service::akra_work::look::*;
 use anyhow::{Result, bail};
@@ -83,17 +85,23 @@ struct Outside {
     kernel: Mutex<Option<KernelWork>>,
     pull: Mutex<Option<GithubPullRequestObservation>>,
     during_read: Mutex<Option<DuringRead>>,
+    during_kernel_read: Mutex<Option<DuringRead>>,
+    hand_overs: AtomicUsize,
     kernel_reads: AtomicUsize,
     pull_reads: AtomicUsize,
 }
 
 impl AkraWorkKernelPort for Outside {
     fn hand_over(&self, _: AkraWorkHandOver<'_>) -> HandOverOutcome {
-        panic!("the kernel already has this attempt")
+        self.hand_overs.fetch_add(1, SeqCst);
+        HandOverOutcome::Accepted
     }
     fn look(&self, _: &WorkRepository, attempt_id: &str) -> Result<KernelWork> {
         assert_eq!(attempt_id, ATTEMPT);
         self.kernel_reads.fetch_add(1, SeqCst);
+        if let Some(write) = self.during_kernel_read.lock().unwrap().take() {
+            write();
+        }
         match self.kernel.lock().unwrap().clone() {
             Some(work) => Ok(work),
             None => bail!("the kernel did not answer"),
@@ -264,14 +272,14 @@ impl World {
     }
 
     /// PR 이 이어질 때까지 순환이 부르는 것이다.
-    fn cycle_looks(&self) -> HandOver {
+    fn cycle_looks(&self) -> Result<HandOver, HandOverError> {
         let service = HandOverService {
             ledger: self.ledger.as_ref(),
             settings: &Settings,
             kernel: self.outside.as_ref(),
             dots: &self.service().0,
         };
-        service.look("w-1", "c-write").unwrap()
+        service.look("w-1", "c-write")
     }
 
     fn host(&self, codex: bool) -> Arc<AkraWorkHost> {
@@ -482,7 +490,7 @@ fn a_pull_request_that_the_cycle_links_gets_its_receipt_at_once() {
         assert_eq!(world.next_deadline(), None);
 
         *world.outside.kernel.lock().unwrap() = Some(KernelWork::Pull(pull(HEAD)));
-        assert!(matches!(world.cycle_looks(), HandOver::Going(it) if it.linked.is_some()));
+        assert!(matches!(world.cycle_looks(), Ok(HandOver::Going(it)) if it.linked.is_some()));
         assert_eq!(world.head(), HEAD);
         assert_eq!(world.receipts(), []);
 
@@ -512,7 +520,7 @@ fn a_failure_after_an_unknown_receipt_is_still_a_failure() {
     for _ in 0..2 {
         assert!(matches!(
             world.cycle_looks(),
-            HandOver::Failed(receipt) if receipt.result == ReceiptResult::Failed
+            Ok(HandOver::Failed(receipt)) if receipt.result == ReceiptResult::Failed
         ));
     }
 }
@@ -538,6 +546,108 @@ fn a_run_without_a_pull_request_waits_or_ends() {
     assert_eq!(world.look(LookWake::Person).unwrap(), None);
     assert_eq!(world.receipts(), [receipt]);
     assert_eq!(world.outside.pull_reads.load(SeqCst), 0);
+}
+
+/// kernel 이 모르는 시도이다. 보는 것은 보내지 않는다. 순환이 부르는 `look` 만 같은 id 로 다시 보낸다.
+#[test]
+fn only_the_cycle_sends_an_attempt_that_the_kernel_does_not_know() {
+    let world = World::new();
+    *world.outside.kernel.lock().unwrap() = Some(KernelWork::NotKnown);
+    assert!(world.look(LookWake::Person).is_err());
+    for _ in 0..3 {
+        assert!(world.look(LookWake::Deadline).is_err());
+    }
+    let receipt = world.look(LookWake::Deadline).unwrap().unwrap();
+    assert_eq!(receipt.result, ReceiptResult::Uncertain);
+    assert_eq!(world.attempt().state, AttemptState::Thrown);
+    assert_eq!(world.outside.hand_overs.load(SeqCst), 0);
+
+    assert!(matches!(world.cycle_looks(), Ok(HandOver::Going(_))));
+    assert_eq!(world.outside.hand_overs.load(SeqCst), 1);
+}
+
+/// kernel 이 늦게 "모른다" 고 답하는 사이에 사람이 멈췄거나 조각이 다른 시도로 갔다.
+#[test]
+fn a_late_unknown_never_sends_a_stopped_or_replaced_attempt() {
+    for replaced in [false, true] {
+        for by_cycle in [false, true] {
+            let world = World::new();
+            *world.outside.kernel.lock().unwrap() = Some(KernelWork::NotKnown);
+            let ledger = world.ledger.clone();
+            let mut old = world.attempt();
+            *world.outside.during_kernel_read.lock().unwrap() = Some(Box::new(move || {
+                let mut work = ledger.work("w-1").unwrap().unwrap();
+                if !replaced {
+                    work.stage = WorkStage::Stopped;
+                    ledger.save(&mut work, WorkChange::default()).unwrap();
+                    return;
+                }
+                let new = Attempt {
+                    id: "a-2/codex".into(),
+                    ..old.clone()
+                };
+                work.chunks[1].attempt_id = Some(new.id.clone());
+                old.state = AttemptState::Moved;
+                let change = WorkChange {
+                    attempts: &[old, new],
+                    ..WorkChange::default()
+                };
+                ledger.save(&mut work, change).unwrap();
+            }));
+            if by_cycle {
+                let refused = world.cycle_looks().unwrap_err();
+                assert!(matches!(
+                    (replaced, refused),
+                    (false, HandOverError::WorkEnded) | (true, HandOverError::OtherAttempt)
+                ));
+            } else {
+                // 다음에 볼 때는 지금 시도가 아니므로 보지 않는다.
+                assert!(world.look(LookWake::Deadline).is_ok_and(|it| it.is_none()));
+            }
+            assert_eq!(world.outside.hand_overs.load(SeqCst), 0);
+            assert_eq!(world.receipts(), []);
+        }
+    }
+}
+
+/// 새 커밋의 CI 를 읽지 못하면 호스트가 1초, 2초, 4초 뒤에 다시 본다. 새 커밋의 5분은 그 뒤에 센다.
+#[tokio::test]
+async fn a_new_commit_with_unknown_checks_is_read_again_in_seconds() {
+    let world = World::new();
+    world.github_has(observed(HEAD, Pending));
+    world.look(LookWake::Deadline).unwrap().unwrap();
+    world.pass_minutes(5);
+    world.github_has(observed(NEW_HEAD, GithubRequiredCheckStatus::Unknown));
+    let due = world.clock.load(SeqCst);
+
+    let host = world.host(true);
+    host.start_observing();
+    for (looks, after) in [(1, 1_000), (2, 3_000), (3, 7_000)] {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while world.attempt().observation.unwrap().unread_looks != looks {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(world.head(), NEW_HEAD);
+        assert_eq!(next_deadline(&world.attempt(), 0), Some(due));
+        if looks == 3 {
+            world.github_has(observed(NEW_HEAD, Pending));
+        }
+        world.clock.store(due + after, SeqCst);
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while next_deadline(&world.attempt(), 0) != Some(due + 7_000 + 5 * MINUTE) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let results: Vec<_> = world.receipts().iter().map(|it| it.result).collect();
+    let (pending, unknown) = (ReceiptResult::Pending, ReceiptResult::Uncertain);
+    assert_eq!(results, [pending, unknown, pending]);
+    assert_eq!(world.outside.pull_reads.load(SeqCst), 5);
 }
 
 #[test]

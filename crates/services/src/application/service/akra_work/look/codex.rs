@@ -46,7 +46,8 @@ impl LookService {
     }
 
     /// 새로 적은 영수증이다. 같은 것을 다시 보았거나 아직 PR 이 없으면 없다. kernel 이나 GitHub 을 읽지 못하면 오류이다:
-    /// 실패로 적지 않는다. 마감이면 호스트가 다시 보고, 그래도 모르면 모른다고 적고 그 마감을 쓴다.
+    /// 실패로 적지 않는다. kernel 이 모르는 시도도 같다: 다시 보내는 것은 순환의 일이다. 마감이면
+    /// 호스트가 다시 보고, 그래도 모르면 모른다고 적고 그 마감을 쓴다.
     pub(super) fn look_codex(
         &self,
         handed: &Handed,
@@ -63,7 +64,7 @@ impl LookService {
             kernel: handed.kernel.as_ref(),
             dots: &self.thrower,
         };
-        let observed = match kernel.look(&work.id, chunk_id) {
+        let observed = match kernel.observe(&work.id, chunk_id) {
             Ok(HandOver::Failed(receipt)) => return Ok(Some(receipt)),
             Ok(HandOver::Going(attempt)) => attempt
                 .linked
@@ -111,6 +112,13 @@ impl LookService {
             if !current(&work, &attempt) {
                 return Ok(None);
             }
+            let schedule = (
+                attempt.candidates.clone(),
+                attempt
+                    .observation
+                    .as_ref()
+                    .map_or(0, |it| it.deadlines_seen),
+            );
             let mut receipt = match observed {
                 Ok(Some(observed)) => Some(write(&mut work, &mut attempt, observed, now)),
                 Ok(None) => None,
@@ -125,7 +133,9 @@ impl LookService {
             let again =
                 unknown && wake == LookWake::Deadline && state.unread_looks < MAX_UNREAD_LOOKS;
             if again {
+                // 호스트는 이 마감으로 1초, 2초, 4초를 센다. 새 커밋의 마감은 읽은 뒤에 센다.
                 state.unread_looks += 1;
+                (attempt.candidates, state.deadlines_seen) = schedule;
             } else if wake == LookWake::Deadline {
                 state.unread_looks = 0;
                 state.deadlines_seen = state.deadlines_seen.max(passed.count() as u8);
@@ -159,7 +169,7 @@ fn unread(attempt: &Attempt) -> Receipt {
     Receipt {
         attempt_id: attempt.id.clone(),
         result: ReceiptResult::Uncertain,
-        line: "kernel 이나 GitHub 을 읽지 못해 결과를 모릅니다.".into(),
+        line: "kernel 이나 GitHub 에서 확인하지 못해 결과를 모릅니다.".into(),
         refs: vec![],
         touches: attempt.chunk_id.clone().into_iter().collect(),
         target: None,
