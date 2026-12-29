@@ -1,6 +1,6 @@
 // 승인 카드 안에 그리는 양식이다 (#2836): 추가 권한 내용, 도구의 사용자 입력, MCP elicitation.
 // 응답은 그 요청의 응답 형식으로 만들어 `onRespond` 로 보낸다.
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
 
 import { t } from "../../shared/i18n";
 import type { FileSystemPath } from "../../shared/protocol/generated/v2/FileSystemPath";
@@ -62,7 +62,12 @@ function QuestionInput({ question, value, onChange }: {
   const options = question.options ?? [];
   const [other, setOther] = useState(options.length > 0 && !options.some((option) => option.label === value));
   const title = useId();
-  const text = { className: "approval-text", "aria-label": question.question, value, "data-testid": "user-input-text" };
+  const text = { className: "approval-text", "aria-label": question.question, value, "data-testid": "user-input-text",
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (!isSendKey(event, useSettings.getState().sendKey)) return;
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    } };
   return (
     <div className="approval-question question-field" role={options.length > 0 ? "radiogroup" : "group"} aria-labelledby={title} data-testid="user-input-question">
       <div id={title}><Markdown text={question.question} images={false} /></div>
@@ -81,11 +86,7 @@ function QuestionInput({ question, value, onChange }: {
       )}
       {(options.length === 0 || other) && (question.isSecret
         ? <input type="password" {...text} onChange={(event) => onChange(event.target.value)} />
-        : <textarea rows={1} {...text} onChange={(event) => onChange(event.target.value)} onKeyDown={(event) => {
-          if (!isSendKey(event, useSettings.getState().sendKey)) return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }} />)}
+        : <textarea rows={1} {...text} onChange={(event) => onChange(event.target.value)} />)}
     </div>
   );
 }

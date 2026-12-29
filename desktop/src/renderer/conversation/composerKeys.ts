@@ -19,7 +19,7 @@ interface SendKeyEvent {
  * `isComposing` 이 true 이거나 `keyCode` 가 229 이다.
  */
 export function isSendKey(event: SendKeyEvent, sendKey: SendKey): boolean {
-  return isEnter(event) && !event.shiftKey && (event.ctrlKey || event.metaKey) === (sendKey === "mod-enter");
+  return isEnter(event) && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) === (sendKey === "mod-enter");
 }
 
 /** 진행 중인 턴이 끝나면 보내는 글쇠이다. 보내는 글쇠가 Ctrl(⌘)+Enter 이면 Shift 를 더한다. */
