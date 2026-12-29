@@ -155,7 +155,9 @@ try {
   console.log("PASS the list and the line go to a question");
 
   // 글을 쓰던 자리에서 앞뒤 질문으로 간다. 답을 읽는 중이면 먼저 그 답의 질문으로 간다.
-  await input.fill("쓰던 글");
+  // macOS 에서 글이 있으면 그 글의 문단을 옮기는 키이다.
+  const written = process.platform === "darwin" ? "" : "쓰던 글";
+  await input.fill(written);
   await input.press("Alt+ArrowUp");
   await atTop(17);
   // 화면이 옮겨지기 전에 이어서 눌러도 누른 만큼 간다.
@@ -174,7 +176,7 @@ try {
   await atTop(14);
   await page.getByTitle("다음 질문 (").click();
   await atTop(15);
-  assert.equal(await input.inputValue(), "쓰던 글");
+  assert.equal(await input.inputValue(), written);
   await input.fill("");
   await list.click();
   await question(18).click();
@@ -239,8 +241,13 @@ try {
   await question(24).click();
   await atTop(24);
   await reads(24);
-  // 다음 질문이 없으면 답의 끝으로 간다.
-  await input.press("Alt+ArrowDown");
+  // 다음 질문이 없으면 답의 끝으로 간다. 마지막 질문으로 가는 중에 눌러도 끝에 머문다.
+  await settled();
+  await input.press("Alt+ArrowUp");
+  await atTop(23);
+  await settled();
+  await input.evaluate((element) => { for (let each = 0; each < 2; each += 1) element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true })); });
+  await settled();
   await page.waitForFunction(() => { const view = document.querySelector("[data-testid=conversation]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
   console.log("PASS older questions are read from the list");
 } finally {
