@@ -165,11 +165,11 @@ function PublishActions({ cwd, summary, git, lock, onChanged, onOpenUrl }: { cwd
         >
           <label>
             {t("common.title")}
-            <input value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value }, true)} maxLength={256} required data-delivery-action="pr" />
+            <input spellCheck value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value }, true)} maxLength={256} required data-delivery-action="pr" />
           </label>
           <label>
             {t("conversation.prBody")}
-            <textarea value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value }, true)} />
+            <textarea spellCheck value={form.body} onChange={(event) => setForm({ ...form, body: event.target.value }, true)} />
           </label>
           <label>
             {t("conversation.prBase")}

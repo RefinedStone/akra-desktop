@@ -122,6 +122,8 @@ try {
   // 앱에서 커밋할 수 있으면 메시지 칸으로 간다. 합치다가 충돌했으면 터미널에서 정리한다.
   const refresh = async () => { await panel.getByTestId("review-view-menu").click(); await page.getByTestId("review-refresh").click(); };
   const form = panel.getByTestId("commit-form"), message = form.getByLabel("커밋 메시지");
+  await message.waitFor();
+  assert.deepEqual(await message.evaluate((field) => [field.spellcheck, document.querySelector("[data-testid=composer-input]")?.spellcheck]), [true, false], "only the text for other people is checked");
   await panel.getByRole("button", { name: "커밋 메시지로 이동" }).click();
   assert.equal(await message.evaluate((field) => document.activeElement === field), true);
   git(fix, "checkout", "-q", "--detach");

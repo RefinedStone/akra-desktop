@@ -386,7 +386,7 @@ function Editor({ article, edit, working, act, onDone, children }: Omit<ViewProp
       <span className="bar-spacer" />
       <span className="muted">{t("extensions.editingEdition", { edition: from.edition })}</span>
     </div>
-    <label>{t("extensions.draft")}<textarea className="blog-draft" aria-label={t("extensions.draft")} readOnly={working} value={edit?.text ?? article.draft}
+    <label>{t("extensions.draft")}<textarea spellCheck className="blog-draft" aria-label={t("extensions.draft")} readOnly={working} value={edit?.text ?? article.draft}
       onChange={e => setFormDraft(key, e.target.value === from.draft ? null
         : { text: e.target.value, from: { draft: from.draft, edition: from.edition, revision: from.revision } })} /></label>
     <div className="blog-row">

@@ -67,12 +67,12 @@ export function IssueWriteStep({ opened, writing, body, preview, strict, disable
   return <>
     <TemplateProblem template={template} />
     <label className="issue-create-field"><span>{t("common.title")}{mark(errors.find((error) => error.field === "title"))}</span>
-      <input value={title} disabled={disabled} onFocus={(event) => { area.current = { input: event.currentTarget, section: null }; }}
+      <input spellCheck value={title} disabled={disabled} onFocus={(event) => { area.current = { input: event.currentTarget, section: null }; }}
         onChange={(event) => onTitle(event.target.value)} data-testid="issue-draft-title" /></label>
     {sections.map(({ label, value }, index) => {
       const input = template.requiredInputs.find((each) => each.label.trim() === label);
       const common = {
-        value, disabled, "data-testid": whole ? "issue-draft-body" : "issue-create-section",
+        value, disabled, spellCheck: true, "data-testid": whole ? "issue-draft-body" : "issue-create-section",
         onFocus: (event: { currentTarget: TextInput }) => { area.current = { input: event.currentTarget, section: index }; },
         onChange: (event: { target: { value: string } }) => onSection(index, event.target.value),
       };
