@@ -2682,7 +2682,8 @@ export class DesktopSession {
     }
     if (method === "thread/archived" || method === "thread/deleted") {
       if (threadId === this.store.getOpenThreadId()) this.invalidatePrediction();
-      this.nextTurnQueue.pause(threadId, t("session.queueArchived"));
+      if (method === "thread/deleted") this.nextTurnQueue.forget(threadId);
+      else this.nextTurnQueue.pause(threadId, t("session.queueArchived"));
       this.removeThreadProjection(threadId);
     }
     if (method === "thread/unarchived") {

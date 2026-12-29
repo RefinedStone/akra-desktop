@@ -1973,7 +1973,7 @@ describe("status changes while listing threads", () => {
 
 describe("thread lifecycle notifications from other windows", () => {
   it("adds started threads, renames, removes archived or deleted threads, and restores unarchived ones without a new list", async () => {
-    const { state, receive, replyTo, emitState, sent } = harness();
+    const { session, state, receive, replyTo, emitState, sent } = harness();
     emitState("connected");
     await flush();
     replyTo("initialize", {});
@@ -1994,11 +1994,15 @@ describe("thread lifecycle notifications from other windows", () => {
     notify("thread/name/updated", { threadId: "a", threadName: "Renamed" });
     expect(listed()).toEqual([["/new", ["c:c"]], ["/w", ["a:Renamed", "b:b"]]]);
 
+    // 보관한 대화의 예약은 되돌리면 이어 간다. 지운 대화의 예약은 없앤다.
+    for (const id of ["b", "c"]) session.nextTurnQueue.enqueue(id, "later", "active");
     notify("thread/archived", { threadId: "b" });
     notify("thread/deleted", { threadId: "c" });
     expect(listed()).toEqual([["/w", ["a:Renamed"]]]);
+    expect(["b", "c"].map((id) => session.nextTurnQueue.snapshot(id).items.length)).toEqual([1, 0]);
 
     notify("thread/unarchived", { threadId: "b" });
+    await expect(session.deleteThread("b")).rejects.toThrow("되돌린 대화");
     await flush();
     expect(sent.at(-1)).toMatchObject({ method: "thread/read", params: { threadId: "b", includeTurns: false } });
     replyTo("thread/read", { thread: thread("b", "/w", 1) });
