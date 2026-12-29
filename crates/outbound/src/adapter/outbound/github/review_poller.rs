@@ -449,7 +449,7 @@ impl GithubReviewPollerAdapter {
                 &api_version,
                 &authorization,
                 &user_agent,
-                Some(request_body),
+                Some(("POST", request_body)),
                 self.subprocess_timeout,
             )
             .map_err(|_| {
@@ -463,6 +463,45 @@ impl GithubReviewPollerAdapter {
             ));
         }
         parse_validation_http_response(&output.stdout, Utc::now())
+    }
+
+    /// PR 합치기를 한 번만 보낸다. 바깥의 `Err` 은 GitHub 의 답을 받지 못한 것이고, 안의 `Err` 은 GitHub 의
+    /// 거절이다. 부르는 쪽이 둘을 다르게 다룬다.
+    pub(super) fn send_pull_request_merge(
+        &self,
+        endpoint: &str,
+        request_body: &str,
+    ) -> std::result::Result<ValidationHttpExchange, GithubPrValidationError> {
+        let output = self
+            .run_validation_curl_process(
+                &format!("{}{endpoint}", self.api_base_url),
+                &format!("X-GitHub-Api-Version: {GITHUB_API_VERSION}"),
+                &format!("Authorization: Bearer {}", self.token),
+                &format!("User-Agent: {}", self.user_agent),
+                Some(("PUT", request_body)),
+                self.subprocess_timeout,
+            )
+            .ok()
+            .filter(|output| output.status.success())
+            .ok_or_else(|| GithubPrValidationError::retryable("GitHub did not answer the merge"))?;
+        parse_validation_http_exchange(&output.stdout, Utc::now())
+    }
+
+    pub(super) fn ensure_write_identity(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        struct AuthenticatedUser {
+            login: String,
+        }
+        let expected = self
+            .write_login
+            .as_deref()
+            .context("GitHub PR writes require a pinned GitHub write identity")?;
+        let user: AuthenticatedUser = self.fetch_object("/user")?;
+        anyhow::ensure!(
+            user.login.eq_ignore_ascii_case(expected),
+            "GitHub PR write identity did not match"
+        );
+        Ok(())
     }
 
     fn fetch_json(&self, endpoint: &str) -> Result<String> {
@@ -553,7 +592,7 @@ impl GithubReviewPollerAdapter {
         api_version: &str,
         authorization: &str,
         user_agent: &str,
-        request_body: Option<&str>,
+        write: Option<(&str, &str)>,
         request_timeout: Duration,
     ) -> io::Result<Output> {
         let config = build_curl_stdin_config(api_version, authorization, user_agent);
@@ -586,11 +625,11 @@ impl GithubReviewPollerAdapter {
                 "-",
             ])
             .arg(url);
-        if let Some(request_body) = request_body {
+        if let Some((method, request_body)) = write {
             command
                 .args([
                     "--request",
-                    "POST",
+                    method,
                     "--header",
                     "Content-Type: application/json",
                 ])
@@ -720,19 +759,7 @@ impl PrReviewGithubPort for GithubReviewPollerAdapter {
         body: &str,
     ) -> Result<u64> {
         review_pull_endpoint(target)?;
-        #[derive(Deserialize)]
-        struct AuthenticatedUser {
-            login: String,
-        }
-        let expected = self
-            .write_login
-            .as_deref()
-            .context("PR review comments require a pinned GitHub write identity")?;
-        let user: AuthenticatedUser = self.fetch_object("/user")?;
-        anyhow::ensure!(
-            user.login.eq_ignore_ascii_case(expected),
-            "GitHub PR review write identity did not match"
-        );
+        self.ensure_write_identity()?;
         #[derive(Deserialize)]
         struct Comment {
             id: u64,
@@ -768,7 +795,19 @@ impl PrReviewGithubPort for GithubReviewPollerAdapter {
     }
 }
 
-fn review_pull_endpoint(target: &GithubPullRequestTarget) -> Result<String> {
+pub(super) fn review_pull_endpoint(target: &GithubPullRequestTarget) -> Result<String> {
+    anyhow::ensure!(
+        target.number > 0 && is_repository_full_name(&target.repository),
+        "invalid GitHub PR review target"
+    );
+    Ok(format!(
+        "/repos/{}/pulls/{}",
+        target.repository, target.number
+    ))
+}
+
+/// 저장소 이름은 API 경로가 된다. GitHub 이름에 쓸 수 있는 글자만 받는다.
+pub(super) fn is_repository_full_name(repository: &str) -> bool {
     let valid_segment = |segment: &str| {
         !segment.is_empty()
             && !matches!(segment, "." | "..")
@@ -776,18 +815,9 @@ fn review_pull_endpoint(target: &GithubPullRequestTarget) -> Result<String> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
-    anyhow::ensure!(
-        target.number > 0
-            && target
-                .repository
-                .split_once('/')
-                .is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name)),
-        "invalid GitHub PR review target"
-    );
-    Ok(format!(
-        "/repos/{}/pulls/{}",
-        target.repository, target.number
-    ))
+    repository
+        .split_once('/')
+        .is_some_and(|(owner, name)| valid_segment(owner) && valid_segment(name))
 }
 
 /// `None` means that a later read of the same head cannot give a diff either.
@@ -881,11 +911,24 @@ impl GithubReviewPollerAdapter {
     }
 }
 
+/// HTTP status 와 그 답이다. 2xx 가 아니면 답이 `Err` 이다.
+pub(super) type ValidationHttpExchange = (
+    u16,
+    std::result::Result<super::pr_validation::GithubValidationApiResponse, GithubPrValidationError>,
+);
+
 fn parse_validation_http_response(
     output: &[u8],
     observed_at: DateTime<Utc>,
 ) -> std::result::Result<super::pr_validation::GithubValidationApiResponse, GithubPrValidationError>
 {
+    parse_validation_http_exchange(output, observed_at)?.1
+}
+
+fn parse_validation_http_exchange(
+    output: &[u8],
+    observed_at: DateTime<Utc>,
+) -> std::result::Result<ValidationHttpExchange, GithubPrValidationError> {
     if output.len() > MAX_GITHUB_RESPONSE_BYTES + 64 * 1024 {
         return Err(GithubPrValidationError::integrity_failed(
             "GitHub validation response exceeded its bounded envelope",
@@ -916,10 +959,13 @@ fn parse_validation_http_response(
             .and_then(|seconds| Utc.timestamp_opt(seconds, 0).single()),
     };
     if (200..300).contains(&status) {
-        return Ok(super::pr_validation::GithubValidationApiResponse {
-            body: body.to_string(),
-            metadata,
-        });
+        return Ok((
+            status,
+            Ok(super::pr_validation::GithubValidationApiResponse {
+                body: body.to_string(),
+                metadata,
+            }),
+        ));
     }
     let retry_after_at = validation_header(headers, "retry-after").and_then(|value| {
         value
@@ -942,12 +988,13 @@ fn parse_validation_http_response(
         409 | 422 => GithubPrValidationErrorClass::IdentityFailed,
         _ => GithubPrValidationErrorClass::IntegrityFailed,
     };
-    Err(GithubPrValidationError::new(
+    let refusal = GithubPrValidationError::new(
         class,
         format!("GitHub validation request returned HTTP {status}"),
     )
     .with_retry_after_at(retry_after_at)
-    .with_provider_metadata(metadata))
+    .with_provider_metadata(metadata);
+    Ok((status, Err(refusal)))
 }
 
 fn split_validation_http_envelope(

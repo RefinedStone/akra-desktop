@@ -3,6 +3,8 @@
 pub mod automation;
 // pr_validation adapter는 하나의 고정된 PR revision에 대한 검증 evidence를 읽는다.
 pub mod pr_validation;
+// pull_request adapter는 밖에서 열린 PR 을 찾고, 읽고, head SHA 를 지정해 합친다. 아직 연결한 곳이 없다 (#4437).
+pub mod pull_request;
 // review_poller adapter는 PR review/comment activity를 읽는 outbound boundary다.
 // automation과 읽기 전용 polling을 별도 module로 나누어 GitHub 작업의 책임을 분리한다.
 pub mod review_poller;
@@ -25,6 +27,7 @@ pub use self::issue_board_field::GithubIssueBoardFieldAdapter;
 pub use self::issue_snapshot::GithubIssueSnapshotAdapter;
 pub use self::issue_update::GithubIssueUpdateAdapter;
 pub use self::pr_validation::GithubPrValidationAdapter;
+pub use self::pull_request::GithubPullRequestAdapter;
 // review poller re-export도 같은 public surface를 제공해 composition이 port 구현체를 직접 주입하게 한다.
 pub use self::resource_version::GithubResourceVersionAdapter;
 pub use self::review_poller::GithubReviewPollerAdapter;

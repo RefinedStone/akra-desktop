@@ -669,6 +669,36 @@ exit 22
 }
 
 #[test]
+fn a_merge_is_one_put_and_a_refusal_differs_from_no_answer() {
+    let root = unique_temp_dir("review-poller-merge");
+    fs::create_dir_all(&root).expect("fixture root should be created");
+    // 인자를 확인한 뒤 409 로 답한다. 인자가 다르면 curl 이 답을 받지 못한 것처럼 끝난다.
+    let script = write_executable_script(
+        &root,
+        "fake-curl",
+        r#"#!/bin/sh
+set -eu
+cat >/dev/null
+case " $* " in
+  *" https://api.test/repos/acme/widgets/pulls/42/merge --request PUT "*" --data-binary {\"sha\":\"x\"} "*) ;;
+  *) exit 28 ;;
+esac
+printf 'HTTP/2 409\r\n\r\n{}\nAKRA_VALIDATION_HTTP_STATUS:409'
+"#,
+    );
+    let adapter = fake_adapter(&script);
+    let endpoint = "/repos/acme/widgets/pulls/42/merge";
+
+    let (status, answer) = adapter
+        .send_pull_request_merge(endpoint, r#"{"sha":"x"}"#)
+        .expect("GitHub answered");
+    assert_eq!(status, 409);
+    assert!(answer.is_err());
+    assert!(adapter.send_pull_request_merge(endpoint, "other").is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn fetch_json_reports_curl_spawn_failure_with_url_context() {
     let missing_curl = unique_temp_dir("review-poller-missing-curl").join("missing-curl");
     let adapter = fake_adapter(&missing_curl);
