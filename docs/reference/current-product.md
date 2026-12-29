@@ -1323,6 +1323,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   the mode right before the next turn (`thread/settings/update`, experimental API) and starts no turn when that fails. A last turn that ends
   with a plan has "이 계획대로 구현": it chooses "바로 일하기", puts a request in the message box, and sends nothing.
   A letter typed or a paste made in the conversation, outside a field, a panel, or a dialog, goes to the composer.
+  A notice says when a field with a length limit cuts a pasted text, and when a field other than the composer gets a picture.
   While Desktop still reads a conversation, the composer shows its draft and takes text and pictures. Only sending waits until it is open.
   PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes

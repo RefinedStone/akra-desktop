@@ -338,4 +338,6 @@ export const views = {
   "views.zoomDotWindow": "dot 창",
   "views.zoomChat": "ChatGPT 옆 칸",
   "views.zoomWebPage": "웹 페이지",
+  "views.pasteTextOnly": "이 칸에는 글만 붙여 넣을 수 있습니다.",
+  "views.pasteCut": "이 칸에는 {limit}자까지 쓸 수 있습니다. 붙여 넣은 글의 끝 {count}자가 빠졌습니다.",
 } as const;

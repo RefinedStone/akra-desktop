@@ -341,4 +341,6 @@ export const views = {
   "views.zoomDotWindow": "Dot window",
   "views.zoomChat": "ChatGPT side panel",
   "views.zoomWebPage": "Web page",
+  "views.pasteTextOnly": "This field takes text only.",
+  "views.pasteCut": "This field takes up to {limit} characters. The last {count} characters of the pasted text were left out.",
 } satisfies Record<keyof typeof ko, Entry>;
