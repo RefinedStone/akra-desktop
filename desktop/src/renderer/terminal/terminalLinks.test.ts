@@ -21,6 +21,8 @@ describe("a web address in the terminal", () => {
     expect(texts(1, "  Local: http://localhost:5173/")).toEqual(["http://localhost:5173/"]);
     expect(texts(1, "(see https://a.dev/x?y=1&z=%20#top).")).toEqual(["https://a.dev/x?y=1&z=%20#top"]);
     expect(texts(1, "http://localhost:3000에서 엽니다, https://b.dev/c!")).toEqual(["http://localhost:3000", "https://b.dev/c"]);
+    expect(texts(1, "(https://en.dev/wiki/Function_(mathematics)), [http://[::1]:80/a]")).toEqual(["https://en.dev/wiki/Function_(mathematics)", "http://[::1]:80/a"]);
+    expect(texts(1, "http://[::1] https://a.dev/b(. https://... http://[")).toEqual(["http://[::1]", "https://a.dev/b"]);
     expect(texts(1, "file:///etc/passwd javascript:alert(1) https://")).toEqual([]);
   });
 
