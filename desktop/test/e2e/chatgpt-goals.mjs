@@ -136,6 +136,7 @@ const gatewayOptions = {
     if (params.action === "edit" && editRefused) return { error: { code: -32000, message: "모의 저장 거절" } };
     if (params.action !== "list") writes.push(params);
     if (params.action === "answer") delete goals[0].decisionQuestion;
+    if (params.action === "linkPr") goals[0].reason = "PR 연결 대기";
     if (params.action === "capacity") {
       const c = goals[0].capacity;
       assert.equal(params.hostRevision, c.revision);
@@ -653,7 +654,32 @@ try {
   await capacity.getByText(/한도 여유/).waitFor();
   assert.deepEqual(writes.slice(-2).map(item => item.operation), ["stop", "resume"]);
   await captureHost("resumed");
-  change({ capacity: null, handoff: null, reason: "Sent reason", reasonText: { code: "pull_no_review" },
+  // A revised plan can pin both PR slots while this same panel stays mounted.
+  const savedTasks = goals[0].tasks;
+  const pinnedTasks = structuredClone(savedTasks);
+  pinnedTasks[goals[0].index].acceptanceCriteria = ["file:result", "pr-review:17", "pr-merge:17", "looks right"];
+  change({ capacity: null, handoff: null, tasks: pinnedTasks, reason: "PR 조건 확인", reasonText: undefined });
+  await restored.locator(".goal-reason").getByText("PR 조건 확인", { exact: true }).waitFor();
+  await pickMove(restarted, "기존 PR로 완료 조건 확인");
+  const prNumber = restored.getByRole("spinbutton", { name: "PR 번호" });
+  assert.equal(await prNumber.inputValue(), "17");
+  assert.ok(!await prNumber.isEditable());
+  for (const [label, index] of [["병합 조건", "2"], ["독립 승인 조건", "1"]]) {
+    const select = restored.getByRole("combobox", { name: label });
+    assert.equal(await select.inputValue(), index, label);
+    assert.ok(await select.isDisabled());
+    assert.equal(await select.locator("option").count(), 1);
+  }
+  await restored.getByRole("textbox", { name: "저장소", exact: true }).fill("example/app");
+  await restored.getByRole("textbox", { name: "대상 브랜치" }).fill("dev");
+  await restored.getByRole("textbox", { name: "검토한 head SHA" }).fill("a".repeat(40));
+  const linkPr = restored.getByRole("button", { name: "PR 연결 확인" });
+  assert.ok(await linkPr.isEnabled(), "pinned PR fields must enable submission");
+  await linkPr.click();
+  await restored.locator(".goal-reason").getByText("PR 연결 대기", { exact: true }).waitFor();
+  assert.deepEqual(writes.at(-1), { action: "linkPr", id: goals[0].id, revision: goals[0].revision, confirmed: true,
+    link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 2, reviewIndex: 1 } });
+  change({ tasks: savedTasks, capacity: null, handoff: null, reason: "Sent reason", reasonText: { code: "pull_no_review" },
     pull: { taskId: "T4", link: { repository: "example/app", number: 17, base: "dev", head: "a".repeat(40), mergeIndex: 0, reviewIndex: 1 },
       nextCheckAt: Date.now() + 10000, receipt: { mergeCommit: "b".repeat(40), mergedBy: "tester", mergedAt: Date.now(), observedAt: Date.now() } } });
   await restored.getByText(/병합 확인 · bbbbbbbbbbbb/).waitFor();

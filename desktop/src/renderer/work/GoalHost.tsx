@@ -74,8 +74,11 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
   const number = choices?.number ?? enteredNumber;
   const [head, setHead] = useState(current?.link.head ?? "");
   const [base, setBase] = useState(current?.link.base ?? "");
-  const [merge, setMerge] = useState(String(choices?.mergeIndex ?? current?.link.mergeIndex ?? ""));
-  const [review, setReview] = useState(String(choices?.reviewIndex ?? current?.link.reviewIndex ?? ""));
+  const [selectedMerge, setMerge] = useState(String(current?.link.mergeIndex ?? ""));
+  const [selectedReview, setReview] = useState(String(current?.link.reviewIndex ?? ""));
+  // A plan can arrive while this panel is already open. Only free selections are local state.
+  const merge = String(choices?.mergeIndex ?? selectedMerge);
+  const review = String(choices?.reviewIndex ?? selectedReview);
   if (!editing && !previous) return null;
   const valid = choices && /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
     && Number.isSafeInteger(Number(number)) && Number(number) > 0 && review !== merge
