@@ -1187,7 +1187,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   room; it never sends again. `akra/dots/throws` answers all records as `{ throws }`. Both methods are unknown
   (`-32601`) while the cloud host is off. `akra dots throw <task|-> [--workspace <path>] [--id <id>]` and
   `akra dots throws` use them through the Gateway. The answer of `throw` has the `id` and `delivery`: `sent` (exit 0),
-  `not_sent`, or `unknown` (exit 1); repeat an unknown throw only with the same `--id`. The dot chat shows
+  `not_sent`, or `unknown` (exit 1); repeat an unknown throw only with the same `--id`. The command
+  writes that `--id` on stderr before it sends. The dot chat shows
   "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. Akra does not
   look at the result yet, and nothing closes a throw before #4447, so the Gateway refuses a fourth one
   (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
