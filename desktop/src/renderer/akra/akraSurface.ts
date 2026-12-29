@@ -31,7 +31,7 @@ let bindingGeneration = 0;
 
 /** Explicit opt-in, off by default. Disposal cannot remove a newer binding, even of the same source. */
 export function installAkraSurface(source: AkraSurfaceSource,
-  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed">): () => void {
+  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "draftRevision">): () => void {
   const generation = ++bindingGeneration;
   useAkraSurface.setState({ source, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {}, ...recovered });
   return () => {
