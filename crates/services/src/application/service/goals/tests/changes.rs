@@ -608,3 +608,59 @@ fn a_restored_automatic_confirmation_rechecks_the_same_files_as_a_person() {
     );
     assert_eq!(d.sends.len(), 2);
 }
+
+#[test]
+fn a_merged_pull_uses_only_the_current_host_attempt_start() {
+    struct HostCheck;
+    impl GoalVerifierPort for HostCheck {
+        fn verify(
+            &self,
+            room: &Room,
+            task: &Task,
+            attempt: VerifyGoalAttempt<'_>,
+            _: &str,
+        ) -> VerificationEvidence {
+            let matched = attempt.send_started_at == Some(4)
+                && room.last.as_deref() == Some(attempt.request_id);
+            Verifier.verify(
+                room,
+                task,
+                attempt,
+                if matched { "ready" } else { "unavailable" },
+            )
+        }
+    }
+    for current in [false, true] {
+        let mut tasks = proposed_tasks();
+        tasks.as_array_mut().unwrap().truncate(1);
+        tasks[0]["acceptanceCriteria"] = json!(["host-check:t:c", "pr-merge:6"]);
+        let (j, mut d) = start(&Files::default(), &tasks);
+        d.observed = Some(Activity {
+            available: true,
+            send_started_at: Some(4),
+            account_match: AccountMatch::Match,
+            room_match: Some(true),
+            marker_observed_at: Some(5),
+            observed_at: 5,
+            ..Activity::default()
+        });
+        report(&mut d, "T1", "done", "ready");
+        let host =
+            GoalService::new(Box::new(j.clone()), Box::new(HostCheck)).with_pulls(Box::new(Merged));
+        host.tick(&mut d, 5).unwrap();
+        host.control(&mut d, &pull_request(&item(&j), 1, None), 6)
+            .unwrap();
+        if !current {
+            let mut book = j.load().unwrap();
+            book.goals[0].execution.as_mut().unwrap().generation += 1;
+            j.save(&mut book).unwrap();
+        }
+        host.tick(&mut d, 12).unwrap();
+        let checked = item(&j);
+        assert_eq!(checked.phase == Phase::Done, current);
+        let row = &checked.verification.as_ref().unwrap().criteria[0];
+        assert_eq!(row.source, CriterionSource::HostVerification);
+        assert_eq!(row.status == CriterionStatus::Passed, current);
+        assert_eq!(d.sends.len(), 2);
+    }
+}

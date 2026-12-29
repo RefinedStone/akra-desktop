@@ -248,9 +248,10 @@ impl GoalService {
             .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
         ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
         ensure!(
-            g.verification
-                .as_ref()
-                .is_none_or(|record| record.matches_step(g)),
+            match &g.verification {
+                Some(record) => record.matches_step(g),
+                None => g.last_step_execution().is_some(),
+            },
             "검증 대상 단계 변경"
         );
         // Re-read the exact durable completion. A recorded external check proves that

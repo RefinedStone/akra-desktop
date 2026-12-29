@@ -278,7 +278,14 @@ pub(super) fn apply(
             let fallback = executor
                 .model_fallback(&g.thread_id)
                 .filter(|backend| g.approved && *backend != g.backend);
-            if let Some(fallback) = fallback {
+            if g.approved && g.pending_evidence && g.verification.is_none() {
+                ensure!(
+                    super::reconciliation::may_continue(executor, g),
+                    "기존 호스트 실행 확인 필요"
+                );
+                g.change(Verify, "이전 실행 종료 확인 · 완료 조건 검증", now);
+                service.recheck_pending_evidence(executor, g, now)?;
+            } else if let Some(fallback) = fallback {
                 // A person accepts the page's model for the rest of the goal.
                 g.record_event(
                     EventKind::Status,

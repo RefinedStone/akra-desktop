@@ -477,6 +477,8 @@ impl GoalService {
                     match next {
                         Action::Continue | Action::Verify => {
                             if let Some(reason) = gate.hold_reason() {
+                                // The exact response is stored. Resume can verify it without another send.
+                                g.pending_evidence = true;
                                 g.change(Phase::Blocked, reason, now);
                                 return Ok(());
                             }

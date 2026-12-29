@@ -285,3 +285,38 @@ fn confirming_processes_checks_machine_criteria_without_resending_the_step() {
         assert_eq!(d.sends.len(), 2);
     }
 }
+
+#[test]
+fn restoring_a_prerequisite_rechecks_the_held_response_and_runs_the_successor_once() {
+    let (j, mut d) = chain();
+    let mut book = j.load().unwrap();
+    book.goals[1].phase = Phase::Done;
+    j.save(&mut book).unwrap();
+    service(&j).tick(&mut d, 6).unwrap();
+    report(&mut d, "T1", "done", "ready");
+    let mut book = j.load().unwrap();
+    book.goals[1].phase = Phase::Blocked;
+    j.save(&mut book).unwrap();
+    service(&j).tick(&mut d, 7).unwrap();
+    let held = item(&j);
+    assert_eq!(held.phase, Phase::Blocked);
+    assert!(held.verification.is_none());
+    assert!(command(&j, &mut d, "resume").is_err());
+
+    let mut book: Book = serde_json::from_value(json!(j.load().unwrap())).unwrap();
+    book.goals[1].phase = Phase::Done;
+    book.goals[0].plan_version += 1;
+    j.save(&mut book).unwrap();
+    assert!(command(&j, &mut d, "resume").is_err());
+    book.goals[0].plan_version -= 1;
+    j.save(&mut book).unwrap();
+    command(&j, &mut d, "resume").unwrap();
+    let done = item(&j);
+    assert_eq!(done.phase, Phase::Done);
+    assert_eq!(done.sequence, held.sequence);
+    assert_eq!(done.verified_steps.len(), 1);
+    for now in 41..44 {
+        service(&j).tick(&mut d, now).unwrap();
+    }
+    assert_eq!(d.send_rooms, ["t", "t", "c"]);
+}
