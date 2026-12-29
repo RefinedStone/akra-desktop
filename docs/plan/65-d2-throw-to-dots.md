@@ -43,12 +43,17 @@
 장부의 한 줄 (Gateway 의 사용자 장부. dot 은 사용자마다 하나이므로 저장소마다 두지 않는다):
 
 ```text
-throw { id, chunk, attempt, revision, dot, room, account, expect: pr | answer,
-        state: sending | thrown | looking | again | quiet | passed | moved | dropped,
-        messages: [{ request_id, kind: first | nudge | fix | stop, text, sent_at, message_id }],
-        candidates: [{ repository_id, number, head_sha, seen_at }],
-        result: { repository_id, number, head_sha, linked_by: reply | person } | null }
+attempt { id, work_id, chunk_id, role, engine, model, revision, started_at,
+          state: sending | thrown | looking | again | quiet | passed | moved | dropped | failed,
+          throw: { dot_id, room_id, account,
+                   messages: [{ request_id, kind: first | nudge | fix | stop, text, sent: { message_id, at } | null }] } | null,
+          candidates: [{ pull: { repository_id, number, head_sha }, base_branch, from_fork, opened_at, seen_at }],
+          linked: { pull, linked_by: reply | person } | null,
+          findings: [{ id, text, source }] }
 ```
+
+Codex 를 부른 것도 같은 줄이고 `throw` 만 없다. 그래서 넘기기와 "다른 시도에 이은 PR" 을 한 곳에서 본다. PR 을 기다리는지 글을 기다리는지는 `role` 이 말한다 (`build`, `research`).
+`moved`, `dropped`, `failed` 는 닫힌 것이다. 닫힌 시도에는 그만하라는 메시지와 늦게 온 후보만 더할 수 있다.
 
 ## 5. 보기
 

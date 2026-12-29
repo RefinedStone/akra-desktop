@@ -1,6 +1,6 @@
 # 65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다
 
-상태: **설계 중**. 개념, 시안 (C), 주인을 정했다. V0 측정은 정확도가 통과했고 속도가 통과하지 못했다 (§2.6). 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-29 (Asia/Seoul) · 기준 커밋: `52884cf9d` (origin/dev) ·
+상태: **구현 중**. 개념, 시안 (C), 주인을 정했다. V1 은 [#4435](https://github.com/RefinedStone/akra-desktop/issues/4435) 에서 만든다. 지금은 공통 계약 (타입, port, 본보기 JSON) 만 있고 동작은 없다. V0 측정은 정확도가 통과했고 속도가 통과하지 못했다 (§2.6). 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-29 (Asia/Seoul) · 기준 커밋: `52884cf9d` (origin/dev) ·
 관련: [D1 맥락 저장소](65-d1-context-store.md), [plan 22 작업 컨텍스트](22-akra-work-context.md), [plan 29 위임 실행](29-akra-delegated-execution.md),
 [plan 40 목표 실행](40-goal-orchestration.md), [plan 41 목표 재평가](41-goal-reconciliation.md), [plan 43 dot 위임](43-dot-delegation-backend.md)
 
@@ -259,8 +259,11 @@ dot 이 맡은 화살표는 영수증이 돌아오지 않는다. Akra 가 가서
 **영수증**은 닫힌 모양이다. 본문은 200자까지이다. 넘으면 코드가 거절하고 다시 쓰게 한다.
 
 ```json
-{ "job": "j-41", "result": "fix", "line": "취소한 사람도 쓸 수 있음", "refs": ["finding:f-9"], "touches": ["c-2"], "target": "pr:42@9f3c1e0", "revision": 3 }
+{ "attemptId": "a-4", "result": "fix", "line": "취소한 사람도 쓸 수 있음", "refs": ["f-9"], "touches": ["c-write"], "target": { "kind": "pull", "pull": { "repositoryId": "…", "number": 42, "headSha": "9f3c1e0…" } }, "revision": 3 }
 ```
+
+모든 값의 모양은 `crates/domain/src/domain/akra_work.rs` 와 그 폴더, 본보기는 `tests/fixtures/akra_work_contract_v1.json` 에 있다. 조각마다 `revision` 이 있다: 그 조각의
+할 일이나 지킬 결정이 바뀔 때만 커진다. 그래서 관계없는 결정이 바뀌어도 하던 조각의 영수증은 그대로 쓴다.
 
 **다음 봇은 코드가 표로 정한다.** 모델을 부르지 않는다.
 
@@ -445,11 +448,15 @@ Akra (코드) 가 검사한다. 하나라도 어기면 그 항목만 버리고 �
 | 단계 | 사용자가 얻는 것 | 시작 조건 |
 | --- | --- | --- |
 | V0 듣기 측정 | 제품 화면 없음. 모델이 말을 얼마나 빠르고 바르게 알아듣는지 안다 | 첫 측정 끝 (§2.6). 속도는 다시 잰다 |
-| V1 순환 하나 | 저장소 하나에서 큰 일을 한마디로 맡기면 Akra 가 dot 에게 하나씩 던지고, 확인하고, 다음을 시킨다. 사람은 꼭 정할 것만 정한다 | [#4370](https://github.com/RefinedStone/akra-desktop/issues/4370), [#4371](https://github.com/RefinedStone/akra-desktop/issues/4371), [#4372](https://github.com/RefinedStone/akra-desktop/issues/4372): 끝나지 않은 것을 끝났다고 하면 순환이 틀린 것 위에 쌓인다 |
+| V1 순환 하나 | 저장소 하나에서 큰 일을 한마디로 맡기면 Akra 가 dot 에게 하나씩 던지고, 확인하고, 다음을 시킨다. 사람은 꼭 정할 것만 정한다 | 없음. Epic [#4435](https://github.com/RefinedStone/akra-desktop/issues/4435) 의 순서대로 시작한다. 정말 기대는 두 곳만 기다린다 (아래) |
 | V2 맥락 | 기획 봇이 다른 프로젝트의 지난 결정으로 빈칸을 채운다. 어느 프로젝트든 물으면 출처와 함께 답한다 | V1 |
 | V3 여러 프로젝트 | 말을 쏟아내면 프로젝트마다 순환이 따로 돈다 | V2 |
 | V4 앞서가기와 지키기 | 물을 것을 미리 읽는다. 전제가 바뀌면 끝난 문장을 다시 연다 | V3 |
 | V5 다른 엔진 | Claude 와 Tunnel. 설정의 자리는 V1 부터 있다 | V3 |
+
+**V1 안에서 기다리는 것** (2026-12-29). [#4370](https://github.com/RefinedStone/akra-desktop/issues/4370) 과 [#4372](https://github.com/RefinedStone/akra-desktop/issues/4372) (완료 판정) 는 Akra 가 처음 스스로 합치는 C4
+([#4449](https://github.com/RefinedStone/akra-desktop/issues/4449)) 만 막는다: 끝나지 않은 것을 끝났다고 하면 순환이 틀린 것 위에 쌓인다. [#4371](https://github.com/RefinedStone/akra-desktop/issues/4371) (중복 전송) 은 kernel 에 일을 맡기는 C5
+([#4450](https://github.com/RefinedStone/akra-desktop/issues/4450)) 만 막는다. 나머지 이슈는 이 셋을 기다리지 않는다.
 
 순환을 맥락보다 먼저 둔다. 사람이 지금 가장 많이 하는 일이 "다음 해 주세요" 이고, 순환은 저장소 하나의 문서만으로도 돈다 (Q-65-3).
 

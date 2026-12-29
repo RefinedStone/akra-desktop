@@ -308,6 +308,14 @@ pending feedback, status, selected row의 표시 정산만 제어합니다.
 | task/direction/queue authority, lease, session record, delivery claim | SQLite-backed store |
 | eligibility, capacity, retry, validation, stale-event decision | domain |
 | 전달된 frame, transcript viewport 신뢰, frame receipt, terminal 복구 | terminal transaction/adapter |
+| 제안 (plan 65): 저장소를 넘는 일, 결정, 시도, 영수증, 말 | Gateway 의 사용자 장부 |
+
+마지막 줄은 계약이고 제공 중인 동작이 아닙니다. Gateway는 저장소를 넘어 **무엇을 원하는지**를 정합니다.
+저장소 kernel은 **어떻게 실행하고 무엇을 확인했는지**를 정하고 결과를 사건으로 알립니다. 순환의 규칙은 domain과
+application service에 두므로 Gateway handler는 요청을 받아 inbound port를 부르기만 합니다. 타입은
+`domain::akra_work`, port는 `AkraWorkHostPort`, `AkraWorkStorePort`, `EngineSettingsPort`이고, Rust와 Desktop
+시험이 함께 읽는 본보기는 `tests/fixtures/akra_work_contract_v1.json`입니다.
+[plan 65 §4.1](../../plan/65-borrowed-context.md#41-누가-무엇을-가지는가)을 참고하세요.
 
 Invariant에 영향을 주거나 재시작 후에도 남아야 하는 상태는 TUI에만 둘 수 없습니다. Rendering이나
 focus만을 위한 상태는 domain authority로 올리지 않습니다. Adapter-local presentation state는 Core가
