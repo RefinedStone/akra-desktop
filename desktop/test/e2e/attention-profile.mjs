@@ -46,7 +46,7 @@ async function choices(view, marked) {
   assert.equal(await view.getByTestId("fleet-badge").count(), marked ? 0 : 1);
 }
 async function choose(view, name) {
-  await view.getByTestId("fleet-menu").click();
+  await view.getByTestId("fleet-row").first().click({ button: "right", position: { x: 40, y: 10 } });
   await view.getByRole("button", {name, exact:true}).click();
 }
 let app;
