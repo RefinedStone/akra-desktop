@@ -2,7 +2,7 @@
 import { expect, it } from "vitest";
 
 import { choose, finished, needsMe, nextLine, open, say, STAGES, tick, worldAt, type World } from "../scenarios/65-feature/core";
-import { ENGINES, setEngine, useEngines } from "../scenarios/65-feature/engines";
+import { canDo, ENGINES, setEngine, useEngines } from "../scenarios/65-feature/engines";
 import { STAGES as SHEETS, stateAt, view } from "../scenarios/65-feature/sheet";
 
 const run = (world: World, seconds: number) => { let now = world; for (let at = 0; at < seconds; at += 1) now = tick(now); return now; };
@@ -91,4 +91,13 @@ it("지금은 dot 과 Codex 만 켜고 끌 수 있다", () => {
   expect([...useEngines.getState().on].sort()).toEqual(["codex", "dot"]);
   setEngine("dot", false);
   expect(useEngines.getState().on).toEqual(["codex"]);
+});
+
+it("기획과 검토는 결과를 돌려주는 곳에만 맡기고, 만들기는 dot 에게 먼저 맡긴다", () => {
+  const all = ENGINES.map((each) => each.id);
+  expect(canDo("plan", all)).toEqual(["codex"]);
+  expect(canDo("review", all)).toEqual(["codex"]);
+  expect(canDo("build", all)).toEqual(["dot", "codex"]);
+  expect(canDo("plan", ["dot"])).toEqual([]);
+  expect(worldAt("split").room).toEqual([]);
 });

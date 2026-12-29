@@ -39,3 +39,4 @@
 .fx-table { width: 100%; border-collapse: collapse; font-size: var(--text-m); }
 .fx-table :is(th, td) { padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); text-align: left; }
 .fx-table th { color: var(--text-3); font-size: var(--text-s); font-weight: 500; }
+.fx-plan { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
