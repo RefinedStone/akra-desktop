@@ -1893,7 +1893,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   conversation and approval actions use the app-server path.
   The browser panel has one line of controls above the page: back, forward, reload, the address, "즐겨찾기", and a menu.
   The menu opens and removes favorites and profiles, opens the page in the default browser, and starts a conversation
-  whose AI controls the browser. Each profile has its own cookies. Removing a profile also clears its cookies and
+  whose AI controls the browser. Each profile has its own cookies. Another panel leaves the page open, with its profile. Removing a profile also clears its cookies and
   favorites, after a question; the last profile stays. A blank page lists the favorites. When a page
   cannot open or stops working, one line says why, with "다시 시도"; it goes away when the page is read again. The control state shows only
   on a blank page and in a conversation that controls the browser.
