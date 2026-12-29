@@ -1974,6 +1974,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   Codex app and a terminal can still continue it, and its MCP servers do not start. Desktop resumes the thread when the user
   types, opens a next-turn setting, compacts, or sends, and when another client of this Gateway starts a turn in it (`hold` in
   `desktop/src/renderer/session/desktopSession.ts`). Until then the permission chip says "권한" and the context meter is absent.
+  A long thread needs seconds for that. When the user sends and opens another thread meanwhile, Desktop still sends the message there and the
+  open thread stays; it does not send attached files or an approved context, and gives the lock back. An input that is no longer on the
+  screen tells its error with a notice that names the conversation; the text stays in its draft.
   When another Codex process (for example the Codex app) holds the lock, `thread/resume` fails with `already has an active writer`.
   The Codex app keeps the lock of every thread that it opened, also after the turn ends and the user goes to another thread, until the
   app closes (measured on 2026-12-28). Desktop then shows a lock card above the input. The text stays, and a send tries `thread/resume` again, as "다시 시도" does.

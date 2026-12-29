@@ -771,6 +771,7 @@ export const conversation = {
   "conversation.answerElsewhere": "Another window is sending this answer or already sent it. Check the conversation history.",
   "conversation.answerMoved": "The conversation for the answer changed.",
   "conversation.answerNotConfirmed": "Could not confirm that the answer was accepted. If it is not in the conversation history, write it in the composer and send it.",
+  "conversation.failedAway": "The request in '{title}' failed. {reason}",
   "conversation.movedNotSent": "Not sent, because you moved to another conversation. Send it from the original conversation.",
   "conversation.changedNotQueued": "You cannot queue changed attachments. Choose the lines again, or send it after the turn ends.",
   "conversation.attachmentsChanged": "Not sent, because the attachments changed in the meantime. Check them again.",
