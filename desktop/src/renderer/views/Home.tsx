@@ -20,7 +20,7 @@ import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { folderState } from "./folderState";
 import { StartChecks } from "./StartChecks";
-import { NEW_THREAD } from "../session/nextTurnSettings";
+import { NEW_THREAD, type ThreadModelSettings } from "../session/nextTurnSettings";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
 const CHOOSE_FOLDER = t("views.chooseFolder");
@@ -31,7 +31,8 @@ const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
 
 /** `wanted` 는 취소하지 않았는지, `watched` 는 준비 화면을 보고 있는지이다. 대화를 만들면 `started` 를 부른다. */
 interface StartWatch { wanted(): boolean; watched(): boolean; started(): void }
-type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], watch: StartWatch) => Promise<boolean>;
+type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[],
+  settings: ThreadModelSettings, watch: StartWatch) => Promise<boolean>;
 type WorkspaceStart = {
   cwd: string; branch: string; text: string; imageCount: number; cancel(): void;
   error?: string; retryable?: boolean; retry?: () => void;
@@ -201,6 +202,9 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
       return false;
     }
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error(t("views.baseUnchecked"));
+    // 준비하는 동안 다른 폴더의 화면으로 가면 고른 모델과 권한이 바뀐다. 보낼 때의 것을 쓴다.
+    const settings = actions.modelSettings?.snapshot(NEW_THREAD);
+    if (!settings) throw new Error(t("app.checkGateway"));
     const running = useStarting.getState().starting;
     if (running && !running.error) throw new Error(t("session.spaceBusy"));
     const key = chosen?.key;
@@ -226,7 +230,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
           // 홈을 연 뒤에 브랜치를 바꿨을 수 있다. 시작하는 커밋의 이름을 보인다.
           if (!key) setStarting(attempt = { ...attempt, branch: headName(graph) });
         }
-        return await onStartIsolated(isolated, commit, text, images, { wanted, watched, started: () => { if (wanted()) setStarting(null); } });
+        return await onStartIsolated(isolated, commit, text, images, settings, { wanted, watched, started: () => { if (wanted()) setStarting(null); } });
       } catch (error) {
         if (!wanted()) return false;
         const reason = error instanceof Error ? error.message : String(error);

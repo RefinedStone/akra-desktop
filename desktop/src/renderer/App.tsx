@@ -1815,12 +1815,11 @@ export function App() {
             <Slot name="main"><AkraMain workspace={defaultWorkspace}>
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={signIn}
-              onStartIsolated={async (cwd, baseCommit, text, images, { wanted, watched, started }) => {
+              onStartIsolated={async (cwd, baseCommit, text, images, settings, { wanted, watched, started }) => {
                 const active = session.current;
                 if (!active) throw new Error(t("app.checkGateway"));
                 const inScope = () => session.current === active && wanted();
                 const { homeBase } = useUiStore.getState();
-                const settings = active.nextTurnSettings.snapshot(NEW_THREAD);
                 const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope, watched);
                 started();
                 if (!inScope()) return false;
