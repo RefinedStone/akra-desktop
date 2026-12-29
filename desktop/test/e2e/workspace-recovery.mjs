@@ -328,6 +328,25 @@ try {
   await baseRead();
   assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
   assert.equal(turns(), sentSoFar + 2);
+  // 다시 시도한 뒤에 떠나도, 첫 메시지의 답이 오기 전에는 같은 글을 다시 보내지 못한다.
+  firstPrepare = Promise.resolve();
+  answerTurn = null;
+  await page.getByTestId("composer-send").click();
+  await preparing.getByRole("alert").waitFor();
+  firstPrepare = undefined;
+  holdPrepare = new Promise(resolve => { release = resolve; });
+  await preparing.getByRole("button",{name:"다시 시도",exact:true}).click();
+  await page.getByTestId("thread-entry").filter({hasNotText:"Isolated fixture"}).first().click();
+  release();
+  while (!answerTurn) await page.waitForTimeout(20);
+  await page.getByTestId("new-folder-thread").click();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
+  assert.equal(await page.getByTestId("composer-send").isDisabled(), true, "the same request cannot be sent again");
+  answerTurn();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+  assert.equal(turns(), sentSoFar + 3);
+  holdPrepare = undefined;
+  await chooseStartFolder();
   console.log("PASS an isolated start goes on while the person looks at another conversation");
   await page.getByTestId("composer-input").fill("");
   await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
