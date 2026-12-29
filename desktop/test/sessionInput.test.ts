@@ -1786,6 +1786,20 @@ describe("subscription of the thread that the window leaves", () => {
     }
   });
 
+  it("forgets the commands of a conversation whose subscription ended", () => {
+    const after = (end: (h: ReturnType<typeof harness>) => void) => {
+      const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+      setRunningCommands("t1", [command]);
+      end(h);
+      h.session.stop();
+      return Object.keys(useRunningCommands.getState().byThread);
+    };
+    expect(after((h) => h.receive({ method: "thread/archived", params: { threadId: "t1" } }))).toEqual([]);
+    expect(after((h) => { h.emitState("disconnected"); void h.session.openThread("b"); })).toEqual([]);
+    expect(after((h) => void h.session.openThread("b"))).toEqual(["t1"]);
+    setRunningCommands("t1", []);
+  });
+
   it("looks again after a minute although another left conversation keeps the window busy", async () => {
     const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
     const answers = withHistory(h, { commands: [command], goal: null });
