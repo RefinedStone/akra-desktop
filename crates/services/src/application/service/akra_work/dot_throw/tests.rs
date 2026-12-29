@@ -93,6 +93,15 @@ impl AkraWorkStorePort for FakeStore {
         unimplemented!()
     }
 
+    fn save_and_say(
+        &self,
+        _: &mut Work,
+        _: &[Attempt],
+        _: &Said,
+    ) -> Result<u64, AkraWorkStoreError> {
+        unreachable!()
+    }
+
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
         if self.crash.swap(false, Ordering::SeqCst) {
             resume_unwind(Box::new("crash"));

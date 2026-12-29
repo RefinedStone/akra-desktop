@@ -68,6 +68,10 @@ impl AkraWorkStorePort for Ledger {
         }
         Ok(receipts)
     }
+    fn save_and_say(&self, _: &mut Work, _: &[Attempt], _: &Said) -> Result<u64, Error> {
+        unreachable!()
+    }
+
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), Error> {
         let mut saved = self.saved.lock().unwrap();
         let current = saved.as_ref().map_or(self.work.version, |s| s.work.version);

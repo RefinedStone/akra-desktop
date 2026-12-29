@@ -16,7 +16,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 use crate::domain::akra_work::attempt::{
     Attempt, MessageKind, RECEIPT_LINE_MAX_CHARS, Receipt, ThrowMessage,
 };
-use crate::domain::akra_work::{Said, Work};
+use crate::domain::akra_work::{Said, Speaker, Work};
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
 use crate::private_sqlite::{self, DatabaseFiles, PrivateConnection, Synchronous};
@@ -147,9 +147,43 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
     }
 
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
+        self.save_change(work, change).map(|_| ())
+    }
+
+    fn save_and_say(
+        &self,
+        work: &mut Work,
+        attempts: &[Attempt],
+        said: &Said,
+    ) -> Result<u64, AkraWorkStoreError> {
+        if said.work_id.as_deref() != Some(work.id.as_str())
+            || said.who != Speaker::Me
+            || !said.answers.is_empty()
+            || said.workspace.as_ref() != work.repository.as_ref().map(|repo| &repo.workspace)
+        {
+            return Err(AkraWorkStoreError::Storage(anyhow!(
+                "speech belongs to another work or scope"
+            )));
+        }
+        let change = WorkChange {
+            attempts,
+            said: Some(said),
+            receipt: None,
+        };
+        self.save_change(work, change)?
+            .ok_or_else(|| AkraWorkStoreError::Storage(anyhow!("speech number missing")))
+    }
+}
+
+impl SqliteAkraWorkStore {
+    fn save_change(
+        &self,
+        work: &mut Work,
+        change: WorkChange<'_>,
+    ) -> Result<Option<u64>, AkraWorkStoreError> {
         let mut next = work.clone();
         next.version += 1;
-        self.write(|tx| {
+        let number = self.write(|tx| {
             let stored = read_work(tx, &work.id)?.map_or(0, |stored| stored.version);
             ensure!(stored == work.version, AkraWorkStoreError::Stale);
             tx.execute(
@@ -171,13 +205,10 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
             if let Some(receipt) = change.receipt {
                 write_receipt(tx, &work.id, receipt)?;
             }
-            if let Some(said) = change.said {
-                write_said(tx, said)?;
-            }
-            Ok(())
+            change.said.map(|said| write_said(tx, said)).transpose()
         })?;
         work.version = next.version;
-        Ok(())
+        Ok(number)
     }
 }
 

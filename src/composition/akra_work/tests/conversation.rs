@@ -1,0 +1,316 @@
+//! The C7 contract against the real host and SQLite, with no model or account.
+use super::*;
+use crate::application::port::inbound::akra_work_host_port::{
+    AnswerRequest, ReadResponse, SayResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+};
+use crate::application::port::outbound::akra_work_store_port::{AkraWorkStorePort, WorkChange};
+use crate::domain::akra_work::{DecidedBy, Speaker, Work, WorkStage};
+use futures_util::StreamExt;
+
+fn ledger(world: &World) -> SqliteAkraWorkStore {
+    SqliteAkraWorkStore::open(&work_directory(&world.home.0)).unwrap()
+}
+
+fn deciding() -> Work {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    let mut work: Work = serde_json::from_value(
+        fixture["methods"]["read"]["results"]["deciding"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    work.version = 0;
+    work
+}
+
+async fn read(world: &World, after: u64) -> ReadResponse {
+    ask(world.host(), WORK_READ_METHOD, json!({"after": after}))
+        .await
+        .unwrap()
+}
+
+fn selection(work: &str, option: &str) -> Value {
+    serde_json::to_value(AnswerRequest {
+        work_id: work.into(),
+        question_id: "q-place".into(),
+        option_id: option.into(),
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access() {
+    let mut world = World::new();
+    world.turn_dot(false);
+    world.repository_down.store(true, Ordering::SeqCst);
+    let host = world.host();
+    let mut changes = host.changes();
+    let params =
+        json!({"text": "  후기\n기능을 해 줘  ", "workspace": "/work/../work/sample-booking"});
+    let written: SayResponse = ask(host.clone(), WORK_SAY_METHOD, params.clone())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), changes.next())
+        .await
+        .unwrap()
+        .unwrap();
+    let free: SayResponse = ask(
+        host,
+        WORK_SAY_METHOD,
+        json!({"text":"짧은 질문", "workspace":null}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(free.number, written.number + 1);
+    let snapshot = read(&world, 0).await;
+    assert_eq!(snapshot.said[0].text, params["text"].as_str().unwrap());
+    assert_eq!(
+        snapshot.said[0].workspace.as_deref(),
+        params["workspace"].as_str()
+    );
+    assert_eq!(snapshot.said[0].who, Speaker::Me);
+    assert_eq!(snapshot.said[0].at, START);
+    assert!(
+        snapshot
+            .said
+            .iter()
+            .all(|said| said.work_id.is_none() && said.answers.is_empty())
+    );
+    assert!(snapshot.works.is_empty());
+    assert_eq!(world.dots.sends(), 0);
+
+    drop(changes);
+    world.restart();
+    assert_eq!(read(&world, 0).await, snapshot);
+    assert_eq!(read(&world, written.number).await.said.len(), 1);
+    assert!(read(&world, free.number).await.said.is_empty());
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn an_answer_commits_its_speech_decision_and_question_together() {
+    let mut world = World::new();
+    world.turn_dot(false);
+    let db = ledger(&world);
+    let mut work = deciding();
+    work.questions[0].options[0].label = "  체험 소개 바로 아래  ".into();
+    let original_revision = work.revision;
+    let budget = work.budget.clone();
+    db.save(&mut work, WorkChange::default()).unwrap();
+    let mut other = work.clone();
+    other.id = "other-work".into();
+    other.repository.as_mut().unwrap().workspace = "/work/other".into();
+    other.version = 0;
+    db.save(&mut other, WorkChange::default()).unwrap();
+    let settings = world.settings.load();
+
+    let answer: SayResponse = ask(
+        world.host(),
+        WORK_ANSWER_METHOD,
+        selection(&work.id, "below"),
+    )
+    .await
+    .unwrap();
+    let snapshot = read(&world, 0).await;
+    let spoken = snapshot
+        .said
+        .iter()
+        .find(|s| s.number == answer.number)
+        .unwrap();
+    assert_eq!(spoken.text, "  체험 소개 바로 아래  ");
+    assert_eq!(spoken.work_id.as_deref(), Some(work.id.as_str()));
+    assert_eq!(
+        spoken.workspace,
+        work.repository.as_ref().map(|r| r.workspace.clone())
+    );
+    let answered = &snapshot
+        .works
+        .iter()
+        .find(|v| v.work.id == work.id)
+        .unwrap()
+        .work;
+    assert!(answered.questions.is_empty());
+    assert_eq!(answered.revision, original_revision + 1);
+    assert_eq!(answered.budget, budget);
+    let decision = answered
+        .decisions
+        .iter()
+        .find(|d| d.id == "d-place")
+        .unwrap();
+    assert_eq!(decision.answer.as_deref(), Some("  체험 소개 바로 아래  "));
+    assert_eq!(decision.by, DecidedBy::Person);
+    assert_eq!(decision.revision, answered.revision);
+    assert_eq!(db.work("other-work").unwrap(), Some(other));
+    assert_eq!(world.settings.load(), settings);
+    assert_eq!(world.dots.sends(), 0);
+    let duplicate = ask::<SayResponse>(
+        world.host(),
+        WORK_ANSWER_METHOD,
+        selection(&work.id, "below"),
+    )
+    .await;
+    assert_eq!(duplicate.unwrap_err(), "akra_question_missing");
+    assert_eq!(read(&world, answer.number).await.said.len(), 0);
+    drop(db);
+    world.restart();
+    assert_eq!(read(&world, 0).await, snapshot);
+}
+
+#[tokio::test]
+async fn competing_answers_record_only_one_selection() {
+    let world = World::new();
+    let db = ledger(&world);
+    let mut work = deciding();
+    db.save(&mut work, WorkChange::default()).unwrap();
+    let (left, right) = tokio::join!(
+        ask::<SayResponse>(
+            world.host(),
+            WORK_ANSWER_METHOD,
+            selection(&work.id, "below")
+        ),
+        ask::<SayResponse>(
+            world.host(),
+            WORK_ANSWER_METHOD,
+            selection(&work.id, "page")
+        ),
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    let refused = left.err().or_else(|| right.err()).unwrap();
+    assert!(matches!(
+        refused.as_str(),
+        "akra_work_stale" | "akra_question_missing"
+    ));
+    let snapshot = read(&world, 0).await;
+    assert_eq!(snapshot.said.len(), 1);
+    assert!(snapshot.works[0].work.questions.is_empty());
+    assert_eq!(
+        snapshot.works[0]
+            .work
+            .decisions
+            .iter()
+            .find(|d| d.id == "d-place")
+            .unwrap()
+            .answer
+            .as_ref(),
+        Some(&snapshot.said[0].text)
+    );
+}
+
+#[tokio::test]
+async fn invalid_and_locked_choices_never_consume_a_question_or_append_speech() {
+    let world = World::new();
+    let db = ledger(&world);
+    let mut work = deciding();
+    work.decisions
+        .iter_mut()
+        .find(|d| d.id == "d-place")
+        .unwrap()
+        .locked = true;
+    db.save(&mut work, WorkChange::default()).unwrap();
+    for params in [
+        selection("not-the-work", "below"),
+        selection(&work.id, "not-the-option"),
+        selection(&work.id, "below"),
+        json!({"workId":work.id,"questionId":"not-the-question","optionId":"below"}),
+        json!({"workId":work.id,"questionId":"q-place","optionId":"below","revision":0}),
+    ] {
+        assert!(
+            ask::<SayResponse>(world.host(), WORK_ANSWER_METHOD, params)
+                .await
+                .is_err()
+        );
+    }
+    assert!(db.said(0).unwrap().is_empty());
+    assert_eq!(db.work(&work.id).unwrap(), Some(work.clone()));
+    // Owner reads keep locked decisions; only outbound delegation hides them.
+    assert_eq!(read(&world, 0).await.works[0].work, work);
+    work.stage = WorkStage::Stopped;
+    db.save(&mut work, WorkChange::default()).unwrap();
+    assert_eq!(
+        ask::<SayResponse>(
+            world.host(),
+            WORK_ANSWER_METHOD,
+            selection(&work.id, "below")
+        )
+        .await
+        .unwrap_err(),
+        "akra_work_closed"
+    );
+}
+
+#[tokio::test]
+async fn read_returns_every_work_but_only_later_speech_and_scoped_room_ids() {
+    let world = World::new();
+    world.throw("thrown").await.unwrap();
+    let db = ledger(&world);
+    let mut work = deciding();
+    db.save(&mut work, WorkChange::default()).unwrap();
+    let written: SayResponse = ask(
+        world.host(),
+        WORK_SAY_METHOD,
+        json!({"text":"hello","workspace":null}),
+    )
+    .await
+    .unwrap();
+    let snapshot = read(&world, written.number).await;
+    assert!(snapshot.said.is_empty());
+    assert_eq!(snapshot.works.len(), 2);
+    let thrown = snapshot
+        .works
+        .iter()
+        .find(|v| v.work.id == "thrown")
+        .unwrap();
+    assert_eq!(thrown.dot_room.as_ref().unwrap().dot_id, "dot-1");
+    assert_eq!(thrown.dot_room.as_ref().unwrap().room_id, "room-1");
+    assert!(
+        snapshot
+            .works
+            .iter()
+            .find(|v| v.work.id == work.id)
+            .unwrap()
+            .dot_room
+            .is_none()
+    );
+    assert_eq!(world.dots.sends(), 1);
+}
+
+#[tokio::test]
+async fn rejected_speech_and_invalid_cursor_do_not_notify_or_write() {
+    let world = World::new();
+    let host = world.host();
+    let mut changes = host.changes();
+    for params in [
+        json!({"text":" \n","workspace":null}),
+        json!({"text":"hello","workspace":" "}),
+        json!({"text":"hello","workspace":null,"workId":"unknown"}),
+    ] {
+        assert!(
+            ask::<SayResponse>(host.clone(), WORK_SAY_METHOD, params)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        ask::<ReadResponse>(
+            host,
+            WORK_READ_METHOD,
+            json!({"after":9_007_199_254_740_992_u64})
+        )
+        .await
+        .is_err()
+    );
+    assert!(read(&world, 0).await.said.is_empty());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), changes.next())
+            .await
+            .is_err()
+    );
+    assert_eq!(world.dots.sends(), 0);
+}
+
+impl World {
+    pub(crate) fn seed_conversation_work(&self, mut work: Work) {
+        ledger(self).save(&mut work, WorkChange::default()).unwrap();
+    }
+}

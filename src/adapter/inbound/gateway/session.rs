@@ -104,7 +104,7 @@ pub(super) struct GatewayServices {
     pub(super) issue_drafts: Option<Arc<dyn IssueDraftPort>>,
     /// dots 가 켜졌을 때만 있다 (D-19). 없으면 `akra/dots/*` 는 모르는 method 이다.
     pub(super) dots: Option<Arc<dyn DotsPort>>,
-    /// dot 에게 던지기이다 (plan 65). dots 와 같은 조건으로 켜진다. 없으면 `akra/dots/throw*` 는 모르는 method 이다.
+    /// Akra 대화 장부와 dot 던지기이다. dots cloud 와 같은 조건으로 호스트를 켠다.
     pub(super) akra_work: Option<Arc<dyn AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25). 없으면 `akra/chats/*` 는 모르는 method 이다.
     pub(super) chats: Option<Arc<dyn ChatsPort>>,
@@ -256,6 +256,8 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
+    let work_changes =
+        super::akra_work::WorkChanges::start(services.akra_work.as_deref(), outbox.clone());
     // Lives as long as this connection. The outbox can stay open longer, for the flush.
     let connection = Arc::new(());
     let goals = services
@@ -982,6 +984,7 @@ where
     if let Some(kernel_requests) = kernel_requests {
         kernel_requests.stop().await;
     }
+    drop(work_changes);
     finish_client_writer(end, outbox, writer).await;
     tracing::debug!(?end, "gateway session ended");
     Ok(())
@@ -999,6 +1002,8 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
+    let work_changes =
+        super::akra_work::WorkChanges::start(services.akra_work.as_deref(), outbox.clone());
     let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
@@ -1141,6 +1146,7 @@ where
     }
     drop(driver);
     kernel.stop().await;
+    drop(work_changes);
     finish_client_writer(SessionEnd::ClientClosed, outbox, writer).await;
     Ok(())
 }

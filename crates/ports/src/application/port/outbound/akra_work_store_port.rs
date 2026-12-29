@@ -19,6 +19,13 @@ pub trait AkraWorkStorePort: Send + Sync {
     /// 일과 그 변경을 한 번에 적는다. 하나라도 거절되면 아무것도 적지 않는다. `work.version` 이 장부의 것과 같을 때만
     /// 적고, 적은 뒤의 판으로 바꾼다. 새 일의 판은 0 이다.
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError>;
+    /// 같은 거래에 일, 시도, 이 일의 사람 말을 적고, 그 말에 붙인 정확한 번호를 돌려준다.
+    fn save_and_say(
+        &self,
+        work: &mut Work,
+        attempts: &[Attempt],
+        said: &Said,
+    ) -> Result<u64, AkraWorkStoreError>;
 }
 
 /// 일과 함께 적을 것이다.

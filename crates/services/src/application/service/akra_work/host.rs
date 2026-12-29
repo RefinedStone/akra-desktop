@@ -1,6 +1,7 @@
-//! Akra 에게 맡긴 일의 호스트이다 (plan 65, #4446). 지금은 dot 에게 던지기와 그 기록에만 답한다. `akra/work/*` 는
-//! #4451 이 더한다. #4447 은 던진 결과를 사건과 마감에 본다.
+//! Akra 에게 맡긴 일의 호스트이다 (plan 65): 대화 장부, dot 던지기와 결과 관찰.
+//! 기획과 쪼개기의 순환은 아직 시작하지 않는다.
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
+mod conversation;
 mod observe;
 
 use std::collections::BTreeSet;
@@ -19,7 +20,8 @@ use super::dot_throw::DotThrowService;
 use super::look::{LookService, LookWake};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
-    DOTS_THROWS_METHOD, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
+    DOTS_THROWS_METHOD, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse, WORK_ANSWER_METHOD,
+    WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort,
@@ -209,6 +211,9 @@ impl AkraWorkHostPort for AkraWorkHost {
         Box::pin(async move {
             // 던지기는 네트워크를, 읽기는 파일을 기다린다.
             tokio::task::spawn_blocking(move || match method.as_str() {
+                WORK_SAY_METHOD => value(self.say(conversation::parse(params)?)?),
+                WORK_ANSWER_METHOD => value(self.answer(conversation::parse(params)?)?),
+                WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
                 DOTS_THROW_METHOD => self.answer_throw(params),
                 DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
                 DOTS_LOOK_METHOD => {

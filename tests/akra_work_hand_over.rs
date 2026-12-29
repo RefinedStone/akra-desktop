@@ -79,6 +79,15 @@ impl AkraWorkStorePort for Ledger {
     fn receipts(&self, work_id: &str) -> Result<Vec<Receipt>, AkraWorkStoreError> {
         self.db.receipts(work_id)
     }
+    fn save_and_say(
+        &self,
+        _: &mut Work,
+        _: &[Attempt],
+        _: &Said,
+    ) -> Result<u64, AkraWorkStoreError> {
+        unreachable!()
+    }
+
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
         if let Some(write) = self.other_write.lock().unwrap().take() {
             write(&self.db);

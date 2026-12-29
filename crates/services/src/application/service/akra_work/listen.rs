@@ -530,7 +530,7 @@ fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-fn change_decision(
+pub(super) fn change_decision(
     work: &mut Work,
     id: &str,
     answer: &str,

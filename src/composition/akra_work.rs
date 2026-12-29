@@ -150,3 +150,5 @@ fn refused(code: &'static str, cause: &dyn std::fmt::Display) -> anyhow::Error {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::World as AkraWorkTestWorld;

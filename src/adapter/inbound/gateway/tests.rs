@@ -76,6 +76,7 @@ fn goal_gateway_owner_probe() {
 
 // admin 의 planning 변경이 Gateway 가 쥔 저장소 커널로 가는가이다 (plan 18 K4-9d).
 mod admin_planning;
+mod akra_work_conversation;
 mod akra_work_routes;
 mod auxiliary;
 mod chat_routes;

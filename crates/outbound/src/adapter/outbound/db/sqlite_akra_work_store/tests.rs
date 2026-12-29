@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Barrier;
 
 use super::*;
+
+mod conversation;
 use crate::domain::akra_work::attempt::{
     AttemptState, Candidate, Finding, LinkedBy, LinkedPull, ReceiptResult, SentMessage,
 };
