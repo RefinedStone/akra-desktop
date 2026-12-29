@@ -1241,12 +1241,13 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     copyText(conversationMarkdown(openThreadTitle(state), whole), t(state.transcript.summaryOnly ? "conversation.summaryCopied" : "conversation.allCopied", { count: whole.length }));
   };
 
-  const readTopTurn = () => {
+  const topTurn = () => {
     const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
     // 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
     const top = view && list && virtualizer.getVirtualItemForOffset(view.scrollTop + view.offsetTop - list.offsetTop + TOP_LINE_PX);
-    setTopTurnId(top ? String(top.key) : null);
+    return top ? String(top.key) : null;
   };
+  const readTopTurn = () => setTopTurnId(topTurn());
   // 스크롤이 없는 짧은 대화이거나 턴의 높이를 다시 재면, 스크롤 이벤트 없이 맨 위의 턴이 정해진다.
   useLayoutEffect(readTopTurn);
 
@@ -1275,7 +1276,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   };
   const stepQuestion = (step: -1 | 1) => {
     const view = scrollRef.current, questions = questionsOf(turns), aim = revealing.current ? aimed.current : null;
-    const from = questionAt(questions, turns.findIndex(({ id }) => id === (aim ?? topTurnId)));
+    const from = questionAt(questions, turns.findIndex(({ id }) => id === (aim ?? topTurn())));
     if (!view || !from) return;
     const row = view.querySelector(`.turn-row[data-index="${from.index}"]`), asked = row?.querySelector(".user-message") ?? row;
     // 답을 읽는 중이면 먼저 그 답의 질문으로 간다.
