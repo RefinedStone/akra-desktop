@@ -11,7 +11,9 @@ interface DocumentPlace {
 }
 
 const places = new Map<string, DocumentPlace>();
-const blocksOf = (box: HTMLElement) => [...box.querySelectorAll("p, pre, li, tr, h1, h2, h3, h4, h5, h6")];
+const BLOCKS = "p, pre, li, tr, h1, h2, h3, h4, h5, h6";
+/** 가장 안쪽의 문단이다. 목록을 담은 항목은 화면보다 길 수 있어서 읽던 줄을 말하지 못한다. */
+const blocksOf = (box: HTMLElement) => [...box.querySelectorAll(BLOCKS)].filter((block) => !block.querySelector(BLOCKS));
 const distance = (box: HTMLElement, block: Element) => block.getBoundingClientRect().top - box.getBoundingClientRect().top;
 
 export function rememberPlace(document: string, box: HTMLElement): void {

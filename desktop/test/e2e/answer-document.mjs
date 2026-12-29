@@ -17,9 +17,9 @@ const folder = join(userData, "작업 공간").replaceAll("\\", "/");
 await mkdir(join(folder, "docs"), { recursive: true });
 const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [같은 파일](../docs/./next.md) [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
 await writeFile(join(folder, "docs/report.md"), report("처음"));
-// 21 번째와 181 번째 줄의 글은 같다.
-const LINES = Array.from({ length: 300 }, (_, index) => index === 20 || index === 180 ? "- 주의" : `- ${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`).join("\n");
-const next = (added) => writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${added}${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
+// 21 번째와 181 번째 줄의 글은 같다. 161 번째 줄부터는 160 번째 줄에 딸린 목록이다.
+const LINES = Array.from({ length: 300 }, (_, index) => `${index > 160 ? "  " : ""}- ${index === 20 || index === 180 ? "주의" : `${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`}`);
+const next = (added, inner = []) => writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${added}${[...LINES.slice(0, 170), ...inner, ...LINES.slice(170)].join("\n")}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
 await next("");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turn = (id, status, items) => ({ id, status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
@@ -214,7 +214,7 @@ try {
   });
   await tab("변경");
   await doc.waitFor({ state: "detached" });
-  await next(`${"새 문단입니다.\n\n".repeat(100)}`);
+  await next("새 문단입니다.\n\n".repeat(100), Array.from({ length: 10 }, (_, index) => `  - 새 항목 ${index}`));
   await shoot(pixels[2]);
   await tab("문서");
   await stays("after a change of the document", 300);
