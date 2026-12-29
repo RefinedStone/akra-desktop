@@ -1755,11 +1755,14 @@ describe("subscription of the thread that the window leaves", () => {
   it("keeps it while a command of the agent runs, because Codex ends the command of a conversation that nobody has", async () => {
     const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
     const answers = withHistory(h, { commands: [command], goal: null });
+    const counts: number[] = [];
+    h.session.onLeftCommands = () => counts.push(h.session.leftCommands());
     vi.useFakeTimers();
     try {
       void h.session.openThread("b");
       await vi.advanceTimersByTimeAsync(61_000);
       expect(unsubscribed(h)).toEqual([]);
+      expect(counts).toEqual([1, 1]);
       // 확인하지 못한 것은 없는 것이 아니다.
       const unsure = [{ commands: new Error("no answer") }, { commands: new JsonRpcError(-32603, "internal") }, { commands: [], goal: new Error("no answer") }, { goal: null, ready: false }];
       for (const each of unsure) {
@@ -1774,6 +1777,7 @@ describe("subscription of the thread that the window leaves", () => {
       h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "idle" } } });
       await vi.advanceTimersByTimeAsync(0);
       expect(unsubscribed(h)).toEqual(["t1"]);
+      expect(counts.at(-1)).toBe(0);
       h.session.stop();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -1828,7 +1832,9 @@ describe("subscription of the thread that the window leaves", () => {
     const answers = withHistory(h, { commands: [command], goal: null });
     await leave(h);
     answers.commands = [];
+    expect(h.session.leftCommands()).toBe(1);
     await leave(h, "t1");
+    expect(h.session.leftCommands()).toBe(0); // 화면이 센다.
     await ended(h, "thread/status/changed", { status: { type: "idle" } });
     expect(unsubscribed(h)).not.toContain("t1");
     await leave(h);

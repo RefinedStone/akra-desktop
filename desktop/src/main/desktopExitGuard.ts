@@ -8,6 +8,8 @@ export interface WindowWork {
   ui: string[];
   cli: boolean;
   reservations: number;
+  /** 에이전트가 켜 둔 명령이다. 창이 닫혀 대화의 구독자가 없어지면 Codex 가 1분 뒤에 끝낸다. 트레이로 숨기면 계속 돈다. */
+  commands: number;
   unsaved: readonly UnsavedText[];
   terminals: number;
 }
@@ -32,6 +34,7 @@ function describe(window: BrowserWindow, work: WindowWork): string[] {
     ...(work.ui.length ? [t("main.workScreen", { threads: threads(work.ui) })] : []),
     ...(work.cli ? [t("main.workCli")] : []),
     ...(work.terminals ? [t("main.workTerminals", { count: work.terminals })] : []),
+    ...(work.commands ? [t("main.workCommands", { count: work.commands })] : []),
     ...(work.reservations ? [work.reservations >= 10_000 ? t("main.workQueuedMany") : t("main.workQueued", { count: work.reservations })] : []),
     ...(work.unsaved.length ? [t("main.workUnsaved", { texts: textNames(work.unsaved) })] : []),
   ];

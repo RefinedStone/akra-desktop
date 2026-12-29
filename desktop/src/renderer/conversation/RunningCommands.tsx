@@ -17,6 +17,12 @@ const REREAD_MS = 10_000;
 /** 열린 스레드의 것이다. */
 export const useRunningCommands = create<{ commands: readonly RunningCommand[] }>(() => ({ commands: [] }));
 
+/** 진행 중인 턴이 켠 명령은 그 턴의 단계에 보인다. 그 밖의 것이 턴보다 오래 도는 명령이다. */
+export function outlivingCommands(): readonly RunningCommand[] {
+  const { commands } = useRunningCommands.getState(), turn = useDesktopStore.getState().transcript?.turns.at(-1);
+  return turn?.status === "inProgress" ? commands.filter(({ itemId }) => !turn.items.some((item) => item.id === itemId)) : commands;
+}
+
 const title = ({ command, cwd }: RunningCommand) => stepSummary({ type: "commandExecution", command, cwd, commandActions: [] } as unknown as StepItem);
 
 export function RunningCommandsLine({ read, stop }: { read(threadId: string): Promise<readonly RunningCommand[]>; stop(threadId: string, processId: string): Promise<void> }) {
@@ -25,7 +31,7 @@ export function RunningCommandsLine({ read, stop }: { read(threadId: string): Pr
   const turn = useDesktopStore((state) => state.transcript?.turns.at(-1));
   const [reads, setReads] = useState(0);
   const [stopping, setStopping] = useState<string | null>(null);
-  const all = useRunningCommands((state) => state.commands);
+  useRunningCommands((state) => state.commands);
   const status = turn?.status;
   useEffect(() => {
     if (!threadId || !connected || !status) return;
@@ -42,8 +48,7 @@ export function RunningCommandsLine({ read, stop }: { read(threadId: string): Pr
   }, [threadId, connected, status, reads, read]);
   useEffect(() => () => useRunningCommands.setState({ commands: [] }), [threadId]);
 
-  // 진행 중인 턴이 켠 명령은 그 턴의 단계에 보인다.
-  const commands = turn?.status === "inProgress" ? all.filter(({ itemId }) => !turn.items.some((item) => item.id === itemId)) : all;
+  const commands = outlivingCommands();
   if (!threadId || commands.length === 0) return null;
   const end = async ({ processId }: RunningCommand) => {
     setStopping(processId);
