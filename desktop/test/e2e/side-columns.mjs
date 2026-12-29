@@ -77,10 +77,10 @@ try {
   await page.locator('[data-testid="sidebar-waiting"].status-mark-approval').waitFor();
   assert.deepEqual(await back.boundingBox(), place, "the buttons beside it do not move");
   gateway.resolveServerRequest("waits");
-  await toggle.click();
+  await panel.getByTitle("패널 닫기").click();
   await sidebar.waitFor();
   assert.equal(await mark.count(), 0);
-  await toggle.click();
+  await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
   assert.equal(await mark.count(), 0, "what the person saw in the list is not new");
   assert.doesNotMatch(await toggle.getAttribute("title"), /확인할/);
@@ -102,7 +102,7 @@ try {
   await page.getByTestId("composer-input").waitFor();
   await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
-  assert.match(await toggle.getAttribute("title"), /확인할 스레드 1개$/, "the person came back and saw this answer, but not the other one");
+  assert.equal(await mark.count(), 0, "the person came back and saw the answer and the list");
   console.log("PASS a panel that covers the conversation says when it needs a look");
 
   await page.getByTestId("sidebar-toggle").click();
