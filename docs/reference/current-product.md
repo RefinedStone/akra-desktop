@@ -2042,7 +2042,9 @@ The Gateway records the external documents that a thread mentions, without a mod
   searches the work steps too and opens only the steps that have it. They stay open after the search closes. Command
   output is not searched.
   Desktop also reads the next older page when the user scrolls up near the first turn that it has read, and keeps the text
-  in place. A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
+  in place. A picture that arrives late in a turn above the view does not move the text. When a panel, the sidebar, the window, the zoom, or
+  the text size changes the layout, and when the user comes back from another conversation, the paragraph that the user reads
+  stays where it was, and the end of the conversation stays in view (`desktop/src/renderer/conversation/readingPlace.ts`). A message of more than 256 MB closes the connection. When the connection closes while Desktop reads a thread,
   Desktop reads only the request and the answer of each turn, says so above the conversation, and offers "모두 읽기". After
   repeated closes it stops and shows the reason. After a failed read, only the button "이전 턴 더 보기" reads again. When all turns are read,
   "대화의 처음입니다." takes the place of the button.

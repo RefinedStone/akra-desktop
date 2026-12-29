@@ -2,7 +2,7 @@
 // 도구 호출은 한 줄 요약으로 접고, 계획은 체크 목록으로, 변경은 요약 카드로 보여 준다 (R10).
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
 import { turnErrorText } from "../session/goalText";
-import { useVirtualizer, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
+import { measureElement, useVirtualizer, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -54,6 +54,7 @@ import { Markdown } from "./Markdown";
 import { ReadImageContext } from "./SavedImage";
 import { waitingSteers } from "./steers";
 import { type TurnView, turnMoment, turnsWithOtherWriter, turnsWithTerminal } from "./transcript";
+import { type ReadingPlace, readingPlaceOf, rectOfPlace } from "./readingPlace";
 import { dayBefore, endedAt } from "./turnTime";
 import { chatgptProblem, CONTINUE_PROMPT, isUnauthorized, serverMessage, turnImages, turnInput, turnProblem } from "./turnEnding";
 import { activitySummary, advisoryResult, answerText, codeCall, foldsWork, formatDuration, type GeneratedImageItem, groupWork, isUnverifiedChatgptTool, type StepItem, type StepKind, stepDetail, stepKind, stepPage, stepPictures, stepStatus, stepSummary, stepTestId, turnBlocks, type TurnBlock, type UserAttachment, type WorkBlock, webResults, writtenText } from "./turnBlocks";
@@ -704,15 +705,9 @@ function DayLine({ day, keep = false }: { day: string | null; keep?: boolean }) 
   return <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
 }
 
-/**
- * 보던 곳보다 위에 있는 턴의 높이가 변하면 그만큼 스크롤을 옮긴다. 처음 잰 턴은 처음이 위에 있으면 된다: 어림한 높이가 모두 위에 있었다.
- * 목록의 기본값은 위로 올리는 동안 다시 잰 턴을 옮기지 않는다. 그러면 늦게 읽은 그림이 읽던 글을 밀어낸다.
- * shortcut: 화면의 위쪽 끝에 걸친 턴은 어디가 자랐는지 몰라서 옮기지 않는다. 그림이 이때 오는 일이 잦으면 그림의 크기를 먼저 읽어 자리를 잡는다.
- */
-const keepPlace = (item: VirtualItem, _delta: number, list: Virtualizer<HTMLElement, Element>) => {
-  const top = list.scrollOffset ?? 0;
-  return list.itemSizeCache.has(item.key) ? item.end <= top : item.start < top;
-};
+/** 패널이 대화를 가리면 턴의 높이가 0 이 된다. 돌아올 때 자리가 남도록 마지막에 잰 높이를 쓴다. */
+const measureShown = (element: Element, entry: ResizeObserverEntry | undefined, list: Virtualizer<HTMLElement, Element>) =>
+  (element.getClientRects().length === 0 ? list.itemSizeCache.get(list.options.getItemKey(list.indexFromElement(element))) : undefined) ?? measureElement(element, entry, list);
 
 /** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
 const OLDER_READ_DISTANCE_PX = 400;
@@ -723,14 +718,18 @@ const MESSAGES = ".user-message, .agent-message";
 const STEPS = ".step-line > code, .step > .step-command, .step > .step-request, .step > [data-testid=step-code]";
 /** 찾은 글자의 자리가 멈추기를 기다리는 최대 프레임이다 (약 0.5초). */
 const REVEAL_FRAMES = 30;
+/** 스크롤이 이만큼 멈추면 읽던 자리를 잰다. */
+const READING_REST_MS = 120;
+/** 맞출 턴을 그릴 때까지 기다리는 횟수이다. */
+const FIT_WAITS = 20;
 
 /**
  * 스레드별로 이 창이 기억하는 것이다 (#2843). 창의 메모리에만 있다.
- * - position: 보던 자리(그 턴 안의 위치). 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
+ * - position: 읽던 문단. 맨 아래를 보고 있었으면 null 이고, 다시 열면 맨 아래로 간다.
  * - lastSeenTurnId: 이 스레드를 떠날 때의 마지막 턴. 다시 열 때 그 뒤의 턴 앞에 "새 내용" 구분선을 둔다.
  */
 interface ThreadViewMemory {
-  position: { turnId: string; offset: number } | null;
+  position: ReadingPlace | null;
   lastSeenTurnId: string | null;
 }
 const threadViewMemory = new Map<string, ThreadViewMemory>();
@@ -903,8 +902,23 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     // 켜면 맨 아래에서 접힌 항목을 펼 때 누른 줄이 위로 밀려난다.
     anchorTo: "end",
     scrollEndThreshold: -1,
+    measureElement: measureShown,
   });
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = keepPlace;
+  /** 스크롤 상자의 처음에서 목록까지의 거리이다. 목록 앞에는 여백과 "이전 턴 더 보기" 와 날짜가 있다. 턴의 자리는 목록에서 재므로 스크롤과 견줄 때 뺀다. */
+  const listStart = () => {
+    const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
+    return view && list ? list.offsetTop - view.offsetTop : 0;
+  };
+  // 보던 곳보다 위에 있는 턴의 높이가 변하면 그만큼 스크롤을 옮긴다. 처음 잰 턴은 처음이 위에 있으면 된다: 어림한 높이가 모두 위에 있었다.
+  // 목록의 기본값은 위로 올리는 동안 다시 잰 턴을 옮기지 않는다. 그러면 늦게 읽은 그림이 읽던 글을 밀어낸다.
+  // shortcut: 화면의 위쪽 끝에 걸친 턴은 어디가 자랐는지 몰라서 옮기지 않는다. 그림이 이때 오는 일이 잦으면 그림의 크기를 먼저 읽어 자리를 잡는다.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item: VirtualItem, _delta: number, list: Virtualizer<HTMLElement, Element>) => {
+    // 맞추는 동안에는 문단의 자리만 본다.
+    if (fitting.current) return false;
+    const top = (list.scrollOffset ?? 0) - listStart();
+    if (!list.itemSizeCache.has(item.key)) return item.start < top;
+    return !followBottom.current && item.end <= top;
+  };
 
   const findRequest = useUiStore((state) => state.findRequest);
   // 다시 연 스레드의 기억이다. 열 때 한 번 읽는다 (#2843).
@@ -913,15 +927,17 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   /** 보던 턴을 찾으려고 읽은 이전 페이지 수와, 읽기를 부탁할 때의 첫 턴이다. 같은 첫 턴에서 두 번 부탁하지 않는다. */
   const restorePages = useRef(0);
   const restoreRequestedAt = useRef<string | null>(null);
-  const position = useRef<ThreadViewMemory["position"]>(null);
   const dividerTurnId = useMemo(
     () => newContentTurnId(turns.map((turn) => turn.id), remembered.current?.lastSeenTurnId),
     [turns],
   );
   const latestTurnId = useRef<string | null>(null);
   latestTurnId.current = turns.at(-1)?.id ?? null;
-  useEffect(() => () => {
-    const memory = memoryOnLeave(threadViewMemory.get(threadId), restored.current, { position: position.current, lastSeenTurnId: latestTurnId.current });
+  // 화면이 아직 있을 때 잰다. 패널이 대화를 가렸으면 가리기 전에 잰 자리를 쓴다.
+  useLayoutEffect(() => () => {
+    const box = scrollRef.current;
+    const position = followBottom.current ? null : fitting.current ?? (box && box.clientHeight > 0 ? readingPlaceOf(box) : reading.current);
+    const memory = memoryOnLeave(threadViewMemory.get(threadId), restored.current, { position, lastSeenTurnId: latestTurnId.current });
     if (memory) threadViewMemory.set(threadId, memory);
   }, [threadId]);
 
@@ -946,15 +962,9 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         restored.current = true;
       }
       if (step.kind === "scroll") {
-        const index = step.index;
         followBottom.current = false;
         setAtBottom(false);
-        const offset = dividerTurnId ? 0 : (remembered.current?.position?.offset ?? 0);
-        virtualizer.scrollToIndex(index, { align: "start" });
-        requestAnimationFrame(() => {
-          const item = virtualizer.getVirtualItems().find((row) => row.key === startTurn);
-          if (item && offset > 0) virtualizer.scrollToOffset(item.start + offset);
-        });
+        fit(dividerTurnId ? { turnId: dividerTurnId, block: null, text: "", top: 0 } : remembered.current!.position!);
         return;
       }
     }
@@ -1007,10 +1017,30 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   }, []);
   /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
   const answerFirst = useRef(false);
+  /** 읽던 자리이다. 스크롤하는 동안에는 없고, 멈추면 잰다. */
+  const reading = useRef<ReadingPlace | null>(null);
+  const readingTimer = useRef(0);
+  /** 마지막으로 맞춘 대화 상자의 크기이다. */
+  const fittedSize = useRef({ width: 0, height: 0 });
+  /** 대화를 다시 열었거나 너비가 바뀌어서 맞추고 있는 자리이다. */
+  const fitting = useRef<ReadingPlace | null>(null);
+  /** 맞추면서 마지막으로 쓴 스크롤이다. 이것과 다른 스크롤은 사람이 한 것이다. */
+  const fittedTop = useRef(0);
+  const readReading = () => {
+    const box = scrollRef.current;
+    if (box && box.clientHeight > 0 && !revealing.current) reading.current = readingPlaceOf(box);
+  };
+  const noteReading = () => {
+    reading.current = null;
+    window.clearTimeout(readingTimer.current);
+    readingTimer.current = window.setTimeout(readReading, READING_REST_MS);
+  };
+  useEffect(() => () => window.clearTimeout(readingTimer.current), []);
   const measureBottom = () => {
     const element = scrollRef.current;
-    if (!element) return;
-    followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < BOTTOM_THRESHOLD_PX;
+    if (!element || element.clientHeight === 0) return;
+    // 입력창이 자라거나 터미널을 연 프레임에는 높이가 먼저 바뀌어 있다. 스크롤이 일어난 때의 높이로 견준다.
+    followBottom.current = element.scrollHeight - element.scrollTop - (fittedSize.current.height || element.clientHeight) < BOTTOM_THRESHOLD_PX;
     setAtBottom(followBottom.current);
     if (!followBottom.current) answerFirst.current = false;
   };
@@ -1021,11 +1051,14 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     let last = Number.NaN;
     let frames = REVEAL_FRAMES;
     revealing.current = true;
+    fitting.current = null;
+    noteReading();
     // 마지막으로 옮긴 자리의 스크롤 이벤트는 다음 프레임에 온다. 이미 그 자리에 있었으면 이벤트가 없으므로 여기서 잰다.
     const finish = () => requestAnimationFrame(() => requestAnimationFrame(() => {
       if (turn !== reveals.current) return;
       revealing.current = false;
       measureBottom();
+      noteReading();
     }));
     const step = () => {
       const root = scrollRef.current;
@@ -1069,19 +1102,70 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     if (answerFirst.current) revealAnswer();
     else virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
   };
-  useLayoutEffect(stayAtBottom, [totalSize]);
+  /** 읽던 문단이 있던 자리에서 벗어난 거리이다. 그 턴을 그리지 않았으면 null 이다. */
+  const strayed = (place: ReadingPlace) => {
+    const box = scrollRef.current, rect = box && rectOfPlace(box, place);
+    return rect ? (rect.top - box.getBoundingClientRect().top - place.top) / box.currentCSSZoom : null;
+  };
+  /** 읽던 문단을 있던 자리로 옮긴다. */
+  const alignReading = (place: ReadingPlace) => {
+    const distance = strayed(place);
+    if (distance) scrollToTop(scrollRef.current!.scrollTop + distance);
+    return distance !== null;
+  };
+  const scrollToTop = (top: number) => {
+    virtualizer.scrollToOffset(top);
+    fittedTop.current = scrollRef.current!.scrollTop;
+  };
+  useLayoutEffect(() => {
+    // 다시 잰 높이로 그린 바로 뒤이다. 어긋난 화면이 한 번도 보이지 않는다. 멈춰서 읽는 동안 늦은 그림이 오거나 과정이 접히고 펴져도 같다.
+    if (fitting.current) aim(fitting.current);
+    else if (reading.current && !followBottom.current) alignReading(reading.current);
+    stayAtBottom();
+  }, [totalSize]);
   // 여러 줄을 쓰거나 터미널을 열면 대화의 자리가 아래에서부터 줄어든다. 맨 아래를 보고 있었으면 답의 끝이 가려지지 않게 따라간다.
-  const stay = useRef(stayAtBottom);
-  stay.current = stayAtBottom;
+  // 너비가 바뀌면 글이 다시 접힌다. 위를 읽고 있었으면 읽던 문단을 있던 자리에 둔다.
+  const stayAtReading = () => {
+    const place = fitting.current ?? reading.current;
+    if (place && !followBottom.current) fit(place);
+  };
+  /** 문단을 그 자리로 옮긴다. 턴을 아직 그리지 않았으면 어림한 자리로 간다. 그 자리의 턴을 재면 높이가 바뀌어 다시 겨눈다. */
+  const aim = (place: ReadingPlace) => {
+    const start = virtualizer.measurementsCache[turns.findIndex(({ id }) => id === place.turnId)]?.start;
+    if (!alignReading(place) && start !== undefined) scrollToTop(listStart() + start);
+  };
+  /** 문단을 그 자리에 두고, 높이를 다 잴 때까지 맞춘다. */
+  const fit = (place: ReadingPlace, waits = FIT_WAITS) => {
+    fitting.current = place;
+    fittedTop.current = scrollRef.current?.scrollTop ?? 0;
+    aim(place);
+    window.clearTimeout(readingTimer.current);
+    readingTimer.current = window.setTimeout(() => {
+      // 창이 가려져 있으면 프레임이 늦게 온다.
+      if (strayed(place) === null && waits > 0) { fit(place, waits - 1); return; }
+      fitting.current = null;
+      measureBottom();
+      // 여러 번 열고 닫아도 조금씩 밀리지 않도록 처음에 잰 자리를 계속 쓴다. 맞추는 동안 사람이 스크롤했으면 다시 잰다.
+      if (Math.abs(strayed(place) ?? Infinity) < 2) reading.current = place;
+      else noteReading();
+    }, READING_REST_MS);
+  };
+  const stay = useRef({ stayAtBottom, stayAtReading });
+  stay.current = { stayAtBottom, stayAtReading };
   const ready = transcript !== null;
   useEffect(() => {
     const box = scrollRef.current;
     if (!box) return;
-    let height = box.clientHeight;
+    let hidden = false;
+    fittedSize.current = { width: box.clientWidth, height: box.clientHeight };
     const observer = new ResizeObserver(() => {
-      if (box.clientHeight === height) return;
-      height = box.clientHeight;
-      stay.current();
+      // 패널이 대화를 가렸다.
+      if (box.clientHeight === 0) { hidden = true; return; }
+      const { width, height } = fittedSize.current;
+      if (box.clientWidth !== width) stay.current.stayAtReading();
+      if (hidden || box.clientHeight !== height) stay.current.stayAtBottom();
+      hidden = false;
+      fittedSize.current = { width: box.clientWidth, height: box.clientHeight };
     });
     observer.observe(box);
     return () => observer.disconnect();
@@ -1254,9 +1338,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   };
 
   const topTurn = () => {
-    const view = scrollRef.current, list = view?.querySelector<HTMLElement>(".turn-list");
-    // 목록 앞에는 여백과 "이전 턴 더 보기" 가 있다.
-    const top = view && list && virtualizer.getVirtualItemForOffset(view.scrollTop + view.offsetTop - list.offsetTop + TOP_LINE_PX);
+    const view = scrollRef.current;
+    const top = view && virtualizer.getVirtualItemForOffset(view.scrollTop - listStart() + TOP_LINE_PX);
     return top ? String(top.key) : null;
   };
   const readTopTurn = () => setTopTurnId(topTurn());
@@ -1304,15 +1387,15 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
 
   const onScroll = () => {
     const element = scrollRef.current;
-    if (element) {
-      measureBottom();
+    // 패널이 대화를 가리거나 너비가 바뀌어서 옮겨진 것은 사람의 스크롤이 아니다. 자리는 크기를 보는 쪽이 맞춘다.
+    if (element && element.clientHeight > 0 && element.clientWidth === fittedSize.current.width) {
+      if (Math.abs(element.scrollTop - fittedTop.current) > 1) fitting.current = null;
+      if (!fitting.current) measureBottom();
+      if (!revealing.current && !fitting.current) noteReading();
       // 위로 올려 읽은 턴의 처음에 가까워지면 이전 턴을 읽는다. 읽기에 실패하면 단추로만 다시 읽는다.
       const upward = element.scrollTop < lastScrollTop.current;
       lastScrollTop.current = element.scrollTop;
-      if (upward && !revealing.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
-      // 보던 자리를 기억한다: 화면 맨 위에 걸친 턴과 그 안의 위치이다. 목록의 `scrollOffset` 은 이 처리기보다 늦게 바뀌므로 쓰지 않는다.
-      const top = virtualizer.getVirtualItemForOffset(element.scrollTop);
-      position.current = followBottom.current || !top ? null : { turnId: String(top.key), offset: element.scrollTop - top.start };
+      if (upward && !revealing.current && !fitting.current && element.scrollTop < OLDER_READ_DISTANCE_PX && transcript.olderTurnsCursor && !olderError) void loadOlder();
       readTopTurn();
     }
   };
@@ -1406,6 +1489,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
         onClick={(event) => {
           if (!(event.target as Element).closest("[aria-expanded], [aria-pressed], summary")) return;
           followBottom.current = false;
+          // 누른 줄이 제자리에 있고 그 아래가 밀린다.
+          reading.current = null;
           requestAnimationFrame(onScroll);
         }}
         onContextMenu={(event) => {
