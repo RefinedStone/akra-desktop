@@ -18,7 +18,12 @@ const FILES: &str = "/repos/acme/widgets/pulls/42/files?per_page=100&page=";
 const BRANCH: &str = "/repos/acme/widgets/branches/release%2F1";
 const RULES: &str = "/repos/acme/widgets/rules/branches/release%2F1?per_page=100&page=";
 const RUNS: &str = "/repos/acme/widgets/commits/1111111111111111111111111111111111111111/check-runs?filter=all&per_page=100&page=1";
+const WORKFLOWS: &str = "/repos/acme/widgets/actions/runs?head_sha=1111111111111111111111111111111111111111&per_page=100&page=1";
 const STATUS: &str = "/repos/acme/widgets/commits/1111111111111111111111111111111111111111/status?per_page=100&page=";
+
+/// `open()` 의 시험 merge commit 은 `NEW_HEAD` 이다.
+const TEST_MERGE_RUNS: &str = "/repos/acme/widgets/commits/3333333333333333333333333333333333333333/check-runs?per_page=100&page=1";
+const TEST_MERGE_STATUS: &str = "/repos/acme/widgets/commits/3333333333333333333333333333333333333333/status?per_page=100&page=";
 
 type MergeAnswer = Reading<ValidationHttpExchange>;
 
@@ -299,10 +304,9 @@ fn readable(runs: Vec<Value>, statuses: Value) -> FakeGithub {
             RUNS,
             [json!({"total_count": runs.len(), "check_runs": runs})],
         )
-        .on(
-            format!("/repos/acme/widgets/actions/runs?head_sha={HEAD}&per_page=100&page=1"),
-            [json!({"total_count": 0, "workflow_runs": []})],
-        )
+        .on(WORKFLOWS, [json!({"total_count": 0, "workflow_runs": []})])
+        .on(TEST_MERGE_RUNS, [json!({"total_count": 0})])
+        .on(format!("{TEST_MERGE_STATUS}1"), [json!({"statuses": []})])
         .on(format!("{STATUS}1"), [json!({"statuses": statuses})])
         .on(format!("{STATUS}2"), [json!({"statuses": []})])
 }
@@ -368,9 +372,21 @@ fn each_required_check_result_stays_different() {
             json!([]),
             NotReported,
         ),
+        // `pr_validation` 이 다듬으면 같은 이름이 되는 다른 검사이다.
+        (
+            vec![run(" Gate", 7, "completed", json!("success"))],
+            json!([]),
+            NotReported,
+        ),
         // 이름이 같은 commit status 도 통과해야 한다.
         (done("success"), status("failure"), Failed),
         (done("success"), status("success"), Passed),
+        // commit status 의 이름은 대소문자를 구분하지 않는다.
+        (
+            done("success"),
+            json!([{"context": "gATE", "state": "failure"}]),
+            Failed,
+        ),
         // 어느 앱이 적었는지 모르는 commit status 만 있다.
         (Vec::new(), status("success"), Unknown),
         (Vec::new(), status("pending"), Pending),
@@ -408,8 +424,174 @@ fn required_checks_come_from_both_branch_protection_and_rulesets() {
         ]
     );
 
+    // 규칙과 commit status 의 둘째 쪽도 읽는다.
+    let fake = readable(
+        Vec::new(),
+        json!([{"context": "Other", "state": "success"}]),
+    )
+    .on(
+        format!("{RULES}2"),
+        [json!([rule(json!([{"context": "Second"}]))])],
+    )
+    .on(format!("{RULES}3"), [json!([])])
+    .on(
+        format!("{STATUS}2"),
+        [json!({"statuses": [{"context": "Second", "state": "success"}]})],
+    )
+    .on(format!("{STATUS}3"), [json!({"statuses": []})]);
+    assert_eq!(
+        required_checks(fake).unwrap(),
+        [
+            ("Gate".to_string(), GithubRequiredCheckStatus::NotReported),
+            ("Second".to_string(), GithubRequiredCheckStatus::Passed),
+        ]
+    );
+
     let fake = readable(Vec::new(), json!([])).on(format!("{RULES}1"), [json!([])]);
     assert_eq!(required_checks(fake).unwrap(), []);
+}
+
+/// GitHub Actions (앱 7) 의 workflow 하나가 만든 `Gate` 이다.
+fn actions(workflow: Value) -> FakeGithub {
+    let mut gate = run("Gate", 7, "completed", json!("success"));
+    gate["app"]["slug"] = json!("github-actions");
+    gate["check_suite"] = json!({"id": 5});
+    readable(vec![gate], json!([])).on(
+        WORKFLOWS,
+        [json!({"total_count": 1, "workflow_runs": [workflow]})],
+    )
+}
+
+fn workflow(event: &str) -> Value {
+    json!({
+        "id": 9, "name": "CI", "head_sha": HEAD, "status": "completed", "conclusion": "success",
+        "event": event, "check_suite_id": 5, "run_attempt": 1,
+        "run_started_at": "2026-01-02T00:00:00Z",
+    })
+}
+
+#[test]
+fn a_workflow_job_counts_only_for_the_events_that_github_counts() {
+    let mut other_suite = workflow("pull_request");
+    other_suite["check_suite_id"] = json!(6);
+    let mut no_event = workflow("pull_request");
+    no_event["event"] = Value::Null;
+    let mut rerun = workflow("pull_request");
+    rerun["run_attempt"] = json!(2);
+    rerun["run_started_at"] = json!("2026-01-03T00:00:00Z");
+    rerun["status"] = json!("in_progress");
+    for (workflow, expected) in [
+        (workflow("pull_request"), GithubRequiredCheckStatus::Passed),
+        (
+            workflow("workflow_dispatch"),
+            GithubRequiredCheckStatus::NotReported,
+        ),
+        // 어느 workflow 나 사건이 만들었는지 모른다.
+        (other_suite, GithubRequiredCheckStatus::Unknown),
+        (no_event, GithubRequiredCheckStatus::Unknown),
+        // 다시 돌리는 중이다. 앞의 성공은 지금의 결과가 아니다.
+        (rerun, GithubRequiredCheckStatus::Pending),
+    ] {
+        assert_eq!(
+            required_checks(actions(workflow.clone())).unwrap(),
+            [("Gate".to_string(), expected)],
+            "{workflow}"
+        );
+    }
+}
+
+#[test]
+fn a_manual_success_does_not_hide_the_failure_of_the_pull_request() {
+    let gate = |suite: u64, conclusion: &str, started_at: &str| {
+        let mut gate = run("Gate", 7, "completed", json!(conclusion));
+        gate["app"]["slug"] = json!("github-actions");
+        gate["check_suite"] = json!({"id": suite});
+        gate["started_at"] = json!(started_at);
+        gate
+    };
+    let mut manual = workflow("workflow_dispatch");
+    manual["check_suite_id"] = json!(6);
+    let runs = vec![
+        gate(5, "failure", "2026-01-02T00:00:00Z"),
+        gate(6, "success", "2026-01-03T00:00:00Z"),
+    ];
+    let fake = readable(runs, json!([])).on(
+        WORKFLOWS,
+        [json!({"total_count": 2, "workflow_runs": [workflow("pull_request"), manual]})],
+    );
+    assert_eq!(
+        required_checks(fake).unwrap(),
+        [("Gate".to_string(), GithubRequiredCheckStatus::Failed)]
+    );
+
+    // 어느 앱이 만들었는지 모르는 성공은 통과가 아니다.
+    let mut no_app = run("Gate", 7, "completed", json!("success"));
+    no_app["app"] = Value::Null;
+    let fake = readable(vec![no_app], json!([])).on(
+        format!("{RULES}1"),
+        [json!([rule(json!([{"context": "Gate"}]))])],
+    );
+    assert_eq!(
+        required_checks(fake).unwrap(),
+        [("Gate".to_string(), GithubRequiredCheckStatus::Unknown)]
+    );
+}
+
+#[test]
+fn the_test_merge_commit_decides_when_it_has_results() {
+    let head_passed = || {
+        readable(
+            vec![run("Gate", 7, "completed", json!("success"))],
+            json!([]),
+        )
+    };
+    let mut failed = run("Gate", 7, "completed", json!("failure"));
+    failed["head_sha"] = json!(NEW_HEAD);
+    let test_merge_failed = head_passed()
+        .on(TEST_MERGE_RUNS, [json!({"total_count": 1})])
+        .on(
+            RUNS.replace(HEAD, NEW_HEAD),
+            [json!({"total_count": 1, "check_runs": [failed]})],
+        )
+        .on(
+            WORKFLOWS.replace(HEAD, NEW_HEAD),
+            [json!({"total_count": 0, "workflow_runs": []})],
+        );
+    let observation = test_merge_failed.port().0.read(&target()).unwrap();
+    assert_eq!(
+        observation.required_checks.unwrap(),
+        GithubRequiredChecks {
+            sha: sha(NEW_HEAD),
+            checks: vec![GithubRequiredCheck {
+                name: "Gate".into(),
+                status: GithubRequiredCheckStatus::Failed
+            }]
+        }
+    );
+
+    // GitHub 이 다시 합쳐 보는 중이면 결과가 있는 시험 merge commit 은 예전 것일 수 있다.
+    let recomputing =
+        || head_passed().on(PULL, [with(open(), "/mergeable_state", json!("unknown"))]);
+    assert!(required_checks(recomputing()).is_ok());
+    assert!(
+        required_checks(recomputing().on(TEST_MERGE_RUNS, [json!({"total_count": 1})])).is_err()
+    );
+
+    // 읽는 사이에 대상 브랜치가 나아가 시험 merge commit 이 바뀌었다. 앞의 셋은 처음과 snapshot 의 읽기이다.
+    for (results, known) in [(0, true), (1, false)] {
+        let moved = with(open(), "/merge_commit_sha", json!(MERGE));
+        let fake = head_passed()
+            .on(PULL, [open(), open(), open(), moved])
+            .on(
+                TEST_MERGE_RUNS.replace(NEW_HEAD, MERGE),
+                [json!({"total_count": results})],
+            )
+            .on(
+                format!("{}1", TEST_MERGE_STATUS.replace(NEW_HEAD, MERGE)),
+                [json!({"statuses": []})],
+            );
+        assert_eq!(required_checks(fake).is_ok(), known);
+    }
 }
 
 #[test]
@@ -428,6 +610,8 @@ fn what_could_not_be_read_is_unknown_and_not_absent() {
         format!("{RULES}2"),
         RUNS.to_string(),
         format!("{STATUS}1"),
+        TEST_MERGE_RUNS.to_string(),
+        format!("{TEST_MERGE_STATUS}1"),
     ] {
         let observation = unreadable(&endpoint);
         assert!(observation.required_checks.is_err(), "{endpoint}");

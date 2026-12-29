@@ -392,6 +392,9 @@ impl GithubValidationRunStatus {
 pub struct GithubValidationCheckRun {
     pub id: GithubOpaqueId,
     pub name: String,
+    /// `false` when the adapter shortened or cleaned the provider's name. Another check can then
+    /// have the same `name`.
+    pub name_is_exact: bool,
     pub app_id: Option<u64>,
     pub app_slug: Option<String>,
     pub check_suite_id: Option<GithubOpaqueId>,
@@ -411,6 +414,7 @@ impl GithubValidationCheckRun {
         Self {
             id,
             name: name.into(),
+            name_is_exact: true,
             app_id: None,
             app_slug: None,
             check_suite_id: None,
@@ -421,8 +425,9 @@ impl GithubValidationCheckRun {
         }
     }
 
-    pub fn with_app_id(mut self, app_id: Option<u64>) -> Self {
+    pub fn with_provider_identity(mut self, app_id: Option<u64>, name_is_exact: bool) -> Self {
         self.app_id = app_id;
+        self.name_is_exact = name_is_exact;
         self
     }
 
@@ -447,6 +452,8 @@ pub struct GithubValidationWorkflowRun {
     pub name: String,
     pub target_sha: GithubCommitSha,
     pub status: GithubValidationRunStatus,
+    /// GitHub event that started the run, such as `pull_request`.
+    pub event: Option<String>,
     pub check_suite_id: Option<GithubOpaqueId>,
     pub run_attempt: u64,
     pub run_started_at: Option<String>,
@@ -466,6 +473,7 @@ impl GithubValidationWorkflowRun {
             name: name.into(),
             target_sha,
             status,
+            event: None,
             check_suite_id: None,
             run_attempt: 1,
             run_started_at: None,
@@ -483,6 +491,11 @@ impl GithubValidationWorkflowRun {
         self.run_attempt = run_attempt;
         self.created_at = created_at;
         self.updated_at = updated_at;
+        self
+    }
+
+    pub fn with_event(mut self, event: Option<String>) -> Self {
+        self.event = event;
         self
     }
 
