@@ -1038,14 +1038,12 @@ export class DesktopSession {
   }
 
   /** 작업 폴더에서 새 스레드를 시작하고 연다. 첫 메시지는 열린 스레드에 보낸다 (P3 §6.2). */
-  async startIsolatedThread(cwd: string, baseCommit?: string, isCurrent: () => boolean = () => true): Promise<string> {
+  /** `wanted` 가 거짓이면 사용자가 취소한 것이다. 대화를 만들지 않는다. `watched` 가 거짓이면 다른 화면을 본다. 만들고 열지 않는다. */
+  async startIsolatedThread(cwd: string, baseCommit?: string, wanted: () => boolean = () => true, watched: () => boolean = () => true): Promise<string> {
     if (this.readOnly) throw new Error(t("session.spaceLocalOnly"));
     this.assertWritable("thread/start");
-    const generation = this.conversationGeneration;
-    return this.isolatedWorkspace.start(cwd, async (workspace, markStartRequested) => {
-      const isActive = () => isCurrent() && generation === this.conversationGeneration;
-      return this.startThread(workspace.workspaceDir, { source: cwd, workspace, isActive, markStartRequested });
-    }, baseCommit);
+    return this.isolatedWorkspace.start(cwd, (workspace, markStartRequested) =>
+      this.startThread(workspace.workspaceDir, { source: cwd, workspace, isActive: wanted, markStartRequested }, undefined, watched), baseCommit);
   }
 
   /** `cwd` 가 null 이면 보내지 않는다: Claude 를 뺀 원격 host 는 로컬 폴더를 모른다 (plan 37 A2). */
@@ -1072,7 +1070,6 @@ export class DesktopSession {
       throw error;
     }
     if (registration) await this.bindAgentUi(agent!, registration, response.thread.id);
-    checkScope();
     if (isolated) this.isolatedWorkspace.bind(response.thread, isolated.workspace);
     this.nextTurnSettings.observeSnapshot(response.thread.id, response.model ?? response.thread.model, response.reasoningEffort ?? response.thread.reasoningEffort,
       undefined, { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox });

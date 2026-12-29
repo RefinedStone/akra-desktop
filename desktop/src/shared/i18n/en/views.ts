@@ -132,6 +132,7 @@ export const views = {
   "views.baseMissingCommit": "There is no commit to start from. Choose the base branch again.",
   "views.imageCount": { one: "{count} image", other: "{count} images" },
   "views.spaceFailed": "Could not prepare the isolated space.",
+  "views.startFailedAway": "Could not start in an isolated space. Your text is in New conversation. {reason}",
   "views.threadUnconfirmed": "Could not confirm whether the conversation was made.",
   "views.spacePreparing": "{folder} · Preparing an isolated space from {branch}…",
   "views.backToNewThread": "Back to New conversation",

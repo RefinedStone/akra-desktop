@@ -33,6 +33,7 @@ let headBranch = "work";
 const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").trim().split("\n").map(line => JSON.parse(JSON.parse(line).text)).at(-1);
 const template = listResponse.result.data[0];
 let firstPrepare;
+let holdPrepare;
 let prepared;
 let sentMessage;
 let answerTurn;
@@ -63,7 +64,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     if (method === "akra/conversationWorkspace/prepare") {
       if (firstPrepare) return {error:{code:-32000,message:"Synthetic prepare failure"},replyAfter:firstPrepare};
       prepared = {...entry(params.requestId, []).record, repositoryDir:params.cwd, baseCommit:params.baseCommit};
-      return {result: prepared};
+      return {result: prepared, ...(holdPrepare && {replyAfter: holdPrepare})};
     }
     if (malformed) return { result: { items: [{ ...first, cleanupAllowed: true }], nextAfter: null } };
     if (prepared) return { result: { items: [entry(prepared.requestId, ["thread_ownership_unconfirmed"])], nextAfter: null } };
@@ -272,6 +273,62 @@ try {
     await branch.selectOption({label:"origin/feature"});
     await branch.selectOption("");
   }), ["Try again later", "isolated", "현재 브랜치 · moved"], "the last choice stays");
+  // 준비하는 동안 다른 대화를 보러 가도 시작은 이어진다. 보던 대화는 그대로이다.
+  turnFails = false;
+  const begin = async (request) => {
+    let release;
+    answerTurn = null;
+    holdPrepare = new Promise(resolve => { release = resolve; });
+    await page.getByTestId("composer-input").fill(request);
+    await page.getByTestId("composer-send").click();
+    await preparing.getByText(request, {exact:true}).waitFor();
+    await page.getByTestId("thread-entry").filter({hasNotText:"Isolated fixture"}).first().click();
+    await preparing.waitFor({state:"detached"});
+    return release;
+  };
+  const preparing = page.getByTestId("workspace-start");
+  const title = () => page.locator(".top-title strong").innerText();
+  const turns = () => gateway.receivedMethods.filter(method => method === "turn/start").length;
+  const sentSoFar = turns();
+  let release = await begin("Go on without me");
+  const watchedTitle = await title();
+  release();
+  while (!answerTurn) await page.waitForTimeout(20);
+  answerTurn();
+  assert.equal(sentMessage.input[0].text, "Go on without me");
+  await page.waitForTimeout(300);
+  assert.equal(await title(), watchedTitle, "the conversation in view stays");
+  // 돌아오면 다른 폴더에서도 준비 화면이 보이고, 끝나면 그 대화가 열린다.
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "");
+  release = await begin("Come back to it");
+  const other = page.locator(".project-header").filter({hasNotText:startFolder.split("\n")[0]}).first();
+  await other.getByTestId("new-thread").click();
+  await preparing.getByText("Come back to it", {exact:true}).waitFor();
+  release();
+  await preparing.waitFor({state:"detached"});
+  await page.locator(".top-title strong").filter({hasText:"Isolated fixture"}).waitFor();
+  while (!answerTurn) await page.waitForTimeout(20);
+  answerTurn();
+  assert.equal(turns(), sentSoFar + 2, "each request is sent one time");
+  // 떠나 있을 때 실패하면 알린다. 글은 새 대화 화면에 있다.
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  let reject;
+  firstPrepare = new Promise(resolve => { reject = resolve; });
+  await begin("Tell me when it fails");
+  reject();
+  await page.locator(".toast").filter({hasText:"격리 공간에서 시작하지 못했습니다. 글은 새 대화 화면에 있습니다. Synthetic prepare failure"}).waitFor();
+  firstPrepare = holdPrepare = undefined;
+  await page.getByTestId("new-folder-thread").click();
+  await chooseStartFolder();
+  await baseRead();
+  assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
+  assert.equal(turns(), sentSoFar + 2);
+  console.log("PASS an isolated start goes on while the person looks at another conversation");
   await page.getByTestId("composer-input").fill("");
   await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   await rows.getByText("Isolated fixture", { exact: true }).waitFor();

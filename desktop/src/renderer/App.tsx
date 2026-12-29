@@ -1815,17 +1815,18 @@ export function App() {
             <Slot name="main"><AkraMain workspace={defaultWorkspace}>
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={signIn}
-              onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
+              onStartIsolated={async (cwd, baseCommit, text, images, { wanted, watched, started }) => {
                 const active = session.current;
                 if (!active) throw new Error(t("app.checkGateway"));
-                const inScope = () => session.current === active && isCurrent();
+                const inScope = () => session.current === active && wanted();
+                const { homeBase } = useUiStore.getState();
                 const settings = active.nextTurnSettings.snapshot(NEW_THREAD);
-                const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope);
+                const threadId = await active.startIsolatedThread(cwd, baseCommit, inScope, watched);
+                started();
                 if (!inScope()) return false;
                 // 고른 기준은 시작한 일의 것이다. 다음 새 대화는 폴더의 지금 커밋에서 시작한다. 글이 새 대화 화면에 남으면 기준도 남긴다.
-                const { homeBase } = useUiStore.getState();
-                useUiStore.setState({ homeBase: null });
-                let chosenSince = false;
+                let chosenSince = useUiStore.getState().homeBase !== homeBase;
+                if (!chosenSince) useUiStore.setState({ homeBase: null });
                 const stop = useUiStore.subscribe((now, before) => { chosenSince ||= now.homeBase !== before.homeBase; });
                 const accepted = await finishNewThread(active, threadId, text, images, settings).finally(stop);
                 if (!accepted && !chosenSince) useUiStore.setState({ homeBase });

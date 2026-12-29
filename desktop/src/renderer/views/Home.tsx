@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { create } from "zustand";
 import { t } from "../../shared/i18n";
 import { Composer, type ComposerActions } from "../conversation/Composer";
 import type { ImageAttachment } from "../conversation/imageAttachments";
@@ -9,7 +10,7 @@ import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from ".
 import { isFetching, RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
-import { openReview, useUiStore } from "../session/uiStore";
+import { openReview, toast, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { usePcThreads } from "../sidebar/pcThreads";
 import { useResumeThreads } from "../sidebar/resumeThreads";
@@ -27,11 +28,19 @@ const RECENT_COUNT = 7;
 const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
   : <><span className="picker-name">{folderName(option)}</span><span className="picker-path">{option}</span></>;
 
-type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], isCurrent: () => boolean) => Promise<boolean>;
+/** `wanted` 는 취소하지 않았는지, `watched` 는 준비 화면을 보고 있는지이다. 대화를 만들면 `started` 를 부른다. */
+interface StartWatch { wanted(): boolean; watched(): boolean; started(): void }
+type StartIsolated = (cwd: string, baseCommit: string, text: string, images: readonly ImageAttachment[], watch: StartWatch) => Promise<boolean>;
 type WorkspaceStart = {
-  revision: number; cwd: string; branch: string; text: string; imageCount: number; cancel(): void;
+  cwd: string; branch: string; text: string; imageCount: number; cancel(): void;
   error?: string; retryable?: boolean; retry?: () => void;
 };
+/**
+ * 격리 공간을 준비하는 요청이다. 다른 화면에 가도 준비는 이어진다. 돌아오면 그사이 다른 폴더를 골랐어도 준비 화면이 보인다.
+ * 새 대화의 글은 하나라서, 입력창을 보이면 같은 글을 두 번 보낼 수 있다.
+ */
+const useStarting = create<{ starting: WorkspaceStart | null }>(() => ({ starting: null }));
+const setStarting = (starting: WorkspaceStart | null) => useStarting.setState({ starting });
 const refKey = (ref: GitRef) => `${ref.kind}:${ref.name}`;
 /** 브랜치가 수백 개인 저장소에서도 대개 고르는 것이 먼저 보인다. */
 const isUsualBase = (ref: GitRef) => /^(?:main|master|dev|develop|trunk)$/.test(ref.kind === "remote_branch" ? ref.name.slice(ref.name.indexOf("/") + 1) : ref.name);
@@ -122,7 +131,6 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const plainFolder = tree.panel.phase === "loaded" && !tree.panel.result.ok && !!tree.panel.result.outsideRepository;
   const chosenMode = useUiStore((state) => state.homeWorkspaceMode);
   const workspaceMode = plainFolder ? "existing" : chosenMode;
-  const navigationRevision = useUiStore(state => state.navigationRevision);
   const connection = useDesktopStore(state => state.connection);
   useNewThreadDefaults(actions.modelSettings, homeCwd);
   const missing = useMissingFolder(homeCwd);
@@ -130,7 +138,10 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const [baseResult, setBaseResult] = useState<{cwd: string; connection: typeof connection; graph?: GitGraphPage; error?: string} | null>(null);
   const [baseRead, setBaseRead] = useState(0);
   const baseChoice = useUiStore((state) => state.homeBase);
-  const [starting, setStarting] = useState<WorkspaceStart | null>(null);
+  const starting = useStarting((state) => state.starting);
+  const navigationRevision = useUiStore((state) => state.navigationRevision);
+  // 실패를 보고 떠났거나 "새 대화" 를 다시 눌렀으면 쓰던 글을 보인다.
+  useEffect(() => () => { if (useStarting.getState().starting?.error) setStarting(null); }, [navigationRevision]);
   const [startingClaude, setStartingClaude] = useState(false);
   useEffect(() => {
     setBaseResult(null);
@@ -189,45 +200,48 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
       return false;
     }
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error(t("views.baseUnchecked"));
+    const running = useStarting.getState().starting;
+    if (running && !running.error) throw new Error(t("session.spaceBusy"));
     const key = chosen?.key;
     let commit: string | undefined;
     let cancelled = false;
-    const isCurrent = () => {
-      const ui = useUiStore.getState();
-      return !cancelled && ui.view === "home" && ui.navigationRevision === navigationRevision && ui.homeCwd === isolated;
-    };
-    let attempt: WorkspaceStart = { revision: navigationRevision, cwd: isolated, branch: branch?.name ?? headName(base?.graph), text, imageCount: images.length,
+    const wanted = () => !cancelled;
+    const watched = () => useUiStore.getState().view === "home";
+    let attempt: WorkspaceStart = { cwd: isolated, branch: branch?.name ?? headName(base?.graph), text, imageCount: images.length,
       cancel() { cancelled = true; setStarting(null); } };
     const run = async (retry = false) => {
-      if (!isCurrent()) return false;
+      if (!wanted()) return false;
       setStarting(attempt);
       try {
         // 홈을 연 뒤에 커밋이 생겼을 수 있어 시작할 때 다시 읽는다. 다시 시도는 처음 읽은 커밋을 쓴다.
         if (!commit) {
           const graph = await fetchFirstGraphPage(request, isolated, 1);
-          if (!isCurrent()) return false;
+          if (!wanted()) return false;
           const tip = key ? graph.refs.find(ref => refKey(ref) === key)?.target : graph.head;
           if (!isWorkspaceBaseCommit(tip)) throw new Error(t("views.baseMissingCommit"));
           commit = tip;
           // 홈을 연 뒤에 브랜치를 바꿨을 수 있다. 시작하는 커밋의 이름을 보인다.
           if (!key) setStarting(attempt = { ...attempt, branch: headName(graph) });
         }
-        const accepted = await onStartIsolated(isolated, commit, text, images, isCurrent);
-        if (isCurrent()) setStarting(null);
+        const accepted = await onStartIsolated(isolated, commit, text, images, { wanted, watched, started: () => { if (wanted()) setStarting(null); } });
         if (retry && accepted) acceptRetry?.();
         return accepted;
       } catch (error) {
-        if (isCurrent()) {
+        if (!wanted()) return false;
+        const reason = error instanceof Error ? error.message : String(error);
+        if (watched()) {
           const retryable = !(error instanceof UnconfirmedWorkspaceThread);
-          setStarting({ ...attempt, error: error instanceof Error ? error.message : String(error), retryable,
-            retry: retryable ? () => { void run(true); } : undefined });
+          setStarting({ ...attempt, error: reason, retryable, retry: retryable ? () => { void run(true); } : undefined });
+        } else {
+          setStarting(null);
+          toast(t("views.startFailedAway", { reason }));
         }
         return false;
       }
     };
     return run();
   };
-  if (starting?.revision === navigationRevision && starting.cwd === isolated) return (
+  if (starting) return (
     <section className="conversation" aria-label={t("common.newThread")} data-testid="workspace-start">
       <div className="turn">
         <div className="user-message">{starting.text}{starting.imageCount > 0 && <span className="muted"> {t("views.imageCount", { count: starting.imageCount })}</span>}</div>
