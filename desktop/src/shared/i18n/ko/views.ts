@@ -71,6 +71,7 @@ export const views = {
   "views.dotNoRoom": "이 에이전트에는 메시지 방이 없습니다.",
   "views.dotReadFailed": "대화를 읽지 못했습니다: {reason}",
   "views.dotEmpty": "아직 나눈 대화가 없습니다.",
+  "views.dotSentByAkra": "Akra 가 보냄",
   "views.dotRecent": "최근 글 {count}개까지 보입니다.",
   "views.dotTyping": "{name} 이(가) 답을 만드는 중입니다",
   "views.dotRefreshFailed": "새 글을 읽지 못했습니다: {reason}",

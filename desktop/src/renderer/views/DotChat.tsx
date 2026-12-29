@@ -6,6 +6,7 @@
 // 바로 보인다. 실시간 통로가 끊겨 있을 때는, 보낸 뒤 답이 올 때까지 짧은 간격으로 읽는다.
 // 쓰기: 기본은 읽기 전용이다. 사용자가 이 dot 에 보내기를 한 번 허락하면 입력창이 나타나고 `akra/dots/send` 로
 // 보낸다 ("세션 한 번 허용").
+import { AKRA_WORK_METHODS, type ThrowsResult } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
@@ -17,7 +18,7 @@ import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
 import { dotDraftKey, setDotSend, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
-import { allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure, tooLong } from "./dotSend";
+import { akraMessageIds, allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure, tooLong } from "./dotSend";
 import { useZoomFactor, zoomStyle } from "./useZoom";
 
 const DOTS_MESSAGES_METHOD = "akra/dots/messages";
@@ -228,6 +229,14 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
     };
     read();
   }, [roomId, refresh, request]);
+  // Akra 가 보낸 글을 장부에서 안다. 방을 읽을 때마다 묻는다: 장부는 보낸 글을 방보다 늦게 알 수 있다. 읽지 못하거나
+  // 던지기를 모르는 Gateway 이면 표시만 없다.
+  const [sentByAkra, setSentByAkra] = useState<ReadonlySet<string>>(new Set());
+  const roomMessages = state.phase === "loaded" ? state.messages : undefined;
+  useEffect(() => {
+    if (roomMessages === undefined) return;
+    request<ThrowsResult>(AKRA_WORK_METHODS.throws, {}).then((result) => setSentByAkra(akraMessageIds(result)), () => undefined);
+  }, [roomMessages, request]);
   // 방이 바뀌거나 화면을 떠나면 진행 중인 읽기의 답을 쓰지 않는다.
   useEffect(
     () => () => {
@@ -365,6 +374,7 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
                       <div className={message.fromDot ? "dot-bubble dot-bubble-agent" : "dot-bubble dot-bubble-me"}>{message.fromDot ? <Markdown text={message.text} /> : <p>{message.text}</p>}</div>
                       <span className="dot-meta">
                         {messageClock(message.createdAt)}
+                        {sentByAkra.has(message.id) && <span data-testid="dot-sent-by-akra"> · {t("views.dotSentByAkra")}</span>}
                         {message.id === readId && <span data-testid="dot-read"> · {t("common.read")}</span>}
                       </span>
                     </div>

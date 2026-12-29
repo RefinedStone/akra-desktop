@@ -261,6 +261,8 @@ export async function startFakeGateway(
     dots?: unknown[];
     /** 원격 접속의 `akra/dots/messages` 답이다. 진짜처럼 최근 30개만 준다. 방 id 는 보지 않는다. */
     dotMessages?: unknown[];
+    /** 장부가 Akra 가 보냈다고 아는 메시지의 id 이다 (`akra/dots/throws`). 없으면 모르는 method 로 답한다. */
+    dotSentByAkra?: string[];
     /** 글이 있으면 `akra/dots/messages` 가 이 오류로 답한다. */
     dotMessagesError?(): string | undefined;
     /** `akra/dots/send` 를 처리하기 전에 기다린다. 거절하면 오류로 답하고 방에 넣지 않는다. */
@@ -424,6 +426,11 @@ export async function startFakeGateway(
         // dot 은 가장 새 내 글까지 읽었다고 답한다.
         const mine = (options.dotMessages as Array<{ fromDot?: boolean; createdAt?: string }>).filter((item) => item.fromDot === false);
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages.slice(-30), dotReadAt: mine.at(-1)?.createdAt ?? null } }));
+        return;
+      }
+      if (remote && hasId && options.dotSentByAkra && message.method === "akra/dots/throws") {
+        const throws = options.dotSentByAkra.map((messageId) => ({ attempt: { throw: { messages: [{ sent: { messageId, at: 0 } }] } }, receipts: [] }));
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { throws } }));
         return;
       }
       if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/watch") {

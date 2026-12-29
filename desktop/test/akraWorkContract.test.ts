@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
+import { akraMessageIds } from "../src/renderer/views/dotSend";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS, CHUNK_STATES, ENGINES, ROW_MARKS, WORK_STAGES, type EnginesResult, type ReadResult } from "../src/shared/akraWork";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
@@ -80,6 +81,11 @@ it("draws different works from the same four parts, and a short question has no 
       }
     }
   }
+});
+
+it("knows the messages that Akra sent, and not one that is only written", () => {
+  expect([...akraMessageIds(methods.throws.result)]).toEqual(["msg-1", "msg-3", "msg-2", "msg-4"]);
+  expect(akraMessageIds({ throws: [methods.throw.result] }).size).toBe(0);
 });
 
 it("starts with dot off and cannot turn on what is not ready", () => {

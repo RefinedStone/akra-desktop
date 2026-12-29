@@ -121,3 +121,8 @@ export interface EngineSettings {
 export interface UpdateEnginesParams extends EngineSettings { readonly expected?: EngineSettings }
 /** `ready` 에 없는 곳은 "준비 중" 이고 켤 수 없다. */
 export interface EnginesResult { readonly settings: EngineSettings; readonly ready: readonly Engine[] }
+
+/** `throws` 의 답이다. 화면이 쓰는 칸만 적는다: 던진 메시지 가운데 보냈다고 확인한 것의 id. */
+export interface ThrowsResult {
+  readonly throws: readonly { readonly attempt: { readonly throw: { readonly messages: readonly { readonly sent: { readonly messageId: string } | null }[] } | null } }[];
+}

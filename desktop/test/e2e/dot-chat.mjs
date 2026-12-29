@@ -17,7 +17,7 @@ const dotMessages = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, created
 const dots = [{ id: "dot-1", displayName: "Mika", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }];
 let readError, sendError, sends = 0;
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
-  hosts: ["cloud"], dots, dotMessages, chats: [], dotMessagesError: () => readError, beforeDotSend() {
+  hosts: ["cloud"], dots, dotMessages, dotSentByAkra: ["m27"], chats: [], dotMessagesError: () => readError, beforeDotSend() {
     sends += 1;
     if (!sendError) return;
     // 접수했지만 답이 오지 않았다.
@@ -41,6 +41,11 @@ try {
   const atEnd = () => page.waitForFunction(() => { const view = document.querySelector("[data-testid=dot-chat]"); return view.scrollHeight - view.scrollTop - view.clientHeight < 2; });
   await atEnd();
   await page.getByText("최근 글 30개까지 보입니다.").waitFor();
+  // 내 이름으로 간 글 가운데 Akra 가 보낸 것만 표시한다.
+  const byAkra = page.getByTestId("dot-sent-by-akra");
+  await byAkra.waitFor();
+  assert.ok((await messages.filter({ has: byAkra }).innerText()).includes(ask(27)));
+  assert.equal((await byAkra.innerText()).trim(), "· Akra 가 보냄");
 
   await page.getByTestId("dot-allow-send").click();
   await page.waitForFunction(() => document.activeElement?.dataset.testid === "dot-composer-input");
