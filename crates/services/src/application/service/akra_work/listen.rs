@@ -249,6 +249,18 @@ impl ListenService {
                     && !matches!(w.stage, WorkStage::Done | WorkStage::Stopped)
             })
             .collect();
+        // Select explicitly addressed work in speech order. When there are
+        // more targets than cards the next batch starts at the first overflow.
+        let mut priority = Vec::new();
+        for id in pending.clone().filter_map(|m| m.work_id.as_deref()) {
+            if !priority.contains(&id) {
+                priority.push(id);
+            }
+            if priority.len() == 10 {
+                break;
+            }
+        }
+        works.sort_by_key(|w| priority.iter().position(|&id| id == w.id).unwrap_or(10));
         let more = works.len().saturating_sub(10);
         works.truncate(10);
         let mut cards = vec![];
@@ -288,6 +300,13 @@ impl ListenService {
             messages: vec![],
         };
         for m in pending {
+            if !batch.messages.is_empty()
+                && m.work_id
+                    .as_ref()
+                    .is_some_and(|id| !batch.cards.iter().any(|c| c.id == *id))
+            {
+                break;
+            }
             batch.messages.push(Message {
                 number: m.number,
                 text: m.text.clone(),
@@ -299,7 +318,12 @@ impl ListenService {
                     break;
                 }
                 // Prefer a complete utterance over optional cards.
-                while !batch.cards.is_empty() && batch.input()?.chars().count() > MAX_INPUT {
+                while batch
+                    .cards
+                    .last()
+                    .is_some_and(|c| Some(&c.id) != m.work_id.as_ref())
+                    && batch.input()?.chars().count() > MAX_INPUT
+                {
                     batch.cards.pop();
                     batch.more += 1;
                 }
