@@ -6,15 +6,17 @@ import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { PopMenu } from "../design/PopMenu";
 import { relativeAge } from "../sidebar/threadStatus";
-import { type Question, questionAt, questionsOf } from "./questionNav";
+import { type Question, QUESTION_KEYS, questionAt, questionsOf } from "./questionNav";
 import type { TurnView } from "./transcript";
 
-export function QuestionBar({ turns, topTurnId, older, onGoTo }: {
+export function QuestionBar({ turns, topTurnId, older, onGoTo, onStep }: {
   turns: readonly TurnView[];
   topTurnId: string | null;
   /** 아직 읽지 않은 이전 턴이 있을 때만 있다. */
   older: { label: string; load(): void } | null;
   onGoTo(turnId: string): void;
+  /** 앞 질문(-1)이나 다음 질문(1)으로 간다. */
+  onStep(step: -1 | 1): void;
 }) {
   const questions = useMemo(() => questionsOf(turns), [turns]);
   const current = questionAt(questions, turns.findIndex(({ id }) => id === topTurnId));
@@ -34,6 +36,8 @@ export function QuestionBar({ turns, topTurnId, older, onGoTo }: {
           {question.askedAt !== null && <span className="menu-hint">{relativeAge(question.askedAt, Date.now())}</span>}
         </button>)}
       </div>}</PopMenu>
+      <button type="button" className="icon-button" title={t("conversation.previousQuestion", { key: QUESTION_KEYS[0] })} onClick={() => onStep(-1)} data-question-step="-1"><Icon name="chevronUp" size={13} /></button>
+      <button type="button" className="icon-button" title={t("conversation.nextQuestion", { key: QUESTION_KEYS[1] })} onClick={() => onStep(1)} data-question-step="1"><Icon name="chevronDown" size={13} /></button>
     </div>
   </nav>;
 }

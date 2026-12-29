@@ -5,6 +5,7 @@ import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
 import { matchRanges } from "../conversation/find";
+import { QUESTION_KEYS } from "../conversation/questionNav";
 import { Icon, type IconName } from "../design/icons";
 import { Overlay } from "../design/Overlay";
 import { type Panel, panelText } from "../extensions/panelDefinitions";
@@ -22,7 +23,7 @@ import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
 import { CHOOSE_KEYS } from "../sidebar/threadChoice";
 import { inOrder, placeName, relativeAge, type ThreadMark } from "../sidebar/threadStatus";
-import { notePressed, scrollConversationByKey, selectTextByKey } from "./pageKeys";
+import { notePressed, scrollConversationByKey, selectTextByKey, stepQuestionByKey } from "./pageKeys";
 import { findableSettings } from "./SettingsDialog";
 
 interface PaletteEntry {
@@ -326,6 +327,7 @@ export function CommandPalette({ onOpenThread, startChat, panels, clientVersion,
 const INPUT_KEYS = [
   ["↑ · ↓", t("views.keyPreviousPrompt")],
   ["PgUp · PgDn", t("views.keyPage")],
+  [QUESTION_KEYS.join(" · "), t("views.keyQuestions")],
   ["⏎", t("views.keySend")],
   ["⇧⏎", t("views.keyNewLine")],
   [`${MOD_KEY}⏎`, t("views.keySendAfter")],
@@ -413,6 +415,7 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
       // 명령 창과 단축키 창에서는 단축키로 닫거나 다른 것을 연다.
       if (document.querySelector("dialog:modal:not(.overlay)")) return;
       scrollConversationByKey(event);
+      stepQuestionByKey(event);
       selectTextByKey(event);
       if (event.key === "Escape") {
         const { overlay, findOpen } = useUiStore.getState();

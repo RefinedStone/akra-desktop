@@ -4,6 +4,9 @@ import { heartbeatRequest } from "./heartbeat";
 import type { TurnView } from "./transcript";
 import { userText } from "./turnBlocks";
 
+/** 앞 질문과 다음 질문으로 가는 키이다. */
+export const QUESTION_KEYS = navigator.userAgent.includes("Mac") ? ["⌥↑", "⌥↓"] as const : ["Alt+↑", "Alt+↓"] as const;
+
 export interface Question {
   /** 읽은 턴 가운데 순번이다. */
   readonly index: number;
