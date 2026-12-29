@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
 import { everyFolderExists } from "./fixtures/folders.mjs";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
@@ -34,19 +35,20 @@ const listResponse = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").t
 const template = listResponse.result.data[0];
 let firstPrepare;
 let holdPrepare;
+let holdGraph = Promise.resolve();
 let prepared;
 let sentMessage;
 let answerTurn;
 let turnFails = false;
 let laterThreads = 0;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
-  gitGraph: () => ({repository: true, head, rows: [], refs: [
+  gitGraph: () => holdGraph.then(() => ({repository: true, head, rows: [], refs: [
     {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
     {name: headBranch, kind: "local_branch", target: head, head: true},
     {name: "feature/dev", kind: "local_branch", target: head},
     {name: "origin/dev", kind: "remote_branch", target: head},
     {name: "origin/feature", kind: "remote_branch", target: branchCommit},
-  ]}),
+  ]})),
   appServer(method, params) {
     if (method === "thread/start" && prepared) return {result:{thread: {
       ...template, id: sentMessage ? `prepared-thread-${++laterThreads}` : "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
@@ -237,6 +239,10 @@ try {
   };
   await chooseStartFolder();
   await baseRead();
+  const turnAsked = async () => {
+    for (let waited = 0; !answerTurn && waited < 10_000; waited += 20) await page.waitForTimeout(20);
+    assert(answerTurn, "the first message is sent");
+  };
   // 첫 메시지의 답이 오기 전에 다음 기준을 고른다. 늦은 답이 그 기준을 지우지 않는다.
   assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved", "the base belonged to the request that started");
   await branch.selectOption({label:"origin/dev"});
@@ -293,7 +299,7 @@ try {
   let release = await begin("Go on without me");
   const watchedTitle = await title();
   release();
-  while (!answerTurn) await page.waitForTimeout(20);
+  await turnAsked();
   answerTurn();
   assert.equal(sentMessage.input[0].text, "Go on without me");
   await page.waitForTimeout(300);
@@ -303,20 +309,30 @@ try {
   await chooseStartFolder();
   await baseRead();
   assert.equal(await page.getByTestId("composer-input").inputValue(), "");
+  await option(await openPop(page, "next-turn-policy"), "dangerFullAccess").click();
+  await closePop(page, "next-turn-policy");
+  await page.getByRole("button", {name:"넓은 권한 적용 확인",exact:true}).click();
+  let releaseGraph;
+  holdGraph = new Promise(resolve => { releaseGraph = resolve; });
   release = await begin("Come back to it");
   const other = page.locator(".project-header").filter({hasNotText:startFolder.split("\n")[0]}).first();
   await other.getByTestId("new-thread").click();
   await preparing.getByText("Come back to it", {exact:true}).waitFor();
+  releaseGraph();
   release();
   await preparing.waitFor({state:"detached"});
   await page.locator(".top-title strong").filter({hasText:"Isolated fixture"}).waitFor();
-  while (!answerTurn) await page.waitForTimeout(20);
+  await turnAsked();
   answerTurn();
   assert.equal(turns(), sentSoFar + 2, "each request is sent one time");
+  assert.equal(sentMessage.input[0].text, "Come back to it");
+  assert.equal(sentMessage.sandboxPolicy.type, "dangerFullAccess", "the permission of the request, not of the folder in view");
   // 떠나 있을 때 실패하면 알린다. 글은 새 대화 화면에 있다.
   await page.getByTestId("new-folder-thread").click();
   await chooseStartFolder();
   await baseRead();
+  // 다른 폴더의 화면을 거친 넓은 권한은 다음 대화에서 다시 확인한다.
+  await page.getByRole("button", {name:"넓은 권한 적용 확인",exact:true}).click();
   let reject;
   firstPrepare = new Promise(resolve => { reject = resolve; });
   await begin("Tell me when it fails");
@@ -338,7 +354,7 @@ try {
   await preparing.getByRole("button",{name:"다시 시도",exact:true}).click();
   await page.getByTestId("thread-entry").filter({hasNotText:"Isolated fixture"}).first().click();
   release();
-  while (!answerTurn) await page.waitForTimeout(20);
+  await turnAsked();
   await page.getByTestId("new-folder-thread").click();
   assert.equal(await page.getByTestId("composer-input").inputValue(), "Tell me when it fails");
   assert.equal(await page.getByTestId("composer-send").isDisabled(), true, "the same request cannot be sent again");
