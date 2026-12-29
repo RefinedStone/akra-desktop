@@ -922,9 +922,16 @@ fn checked(text: String, decisions: &[Decision]) -> Result<String, DotThrowError
     Ok(text)
 }
 
-/// 시도와 말의 이름으로 정한 UUID 모양의 id 이다. 같은 말은 다시 켜져도 늘 같은 값이다.
 pub(super) fn nudge_recorded(attempt: &Attempt, key: &str) -> bool {
-    let id = request_id(&attempt.id, &format!("nudge\0{key}"));
+    recorded(attempt, &format!("nudge\0{key}"))
+}
+
+pub(super) fn fix_recorded(attempt: &Attempt, key: &str) -> bool {
+    recorded(attempt, &format!("fix\0{key}"))
+}
+
+fn recorded(attempt: &Attempt, name: &str) -> bool {
+    let id = request_id(&attempt.id, name);
     attempt.throw.as_ref().is_some_and(|throw| {
         throw
             .messages
@@ -933,6 +940,7 @@ pub(super) fn nudge_recorded(attempt: &Attempt, key: &str) -> bool {
     })
 }
 
+/// 시도와 말의 이름으로 정한 UUID 모양의 id 이다. 같은 말은 다시 켜져도 늘 같은 값이다.
 fn request_id(attempt_id: &str, name: &str) -> String {
     let digest = Sha256::digest(format!("akra-dot-throw\0{attempt_id}\0{name}"));
     let mut bytes = [0u8; 16];

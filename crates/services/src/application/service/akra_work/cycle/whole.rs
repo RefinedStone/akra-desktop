@@ -1,0 +1,226 @@
+//! 조각이 모두 끝난 뒤이다: 합친 것을 다시 보고, 걸리면 고치는 조각을 더하고, 통과하면 일을 끝낸다.
+use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
+
+use anyhow::{Context, Result};
+
+use super::{
+    Act, CycleService, Now, REVIEW_TIMEOUT, REVIEW_TIMEOUT_MS, cancelled, dropped, findings,
+    is_asked,
+};
+use crate::application::port::outbound::akra_work_store_port::WorkChange;
+use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
+use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, ReceiptResult, ReceiptTarget, Role,
+};
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::next::{Next, Progress, next};
+use crate::domain::akra_work::{Chunk, ChunkState, Said, Speaker, Work, WorkStage};
+use crate::domain::github_review::GithubPullRequestTarget;
+
+impl CycleService<'_> {
+    /// 조각이 모두 끝났다. 합친 것을 기획의 처음부터 다시 본다.
+    pub(super) fn check_whole(&self, now: &Now, cancel: &AtomicBool) -> Result<Act> {
+        let work = &now.work;
+        let sha = now.merged_sha().context("akra_merge_missing")?;
+        let first = format!("{}/whole/{}/{sha}", work.id, work.revision);
+        let failed = |attempt: &Attempt| attempt.state == AttemptState::Failed;
+        let retried = now.attempt(&first).is_some_and(failed);
+        let id = if retried {
+            format!("{first}/retry")
+        } else {
+            first
+        };
+        if let Some(review) = now.attempt(&id) {
+            return self.judge_whole(now, review, sha);
+        }
+        let files = self.merged_files(work)?;
+        if cancelled(cancel) {
+            return Ok(Act::Wait);
+        }
+        if let Some(why) = self.halted(work) {
+            return Ok(Act::Ask(why.into()));
+        }
+        let clock = (self.now)();
+        let mut work = work.clone();
+        let review = Attempt {
+            id,
+            work_id: work.id.clone(),
+            chunk_id: None,
+            role: Role::Review,
+            engine: Engine::Codex,
+            model: None,
+            revision: work.revision,
+            started_at: clock,
+            state: AttemptState::Sending,
+            throw: None,
+            candidates: Vec::new(),
+            linked: None,
+            findings: Vec::new(),
+            observation: None,
+        };
+        let change = WorkChange {
+            attempts: std::slice::from_ref(&review),
+            ..WorkChange::default()
+        };
+        if !work.budget.reserve_send(clock) || !self.write(&mut work, change)? {
+            return Ok(Act::Moved);
+        }
+        let request = SpecialistRequest {
+            work_id: &work.id,
+            attempt_id: &review.id,
+            input: SpecialistInput::ReviewIntegrated { sha, diff: &files },
+            models: &[],
+        };
+        let specialist = &self.review.specialist;
+        if let Err(error) = specialist.run(request, cancel, REVIEW_TIMEOUT) {
+            tracing::warn!(%error, attempt = %review.id, "the merged result is not reviewed");
+            self.give_up(&work.id, &review.id)?;
+        }
+        Ok(Act::Moved)
+    }
+
+    fn judge_whole(&self, now: &Now, review: &Attempt, sha: &str) -> Result<Act> {
+        let work = &now.work;
+        let Some(receipt) = now.receipt(&review.id) else {
+            if review.state == AttemptState::Failed {
+                let why = "합친 것을 검토하지 못했습니다. 직접 보고 말씀해 주세요.";
+                return Ok(Act::Ask(why.into()));
+            }
+            // 부르다가 꺼졌다. 답이 올 수 있는 동안은 다시 부르지 않는다.
+            let until = review.started_at + REVIEW_TIMEOUT_MS;
+            if (self.now)() <= until {
+                return Ok(Act::Again(until + 1));
+            }
+            self.give_up(&work.id, &review.id)?;
+            return Ok(Act::Moved);
+        };
+        // 끝내는 것은 새로 부르지 않으므로 예산이 끝났어도 한다.
+        if receipt.result == ReceiptResult::Pass {
+            return self.finish(now);
+        }
+        if let Some(why) = self.halted(work) {
+            return Ok(Act::Ask(why.into()));
+        }
+        let target = ReceiptTarget::Integrated { sha: sha.into() };
+        let progress = Progress {
+            now: (self.now)(),
+            target: Some(&target),
+            ..Progress::default()
+        };
+        let repair_id = format!("{}/repair/{sha}", work.id);
+        let known = work.chunks.iter().any(|chunk| chunk.id == repair_id);
+        match next(work, review, Some(receipt), &progress) {
+            Next::AddRepair if !known => self.repair(work, repair_id, &findings(review)),
+            _ => Ok(Act::Ask(receipt.line.clone())),
+        }
+    }
+
+    /// 합친 것에서 걸린 것을 고치는 조각을 더한다.
+    fn repair(&self, work: &Work, id: String, seen: &str) -> Result<Act> {
+        let mut work = work.clone();
+        let merged = work
+            .chunks
+            .iter()
+            .filter(|it| it.state == ChunkState::Merged);
+        let keeps: BTreeSet<String> = merged.flat_map(|chunk| chunk.keeps.clone()).collect();
+        work.chunks.push(Chunk {
+            id,
+            title: "합친 것에서 걸린 것 고치기".into(),
+            task: format!(
+                "합친 것을 처음부터 다시 검토하니 아래가 걸렸습니다. 고쳐 주세요.\n\n{seen}"
+            ),
+            needs: Vec::new(),
+            keeps: keeps.into_iter().collect(),
+            // 쪼개지 않은 일이므로 모른다.
+            expected_lines: 0,
+            model: None,
+            revision: work.revision,
+            state: ChunkState::Waiting,
+            note: None,
+            attempt_id: None,
+            pull: None,
+        });
+        work.stage = WorkStage::Doing;
+        self.write(&mut work, WorkChange::default())?;
+        Ok(Act::Moved)
+    }
+
+    /// 일을 끝낸다. 넘긴 뒤 열린 채 남은 PR 은 같은 거래에서 한 번 말한다. 닫는 것은 사람이 정한다.
+    fn finish(&self, now: &Now) -> Result<Act> {
+        let mut work = now.work.clone();
+        let mut left = Vec::new();
+        let moved = now
+            .attempts
+            .iter()
+            .filter(|it| it.state == AttemptState::Moved);
+        for pull in moved.filter_map(|attempt| Some(&attempt.linked.as_ref()?.pull)) {
+            let target = GithubPullRequestTarget::new(&work.project, pull.number);
+            if self.review.github.read(&target)?.state == GithubPrMergeState::Open {
+                left.push(format!("#{}", pull.number));
+            }
+        }
+        work.stage = WorkStage::Done;
+        work.questions
+            .retain(|question| !is_asked(question, &now.work.id, None));
+        let said = Said {
+            number: 0,
+            who: Speaker::Akra,
+            text: format!(
+                "일을 끝냈습니다. 다른 곳에 넘긴 뒤 열린 채 남은 PR 이 있습니다: {}. 닫을지 정해 주세요.",
+                left.join(", ")
+            ),
+            at: (self.now)(),
+            work_id: Some(work.id.clone()),
+            workspace: None,
+            answers: Vec::new(),
+        };
+        let change = WorkChange {
+            attempts: &dropped(&now.attempts),
+            receipt: None,
+            said: (!left.is_empty()).then_some(&said),
+        };
+        self.write(&mut work, change)?;
+        Ok(Act::Moved)
+    }
+
+    /// 답이 없는 검토를 실패로 닫는다. 그 사이에 답이 왔으면 그대로 둔다.
+    fn give_up(&self, work_id: &str, review_id: &str) -> Result<()> {
+        let mut now = self.read(work_id)?;
+        if now.receipt(review_id).is_some() {
+            return Ok(());
+        }
+        let mut review = now
+            .attempt(review_id)
+            .context("akra_attempt_missing")?
+            .clone();
+        review.state = AttemptState::Failed;
+        let change = WorkChange {
+            attempts: &[review],
+            ..WorkChange::default()
+        };
+        self.write(&mut now.work, change)?;
+        Ok(())
+    }
+
+    /// 합친 PR 이 바꾼 파일이다. 글로 볼 수 없는 파일은 이름만 있다.
+    fn merged_files(&self, work: &Work) -> Result<String> {
+        let mut files = Vec::new();
+        for chunk in work
+            .chunks
+            .iter()
+            .filter(|it| it.state == ChunkState::Merged)
+        {
+            let Some(pull) = &chunk.pull else { continue };
+            let target = GithubPullRequestTarget::new(&work.project, pull.number);
+            let changed = self.review.github.read(&target)?.changed_files?;
+            files.extend(
+                changed
+                    .into_iter()
+                    .map(|it| (it.path, it.previous_path, it.patch)),
+            );
+        }
+        Ok(serde_json::to_string(&files)?)
+    }
+}

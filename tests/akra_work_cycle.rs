@@ -1,0 +1,1510 @@
+//! 순환을 실제 SQLite 장부와 가짜 dot, kernel, GitHub, 검토 봇으로 시험한다. 실제 계정과 모델은 부르지 않는다.
+use akra_domain::domain::akra_work::attempt::*;
+use akra_domain::domain::akra_work::engine::{Engine, EngineSettings};
+use akra_domain::domain::akra_work::observation::{Observation, PendingNudge};
+use akra_domain::domain::akra_work::{Budget, Chunk, ChunkState, Said, Work, WorkStage};
+use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
+use akra_domain::domain::handed_work::HandedWorkFailure;
+use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use akra_ports::application::port::inbound::akra_work_host_port::{
+    AkraWorkHostPort, DOTS_THROW_METHOD,
+};
+use akra_ports::application::port::outbound::akra_work_bot_port::*;
+use akra_ports::application::port::outbound::akra_work_kernel_port::*;
+use akra_ports::application::port::outbound::akra_work_store_port::*;
+use akra_ports::application::port::outbound::dots_port::*;
+use akra_ports::application::port::outbound::github_pr_validation_port::{
+    GithubPrMergeState, GithubPrValidationError,
+};
+use akra_ports::application::port::outbound::github_pull_request_port::*;
+use akra_services::application::service::akra_work::SpecialistService;
+use akra_services::application::service::akra_work::cycle::{CycleService, Step};
+use akra_services::application::service::akra_work::dot_throw::DotThrowService;
+use akra_services::application::service::akra_work::hand_over::HandOverService;
+use akra_services::application::service::akra_work::host::AkraWorkHost;
+use akra_services::application::service::akra_work::look::LookService;
+use akra_services::application::service::akra_work::review::{ReviewPolicy, ReviewService};
+use anyhow::{Result, bail};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const NOW: i64 = 1_798_510_000_000;
+const MINUTE: i64 = 60_000;
+const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// PR 마다, 커밋마다 다른 SHA 이다.
+fn head(number: u64, push: u32) -> String {
+    format!("{number:0>20}{push:0>20}")
+}
+
+fn merge_sha(number: u64) -> String {
+    format!("{:f>40}", number)
+}
+
+/// `at` 번째의 밖으로 나가는 일이나 저장에서, 하기 전이나 한 뒤에 꺼진다.
+#[derive(Default)]
+struct Crash {
+    at: Mutex<Option<(usize, bool)>>,
+    seen: AtomicUsize,
+}
+
+impl Crash {
+    fn around<T>(&self, act: impl FnOnce() -> T) -> T {
+        let now = self.seen.fetch_add(1, SeqCst);
+        let planned = *self.at.lock().unwrap();
+        if planned == Some((now, false)) {
+            resume_unwind(Box::new("crash"));
+        }
+        let done = act();
+        if planned == Some((now, true)) {
+            resume_unwind(Box::new("crash"));
+        }
+        done
+    }
+}
+
+struct Ledger {
+    db: SqliteAkraWorkStore,
+    crash: Arc<Crash>,
+}
+
+impl AkraWorkStorePort for Ledger {
+    fn say(&self, said: &Said) -> Result<u64, AkraWorkStoreError> {
+        self.db.say(said)
+    }
+    fn said(&self, after: u64) -> Result<Vec<Said>, AkraWorkStoreError> {
+        self.db.said(after)
+    }
+    fn works(&self) -> Result<Vec<Work>, AkraWorkStoreError> {
+        self.db.works()
+    }
+    fn work(&self, id: &str) -> Result<Option<Work>, AkraWorkStoreError> {
+        self.db.work(id)
+    }
+    fn attempts(&self, work_id: Option<&str>) -> Result<Vec<Attempt>, AkraWorkStoreError> {
+        self.db.attempts(work_id)
+    }
+    fn receipts(&self, work_id: &str) -> Result<Vec<Receipt>, AkraWorkStoreError> {
+        self.db.receipts(work_id)
+    }
+    fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
+        self.crash.around(|| self.db.save(work, change))
+    }
+    fn save_and_say(
+        &self,
+        _: &mut Work,
+        _: &[Attempt],
+        _: &Said,
+    ) -> Result<u64, AkraWorkStoreError> {
+        unreachable!()
+    }
+}
+
+struct Settings(Mutex<EngineSettings>);
+
+impl EngineSettingsPort for Settings {
+    fn load(&self) -> EngineSettings {
+        self.0.lock().unwrap().clone()
+    }
+    fn save(&self, _: &EngineSettings) -> Result<()> {
+        unreachable!()
+    }
+}
+
+struct Dots {
+    crash: Arc<Crash>,
+    clock: Arc<AtomicI64>,
+    paused: AtomicBool,
+    /// 방에 간 말이다: `request_id` 와 글.
+    said: Mutex<Vec<(String, String)>>,
+}
+
+impl DotsPort for Dots {
+    fn list_dots(&self) -> Result<Vec<DotSummary>> {
+        Ok(vec![DotSummary {
+            id: "dot-1".into(),
+            display_name: "dot".into(),
+            status: "active".into(),
+            kind: "orbit".into(),
+            root_thread_id: None,
+            paused: self.paused.load(SeqCst),
+            messaging_room_id: Some("room-1".into()),
+        }])
+    }
+    fn room_messages(&self, _: &str) -> Result<DotRoomMessages> {
+        bail!("the room is not read in this test")
+    }
+    fn watch_room(&self, _: &str, _: DotLiveListener) -> Result<Box<dyn Send>> {
+        unreachable!()
+    }
+    fn send_room_message(&self, _: &str, _: &str) -> Result<()> {
+        unreachable!()
+    }
+    fn send_room_request(&self, _: &str, text: &str, id: &str, _: &str) -> Result<DotSendReceipt> {
+        self.crash.around(|| {
+            let mut said = self.said.lock().unwrap();
+            said.push((id.into(), text.into()));
+            Ok(DotSendReceipt {
+                message_id: format!("msg-{}", said.len()),
+                request_id_echoed: true,
+                created_at: Some(at(self.clock.load(SeqCst)).to_rfc3339()),
+            })
+        })
+    }
+    fn room_messages_after(&self, _: &str, _: &str) -> Result<DotMessagePage> {
+        bail!("the room is not read in this test")
+    }
+    fn activity_topics(&self, _: &str, _: Option<&str>) -> Result<DotActivityTopicPage> {
+        unreachable!()
+    }
+    fn activity_items(&self, _: &str, _: &str) -> Result<Vec<DotActivityItem>> {
+        unreachable!()
+    }
+}
+
+struct Kernel {
+    crash: Arc<Crash>,
+    /// 받은 작업이다: 시도 id 와 (할 일, 시작 커밋).
+    jobs: Mutex<BTreeMap<String, (String, Option<String>)>>,
+    work: Mutex<KernelWork>,
+}
+
+impl AkraWorkKernelPort for Kernel {
+    fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
+        self.crash.around(|| {
+            let job = (
+                request.task.to_owned(),
+                request.start_commit_sha.map(str::to_owned),
+            );
+            let mut jobs = self.jobs.lock().unwrap();
+            jobs.entry(request.attempt_id.into()).or_insert(job);
+        });
+        HandOverOutcome::Accepted
+    }
+    fn look(
+        &self,
+        _: &akra_domain::domain::akra_work::WorkRepository,
+        id: &str,
+    ) -> Result<KernelWork> {
+        if self.jobs.lock().unwrap().contains_key(id) {
+            Ok(self.work.lock().unwrap().clone())
+        } else {
+            Ok(KernelWork::NotKnown)
+        }
+    }
+}
+
+fn at(millis: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp_millis(millis).unwrap()
+}
+
+struct Github {
+    crash: Arc<Crash>,
+    pulls: Mutex<BTreeMap<u64, GithubPullRequestObservation>>,
+    merges: Mutex<Vec<GithubPullRequestMergeRequest>>,
+    /// 다음 합치기의 답이다. 없으면 합친다.
+    answer: Mutex<Option<GithubPullRequestMergeOutcome>>,
+}
+
+impl Github {
+    fn edit(&self, number: u64, edit: impl FnOnce(&mut GithubPullRequestObservation)) {
+        edit(self.pulls.lock().unwrap().get_mut(&number).unwrap());
+    }
+
+    fn push(&self, number: u64, sha: &str) {
+        self.edit(number, |read| {
+            read.pull_request.head_sha = Sha::new(sha);
+            read.test_merge.as_mut().unwrap().parents[1] = Sha::new(sha);
+        });
+    }
+
+    fn checks(&self, number: u64, status: GithubRequiredCheckStatus) {
+        self.edit(number, |read| {
+            read.required_checks.as_mut().unwrap().checks[0].status = status;
+        });
+    }
+
+    fn is_merged(&self, number: u64) -> bool {
+        self.pulls.lock().unwrap()[&number].state == GithubPrMergeState::Merged
+    }
+}
+
+fn set_merged(read: &mut GithubPullRequestObservation) {
+    read.state = GithubPrMergeState::Merged;
+    read.merge_sha = Some(Sha::new(merge_sha(read.pull_request.number)));
+}
+
+impl GithubPullRequestPort for Github {
+    fn find_opened_since(
+        &self,
+        _: &str,
+        _: DateTime<Utc>,
+    ) -> Result<GithubPullRequestListing, GithubPrValidationError> {
+        unreachable!()
+    }
+    fn read(
+        &self,
+        target: &GithubPullRequestTarget,
+    ) -> Result<GithubPullRequestObservation, GithubPrValidationError> {
+        Ok(self.pulls.lock().unwrap()[&target.number].clone())
+    }
+    fn merge(
+        &self,
+        request: &GithubPullRequestMergeRequest,
+    ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
+        self.crash.around(|| {
+            self.merges.lock().unwrap().push(request.clone());
+            if let Some(answer) = self.answer.lock().unwrap().take() {
+                return Ok(answer);
+            }
+            let number = request.target.number;
+            self.edit(number, set_merged);
+            Ok(GithubPullRequestMergeOutcome::Merged {
+                merge_sha: Sha::new(merge_sha(number)),
+            })
+        })
+    }
+}
+
+struct Bot {
+    crash: Arc<Crash>,
+    /// 다음 검토들의 답이다. 비면 통과이다.
+    answers: Mutex<VecDeque<&'static str>>,
+    asked: Mutex<Vec<String>>,
+    /// 검토하는 사이에 PR 에 오는 것이다.
+    during: Mutex<Option<(u64, String)>>,
+    github: Arc<Github>,
+}
+
+impl AkraWorkBotPort for Bot {
+    fn read(&self, ask: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        self.crash.around(|| {
+            self.asked.lock().unwrap().push(ask.data.to_owned());
+            if let Some((number, sha)) = self.during.lock().unwrap().take() {
+                self.github.push(number, &sha);
+            }
+        });
+        let result = self.answers.lock().unwrap().pop_front().unwrap_or("pass");
+        let findings = if result == "pass" {
+            json!([])
+        } else {
+            json!([{"text": "취소한 사람도 쓴다", "source": "src/write.rs:7"}])
+        };
+        Ok(
+            json!({"result": result, "line": "검토함", "artifact": {"findings": findings}})
+                .to_string(),
+        )
+    }
+}
+
+struct World {
+    home: std::path::PathBuf,
+    crash: Arc<Crash>,
+    ledger: Arc<Ledger>,
+    settings: Arc<Settings>,
+    dots: Arc<Dots>,
+    kernel: Kernel,
+    github: Arc<Github>,
+    bot: Bot,
+    account: Arc<Mutex<Option<String>>>,
+    clock: Arc<AtomicI64>,
+    enabled: bool,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn chunk(id: &str, needs: &[&str]) -> Chunk {
+    Chunk {
+        id: id.into(),
+        title: format!("{id} 을 만든다"),
+        task: format!("{id} 의 할 일"),
+        needs: needs.iter().map(|id| (*id).into()).collect(),
+        keeps: vec!["d-who".into()],
+        expected_lines: 100,
+        model: None,
+        revision: 1,
+        state: ChunkState::Waiting,
+        note: None,
+        attempt_id: None,
+        pull: None,
+    }
+}
+
+impl World {
+    fn new(chunks: Vec<Chunk>) -> Self {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cycle-{:x}", rand::random::<u64>()));
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/akra_work_contract_v1.json")).unwrap();
+        let mut work: Work = serde_json::from_value(
+            fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
+        )
+        .unwrap();
+        work.version = 0;
+        work.project = "acme/widgets".into();
+        work.sheet.clear();
+        work.chunks = chunks;
+        work.budget = Budget {
+            sends_left: 30,
+            until: NOW + 24 * 60 * MINUTE,
+        };
+        let crash: Arc<Crash> = Arc::default();
+        let db = SqliteAkraWorkStore::open(&home).unwrap();
+        db.save(&mut work, WorkChange::default()).unwrap();
+        let clock = Arc::new(AtomicI64::new(NOW));
+        let github = Arc::new(Github {
+            crash: crash.clone(),
+            pulls: Mutex::default(),
+            merges: Mutex::default(),
+            answer: Mutex::default(),
+        });
+        Self {
+            home,
+            ledger: Arc::new(Ledger {
+                db,
+                crash: crash.clone(),
+            }),
+            settings: Arc::new(Settings(Mutex::new(EngineSettings {
+                on: vec![Engine::Dot, Engine::Codex],
+                dot_id: Some("dot-1".into()),
+                plan: None,
+            }))),
+            dots: Arc::new(Dots {
+                crash: crash.clone(),
+                clock: clock.clone(),
+                paused: AtomicBool::new(false),
+                said: Mutex::default(),
+            }),
+            kernel: Kernel {
+                crash: crash.clone(),
+                jobs: Mutex::default(),
+                work: Mutex::new(KernelWork::Running),
+            },
+            bot: Bot {
+                crash: crash.clone(),
+                answers: Mutex::default(),
+                asked: Mutex::default(),
+                during: Mutex::default(),
+                github: github.clone(),
+            },
+            github,
+            account: Arc::new(Mutex::new(Some("sample-account-digest".into()))),
+            clock,
+            crash,
+            enabled: true,
+        }
+    }
+
+    fn one() -> Self {
+        Self::new(vec![chunk("c-1", &[])])
+    }
+
+    fn throws(&self) -> DotThrowService {
+        let (clock, account) = (self.clock.clone(), self.account.clone());
+        DotThrowService::new(
+            self.ledger.clone(),
+            self.settings.clone(),
+            self.dots.clone(),
+            Box::new(move || account.lock().unwrap().clone()),
+            Box::new(move || clock.load(SeqCst)),
+        )
+    }
+
+    fn step_of(&self, work_id: &str, cancel: bool) -> Result<Step> {
+        // 부를 때마다 service 를 새로 만든다: 다시 켜진 것과 같다. 앞의 말에서 1분이 지났다.
+        let dots = self.throws();
+        self.clock.fetch_add(MINUTE, SeqCst);
+        let policy = ReviewPolicy {
+            enabled: self.enabled,
+            development_branch: Some("dev".into()),
+            integration_branch: None,
+        };
+        let clock = self.clock.clone();
+        CycleService {
+            review: ReviewService {
+                specialist: SpecialistService {
+                    ledger: &*self.ledger,
+                    bot: &self.bot,
+                },
+                github: &*self.github,
+                settings: &*self.settings,
+                policy: &policy,
+            },
+            codex: HandOverService {
+                ledger: &*self.ledger,
+                settings: &*self.settings,
+                kernel: &self.kernel,
+                dots: &dots,
+            },
+            now: &move || clock.load(SeqCst),
+        }
+        .step(work_id, &AtomicBool::new(cancel))
+    }
+
+    fn step(&self) -> Step {
+        self.step_of("w-1", false).unwrap()
+    }
+
+    /// 바로 할 것이 없을 때까지 부른다.
+    fn run(&self) -> Step {
+        for _ in 0..60 {
+            let step = self.step();
+            if step != Step::Moved {
+                return step;
+            }
+        }
+        panic!("the cycle does not settle");
+    }
+
+    fn work(&self) -> Work {
+        self.ledger.db.work("w-1").unwrap().unwrap()
+    }
+
+    fn edit(&self, edit: impl FnOnce(&mut Work)) {
+        let mut work = self.work();
+        edit(&mut work);
+        self.ledger
+            .db
+            .save(&mut work, WorkChange::default())
+            .unwrap();
+    }
+
+    fn chunk(&self, id: &str) -> Chunk {
+        let work = self.work();
+        work.chunks
+            .into_iter()
+            .find(|chunk| chunk.id == id)
+            .unwrap()
+    }
+
+    fn attempts(&self) -> Vec<Attempt> {
+        self.ledger.db.attempts(None).unwrap()
+    }
+
+    /// 조각을 지금 만드는 시도이다.
+    fn builder(&self, chunk_id: &str) -> Attempt {
+        let id = self.chunk(chunk_id).attempt_id.unwrap();
+        self.attempts().into_iter().find(|it| it.id == id).unwrap()
+    }
+
+    /// 열린 PR 을 GitHub 에 둔다.
+    fn open(&self, number: u64) {
+        let sha = head(number, 0);
+        let read = GithubPullRequestObservation {
+            pull_request: GithubPullRequest {
+                repository_id: "repo-sample-1".into(),
+                number,
+                url: String::new(),
+                base_branch: "dev".into(),
+                head_repository_id: Some("repo-sample-1".into()),
+                head_sha: Sha::new(sha.as_str()),
+                opened_at: at(self.clock.load(SeqCst)),
+            },
+            state: GithubPrMergeState::Open,
+            merge_sha: None,
+            body: Some("본문".into()),
+            draft: Some(false),
+            mergeable_state: "clean".into(),
+            base_sha: Some(Sha::new(BASE)),
+            can_push: Some(true),
+            test_merge: Some(GithubTestMerge {
+                sha: Sha::new("c".repeat(40)),
+                parents: [Sha::new(BASE), Sha::new(sha)],
+            }),
+            changed_files: Ok(vec![GithubChangedFile {
+                path: format!("src/part-{number}.rs"),
+                previous_path: None,
+                patch: Some("@@ -1 +1 @@\n-old\n+new".into()),
+            }]),
+            required_checks: Ok(GithubRequiredChecks {
+                sha: Sha::new("c".repeat(40)),
+                checks: vec![GithubRequiredCheck {
+                    name: "gate".into(),
+                    status: GithubRequiredCheckStatus::Passed,
+                }],
+            }),
+        };
+        self.github.pulls.lock().unwrap().insert(number, read);
+    }
+
+    /// 보기 (C2) 가 이은 PR 의 지금 커밋을 보고 적는다.
+    fn sees_pull(&self, chunk_id: &str, number: u64, result: ReceiptResult) {
+        let read = self.github.pulls.lock().unwrap()[&number].clone();
+        let pull = PullRef {
+            repository_id: "repo-sample-1".into(),
+            number,
+            head_sha: read.pull_request.head_sha.as_str().into(),
+        };
+        self.sees(chunk_id, result, |attempt| {
+            let linked_by = match attempt.engine {
+                Engine::Dot => LinkedBy::Reply,
+                _ => LinkedBy::Delivery,
+            };
+            attempt.linked = Some(LinkedPull {
+                pull: pull.clone(),
+                linked_by,
+            });
+            Some(ReceiptTarget::Pull { pull })
+        });
+    }
+
+    fn sees(
+        &self,
+        chunk_id: &str,
+        result: ReceiptResult,
+        edit: impl FnOnce(&mut Attempt) -> Option<ReceiptTarget>,
+    ) {
+        let mut work = self.work();
+        let mut attempt = self.builder(chunk_id);
+        let target = edit(&mut attempt);
+        attempt.state = match result {
+            ReceiptResult::Done => AttemptState::Passed,
+            _ => AttemptState::Looking,
+        };
+        let chunk = work.chunks.iter_mut().find(|it| it.id == chunk_id).unwrap();
+        chunk.pull = attempt.linked.as_ref().map(|linked| linked.pull.clone());
+        let receipt = Receipt {
+            attempt_id: attempt.id.clone(),
+            result,
+            line: "본 것".into(),
+            refs: Vec::new(),
+            touches: vec![chunk_id.into()],
+            target,
+            revision: attempt.revision,
+        };
+        let change = WorkChange {
+            attempts: &[attempt],
+            receipt: Some(&receipt),
+            said: None,
+        };
+        self.ledger.db.save(&mut work, change).unwrap();
+    }
+
+    /// 보기 (C2) 가 이을 PR 을 찾지 못했다.
+    fn sees_nothing(&self, chunk_id: &str, result: ReceiptResult, deadlines_seen: u8) {
+        self.sees(chunk_id, result, |attempt| {
+            attempt.observation = Some(Box::new(Observation {
+                deadlines_seen,
+                ..Observation::default()
+            }));
+            None
+        });
+    }
+
+    /// dot 이 PR 을 열고 CI 가 통과했다.
+    fn dot_done(&self, chunk_id: &str, number: u64) {
+        self.open(number);
+        self.sees_pull(chunk_id, number, ReceiptResult::Done);
+    }
+
+    /// Codex 가 PR 을 열고 CI 가 통과했다.
+    fn codex_done(&self, chunk_id: &str, number: u64) {
+        self.open(number);
+        *self.kernel.work.lock().unwrap() = KernelWork::Pull(PullRef {
+            repository_id: "repo-sample-1".into(),
+            number,
+            head_sha: head(number, 0),
+        });
+        self.run();
+        self.sees_pull(chunk_id, number, ReceiptResult::Done);
+        *self.kernel.work.lock().unwrap() = KernelWork::Running;
+    }
+
+    fn said(&self) -> Vec<String> {
+        let said = self.dots.said.lock().unwrap();
+        said.iter().map(|(_, text)| text.clone()).collect()
+    }
+
+    fn jobs(&self) -> Vec<String> {
+        self.kernel.jobs.lock().unwrap().keys().cloned().collect()
+    }
+
+    fn merges(&self) -> Vec<u64> {
+        let merges = self.github.merges.lock().unwrap();
+        merges.iter().map(|merge| merge.target.number).collect()
+    }
+
+    fn asked(&self) -> usize {
+        self.bot.asked.lock().unwrap().len()
+    }
+
+    /// 밖으로 나간 것의 수이다: dot, kernel, 검토 봇, 합치기.
+    fn calls(&self) -> [usize; 4] {
+        [
+            self.said().len(),
+            self.jobs().len(),
+            self.asked(),
+            self.merges().len(),
+        ]
+    }
+
+    fn questions(&self) -> Vec<String> {
+        let questions = self.work().questions;
+        questions
+            .into_iter()
+            .map(|question| question.text)
+            .collect()
+    }
+}
+
+#[test]
+fn a_passing_dot_pull_is_reviewed_merged_and_starts_the_next_chunk() {
+    let world = World::new(vec![
+        chunk("c-1", &[]),
+        chunk("c-2", &["c-1"]),
+        chunk("c-3", &["c-2"]),
+    ]);
+    for (at, id) in ["c-1", "c-2", "c-3"].into_iter().enumerate() {
+        assert_eq!(world.run(), Step::Idle);
+        assert_eq!(world.said().len(), at + 1, "{id} 만 던졌다");
+        assert!(world.said()[at].contains(&format!("{id} 의 할 일")));
+        assert_eq!(world.merges().len(), at);
+        world.dot_done(id, 40 + at as u64);
+    }
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.merges(), [40, 41, 42]);
+    for merge in world.github.merges.lock().unwrap().iter() {
+        assert_eq!(merge.expected_base_branch, "dev");
+        assert_eq!(
+            merge.expected_head_sha.as_str(),
+            head(merge.target.number, 0)
+        );
+    }
+    let work = world.work();
+    assert_eq!(work.stage, WorkStage::Done);
+    assert!(work.chunks.iter().all(|it| it.state == ChunkState::Merged));
+    assert!(world.jobs().is_empty() && work.questions.is_empty());
+    // 끝난 던지기가 열린 채 남으면 다음 일을 던지지 못한다.
+    let states: Vec<_> = world.attempts().iter().map(|it| it.state).collect();
+    assert!(states.iter().all(|state| *state == AttemptState::Passed));
+    // 남긴 PR 이 없으면 말하지 않는다.
+    assert!(world.ledger.said(0).unwrap().is_empty());
+    // 조각 셋의 검토와 합친 것의 검토이다. 조각이 끝나도 다음 조각의 검토에 주는 글은 늘지 않는다.
+    let asked = world.bot.asked.lock().unwrap();
+    assert_eq!(asked.len(), 4);
+    assert_eq!(asked[0].len(), asked[1].len());
+    assert_eq!(asked[1].len(), asked[2].len());
+    // 합친 것의 검토는 마지막으로 합친 SHA 를 보고, 합친 파일을 모두 본다.
+    assert!(asked[3].contains(&merge_sha(42)));
+    assert!((40..43).all(|number| asked[3].contains(&format!("src/part-{number}.rs"))));
+}
+
+#[test]
+fn independent_chunks_run_together_and_one_that_asks_does_not_block_the_other() {
+    let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &[])]);
+    world.run();
+    assert_eq!(world.said().len(), 2);
+    world.dot_done("c-1", 40);
+    world.github.edit(40, |read| {
+        read.changed_files.as_mut().unwrap()[0].path = ".github/workflows/ci.yml".into();
+    });
+    world.dot_done("c-2", 41);
+    while world.step() != Step::Idle {}
+    assert_eq!(world.merges(), [41]);
+    assert_eq!(world.questions().len(), 1);
+    assert!(world.questions()[0].contains("CI 설정"));
+    // 사람이 보고 합쳤다. 물음은 사라지고 일이 끝난다.
+    world.github.edit(40, set_merged);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert!(world.questions().is_empty());
+    assert_eq!(world.merges(), [41]);
+}
+
+#[test]
+fn a_wrong_dot_pull_is_told_twice_and_then_goes_to_codex() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    // 검토에 한 번, CI 에 한 번 걸린다. 본 것을 그대로 말한다.
+    world.bot.answers.lock().unwrap().push_back("fix");
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.said().len(), 2);
+    assert!(world.said()[1].contains("취소한 사람도 쓴다 (src/write.rs:7)"));
+    assert_eq!(world.chunk("c-1").state, ChunkState::Fixing);
+    // dot 은 바로 답하고 뒤에서 일한다. 같은 커밋을 다시 봐도 같은 말을 하지 않는다. 달라진 것이 없으면 영수증 없이
+    // 시도만 바뀌기도 한다.
+    let mut attempt = world.builder("c-1");
+    assert_eq!(attempt.state, AttemptState::Again);
+    attempt.state = AttemptState::Passed;
+    let change = WorkChange {
+        attempts: &[attempt],
+        ..WorkChange::default()
+    };
+    world.ledger.db.save(&mut world.work(), change).unwrap();
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!((world.said().len(), world.asked()), (2, 1));
+    world.sees_pull("c-1", 40, ReceiptResult::Done);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!((world.said().len(), world.asked()), (2, 1));
+    world.github.push(40, &head(40, 1));
+    world.github.checks(40, GithubRequiredCheckStatus::Failed);
+    world.sees_pull("c-1", 40, ReceiptResult::Fix);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.said().len(), 3);
+    assert!(world.said()[2].contains("PR #40, CI 실패: gate"));
+    // 두 번 말해도 틀렸다.
+    world.github.push(40, &head(40, 2));
+    world.sees_pull("c-1", 40, ReceiptResult::Fix);
+    world.run();
+    let jobs = world.kernel.jobs.lock().unwrap().clone();
+    assert_eq!(jobs.len(), 1);
+    let (task, start) = &jobs["c-1/1/dot/codex"];
+    assert_eq!(start.as_deref(), Some(head(40, 2).as_str()));
+    assert!(task.contains("CI 실패: gate"));
+    let said = world.said();
+    assert_eq!(said.len(), 4);
+    assert!(said[3].contains("그만하셔도"));
+    assert!(world.merges().is_empty());
+}
+
+#[test]
+fn a_silent_dot_keeps_its_work_until_the_last_deadline() {
+    for result in [
+        ReceiptResult::NoPull,
+        ReceiptResult::Quiet,
+        ReceiptResult::Unlinked,
+    ] {
+        let world = World::one();
+        world.run();
+        // 실제 dot 의 방에서는 5분에 같은 영수증이 10개 쌓였다 (#4448).
+        for deadlines_seen in [0, 0, 0, 1, 1, 1, 1, 2, 2, 2] {
+            world.sees_nothing("c-1", result, deadlines_seen);
+            assert_eq!(world.step(), Step::Idle);
+        }
+        assert_eq!(world.calls(), [1, 0, 0, 0]);
+        assert!(world.questions().is_empty());
+        // 마지막 마감까지 보았지만 C2 의 물음이 아직 가지 않았다.
+        world.sees_nothing("c-1", result, 3);
+        let mut attempt = world.builder("c-1");
+        attempt.observation.as_mut().unwrap().pending_nudge = Some(PendingNudge {
+            ask: "이 일의 PR 이 보이지 않습니다.".into(),
+            ready_at: NOW,
+            storage_retries: 0,
+        });
+        let mut work = world.work();
+        let change = WorkChange {
+            attempts: &[attempt],
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut work, change).unwrap();
+        assert_eq!(world.step(), Step::Idle);
+        assert!(world.jobs().is_empty());
+        // 물은 뒤에도 보이지 않는다.
+        world.sees_nothing("c-1", result, 3);
+        world.run();
+        assert_eq!(world.jobs(), ["c-1/1/dot/codex"]);
+        assert!(world.said()[1].contains("그만하셔도"));
+        assert!(world.questions().is_empty());
+    }
+}
+
+#[test]
+fn a_dot_that_never_answers_a_fix_is_replaced_but_its_silent_push_is_kept() {
+    let told = || {
+        let world = World::one();
+        world.run();
+        world.open(40);
+        world.github.checks(40, GithubRequiredCheckStatus::Failed);
+        world.sees_pull("c-1", 40, ReceiptResult::Fix);
+        world.sees("c-1", ReceiptResult::Fix, |attempt| {
+            attempt.observation = Some(Box::new(Observation {
+                deadlines_seen: 3,
+                ..Observation::default()
+            }));
+            let pull = attempt.linked.as_ref().unwrap().pull.clone();
+            Some(ReceiptTarget::Pull { pull })
+        });
+        let Step::Again { at } = world.run() else {
+            panic!("the cycle waits for the dot");
+        };
+        assert_eq!((world.said().len(), world.jobs().len()), (2, 0));
+        world.clock.store(at, SeqCst);
+        world
+    };
+    let world = told();
+    world.run();
+    assert_eq!(world.jobs(), ["c-1/1/dot/codex"]);
+    let world = told();
+    world.github.push(40, &head(40, 1));
+    world.run();
+    assert!(world.jobs().is_empty());
+    assert_eq!(world.builder("c-1").state, AttemptState::Looking);
+}
+
+#[test]
+fn a_refused_fix_goes_to_codex_but_a_refused_nudge_says_nothing_about_the_work() {
+    for (kind, state, jobs) in [
+        (MessageKind::Nudge, AttemptState::Quiet, 0),
+        (MessageKind::Fix, AttemptState::Again, 1),
+    ] {
+        let world = World::one();
+        world.run();
+        world.sees_nothing("c-1", ReceiptResult::Quiet, 1);
+        let mut attempt = world.builder("c-1");
+        attempt.state = state;
+        let refused = ThrowMessage {
+            request_id: "refused".into(),
+            kind,
+            text: "보내지 못한 말".into(),
+            sent: None,
+            not_sent: true,
+        };
+        attempt.throw.as_mut().unwrap().messages.push(refused);
+        let mut work = world.work();
+        let change = WorkChange {
+            attempts: &[attempt],
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut work, change).unwrap();
+        world.run();
+        assert_eq!(world.jobs().len(), jobs, "{kind:?}");
+    }
+}
+
+#[test]
+fn checks_that_passed_again_are_not_told_as_a_failure() {
+    let world = World::one();
+    world.run();
+    world.open(40);
+    world.sees_pull("c-1", 40, ReceiptResult::Fix);
+    assert!(matches!(world.run(), Step::Again { .. }));
+    assert_eq!(world.calls(), [1, 0, 0, 0]);
+}
+
+#[test]
+fn unknown_or_pending_results_wait_and_a_question_of_the_dot_goes_to_the_person() {
+    for result in [ReceiptResult::Pending, ReceiptResult::Uncertain] {
+        let world = World::one();
+        world.run();
+        world.sees_nothing("c-1", result, 2);
+        assert_eq!(world.step(), Step::Idle);
+        world.open(40);
+        world.sees_pull("c-1", 40, result);
+        assert_eq!(world.step(), Step::Idle);
+        assert_eq!(world.calls(), [1, 0, 0, 0]);
+        assert!(world.questions().is_empty());
+    }
+    let world = World::one();
+    world.run();
+    world.sees_nothing("c-1", ReceiptResult::Asked, 1);
+    assert_eq!(world.step(), Step::AskPerson);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.questions(), ["\"c-1 을 만든다\": 본 것"]);
+    assert_eq!(world.calls(), [1, 0, 0, 0]);
+}
+
+/// C2 가 볼 마감이 더 없다.
+fn after_the_last_deadline(attempt: &mut Attempt) {
+    attempt.observation = Some(Box::new(Observation {
+        deadlines_seen: 3,
+        ..Observation::default()
+    }));
+}
+
+#[test]
+fn an_unknown_result_after_the_last_deadline_is_looked_at_again_and_then_asked() {
+    for linked in [false, true] {
+        let world = World::one();
+        world.run();
+        if linked {
+            world.open(40);
+            world.sees_pull("c-1", 40, ReceiptResult::Pending);
+        }
+        world.sees("c-1", ReceiptResult::Uncertain, |attempt| {
+            after_the_last_deadline(attempt);
+            None
+        });
+        assert!(matches!(world.step(), Step::Again { .. }), "{linked}");
+        world.clock.fetch_add(45 * MINUTE, SeqCst);
+        assert_eq!(world.step(), Step::AskPerson);
+        assert_eq!(world.step(), Step::Idle);
+        assert!(world.questions()[0].contains("확인하지 못했습니다"));
+        // 모르는 것을 실패로 읽어 넘기거나 고치라고 하지 않는다.
+        assert_eq!(world.calls(), [1, 0, 0, 0]);
+    }
+}
+
+#[test]
+fn checks_that_end_after_the_last_deadline_are_still_followed() {
+    use GithubRequiredCheckStatus::{Failed, Passed, Pending};
+    for (status, merged) in [(Passed, true), (Failed, false)] {
+        let world = World::one();
+        world.run();
+        world.open(40);
+        world.github.checks(40, Pending);
+        world.sees_pull("c-1", 40, ReceiptResult::Pending);
+        world.sees("c-1", ReceiptResult::Pending, |attempt| {
+            after_the_last_deadline(attempt);
+            let pull = attempt.linked.as_ref().unwrap().pull.clone();
+            Some(ReceiptTarget::Pull { pull })
+        });
+        assert!(matches!(world.run(), Step::Again { .. }));
+        assert_eq!(world.calls(), [1, 0, 0, 0]);
+        world.github.checks(40, status);
+        world.run();
+        assert_eq!(world.github.is_merged(40), merged);
+        assert_eq!(world.said().len(), if merged { 1 } else { 2 });
+    }
+}
+
+#[test]
+fn a_review_that_never_ended_is_closed_with_the_work() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    assert_eq!(world.step(), Step::Moved);
+    // 검토를 부르다가 꺼졌고, 그 사이에 사람이 합쳤다.
+    let sends = world.crash.seen.load(SeqCst);
+    *world.crash.at.lock().unwrap() = Some((sends + 2, true));
+    assert!(catch_unwind(AssertUnwindSafe(|| world.step())).is_err());
+    assert_eq!(world.asked(), 1);
+    world.github.edit(40, set_merged);
+    // 끝내는 쓰기 하나가 남은 시도도 닫는다.
+    while world.work().stage != WorkStage::Done {
+        assert_eq!(world.step(), Step::Moved);
+    }
+    let reviews: Vec<_> = world
+        .attempts()
+        .into_iter()
+        .filter(|it| it.role == Role::Review)
+        .collect();
+    assert_eq!(reviews[0].state, AttemptState::Dropped);
+    assert!(world.merges().is_empty());
+}
+
+#[test]
+fn a_dot_that_cannot_be_reached_does_not_stop_the_work() {
+    let cases: [fn(&World); 3] = [
+        |world| world.settings.0.lock().unwrap().on = vec![Engine::Codex],
+        |world| world.dots.paused.store(true, SeqCst),
+        |world| *world.account.lock().unwrap() = None,
+    ];
+    for cut in cases {
+        // 처음부터 던지지 못한다.
+        let world = World::one();
+        cut(&world);
+        let step = world.run();
+        assert_eq!(
+            world.jobs(),
+            ["c-1/1/codex"],
+            "{step:?} {:?}",
+            world.questions()
+        );
+        assert!(world.said().is_empty());
+    }
+    // 고쳐 달라는 말을 보내지 못한다.
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    world.bot.answers.lock().unwrap().push_back("fix");
+    *world.account.lock().unwrap() = Some("another-account".into());
+    world.run();
+    assert_eq!(world.jobs(), ["c-1/1/dot/codex"]);
+    assert_eq!(world.said().len(), 1);
+}
+
+#[test]
+fn a_fourth_open_throw_waits_and_a_message_too_soon_names_its_time() {
+    let chunks = ["c-1", "c-2", "c-3", "c-4"];
+    let world = World::new(chunks.iter().map(|id| chunk(id, &[])).collect());
+    let Step::Again { at } = world.run() else {
+        panic!("the fourth chunk waits");
+    };
+    assert_eq!((world.said().len(), world.jobs().len()), (3, 0));
+    assert!(at > world.clock.load(SeqCst));
+    assert_eq!(world.chunk("c-4").state, ChunkState::Waiting);
+
+    let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &[])]);
+    assert_eq!(world.step(), Step::Moved);
+    world.clock.fetch_sub(MINUTE, SeqCst);
+    let sent_at = world.clock.load(SeqCst) + MINUTE;
+    assert_eq!(
+        world.step(),
+        Step::Again {
+            at: sent_at + MINUTE
+        }
+    );
+    assert_eq!((world.said().len(), world.jobs().len()), (1, 0));
+}
+
+#[test]
+fn a_pull_the_dot_merged_itself_is_kept_reviewed_and_repaired() {
+    let world = World::one();
+    world.run();
+    world.open(40);
+    world.sees_pull("c-1", 40, ReceiptResult::Pending);
+    world.github.edit(40, set_merged);
+    // C2 는 합쳐진 PR 을 잇지 못해 모른다고 적는다.
+    world.sees("c-1", ReceiptResult::Uncertain, |_| None);
+    world.bot.answers.lock().unwrap().push_back("fix");
+    assert_eq!(world.run(), Step::Idle);
+    assert!(world.merges().is_empty());
+    assert_eq!(world.chunk("c-1").state, ChunkState::Merged);
+    // 합친 SHA 의 검토가 걸려 고치는 조각이 생기고, 그것을 던졌다.
+    let repair = format!("w-1/repair/{}", merge_sha(40));
+    let added = world.chunk(&repair);
+    assert_eq!(added.keeps, ["d-who"]);
+    assert_eq!(world.work().stage, WorkStage::Doing);
+    assert!(world.said()[1].contains("취소한 사람도 쓴다 (src/write.rs:7)"));
+    // 고친 것을 합치면 새 SHA 로 다시 본다.
+    world.dot_done(&repair, 41);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert_eq!(world.merges(), [41]);
+    assert_eq!(world.asked(), 3);
+}
+
+#[test]
+fn work_that_moved_to_codex_never_merges_the_dot_pull_and_names_it_once_at_the_end() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    world.bot.answers.lock().unwrap().push_back("fix");
+    *world.account.lock().unwrap() = None;
+    world.run();
+    // 넘긴 뒤에 dot 이 커밋을 올린다.
+    world.github.push(40, &head(40, 1));
+    world.codex_done("c-1", 50);
+    // Codex 의 PR 도 두 번까지 고친다. 고칠 때마다 새 PR 이다.
+    for number in [51, 52] {
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.run();
+        world.codex_done("c-1", number);
+    }
+    assert_eq!(
+        world.jobs(),
+        [
+            "c-1/1/dot/codex",
+            "c-1/1/dot/codex/codex",
+            "c-1/1/dot/codex/codex/codex"
+        ]
+    );
+    world
+        .github
+        .edit(51, |read| read.state = GithubPrMergeState::Closed);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert_eq!(world.merges(), [52]);
+    assert!(!world.github.is_merged(40));
+    world.run();
+    let said = world.ledger.said(0).unwrap();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].text.contains("#40, #50."), "{}", said[0].text);
+    assert!(
+        world
+            .attempts()
+            .iter()
+            .all(|it| { it.state.is_closed() || it.state == AttemptState::Passed })
+    );
+}
+
+#[test]
+fn a_third_wrong_codex_pull_and_a_failed_codex_go_to_the_person() {
+    let world = World::one();
+    world.settings.0.lock().unwrap().on = vec![Engine::Codex];
+    world.run();
+    world.codex_done("c-1", 50);
+    for number in [51, 52] {
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.run();
+        world.codex_done("c-1", number);
+    }
+    world.github.checks(52, GithubRequiredCheckStatus::Failed);
+    world.sees_pull("c-1", 52, ReceiptResult::Fix);
+    assert_eq!(world.run(), Step::AskPerson);
+    assert!(world.questions()[0].contains("두 번 고쳤지만"));
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!((world.jobs().len(), world.merges().len()), (3, 0));
+
+    let world = World::one();
+    world.settings.0.lock().unwrap().on = vec![Engine::Codex];
+    *world.kernel.work.lock().unwrap() = KernelWork::Failed(HandedWorkFailure::RunFailed);
+    assert_eq!(world.run(), Step::AskPerson);
+    let failed = "\"c-1 을 만든다\": Codex 의 실행이 실패했습니다";
+    assert_eq!(world.questions(), [failed]);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.jobs().len(), 1);
+}
+
+#[test]
+fn a_new_commit_after_the_review_is_never_merged() {
+    // 검토하는 동안과, 검토한 뒤 합치기 앞에 온 커밋이다.
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    *world.bot.during.lock().unwrap() = Some((40, head(40, 1)));
+    world.run();
+    assert!(world.merges().is_empty());
+
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    *world.github.answer.lock().unwrap() = Some(GithubPullRequestMergeOutcome::HeadChanged {
+        head_sha: Sha::new(head(40, 1)),
+    });
+    while world.merges().is_empty() {
+        world.step();
+    }
+    world.github.push(40, &head(40, 1));
+    assert_eq!(world.run(), Step::Idle);
+    assert!(!world.github.is_merged(40));
+    assert_eq!(world.builder("c-1").state, AttemptState::Looking);
+    // C2 가 새 커밋을 보면 새로 검토하고 그것을 합친다.
+    world.sees_pull("c-1", 40, ReceiptResult::Done);
+    world.run();
+    let merges = world.github.merges.lock().unwrap();
+    assert_eq!(merges.len(), 2);
+    assert_eq!(merges[1].expected_head_sha.as_str(), head(40, 1));
+    assert_eq!(world.asked(), 3);
+}
+
+#[test]
+fn a_moved_base_waits_for_its_checks_and_a_failure_there_is_told() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    world.github.checks(40, GithubRequiredCheckStatus::Pending);
+    let Step::Again { at } = world.run() else {
+        panic!("the cycle waits for the checks");
+    };
+    assert!(at > world.clock.load(SeqCst));
+    assert_eq!((world.asked(), world.merges().len()), (1, 0));
+    world.github.checks(40, GithubRequiredCheckStatus::Failed);
+    world.run();
+    assert!(world.said()[1].contains("PR #40, CI 실패: gate"));
+    assert!(world.merges().is_empty());
+}
+
+#[test]
+fn a_merge_without_an_answer_is_never_sent_again() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    *world.github.answer.lock().unwrap() = Some(GithubPullRequestMergeOutcome::Unknown);
+    assert!(matches!(world.run(), Step::Again { .. }));
+    assert!(matches!(world.run(), Step::Again { .. }));
+    // 오래 모르면 묻는다. 뒤에 합쳐진 것이 보이면 그대로 잇는다.
+    world.clock.fetch_add(10 * MINUTE, SeqCst);
+    assert_eq!(world.run(), Step::AskPerson);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.merges(), [40]);
+    world.github.edit(40, set_merged);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert_eq!(world.merges(), [40]);
+}
+
+#[test]
+fn a_spent_budget_or_a_passed_end_never_calls_anyone() {
+    let states: [fn(&World); 5] = [
+        |_| {},
+        |world| {
+            world.run();
+            world.dot_done("c-1", 40);
+        },
+        |world| {
+            world.run();
+            world.open(40);
+            world.github.checks(40, GithubRequiredCheckStatus::Failed);
+            world.sees_pull("c-1", 40, ReceiptResult::Fix);
+        },
+        |world| {
+            world.run();
+            world.sees_nothing("c-1", ReceiptResult::NoPull, 3);
+        },
+        |world| {
+            world.run();
+            world.dot_done("c-1", 40);
+            while world.work().stage != WorkStage::Checking {
+                world.step();
+            }
+        },
+    ];
+    for reach in states {
+        for late in [false, true] {
+            let world = World::one();
+            reach(&world);
+            world.edit(|work| {
+                if late {
+                    work.budget.until = world.clock.load(SeqCst);
+                } else {
+                    work.budget.sends_left = 0;
+                }
+            });
+            let before = world.calls();
+            assert_eq!(world.step(), Step::AskPerson);
+            assert_eq!(world.step(), Step::Idle);
+            assert_eq!(world.calls(), before);
+            assert_eq!(world.questions().len(), 1);
+            // 사람이 더 하라고 하면 이어지고, 물음은 사라진다.
+            world.edit(|work| {
+                work.budget.sends_left = 9;
+                work.budget.until = NOW + 48 * 60 * MINUTE;
+            });
+            world.run();
+            assert!(world.calls() > before);
+            while world.step() == Step::Moved {}
+            assert!(world.questions().is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_last_send_may_still_finish_the_work() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    // 조각의 검토, 합치기 (하나가 남아야 한다), 합친 것의 검토이다.
+    world.edit(|work| work.budget.sends_left = 2);
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert_eq!(world.work().budget.sends_left, 0);
+}
+
+#[test]
+fn a_switched_off_codex_stops_the_work_and_an_answered_question_gets_a_new_id() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    world.settings.0.lock().unwrap().on = vec![Engine::Dot];
+    assert_eq!(world.step(), Step::AskPerson);
+    let first = world.work().questions[0].id.clone();
+    world.edit(|work| work.questions.clear());
+    assert_eq!(world.step(), Step::AskPerson);
+    assert_ne!(world.work().questions[0].id, first);
+    assert_eq!(world.calls(), [1, 0, 0, 0]);
+}
+
+#[test]
+fn an_unreadable_review_is_tried_once_more_and_then_asked() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    world.bot.answers.lock().unwrap().extend(["모름", "모름"]);
+    assert_eq!(world.run(), Step::AskPerson);
+    assert_eq!((world.asked(), world.merges().len()), (2, 0));
+
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    let answers = ["pass", "모름", "모름"];
+    world.bot.answers.lock().unwrap().extend(answers);
+    assert_eq!(world.run(), Step::AskPerson);
+    assert_eq!(world.work().stage, WorkStage::Checking);
+    assert_eq!(world.asked(), 3);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.asked(), 3);
+}
+
+#[test]
+fn a_cycle_that_is_off_or_cancelled_writes_nothing_and_a_stopped_work_is_closed() {
+    let mut world = World::one();
+    world.enabled = false;
+    let version = world.work().version;
+    assert_eq!(world.step(), Step::Idle);
+    world.enabled = true;
+    assert_eq!(world.step_of("w-1", true).unwrap(), Step::Idle);
+    world.edit(|work| work.stage = WorkStage::Deciding);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.work().version, version + 1);
+    assert_eq!(world.calls(), [0; 4]);
+
+    world.edit(|work| work.stage = WorkStage::Doing);
+    world.run();
+    world.edit(|work| work.stage = WorkStage::Stopped);
+    assert_eq!(world.step(), Step::Moved);
+    assert_eq!(world.step(), Step::Idle);
+    assert_eq!(world.builder("c-1").state, AttemptState::Dropped);
+    assert_eq!(world.calls(), [1, 0, 0, 0]);
+}
+
+/// 사람이 `akra dots throw` 로 던진 일은 호스트가 만든 그대로 둔다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_work_thrown_by_a_person_is_neither_reviewed_nor_merged() {
+    let world = World::one();
+    let (clock, account) = (world.clock.clone(), world.account.clone());
+    let throws = Arc::new(world.throws());
+    let look = LookService::new(
+        world.ledger.clone(),
+        world.dots.clone(),
+        Box::new(|_| bail!("GitHub is not read in this test")),
+        throws.clone(),
+        Box::new(move || account.lock().unwrap().clone()),
+        Box::new({
+            let clock = clock.clone();
+            move || clock.load(SeqCst)
+        }),
+    );
+    let repository = world.work().repository.unwrap();
+    let host = AkraWorkHost::new(
+        world.ledger.clone(),
+        throws,
+        look,
+        Box::new(move |_| Ok(("acme/widgets".into(), repository.clone()))),
+        Box::new(move || clock.load(SeqCst)),
+    );
+    // 이 시험의 dot 은 앞의 말이 없으므로 1분을 기다린 것으로 한다.
+    world.clock.fetch_add(MINUTE, SeqCst);
+    let request = json!({"id": "t-1", "workspace": "/work", "task": "할 일"});
+    host.request(DOTS_THROW_METHOD.into(), request)
+        .await
+        .unwrap();
+    // C2 가 PR 을 잇고 CI 통과를 적었다. 순환이 만든 일이면 검토하고 합칠 때이다.
+    world.open(40);
+    let mut work = world.ledger.db.work("t-1").unwrap().unwrap();
+    let mut attempt = world.ledger.db.attempts(Some("t-1")).unwrap().remove(0);
+    let pull = PullRef {
+        repository_id: "repo-sample-1".into(),
+        number: 40,
+        head_sha: head(40, 0),
+    };
+    work.chunks[0].pull = Some(pull.clone());
+    attempt.state = AttemptState::Passed;
+    attempt.linked = Some(LinkedPull {
+        pull: pull.clone(),
+        linked_by: LinkedBy::Reply,
+    });
+    let receipt = Receipt {
+        attempt_id: attempt.id.clone(),
+        result: ReceiptResult::Done,
+        line: "PR #40, CI 통과".into(),
+        refs: Vec::new(),
+        touches: Vec::new(),
+        target: Some(ReceiptTarget::Pull { pull }),
+        revision: attempt.revision,
+    };
+    let change = WorkChange {
+        attempts: &[attempt],
+        receipt: Some(&receipt),
+        said: None,
+    };
+    world.ledger.db.save(&mut work, change).unwrap();
+    let saved = || {
+        let work = world.ledger.db.work("t-1").unwrap().unwrap();
+        (work, world.ledger.db.attempts(Some("t-1")).unwrap())
+    };
+    let before = saved();
+    assert_eq!(world.step_of("t-1", false).unwrap(), Step::Idle);
+    assert_eq!(saved(), before);
+    assert_eq!(world.calls(), [1, 0, 0, 0]);
+}
+
+/// 조각 하나를 dot 이 한 번 고쳐 끝내고, 다른 하나는 Codex 가 끝낸다. 한 번 꺼지고 다시 켜진다.
+fn drive(world: &World) {
+    let step = || {
+        let stepped = catch_unwind(AssertUnwindSafe(|| world.step_of("w-1", false)));
+        stepped.is_err() || matches!(stepped, Ok(Ok(Step::Moved)))
+    };
+    let settle = || {
+        let mut left = 80;
+        // 꺼진 봇의 답은 10분을 기다린다.
+        for _ in 0..2 {
+            while step() {
+                left -= 1;
+                assert!(left > 0, "the cycle does not settle");
+            }
+            world.clock.fetch_add(11 * MINUTE, SeqCst);
+        }
+    };
+    let builds = |id: &str| world.chunk(id).attempt_id.is_some();
+    settle();
+    if builds("c-1") {
+        world.dot_done("c-1", 40);
+    }
+    settle();
+    let fixed = |world: &World| world.said().iter().any(|text| text.contains("고칠 것"));
+    if fixed(world) && world.builder("c-1").engine == Engine::Dot {
+        world.github.push(40, &head(40, 1));
+        world.sees_pull("c-1", 40, ReceiptResult::Done);
+    }
+    world.settings.0.lock().unwrap().on = vec![Engine::Codex];
+    settle();
+    // 앞의 조각이 일찍 끝났으면 둘째 조각도 dot 이 만든다.
+    if builds("c-2") && world.builder("c-2").engine == Engine::Dot {
+        world.dot_done("c-2", 50);
+    } else if builds("c-2") {
+        world.open(50);
+        *world.kernel.work.lock().unwrap() = KernelWork::Pull(PullRef {
+            repository_id: "repo-sample-1".into(),
+            number: 50,
+            head_sha: head(50, 0),
+        });
+        settle();
+        if world.builder("c-2").linked.is_some() {
+            world.sees_pull("c-2", 50, ReceiptResult::Done);
+        }
+    }
+    settle();
+}
+
+#[test]
+fn a_restart_at_any_point_never_does_the_same_thing_twice() {
+    let start = || {
+        let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &["c-1"])]);
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world
+    };
+    let world = start();
+    drive(&world);
+    assert_eq!(world.work().stage, WorkStage::Done);
+    assert_eq!(world.merges(), [40, 50]);
+    let points = world.crash.seen.load(SeqCst);
+    assert!(points > 25, "{points}");
+    let mut finished = 0;
+    for point in 0..points {
+        for after in [false, true] {
+            let world = start();
+            *world.crash.at.lock().unwrap() = Some((point, after));
+            drive(&world);
+            let context = format!("crash {point}, after: {after}");
+            let ids: Vec<_> = world
+                .dots
+                .said
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|it| it.0.clone())
+                .collect();
+            let unique: BTreeSet<_> = ids.iter().collect();
+            assert_eq!(unique.len(), ids.len(), "{context}: 같은 말");
+            let merges = world.merges();
+            let unique: BTreeSet<_> = merges.iter().collect();
+            assert_eq!(unique.len(), merges.len(), "{context}: 같은 합치기");
+            assert!(world.jobs().len() <= 2, "{context}");
+            // 꺼진 검토만 한 번 새로 부른다.
+            assert!(world.asked() <= 5, "{context}");
+            let work = world.work();
+            let repairs = work.chunks.len() - 2;
+            assert_eq!(repairs, 0, "{context}");
+            if work.stage == WorkStage::Done {
+                finished += 1;
+            } else {
+                // 보냈는지 모르는 말과 합치기만 기다리거나 묻는다. 다시 보내지 않는다.
+                let unsent = world.attempts().iter().any(|attempt| {
+                    attempt
+                        .throw
+                        .iter()
+                        .flat_map(|it| &it.messages)
+                        .any(|it| it.sent.is_none())
+                });
+                let unmerged = world.attempts().iter().any(|attempt| {
+                    attempt.role == Role::Review && attempt.state == AttemptState::Looking
+                });
+                assert!(unsent || unmerged, "{context}: {:?}", work.chunks);
+            }
+        }
+    }
+    assert!(finished * 10 > points * 2 * 7);
+}
