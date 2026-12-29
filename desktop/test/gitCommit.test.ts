@@ -67,7 +67,10 @@ describe("stage all and commit", () => {
     expect(git("show", "--format=", "--name-only", "HEAD").trim()).toBe("a.txt");
     const status = await readGitStatus(root);
     expect(status.ok && status.files.map((file) => file.path)).toEqual(["later.txt"]);
-    expect(await commitStaged(root, "nothing", await shown())).toMatchObject({ ok: false, message: "스테이지한 변경이 없습니다." });
+    // 화면이 본 뒤에 다른 커밋이 있었어도 까닭은 지금의 HEAD 의 것이다.
+    const headOid = git("rev-parse", "HEAD").trim();
+    expect(status).toMatchObject({ headOid });
+    expect(await commitStaged(root, "nothing", again)).toEqual({ ok: false, message: "스테이지한 변경이 없습니다.", headOid });
   });
 
   it("notices what is staged outside the subfolder even when git shows paths relative to it", async () => {
@@ -125,7 +128,7 @@ describe("stage all and commit", () => {
     chmodSync(join(root, ".git/hooks/pre-commit"), 0o755);
     write("a.txt", "two\n");
     git("add", "a.txt");
-    expect(await commitStaged(root, "blocked", await shown())).toEqual({ ok: false, message: "lint: a.txt:1 is wrong" });
+    expect(await commitStaged(root, "blocked", await shown())).toEqual({ ok: false, message: "lint: a.txt:1 is wrong", headOid: git("rev-parse", "HEAD").trim() });
     expect(git("rev-list", "--count", "HEAD").trim()).toBe("1");
     expect(staged()).toEqual(["a.txt"]);
   });

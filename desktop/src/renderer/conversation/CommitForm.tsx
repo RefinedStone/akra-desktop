@@ -11,7 +11,9 @@ import { GitFailure } from "./GitFailure";
 
 type Loaded = Extract<GitStatusResult, { ok: true }>;
 
-interface Draft { readonly message: string; readonly error: string | null; readonly running: boolean }
+/** 실패는 그때의 HEAD 의 것이다. 누가 커밋을 끝내면 HEAD 가 바뀌고, 다음 변경에는 그 까닭을 보이지 않는다. */
+interface Failure { readonly text: string; readonly headOid: string | undefined }
+interface Draft { readonly message: string; readonly error: Failure | null; readonly running: boolean }
 const EMPTY: Draft = { message: "", error: null, running: false };
 /** 폴더마다 쓰던 메시지와 하던 일이다. hook 이 도는 동안 패널을 닫았다 열어도 남는다. 앱을 끄면 사라지므로 끄기 전에 묻는다. */
 const useDrafts = create<Readonly<Record<string, Draft>>>(() => ({}));
@@ -37,14 +39,15 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
 
   const staged = shown.files.filter((file) => stageState(file).staged).length;
   const open = shown.files.filter((file) => stageState(file).unstaged && !file.directory).length;
-  const run = async <T extends { ok: true }>(action: Promise<T | { ok: false; message: string }>, done: (result: T) => void) => {
+  const failed = (text: string, headOid = shown.headOid) => change(cwd, { error: { text, headOid } });
+  const run = async <T extends { ok: true }>(action: Promise<T | { ok: false; message: string; headOid?: string }>, done: (result: T) => void) => {
     change(cwd, { running: true, error: null });
     try {
       const result = await action;
       if (result.ok) done(result);
-      else change(cwd, { error: result.message });
+      else failed(result.message, result.headOid);
     } catch (failure) {
-      change(cwd, { error: failure instanceof Error ? failure.message : String(failure) });
+      failed(failure instanceof Error ? failure.message : String(failure));
     } finally {
       change(cwd, { running: false });
       onChanged();
@@ -62,11 +65,11 @@ export function CommitForm({ cwd, status, git, busy, onChanged }: {
         onChange={(event) => change(cwd, { message: event.target.value })}
         onKeyDown={(event) => { if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return;
           event.preventDefault(); commit(); }} />
-      {error && <GitFailure cwd={cwd} action={t("conversation.commit")} text={error} />}
+      {error && error.headOid === shown.headOid && <GitFailure cwd={cwd} action={t("conversation.commit")} text={error.text} />}
       <div className="publish-buttons">
         <button type="submit" className="button primary" disabled={!committable}>{running ? t("conversation.runningAction") : staged > 0 ? t("conversation.commitStaged", { count: staged }) : t("conversation.commit")}</button>
         {(open > 0 || staged > 0) && <button type="button" className="button" disabled={!ready} data-testid="git-stage-all"
-          onClick={() => void run(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(t("conversation.notStaged", { folders: skipped.join(", ") })); })}>
+          onClick={() => void run<{ ok: true; skipped: string[] }>(git.gitStageAll(cwd, open > 0), ({ skipped }) => { if (skipped.length > 0) toast(t("conversation.notStaged", { folders: skipped.join(", ") })); })}>
           {open > 0 ? t("conversation.stageAll", { count: open }) : t("conversation.unstageAll")}</button>}
       </div>
       {staged === 0 && <p className="muted">{t("conversation.stageFirst")}</p>}
