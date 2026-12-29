@@ -17,6 +17,7 @@ use super::connection::{
     AppServerTurnInterruptSignal,
 };
 use super::{AppServerEventSender, AppServerEventTrySendError, protected_thread_workspace};
+use crate::adapter::outbound::openai_review::redacted;
 use crate::application::port::conversation_stream::ConversationStreamEvent;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
@@ -46,6 +47,7 @@ const DISABLED_FEATURES: &[&str] = &[
     "memories",
 ];
 const POLL: Duration = Duration::from_millis(25);
+const MAX_TOLD_CHARS: usize = 500;
 
 #[derive(Clone, Default)]
 pub struct CodexThreadBackend {
@@ -84,10 +86,13 @@ impl AkraWorkBotPort for CodexThreadBackend {
             text: request.data,
             output_schema: Some(request.output_schema),
         };
-        match self.run_authorized(turn, cancellation, timeout, None, || {}) {
+        let mut told = String::new();
+        let on_failed = |error: &str| told = error.into();
+        match self.run_authorized(turn, cancellation, timeout, None, || {}, on_failed) {
             CodexThreadOutcome::Complete(text) => Ok(text),
             CodexThreadOutcome::End { reason, .. } => {
-                anyhow::bail!("akra_work_bot_ended: {reason:?}")
+                let told: String = redacted(&told).chars().take(MAX_TOLD_CHARS).collect();
+                anyhow::bail!("akra_work_bot_ended: {reason:?} {told}")
             }
         }
     }
@@ -155,7 +160,7 @@ impl CodexThreadBackend {
         timeout: Duration,
         on_started: impl FnOnce(),
     ) -> CodexThreadOutcome {
-        self.run_authorized(request, cancellation, timeout, None, on_started)
+        self.run_authorized(request, cancellation, timeout, None, on_started, |_| {})
     }
 
     pub(crate) fn run_authorized(
@@ -167,6 +172,8 @@ impl CodexThreadBackend {
             &dyn crate::application::port::agent_action::AgentActionAuthorization,
         >,
         on_started: impl FnOnce(),
+        // The provider's own words. They can hold anything: redact them before they leave the adapter.
+        on_failed: impl FnOnce(&str),
     ) -> CodexThreadOutcome {
         use CodexThreadOutcome::{Complete, End};
         use Delivery::{NotSent, Observed, Uncertain};
@@ -202,11 +209,15 @@ impl CodexThreadBackend {
             )?;
             Ok::<_, anyhow::Error>((connection, directory, signal, thread))
         })();
-        let Ok((mut connection, directory, signal, thread)) = prepared else {
-            return End {
-                reason: EndReason::Unavailable,
-                delivery: NotSent,
-            };
+        let (mut connection, directory, signal, thread) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                on_failed(&format!("{error:#}"));
+                return End {
+                    reason: EndReason::Unavailable,
+                    delivery: NotSent,
+                };
+            }
         };
         if stopped() {
             return End {
@@ -283,11 +294,15 @@ impl CodexThreadBackend {
                     delivery: NotSent,
                 };
             }
-            let Ok(started) = connection.start_isolated_turn(params, &sink, &signal) else {
-                return End {
-                    reason: EndReason::Interrupted,
-                    delivery: Uncertain,
-                };
+            let started = match connection.start_isolated_turn(params, &sink, &signal) {
+                Ok(started) => started,
+                Err(error) => {
+                    on_failed(&format!("{error:#}"));
+                    return End {
+                        reason: EndReason::Interrupted,
+                        delivery: Uncertain,
+                    };
+                }
             };
             if started.turn.id.is_empty() || started.turn.id.len() > 4096 {
                 return End {
@@ -327,10 +342,13 @@ impl CodexThreadBackend {
                     reason: EndReason::Interrupted,
                     delivery: Observed,
                 },
-                ConversationTurnTerminalOutcome::Failed { error } => End {
-                    reason: classify(error.info.as_ref()),
-                    delivery: Observed,
-                },
+                ConversationTurnTerminalOutcome::Failed { error } => {
+                    on_failed(&error.summary());
+                    End {
+                        reason: classify(error.info.as_ref()),
+                        delivery: Observed,
+                    }
+                }
                 _ => End {
                     reason: EndReason::Unknown,
                     delivery: Observed,

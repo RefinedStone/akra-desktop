@@ -95,3 +95,12 @@ fn split_rejects_invented_decisions_and_forward_dependencies() {
         );
     }
 }
+
+/// 실제로 부르기 전에는 아무도 거절하지 않는다. 만드는 곳이 strict 의 규칙을 본다.
+#[test]
+fn every_specialist_schema_is_one_that_strict_accepts() {
+    contract::<plan::Plan>(&["ready"]);
+    contract::<Picked>(&["done"]);
+    contract::<split::Split>(&["ready"]);
+    contract::<Evidence>(&["pass"]);
+}
