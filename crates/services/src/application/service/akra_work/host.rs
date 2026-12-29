@@ -1,10 +1,10 @@
 //! Akra 에게 맡긴 일의 호스트이다 (plan 65): 대화 장부, dot 던지기와 결과 관찰.
-//! 기획과 쪼개기의 순환은 아직 시작하지 않는다.
+//! 조각을 만들고 검토하고 합치는 순환은 켰을 때만 돈다. 기획과 쪼개기의 순환은 아직 시작하지 않는다.
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
 mod conversation;
+mod cycle;
 mod observe;
-mod review;
-pub use review::ReviewConnection;
+pub use cycle::CycleConnection;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use super::dot_throw::DotThrowService;
 use super::look::{LookService, LookWake};
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
     DOTS_THROWS_METHOD, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse, WORK_ANSWER_METHOD,
     WORK_READ_METHOD, WORK_SAY_METHOD,
 };
@@ -45,7 +45,8 @@ pub struct AkraWorkHost {
     store: Arc<dyn AkraWorkStorePort>,
     throws: Arc<DotThrowService>,
     look: LookService,
-    review: Option<ReviewConnection>,
+    cycle: Option<CycleConnection>,
+    cycles: cycle::Cycles,
     observing: AtomicBool,
     reading: AtomicBool,
     paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
@@ -64,13 +65,14 @@ impl AkraWorkHost {
         look: LookService,
         repository: RepositoryReader,
         now: Clock,
-        review: Option<ReviewConnection>,
+        cycle: Option<CycleConnection>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             throws,
             look,
-            review,
+            cycle,
+            cycles: cycle::Cycles::default(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             paused_wakes: Mutex::new(BTreeSet::new()),
@@ -216,8 +218,19 @@ impl AkraWorkHostPort for AkraWorkHost {
         Box::pin(async move {
             // 던지기는 네트워크를, 읽기는 파일을 기다린다.
             tokio::task::spawn_blocking(move || match method.as_str() {
-                WORK_SAY_METHOD => value(self.say(conversation::parse(params)?)?),
-                WORK_ANSWER_METHOD => value(self.answer(conversation::parse(params)?)?),
+                WORK_SAY_METHOD => {
+                    let said = self.say(conversation::parse(params)?)?;
+                    // 말에는 일의 id 가 없다. 사람이 PR 을 합쳤거나 설정을 고쳤을 수 있다.
+                    self.start_cycles();
+                    value(said)
+                }
+                WORK_ANSWER_METHOD => {
+                    let request: AnswerRequest = conversation::parse(params)?;
+                    let work_id = request.work_id.clone();
+                    let said = self.answer(request)?;
+                    self.start_cycle(&work_id);
+                    value(said)
+                }
                 WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
                 DOTS_THROW_METHOD => self.answer_throw(params),
                 DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
@@ -245,9 +258,11 @@ impl AkraWorkHostPort for AkraWorkHost {
         ))
     }
 
-    /// 마감이 남아 있으면 Gateway 의 유휴 종료를 막는다. 마감 뒤에는 사람이 다시 볼 수 있다.
+    /// 마감이나 순환이 다시 볼 시각이 남아 있으면 Gateway 의 유휴 종료를 막는다. 그 뒤에는 사람이 다시 볼 수 있다.
     fn has_pending_work(&self) -> bool {
-        self.reading.load(std::sync::atomic::Ordering::Acquire) || self.has_observation_deadline()
+        self.reading.load(std::sync::atomic::Ordering::Acquire)
+            || self.cycles.busy()
+            || self.has_observation_deadline()
     }
 }
 

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow};
 
 use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
+use crate::adapter::outbound::app_server::codex_thread::CodexThreadBackend;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
 use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
@@ -16,9 +17,8 @@ use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPor
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
-use crate::application::service::akra_work::host::{AkraWorkHost, ReviewConnection};
+use crate::application::service::akra_work::host::{AkraWorkHost, CycleConnection};
 use crate::application::service::akra_work::look::{LookService, PullReader};
-use crate::application::service::akra_work::review::ReviewPolicy;
 use crate::configuration::{
     ResolvedAkraConfig, SettingKey, SettingOrigin, current_process_config_for_workspace,
 };
@@ -32,13 +32,19 @@ struct PullConnections {
     reader: PullReader,
     /// Codex 에게 넘긴 시도의 PR 은 저장소 kernel 이 연다.
     kernel: Arc<dyn AkraWorkKernelPort>,
-    /// Not installed in production until C3 establishes the response contract.
-    review: Option<(Arc<dyn AkraWorkBotPort>, ReviewPolicy)>,
+    /// 검토하는 봇이다. 순환을 켰을 때만 있다: 없으면 스스로 던지거나 검토하거나 합치지 않는다.
+    cycle: Option<Arc<dyn AkraWorkBotPort>>,
 }
 
 /// 일의 장부와 엔진 설정의 폴더이다. 홈은 0700 이 아닐 수 있고, 둘은 비공개가 아닌 폴더를 고치지 않고 거절한다.
 pub(crate) fn work_directory(home: &Path) -> PathBuf {
     home.join("akra-work")
+}
+
+/// 순환을 켜는 곳은 이 파일 하나이다 (기본 꺼짐). 스스로 던지고, Codex 로 검토하고, 개발 브랜치에 합치므로 dot 이나 Codex 를 켠
+/// 것만으로는 돌지 않는다. dots 의 `cloud-enabled` 처럼 Gateway 가 켜질 때 한 번 본다.
+fn cycle_enabled(home: &Path) -> bool {
+    work_directory(home).join("cycle-enabled").exists()
 }
 
 /// 장부를 열지 못하면 Gateway 는 던지기 없이 시작한다. 대화와 dot 방은 계속 되어야 한다.
@@ -55,7 +61,8 @@ pub(crate) fn build_host(
             // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
             Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
             PullConnections {
-                review: None,
+                cycle: cycle_enabled(&home)
+                    .then(|| Arc::new(CodexThreadBackend::default()) as Arc<dyn AkraWorkBotPort>),
                 kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
                 reader: Box::new(|work| {
                     let repo = work
@@ -118,17 +125,17 @@ fn open_host(
         Box::new(move || account()),
         Box::new(move || look_clock()),
     )
-    .with_codex(settings.clone(), pulls.kernel);
+    .with_codex(settings.clone(), pulls.kernel.clone());
     Ok(AkraWorkHost::new(
         store,
         throws,
         look,
         repository,
         Box::new(move || now()),
-        pulls.review.map(|(bot, policy)| ReviewConnection {
+        pulls.cycle.map(|bot| CycleConnection {
             bot,
             settings,
-            policy,
+            kernel: pulls.kernel,
         }),
     ))
 }

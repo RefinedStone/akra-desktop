@@ -74,14 +74,8 @@ pub enum ReviewOutcome {
 struct ReviewExecution<'a> {
     cancel: &'a AtomicBool,
     now: &'a dyn Fn() -> i64,
-    /// The host requires fresh CI and repository authorization before spending a model turn.
-    authority: Option<&'a dyn Fn() -> bool>,
-}
-
-impl ReviewExecution<'_> {
-    fn authorized(&self) -> bool {
-        self.authority.is_none_or(|check| check())
-    }
+    /// The host's repository and account check.
+    authority: &'a dyn Fn() -> bool,
 }
 
 struct Current {
@@ -164,26 +158,8 @@ impl ReviewService<'_> {
             && self.settings.load().allows(Engine::Codex, None)
     }
 
-    pub fn run(
-        &self,
-        request: ReviewRequest<'_>,
-        cancel: &AtomicBool,
-        timeout: Duration,
-        now: impl Fn() -> i64,
-    ) -> Result<ReviewOutcome> {
-        self.run_inner(
-            request,
-            timeout,
-            ReviewExecution {
-                cancel,
-                now: &now,
-                authority: None,
-            },
-        )
-    }
-
     /// The resident host rechecks its workspace/repository authority before each external action.
-    pub(super) fn run_guarded(
+    pub fn run_guarded(
         &self,
         request: ReviewRequest<'_>,
         cancel: &AtomicBool,
@@ -197,7 +173,7 @@ impl ReviewService<'_> {
             ReviewExecution {
                 cancel,
                 now: &now,
-                authority: Some(&authority),
+                authority: &authority,
             },
         )
     }
@@ -210,7 +186,7 @@ impl ReviewService<'_> {
     ) -> Result<ReviewOutcome> {
         let now = execution.now;
         let cancel = execution.cancel;
-        let authority = || execution.authorized();
+        let authority = execution.authority;
         let mut current = self.current(&request)?;
         if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
@@ -224,21 +200,19 @@ impl ReviewService<'_> {
         }
         let pull = pull_facts(&read).pull;
         ensure!(request.target.number == pull.number, "akra_pull_changed");
-        if execution.authority.is_some() {
-            // Done was a durable observation, not perpetual proof. Revalidate all
-            // material facts before reserving a new model read (never use this
-            // simulated pass as merge authorization).
-            let ready = current.decision(
-                &read,
-                kind,
-                Some(PullReview {
-                    pull: pull.clone(),
-                    passed: Some(true),
-                }),
-            );
-            if !matches!(ready, Decision::Allowed(_)) {
-                return Ok(ReviewOutcome::Blocked(ready));
-            }
+        // Done was a durable observation, not perpetual proof. Revalidate all
+        // material facts before reserving a new model read (never use this
+        // simulated pass as merge authorization).
+        let ready = current.decision(
+            &read,
+            kind,
+            Some(PullReview {
+                pull: pull.clone(),
+                passed: Some(true),
+            }),
+        );
+        if !matches!(ready, Decision::Allowed(_)) {
+            return Ok(ReviewOutcome::Blocked(ready));
         }
         let files = read.changed_files.as_ref().map_err(Clone::clone)?;
         if !is_complete(files) {
@@ -477,7 +451,7 @@ impl ReviewService<'_> {
     ) -> Result<ReviewOutcome> {
         let now = execution.now;
         let cancel = execution.cancel;
-        let authority = || execution.authorized();
+        let authority = execution.authority;
         let Some(mut review) = current
             .attempts
             .iter()

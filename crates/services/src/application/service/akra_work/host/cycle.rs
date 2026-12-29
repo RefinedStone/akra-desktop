@@ -1,0 +1,303 @@
+//! 순환 (`CycleService`) 을 부르는 곳이다 (plan 65 C4, #4449). 부르는 때는 본 것을 적은 뒤, 사람이 말한 뒤, 켜졌을 때, 순환이
+//! 정한 시각, 예산이 끝나는 시각뿐이다: 장부를 돌아가며 읽지 않는다. 일마다 하나씩 돌므로 오래 걸리는 검토가 다른 일과 보기를
+//! 막지 않는다.
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use tokio::sync::watch;
+
+use super::AkraWorkHost;
+use super::observe::wait_for;
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
+use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
+use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
+use crate::application::service::akra_work::SpecialistService;
+use crate::application::service::akra_work::cycle::{
+    CycleService, Step, close_rest, needs_step, tell_failure,
+};
+use crate::application::service::akra_work::hand_over::HandOverService;
+use crate::application::service::akra_work::look::{LookWake, next_deadline};
+use crate::application::service::akra_work::review::{ReviewPolicy, ReviewService};
+use crate::domain::akra_work::attempt::{Attempt, AttemptState};
+use crate::domain::akra_work::{Work, WorkStage};
+
+/// 이만큼 쉬지 않고 이어지면 잘못된 되풀이로 본다. 한 번에 이어지는 일은 조각 하나에 열 번이 안 된다.
+const MAX_MOVES: usize = 50;
+const MIN_WAIT_MS: i64 = 1_000;
+const MINUTE_MS: i64 = 60_000;
+/// 이만큼 거듭 읽지 못하면 사람에게 알린다.
+const TOLD_FAILURES: usize = 3;
+
+/// 순환을 켰을 때만 있다. 장부, dot, GitHub 은 호스트의 것을 쓴다.
+pub struct CycleConnection {
+    pub bot: Arc<dyn AkraWorkBotPort>,
+    /// 던지기와 같은 것이다.
+    pub settings: Arc<dyn EngineSettingsPort>,
+    pub kernel: Arc<dyn AkraWorkKernelPort>,
+}
+
+/// 일의 id 마다 도는 것 하나이다.
+#[derive(Default)]
+pub(super) struct Cycles {
+    running: Mutex<BTreeMap<String, Cycle>>,
+    /// 켜진 뒤에 아직 장부에서 일을 찾지 못했다.
+    finding: AtomicBool,
+}
+
+struct Cycle {
+    /// 호스트가 없어지면 이것도 없어지고, 도는 것이 끝난다.
+    wake: watch::Sender<()>,
+    /// 돌고 있거나 다시 부를 시각이 있다. 예산이 끝나는 시각은 아니다: 그때 하는 것은 장부에 적는 것뿐이고, 꺼져 있었으면 켜질
+    /// 때 적는다. 하루까지 Gateway 의 유휴 종료와 교체를 막지 않는다.
+    busy: bool,
+}
+
+impl Cycles {
+    pub(super) fn busy(&self) -> bool {
+        let cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        self.finding.load(Ordering::Acquire) || cycles.values().any(|cycle| cycle.busy)
+    }
+
+    /// 처음이면 부르는 신호를 받을 쪽을 준다. 도는 중이면 끝난 뒤에 한 번 더 본다.
+    fn wake(&self, work_id: &str) -> Option<watch::Receiver<()>> {
+        let mut cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cycle) = cycles.get_mut(work_id) {
+            cycle.busy = true;
+            cycle.wake.send_replace(());
+            return None;
+        }
+        let (wake, woken) = watch::channel(());
+        cycles.insert(work_id.into(), Cycle { wake, busy: true });
+        Some(woken)
+    }
+
+    /// 그 사이에 부른 것이 있으면 아직 쉬는 것이 아니다.
+    fn rest(&self, work_id: &str, woken: &watch::Receiver<()>, again: bool) {
+        let mut cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cycle) = cycles.get_mut(work_id) {
+            cycle.busy = again || woken.has_changed().unwrap_or(false);
+        }
+    }
+}
+
+impl AkraWorkHost {
+    /// 켜졌을 때 한 번 모든 일을 찾는다. 장부를 읽지 못하면 다시 읽는다: 아직 시도가 없는 일은 보는 쪽도 깨우지 않는다.
+    pub(super) fn find_cycles(self: &Arc<Self>) {
+        if self.cycle.is_none() {
+            return;
+        }
+        self.cycles.finding.store(true, Ordering::Release);
+        tokio::spawn(find(Arc::downgrade(self)));
+    }
+
+    /// 끝나지 않은 모든 일의 다음을 보게 한다. 장부를 읽었는지 답한다.
+    pub(super) fn start_cycles(self: &Arc<Self>) -> bool {
+        if self.cycle.is_none() {
+            return true;
+        }
+        let read = || Ok::<_, anyhow::Error>((self.store.works()?, self.store.attempts(None)?));
+        match read() {
+            Ok((works, attempts)) => {
+                for work in works.iter().filter(|work| needs_step(work, &attempts)) {
+                    self.start_cycle(&work.id);
+                }
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the akra works are not read");
+                false
+            }
+        }
+    }
+
+    /// 이 일의 다음을 보게 한다. 기다리지 않는다.
+    pub(super) fn start_cycle(self: &Arc<Self>, work_id: &str) {
+        if self.cycle.is_none() {
+            return;
+        }
+        if let Some(woken) = self.cycles.wake(work_id) {
+            tokio::spawn(run(Arc::downgrade(self), work_id.to_owned(), woken));
+        }
+    }
+
+    /// 다음 하나를 하고, 예산이 끝나는 시각도 준다. 네트워크와 모델을 기다린다.
+    fn step(&self, work_id: &str) -> Result<(Step, Option<i64>)> {
+        let connection = self.cycle.as_ref().context("akra_cycle_off")?;
+        let read = || self.store.work(work_id)?.context("akra_work_missing");
+        let before = read()?;
+        let attempts = self.store.attempts(Some(work_id))?;
+        if !needs_step(&before, &attempts) {
+            return Ok((Step::Idle, None));
+        }
+        if matches!(before.stage, WorkStage::Done | WorkStage::Stopped) {
+            let closed = close_rest(self.store.as_ref(), &before, &attempts)?;
+            self.changes.send_replace(());
+            return Ok((closed, None));
+        }
+        self.look_late(&before, &attempts);
+        let work = read()?;
+        let github = self.look.pull_port(&work)?;
+        // 합칠 브랜치는 일을 시작할 때 사람의 설정에서 정한 것이다. PR 이나 봇의 말에서 읽지 않는다.
+        let policy = ReviewPolicy {
+            enabled: true,
+            development_branch: work.repository.as_ref().map(|it| it.base_branch.clone()),
+            integration_branch: None,
+        };
+        let service = CycleService {
+            review: ReviewService {
+                specialist: SpecialistService {
+                    ledger: self.store.as_ref(),
+                    bot: connection.bot.as_ref(),
+                },
+                github: github.as_ref(),
+                settings: connection.settings.as_ref(),
+                policy: &policy,
+            },
+            codex: HandOverService {
+                ledger: self.store.as_ref(),
+                settings: connection.settings.as_ref(),
+                kernel: connection.kernel.as_ref(),
+                dots: &self.throws,
+            },
+            now: self.now.as_ref(),
+            unchanged: &|builder| self.unchanged(&work, builder),
+        };
+        let step = service.step(work_id, &AtomicBool::new(false));
+        // 오류 앞에 적은 것도 있을 수 있다.
+        let latest = read()?;
+        if latest.version != before.version {
+            self.changes.send_replace(());
+        }
+        let ended = matches!(latest.stage, WorkStage::Done | WorkStage::Stopped);
+        Ok((step?, (!ended).then_some(latest.budget.until)))
+    }
+
+    /// 마지막 마감이 지난 시도는 보는 쪽이 스스로 보지 않는다. 그 뒤에 온 새 커밋을 여기서 안다. 읽지 못하면 앞에서 본 것으로
+    /// 정한다.
+    fn look_late(&self, work: &Work, attempts: &[Attempt]) {
+        for attempt in attempts {
+            if !self.look.watches(work, attempt)
+                || attempt.state == AttemptState::Passed
+                || next_deadline(attempt, (self.now)()).is_some()
+            {
+                continue;
+            }
+            let looked = self
+                .look
+                .look(&work.id, &attempt.id, &work.project, LookWake::Person);
+            if let Err(error) = looked {
+                tracing::warn!(%error, attempt = %attempt.id, "the attempt is not observed");
+            }
+        }
+    }
+
+    /// `cycle::Unchanged` 의 답이다. 글이나 저장한 경로를 믿지 않고 폴더에서 저장소를 다시 읽는다.
+    fn unchanged(&self, work: &Work, builder: Option<&Attempt>) -> Result<bool> {
+        let Some(repository) = &work.repository else {
+            return Ok(false);
+        };
+        let (project, found) = (self.repository)(&repository.workspace)?;
+        // GitHub 을 읽는 동안 사람이 그만두거나 계정을 바꿀 수 있다.
+        let latest = self.store.work(&work.id)?.context("akra_work_missing")?;
+        let account = self.look.account();
+        Ok(project == work.project
+            && found == *repository
+            && latest.repository == work.repository
+            && !matches!(latest.stage, WorkStage::Done | WorkStage::Stopped)
+            && builder.is_none_or(|builder| {
+                let thrown_by = builder.throw.as_ref().map(|throw| &throw.account);
+                thrown_by.is_none_or(|thrown_by| account.as_ref() == Some(thrown_by))
+                    && latest.chunks.iter().any(|chunk| {
+                        chunk.attempt_id.as_ref() == Some(&builder.id)
+                            && chunk.revision == builder.revision
+                    })
+            }))
+    }
+}
+
+/// 거듭 실패할 때 다시 부르는 간격이다. 다 쓰면 다음 사건이나 사람의 말을 기다린다.
+fn retry_after(failures: usize) -> Option<i64> {
+    match failures {
+        0..=3 => Some(MINUTE_MS),
+        4..=12 => Some(5 * MINUTE_MS),
+        _ => None,
+    }
+}
+
+async fn find(host: Weak<AkraWorkHost>) {
+    let mut failures = 0;
+    loop {
+        let Some(owner) = host.upgrade() else { return };
+        let found = tokio::task::spawn_blocking(move || owner.start_cycles()).await;
+        failures += 1;
+        match retry_after(failures) {
+            Some(after) if !found.unwrap_or(false) => {
+                tokio::time::sleep(Duration::from_millis(after as u64)).await;
+            }
+            _ => break,
+        }
+    }
+    if let Some(owner) = host.upgrade() {
+        owner.cycles.finding.store(false, Ordering::Release);
+    }
+}
+
+async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiver<()>) {
+    let (mut moves, mut failures) = (0, 0);
+    loop {
+        let Some(owner) = host.upgrade() else { return };
+        woken.mark_unchanged();
+        let (worker, id) = (owner.clone(), work_id.clone());
+        let stepped = tokio::task::spawn_blocking(move || {
+            let stepped = worker.step(&id);
+            match &stepped {
+                Ok(_) => failures = 0,
+                Err(error) => {
+                    failures += 1;
+                    tracing::warn!(error = %format!("{error:#}"), work = %id, failures, "the akra cycle did not go on");
+                    if failures == TOLD_FAILURES && tell_failure(worker.store.as_ref(), &id).is_ok()
+                    {
+                        worker.changes.send_replace(());
+                    }
+                }
+            }
+            (stepped.ok(), failures)
+        })
+        .await;
+        let now = (owner.now)();
+        // 도중에 멈춘 것 (panic) 도 실패이다.
+        let (stepped, failed) = stepped.unwrap_or((None, failures + 1));
+        failures = failed;
+        let (again, ends) = match stepped {
+            // 물음을 적었으면 다시 부른다. 같은 물음은 다시 적지 않으므로 기다리지 않는 다른 조각으로 간다.
+            Some((Step::Moved | Step::AskPerson, _)) if moves < MAX_MOVES => {
+                moves += 1;
+                continue;
+            }
+            Some((Step::Moved | Step::AskPerson, ends)) => {
+                tracing::warn!(work = %work_id, "the akra cycle does not settle");
+                (Some(now + MINUTE_MS), ends)
+            }
+            Some((Step::Again { at }, ends)) => (Some(at), ends),
+            Some((Step::Idle, ends)) => (None, ends),
+            None => (retry_after(failures).map(|after| now + after), None),
+        };
+        moves = 0;
+        owner.cycles.rest(&work_id, &woken, again.is_some());
+        drop(owner);
+        let wait = [
+            again.map(|at| (at - now).max(MIN_WAIT_MS)),
+            ends.map(|at| at - now).filter(|left| *left > 0),
+        ];
+        let wait = wait.into_iter().flatten().min();
+        tokio::select! {
+            changed = woken.changed() => {
+                if changed.is_err() { return; }
+            }
+            () = wait_for(wait.map(|left| Duration::from_millis(left as u64))) => {}
+        }
+    }
+}
