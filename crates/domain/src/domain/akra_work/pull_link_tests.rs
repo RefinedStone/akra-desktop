@@ -221,14 +221,17 @@ fn missing_or_wrong_reply_metadata_is_not_provenance() {
             },
             R::ReplyPredatesMessage,
         ),
-        (|f, _| f.attempt.throw = None, R::ThrowUnknown),
+        (
+            |f, _| f.attempt.throw = None,
+            R::Context(PullContextRejection::ThrowUnknown),
+        ),
         (
             |f, _| f.attempt.throw.as_mut().unwrap().messages[0].sent = None,
-            R::ReplyNotToThisThrow,
+            R::Context(PullContextRejection::ThrowTimeUnknown),
         ),
         (
             |f, _| f.attempt.throw.as_mut().unwrap().messages[0].kind = MessageKind::Stop,
-            R::ReplyNotToThisThrow,
+            R::Context(PullContextRejection::ThrowTimeUnknown),
         ),
     ];
     for (mutate, expected) in cases {
@@ -350,4 +353,66 @@ fn unrelated_plan_revision_and_other_repository_pull_number_do_not_block_linking
         decide(&f, Some(&f.person())),
         PullLinkDecision::Linked(_)
     ));
+}
+
+#[test]
+fn pr_opened_while_first_dot_send_was_pending_is_not_this_throw_result() {
+    let mut f = Fixture::new();
+    f.attempt.throw.as_mut().unwrap().messages[0]
+        .sent
+        .as_mut()
+        .unwrap()
+        .at = 2_001;
+    assert_eq!(
+        decide(&f, Some(&f.person())),
+        PullLinkDecision::Rejected(PullLinkRejection::Context(
+            PullContextRejection::OpenedBeforeAttempt
+        ))
+    );
+    f.pull.opened_at = Some(2_001);
+    assert!(matches!(
+        decide(&f, Some(&f.person())),
+        PullLinkDecision::Linked(_)
+    ));
+}
+
+#[test]
+fn pending_or_ambiguous_first_send_cannot_be_replaced_by_a_later_nudge() {
+    let mut f = Fixture::new();
+    let mut nudge = f.attempt.throw.as_ref().unwrap().messages[0].clone();
+    nudge.kind = MessageKind::Nudge;
+    f.attempt.throw.as_mut().unwrap().messages[0].sent = None;
+    f.attempt.throw.as_mut().unwrap().messages.push(nudge);
+    assert_eq!(
+        decide(&f, Some(&f.person())),
+        PullLinkDecision::Rejected(PullLinkRejection::Context(
+            PullContextRejection::ThrowTimeUnknown
+        ))
+    );
+    let mut f = Fixture::new();
+    let duplicate = f.attempt.throw.as_ref().unwrap().messages[0].clone();
+    f.attempt.throw.as_mut().unwrap().messages.push(duplicate);
+    assert_eq!(
+        decide(&f, Some(&f.person())),
+        PullLinkDecision::Rejected(PullLinkRejection::Context(
+            PullContextRejection::ThrowTimeUnknown
+        ))
+    );
+}
+
+#[test]
+fn reply_to_stop_cannot_link_even_when_first_send_is_known() {
+    let mut f = Fixture::new();
+    let mut stop = f.attempt.throw.as_ref().unwrap().messages[0].clone();
+    stop.kind = MessageKind::Stop;
+    stop.sent.as_mut().unwrap().message_id = "stop-message".into();
+    f.attempt.throw.as_mut().unwrap().messages.push(stop);
+    let mut proof = f.reply();
+    if let PullProvenance::Reply { reply_to, .. } = &mut proof {
+        *reply_to = "stop-message".into();
+    }
+    assert_eq!(
+        decide(&f, Some(&proof)),
+        PullLinkDecision::Rejected(PullLinkRejection::ReplyNotToThisThrow)
+    );
 }
