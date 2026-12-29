@@ -934,6 +934,8 @@ export const conversation = {
   "conversation.chatgptMaybeSent": "글은 갔을 수 있습니다. 다시 보내기 전에 ChatGPT 에서 확인하세요.",
   "conversation.problemLogin": "Codex 로그인이 없거나 풀렸습니다. Gateway 를 실행한 컴퓨터에서 Codex 에 로그인하세요.",
   "conversation.problemLimitUntil": "사용 한도를 다 썼습니다. {time}에 초기화됩니다. 그 뒤에 이어서 하세요.",
+  "conversation.noFinalNewline": "파일 끝에 줄바꿈 없음",
+  "conversation.showWholeLine": "줄 전체 보기",
   "conversation.viewCommit": "커밋 {sha}",
   "conversation.viewIssue": "이슈",
   "conversation.viewIssueNumber": "이슈 #{number}",

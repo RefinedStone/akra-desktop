@@ -937,6 +937,8 @@ export const conversation = {
   "conversation.chatgptMaybeSent": "The message may have been sent. Check ChatGPT before you send it again.",
   "conversation.problemLogin": "Codex is not signed in, or the sign-in ended. Sign in to Codex on the computer that runs the Gateway.",
   "conversation.problemLimitUntil": "You used up the usage limit. It resets at {time}. Continue after that.",
+  "conversation.noFinalNewline": "No newline at end of file",
+  "conversation.showWholeLine": "Show full line",
   "conversation.viewCommit": "Commit {sha}",
   "conversation.viewIssue": "Issue",
   "conversation.viewIssueNumber": "Issue #{number}",
