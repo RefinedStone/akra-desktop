@@ -98,7 +98,7 @@ export interface UiState {
    * 옆 칸에 열어 둔 dot 과의 대화이다 (D-19). 보기(`view`)와 따로 있다: 스레드로 일하는 동안 옆에 남는다.
    * null 이면 옆 칸이 없다.
    */
-  dotDock: { host: string; dotId: string } | null;
+  dotDock: { host: string; dotId: string; workRoom?: string } | null;
   /**
    * 옆 칸에 열어 둔 ChatGPT 대화이다 (plan 25). dot 옆 칸과 같은 자리를 쓰므로 하나만 열린다. null 이면 없다.
    */
@@ -575,8 +575,8 @@ function setRemoteAgents(enable: boolean): void {
 /**
  * dot 과의 대화를 옆 칸에 연다 (D-19). 보던 화면은 그대로 둔다. 좁은 창에서는 오른쪽 패널을 닫아 자리를 만든다.
  */
-export function showDot(host: string, dotId: string): void {
-  set((state) => ({ dotDock: { host, dotId }, chatDock: null, overlay: null, panelMaximized: false, panel: isNarrowWindow() ? null : state.panel }));
+export function showDot(host: string, dotId: string, workRoom?: string): void {
+  set((state) => ({ dotDock: { host, dotId, workRoom }, chatDock: null, overlay: null, panelMaximized: false, panel: isNarrowWindow() ? null : state.panel }));
 }
 
 /** 열린 dot 옆 칸이라도 최대화한 이슈 패널에 가려져 있으면 보고 있는 대화가 아니다. */

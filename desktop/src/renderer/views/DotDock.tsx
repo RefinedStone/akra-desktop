@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import { t } from "../../shared/i18n";
 import { useResizableWidth } from "../design/useResizableWidth";
-import { remoteHostStore } from "../session/desktopStore";
+import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { closeDot, dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
@@ -12,9 +12,9 @@ import { DotChat } from "./DotChat";
 const MIN_DOCK_WIDTH = 320;
 const MAX_DOCK_WIDTH = 640;
 
-export function DotDock({ host, dotId, request, watchRoom, visible }: { host: string; dotId: string; request: GatewayRequest; watchRoom(roomId: string): void; visible: boolean }) {
-  const useStore = remoteHostStore(host);
-  const dot = useStore((state) => state.dots.find((candidate) => candidate.id === dotId) ?? null);
+export function DotDock({ workRoom, host, dotId, request, watchRoom, visible }: { workRoom?: string; host: string; dotId: string; request: GatewayRequest; watchRoom(roomId: string): void; visible: boolean }) {
+  const useStore = workRoom ? useDesktopStore : remoteHostStore(host);
+  const dot = useStore((state) => state.dots.find((candidate) => candidate.id === dotId && (!workRoom || candidate.messagingRoomId === workRoom)) ?? null);
   const room = dot?.messagingRoomId ?? null;
   const live = useStore((state) => (room ? state.dotLive[room] : undefined));
   const replies = useStore((state) => (room ? (state.dotRefreshes[room] ?? 0) : 0));
@@ -36,7 +36,7 @@ export function DotDock({ host, dotId, request, watchRoom, visible }: { host: st
         watchRoom={watchRoom}
         visible={visible}
         onSeen={() => room && useStore.getState().markDotRoomRead(room)}
-        onPopOut={() => {
+        onPopOut={workRoom ? undefined : () => {
           // 쓰던 글도 창으로 옮긴다. 창은 다른 renderer 이므로 이 창의 초안을 보지 못한다. 새 창이 글을 받았을 때만
           // 여기의 사본을 지운다: 창에서 보낸 글이 나중에 옆 칸에 초안으로 다시 나타나지 않는다. 다른 본 창이 이미
           // 그 dot 의 창을 열어 뒀으면 그 창은 글을 받지 않는다. 그때는 글을 여기에 남긴다.

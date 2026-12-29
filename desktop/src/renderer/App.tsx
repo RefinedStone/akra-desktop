@@ -732,6 +732,7 @@ export function App() {
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);
+    created.onAkraRoom = (dotId, roomId) => showDot("local", dotId, roomId);
     created.agentUi = { enabled: () => useSettings.getState().agentUi };
     created.history = () => experimentalConnection(window.akra.remote, CLIENT_VERSION);
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
@@ -852,7 +853,7 @@ export function App() {
   }, [view, remoteVisible]);
   // dot 과의 대화는 보기와 따로 옆 칸에 있다. 원격 구역을 끄거나 그 호스트가 목록에서 빠지면 옆 칸을 닫는다.
   const dotDock = useUiStore((state) => state.dotDock);
-  const dotDockVisible = dotDock !== null && dotDock.host === accountHost;
+  const dotDockVisible = dotDock !== null && (dotDock.workRoom !== undefined || dotDock.host === accountHost);
   useEffect(() => {
     if (dotDock !== null && !dotDockVisible) closeDot();
   }, [dotDock, dotDockVisible]);
@@ -904,14 +905,15 @@ export function App() {
     });
   }, [accountHost]);
   const dotDockHost = dotDock?.host ?? null;
+  const workRoom = dotDock?.workRoom;
   const dotGatewayRequest = useMemo<GatewayRequest>(
     () => (method, params) => {
-      const current = dotDockHost ? remoteSessions.current.get(dotDockHost) : undefined;
+      const current = workRoom ? session.current : dotDockHost ? remoteSessions.current.get(dotDockHost) : undefined;
       return current ? current.requestGatewayService(method, params) : Promise.reject(new Error(t("app.remoteDisconnected")));
     },
-    [dotDockHost],
+    [dotDockHost, workRoom],
   );
-  const watchDotRoom = useCallback((roomId: string) => { if (dotDockHost) void remoteSessions.current.get(dotDockHost)?.watchOpenedDotRoom(roomId); }, [dotDockHost]);
+  const watchDotRoom = useCallback((roomId: string) => { if (dotDockHost) void (workRoom ? session.current : remoteSessions.current.get(dotDockHost))?.watchOpenedDotRoom(roomId); }, [dotDockHost, workRoom]);
   // ChatGPT 대화 옆 칸이다 (plan 25). dot 옆 칸과 같은 자리를 쓴다. 원격 구역을 끄거나 그 호스트가 빠지면 닫는다.
   const chatDock = useUiStore((state) => state.chatDock);
   const chatDockVisible = chatDock !== null && chatDock.host === accountHost;
@@ -1990,7 +1992,7 @@ export function App() {
             </RightPanel>
           )}
           </Slot>
-          {dotDock !== null && dotDockVisible && <DotDock host={dotDock.host} dotId={dotDock.dotId} request={dotGatewayRequest} watchRoom={watchDotRoom} visible={!panelMaximized} />}
+          {dotDock !== null && dotDockVisible && <DotDock workRoom={workRoom} host={dotDock.host} dotId={dotDock.dotId} request={dotGatewayRequest} watchRoom={watchDotRoom} visible={!panelMaximized} />}
           {chatDock !== null && chatDockVisible && <ChatDock key={JSON.stringify([chatDock.host, chatDock.chatId])} host={chatDock.host} chatId={chatDock.chatId} readChat={readChat} />}
         </div>
       </div>

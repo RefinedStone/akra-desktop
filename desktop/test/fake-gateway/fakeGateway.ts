@@ -220,6 +220,7 @@ export async function startFakeGateway(
   recordingPaths: string | string[],
   options: {
     kernel?: FakeKernel;
+    work?(method: string, params: Record<string, unknown>): FakeKernelReply;
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
     providerServices?(method: string, params: Record<string, unknown>): FakeKernelReply | Promise<FakeKernelReply>;
@@ -375,6 +376,14 @@ export async function startFakeGateway(
       options.onRequest?.(message.method, message.params ?? {}, host);
       if (message.method === "initialize" && (message.params as { capabilities?: { experimentalApi?: boolean } })?.capabilities?.experimentalApi) experimentalSockets.add(socket);
       const hasId = message.id !== undefined && message.id !== null;
+      if (hasId && !remote && options.work && message.method.startsWith("akra/work/")) {
+        const reply = options.work(message.method, message.params ?? {});
+        void Promise.resolve(reply.replyAfter).then(() => {
+          if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id,
+            ...(reply.error ? { error: reply.error } : { result: reply.result }) }));
+        });
+        return;
+      }
       if (hasId && (message.method.startsWith("akra/providerCredentials/") || message.method.startsWith("akra/providers/"))) {
         if (remote || !options.providerServices) {
           socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "provider fixture unsupported" } }));
@@ -397,7 +406,7 @@ export async function startFakeGateway(
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { resources: [] } }));
         return;
       }
-      if (remote && hasId && options.dots && message.method === "akra/dots/list") {
+      if ((remote || options.work) && hasId && options.dots && message.method === "akra/dots/list") {
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { dots: options.dots } }));
         return;
       }
@@ -406,7 +415,7 @@ export async function startFakeGateway(
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...chatReply }));
         return;
       }
-      if (remote && hasId && options.dotMessages && message.method === "akra/dots/messages") {
+      if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/messages") {
         const failure = options.dotMessagesError?.();
         if (failure !== undefined) {
           socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: failure } }));
@@ -417,7 +426,7 @@ export async function startFakeGateway(
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { messages: options.dotMessages.slice(-30), dotReadAt: mine.at(-1)?.createdAt ?? null } }));
         return;
       }
-      if (remote && hasId && options.dotMessages && message.method === "akra/dots/watch") {
+      if ((remote || options.work) && hasId && options.dotMessages && message.method === "akra/dots/watch") {
         const roomId = String((message as { params?: { roomId?: unknown } }).params?.roomId ?? "");
         const rooms = watchedRooms.get(socket) ?? new Set<string>();
         // 진짜 Gateway 의 한도이다 (dots.rs 의 MAX_WATCHED_ROOMS).
