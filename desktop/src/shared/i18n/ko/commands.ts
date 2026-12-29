@@ -1,5 +1,5 @@
 export const commands = {
-  "commands.newThreadWords": "새 대화 new chat",
+  "commands.newThreadWords": "새 스레드 새 채팅 thread new chat",
   "commands.sidebar": "사이드바 열기 / 닫기",
   "commands.rightPanel": "오른쪽 패널 열기 / 닫기",
   "commands.terminal": "터미널 열기 / 닫기",

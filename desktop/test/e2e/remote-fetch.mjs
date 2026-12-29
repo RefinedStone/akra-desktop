@@ -124,7 +124,7 @@ try {
   console.log("PASS an isolated space starts from the commit that was just fetched");
 
   // 기존 폴더에서 시작하면 그 폴더의 브랜치에 받기까지 한다.
-  await page.getByRole("button", { name: "새 스레드로 돌아가기" }).click();
+  await page.getByRole("button", { name: "새 대화로 돌아가기" }).click();
   await page.getByLabel("작업 위치").selectOption("existing");
   const receive = line.getByRole("button", { name: "최신 커밋 받기" });
   await state.getByText("main · 원격에 새 커밋 1개", { exact: true }).waitFor();

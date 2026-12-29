@@ -70,7 +70,7 @@ try {
   const composerBottom = () => page.locator(".composer-area").evaluate((area) => Math.round(area.getBoundingClientRect().bottom));
   const settled = await composerBottom();
   await page.getByTestId("thread-entry").filter({ hasText: other.name }).click();
-  await page.getByText("불러오는 중…", { exact: true }).waitFor();
+  await page.getByText("읽는 중…", { exact: true }).waitFor();
   assert.equal(await composerBottom(), settled, "the composer stays at the bottom while a thread loads");
   late.resolve();
   await page.getByText("돌아온 답", { exact: true }).waitFor();

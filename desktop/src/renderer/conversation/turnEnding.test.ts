@@ -37,7 +37,7 @@ describe("turn ending", () => {
     for (const same of ["stream disconnected", "unexpected {token", '{"code":1}', "{}"]) expect(serverMessage(same)).toBe(same);
     expect(turnProblem("other", null, model)).toContain("다른 모델을 고르세요");
     expect(turnProblem("other", null, "The 'gpt-x' model requires a newer version of Codex.")).toContain("업데이트");
-    expect(turnProblem("other", null, "The encrypted content for item rs_1 could not be verified.")).toContain("새 스레드");
+    expect(turnProblem("other", null, "The encrypted content for item rs_1 could not be verified.")).toContain("새 대화");
     expect(turnProblem("other", null, "something else")).toBeNull();
     // 보이는 글로만 뜻을 안다.
     expect(turnProblem("other", null, JSON.stringify({ hint: "model is not supported when using Codex", message: "Bad Request" }))).toBeNull();

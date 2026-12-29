@@ -254,7 +254,7 @@ try {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Existing verification draft");
   await page.getByRole("button",{name:"검증 맡기기"}).click();
-  await page.getByText("검증 기준을 스레드 초안에 추가했습니다.",{exact:true}).waitFor();
+  await page.getByText("검증 기준을 대화 초안에 추가했습니다.",{exact:true}).waitFor();
   assert.match(await composer.inputValue(),/^Existing verification draft\n\n> 작업 created-task-1 /);
   assert.match(await composer.inputValue(),/The user can see the saved task\./);
   assert.doesNotMatch(await composer.inputValue(),/README contains the release marker/);

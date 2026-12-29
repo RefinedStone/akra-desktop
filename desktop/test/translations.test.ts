@@ -102,6 +102,13 @@ describe("translations", () => {
     expect(keys.filter((key) => shape(en[key]).some((each) => each !== shape(ko[key])[0]))).toEqual([]);
   });
 
+  it("calls a conversation by one word on the screen", () => {
+    // 옛 낱말을 찾는 말, GitHub 의 리뷰 스레드, 프로토콜의 method 이름이다.
+    const kept = ["commands.newThreadWords", "main.commentsPartly", "main.threadsPartly", "session.forkUnsupported"];
+    const named = (Object.keys(ko) as (keyof typeof ko)[]).filter((key) => /스레드|(?<!\{)\bthreads?\b/i.test(JSON.stringify([ko[key], en[key]])));
+    expect(named.sort()).toEqual(kept);
+  });
+
   it("keeps the tables out of the preloads, because every web page of the browser panel loads one", () => {
     const loaded = new Set<string>();
     const follow = (path: string): void => {

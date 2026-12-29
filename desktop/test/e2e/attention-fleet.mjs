@@ -192,7 +192,7 @@ try {
   await failure.getByText("Exact last answer",{exact:true}).waitFor();
   assert.equal(await failure.getByText("First answer",{exact:true}).count(),0);
   await handOff();
-  await page.getByText("스레드 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
+  await page.getByText("대화 초안에 실패 기록을 추가했습니다.",{exact:true}).waitFor();
   await failureRow.getByRole("button",{name:"대화 열기"}).click();
   const composer = page.getByTestId("composer-input");
   await composer.waitFor();

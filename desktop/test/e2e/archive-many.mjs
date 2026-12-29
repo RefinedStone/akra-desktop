@@ -92,7 +92,7 @@ try {
   assert.deepEqual(await chosen(), ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
   // 고른 줄의 메뉴는 고른 것 모두에게 하는 일만 보인다. 고르지 않은 줄의 메뉴를 열면 고른 것을 놓는다.
   await row(4).click({ button: "right" });
-  assert.equal(await page.getByTestId("thread-menu").innerText(), "고른 스레드 7개 보관");
+  assert.equal(await page.getByTestId("thread-menu").innerText(), "고른 대화 7개 보관");
   await page.keyboard.press("Escape");
   await page.getByTestId("thread-menu").waitFor({ state: "detached" });
   assert.equal((await chosen()).length, 8, "closing the menu keeps the chosen threads");

@@ -1326,7 +1326,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
-  "새 스레드" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
+  "새 대화" chooses the folder of the open thread, or the repository of its isolated space. After a restart the
   new-thread screen chooses the last chosen folder, so an unsent prompt comes back with its folder. A deleted folder is not chosen, and a written prompt keeps
   its folder (`desktop/src/renderer/session/newThread.ts`). For an existing folder the screen names the branch, a merged PR of that branch, the number of
   changed and new files, and the commits that `origin` had at the last fetch and the branch does not (`desktop/src/renderer/views/folderState.ts`).
@@ -1922,7 +1922,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   The Codex app makes a folder `Codex/<date>/<name>` for each chat without a project. The sidebar shows these chats as one
   folder "프로젝트 없음", and the new-thread screen does not offer their folders.
   When two folders in the list have the same name, the lists add the nearest folder above that tells them apart: `app` with "work" beside
-  it in the sidebar, and `app (work)` in the rows, the top bar, the palette, "이어서 하기", "보관한 스레드", and the fleet view.
+  it in the sidebar, and `app (work)` in the rows, the top bar, the palette, "이어서 하기", "보관한 대화", and the fleet view.
   Archiving many threads: Ctrl (⌘) + click adds a thread to the choice or removes it, Shift + click takes the visible rows between, and
   "여러 개 고르기" in the menu of a thread starts a choice. A line below the list shows how many are chosen and archives them; threads
   with a running turn stay. Archiving the open thread goes to the new-thread screen. Another window that shows it closes its
@@ -1930,7 +1930,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   (`desktop/src/renderer/sidebar/threadChoice.ts`).
   Codex refuses to archive or restore a thread that another Codex app holds, also when no turn runs. Desktop then keeps the thread
   and tells the user to do it in that app or to close that app.
-  Archived threads: the sidebar ends with the closed section "보관한 스레드". Desktop reads it only when the user opens it
+  Archived threads: the sidebar ends with the closed section "보관한 대화". Desktop reads it only when the user opens it
   (`thread/list` with `archived: true`, 30 threads for each page, "더 보기" for the next page). "되돌리기" sends the
   official `thread/unarchive`, puts the thread back in the list and opens it.
   Sent messages: a user message draws its images (a click shows one at the size of the window) and names its files with their lines, notes and

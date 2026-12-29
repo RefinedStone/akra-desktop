@@ -93,7 +93,7 @@ try {
   await fleet.getByText("아직 맡긴 일이 없습니다").waitFor();
   assert.equal(await fleet.getByText(/커널|저장소/).count(), 0);
   await shot("fleet");
-  await fleet.getByRole("button", { name: "새 스레드" }).click();
+  await fleet.getByRole("button", { name: "새 대화" }).click();
   await page.getByTestId("start-checks").waitFor();
   console.log("PASS the empty board says what it is for");
 

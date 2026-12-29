@@ -16,7 +16,7 @@ export const agentUi = {
   "agentUi.openAnyway": "그래도 열기",
   "agentUi.pointed": "AI 가 가리킴 · {place} 열기",
   "agentUi.closePointer": "가리킴 닫기",
-  "agentUi.noLocalThread": "열린 로컬 스레드 없음",
+  "agentUi.noLocalThread": "열린 로컬 대화 없음",
   "agentUi.lightTheme": "밝은 테마",
   "agentUi.darkTheme": "어두운 테마",
 } as const;

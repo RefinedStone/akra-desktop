@@ -192,7 +192,7 @@ try {
     });
   });
   await caveman.getByTestId("skill-check").click();
-  await caveman.getByTestId("skill-check").filter({ hasText: "확인하는 중…" }).waitFor({ timeout: 10_000 });
+  await caveman.getByTestId("skill-check").filter({ hasText: "확인 중…" }).waitFor({ timeout: 10_000 });
   await codexRow.getByTestId("skill-link").click();
   await codexRow.getByTestId("skill-link-repository").fill("not a repository");
   await codexRow.getByTestId("skill-link-submit").click();

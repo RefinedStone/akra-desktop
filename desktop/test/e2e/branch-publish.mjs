@@ -521,7 +521,7 @@ try {
     window.dispatchEvent(new StorageEvent("storage",{key}));
   });
   await merged.waitFor();
-  await merged.getByText("스레드를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
+  await merged.getByText("대화를 보관합니다. 파일과 작업 공간은 보존합니다.",{exact:true}).waitFor();
   if (process.env.SHOT) {
     await page.evaluate(async () => { for (let i = 0; i < 4; i += 1) await new Promise(requestAnimationFrame); });
     await writeFile(process.env.SHOT, Buffer.from(await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")), "base64"));
@@ -545,7 +545,7 @@ try {
   await delivery.waitFor({ state: "detached" });
   await finish.click();
   await page.getByTestId("home").waitFor();
-  await page.getByText(/^스레드를 보관했습니다\. 폴더를 최신 main 브랜치로 되돌렸습니다\. 남은 .+ 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다\.$/).waitFor();
+  await page.getByText(/^대화를 보관했습니다\. 폴더를 최신 main 브랜치로 되돌렸습니다\. 남은 .+ 브랜치는 그래프의 "브랜치 정리"에서 지울 수 있습니다\.$/).waitFor();
   // 대화의 폴더는 이 PC 에 없다. 새 스레드는 저장소의 맨 위 폴더에서 시작한다.
   await page.locator(".home-pickers .picker-path").getByText(resolve(desktopDir), { exact: true }).waitFor();
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/archive").length,2);

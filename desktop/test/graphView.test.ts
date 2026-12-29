@@ -20,7 +20,7 @@ it("names what an applied filter leaves out, and nothing for the whole history",
   expect(filterSummary({ ...ALL_HISTORY, hide: true })).toBeNull();
   expect(filterSummary({ branch: { kind: "branch", name: "refs/remotes/origin/fix/a" }, author: "one", path: "src", message: "fix", hide: true }))
     .toBe("브랜치 origin/fix/a · 경로 src · 작성자 one · 메시지 fix · 맞는 커밋만");
-  expect(filterSummary({ ...ALL_HISTORY, branch: { kind: "thread" } })).toBe("이 스레드의 브랜치");
+  expect(filterSummary({ ...ALL_HISTORY, branch: { kind: "thread" } })).toBe("이 대화의 브랜치");
 });
 
 it("keeps the graph usable when the browser denies access to storage itself", () => {
