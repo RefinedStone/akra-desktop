@@ -65,22 +65,27 @@ function useMissingFolders(cwds: readonly string[]): ReadonlySet<string> {
   // 스레드가 끝날 때마다 바뀌는 순서로는 다시 읽지 않는다.
   const key = JSON.stringify([...cwds].sort());
   useEffect(() => {
-    let run = 0;
+    let current = true, running = false, again = false;
+    // 하나씩 묻고, 도는 동안에는 새로 시작하지 않는다. 끊긴 네트워크의 폴더를 겹쳐 물어 main 의 파일 읽기를 막지 않는다.
     const check = async () => {
-      const mine = ++run;
-      const found = new Set<string>();
-      // 하나씩 묻는다. 끊긴 네트워크의 폴더 여럿이 main 의 파일 읽기를 함께 막지 않는다.
-      for (const cwd of JSON.parse(key) as string[]) {
-        if (!(await window.akra.folderExists(cwd))) found.add(cwd);
-        if (mine !== run) return;
-      }
-      setMissing(found);
+      again = running;
+      if (running) return;
+      running = true;
+      do {
+        again = false;
+        for (const cwd of JSON.parse(key) as string[]) {
+          const exists = await window.akra.folderExists(cwd);
+          if (!current) return;
+          setMissing((known) => known.has(cwd) !== exists ? known : new Set(exists ? [...known].filter((item) => item !== cwd) : [...known, cwd]));
+        }
+      } while (again);
+      running = false;
     };
     const start = () => void check();
     start();
     // 다른 앱에서 폴더를 지우거나 되돌리고 왔을 수 있다.
     window.addEventListener("focus", start);
-    return () => { run += 1; window.removeEventListener("focus", start); };
+    return () => { current = false; window.removeEventListener("focus", start); };
   }, [key]);
   return missing;
 }

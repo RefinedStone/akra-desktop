@@ -55,6 +55,10 @@ try {
   await page.getByTestId("confirm").getByRole("button", { name: "켜기" }).click();
   await noCodex.waitFor();
   assert.equal(await nothing.count(), 0);
+  await picker.locator(":scope > button").click();
+  await picker.getByRole("option").filter({ hasText: kept }).waitFor();
+  await picker.getByRole("option").filter({ hasText: gone }).waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
   assert.deepEqual(await folders(), [kept], "a folder with two conversations is in the list once, and a deleted folder is not");
   console.log("PASS the list and the folders know that only Claude has conversations");
 

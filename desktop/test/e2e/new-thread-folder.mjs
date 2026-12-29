@@ -290,6 +290,33 @@ try {
   await input.fill("");
   console.log("PASS a late folder check does not move a new prompt");
 
+  // 답이 오지 않는 폴더가 있어도 먼저 안 폴더는 바로 빠진다. 창으로 여러 번 돌아와도 같은 폴더를 겹쳐 묻지 않는다.
+  await app.evaluate(({ ipcMain }, [deleted, silent]) => {
+    globalThis.waiting = [];
+    ipcMain.removeHandler("akra:folder-exists");
+    let told = false; // 앞의 답을 기다리던 검사가 이 답을 섞어 읽지 않게 한다.
+    ipcMain.handle("akra:folder-exists", (_event, path) => {
+      told ||= path === deleted;
+      return told && path === silent ? new Promise((resolve) => globalThis.waiting.push(resolve)) : path !== deleted;
+    });
+  }, [app2, gone]);
+  for (let times = 0; times < 4; times += 1) {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(400);
+  }
+  await chip.click();
+  await row.getByRole("option").filter({ hasText: gone }).waitFor();
+  await row.getByRole("option").filter({ hasText: app2 }).waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => globalThis.waiting.length), 1);
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler("akra:folder-exists");
+    ipcMain.handle("akra:folder-exists", () => true);
+    globalThis.waiting[0](true);
+  });
+  await row.getByRole("option").filter({ hasText: app2 }).waitFor();
+  await page.keyboard.press("Escape");
+  console.log("PASS a folder that does not answer holds back no other folder");
+
   // 격리 공간을 고른 채 Git 이 아닌 폴더로 가면 그 폴더에서 시작한다. Git 폴더로 돌아오면 고른 대로이다.
   const place = page.getByLabel("작업 위치"), base = page.getByLabel("기준 브랜치");
   const choose = async (folder) => { await chip.click(); await row.getByRole("option").filter({ hasText: folder }).click(); await picked(folder); };
