@@ -38,6 +38,7 @@ use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
+use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
@@ -103,6 +104,8 @@ pub(super) struct GatewayServices {
     pub(super) issue_drafts: Option<Arc<dyn IssueDraftPort>>,
     /// dots 가 켜졌을 때만 있다 (D-19). 없으면 `akra/dots/*` 는 모르는 method 이다.
     pub(super) dots: Option<Arc<dyn DotsPort>>,
+    /// dot 에게 던지기이다 (plan 65). dots 와 같은 조건으로 켜진다. 없으면 `akra/dots/throw*` 는 모르는 method 이다.
+    pub(super) akra_work: Option<Arc<dyn AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25). 없으면 `akra/chats/*` 는 모르는 method 이다.
     pub(super) chats: Option<Arc<dyn ChatsPort>>,
 }
@@ -627,6 +630,7 @@ where
                             // 초안과 결정 답의 note에는 가리기 전의 로컬 글이 있다. 녹화에 남기지 않는다.
                             if !crate::kernel_protocol::is_extension_request(&method)
                                 && !is_issue_draft_method(&method)
+                                && !super::akra_work::is_method(&method)
                                 && !is_sensitive_issue_command(&method, text.as_str())
                                 && !sensitive_confirmation
                                 && !sensitive_provider
@@ -722,6 +726,19 @@ where
                                 }
                             } else if !is_local && method.starts_with(CONTEXT_METHOD_PREFIX) {
                                 Some(remote_context_response(id, &method))
+                            } else if let Some(work) = services
+                                .akra_work
+                                .as_ref()
+                                .filter(|_| super::akra_work::is_method(&method))
+                            {
+                                super::akra_work::spawn_request(
+                                    work.clone(),
+                                    id,
+                                    method,
+                                    text.as_str(),
+                                    outbox.clone(),
+                                );
+                                None
                             } else if let Some(response) = dots_for_method.and_then(|dots| {
                                 dot_watches.handle(
                                     dots.as_ref(),
@@ -1077,6 +1094,15 @@ where
                 } else {
                     Some(control_error(id, -32601, "issue handoff unavailable"))
                 }
+            }
+            // CLI 의 던지기이다. 호스트가 없으면 아래에서 모르는 method 로 답한다.
+            ClientTextRoute::AkraRequest { id, method }
+                if services.akra_work.is_some() && super::akra_work::is_method(&method) =>
+            {
+                if let Some(work) = services.akra_work.clone() {
+                    super::akra_work::spawn_request(work, id, method, &text, outbox.clone());
+                }
+                None
             }
             ClientTextRoute::AkraRequest { id, method }
                 if driver.owns_registration() && is_driver_callback(&method, &text) =>

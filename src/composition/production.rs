@@ -499,6 +499,9 @@ pub(crate) struct GatewayBackend {
         Arc<dyn crate::application::port::inbound::issue_handoff_port::IssueHandoffPort>,
     /// dot 목록이다. dots 클라우드가 켜졌을 때만 있다 (D-19).
     pub(crate) dots: Option<Arc<dyn DotsPort>>,
+    /// dot 에게 던지기이다 (plan 65). dots 와 같은 조건으로 켜진다.
+    pub(crate) akra_work:
+        Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort>>,
     /// ChatGPT 개인 대화 조회이다. dots 와 같은 조건으로 켜진다 (D-19, plan 25).
     pub(crate) chats: Option<Arc<dyn ChatsPort>>,
     /// 이슈 초안, 미리보기, 게시이다 (#2426).
@@ -611,6 +614,16 @@ pub(crate) fn web_conversation_cli_request(
     };
     prepare_cli_gateway(matches!(method, SUBMIT | INTERRUPT | REQUEST_APPROVAL))?;
     crate::adapter::outbound::gateway_kernel_client::request_local_web(method, params, timeout)
+}
+
+/// 던지기는 Gateway 를 켠다. 기록 읽기는 켜져 있는 Gateway 에만 묻는다.
+pub(crate) fn dots_cli_request(
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value> {
+    use crate::application::port::inbound::akra_work_host_port::DOTS_THROW_METHOD;
+    prepare_cli_gateway(method == DOTS_THROW_METHOD)?;
+    crate::adapter::outbound::gateway_kernel_client::request_dots(method, params)
 }
 
 pub(crate) fn build_gateway_backend(
@@ -732,6 +745,7 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots,
+        akra_work: None,
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,
@@ -1151,7 +1165,9 @@ pub(crate) fn existing_folder_kernel_target(
 }
 
 mod gateway_startup;
-pub(crate) use gateway_startup::{prepare_cli_gateway, start_local_gateway, stop_local_gateway};
+pub(crate) use gateway_startup::{
+    GatewayStartupFailure, prepare_cli_gateway, start_local_gateway, stop_local_gateway,
+};
 pub(crate) mod gateway_threads;
 
 /// 저장소 잠금을 얻은 뒤, runtime을 만들기 전에 호출한다.

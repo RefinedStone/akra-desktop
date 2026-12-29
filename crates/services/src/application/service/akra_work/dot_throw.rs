@@ -162,12 +162,32 @@ impl DotThrowService {
         chunk_id: &str,
         attempt_id: &str,
     ) -> Result<Attempt, DotThrowError> {
-        let mut last_try = self.turn();
+        let last_try = self.turn();
         // 일을 먼저 읽는다. 그 뒤의 다른 쓰기는 저장할 때 판이 달라 드러난다.
-        let mut work = self.work(work_id)?;
+        let work = self.work(work_id)?;
+        self.throw_in_turn(last_try, work, chunk_id, attempt_id)
+    }
+
+    /// 장부에 없는 일 (`version` 0) 의 조각을 던진다. 일을 첫 시도와 함께 적는다: 적기 전에 거절하면 일도 남지 않는다.
+    pub fn throw_new(
+        &self,
+        work: Work,
+        chunk_id: &str,
+        attempt_id: &str,
+    ) -> Result<Attempt, DotThrowError> {
+        self.throw_in_turn(self.turn(), work, chunk_id, attempt_id)
+    }
+
+    fn throw_in_turn(
+        &self,
+        mut last_try: MutexGuard<'_, i64>,
+        mut work: Work,
+        chunk_id: &str,
+        attempt_id: &str,
+    ) -> Result<Attempt, DotThrowError> {
         let attempts = self.store.attempts(None)?;
         if let Some(known) = attempts.iter().find(|attempt| attempt.id == attempt_id) {
-            if known.work_id != work_id || known.chunk_id.as_deref() != Some(chunk_id) {
+            if known.work_id != work.id || known.chunk_id.as_deref() != Some(chunk_id) {
                 return Err(DotThrowError::AttemptTaken);
             }
             return self.look_for(&attempts, known.clone());
@@ -193,7 +213,7 @@ impl DotThrowService {
         chunk.pull = None;
         let attempt = Attempt {
             id: attempt_id.to_owned(),
-            work_id: work_id.to_owned(),
+            work_id: work.id.clone(),
             chunk_id: Some(chunk_id.to_owned()),
             role: Role::Build,
             engine: Engine::Dot,
@@ -675,14 +695,18 @@ fn first_text(work: &Work, chunk: &Chunk) -> Result<String, DotThrowError> {
     if !keeps.is_empty() {
         keeps.insert_str(0, "\n\n지킬 결정:");
     }
+    let (title, task) = (chunk.title.trim(), chunk.task.trim());
+    // 할 일의 첫 줄이 제목이면 한 번만 말한다.
+    let title = if task.starts_with(title) {
+        String::new()
+    } else {
+        format!("{title}\n")
+    };
     let text = format!(
-        "{} 저장소에서 할 일 하나를 부탁합니다.\n\n{}\n{}{keeps}\n\n\
+        "{} 저장소에서 할 일 하나를 부탁합니다.\n\n{title}{task}{keeps}\n\n\
          직접 만들고 시험한 뒤 {} 브랜치로 PR 을 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요.\n\n\
          Codex 를 부르지 말고 자체 서브에이전트로 해 주세요.",
-        work.project,
-        chunk.title.trim(),
-        chunk.task.trim(),
-        repository.base_branch,
+        work.project, repository.base_branch,
     );
     checked(text, &work.decisions)
 }
