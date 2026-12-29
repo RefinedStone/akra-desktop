@@ -18,7 +18,7 @@ export const engineSettings = {
   "engineSettings.model": "기획 모델",
   "engineSettings.effort": "기획 추론 수준",
   "engineSettings.modelsUnavailable": "모델 목록을 읽지 못해 직접 고를 수 없습니다. 새로 고침으로 다시 읽으세요.",
-  "engineSettings.modelReset": "고른 모델이나 추론 수준을 더 이상 사용할 수 없어 자동으로 돌아갑니다.",
+  "engineSettings.savedPlanUnavailable": "저장된 모델이나 추론 수준을 현재 목록에서 사용할 수 없습니다. 저장된 선택은 유지됩니다. 자동으로 바꾸려면 자동을 선택하세요.",
   "engineSettings.unavailable": "이 Gateway는 엔진 설정을 지원하지 않습니다. 다른 설정은 사용할 수 있습니다.",
   "engineSettings.offline": "Gateway에 연결되면 엔진 설정을 읽을 수 있습니다.",
   "engineSettings.loading": "엔진 설정을 읽는 중…",

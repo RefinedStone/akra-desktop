@@ -18,7 +18,7 @@ export const engineSettings = {
   "engineSettings.model": "Planning model",
   "engineSettings.effort": "Planning reasoning effort",
   "engineSettings.modelsUnavailable": "Could not read the model list, so manual selection is unavailable. Use Refresh to read it again.",
-  "engineSettings.modelReset": "The selected model or effort is no longer available. Planning returns to automatic mode.",
+  "engineSettings.savedPlanUnavailable": "The saved model or effort is unavailable in the current list. The saved selection is unchanged. Choose Automatic to save automatic mode.",
   "engineSettings.unavailable": "This Gateway does not support engine settings. Other settings remain available.",
   "engineSettings.offline": "Engine settings are available after connecting to the Gateway.",
   "engineSettings.loading": "Reading engine settings…",
