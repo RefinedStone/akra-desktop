@@ -3,9 +3,12 @@ pub(crate) mod feature;
 mod issue_timeline;
 pub(crate) mod journal;
 mod pr_creation_offer;
+mod recorded_effect;
 #[cfg(test)]
 pub(crate) use pr_creation_offer::PrCreationWorker;
 pub(crate) use pr_creation_offer::{PrDecisionStart, unix_seconds_text};
+#[cfg(test)]
+mod persistence_tests;
 #[cfg(test)]
 mod task_evidence_tests;
 #[cfg(test)]
@@ -73,9 +76,11 @@ use crate::kernel::core_effect_runner::CoreEffectRunner;
 use crate::kernel::issue_observer::{
     IssueCollectionHostView, IssueObserver, IssueObserverCommittedFact,
 };
+use crate::kernel::kernel_event_recorder::WriteOutcome;
 use crate::kernel::stored_command_recording::{self, StoredCommandRecordEnd};
 use feature::KernelFeature;
 use journal::KernelJournal;
+use recorded_effect::RecordedEffect;
 
 /*
  * 클라이언트가 커널에 낸 명령이다. core 명령, 로컬 데이터를 바꾸는 저장 명령, 관찰을 요청하는 명령을 나눈다.
@@ -164,7 +169,9 @@ pub(crate) struct NativeClientRuntime {
     // 판단 사건 기록이다 (plan 19 Q3-1). 화면 없는 커널만 저장소를 붙인다. 붙이지 않으면 사건을 버린다.
     journal: KernelJournal,
     /// 이 sequence 까지 저장되면 낼 효과이다 (#3934). 낸 차례대로이다.
-    effects_awaiting_write: VecDeque<(i64, CoreEffect)>,
+    effects_awaiting_write: VecDeque<RecordedEffect>,
+    /// Local failure facts join the next synchronous dispatch through the sole Core ingress.
+    withheld_effect_records: Vec<KernelEvent>,
     /// 붙은 순서로 주기마다 부르는 기능이다 (#3932). 커널 본체는 어떤 기능인지 모른다.
     features: Vec<Box<dyn KernelFeature>>,
     // 저장 명령의 실행기와 그 작업 공간이다 (plan 18 K4-9d). 저장소 커널만 붙인다. 없으면 저장 명령은 실패한다.
@@ -596,6 +603,7 @@ impl NativeClientRuntime {
             next_wait: None,
             journal: KernelJournal::default(),
             effects_awaiting_write: VecDeque::new(),
+            withheld_effect_records: Vec::new(),
             features: Vec::new(),
             stored_commands: None,
             pr_creation_offers: None,
@@ -746,6 +754,7 @@ impl NativeClientRuntime {
         &mut self,
         mut core_outcome: CoreDispatchOutcome,
     ) -> NativeClientDispatchOutcome {
+        let failure_records = std::mem::take(&mut self.withheld_effect_records);
         let mut parallel_events = Vec::new();
         let mut routed = false;
         for _ in 0..MAX_POST_TURN_HOST_STEPS {
@@ -795,13 +804,51 @@ impl NativeClientRuntime {
         );
         strip_post_turn_markers(&mut core_outcome);
         // 판단 사건은 화면용 이벤트와 따로 꺼낸다. 기록기가 없으면(TUI) 버린다 (plan 19 Q3-2).
-        let events = self.core.runtime.take_kernel_records();
+        let mut events = self.core.runtime.take_kernel_records();
+        let settlements: Vec<_> = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    KernelEvent::ThreadPromptSettled {
+                        settlement: crate::domain::kernel_event::ThreadPromptSettlement::Submitted,
+                        ..
+                    }
+                )
+            })
+            .cloned()
+            .collect();
+        recorded_effect::merge_failure_records(&mut events, failure_records);
+        let recorded = !events.is_empty();
         self.journal.record(events);
         let held = self.core.runtime.take_held_effects();
         if !held.is_empty() {
             let sequence = self.journal.last_sequence();
-            self.effects_awaiting_write
-                .extend(held.into_iter().map(|effect| (sequence, effect)));
+            for held in held {
+                let effect = held.effect;
+                let operation = held.operation;
+                let barrier = self
+                    .journal
+                    .effect_barrier(recorded, operation.as_ref().map(|(id, _)| *id));
+                let queue_settlement = match &effect {
+                    CoreEffect::SubmitTurn { request, .. } => settlements
+                        .iter()
+                        .rev()
+                        .find(|event| {
+                            request.thread_id.as_deref() == Some(event.thread_id())
+                                && event.op_id() == operation.as_ref().map(|(id, _)| *id)
+                        })
+                        .cloned(),
+                    _ => None,
+                };
+                self.effects_awaiting_write.push_back(RecordedEffect::new(
+                    sequence,
+                    barrier,
+                    effect,
+                    operation,
+                    queue_settlement,
+                ));
+            }
             // 다음 주기가 저장을 확인하고, 아직이면 기록기가 다시 깨운다.
             self.host_waker().wake();
         }
@@ -823,12 +870,28 @@ impl NativeClientRuntime {
     fn release_written_effects(&mut self) -> Vec<NativeClientDispatchOutcome> {
         let mut outcomes = Vec::new();
         let waker = self.host_waker();
-        while let Some((sequence, effect)) = self.effects_awaiting_write.pop_front() {
-            if !self.journal.has_written(sequence, &waker) {
-                self.effects_awaiting_write.push_front((sequence, effect));
+        // A failed or pending request must not prevent an unrelated durable request from running.
+        for _ in 0..self.effects_awaiting_write.len() {
+            let Some(pending) = self.effects_awaiting_write.pop_front() else {
                 break;
-            }
-            if let Some(input) = self.core.runtime.run_held_effect(effect) {
+            };
+            let (input, failure_records) = match pending.barrier.poll(&waker) {
+                WriteOutcome::Pending => {
+                    self.effects_awaiting_write.push_back(pending);
+                    continue;
+                }
+                WriteOutcome::Written => (
+                    self.core.runtime.run_held_effect(pending.effect),
+                    Vec::new(),
+                ),
+                failure => {
+                    let (input, record) = pending.blocked(failure);
+                    (Some(input), record)
+                }
+            };
+            if let Some(input) = input {
+                debug_assert!(self.withheld_effect_records.is_empty());
+                self.withheld_effect_records = failure_records;
                 outcomes.push(self.dispatch_core_input(input));
             }
         }
@@ -855,7 +918,10 @@ impl NativeClientRuntime {
     /// 강제 종료 때 아직 나가지 않은 효과와, 그 효과가 기다린 sequence 이다.
     #[cfg(test)]
     pub(super) fn take_effects_awaiting_write_for_test(&mut self) -> Vec<(i64, CoreEffect)> {
-        self.effects_awaiting_write.drain(..).collect()
+        self.effects_awaiting_write
+            .drain(..)
+            .map(|pending| (pending.sequence, pending.effect))
+            .collect()
     }
 
     /// The oldest command cleanup of a closed automation epoch that still fails.

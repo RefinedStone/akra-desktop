@@ -2,6 +2,10 @@
 //! 쓰기가 실패해도 커널은 멈추지 않는다. 기록기를 버리면 남은 사건을 모두 쓴 뒤에 끝난다.
 //! 밀린 기록에는 바이트 한도가 있다 (#2301). 쓰지 못한 사건은 `history` 조회의 `recorder` 로 보인다 (#2300).
 
+mod receipt;
+use receipt::WriteAttempt;
+pub(crate) use receipt::{WriteBarrier, WriteOutcome, WriteReceipt};
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,7 +20,7 @@ use crate::kernel::core_effect_worker::spawn_worker_with_panic_fallback;
 const MAX_PENDING_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(crate) struct KernelEventRecorder {
-    batches: Option<Sender<(Vec<RecordedKernelEvent>, u64)>>,
+    batches: Option<Sender<(Vec<RecordedKernelEvent>, u64, WriteAttempt)>>,
     writer: Option<JoinHandle<()>>,
     health: Arc<Mutex<KernelRecorderHealth>>,
     max_pending_bytes: u64,
@@ -45,7 +49,7 @@ impl KernelEventRecorder {
     ) -> Self {
         let health = Arc::new(Mutex::new(KernelRecorderHealth::default()));
         let pending_batches = Arc::new(AtomicUsize::new(0));
-        let (batches, received) = mpsc::channel::<(Vec<RecordedKernelEvent>, u64)>();
+        let (batches, received) = mpsc::channel::<(Vec<RecordedKernelEvent>, u64, WriteAttempt)>();
         let writer_health = health.clone();
         let panic_health = health.clone();
         let progress = Arc::new(Mutex::new(WriteProgress::default()));
@@ -55,7 +59,7 @@ impl KernelEventRecorder {
         let panic_pending = pending_batches.clone();
         let writer = spawn_worker_with_panic_fallback(
             move || {
-                for (batch, bytes) in received {
+                for (batch, bytes, attempt) in received {
                     let written = write_batch(log.as_ref(), &workspace_dir, &batch);
                     let mut health = locked(&writer_health);
                     health.pending_bytes = health.pending_bytes.saturating_sub(bytes);
@@ -66,11 +70,15 @@ impl KernelEventRecorder {
                     if health.pending_bytes == 0 {
                         health.saturated = false;
                     }
-                    // 이 감소는 append가 끝난 뒤다. 단독 kernel enqueue와 함께 직접 outbox append의
-                    // 앞선 sequence가 뒤늦게 history에 나타나지 않도록 비차단 barrier를 제공한다.
-                    finish_batch(&writer_pending);
                     drop(health);
                     let last = batch.last().map_or(0, |record| record.sequence);
+                    attempt.finish(if written {
+                        WriteOutcome::Written
+                    } else {
+                        WriteOutcome::Failed
+                    });
+                    // Caught-up is published only after the exact receipt is terminal.
+                    finish_batch(&writer_pending);
                     report_progress(&writer_progress, last);
                 }
             },
@@ -93,12 +101,12 @@ impl KernelEventRecorder {
     }
 
     /// 커널 스레드는 기다리지 않는다. 밀린 기록이 한도를 넘으면 묶음을 버리고 그 사실을 상태에 남긴다.
-    pub(crate) fn record(&self, records: Vec<RecordedKernelEvent>) {
+    pub(crate) fn record(&self, records: Vec<RecordedKernelEvent>) -> WriteReceipt {
         if records.is_empty() {
-            return;
+            return WriteReceipt::new(WriteOutcome::Written);
         }
         let Some(batches) = &self.batches else {
-            return;
+            return WriteReceipt::new(WriteOutcome::WriterStopped);
         };
         let bytes = serde_json::to_vec(&records).map_or(0, |json| json.len() as u64);
         let events = records.len() as u64;
@@ -109,19 +117,27 @@ impl KernelEventRecorder {
             {
                 health.saturated = true;
                 drop_events(&mut health, events);
-                return;
+                return WriteReceipt::new(WriteOutcome::Dropped);
             }
             health.pending_bytes += bytes;
             // An accepted batch ends the dropping, even while the writer still has a backlog.
             health.saturated = false;
         }
         self.pending_batches.fetch_add(1, Ordering::AcqRel);
-        if batches.send((records, bytes)).is_err() {
+        let receipt = WriteReceipt::new(WriteOutcome::Pending);
+        if let Err(error) = batches.send((records, bytes, WriteAttempt(receipt.clone()))) {
+            error.0.2.finish(WriteOutcome::WriterStopped);
             let mut health = locked(&self.health);
             health.pending_bytes = health.pending_bytes.saturating_sub(bytes);
             drop_events(&mut health, events);
             finish_batch(&self.pending_batches);
         }
+        receipt
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pending_limit_for_test(&mut self, limit: u64) {
+        self.max_pending_bytes = limit;
     }
 
     pub(crate) fn health(&self) -> KernelRecorderHealth {
@@ -433,5 +449,56 @@ mod tests {
         wait_for(&recorder, 3);
         assert!(recorder.health().degraded);
         assert_eq!(log.stored.lock().expect("log should lock").len(), 2);
+    }
+    #[test]
+    fn exact_receipts_keep_failed_dropped_and_later_written_batches_distinct() {
+        let log = Arc::new(FlakyLog::default());
+        let recorder = KernelEventRecorder::start(log, "/repo".into());
+        let failed = recorder.record(vec![started("failed")]);
+        let written = recorder.record(vec![started("written")]);
+        drop(recorder);
+        assert_eq!(failed.outcome(), WriteOutcome::Failed);
+        assert_eq!(written.outcome(), WriteOutcome::Written);
+
+        let (permit, permits) = mpsc::channel();
+        let recorder = KernelEventRecorder::start_with_limit(
+            Arc::new(SlowLog {
+                permits: Mutex::new(permits),
+                stored: Mutex::new(Vec::new()),
+            }),
+            "/repo".into(),
+            1,
+        );
+        let pending = recorder.record(vec![started("pending")]);
+        let dropped = recorder.record(vec![started("dropped")]);
+        assert_eq!(pending.outcome(), WriteOutcome::Pending);
+        assert_eq!(dropped.outcome(), WriteOutcome::Dropped);
+        permit.send(()).unwrap();
+        drop(recorder);
+        assert_eq!(pending.outcome(), WriteOutcome::Written);
+        assert_eq!(dropped.outcome(), WriteOutcome::Dropped);
+    }
+
+    #[test]
+    fn writer_panic_settles_inflight_and_queued_receipts_without_dispatch_permission() {
+        struct PanicLog;
+        impl KernelEventLogPort for PanicLog {
+            fn append_kernel_events(
+                &self,
+                _: &str,
+                _: &[RecordedKernelEvent],
+            ) -> anyhow::Result<()> {
+                panic!("injected writer panic");
+            }
+            fn load_kernel_events(&self, _: &str, _: &[&str]) -> anyhow::Result<Vec<KernelEvent>> {
+                Ok(Vec::new())
+            }
+        }
+        let recorder = KernelEventRecorder::start(Arc::new(PanicLog), "/repo".into());
+        let first = recorder.record(vec![started("first")]);
+        let second = recorder.record(vec![started("second")]);
+        drop(recorder);
+        assert_eq!(first.outcome(), WriteOutcome::WriterStopped);
+        assert_eq!(second.outcome(), WriteOutcome::WriterStopped);
     }
 }

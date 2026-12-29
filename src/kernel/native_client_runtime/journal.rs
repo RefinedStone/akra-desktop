@@ -1,7 +1,7 @@
 //! 커널의 판단 사건 기록이다 (plan 19 Q3, #3932). 번호 매기기, 저장, 방금 낸 기록, 클라이언트에 보낼 기록을 한 곳에서
 //! 가진다. 커널 본체와 커널 기능(`KernelFeature`)이 같은 객체에 쓰므로 sequence 를 정하는 곳은 하나이다.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
@@ -10,7 +10,9 @@ use crate::domain::kernel_event::{
     KernelEvent, KernelEventPage, KernelEventStream, MAX_KERNEL_EVENT_PAGE, OperationStatus,
     RecordedKernelEvent,
 };
-use crate::kernel::kernel_event_recorder::KernelEventRecorder;
+use crate::kernel::kernel_event_recorder::{
+    KernelEventRecorder, WriteBarrier, WriteOutcome, WriteReceipt,
+};
 
 /// 연산 조회가 저장소 뒤에 잇는 최근 기록의 수이다 (plan 18 K4-4). 기록기가 아직 쓰지 못한 기록을 덮을 만큼이면 된다.
 const RECENT_RECORDS: usize = 2048;
@@ -28,6 +30,8 @@ pub(crate) struct KernelJournal {
      * 저장소에서 읽은 기록 뒤에 이 값을 잇는다. 그래서 명령의 답을 받자마자 조회해도 그 명령이 보인다.
      */
     recent: VecDeque<RecordedKernelEvent>,
+    last_write: WriteBarrier,
+    command_writes: HashMap<i64, WriteReceipt>,
 }
 
 struct JournalStore {
@@ -58,6 +62,20 @@ impl KernelJournal {
         });
     }
 
+    #[cfg(test)]
+    pub(super) fn set_pending_limit_for_test(&mut self, limit: u64) {
+        self.store
+            .as_mut()
+            .unwrap()
+            .recorder
+            .set_pending_limit_for_test(limit);
+    }
+
+    #[cfg(test)]
+    pub(super) fn command_receipts_for_test(&self) -> usize {
+        self.command_writes.len()
+    }
+
     pub(super) fn is_attached(&self) -> bool {
         self.store.is_some()
     }
@@ -79,7 +97,7 @@ impl KernelJournal {
 
     /// 사건에 번호를 붙여 기록기에 넘기고, 클라이언트에 보낼 자리에 둔다. 기록기는 따로 쓴다.
     pub(crate) fn record(&mut self, events: Vec<KernelEvent>) {
-        if self.store.is_none() {
+        if self.store.is_none() || events.is_empty() {
             return;
         }
         let recorded_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
@@ -95,9 +113,48 @@ impl KernelJournal {
             })
             .collect();
         if let Some(store) = &self.store {
-            store.recorder.record(records.clone());
+            // A submit also depends on its command identity, not just its own settlement.
+            // Successful command receipts can be forgotten; active barriers own their clones.
+            self.command_writes
+                .retain(|_, receipt| receipt.outcome() != WriteOutcome::Written);
+            let receipt = store.recorder.record(records.clone());
+            for record in &records {
+                match record.event {
+                    KernelEvent::CommandReceived {
+                        op_id, ref command, ..
+                    } if command
+                        == crate::domain::kernel_spec::KernelCommandKind::SubmitPrompt.name()
+                        || command
+                            == crate::domain::kernel_spec::KernelCommandKind::SteerTurn.name() =>
+                    {
+                        self.command_writes.insert(op_id, receipt.clone());
+                    }
+                    KernelEvent::CommandCompleted { op_id, .. }
+                    | KernelEvent::CommandRejected { op_id, .. }
+                    | KernelEvent::TurnEnded {
+                        op_id: Some(op_id), ..
+                    } => {
+                        self.command_writes.remove(&op_id);
+                    }
+                    _ => {}
+                }
+            }
+            self.last_write = WriteBarrier(vec![receipt]);
         }
         self.publish(records);
+    }
+
+    /// Exact append receipts required by the effects emitted in this dispatch.
+    pub(super) fn effect_barrier(&self, recorded: bool, op_id: Option<i64>) -> WriteBarrier {
+        let mut barrier = if recorded {
+            self.last_write.clone()
+        } else {
+            WriteBarrier::default()
+        };
+        if let Some(receipt) = op_id.and_then(|id| self.command_writes.get(&id)) {
+            barrier.0.push(receipt.clone());
+        }
+        barrier
     }
 
     /*
