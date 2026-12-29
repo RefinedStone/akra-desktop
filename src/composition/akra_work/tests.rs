@@ -512,7 +512,7 @@ struct FakeGithub {
     listings: std::sync::atomic::AtomicUsize,
     merges: Mutex<Vec<GithubPullRequestMergeRequest>>,
     allow_merge: AtomicBool,
-    merge_unknown: AtomicBool,
+    merge_outcome: Mutex<Option<GithubPullRequestMergeOutcome>>,
 }
 impl GithubPullRequestPort for FakeGithub {
     fn find_opened_since(
@@ -554,8 +554,26 @@ impl GithubPullRequestPort for FakeGithub {
             "disabled C4 must not merge"
         );
         self.merges.lock().unwrap().push(request.clone());
-        // Return unknown after dispatch to prove the durable claim prevents a second write.
-        Ok(GithubPullRequestMergeOutcome::Unknown)
+        let outcome = self
+            .merge_outcome
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| GithubPullRequestMergeOutcome::Merged {
+                merge_sha: GithubCommitSha::new("c".repeat(40)),
+            });
+        if let GithubPullRequestMergeOutcome::Merged { merge_sha }
+        | GithubPullRequestMergeOutcome::AlreadyMerged { merge_sha, .. } = &outcome
+        {
+            let mut pulls = self.pulls.lock().unwrap();
+            let pull = pulls
+                .iter_mut()
+                .find(|p| p.pull_request.number == request.target.number)
+                .unwrap();
+            pull.state = GithubPrMergeState::Merged;
+            pull.merge_sha = Some(merge_sha.clone());
+        }
+        Ok(outcome)
     }
 }
 impl World {
