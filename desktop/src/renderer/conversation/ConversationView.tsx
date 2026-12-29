@@ -2,7 +2,7 @@
 // 도구 호출은 한 줄 요약으로 접고, 계획은 체크 목록으로, 변경은 요약 카드로 보여 준다 (R10).
 // 사용자가 맨 아래를 보고 있으면 새 내용이 올 때 맨 아래를 따라간다. 위로 올려 읽는 중이면 따라가지 않는다.
 import { turnErrorText } from "../session/goalText";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 import { createContext, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -704,6 +704,16 @@ function DayLine({ day, keep = false }: { day: string | null; keep?: boolean }) 
   return <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
 }
 
+/**
+ * 보던 곳보다 위에 있는 턴의 높이가 변하면 그만큼 스크롤을 옮긴다. 처음 잰 턴은 처음이 위에 있으면 된다: 어림한 높이가 모두 위에 있었다.
+ * 목록의 기본값은 위로 올리는 동안 다시 잰 턴을 옮기지 않는다. 그러면 늦게 읽은 그림이 읽던 글을 밀어낸다.
+ * shortcut: 화면의 위쪽 끝에 걸친 턴은 어디가 자랐는지 몰라서 옮기지 않는다. 그림이 이때 오는 일이 잦으면 그림의 크기를 먼저 읽어 자리를 잡는다.
+ */
+const keepPlace = (item: VirtualItem, _delta: number, list: Virtualizer<HTMLElement, Element>) => {
+  const top = list.scrollOffset ?? 0;
+  return list.itemSizeCache.has(item.key) ? item.end <= top : item.start < top;
+};
+
 /** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
 const OLDER_READ_DISTANCE_PX = 400;
 const FIND_ALL = "akra-find";
@@ -894,6 +904,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     anchorTo: "end",
     scrollEndThreshold: -1,
   });
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = keepPlace;
 
   const findRequest = useUiStore((state) => state.findRequest);
   // 다시 연 스레드의 기억이다. 열 때 한 번 읽는다 (#2843).

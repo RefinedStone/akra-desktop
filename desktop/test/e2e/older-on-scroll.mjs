@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { drawAlways } from "./fixtures/hiddenWindow.mjs";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -17,7 +18,8 @@ const turns = Array.from({ length: 30 }, (_, index) => 30 - index).map((number) 
   // 모두 같은 지난 날의 턴이다. 날짜의 줄은 읽은 첫 턴에만 있다.
   id: `turn-${number}`, status: "completed", error: null, startedAt: 86_400 * 30 + number, completedAt: null, durationMs: null,
   // 턴의 높이가 서로 다르다.
-  items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") }],
+  items: [{ type: "agentMessage", id: `a-${number}`, phase: null,
+    text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") + (number === 28 ? "\n\n![늦은 그림](late.png)" : "") }],
 }));
 /** 화면보다 조금만 긴 대화이다. 마지막 턴은 진행 중이다. */
 const shortTurns = turns.map((turn, index) => ({ ...turn, status: index === 0 ? "inProgress" : "completed",
@@ -47,11 +49,44 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await app.evaluate(({ ipcMain, nativeImage }) => {
+    const url = nativeImage.createFromBitmap(Buffer.alloc(240 * 200 * 4, 160), { width: 240, height: 200 }).toDataURL();
+    ipcMain.removeHandler("akra:read-answer-image");
+    ipcMain.handle("akra:read-answer-image", () => new Promise((resolve) => { globalThis.sendPicture = () => resolve(url); }));
+  });
   await page.getByTestId("thread-entry").first().click();
   await page.getByText("turn 30 line 16", { exact: true }).waitFor();
   const conversation = page.getByTestId("conversation");
   await page.waitForTimeout(300);
   assert.deepEqual(reads, [0], "opening a conversation reads one page");
+
+  // 위로 올리는 동안 화면보다 위에 있는 턴의 그림이 늦게 온다. 읽던 글은 올린 만큼만 움직인다.
+  await drawAlways(app);
+  await page.getByText("늦은 그림", { exact: true }).waitFor({ state: "attached" });
+  const drift = page.evaluate(async () => {
+    const view = document.querySelector("[data-testid=conversation]"), text = [...view.querySelectorAll("p")].find((each) => each.textContent === "turn 30 line 0");
+    const frame = () => new Promise(requestAnimationFrame), top = () => text.getBoundingClientRect().top;
+    let largest = 0;
+    view.scrollTop -= 60; // 맨 아래를 따라가는 거리에서 벗어난다.
+    await frame();
+    await frame();
+    for (let left = 30, steps = 0; left > 0 && steps < 400; steps += 1) {
+      if (view.querySelector("[data-testid=answer-image]")) left -= 1;
+      const before = top();
+      view.scrollTop -= 1;
+      await frame();
+      await frame();
+      largest = Math.max(largest, Math.abs(top() - before - 1));
+    }
+    return { largest, drawn: view.querySelector("[data-testid=answer-image]") !== null };
+  });
+  await page.waitForTimeout(100);
+  await app.evaluate(() => globalThis.sendPicture());
+  const { largest, drawn } = await drift;
+  assert.ok(drawn);
+  assert.ok(largest <= 3, `a late picture above does not push the text: moved ${largest}px`);
+  await conversation.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  console.log("PASS a late picture above the view does not push the text that the person reads");
   /** 휠처럼 조금씩 위로 올린다. `until` 이 참이면 멈춘다. */
   const scrollUp = async (until) => {
     for (let step = 0; step < 200 && !until(); step += 1) {
