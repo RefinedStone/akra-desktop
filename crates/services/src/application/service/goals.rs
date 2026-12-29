@@ -236,7 +236,8 @@ impl GoalService {
                     self.observe(executor, g, gate, now)?;
                 } else if gate == ProjectGate::Open
                     && g.phase == Phase::Verify
-                    && (g.pending_evidence || g.verification.is_some())
+                    // The process check above may have just run the initial verification.
+                    && (before.goals[index].pending_evidence || before.goals[index].verification.is_some())
                 {
                     self.recheck_pending_evidence(executor, g, now)?;
                 }
