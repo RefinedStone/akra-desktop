@@ -1,4 +1,4 @@
-// plan 65: 큰 일 하나를 맡긴다. 기획, 쪼개기, 개발, 검토는 전문 봇이 하고, Akra 는 영수증만 보고 다음 봇을 부른다.
+// plan 65: 큰 일 하나를 맡긴다. Akra 가 사람 대신 dot 방에 말을 걸고, 저장소를 보고, 다음을 시킨다.
 // 열기: `npm run scenario -- 65-feature` · 찍기: `npm run scenario:capture -- 65-feature`
 import type { Scenario, StageExpect } from "../../src/renderer/scenario/scenarioBridge";
 import { answer, WORKSPACE } from "../65-context/core";
@@ -7,13 +7,14 @@ import { LivePlan } from "./variants/C";
 
 const TEXT: Record<StageName, readonly string[]> = {
   start: [],
-  plan: ["기획 봇에게 맡겼습니다."],
+  plan: ["dot 에게 기획을 맡겼습니다.", "정할 것을 모두 뽑아 주세요."],
   ask: ["키캡 후기", "조사 중", "후기를 어디에 보일까요?"],
-  split: ["기획을 읽고 PR 크기로 나눈다"],
-  build: ["2번과 3번을 개발 봇에게"],
-  fix: ["같은 조각을 개발 봇에게 돌려보냄", "고치는 중"],
+  split: ["dot 이 기획을 PR 크기로 나눈다"],
+  throw: ["2번과 3번을 dot 에게 던짐", "별점은 넣지 않습니다."],
+  again: ["dot 에게 다시 말함", "조용함", "#42 봤습니다."],
   change: ["그것만 멈췄습니다.", "결정이 바뀌어 뺌"],
-  done: ["정한 것 8개를 모두 지킵니다.", "합친 것이 기획 8개와 같음"],
+  takeover: ["두 번 조용해서 Codex 가 이어받음"],
+  done: ["정한 것 8개를 모두 지킵니다."],
 };
 
 export const scenario: Scenario = {
