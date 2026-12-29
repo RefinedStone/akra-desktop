@@ -3,6 +3,7 @@ import type { IBuffer, ILink, ILinkHandler, ILinkProvider, Terminal } from "@xte
 
 import { t } from "../../shared/i18n";
 import { MOD_KEY } from "../session/uiStore";
+import { endsWithPadding } from "./terminalSearch";
 
 /**
  * 한글처럼 ASCII 가 아닌 글자는 구분 글자 뒤에서만 주소로 본다(`/wiki/문서`, `?q=코틀린`). 영문이나 숫자 뒤에 붙은 것과 조사는
@@ -45,11 +46,9 @@ function lineAt(buffer: Buffer, row: number): { text: string; range(at: number, 
   for (; next < row + MAX_ROWS; next += 1) {
     const at = next, line = buffer.getLine(at);
     if (!line || (at > first && !line.isWrapped)) break;
-    for (let x = 0; x < line.length; x += 1) {
+    for (let x = 0, end = line.length - (endsWithPadding(buffer, at) ? 1 : 0); x < end; x += 1) {
       const cell = line.getCell(x);
       if (!cell || cell.getWidth() === 0) continue;
-      // 두 칸 글자가 마지막 한 칸에 들어가지 못해 다음 줄로 갔다. 그 빈칸은 글이 아니다.
-      if (x === line.length - 1 && cell.getChars() === "" && buffer.getLine(at + 1)?.isWrapped && buffer.getLine(at + 1)?.getCell(0)?.getWidth() === 2) continue;
       const chars = cell.getChars() || " ";
       text += chars;
       for (let part = 0; part < chars.length; part += 1) cells.push({ x: x + 1, last: x + cell.getWidth(), y: at + 1 });

@@ -29,6 +29,19 @@ describe("finding a text in the terminal", () => {
     expect(places(await printed("0123456789abcdefa"), "cde")).toEqual([[1, 2, 3]]);
   });
 
+  it("skips the empty cell before a wide letter that did not fit", async () => {
+    const terminal = await printed("abcd한글", 5);
+    expect(places(terminal, "d한")).toEqual([[0, 3, 4]]);
+    // 프로그램이 찍은 빈칸은 글이다.
+    expect(places(await printed("abcd 한글", 5), "d한")).toEqual([]);
+    expect(places(await printed("abcd 한글", 5), "d 한")).toEqual([[0, 3, 4]]);
+  });
+
+  it("stays at the right letters behind one that grows in lower case", async () => {
+    expect(places(await printed("İ FAIL"), "fail")).toEqual([[0, 2, 4]]);
+    expect(places(await printed("İstanbul"), "İST")).toEqual([[0, 0, 3]]);
+  });
+
   it("does not take long on a full scrollback", async () => {
     const terminal = await printed("aaaaaaaaaa".repeat(10_000)), start = performance.now();
     expect(findInBuffer(terminal.buffer.active, "a")).toHaveLength(100_000);
