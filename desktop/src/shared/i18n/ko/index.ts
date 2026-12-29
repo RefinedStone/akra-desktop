@@ -1,3 +1,4 @@
+import { akra } from "./akra";
 import { common } from "./common";
 import { agentUi } from "./agentUi";
 import { app } from "./app";
@@ -24,4 +25,4 @@ import { vaultRestore } from "./vaultRestore";
 import { views } from "./views";
 import { work } from "./work";
 
-export const ko = { ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...hostText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };
+export const ko = { ...akra, ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...hostText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };

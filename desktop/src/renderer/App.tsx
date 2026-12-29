@@ -136,6 +136,7 @@ import { useClaudeDocuments } from "./work/claudeDocuments";
 import { useWrittenDocuments } from "./work/writtenDocuments";
 import { changedCount, fetchThreadDocuments, markThreadDocumentRead, refreshThreadDocuments, type ThreadDocument, type ThreadDocumentsState } from "./work/threadDocuments";
 import { Slot } from "./slots";
+import { AkraMain } from "./akra/AkraEntry";
 
 export const CLIENT_VERSION = "2.0.0";
 
@@ -1792,7 +1793,7 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            <Slot name="main">
+            <Slot name="main"><AkraMain workspace={defaultWorkspace}>
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={signIn}
               onStartIsolated={async (cwd, baseCommit, text, images, isCurrent) => {
@@ -1876,7 +1877,7 @@ export function App() {
                 {remoteWritable && <RemoteComposer newGoal={newGoal} searchFiles={composerActions.searchFiles} reuseInput={reuseForClaude} openThread={openRemoteThread} host={remoteHost} session={() => remoteSessions.current.get(remoteHost)} />}
               </ConversationStoreContext.Provider>
             )}
-            </Slot>
+            </AkraMain></Slot>
             </div>
             <TerminalDock bridge={window.akra.terminal} onQuote={canQuote ? quoteTerminal : undefined} />
           </main>
