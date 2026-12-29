@@ -58,6 +58,9 @@ const INPUT = createHash("sha256").update(JSON.stringify([cases, projects, RULES
 const OFF = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"];
 
 async function send(model, output) {
+  // 폴더와 프로세스를 만들기 전에 견준다. 맞지 않으면 남기는 것 없이 멈춘다.
+  const results = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")) : { model, effort: "low", input: INPUT, answers: {} };
+  if (results.model !== model || results.effort !== "low" || results.input !== INPUT) throw new Error("다른 모델, effort, 묶음, 지시문으로 잰 파일이다. 새 파일에 잰다");
   const home = process.env.CODEX_HOME ?? join(homedir(), ".codex");
   const servers = existsSync(join(home, "config.toml")) ? [...readFileSync(join(home, "config.toml"), "utf8").matchAll(/^\[mcp_servers\.([A-Za-z0-9_-]+)\]/gm)].map((each) => each[1]) : [];
   const root = realpathSync(mkdtempSync(join(tmpdir(), "akra-listen-")));
@@ -78,8 +81,6 @@ async function send(model, output) {
     waiting.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)));
     child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
   });
-  const results = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")) : { model, effort: "low", input: INPUT, answers: {} };
-  if (results.model !== model || results.effort !== "low" || results.input !== INPUT) throw new Error("다른 모델, effort, 묶음, 지시문으로 잰 파일이다. 새 파일에 잰다");
   try {
     await request("initialize", { clientInfo: { name: "akra-listening-v0", title: "akra-listening-v0", version: "0" }, capabilities: { experimentalApi: true } });
     child.stdin.write('{"method":"initialized"}\n');
