@@ -32,6 +32,7 @@ import { isTurnInProgress } from "./transcript";
 import { isConflictStatus } from "../../shared/gitChange";
 import { NewBranch } from "./NewBranch";
 import { returnToBase, useReturnBase } from "./returnToBase";
+import { keepReviewScroll, reviewPlaces } from "./reviewPlace";
 import { useTurnEnds, useTurnInWorktree } from "../session/turnInWorktree";
 import { ReviewFolders } from "./ReviewFolders";
 import { useUnreadOnly } from "./unreadOnly";
@@ -45,8 +46,9 @@ const COMPARISONS: readonly { readonly id: Comparison; readonly label: string; r
   { id: "head_index", label: t("conversation.stagedOnly"), title: t("conversation.headIndex") },
   { id: "index_worktree", label: t("conversation.unstagedOnly"), title: t("conversation.indexWorktree") },
 ];
-/** 변경 패널의 보기 설정이다. 새로 고쳐도 남는다. */
+/** 변경 패널의 보기 설정이다. 새로 고치거나 패널을 닫았다 열어도 남는다. */
 interface ReviewView { readonly source: Comparison; readonly wrap: boolean }
+let lastView: ReviewView = { source: "head_worktree", wrap: false };
 
 type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "failed"; message: string }
   | { phase: "loaded"; cwd: string; result: GitStatusResult;
@@ -239,7 +241,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   const { source } = view;
   const [unreadOnly, setUnreadOnly] = useUnreadOnly();
   const [query, setQuery] = useState("");
-  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => reviewPlaces.get(cwd)?.opened ?? new Set());
   const collapsed = useRef(collapses);
   useEffect(() => {
     if (collapsed.current === collapses) return;
@@ -251,6 +253,15 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
   const [localReads, setLocalReads] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const openedNow = useRef(opened);
+  openedNow.current = opened;
+  const kept = useRef<ReturnType<typeof keepReviewScroll>>(null);
+  useLayoutEffect(() => {
+    const scroll = kept.current = keepReviewScroll(list.current!, reviewPlaces.get(cwd)?.scroll);
+    return () => { reviewPlaces.set(cwd, { opened: openedNow.current, scroll: scroll.leave() }); };
+  }, [cwd]);
+  // 다른 곳에서 고른 파일이나 줄로 간다.
+  useLayoutEffect(() => { if (selected !== null) kept.current?.stop(); }, [selected]);
   const controls = useRef(new Map<string, ReviewLineControl>());
   const pendingLine = useRef<Omit<ChangedLine, "text"> & { source: Comparison; /** 찾은 줄이다. 표시만 한다. */ found: boolean } | null>(null);
   const revealLine = useCallback((path: string, control: ReviewLineControl) => {
@@ -399,7 +410,8 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
         <ChangedFile cwd={cwd} file={file} revision={revision} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
           open={opened.has(file.path)} source={source} wrap={view.wrap} reviewed={review.reviewed.has(file.path)}
           onToggleReviewed={(content, read) => toggleReviewed(file.path, content, read)}
-          onOpenChange={(open) => { if (open) setSelected(file.path); setOpen(file.path, open); }} />
+          // 이미 펼친 파일을 그릴 때도 부른다. 사람이 펼친 것만 고른 파일이다.
+          onOpenChange={(open) => { if (open && !opened.has(file.path)) setSelected(file.path); setOpen(file.path, open); }} />
       </div>)}
     </div>
   </>;
@@ -414,7 +426,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   onVerify?(): void;
 }) {
   const { cwd, own, panel } = tree;
-  const [reviewView, setReviewView] = useState<ReviewView>({ source: "head_worktree", wrap: false });
+  const [reviewView, setReviewView] = useState(lastView);
+  useEffect(() => { lastView = reviewView; }, [reviewView]);
   const [collapses, setCollapses] = useState(0);
   const running = useActing((all) => all[cwd ?? ""]);
   const setBusy = (acting: boolean, name: RunningAction | "other" = "other") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });

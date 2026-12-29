@@ -246,7 +246,8 @@ try {
     // 쓰는 중에 다른 줄을 골라도 폼은 그 줄에 있다. 같은 폴더의 다른 대화에는 폼이 없고, 같은 줄의 단추가 있다.
     const shown = async () => {
       if (await page.getByTestId("review-comparison").count() === 0) await compare(page, "index_worktree");
-      if (await view.count() === 0) await file.locator("summary").first().click();
+      // 이 폴더에서 펼친 파일은 다른 대화에서도 펼쳐져 있다.
+      if (!await file.evaluate((details) => details.open)) await file.locator("summary").first().click();
       await view.locator('[data-diff-style="split"]').waitFor();
     };
     const line = number => view.locator(`[data-additions] [data-column-number="${number}"]`);

@@ -229,7 +229,8 @@ try {
   await page.keyboard.type("feat: 장바구니");
   // 펼친 파일도 그대로 두고, 그 파일의 새 내용을 보인다.
   const readme = file("README.md");
-  await readme.locator("summary").click();
+  // 앞에서 펼친 파일은 다른 폴더를 보고 와도 펼쳐져 있다.
+  if (!await readme.locator("details").first().evaluate((details) => details.open)) await readme.locator("summary").click();
   await readme.getByTestId("snapshot-diff").waitFor();
   await message.click();
   await writeFile(join(shop, "README.md"), (await readFile(join(shop, "README.md"), "utf8")).replace(/\n$/, " by the turn\n"));
