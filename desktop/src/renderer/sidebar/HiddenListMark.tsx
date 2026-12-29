@@ -23,9 +23,13 @@ export function SidebarToggle({ shown }: { shown: boolean }) {
   const claude = remoteHostStore(CLAUDE_HOST)((state) => state.threadVisible ? state.openThreadId : null);
   const rows = useResumeThreads().filter((row) => waits(row) && row.thread.id !== codex && row.thread.id !== claude);
   const keyOf = ({ thread, mark }: ResumeThread) => `${mark} ${thread.id}`;
-  /** 목록에서 이미 본 것이다. 오래 읽지 않은 대화 때문에 점이 늘 있으면 새 일을 알리지 못한다. */
+  /**
+   * 목록에서 이미 본 것이다. 오래 읽지 않은 대화 때문에 점이 늘 있으면 새 일을 알리지 못한다. 숨긴 동안 표시가 바뀐
+   * 대화는 뺀다: 다시 일하고 같은 표시로 끝난 것은 새 일이다.
+   */
   const seen = useRef<ReadonlySet<string>>(new Set());
-  if (shown) seen.current = new Set(rows.map(keyOf));
+  const now = new Set(rows.map(keyOf));
+  seen.current = shown ? now : new Set([...seen.current].filter((key) => now.has(key)));
   const waiting = shown ? [] : rows.filter((row) => row.mark === "approval" || row.mark === "question" || !seen.current.has(keyOf(row)));
   const title = t("app.sidebarKey", { key: MOD_KEY });
   return (

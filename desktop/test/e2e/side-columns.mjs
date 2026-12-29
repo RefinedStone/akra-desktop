@@ -84,6 +84,10 @@ try {
   await sidebar.waitFor({ state: "hidden" });
   assert.equal(await mark.count(), 0, "what the person saw in the list is not new");
   assert.doesNotMatch(await toggle.getAttribute("title"), /확인할/);
+  status("other", "active");
+  await page.locator('[data-thread-id="other"] .status-mark-running').waitFor({ state: "attached" });
+  status("other", "idle");
+  await page.locator('[data-testid="sidebar-waiting"].status-mark-unread').waitFor();
   console.log("PASS the button of a hidden sidebar says when another conversation needs a look");
 
   // 변경 패널은 좁은 창에서 대화를 덮는다. 그동안 끝난 답을 "대화로 돌아가기"가 말한다.
@@ -98,7 +102,7 @@ try {
   await page.getByTestId("composer-input").waitFor();
   await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
-  assert.equal(await mark.count(), 0, "the person came back and saw the answer");
+  assert.match(await toggle.getAttribute("title"), /확인할 스레드 1개$/, "the person came back and saw this answer, but not the other one");
   console.log("PASS a panel that covers the conversation says when it needs a look");
 
   await page.getByTestId("sidebar-toggle").click();
