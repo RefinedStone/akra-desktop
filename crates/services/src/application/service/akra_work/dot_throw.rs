@@ -1,0 +1,735 @@
+//! dot 에게 던지기이다 (plan 65 D2 §4, §7, #4442): 첫 말, 재촉, 고칠 것, 그만하라는 말.
+//! 메시지는 사용자의 이름으로 실제 계정에 간다. 그래서 장부에 먼저 적고, 보내기 직전에 설정을 다시 읽고, 한 번만
+//! 보낸다. 보냈는지 모르면 다시 보내지 않고 방에서 같은 `request_id` 를 찾는다.
+//! 부르면 네트워크를 기다린다. async 안에서는 `spawn_blocking` 으로 부른다.
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use sha2::{Digest, Sha256};
+
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
+};
+use crate::application::port::outbound::dots_port::{
+    DotAccountMismatch, DotMessage, DotSummary, DotsPort,
+};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, MessageKind, Role, SentMessage, Throw, ThrowMessage,
+};
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::{Budget, Chunk, ChunkState, Decision, Work, WorkStage};
+use crate::domain::issue_masking::IssueTextField;
+use crate::domain::issue_secret_spans::secret_spans;
+
+/// 결과를 확인하지 않은 던지기의 상한이다.
+pub const MAX_OPEN_THROWS: usize = 3;
+/// 말과 말 사이의 간격이다.
+pub const MIN_GAP_MS: i64 = 60_000;
+/// dots 방이 받는 글의 한도이다.
+pub const MESSAGE_MAX_CHARS: usize = 8_000;
+const MAX_ROOM_PAGES: usize = 20;
+const RECORD_RETRIES: usize = 5;
+
+type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
+type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// 던진 뒤에 같은 일에 대해 하는 말이다. 같은 `key` 의 말은 한 번만 보낸다: 다시 부르면 있는 기록을 돌려준다.
+#[derive(Clone, Copy, Debug)]
+pub enum FollowUp<'a> {
+    /// 본 것에 맞게 한 번 묻는다. 예: "#42 가 이 일의 PR 인가요?".
+    Nudge { key: &'a str, ask: &'a str },
+    /// 본 것 (CI 실패, 검토의 지적) 을 적어 고쳐 달라고 한다.
+    Fix { key: &'a str, seen: &'a str },
+    /// 닫은 시도에만 보낸다. 시도마다 하나이다.
+    Stop,
+}
+
+/// 보내지 않은 까닭이다. 이 오류를 돌려준 호출은 아무것도 보내지 않았다.
+#[derive(Debug)]
+pub enum DotThrowError {
+    /// 설정에서 dot 이 꺼져 있다.
+    DotOff,
+    /// 설정에서 고른 dot 이 없거나, 던진 dot 과 다르다.
+    DotNotChosen,
+    /// dot 을 부를 수 없다. 까닭의 code 이다.
+    DotNotReady(&'static str),
+    /// 던질 때의 계정과 지금 계정이 다르다.
+    AccountChanged,
+    /// 장부에 없는 것을 가리켰다: `work`, `chunk`, `attempt`, `throw`, `repository`.
+    Missing(&'static str),
+    /// 끝났거나 그만둔 일, 합쳤거나 뺀 조각이다.
+    WorkEnded,
+    /// 이 조각을 만드는 다른 시도가 아직 열려 있다.
+    ChunkTaken,
+    /// 지킬 결정을 아직 정하지 않았다.
+    Undecided,
+    /// 닫힌 시도에는 그만하라는 말만 한다.
+    AttemptClosed,
+    /// 그만하라는 말은 시도를 닫은 뒤에 한다.
+    AttemptOpen,
+    /// 앞의 말을 보냈는지 모른다. 새 말로 다시 보내지 않는다.
+    Unsettled,
+    /// 확인하지 않은 던지기가 `MAX_OPEN_THROWS` 개 있다.
+    TooManyOpen,
+    /// `ready_at` 뒤에 다시 부른다.
+    TooSoon {
+        ready_at: i64,
+    },
+    BudgetSpent,
+    /// 잠긴 결정의 글이 들어간다.
+    LockedText,
+    SecretInText,
+    TooLong,
+    Store(AkraWorkStoreError),
+    /// dots 를 읽지 못했다.
+    Dots(anyhow::Error),
+}
+
+impl std::fmt::Display for DotThrowError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = match self {
+            Self::DotOff => "dot_off",
+            Self::DotNotChosen => "dot_not_chosen",
+            Self::DotNotReady(code) => code,
+            Self::AccountChanged => "dot_account_mismatch",
+            Self::Missing(what) => return write!(formatter, "akra_{what}_missing"),
+            Self::WorkEnded => "akra_work_ended",
+            Self::ChunkTaken => "akra_chunk_taken",
+            Self::Undecided => "akra_decision_open",
+            Self::AttemptClosed => "akra_attempt_closed",
+            Self::AttemptOpen => "akra_attempt_open",
+            Self::Unsettled => "dot_message_unsettled",
+            Self::TooManyOpen => "dot_too_many_throws",
+            Self::TooSoon { .. } => "dot_too_soon",
+            Self::BudgetSpent => "akra_budget_spent",
+            Self::LockedText => "akra_locked_text",
+            Self::SecretInText => "akra_work_secret_in_text",
+            Self::TooLong => "dot_message_too_long",
+            Self::Store(error) => return error.fmt(formatter),
+            Self::Dots(error) => return write!(formatter, "{error:#}"),
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for DotThrowError {}
+
+impl From<AkraWorkStoreError> for DotThrowError {
+    fn from(error: AkraWorkStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+pub struct DotThrowService {
+    store: Arc<dyn AkraWorkStorePort>,
+    settings: Arc<dyn EngineSettingsPort>,
+    dots: Arc<dyn DotsPort>,
+    account: AccountReader,
+    now: Clock,
+    /// 마지막으로 보내 본 시각이다. 부르는 동안 잡고 있다: 한 번에 하나만 보낸다.
+    last_try: Mutex<i64>,
+}
+
+impl DotThrowService {
+    /// `account` 는 지금 dots 자격 증명의 계정 지문을 읽는다 (`DotsPort::send_room_request` 가 견주는 값). 읽지
+    /// 못하면 없다.
+    pub fn new(
+        store: Arc<dyn AkraWorkStorePort>,
+        settings: Arc<dyn EngineSettingsPort>,
+        dots: Arc<dyn DotsPort>,
+        account: AccountReader,
+        now: Clock,
+    ) -> Self {
+        Self {
+            store,
+            settings,
+            dots,
+            account,
+            now,
+            last_try: Mutex::new(i64::MIN),
+        }
+    }
+
+    /// 일 조각 하나를 던진다. 돌려준 시도의 메시지에 `sent` 가 없으면 보냈는지 모른다: 다시 보내지 않는다.
+    /// `attempt_id` 가 장부에 있으면 던지지 않고, 모르는 말만 방에서 찾아 있는 기록을 돌려준다.
+    pub fn throw(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        attempt_id: &str,
+    ) -> Result<Attempt, DotThrowError> {
+        let mut last_try = self.turn();
+        // 일을 먼저 읽는다. 그 뒤의 다른 쓰기는 저장할 때 판이 달라 드러난다.
+        let mut work = self.work(work_id)?;
+        let attempts = self.store.attempts(None)?;
+        if let Some(known) = attempts.iter().find(|attempt| attempt.id == attempt_id) {
+            return self.look_for(&attempts, known.clone());
+        }
+        let dot_id = self.chosen_dot()?;
+        if attempts.iter().filter(|attempt| is_open(attempt)).count() >= MAX_OPEN_THROWS {
+            return Err(DotThrowError::TooManyOpen);
+        }
+        self.check_gap(&attempts, *last_try)?;
+        check_going(work.stage)?;
+        let text = first_text(&work, free_chunk(&work.chunks, chunk_id, &attempts)?)?;
+        let started_at = (self.now)();
+        spend(&mut work.budget, started_at)?;
+        // 계정을 읽은 뒤에 목록을 읽는다. 그 사이에 계정이 바뀌면 고른 dot 이 없거나, 보낼 때 거절된다.
+        let account = (self.account)().ok_or(DotThrowError::DotNotReady("dot_account_missing"))?;
+        let dots = self.dots.list_dots().map_err(DotThrowError::Dots)?;
+        let room_id = ready_room(&dots, &dot_id)?;
+
+        let chunk = chunk_mut(&mut work.chunks, chunk_id)?;
+        chunk.state = ChunkState::Building;
+        chunk.attempt_id = Some(attempt_id.to_owned());
+        chunk.pull = None;
+        let attempt = Attempt {
+            id: attempt_id.to_owned(),
+            work_id: work_id.to_owned(),
+            chunk_id: Some(chunk_id.to_owned()),
+            role: Role::Build,
+            engine: Engine::Dot,
+            model: None,
+            revision: chunk.revision,
+            started_at,
+            state: AttemptState::Sending,
+            throw: Some(Throw {
+                dot_id,
+                room_id,
+                account,
+                messages: vec![ThrowMessage {
+                    request_id: request_id(attempt_id, "first"),
+                    kind: MessageKind::First,
+                    text,
+                    sent: None,
+                }],
+            }),
+            candidates: Vec::new(),
+            linked: None,
+            findings: Vec::new(),
+        };
+        self.write(&mut work, &attempt)?;
+        self.send_newest(&attempts, attempt, &mut last_try)
+    }
+
+    /// 던진 시도에 말을 더한다. 재촉과 고칠 것은 열린 시도에만, 그만하라는 말은 닫힌 시도에만 한다.
+    pub fn follow_up(
+        &self,
+        work_id: &str,
+        attempt_id: &str,
+        say: FollowUp<'_>,
+    ) -> Result<Attempt, DotThrowError> {
+        let mut last_try = self.turn();
+        self.settle_in_turn(work_id, attempt_id)?;
+        let mut work = self.work(work_id)?;
+        let attempts = self.store.attempts(None)?;
+        let mut attempt = find_attempt(&attempts, work_id, attempt_id)?.clone();
+        let (kind, name) = match say {
+            FollowUp::Nudge { key, .. } => (MessageKind::Nudge, format!("nudge\0{key}")),
+            FollowUp::Fix { key, .. } => (MessageKind::Fix, format!("fix\0{key}")),
+            FollowUp::Stop => (MessageKind::Stop, "stop".to_owned()),
+        };
+        let request_id = request_id(attempt_id, &name);
+        let throw = attempt
+            .throw
+            .as_mut()
+            .ok_or(DotThrowError::Missing("throw"))?;
+        if throw
+            .messages
+            .iter()
+            .any(|message| message.request_id == request_id)
+        {
+            return Ok(attempt);
+        }
+
+        let stop = kind == MessageKind::Stop;
+        match (stop, attempt.state.is_closed()) {
+            (false, true) => return Err(DotThrowError::AttemptClosed),
+            (true, false) => return Err(DotThrowError::AttemptOpen),
+            _ => {}
+        }
+        // 그만하라는 말은 재촉을 잃었어도 한다. 첫 말이 간 것은 알아야 한다.
+        let must_be_sent = if stop { 1 } else { throw.messages.len() };
+        if throw
+            .messages
+            .iter()
+            .take(must_be_sent)
+            .any(|message| message.sent.is_none())
+        {
+            return Err(DotThrowError::Unsettled);
+        }
+        self.check_still_chosen(&throw.dot_id)?;
+        if (self.account)().as_ref() != Some(&throw.account) {
+            return Err(DotThrowError::AccountChanged);
+        }
+        self.check_gap(&attempts, *last_try)?;
+        // 그만하라는 말은 새로 시키는 것이 아니다. 끝난 일과 예산이 끝난 일에도 한다.
+        if !stop {
+            check_going(work.stage)?;
+            spend(&mut work.budget, (self.now)())?;
+        }
+        let title = attempt
+            .chunk_id
+            .as_ref()
+            .and_then(|id| work.chunks.iter().find(|chunk| chunk.id == *id))
+            .map_or(&work.goal, |chunk| &chunk.title);
+        throw.messages.push(ThrowMessage {
+            request_id,
+            kind,
+            text: checked(follow_up_text(title, say), &work.decisions)?,
+            sent: None,
+        });
+        match kind {
+            MessageKind::Nudge => attempt.state = AttemptState::Quiet,
+            MessageKind::Fix => attempt.state = AttemptState::Again,
+            MessageKind::First | MessageKind::Stop => {}
+        }
+        self.write(&mut work, &attempt)?;
+        self.send_newest(&attempts, attempt, &mut last_try)
+    }
+
+    /// 보냈는지 모르는 말을 방에서 찾아 적는다. 다시 켜진 뒤에 부른다. 찾지 못한 말은 `sent` 가 없는 채로 남는다.
+    pub fn settle(&self, work_id: &str, attempt_id: &str) -> Result<Attempt, DotThrowError> {
+        let _turn = self.turn();
+        self.settle_in_turn(work_id, attempt_id)
+    }
+
+    fn settle_in_turn(&self, work_id: &str, attempt_id: &str) -> Result<Attempt, DotThrowError> {
+        let attempts = self.store.attempts(None)?;
+        let attempt = find_attempt(&attempts, work_id, attempt_id)?.clone();
+        self.look_for(&attempts, attempt)
+    }
+
+    /// 적어 둔 마지막 말을 한 번 보낸다. 보내기 직전에 설정을 다시 읽고, 계정은 port 가 보낼 자격 증명과 견준다.
+    fn send_newest(
+        &self,
+        attempts: &[Attempt],
+        attempt: Attempt,
+        last_try: &mut i64,
+    ) -> Result<Attempt, DotThrowError> {
+        let throw = attempt
+            .throw
+            .as_ref()
+            .ok_or(DotThrowError::Missing("throw"))?;
+        let message = throw
+            .messages
+            .last()
+            .ok_or(DotThrowError::Missing("throw"))?;
+        let refused = match self.check_still_chosen(&throw.dot_id) {
+            Err(refused) => refused,
+            Ok(()) => {
+                *last_try = (self.now)();
+                let sent = self.dots.send_room_request(
+                    &throw.room_id,
+                    &message.text,
+                    &message.request_id,
+                    &throw.account,
+                );
+                match sent {
+                    Err(error) if error.is::<DotAccountMismatch>() => DotThrowError::AccountChanged,
+                    Ok(receipt) if receipt.request_id_echoed => {
+                        let sent = SentMessage {
+                            message_id: receipt.message_id,
+                            at: receipt
+                                .created_at
+                                .as_deref()
+                                .and_then(millis)
+                                .unwrap_or(*last_try),
+                        };
+                        let found = [(message.request_id.clone(), sent)];
+                        let recorded = self.record_sent(&attempt.work_id, &attempt.id, &found);
+                        return Ok(known_or_written(recorded, attempt));
+                    }
+                    // 답을 잃었거나 다른 요청의 답이다. 갔는지 모르므로 방에서 찾는다.
+                    Ok(_) | Err(_) => {
+                        return Ok(known_or_written(
+                            self.look_for(attempts, attempt.clone()),
+                            attempt,
+                        ));
+                    }
+                }
+            }
+        };
+        // 보내지 않은 것이 분명하다. 첫 말이면 던진 것이 없으므로 시도를 닫는다. 적지 못해도 `Sending` 으로 남을 뿐이다.
+        if message.kind == MessageKind::First {
+            let _ = self.update(&attempt.work_id, &attempt.id, |attempt| {
+                if attempt.state == AttemptState::Sending {
+                    attempt.state = AttemptState::Failed;
+                }
+            });
+        }
+        Err(refused)
+    }
+
+    /// 보냈는지 모르는 말의 `request_id` 를 방에서 찾는다. 읽기만 한다.
+    fn look_for(&self, attempts: &[Attempt], attempt: Attempt) -> Result<Attempt, DotThrowError> {
+        let throw = attempt
+            .throw
+            .as_ref()
+            .ok_or(DotThrowError::Missing("throw"))?;
+        let unknown: Vec<&str> = throw
+            .messages
+            .iter()
+            .filter(|message| message.sent.is_none())
+            .map(|message| message.request_id.as_str())
+            .collect();
+        if unknown.is_empty() {
+            return Ok(attempt);
+        }
+        let anchor = sent_before(attempts, &throw.room_id, attempt.started_at);
+        let found: Vec<(String, SentMessage)> = self
+            .room_since(&throw.room_id, anchor)
+            .map_err(DotThrowError::Dots)?
+            .into_iter()
+            .filter(|message| !message.from_dot)
+            .filter_map(|message| {
+                let request_id = message.request_id?;
+                let sent = SentMessage {
+                    at: millis(&message.created_at).unwrap_or(attempt.started_at),
+                    message_id: message.id,
+                };
+                unknown
+                    .contains(&request_id.as_str())
+                    .then_some((request_id, sent))
+            })
+            .collect();
+        if found.is_empty() {
+            return Ok(attempt);
+        }
+        self.record_sent(&attempt.work_id, &attempt.id, &found)
+    }
+
+    /// `anchor` 뒤의 메시지를 모두 읽는다. 던진 적이 없는 방이면 앞을 알 수 없으므로 최근 메시지만 읽는다.
+    fn room_since(&self, room_id: &str, anchor: Option<&str>) -> anyhow::Result<Vec<DotMessage>> {
+        let Some(anchor) = anchor else {
+            return Ok(self.dots.room_messages(room_id)?.messages);
+        };
+        let mut messages = Vec::new();
+        let mut after = anchor.to_owned();
+        for _ in 0..MAX_ROOM_PAGES {
+            let page = self.dots.room_messages_after(room_id, &after)?;
+            messages.extend(page.messages);
+            match page.next_after {
+                Some(next) => after = next,
+                None => break,
+            }
+        }
+        Ok(messages)
+    }
+
+    fn record_sent(
+        &self,
+        work_id: &str,
+        attempt_id: &str,
+        found: &[(String, SentMessage)],
+    ) -> Result<Attempt, DotThrowError> {
+        self.update(work_id, attempt_id, |attempt| {
+            let Some(throw) = &mut attempt.throw else {
+                return;
+            };
+            for message in &mut throw.messages {
+                if message.sent.is_none() {
+                    message.sent = found
+                        .iter()
+                        .find(|(request_id, _)| *request_id == message.request_id)
+                        .map(|(_, sent)| sent.clone());
+                }
+            }
+            let first_sent = throw
+                .messages
+                .first()
+                .is_some_and(|message| message.sent.is_some());
+            if attempt.state == AttemptState::Sending && first_sent {
+                attempt.state = AttemptState::Thrown;
+            }
+        })
+    }
+
+    /// 장부의 지금 시도를 고친다. 그 사이에 다른 쓰기가 있었으면 다시 읽고 고친다.
+    fn update(
+        &self,
+        work_id: &str,
+        attempt_id: &str,
+        change: impl Fn(&mut Attempt),
+    ) -> Result<Attempt, DotThrowError> {
+        let mut retries = 0;
+        loop {
+            let mut work = self.work(work_id)?;
+            let attempts = self.store.attempts(Some(work_id))?;
+            let mut attempt = find_attempt(&attempts, work_id, attempt_id)?.clone();
+            change(&mut attempt);
+            match self.write(&mut work, &attempt) {
+                Err(DotThrowError::Store(AkraWorkStoreError::Stale))
+                    if retries < RECORD_RETRIES =>
+                {
+                    retries += 1;
+                }
+                written => return written.map(|()| attempt),
+            }
+        }
+    }
+
+    fn write(&self, work: &mut Work, attempt: &Attempt) -> Result<(), DotThrowError> {
+        let change = WorkChange {
+            attempts: std::slice::from_ref(attempt),
+            ..WorkChange::default()
+        };
+        Ok(self.store.save(work, change)?)
+    }
+
+    fn work(&self, id: &str) -> Result<Work, DotThrowError> {
+        self.store.work(id)?.ok_or(DotThrowError::Missing("work"))
+    }
+
+    fn chosen_dot(&self) -> Result<String, DotThrowError> {
+        let settings = self.settings.load();
+        if !settings.on.contains(&Engine::Dot) {
+            return Err(DotThrowError::DotOff);
+        }
+        settings.dot_id.ok_or(DotThrowError::DotNotChosen)
+    }
+
+    fn check_still_chosen(&self, dot_id: &str) -> Result<(), DotThrowError> {
+        if self.chosen_dot()? == dot_id {
+            Ok(())
+        } else {
+            Err(DotThrowError::DotNotChosen)
+        }
+    }
+
+    /// 모든 던지기의 마지막 말에서 1분이 지났는지 본다. 답을 잃은 말의 시각은 장부에 없으므로 `last_try` 도 본다.
+    fn check_gap(&self, attempts: &[Attempt], last_try: i64) -> Result<(), DotThrowError> {
+        let last = attempts
+            .iter()
+            .filter_map(|attempt| Some((attempt.started_at, attempt.throw.as_ref()?)))
+            .flat_map(|(started_at, throw)| {
+                sent_messages(throw).map(|sent| sent.at).chain([started_at])
+            })
+            .fold(last_try, i64::max);
+        let ready_at = last.saturating_add(MIN_GAP_MS);
+        if (self.now)() < ready_at {
+            return Err(DotThrowError::TooSoon { ready_at });
+        }
+        Ok(())
+    }
+
+    fn turn(&self) -> MutexGuard<'_, i64> {
+        self.last_try.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 보낸 뒤의 읽기와 쓰기가 실패해도 보내기를 부른 쪽에는 오류가 아니다. 적은 그대로 (`sent` 없음) 돌려주고, 다음
+/// `settle` 이 방에서 찾는다.
+fn known_or_written(known: Result<Attempt, DotThrowError>, written: Attempt) -> Attempt {
+    known.unwrap_or_else(|error| {
+        tracing::warn!(%error, attempt = %written.id, "the dot message is not confirmed");
+        written
+    })
+}
+
+fn is_open(attempt: &Attempt) -> bool {
+    attempt.throw.is_some() && !attempt.state.is_closed() && attempt.state != AttemptState::Passed
+}
+
+fn sent_messages(throw: &Throw) -> impl Iterator<Item = &SentMessage> {
+    throw
+        .messages
+        .iter()
+        .filter_map(|message| message.sent.as_ref())
+}
+
+/// 이 방에서 `started_at` 이나 그 전에 보낸 마지막 메시지의 id 이다.
+fn sent_before<'a>(attempts: &'a [Attempt], room_id: &str, started_at: i64) -> Option<&'a str> {
+    attempts
+        .iter()
+        .filter_map(|attempt| attempt.throw.as_ref())
+        .filter(|throw| throw.room_id == room_id)
+        .flat_map(sent_messages)
+        .filter(|sent| sent.at <= started_at)
+        .max_by_key(|sent| sent.at)
+        .map(|sent| sent.message_id.as_str())
+}
+
+fn find_attempt<'a>(
+    attempts: &'a [Attempt],
+    work_id: &str,
+    attempt_id: &str,
+) -> Result<&'a Attempt, DotThrowError> {
+    attempts
+        .iter()
+        .find(|attempt| attempt.id == attempt_id && attempt.work_id == work_id)
+        .ok_or(DotThrowError::Missing("attempt"))
+}
+
+/// 지금 던져도 되는 조각이다.
+fn free_chunk<'a>(
+    chunks: &'a [Chunk],
+    chunk_id: &str,
+    attempts: &[Attempt],
+) -> Result<&'a Chunk, DotThrowError> {
+    let chunk = chunks
+        .iter()
+        .find(|chunk| chunk.id == chunk_id)
+        .ok_or(DotThrowError::Missing("chunk"))?;
+    if matches!(chunk.state, ChunkState::Merged | ChunkState::Dropped) {
+        return Err(DotThrowError::WorkEnded);
+    }
+    let taken = attempts.iter().any(|attempt| {
+        chunk.attempt_id.as_ref() == Some(&attempt.id) && !attempt.state.is_closed()
+    });
+    if taken {
+        return Err(DotThrowError::ChunkTaken);
+    }
+    Ok(chunk)
+}
+
+fn chunk_mut<'a>(chunks: &'a mut [Chunk], chunk_id: &str) -> Result<&'a mut Chunk, DotThrowError> {
+    chunks
+        .iter_mut()
+        .find(|chunk| chunk.id == chunk_id)
+        .ok_or(DotThrowError::Missing("chunk"))
+}
+
+fn check_going(stage: WorkStage) -> Result<(), DotThrowError> {
+    match stage {
+        WorkStage::Done | WorkStage::Stopped => Err(DotThrowError::WorkEnded),
+        WorkStage::Deciding | WorkStage::Doing | WorkStage::Checking => Ok(()),
+    }
+}
+
+/// 적을 때 하나를 쓴다. 보내지 못해도 돌려주지 않는다: 다시 켜져도 예산보다 많이 보내지 않는다.
+fn spend(budget: &mut Budget, now: i64) -> Result<(), DotThrowError> {
+    if now >= budget.until {
+        return Err(DotThrowError::BudgetSpent);
+    }
+    budget.sends_left = budget
+        .sends_left
+        .checked_sub(1)
+        .ok_or(DotThrowError::BudgetSpent)?;
+    Ok(())
+}
+
+fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, DotThrowError> {
+    let dot = dots
+        .iter()
+        .find(|dot| dot.id == dot_id)
+        .ok_or(DotThrowError::DotNotReady("dot_missing"))?;
+    if dot.status != "active" {
+        return Err(DotThrowError::DotNotReady("dot_inactive"));
+    }
+    if dot.paused {
+        return Err(DotThrowError::DotNotReady("dot_paused"));
+    }
+    dot.messaging_room_id
+        .clone()
+        .ok_or(DotThrowError::DotNotReady("dot_room_missing"))
+}
+
+/// 첫 말이다. 할 일 하나와 지킬 결정만 담고, 표식이나 정해진 답장을 시키지 않는다.
+fn first_text(work: &Work, chunk: &Chunk) -> Result<String, DotThrowError> {
+    let repository = work
+        .repository
+        .as_ref()
+        .ok_or(DotThrowError::Missing("repository"))?;
+    let mut keeps = String::new();
+    for id in &chunk.keeps {
+        let decision = work
+            .decisions
+            .iter()
+            .find(|decision| decision.id == *id)
+            .ok_or(DotThrowError::Undecided)?;
+        // 빼고 던지면 dot 은 지킬 것을 모르고 만든다. 던지지 않는다.
+        if decision.locked {
+            return Err(DotThrowError::LockedText);
+        }
+        let answer = decision.answer.as_ref().ok_or(DotThrowError::Undecided)?;
+        keeps.push_str(&format!("\n- {}: {}", decision.ask, answer));
+    }
+    if !keeps.is_empty() {
+        keeps.insert_str(0, "\n\n지킬 결정:");
+    }
+    let text = format!(
+        "{} 저장소에서 할 일 하나를 부탁합니다.\n\n{}\n{}{keeps}\n\n\
+         직접 만들고 시험한 뒤 {} 브랜치로 PR 을 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요.\n\n\
+         Codex 를 부르지 말고 자체 서브에이전트로 해 주세요.",
+        work.project,
+        chunk.title.trim(),
+        chunk.task.trim(),
+        repository.base_branch,
+    );
+    checked(text, &work.decisions)
+}
+
+/// 방은 하나이고 여러 일이 섞이므로 어느 일인지 제목으로 말한다.
+fn follow_up_text(title: &str, say: FollowUp<'_>) -> String {
+    match say {
+        FollowUp::Nudge { ask, .. } => {
+            format!("앞에 부탁한 \"{title}\" 일입니다. {}", ask.trim())
+        }
+        FollowUp::Fix { seen, .. } => format!(
+            "앞에 부탁한 \"{title}\" 일에서 고칠 것이 있습니다. 같은 PR 에 고쳐 올려 주세요. 합치지는 마세요.\n\n{}",
+            seen.trim()
+        ),
+        FollowUp::Stop => {
+            format!(
+                "앞에 부탁한 \"{title}\" 일은 이제 그만하셔도 됩니다. 더 올리지 않으셔도 됩니다."
+            )
+        }
+    }
+}
+
+/// 보내도 되는 글이면 그대로 돌려준다. 가려서 보내지 않고 거절한다.
+// shortcut: 잠긴 글은 글자 그대로 들어간 것만 찾는다. 아주 짧은 잠긴 답은 관계없는 글도 막고, 그 일은 Codex 가 한다.
+// 바꾸어 쓴 글까지 막으려면 조각에 출처를 단 뒤에 (V2) 견준다.
+fn checked(text: String, decisions: &[Decision]) -> Result<String, DotThrowError> {
+    let locked = decisions
+        .iter()
+        .filter(|decision| decision.locked)
+        .flat_map(|decision| {
+            [
+                Some(&decision.ask),
+                decision.answer.as_ref(),
+                decision.source.as_ref(),
+                decision.check.as_ref(),
+            ]
+        })
+        .flatten()
+        .map(|part| part.trim())
+        .any(|part| !part.is_empty() && text.contains(part));
+    if locked {
+        return Err(DotThrowError::LockedText);
+    }
+    if !secret_spans(IssueTextField::Body, &text).is_empty() {
+        return Err(DotThrowError::SecretInText);
+    }
+    if text.chars().count() > MESSAGE_MAX_CHARS {
+        return Err(DotThrowError::TooLong);
+    }
+    Ok(text)
+}
+
+/// 시도와 말의 이름으로 정한 UUID 모양의 id 이다. 같은 말은 다시 켜져도 늘 같은 값이다.
+fn request_id(attempt_id: &str, name: &str) -> String {
+    let digest = Sha256::digest(format!("akra-dot-throw\0{attempt_id}\0{name}"));
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = format!("{:032x}", u128::from_be_bytes(bytes));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn millis(at: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .ok()
+        .map(|at| at.timestamp_millis())
+}
+
+#[cfg(test)]
+mod tests;
