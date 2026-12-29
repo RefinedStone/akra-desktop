@@ -1,0 +1,268 @@
+//! Real local ledger, a scripted reader and no network or model.
+use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Role};
+use akra_domain::domain::akra_work::engine::EngineSettings;
+use akra_domain::domain::akra_work::{ChunkState, Said, Speaker, Work, WorkStage};
+use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use akra_ports::application::port::outbound::akra_work_bot_port::{
+    AkraWorkBotPort, AkraWorkBotRequest,
+};
+use akra_ports::application::port::outbound::akra_work_store_port::{
+    AkraWorkStorePort, EngineSettingsPort, WorkChange,
+};
+use akra_services::application::service::akra_work::listen::{ListenContext, ListenService};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::time::Duration;
+
+#[derive(Default)]
+struct Bot {
+    inputs: Mutex<Vec<Value>>,
+    outputs: Mutex<Vec<Value>>,
+    append: Mutex<Option<Arc<SqliteAkraWorkStore>>>,
+    settings: Mutex<EngineSettings>,
+}
+
+impl EngineSettingsPort for Bot {
+    fn load(&self) -> EngineSettings {
+        self.settings.lock().unwrap().clone()
+    }
+    fn save(&self, s: &EngineSettings) -> anyhow::Result<()> {
+        *self.settings.lock().unwrap() = s.clone();
+        Ok(())
+    }
+}
+
+impl AkraWorkBotPort for Bot {
+    fn read(
+        &self,
+        r: AkraWorkBotRequest<'_>,
+        _: &AtomicBool,
+        _: Duration,
+    ) -> anyhow::Result<String> {
+        assert_eq!(r.output_schema["additionalProperties"], false);
+        assert!(r.data.chars().count() <= 6000);
+        let data: Value = serde_json::from_str(r.data)?;
+        let cards = data["cards"].as_array().unwrap();
+        assert!(cards.len() <= 10 && cards.iter().all(|c| c.to_string().chars().count() <= 300));
+        self.inputs.lock().unwrap().push(data);
+        if let Some(ledger) = self.append.lock().unwrap().take() {
+            say(&ledger, "둘");
+            say(&ledger, "셋");
+        }
+        let next = self.outputs.lock().unwrap().remove(0);
+        anyhow::ensure!(!next.is_null(), "offline");
+        Ok(json!({"turns":next}).to_string())
+    }
+}
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("fixtures/akra_work_contract_v1.json")).unwrap()
+}
+fn work() -> Work {
+    let mut work: Work = serde_json::from_value(
+        fixture()["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    work.version = 0;
+    work
+}
+
+fn setup(test: impl FnOnce(Arc<SqliteAkraWorkStore>, Arc<Bot>)) {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("listen-{:x}", rand::random::<u64>()));
+    test(
+        Arc::new(SqliteAkraWorkStore::open(&home).unwrap()),
+        Arc::default(),
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+fn say(db: &SqliteAkraWorkStore, text: &str) {
+    db.say(&Said {
+        number: 0,
+        who: Speaker::Me,
+        text: text.into(),
+        at: 1,
+        work_id: None,
+        workspace: Some("/work/sample-booking".into()),
+        answers: vec![],
+    })
+    .unwrap();
+}
+
+fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
+    let w = work();
+    ListenService::new(db.clone(), bot.clone(), bot.clone()).drain(
+        &ListenContext {
+            repository: w.repository.unwrap(),
+            project: w.project,
+            budget: w.budget,
+        },
+        &AtomicBool::new(false),
+        Duration::from_secs(1),
+        || 2,
+    )
+}
+
+fn turn(heard: &[u64], action: &str) -> Value {
+    json!({"reply":"들었습니다","heard":heard,"action":action,"decisionId":"","workId":"","answer":"","cites":[]})
+}
+
+#[test]
+fn failure_keeps_speech_and_concurrent_arrivals_are_heard_together_once() {
+    setup(|db, bot| {
+        say(&db, "후기");
+        bot.settings.lock().unwrap().on.clear();
+        run(&db, &bot).unwrap();
+        assert!(bot.inputs.lock().unwrap().is_empty());
+        bot.save(&EngineSettings::default()).unwrap();
+        *bot.outputs.lock().unwrap() = vec![
+            Value::Null,
+            json!([turn(&[1], "plan")]),
+            json!([turn(&[1], "plan"), turn(&[2, 3], "reply")]),
+        ];
+        assert!(run(&db, &bot).is_err());
+        assert_eq!(db.said(0).unwrap().len(), 1);
+        *bot.append.lock().unwrap() = Some(db.clone());
+        run(&db, &bot).unwrap();
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 3);
+        assert_eq!(inputs[2]["messages"].as_array().unwrap().len(), 2);
+        let said = db.said(0).unwrap();
+        assert_eq!(said[3].answers, [1]);
+        assert_eq!(said[4].answers, [2, 3]);
+        assert!(said[4].text.contains("출처 없음"));
+        let attempts = db.attempts(None).unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].role, Role::Plan);
+        assert_eq!(attempts[0].state, AttemptState::Sending);
+        assert_eq!(
+            db.works().unwrap()[0].budget.sends_left + 1,
+            work().budget.sends_left
+        );
+    });
+}
+
+#[test]
+fn omission_is_retried_only_once_without_losing_a_later_valid_turn() {
+    setup(|db, bot| {
+        for i in 0..12 {
+            let mut w = work();
+            w.id = format!("work-{i}");
+            db.save(&mut w, WorkChange::default()).unwrap();
+        }
+        say(&db, "하나");
+        say(&db, "둘");
+        say(&db, "셋");
+        *bot.outputs.lock().unwrap() = vec![
+            json!([turn(&[1], "reply"), turn(&[3], "reply")]),
+            json!([turn(&[3], "reply")]),
+        ];
+        run(&db, &bot).unwrap();
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0]["more"], 2);
+        assert_eq!(inputs[1]["messages"][0]["number"], 2);
+        let said = db.said(3).unwrap();
+        assert_eq!(said.len(), 3);
+        assert_eq!(said[1].text, "아직 듣지 못함");
+        assert_eq!(said[2].answers, [3]);
+    });
+}
+
+#[test]
+fn only_dependent_work_moves_and_its_old_attempt_cannot_win() {
+    setup(|db, bot| {
+        let mut w = work();
+        let mut attempt: Attempt =
+            serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
+        attempt.id = "a-2".into();
+        attempt.role = Role::Build;
+        attempt.state = AttemptState::Thrown;
+        db.save(
+            &mut w,
+            WorkChange {
+                attempts: &[attempt],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        say(&db, "누구나 가능");
+        let mut t = turn(&[1], "decide");
+        t["workId"] = json!("w-1");
+        t["decisionId"] = json!("d-who");
+        t["answer"] = json!("누구나");
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        run(&db, &bot).unwrap();
+        let changed = db.work("w-1").unwrap().unwrap();
+        assert_eq!(changed.revision, w.revision + 1);
+        assert_eq!(changed.stage, WorkStage::Deciding);
+        assert_eq!(changed.chunks[0], w.chunks[0]);
+        assert_eq!(changed.chunks[2..], w.chunks[2..]);
+        let revised = &changed.chunks[1];
+        assert_eq!(revised.state, ChunkState::Waiting);
+        assert!(revised.attempt_id.is_none() && revised.pull.is_none());
+        assert_eq!(revised.revision, changed.revision);
+        assert_eq!(db.attempts(None).unwrap()[0].state, AttemptState::Dropped);
+    });
+}
+
+#[test]
+fn unknown_work_locked_decisions_and_unbounded_text_cannot_start_work() {
+    setup(|db, bot| {
+        let mut w = work();
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "별점");
+        say(&db, "다른 일");
+        say(&db, &"가".repeat(6001));
+        let mut locked = turn(&[1], "decide");
+        locked["workId"] = json!("w-1");
+        locked["decisionId"] = json!("d-star");
+        locked["answer"] = json!("하나");
+        let mut wrong = turn(&[2], "plan");
+        wrong["workId"] = json!("other");
+        *bot.outputs.lock().unwrap() = vec![json!([locked, wrong])];
+        run(&db, &bot).unwrap();
+        assert_eq!(db.works().unwrap(), vec![w]);
+        assert!(db.attempts(None).unwrap().is_empty());
+        assert_eq!(db.said(3).unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
+    setup(|db, bot| {
+        say(&db, "한 번");
+        *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "plan")])];
+        let w = work();
+        let mut context = ListenContext {
+            repository: w.repository.unwrap(),
+            project: w.project,
+            budget: w.budget,
+        };
+        context.budget.sends_left = 0;
+        let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    service
+                        .drain(
+                            &context,
+                            &AtomicBool::new(false),
+                            Duration::from_secs(1),
+                            || 2,
+                        )
+                        .unwrap()
+                });
+            }
+        });
+        assert!(db.attempts(None).unwrap().is_empty());
+        assert_eq!(bot.inputs.lock().unwrap().len(), 1);
+        assert_eq!(db.said(1).unwrap().len(), 1);
+    });
+}
