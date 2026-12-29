@@ -807,7 +807,8 @@ Desktop or Gateway host sends it yet; that is #4449.
   while the pull request is still open. The delivery row shows `permit_missing: integrate` until then, and
   `done` after it. The local `akra-agent/...` branch stays. The slot stays in use when the kernel cannot read
   that the head of the pull request is the delivered commit, or when the slot has changes that are not in a
-  commit. The kernel tries again in each 5-minute window.
+  commit. The kernel tries again in each 5-minute window. Files that Git ignores are an exception: the return
+  deletes them, as it does for a slot whose work is merged.
 - `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
   commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
   whether the pull request is merged or closed later. The caller reads that from GitHub. A blocked delivery
