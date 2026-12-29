@@ -1,6 +1,18 @@
 //! One path policy for current files and rename sources. Content is checked separately.
 use crate::domain::akra_work::pull_merge::SensitiveChange;
 
+// These repository-owned files select CI contracts and configure branch rules.
+// Keep the list aligned with docs/reference/ci-branch-strategy.md and their consumers.
+const REPOSITORY_CI_FILES: &[&str] = &[
+    "deny.toml",
+    "sonar-project.properties",
+    "scripts/ci-crate-ownership.json",
+    "scripts/ci-dev-policy.json",
+    "scripts/ci-quality-policy.json",
+    "scripts/ci-quality-gitleaks.toml",
+    "scripts/ci-quality-gitleaks-exceptions.json",
+];
+
 const CI_DIRECTORIES: &[&str] = &[
     ".github/workflows/",
     ".github/actions/",
@@ -83,7 +95,10 @@ pub(super) fn sensitive_path(path: &str) -> Option<SensitiveChange> {
     use SensitiveChange::*;
     let path = path.to_lowercase();
     let name = path.rsplit('/').next().unwrap_or_default();
-    if CI_DIRECTORIES.iter().any(|p| path.contains(p))
+    if path == "scripts/ci-branch-rules.json" {
+        Some(RepositoryRules)
+    } else if REPOSITORY_CI_FILES.contains(&path.as_str())
+        || CI_DIRECTORIES.iter().any(|p| path.contains(p))
         || CI_FILES.contains(&name)
         || name.contains("gitlab-ci")
     {
@@ -103,7 +118,8 @@ pub(super) fn sensitive_path(path: &str) -> Option<SensitiveChange> {
         .any(|s| path.contains(s))
     {
         Some(Permissions)
-    } else if DEPENDENCY_FILES.contains(&name)
+    } else if path == "scripts/ci-python-requirements.txt"
+        || DEPENDENCY_FILES.contains(&name)
         || DEPENDENCY_SUFFIXES
             .iter()
             .any(|suffix| name.ends_with(suffix))
