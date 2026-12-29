@@ -229,11 +229,14 @@ try {
   await page.waitForFunction(() => document.querySelector("[data-testid=terminal-view]"));
   for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.shellInput) !== "git st"; tries += 1) await page.waitForTimeout(50);
   // 찍힌 주소와 프로그램이 보낸 링크는 Ctrl+클릭으로 연다. 그냥 클릭은 터미널을 고르는 일이다.
-  await app.evaluate(({ BrowserWindow, shell }) => {
+  const printed = join(root, "package.json");
+  await app.evaluate(({ BrowserWindow, ipcMain, shell }, path) => {
     globalThis.opened = [];
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
-    BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", 1, "\r\n주소 https://example.com/device.\r\n\u001b]8;;https://example.com/hidden\u0007shown\u001b]8;;\u0007\r\n");
-  });
+    ipcMain.removeHandler("akra:open-answer-file");
+    ipcMain.handle("akra:open-answer-file", (_event, _folder, file, line) => { globalThis.opened.push(`${file} ${line}`); });
+    BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", 1, `\r\n주소 https://example.com/device.\r\n\u001b]8;;https://example.com/hidden\u0007shown\u001b]8;;\u0007\r\n${path}:3:1 error\r\n`);
+  }, printed);
   const terminalView = page.getByTestId("terminal-view");
   const onLink = async (row, column, url) => {
     const at = await page.waitForFunction(([down, across]) => {
@@ -252,8 +255,10 @@ try {
   };
   await onLink(0, 12, "https://example.com/device\n");
   await onLink(1, 3, "https://example.com/hidden\n");
-  for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.opened.length) < 2; tries += 1) await page.waitForTimeout(50);
-  assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://example.com/device", "https://example.com/hidden"]);
+  // 파일은 고른 편집기에서 그 줄을 연다.
+  await onLink(2, 3, `${printed}:3\n`);
+  for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.opened.length) < 3; tries += 1) await page.waitForTimeout(50);
+  assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://example.com/device", "https://example.com/hidden", `${printed} 3`]);
   // 연 글쇠로 닫는다. 셸에서 Ctrl+J 는 Enter 라서, 셸로 가면 쓰던 명령을 실행한다. 다른 Ctrl 조합은 셸의 것이다.
   await page.keyboard.press("Control+k");
   await page.keyboard.press("ControlOrMeta+j");
