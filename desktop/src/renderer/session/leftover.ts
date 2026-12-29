@@ -16,7 +16,7 @@ type Request = <T>(method: string, params: unknown) => Promise<T>;
 const INTERNAL_ERROR = -32603;
 
 /** 옛 Codex 는 이 요청을 모르고, 이 기능을 끈 Codex 는 거절한다. 그때는 남은 일도 없다. */
-function refused(error: unknown): null {
+export function refused(error: unknown): null {
   if (error instanceof JsonRpcError && error.code !== INTERNAL_ERROR) return null;
   throw error;
 }

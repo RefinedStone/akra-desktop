@@ -1701,7 +1701,8 @@ describe("subscription of the thread that the window leaves", () => {
       await flush();
       expect(h.sent.at(-1)).toMatchObject({ method: "thread/resume", params: { threadId: "b" } });
       expect(unsubscribed(h)).toEqual([]);
-      if (!acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; }
+      if (!acknowledged) { h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; await flush(); }
+      expect(unsubscribed(h)).toEqual([]);
       h.session.stop();
     }
   });
@@ -1729,10 +1730,11 @@ describe("subscription of the thread that the window leaves", () => {
   const command = { itemId: "server", processId: "7", command: "npm run dev", cwd: "/work/example-app" };
   const goal = { threadId: "t1", objective: "finish", status: "active" };
   /** 도는 명령과 Codex 의 남은 일을 답하는 실험 접속이다. */
-  const withHistory = (h: ReturnType<typeof harness>, answers: { commands: object[] | Error; goal: object | null }) => {
-    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async (method: string) => {
-      if (method === "thread/backgroundTerminals/list") { if (answers.commands instanceof Error) throw answers.commands; return { data: answers.commands } as never; }
-      return (method === "thread/goal/get" ? { goal: answers.goal } : { data: [] }) as never;
+  const withHistory = (h: ReturnType<typeof harness>, answers: { commands: object[] | Error; goal: object | Error | null; ready?: boolean }) => {
+    h.session.history = () => ({ ready: async () => answers.ready ?? true, request: async (method: string) => {
+      const answer = method === "thread/backgroundTerminals/list" ? answers.commands : method === "thread/goal/get" ? answers.goal : [];
+      if (answer instanceof Error) throw answer;
+      return (method === "thread/goal/get" ? { goal: answer } : { data: answer }) as never;
     } });
     return answers;
   };
@@ -1758,17 +1760,56 @@ describe("subscription of the thread that the window leaves", () => {
       void h.session.openThread("b");
       await vi.advanceTimersByTimeAsync(61_000);
       expect(unsubscribed(h)).toEqual([]);
-      answers.commands = new Error("no answer");
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(unsubscribed(h)).toEqual([]);
-      answers.commands = [];
-      await vi.advanceTimersByTimeAsync(60_000);
+      // 확인하지 못한 것은 없는 것이 아니다.
+      const unsure = [{ commands: new Error("no answer") }, { commands: new JsonRpcError(-32603, "internal") }, { commands: [], goal: new Error("no answer") }, { goal: null, ready: false }];
+      for (const each of unsure) {
+        Object.assign(answers, each);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(unsubscribed(h)).toEqual([]);
+      }
+      answers.ready = true;
+      // 다른 대화의 소식이 다시 볼 때를 미루지 않는다.
+      h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "idle" } } });
+      await vi.advanceTimersByTimeAsync(0);
       expect(unsubscribed(h)).toEqual(["t1"]);
       h.session.stop();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("looks again after a minute although another left conversation keeps the window busy", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    vi.useFakeTimers();
+    try {
+      void h.session.openThread("b"); await vi.advanceTimersByTimeAsync(0);
+      void h.session.openThread("c"); await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(40_000);
+      h.receive({ method: "thread/status/changed", params: { threadId: "b", status: { type: "idle" } } });
+      await vi.advanceTimersByTimeAsync(0);
+      answers.commands = [];
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(unsubscribed(h)).toContain("t1");
+      h.session.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends it when the answer to the start comes after the end of the turn", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const sending = h.session.sendMessage("short");
+    await leave(h);
+    await ended(h, "turn/completed", { turn: { id: "new-turn", status: "completed", items: [], error: null } });
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual([]);
+    h.replyTo("turn/start", { turn: { id: "new-turn" } }); await sending; await flush();
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
   });
 
   it("keeps it while a Codex goal goes on, and ends it when this Codex does not know such requests", async () => {
