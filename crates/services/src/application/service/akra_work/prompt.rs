@@ -53,7 +53,7 @@ pub(super) fn prepare(
             }),
         ),
         Split { code, returned } => (
-            "남은 일을 PR 단위로 나눈다. chunks의 조각은 그대로 남으므로 남은 일만 나눈다. owed의 결정마다 그것을 keeps로 지키는 새 조각이 하나 이상 있어야 한다. 하지 않기로 바뀌어 만들 것이 없으면 그 결정의 id만 unneeded에 적는다. merged인 조각이 지키던 결정이 owed에 있으면 합친 뒤에 답이 바뀐 것이므로, 되돌리거나 새 답에 맞게 고치는 조각을 더한다. returned는 앞에서 나눈 것을 돌려보낸 까닭이다. needs는 앞 조각의 0부터 시작하는 배열 번호, keeps는 지킬 결정 id이다. 양의 예상 줄 수와 models 중 모델과 effort를 고른다. 목록이 비면 빈 문자열로 둔다. 기획에 없는 결정을 만나면 gap과 빈 chunks를 낸다.",
+            "남은 일을 PR 단위로 나눈다. chunks의 조각은 그대로 남으므로 남은 일만 나눈다. owed의 결정마다 그것을 keeps로 지키는 새 조각이 하나 이상 있어야 한다. 하지 않기로 바뀌어 만들 것이 없으면 그 결정의 id만 unneeded에 적는다. merged인 조각이 지키던 결정이 owed에 있으면 합친 뒤에 답이 바뀐 것이므로, 되돌리거나 새 답에 맞게 고치는 조각을 더한다. returned는 앞에서 나눈 것을 돌려보낸 까닭이다. needs는 이번에 나눈 앞 조각의 0부터 시작하는 배열 번호, after는 먼저 끝나야 하는 chunks의 조각 id이다. 합친 것을 고치는 조각이 있으면 거기에 기댄 새 조각은 needs로 그 뒤에 둔다. keeps는 지킬 결정 id이다. 양의 예상 줄 수와 models 중 모델과 effort를 고른다. 목록이 비면 빈 문자열로 둔다. 기획에 없는 결정을 만나면 gap과 빈 chunks를 낸다.",
             json!({"goal":goal,"check":check,"decisions":decisions,"owed":owed(work),"chunks":chunks(),"code":code,"returned":returned,"models":models}),
         ),
         ReviewPlan => (

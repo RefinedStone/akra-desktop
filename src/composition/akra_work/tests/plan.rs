@@ -19,6 +19,8 @@ struct Bot {
     called: Mutex<Vec<&'static str>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
     hold: AtomicBool,
+    /// 답을 남기지 못한다.
+    broken: AtomicBool,
     /// 듣기가 고를 동작이다: 동작, 일, 결정, 답.
     heard: Mutex<[String; 4]>,
 }
@@ -69,13 +71,14 @@ impl AkraWorkBotPort for Bot {
                 .map(|(at, id)| {
                     // 하나씩 차례로 한다.
                     let needs: Vec<_> = at.checked_sub(1).into_iter().collect();
-                    json!({"title": format!("{id} 만들기"), "task": "만든다", "needs": needs,
+                    json!({"title": format!("{id} 만들기"), "task": "만든다", "needs": needs, "after": [],
                         "keeps": [id], "expectedLines": 40, "model": "", "effort": ""})
                 })
                 .collect();
             json!({"result": "ready", "line": "나눔", "artifact": {"chunks": chunks, "unneeded": []}})
         } else {
             self.note("plan");
+            anyhow::ensure!(!self.broken.load(Ordering::SeqCst), "broken");
             while self.hold.load(Ordering::SeqCst) {
                 anyhow::ensure!(!cancel.load(Ordering::SeqCst), "interrupted");
                 std::thread::sleep(Duration::from_millis(5));
@@ -144,6 +147,26 @@ fn plans(world: &World) -> Vec<Attempt> {
     let mut attempts = world.ledger().attempts(None).unwrap();
     attempts.retain(|it| it.role == Role::Plan);
     attempts
+}
+
+/// 듣기가 적는 것이다: 정할 일과 아직 부르지 않은 기획 하나이다.
+fn seed_plan(world: &World, sends_left: u32) {
+    let mut work = cycle::work("said-1", &[]);
+    work.stage = WorkStage::Deciding;
+    work.decisions.clear();
+    work.budget.sends_left = sends_left;
+    let attempt = Attempt {
+        id: "plan-1".into(),
+        work_id: work.id.clone(),
+        revision: work.revision,
+        state: AttemptState::Sending,
+        ..cycle::attempt()
+    };
+    let change = crate::application::port::outbound::akra_work_store_port::WorkChange {
+        attempts: &[attempt],
+        ..Default::default()
+    };
+    world.ledger().save(&mut work, change).unwrap();
 }
 
 #[tokio::test]
@@ -282,22 +305,8 @@ async fn only_the_answer_of_the_person_extends_a_spent_budget() {
 /// 잇지 않고, 듣기가 적는 것을 그대로 장부에 둔다.
 #[tokio::test(start_paused = true)]
 async fn a_planned_work_goes_to_the_end_and_is_planned_only_once_over_restarts() {
-    let mut work = cycle::work("said-1", &[]);
-    work.stage = WorkStage::Deciding;
-    work.decisions.clear();
     let mut world = World::cycling(vec![]);
-    let said = Attempt {
-        id: "plan-1".into(),
-        work_id: work.id.clone(),
-        revision: work.revision,
-        state: AttemptState::Sending,
-        ..cycle::attempt()
-    };
-    let change = crate::application::port::outbound::akra_work_store_port::WorkChange {
-        attempts: &[said],
-        ..Default::default()
-    };
-    world.ledger().save(&mut work, change).unwrap();
+    seed_plan(&world, 30);
     let bot = Arc::new(Bot::default());
     let plan = |world: &World| {
         let settings = world.settings.clone();
@@ -332,4 +341,29 @@ async fn a_planned_work_goes_to_the_end_and_is_planned_only_once_over_restarts()
     assert_eq!(called, ["plan", "explore", "plan", "split"]);
     assert_eq!((world.merged().len(), world.dots.sends()), (2, 2));
     assert!(world.work_of("said-1").questions.is_empty());
+}
+
+#[tokio::test]
+async fn the_answer_that_extends_the_budget_calls_a_failed_last_plan_again() {
+    let world = World::cycling(vec![]);
+    seed_plan(&world, 0);
+    let bot = Arc::new(Bot::default());
+    bot.broken.store(true, Ordering::SeqCst);
+    bot.will_hear(["talk", "said-1", "", ""]);
+    open(&world, &bot);
+    soon(|| world.work_of("said-1").questions.len() == 1).await;
+    assert_eq!(bot.calls("plan"), 1);
+    bot.broken.store(false, Ordering::SeqCst);
+    let question = world.work_of("said-1").questions.remove(0);
+    let more = json!({"workId": "said-1", "questionId": question.id, "optionId": "more"});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, more)
+        .await
+        .unwrap();
+    // 다시 부른 기획이 답하고, 조사를 거쳐 사람에게 물을 것까지 간다.
+    soon(|| bot.calls("explore") == 1 && !world.host().has_pending_work()).await;
+    assert_eq!(bot.calls("plan"), 3);
+    assert_eq!(
+        world.work_of("said-1").questions[0].text,
+        "어디에 보일까요?"
+    );
 }

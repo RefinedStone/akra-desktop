@@ -1,6 +1,7 @@
 //! 기획의 순환을 실제 SQLite 장부와 대본이 있는 봇, 가짜 저장소로 시험한다. 실제 모델은 부르지 않는다.
 use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Role};
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
+use akra_domain::domain::akra_work::next::{Next, after_merge};
 use akra_domain::domain::akra_work::{
     Budget, ChunkState, DecidedBy, Work, WorkRepository, WorkStage,
 };
@@ -245,7 +246,7 @@ fn person(ask: &str, options: &[&str]) -> Value {
 fn split(chunks: &[(&str, &[&str])]) -> Value {
     let chunks = chunks.iter().enumerate().map(|(i, (title, keeps))| {
         let needs: Vec<usize> = i.checked_sub(1).into_iter().collect();
-        json!({"title": title, "task": title, "needs": needs, "keeps": keeps,
+        json!({"title": title, "task": title, "needs": needs, "after": [], "keeps": keeps,
             "expectedLines": 50, "model": "", "effort": ""})
     });
     let chunks: Vec<_> = chunks.collect();
@@ -800,4 +801,66 @@ fn a_review_that_leaves_no_answer_is_called_once_more_and_then_asked() {
     let work = world.work();
     assert_eq!(world.attempts()[2..], [(Review, Failed), (Review, Failed)]);
     assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
+}
+
+/// 예산의 마지막 호출이 실패해도 사람이 이어서 하기를 고르면 (예산이 차고 물음이 지워진다) 그 봇을 다시 부른다.
+#[test]
+fn a_last_call_that_failed_is_made_again_after_the_budget_is_extended() {
+    let four: [(&str, &[&str]); 4] = [("하나", &[ID_0]), ("둘", &[ID_1]), ("셋", &[]), ("넷", &[])];
+    let small = || plan("small", json!([]));
+    let two = || split(&[("쓰기", &[ID_0, ID_1])]);
+    // 두 번째 것은 이미 한 번 실패한 뒤에 예산이 끝난 것이다.
+    let stories = [
+        (World::new([Value::Null, small()]), 0, Plan),
+        (World::new([Value::Null, Value::Null, small()]), 1, Plan),
+        (decided([Value::Null, two()]), 1, Split),
+        (decided([Value::Null, Value::Null, two()]), 2, Split),
+        (decided([split(&four), Value::Null, review(&[])]), 2, Review),
+    ];
+    for (world, sends, role) in stories {
+        let mut work = world.work();
+        work.budget.sends_left = sends;
+        world.db.save(&mut work, WorkChange::default()).unwrap();
+        world.run();
+        let mut work = world.work();
+        assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
+        assert_eq!(work.questions[0].options[0].id, "more");
+        assert_eq!(world.attempts().last(), Some(&(role, Dropped)));
+        let calls = world.calls().len();
+        world.run();
+        assert_eq!(world.calls().len(), calls);
+
+        work.questions.clear();
+        work.budget.sends_left = 9;
+        world.db.save(&mut work, WorkChange::default()).unwrap();
+        world.run();
+        assert_eq!(world.calls().len(), calls + 1);
+        assert_eq!(world.attempts().last(), Some(&(role, Passed)));
+        assert_eq!(world.work().stage, WorkStage::Doing);
+    }
+}
+
+/// 남긴 조각이 먼저 끝나야 하면 새 조각이 그것을 가리키고, 합쳐지기 전에는 시작하지 않는다.
+#[test]
+fn a_new_chunk_waits_for_a_chunk_that_was_kept() {
+    let world = decided([split(&[("쓰기", &[ID_0]), ("사진", &[ID_1])])]);
+    world.run();
+    decide(&world.db, "사진", "받지 않는다");
+    let mut work = world.work();
+    work.stage = WorkStage::Deciding;
+    work.chunks[0].state = ChunkState::Building;
+    work.chunks[1].state = ChunkState::Dropped;
+    let kept = work.chunks[0].id.clone();
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+    let mut again = split(&[("사진 없이", &[ID_1])]);
+    again["artifact"]["chunks"][0]["after"] = json!([kept]);
+    world.then(again);
+    world.run();
+    let mut work = world.work();
+    assert_eq!(work.stage, WorkStage::Doing);
+    assert_eq!(work.chunks[2].needs, [kept]);
+    assert_eq!(after_merge(&work, "", NOW), Next::Wait);
+    work.chunks[0].state = ChunkState::Merged;
+    let ready = vec![work.chunks[2].id.clone()];
+    assert_eq!(after_merge(&work, "sha", NOW), Next::Build(ready));
 }

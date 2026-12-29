@@ -567,7 +567,7 @@ pub(super) fn change_decision(
     retire_chunks(work, Some(id), ledger)
 }
 
-/// 바뀐 결정에 기댄 조각만 뺀다 (§4.7). 결정이 없으면 모두이다. 합친 것은 그대로 둔다: 무엇을 고치거나 되돌릴지는 쪼개기가
+/// 바뀐 결정에 기댄 조각만 뺀다 (§4.7). 결정이 없으면 모두이다. 합친 것은 그대로 두고 거기에 기댄 끝나지 않은 조각은 뺀다: 무엇을 고치거나 되돌릴지는 쪼개기가
 /// 정한다. 뺀 조각을 새 답으로 그대로 다시 시키지 않는다: 할 일의 글은 앞의 답으로 쓴 것이다.
 fn retire_chunks(
     work: &mut Work,
@@ -575,23 +575,26 @@ fn retire_chunks(
     ledger: &dyn AkraWorkStorePort,
 ) -> Result<Vec<Attempt>> {
     let keeps = |chunk: &Chunk| decision.is_none_or(|id| chunk.keeps.iter().any(|k| k == id));
-    let ended = |chunk: &Chunk| matches!(chunk.state, ChunkState::Merged | ChunkState::Dropped);
-    let shipped = |chunk: &Chunk| chunk.state == ChunkState::Merged && keeps(chunk);
-    let resplit = work.chunks.iter().any(shipped);
-    let mut retired = HashSet::new();
+    // 합친 것도 센다: 그것이 먼저 끝나야 하던 조각은 앞의 답 위에서 시작한다.
+    let mut touched = HashSet::new();
     loop {
-        // 빠진 조각이 먼저 끝나야 하는 조각도 시작할 수 없다.
         let more = work.chunks.iter().find(|chunk| {
-            !ended(chunk)
-                && !retired.contains(&chunk.id)
-                && (keeps(chunk) || chunk.needs.iter().any(|id| retired.contains(id)))
+            chunk.state != ChunkState::Dropped
+                && !touched.contains(&chunk.id)
+                && (keeps(chunk) || chunk.needs.iter().any(|id| touched.contains(id)))
         });
         let Some(chunk) = more else { break };
-        retired.insert(chunk.id.clone());
+        touched.insert(chunk.id.clone());
     }
-    if decision.is_some() && (resplit || !retired.is_empty()) {
+    if decision.is_some() && !touched.is_empty() {
         work.stage = WorkStage::Deciding;
     }
+    for chunk in &work.chunks {
+        if chunk.state == ChunkState::Merged {
+            touched.remove(&chunk.id);
+        }
+    }
+    let retired = touched;
     for chunk in &mut work.chunks {
         // 전에 뺀 조각도 지금의 답을 안다: 쪼개기가 만들 것이 없다고 할 수 있다.
         if decision.is_some() && chunk.state == ChunkState::Dropped && keeps(chunk) {

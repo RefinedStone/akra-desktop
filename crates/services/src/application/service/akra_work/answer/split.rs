@@ -19,6 +19,8 @@ struct Task {
     title: String,
     task: String,
     needs: Vec<usize>,
+    /// 남아 있는 조각의 id 이다. `needs` 는 이번에 나눈 것만 가리킨다.
+    after: Vec<String>,
     keeps: Vec<String>,
     expected_lines: u32,
     model: String,
@@ -87,11 +89,18 @@ impl Split {
                 "akra_invalid_task"
             );
             // Backward references only: no missing edge, cycle or self dependency.
-            let needs = task
+            let mut needs = task
                 .needs
                 .into_iter()
                 .map(|index| ids.get(index).cloned().context("akra_invalid_dependency"))
-                .collect::<Result<_>>()?;
+                .collect::<Result<Vec<_>>>()?;
+            // 빠진 조각은 끝나지 않으므로 기다릴 수 없다.
+            let left = |id: &String| {
+                let mut chunks = work.chunks.iter();
+                chunks.any(|it| it.id == *id && it.state != ChunkState::Dropped)
+            };
+            ensure!(task.after.iter().all(left), "akra_invalid_dependency");
+            needs.extend(task.after);
             let model = ModelChoice {
                 model: task.model,
                 effort: task.effort,
