@@ -89,7 +89,6 @@ export const views = {
   "views.connectRepository": "이 저장소에 연결",
   "views.openGoal": "목표 열기",
   "views.otherActions": "{title}, 다른 동작",
-  "views.dismissFailure": "실패 기록 넘기기",
   "views.pinToTop": "맨 위에 고정",
   "views.snoozeHour": "1시간 미루기",
   "views.privateMarks": "고정과 미루기는 이 기기의 표시만 바꿉니다. 답을 보내지 않습니다.",
