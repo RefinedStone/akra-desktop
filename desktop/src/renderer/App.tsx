@@ -760,9 +760,7 @@ export function App() {
     session.current = created;
     const unqueue = created.nextTurnQueue.subscribe(reportReservations), uncount = useRunningCommands.subscribe(reportReservations);
     // 턴이 끝나면 그 턴의 명령도 센다. 목록을 다시 읽지 못해도 센다.
-    const unturn = useDesktopStore.subscribe((now, before) => {
-      if (now.activeThreadIds !== before.activeThreadIds || now.transcript?.turns.at(-1)?.status !== before.transcript?.turns.at(-1)?.status) reportReservations();
-    });
+    const unturn = useDesktopStore.subscribe((now, before) => { if (now.transcript?.turns.at(-1)?.status !== before.transcript?.turns.at(-1)?.status) reportReservations(); });
     return () => {
       unqueue();
       uncount();
@@ -803,10 +801,10 @@ export function App() {
     }
   }), []);
   const reportReservations = () => {
-    const { openThreadId, transcript, activeThreadIds } = useDesktopStore.getState(), turn = transcript?.turns.at(-1);
+    const { openThreadId, transcript } = useDesktopStore.getState(), turn = transcript?.turns.at(-1);
     window.akra.settings.reportReservations(
       [session.current, ...remoteSessions.current.values()].reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0),
-      Object.keys(useRunningCommands.getState().byThread).reduce((sum, id) => sum + (id === openThreadId ? outlivingCommands(id, turn) : outlivingCommands(id, undefined, activeThreadIds.includes(id))).length, 0));
+      Object.keys(useRunningCommands.getState().byThread).reduce((sum, id) => sum + outlivingCommands(id, id === openThreadId ? turn : undefined).length, 0));
   };
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
