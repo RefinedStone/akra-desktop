@@ -107,6 +107,39 @@ pub(super) fn link(
     Ok(())
 }
 
+fn host_start(executor: &dyn GoalExecutorPort, g: &Goal, now: i64) -> Option<i64> {
+    let task = g.tasks.get(g.index)?;
+    let intent = g.last_step_execution()?;
+    if !task
+        .acceptance_criteria
+        .iter()
+        .any(|text| CriterionSource::for_criterion(text) == CriterionSource::HostVerification)
+    {
+        return None;
+    }
+    let sample = executor.sample(&intent.thread, &intent.request, now);
+    let Outcome::Complete {
+        answer,
+        exact: true,
+    } = sample.state
+    else {
+        return None;
+    };
+    let a = sample.activity;
+    if a.running
+        || a.pending
+        || a.approval
+        || a.terminal_write_failed
+        || a.identity_unconfirmed
+        || a.account_match != AccountMatch::Match
+        || a.room_match != Some(true)
+        || !g.current_report(&answer)?.processes_finished
+    {
+        return None;
+    }
+    a.send_started_at.filter(|at| *at > 0 && *at <= now)
+}
+
 pub(super) fn reconcile(
     service: &GoalService,
     executor: &dyn GoalExecutorPort,
@@ -199,8 +232,11 @@ pub(super) fn reconcile(
         VerifyGoalAttempt {
             request_id: g.last.as_deref().unwrap_or(&g.id),
             plan_version: g.plan_version,
-            send_started_at: None,
-            expected_source: None,
+            send_started_at: host_start(executor, g, now),
+            expected_source: g
+                .verification
+                .as_ref()
+                .and_then(|record| record.source.as_ref()),
             now,
             accept_user_review: false,
             changes: changes.clone(),
@@ -227,8 +263,9 @@ pub(super) fn reconcile(
         CriterionStatus::Unavailable
     };
     let passed = status == CriterionStatus::Passed;
-    if !passed {
-        binding.next_check_at = now.saturating_add(300_000);
+    let next_check_at = (!passed).then(|| now.saturating_add(300_000));
+    if let (Some(at), Some(binding)) = (next_check_at, &mut g.pull) {
+        binding.next_check_at = at;
     }
     let needs_review = link.review_index.is_some() && !receipt.approved_before_merge();
     g.verification = Some(GoalVerificationRecord {
@@ -239,7 +276,7 @@ pub(super) fn reconcile(
         criteria,
         source: facts.source,
         artifact_digest: service.verifier.artifact_digest(&room, task),
-        next_check_at: (!passed).then_some(binding.next_check_at),
+        next_check_at,
     });
     if let Evidence::Fail(reason) = changes
         && g.events

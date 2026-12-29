@@ -1,6 +1,8 @@
 //! Only the current approved step can consume verification. A person may supply
 //! qualitative judgment, but cannot waive an independent check.
-use super::{CriterionSource, CriterionStatus, Goal, GoalVerificationRecord, Task};
+use super::{
+    CriterionSource, CriterionStatus, ExecutionIntent, Goal, GoalVerificationRecord, Task,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StepCompletion {
@@ -21,6 +23,21 @@ impl GoalVerificationRecord {
 }
 
 impl Goal {
+    /// The last room request can also belong to planning or a preceding step.
+    pub fn last_step_execution(&self) -> Option<&ExecutionIntent> {
+        let task = self.tasks.get(self.index)?;
+        self.execution.as_ref().filter(|intent| {
+            intent.goal == self.id
+                && intent.plan_version == self.plan_version
+                && intent.task == task.id
+                && intent.generation == self.sequence
+                && intent.thread == self.thread_id
+                && intent.scope == self.scope
+                && intent.target == self.target
+                && Some(&intent.request) == self.last.as_ref()
+        })
+    }
+
     pub fn can_finish_step(&self, completion: StepCompletion) -> bool {
         let Some(task) = self.tasks.get(self.index) else {
             return false;
