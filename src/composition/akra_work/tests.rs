@@ -622,8 +622,7 @@ async fn person_look_and_live_reply_wake_only_this_ledger_and_report_pr_ci() {
     let manual: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, json!({"id":"w-1"}))
         .await
         .unwrap();
-    assert_eq!(manual.receipts.len(), 2);
-    assert_eq!(manual.receipts[1].line, "PR #42, CI 통과");
+    assert_eq!(manual.receipts, found.receipts, "nothing new to write");
     assert_eq!(world.dots.sends(), 1);
 }
 

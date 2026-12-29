@@ -251,22 +251,31 @@ impl LookService {
             .collect();
         let result = record_pulls(&work, &mut attempt, &state, &mut read, &assignments, now);
         let receipt = receipt(&attempt, &state, &read, result);
-        // Any wake also consumes deadlines already due, so startup catch-up runs once.
         if let LookWake::Completed(at) = wake {
             state.completed_turn = state.completed_turn.max(Some(at));
         }
-        state.deadlines_seen = state.deadlines_seen.max(
-            DEADLINES
-                .iter()
-                .take_while(|offset| attempt.started_at.saturating_add(**offset) <= now)
-                .count() as u8,
-        );
+        // One deadline wake consumes every deadline already due, so startup catch-up runs once. An
+        // event or a person's look consumes none: it would use up the wake that may ask.
+        if wake == LookWake::Deadline {
+            state.deadlines_seen = state.deadlines_seen.max(
+                DEADLINES
+                    .iter()
+                    .take_while(|offset| attempt.started_at.saturating_add(**offset) <= now)
+                    .count() as u8,
+            );
+        }
         // The receipt and its pending question are one durable ledger write. A power loss before
         // follow_up must not consume the final deadline and silently lose the question.
-        if matches!(
-            receipt.result,
-            ReceiptResult::Unlinked | ReceiptResult::NoPull | ReceiptResult::Quiet
-        ) && !nudge_recorded(&attempt, NUDGE_KEY)
+        let asks_from = match receipt.result {
+            ReceiptResult::Unlinked | ReceiptResult::Quiet => 1,
+            // A dot says within seconds that a helper will do it, then works after its turn (#4448).
+            ReceiptResult::NoPull => 2,
+            _ => u8::MAX,
+        };
+        // Only a deadline opens the question. Other wakes leave an open one to its own timer.
+        if (wake == LookWake::Deadline || state.pending_nudge.is_some())
+            && state.deadlines_seen >= asks_from
+            && !nudge_recorded(&attempt, NUDGE_KEY)
         {
             let ask = match attempt.candidates.as_slice() {
                 [candidate] => format!("#{} 가 이 일의 PR 인가요?", candidate.pull.number),
@@ -302,14 +311,13 @@ impl LookService {
         {
             chunk.pull = attempt.linked.as_ref().map(|linked| linked.pull.clone());
         }
-        let repeated = wake == LookWake::Nudge
-            && self
-                .store
-                .receipts(work_id)?
-                .iter()
-                .rev()
-                .find(|prior| prior.attempt_id == attempt_id)
-                .is_some_and(|prior| prior == &receipt);
+        let repeated = self
+            .store
+            .receipts(work_id)?
+            .iter()
+            .rev()
+            .find(|prior| prior.attempt_id == attempt_id)
+            == Some(&receipt);
         self.store.save(
             &mut work,
             WorkChange {
@@ -318,11 +326,12 @@ impl LookService {
                 said: None,
             },
         )?;
-        if attempt
-            .observation
-            .as_ref()
-            .and_then(|state| state.pending_nudge.as_ref())
-            .is_some_and(|pending| pending.ready_at <= (self.now)())
+        if matches!(wake, LookWake::Deadline | LookWake::Nudge)
+            && attempt
+                .observation
+                .as_ref()
+                .and_then(|state| state.pending_nudge.as_ref())
+                .is_some_and(|pending| pending.ready_at <= (self.now)())
         {
             // A failed intent update must propagate: the host schedules a bounded local recovery
             // wake instead of looping on a due time that could not be advanced.
