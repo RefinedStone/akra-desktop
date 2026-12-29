@@ -3,6 +3,7 @@
 mod answer;
 pub mod dot_throw;
 mod prompt;
+pub mod review;
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;

@@ -57,8 +57,22 @@ pub struct GithubPullRequestObservation {
     pub state: GithubPrMergeState,
     /// 합친 PR 에만 있다.
     pub merge_sha: Option<GithubCommitSha>,
+    pub body: Option<String>,
+    pub draft: Option<bool>,
+    pub mergeable_state: String,
+    /// Independently read tip, only if it agrees with the observed PR base.
+    pub base_sha: Option<GithubCommitSha>,
+    pub can_push: Option<bool>,
+    /// Exact commit read from GitHub, in first and second parent order.
+    pub test_merge: Option<GithubTestMerge>,
     pub changed_files: Result<Vec<GithubChangedFile>, GithubPrValidationError>,
     pub required_checks: Result<GithubRequiredChecks, GithubPrValidationError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubTestMerge {
+    pub sha: GithubCommitSha,
+    pub parents: [GithubCommitSha; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +80,8 @@ pub struct GithubChangedFile {
     pub path: String,
     /// 이름을 바꾼 파일의 전 경로이다.
     pub previous_path: Option<String>,
+    /// None for binary, truncated, unrecognized or incomplete changes.
+    pub patch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +117,8 @@ pub struct GithubPullRequestMergeRequest {
     pub target: GithubPullRequestTarget,
     /// PR 의 대상 브랜치가 그 사이에 바뀌었으면 보내지 않는다.
     pub expected_base_branch: String,
+    /// For an automated merge, bind the verified repository and branch tip too.
+    pub expected_base: Option<(String, GithubCommitSha)>,
     pub expected_head_sha: GithubCommitSha,
     pub method: GithubMergeMethod,
 }
