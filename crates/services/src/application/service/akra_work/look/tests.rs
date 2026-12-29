@@ -39,6 +39,7 @@ struct Store {
     fail_works: AtomicBool,
     fail_work_reads: AtomicUsize,
     fail_nudge_reservations: AtomicUsize,
+    fail_receipt_saves: AtomicUsize,
     works_reads: AtomicUsize,
 }
 impl AkraWorkStorePort for Store {
@@ -90,6 +91,16 @@ impl AkraWorkStorePort for Store {
     }
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
         let mut data = self.data.lock().unwrap();
+        if change.receipt.is_some()
+            && self
+                .fail_receipt_saves
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                    count.checked_sub(1)
+                })
+                .is_ok()
+        {
+            return Err(AkraWorkStoreError::Stale);
+        }
         if self.stale.swap(false, Ordering::SeqCst) || data.work.version != work.version {
             return Err(AkraWorkStoreError::Stale);
         }
@@ -448,6 +459,7 @@ impl Fixture {
                 fail_works: AtomicBool::new(false),
                 fail_work_reads: AtomicUsize::new(0),
                 fail_nudge_reservations: AtomicUsize::new(0),
+                fail_receipt_saves: AtomicUsize::new(0),
                 works_reads: AtomicUsize::new(0),
             }),
             dots: Arc::new(Dots::default()),

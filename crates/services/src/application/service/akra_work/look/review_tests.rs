@@ -693,3 +693,41 @@ async fn final_deadline_stale_receipt_save_retries_without_losing_the_due_observ
     );
     assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn exhausted_five_minute_retry_does_not_mask_fifteen_or_forty_five_minute_wakes() {
+    use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+    use std::time::{Duration, Instant};
+    async fn until(predicate: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !predicate() {
+            assert!(Instant::now() < end, "fixture timer did not fire");
+            tokio::time::advance(Duration::from_millis(100)).await;
+            tokio::task::yield_now().await;
+        }
+    }
+    let f = Fixture::new();
+    f.store.fail_receipt_saves.store(4, Ordering::SeqCst);
+    let host = host_for_fixture(&f);
+    host.start_observing();
+    until(|| f.store.fail_receipt_saves.load(Ordering::SeqCst) == 3).await;
+    for (remaining, elapsed) in [(2, 1000), (1, 3000), (0, 7000)] {
+        f.advance(5 * 60_000 + elapsed);
+        until(|| f.store.fail_receipt_saves.load(Ordering::SeqCst) == remaining).await;
+    }
+    assert!(f.store.data.lock().unwrap().receipts.is_empty());
+    assert!(f.attempt().observation.is_none()); // no deadline was falsely consumed
+    assert!(host.has_pending_work()); // the later 15/45-minute deadlines are still owed
+    f.advance(15 * 60_000);
+    f.pull(42, GithubRequiredCheckStatus::Passed);
+    f.dots.reply("#42", Some("m-0"));
+    tokio::time::advance(Duration::from_secs(600)).await;
+    until(|| f.attempt().state == AttemptState::Passed).await;
+    assert_eq!(f.attempt().observation.unwrap().deadlines_seen, 2);
+    assert_eq!(f.store.data.lock().unwrap().receipts.len(), 1);
+    assert_eq!(
+        f.store.data.lock().unwrap().receipts[0].result,
+        ReceiptResult::Done
+    );
+    assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
+}
