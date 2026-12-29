@@ -120,6 +120,31 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
     }
 }
 
+/// 준비하는 동안 사람이 Codex 를 껐다.
+#[cfg(unix)]
+#[test]
+fn a_cancel_while_the_thread_is_prepared_never_starts_a_turn() {
+    let fixture = Fixture::new("held_thread");
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let read = scope.spawn(|| run(&fixture.backend(), &cancel, || panic!("a turn started")));
+        while !fixture.calls().contains("thread/start") {
+            assert!(!read.is_finished());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::Release);
+        fixture.release();
+        assert_eq!(
+            read.join().unwrap(),
+            CodexThreadOutcome::End {
+                reason: EndReason::Interrupted,
+                delivery: Delivery::NotSent
+            }
+        );
+    });
+    assert!(!fixture.calls().contains("turn/start"));
+}
+
 #[cfg(unix)]
 #[test]
 fn fixture_interrupts_exact_turn_and_never_resumes() {

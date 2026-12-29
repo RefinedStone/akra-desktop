@@ -82,7 +82,7 @@ pub struct EngineSettings {
     pub plan: Option<ModelChoice>,
 }
 
-/// 처음 값이고, 읽지 못했을 때의 값이다: dot 은 내 이름으로 말하므로 꺼져 있다.
+/// 저장한 것이 없을 때의 처음 값이다: dot 은 내 이름으로 말하므로 꺼져 있다.
 impl Default for EngineSettings {
     fn default() -> Self {
         Self {

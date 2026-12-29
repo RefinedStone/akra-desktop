@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 scenario = "D2_SCENARIO"
 calls = Path(__file__).parent / "calls"
@@ -94,6 +95,8 @@ for line in sys.stdin:
                              "openai_base_url": {"wrong_endpoint": "https://example.invalid",
                                                  "pinned_api_endpoint": "https://api.openai.com/v1"}.get(scenario)}}
     elif method == "thread/start":
+        while scenario == "held_thread" and not calls.with_name("release").exists():
+            time.sleep(0.01)
         assert params["cwd"] == str(cwd)
         assert params["ephemeral"]
         assert params["sandbox"] == "read-only"

@@ -508,6 +508,50 @@ async fn a_cycle_that_is_off_calls_nothing() {
     assert!(!world.host().has_pending_work());
 }
 
+/// 듣는 봇이다. 답하지 못하고 센다.
+#[derive(Default)]
+struct OfflineEar(AtomicUsize);
+
+impl AkraWorkBotPort for OfflineEar {
+    fn read(&self, _: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        bail!("offline")
+    }
+}
+
+/// 말은 듣기와 순환을 모두 깨운다. 읽지 못한 설정은 모두 꺼짐이므로 어느 쪽도 밖으로 부르지 않는다. 듣기는 실제 스레드이므로
+/// 시계를 멈추지 않는다.
+#[tokio::test]
+async fn speech_wakes_the_listener_and_the_cycle_unless_the_settings_are_unreadable() {
+    async fn soon(what: impl Fn() -> bool) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !what() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    let world = World::cycling(vec![work("w-1", &[("c-1", &[])])]);
+    let file = work_directory(&world.home.0).join("engine-settings.db");
+    let saved = std::fs::read(&file).unwrap();
+    std::fs::write(&file, b"corrupt").unwrap();
+    let ear = Arc::new(OfflineEar::default());
+    world.host().start_observing();
+    world
+        .host()
+        .start_listening(ear.clone(), world.settings.clone());
+    world.say().await;
+    soon(|| !world.questions().is_empty()).await;
+    soon(|| !world.host().has_pending_work()).await;
+    world.assert_nothing_went_out();
+    assert_eq!(ear.0.load(Ordering::SeqCst), 0);
+
+    std::fs::write(&file, saved).unwrap();
+    world.say().await;
+    soon(|| ear.0.load(Ordering::SeqCst) == 1 && world.dots.sends() == 1).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_work_that_a_person_threw_is_only_observed() {
     let world = World::cycling(Vec::new());

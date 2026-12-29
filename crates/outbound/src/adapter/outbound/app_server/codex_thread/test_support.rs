@@ -42,6 +42,11 @@ impl Fixture {
         (read("thread.json"), read("turn.json"))
     }
 
+    /// `held_thread` 가 멈춰 둔 `thread/start` 에 답하게 한다.
+    pub fn release(&self) {
+        fs::write(self.0.root.join("release"), "").unwrap();
+    }
+
     pub fn calls(&self) -> String {
         fs::read_to_string(self.0.root.join("calls")).unwrap_or_default()
     }
