@@ -13,6 +13,7 @@ export const conversation = {
   "conversation.saveFailed": "저장하지 못했습니다.",
   "conversation.document": "문서 {path}",
   "conversation.relatedDocuments": "관련 문서 목록",
+  "conversation.previousDocument": "앞 문서로: {name}",
   "conversation.findInDocumentKey": "문서에서 찾기 ({key}F)",
   "conversation.openInEditor": "편집기에서 열기",
   "conversation.cannotPlay": "이 앱에서 재생할 수 없는 파일입니다.",

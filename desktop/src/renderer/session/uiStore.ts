@@ -48,8 +48,8 @@ export interface UiState {
   /** 좁은 창에서 오른쪽 칸을 연 채로 사용자가 사이드바를 다시 열었다. 칸을 닫으면 지운다. */
   sidebarKept: boolean;
   panel: PanelId | null;
-  /** 문서 패널에 연, 답이 가리키는 문서이다. 보기나 대화를 옮기면 닫는다. */
-  answerDocument: { folder: string; path: string } | null;
+  /** 문서 패널에 연, 답이 가리키는 문서이다. 보기와 대화마다 있다. `shownDocument` 로 읽는다. */
+  documents: Readonly<Record<string, ShownDocument | null>>;
   reviewMode: "normal" | "local";
   /** 변경 패널이 보이는, 대화가 바꾼 다른 저장소이다. 그 대화에서만 쓴다. 없으면 대화의 작업 폴더이다. */
   reviewFolder: ReviewFolder | null;
@@ -268,7 +268,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   sidebarOpen: true,
   sidebarKept: false,
   panel: null,
-  answerDocument: null,
+  documents: {},
   reviewFolder: null,
   reviewMode: "normal",
   reviewLayout: "auto",
@@ -350,7 +350,23 @@ function reviewAfterNavigation(state: UiState): Partial<UiState> {
 }
 
 function viewOf(entry: NavEntry): Partial<UiState> {
-  return entry.view === "remote" ? { view: "remote", remoteHost: entry.host, answerDocument: null } : { view: entry.view, answerDocument: null };
+  return entry.view === "remote" ? { view: "remote", remoteHost: entry.host } : { view: entry.view };
+}
+
+export interface ShownDocument {
+  readonly folder: string;
+  readonly path: string;
+  /** 이 문서의 링크를 누른 앞 문서이다. */
+  readonly from: ShownDocument | null;
+}
+
+const placeKey = ({ nav }: UiState) => JSON.stringify(nav.entries[nav.index]);
+
+/** 지금 보는 대화에서 연 문서이다. */
+export const shownDocument = (state: UiState): ShownDocument | null => state.documents[placeKey(state)] ?? null;
+
+export function showDocument(document: ShownDocument | null): void {
+  set((state) => ({ documents: { ...state.documents, [placeKey(state)]: document } }));
 }
 
 /** 화면에 있는 대화의 호스트이다. 대화가 없는 화면이면 null 이다. */
