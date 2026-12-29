@@ -1408,28 +1408,7 @@
   }
 }
 
-/* Windows 의 고대비 모드는 배경색과 그림자를 지운다. 그것만으로 말하던 것을 시스템 색으로 다시 보인다. 새 상태 점과 새 "고른 모양"도 여기에 더한다. */
 @media (forced-colors: active) {
-  .status-mark-approval,
-  .status-mark-question,
-  .status-mark-unread,
-  .status-mark-failed {
-    background: Highlight;
-  }
-
-  .stop-square {
-    background: ButtonText;
-  }
-
-  :is(.selected, .chosen, [aria-selected="true"], [aria-pressed="true"], button[aria-current="true"], li[aria-current]):not(:focus-visible) {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
-  }
-
-  .goal-side:focus-visible {
-    outline: 2px solid Highlight;
-  }
-
   /* 더한 줄과 지운 줄은 배경색과 색 막대로만 다르다. diff 안은 앱의 색으로 그린다. */
   .diff-patch {
     forced-color-adjust: none;
