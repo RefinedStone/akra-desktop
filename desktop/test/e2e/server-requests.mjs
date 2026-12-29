@@ -18,6 +18,7 @@ const check = (name, ok, detail = "") => {
 };
 
 let lastRequest;
+const answeredWrites = [];
 function recordingWith(folder, method, params, additionalRequests = []) {
   let requestId;
   const lines = readFileSync(fake.APPROVAL_TURN_RECORDING, "utf8").split(/\r?\n/).filter(Boolean).flatMap((line) => {
@@ -83,7 +84,7 @@ const cases = [
         const { left, top, height } = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(left + 8, top + height / 2));
       });
-      await card.page().waitForFunction(() => document.querySelector(".approvals").getAnimations().length === 0);
+      await card.page().waitForFunction(() => document.querySelector(".approvals").getAnimations({ subtree: true }).length === 0);
       check("the answer buttons of a long command are in view without scrolling", await box.evaluate(({ scrollTop, scrollHeight, clientHeight }) => scrollTop === 0 && scrollHeight > clientHeight * 2) && await reachable());
       await more.waitFor({ state: "visible" });
       await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
@@ -169,6 +170,21 @@ const cases = [
       await page.mouse.dblclick(...place);
       await allow.click({ trial: true });
       check("a double click answers only the card that was there", await card.count() === 1 && await card.getByText("node first.mjs").count() === 1);
+      // ChatGPT 도구의 카드는 화면 위에 떠 있다. 쉬는 동안의 클릭이 뒤로 빠지지 않아야 한다.
+      const write = page.getByTestId("mcp-write-approve"), box = page.getByTestId("mcp-write-approvals");
+      for (const id of ["one", "two"]) gateway.sendAppServerNotification("akra/mcp/writeApproval/requested", { id, server: "docs", tool: "write", arguments: { id } });
+      await page.waitForFunction(() => {
+        const last = [...document.querySelectorAll('[data-testid="mcp-write-approve"]')][1]?.getBoundingClientRect();
+        if (last) globalThis.behind = !document.elementFromPoint(last.x + 5, last.y + 5)?.closest('[data-testid="mcp-write-approvals"]');
+        return last;
+      });
+      check("a click on a new tool card does not reach the screen behind it", !await page.evaluate(() => globalThis.behind));
+      await write.nth(1).click({ trial: true });
+      await page.mouse.dblclick(...await center(write.nth(1)));
+      await write.click({ trial: true });
+      check("a double click answers only one tool card", await box.getByTestId("mcp-write-approval").count() === 1 && answeredWrites.length === 1);
+      await write.click();
+      await box.waitFor({ state: "detached" });
       await page.getByTestId("approval-decline").click();
     },
     expectedById: (first) => ({ [first]: { decision: "decline" }, "late-command": { decision: "accept" } }),
@@ -397,7 +413,9 @@ try {
     const userData = mkdtempSync(join(folder, "user-data-"));
     const endpoint = fake.uniqueTestEndpoint();
     const recording = recordingWith(folder, testCase.method, testCase.params, testCase.additionalRequests);
-    const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, recording.path]);
+    const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, recording.path], { appServer(method, params) {
+      if (method === "akra/mcp/writeApproval/answer") { answeredWrites.push(params.id); return { result: {} }; }
+    } });
     const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData };
     delete env.ELECTRON_RUN_AS_NODE;
     const app = await electron.launch({ executablePath: electronPath, args: [desktopDir, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
