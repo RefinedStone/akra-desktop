@@ -72,7 +72,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },
   { id: "zoom-reset", title: t("commands.zoomReset"), accelerator: "CmdOrCtrl+0", keyLabel: "0" },
   { id: "new-window", title: t("commands.newWindow"), accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
-  { id: "next-attention", title: t("commands.nextAttention"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextAttentionWords") },
+  { id: "next-attention", title: t("commands.nextToSee"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextToSeeWords") },
   { id: "fleet", title: t("commands.fleet"), paletteIcon: "grid", words: t("commands.fleetWords") },
   { id: "review", title: t("commands.review"), paletteIcon: "diff", keyLabel: "\\", words: t("commands.reviewWords") },
   { id: "graph-actions", title: t("commands.graphActions"), paletteIcon: "branch", keys: ["KeyG"], keyLabel: "G", words: "commit git" },

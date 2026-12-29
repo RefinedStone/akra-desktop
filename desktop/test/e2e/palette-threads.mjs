@@ -58,6 +58,8 @@ try {
   assert.equal(await line("작업 3번").locator(".palette-age").innerText(), "3시간", "a thread says when it changed last");
   assert.equal(await line("새 스레드").locator(".palette-age").count(), 0);
   // 명령 창이 열려 있는 동안 상태가 바뀌어도 고른 줄은 그대로이다.
+  // 끝난 때는 초로 센다. 7번보다 늦게 끝나야 한다.
+  await page.waitForTimeout(1_100);
   status("thread-8", "idle");
   await page.getByTestId("thread-entry").filter({ hasText: "작업 8번" }).getByText("읽지 않음").waitFor();
   assert.deepEqual((await lines()).slice(0, 3), ["작업 9번", "작업 7번", "작업 8번"], "lines do not move while the palette is open");
@@ -65,13 +67,25 @@ try {
   await title.getByText("작업 9번").waitFor();
   console.log("PASS the palette starts with the threads that wait for the person");
 
-  // 승인을 기다리는 9번 다음은 보지 않는 동안 끝난 두 대화이다. 연 답은 읽음이 되지만 9번으로 돌아가지 않는다.
-  const visited = [];
-  for (let last = "작업 9번"; visited.length < 3; visited.push(last)) {
+  // 승인을 기다리는 9번 다음은 보지 않는 동안 끝난 대화이고, 최근 것이 앞이다. 연 답은 읽음이 되지만 9번으로 돌아가지 않는다.
+  const next = async (name) => {
     await page.keyboard.press("ControlOrMeta+y");
-    last = await page.waitForFunction((name) => { const now = document.querySelector(".top-title strong")?.textContent; return now !== name && now; }, last).then((shown) => shown.jsonValue());
+    await page.waitForFunction((before) => document.querySelector(".top-title strong")?.textContent !== before, await page.locator(".top-title strong").innerText()).catch(() => undefined);
+    assert.equal(await page.locator(".top-title strong").innerText(), name);
+  };
+  await next("작업 8번");
+  // 다른 대화에 다녀오면 급한 것부터 다시 돈다.
+  for (const name of ["작업 0번", "작업 8번"]) {
+    await page.getByTestId("thread-entry").filter({ hasText: name }).click();
+    await title.getByText(name).waitFor();
   }
-  assert.deepEqual([visited.slice(0, 2).sort(), visited[2]], [["작업 7번", "작업 8번"], "작업 9번"]);
+  await next("작업 9번");
+  await next("작업 7번");
+  status("thread-8", "active");
+  status("thread-8", "idle");
+  await page.getByTestId("thread-entry").filter({ hasText: "작업 8번" }).getByRole("img", { name: "읽지 않음" }).waitFor();
+  await next("작업 8번");
+  await next("작업 9번");
   console.log("PASS the next key goes through the waiting threads and then the finished answers");
 
   await openPalette();
