@@ -281,7 +281,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     try {
       await runComposerAction(draftKey, action);
     } catch (cause) {
-      if (actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
+      if (shown.current && actions.openGoal && cause instanceof JsonRpcError && cause.code === GOAL_WORK_IN_PROGRESS) {
         const data = cause.data as { goalId?: unknown } | undefined;
         setRejected({ id: typeof data?.goalId === "string" ? data.goalId : undefined,
           checkedAt: useGoalFeed.getState().checkedAt });

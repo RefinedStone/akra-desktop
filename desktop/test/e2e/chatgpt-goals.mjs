@@ -77,6 +77,8 @@ function record(kind, message) {
 const userFileConfirmation = JSON.parse(readFileSync(join(desktop, "../tests/fixtures/goal_unavailable_confirmation_v1.json"), "utf8"));
 let unavailableFilesScenario = false;
 let manualAttempts = 0;
+/** 이 약속이 있으면 그 뒤에 거절한다. 사람은 그 사이에 다른 대화로 간다. */
+let refuseAfter = null;
 const otherRoom = "other-room";
 const starts = [];
 let noThreads = false;
@@ -95,6 +97,7 @@ const gatewayOptions = {
       return { result: { ...result, thread: { ...result.thread, id: "another-thread", turns: [],
         akraExecution: { recorded: true, toolHost: { id: "win", label: "Windows", location: "local" } } } } };
     }
+    if (method === "turn/start" && refuseAfter) return { replyAfter: refuseAfter, error: { code: -32043, message: "다른 목표 확인 필요", data: {} } };
     if (method === "turn/start") {
       manualAttempts++;
       const data = { goalId: "other", reason: "processUnconfirmed", global: true, canCheck: true, canRetryNotSent: false };
@@ -819,6 +822,17 @@ try {
   const original = await image.getAttribute("src");
   assert.match(original, /^data:image\/png;base64,/);
   await composer.fill("차단 해제 후 직접 전송할 초안");
+  // 거절이 오기 전에 떠나면 이 입력창의 카드는 볼 수 없다. 알림이 대화와 까닭을 말하고 초안은 남는다.
+  let refuse;
+  refuseAfter = new Promise(resolve => { refuse = resolve; });
+  await restarted.getByTestId("composer-send").click();
+  await restarted.getByTestId("remote-thread-entry").first().click();
+  await restarted.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "");
+  refuse();
+  await restarted.locator(".toast").filter({ hasText: "대화의 요청이 실패했습니다. 다른 목표 확인 필요" }).waitFor();
+  refuseAfter = null;
+  await restarted.getByTestId("nav-back").click();
+  assert.equal(await composer.inputValue(), "차단 해제 후 직접 전송할 초안");
   await restarted.getByTestId("composer-send").click();
   const notice = restarted.getByTestId("blocked-send");
   await notice.filter({ hasText: "다른 대화에서 실행 중" }).waitFor();

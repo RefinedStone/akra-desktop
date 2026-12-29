@@ -763,11 +763,13 @@ export class DesktopSession {
       return;
     }
     if (this.viewedThreadId === threadId) {
-      const generation = this.conversationGeneration;
+      const generation = this.conversationGeneration, epoch = this.forkConnectionEpoch;
+      // 끊긴 접속도 세대를 바꾼다. 그것은 이동이 아니므로 연결의 오류를 그대로 알린다.
+      const moved = () => generation !== this.conversationGeneration && epoch === this.forkConnectionEpoch;
       this.sendsWaiting.set(threadId, null);
       try {
-        await this.hold().catch((error: unknown) => { if (generation === this.conversationGeneration) throw error; });
-        if (generation !== this.conversationGeneration) return await this.sendAfterLeaving(threadId, trimmed, images, beforeSend, approval);
+        await this.hold().catch((error: unknown) => { if (!moved()) throw error; });
+        if (moved()) return await this.sendAfterLeaving(threadId, trimmed, images, beforeSend, approval);
       } finally {
         this.sendsWaiting.delete(threadId);
       }
@@ -821,7 +823,7 @@ export class DesktopSession {
     if (await this.readLeftoverOf(threadId)) throw new Error(t("session.leftoverFirst"));
     await this.opening.catch(() => undefined);
     const shown = this.store.getOpenThreadId();
-    if (shown && shown !== this.viewedThreadId) throw new Error(t("session.movedNotSent"));
+    if (!this.connected || shown && shown !== this.viewedThreadId) throw new Error(t("session.movedNotSent"));
     return this.subscribeOrRead(threadId);
   }
 
