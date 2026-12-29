@@ -1,6 +1,6 @@
 // 목표의 상태에서 사람이 할 수 있는 일을 고른다 (plan 51). 강조하는 일은 상태마다 하나이다. 가끔 쓰는 일은 메뉴에 있다.
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
-import type { Goal } from "./goalControl";
+import { criterionSource, type Goal } from "./goalControl";
 
 export type GoalMove =
   | "approve" | "edit" | "confirm" | "rework" | "answer" | "confirmProcesses" | "retryNotSent" | "openSource" | "resume"
@@ -17,7 +17,8 @@ export const handoffPending = (goal: Pick<Goal, "phase" | "handoff">) => goal.ph
 
 /** 완료 기준 중 사람이 PR 로 확인할 수 있는 것이다. 기계가 확인하는 기준은 뺀다. */
 export const pullCriteria = (goal: Pick<Goal, "tasks" | "index">) => (goal.tasks[goal.index]?.acceptanceCriteria ?? [])
-  .map((text, i) => ({ text, i })).filter(({ text }) => !/^(file|contains|ci-check|host-check):/.test(text));
+  .map((text, i) => ({ text, i })).filter(({ text }) =>
+    criterionSource(text) === "userReview" || /^pr-(merge|review):/.test(text));
 
 /** 남은 단계마다 승인에 필요한 칸이 모두 있다. */
 export const planComplete = (goal: Pick<Goal, "tasks" | "index">) => {

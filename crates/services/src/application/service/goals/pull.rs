@@ -28,27 +28,7 @@ pub(super) fn link(
         .get(g.index)
         .ok_or_else(|| anyhow!("현재 단계 없음"))?;
     ensure!(
-        link.valid()
-            && task.acceptance_criteria.iter().enumerate().all(|(i, c)| {
-                if let Some(n) = c.strip_prefix("pr-review:") {
-                    return Some(i) == link.review_index && n == link.number.to_string();
-                }
-                if let Some(n) = c.strip_prefix("pr-merge:") {
-                    return i == link.merge_index && n == link.number.to_string();
-                }
-                true
-            })
-            && [Some(link.merge_index), link.review_index]
-                .into_iter()
-                .flatten()
-                .all(|i| task.acceptance_criteria.get(i).is_some_and(|s| ![
-                    "file:",
-                    "contains:",
-                    "host-check:",
-                    "ci-check:"
-                ]
-                .iter()
-                .any(|prefix| s.starts_with(prefix)))),
+        link.valid_for(task),
         "저장소·PR·브랜치·head SHA와 완료 조건 번호를 확인하세요"
     );
     backend_matches(executor, g)?;
@@ -154,8 +134,15 @@ pub(super) fn reconcile(
         || task.id != binding.task_id
         || binding.plan_version != g.plan_version
         || binding.attempt != g.sequence
-        || !binding.link.valid()
     {
+        return;
+    }
+    if !binding.link.valid_for(task) {
+        g.change(
+            Phase::Blocked,
+            "저장소·PR·브랜치·head SHA와 완료 조건 번호를 확인하세요",
+            now,
+        );
         return;
     }
     let Ok(room) = executor.room(&g.thread_id) else {
@@ -205,6 +192,7 @@ pub(super) fn reconcile(
     }
     let link = binding.link.clone();
     binding.receipt = Some(receipt.clone());
+    let changes = super::changes::check(service.verifier.as_ref(), task, g.changes.as_ref(), &room);
     let facts = service.verifier.verify(
         &room,
         task,
@@ -215,81 +203,52 @@ pub(super) fn reconcile(
             expected_source: None,
             now,
             accept_user_review: false,
-            changes: super::changes::check(
-                service.verifier.as_ref(),
-                task,
-                g.changes.as_ref(),
-                &room,
-            ),
+            changes: changes.clone(),
         },
         "",
     );
-    let ci = format!("ci-check:{}:", link.number);
-    let criteria: Vec<_> = task
-        .acceptance_criteria
+    let criteria = receipt.criteria(&link, task, &facts.criteria);
+    let status = if criteria
         .iter()
-        .enumerate()
-        .map(|(index, text)| {
-            let passed = if index == link.merge_index {
-                true
-            } else if Some(index) == link.review_index {
-                receipt.reviewer.is_some()
-                    && receipt
-                        .reviewed_at
-                        .is_some_and(|at| at <= receipt.merged_at)
-            } else if let Some(name) = text.strip_prefix(&ci) {
-                if receipt.failed_checks.iter().any(|check| check == name) {
-                    return CriterionVerification {
-                        index,
-                        source: CriterionSource::GithubCheck,
-                        status: CriterionStatus::Failed,
-                    };
-                }
-                receipt.checks.iter().any(|check| check == name)
-            } else if let Some(row) = facts
-                .criteria
-                .iter()
-                .find(|r| r.index == index && r.source == CriterionSource::WorkspaceFile)
-            {
-                return row.clone();
-            } else {
-                return CriterionVerification {
-                    index,
-                    source: CriterionSource::UserReview,
-                    status: CriterionStatus::Unavailable,
-                };
-            };
-            CriterionVerification {
-                index,
-                source: CriterionSource::GithubCheck,
-                status: if passed {
-                    CriterionStatus::Passed
-                } else {
-                    CriterionStatus::Unavailable
-                },
-            }
-        })
-        .collect();
-    let passed =
-        !criteria.is_empty() && criteria.iter().all(|r| r.status == CriterionStatus::Passed);
+        .any(|row| row.status == CriterionStatus::Failed)
+    {
+        CriterionStatus::Failed
+    } else if criteria
+        .iter()
+        .any(|row| row.status == CriterionStatus::Pending)
+    {
+        CriterionStatus::Pending
+    } else if criteria
+        .iter()
+        .all(|row| row.status == CriterionStatus::Passed)
+    {
+        CriterionStatus::Passed
+    } else {
+        CriterionStatus::Unavailable
+    };
+    let passed = status == CriterionStatus::Passed;
     if !passed {
         binding.next_check_at = now.saturating_add(300_000);
     }
-    let needs_review = link.review_index.is_some() && receipt.reviewer.is_none();
+    let needs_review = link.review_index.is_some() && !receipt.approved_before_merge();
     g.verification = Some(GoalVerificationRecord {
         plan_version: g.plan_version,
         task_id: task.id.clone(),
         attempt: g.sequence,
-        status: if passed {
-            CriterionStatus::Passed
-        } else {
-            CriterionStatus::Unavailable
-        },
+        status,
         criteria,
-        source: None,
+        source: facts.source,
         artifact_digest: service.verifier.artifact_digest(&room, task),
         next_check_at: (!passed).then_some(binding.next_check_at),
     });
+    if let Evidence::Fail(reason) = changes
+        && g.events
+            .iter()
+            .rfind(|e| e.kind == EventKind::Verification)
+            .is_none_or(|e| e.message != reason)
+    {
+        g.record_event(EventKind::Verification, &reason, now);
+    }
     if passed && super::reconciliation::may_continue(executor, g) {
         g.report = Some(format!(
             "GitHub {}#{} · {} → {} · {}",

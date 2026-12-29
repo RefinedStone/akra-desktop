@@ -81,20 +81,16 @@ impl GoalVerifierPort for WorkspaceVerifier {
             .iter()
             .enumerate()
             .map(|(index, criterion)| {
-                let (kind, result) = if criterion.starts_with("file:")
-                    || criterion.starts_with("contains:")
-                {
-                    (
-                        CriterionSource::WorkspaceFile,
-                        root.map_or(Evidence::NeedsReview, |root| check(root, criterion)),
-                    )
-                } else if criterion.starts_with(CHANGES_ONLY) {
-                    (CriterionSource::WorkspaceFile, attempt.changes.clone())
+                let source = CriterionSource::for_criterion(criterion);
+                let result = if criterion.starts_with(CHANGES_ONLY) {
+                    attempt.changes.clone()
+                } else if source == CriterionSource::WorkspaceFile {
+                    root.map_or(Evidence::NeedsReview, |root| check(root, criterion))
                 } else if let Some((task_id, criterion_id)) = criterion
                     .strip_prefix("host-check:")
                     .and_then(|arg| arg.split_once(':'))
                 {
-                    let result = match (root, attempt.send_started_at) {
+                    match (root, attempt.send_started_at) {
                         (Some(_), Some(started_at))
                             if valid_identity(task_id) && valid_identity(criterion_id) =>
                         {
@@ -118,10 +114,9 @@ impl GoalVerifierPort for WorkspaceVerifier {
                             }
                         }
                         _ => Evidence::NeedsReview,
-                    };
-                    (CriterionSource::HostVerification, result)
+                    }
                 } else if let Some((number, name)) = ci_target(criterion) {
-                    let result = if root.is_some() {
+                    if root.is_some() {
                         match git.get_or_init(|| linked::current_source(&room.cwd, with_github)) {
                             Ok(source) if source_matches(source) => self
                                 .github
@@ -131,19 +126,11 @@ impl GoalVerifierPort for WorkspaceVerifier {
                         }
                     } else {
                         Evidence::NeedsReview
-                    };
-                    (CriterionSource::GithubCheck, result)
-                } else if ["ci-check:", "pr-merge:", "pr-review:"]
-                    .iter()
-                    .any(|prefix| criterion.starts_with(prefix))
-                {
-                    (CriterionSource::GithubCheck, Evidence::NeedsReview)
-                } else if criterion.starts_with("host-check:") {
-                    (CriterionSource::HostVerification, Evidence::NeedsReview)
-                } else if attempt.accept_user_review {
-                    (CriterionSource::UserReview, Evidence::Pass)
+                    }
+                } else if source == CriterionSource::UserReview && attempt.accept_user_review {
+                    Evidence::Pass
                 } else {
-                    (CriterionSource::UserReview, Evidence::NeedsReview)
+                    Evidence::NeedsReview
                 };
                 let status = (&result).into();
                 match result {
@@ -154,7 +141,7 @@ impl GoalVerifierPort for WorkspaceVerifier {
                 }
                 CriterionVerification {
                     index,
-                    source: kind,
+                    source,
                     status,
                 }
             })

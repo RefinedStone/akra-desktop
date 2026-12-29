@@ -172,10 +172,7 @@ impl Goal {
                 self.host_evidence,
                 super::HostEvidence::Legacy | super::HostEvidence::Settled
             )
-            && !self.tasks[self.index]
-                .acceptance_criteria
-                .iter()
-                .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
+            && !self.tasks[self.index].requires_pull()
             && !self.stop_requested
             && !self.pending_evidence
             && self.pull.is_none()
