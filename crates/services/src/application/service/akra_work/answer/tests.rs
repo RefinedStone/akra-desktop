@@ -79,21 +79,32 @@ fn split_rejects_invented_decisions_and_forward_dependencies() {
         fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
     )
     .unwrap();
-    work.chunks.truncate(1);
-    for (needs, keeps) in [
-        (vec![0], vec![]),
-        (vec![1], vec![]),
-        (vec![], vec!["unknown"]),
-    ] {
+    work.chunks.truncate(2);
+    work.chunks[1].state = crate::domain::akra_work::ChunkState::Dropped;
+    let owed = split::owed(&work);
+    let split = |needs: &[usize], after: &[&str], more: &[&str]| {
+        let keeps = owed.iter().map(String::as_str).chain(more.iter().copied());
         let split: split::Split = serde_json::from_value(json!({"chunks":[{
-            "task":"a","title":"a","expectedLines":10,"model":"","effort":"","needs":needs,"keeps":keeps
-        }],"unneeded":[]})).unwrap();
-        assert!(
-            split
-                .apply(&mut work.clone(), "a", ReceiptResult::Ready, &[])
-                .is_err()
-        );
+            "task":"a","title":"a","expectedLines":10,"model":"","effort":"","needs":needs,
+            "after":after,"keeps":keeps.collect::<Vec<_>>()
+        }],"unneeded":[]}))
+        .unwrap();
+        let mut work = work.clone();
+        let applied = split.apply(&mut work, "a", ReceiptResult::Ready, &[]);
+        applied
+            .map(|_| work.chunks.pop().unwrap().needs)
+            .map_err(|error| error.to_string())
+    };
+    // 합친 조각은 가리킬 수 있다. 자기, 뒤의 것, 빠진 것, 없는 것은 아니다.
+    assert_eq!(split(&[], &["c-store"], &[]), Ok(vec!["c-store".into()]));
+    let invalid = Err("akra_invalid_dependency".into());
+    assert_eq!(split(&[0], &[], &[]), invalid);
+    assert_eq!(split(&[1], &[], &[]), invalid);
+    for id in ["c-write", "a/chunk/0", "unknown"] {
+        assert_eq!(split(&[], &[id], &[]), invalid, "{id}");
     }
+    let unknown = split(&[], &[], &["unknown"]);
+    assert_eq!(unknown, Err("akra_invalid_task".into()));
 }
 
 /// 실제로 부르기 전에는 아무도 거절하지 않는다. 만드는 곳이 strict 의 규칙을 본다.

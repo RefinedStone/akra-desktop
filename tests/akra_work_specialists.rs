@@ -201,8 +201,8 @@ fn answer(role: Role) -> Value {
         Role::Split => (
             "ready",
             json!({"chunks":[
-                {"title":"작성","task":"저장","needs":[],"keeps":["d-photo","d-star","d-abuse","d-place"],"expectedLines":30,"model":"sample-model","effort":"high"},
-                {"title":"목록","task":"표시","needs":[0],"keeps":[],"expectedLines":40,"model":"unknown","effort":"high"}
+                {"title":"작성","task":"저장","needs":[],"after":[],"keeps":["d-photo","d-star","d-abuse","d-place"],"expectedLines":30,"model":"sample-model","effort":"high"},
+                {"title":"목록","task":"표시","needs":[0],"after":[],"keeps":[],"expectedLines":40,"model":"unknown","effort":"high"}
             ],"unneeded":[]}),
         ),
         Role::Review => (

@@ -190,6 +190,7 @@ fn only_dependent_work_moves_and_its_old_attempt_cannot_win() {
         let mut waits = w.chunks[2].clone();
         waits.id = "c-waits".into();
         waits.needs = vec!["c-write".into()];
+        w.chunks[2].needs.clear();
         w.chunks.insert(2, waits);
         let mut attempt: Attempt =
             serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
@@ -224,6 +225,42 @@ fn only_dependent_work_moves_and_its_old_attempt_cannot_win() {
             assert_eq!(revised.revision, changed.revision);
         }
         assert_eq!(db.attempts(None).unwrap()[0].state, AttemptState::Dropped);
+    });
+}
+
+/// 합친 조각은 그대로 두고, 그 위에서 만들 조각은 고치는 조각보다 먼저 시작하지 못하게 뺀다.
+#[test]
+fn work_that_stands_on_a_merged_chunk_of_the_changed_decision_is_split_again() {
+    setup(|db, bot| {
+        let mut w = work();
+        let waiting = |id: &str, needs: &[&str]| {
+            let mut chunk = w.chunks[2].clone();
+            chunk.id = id.into();
+            chunk.needs = needs.iter().map(|id| (*id).into()).collect();
+            chunk
+        };
+        let mut between = waiting("c-between", &["c-store"]);
+        between.state = ChunkState::Merged;
+        let added = [
+            between,
+            waiting("c-next", &["c-between"]),
+            waiting("c-free", &[]),
+        ];
+        w.chunks.truncate(1);
+        w.chunks.extend(added);
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "다른 곳에 두자");
+        let mut t = turn(&[1], "decide");
+        t["workId"] = json!("w-1");
+        t["decisionId"] = json!("d-store");
+        t["answer"] = json!("다른 곳");
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        let changed = db.work("w-1").unwrap().unwrap();
+        assert_eq!(changed.stage, WorkStage::Deciding);
+        assert_eq!(changed.chunks[..2], w.chunks[..2]);
+        assert_eq!(changed.chunks[2].state, ChunkState::Dropped);
+        assert_eq!(changed.chunks[3], w.chunks[3]);
     });
 }
 

@@ -332,13 +332,14 @@ impl PlanService<'_> {
             Next::RetryFresh(role) => self.reserve(now, Some(attempt), role),
             _ => {
                 let mut work = now.work.clone();
-                let why = if work.budget.can_send(progress.now) {
-                    TWICE
+                // 예산이 끝나 새로 부르지 못한 것은 버린다. 사람이 이어서 하기를 고르면 새 시도로 다시 부른다.
+                let (why, state) = if work.budget.can_send(progress.now) {
+                    (TWICE, AttemptState::Failed)
                 } else {
-                    SPENT
+                    (SPENT, AttemptState::Dropped)
                 };
                 put_question(&mut work, WHOLE, Some(why.into()));
-                self.save(&mut work, &[closed(attempt, AttemptState::Failed)])
+                self.save(&mut work, &[closed(attempt, state)])
             }
         }
     }

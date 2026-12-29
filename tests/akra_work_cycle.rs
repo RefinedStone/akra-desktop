@@ -1357,6 +1357,27 @@ fn a_spent_budget_or_a_passed_end_never_calls_anyone() {
     }
 }
 
+/// 예산의 마지막 호출이 실패한 검토도 예산이 차면 다시 부른다.
+#[test]
+fn a_last_review_that_failed_is_made_again_after_the_budget_is_extended() {
+    for whole in [false, true] {
+        let world = World::one();
+        world.run();
+        world.dot_done("c-1", 40);
+        while whole && world.work().stage != WorkStage::Checking {
+            world.step();
+        }
+        world.bot.answers.lock().unwrap().push_back("모름");
+        world.edit(|work| work.budget.sends_left = 1);
+        world.run();
+        assert!(world.questions()[0].contains("횟수나 시간이 끝나"));
+        world.edit(|work| work.budget.sends_left = 9);
+        world.run();
+        assert_eq!(world.work().stage, WorkStage::Done);
+        assert!(world.questions().is_empty());
+    }
+}
+
 #[test]
 fn the_last_send_may_still_finish_the_work() {
     let world = World::one();
