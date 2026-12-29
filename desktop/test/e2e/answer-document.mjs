@@ -15,10 +15,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-answer-document-"));
 const folder = join(userData, "작업 공간").replaceAll("\\", "/");
 await mkdir(join(folder, "docs"), { recursive: true });
-const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
+const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [같은 파일](../docs/./next.md) [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
 await writeFile(join(folder, "docs/report.md"), report("처음"));
-const LINES = Array.from({ length: 300 }, (_, index) => `- ${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`).join("\n");
-await writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
+// 21 번째와 181 번째 줄의 글은 같다.
+const LINES = Array.from({ length: 300 }, (_, index) => index === 20 || index === 180 ? "- 주의" : `- ${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`).join("\n");
+const next = (added) => writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${added}${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
+await next("");
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turn = (id, status, items) => ({ id, status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
 const turns = [turn("first", "completed", [
@@ -45,7 +47,7 @@ try {
     electronApp.getApplicationNameForProtocol = () => "editor";
     shell.openExternal = async (url) => { globalThis.opened.push(url); };
     shell.showItemInFolder = (path) => { globalThis.opened.push(`show ${path}`); };
-    return [240, 90].map((width) => nativeImage.createFromBitmap(Buffer.alloc(width * 120 * 4, 160), { width, height: 120 }).toPNG().toString("base64"));
+    return [[240, 120], [90, 120], [90, 300]].map(([width, height]) => nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 160), { width, height }).toPNG().toString("base64"));
   });
   const shoot = (png) => writeFile(join(folder, "docs/shot.png"), Buffer.from(png, "base64"));
   await shoot(pixels[0]);
@@ -186,16 +188,15 @@ try {
   console.log("PASS the search works in the document that the person reads");
 
   // 읽다가 다른 탭, 앞 문서, 다른 대화에 갔다 와도 읽던 줄이 그대로 있다.
-  const line = doc.locator("li").filter({ hasText: /^180 번째 줄$/ });
+  const line = doc.locator("li").filter({ hasText: /^주의$/ }).nth(1);
   const topOf = async () => (await line.boundingBox()).y - (await body.boundingBox()).y;
   await line.evaluate((element) => element.scrollIntoView({ block: "start" }));
-  await body.evaluate((element) => { element.scrollTop -= 60; });
+  await body.evaluate((element) => { element.scrollTop += 3; });
   const before = await topOf();
-  assert.ok(before > 40 && before < 100, `the line is in view: ${before}px`);
-  const stays = async (when) => {
+  assert.ok(before > -10 && before < 0, `the line is at the upper edge: ${before}px`);
+  const stays = async (when, pictureHeight = 120) => {
     await line.waitFor();
-    // 읽던 줄의 위에 있는 그림은 글보다 늦게 온다.
-    await page.waitForFunction(() => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalHeight > 0);
+    await page.waitForFunction((height) => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalHeight === height, pictureHeight);
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const now = await topOf();
     assert.ok(Math.abs(now - before) <= 1, `${when}: the line was at ${before}px and is at ${now}px`);
@@ -205,17 +206,30 @@ try {
   await doc.waitFor({ state: "detached" });
   await tab("문서");
   await stays("after another tab");
+  // 그사이에 위에 글이 늘었고, 위의 그림은 커졌고 글보다 늦게 온다.
+  await app.evaluate(({ ipcMain }) => {
+    const read = ipcMain._invokeHandlers.get("akra:read-answer-image");
+    ipcMain.removeHandler("akra:read-answer-image");
+    ipcMain.handle("akra:read-answer-image", async (...request) => { await new Promise((resolve) => setTimeout(resolve, 500)); return read(...request); });
+  });
+  await tab("변경");
+  await doc.waitFor({ state: "detached" });
+  await next(`${"새 문단입니다.\n\n".repeat(100)}`);
+  await shoot(pixels[2]);
+  await tab("문서");
+  await stays("after a change of the document", 300);
+  await next("");
   const back = doc.getByTestId("answer-document-close");
   assert.equal(await back.getAttribute("title"), "앞 문서로: report.md");
   await back.click();
   await doc.getByRole("heading", { name: "주문 화면 점검" }).waitFor();
-  await doc.getByRole("link", { name: "다음 문서" }).click();
-  await stays("after the document before it");
+  await doc.getByRole("link", { name: "같은 파일" }).click();
+  await stays("after the document before it", 300);
   await page.getByTestId("thread-entry").filter({ hasText: "다른 대화" }).click();
   await page.getByTestId("documents-panel").waitFor();
   const own = page.getByTestId("thread-entry").filter({ hasNotText: "다른 대화" }).first();
   await own.click();
-  await stays("after another conversation");
+  await stays("after another conversation", 300);
   assert.equal(await page.evaluate(() => document.activeElement.dataset.testid), "composer-input", "a document that comes back does not take the focus");
   console.log("PASS the place in a document stays, and the button goes back to the document before it");
 

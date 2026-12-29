@@ -29,7 +29,16 @@ export const documentText = (text: string): string => text.replace(/^\uFEFF?---\
 /** 끝의 구분자를 남긴다: `C:` 와 빈 글은 폴더가 아니다. */
 export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
 
-export const fullPath = (folder: string, path: string): string => /^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`;
+/** 파일을 여는 쪽(`path.resolve`)과 같이 `.`, `..`, 겹친 구분자를 없앤 절대 경로이다. 같은 파일은 어디에서 가리켜도 같은 글이다. */
+export function fullPath(folder: string, path: string): string {
+  const [root = "", ...parts] = (/^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder}/${path}`).replaceAll("\\", "/").split("/");
+  const kept: string[] = [];
+  for (const part of parts) {
+    if (part === "..") kept.pop();
+    else if (part !== "" && part !== ".") kept.push(part);
+  }
+  return [root, ...kept].join("/");
+}
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
 export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
