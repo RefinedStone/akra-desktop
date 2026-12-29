@@ -978,6 +978,35 @@
       }
     }
   },
+  "values": {
+    "workStage": [
+      "deciding",
+      "doing",
+      "checking",
+      "done",
+      "stopped"
+    ],
+    "chunkState": [
+      "waiting",
+      "building",
+      "checking",
+      "fixing",
+      "merged",
+      "dropped"
+    ],
+    "rowMark": [
+      "open",
+      "yes",
+      "no",
+      "attention"
+    ],
+    "engine": [
+      "dot",
+      "codex",
+      "claude",
+      "tunnel"
+    ]
+  },
   "changed": {
     "method": "akra/work/changed",
     "params": {}
@@ -1069,6 +1098,31 @@
         "throw": null,
         "candidates": [],
         "linked": null,
+        "findings": []
+      },
+      {
+        "id": "a-7",
+        "workId": "w-3",
+        "chunkId": "c-once",
+        "role": "build",
+        "engine": "codex",
+        "model": {
+          "model": "sample-model",
+          "effort": "high"
+        },
+        "revision": 1,
+        "startedAt": 1798507200000,
+        "state": "passed",
+        "throw": null,
+        "candidates": [],
+        "linked": {
+          "pull": {
+            "repositoryId": "repo-sample-2",
+            "number": 128,
+            "headSha": "cccccccccccccccccccccccccccccccccccccccc"
+          },
+          "linkedBy": "delivery"
+        },
         "findings": []
       }
     ],

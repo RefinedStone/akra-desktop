@@ -48,11 +48,12 @@ attempt { id, work_id, chunk_id, role, engine, model, revision, started_at,
           throw: { dot_id, room_id, account,
                    messages: [{ request_id, kind: first | nudge | fix | stop, text, sent: { message_id, at } | null }] } | null,
           candidates: [{ pull: { repository_id, number, head_sha }, base_branch, from_fork, opened_at, seen_at }],
-          linked: { pull, linked_by: reply | person } | null,
+          linked: { pull, linked_by: reply | person | delivery } | null,
           findings: [{ id, text, source }] }
 ```
 
-Codex 를 부른 것도 같은 줄이고 `throw` 만 없다. 그래서 넘기기와 "다른 시도에 이은 PR" 을 한 곳에서 본다. PR 을 기다리는지 글을 기다리는지는 `role` 이 말한다 (`build`, `research`).
+Codex 를 부른 것도 같은 줄이고 `throw` 만 없다. 그래서 넘기기와 "다른 시도에 이은 PR" 을 한 곳에서 본다. Codex 의 PR 은 Akra 의 배달 코드가 직접
+열므로 근거가 `delivery` 이다. dot 의 시도에는 쓰지 않는다. PR 을 기다리는지 글을 기다리는지는 `role` 이 말한다 (`build`, `research`).
 `moved`, `dropped`, `failed` 는 닫힌 것이다. 닫힌 시도에는 그만하라는 메시지와 늦게 온 후보만 더할 수 있다.
 
 ## 5. 보기
