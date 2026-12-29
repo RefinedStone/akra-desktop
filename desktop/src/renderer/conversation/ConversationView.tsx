@@ -698,9 +698,10 @@ const Turn = memo(function Turn({ turn, onDraft, onLogin, onTerminal, onEditQues
   );
 });
 
-/** 여기서 날이 바뀐다. */
-function DayLine({ day }: { day: string | null }) {
-  return day && <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
+/** 여기서 날이 바뀐다. `keep` 이면 날짜가 없어도 줄의 자리를 남긴다. */
+function DayLine({ day, keep = false }: { day: string | null; keep?: boolean }) {
+  if (!day) return keep && <div className="day-divider" aria-hidden="true">{"\u00a0"}</div>;
+  return <div className="day-divider" role="separator" aria-label={day} data-testid="day-divider">{day}</div>;
 }
 
 /** 읽은 턴의 처음이 이 거리 안에 오면 이전 턴을 미리 읽는다. */
@@ -1425,6 +1426,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
             </div>
           )}
           {turns.length === 0 && <p className="muted">{t("conversation.empty")}</p>}
+          {/* 읽은 첫 턴의 날짜이다. 이전 턴이 앞에 붙으면 바뀌거나 없어지므로 목록 밖에 두고 자리를 남긴다: 읽던 턴의 높이가 변하면 보던 글이 밀린다. */}
+          <DayLine day={dayBefore(turns, 0)} keep={hadOlder.current} />
           <FindNeedleContext.Provider value={findOpen ? findNeedle(query) : ""}>
           <FindWorkContext.Provider value={findOpen && findInWork ? findNeedle(query) : ""}>
           <FollowBottomContext.Provider value={followBottom}>
@@ -1437,9 +1440,9 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
               const turn = turns[row.index];
               return turn ? (
                 <div key={row.key} data-index={row.index} ref={virtualizer.measureElement} className="turn-row" style={{ transform: `translateY(${row.start}px)` }}>
-                  <DayLine day={dayBefore(turns, row.index)} />
                   {turn.id === dividerTurnId && <div className="new-content-divider" role="separator" data-testid="new-content-divider"><span>{t("conversation.newContent")}</span></div>}
                   <Turn turn={turn} onDraft={onDraft} onLogin={onLogin} onTerminal={onTerminal} onEditQuestion={onFork && row.index > 0 ? editQuestion : undefined} />
+                  <DayLine day={dayBefore(turns, row.index + 1)} />
                 </div>
               ) : null;
             })}

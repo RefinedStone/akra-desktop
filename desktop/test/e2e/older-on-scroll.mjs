@@ -14,7 +14,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-older-on-scroll-"));
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turns = Array.from({ length: 30 }, (_, index) => 30 - index).map((number) => ({
-  id: `turn-${number}`, status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null,
+  // 모두 같은 지난 날의 턴이다. 날짜의 줄은 읽은 첫 턴에만 있다.
+  id: `turn-${number}`, status: "completed", error: null, startedAt: 86_400 * 30 + number, completedAt: null, durationMs: null,
   // 턴의 높이가 서로 다르다.
   items: [{ type: "agentMessage", id: `a-${number}`, phase: null, text: Array.from({ length: 5 + (number % 7) * 6 }, (_, line) => `turn ${number} line ${line}`).join("\n\n") }],
 }));
