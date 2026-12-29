@@ -2,6 +2,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { t } from "../../shared/i18n";
+import { copyText } from "../conversation/copyText";
 import { openInCodexApp, useCodexApp } from "../session/codexApp";
 import type { WorkspaceFolder, WorkspaceThread } from "../session/desktopStore";
 import { useMenuDismissal } from "../views/menuDismissal";
@@ -49,10 +50,6 @@ export interface ThreadMenuProps {
   onClose(): void;
 }
 
-function copy(text: string): void {
-  void navigator.clipboard.writeText(text).catch(() => undefined);
-}
-
 export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMarkUnread, codex, onOpenFolder, onCopyId, onClose }: ThreadMenuProps) {
   const menu = useRef<HTMLUListElement>(null);
   const codexApp = useCodexApp((state) => state.knows);
@@ -85,9 +82,9 @@ export function ThreadMenu({ thread, folder, position, pinned, onTogglePin, onMa
         {codexApp && item(t("sidebar.openInCodex"), () => void openInCodexApp(thread.id), { testId: "thread-menu-codex-app" })}
       </>}
       {item(t("common.openFolder"), onOpenFolder, { testId: "thread-menu-open-folder" })}
-      {item(t("common.copyPath"), () => copy(folder), { testId: "thread-menu-copy-path" })}
-      {thread.branch && item(t("sidebar.copyBranch"), () => copy(thread.branch!), { testId: "thread-menu-copy-branch" })}
-      {item(t("sidebar.copyId"), onCopyId ?? (() => copy(thread.id)), { testId: "thread-menu-copy-id" })}
+      {item(t("common.copyPath"), () => copyText(folder, t("sidebar.pathCopied")), { testId: "thread-menu-copy-path" })}
+      {thread.branch && item(t("sidebar.copyBranch"), () => copyText(thread.branch!, t("sidebar.branchCopied")), { testId: "thread-menu-copy-branch" })}
+      {item(t("sidebar.copyId"), onCopyId ?? (() => copyText(thread.id, t("sidebar.idCopied"))), { testId: "thread-menu-copy-id" })}
     </ul>
   );
 }

@@ -6,6 +6,7 @@ import { AkraEntry, useAkraOpened } from "../akra/AkraEntry";
 import type { ConnectionState, FreeSpace } from "../../shared/bridge";
 import { t } from "../../shared/i18n";
 import { remoteComposerKey } from "../conversation/composerAction";
+import { copyText } from "../conversation/copyText";
 import { targetKey } from "../conversation/fileAttachment";
 import { useImageDrafts } from "../conversation/imageAttachments";
 import { Icon } from "../design/icons";
@@ -405,10 +406,13 @@ function ClaudeThreadRow({ row: { thread, mark, group, reason }, mixed = false, 
   // "터미널에서 승인 대기" 는 Claude 에만 있으므로 앱의 이름을 쓰지 않는다. 답할 곳이므로 자르지 않는다.
   const inTerminal = useStore((state) => state.terminals?.[thread.id] === mark) && shownReason !== null;
   const endpoint = useStore((state) => state.connection?.endpoint ?? "");
+  const copyId = () => void onReadSessionId(CLAUDE_HOST, thread.id)
+    .then((id) => copyText(id, t("sidebar.idCopied")))
+    .catch((cause: unknown) => toast(t("sidebar.idCopyFailed", { reason: failure(cause) }), copyId, t("common.retry")));
   return <RemoteThreadRow thread={thread} mark={mark} selected={showing && open} onOpen={() => onOpenThread(CLAUDE_HOST, thread.id)} testId="remote-thread-entry" draftKey={remoteComposerKey(endpoint, CLAUDE_HOST, thread.id)}
     folder={mixed && !inTerminal ? claudePlace(thread.cwd, parents) : placeName(thread.cwd, parents)} reason={mixed ? shownReason : undefined} wholeReason={inTerminal} title={`${thread.title}\n${thread.cwd}`}
     menu={connected ? { folder: thread.cwd, pinned: pins.pinned.has(thread.id), onMarkUnread: () => useStore.getState().markThreadUnread(thread.id),
-      onCopyId: () => void onReadSessionId(CLAUDE_HOST, thread.id).then((id) => navigator.clipboard.writeText(id)).catch((cause: unknown) => toast(t("sidebar.idCopyFailed", { reason: failure(cause) }))),
+      onCopyId: copyId,
       onTogglePin: () => void pins.toggle(thread.id).catch((error: unknown) => toast(t("sidebar.pinFailed", { reason: failure(error) }))) } : undefined} />;
 }
 
