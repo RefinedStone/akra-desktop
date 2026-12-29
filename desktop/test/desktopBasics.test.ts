@@ -245,9 +245,9 @@ describe("composer keys", () => {
   it("gives each Enter one meaning for both send keys", () => {
     const meaning = (sendKey: "enter" | "mod-enter", fields = {}) =>
       [isSendKey(key(fields), sendKey) && "send", isReserveKey(key(fields), sendKey) && "reserve", isNewLineKey(key(fields), sendKey) && "line"].filter(Boolean).join();
-    const presses = [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }];
-    expect(presses.map((fields) => meaning("enter", fields))).toEqual(["send", "line", "reserve", "reserve", ""]);
-    expect(presses.map((fields) => meaning("mod-enter", fields))).toEqual(["line", "line", "send", "send", "reserve"]);
+    const presses = [{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { ctrlKey: true, shiftKey: true }, { altKey: true }, { ctrlKey: true, altKey: true }];
+    expect(presses.map((fields) => meaning("enter", fields))).toEqual(["send", "line", "reserve", "reserve", "", "", ""]);
+    expect(presses.map((fields) => meaning("mod-enter", fields))).toEqual(["line", "line", "send", "send", "reserve", "", ""]);
   });
 
   it("walks the sent prompts from the newest to the oldest and back to an empty input", () => {

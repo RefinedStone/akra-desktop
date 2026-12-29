@@ -228,6 +228,26 @@ const cases = [
     expected: { answers: { q1: { answers: ["main"] } } },
   },
   {
+    name: "secret user input with the other send key",
+    method: "item/tool/requestUserInput",
+    params: { isBlocking: true, autoResolutionMs: null, questions: [question, { ...question, id: "q2", question: "Enter a token", isSecret: true }] },
+    answer: async (card, page) => {
+      await page.evaluate(() => new Promise((done) => {
+        const stop = window.akra.settings.onChanged(() => { stop(); setTimeout(done); });
+        void window.akra.settings.set({ sendKey: "mod-enter" });
+      }));
+      const [note, token] = [card.getByTestId("user-input-text").first(), card.getByTestId("user-input-text").last()];
+      await token.fill("secret");
+      await note.fill("a");
+      await note.press("End");
+      await note.press("Enter");
+      await note.pressSequentially("b");
+      check("Enter is a new line in an answer", await note.inputValue() === "a\nb");
+      await token.press("ControlOrMeta+Enter");
+    },
+    expected: { answers: { q1: { answers: ["a\nb"] }, q2: { answers: ["secret"] } } },
+  },
+  {
     name: "MCP elicitation",
     method: "mcpServer/elicitation/request",
     params: { serverName: "notion", mode: "form", _meta: null, message: "Pick a page", requestedSchema: { type: "object", properties: { page: { type: "string", title: "Page", enum: ["a", "b"] }, count: { type: "integer", title: "Count" } }, required: ["page"] } },
