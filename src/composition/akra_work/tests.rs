@@ -206,6 +206,7 @@ impl Drop for Home {
 mod conversation;
 mod cycle;
 mod listen;
+mod plan;
 use cycle::FakeReviewBot;
 
 pub(crate) struct World {

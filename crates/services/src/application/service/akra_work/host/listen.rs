@@ -123,15 +123,18 @@ impl AkraWorkHost {
         }
         self.changes.send_replace(());
         let host = self.clone();
+        let runtime = tokio::runtime::Handle::current();
         // tokio 의 일로 두면 Gateway 가 멈출 때 모델의 답을 기다린다.
         std::thread::spawn(move || {
+            // 들은 뒤에 순환을 깨운다. 그것은 tokio 의 일이다.
+            let _runtime = runtime.enter();
             if let Some(listener) = host.listener.get() {
                 host.listen_until_quiet(listener);
             }
         });
     }
 
-    fn listen_until_quiet(&self, listener: &Listener) {
+    fn listen_until_quiet(self: &Arc<Self>, listener: &Listener) {
         while let Some(cancel) = listener.cancel() {
             let heard = catch_unwind(AssertUnwindSafe(|| self.hear(listener, &cancel)))
                 .unwrap_or_else(|_| Err(anyhow!("akra_listener_stopped")));
@@ -156,7 +159,7 @@ impl AkraWorkHost {
     }
 
     /// 먼저 한 말의 폴더부터, 폴더마다 듣는다.
-    fn hear(&self, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
+    fn hear(self: &Arc<Self>, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
         while !cancel.load(Ordering::Acquire) && listener.allowed()? {
             let Some(first) = listener.service.owed()?.into_iter().next() else {
                 break;
@@ -168,6 +171,8 @@ impl AkraWorkHost {
                 || (self.now)(),
                 || {
                     self.changes.send_replace(());
+                    // 새 기획이나 바뀐 결정을 바로 잇는다.
+                    self.start_cycles();
                 },
             )?;
         }
@@ -192,9 +197,7 @@ impl AkraWorkHost {
             project,
             workspace,
             repository,
-            budget: self.new_budget(),
-            // 기획과 쪼개기의 순환을 이을 때 함께 바꾼다 (#4451).
-            planning: false,
+            budget: self.work_budget(),
         }
     }
 }

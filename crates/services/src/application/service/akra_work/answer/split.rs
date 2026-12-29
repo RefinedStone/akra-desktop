@@ -1,6 +1,6 @@
 use crate::domain::akra_work::attempt::ReceiptResult;
 use crate::domain::akra_work::engine::ModelChoice;
-use crate::domain::akra_work::{Chunk, ChunkState, Work};
+use crate::domain::akra_work::{Chunk, ChunkState, Decision, Work};
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -9,6 +9,8 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(super) struct Split {
     chunks: Vec<Task>,
+    /// 하지 않기로 바뀌어 만들 것이 없는 결정이다.
+    unneeded: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -23,6 +25,19 @@ struct Task {
     effort: String,
 }
 
+/// 맡을 조각을 새로 만들어야 하는 결정이다. 남아 있는 조각이 지금의 답을 지키면 빠진다. 합친 뒤에 답이 바뀐 것은 들어간다.
+pub(in super::super) fn owed(work: &Work) -> Vec<String> {
+    let kept = |decision: &&Decision| {
+        work.chunks.iter().any(|chunk| {
+            chunk.state != ChunkState::Dropped
+                && chunk.keeps.contains(&decision.id)
+                && chunk.revision >= decision.revision
+        })
+    };
+    let owed = work.decisions.iter().filter(|decision| !kept(decision));
+    owed.map(|decision| decision.id.clone()).collect()
+}
+
 impl Split {
     pub(super) fn apply(
         self,
@@ -32,7 +47,7 @@ impl Split {
         models: &[ModelChoice],
     ) -> Result<Vec<String>> {
         ensure!(
-            (result == ReceiptResult::Gap) == self.chunks.is_empty(),
+            (result == ReceiptResult::Gap) == (self.chunks.is_empty() && self.unneeded.is_empty()),
             "akra_invalid_split"
         );
         if result == ReceiptResult::Gap {
@@ -42,13 +57,23 @@ impl Split {
             .revision
             .checked_add(1)
             .context("akra_revision_overflow")?;
-        for chunk in &mut work.chunks {
-            match chunk.state {
-                ChunkState::Waiting => chunk.state = ChunkState::Dropped,
-                ChunkState::Merged | ChunkState::Dropped => (),
-                _ => anyhow::bail!("akra_split_in_progress"),
-            }
-        }
+        // 만들 것이 없다고 할 수 있는 것은 결정이 바뀌어 뺀 조각이 지키던 것뿐이다. 처음 나눌 때는 결정마다 조각이 있어야 한다.
+        let was_dropped = |id: &String| {
+            let decision = work.decisions.iter().find(|it| it.id == *id);
+            let mut dropped = work.chunks.iter();
+            dropped.any(|it| {
+                it.state == ChunkState::Dropped
+                    && it.keeps.contains(id)
+                    && decision.is_some_and(|decision| decision.revision == it.revision)
+            })
+        };
+        ensure!(
+            owed(work).iter().all(|id| {
+                self.chunks.iter().any(|task| task.keeps.contains(id))
+                    || (self.unneeded.contains(id) && was_dropped(id))
+            }),
+            "akra_decision_unowned"
+        );
         let mut ids: Vec<String> = Vec::new();
         for task in self.chunks {
             ensure!(

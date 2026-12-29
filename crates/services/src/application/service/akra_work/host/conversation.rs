@@ -9,6 +9,7 @@ use crate::application::port::inbound::akra_work_host_port::{
     SayResponse, WorkView,
 };
 use crate::application::port::outbound::akra_work_store_port::AkraWorkStoreError;
+use crate::application::service::akra_work::cycle::{MORE, thrown_by_person};
 use crate::application::service::akra_work::listen::change_decision;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{Said, Speaker, WorkStage};
@@ -93,6 +94,10 @@ impl AkraWorkHost {
                 .map_err(decision_error)?,
             None => Vec::new(),
         };
+        // Only the person may extend a spent budget.
+        if question.decision_id.is_none() && option.id == MORE {
+            work.budget = self.work_budget();
+        }
         // A new question must have a new ID. Removing this exact question and
         // appending the selected label share the same version-checked commit.
         // A stale/duplicate selection cannot consume a later question.
@@ -129,9 +134,18 @@ impl AkraWorkHost {
                         dot_id: throw.dot_id.clone(),
                         room_id: throw.room_id.clone(),
                     });
-                // 적었지만 아무도 부르지 않았다. "정하는 중" 이 아니다.
-                let not_started = work.stage == WorkStage::Deciding
-                    && !attempts.iter().any(|attempt| attempt.work_id == work.id);
+                // 적었지만 아무도 부르지 않았다. "정하는 중" 이나 "하는 중" 이 아니다.
+                let not_started = match work.stage {
+                    WorkStage::Deciding => {
+                        !attempts.iter().any(|attempt| attempt.work_id == work.id)
+                    }
+                    WorkStage::Doing => {
+                        self.cycle.is_none()
+                            && !thrown_by_person(&work)
+                            && work.chunks.iter().all(|chunk| chunk.attempt_id.is_none())
+                    }
+                    _ => false,
+                };
                 WorkView {
                     work,
                     dot_room,

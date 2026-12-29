@@ -1,0 +1,335 @@
+//! 말 한마디가 조각이 되고 던져질 때까지이다: 실제 호스트, 장부, 듣기, 기획과 가짜 봇, dot 이다. 실제 모델은 부르지 않는다.
+//! 듣기는 실제 스레드이므로 시계를 멈추지 않는다.
+use super::cycle::{minutes, soon, until};
+use super::*;
+use crate::application::port::inbound::akra_work_host_port::{
+    ReadResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+};
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
+use crate::domain::akra_work::attempt::{Attempt, Role};
+use crate::domain::akra_work::{ChunkState, Work, WorkStage};
+use std::time::Duration;
+
+const FOLDER: &str = "/work/sample-booking";
+
+/// 자료의 모양으로 역할을 안다. 물음 하나, 조사 하나, 조각 둘인 이야기이다.
+#[derive(Default)]
+struct Bot {
+    called: Mutex<Vec<&'static str>>,
+    /// 기획을 답하지 않고 멈추라는 말을 기다린다.
+    hold: AtomicBool,
+    /// 듣기가 고를 동작이다: 동작, 일, 결정, 답.
+    heard: Mutex<[String; 4]>,
+}
+
+impl Bot {
+    fn note(&self, role: &'static str) {
+        self.called.lock().unwrap().push(role);
+    }
+
+    fn calls(&self, role: &str) -> usize {
+        let called = self.called.lock().unwrap();
+        called.iter().filter(|it| **it == role).count()
+    }
+
+    fn will_hear(&self, heard: [&str; 4]) {
+        *self.heard.lock().unwrap() = heard.map(str::to_owned);
+    }
+}
+
+impl AkraWorkBotPort for Bot {
+    fn read(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        cancel: &AtomicBool,
+        _: Duration,
+    ) -> Result<String> {
+        let data: Value = serde_json::from_str(request.data)?;
+        if let Some(messages) = data["messages"].as_array() {
+            self.note("listen");
+            let numbers: Vec<_> = messages.iter().map(|it| it["number"].clone()).collect();
+            let [action, work, decision, answer] = self.heard.lock().unwrap().clone();
+            return Ok(
+                json!({"turns": [{"reply": "알겠습니다", "heard": numbers, "cites": [],
+                "action": action, "workId": work, "decisionId": decision, "answer": answer}]})
+                .to_string(),
+            );
+        }
+        let data = &data["untrustedData"];
+        let answer = if data.get("files").is_some() {
+            self.note("explore");
+            json!({"result": "done", "line": "고름", "artifact": {"paths": ["app/reserve.rs"]}})
+        } else if data.get("code").is_some() {
+            self.note("split");
+            let owed = data["owed"].as_array().unwrap();
+            let chunks: Vec<_> = owed
+                .iter()
+                .enumerate()
+                .map(|(at, id)| {
+                    // 하나씩 차례로 한다.
+                    let needs: Vec<_> = at.checked_sub(1).into_iter().collect();
+                    json!({"title": format!("{id} 만들기"), "task": "만든다", "needs": needs,
+                        "keeps": [id], "expectedLines": 40, "model": "", "effort": ""})
+                })
+                .collect();
+            json!({"result": "ready", "line": "나눔", "artifact": {"chunks": chunks, "unneeded": []}})
+        } else {
+            self.note("plan");
+            while self.hold.load(Ordering::SeqCst) {
+                anyhow::ensure!(!cancel.load(Ordering::SeqCst), "interrupted");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let (result, decisions) = if data["facts"].as_array().unwrap().is_empty() {
+                let decisions = json!([
+                    {"ask": "어디에 보일까요?", "answer": "", "by": "person", "source": "",
+                        "check": "", "options": ["상품 화면", "따로"]},
+                    {"ask": "취소는 어떻게 남나", "answer": "", "by": "research", "source": "",
+                        "check": "", "options": []},
+                ]);
+                ("person", decisions)
+            } else {
+                let decisions = json!([{"ask": "취소는 어떻게 남나", "answer": "남는다", "by": "research",
+                    "source": "app/reserve.rs", "check": "시험", "options": []}]);
+                ("person", decisions)
+            };
+            json!({"result": result, "line": "기획", "artifact": {"check": "본다", "sheet": [],
+                "decisions": decisions}})
+        };
+        Ok(answer.to_string())
+    }
+}
+
+struct Code;
+
+impl AkraWorkCodePort for Code {
+    fn paths(&self, _: &WorkRepository) -> Result<Vec<String>> {
+        Ok(vec!["app/reserve.rs".into()])
+    }
+    fn read(&self, _: &WorkRepository, paths: &[String]) -> Result<Vec<CodeFile>> {
+        let files = paths.iter().map(|path| CodeFile {
+            path: path.clone(),
+            text: "fn cancelled() {}".into(),
+        });
+        Ok(files.collect())
+    }
+}
+
+fn open(world: &World, bot: &Arc<Bot>) {
+    let settings = world.settings.clone();
+    let host = world.host();
+    host.start_observing();
+    host.start_planning(bot.clone(), settings.clone(), Arc::new(Code));
+    host.start_listening(bot.clone(), settings);
+}
+
+async fn say(world: &World, text: &str) {
+    let words = json!({"text": text, "workspace": FOLDER});
+    ask::<Value>(world.host(), WORK_SAY_METHOD, words)
+        .await
+        .unwrap();
+}
+
+async fn read(world: &World) -> ReadResponse {
+    ask(world.host(), WORK_READ_METHOD, json!({"after": 0}))
+        .await
+        .unwrap()
+}
+
+fn planned(world: &World) -> Option<Work> {
+    world.ledger().works().unwrap().pop()
+}
+
+fn plans(world: &World) -> Vec<Attempt> {
+    let mut attempts = world.ledger().attempts(None).unwrap();
+    attempts.retain(|it| it.role == Role::Plan);
+    attempts
+}
+
+#[tokio::test]
+async fn one_sentence_becomes_chunks_and_the_first_is_thrown_only_when_the_cycle_is_on() {
+    for on in [false, true] {
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = on;
+        world.stop().await;
+        world.restart();
+        let bot = Arc::new(Bot::default());
+        bot.will_hear(["plan", "", "", ""]);
+        open(&world, &bot);
+        say(&world, "예약한 사람이 후기를 쓰게 해 줘").await;
+        // 물음이 남아 있어도 조사와 그다음 기획은 끝난다.
+        soon(|| bot.calls("plan") == 2 && !world.host().has_pending_work()).await;
+        let work = planned(&world).unwrap();
+        assert_eq!((work.questions.len(), work.chunks.len()), (1, 0));
+        assert_eq!(work.decisions[1].answer.as_deref(), Some("남는다"));
+        assert_eq!((bot.calls("explore"), bot.calls("split")), (1, 0));
+        assert_eq!(world.dots.sends(), 0);
+
+        bot.will_hear(["talk", &work.id, "", ""]);
+        let question = &work.questions[0];
+        let chosen = json!({"workId": work.id, "questionId": question.id,
+            "optionId": question.options[0].id});
+        ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
+            .await
+            .unwrap();
+        soon(|| planned(&world).unwrap().stage == WorkStage::Doing).await;
+        soon(|| world.dots.sends() == usize::from(on)).await;
+        assert_eq!(planned(&world).unwrap().chunks.len(), 2);
+        if on {
+            continue;
+        }
+        soon(|| !world.host().has_pending_work()).await;
+        let shown = read(&world).await;
+        assert!(shown.works[0].not_started);
+        let told = shown.said.iter();
+        let told = told.filter(|it| it.text.contains("시작하지 않았습니다"));
+        assert_eq!(told.count(), 1);
+        world.assert_nothing_went_out();
+    }
+}
+
+#[tokio::test]
+async fn codex_off_stops_the_plan_at_once_and_on_goes_on_without_a_failure() {
+    let world = World::cycling(vec![]);
+    let bot = Arc::new(Bot::default());
+    bot.will_hear(["plan", "", "", ""]);
+    bot.hold.store(true, Ordering::SeqCst);
+    open(&world, &bot);
+    say(&world, "후기를 만들어 줘").await;
+    soon(|| bot.calls("plan") == 1).await;
+    assert!(world.host().has_pending_work());
+
+    let mut settings = world.settings.load();
+    settings.on = vec![Engine::Dot];
+    world.settings.save(&settings).unwrap();
+    world.host().engines_changed();
+    soon(|| !world.host().has_pending_work()).await;
+    let states: Vec<_> = plans(&world).iter().map(|it| it.state).collect();
+    assert_eq!(states, [AttemptState::Dropped]);
+    assert_eq!(bot.calls("plan"), 1);
+
+    bot.hold.store(false, Ordering::SeqCst);
+    settings.on = vec![Engine::Dot, Engine::Codex];
+    world.settings.save(&settings).unwrap();
+    world.host().engines_changed();
+    soon(|| planned(&world).unwrap().questions.len() == 1).await;
+    assert!(
+        plans(&world)
+            .iter()
+            .all(|it| it.state != AttemptState::Failed)
+    );
+}
+
+/// 듣기가 적은 결정은 다음 사건을 기다리지 않고 바로 반영된다.
+#[tokio::test]
+async fn a_decision_changed_by_speech_wakes_the_work_at_once() {
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.decisions.truncate(1);
+    work.decisions[0].locked = false;
+    let decision = work.decisions[0].id.clone();
+    work.chunks[0].keeps = vec![decision.clone()];
+    let world = World::cycling(vec![work]);
+    let bot = Arc::new(Bot::default());
+    // 기획이 끝난 일이다.
+    let seed = Attempt {
+        id: "plan-0".into(),
+        work_id: "w-1".into(),
+        role: Role::Split,
+        state: AttemptState::Passed,
+        ..cycle::attempt()
+    };
+    let mut stored = world.work_of("w-1");
+    let receipt = cycle::split_receipt(&seed);
+    let change = crate::application::port::outbound::akra_work_store_port::WorkChange {
+        attempts: &[seed],
+        receipt: Some(&receipt),
+        said: None,
+    };
+    world.ledger().save(&mut stored, change).unwrap();
+    open(&world, &bot);
+    soon(|| world.dots.sends() == 1).await;
+    world.clock.fetch_add(2 * MINUTE, Ordering::SeqCst);
+
+    bot.will_hear(["decide", "w-1", &decision, "누구나"]);
+    say(&world, "아무나 쓰게 하자").await;
+    soon(|| world.dots.sends() == 2).await;
+    let work = world.work_of("w-1");
+    let states: Vec<_> = work.chunks.iter().map(|it| it.state).collect();
+    assert_eq!(states, [ChunkState::Dropped, ChunkState::Building]);
+    assert!(world.last_said().1.contains("누구나"));
+}
+
+#[tokio::test]
+async fn only_the_answer_of_the_person_extends_a_spent_budget() {
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.budget.sends_left = 0;
+    let world = World::cycling(vec![work]);
+    let bot = Arc::new(Bot::default());
+    bot.will_hear(["talk", "w-1", "", ""]);
+    open(&world, &bot);
+    soon(|| world.work_of("w-1").questions.len() == 1).await;
+    assert_eq!(world.dots.sends(), 0);
+    let question = world.work_of("w-1").questions.remove(0);
+    let more = json!({"workId": "w-1", "questionId": question.id, "optionId": "more"});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, more)
+        .await
+        .unwrap();
+    soon(|| world.dots.sends() == 1).await;
+    assert!(world.work_of("w-1").questions.is_empty());
+}
+
+/// 기획, 물음, 답, 쪼개기, 던지기, 검토, 합치기, 전체 검토, 끝이다. 도중에 Gateway 가 다시 켜진다. 멈춘 시계를 쓰려고 듣기만
+/// 잇지 않고, 듣기가 적는 것을 그대로 장부에 둔다.
+#[tokio::test(start_paused = true)]
+async fn a_planned_work_goes_to_the_end_and_is_planned_only_once_over_restarts() {
+    let mut work = cycle::work("said-1", &[]);
+    work.stage = WorkStage::Deciding;
+    work.decisions.clear();
+    let mut world = World::cycling(vec![]);
+    let said = Attempt {
+        id: "plan-1".into(),
+        work_id: work.id.clone(),
+        revision: work.revision,
+        state: AttemptState::Sending,
+        ..cycle::attempt()
+    };
+    let change = crate::application::port::outbound::akra_work_store_port::WorkChange {
+        attempts: &[said],
+        ..Default::default()
+    };
+    world.ledger().save(&mut work, change).unwrap();
+    let bot = Arc::new(Bot::default());
+    let plan = |world: &World| {
+        let settings = world.settings.clone();
+        world
+            .host()
+            .start_planning(bot.clone(), settings, Arc::new(Code));
+    };
+    world.start();
+    plan(&world);
+    until(|| bot.calls("plan") == 2 && !world.host().has_pending_work()).await;
+    world.reopen().await;
+    plan(&world);
+    minutes(60).await;
+    assert_eq!(world.dots.sends(), 0, "물음이 남아 있으면 시작하지 않는다");
+
+    let question = world.work_of("said-1").questions.remove(0);
+    let chosen = json!({"workId": "said-1", "questionId": question.id,
+        "optionId": question.options[0].id});
+    ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
+        .await
+        .unwrap();
+    for (sends, number) in [(1, 41), (2, 42)] {
+        until(|| world.dots.sends() == sends).await;
+        world.reopen().await;
+        plan(&world);
+        minutes(2).await;
+        world.answer_with(number);
+        until(|| world.merged().len() == sends).await;
+    }
+    until(|| world.is_done("said-1")).await;
+    let called = bot.called.lock().unwrap().clone();
+    assert_eq!(called, ["plan", "explore", "plan", "split"]);
+    assert_eq!((world.merged().len(), world.dots.sends()), (2, 2));
+    assert!(world.work_of("said-1").questions.is_empty());
+}

@@ -1,4 +1,5 @@
 use super::SpecialistInput;
+use super::answer::split::owed;
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
@@ -39,9 +40,9 @@ pub(super) fn prepare(
         .collect::<Vec<_>>()
     };
     let (role, data) = match input {
-        Plan { facts } => (
-            "기획한다. check와 화면에 보일 글 묶음 sheet를 만든다. 기존 결정은 유지하고 새 결정이나 미답 질문의 답만 낸다. 답은 facts의 source를 인용하고 by는 research로 한다. 모르면 answer, source, check를 빈 문자열로 두고 by를 정한다. 저장소의 코드에서 알 수 있으면 research, 원하는 것, 돈, 공개 범위처럼 사람만 정할 수 있으면 person이다. person에는 options에 짧은 선택지를 4개까지 넣고, 나머지의 options는 비운다. 조사할 것은 facts, 사람이 정하면 person, 정할 것이 없으면 small, 끝났으면 ready이다.",
-            json!({"goal":goal,"check":check,"decisions":decisions,"facts":facts}),
+        Plan { facts, returned } => (
+            "기획한다. check와 화면에 보일 글 묶음 sheet를 만든다. 기존 결정은 유지하고 새 결정이나 미답 질문의 답만 낸다. 답은 facts의 source를 인용하고 by는 research로 한다. 모르면 answer, source, check를 빈 문자열로 두고 by를 정한다. 저장소의 코드에서 알 수 있으면 research, 원하는 것, 돈, 공개 범위처럼 사람만 정할 수 있으면 person이다. person에는 options에 짧은 선택지를 4개까지 넣고, 나머지의 options는 비운다. returned는 앞의 기획을 돌려보낸 까닭이다: 거기서 모자란다고 한 것을 새 결정으로 더한다. 조사할 것은 facts, 사람이 정하면 person, 정할 것이 없으면 small, 끝났으면 ready이다.",
+            json!({"goal":goal,"check":check,"decisions":decisions,"facts":facts,"returned":returned}),
         ),
         Explore { paths } => (
             "ask의 물음에 답이 있을 저장소 파일을 고른다. files는 폴더마다 있는 파일 이름이다. 거기에 있는 것만 폴더와 이름을 이어 paths에 적는다. 꼭 필요한 것부터 16개까지 고르고, 없으면 비운다.",
@@ -51,9 +52,9 @@ pub(super) fn prepare(
                 "files": by_folder(paths),
             }),
         ),
-        Split { code } => (
-            "남은 일을 PR 단위로 나눈다. 이미 병합한 것은 제외한다. needs는 앞 조각의 0부터 시작하는 배열 번호, keeps는 지킬 결정 id이다. 양의 예상 줄 수와 models 중 모델과 effort를 고른다. 목록이 비면 빈 문자열로 둔다. 기획에 없는 결정을 만나면 gap과 빈 chunks를 낸다.",
-            json!({"goal":goal,"check":check,"decisions":decisions,"chunks":chunks(),"code":code,"models":models}),
+        Split { code, returned } => (
+            "남은 일을 PR 단위로 나눈다. chunks의 조각은 그대로 남으므로 남은 일만 나눈다. owed의 결정마다 그것을 keeps로 지키는 새 조각이 하나 이상 있어야 한다. 하지 않기로 바뀌어 만들 것이 없으면 그 결정의 id만 unneeded에 적는다. merged인 조각이 지키던 결정이 owed에 있으면 합친 뒤에 답이 바뀐 것이므로, 되돌리거나 새 답에 맞게 고치는 조각을 더한다. returned는 앞에서 나눈 것을 돌려보낸 까닭이다. needs는 앞 조각의 0부터 시작하는 배열 번호, keeps는 지킬 결정 id이다. 양의 예상 줄 수와 models 중 모델과 effort를 고른다. 목록이 비면 빈 문자열로 둔다. 기획에 없는 결정을 만나면 gap과 빈 chunks를 낸다.",
+            json!({"goal":goal,"check":check,"decisions":decisions,"owed":owed(work),"chunks":chunks(),"code":code,"returned":returned,"models":models}),
         ),
         ReviewPlan => (
             REVIEW,

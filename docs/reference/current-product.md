@@ -1249,7 +1249,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Work cycle (plan 65 C4, #4449), off by default: the Gateway takes a work that already has chunks to its end: it
   throws a chunk to the dot, hands it to Codex in the repository kernel when the dot cannot do it, asks for repairs, reviews the PR with a
   separate read-only Codex thread, merges it into the base branch of the work, starts the next chunk, and reviews the
-  merged result. No command makes such a work yet (#4451), and `akra dots throw` never enters the cycle. The one
+  merged result. Planning (below) writes these chunks, and `akra dots throw` never enters the cycle. The one
   switch is the file `akra-work/cycle-enabled` in the Akra home. The Gateway makes that private folder at its first
   start and reads the file only when it starts. Without the file the host only observes, as above. With it, the cycle
   runs after each observation, after the person speaks or answers, at the start, at the time that the last step named,
@@ -1259,6 +1259,17 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   writes a question in the ledger. A step that fails is tried again after 1 minute three times and then after 5 minutes;
   after 13 failures it waits for the next event, and the third failure is told as a question
   (`crates/services/src/application/service/akra_work/host/cycle.rs`, `cycle.rs`).
+- Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
+  runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the
+  questions and the sheet. What the code can answer is explored in the base branch of the work, also while a question
+  waits; only what the person must decide is asked. When nothing is open, the split writes the chunks. Every decision
+  needs a chunk that keeps it. Four or more chunks are reviewed first; a split that is sent back twice becomes a
+  question. A small work gets one chunk without a split. Then the cycle takes the work. Without `cycle-enabled`
+  nothing is thrown, and Akra says that building is off and did not start. When a decision changes, only the chunks
+  that keep it, and the chunks that need those, are dropped and split again; a merged chunk gets a correcting chunk.
+  Such a work may make 60 calls in 7 days. When that is spent, the choice "이어서 하기" of the question renews it. A saved
+  engine setting and the end of the Gateway stop a planning call; it starts again when Codex is on
+  (`crates/services/src/application/service/akra_work/plan.rs`, `host/plan.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and
   its watches end with it. The Gateway then sends `akra/dots/live` notifications with `roomId`,

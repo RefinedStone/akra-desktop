@@ -1,7 +1,9 @@
 //! 기획의 순환을 실제 SQLite 장부와 대본이 있는 봇, 가짜 저장소로 시험한다. 실제 모델은 부르지 않는다.
 use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Role};
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
-use akra_domain::domain::akra_work::{Budget, DecidedBy, Work, WorkRepository, WorkStage};
+use akra_domain::domain::akra_work::{
+    Budget, ChunkState, DecidedBy, Work, WorkRepository, WorkStage,
+};
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::outbound::akra_work_bot_port::*;
 use akra_ports::application::port::outbound::akra_work_code_port::*;
@@ -36,6 +38,7 @@ struct World {
     /// 봇이 답하는 사이에 일어나는 일이다.
     during: Mutex<Option<During>>,
     cancel: AtomicBool,
+    building: AtomicBool,
 }
 
 impl Drop for World {
@@ -105,6 +108,7 @@ impl World {
             clock: AtomicI64::new(NOW),
             during: Mutex::default(),
             cancel: AtomicBool::new(false),
+            building: AtomicBool::new(false),
         };
         let mut work = Work {
             id: "said-1".into(),
@@ -124,7 +128,7 @@ impl World {
             questions: vec![],
             sheet: vec![],
             budget: Budget {
-                sends_left: 9,
+                sends_left: 20,
                 until: NOW + 1000,
             },
         };
@@ -133,10 +137,6 @@ impl World {
     }
 
     fn step(&self) -> Result<Step> {
-        self.step_with(&[])
-    }
-
-    fn step_with(&self, models: &[ModelChoice]) -> Result<Step> {
         PlanService {
             specialist: SpecialistService {
                 ledger: &self.db,
@@ -144,7 +144,7 @@ impl World {
             },
             settings: self,
             code: self,
-            models,
+            building: self.building.load(SeqCst),
             now: &|| self.clock.load(SeqCst),
         }
         .step("said-1", &self.cancel)
@@ -171,6 +171,10 @@ impl World {
 
     fn calls(&self) -> Vec<Value> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn then(&self, answer: Value) {
+        self.answers.lock().unwrap().push_back(answer);
     }
 
     fn during(&self, act: impl FnOnce(&SqliteAkraWorkStore) + Send + 'static) {
@@ -237,12 +241,54 @@ fn person(ask: &str, options: &[&str]) -> Value {
     json!({"ask": ask, "answer": "", "by": "person", "source": "", "check": "", "options": options})
 }
 
+/// 조각의 이름과 지킬 결정이다. 앞의 것이 끝나야 뒤의 것을 한다.
+fn split(chunks: &[(&str, &[&str])]) -> Value {
+    let chunks = chunks.iter().enumerate().map(|(i, (title, keeps))| {
+        let needs: Vec<usize> = i.checked_sub(1).into_iter().collect();
+        json!({"title": title, "task": title, "needs": needs, "keeps": keeps,
+            "expectedLines": 50, "model": "", "effort": ""})
+    });
+    let chunks: Vec<_> = chunks.collect();
+    json!({"result": "ready", "line": "나눔", "artifact": {"chunks": chunks, "unneeded": []}})
+}
+
+fn gap(line: &str) -> Value {
+    json!({"result": "gap", "line": line, "artifact": {"chunks": [], "unneeded": []}})
+}
+
+fn review(findings: &[&str]) -> Value {
+    let result = if findings.is_empty() { "pass" } else { "fix" };
+    let findings: Vec<_> = findings
+        .iter()
+        .map(|text| json!({"text": text, "source": "c-1"}))
+        .collect();
+    json!({"result": result, "line": "검토", "artifact": {"findings": findings}})
+}
+
+/// 사람이 답한 물음 둘이 있고 나눌 차례이다.
+fn decided(answers: impl IntoIterator<Item = Value>) -> World {
+    let asked = plan("person", json!([person("누가", &[]), person("사진", &[])]));
+    let world = World::new([asked].into_iter().chain(answers));
+    world.run();
+    decide(&world.db, "누가", "다녀온 사람");
+    decide(&world.db, "사진", "받는다");
+    world
+}
+
+fn states(work: &Work) -> Vec<(&str, ChunkState)> {
+    let chunks = work.chunks.iter();
+    chunks.map(|it| (it.title.as_str(), it.state)).collect()
+}
+
 fn pick(paths: &[&str]) -> Value {
     json!({"result": "done", "line": "고름", "artifact": {"paths": paths}})
 }
 
 use AttemptState::{Dropped, Failed, Passed, Thrown};
-use Role::{Explore, Plan};
+use Role::{Explore, Plan, Review, Split};
+
+const ID_0: &str = "plan-1/decision/0";
+const ID_1: &str = "plan-1/decision/1";
 
 #[test]
 fn a_question_for_the_person_does_not_stop_the_research() {
@@ -272,7 +318,7 @@ fn a_question_for_the_person_does_not_stop_the_research() {
     );
     assert_eq!(
         (work.budget.sends_left, work.stage),
-        (6, WorkStage::Deciding)
+        (17, WorkStage::Deciding)
     );
     let [question] = &work.questions[..] else {
         panic!("{:?}", work.questions)
@@ -301,10 +347,19 @@ fn a_question_for_the_person_does_not_stop_the_research() {
     let explored = &world.db.attempts(None).unwrap()[1];
     assert!(!json!(explored).to_string().contains("fn cancelled"));
 
+    // 정할 것이 남아 있으면 나누지 않는다.
+    assert!(work.chunks.is_empty());
+    world.then(split(&[("쓰기", &[ID_0, ID_1])]));
     decide(&world.db, "후기를 어디에 보일까요?", "상품 화면");
     world.run();
-    assert_eq!(world.calls().len(), 3);
-    assert!(world.work().chunks.is_empty());
+    let divided = world.work();
+    assert_eq!(divided.stage, WorkStage::Doing);
+    assert_eq!(divided.chunks.len(), 1);
+    assert_eq!(divided.chunks[0].keeps, [ID_0, ID_1]);
+    let calls = world.calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[3]["owed"], json!([ID_0, ID_1]));
+    assert!(calls[3]["code"].as_str().unwrap().contains("fn cancelled"));
 }
 
 #[test]
@@ -339,6 +394,7 @@ fn an_answer_during_the_research_keeps_the_research_and_restarts_only_a_plan() {
         // 이 답은 사람이 답하기 전의 결정을 본 것이라 버린다.
         plan("person", json!([found("취소", "남는다", "app/reserve.rs")])),
         plan("ready", json!([found("취소", "남는다", "app/reserve.rs")])),
+        split(&[("쓰기", &[ID_0, ID_1, "plan-1/decision/2"])]),
     ]);
     assert_eq!(world.step().unwrap(), Step::Moved);
     assert_eq!(world.step().unwrap(), Step::Moved);
@@ -353,7 +409,8 @@ fn an_answer_during_the_research_keeps_the_research_and_restarts_only_a_plan() {
             (Plan, Passed),
             (Explore, Passed),
             (Plan, Dropped),
-            (Plan, Passed)
+            (Plan, Passed),
+            (Split, Passed)
         ]
     );
     let work = world.work();
@@ -371,7 +428,7 @@ fn a_failed_call_is_tried_once_more_and_then_the_person_is_asked() {
     world.run();
     assert_eq!(world.attempts(), [(Plan, Failed), (Plan, Failed)]);
     let work = world.work();
-    assert_eq!((work.questions.len(), work.budget.sends_left), (1, 7));
+    assert_eq!((work.questions.len(), work.budget.sends_left), (1, 18));
     assert!(work.questions[0].text.contains("두 번"));
     assert!(work.sheet.is_empty() && work.decisions.is_empty());
     // 다시 켜져도 같은 것을 부르거나 묻지 않는다.
@@ -462,7 +519,7 @@ fn a_work_that_was_only_noted_and_a_work_that_ended_are_not_planned() {
         },
         settings: &world,
         code: &world,
-        models: &[],
+        building: false,
         now: &|| NOW,
     };
     assert_eq!(service.step("said-2", &world.cancel).unwrap(), Step::Idle);
@@ -487,22 +544,260 @@ fn a_reservation_is_not_called_after_the_deadline() {
 }
 
 #[test]
-fn only_a_model_that_is_listed_now_is_used() {
+fn the_chosen_model_plans_and_does_not_split() {
     let chosen = ModelChoice {
         model: "sample-model".into(),
         effort: "high".into(),
     };
-    for (listed, used) in [(vec![], None), (vec![chosen.clone()], Some(chosen.clone()))] {
-        let world = World::new([
-            plan("facts", json!([research("취소")])),
-            pick(&["app/reserve.rs"]),
-        ]);
-        world.settings.lock().unwrap().plan = Some(chosen.clone());
-        for _ in 0..3 {
-            world.step_with(&listed).unwrap();
-        }
-        // 첫 기획은 듣기가 고른 모델 없이 적은 것이다.
-        assert_eq!(*world.models.lock().unwrap(), [None, used.clone()]);
-        assert_eq!(world.db.attempts(None).unwrap()[1].model, used);
+    let world = World::new([
+        plan("facts", json!([research("취소")])),
+        pick(&["app/reserve.rs"]),
+        plan("ready", json!([found("취소", "남는다", "app/reserve.rs")])),
+        split(&[("쓰기", &[ID_0])]),
+    ]);
+    world.settings.lock().unwrap().plan = Some(chosen.clone());
+    world.run();
+    // 첫 기획은 듣기가 모델 없이 적은 것이다.
+    let used = [None, Some(chosen.clone()), Some(chosen), None];
+    assert_eq!(*world.models.lock().unwrap(), used);
+    assert_eq!(world.work().chunks[0].model, None);
+}
+
+#[test]
+fn a_small_work_is_one_chunk_and_is_only_called_started_when_the_cycle_is_on() {
+    for building in [false, true] {
+        let world = World::new([plan("small", json!([]))]);
+        world.building.store(building, SeqCst);
+        world.run();
+        let work = world.work();
+        assert_eq!(work.stage, WorkStage::Doing);
+        let [chunk] = &work.chunks[..] else {
+            panic!("{:?}", work.chunks)
+        };
+        assert_eq!(chunk.task, work.goal);
+        assert_ne!(chunk.id, "said-1/chunk", "사람이 던진 일로 보지 않는다");
+        assert_eq!(
+            (chunk.state, chunk.revision),
+            (ChunkState::Waiting, work.revision)
+        );
+        let said = world.db.said(0).unwrap();
+        assert_eq!(said.len(), usize::from(!building));
+        assert!(
+            said.iter()
+                .all(|it| it.text.contains("시작하지 않았습니다"))
+        );
+        assert_eq!(world.calls().len(), 1);
     }
+}
+
+#[test]
+fn a_decision_without_a_chunk_is_split_again_and_never_started() {
+    let world = decided([
+        split(&[("쓰기", &[ID_0])]),
+        split(&[("쓰기", &[ID_0]), ("사진", &[ID_1])]),
+    ]);
+    world.run();
+    assert_eq!(
+        world.attempts(),
+        [(Plan, Passed), (Split, Failed), (Split, Passed)]
+    );
+    assert_eq!(world.work().chunks.len(), 2);
+
+    // 하지 않기로 했다는 말로 처음부터 빼지 못한다.
+    let mut skipped = split(&[("쓰기", &[ID_0])]);
+    skipped["artifact"]["unneeded"] = json!([ID_1]);
+    let world = decided([skipped.clone(), skipped]);
+    world.run();
+    let work = world.work();
+    assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
+    assert!(work.chunks.is_empty());
+}
+
+#[test]
+fn four_chunks_are_reviewed_before_the_start() {
+    let four: [(&str, &[&str]); 4] = [("하나", &[ID_0]), ("둘", &[ID_1]), ("셋", &[]), ("넷", &[])];
+    let world = decided([
+        split(&four),
+        review(&["셋은 하나와 겹친다"]),
+        plan("ready", json!([])),
+        split(&four),
+        review(&[]),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(work.stage, WorkStage::Doing);
+    let dropped = [ChunkState::Dropped; 4].into_iter();
+    let kept: Vec<_> = work.chunks.iter().map(|it| it.state).collect();
+    assert_eq!(
+        kept,
+        dropped.chain([ChunkState::Waiting; 4]).collect::<Vec<_>>()
+    );
+    // 돌려보낸 까닭을 기획과 쪼개기가 모두 받는다.
+    let calls = world.calls();
+    let why = json!(["셋은 하나와 겹친다 (c-1)"]);
+    assert_eq!(
+        (
+            &calls[1]["returned"],
+            &calls[2]["chunks"].as_array().unwrap().len()
+        ),
+        (&json!([]), &4)
+    );
+    assert_eq!((&calls[3]["returned"], &calls[4]["returned"]), (&why, &why));
+    assert_eq!(calls[4]["owed"], json!([ID_0, ID_1]));
+
+    let world = decided([
+        split(&four),
+        review(&["셋은 하나와 겹친다"]),
+        plan("ready", json!([])),
+        split(&four),
+        review(&["넷이 빠졌다"]),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
+    assert!(work.questions[0].text.contains("넷이 빠졌다"));
+}
+
+#[test]
+fn a_gap_goes_back_to_the_plan_with_its_reason() {
+    let world = decided([
+        gap("알림을 보낼지 정하지 않았다"),
+        plan("person", json!([person("알림", &["보낸다", "안 보낸다"])])),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(work.questions.len(), 1);
+    assert_eq!(
+        world.calls()[2]["returned"],
+        json!(["알림을 보낼지 정하지 않았다"])
+    );
+    assert_eq!(
+        world.attempts(),
+        [(Plan, Passed), (Split, Passed), (Plan, Passed)]
+    );
+    // 답한 뒤에도 거듭 모자라면 돌지 않고 묻는다.
+    world.then(gap("언제 보낼지 모른다"));
+    decide(&world.db, "알림", "보낸다");
+    world.run();
+    let asked = world.work().questions;
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].text.contains("언제 보낼지 모른다"));
+}
+
+#[test]
+fn a_review_of_an_old_split_is_split_again() {
+    let four: [(&str, &[&str]); 4] = [("하나", &[ID_0]), ("둘", &[ID_1]), ("셋", &[]), ("넷", &[])];
+    let world = decided([
+        split(&four),
+        review(&[]),
+        split(&[("하나", &[ID_0]), ("둘", &[ID_1])]),
+    ]);
+    world.step().unwrap();
+    world.step().unwrap();
+    world.step().unwrap();
+    // 검토하는 사이에 답이 바뀌었다. 기댄 조각은 듣기가 뺀다.
+    world.during(|db| {
+        decide(db, "누가", "누구나");
+        let mut work = db.work("said-1").unwrap().unwrap();
+        for chunk in &mut work.chunks {
+            chunk.state = ChunkState::Dropped;
+        }
+        db.save(&mut work, WorkChange::default()).unwrap();
+    });
+    world.run();
+    assert_eq!(
+        world.attempts(),
+        [
+            (Plan, Passed),
+            (Split, Passed),
+            (Review, Dropped),
+            (Split, Passed)
+        ]
+    );
+    assert_eq!(world.work().stage, WorkStage::Doing);
+}
+
+/// 하는 중에 결정이 바뀌면 (§4.7) 기댄 조각만 다시 나누고, 합친 것에는 고치는 조각을 더한다.
+#[test]
+fn only_what_a_changed_decision_touches_is_split_again() {
+    let world = decided([split(&[
+        ("쓰기", &[ID_0]),
+        ("사진", &[ID_1]),
+        ("목록", &[]),
+    ])]);
+    world.run();
+    let mut work = world.work();
+    work.chunks[0].state = ChunkState::Merged;
+    work.chunks[2].state = ChunkState::Building;
+    let building = work.chunks[2].clone();
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+
+    // 합친 것이 지키던 답이 바뀌었다.
+    decide(&world.db, "누가", "누구나");
+    let mut work = world.work();
+    work.stage = WorkStage::Deciding;
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+    world.then(split(&[("누구나 쓰게 고치기", &[ID_0])]));
+    world.run();
+    let calls = world.calls();
+    assert_eq!(calls.last().unwrap()["owed"], json!([ID_0]));
+    let work = world.work();
+    assert_eq!(work.stage, WorkStage::Doing);
+    assert_eq!(work.chunks[2], building);
+    assert_eq!(
+        states(&work),
+        [
+            ("쓰기", ChunkState::Merged),
+            ("사진", ChunkState::Waiting),
+            ("목록", ChunkState::Building),
+            ("누구나 쓰게 고치기", ChunkState::Waiting),
+        ]
+    );
+
+    // 하지 않기로 했다. 뺀 조각이 지키던 것이므로 새로 만들 것이 없다고 할 수 있다.
+    decide(&world.db, "사진", "받지 않는다");
+    let mut work = world.work();
+    work.stage = WorkStage::Deciding;
+    work.chunks[1].state = ChunkState::Dropped;
+    work.chunks[1].revision = work.revision;
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+    let mut nothing = split(&[]);
+    nothing["artifact"]["unneeded"] = json!([ID_1]);
+    world.then(nothing);
+    world.run();
+    let work = world.work();
+    assert_eq!((work.stage, work.chunks.len()), (WorkStage::Doing, 4));
+}
+
+#[test]
+fn a_work_with_nothing_left_to_build_asks_instead_of_waiting_forever() {
+    let world = decided([split(&[("모두", &[ID_0, ID_1])])]);
+    world.run();
+    decide(&world.db, "사진", "받지 않는다");
+    let mut work = world.work();
+    work.stage = WorkStage::Deciding;
+    work.chunks[0].state = ChunkState::Dropped;
+    work.chunks[0].revision = work.revision;
+    // 앞의 결정도 하지 않기로 한 것을 듣기가 안다.
+    for decision in &mut work.decisions {
+        decision.revision = work.revision;
+    }
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+    let mut nothing = split(&[]);
+    nothing["artifact"]["unneeded"] = json!([ID_0, ID_1]);
+    world.then(nothing);
+    world.run();
+    let work = world.work();
+    assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
+    assert!(work.questions[0].text.contains("남지 않았습니다"));
+}
+
+#[test]
+fn a_review_that_leaves_no_answer_is_called_once_more_and_then_asked() {
+    let four: [(&str, &[&str]); 4] = [("하나", &[ID_0]), ("둘", &[ID_1]), ("셋", &[]), ("넷", &[])];
+    let world = decided([split(&four), Value::Null, Value::Null]);
+    world.run();
+    let work = world.work();
+    assert_eq!(world.attempts()[2..], [(Review, Failed), (Review, Failed)]);
+    assert_eq!((work.stage, work.questions.len()), (WorkStage::Deciding, 1));
 }

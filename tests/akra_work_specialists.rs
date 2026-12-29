@@ -148,9 +148,13 @@ impl Ledger {
 
     fn run(&self, fixture: &CodexThreadFixture, models: &[ModelChoice]) -> anyhow::Result<Receipt> {
         let input = match self.attempt.role {
-            Role::Plan => SpecialistInput::Plan { facts: &[] },
+            Role::Plan => SpecialistInput::Plan {
+                facts: &[],
+                returned: &[],
+            },
             Role::Split => SpecialistInput::Split {
                 code: "src/review.ts",
+                returned: &[],
             },
             Role::Review => SpecialistInput::ReviewPull {
                 pull: self.work.chunks[1].pull.as_ref().unwrap(),
@@ -197,9 +201,9 @@ fn answer(role: Role) -> Value {
         Role::Split => (
             "ready",
             json!({"chunks":[
-                {"title":"작성","task":"저장","needs":[],"keeps":["d-who"],"expectedLines":30,"model":"sample-model","effort":"high"},
+                {"title":"작성","task":"저장","needs":[],"keeps":["d-photo","d-star","d-abuse","d-place"],"expectedLines":30,"model":"sample-model","effort":"high"},
                 {"title":"목록","task":"표시","needs":[0],"keeps":[],"expectedLines":40,"model":"unknown","effort":"high"}
-            ]}),
+            ],"unneeded":[]}),
         ),
         Role::Review => (
             "fix",
@@ -527,8 +531,14 @@ fn unrelated_writes_keep_both_the_new_ledger_and_the_single_paid_answer() {
                 body: "",
                 diff: "diff",
             },
-            Role::Plan => SpecialistInput::Plan { facts: &[] },
-            Role::Split => SpecialistInput::Split { code: "" },
+            Role::Plan => SpecialistInput::Plan {
+                facts: &[],
+                returned: &[],
+            },
+            Role::Split => SpecialistInput::Split {
+                code: "",
+                returned: &[],
+            },
             Role::Read => SpecialistInput::Read { dot_text: RAW },
             _ => unreachable!(),
         };
@@ -558,9 +568,15 @@ fn plan_writers_never_overwrite_a_new_revision() {
             edit: |s| s.work.revision += 1,
         };
         let input = if role == Role::Plan {
-            SpecialistInput::Plan { facts: &[] }
+            SpecialistInput::Plan {
+                facts: &[],
+                returned: &[],
+            }
         } else {
-            SpecialistInput::Split { code: "" }
+            SpecialistInput::Split {
+                code: "",
+                returned: &[],
+            }
         };
         assert!(matches!(
             ledger
@@ -585,9 +601,15 @@ fn repeated_cas_conflicts_never_duplicate_the_artifact_or_retry_a_storage_failur
                 edit: |s| s.work.budget.sends_left = 0,
             };
             let input = if role == Role::Plan {
-                SpecialistInput::Plan { facts: &[] }
+                SpecialistInput::Plan {
+                    facts: &[],
+                    returned: &[],
+                }
             } else {
-                SpecialistInput::Split { code: "" }
+                SpecialistInput::Split {
+                    code: "",
+                    returned: &[],
+                }
             };
             let result = ledger.invoke(&bot, input, &[]);
             let saved = ledger.snapshot();
