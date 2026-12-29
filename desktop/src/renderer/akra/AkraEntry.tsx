@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { showHome, useUiStore } from "../session/uiStore";
+import { HomeFolderPicker } from "../views/HomeFolderPicker";
 import { useAkraSurface } from "./akraSurface";
 import { AkraWorkspace } from "./AkraWorkspace";
 
@@ -23,8 +24,9 @@ export function AkraEntry() {
     }}><Icon name="message" /><span>{t("akra.name")}</span></button>;
 }
 
-export function AkraMain({ children, workspace }: { children: ReactNode; workspace: string | null }) {
+export function AkraMain({ children, workspace, onChooseFolder }: { children: ReactNode; workspace: string | null; onChooseFolder: () => Promise<string | null> }) {
   const source = useAkraSurface((state) => state.source);
   const opened = useAkraOpened();
-  return source && opened ? <AkraWorkspace source={source} workspace={workspace} /> : children;
+  return source && opened ? <AkraWorkspace source={source} workspace={workspace}
+    picker={<HomeFolderPicker cwd={workspace} onChooseFolder={onChooseFolder} />} /> : children;
 }

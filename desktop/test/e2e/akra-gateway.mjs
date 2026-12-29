@@ -151,6 +151,12 @@ try {
     await page.getByTestId("akra-open").click();
   };
   const resend = () => resendButton(page);
+  // A work is written for the folder that this screen shows. Without a folder Akra refuses the work.
+  const project = page.getByTestId("akra-project");
+  await project.getByRole("button", { name: "폴더 고르기…" }).click();
+  await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, profile);
+  await project.locator(".menu > button").click();
+  await project.locator(".picker-path").getByText(profile, { exact: true }).waitFor();
   await page.getByTestId("akra-input").fill(deciding.said[0].text);
   await page.getByTestId("akra-send").click();
   await reconnect();
@@ -159,6 +165,7 @@ try {
   assert.equal(await page.getByTestId("akra-input").inputValue(), deciding.said[0].text);
   await page.getByTestId("akra-input").press("Enter");
   assert.equal(writes.length, 0);
+  assert.equal(dropped[0].params.workspace, profile);
   await resendFromBothWindows(page);
   assert.equal(await pendingCount(), 0);
   await page.getByTestId("akra-pick-below").click();

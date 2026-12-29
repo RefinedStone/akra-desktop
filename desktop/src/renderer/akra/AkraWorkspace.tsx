@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import type { Question, ReadResult, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
@@ -77,7 +77,13 @@ function Choice({ workId, question, source }: { workId: string; question: Questi
   </div>;
 }
 
-export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource; workspace: string | null }) {
+export function AkraWorkspace({ source, workspace, picker }: {
+  source: AkraSurfaceSource;
+  /** 새 일은 이 폴더의 저장소에 적힌다. 없으면 Akra 는 일을 받지 못한다. */
+  workspace: string | null;
+  /** `workspace` 를 고르는 곳이다. */
+  picker?: ReactNode;
+}) {
   const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
   const work = activeWork(snapshot);
   const sheet = work;
@@ -96,7 +102,9 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
   };
   return <section className={sheet ? "akra-workspace" : "akra-workspace akra-alone"} data-testid="akra-workspace">
     <section className="akra-column akra-talk" aria-label={t("akra.conversation")}>
-      <h2>{t("akra.name")}</h2>
+      <div className="akra-head"><h2>{t("akra.name")}</h2>
+        <div className="home-pickers" data-testid="akra-project">{picker}</div>
+      </div>
       <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
