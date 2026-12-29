@@ -9,7 +9,7 @@ import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
   artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, canConfirmUnavailableFiles, criterionLabel, criterionSource, criterionSourceLabels, criterionStatusLabels,
-  canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabel, toolPolicyLabel,
+  canDispatchGoal, goalReadinessLabels, type GoalReadiness, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabel, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
 import { goalMoves, handoffPending, planComplete, type GoalMove } from "../session/goalMoves";
@@ -17,6 +17,7 @@ import { changeGoal, refreshGoals, revealGoal, useGoalFeed } from "../session/go
 import { Icon } from "../design/icons";
 import { isDockOpen, openPanel, setDraft, setFormDraft, toast, useFormDraft, useUiStore } from "../session/uiStore";
 import { goalDraftKey, remoteComposerKey } from "../conversation/composerAction";
+import { GoalTimeline } from "./GoalTimeline";
 import { GoalPublicationPanel } from "./GoalPublicationPanel";
 import { GoalHost, GoalPullControl } from "./GoalHost";
 import { useAction } from "./useAction";
@@ -528,10 +529,7 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
           <RunInfo goal={goal} now={now} openThread={openThread} />
           {!capacityHolds && <GoalHost key={goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />}
         </>}
-        {section === "log" && <ol className="goal-timeline" data-testid="goal-timeline">{goal.events.map((event, i) => <li key={i}>
-          <time dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleTimeString(locale())}</time>
-          <strong>{eventLabels[event.kind ?? "status"]}</strong><span>{event.message}</span>
-        </li>)}</ol>}
+        {section === "log" && <GoalTimeline events={goal.events} now={now} />}
         {section === "publish" && menu.includes("publish") && <GoalPublicationPanel key={revision} goal={goal} session={session} />}
         {tail}
       </div>

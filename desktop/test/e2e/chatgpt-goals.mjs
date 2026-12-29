@@ -496,7 +496,27 @@ try {
   await panel.getByText("이어가기 후 진척 미확인", { exact: true }).waitFor();
   if (process.env.AKRA_QA_CAPACITY_DIR) await panel.screenshot({ path: join(process.env.AKRA_QA_CAPACITY_DIR, "unknown.png") });
   assert.match(await panel.getByTestId("goal-progress").innerText(), /37\.5%/);
+  // 실행 기록의 경계는 UTC 가 아닌 화면의 로컬 날짜이다. 원래 이벤트 순서는 유지한다.
+  const timelineDates = await page.evaluate(() => {
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 1);
+    return [yesterday, today].map(at => ({ at: at.getTime(), label: at.toLocaleDateString("ko-KR", {
+      ...(at.getFullYear() !== now.getFullYear() && { year: "numeric" }), month: "long", day: "numeric", weekday: "long",
+    }) }));
+  });
+  assert.ok(goals[0].events.length > 2);
+  goals[0].events = goals[0].events.map((event, i) => ({ ...event, at: timelineDates[i === 0 ? 0 : 1].at + i * 1000 }));
   await panel.getByRole("button", { name: /^실행 기록/ }).click();
+  const timeline = panel.getByTestId("goal-timeline");
+  await timeline.getByLabel(timelineDates[0].label + " 실행 기록", { exact: true }).waitFor();
+  assert.deepEqual(await timeline.locator(".goal-timeline-day").allTextContents(), timelineDates.map(date => date.label));
+  assert.deepEqual(await timeline.locator("li > span:last-child").allTextContents(), goals[0].events.map(event => event.message));
+  assert.ok(await timeline.locator(".goal-timeline-day").evaluateAll(days => days.every(day => {
+    const label = day.getBoundingClientRect();
+    const time = day.nextElementSibling.getBoundingClientRect();
+    return label.bottom <= time.top && label.width >= time.width;
+  })), "date labels sit above the existing time and event rows");
   await panel.getByTestId("goal-timeline").getByText("재연결", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("후속 요청", { exact: true }).waitFor();
   await panel.getByTestId("goal-timeline").getByText("전송", { exact: true }).waitFor();

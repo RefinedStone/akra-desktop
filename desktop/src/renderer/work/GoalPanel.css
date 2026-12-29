@@ -79,6 +79,7 @@
 .goal-info b { margin-top: var(--space-1); color: var(--text); }
 .goal-timeline li { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--space-2); padding-block: var(--space-1); border-top: 1px solid var(--line); }
 .goal-timeline li > :last-child { grid-column: 1 / -1; }
+.goal-timeline .goal-timeline-day { grid-column: 1 / -1; padding-block: var(--space-1); color: var(--text-2); font-weight: 600; }
 .goal-timeline time { color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 .goal-host, .goal-decisions { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-s); }

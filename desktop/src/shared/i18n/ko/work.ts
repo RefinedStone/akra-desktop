@@ -1,4 +1,5 @@
 export const work = {
+  "work.timelineDay": "{date} 실행 기록",
   "work.completedIncludingUser": "사용자 직접 확인을 포함한 완료",
   "work.lastCompleted": "마지막 완료 · {time}",
   "work.confirmUnavailableFiles": "미검증 파일 직접 확인",

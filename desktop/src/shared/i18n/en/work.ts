@@ -2,6 +2,7 @@ import type { Entry } from "..";
 import type { work as ko } from "../ko/work";
 
 export const work = {
+  "work.timelineDay": "Records for {date}",
   "work.completedIncludingUser": "Completed, including user-confirmed criteria",
   "work.lastCompleted": "Last completion · {time}",
   "work.confirmUnavailableFiles": "Confirm unreadable files yourself",
