@@ -131,7 +131,7 @@ export function pass(state: State): State {
   return state.left > 1 ? { ...state, left: state.left - 1 } : move(state.job, state.at + 1, state.said);
 }
 
-export const STAGES = [...FEATURE_STAGES, "research", "column", "bug", "quick"] as const;
+export const STAGES = [...FEATURE_STAGES, "research", "column", "bug", "quick", "engines"] as const;
 export type StageName = (typeof STAGES)[number];
 
 export function stateAt(stage: string): State {

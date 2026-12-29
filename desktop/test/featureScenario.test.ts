@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 
 import { choose, finished, needsMe, nextLine, open, say, STAGES, tick, worldAt, type World } from "../scenarios/65-feature/core";
+import { ENGINES, setEngine, useEngines } from "../scenarios/65-feature/engines";
 import { STAGES as SHEETS, stateAt, view } from "../scenarios/65-feature/sheet";
 
 const run = (world: World, seconds: number) => { let now = world; for (let at = 0; at < seconds; at += 1) now = tick(now); return now; };
@@ -83,4 +84,11 @@ it("Akra 가 던진 말마다 dot 이 답하지는 않아도 일은 끝난다", 
   const { room, final } = worldAt("done");
   expect(room.filter((each) => each.who === "dot").length).toBeLessThan(room.filter((each) => each.who === "akra").length);
   expect(final).toBe(0);
+});
+
+it("지금은 dot 과 Codex 만 켜고 끌 수 있다", () => {
+  for (const each of ENGINES) setEngine(each.id, true);
+  expect([...useEngines.getState().on].sort()).toEqual(["codex", "dot"]);
+  setEngine("dot", false);
+  expect(useEngines.getState().on).toEqual(["codex"]);
 });

@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { remoteHostStore } from "../../../src/renderer/session/desktopStore";
-import { showDot, useUiStore } from "../../../src/renderer/session/uiStore";
+import { openSettings, showDot, useUiStore } from "../../../src/renderer/session/uiStore";
 import { keepRoom, ROOM, type RoomLine } from "../core";
+import { useEngines } from "../engines";
 import { EXAMPLES, pass, pick, stateAt, tell, view, type Block, type State, type View } from "../sheet";
 import "../../65-context/context.css";
 import "../feature.css";
@@ -25,17 +26,19 @@ function Pour({ shown, live, go }: ReturnType<typeof useJob>) {
   const [typed, setTyped] = useState<string | null>(null);
   const value = (typed ?? shown.next ?? "").trim();
   const started = shown.said.length > 0;
-  const submit = (event: FormEvent) => { event.preventDefault(); if (value) { go((before) => tell(before, value)); setTyped(null); } };
-  const hint = !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
+  const nowhere = useEngines((state) => state.on.length === 0);
+  const submit = (event: FormEvent) => { event.preventDefault(); if (value && !nowhere) { go((before) => tell(before, value)); setTyped(null); } };
+  const hint = nowhere ? "일을 맡길 곳이 모두 꺼져 있습니다." : !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
   return (
     <form className="cx-pour" onSubmit={submit}>
       <div className="cx-line">
         <input className="cx-input" value={typed ?? shown.next ?? ""} onChange={(event) => setTyped(event.target.value)} aria-label="Akra 에게 말하기" placeholder="무엇이든 말하세요" data-testid="feature-input"
           onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
-        <button type="submit" className="primary" disabled={!value}>말하기</button>
+        <button type="submit" className="primary" disabled={!value || nowhere}>말하기</button>
       </div>
       <div className="cx-line cx-small">
         <span className="cx-grow">{hint}</span>
+        {nowhere && <button type="button" onClick={() => openSettings("chat")} data-testid="feature-open-settings">설정 열기</button>}
         {!live && started && !shown.over && <button type="button" onClick={() => go((before) => before)} data-testid="feature-resume">이어서 보기</button>}
       </div>
     </form>
@@ -103,6 +106,8 @@ export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
   const job = useJob(stage);
   const { shown, go } = job;
   useRoom(shown.room);
+  const dotOn = useEngines((state) => state.on.includes("dot"));
+  const nowhere = useEngines((state) => state.on.length === 0);
   const talk = useRef<HTMLDivElement>(null);
   const lines = shown.said.length + (shown.ask ? 1 : 0);
   useEffect(() => { talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [lines]);
@@ -111,7 +116,7 @@ export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
       <div className={shown.goal ? "cx-col cx-talk" : "cx-col fx-alone"}>
         <div className="cx-head"><h2>Akra <span className="cx-dim">프로젝트 214개</span></h2></div>
         <div className="cx-scroll cx-said" ref={talk}>
-          {!shown.said.length && <div className="fx-examples">{EXAMPLES.map((each) => <button key={each} type="button" onClick={() => go((before) => tell(before, each))}>{each}</button>)}</div>}
+          {!shown.said.length && <div className="fx-examples">{EXAMPLES.map((each) => <button key={each} type="button" disabled={nowhere} onClick={() => go((before) => tell(before, each))}>{each}</button>)}</div>}
           {shown.said.map((each, index) => (each.who === "me" ? <p key={index} className="cx-me">{each.text}</p> : <div key={index} className="cx-akra">{each.tag && <b>{each.tag}</b>}<p>{each.text}</p></div>))}
           {shown.ask && <Ask ask={shown.ask} onPick={(id) => go((before) => pick(before, id))} />}
         </div>
@@ -122,7 +127,7 @@ export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
           <div className="cx-scroll cx-sheet fx-sheet">
             <div className="cx-line">
               <p className="fx-goal cx-grow">{shown.goal}</p>
-              {shown.room.length > 0 && <button type="button" className="fx-link" onClick={() => showDot(ROOM.host, ROOM.dotId)} data-testid="feature-open-room">dot 방 열기</button>}
+              {dotOn && shown.room.length > 0 && <button type="button" className="fx-link" onClick={() => showDot(ROOM.host, ROOM.dotId)} data-testid="feature-open-room">dot 방 열기</button>}
             </div>
             <p className="cx-dim">{shown.project}</p>
             {shown.blocks.map((each) => <BlockView key={each.id} block={each} />)}
