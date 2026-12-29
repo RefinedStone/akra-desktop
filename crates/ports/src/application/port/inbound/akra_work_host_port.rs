@@ -84,6 +84,9 @@ pub struct ReadRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadResponse {
+    /// 이 Gateway 가 사람의 말을 듣고 답한다. 참일 때만 보낸다: 없으면 말을 적기만 하고 답하지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answering: bool,
     pub said: Vec<Said>,
     /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
     pub works: Vec<WorkView>,
@@ -292,7 +295,13 @@ mod tests {
         for name in ["deciding", "feature", "research", "bug", "question"] {
             let result = &read["results"][name];
             assert_closed::<ReadResponse>(result);
+            let mut silent = result.clone();
+            silent.as_object_mut().unwrap().remove("answering");
+            assert_closed::<ReadResponse>(&silent);
+            let silent: ReadResponse = serde_json::from_value(silent).unwrap();
+            assert!(!silent.answering, "an older Gateway does not answer");
             let result: ReadResponse = serde_json::from_value(result.clone()).unwrap();
+            assert!(result.answering);
             assert_eq!(result.works.is_empty(), name == "question");
             for view in result.works {
                 assert!(view.work.sheet.iter().all(columns_match));

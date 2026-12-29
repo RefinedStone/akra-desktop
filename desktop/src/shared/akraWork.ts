@@ -31,7 +31,12 @@ export interface AnswerParams { readonly workId: string; readonly questionId: st
 export interface SayResult { readonly number: number }
 /** `after` 뒤의 말만 받는다. 처음에는 0 이다. 일은 늘 모두 받는다. */
 export interface ReadParams { readonly after: number }
-export interface ReadResult { readonly said: readonly Said[]; readonly works: readonly WorkView[] }
+export interface ReadResult {
+  readonly said: readonly Said[];
+  readonly works: readonly WorkView[];
+  /** 이 Gateway 가 말을 듣고 답한다. 없으면 (옛 Gateway 도) 말을 적기만 한다. */
+  readonly answering?: boolean;
+}
 
 export interface Said {
   readonly number: number;

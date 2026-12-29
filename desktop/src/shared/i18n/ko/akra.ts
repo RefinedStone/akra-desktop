@@ -14,6 +14,7 @@ export const akra = {
   "akra.say": "말하기",
   "akra.sending": "보내는 중…",
   "akra.keepTalking": "하는 중에도 말할 수 있습니다.",
+  "akra.notAnswering": "말은 저장됩니다. Akra는 아직 답할 수 없습니다.",
   "akra.empty": "무엇을 도와드릴까요?",
   "akra.openRoom": "dot 방 열기",
   "akra.roomFailed": "방을 열지 못했습니다. 다시 열어 주세요.",

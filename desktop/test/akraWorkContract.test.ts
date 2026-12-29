@@ -39,6 +39,7 @@ it("types every sample that the screen sends and reads", () => {
     typed("SayParams", methods.say.params), typed("SayResult", methods.say.result),
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),
     typed("ReadParams", methods.read.params), ...Object.values(reads).map((result) => typed("ReadResult", result)),
+    typed("ReadResult", { said: [], works: [] }),
     typed("EnginesResult", methods.readEngines.result),
     typed("EngineSettings", methods.updateEngines.params), typed("EnginesResult", methods.updateEngines.result),
     typed("UpdateEnginesParams", { ...methods.updateEngines.params, expected: methods.readEngines.result.settings }),

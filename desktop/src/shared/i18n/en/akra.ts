@@ -14,6 +14,7 @@ export const akra = {
   "akra.say": "Send",
   "akra.sending": "Sending…",
   "akra.keepTalking": "You can keep talking while work continues.",
+  "akra.notAnswering": "Your messages are saved. Akra can’t reply yet.",
   "akra.empty": "What can I help with?",
   "akra.openRoom": "Open dot room",
   "akra.roomFailed": "Could not open the room. Please open it again.",

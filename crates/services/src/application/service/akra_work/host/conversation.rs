@@ -124,7 +124,12 @@ impl AkraWorkHost {
                 WorkView { work, dot_room }
             })
             .collect();
-        Ok(ReadResponse { said, works })
+        Ok(ReadResponse {
+            // `ListenService` 를 부르는 곳이 아직 없다. 이을 때 여기를 함께 바꾼다 (#4451).
+            answering: false,
+            said,
+            works,
+        })
     }
 }
 

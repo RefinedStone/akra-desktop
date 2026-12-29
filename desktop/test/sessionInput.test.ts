@@ -1136,8 +1136,9 @@ describe("optional next prompt on a live turn (#2914)", () => {
 });
 
 describe("review follow-ups", () => {
-  it("asks main to connect only after its listeners are registered", () => {
+  it("asks main to connect only after its listeners are registered", async () => {
     const { readyCalls } = harness();
+    await flush();
     expect(readyCalls()).toBe(1);
   });
 

@@ -99,7 +99,7 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, workspace, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
-        <p className="akra-dim">{t("akra.keepTalking")}</p>
+        <p className="akra-dim" data-testid="akra-note">{t(snapshot.answering ? "akra.keepTalking" : "akra.notAnswering")}</p>
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft.trim() && t("akra.previousMessage", { text: offer.submitted.params.text })
           : t("akra.reenter")}</p>
