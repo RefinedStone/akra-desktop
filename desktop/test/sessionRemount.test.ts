@@ -8,10 +8,17 @@ import { DesktopSession } from "../src/renderer/session/desktopSession";
 import { desktopSessionStore, useDesktopStore } from "../src/renderer/session/desktopStore";
 import type { ConnectionState } from "../src/shared/bridge";
 
+const answers: Record<string, unknown> = {
+  initialize: { codexHome: "/fixture" },
+  "akra/gateway/info": { codexVersion: "0.0.0" },
+  "thread/list": { data: [], nextCursor: null },
+};
+
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
 it("initializes one connection once when the app mounts twice", async () => {
-  const initialized: number[] = [];
+  /** 접속마다 받은 method 이다. */
+  const received: string[][] = [];
   const opened: GatewayConnectionOptions[] = [];
   const messages = new Set<(text: string) => void>();
   const states = new Set<(state: ConnectionState) => void>();
@@ -22,13 +29,20 @@ it("initializes one connection once when the app mounts twice", async () => {
     role: { kind: "main" },
     resolve: () => ({ endpoint: "fixture" }),
     connect: (options) => {
-      const connection = opened.push(options);
+      opened.push(options);
+      const methods: string[] = [];
+      received.push(methods);
       return {
         // 앱이 붙는 동안 소켓이 열린다. 붙는 일이 길어 renderer 는 그 알림을 나중에 읽는다.
         start: () => options.onState({ phase: "connected", endpoint: "fixture" }),
         close: () => undefined,
         send: (text) => {
-          if ((JSON.parse(text) as { method?: string }).method === "initialize") initialized.push(connection);
+          const { id, method } = JSON.parse(text) as { id?: number; method: string };
+          methods.push(method);
+          const result = answers[method];
+          if (id !== undefined) {
+            options.onMessage(JSON.stringify(result ? { id, result } : { id, error: { code: -32601, message: "no such method" } }));
+          }
           return true;
         },
       };
@@ -54,9 +68,15 @@ it("initializes one connection once when the app mounts twice", async () => {
   mount().stop();
   const session = mount();
   await settle();
-  for (const deliver of toRenderer.splice(0)) deliver();
-  await settle();
+  while (toRenderer.length > 0) {
+    for (const deliver of toRenderer.splice(0)) deliver();
+    await settle();
+  }
 
-  expect(initialized).toEqual([opened.length]);
+  expect(opened).toHaveLength(1);
+  const methods = received[0] ?? [];
+  expect(methods.filter((method) => method === "initialize")).toHaveLength(1);
+  expect(methods).toEqual(expect.arrayContaining(["initialized", "akra/gateway/info", "thread/list"]));
+  expect(useDesktopStore.getState()).toMatchObject({ gateway: { codexVersion: "0.0.0" }, codexHome: "/fixture" });
   session.stop();
 });
