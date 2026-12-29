@@ -1,0 +1,163 @@
+// Synthetic Gateway only. Hidden windows and isolated userData never touch the running product.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const executablePath = createRequire(import.meta.url)("electron");
+const userData = mkdtempSync(join(tmpdir(), "akra-engine-settings-"));
+let settings = { on: ["codex"], dotId: null, plan: null };
+let supported = true, modelsAvailable = true, catalogFailed = false, rejectWrite = false;
+let updates = 0, readDelay = 0;
+const models = ["fixture-alpha", "fixture-beta"].map((model, index) => ({ model, displayName: model,
+  supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }, { reasoningEffort: "high", description: "High" }],
+  defaultReasoningEffort: "medium", isDefault: index === 0 }));
+const dots = ["a", "b"].map(id => ({ id: `fixture-dot-${id}`, displayName: `Fixture Dot ${id.toUpperCase()}`, messagingRoomId: `fixture-room-${id}`, paused: false }));
+const read = () => {
+  if (!modelsAvailable) settings = { ...settings, plan: null };
+  return { settings, ready: ["dot", "codex"] };
+};
+const endpoint = uniqueTestEndpoint();
+const gateway = await startFakeGateway(endpoint, BASIC_RECORDING, { hosts: [], appServer(method, params) {
+  if (method === "akra/engines/read") return supported ? { result: read(), ...(readDelay ? { replyAfter: new Promise(done => setTimeout(done, readDelay)) } : {}) } : { error: { code: -32601, message: "unknown method" } };
+  if (method === "akra/engines/update") {
+    updates++;
+    if (rejectWrite) return { error: { code: -32603, message: "uncertain" } };
+    if (JSON.stringify(params.expected) !== JSON.stringify(settings)) return { error: { code: -32009, message: "stale" } };
+    settings = { on: params.on, dotId: params.dotId, plan: params.plan };
+    return { result: read() };
+  }
+  if (method === "model/list") return catalogFailed ? { error: { code: -32603, message: "catalog failed" } }
+    : { result: { data: modelsAvailable ? models : [], nextCursor: null } };
+  if (method === "akra/dots/list") return { result: { dots } };
+  return undefined;
+} });
+let app;
+const check = name => console.log(`PASS ${name}`);
+const open = async page => {
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-nav-chat").click();
+  await page.getByTestId("engine-settings").waitFor();
+};
+const close = async page => { await page.keyboard.press("Escape"); await page.getByTestId("settings").waitFor({ state: "detached" }); };
+const wait = async condition => { for (let i = 0; i < 100 && !await condition(); i++) await new Promise(done => setTimeout(done, 50)); assert.ok(await condition()); };
+
+try {
+  for (const language of ["ko", "en"]) {
+    const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: userData, AKRA_DESKTOP_LANGUAGE: language };
+    delete env.ELECTRON_RUN_AS_NODE;
+    app = await electron.launch({ executablePath, args: [desktop, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+    const page = await app.firstWindow();
+    await page.getByTestId("settings-open").waitFor({ timeout: 30_000 });
+    await open(page);
+    await page.getByTestId("engine-codex").waitFor();
+    await page.getByTestId("engine-dot-choice").locator('option[value="fixture-dot-a"]').waitFor({ state: "attached" });
+    assert.equal(await page.getByTestId("engine-dot").isChecked(), false);
+    assert.equal(await page.getByTestId("engine-dot").isDisabled(), true);
+    assert.equal(await page.getByTestId("engine-codex").isChecked(), true);
+    assert.equal(await page.getByTestId("engine-plan-auto").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByTestId("engine-claude").getByRole("checkbox").count(), 0);
+    assert.equal(await page.getByTestId("engine-tunnel").getByRole("checkbox").count(), 0);
+    check(`${language}: defaults and unready engines`);
+
+    await page.getByTestId("engine-dot-choice").selectOption("fixture-dot-a");
+    await wait(() => settings.dotId === "fixture-dot-a");
+    assert.equal(settings.on.includes("dot"), false);
+    await page.getByTestId("engine-dot").check();
+    await wait(() => settings.on.includes("dot"));
+    await page.getByTestId("engine-dot-choice").selectOption("fixture-dot-b");
+    await wait(() => settings.dotId === "fixture-dot-b" && !settings.on.includes("dot"));
+    check(`${language}: explicit selection never implicitly authorizes a different dot`);
+
+    await page.getByTestId("engine-plan-manual").click();
+    await page.getByTestId("engine-model").selectOption("fixture-beta");
+    await page.getByTestId("engine-effort").selectOption("high");
+    await wait(() => settings.plan?.model === "fixture-beta" && settings.plan?.effort === "high");
+    await close(page); await open(page);
+    await page.getByTestId("engine-model").waitFor();
+    assert.equal(await page.getByTestId("engine-model").inputValue(), "fixture-beta");
+    assert.equal(await page.getByTestId("engine-effort").inputValue(), "high");
+    check(`${language}: model/list choices and saved state after reopening`);
+
+    if (language === "ko") {
+      await page.getByTestId("engine-dot").check();
+      await wait(() => settings.on.includes("dot"));
+      catalogFailed = true; readDelay = 16_000;
+      await page.getByTestId("engine-refresh").click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="engine-dot"]')?.disabled === false, null, { timeout: 24_000 });
+      assert.equal(await page.getByTestId("engine-dot").isChecked(), true);
+      await page.getByTestId("engine-dot").uncheck();
+      await wait(() => !settings.on.includes("dot"));
+      assert.equal(settings.plan.model, "fixture-beta");
+      catalogFailed = false; readDelay = 0;
+      check("slow catalog fallback still permits revoking Dot without losing the plan");
+    }
+
+    modelsAvailable = false;
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-model").waitFor({ state: "detached" });
+    assert.equal(await page.getByTestId("engine-plan-auto").getAttribute("aria-pressed"), "true");
+    assert.equal(settings.plan, null);
+    check(`${language}: a removed planning model returns to automatic`);
+    modelsAvailable = true; catalogFailed = true;
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-plan").getByRole("status").waitFor();
+    assert.equal(await page.getByTestId("engine-plan-manual").isDisabled(), true);
+    assert.equal(await page.getByTestId("engine-codex").isDisabled(), false);
+    catalogFailed = false;
+    check(`${language}: catalog failure leaves engine switches usable`);
+
+    // A different window revokes dot. The stale page's unrelated edit must not restore permission.
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-dot").check();
+    await wait(() => settings.on.includes("dot"));
+    settings = { ...settings, on: settings.on.filter(engine => engine !== "dot") };
+    await page.getByTestId("engine-codex").uncheck();
+    await page.getByTestId("engine-settings").getByRole("alert").waitFor();
+    assert.deepEqual(settings.on, ["codex"]);
+    assert.equal(await page.getByTestId("engine-codex").isDisabled(), true);
+    await page.getByTestId("engine-refresh").click();
+    await wait(async () => !await page.getByTestId("engine-codex").isDisabled());
+    check(`${language}: stale updates cannot restore revoked dot permission`);
+
+    rejectWrite = true;
+    await page.getByTestId("engine-codex").uncheck();
+    await page.getByTestId("engine-settings").getByRole("alert").waitFor();
+    const count = updates;
+    await page.waitForTimeout(100);
+    assert.equal(updates, count);
+    rejectWrite = false;
+    await page.getByTestId("engine-refresh").click();
+    check(`${language}: uncertain saves disable editing without retrying`);
+
+    // Narrow hidden window, large text: control rows remain within the scroll area.
+    const window = await app.browserWindow(page);
+    await window.evaluate(own => own.setSize(800, 600));
+    await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24 } }));
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--text-m") === "24px");
+    assert.deepEqual(await page.locator('[data-testid^="settings-row-engine"]').evaluateAll(rows => rows.filter(row => row.scrollWidth > row.clientWidth + 1).map(row => row.dataset.testid)), []);
+    check(`${language}: large text and narrow layout do not overflow`);
+
+    supported = false;
+    await page.getByTestId("engine-refresh").click();
+    await page.getByTestId("engine-settings").getByRole("status").waitFor();
+    assert.equal(await page.getByTestId("engine-codex").isDisabled(), true);
+    await page.getByTestId("settings-search").fill(language === "ko" ? "테마" : "Theme");
+    assert.equal(await page.getByTestId("settings-theme").getByRole("button").first().isEnabled(), true);
+    check(`${language}: old Gateway disables only engine settings`);
+    supported = true;
+    settings = { on: ["codex"], dotId: null, plan: null };
+    await app.close(); app = undefined;
+  }
+  const methods = [...gateway.receivedMethods, ...gateway.remoteReceivedMethods];
+  assert.equal(methods.some(method => ["turn/start", "turn/steer", "akra/dots/throw", "akra/dots/send"].includes(method)), false);
+  check("no real or fake model turns or dot messages were sent");
+} finally {
+  await app?.close(); await gateway.close();
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5 });
+}

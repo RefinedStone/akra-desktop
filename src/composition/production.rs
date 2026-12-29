@@ -505,6 +505,7 @@ pub(crate) struct GatewayBackend {
     pub(crate) issue_drafts:
         Arc<dyn crate::application::port::inbound::issue_draft_port::IssueDraftPort>,
     pub(crate) delegations: crate::adapter::inbound::gateway::DelegationRoute,
+    pub(crate) engine_settings: Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>,
 }
 
 /// 위임 호스트는 작업을 진행하고, Gateway 는 요청과 Desktop 연결만 맡는다 (#3930).
@@ -673,6 +674,13 @@ pub(crate) fn build_gateway_backend(
     );
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
+    let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
+        Arc::new(crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+            crate::configuration::akra_home_dir()?.join("akra-work")
+        )),
+        Arc::new(crate::adapter::outbound::app_server::thread_transcript::AppServerEngineModelCatalog::new(upstream.clone())),
+        dots.clone(),
+    ));
     let chats = build_chats()?;
     let chatgpt =
         crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
@@ -727,6 +735,7 @@ pub(crate) fn build_gateway_backend(
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,
+        engine_settings,
     })
 }
 

@@ -92,3 +92,32 @@ impl Default for EngineSettings {
         }
     }
 }
+
+impl EngineSettings {
+    /// Validate persisted data as well as incoming requests. Unready engines and
+    /// ambiguous delegation targets must never be usable, even from edited files.
+    pub fn valid(&self) -> bool {
+        let identifier = |id: &str| {
+            !id.is_empty()
+                && id.len() <= 256
+                && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+        };
+        self.on
+            .iter()
+            .enumerate()
+            .all(|(i, engine)| engine.traits().ready && !self.on[..i].contains(engine))
+            && self.dot_id.as_deref().is_none_or(identifier)
+            && (!self.on.contains(&Engine::Dot) || self.dot_id.is_some())
+            && self
+                .plan
+                .as_ref()
+                .is_none_or(|choice| identifier(&choice.model) && identifier(&choice.effort))
+    }
+
+    /// The caller must supply the exact dot identity that it is about to address.
+    pub fn allows(&self, engine: Engine, dot_id: Option<&str>) -> bool {
+        self.valid()
+            && self.on.contains(&engine)
+            && (engine != Engine::Dot || self.dot_id.as_deref() == dot_id)
+    }
+}

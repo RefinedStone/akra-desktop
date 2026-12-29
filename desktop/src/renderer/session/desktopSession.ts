@@ -1,3 +1,4 @@
+import { EngineSettingsController } from "../views/engineSettings";
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
@@ -312,6 +313,7 @@ interface OpenedThread {
 }
 
 export class DesktopSession {
+  readonly engineSettings: EngineSettingsController;
   readonly nextTurnSettings: NextTurnSettingsController;
   readonly nextTurnQueue: NextTurnQueue;
   readonly nextPrompt: NextPromptController;
@@ -428,6 +430,11 @@ export class DesktopSession {
   ) {
     this.forkOutcomes = forkOutcomes;
     this.client = new JsonRpcClient((text) => bridge.send(text));
+    this.engineSettings = new EngineSettingsController((method, params) => {
+      if (this.readOnly) return Promise.reject(new JsonRpcError(-32601, "Engine settings require the local Gateway"));
+      // Catalog verification is bounded to 8s by the Gateway; leave time for its fallback reply.
+      return this.client.requestBounded(method, params, 25_000);
+    });
     this.nextPrompt = new NextPromptController(({ threadId, turnId, user, assistant, native }) =>
       native !== undefined ? Promise.resolve({ status: "completed", candidate: native }) : this.client.request("akra/auxiliary/generate", {
         kind: "nextPrompt", threadId, turnId, user, assistant,
@@ -515,6 +522,7 @@ export class DesktopSession {
           void this.initialize();
         } else {
           this.nextTurnSettings.connectionChanged(false);
+          this.engineSettings.connectionChanged(false);
           this.chatHistory?.disconnected();
           this.invalidateConversation();
           this.taskAuthoringEpoch++;
@@ -1668,6 +1676,7 @@ export class DesktopSession {
 
   private async initialize(): Promise<void> {
     const settingsEpoch = this.nextTurnSettings.connectionChanged(false);
+    const enginesEpoch = this.engineSettings.connectionChanged(false);
     this.client.reset("reconnected");
     // 커널 붙음은 접속마다 따로이다. 대기 중 요청을 정리한 뒤 다시 붙는다.
     this.kernel.connectionChanged(true);
@@ -1680,6 +1689,7 @@ export class DesktopSession {
       // 승인 카드를 띄우는 이 창만 MCP hub 쓰기 승인을 받겠다고 밝힌다 (#2830). 이전 Gateway 는 모르는 method 로 답한다.
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
       this.nextTurnSettings.connectionChanged(true, settingsEpoch);
+      this.engineSettings.connectionChanged(!this.readOnly, enginesEpoch);
       const gateway = await this.client.request<GatewayInfo>("akra/gateway/info");
       this.auxiliaryCapabilities = this.readOnly ? undefined : gateway.conversationAuxiliary;
       // 목록을 읽는 동안 온 상태 변경은 목록의 상태보다 새롭다. 따로 모았다가 목록 결과 위에 덮는다.

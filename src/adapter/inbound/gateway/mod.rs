@@ -14,6 +14,7 @@ mod delegation;
 pub(crate) use delegation::{DelegationRoute, Delegations};
 mod conversation_workspace;
 mod dots;
+mod engine_settings;
 mod evidence_preview;
 mod git;
 mod git_operator;
@@ -260,6 +261,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         chats,
         issue_drafts,
         delegations,
+        engine_settings,
     } = production::build_gateway_backend(&run_dir, providers)?;
     println!("akra-gateway listening on {}", listener.endpoint());
     let _ = std::io::stdout().flush();
@@ -292,6 +294,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             configured_auxiliary: Some(Arc::default()),
             web_conversation,
             delegations,
+            engine_settings: Some(engine_settings),
             goals,
             git_graph: Some(git_graph),
             git_operations: Some(git_operations),

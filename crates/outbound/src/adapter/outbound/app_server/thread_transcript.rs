@@ -80,6 +80,14 @@ impl ThreadTranscriptPort for AppServerThreadTranscript {
 }
 
 async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
+    connect_for(upstream, "akra-work-context", true).await
+}
+
+async fn connect_for(
+    upstream: &dyn GatewayUpstreamPort,
+    client: &str,
+    experimental_api: bool,
+) -> Result<Upstream> {
     let stream = upstream.open_session()?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -93,8 +101,8 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
         1,
         "initialize",
         json!({
-            "clientInfo": { "name": "akra-work-context", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "experimentalApi": true }
+            "clientInfo": { "name": client, "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": { "experimentalApi": experimental_api }
         }),
     )
     .await?;
@@ -104,6 +112,77 @@ async fn connect(upstream: &dyn GatewayUpstreamPort) -> Result<Upstream> {
     )
     .await?;
     Ok(websocket)
+}
+
+/// Read-only catalog using the Gateway's actual local Codex host, never a
+/// client-provided list or a second app-server process.
+pub struct AppServerEngineModelCatalog {
+    upstream: Arc<dyn GatewayUpstreamPort>,
+}
+
+impl AppServerEngineModelCatalog {
+    pub fn new(upstream: Arc<dyn GatewayUpstreamPort>) -> Self {
+        Self { upstream }
+    }
+}
+
+impl crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort
+    for AppServerEngineModelCatalog
+{
+    fn supports(&self, choice: &crate::domain::akra_work::engine::ModelChoice) -> Result<bool> {
+        let generation = self.upstream.generation();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            // Leave headroom for the settings RPC client deadline.
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let mut ws =
+                    connect_for(self.upstream.as_ref(), "akra-engine-settings", false).await?;
+                let mut cursor = None;
+                let mut seen = std::collections::BTreeSet::new();
+                let mut matches = 0;
+                let mut supported = false;
+                for id in 2..=11 {
+                    let page: super::protocol::ModelListResponse = serde_json::from_value(
+                        request(
+                            &mut ws,
+                            id,
+                            "model/list",
+                            json!({"cursor": cursor, "limit": 100, "includeHidden": false}),
+                        )
+                        .await?,
+                    )?;
+                    for entry in page
+                        .data
+                        .into_iter()
+                        .filter(|entry| entry.model == choice.model)
+                    {
+                        matches += 1;
+                        supported = entry.hidden == Some(false)
+                            && entry
+                                .supported_reasoning_efforts
+                                .iter()
+                                .any(|effort| effort.reasoning_effort == choice.effort);
+                    }
+                    match page.next_cursor {
+                        None => return Ok(matches == 1 && supported),
+                        Some(next) if !next.is_empty() && seen.insert(next.clone()) => {
+                            cursor = Some(next)
+                        }
+                        _ => bail!("invalid model catalog cursor"),
+                    }
+                }
+                bail!("model catalog exceeded page limit")
+            })
+            .await
+        })??;
+        anyhow::ensure!(
+            matches!(generation.has_changed(), Ok(false)),
+            "model catalog changed during read"
+        );
+        Ok(result)
+    }
 }
 
 /// A relay disconnect is not a terminal turn receipt. Inspect only the live
@@ -578,5 +657,80 @@ mod tests {
         assert_eq!(page.newest_item_id.as_deref(), Some("i2"));
         let evidence = transcript.completed_turn_evidence("t", "turn-1").unwrap();
         assert_eq!(evidence.fragments[0].text, "글");
+    }
+    struct CatalogUpstream {
+        generation: tokio::sync::watch::Sender<u64>,
+        duplicate: bool,
+    }
+
+    impl GatewayUpstreamPort for CatalogUpstream {
+        fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+            let (client, server) = tokio::io::duplex(1 << 16);
+            let duplicate = self.duplicate;
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let call: Value = serde_json::from_str(&text).unwrap();
+                    let result = match call["method"].as_str().unwrap() {
+                        "initialize" => {
+                            assert_eq!(call["params"]["capabilities"]["experimentalApi"], false);
+                            json!({})
+                        }
+                        "initialized" => continue,
+                        "model/list" => {
+                            assert_eq!(call["params"]["includeHidden"], false);
+                            let entry = json!({"model":"advertised","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"fresh-level"}]});
+                            match call["params"]["cursor"].as_str() {
+                                None => {
+                                    json!({"data":if duplicate { vec![entry] } else { vec![] },"nextCursor":"next"})
+                                }
+                                Some("next") => json!({"data":[entry],"nextCursor":null}),
+                                _ => panic!("unexpected cursor"),
+                            }
+                        }
+                        other => panic!("unexpected model-calling or write method: {other}"),
+                    };
+                    socket
+                        .send(Message::text(
+                            json!({"jsonrpc":"2.0","id":call["id"],"result":result}).to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            });
+            Ok(Box::new(client))
+        }
+        fn snapshot(&self) -> GatewayUpstreamSnapshot {
+            unreachable!()
+        }
+        fn generation(&self) -> tokio::sync::watch::Receiver<u64> {
+            self.generation.subscribe()
+        }
+        fn shutdown(&self) {}
+    }
+
+    #[test]
+    fn engine_model_catalog_reads_all_pages_and_rejects_ambiguous_or_unlisted_choices() {
+        use crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort;
+        use crate::domain::akra_work::engine::ModelChoice;
+        let choice = ModelChoice {
+            model: "advertised".into(),
+            effort: "fresh-level".into(),
+        };
+        for duplicate in [false, true] {
+            let catalog = AppServerEngineModelCatalog::new(Arc::new(CatalogUpstream {
+                generation: tokio::sync::watch::channel(0).0,
+                duplicate,
+            }));
+            assert_eq!(catalog.supports(&choice).unwrap(), !duplicate);
+            assert!(
+                !catalog
+                    .supports(&ModelChoice {
+                        effort: "unlisted".into(),
+                        ..choice.clone()
+                    })
+                    .unwrap()
+            );
+        }
     }
 }

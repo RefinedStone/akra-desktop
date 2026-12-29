@@ -1,0 +1,420 @@
+//! The settings use case and the live pre-dispatch permission check.
+use std::sync::{Arc, Mutex};
+
+use crate::application::port::inbound::akra_work_host_port::{
+    EngineSettingsHostPort, EnginesResponse, StaleEngineSettings, UpdateEnginesRequest,
+};
+use crate::application::port::outbound::akra_work_store_port::{
+    EngineModelCatalogPort, EngineSettingsPort,
+};
+use crate::application::port::outbound::dots_port::DotsPort;
+use crate::domain::akra_work::engine::{Engine, EngineSettings};
+
+pub struct EngineSettingsService {
+    store: Arc<dyn EngineSettingsPort>,
+    models: Arc<dyn EngineModelCatalogPort>,
+    dots: Option<Arc<dyn DotsPort>>,
+    serial: Mutex<()>,
+}
+
+impl EngineSettingsService {
+    pub fn new(
+        store: Arc<dyn EngineSettingsPort>,
+        models: Arc<dyn EngineModelCatalogPort>,
+        dots: Option<Arc<dyn DotsPort>>,
+    ) -> Self {
+        Self {
+            store,
+            models,
+            dots,
+            serial: Mutex::new(()),
+        }
+    }
+
+    fn response(settings: EngineSettings) -> EnginesResponse {
+        EnginesResponse {
+            settings,
+            ready: Engine::ALL
+                .into_iter()
+                .filter(|engine| engine.traits().ready)
+                .collect(),
+        }
+    }
+
+    fn current(&self) -> anyhow::Result<EngineSettings> {
+        let _guard = self
+            .serial
+            .lock()
+            .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
+        Ok(self.store.load())
+    }
+}
+
+impl EngineSettingsHostPort for EngineSettingsService {
+    fn read(&self) -> anyhow::Result<EnginesResponse> {
+        let mut settings = self.current()?;
+        if let Some(choice) = settings.plan.as_ref()
+            && matches!(self.models.supports(choice), Ok(false))
+        {
+            // A confirmed missing choice reverts to Auto. A temporary catalog
+            // failure retains the saved choice so revocation never needs a model read.
+            let _guard = self
+                .serial
+                .lock()
+                .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
+            anyhow::ensure!(self.store.load() == settings, StaleEngineSettings);
+            settings.plan = None;
+            self.store.save(&settings)?;
+        }
+        Ok(Self::response(settings))
+    }
+
+    fn update(&self, request: UpdateEnginesRequest) -> anyhow::Result<EnginesResponse> {
+        let settings = request.settings();
+        anyhow::ensure!(settings.valid(), "invalid or unavailable engine settings");
+        let before = self.current()?;
+        if let Some(expected) = request.expected {
+            anyhow::ensure!(expected == before, StaleEngineSettings);
+        }
+        // Only a new delegation grant or changed target requires a Dot lookup.
+        // Revocation and unrelated edits must not depend on provider availability.
+        if settings.on.contains(&Engine::Dot)
+            && (!before.on.contains(&Engine::Dot) || before.dot_id != settings.dot_id)
+        {
+            let dots = self
+                .dots
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("dot list unavailable"))?;
+            let available = dots
+                .list_dots()
+                .map_err(|_| anyhow::anyhow!("dot list unavailable"))?;
+            anyhow::ensure!(
+                available
+                    .iter()
+                    .any(|dot| Some(dot.id.as_str()) == settings.dot_id.as_deref()
+                        && dot
+                            .messaging_room_id
+                            .as_ref()
+                            .is_some_and(|id| !id.trim().is_empty())
+                        && !dot.paused),
+                "selected dot is unavailable"
+            );
+        }
+        if settings.plan != before.plan
+            && let Some(plan) = settings.plan.as_ref()
+        {
+            anyhow::ensure!(
+                self.models
+                    .supports(plan)
+                    .map_err(|_| anyhow::anyhow!("model catalog unavailable"))?,
+                "planning model or effort is unavailable"
+            );
+        }
+        // A different request may revoke the grant while the provider is being
+        // read. Recheck the exact snapshot under the write lock before committing.
+        let _guard = self
+            .serial
+            .lock()
+            .map_err(|_| anyhow::anyhow!("engine settings unavailable"))?;
+        anyhow::ensure!(self.store.load() == before, StaleEngineSettings);
+        self.store.save(&settings)?;
+        Ok(Self::response(settings))
+    }
+
+    /// Call immediately before a dispatch, with the exact destination identity.
+    /// Reload from the Gateway-owned store on every send, not a UI/cache value.
+    fn allows_send(&self, engine: Engine, dot_id: Option<&str>) -> bool {
+        let Ok(_guard) = self.serial.lock() else {
+            return false;
+        };
+        (engine != Engine::Dot || self.dots.is_some()) && self.store.load().allows(engine, dot_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::akra_work::engine::ModelChoice;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Default)]
+    struct Memory(Mutex<EngineSettings>);
+    impl EngineSettingsPort for Memory {
+        fn load(&self) -> EngineSettings {
+            self.0.lock().unwrap().clone()
+        }
+        fn save(&self, settings: &EngineSettings) -> anyhow::Result<()> {
+            *self.0.lock().unwrap() = settings.clone();
+            Ok(())
+        }
+    }
+    struct Dots;
+    impl DotsPort for Dots {
+        fn list_dots(
+            &self,
+        ) -> anyhow::Result<Vec<crate::application::port::outbound::dots_port::DotSummary>>
+        {
+            use crate::application::port::outbound::dots_port::DotSummary;
+            Ok(vec![DotSummary {
+                id: "chosen".into(),
+                display_name: "fake".into(),
+                status: "active".into(),
+                kind: "orbit".into(),
+                paused: false,
+                root_thread_id: Some("fake-thread".into()),
+                messaging_room_id: Some("fake-room".into()),
+            }])
+        }
+        fn room_messages(
+            &self,
+            _: &str,
+        ) -> anyhow::Result<crate::application::port::outbound::dots_port::DotRoomMessages>
+        {
+            panic!("not needed")
+        }
+        fn watch_room(
+            &self,
+            _: &str,
+            _: crate::application::port::outbound::dots_port::DotLiveListener,
+        ) -> anyhow::Result<Box<dyn Send>> {
+            panic!("not needed")
+        }
+        fn send_room_message(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            panic!("settings must not send anything")
+        }
+        fn send_room_request(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> anyhow::Result<crate::application::port::outbound::dots_port::DotSendReceipt> {
+            panic!("settings must not send anything")
+        }
+        fn room_messages_after(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> anyhow::Result<crate::application::port::outbound::dots_port::DotMessagePage> {
+            panic!("not needed")
+        }
+        fn activity_topics(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> anyhow::Result<crate::application::port::outbound::dots_port::DotActivityTopicPage>
+        {
+            panic!("not needed")
+        }
+        fn activity_items(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> anyhow::Result<Vec<crate::application::port::outbound::dots_port::DotActivityItem>>
+        {
+            panic!("not needed")
+        }
+    }
+    struct Catalog(AtomicBool, AtomicBool);
+    impl EngineModelCatalogPort for Catalog {
+        fn supports(&self, choice: &ModelChoice) -> anyhow::Result<bool> {
+            anyhow::ensure!(!self.1.load(Ordering::SeqCst), "catalog unavailable");
+            Ok(self.0.load(Ordering::SeqCst)
+                && choice.model == "advertised"
+                && choice.effort == "advertised-effort")
+        }
+    }
+    fn request(settings: EngineSettings, expected: Option<EngineSettings>) -> UpdateEnginesRequest {
+        UpdateEnginesRequest {
+            on: settings.on,
+            dot_id: settings.dot_id,
+            plan: settings.plan,
+            expected,
+        }
+    }
+
+    #[test]
+    fn settings_read_and_update_validate_models_engines_and_live_permission() {
+        let store = Arc::new(Memory::default());
+        let catalog = Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(false)));
+        let service =
+            EngineSettingsService::new(store.clone(), catalog.clone(), Some(Arc::new(Dots)));
+        let first = service.read().unwrap();
+        assert_eq!(first.settings, EngineSettings::default());
+        assert_eq!(first.ready, vec![Engine::Dot, Engine::Codex]);
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+        assert!(service.allows_send(Engine::Codex, None));
+
+        for engine in [Engine::Claude, Engine::Tunnel, Engine::Dot] {
+            let bad = EngineSettings {
+                on: vec![engine],
+                ..first.settings.clone()
+            };
+            assert!(
+                service
+                    .update(request(bad, Some(first.settings.clone())))
+                    .is_err()
+            );
+        }
+        let bad_plan = EngineSettings {
+            plan: Some(ModelChoice {
+                model: "advertised".into(),
+                effort: "unlisted".into(),
+            }),
+            ..first.settings.clone()
+        };
+        assert!(service.update(request(bad_plan, None)).is_err());
+        let chosen = EngineSettings {
+            plan: Some(ModelChoice {
+                model: "advertised".into(),
+                effort: "advertised-effort".into(),
+            }),
+            ..first.settings.clone()
+        };
+        assert_eq!(
+            service
+                .update(request(chosen.clone(), Some(first.settings.clone())))
+                .unwrap()
+                .settings,
+            chosen
+        );
+
+        catalog.0.store(false, Ordering::SeqCst);
+        assert_eq!(service.read().unwrap().settings.plan, None);
+        assert_eq!(store.load().plan, None);
+
+        let enabled = EngineSettings {
+            on: vec![Engine::Dot, Engine::Codex],
+            dot_id: Some("chosen".into()),
+            plan: None,
+        };
+        assert!(
+            service
+                .update(request(
+                    EngineSettings {
+                        dot_id: Some("not-found".into()),
+                        ..enabled.clone()
+                    },
+                    None
+                ))
+                .is_err()
+        );
+        assert_eq!(
+            service
+                .update(request(enabled.clone(), None))
+                .unwrap()
+                .settings,
+            enabled
+        );
+        assert!(service.allows_send(Engine::Dot, Some("chosen")));
+        assert!(!service.allows_send(Engine::Dot, Some("other")));
+        assert!(!service.allows_send(Engine::Dot, None));
+        service
+            .update(request(EngineSettings::default(), Some(enabled.clone())))
+            .unwrap();
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+        assert!(
+            service
+                .update(request(enabled.clone(), Some(enabled)))
+                .unwrap_err()
+                .is::<StaleEngineSettings>()
+        );
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+    }
+    #[test]
+    fn dot_revocation_preserves_saved_plan_when_the_catalog_is_unavailable() {
+        let store = Arc::new(Memory::default());
+        let catalog = Arc::new(Catalog(AtomicBool::new(true), AtomicBool::new(false)));
+        let service =
+            EngineSettingsService::new(store.clone(), catalog.clone(), Some(Arc::new(Dots)));
+        let enabled = EngineSettings {
+            on: vec![Engine::Dot, Engine::Codex],
+            dot_id: Some("chosen".into()),
+            plan: Some(ModelChoice {
+                model: "advertised".into(),
+                effort: "advertised-effort".into(),
+            }),
+        };
+        service
+            .update(request(enabled.clone(), Some(EngineSettings::default())))
+            .unwrap();
+        catalog.1.store(true, Ordering::SeqCst);
+        assert_eq!(service.read().unwrap().settings, enabled);
+        let revoked = EngineSettings {
+            on: vec![Engine::Codex],
+            ..enabled.clone()
+        };
+        assert_eq!(
+            service
+                .update(request(revoked.clone(), Some(enabled)))
+                .unwrap()
+                .settings,
+            revoked
+        );
+        assert_eq!(store.load(), revoked);
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+    }
+    #[test]
+    fn a_slow_catalog_validation_cannot_restore_a_revoked_dot() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        struct SlowCatalog {
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+        impl EngineModelCatalogPort for SlowCatalog {
+            fn supports(&self, _: &ModelChoice) -> anyhow::Result<bool> {
+                self.entered.send(())?;
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))?;
+                Ok(true)
+            }
+        }
+        let store = Arc::new(Memory::default());
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let service = Arc::new(EngineSettingsService::new(
+            store,
+            Arc::new(SlowCatalog {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+            Some(Arc::new(Dots)),
+        ));
+        let enabled = EngineSettings {
+            on: vec![Engine::Dot, Engine::Codex],
+            dot_id: Some("chosen".into()),
+            plan: None,
+        };
+        service.update(request(enabled.clone(), None)).unwrap();
+        let worker = service.clone();
+        let expected = enabled.clone();
+        let thread = std::thread::spawn(move || {
+            worker.update(request(
+                EngineSettings {
+                    plan: Some(ModelChoice {
+                        model: "advertised".into(),
+                        effort: "advertised-effort".into(),
+                    }),
+                    ..expected.clone()
+                },
+                Some(expected),
+            ))
+        });
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        service
+            .update(request(EngineSettings::default(), Some(enabled)))
+            .unwrap();
+        release_tx.send(()).unwrap();
+        assert!(
+            thread
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .is::<StaleEngineSettings>()
+        );
+        assert!(!service.allows_send(Engine::Dot, Some("chosen")));
+    }
+}

@@ -117,5 +117,7 @@ export interface EngineSettings {
   /** 없으면 자동이다. */
   readonly plan: ModelChoice | null;
 }
+/** Optional compare-and-set guard for edits from independently open settings windows. */
+export interface UpdateEnginesParams extends EngineSettings { readonly expected?: EngineSettings }
 /** `ready` 에 없는 곳은 "준비 중" 이고 켤 수 없다. */
 export interface EnginesResult { readonly settings: EngineSettings; readonly ready: readonly Engine[] }
