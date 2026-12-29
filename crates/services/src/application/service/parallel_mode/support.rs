@@ -114,6 +114,8 @@ pub(in crate::application::service::parallel_mode) fn discard_unstarted_slot_bra
     slot_path: &Path,
     // branch_name은 unstarted agent branch 이름이다. Running 이후 branch를 넘기면 안 된다.
     branch_name: &str,
+    // Never adopt a later ref tip as ours merely because it is clean.
+    expected_start_oid: &str,
     // expected_baseline_oid는 caller가 exact remote transport로 동결한 reset 대상이다.
     expected_baseline_oid: &str,
     mutation_lock: &PoolMutationLock,
@@ -143,6 +145,9 @@ pub(in crate::application::service::parallel_mode) fn discard_unstarted_slot_bra
     ) else {
         return false;
     };
+    if source_oid != expected_start_oid {
+        return false;
+    }
     let slot_path_string = slot_path.display().to_string();
     inspect_slot_git_status_with_runtime(runtime, slot_path)
         .is_ok_and(|status| status.is_clean_baseline())

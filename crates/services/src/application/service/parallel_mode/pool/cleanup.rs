@@ -45,6 +45,17 @@ pub enum PoolSlotCleanupLeaseAuthority<'a> {
 }
 
 impl PoolSlotCleanupLeaseAuthority<'_> {
+    fn explicit_unstarted_lease(&self) -> Option<&ParallelModeSlotLeaseSnapshot> {
+        match self {
+            Self::UnstartedWorkOrder(lease) | Self::StaleStartup { lease, .. }
+                if lease.start_commit_sha.is_some() =>
+            {
+                Some(lease)
+            }
+            _ => None,
+        }
+    }
+
     fn expected_lease(&self) -> Option<&ParallelModeSlotLeaseSnapshot> {
         match self {
             Self::CleanupPending(lease)
@@ -911,11 +922,24 @@ where
     else {
         return Err("the slot Git status is not available".into());
     };
+    // Unstarted explicit leases own only a fresh branch at a remote-proven SHA.
+    // Never purge even ignored output or discard a further commit in this path.
+    let explicit_unstarted = authority.explicit_unstarted_lease();
+    let discardable = match explicit_unstarted {
+        Some(lease) => {
+            lease.state == ParallelModeSlotLeaseState::Leased
+                && lease.running_started_at.is_none()
+                && lease.lease_generation.is_some()
+                && lease.start_commit_sha.as_deref() == Some(source_oid.as_str())
+                && initial_status.is_clean_baseline()
+        }
+        None => branch_patch_is_integrated(runtime, identity.repo_root, &source_oid, &baseline_oid),
+    };
     if !initial_status.is_clean_for_frozen_delivery()
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)
         || resolve_workspace_commit_oid(runtime, identity.slot_path).as_deref()
             != Some(source_oid.as_str())
-        || !branch_patch_is_integrated(runtime, identity.repo_root, &source_oid, &baseline_oid)
+        || !discardable
     {
         return Err("the slot is not at its clean, integrated source commit".into());
     }
@@ -929,7 +953,9 @@ where
     {
         return Err("ignored output needs a matching delivery lease".into());
     }
-    clean_ignored_worker_output(runtime, identity.slot_path)?;
+    if explicit_unstarted.is_none() {
+        clean_ignored_worker_output(runtime, identity.slot_path)?;
+    }
     if !inspect_slot_git_status_with_runtime(runtime, identity.slot_path)
         .is_ok_and(SlotGitStatus::is_clean_baseline)
         || current_branch_name(runtime, identity.slot_path).as_deref() != Some(identity.branch_name)

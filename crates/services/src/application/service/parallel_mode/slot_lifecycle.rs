@@ -3,7 +3,9 @@ use std::path::Path;
 use rand::RngCore;
 
 use super::pool::reconcile_pool_board_and_context_with_target_locked;
-use super::pool::start_commit::{fetch_start_commit, validate_start_commit_sha};
+use super::pool::start_commit::{
+    fetch_start_commit, freeze_start_source_base, validate_start_commit_sha,
+};
 use crate::application::port::outbound::github_automation_port::GithubRepositoryVisibility;
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::domain::parallel_mode::{
@@ -103,6 +105,11 @@ impl ParallelModeService {
             self.parallel_runtime.as_ref(),
             &fresh_target,
             request.start_commit_sha.as_deref(),
+        )?;
+        let source_range_base_commit_sha = freeze_start_source_base(
+            self.parallel_runtime.as_ref(),
+            &fresh_target,
+            start_commit_sha.as_deref(),
         )?;
         let (context, _) = reconcile_pool_board_and_context_with_target_locked(
             self.planning_authority.as_ref(),
@@ -251,7 +258,8 @@ impl ParallelModeService {
         let slot_path_string = slot_path.display().to_string();
         let branch_start = start_commit_sha
             .as_deref()
-            .unwrap_or(&context.baseline_head);
+            .unwrap_or(&context.baseline_head)
+            .to_string();
         // branch 이름에는 slot/task 정보가 들어가므로 나중에 GitHub PR, supervisor board,
         // cleanup 로그가 같은 작업을 같은 이름으로 추적할 수 있다.
         let branch_prefix = format!("{AKRA_AGENT_BRANCH_PREFIX}/{}/", idle_slot.slot_id);
@@ -302,7 +310,7 @@ impl ParallelModeService {
                 "checkout",
                 "-b",
                 branch_name.as_str(),
-                branch_start,
+                branch_start.as_str(),
             ],
         ) {
             return Err(format!(
@@ -310,17 +318,20 @@ impl ParallelModeService {
                 idle_slot.slot_id
             ));
         }
+        after_checkout_before_lease();
+        mutation_lock.verify_pool_root(&context.pool_root)?;
         if current_branch_name(self.parallel_runtime.as_ref(), &slot_path).as_deref()
             != Some(branch_name.as_str())
             || resolve_workspace_head_sha_with_runtime(self.parallel_runtime.as_ref(), &slot_path)
                 .as_deref()
-                != Some(branch_start)
+                != Some(branch_start.as_str())
         {
             let _ = discard_unstarted_slot_branch(
                 self.parallel_runtime.as_ref(),
                 &context.repo_root,
                 &slot_path,
                 branch_name.as_str(),
+                &branch_start,
                 &context.baseline_head,
                 &mutation_lock,
             );
@@ -329,8 +340,6 @@ impl ParallelModeService {
                 idle_slot.slot_id
             ));
         }
-        after_checkout_before_lease();
-        mutation_lock.verify_pool_root(&context.pool_root)?;
 
         // lease는 branch checkout이 성공한 뒤에만 기록한다. lease 파일이 존재하는 순간부터
         // supervisor와 workspace 역해결 경로가 이 slot을 active로 취급하기 때문이다.
@@ -347,6 +356,7 @@ impl ParallelModeService {
         )
         .with_delivery_target(delivery_target)
         .with_start_commit_sha(start_commit_sha)
+        .with_source_range_base_commit_sha(source_range_base_commit_sha)
         .with_lease_generation(lease_generation)
         .with_owner_process(current_lease_owner_process(self.parallel_runtime.as_ref()));
         if let Err(error) = write_slot_lease(
@@ -368,6 +378,7 @@ impl ParallelModeService {
                 &context.repo_root,
                 &slot_path,
                 branch_name.as_str(),
+                &branch_start,
                 &context.baseline_head,
                 &mutation_lock,
             );

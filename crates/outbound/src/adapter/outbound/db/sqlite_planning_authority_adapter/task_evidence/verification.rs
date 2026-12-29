@@ -64,7 +64,7 @@ fn claim_fingerprint(
 fn captured_lease_fingerprint(lease: &ParallelModeSlotLeaseSnapshot) -> Result<String> {
     // These are exactly the identity fields used by same_generation_as. The current lease must
     // be Running, but the completion request can retain its original Leased launch snapshot.
-    digest(&(
+    let legacy_identity = (
         &lease.slot_id,
         &lease.task_id,
         &lease.task_title,
@@ -74,7 +74,16 @@ fn captured_lease_fingerprint(lease: &ParallelModeSlotLeaseSnapshot) -> Result<S
         &lease.leased_at,
         &lease.delivery_target,
         &lease.lease_generation,
-    ))
+    );
+    if lease.start_commit_sha.is_none() && lease.source_range_base_commit_sha.is_none() {
+        digest(&legacy_identity)
+    } else {
+        digest(&(
+            legacy_identity,
+            &lease.start_commit_sha,
+            &lease.source_range_base_commit_sha,
+        ))
+    }
 }
 
 fn validate_captured_lease(expected: &ParallelModeSlotLeaseSnapshot) -> Result<()> {
@@ -214,11 +223,7 @@ fn read_run(connection: &Connection, attempt_id: &str) -> Result<Option<Run>> {
     if let Some(manifest) = &manifest {
         manifest.validate()?;
         if manifest.recipe != attempt.recipe
-            || lease
-                .delivery_target
-                .as_ref()
-                .map(|target| target.integration_base_commit_sha.as_str())
-                != Some(manifest.base_commit_sha.as_str())
+            || lease.frozen_source_base_commit_sha() != Some(manifest.base_commit_sha.as_str())
         {
             return Err(TaskEvidenceError::Unavailable.into());
         }

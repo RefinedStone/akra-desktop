@@ -3,6 +3,7 @@ use crate::application::port::outbound::parallel_mode_runtime_port::{
 };
 use crate::domain::parallel_mode::{ParallelModeSlotLeaseSnapshot, ParallelModeSlotLeaseState};
 
+use super::pool::start_commit::ensure_start_ancestor;
 use super::{
     ParallelModeService, acquire_pool_mutation_lock, resolve_workspace_head_sha_with_runtime,
     resolve_workspace_slot_lease_with_runtime,
@@ -20,11 +21,10 @@ impl ParallelModeService {
         )?;
         let resolution = self.resolve_exact_running_worker_lease(expected_lease)?;
         mutation_lock.verify_pool_root(&resolution.context.pool_root)?;
-        let delivery_target = resolution
+        let source_base = resolution
             .lease
-            .delivery_target
-            .as_ref()
-            .ok_or_else(|| "parallel worker lease has no frozen delivery target".to_string())?;
+            .frozen_source_base_commit_sha()
+            .ok_or_else(|| "parallel worker lease has no frozen source range".to_string())?;
         let expected_head = resolve_workspace_head_sha_with_runtime(
             self.parallel_runtime.as_ref(),
             &resolution.workspace_path,
@@ -35,13 +35,22 @@ impl ParallelModeService {
                 resolution.lease.slot_id
             )
         })?;
+        // The existing commit adapter validates the full delivered range (including
+        // inherited work). Separately fence its exact expected HEAD to the explicit
+        // start, so a reset to another descendant of the merge-base cannot pass.
+        ensure_start_ancestor(
+            self.parallel_runtime.as_ref(),
+            &resolution.lease.worktree_path,
+            resolution.lease.start_commit_sha.as_deref(),
+            &expected_head,
+        )?;
         let commit_message = format!("akra: complete {}", resolution.lease.branch_name);
         let outcome =
             self.parallel_runtime
                 .prepare_parallel_worker_commit(ParallelWorkerCommitRequest {
                     workspace_directory: &resolution.lease.worktree_path,
                     expected_branch_name: &resolution.lease.branch_name,
-                    expected_base_commit_sha: &delivery_target.integration_base_commit_sha,
+                    expected_base_commit_sha: source_base,
                     expected_head_commit_sha: &expected_head,
                     commit_message: &commit_message,
                     commit_timestamp: &resolution.lease.leased_at,

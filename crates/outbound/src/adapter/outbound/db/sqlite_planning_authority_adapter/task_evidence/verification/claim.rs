@@ -35,8 +35,17 @@ pub(super) fn require_host_lease(
         worktree_clean: true,
     }
     .validate()?;
-    // The host recipe evaluates this lease's frozen full range. A Dispatch grant
-    // for a different source cannot authorize claim or Pending -> Running binding.
+    // Dispatch authorization remains bound to the frozen integration tip, while
+    // the host recipe evaluates the separate frozen full source range.
+    let source_base = lease
+        .frozen_source_base_commit_sha()
+        .ok_or(TaskEvidenceError::LeaseChanged)?;
+    TaskEvidenceTree {
+        head_commit_sha: source_base.to_string(),
+        tree_sha: source_base.to_string(),
+        worktree_clean: true,
+    }
+    .validate()?;
     if matches!(
         super::super::super::work_orders::check_work_order_permit_in_transaction(
             transaction,
@@ -209,12 +218,7 @@ pub(super) fn bind(workspace: &str, commit: &TaskVerificationBindCommit) -> Resu
     require_host_lease(&transaction, &task, &run.stored.lease)?;
     if current_recipe(&task, &run.stored.attempt.criterion_id)? != run.stored.attempt.recipe
         || commit.manifest.recipe != run.stored.attempt.recipe
-        || run
-            .stored
-            .lease
-            .delivery_target
-            .as_ref()
-            .map(|target| target.integration_base_commit_sha.as_str())
+        || run.stored.lease.frozen_source_base_commit_sha()
             != Some(commit.manifest.base_commit_sha.as_str())
     {
         return Err(TaskEvidenceError::Stale.into());
