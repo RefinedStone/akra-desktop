@@ -153,12 +153,15 @@ impl KernelEventRecorder {
      * `sequence` 까지 쓰기가 끝났는지 본다 (#3934). 기다리지 않는다. 아직이면 다음 쓰기가 끝날 때 `waker` 를 깨운다.
      * 실패하거나 버린 쓰기도 끝난 것으로 답한다: 기록기가 고장 나도 커널은 멈추지 않고 `recorder.degraded` 로 알린다.
      */
-    pub(crate) fn has_finished(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
+    pub(crate) fn has_finished(&self, sequence: i64, waker: Option<&CoreInputWaker>) -> bool {
         let mut progress = locked(&self.progress);
         if progress.finished_through >= sequence || self.is_caught_up() {
             return true;
         }
-        progress.waiting = Some(waker.clone());
+        // A history read must not replace the kernel's pending wakeup.
+        if let Some(waker) = waker {
+            progress.waiting = Some(waker.clone());
+        }
         false
     }
 }
@@ -418,7 +421,7 @@ mod tests {
         };
         let wait_for = |recorder: &KernelEventRecorder, sequence| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while !recorder.has_finished(sequence, &waker) {
+            while !recorder.has_finished(sequence, Some(&waker)) {
                 assert!(
                     std::time::Instant::now() < deadline,
                     "the write should finish"
@@ -438,12 +441,12 @@ mod tests {
         recorder.record(record(2));
         // The backlog is full: this batch is dropped.
         recorder.record(record(3));
-        assert!(!recorder.has_finished(1, &waker));
+        assert!(!recorder.has_finished(1, Some(&waker)));
 
         permit.send(()).unwrap();
         wait_for(&recorder, 1);
-        assert!(!recorder.has_finished(2, &waker));
-        assert!(!recorder.has_finished(3, &waker));
+        assert!(!recorder.has_finished(2, Some(&waker)));
+        assert!(!recorder.has_finished(3, Some(&waker)));
 
         permit.send(()).unwrap();
         wait_for(&recorder, 3);

@@ -119,6 +119,8 @@
 - 재시작 판정: 받은 `stream.id` 가 내가 가진 값과 다르면 재시작이다. 내 cursor 가 `base` 이하이면 그대로 이어 읽는다.
   `base` 보다 크면 `(base, 내 cursor]` 구간은 이전 실행의 기록이라서 지금 기록과 다를 수 있다. `base` 부터 다시 읽고 그
   구간의 판단을 잃은 것으로 표시한다.
+- 기록기가 밀려 저장된 기록과 메모리에 남은 최근 2,048건 사이에 아직 쓰지 못한 사건이 있으면 `history` 는 그 앞에서
+  멈춘다. 빈 쪽에서 `next_after` 가 그대로이고 `recorder.pending_bytes` 가 남아 있으면 같은 cursor 로 나중에 다시 읽는다.
 - `resync` 이벤트, `recorder.degraded`, 커서 만료는 각각 다르다. `resync` 는 이 클라이언트의 이벤트가 넘친 것이다.
   `degraded` 는 기록 자체에 빈자리가 있다는 뜻이다 ([kernel-crash-recovery](kernel-crash-recovery.md) "하지 않은 것").
 - 조회, 구독, `attach` 는 모델 호출과 새 작업 배정을 시작하지 않는다.
