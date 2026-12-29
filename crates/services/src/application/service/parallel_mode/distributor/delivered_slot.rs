@@ -41,9 +41,21 @@ impl ParallelModeDistributorService {
         }
         if let Some(lease) = lease {
             let lock = acquire_pool_mutation_lock(authority, runtime, &context.repo_root)?;
+            // PR 을 읽는 사이에 다른 처리자가 이 slot 을 돌려주고 새 일에 주었을 수 있다. 그러면 Git 을 부르지 않는다.
+            if !authority
+                .load_runtime_projections(&context.repo_root)
+                .is_ok_and(|now| {
+                    now.slot_leases
+                        .get(&lease.slot_id)
+                        .is_some_and(|current| current.same_generation_as(lease))
+                })
+            {
+                return Ok(false);
+            }
             let slot = lease.worktree_path.as_str();
             // 앞의 시도가 lease 를 지우기 전에 끊기면 작업 폴더만 돌아가 있다. 브랜치로 되돌리고 처음부터 다시 한다.
-            if branch_is_integrated_into(runtime, slot, "HEAD", integration_target_oid)
+            if current_branch_name(runtime, Path::new(slot)).as_deref() == Some("HEAD")
+                && branch_is_integrated_into(runtime, slot, "HEAD", integration_target_oid)
                 && runtime.ensure_git_execution_safe(Path::new(slot)).is_ok()
             {
                 let checkout = ["-C", slot, "checkout", "-q", &lease.branch_name];

@@ -175,3 +175,60 @@ fn a_return_that_stopped_before_the_lease_was_removed_is_finished() {
     assert_eq!(kernel.handed_lease(), None);
     assert_eq!(kernel.commit_of(&lease.branch_name), head);
 }
+
+#[test]
+fn a_slot_that_other_work_took_while_the_pull_request_was_read_is_not_touched() {
+    let (kernel, lease) = open_pull("handed-slot-taken");
+    let slot = Path::new(&lease.worktree_path).to_path_buf();
+    let state = {
+        let slot = slot.clone();
+        move || {
+            [
+                ["symbolic-ref", "HEAD"],
+                ["rev-parse", "HEAD"],
+                ["ls-files", "--stage"],
+                ["status", "--porcelain"],
+            ]
+            .map(|[command, option]| {
+                let slot = slot.to_str().unwrap();
+                run_command("git", ["-C", slot, command, option], None).expect("git answers")
+            })
+        }
+    };
+    let taken = Arc::new(Mutex::new(None));
+    let (github, workspace) = (kernel.github.clone(), kernel.workspace.clone());
+    let (hook_slot, hook_state, hook_taken) = (slot.clone(), state.clone(), taken.clone());
+    // 가짜 GitHub 은 읽은 기록이 하나일 때 이 갈고리를 부른다.
+    *github.operations.lock().unwrap() = vec!["inspect-pr:77".into()];
+    kernel.github.set_boundary_hook(
+        FakeGithubAutomationBoundary::IntegrationPushReadiness,
+        move || {
+            let other = test_parallel_mode_service_with_autonomous_github(Arc::new(github.clone()));
+            other.process_distributor_queue(&workspace).unwrap();
+            let late = "ordinary-late";
+            let lease = other
+                .acquire_slot_lease(&workspace, sample_lease_request(late, late, late, late))
+                .unwrap();
+            assert_eq!(Path::new(&lease.worktree_path), hook_slot);
+            fs::write(hook_slot.join("late.txt"), "staged by the new work\n").unwrap();
+            run_git(&hook_slot, &["add", "late.txt"]);
+            *hook_taken.lock().unwrap() = Some((lease, hook_state()));
+        },
+    );
+
+    let _ = kernel
+        .service()
+        .process_distributor_queue(&kernel.workspace);
+
+    let (new_lease, before) = taken.lock().unwrap().take().expect("the slot was taken");
+    assert_eq!(state(), before);
+    assert_eq!(
+        fs::read_to_string(slot.join("late.txt")).unwrap(),
+        "staged by the new work\n"
+    );
+    assert_eq!(
+        kernel.runtime().slot_leases.get(&lease.slot_id),
+        Some(&new_lease)
+    );
+    assert!(matches!(kernel.look(), HandedWorkState::Pull { .. }));
+}
