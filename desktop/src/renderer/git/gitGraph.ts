@@ -453,5 +453,8 @@ export function relativeTime(unixSeconds: number, nowMs: number): string {
   if (elapsed < HOUR) return t("common.ago", { age: t("common.ageMinutes", { minutes: Math.floor(elapsed / MINUTE) }) });
   if (elapsed < DAY) return t("common.ago", { age: t("common.ageHours", { hours: Math.floor(elapsed / HOUR) }) });
   if (elapsed < 30 * DAY) return t("common.ago", { age: t("common.ageDays", { days: Math.floor(elapsed / DAY) }) });
-  return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
+  const date = new Date(unixSeconds * 1000);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
 }

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -337,10 +339,54 @@ describe("relativeTime", () => {
     expect(relativeTime(1_700_000_000 - 5 * 60, now)).toBe("5분 전");
     expect(relativeTime(1_700_000_000 - 3 * 3600, now)).toBe("3시간 전");
     expect(relativeTime(1_700_000_000 - 2 * 86400, now)).toBe("2일 전");
-    expect(relativeTime(1_700_000_000 - 40 * 86400, now)).toBe("2023-10-05");
+    const old = new Date(2023, 9, 5, 12);
+    expect(relativeTime(old.getTime() / 1000, old.getTime() + 40 * 86400_000)).toBe("2023-10-05");
     expect(relativeTime(0, now)).toBe("");
     // 시계가 어긋나 미래의 시각이 와도 음수를 쓰지 않는다.
     expect(relativeTime(1_700_000_000 + 60, now)).toBe("방금");
+  });
+
+  // TZ 는 자식이 시작할 때만 준다. Windows 와 CI 에서 worker 나 OS 의 시간대를 바꾸지 않는다.
+  it.each([
+    { zone: "Asia/Seoul", instant: "2026-01-01T00:30:00+09:00", date: "2026-01-01", offset: -540 },
+    { zone: "America/Los_Angeles", instant: "2025-12-31T23:30:00-08:00", date: "2025-12-31", offset: 480 },
+    { zone: "UTC", instant: "2024-02-29T08:05:00Z", date: "2024-02-29", offset: 0 },
+  ])("uses the computer's calendar date in $zone", ({ zone, instant, date, offset }) => {
+    const script = `
+      import { createServer } from "vite";
+      const server = await createServer({ configFile: false, logLevel: "silent", server: { middlewareMode: true, watch: null, hmr: false } });
+      try {
+        const { relativeTime, fullTime } = await server.ssrLoadModule("/src/renderer/git/gitGraph.ts");
+        const instant = new Date(process.argv[1]);
+        const seconds = instant.getTime() / 1000;
+        const thirtyDays = 30 * 86400_000;
+        console.log(JSON.stringify({
+          offset: instant.getTimezoneOffset(),
+          before: relativeTime(seconds, instant.getTime() + thirtyDays - 1000),
+          at: relativeTime(seconds, instant.getTime() + thirtyDays),
+          after: relativeTime(seconds, instant.getTime() + 40 * 86400_000),
+          tooltip: fullTime(seconds),
+          localTooltip: instant.toLocaleString("ko-KR"),
+        }));
+      } finally {
+        await server.close();
+      }
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, instant], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      env: { ...process.env, TZ: zone },
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const actual = JSON.parse(result.stdout);
+    expect(actual.offset).toBe(offset);
+    expect(actual.before).toBe("29일 전");
+    expect(actual.at).toBe(date);
+    expect(actual.after).toBe(date);
+    expect(actual.tooltip).toBe(actual.localTooltip);
   });
 });
 
