@@ -4,6 +4,7 @@ mod autonomy;
 mod changes;
 mod clock;
 mod completion;
+mod dispatch;
 mod projection;
 
 #[test]
@@ -2054,8 +2055,7 @@ fn plan40_only_unfinished_work_resumes_without_a_decision() {
     }
 }
 
-#[test]
-fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+fn queued_followup() -> (Journal, Driver) {
     let j = Journal::default();
     let mut d = Driver::default();
     ready(&j, &mut d);
@@ -2073,9 +2073,8 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     s.tick(&mut d, 13).unwrap();
     s.tick(&mut d, 14).unwrap();
     assert_eq!(item(&j).phase, Phase::Queued);
-    let sends = d.sends.len();
-    // A page not observed again, as after a restart: the follow-up waits, it does not block.
-    let stale = Activity {
+    assert!(item(&j).pending_continuation().is_some());
+    d.observed = Some(Activity {
         observed_at: 14,
         marker_observed_at: Some(14),
         account_match: AccountMatch::Match,
@@ -2083,8 +2082,15 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
         draft: Some(false),
         delivery: Some(Delivery::Observed),
         ..Default::default()
-    };
-    d.observed = Some(stale.clone());
+    });
+    (j, d)
+}
+
+#[test]
+fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
+    let (j, mut d) = queued_followup();
+    let s = service(&j);
+    let sends = d.sends.len();
     for now in [15 + 3_600_000, 16 + 3_600_000] {
         s.tick(&mut d, now).unwrap();
     }
@@ -2092,10 +2098,7 @@ fn plan40_full_automation_waits_for_a_fresh_page_before_the_followup() {
     assert_eq!(g.phase, Phase::Queued, "{}", g.reason);
     assert_eq!(d.sends.len(), sends);
     // A mismatched account still holds the goal for a person.
-    d.observed = Some(Activity {
-        account_match: AccountMatch::Mismatch,
-        ..stale
-    });
+    d.observed.as_mut().unwrap().account_match = AccountMatch::Mismatch;
     s.tick(&mut d, 17 + 3_600_000).unwrap();
     let g = item(&j);
     assert_eq!(g.phase, Phase::Blocked, "{}", g.reason);
