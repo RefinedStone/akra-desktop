@@ -79,7 +79,9 @@ impl Fixture {
                         request_id: "request-a".into(),
                         kind: MessageKind::First,
                         text: "build".into(),
+                        not_sent: false,
                         sent: Some(SentMessage {
+                            service_time: true,
                             message_id: "message-a".into(),
                             at: 1_001,
                         }),
@@ -87,6 +89,7 @@ impl Fixture {
                 }),
                 candidates: vec![],
                 linked: None,
+                observation: None,
                 findings: vec![],
             },
             pull: PullFacts {

@@ -23,6 +23,8 @@ pub const WORK_CHANGED_NOTIFICATION: &str = "akra/work/changed";
 pub const DOTS_THROW_METHOD: &str = "akra/dots/throw";
 /// `{}` -> `ThrowsResponse`.
 pub const DOTS_THROWS_METHOD: &str = "akra/dots/throws";
+/// `LookRequest` -> `ThrowRecord`. A person requests a fresh observation of a throw.
+pub const DOTS_LOOK_METHOD: &str = "akra/dots/look";
 /// `{}` -> `EnginesResponse`. 이 method 와 다음 것은 일의 호스트가 아니라 설정이 답한다 (#4444).
 pub const ENGINES_READ_METHOD: &str = "akra/engines/read";
 /// `UpdateEnginesRequest` -> `EnginesResponse`. `ready` 가 아닌 곳을 켜면 거절한다.
@@ -108,6 +110,12 @@ pub struct ThrowRequest {
     pub workspace: String,
     /// 할 일 하나이다.
     pub task: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookRequest {
+    pub id: String,
 }
 
 /// 던진 시도 하나와, 가서 본 것이다.
@@ -254,6 +262,7 @@ mod tests {
         assert_method::<SayRequest, SayResponse>("say", WORK_SAY_METHOD);
         assert_method::<AnswerRequest, SayResponse>("answer", WORK_ANSWER_METHOD);
         assert_method::<ThrowRequest, ThrowRecord>("throw", DOTS_THROW_METHOD);
+        assert_method::<LookRequest, ThrowRecord>("look", DOTS_LOOK_METHOD);
         assert_method::<UpdateEnginesRequest, EnginesResponse>(
             "updateEngines",
             ENGINES_UPDATE_METHOD,

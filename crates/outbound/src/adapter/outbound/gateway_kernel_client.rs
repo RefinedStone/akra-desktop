@@ -298,7 +298,10 @@ pub fn request_inspection(method: &str, params: Value) -> Result<Value> {
 /// Throw one task to the dot, or read the throws. One request, never retried here: the caller repeats it with
 /// the same id. The Gateway reads GitHub and the room before it answers a throw.
 pub fn request_dots(method: &str, params: Value) -> Result<Value> {
-    if !matches!(method, "akra/dots/throw" | "akra/dots/throws") {
+    if !matches!(
+        method,
+        "akra/dots/throw" | "akra/dots/throws" | "akra/dots/look"
+    ) {
         bail!("unsupported dots CLI request");
     }
     request_control(method, params, Duration::from_secs(180))

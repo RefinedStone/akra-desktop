@@ -6,6 +6,7 @@ pub mod attempt;
 mod budget;
 pub mod engine;
 pub mod next;
+pub mod observation;
 pub mod pull_facts;
 pub mod pull_link;
 pub mod pull_merge;

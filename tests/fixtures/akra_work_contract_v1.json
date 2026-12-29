@@ -781,6 +781,85 @@
         "receipts": []
       }
     },
+    "look": {
+      "method": "akra/dots/look",
+      "params": {
+        "id": "w-4"
+      },
+      "result": {
+        "attempt": {
+          "id": "a-3",
+          "workId": "w-4",
+          "chunkId": "c-1",
+          "role": "build",
+          "engine": "dot",
+          "model": null,
+          "revision": 1,
+          "startedAt": 1798506720000,
+          "state": "passed",
+          "throw": {
+            "dotId": "dot-1",
+            "roomId": "room-1",
+            "account": "sample-account-digest",
+            "messages": [
+              {
+                "requestId": "m-4",
+                "kind": "first",
+                "text": "목록에 쪽 나누기를 더해 PR 로 올려 주세요. 합치지는 마세요.",
+                "sent": {
+                  "messageId": "msg-42",
+                  "at": 1798506720000,
+                  "serviceTime": true
+                }
+              }
+            ]
+          },
+          "candidates": [],
+          "linked": {
+            "pull": {
+              "repositoryId": "repo-sample-1",
+              "number": 42,
+              "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "linkedBy": "reply"
+          },
+          "findings": [],
+          "observation": {
+            "afterMessage": "reply-42",
+            "sawDotMessage": true,
+            "replies": [
+              {
+                "messageId": "reply-42",
+                "replyTo": "msg-42",
+                "repliedAt": 1798506780000,
+                "number": 42
+              }
+            ],
+            "deadlinesSeen": 1
+          }
+        },
+        "receipts": [
+          {
+            "attemptId": "a-3",
+            "result": "done",
+            "line": "PR #42, CI 통과",
+            "refs": [],
+            "touches": [
+              "c-1"
+            ],
+            "target": {
+              "kind": "pull",
+              "pull": {
+                "repositoryId": "repo-sample-1",
+                "number": 42,
+                "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "revision": 1
+          }
+        ]
+      }
+    },
     "throws": {
       "method": "akra/dots/throws",
       "params": {},
@@ -808,7 +887,8 @@
                     "text": "체험을 마친 사람이 후기를 쓰는 화면을 만들어 PR 로 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요.",
                     "sent": {
                       "messageId": "msg-1",
-                      "at": 1798506600000
+                      "at": 1798506600000,
+                      "serviceTime": true
                     }
                   },
                   {
@@ -817,7 +897,8 @@
                     "text": "#42 봤습니다. 예약을 취소한 사람도 쓸 수 있습니다. 체험을 마친 사람만 쓰게 고쳐 주세요.",
                     "sent": {
                       "messageId": "msg-3",
-                      "at": 1798508400000
+                      "at": 1798508400000,
+                      "serviceTime": true
                     }
                   }
                 ]
@@ -888,7 +969,8 @@
                     "text": "목록에 쪽 나누기를 더해 PR 로 올려 주세요. 합치지는 마세요.",
                     "sent": {
                       "messageId": "msg-2",
-                      "at": 1798506720000
+                      "at": 1798506720000,
+                      "serviceTime": true
                     }
                   },
                   {
@@ -897,7 +979,8 @@
                     "text": "쪽 나누기는 어디까지 되었나요?",
                     "sent": {
                       "messageId": "msg-4",
-                      "at": 1798509420000
+                      "at": 1798509420000,
+                      "serviceTime": true
                     }
                   },
                   {
@@ -1076,7 +1159,8 @@
               "text": "20명이 1박할 곳을 찾아 주소와 함께 알려 주세요.",
               "sent": {
                 "messageId": "msg-5",
-                "at": 1798509000000
+                "at": 1798509000000,
+                "serviceTime": true
               }
             }
           ]

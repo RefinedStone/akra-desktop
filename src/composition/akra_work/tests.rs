@@ -9,18 +9,23 @@ use serde_json::{Value, json};
 use super::*;
 use crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore;
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, EngineSettingsHostPort,
-    ThrowRecord, ThrowsResponse, UpdateEnginesRequest,
+    AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
+    EngineSettingsHostPort, ThrowRecord, ThrowsResponse, UpdateEnginesRequest,
 };
 use crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort;
 use crate::application::port::outbound::dots_port::{
-    DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessage, DotMessagePage,
-    DotRoomMessages, DotSendReceipt, DotSummary,
+    DotActivityItem, DotActivityTopicPage, DotLiveListener, DotLiveState, DotMessage,
+    DotMessagePage, DotRoomMessages, DotSendReceipt, DotSummary,
 };
+use crate::application::port::outbound::github_pr_validation_port::{
+    GithubPrMergeState, GithubPrValidationError,
+};
+use crate::application::port::outbound::github_pull_request_port::*;
 use crate::application::service::engine_settings::EngineSettingsService;
 use crate::configuration::{ConfigPaths, ConfigurationService};
-use crate::domain::akra_work::attempt::AttemptState;
+use crate::domain::akra_work::attempt::{AttemptState, ReceiptResult};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
+use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 
 const START: i64 = 1_798_506_000_000;
 const MINUTE: i64 = 60_000;
@@ -44,6 +49,7 @@ struct FakeDots {
     /// 보내 본 `request_id` 이다.
     sends: Mutex<Vec<String>>,
     room_down: AtomicBool,
+    listener: Mutex<Option<std::sync::Weak<DotLiveListener>>>,
 }
 
 impl FakeDots {
@@ -76,12 +82,14 @@ impl DotsPort for FakeDots {
         Ok(DotRoomMessages {
             messages: self.room.lock().unwrap().clone(),
             dot_read_at: None,
-            dot_member_ids: Vec::new(),
+            dot_member_ids: vec!["dot-member".into()],
         })
     }
 
-    fn watch_room(&self, _: &str, _: DotLiveListener) -> Result<Box<dyn Send>> {
-        bail!("not used")
+    fn watch_room(&self, _: &str, listener: DotLiveListener) -> Result<Box<dyn Send>> {
+        let listener = Arc::new(listener);
+        *self.listener.lock().unwrap() = Some(Arc::downgrade(&listener));
+        Ok(Box::new(listener))
     }
 
     fn send_room_message(&self, _: &str, _: &str) -> Result<()> {
@@ -135,7 +143,7 @@ impl DotsPort for FakeDots {
         Ok(DotMessagePage {
             messages: messages[known.unwrap() + 1..].to_vec(),
             next_after: None,
-            dot_member_ids: Vec::new(),
+            dot_member_ids: vec!["dot-member".into()],
         })
     }
 
@@ -169,6 +177,7 @@ struct World {
     clock: Arc<AtomicI64>,
     dots: Arc<FakeDots>,
     settings: Arc<SqliteEngineSettingsStore>,
+    github: Arc<FakeGithub>,
     repository_down: Arc<AtomicBool>,
     host: Option<Arc<AkraWorkHost>>,
     home: Home,
@@ -188,8 +197,10 @@ impl World {
                 room: Mutex::default(),
                 sends: Mutex::default(),
                 room_down: AtomicBool::new(false),
+                listener: Mutex::default(),
             }),
             clock,
+            github: Arc::new(FakeGithub::default()),
             settings: Arc::new(SqliteEngineSettingsStore::new(work_directory(&home.0))),
             repository_down: Arc::default(),
             host: None,
@@ -223,7 +234,11 @@ impl World {
             &self.home.0,
             self.dots.clone(),
             self.settings.clone(),
-            Box::new(|| Some(ACCOUNT.to_owned())),
+            Arc::new(|| Some(ACCOUNT.to_owned())),
+            {
+                let github = self.github.clone();
+                Box::new(move |_| Ok(github.clone()))
+            },
             Box::new(move |workspace| {
                 if repository_down.load(Ordering::SeqCst) {
                     bail!("akra_repository_unreadable");
@@ -432,4 +447,245 @@ fn only_a_branch_that_a_person_set_is_the_base() {
     assert_eq!(chosen("schema_version = 1\n"), None);
     let set = "schema_version = 1\n[parallel]\nintegration_branch = \"develop\"\n";
     assert_eq!(chosen(set).as_deref(), Some("develop"));
+}
+
+#[derive(Default)]
+struct FakeGithub {
+    pulls: Mutex<Vec<GithubPullRequestObservation>>,
+    reads: std::sync::atomic::AtomicUsize,
+    listings: std::sync::atomic::AtomicUsize,
+}
+impl GithubPullRequestPort for FakeGithub {
+    fn find_opened_since(
+        &self,
+        repo: &str,
+        since: DateTime<chrono::Utc>,
+    ) -> Result<GithubPullRequestListing, GithubPrValidationError> {
+        assert_eq!(repo, "sample/booking");
+        self.listings.fetch_add(1, Ordering::SeqCst);
+        Ok(GithubPullRequestListing::Complete(
+            self.pulls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|pr| pr.pull_request.opened_at >= since)
+                .map(|pr| pr.pull_request.clone())
+                .collect(),
+        ))
+    }
+    fn read(
+        &self,
+        target: &GithubPullRequestTarget,
+    ) -> Result<GithubPullRequestObservation, GithubPrValidationError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.pulls
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pr| pr.pull_request.number == target.number)
+            .cloned()
+            .ok_or_else(|| GithubPrValidationError::retryable("not found"))
+    }
+    fn merge(
+        &self,
+        _: &GithubPullRequestMergeRequest,
+    ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
+        panic!("C2 does not merge")
+    }
+}
+impl World {
+    fn reply(&self, text: &str, reply_to: &str) {
+        let mut room = self.dots.room.lock().unwrap();
+        let id = format!("msg-{}", room.len() + 1);
+        room.push(DotMessage {
+            id,
+            created_at: DateTime::from_timestamp_millis(self.clock.load(Ordering::SeqCst))
+                .unwrap()
+                .to_rfc3339(),
+            author: "dot".into(),
+            from_dot: true,
+            text: text.into(),
+            reply_to: Some(reply_to.into()),
+            thread_attachments: vec![],
+            sender_id: "dot-member".into(),
+            request_id: None,
+        });
+    }
+    fn pull(&self, number: u64) {
+        let sha = GithubCommitSha::new("a".repeat(40));
+        self.github
+            .pulls
+            .lock()
+            .unwrap()
+            .push(GithubPullRequestObservation {
+                pull_request: GithubPullRequest {
+                    repository_id: "repo-sample-1".into(),
+                    number,
+                    url: format!("https://github.com/sample/booking/pull/{number}"),
+                    base_branch: "develop".into(),
+                    head_repository_id: Some("repo-sample-1".into()),
+                    head_sha: sha.clone(),
+                    opened_at: DateTime::from_timestamp_millis(self.clock.load(Ordering::SeqCst))
+                        .unwrap(),
+                },
+                state: GithubPrMergeState::Open,
+                merge_sha: None,
+                body: None,
+                draft: Some(false),
+                mergeable_state: "clean".into(),
+                base_sha: Some(GithubCommitSha::new("b".repeat(40))),
+                can_push: Some(true),
+                test_merge: None,
+                changed_files: Ok(vec![GithubChangedFile {
+                    path: "src/lib.rs".into(),
+                    previous_path: None,
+                    patch: Some("@@ -1 +1 @@\n-old\n+new".into()),
+                }]),
+                required_checks: Ok(GithubRequiredChecks {
+                    sha,
+                    checks: vec![GithubRequiredCheck {
+                        name: "CI".into(),
+                        status: GithubRequiredCheckStatus::Passed,
+                    }],
+                }),
+            });
+    }
+    fn live(&self, state: DotLiveState) {
+        let listener = self
+            .dots
+            .listener
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        if let Some(listener) = listener {
+            listener(state);
+        }
+    }
+    async fn wait_for_watch(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while self
+                .dots
+                .listener
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                .is_none()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    async fn wait_for_receipts(&self, count: usize) -> ThrowRecord {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let mut throws = self.throws().await;
+                if throws[0].receipts.len() >= count {
+                    return throws.remove(0);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn person_look_and_live_reply_wake_only_this_ledger_and_report_pr_ci() {
+    let world = World::new();
+    world.throw("w-1").await.unwrap();
+    world.host().start_observing();
+    world.wait_for_watch().await;
+    assert!(world.host().has_pending_work());
+    let mut live = DotLiveState::connected("room-1");
+    live.working = true;
+    world.live(live.clone());
+    world.clock.fetch_add(MINUTE * 2, Ordering::SeqCst);
+    world.pull(42);
+    world.reply("https://github.com/sample/booking/pull/42", "msg-1");
+    live.working = false;
+    live.finished_turn_started_at = Some(START);
+    world.live(live.clone());
+    let found = world.wait_for_receipts(1).await;
+    assert_eq!(found.receipts[0].line, "PR #42, CI 통과");
+    assert_eq!(found.receipts[0].result, ReceiptResult::Done);
+    assert_eq!(found.attempt.state, AttemptState::Passed);
+    world.live(live); // duplicate frame does not observe again
+    let manual: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, json!({"id":"w-1"}))
+        .await
+        .unwrap();
+    assert_eq!(manual.receipts.len(), 2);
+    assert_eq!(manual.receipts[1].line, "PR #42, CI 통과");
+    assert_eq!(world.dots.sends(), 1);
+}
+
+#[tokio::test]
+async fn restart_consumes_missed_deadlines_once_without_polling_or_resending() {
+    let mut world = World::new();
+    world.throw("w-1").await.unwrap();
+    world.clock.fetch_add(MINUTE * 46, Ordering::SeqCst);
+    world.pull(42);
+    world.reply("#42", "msg-1");
+    world.restart();
+    world.host().start_observing();
+    let result = world.wait_for_receipts(1).await;
+    assert_eq!(result.attempt.observation.unwrap().deadlines_seen, 3);
+    assert_eq!(result.receipts.len(), 1);
+    assert!(!world.host().has_pending_work());
+    assert_eq!(world.github.listings.load(Ordering::SeqCst), 1);
+    assert_eq!(world.dots.sends(), 1);
+    world.restart();
+    world.host().start_observing();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(world.throws().await[0].receipts.len(), 1);
+    assert_eq!(world.github.listings.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn first_live_state_can_observe_a_reply_without_a_working_frame_and_not_revisit_passed_throws()
+ {
+    let world = World::new();
+    for i in 1..=4 {
+        let id = format!("w-{i}");
+        let record = world.throw(&id).await.unwrap();
+        world.clock.fetch_add(2 * MINUTE, Ordering::SeqCst);
+        world.pull(40 + i);
+        world.reply(&format!("#{}", 40 + i), sent(&record).unwrap());
+        let looked: ThrowRecord = ask(world.host(), DOTS_LOOK_METHOD, json!({"id":id}))
+            .await
+            .unwrap();
+        assert_eq!(looked.receipts.last().unwrap().result, ReceiptResult::Done);
+    }
+    let fifth = world.throw("w-5").await.unwrap();
+    world.clock.fetch_add(2 * MINUTE, Ordering::SeqCst);
+    world.pull(45);
+    world.reply("#45", sent(&fifth).unwrap());
+    let before = world.github.listings.load(Ordering::SeqCst);
+    world.host().start_observing();
+    world.wait_for_watch().await;
+    let mut live = DotLiveState::connected("room-1");
+    live.finished_turn_started_at = Some(fifth.attempt.started_at);
+    world.live(live);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if world
+                .throws()
+                .await
+                .iter()
+                .any(|r| r.attempt.work_id == "w-5" && r.attempt.state == AttemptState::Passed)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(world.github.listings.load(Ordering::SeqCst), before + 1);
+    assert!(world.throws().await.iter().all(|r| r.receipts.len() == 1));
+    assert_eq!(world.dots.sends(), 5);
 }

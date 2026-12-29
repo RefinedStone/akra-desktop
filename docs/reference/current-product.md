@@ -1216,13 +1216,20 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   branch on GitHub. The same `id` never sends again: it looks in the room for a message whose answer was lost, and
   answers the stored record. An error means that this request sent nothing. A record whose first message has
   `sent: null` is unknown, except in state `failed`, which was not sent. After a restart the Gateway only looks in the
-  room; it never sends again. `akra/dots/throws` answers all records as `{ throws }`. Both methods are unknown
+  room; it never resends an uncertain request. `akra/dots/throws` answers all records as `{ throws }`. `akra/dots/look`
+  with `{ id }` observes that throw and returns `{ attempt, receipts }`. These methods are unknown
   (`-32601`) while the cloud host is off. `akra dots throw <task|-> [--workspace <path>] [--id <id>]` and
-  `akra dots throws` use them through the Gateway. The answer of `throw` has the `id` and `delivery`: `sent` (exit 0),
+  `akra dots throws`, and `akra dots look <id>` use them through the Gateway. The answer of `throw` has the `id` and `delivery`: `sent` (exit 0),
   `not_sent`, or `unknown` (exit 1); repeat an unknown throw only with the same `--id`. The command
   writes that `--id` on stderr before it sends. The dot chat shows
-  "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. Akra does not
-  look at the result yet, and nothing closes a throw before #4447, so the Gateway refuses a fourth one
+  "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. C2 (#4447)
+  observes at a new completed-turn/working-to-idle live signal, at 5/15/45 minutes, or on `look`. Missed deadlines are
+  consumed together on restart; there is no repeating read timer. Exact native reply metadata and repository evidence
+  are required to link a PR; an unreadable result stays uncertain. It records a CI receipt and asks once with a durable
+  request id. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too,
+  and a reserved request is only settled, never resent. The host never merges or starts another task. A passed throw
+  frees a slot and stops automatic observations;
+  `look` can explicitly recheck it. Up to three unresolved throws are allowed
   (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and

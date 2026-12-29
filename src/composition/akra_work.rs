@@ -8,18 +8,20 @@ use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
+use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
 use crate::application::service::akra_work::host::AkraWorkHost;
+use crate::application::service::akra_work::look::{LookService, PullReader};
 use crate::configuration::{
     ResolvedAkraConfig, SettingKey, SettingOrigin, current_process_config_for_workspace,
 };
 use crate::domain::akra_work::WorkRepository;
 
-type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
+type AccountReader = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type RepositoryReader = Box<dyn Fn(&str) -> Result<(String, WorkRepository)> + Send + Sync>;
 
@@ -40,7 +42,18 @@ pub(crate) fn build_host(
             dots,
             settings,
             // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
-            Box::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
+            Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
+            Box::new(|work| {
+                let repo = work
+                    .repository
+                    .as_ref()
+                    .context("akra_repository_missing")?;
+                Ok(Arc::new(
+                    GithubPullRequestAdapter::from_local_github_credentials(Path::new(
+                        &repo.workspace,
+                    ))?,
+                ))
+            }),
             Box::new(move |workspace| read_repository(&github_home, workspace)),
             Arc::new(|| chrono::Utc::now().timestamp_millis()),
         )
@@ -58,6 +71,7 @@ pub(crate) fn build_host(
             tracing::warn!(%error, "the dot messages of the last run are not confirmed");
         }
     });
+    host.start_observing();
     Some(host)
 }
 
@@ -66,21 +80,33 @@ fn open_host(
     dots: Arc<dyn DotsPort>,
     settings: Arc<dyn EngineSettingsPort>,
     account: AccountReader,
+    pulls: PullReader,
     repository: RepositoryReader,
     now: Clock,
 ) -> Result<Arc<AkraWorkHost>> {
     let store = Arc::new(SqliteAkraWorkStore::open(&work_directory(home))?);
     let clock = now.clone();
-    let throws = DotThrowService::new(
+    let throw_account = account.clone();
+    let throws = Arc::new(DotThrowService::new(
         store.clone(),
         settings,
-        dots,
-        account,
+        dots.clone(),
+        Box::new(move || throw_account()),
         Box::new(move || clock()),
+    ));
+    let look_clock = now.clone();
+    let look = LookService::new(
+        store.clone(),
+        dots,
+        pulls,
+        throws.clone(),
+        Box::new(move || account()),
+        Box::new(move || look_clock()),
     );
     Ok(AkraWorkHost::new(
         store,
         throws,
+        look,
         repository,
         Box::new(move || now()),
     ))

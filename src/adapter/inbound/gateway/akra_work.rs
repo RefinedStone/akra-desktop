@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkHostPort, AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
+    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
 };
 
 const JSON_RPC_METHOD_NOT_FOUND: i64 = -32601;
@@ -22,7 +22,10 @@ struct Params {
 }
 
 pub(super) fn is_method(method: &str) -> bool {
-    matches!(method, DOTS_THROW_METHOD | DOTS_THROWS_METHOD)
+    matches!(
+        method,
+        DOTS_THROW_METHOD | DOTS_THROWS_METHOD | DOTS_LOOK_METHOD
+    )
 }
 
 /// 접속의 읽기 고리는 기다리지 않는다. 클라이언트가 떠나도 요청은 끝까지 간다.

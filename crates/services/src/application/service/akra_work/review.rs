@@ -309,6 +309,7 @@ impl ReviewService<'_> {
             throw: None,
             candidates: vec![],
             linked: None,
+            observation: None,
             findings: vec![],
         };
         self.specialist.ledger.save(

@@ -1,7 +1,11 @@
 //! Akra 에게 맡긴 일의 호스트이다 (plan 65, #4446). 지금은 dot 에게 던지기와 그 기록에만 답한다. `akra/work/*` 는
-//! #4451 이, 결과를 가서 보는 일은 #4447 이 더한다.
+//! #4451 이 더한다. #4447 은 던진 결과를 사건과 마감에 본다.
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
+mod observe;
+
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
@@ -12,9 +16,10 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::dot_throw::DotThrowService;
+use super::look::{LookService, LookWake};
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkHostPort, AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, ThrowRecord,
-    ThrowRequest, ThrowsResponse,
+    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    DOTS_THROWS_METHOD, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
 };
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort,
@@ -34,7 +39,11 @@ type RepositoryReader = Box<dyn Fn(&str) -> anyhow::Result<(String, WorkReposito
 
 pub struct AkraWorkHost {
     store: Arc<dyn AkraWorkStorePort>,
-    throws: DotThrowService,
+    throws: Arc<DotThrowService>,
+    look: LookService,
+    observing: AtomicBool,
+    reading: AtomicBool,
+    paused_nudges: Mutex<BTreeSet<String>>,
     repository: RepositoryReader,
     now: Clock,
     /// 같은 id 의 두 요청이 함께 오면 뒤의 것은 앞의 것이 남긴 기록을 받는다.
@@ -46,13 +55,18 @@ impl AkraWorkHost {
     /// `throws` 는 같은 `store` 로 만든 것이다.
     pub fn new(
         store: Arc<dyn AkraWorkStorePort>,
-        throws: DotThrowService,
+        throws: Arc<DotThrowService>,
+        look: LookService,
         repository: RepositoryReader,
         now: Clock,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             throws,
+            look,
+            observing: AtomicBool::new(false),
+            reading: AtomicBool::new(false),
+            paused_nudges: Mutex::new(BTreeSet::new()),
             repository,
             now,
             throwing: Mutex::new(()),
@@ -83,6 +97,7 @@ impl AkraWorkHost {
             let settled = self
                 .throws
                 .settle(&known.attempt.work_id, &known.attempt.id);
+            self.changes.send_replace(());
             return Ok(ThrowRecord {
                 attempt: settled.unwrap_or(known.attempt),
                 ..known
@@ -196,6 +211,16 @@ impl AkraWorkHostPort for AkraWorkHost {
             tokio::task::spawn_blocking(move || match method.as_str() {
                 DOTS_THROW_METHOD => self.answer_throw(params),
                 DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
+                DOTS_LOOK_METHOD => {
+                    let request: LookRequest = parse(params)?;
+                    self.observe(&request.id, LookWake::Person)
+                        .map_err(refused)?;
+                    value(
+                        self.record(&request.id)
+                            .map_err(refused)?
+                            .ok_or_else(|| refused("akra_attempt_missing"))?,
+                    )
+                }
                 _ => Err(AkraWorkRequestError::Unsupported),
             })
             .await
@@ -210,9 +235,9 @@ impl AkraWorkHostPort for AkraWorkHost {
         ))
     }
 
-    /// 요청이 끝난 뒤에 혼자 이어 하는 일은 아직 없다. 요청은 Gateway 가 센다.
+    /// 마감이 남아 있으면 Gateway 의 유휴 종료를 막는다. 마감 뒤에는 사람이 다시 볼 수 있다.
     fn has_pending_work(&self) -> bool {
-        false
+        self.reading.load(std::sync::atomic::Ordering::Acquire) || self.has_observation_deadline()
     }
 }
 
@@ -226,7 +251,11 @@ fn attempt_id(work_id: &str) -> String {
 
 fn has_unknown_message(attempt: &Attempt) -> bool {
     let throw = attempt.throw.as_ref();
-    throw.is_some_and(|throw| throw.messages.iter().any(|message| message.sent.is_none()))
+    throw.is_some_and(|throw| {
+        throw.messages.iter().any(|message| {
+            !message.not_sent && message.sent.as_ref().is_none_or(|sent| !sent.service_time)
+        })
+    })
 }
 
 fn with_receipts(attempt: Attempt, receipts: &[Receipt]) -> ThrowRecord {

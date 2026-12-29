@@ -436,3 +436,14 @@ fn broken_dependency_graphs_cannot_wait_without_running_work() {
     w.chunks[1].state = ChunkState::Building;
     assert_eq!(ready_chunks(&w), Next::Wait);
 }
+
+#[test]
+fn pending_or_uncertain_observation_waits_without_a_new_worker() {
+    let (work, _, _) = fixture();
+    for result in [Pending, Uncertain] {
+        assert_eq!(
+            decide(&work, Role::Build, result, &Progress::default()),
+            Next::Wait
+        );
+    }
+}

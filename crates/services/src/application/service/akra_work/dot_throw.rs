@@ -2,6 +2,7 @@
 //! 메시지는 사용자의 이름으로 실제 계정에 간다. 그래서 장부에 먼저 적고, 보내기 직전에 설정을 다시 읽고, 한 번만
 //! 보낸다. 보냈는지 모르면 다시 보내지 않고 방에서 같은 `request_id` 를 찾는다.
 //! 부르면 네트워크를 기다린다. async 안에서는 `spawn_blocking` 으로 부른다.
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
@@ -27,6 +28,7 @@ pub const MIN_GAP_MS: i64 = 60_000;
 /// dots 방이 받는 글의 한도이다.
 pub const MESSAGE_MAX_CHARS: usize = 8_000;
 const RECORD_RETRIES: usize = 5;
+const MAX_RECOVERY_PAGES: usize = 100;
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
@@ -230,10 +232,12 @@ impl DotThrowService {
                     kind: MessageKind::First,
                     text,
                     sent: None,
+                    not_sent: false,
                 }],
             }),
             candidates: Vec::new(),
             linked: None,
+            observation: None,
             findings: Vec::new(),
         };
         self.write(&mut work, &attempt)?;
@@ -282,12 +286,13 @@ impl DotThrowService {
         }
         // 그만하라는 말은 재촉을 잃었어도 한다. 첫 말이 간 것은 알아야 한다.
         let must_be_sent = if stop { 1 } else { throw.messages.len() };
-        if throw
-            .messages
-            .iter()
-            .take(must_be_sent)
-            .any(|message| message.sent.is_none())
-        {
+        if throw.messages.iter().take(must_be_sent).any(|message| {
+            message
+                .sent
+                .as_ref()
+                .is_none_or(|sent| !stop && !sent.service_time)
+                && (stop || !message.not_sent)
+        }) {
             return Err(DotThrowError::Unsettled);
         }
         self.check_still_chosen(&throw.dot_id)?;
@@ -302,6 +307,16 @@ impl DotThrowService {
         // 그만하라는 말은 새로 시키는 것이 아니다. 끝난 일과 예산이 끝난 일에도 한다.
         if !stop {
             check_going(work.stage, chunk.map(|chunk| chunk.state))?;
+            if chunk.is_none_or(|chunk| {
+                chunk.attempt_id.as_deref() != Some(&attempt.id)
+                    || chunk.revision != attempt.revision
+                    || !matches!(
+                        chunk.state,
+                        ChunkState::Building | ChunkState::Checking | ChunkState::Fixing
+                    )
+            }) {
+                return Err(DotThrowError::AttemptTaken);
+            }
             reserve(&mut work.budget, (self.now)())?;
         }
         let title = chunk.map_or(&work.goal, |chunk| &chunk.title);
@@ -310,6 +325,7 @@ impl DotThrowService {
             kind,
             text: checked(follow_up_text(title, say), &work.decisions)?,
             sent: None,
+            not_sent: false,
         });
         match kind {
             MessageKind::Nudge => attempt.state = AttemptState::Quiet,
@@ -329,6 +345,13 @@ impl DotThrowService {
     fn settle_in_turn(&self, work_id: &str, attempt_id: &str) -> Result<Attempt, DotThrowError> {
         let attempts = self.store.attempts(None)?;
         let attempt = find_attempt(&attempts, work_id, attempt_id)?.clone();
+        if attempt
+            .throw
+            .as_ref()
+            .is_some_and(|throw| (self.account)().as_deref() != Some(&throw.account))
+        {
+            return Err(DotThrowError::AccountChanged);
+        }
         self.look_for(&attempts, attempt)
     }
 
@@ -347,7 +370,10 @@ impl DotThrowService {
             .messages
             .last()
             .ok_or(DotThrowError::Missing("throw"))?;
-        let refused = match self.check_still_chosen(&throw.dot_id) {
+        let refused = match self
+            .check_still_chosen(&throw.dot_id)
+            .and_then(|()| self.check_dispatch(&attempt, message))
+        {
             Err(refused) => refused,
             Ok(()) => {
                 *last_try = (self.now)();
@@ -359,18 +385,24 @@ impl DotThrowService {
                 );
                 match sent {
                     Err(error) if error.is::<DotAccountMismatch>() => DotThrowError::AccountChanged,
-                    Ok(receipt) if receipt.request_id_echoed => {
+                    Ok(receipt)
+                        if receipt.request_id_echoed && !receipt.message_id.trim().is_empty() =>
+                    {
+                        let service_at = receipt.created_at.as_deref().and_then(millis);
+                        let stop = message.kind == MessageKind::Stop;
                         let sent = SentMessage {
                             message_id: receipt.message_id,
-                            at: receipt
-                                .created_at
-                                .as_deref()
-                                .and_then(millis)
-                                .unwrap_or(*last_try),
+                            at: service_at.unwrap_or(*last_try),
+                            service_time: service_at.is_some(),
                         };
                         let found = [(message.request_id.clone(), sent)];
                         let recorded = self.record_sent(&attempt.work_id, &attempt.id, &found);
-                        return Ok(known_or_written(recorded, attempt));
+                        let recorded = known_or_written(recorded, attempt);
+                        return Ok(if service_at.is_some() || stop {
+                            recorded
+                        } else {
+                            known_or_written(self.look_for(attempts, recorded.clone()), recorded)
+                        });
                     }
                     // 답을 잃었거나 다른 요청의 답이다. 갔는지 모르므로 방에서 찾는다.
                     Ok(_) | Err(_) => {
@@ -383,13 +415,22 @@ impl DotThrowService {
             }
         };
         // 보내지 않은 것이 분명하다. 첫 말이면 던진 것이 없으므로 시도를 닫는다. 적지 못해도 `Sending` 으로 남을 뿐이다.
-        if message.kind == MessageKind::First {
-            let _ = self.update(&attempt.work_id, &attempt.id, |attempt| {
-                if attempt.state == AttemptState::Sending {
+        let request_id = message.request_id.clone();
+        let first = message.kind == MessageKind::First;
+        let _ = self.update(&attempt.work_id, &attempt.id, |attempt| {
+            if let Some(message) = attempt.throw.as_mut().and_then(|throw| {
+                throw
+                    .messages
+                    .iter_mut()
+                    .find(|message| message.request_id == request_id)
+            }) && message.sent.is_none()
+            {
+                message.not_sent = true;
+                if first && attempt.state == AttemptState::Sending {
                     attempt.state = AttemptState::Failed;
                 }
-            });
-        }
+            }
+        });
         Err(refused)
     }
 
@@ -399,39 +440,80 @@ impl DotThrowService {
             .throw
             .as_ref()
             .ok_or(DotThrowError::Missing("throw"))?;
-        let Some(first_unknown) = throw
-            .messages
-            .iter()
-            .position(|message| message.sent.is_none())
-        else {
+        let Some(first_unknown) = throw.messages.iter().position(needs_recovery) else {
             return Ok(attempt);
         };
         let unknown: Vec<&str> = throw
             .messages
             .iter()
-            .filter(|message| message.sent.is_none())
+            .filter(|message| needs_recovery(message))
             .map(|message| message.request_id.as_str())
             .collect();
         // 모르는 말보다 먼저 간 것이 분명한 메시지이다. 그 뒤만 읽으면 된다.
         let anchor = sent_messages(&throw.messages[..first_unknown])
             .next_back()
             .or_else(|| sent_before(attempts, &throw.room_id, attempt.started_at));
+        if (self.account)().as_deref() != Some(&throw.account) {
+            return Err(DotThrowError::AccountChanged);
+        }
         let found: Vec<(String, SentMessage)> = self
             .find_in_room(&throw.room_id, anchor, &unknown)
             .map_err(DotThrowError::Dots)?
             .into_iter()
             .filter_map(|message| {
                 let sent = SentMessage {
-                    at: millis(&message.created_at).unwrap_or(attempt.started_at),
+                    at: millis(&message.created_at)?,
+                    service_time: true,
                     message_id: message.id,
                 };
                 Some((message.request_id?, sent))
             })
             .collect();
+        if (self.account)().as_deref() != Some(&throw.account) {
+            return Err(DotThrowError::AccountChanged);
+        }
         if found.is_empty() {
             return Ok(attempt);
         }
         self.record_sent(&attempt.work_id, &attempt.id, &found)
+    }
+
+    /// The reservation is durable, but another work edit may have invalidated it before dispatch.
+    fn check_dispatch(
+        &self,
+        attempt: &Attempt,
+        message: &ThrowMessage,
+    ) -> Result<(), DotThrowError> {
+        if message.kind == MessageKind::Stop {
+            return Ok(());
+        }
+        let work = self.work(&attempt.work_id)?;
+        let attempts = self.store.attempts(Some(&work.id))?;
+        let known = find_attempt(&attempts, &work.id, &attempt.id)?;
+        let chunk = work
+            .chunks
+            .iter()
+            .find(|chunk| Some(&chunk.id) == attempt.chunk_id.as_ref());
+        check_going(work.stage, chunk.map(|chunk| chunk.state))?;
+        if known.state.is_closed()
+            || known.revision != attempt.revision
+            || chunk.is_none_or(|chunk| {
+                chunk.attempt_id.as_deref() != Some(&attempt.id)
+                    || chunk.revision != attempt.revision
+                    || !matches!(
+                        chunk.state,
+                        ChunkState::Building | ChunkState::Checking | ChunkState::Fixing
+                    )
+            })
+            || known
+                .throw
+                .as_ref()
+                .and_then(|throw| throw.messages.last())
+                .is_none_or(|known| known != message)
+        {
+            return Err(DotThrowError::AttemptTaken);
+        }
+        Ok(())
     }
 
     /// 내가 보낸 `unknown` 의 메시지이다. `anchor` 뒤를 모두 찾을 때까지 읽는다: 중간에 그만두면 다음에도 같은 곳까지만
@@ -448,20 +530,40 @@ impl DotThrowService {
             let request_id = message.request_id.as_deref();
             !message.from_dot && request_id.is_some_and(|id| unknown.contains(&id))
         };
+        let mut found: Vec<DotMessage> = Vec::new();
         let Some(anchor) = anchor else {
-            let recent = self.dots.room_messages(room_id)?.messages;
-            return Ok(recent.into_iter().filter(wanted).collect());
+            for message in self
+                .dots
+                .room_messages(room_id)?
+                .messages
+                .into_iter()
+                .filter(wanted)
+            {
+                add_recovered(&mut found, message)?;
+            }
+            return Ok(found);
         };
-        let mut found = Vec::new();
         let mut after = anchor.message_id.clone();
-        loop {
+        let mut visited = BTreeSet::new();
+        for _ in 0..MAX_RECOVERY_PAGES {
+            anyhow::ensure!(
+                visited.insert(after.clone()),
+                "dot recovery cursor repeated"
+            );
             let page = self.dots.room_messages_after(room_id, &after)?;
-            found.extend(page.messages.into_iter().filter(wanted));
+            for message in page.messages.into_iter().filter(wanted) {
+                add_recovered(&mut found, message)?;
+            }
+            if found.len() == unknown.len() {
+                return Ok(found);
+            }
             match page.next_after {
-                Some(next) if found.len() < unknown.len() && next != after => after = next,
-                _ => return Ok(found),
+                Some(next) if !next.trim().is_empty() => after = next,
+                Some(_) => anyhow::bail!("dot recovery cursor is empty"),
+                None => return Ok(found),
             }
         }
+        anyhow::bail!("dot recovery page limit reached")
     }
 
     fn record_sent(
@@ -475,11 +577,20 @@ impl DotThrowService {
                 return;
             };
             for message in &mut throw.messages {
-                if message.sent.is_none() {
-                    message.sent = found
+                if needs_recovery(message) {
+                    let recovered = found
                         .iter()
-                        .find(|(request_id, _)| *request_id == message.request_id)
+                        .find(|(request_id, sent)| {
+                            *request_id == message.request_id
+                                && message
+                                    .sent
+                                    .as_ref()
+                                    .is_none_or(|known| known.message_id == sent.message_id)
+                        })
                         .map(|(_, sent)| sent.clone());
+                    if recovered.is_some() {
+                        message.sent = recovered;
+                    }
                 }
             }
             let first_sent = throw
@@ -578,15 +689,41 @@ fn known_or_written(known: Result<Attempt, DotThrowError>, written: Attempt) -> 
     })
 }
 
+// An echoed Stop confirms delivery; it is never a PR provenance target and does not need a
+// provider timestamp. Unknown deliveries still settle by request ID, never by resending.
+fn needs_recovery(message: &ThrowMessage) -> bool {
+    !message.not_sent
+        && message
+            .sent
+            .as_ref()
+            .is_none_or(|sent| message.kind != MessageKind::Stop && !sent.service_time)
+}
+
+fn add_recovered(found: &mut Vec<DotMessage>, message: DotMessage) -> anyhow::Result<()> {
+    if let Some(known) = found
+        .iter()
+        .find(|known| known.request_id == message.request_id)
+    {
+        anyhow::ensure!(known == &message, "dot recovery request is ambiguous");
+    } else {
+        found.push(message);
+    }
+    Ok(())
+}
+
 fn is_open(attempt: &Attempt) -> bool {
     attempt.throw.is_some() && !attempt.state.is_closed() && attempt.state != AttemptState::Passed
 }
 
 fn sent_messages(messages: &[ThrowMessage]) -> impl DoubleEndedIterator<Item = &SentMessage> {
-    messages.iter().filter_map(|message| message.sent.as_ref())
+    messages
+        .iter()
+        .filter_map(|message| message.sent.as_ref())
+        .filter(|sent| sent.service_time)
 }
 
-/// 이 방에서 `started_at` 이나 그 전에 보낸 마지막 메시지이다.
+/// 같은 로컬 시계로 더 먼저 시작한 시도의 첫 말만 복구 기준점으로 쓴다.
+/// 후속 메시지의 서비스 시각을 현재 시도의 PC 시각과 견주지 않는다.
 fn sent_before<'a>(
     attempts: &'a [Attempt],
     room_id: &str,
@@ -594,11 +731,21 @@ fn sent_before<'a>(
 ) -> Option<&'a SentMessage> {
     attempts
         .iter()
-        .filter_map(|attempt| attempt.throw.as_ref())
-        .filter(|throw| throw.room_id == room_id)
-        .flat_map(|throw| sent_messages(&throw.messages))
-        .filter(|sent| sent.at <= started_at)
-        .max_by_key(|sent| sent.at)
+        .filter(|attempt| attempt.started_at < started_at)
+        .filter_map(|attempt| {
+            let thrown = attempt
+                .throw
+                .as_ref()
+                .filter(|throw| throw.room_id == room_id)?;
+            let first = thrown
+                .messages
+                .iter()
+                .find(|message| message.kind == MessageKind::First)?;
+            let sent = first.sent.as_ref().filter(|sent| sent.service_time)?;
+            Some((attempt.started_at, sent))
+        })
+        .max_by_key(|(started_at, _)| *started_at)
+        .map(|(_, sent)| sent)
 }
 
 fn find_attempt<'a>(
@@ -760,6 +907,16 @@ fn checked(text: String, decisions: &[Decision]) -> Result<String, DotThrowError
 }
 
 /// 시도와 말의 이름으로 정한 UUID 모양의 id 이다. 같은 말은 다시 켜져도 늘 같은 값이다.
+pub(super) fn nudge_recorded(attempt: &Attempt, key: &str) -> bool {
+    let id = request_id(&attempt.id, &format!("nudge\0{key}"));
+    attempt.throw.as_ref().is_some_and(|throw| {
+        throw
+            .messages
+            .iter()
+            .any(|message| message.request_id == id)
+    })
+}
+
 fn request_id(attempt_id: &str, name: &str) -> String {
     let digest = Sha256::digest(format!("akra-dot-throw\0{attempt_id}\0{name}"));
     let mut bytes = [0u8; 16];

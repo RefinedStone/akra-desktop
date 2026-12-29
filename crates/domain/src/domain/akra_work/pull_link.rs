@@ -138,9 +138,11 @@ fn validate_provenance(
                 .iter()
                 .filter(|message| message.kind != MessageKind::Stop)
                 .filter_map(|message| message.sent.as_ref())
-                .find(|sent| has_text(reply_to) && &sent.message_id == reply_to)
+                .find(|sent| {
+                    sent.service_time && has_text(reply_to) && &sent.message_id == reply_to
+                })
                 .ok_or(Reject::ReplyNotToThisThrow)?;
-            if *replied_at < sent.at || sent.at < context.attempt.started_at {
+            if *replied_at < sent.at {
                 return Err(Reject::ReplyPredatesMessage);
             }
             Ok(LinkedBy::Reply)
