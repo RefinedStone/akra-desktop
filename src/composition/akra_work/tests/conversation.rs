@@ -4,7 +4,8 @@ use crate::application::port::inbound::akra_work_host_port::{
     AnswerRequest, ReadResponse, SayResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStorePort, WorkChange};
-use crate::domain::akra_work::{DecidedBy, Speaker, Work, WorkStage};
+use crate::domain::akra_work::attempt::{Attempt, AttemptState, LinkedBy, LinkedPull};
+use crate::domain::akra_work::{Chunk, ChunkState, DecidedBy, Speaker, Work, WorkStage};
 use futures_util::StreamExt;
 
 fn ledger(world: &World) -> SqliteAkraWorkStore {
@@ -176,13 +177,17 @@ async fn competing_answers_record_only_one_selection() {
         ),
     );
     assert_ne!(left.is_ok(), right.is_ok());
-    let refused = left.err().or_else(|| right.err()).unwrap();
+    let (winner, refused) = match (left, right) {
+        (Ok(winner), Err(refused)) | (Err(refused), Ok(winner)) => (winner, refused),
+        other => panic!("only one answer must commit: {other:?}"),
+    };
     assert!(matches!(
         refused.as_str(),
         "akra_work_stale" | "akra_question_missing"
     ));
     let snapshot = read(&world, 0).await;
     assert_eq!(snapshot.said.len(), 1);
+    assert_eq!(winner.number, snapshot.said[0].number);
     assert!(snapshot.works[0].work.questions.is_empty());
     assert_eq!(
         snapshot.works[0]
@@ -313,4 +318,75 @@ impl World {
     pub(crate) fn seed_conversation_work(&self, mut work: Work) {
         ledger(self).save(&mut work, WorkChange::default()).unwrap();
     }
+}
+
+#[tokio::test]
+async fn answering_a_decision_retires_only_its_active_chunk_and_attempt() {
+    let world = World::new();
+    let db = ledger(&world);
+    let mut work = deciding();
+    work.stage = WorkStage::Doing;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    let chunks = &fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"]["chunks"];
+    let mut related: Chunk = serde_json::from_value(chunks[2].clone()).unwrap();
+    let mut unrelated: Chunk = serde_json::from_value(chunks[1].clone()).unwrap();
+    related.state = ChunkState::Checking;
+    related.attempt_id = Some("related-attempt".into());
+    related.pull = unrelated.pull.take();
+    unrelated.state = ChunkState::Building;
+    unrelated.keeps = vec!["d-who".into()];
+    unrelated.attempt_id = Some("unrelated-attempt".into());
+    let make_attempt = |chunk: &Chunk| {
+        let mut attempt: Attempt =
+            serde_json::from_value(fixture["ledger"]["attempts"][4].clone()).unwrap();
+        attempt.id = chunk.attempt_id.clone().unwrap();
+        attempt.work_id = work.id.clone();
+        attempt.chunk_id = Some(chunk.id.clone());
+        attempt.revision = chunk.revision;
+        attempt.state = AttemptState::Thrown;
+        attempt.linked = chunk.pull.clone().map(|pull| LinkedPull {
+            pull,
+            linked_by: LinkedBy::Delivery,
+        });
+        attempt
+    };
+    let related_before = make_attempt(&related);
+    let unrelated_before = make_attempt(&unrelated);
+    work.chunks = vec![related, unrelated.clone()];
+    db.save(
+        &mut work,
+        WorkChange {
+            attempts: &[related_before.clone(), unrelated_before.clone()],
+            ..WorkChange::default()
+        },
+    )
+    .unwrap();
+    let ack: SayResponse = ask(
+        world.host(),
+        WORK_ANSWER_METHOD,
+        selection(&work.id, "below"),
+    )
+    .await
+    .unwrap();
+    let updated = db.work(&work.id).unwrap().unwrap();
+    let said = db.said(0).unwrap();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].number, ack.number);
+    assert!(updated.questions.is_empty());
+    assert_eq!(updated.revision, work.revision + 1);
+    assert_eq!(updated.chunks[0].state, ChunkState::Waiting);
+    assert_eq!(updated.chunks[0].revision, updated.revision);
+    assert!(updated.chunks[0].attempt_id.is_none());
+    assert!(updated.chunks[0].pull.is_none());
+    assert_eq!(updated.chunks[1], unrelated);
+    let attempts = db.attempts(Some(&work.id)).unwrap();
+    assert!(attempts.contains(&Attempt {
+        state: AttemptState::Dropped,
+        ..related_before
+    }));
+    assert!(attempts.contains(&unrelated_before));
+    assert_eq!(world.dots.sends(), 0);
 }

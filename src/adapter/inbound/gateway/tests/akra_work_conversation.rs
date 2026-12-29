@@ -9,20 +9,26 @@ use crate::domain::akra_work::Work;
 
 const PATHS: [&str; 3] = ["/", "/host/cloud", "/host/akra-control"];
 
+fn seed_question(world: &AkraWorkTestWorld) -> u64 {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    let mut work: Work = serde_json::from_value(
+        fixture["methods"]["read"]["results"]["deciding"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    work.version = 0;
+    let revision = work.revision;
+    world.seed_conversation_work(work);
+    revision
+}
+
 #[tokio::test]
 async fn conversation_entry_persists_answers_and_announces_to_each_connected_client() {
     for path in PATHS {
         let mut world = AkraWorkTestWorld::new();
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/akra_work_contract_v1.json"
-        ))
-        .unwrap();
-        let mut work: Work = serde_json::from_value(
-            fixture["methods"]["read"]["results"]["deciding"]["works"][0]["work"].clone(),
-        )
-        .unwrap();
-        work.version = 0;
-        world.seed_conversation_work(work);
+        seed_question(&world);
         let services = GatewayServices {
             akra_work: Some(world.host()),
             ..Default::default()
@@ -157,4 +163,93 @@ async fn closing_the_writer_does_not_cancel_accepted_speech() {
     assert_eq!(read["result"]["said"].as_array().unwrap().len(), 1);
     assert_eq!(read["result"]["said"][0]["text"], "응답을 받지 못한 말");
     observer.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_committed_answer_is_recovered_without_reading_its_rpc_reply() {
+    let mut world = AkraWorkTestWorld::new();
+    let revision = seed_question(&world);
+    let services = GatewayServices {
+        akra_work: Some(world.host()),
+        ..Default::default()
+    };
+    let mut writer = connect_with_services("/", services.clone()).await;
+    let before = kernel_request(
+        &mut writer,
+        "before",
+        WORK_SAY_METHOD,
+        json!({"text":"앞의 말","workspace":null}),
+    )
+    .await["result"]["number"]
+        .as_u64()
+        .unwrap();
+    let mut observer = connect_with_services("/", services).await;
+    kernel_request(
+        &mut observer,
+        "ready",
+        WORK_READ_METHOD,
+        json!({"after":before}),
+    )
+    .await;
+    let choice = json!({"workId":"w-1","questionId":"q-place","optionId":"below"});
+    writer
+        .send(Message::text(
+            json!({
+                "jsonrpc":"2.0", "id":"unread-answer", "method":WORK_ANSWER_METHOD, "params":choice
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    // The second connection observes the commit. The submitting client never reads
+    // either the notification or its JSON-RPC answer for this write.
+    next_json_matching(&mut observer, |v| v["method"] == WORK_CHANGED_NOTIFICATION).await;
+    writer.close(None).await.unwrap();
+    observer.close(None).await.unwrap();
+    drop((writer, observer));
+    world.restart();
+
+    let mut reopened = connect_with_services(
+        "/",
+        GatewayServices {
+            akra_work: Some(world.host()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let read = kernel_request(
+        &mut reopened,
+        "recover",
+        WORK_READ_METHOD,
+        json!({"after":before}),
+    )
+    .await;
+    let result = &read["result"];
+    assert_eq!(result["said"].as_array().unwrap().len(), 1);
+    let line = &result["said"][0];
+    assert_eq!(line["number"], before + 1);
+    assert_eq!(line["who"], "me");
+    assert_eq!(line["workId"], "w-1");
+    assert_eq!(line["text"], "체험 소개 바로 아래");
+    let work = &result["works"][0]["work"];
+    assert_eq!(work["questions"], json!([]));
+    assert_eq!(work["revision"], revision + 1);
+    let decision = work["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == "d-place")
+        .unwrap();
+    assert_eq!(decision["answer"], line["text"]);
+    assert_eq!(decision["revision"], work["revision"]);
+    let duplicate = kernel_request(&mut reopened, "retry", WORK_ANSWER_METHOD, choice).await;
+    assert_eq!(duplicate["error"]["code"], -32602);
+    let stable = kernel_request(
+        &mut reopened,
+        "stable",
+        WORK_READ_METHOD,
+        json!({"after":before}),
+    )
+    .await;
+    assert_eq!(stable["result"], *result);
 }
