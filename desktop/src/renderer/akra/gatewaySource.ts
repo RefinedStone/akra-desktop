@@ -75,7 +75,8 @@ async function observed(row: Pending, snapshot: ReadResult): Promise<number> {
 /** One local, initialized Gateway connection. Subscribe before the first
  * read, serialize reads, and coalesce notifications received in flight. */
 export function connectAkra(client: Client, open: (room: Room) => Promise<void>, storage: Journal = localStorage,
-  draft: AkraSessionDraft = { text: "", revision: 0 }): () => void {
+  sessionDraft?: AkraSessionDraft): () => void {
+  const draft: AkraSessionDraft = sessionDraft ?? { text: "", revision: 0 };
   let snapshot: ReadResult = { said: [], works: [] };
   let disposed = false, reading = false, dirty = false;
   let uninstall: (() => void) | undefined;
