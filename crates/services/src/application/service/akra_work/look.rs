@@ -276,10 +276,13 @@ impl LookService {
         }
         // The receipt and its pending question are one durable ledger write. A power loss before
         // follow_up must not consume the final deadline and silently lose the question.
+        let branch = asked_branch(&attempt);
         let asks_from = match receipt.result {
-            ReceiptResult::Unlinked | ReceiptResult::Quiet => 1,
             // A dot says within seconds that a helper will do it, then works after its turn (#4448).
+            // Other people open PRs meanwhile: without the asked branch they do not mean it is done.
             ReceiptResult::NoPull => 2,
+            ReceiptResult::Unlinked if state.saw_dot_message && branch.is_some() => 2,
+            ReceiptResult::Unlinked | ReceiptResult::Quiet => 1,
             _ => u8::MAX,
         };
         // Only a deadline opens the question. Other wakes leave an open one to its own timer.
@@ -287,7 +290,7 @@ impl LookService {
             && state.deadlines_seen >= asks_from
             && !nudge_recorded(&attempt, NUDGE_KEY)
         {
-            let ask = match (asked_branch(&attempt), attempt.candidates.as_slice()) {
+            let ask = match (branch, attempt.candidates.as_slice()) {
                 (Some(branch), _) => format!(
                     "`{branch}` 브랜치의 PR 하나를 찾지 못했습니다. 다른 이름으로 올렸으면 PR 주소를, 아직이면 진행 상황을 알려 주세요."
                 ),

@@ -717,7 +717,7 @@ fn a_dot_that_works_after_its_turn_is_asked_once_and_only_at_the_second_deadline
 }
 
 #[test]
-fn a_late_pull_of_another_person_is_asked_about_at_the_first_deadline() {
+fn a_silent_dot_is_asked_at_the_first_deadline_when_another_pull_is_there() {
     let f = Fixture::new();
     f.advance(2 * 60_000);
     f.pull(42, GithubRequiredCheckStatus::Passed);
@@ -734,6 +734,7 @@ fn nudge_reply_is_evidence_but_unthreaded_claims_and_other_throw_replies_are_not
     let f = Fixture::new();
     f.pull(42, GithubRequiredCheckStatus::Passed);
     f.dots.reply("#42", None);
+    f.advance(15 * 60_000);
     assert_eq!(f.look().result, ReceiptResult::Unlinked);
     let nudge = f.attempt().throw.unwrap().messages[1]
         .sent

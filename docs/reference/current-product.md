@@ -1234,11 +1234,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   same repository is exactly that name and no other PR has it, or native reply metadata of this throw names the PR. An
   attempt thrown without a branch name needs the reply. The repository, base branch, opening time, and other links must
   match too; an unreadable result stays uncertain. It records a receipt only when the result changed. It asks at most
-  once, with a durable request id, and only at one of these times: from 5 minutes when the dot said nothing or a PR is
-  not linked, and from 15 minutes when the dot spoke but no PR is there. A dot ends its turn within seconds and works
-  after it, so a live signal or `look` only reads. The receipt durably records the pending question before dispatch;
-  the rate-limit wake is one-shot too, and a reserved request is only settled, never resent. The host never merges or
-  starts another task. A passed throw
+  once, with a durable request id, and only at one of these times: from 5 minutes when the dot said nothing, and from
+  15 minutes when the dot spoke but no PR is linked. Unlinked candidates do not make it earlier, except for an attempt
+  thrown without a branch name. A dot ends its turn within seconds and works after it, so a live signal or `look` only
+  reads. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too, and a
+  reserved request is only settled, never resent. The host never merges or starts another task. A passed throw
   frees a slot and stops automatic observations;
   `look` can explicitly recheck it. Up to three unresolved throws are allowed
   (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).

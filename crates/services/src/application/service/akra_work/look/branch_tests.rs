@@ -29,6 +29,37 @@ fn a_pull_on_the_asked_branch_links_without_a_threaded_reply() {
     assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
 }
 
+/// The order of the first real throw (#4448).
+#[test]
+fn a_pull_of_another_person_does_not_use_up_the_question_while_the_dot_works() {
+    for delivers in [true, false] {
+        let f = Fixture::new();
+        f.advance(10_000);
+        f.dots.reply("별도 서브에이전트에 맡기겠습니다", None);
+        f.wake(LookWake::Idle);
+        f.advance(4 * 60_000 + 31_000);
+        f.pull(41, GithubRequiredCheckStatus::Passed);
+        f.advance(5 * 60_000);
+        assert_eq!(f.wake(LookWake::Deadline).result, ReceiptResult::Unlinked);
+        assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
+        assert!(f.attempt().observation.unwrap().pending_nudge.is_none());
+
+        if delivers {
+            f.advance(6 * 60_000 + 55_000);
+            f.own_pull(42);
+            assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Done);
+            assert_eq!(linked(&f), Some((42, LinkedBy::Branch)));
+            assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
+            continue;
+        }
+        for minutes in [15, 45] {
+            f.advance(minutes * 60_000);
+            assert_eq!(f.wake(LookWake::Deadline).result, ReceiptResult::Unlinked);
+            assert_eq!(f.dots.sends.load(Ordering::SeqCst), 2, "{minutes}");
+        }
+    }
+}
+
 #[test]
 fn the_same_name_does_not_replace_any_other_condition() {
     for kind in 0..5 {
