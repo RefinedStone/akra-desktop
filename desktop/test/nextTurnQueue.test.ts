@@ -34,6 +34,18 @@ describe("window next-turn queue", () => {
     queue.dispose();
   });
 
+  it("forgets the reservations of a deleted conversation and leaves the others", () => {
+    const { queue, pending } = harness();
+    queue.enqueue("deleted", "first", "active");
+    queue.enqueue("deleted", "second", "active");
+    queue.enqueue("kept", "stays", "active");
+    queue.forget("deleted");
+    expect(queue.reservationCount()).toBe(1);
+    queue.terminal("deleted", "active", "completed");
+    expect(pending).toHaveLength(0);
+    queue.dispose();
+  });
+
   it("puts a removed reservation back at its place and never sends it by itself", async () => {
     const { queue, pending } = harness();
     for (const text of ["first", "second", "third"]) queue.enqueue("t1", text, "active");

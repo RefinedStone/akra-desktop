@@ -962,6 +962,7 @@ export function App() {
         if (useDesktopStore.getState().folders.some((folder) => folder.threads.some((thread) => thread.id === threadId))) throw new Error(t("sidebar.deleteRestored"));
         await live().deleteThread(threadId);
         forgetDrafts(threadId);
+        changeImages(threadId, () => []);
       },
       pin: async (threadId, pinned) => live().pinThread(threadId, pinned),
       markUnread: (threadId) => {

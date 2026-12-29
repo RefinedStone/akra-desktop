@@ -151,6 +151,13 @@ export class NextTurnQueue {
     if (state.items.length || state.waitingTurnId) this.set(threadId, { ...state, paused: reason });
   }
 
+  /** 영구히 지운 대화의 예약을 없앤다. 다시 열어 지울 수 없다. */
+  forget(threadId: string): void {
+    this.inFlight.get(threadId)?.controller.abort();
+    this.inFlight.delete(threadId);
+    this.set(threadId, EMPTY);
+  }
+
   pauseAll(reason: string): void {
     for (const threadId of this.states.keys()) this.pause(threadId, reason);
   }
