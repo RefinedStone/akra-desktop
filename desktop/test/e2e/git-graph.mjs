@@ -65,6 +65,16 @@ try {
   check("the merge commit draws a line to each parent lane", (await firstRow.locator("svg path").count()) === 2);
   check("only visible rows are drawn", (await page.getByTestId("git-graph-row").count()) < FIRST_PAGE_ROWS);
 
+  // 가장 큰 글자에서도 이름표는 글자를 자르지 않고 줄 안에 있다.
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 24 } }));
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue("--text-m") === "24px");
+  const fit = await firstLabels.first().evaluate((label) => {
+    const row = label.closest('[data-testid="git-graph-row"]').getBoundingClientRect(), box = label.getBoundingClientRect(), text = parseFloat(getComputedStyle(label).fontSize);
+    return { text, room: label.clientHeight, inside: box.top >= row.top && box.bottom <= row.bottom };
+  });
+  check(`a label at the largest text size is whole and inside its row ${JSON.stringify(fit)}`, fit.text === 23 && fit.room >= fit.text * 1.1 && fit.inside);
+  await page.evaluate(() => window.akra.settings.set({ fonts: { ui: 13 } }));
+
   console.log("--- git graph panel text (top rows) ---");
   console.log((await page.getByTestId("git-graph-row").allInnerTexts()).slice(0, 6).map((text) => text.replace(/\n+/g, " | ")).join("\n"));
   console.log("----------------------------");
