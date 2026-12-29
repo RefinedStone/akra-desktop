@@ -66,7 +66,7 @@ export const main = {
   "main.workScreen": "화면 조작 요청 · {threads} (창을 숨기면 응답이 늦어질 수 있음)",
   "main.workCli": "외부 CLI 화면 요청·승인 대기 (트레이로 숨겨도 연결 종료)",
   "main.workTerminals": "내장 터미널 {count}개",
-  "main.workCommands": "에이전트가 켜 둔 명령 {count}개 (창을 닫으면 1분 뒤에 종료)",
+  "main.workCommands": "에이전트가 켜 둔 명령 {count}개 (창을 닫고 1분 뒤에 종료될 수 있음)",
   "main.workQueuedMany": "예약 입력 10,000건 이상 (창을 닫으면 목록 삭제)",
   "main.workQueued": "예약 입력 {count}건 (창을 닫으면 목록 삭제)",
   "main.workUnsaved": "{texts} (저장되지 않아 사라짐)",

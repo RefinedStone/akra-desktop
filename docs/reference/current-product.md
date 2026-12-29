@@ -1525,7 +1525,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   Codex unloads a conversation one minute after its last client unsubscribes, and ends such commands with it. Desktop therefore keeps the subscription of a conversation that the person left
   while a command, a turn, a reservation, a context compaction, or a Codex goal goes on there (it looks again every minute), and ends it after that, so that another app can go on with the conversation (`release` in `desktop/src/renderer/session/desktopSession.ts`).
   A ChatGPT conversation that the person left during a turn keeps its subscription, because it holds the right to approve.
-  Closing the window also ends these commands after a minute, so the question before a close counts them; the tray keeps them. Commands of a running turn are not counted.
+  Closing the window also ends these commands after a minute, so the question before a close counts them, on every screen; the tray keeps them. Commands of a running turn are not counted. When a read fails, the last known list stays.
   Codex starts a queued message or an active goal by itself when a client subscribes to the conversation (`thread/resume`). Desktop opens
   a conversation that nobody has loaded without a subscription, reads both (`thread/queue/list`, `thread/goal/get`), and shows them in a card above the message box
   (`desktop/src/renderer/conversation/LeftoverCard.tsx`). Writing and sending do not subscribe until the person deletes the messages, pauses the goal, or presses "남은 일 시작하기".

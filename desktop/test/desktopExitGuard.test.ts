@@ -37,7 +37,7 @@ it("asks before a close ends the commands that agents started", () => {
   const guard = new DesktopExitGuard(() => ({ reservations: 0, commands: 2, unsaved: [], browser: [], cli: false, terminals: 0, ui: [] }));
   ask.mockReturnValueOnce(0);
   expect(guard.allow([owner(1)], true)).toBe(false);
-  expect(ask.mock.lastCall![1].detail).toContain("에이전트가 켜 둔 명령 2개 (창을 닫으면 1분 뒤에 종료)");
+  expect(ask.mock.lastCall![1].detail).toContain("에이전트가 켜 둔 명령 2개 (창을 닫고 1분 뒤에 종료될 수 있음)");
 });
 
 it("asks for explicit discard of memory-only reservations but never for an empty queue", () => {
