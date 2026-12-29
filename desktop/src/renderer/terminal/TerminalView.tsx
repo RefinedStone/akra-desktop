@@ -11,7 +11,7 @@ import { shellGivesUp } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
-import { useUiStore } from "../session/uiStore";
+import { toast, useUiStore } from "../session/uiStore";
 import { conversationTerminals } from "./conversationTerminals";
 import { shellPath } from "./shellPath";
 import { openLinks } from "./terminalLinks";
@@ -77,7 +77,12 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     terminal.loadAddon(fit);
     terminal.open(container);
     container.akraTerminal = terminal;
-    openLinks(terminal, container);
+    let folder: string | null = null;
+    openLinks(terminal, container, {
+      find: (names) => folder === null ? Promise.resolve([]) : window.akra.findAnswerFiles(folder, names),
+      open: (path, line) => void window.akra.openAnswerFile(folder ?? "", path, line)
+        .catch((error: unknown) => toast(t("app.openFailed", { reason: error instanceof Error ? error.message : String(error), path }))),
+    });
     let newLine = false;
     terminal.attachCustomKeyEventHandler((event) => {
       // Claude Code 의 입력창에서 Shift+Enter 이다. xterm 은 Enter 와 같게 보내서 쓰던 글을 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
@@ -190,6 +195,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         return;
       }
       idRef.current = result.id;
+      folder = result.cwd;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
       // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
       const there = cwd === null || result.cwd === cwd;

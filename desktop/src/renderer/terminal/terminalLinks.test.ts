@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../session/uiStore", () => ({ MOD_KEY: "Ctrl+" }));
-import { urlsAt } from "./terminalLinks";
+import { filesAt, urlsAt } from "./terminalLinks";
 
 /** 줄마다 글이다. `>` 로 시작하면 앞줄에서 넘친 줄이다. 한글은 두 칸이다. `∅` 는 글이 없는 칸이다. */
 const screen = (...rows: string[]) => ({
@@ -63,5 +63,32 @@ describe("a web address in the terminal", () => {
     const huge = { getLine: (at: number) => { read += 1; return screen(...Array.from({ length: 3 }, () => ">aaaa")).getLine(at % 3); } };
     expect(urlsAt(huge, 5_000)).toEqual([]);
     expect(read).toBeLessThan(500);
+  });
+});
+
+describe("a file in the terminal", () => {
+  const files = (text: string) => filesAt(screen(text), 1).map(({ path, line }) => line ? [path, line] : [path]);
+
+  it("is found in the ways that tools write it", () => {
+    expect(files("src/a.test.ts:12:const x = 1")).toEqual([["src/a.test.ts", 12]]);
+    expect(files("src/a.ts(12,5): error TS2304: Cannot find name 'b.c'.")).toEqual([["src/a.ts", 12], ["b.c"]]);
+    expect(files("  --> src\\main.rs:7:9")).toEqual([["src\\main.rs", 7]]);
+    expect(files("at run (C:\\dev\\a.mjs:71:17) file:///C:/dev/b.mjs:3 file:///home/c.mjs:4:1")).toEqual([["C:\\dev\\a.mjs", 71], ["C:/dev/b.mjs", 3], ["/home/c.mjs", 4]]);
+    expect(files("modified:   문서/읽기.md, a.ts를 고침")).toEqual([["문서/읽기.md"], ["a.ts"]]);
+  });
+
+  it("is no address, version, network path or plain word", () => {
+    expect(files("https://a.dev/x.js:80 localhost:3000/a.js v1.2.3 1.2 \\\\host\\share\\a.ts //host/a.ts Makefile 10:20 ... a.")).toEqual([]);
+  });
+
+  it("covers the line number, also over the edge of the screen", () => {
+    expect(filesAt(screen("in a.ts(12,5)"), 1)[0]).toMatchObject({ text: "a.ts(12,5)", range: { start: { x: 4, y: 1 }, end: { x: 13, y: 1 } } });
+    for (const row of [1, 2]) expect(filesAt(screen("x src/lo", ">ng.ts:12 y"), row)).toEqual([{ text: "src/long.ts:12", path: "src/long.ts", line: 12, range: { start: { x: 3, y: 1 }, end: { x: 8, y: 2 } } }]);
+  });
+
+  it("does not take long on a long word", () => {
+    const start = performance.now();
+    expect(files("a".repeat(40_000) + " " + "a.".repeat(20_000))).toHaveLength(1);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });

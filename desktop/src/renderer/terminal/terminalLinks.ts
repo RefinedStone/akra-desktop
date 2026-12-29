@@ -1,4 +1,4 @@
-// 터미널에 찍힌 웹 주소이다. 보통 글의 주소와 프로그램이 링크로 보낸 주소(OSC 8)를 같은 방법으로 연다.
+// 터미널에 찍힌 웹 주소와 파일이다. 보통 글의 주소와 프로그램이 링크로 보낸 주소(OSC 8)를 같은 방법으로 연다.
 import type { IBuffer, ILink, ILinkHandler, Terminal } from "@xterm/xterm";
 
 import { t } from "../../shared/i18n";
@@ -9,6 +9,12 @@ import { MOD_KEY } from "../session/uiStore";
  * 주소를 감싼 글이다(`localhost:3000에서`, `/에서`).
  */
 const URL_TEXT = /https?:\/\/(?:[\w!#$%&'()*+,\-./:;=?@[\]~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
+/** 빈칸, 따옴표와 괄호로 나눈 글이다. */
+const WORD = /[^\s"'`<>|()[\]{},;=]+/g;
+/** 도구가 파일과 줄을 적는 꼴이다: `src/a.ts`, `src/a.ts:12:5`, `file:///C:/a.mjs:71`. 그런 파일이 있는지는 모른다. */
+const FILE_TEXT = /^(?:file:\/\/(?:\/(?=[A-Za-z]:))?)?((?:[A-Za-z]:(?=[\\/]))?[^:*?]*\.[A-Za-z][A-Za-z0-9]{0,9})(?!\w)(?::([1-9]\d*)(?::\d+)?)?/;
+/** 마우스가 지나가기만 한 줄의 파일은 찾지 않는다. 없는 이름은 저장소의 목록을 읽어야 안다. */
+const REST_MS = 80;
 /** 화면 폭에서 넘친 줄을 위아래로 이만큼만 잇는다. 줄바꿈 없는 큰 출력에서 마우스를 움직일 때마다 전부 읽지 않는다. */
 const MAX_ROWS = 100;
 
@@ -25,8 +31,10 @@ function withoutSentence(text: string): string {
   return text.slice(0, end);
 }
 
-/** `row`(1부터)를 지나는 주소와 그 칸이다. 화면 폭에서 넘친 줄은 한 줄로 본다. */
-export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILink, "text" | "range">[] {
+type Buffer = Pick<IBuffer, "getLine">;
+
+/** `row`(1부터)를 지나는 줄이다. 화면 폭에서 넘친 줄은 한 줄로 본다. `range` 는 그 글의 칸이고, 이 줄을 지나지 않거나 잘린 글이면 null 이다. */
+function lineAt(buffer: Buffer, row: number): { text: string; range(at: number, length: number): ILink["range"] | null } {
   let first = row - 1;
   while (first > 0 && row - first <= MAX_ROWS && buffer.getLine(first)?.isWrapped) first -= 1;
   let text = "";
@@ -48,24 +56,55 @@ export function urlsAt(buffer: Pick<IBuffer, "getLine">, row: number): Pick<ILin
   }
   // 한도에서 잘린 줄의 끝에 닿은 주소는 앞이나 뒤가 더 있어서 다른 주소이다.
   const cutBefore = first > 0 && buffer.getLine(first)?.isWrapped, cutAfter = buffer.getLine(next)?.isWrapped;
-  return [...text.matchAll(URL_TEXT)]
-    .filter((match) => !(cutBefore && !/\s/.test(text.slice(0, match.index))) && !(cutAfter && match.index + match[0].length === text.length))
-    .map((match) => ({ at: match.index, url: withoutSentence(text[match.index - 1] === "'" ? match[0].split("'")[0]! : match[0]) }))
-    .filter(({ url }) => URL.canParse(url))
-    .map(({ at, url }) => ({ text: url, first: cells[at]!, end: cells[at + url.length - 1]! }))
-    .map(({ text: url, first: from, end }) => ({ text: url, range: { start: { x: from.x, y: from.y }, end: { x: end.last, y: end.y } } }))
-    .filter(({ range }) => range.start.y <= row && row <= range.end.y);
+  const firstSpace = text.search(/\s/), lastSpace = text.search(/\s\S*$/);
+  return {
+    text,
+    range(at, length) {
+      const from = cells[at]!, end = cells[at + length - 1]!;
+      if (from.y > row || end.y < row || (cutBefore && (firstSpace < 0 || at < firstSpace)) || (cutAfter && at > lastSpace)) return null;
+      return { start: { x: from.x, y: from.y }, end: { x: end.last, y: end.y } };
+    },
+  };
+}
+
+/** `row` 를 지나는 주소와 그 칸이다. */
+export function urlsAt(buffer: Buffer, row: number): Pick<ILink, "text" | "range">[] {
+  const { text, range } = lineAt(buffer, row);
+  return [...text.matchAll(URL_TEXT)].flatMap((match) => {
+    const url = withoutSentence(text[match.index - 1] === "'" ? match[0].split("'")[0]! : match[0]);
+    const at = URL.canParse(url) ? range(match.index, url.length) : null;
+    return at ? [{ text: url, range: at }] : [];
+  });
+}
+
+/** `row` 를 지나는 파일의 이름, 줄 번호와 그 칸이다. `tsc` 는 줄을 `a.ts(12,5)` 로 적는다. */
+export function filesAt(buffer: Buffer, row: number): (Pick<ILink, "text" | "range"> & { path: string; line: number | null })[] {
+  const { text, range } = lineAt(buffer, row);
+  return [...text.matchAll(WORD)].flatMap(({ 0: word, index }) => {
+    const [found, path, line] = FILE_TEXT.exec(word) ?? [];
+    if (!found || !path || /^[\\/]{2}/.test(path)) return [];
+    const [place = "", placeLine] = found === word && !line ? /^\(([1-9]\d*)(?:,\d+)?\)/.exec(text.slice(index + word.length, index + word.length + 24)) ?? [] : [];
+    const at = range(index, found.length + place.length);
+    return at ? [{ text: found + place, range: at, path, line: Number(line ?? placeLine) || null }] : [];
+  });
+}
+
+/** 셸이 연 폴더에서 파일을 찾고 연다. */
+export interface TerminalFiles {
+  find(names: string[]): Promise<(string | null)[]>;
+  open(path: string, line: number | null): void;
 }
 
 /** Ctrl(macOS 는 ⌘)을 누르고 클릭하면 연다. 그냥 클릭은 터미널을 고르거나 글을 고르는 일이다. 답 속의 링크처럼 기본 브라우저가 연다. */
-export function openLinks(terminal: Terminal, container: HTMLElement): void {
+export function openLinks(terminal: Terminal, container: HTMLElement, files: TerminalFiles): void {
+  const wanted = (event: MouseEvent) => event.button === 0 && (MOD_KEY === "⌘" ? event.metaKey : event.ctrlKey);
+  const show = (target: string) => { container.title = `${target}\n${t("terminal.openLink", { key: MOD_KEY })}`; };
+  const leave = () => { container.removeAttribute("title"); };
   const handler: ILinkHandler = {
-    activate: (event, url) => {
-      if (event.button === 0 && (MOD_KEY === "⌘" ? event.metaKey : event.ctrlKey)) window.open(url, "_blank");
-    },
+    activate: (event, url) => { if (wanted(event)) window.open(url, "_blank"); },
     // 프로그램이 보낸 링크는 보이는 글과 주소가 다를 수 있어서 주소를 먼저 보인다.
-    hover: (_event, url) => { container.title = `${url}\n${t("terminal.openLink", { key: MOD_KEY })}`; },
-    leave: () => { container.removeAttribute("title"); },
+    hover: (_event, url) => show(url),
+    leave,
   };
   terminal.options.linkHandler = handler;
   terminal.registerLinkProvider({
@@ -75,5 +114,25 @@ export function openLinks(terminal: Terminal, container: HTMLElement): void {
       hover: (event, url) => handler.hover?.(event, url, link.range),
       leave: (event, url) => handler.leave?.(event, url, link.range),
     }))),
+  });
+  let asked = 0;
+  terminal.registerLinkProvider({
+    provideLinks: (row, found) => {
+      const turn = ++asked;
+      const written = filesAt(terminal.buffer.active, row);
+      if (written.length === 0) return found(undefined);
+      setTimeout(() => {
+        if (turn !== asked) return;
+        files.find(written.map(({ path }) => path)).catch(() => []).then((paths) => {
+          // 마우스가 다른 줄로 갔다. 늦은 답은 그 줄의 링크를 지운다.
+          if (turn !== asked) return;
+          found(written.flatMap(({ text, range, line }, index) => {
+            const path = paths[index];
+            // 같은 이름의 다른 파일일 수 있어서 찾은 파일의 경로를 먼저 보인다.
+            return path ? [{ text, range, activate: (event: MouseEvent) => { if (wanted(event)) files.open(path, line); }, hover: () => show(line ? `${path}:${line}` : path), leave }] : [];
+          }));
+        });
+      }, REST_MS);
+    },
   });
 }
