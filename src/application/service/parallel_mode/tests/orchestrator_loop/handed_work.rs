@@ -8,6 +8,8 @@ use crate::domain::handed_work::{
 };
 use crate::domain::kernel_spec::ReasonCode;
 
+mod slot;
+
 const ATTEMPT: &str = "attempt-1";
 const EPOCH: u64 = 4450;
 
