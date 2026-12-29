@@ -433,6 +433,17 @@ pub trait GithubAutomationPort: Send + Sync {
         anyhow::bail!("isolated frozen-target fetch is unavailable")
     }
 
+    /// Fetch exactly this commit without updating any source branch or tracking ref.
+    fn fetch_commit_for_delivery_target(
+        &self,
+        _repo_root: &str,
+        _push_remote: &str,
+        _credential_redacted_push_url: &str,
+        _commit_sha: &str,
+    ) -> Result<String> {
+        anyhow::bail!("isolated exact commit fetch is unavailable")
+    }
+
     fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         _repo_root: &str,

@@ -760,6 +760,16 @@ impl GithubAutomationPort for GithubAutomationAdapter {
         )
     }
 
+    fn fetch_commit_for_delivery_target(
+        &self,
+        repo_root: &str,
+        _push_remote: &str,
+        credential_redacted_push_url: &str,
+        commit_sha: &str,
+    ) -> Result<String> {
+        fetch_commit_oid_isolated(repo_root, credential_redacted_push_url, commit_sha)
+    }
+
     fn delete_branch_if_unchanged_for_delivery_target(
         &self,
         repo_root: &str,
@@ -1955,6 +1965,51 @@ fn fetch_branch_to_tracking_ref_isolated(
     Ok(commit_sha)
 }
 
+fn fetch_commit_oid_isolated(
+    repo_root: &str,
+    credential_redacted_push_url: &str,
+    commit_sha: &str,
+) -> Result<String> {
+    if !matches!(commit_sha.len(), 40 | 64)
+        || !commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        bail!("start commit must be a full 40- or 64-character hexadecimal SHA");
+    }
+    let network_context =
+        IsolatedGithubNetworkContext::for_git(repo_root, credential_redacted_push_url)?;
+    // Otherwise Git may accept a local-only object without asking whether the frozen
+    // remote can supply it. An explicit start must be verified remotely even if cached.
+    let output = run_git_command_in_network_context(
+        &network_context,
+        &[
+            "fetch",
+            "--refetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            FROZEN_GITHUB_REMOTE_NAME,
+            commit_sha,
+        ],
+    )?;
+    if !output.status.success() {
+        bail!(
+            "exact start commit fetch failed: {}",
+            command_error_detail(&output)
+        );
+    }
+    let commit_ref = format!("{commit_sha}^{{commit}}");
+    let output = run_git_command_in_network_context(
+        &network_context,
+        &["rev-parse", "--verify", &commit_ref],
+    )?;
+    let fetched = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || !fetched.eq_ignore_ascii_case(commit_sha) {
+        bail!("exact start commit fetch did not produce the requested commit");
+    }
+    Ok(fetched)
+}
+
 fn fetch_branch_oid_isolated(
     repo_root: &str,
     credential_redacted_push_url: &str,
@@ -2226,6 +2281,7 @@ fn parse_pull_request_number_from_url(output: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     mod frozen_integration;
+    mod start_commit;
     #[cfg(windows)]
     mod windows_temp;
 

@@ -7,6 +7,7 @@ use crate::application::service::parallel_mode::pool::resolve_workspace_head_sha
 use crate::application::service::parallel_mode::support::current_timestamp;
 use chrono::DateTime;
 
+mod start_commit;
 mod task_evidence;
 mod task_verification;
 mod worker_evidence;

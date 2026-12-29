@@ -185,6 +185,8 @@ pub struct ParallelModeSlotLeaseRequest {
     pub task_title: String,
     pub agent_id: String,
     pub task_slug: String,
+    /// An immutable commit to continue on a new owned branch; never a source branch name.
+    pub start_commit_sha: Option<String>,
 }
 
 impl ParallelModeSlotLeaseRequest {
@@ -199,7 +201,13 @@ impl ParallelModeSlotLeaseRequest {
             task_title: task_title.into(),
             agent_id: agent_id.into(),
             task_slug: task_slug.into(),
+            start_commit_sha: None,
         }
+    }
+
+    pub fn with_start_commit_sha(mut self, commit_sha: impl Into<String>) -> Self {
+        self.start_commit_sha = Some(commit_sha.into());
+        self
     }
 
     pub fn from_task_identity(task_id: impl AsRef<str>, task_title: impl AsRef<str>) -> Self {
@@ -311,6 +319,9 @@ pub struct ParallelModeSlotLeaseSnapshot {
     pub running_started_at: Option<String>,
     #[serde(default)]
     pub delivery_target: Option<ParallelModeDeliveryTargetSnapshot>,
+    /// Separate from the integration PR base. Preserved with the lease across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_commit_sha: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -353,9 +364,15 @@ impl ParallelModeSlotLeaseSnapshot {
             leased_at: leased_at.into(),
             running_started_at,
             delivery_target: None,
+            start_commit_sha: None,
             lease_generation: None,
             owner_process: None,
         }
+    }
+
+    pub fn with_start_commit_sha(mut self, commit_sha: Option<String>) -> Self {
+        self.start_commit_sha = commit_sha;
+        self
     }
 
     pub fn with_owner_process(mut self, owner: Option<ParallelModeSlotLeaseOwnerProcess>) -> Self {
@@ -399,6 +416,7 @@ impl ParallelModeSlotLeaseSnapshot {
             && self.worktree_path == other.worktree_path
             && self.leased_at == other.leased_at
             && self.delivery_target == other.delivery_target
+            && self.start_commit_sha == other.start_commit_sha
             && self.lease_generation == other.lease_generation
     }
 

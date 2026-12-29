@@ -3,6 +3,7 @@ use std::path::Path;
 use rand::RngCore;
 
 use super::pool::reconcile_pool_board_and_context_with_target_locked;
+use super::pool::start_commit::{fetch_start_commit, validate_start_commit_sha};
 use crate::application::port::outbound::github_automation_port::GithubRepositoryVisibility;
 use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::domain::parallel_mode::{
@@ -85,6 +86,7 @@ impl ParallelModeService {
     where
         F: FnOnce(),
     {
+        validate_start_commit_sha(request.start_commit_sha.as_deref())?;
         let mutation_lock = acquire_pool_mutation_lock(
             self.planning_authority.as_ref(),
             self.parallel_runtime.as_ref(),
@@ -94,6 +96,14 @@ impl ParallelModeService {
         // or clean any slot. A stale tracking ref must never authorize local
         // destructive work merely because a later exact fetch detects drift.
         let fresh_target = self.fetch_fresh_pool_integration_target(workspace_dir)?;
+        // Resolve the immutable start before reconcile mutates any slot. The delivery
+        // target remains the integration branch, independently of this starting point.
+        let start_commit_sha = fetch_start_commit(
+            self.github_automation.as_ref(),
+            self.parallel_runtime.as_ref(),
+            &fresh_target,
+            request.start_commit_sha.as_deref(),
+        )?;
         let (context, _) = reconcile_pool_board_and_context_with_target_locked(
             self.planning_authority.as_ref(),
             self.parallel_runtime.as_ref(),
@@ -239,6 +249,9 @@ impl ParallelModeService {
             return Err("no remote-verified idle slot is available for lease".to_string());
         };
         let slot_path_string = slot_path.display().to_string();
+        let branch_start = start_commit_sha
+            .as_deref()
+            .unwrap_or(&context.baseline_head);
         // branch 이름에는 slot/task 정보가 들어가므로 나중에 GitHub PR, supervisor board,
         // cleanup 로그가 같은 작업을 같은 이름으로 추적할 수 있다.
         let branch_prefix = format!("{AKRA_AGENT_BRANCH_PREFIX}/{}/", idle_slot.slot_id);
@@ -289,7 +302,7 @@ impl ParallelModeService {
                 "checkout",
                 "-b",
                 branch_name.as_str(),
-                context.baseline_head.as_str(),
+                branch_start,
             ],
         ) {
             return Err(format!(
@@ -301,7 +314,7 @@ impl ParallelModeService {
             != Some(branch_name.as_str())
             || resolve_workspace_head_sha_with_runtime(self.parallel_runtime.as_ref(), &slot_path)
                 .as_deref()
-                != Some(context.baseline_head.as_str())
+                != Some(branch_start)
         {
             let _ = discard_unstarted_slot_branch(
                 self.parallel_runtime.as_ref(),
@@ -312,7 +325,7 @@ impl ParallelModeService {
                 &mutation_lock,
             );
             return Err(format!(
-                "slot `{}` moved away from the fetched integration target during lease creation",
+                "slot `{}` moved away from the exact branch start during lease creation",
                 idle_slot.slot_id
             ));
         }
@@ -333,6 +346,7 @@ impl ParallelModeService {
             None,
         )
         .with_delivery_target(delivery_target)
+        .with_start_commit_sha(start_commit_sha)
         .with_lease_generation(lease_generation)
         .with_owner_process(current_lease_owner_process(self.parallel_runtime.as_ref()));
         if let Err(error) = write_slot_lease(
