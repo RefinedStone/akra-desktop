@@ -77,6 +77,11 @@ describe("a file in the terminal", () => {
     expect(files("modified:   문서/읽기.md, a.ts를 고침")).toEqual([["문서/읽기.md"], ["a.ts"]]);
   });
 
+  it("keeps the brackets of a path and drops the ones around it", () => {
+    expect(files("src/app/[slug]/page.tsx:12:5 (src/app/(auth)/page.tsx:3) (auth)/page.tsx(7,1)")).toEqual([["src/app/[slug]/page.tsx", 12], ["src/app/(auth)/page.tsx", 3], ["(auth)/page.tsx", 7]]);
+    expect(files("Update(src/app/[[...all]]/a.ts) [이름](src/b.ts) [c.ts:4]")).toEqual([["src/app/[[...all]]/a.ts"], ["src/b.ts"], ["c.ts", 4]]);
+  });
+
   it("is no address, version, network path or plain word", () => {
     expect(files("https://a.dev/x.js:80 localhost:3000/a.js v1.2.3 1.2 \\\\host\\share\\a.ts //host/a.ts Makefile 10:20 ... a.")).toEqual([]);
   });
@@ -88,7 +93,7 @@ describe("a file in the terminal", () => {
 
   it("does not take long on a long word", () => {
     const start = performance.now();
-    expect(files("a".repeat(40_000) + " " + "a.".repeat(20_000))).toHaveLength(1);
+    expect(files(["a".repeat(40_000), "a.".repeat(20_000), ...Array.from({ length: 20 }, () => "(".repeat(1_000))].join(" "))).toEqual([]);
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });

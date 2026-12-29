@@ -9,8 +9,9 @@ import { MOD_KEY } from "../session/uiStore";
  * 주소를 감싼 글이다(`localhost:3000에서`, `/에서`).
  */
 const URL_TEXT = /https?:\/\/(?:[\w!#$%&'()*+,\-./:;=?@[\]~]|(?<=[/=\-_+&?#]|[^\0-\x7f])(?!(?<=[!-~])(?:에서|에|으로|로|을|를|은|는|이|가|와|과|의|도)(?![\p{L}\p{N}]))[^\0-\x7f\P{L}])+/gu; // 번역 안 함: 한국어 조사이다.
-/** 빈칸, 따옴표와 괄호로 나눈 글이다. */
-const WORD = /[^\s"'`<>|()[\]{},;=]+/g;
+/** 빈칸과 따옴표로 나눈 글이다. 이보다 긴 낱말은 경로가 아니다. */
+const WORD = /[^\s"'`<>|{},;=]+/g;
+const MAX_PATH = 1_024;
 /** 도구가 파일과 줄을 적는 꼴이다: `src/a.ts`, `src/a.ts:12:5`, `file:///C:/a.mjs:71`. 그런 파일이 있는지는 모른다. */
 const FILE_TEXT = /^(?:file:\/\/(?:\/(?=[A-Za-z]:))?)?((?:[A-Za-z]:(?=[\\/]))?[^:*?]*\.[A-Za-z][A-Za-z0-9]{0,9})(?!\w)(?::([1-9]\d*)(?::\d+)?)?/;
 /** 마우스가 지나가기만 한 줄의 파일은 찾지 않는다. 없는 이름은 저장소의 목록을 읽어야 안다. */
@@ -77,15 +78,39 @@ export function urlsAt(buffer: Buffer, row: number): Pick<ILink, "text" | "range
   });
 }
 
+/** `[slug]/page.tsx` 의 괄호는 경로이고, `(a.ts` 의 괄호는 경로를 감싼 글이다. */
+function paired(path: string): boolean {
+  let round = 0, square = 0;
+  for (const char of path) {
+    if (char === "(") round += 1;
+    else if (char === "[") square += 1;
+    else if ((char === ")" && --round < 0) || (char === "]" && --square < 0)) return false;
+  }
+  return round === 0 && square === 0;
+}
+
+/** 낱말 속의 파일이다. 앞에 붙은 글과 여는 괄호는 뺀다: `(C:\a.mjs:71)`, `Update(src/a.ts)`. */
+function fileIn(word: string): { at: number; found: string; path: string; line: string | undefined } | null {
+  for (let at = 0; at < word.length;) {
+    const [found, path, line] = FILE_TEXT.exec(word.slice(at)) ?? [];
+    if (found && path && paired(path)) return { at, found, path, line };
+    const next = word.slice(at).search(/[([]/);
+    if (next < 0) return null;
+    at += next + 1;
+  }
+  return null;
+}
+
 /** `row` 를 지나는 파일의 이름, 줄 번호와 그 칸이다. `tsc` 는 줄을 `a.ts(12,5)` 로 적는다. */
 export function filesAt(buffer: Buffer, row: number): (Pick<ILink, "text" | "range"> & { path: string; line: number | null })[] {
   const { text, range } = lineAt(buffer, row);
   return [...text.matchAll(WORD)].flatMap(({ 0: word, index }) => {
-    const [found, path, line] = FILE_TEXT.exec(word) ?? [];
-    if (!found || !path || /^[\\/]{2}/.test(path)) return [];
-    const [place = "", placeLine] = found === word && !line ? /^\(([1-9]\d*)(?:,\d+)?\)/.exec(text.slice(index + word.length, index + word.length + 24)) ?? [] : [];
-    const at = range(index, found.length + place.length);
-    return at ? [{ text: found + place, range: at, path, line: Number(line ?? placeLine) || null }] : [];
+    const file = word.length > MAX_PATH ? null : fileIn(word);
+    if (!file || /^[\\/]{2}/.test(file.path)) return [];
+    const start = index + file.at, end = start + file.found.length;
+    const [place = "", placeLine] = file.line ? [] : /^\(([1-9]\d*)(?:,\d+)?\)/.exec(text.slice(end, end + 24)) ?? [];
+    const at = range(start, file.found.length + place.length);
+    return at ? [{ text: file.found + place, range: at, path: file.path, line: Number(file.line ?? placeLine) || null }] : [];
   });
 }
 
