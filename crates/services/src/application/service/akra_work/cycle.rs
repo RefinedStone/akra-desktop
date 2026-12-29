@@ -1,0 +1,929 @@
+//! Akra 의 순환이다 (plan 65 §4.2, D2 §6, C4, #4449): 장부를 읽고 다음 하나만 한다. 순서를 모델에게 묻지 않는다.
+//! `ReviewPolicy::enabled` 일 때만 돈다. 한 일은 장부의 시도와 영수증으로만 안다: 중간에 꺼져도 다음 호출이 그 자리에서
+//! 잇는다. 네트워크와 모델을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
+mod whole;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+
+use super::dot_throw::{DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded};
+use super::hand_over::{HandOver, HandOverError, HandOverService};
+use super::look::next_deadline;
+use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, AkraWorkStorePort, WorkChange,
+};
+use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
+use crate::application::port::outbound::github_pull_request_port::{
+    GithubPullRequestMergeOutcome as Merge, GithubPullRequestObservation, GithubRequiredCheckStatus,
+};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, MessageKind, PullRef, Receipt, ReceiptResult, ReceiptTarget, Role,
+};
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::next::{Next, Progress, after_merge, next};
+use crate::domain::akra_work::pull_facts::PullContextRejection;
+use crate::domain::akra_work::pull_merge::{
+    PullMergeDecision, PullMergeRejection, RequiredCheckStatus, SensitiveChange,
+};
+use crate::domain::akra_work::{Chunk, ChunkState, Question, Work, WorkStage};
+use crate::domain::github_review::GithubPullRequestTarget;
+
+/// 같은 PR 을 고치게 하는 횟수이다 (D2 §6).
+const MAX_FIXES: u32 = 2;
+/// 마지막으로 말한 뒤에 dot 을 기다리는 시간이다. 마지막 보기 마감 (D2 §5) 과 같다.
+const DOT_PATIENCE_MS: i64 = 45 * 60_000;
+/// 사건이 오지 않는 것 (Codex 의 실행, 바뀐 base 의 CI) 을 다시 보는 간격이다.
+const RECHECK_MS: i64 = 5 * 60_000;
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const REVIEW_TIMEOUT_MS: i64 = 10 * 60_000;
+const READ_TRIES: usize = 8;
+/// 조각이 아니라 일 전체에 대한 물음이다.
+const WHOLE: &str = "whole";
+
+pub struct CycleService<'a> {
+    pub review: ReviewService<'a>,
+    /// `review` 와 같은 장부로 만든 것이다. 던지는 것도 이것의 `dots` 로 한다.
+    pub codex: HandOverService<'a>,
+    pub now: &'a (dyn Fn() -> i64 + Send + Sync),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// 할 것이 없거나 다른 사건을 기다린다.
+    Idle,
+    /// 하나를 했다. 바로 다시 부른다.
+    Moved,
+    /// 이 시각 뒤에 다시 부른다. 그 전에 사건이 오면 먼저 불러도 된다.
+    Again { at: i64 },
+    /// 사람에게 물을 것을 장부에 적었다.
+    AskPerson,
+}
+
+/// 한 조각에서 정한 것이다. 물음은 `step` 이 장부에 적는다.
+enum Act {
+    Wait,
+    Moved,
+    Again(i64),
+    Ask(String),
+}
+
+/// 장부의 한 판이다.
+struct Now {
+    work: Work,
+    attempts: Vec<Attempt>,
+    receipts: Vec<Receipt>,
+}
+
+/// 만든 시도와 그 PR 이다.
+struct Built<'a> {
+    now: &'a Now,
+    chunk: &'a Chunk,
+    builder: &'a Attempt,
+    pull: &'a PullRef,
+}
+
+impl CycleService<'_> {
+    /// 장부를 읽고 다음 하나만 한다. 몇 번 불러도, 중간에 꺼져도 같은 일을 두 번 하지 않는다. `Err` 이면 장부나 밖을 읽지
+    /// 못한 것이고, 적은 것은 그대로이다.
+    pub fn step(&self, work_id: &str, cancel: &AtomicBool) -> Result<Step> {
+        let now = self.read(work_id)?;
+        if !self.review.policy.enabled || cancelled(cancel) || thrown_by_person(&now.work) {
+            return Ok(Step::Idle);
+        }
+        match now.work.stage {
+            // 기획과 쪼개기의 순환이 한다 (#4451).
+            WorkStage::Deciding => Ok(Step::Idle),
+            WorkStage::Done | WorkStage::Stopped => self.close_rest(now),
+            WorkStage::Checking => {
+                let act = self.check_whole(&now, cancel)?;
+                self.answer(work_id, WHOLE, act, cancel)
+            }
+            WorkStage::Doing => self.build(&now, cancel),
+        }
+    }
+
+    /// 조각마다 다음을 보고 처음 한 것에서 멈춘다. 묻거나 기다리는 조각은 다른 조각을 막지 않는다.
+    fn build(&self, now: &Now, cancel: &AtomicBool) -> Result<Step> {
+        let work = &now.work;
+        if let Some(why) = self.halted(work) {
+            return self.answer(&work.id, WHOLE, Act::Ask(why.into()), cancel);
+        }
+        let sha = now.merged_sha().unwrap_or_default();
+        let ready = match after_merge(work, sha, (self.now)()) {
+            Next::Review(_) => {
+                let mut work = work.clone();
+                work.stage = WorkStage::Checking;
+                self.write(&mut work, WorkChange::default())?;
+                return Ok(Step::Moved);
+            }
+            Next::Build(ids) => ids,
+            _ if work.chunks.iter().any(|chunk| is_running(chunk.state)) => Vec::new(),
+            _ => {
+                let why = "남은 일 조각을 시작할 수 없습니다. 어떻게 할지 말씀해 주세요.";
+                return self.answer(&work.id, WHOLE, Act::Ask(why.into()), cancel);
+            }
+        };
+        let mut soonest: Option<i64> = None;
+        for chunk in &work.chunks {
+            let act = if is_running(chunk.state) {
+                self.follow(now, chunk, cancel)?
+            } else if ready.contains(&chunk.id) {
+                self.throw(work, chunk)?
+            } else {
+                continue;
+            };
+            // 어느 조각의 물음인지 보인다.
+            let act = match act {
+                Act::Ask(why) => Act::Ask(format!("\"{}\": {why}", chunk.title)),
+                act => act,
+            };
+            match self.answer(&work.id, &chunk.id, act, cancel)? {
+                Step::Idle => {}
+                Step::Again { at } => soonest = Some(soonest.map_or(at, |known| known.min(at))),
+                step => return Ok(step),
+            }
+        }
+        // 앞에서 멈춘 까닭 (예산, 설정) 이 없어졌으면 그 물음을 지운다.
+        let rest = soonest.map_or(Act::Wait, Act::Again);
+        self.answer(&work.id, WHOLE, rest, cancel)
+    }
+
+    fn throw(&self, work: &Work, chunk: &Chunk) -> Result<Act> {
+        // 결정이 바뀌면 같은 조각이 새 버전으로 다시 온다.
+        let attempt_id = format!("{}/{}/dot", chunk.id, chunk.revision);
+        match self.codex.dots.throw(&work.id, &chunk.id, &attempt_id) {
+            Ok(thrown) if !thrown.state.is_closed() => Ok(Act::Moved),
+            Err(DotThrowError::TooSoon { ready_at }) => Ok(Act::Again(ready_at)),
+            Err(DotThrowError::TooManyOpen) => Ok(Act::Again((self.now)() + MIN_GAP_MS)),
+            // 그 사이에 바뀌었다. 다시 읽고 정한다.
+            Err(
+                DotThrowError::WorkEnded
+                | DotThrowError::ChunkTaken
+                | DotThrowError::AttemptTaken
+                | DotThrowError::Store(AkraWorkStoreError::Stale),
+            ) => Ok(Act::Moved),
+            Err(DotThrowError::Store(error)) => Err(error.into()),
+            // 보내지 않은 것이 분명하다.
+            Ok(_) => self.hand_over(&work.id, &chunk.id),
+            Err(error) => {
+                tracing::info!(%error, chunk = %chunk.id, "the dot does not take the work");
+                self.hand_over(&work.id, &chunk.id)
+            }
+        }
+    }
+
+    fn hand_over(&self, work_id: &str, chunk_id: &str) -> Result<Act> {
+        self.handed(self.codex.start(work_id, chunk_id, (self.now)()))
+    }
+
+    fn handed(&self, outcome: Result<HandOver, HandOverError>) -> Result<Act> {
+        match outcome {
+            Ok(HandOver::Going(_)) => Ok(Act::Moved),
+            Ok(HandOver::Unknown { detail }) => {
+                tracing::warn!(%detail, "the kernel may not have the work yet");
+                Ok(Act::Again((self.now)() + MIN_GAP_MS))
+            }
+            Ok(HandOver::Failed(receipt)) => Ok(Act::Ask(receipt.line)),
+            // 예산과 설정은 다음 호출이 처음에 보고 묻는다.
+            Err(
+                HandOverError::WorkEnded
+                | HandOverError::BudgetSpent
+                | HandOverError::CodexOff
+                | HandOverError::Store(AkraWorkStoreError::Stale),
+            ) => Ok(Act::Moved),
+            Err(HandOverError::Store(error)) => Err(error.into()),
+            Err(HandOverError::Kernel(error)) => Err(error),
+            Err(error) => {
+                tracing::warn!(%error, "the work is not handed over to Codex");
+                let why = "이 조각을 Codex 에게 맡기지 못했습니다. 어떻게 할지 말씀해 주세요.";
+                Ok(Act::Ask(why.into()))
+            }
+        }
+    }
+
+    /// 도는 조각 하나의 다음이다 (D2 §6 의 표).
+    fn follow(&self, now: &Now, chunk: &Chunk, cancel: &AtomicBool) -> Result<Act> {
+        let builder = chunk.attempt_id.as_deref().and_then(|id| now.attempt(id));
+        let builder = builder.context("akra_attempt_missing")?;
+        if builder.engine == Engine::Codex && builder.linked.is_none() {
+            return match self.codex.look(&now.work.id, &chunk.id) {
+                Ok(HandOver::Going(seen)) if seen.linked.is_none() => {
+                    Ok(Act::Again((self.now)() + RECHECK_MS))
+                }
+                looked => self.handed(looked),
+            };
+        }
+        if let Some(throw) = &builder.throw {
+            // 재촉을 보내지 못한 것은 dot 이 일하지 않는다는 뜻이 아니다.
+            if throw
+                .messages
+                .last()
+                .is_some_and(|last| last.not_sent && last.kind != MessageKind::Nudge)
+            {
+                return self.hand_over(&now.work.id, &chunk.id);
+            }
+            // 말한 뒤에 아직 보지 않았다. 있는 영수증은 말하기 전의 것이다.
+            if matches!(builder.state, AttemptState::Again | AttemptState::Quiet) {
+                return self.wait_for_dot(now, chunk, builder);
+            }
+        }
+        let Some(receipt) = now.receipt(&builder.id) else {
+            return Ok(self.wait_for_look(builder));
+        };
+        let target = receipt.target.as_ref().and(chunk.pull.clone());
+        let target = target.map(|pull| ReceiptTarget::Pull { pull });
+        let progress = Progress {
+            now: (self.now)(),
+            target: target.as_ref(),
+            // 방 하나에 여러 일의 말이 섞여 같은 영수증이 몇 분에 여럿 쌓인다. 영수증의 수로 "바뀌지 않았다" 를 세지
+            // 않는다 (#4448 의 실제 dot).
+            consecutive_unchanged: 0,
+            ..Progress::default()
+        };
+        let action = next(&now.work, builder, Some(receipt), &progress);
+        let linked = builder.linked.as_ref().map(|linked| &linked.pull);
+        let built = |pull| Built {
+            now,
+            chunk,
+            builder,
+            pull,
+        };
+        match (action, linked) {
+            (Next::Review(_), Some(pull)) => self.review(&built(pull), cancel),
+            // Codex 의 시도에는 던지기의 다음이 없어 표가 다시 시키기로 답한다.
+            (Next::FollowThrow(_) | Next::RetryFresh(_), Some(pull))
+                if receipt.result == ReceiptResult::Fix =>
+            {
+                self.fix_checks(&built(pull))
+            }
+            // dot 은 바로 답하고 뒤에서 일한다. 마지막 마감까지 본 뒤에만 넘긴다. 물음은 C2 가 한다: 마감이 다 지났는데
+            // 물은 것도 물을 것도 없으면 물음을 보내지 못한 것이다.
+            (
+                Next::FollowThrow(
+                    ReceiptResult::Quiet | ReceiptResult::NoPull | ReceiptResult::Unlinked,
+                ),
+                _,
+            ) => {
+                if will_look(builder, progress.now) || will_ask(builder) {
+                    Ok(Act::Wait)
+                } else {
+                    self.hand_over(&now.work.id, &chunk.id)
+                }
+            }
+            // dot 이 스스로 합쳤으면 C2 는 "모름" 이라고 적는다.
+            (Next::Wait, Some(pull)) => {
+                let built = built(pull);
+                let read = self.read_pull(&built)?;
+                if let Some(merged) = self.merged_outside(&built, &read)? {
+                    return Ok(merged);
+                }
+                if receipt.result == ReceiptResult::Pending && !will_look(builder, progress.now) {
+                    return self.follow_checks(&built, &read, cancel);
+                }
+                Ok(self.wait_for_look(builder))
+            }
+            (Next::Wait | Next::Ignore, _) => Ok(self.wait_for_look(builder)),
+            _ => Ok(Act::Ask(receipt.line.clone())),
+        }
+    }
+
+    /// 결과를 아직 모른다. C2 가 볼 마감이 남았으면 그것을, 없으면 정한 시간만큼 다시 보고, 그래도 모르면 묻는다: 말없이
+    /// 멈추지 않는다. Codex 의 시도는 예산의 마감까지 다시 본다.
+    fn wait_for_look(&self, builder: &Attempt) -> Act {
+        let clock = (self.now)();
+        if will_look(builder, clock) {
+            Act::Wait
+        } else if builder.throw.is_none() || clock < silent_until(builder) {
+            Act::Again(clock + RECHECK_MS)
+        } else {
+            Act::Ask("맡긴 일의 결과를 확인하지 못했습니다. 직접 보고 알려 주세요.".into())
+        }
+    }
+
+    /// CI 를 기다리던 PR 이다. C2 가 더 보지 않으면 여기서 끝을 본다. 합쳐도 되는지는 `ReviewService` 가 다시 정한다.
+    fn follow_checks(
+        &self,
+        built: &Built<'_>,
+        read: &GithubPullRequestObservation,
+        cancel: &AtomicBool,
+    ) -> Result<Act> {
+        use GithubRequiredCheckStatus::{Failed, Passed, Skipped};
+        let same = read.pull_request.head_sha.as_str() == built.pull.head_sha;
+        let ended = same
+            && read.required_checks.as_ref().is_ok_and(|required| {
+                let mut checks = required.checks.iter();
+                checks.all(|check| matches!(check.status, Passed | Skipped | Failed))
+            });
+        if !ended {
+            return Ok(self.wait_for_look(built.builder));
+        }
+        if failed_checks(read).is_empty() {
+            self.review(built, cancel)
+        } else {
+            self.fix_checks(built)
+        }
+    }
+
+    /// 말한 뒤에 본 것이 없다. C2 가 볼 마감이 남았으면 그것을, 없으면 마지막 말 뒤로 더 기다린 뒤에 넘긴다.
+    fn wait_for_dot(&self, now: &Now, chunk: &Chunk, builder: &Attempt) -> Result<Act> {
+        let clock = (self.now)();
+        if will_look(builder, clock) {
+            return Ok(Act::Wait);
+        }
+        let until = silent_until(builder);
+        if clock < until {
+            return Ok(Act::Again(until));
+        }
+        if let Some(linked) = &builder.linked {
+            let built = Built {
+                now,
+                chunk,
+                builder,
+                pull: &linked.pull,
+            };
+            // 말없이 올린 커밋이 있으면 버리지 않는다.
+            if let Some(changed) = self.changed_outside(&built, &self.read_pull(&built)?)? {
+                return Ok(changed);
+            }
+        }
+        self.hand_over(&now.work.id, &chunk.id)
+    }
+
+    /// 만들지 않은 봇이 검토하고, 통과하면 합친다. 합치기 직전의 SHA 는 `ReviewService` 가 다시 읽는다.
+    fn review(&self, built: &Built<'_>, cancel: &AtomicBool) -> Result<Act> {
+        let (work, chunk) = (&built.now.work, built.chunk);
+        // 고쳐 달라고 한 커밋이면 아직 고치는 중이다.
+        if chunk.state != ChunkState::Checking && !fix_recorded(built.builder, &built.pull.head_sha)
+        {
+            self.mark(&work.id, &chunk.id, ChunkState::Checking, None)?;
+            return Ok(Act::Moved);
+        }
+        let number = built.pull.number;
+        let request = ReviewRequest {
+            work_id: &work.id,
+            builder_id: &built.builder.id,
+            target: &GithubPullRequestTarget::new(&work.project, number),
+            pull_fixes: built.fixes(),
+        };
+        match self.review.run(request, cancel, REVIEW_TIMEOUT, self.now)? {
+            ReviewOutcome::Merge(
+                Merge::Merged { merge_sha } | Merge::AlreadyMerged { merge_sha, .. },
+            ) => self.merged(built, merge_sha.as_str()),
+            ReviewOutcome::Merge(Merge::Unknown) | ReviewOutcome::Next(Next::Wait) => {
+                self.wait_for_review(built)
+            }
+            ReviewOutcome::Merge(Merge::HeadChanged { .. })
+            | ReviewOutcome::Blocked(PullMergeDecision::Rejected(
+                PullMergeRejection::LinkedHeadChanged,
+            )) => self.look_again(built),
+            ReviewOutcome::Merge(refused) => {
+                tracing::info!(?refused, number, "the pull request is not merged");
+                Ok(Act::Ask(blocked_line(
+                    number,
+                    "저장소가 합치기를 막았습니다",
+                )))
+            }
+            ReviewOutcome::Blocked(decision) => self.blocked(built, &decision),
+            ReviewOutcome::Next(Next::RetryFresh(_)) => Ok(Act::Moved),
+            // 검토하는 사이에 장부가 바뀌었다.
+            ReviewOutcome::Next(Next::Ignore) => Ok(Act::Again((self.now)() + MIN_GAP_MS)),
+            ReviewOutcome::Next(action) => self.judged(built, &action, cancel),
+        }
+    }
+
+    fn blocked(&self, built: &Built<'_>, decision: &PullMergeDecision) -> Result<Act> {
+        use PullMergeRejection as Reject;
+        let number = built.pull.number;
+        let why = match decision {
+            PullMergeDecision::NeedsPerson(change) => sensitive(*change),
+            PullMergeDecision::Rejected(Reject::Context(PullContextRejection::PullNotOpen)) => {
+                let merged = self.merged_outside(built, &self.read_pull(built)?)?;
+                let closed = || Act::Ask(blocked_line(number, "합치지 않고 닫혔습니다"));
+                return Ok(merged.unwrap_or_else(closed));
+            }
+            // base 가 바뀌어 다시 돈 CI 가 실패했다.
+            PullMergeDecision::Rejected(Reject::RequiredCheck {
+                name,
+                status: RequiredCheckStatus::Failed,
+            }) => return self.fix(built, &format!("PR #{number}, CI 실패: {name}")),
+            PullMergeDecision::Rejected(reason) if unknown_yet(reason) => {
+                return Ok(Act::Again((self.now)() + RECHECK_MS));
+            }
+            PullMergeDecision::Rejected(Reject::Draft) => "초안입니다",
+            PullMergeDecision::Rejected(
+                Reject::RepositoryRulesBlocked | Reject::PermissionDenied,
+            ) => "저장소가 합치기를 막았습니다",
+            PullMergeDecision::Rejected(_) | PullMergeDecision::Allowed(_) => {
+                "합칠 조건에 맞지 않습니다"
+            }
+        };
+        tracing::info!(?decision, number, "the pull request needs a person");
+        Ok(Act::Ask(blocked_line(number, why)))
+    }
+
+    /// 합치지 않은 검토이다.
+    fn judged(&self, built: &Built<'_>, action: &Next, cancel: &AtomicBool) -> Result<Act> {
+        let now = self.read(&built.now.work.id)?;
+        if cancelled(cancel) {
+            return Ok(Act::Wait);
+        }
+        // 그 사이에 예산이 끝나거나 Codex 가 꺼졌다. 다음 호출이 묻는다.
+        if self.halted(&now.work).is_some() {
+            return Ok(Act::Moved);
+        }
+        match (action, now.verdict(built.pull)) {
+            (Next::Build(_) | Next::Resplit(_), Some((review, receipt)))
+                if receipt.result == ReceiptResult::Fix =>
+            {
+                let seen = format!("PR #{}, 검토: {}", built.pull.number, findings(review));
+                self.fix(built, &seen)
+            }
+            (Next::Resplit(_), Some((_, receipt))) => Ok(Act::Ask(receipt.line.clone())),
+            _ => {
+                let number = built.pull.number;
+                Ok(Act::Ask(blocked_line(number, "스스로 검토하지 못했습니다")))
+            }
+        }
+    }
+
+    /// CI 가 실패했다. 무엇이 실패했는지는 GitHub 에서 읽는다.
+    fn fix_checks(&self, built: &Built<'_>) -> Result<Act> {
+        let read = self.read_pull(built)?;
+        if let Some(changed) = self.changed_outside(built, &read)? {
+            return Ok(changed);
+        }
+        let failed = failed_checks(&read);
+        // 그 사이에 다시 돌았다. 고칠 것이 없으므로 C2 가 다시 볼 때까지 말하지 않는다.
+        if failed.is_empty() {
+            return Ok(Act::Again((self.now)() + RECHECK_MS));
+        }
+        let number = built.pull.number;
+        self.fix(
+            built,
+            &format!("PR #{number}, CI 실패: {}", failed.join(", ")),
+        )
+    }
+
+    /// 본 것을 그대로 적어 다시 시킨다. 두 번까지이고, 그다음은 dot 이면 Codex 에게 넘긴다.
+    fn fix(&self, built: &Built<'_>, seen: &str) -> Result<Act> {
+        let (work, chunk, builder) = (&built.now.work, built.chunk, built.builder);
+        if builder.engine != Engine::Dot {
+            if built.fixes() >= MAX_FIXES {
+                return Ok(Act::Ask(format!("두 번 고쳤지만 또 걸렸습니다. {seen}")));
+            }
+            let clock = (self.now)();
+            let fixed = self
+                .codex
+                .fix(&work.id, &chunk.id, &builder.id, built.pull, seen, clock);
+            return self.handed(fixed);
+        }
+        // 이 커밋은 이미 고쳐 달라고 했다. 새 커밋을 기다린다.
+        let key = &built.pull.head_sha;
+        if fix_recorded(builder, key) {
+            return self.wait_for_dot(built.now, chunk, builder);
+        }
+        if !self.mark(&work.id, &chunk.id, ChunkState::Fixing, Some(seen))? {
+            return Ok(Act::Moved);
+        }
+        if built.fixes() >= MAX_FIXES {
+            return self.hand_over(&work.id, &chunk.id);
+        }
+        match self
+            .codex
+            .dots
+            .follow_up(&work.id, &builder.id, FollowUp::Fix { key, seen })
+        {
+            Ok(_)
+            | Err(
+                DotThrowError::WorkEnded
+                | DotThrowError::AttemptClosed
+                | DotThrowError::AttemptTaken
+                | DotThrowError::Store(AkraWorkStoreError::Stale),
+            ) => Ok(Act::Moved),
+            Err(DotThrowError::TooSoon { ready_at }) => Ok(Act::Again(ready_at)),
+            Err(DotThrowError::Store(error)) => Err(error.into()),
+            Err(error) => {
+                tracing::info!(%error, chunk = %chunk.id, "the dot cannot be told to fix");
+                self.hand_over(&work.id, &chunk.id)
+            }
+        }
+    }
+
+    /// 검토를 부르는 중이거나 합쳤는지 모른다. 다시 합치지 않고 PR 이 합쳐졌는지만 본다.
+    fn wait_for_review(&self, built: &Built<'_>) -> Result<Act> {
+        let now = self.read(&built.now.work.id)?;
+        let reviews = now.attempts.iter().filter(|attempt| {
+            attempt.role == Role::Review
+                && attempt.chunk_id.as_ref() == Some(&built.chunk.id)
+                && is_open(attempt.state)
+        });
+        let started = reviews.map(|attempt| attempt.started_at).max();
+        let clock = (self.now)();
+        if started.is_none_or(|at| clock <= at + REVIEW_TIMEOUT_MS) {
+            return Ok(Act::Again(clock + MIN_GAP_MS));
+        }
+        let number = built.pull.number;
+        Ok(Act::Ask(blocked_line(
+            number,
+            "합쳤는지 확인하지 못했습니다",
+        )))
+    }
+
+    /// 검토한 뒤에 새 커밋이 왔다. 앞의 영수증으로 합치지 않고 다시 보게 한다.
+    fn look_again(&self, built: &Built<'_>) -> Result<Act> {
+        // 검토하는 동안 장부가 바뀌었다.
+        let mut now = self.read(&built.now.work.id)?;
+        let mut builder = now.attempt(&built.builder.id).cloned();
+        let builder = builder.as_mut().context("akra_attempt_missing")?;
+        if builder.state.is_closed() {
+            return Ok(Act::Moved);
+        }
+        builder.state = AttemptState::Looking;
+        let line = format!("PR #{} 에 새 커밋이 있어 다시 봅니다", built.pull.number);
+        let receipt = built.receipt(ReceiptResult::Uncertain, line, None);
+        let change = WorkChange {
+            attempts: std::slice::from_ref(builder),
+            receipt: Some(&receipt),
+            said: None,
+        };
+        self.write(&mut now.work, change)?;
+        Ok(Act::Moved)
+    }
+
+    /// 다른 쪽이 (dot 이나 사람이) 합쳤거나, 합친 뒤에 적지 못했다. 되돌리지 않는다: 합친 것의 검토가 본다.
+    fn merged_outside(
+        &self,
+        built: &Built<'_>,
+        read: &GithubPullRequestObservation,
+    ) -> Result<Option<Act>> {
+        match (&read.state, &read.merge_sha) {
+            (GithubPrMergeState::Merged, Some(sha)) => self.merged(built, sha.as_str()).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// 영수증을 적은 뒤에 합쳐졌거나 새 커밋이 왔으면 그것을 적는다.
+    fn changed_outside(
+        &self,
+        built: &Built<'_>,
+        read: &GithubPullRequestObservation,
+    ) -> Result<Option<Act>> {
+        if let Some(merged) = self.merged_outside(built, read)? {
+            return Ok(Some(merged));
+        }
+        let changed = read.pull_request.head_sha.as_str() != built.pull.head_sha;
+        changed.then(|| self.look_again(built)).transpose()
+    }
+
+    /// 합친 것을 적는다. 합친 SHA 의 순서는 이 영수증에서 읽는다.
+    fn merged(&self, built: &Built<'_>, sha: &str) -> Result<Act> {
+        let Now {
+            mut work, attempts, ..
+        } = self.read(&built.now.work.id)?;
+        let builder_id = &built.builder.id;
+        let current = |chunk: &&mut Chunk| chunk.attempt_id.as_ref() == Some(builder_id);
+        let Some(chunk) = work.chunks.iter_mut().find(current) else {
+            return Ok(Act::Moved);
+        };
+        chunk.state = ChunkState::Merged;
+        chunk.note = None;
+        let mut passed: Vec<Attempt> = attempts
+            .into_iter()
+            .filter(|attempt| {
+                attempt.id == *builder_id
+                    || (attempt.role == Role::Review
+                        && attempt.chunk_id.as_ref() == Some(&chunk.id)
+                        && attempt.state == AttemptState::Looking)
+            })
+            .collect();
+        for attempt in &mut passed {
+            attempt.state = AttemptState::Passed;
+        }
+        let line = format!("PR #{}, 합쳐짐", built.pull.number);
+        let target = ReceiptTarget::Integrated { sha: sha.into() };
+        let receipt = built.receipt(ReceiptResult::Done, line, Some(target));
+        let change = WorkChange {
+            attempts: &passed,
+            receipt: Some(&receipt),
+            said: None,
+        };
+        self.write(&mut work, change)?;
+        Ok(Act::Moved)
+    }
+
+    /// 사람이 그만둔 일이다. 열린 던지기로 세지 않게 남은 시도를 닫는다.
+    fn close_rest(&self, now: Now) -> Result<Step> {
+        let mut work = now.work;
+        let rest = dropped(&now.attempts);
+        if rest.is_empty() {
+            return Ok(Step::Idle);
+        }
+        let change = WorkChange {
+            attempts: &rest,
+            ..WorkChange::default()
+        };
+        self.write(&mut work, change)?;
+        Ok(Step::Moved)
+    }
+
+    fn read_pull(&self, built: &Built<'_>) -> Result<GithubPullRequestObservation> {
+        let target = GithubPullRequestTarget::new(&built.now.work.project, built.pull.number);
+        Ok(self.review.github.read(&target)?)
+    }
+
+    /// 새로 부르지 않고 사람에게 물을 까닭이다. 검토할 곳이 없으면 하던 일도 멈춘다 (D2 §7).
+    fn halted(&self, work: &Work) -> Option<&'static str> {
+        if !work.budget.can_send((self.now)()) {
+            return Some("맡길 수 있는 횟수나 시간이 끝나 멈췄습니다. 이어서 할지 말씀해 주세요.");
+        }
+        let codex_on = self.review.settings.load().allows(Engine::Codex, None);
+        (!codex_on).then_some("설정에서 Codex 가 꺼져 있어 멈췄습니다. 켜면 이어서 합니다.")
+    }
+
+    fn mark(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        state: ChunkState,
+        note: Option<&str>,
+    ) -> Result<bool> {
+        let mut work = self.read(work_id)?.work;
+        let chunk = work.chunks.iter_mut().find(|chunk| chunk.id == chunk_id);
+        let chunk = chunk.context("akra_chunk_missing")?;
+        if !is_running(chunk.state) {
+            return Ok(false);
+        }
+        chunk.state = state;
+        if let Some(note) = note {
+            chunk.note = Some(note.into());
+        }
+        self.write(&mut work, WorkChange::default())
+    }
+
+    /// 물을 것이면 한 번 적고, 아니면 까닭이 없어진 물음을 지운다.
+    fn answer(&self, work_id: &str, about: &str, act: Act, cancel: &AtomicBool) -> Result<Step> {
+        let step = match &act {
+            Act::Wait => Step::Idle,
+            Act::Moved => Step::Moved,
+            Act::Again(at) => Step::Again { at: *at },
+            Act::Ask(_) if cancelled(cancel) => return Ok(Step::Idle),
+            Act::Ask(_) => Step::AskPerson,
+        };
+        let mut work = self.read(work_id)?.work;
+        let mut asked = work
+            .questions
+            .iter()
+            .filter(|it| is_asked(it, work_id, Some(about)));
+        let text = match act {
+            Act::Ask(text) if asked.any(|question| question.text == text) => return Ok(Step::Idle),
+            Act::Ask(text) => Some(text),
+            _ if asked.next().is_none() => return Ok(step),
+            _ => None,
+        };
+        work.questions
+            .retain(|question| !is_asked(question, work_id, Some(about)));
+        if let Some(text) = text {
+            work.questions.push(Question {
+                // 답한 물음의 id 를 다시 쓰지 않는다.
+                id: format!("{work_id}/cycle/{about}/{}", work.version),
+                decision_id: None,
+                text,
+                options: Vec::new(),
+            });
+        }
+        let written = self.write(&mut work, WorkChange::default())?;
+        Ok(if written { step } else { Step::Moved })
+    }
+
+    /// 그 사이에 다른 쓰기가 있었으면 적지 않고 거짓이다. 다시 불러 처음부터 정한다.
+    fn write(&self, work: &mut Work, change: WorkChange<'_>) -> Result<bool> {
+        match self.ledger().save(work, change) {
+            Ok(()) => Ok(true),
+            Err(AkraWorkStoreError::Stale) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// 읽는 사이에 적힌 것이 섞이지 않은 한 판이다. 섞이면 묻기 전의 시도와 물은 뒤의 영수증을 함께 볼 수 있다.
+    fn read(&self, work_id: &str) -> Result<Now> {
+        let ledger = self.ledger();
+        for _ in 0..READ_TRIES {
+            let now = Now {
+                work: ledger.work(work_id)?.context("akra_work_missing")?,
+                attempts: ledger.attempts(Some(work_id))?,
+                receipts: ledger.receipts(work_id)?,
+            };
+            let again = ledger.work(work_id)?.context("akra_work_missing")?;
+            if again.version == now.work.version {
+                return Ok(now);
+            }
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
+    fn ledger(&self) -> &dyn AkraWorkStorePort {
+        self.review.specialist.ledger
+    }
+}
+
+impl Now {
+    fn attempt(&self, id: &str) -> Option<&Attempt> {
+        self.attempts.iter().find(|attempt| attempt.id == id)
+    }
+
+    /// 이 시도의 마지막 영수증이다.
+    fn receipt(&self, attempt_id: &str) -> Option<&Receipt> {
+        let mut receipts = self.receipts.iter().rev();
+        receipts.find(|receipt| receipt.attempt_id == attempt_id)
+    }
+
+    /// 이 커밋을 본 마지막 검토이다.
+    fn verdict(&self, pull: &PullRef) -> Option<(&Attempt, &Receipt)> {
+        self.attempts.iter().rev().find_map(|review| {
+            let receipt = self.receipt(&review.id)?;
+            let seen =
+                matches!(&receipt.target, Some(ReceiptTarget::Pull { pull: seen }) if seen == pull);
+            (review.role == Role::Review && seen).then_some((review, receipt))
+        })
+    }
+
+    /// 마지막으로 합친 커밋이다.
+    fn merged_sha(&self) -> Option<&str> {
+        self.receipts.iter().rev().find_map(|receipt| {
+            let builder = self.attempt(&receipt.attempt_id)?;
+            match &receipt.target {
+                Some(ReceiptTarget::Integrated { sha }) if builder.role == Role::Build => {
+                    Some(sha.as_str())
+                }
+                _ => None,
+            }
+        })
+    }
+}
+
+impl Built<'_> {
+    /// 지금 맡은 곳이 이 조각을 고친 횟수이다. Codex 는 고칠 때마다 새 시도이다.
+    fn fixes(&self) -> u32 {
+        let count = match &self.builder.throw {
+            Some(throw) => {
+                let fixes = throw
+                    .messages
+                    .iter()
+                    .filter(|it| it.kind == MessageKind::Fix);
+                fixes.count()
+            }
+            None => {
+                let codex = self.now.attempts.iter().filter(|attempt| {
+                    attempt.role == Role::Build
+                        && attempt.engine == Engine::Codex
+                        && attempt.chunk_id == self.builder.chunk_id
+                        && attempt.revision == self.builder.revision
+                });
+                codex.count().saturating_sub(1)
+            }
+        };
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    fn receipt(
+        &self,
+        result: ReceiptResult,
+        line: String,
+        target: Option<ReceiptTarget>,
+    ) -> Receipt {
+        Receipt {
+            attempt_id: self.builder.id.clone(),
+            result,
+            line,
+            refs: Vec::new(),
+            touches: vec![self.chunk.id.clone()],
+            target,
+            revision: self.builder.revision,
+        }
+    }
+}
+
+/// 사람이 `akra dots throw` 로 던진 일이다. 검토하거나 합치지 않는다. 장부에 표시가 없으므로 호스트가 그 일에만 붙이는
+/// 조각의 id 로 안다.
+fn thrown_by_person(work: &Work) -> bool {
+    let id = format!("{}/chunk", work.id);
+    work.chunks.iter().any(|chunk| chunk.id == id)
+}
+
+fn cancelled(cancel: &AtomicBool) -> bool {
+    cancel.load(Ordering::Relaxed)
+}
+
+const fn is_running(state: ChunkState) -> bool {
+    matches!(
+        state,
+        ChunkState::Building | ChunkState::Checking | ChunkState::Fixing
+    )
+}
+
+/// 아직 끝을 모르는 시도이다.
+fn is_open(state: AttemptState) -> bool {
+    !state.is_closed() && state != AttemptState::Passed
+}
+
+fn dropped(attempts: &[Attempt]) -> Vec<Attempt> {
+    let mut open: Vec<Attempt> = attempts
+        .iter()
+        .filter(|it| is_open(it.state))
+        .cloned()
+        .collect();
+    for attempt in &mut open {
+        attempt.state = AttemptState::Dropped;
+    }
+    open
+}
+
+/// C2 의 마감이 남았다. 지났지만 아직 보지 않은 것도 남은 것이다: 꺼져 있던 동안의 마감은 켜지면 C2 가 먼저 본다.
+fn will_look(builder: &Attempt, clock: i64) -> bool {
+    next_deadline(builder, clock).is_some()
+}
+
+/// 마지막으로 말한 뒤에 답을 기다리는 끝이다.
+fn silent_until(builder: &Attempt) -> i64 {
+    let messages = builder.throw.iter().flat_map(|throw| &throw.messages);
+    let said_at = messages.filter_map(|message| message.sent.as_ref().map(|sent| sent.at));
+    said_at.fold(builder.started_at, i64::max) + DOT_PATIENCE_MS
+}
+
+fn failed_checks(read: &GithubPullRequestObservation) -> Vec<&str> {
+    let checks = read
+        .required_checks
+        .iter()
+        .flat_map(|required| &required.checks);
+    let failed = checks.filter(|check| check.status == GithubRequiredCheckStatus::Failed);
+    failed.map(|check| check.name.as_str()).collect()
+}
+
+fn will_ask(builder: &Attempt) -> bool {
+    let observation = builder.observation.as_ref();
+    observation.is_some_and(|observation| observation.pending_nudge.is_some())
+}
+
+/// 순환이 적은 물음이다. `about` 이 없으면 이 일의 모든 것이다.
+fn is_asked(question: &Question, work_id: &str, about: Option<&str>) -> bool {
+    let prefix = format!("{work_id}/cycle/");
+    let Some((asked, _)) = question
+        .id
+        .strip_prefix(&prefix)
+        .and_then(|it| it.rsplit_once('/'))
+    else {
+        return false;
+    };
+    about.is_none_or(|about| about == asked)
+}
+
+/// 지적을 줄이지 않고 옮긴다.
+fn findings(review: &Attempt) -> String {
+    let lines = review
+        .findings
+        .iter()
+        .map(|it| format!("{} ({})", it.text, it.source));
+    lines.collect::<Vec<_>>().join("; ")
+}
+
+fn blocked_line(number: u64, why: &str) -> String {
+    format!("PR #{number}: {why}. 직접 보고 합치거나 닫은 뒤에 알려 주세요.")
+}
+
+fn sensitive(change: SensitiveChange) -> &'static str {
+    match change {
+        SensitiveChange::CiConfiguration => "CI 설정을 바꿉니다",
+        SensitiveChange::RepositoryRules => "저장소의 규칙을 바꿉니다",
+        SensitiveChange::Permissions => "권한을 바꿉니다",
+        SensitiveChange::Secrets => "비밀을 다룹니다",
+        SensitiveChange::DependencyInstallScripts => "설치할 때 도는 스크립트를 바꿉니다",
+    }
+}
+
+/// 조금 뒤에 다시 읽으면 알 수 있는 것이다. 없음이나 실패로 읽지 않는다.
+fn unknown_yet(reason: &PullMergeRejection) -> bool {
+    use PullContextRejection as Context;
+    use PullMergeRejection as Reject;
+    matches!(
+        reason,
+        // 실패한 검사는 앞에서 고치게 한다.
+        Reject::RequiredCheck { .. }
+            | Reject::BaseShaUnknown
+            | Reject::CiArtifactUnknown
+            | Reject::TestMergeHeadChanged
+            | Reject::TestMergeBaseChanged
+            | Reject::ChecksUnknown
+            | Reject::CheckArtifactChanged
+            | Reject::RepositoryRulesUnknown
+            | Reject::PermissionUnknown
+            | Reject::Context(
+                Context::BaseUnknown
+                    | Context::OpenedAtUnknown
+                    | Context::HeadRepositoryUnknown
+                    | Context::PullStateUnknown
+            )
+    )
+}
