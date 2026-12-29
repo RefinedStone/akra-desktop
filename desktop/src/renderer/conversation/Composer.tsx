@@ -31,7 +31,7 @@ import { InsertedText } from "./insertedText";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
 import { type ActiveMention, activeMention, applyMention, insertPaths, sameMention } from "./fileMention";
-import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, MAX_IMAGES, useImageDrafts, withoutSent } from "./imageAttachments";
+import { attachImages, changeImages, IMAGE_TYPES, type ImageAttachment, MAX_IMAGES, pastedFiles, useImageDrafts, withoutSent } from "./imageAttachments";
 import { isSentComposerDraft, runComposerAction, useComposerRequests } from "./composerAction";
 import { holdDraft } from "./holdDraft";
 import { PlanList } from "./ConversationView";
@@ -816,8 +816,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
             aria-controls={visibleSlash ? "composer-slash-commands" : undefined}
             aria-activedescendant={visibleSlash ? `slash-command-${visibleSlash.commands[visibleSlash.cursor]!.id}` : undefined}
             onPaste={(event) => {
-              // 글도 함께 있으면 (표 프로그램의 복사 등) 글과 이미지만 받는다.
-              const files = [...event.clipboardData.files].filter((file) => IMAGE_TYPES.includes(file.type) || !event.clipboardData.types.includes("text/plain"));
+              const files = pastedFiles([...event.clipboardData.files], event.clipboardData.getData("text/plain"));
               if (files.length === 0) return;
               event.preventDefault();
               attachFiles(files);

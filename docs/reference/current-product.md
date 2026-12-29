@@ -1324,7 +1324,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   with a plan has "이 계획대로 구현": it chooses "바로 일하기", puts a request in the message box, and sends nothing.
   A letter typed or a paste made in the conversation, outside a field, a panel, or a dialog, goes to the composer.
   While Desktop still reads a conversation, the composer shows its draft and takes text and pictures. Only sending waits until it is open.
-  PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. They wait in the draft of their thread, in the
+  PNG, JPEG, WebP, and GIF images attach by paste, drop, or a button, up to 4 of 10 MB each. A spreadsheet copies its cells as text and as a
+  picture; the text is pasted. They wait in the draft of their thread, in the
   memory of the window: moving to another thread keeps them, closing the app does not, so the app asks first. The new-thread screen takes
   them too, and a refused first message moves the text and the images to the draft of the new thread.
   "새 대화" chooses the folder of the open thread, or the repository of its isolated space. After a restart the

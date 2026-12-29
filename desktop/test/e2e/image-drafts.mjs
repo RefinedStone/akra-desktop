@@ -71,6 +71,13 @@ try {
 
   await open("a");
   await composer.fill("a 의 글");
+  // 표 프로그램은 고른 칸의 글과 그 그림을 함께 준다. 글은 브라우저가 입력창에 넣는다.
+  assert.equal(await composer.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "이름\t금액\r\n가\t100\r\n");
+    clipboardData.items.add(new File(["x"], "image.png", { type: "image/png" }));
+    return input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }), true, "a copied table is pasted as text");
   await give("paste", "a.png");
   await shows(["a.png"]);
   await open("b");

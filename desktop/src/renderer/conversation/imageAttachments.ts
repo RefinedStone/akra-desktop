@@ -24,6 +24,15 @@ export interface AttachmentFile {
 /** 모델이 읽는 이미지 형식이다. SVG 같은 다른 형식은 이미지로 보내면 턴이 실패하므로 여느 파일처럼 다룬다. */
 export const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
+/**
+ * 붙여 넣은 것 가운데 첨부할 파일이다. 비어 있으면 글을 넣는다. 표 프로그램은 고른 칸의 글과 그 그림을 함께 준다: 사람이 복사한 것은 글이다.
+ * 글이 그 파일의 이름이거나 (macOS 의 Finder) 주소 하나이면 (브라우저의 그림 복사) 사람이 복사한 것은 파일이다. 표의 칸 하나는 끝에 줄바꿈이 있다.
+ */
+export function pastedFiles(files: readonly File[], text: string): readonly File[] {
+  const about = /^[a-z][a-z+.-]*:[\\/].*$/i.test(text) || text.split(/[\r\n]+/).every((line) => !line.trim() || files.some((file) => file.name === line));
+  return about ? files : [];
+}
+
 /** 첨부할 수 없는 이유이다. 첨부할 수 있으면 null 이다. */
 export function refuseAttachment(file: AttachmentFile, attachedCount: number): string | null {
   if (!IMAGE_TYPES.includes(file.type)) return t("conversation.imageTypes", { name: file.name });
