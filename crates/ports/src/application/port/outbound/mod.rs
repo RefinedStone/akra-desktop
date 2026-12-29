@@ -72,6 +72,8 @@ pub mod issue_template_source_port;
 pub mod github_automation_port;
 // GitHub PR validation port는 review/CI/merge 관찰 snapshot의 read-only 계약을 정의한다.
 pub mod github_pr_validation_port;
+// GitHub pull request port 는 밖에서 열린 PR 을 찾고, 읽고, head SHA 를 지정해 합친다 (#4437).
+pub mod github_pull_request_port;
 pub mod pr_creation_offer_port;
 pub mod pr_review_port;
 // review center repository port는 approval/review inbox와 history truth를 읽고 쓰는 저장소 경계다.

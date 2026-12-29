@@ -392,6 +392,7 @@ impl GithubValidationRunStatus {
 pub struct GithubValidationCheckRun {
     pub id: GithubOpaqueId,
     pub name: String,
+    pub app_id: Option<u64>,
     pub app_slug: Option<String>,
     pub check_suite_id: Option<GithubOpaqueId>,
     pub started_at: Option<String>,
@@ -410,6 +411,7 @@ impl GithubValidationCheckRun {
         Self {
             id,
             name: name.into(),
+            app_id: None,
             app_slug: None,
             check_suite_id: None,
             started_at: None,
@@ -417,6 +419,11 @@ impl GithubValidationCheckRun {
             target_sha,
             status,
         }
+    }
+
+    pub fn with_app_id(mut self, app_id: Option<u64>) -> Self {
+        self.app_id = app_id;
+        self
     }
 
     pub fn with_attempt_metadata(

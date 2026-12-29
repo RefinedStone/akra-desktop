@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
@@ -21,8 +21,8 @@ use crate::application::port::outbound::github_pr_validation_port::{
 };
 use crate::domain::github_review::{GithubCommitSha, GithubOpaqueId};
 
-const PER_PAGE: usize = 100;
-const MAX_PAGINATED_PAGES: usize = 20;
+pub(super) const PER_PAGE: usize = 100;
+pub(super) const MAX_PAGINATED_PAGES: usize = 20;
 const CURSOR_VERSION: u8 = 2;
 const REVIEW_THREADS_GRAPHQL_OPERATION: &str = "AkraPullRequestReviewThreads";
 const REVIEW_THREADS_GRAPHQL_QUERY: &str = r#"
@@ -64,19 +64,19 @@ query AkraPullRequestReviewThreads(
 /// Transport and credential handling stay delegated to the review poller's hardened GitHub client;
 /// this adapter owns only validation endpoint DTOs, resumable pagination, and normalization.
 pub struct GithubPrValidationAdapter {
-    api: Box<dyn GithubValidationApi>,
+    pub(super) api: Arc<dyn GithubValidationApi>,
 }
 
 impl GithubPrValidationAdapter {
     pub fn new(token: impl Into<String>) -> Self {
         Self {
-            api: Box::new(GithubReviewPollerAdapter::new(token)),
+            api: Arc::new(GithubReviewPollerAdapter::new(token)),
         }
     }
 
     pub fn from_local_github_credentials(repo_root: &Path) -> Result<Self> {
         Ok(Self {
-            api: Box::new(GithubReviewPollerAdapter::from_local_github_credentials(
+            api: Arc::new(GithubReviewPollerAdapter::from_local_github_credentials(
                 repo_root,
             )?),
         })
@@ -87,7 +87,7 @@ impl GithubPrValidationAdapter {
     /// unrelated missing credential fatal before parallel delivery is active.
     pub fn for_local_github_credentials(repo_root: impl Into<PathBuf>) -> Self {
         Self {
-            api: Box::new(LocalCredentialsGithubValidationApi {
+            api: Arc::new(LocalCredentialsGithubValidationApi {
                 repo_root: repo_root.into(),
                 poller: OnceLock::new(),
             }),
@@ -98,11 +98,11 @@ impl GithubPrValidationAdapter {
 impl GithubPrValidationAdapter {
     #[cfg(test)]
     fn with_api(api: impl GithubValidationApi + 'static) -> Self {
-        Self { api: Box::new(api) }
+        Self { api: Arc::new(api) }
     }
 }
 
-trait GithubValidationApi: Send + Sync {
+pub(super) trait GithubValidationApi: Send + Sync {
     fn get(
         &self,
         endpoint: &str,
@@ -358,6 +358,7 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
             }
             for row in response.check_runs {
                 ensure_run_sha(&row.head_sha, &evidence_sha)?;
+                let app_id = row.app.as_ref().and_then(|app| app.id);
                 let app_slug = row
                     .app
                     .and_then(|app| non_empty_provider_text(&app.slug, 160));
@@ -372,6 +373,7 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
                         GithubCommitSha::new(row.head_sha),
                         normalize_run_status(&row.status, row.conclusion.as_deref()),
                     )
+                    .with_app_id(app_id)
                     .with_attempt_metadata(
                         app_slug,
                         check_suite_id,
@@ -502,7 +504,7 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
 }
 
 impl GithubPrValidationAdapter {
-    fn get_json<T: for<'de> Deserialize<'de>>(
+    pub(super) fn get_json<T: for<'de> Deserialize<'de>>(
         &self,
         endpoint: &str,
         provider_metadata: &mut GithubValidationProviderMetadata,
@@ -779,14 +781,14 @@ fn ensure_stable_total(observed: &mut Option<usize>, current: usize) -> Result<(
     Ok(())
 }
 
-fn ensure_commit_sha(value: &str, label: &str) -> Result<()> {
+pub(super) fn ensure_commit_sha(value: &str, label: &str) -> Result<()> {
     if value.len() != 40 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         bail!("GitHub validation {label} SHA was malformed")
     }
     Ok(())
 }
 
-fn paged_path(base: &str, page: usize) -> String {
+pub(super) fn paged_path(base: &str, page: usize) -> String {
     format!("{base}?per_page={PER_PAGE}&page={page}")
 }
 
@@ -848,7 +850,7 @@ fn source_label(source: GithubValidationSource) -> &'static str {
     }
 }
 
-fn normalize_merge_state(
+pub(super) fn normalize_merge_state(
     response: &PullRequestResponse,
 ) -> Result<(GithubPrMergeState, Option<GithubCommitSha>)> {
     if response.merged {
@@ -1102,7 +1104,7 @@ fn sanitized_provider_id(value: &str) -> String {
     format!("{prefix}-{}", &digest[..DIGEST_LEN])
 }
 
-fn sanitized_provider_text(value: &str, max_len: usize) -> String {
+pub(super) fn sanitized_provider_text(value: &str, max_len: usize) -> String {
     let mut sanitized = String::new();
     let mut pending_space = false;
     for character in value.chars() {
@@ -1171,16 +1173,16 @@ fn normalize_run_status(status: &str, conclusion: Option<&str>) -> GithubValidat
 }
 
 #[derive(Deserialize)]
-struct PullRequestResponse {
-    state: String,
-    merged: bool,
-    merge_commit_sha: Option<String>,
-    head: PullRequestHead,
+pub(super) struct PullRequestResponse {
+    pub(super) state: String,
+    pub(super) merged: bool,
+    pub(super) merge_commit_sha: Option<String>,
+    pub(super) head: PullRequestHead,
 }
 
 #[derive(Deserialize)]
-struct PullRequestHead {
-    sha: String,
+pub(super) struct PullRequestHead {
+    pub(super) sha: String,
 }
 
 #[derive(Deserialize)]
@@ -1327,6 +1329,7 @@ struct CheckRunResponse {
 
 #[derive(Deserialize)]
 struct CheckAppResponse {
+    id: Option<u64>,
     slug: String,
 }
 
