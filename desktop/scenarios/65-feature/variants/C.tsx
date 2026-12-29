@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
-import { busy, choose, finished, holding, needsMe, nextLine, open, roughTokens, say, STATE, tick, worldAt, type Chunk, type Place, type World } from "../core";
+import { remoteHostStore } from "../../../src/renderer/session/desktopStore";
+import { showDot, useUiStore } from "../../../src/renderer/session/uiStore";
+import { choose, finished, keepRoom, needsMe, nextLine, open, ROOM, say, tick, worldAt, type Chunk, type ChunkState, type Place, type World } from "../core";
 import "../../65-context/context.css";
 import "../feature.css";
 
@@ -57,12 +59,15 @@ function Choice({ onPick }: { onPick: (place: Place) => void }) {
   );
 }
 
+/** 사용자의 말이다. 누가 만드는지, 몇 번 물었는지는 보이지 않는다. */
+const STATE: Record<ChunkState, string> = { wait: "기다림", building: "만드는 중", looking: "확인 중", again: "고치는 중", done: "합침", dropped: "뺌" };
+
 function ChunkRow({ chunk, index }: { chunk: Chunk; index: number }) {
   return (
     <li className="fx-chunk" data-state={chunk.state} data-testid={`feature-chunk-${chunk.id}`}>
       <span className="fx-number">{index}</span>
       <span className="cx-grow">{chunk.title}{chunk.note && <span className="fx-note">{chunk.note}</span>}</span>
-      <span className="fx-state">{busy(chunk) && <span className="cx-dim">{chunk.by} </span>}{STATE[chunk.state]}</span>
+      <span className="fx-state">{STATE[chunk.state]}</span>
     </li>
   );
 }
@@ -81,39 +86,24 @@ function Decisions({ world }: { world: World }) {
   );
 }
 
-/** 사람이 dot 과 말하던 그 방이다. 지금은 Akra 가 말한다. */
-function Room({ world }: { world: World }) {
-  const view = useRef<HTMLDivElement>(null);
-  useEffect(() => { view.current?.scrollTo({ top: view.current.scrollHeight }); }, [world.room.length]);
-  return (
-    <div className="fx-dot" data-testid="feature-room">
-      <h3>dot 방 <span className="cx-dim">사람이 쓰던 그 방에 Akra 가 말합니다. 결과를 보장받지 않습니다.</span></h3>
-      <div className="fx-room" ref={view}>
-        {world.room.map((each, index) => <p key={index} data-who={each.who}><span className="cx-dim">{each.who === "akra" ? "Akra 가 보냄" : "dot"}</span>{each.text}</p>)}
-      </div>
-    </div>
-  );
-}
-
-/** 초월체가 얼마나 적게 들고 있는지 보인다. */
-function Held({ world }: { world: World }) {
-  const lines = holding(world);
-  return (
-    <div className="fx-held" data-testid="feature-held">
-      <p><b>Akra 가 들고 있는 것</b> 약 {roughTokens(lines)}토큰 <span className="cx-dim">나머지는 저장소와 dot 방에 있음</span></p>
-      <ul>{lines.map((each) => <li key={each}>{each}</li>)}</ul>
-    </div>
-  );
+/** 기존 dot 방을 옆 칸에 연다. 이 화면은 방의 말을 다시 그리지 않는다. */
+function useRoom(world: World) {
+  useEffect(() => useUiStore.setState({ remoteAgents: true }), []);
+  useEffect(() => {
+    keepRoom(world.room);
+    remoteHostStore(ROOM.host).setState((state) => ({ dotRefreshes: { ...state.dotRefreshes, [ROOM.roomId]: world.room.length } }));
+  }, [world.room]);
 }
 
 export function LivePlan({ stage }: Pick<VariantProps, "stage">) {
   const state = useWorld(stage);
   const { world, go } = state;
+  useRoom(world);
   const talk = useRef<HTMLDivElement>(null);
   const lines = world.said.length + (needsMe(world) ? 1 : 0);
   useEffect(() => { talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [lines]);
   const total = world.chunks.filter((each) => each.state !== "dropped").length;
-  const plan = world.decisions.length > 0 && <><h3>기획 <span className="cx-dim">dot 의 글을 읽어 옮김. 만드는 봇은 짐작하지 않습니다.</span></h3><Decisions world={world} /></>;
+  const plan = world.decisions.length > 0 && <><h3>정한 것</h3><Decisions world={world} /></>;
   const mine = world.decisions.filter((each) => each.by === "나" && each.answer).length;
   return (
     <section className="cx" data-testid="feature-talk">
@@ -130,24 +120,21 @@ export function LivePlan({ stage }: Pick<VariantProps, "stage">) {
         <div className="cx-scroll cx-sheet fx-sheet">
           {!world.goal && <p className="cx-dim">맡긴 일의 기획이 여기에서 자랍니다.</p>}
           {world.goal && <>
-            <p className="fx-goal">{world.goal}</p>
+            <div className="cx-line">
+              <p className="fx-goal cx-grow">{world.goal}</p>
+              <button type="button" className="fx-link" onClick={() => showDot(ROOM.host, ROOM.dotId)} data-testid="feature-open-room">dot 방 열기</button>
+            </div>
             <p className="cx-dim">말랭이 체험{world.decisions.length > 0 && ` · 정한 것 ${world.decisions.length - open(world).length}/${world.decisions.length}`}{total > 0 && ` · 조각 ${finished(world)}/${total}`}{mine > 0 && ` · 내가 정한 것 ${mine}`}</p>
-            <Held world={world} />
-            {world.desk && <p className="fx-desk"><b>{world.desk.bot}</b> {world.desk.doing}</p>}
+            {world.desk && <p className="fx-desk">{world.desk.doing}</p>}
             {total > 0 && <>
-              <h3>조각 <span className="cx-dim">하나가 PR 하나. dot 의 말이 아니라 저장소를 보고 정합니다.</span></h3>
+              <h3>조각</h3>
               <ol className="fx-chunks">{world.chunks.map((each, index) => <ChunkRow key={each.id} chunk={each} index={index + 1} />)}</ol>
-              {!!world.final && !world.chunks.some(busy) && <p className="fx-desk"><b>검토 봇</b> 합친 것을 기획과 처음부터 견준다</p>}
+              {!!world.final && <p className="fx-desk">합친 것을 정한 것과 처음부터 다시 확인하고 있습니다</p>}
             </>}
             {total === 0 && plan}
-            {world.receipts.length > 0 && <>
-              <h3>본 것과 다음 <span className="cx-dim">사람이 "다음 해 주세요" 라고 하던 일입니다.</span></h3>
-              <ol className="fx-receipts" data-testid="feature-receipts">{world.receipts.map((each, index) => <li key={index} data-kind={each.kind}><span className="fx-from">{each.from}</span><span className="cx-grow">{each.text}</span><span className="fx-next">{each.next}</span></li>)}</ol>
-            </>}
             {total > 0 && plan}
           </>}
         </div>
-        {world.room.length > 0 && <Room world={world} />}
       </div>
     </section>
   );

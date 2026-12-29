@@ -1,34 +1,20 @@
 /* 큰 일의 기획 한 장이다. 대화와 틀은 65-context 의 모양을 쓴다. */
 .fx-sheet { padding-top: var(--space-4); }
 .fx-goal { font-size: var(--text-xl); line-height: 1.4; }
+.cx button.fx-link { padding: 0; border: 0; background: none; color: var(--text-3); font-size: var(--text-s); }
+.cx button.fx-link:hover { color: var(--text); text-decoration: underline; }
 .cx .fx-sheet ol { margin: 0; padding: 0; list-style: none; }
 .fx-chunks, .fx-decisions { display: grid; gap: var(--space-1); }
 .fx-chunk { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-s); }
-.fx-chunk[data-state="thrown"], .fx-chunk[data-state="looking"] { border-color: var(--accent); background: var(--accent-bg); }
-.fx-chunk:is([data-state="again"], [data-state="quiet"]) { border-color: var(--warn); background: var(--warn-bg); }
+.fx-chunk[data-state="building"], .fx-chunk[data-state="looking"] { border-color: var(--accent); background: var(--accent-bg); }
+.fx-chunk[data-state="again"] { border-color: var(--warn); background: var(--warn-bg); }
 .fx-chunk[data-state="wait"] { color: var(--text-2); }
 .fx-chunk[data-state="dropped"] { border-style: dashed; color: var(--text-3); text-decoration: line-through; }
 .fx-number { flex: none; width: 1.2em; color: var(--text-3); font-size: var(--text-s); }
 .fx-note { display: block; color: var(--text-2); font-size: var(--text-s); }
 .fx-state { flex: none; font-size: var(--text-s); font-weight: 600; }
-.fx-state .cx-dim { font-size: var(--text-s); font-weight: 400; }
 .fx-chunk[data-state="done"] .fx-state { color: var(--ok); }
-.fx-chunk:is([data-state="again"], [data-state="quiet"]) .fx-state { color: var(--warn); }
-.fx-receipts { display: grid; gap: var(--space-1); font-size: var(--text-m); }
-.fx-receipts li { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-half) var(--space-2); border-left: 2px solid var(--accent); }
-.fx-receipts li:is([data-kind="fix"], [data-kind="cut"]) { border-color: var(--warn); }
-.fx-receipts li:last-child { background: var(--accent-bg); }
-.fx-from { flex: none; width: 68px; color: var(--text-3); font-size: var(--text-s); }
-.fx-next { flex: none; max-width: 48%; color: var(--accent); font-size: var(--text-s); font-weight: 600; }
-.fx-next::before { content: "→ "; }
-.fx-dot { flex: none; display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); background: var(--bg-sunken); }
-.fx-room { display: grid; align-content: start; gap: var(--space-2); height: 196px; overflow-y: auto; font-size: var(--text-m); }
-.fx-room p { justify-self: start; max-width: 82%; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--bg); }
-.fx-room p[data-who="akra"] { justify-self: end; border-color: var(--accent); background: var(--accent-bg); }
-.fx-room .cx-dim { display: block; font-size: var(--text-s); }
-.fx-held { display: grid; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-m); font-size: var(--text-m); }
-.fx-held .cx-dim { margin-left: var(--space-2); font-size: var(--text-s); }
-.fx-held li { color: var(--text-2); }
+.fx-chunk[data-state="again"] .fx-state { color: var(--warn); }
 .fx-desk { padding: var(--space-2) var(--space-3); border-radius: var(--radius-s); background: var(--accent-bg); font-size: var(--text-m); }
 .fx-decisions li { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-s); font-size: var(--text-m); }
 .fx-decisions .cx-dim { flex: none; font-size: var(--text-s); }
