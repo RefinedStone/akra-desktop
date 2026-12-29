@@ -247,10 +247,13 @@ try {
   await page.emulateMedia({ colorScheme: null });
   // 흉내 없이도 되돌아온다. 고른 밝기가 운영체제의 값을 덮고 있다가 늦게 풀린다.
   await theme.locator('[data-value="light"]').click();
-  await native("light", "#FFFFFF");
+  check("the window is light before the choice goes away", await native("light", "#FFFFFF"));
   await theme.locator('[data-value="system"]').click();
-  const system = await app.evaluate(async ({ nativeTheme }) => { for (let tries = 0; tries < 200 && nativeTheme.themeSource !== "system"; tries += 1) await new Promise((done) => setTimeout(done, 20)); return nativeTheme.shouldUseDarkColors ? "dark" : "light"; });
-  check("back at the system the page has its real theme", await shows(system));
+  const system = await app.evaluate(async ({ nativeTheme }) => {
+    for (let tries = 0; tries < 200 && nativeTheme.themeSource !== "system"; tries += 1) await new Promise((done) => setTimeout(done, 20));
+    return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+  });
+  check("back at the system the page and the window have its real theme", await shows(system) && await native("system", system === "dark" ? "#111214" : "#FFFFFF"));
   await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
   await page.evaluate(async () => {
     await window.akra.settings.set({ fonts: { ui: 24 } });
