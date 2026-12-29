@@ -20,7 +20,10 @@ export function TerminalFind({ terminal, field, onClose }: { terminal: Terminal;
   // 초점이 이 막대에 있으면 선택은 어두운 회색이다. 색이 많은 로그에서도 찾은 글이 보이게 한다.
   useEffect(() => {
     terminal.options.theme = { selectionInactiveBackground: "#9e6a03" };
-    return () => { terminal.options.theme = {}; };
+    return () => {
+      terminal.options.theme = {};
+      current.current?.marker.dispose();
+    };
   }, [terminal]);
 
   const show = (all: Found[], next: number) => {
@@ -54,17 +57,18 @@ export function TerminalFind({ terminal, field, onClose }: { terminal: Terminal;
 
   return (
     <div className="terminal-find">
-      <div className="find-bar" role="search" data-testid="terminal-find">
-        <input ref={field} autoFocus value={query} placeholder={t("terminal.find")} aria-label={t("terminal.find")} onChange={(event) => start(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") onClose();
-            else if (event.key === "Enter" || event.key === "F3") step(event.shiftKey ? -1 : 1);
-            else return;
-            event.preventDefault();
-            // 앱의 Esc 와 F3 은 대화의 찾기 막대에 일한다.
-            event.stopPropagation();
-          }} />
+      <div className="find-bar" role="search" data-testid="terminal-find"
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") onClose();
+          else if (event.key === "F3" || (event.key === "Enter" && event.target === field.current)) step(event.shiftKey ? -1 : 1);
+          else if (event.code === "KeyF" && (event.metaKey || event.ctrlKey) && !event.altKey) field.current?.select();
+          else return;
+          event.preventDefault();
+          // 앱의 Esc, F3, ⌘F 는 대화의 찾기 막대에 일한다.
+          event.stopPropagation();
+        }}>
+        <input ref={field} autoFocus value={query} placeholder={t("terminal.find")} aria-label={t("terminal.find")} onChange={(event) => start(event.target.value)} />
         <span className="find-count" role="status">{count > 0 ? `${at + 1}/${count}` : query.trim() ? t("conversation.none") : ""}</span>
         <button type="button" className="ghost" title={t("conversation.previousKey")} onClick={() => step(-1)} data-find-step="-1" disabled={count === 0}>{t("conversation.previous")}</button>
         <button type="button" className="ghost" title={t("conversation.nextKey")} onClick={() => step(1)} data-find-step="1" disabled={count === 0}>{t("conversation.next")}</button>
