@@ -101,12 +101,12 @@ export async function findAnswerFiles(folder: unknown, names: unknown): Promise<
 
 /**
  * 답이 코드로 적은 이름의 파일이다 (`App.tsx`, `src/app.ts`). 작업 폴더에서 찾고, 없으면 저장소에서 그렇게 끝나는 파일이
- * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다.
+ * 하나뿐일 때 그 파일이다. 둘 이상이면 고르지 않는다. 받은 차례대로 주고, 파일이 아닌 이름은 null 이다. 폴더는 절대 경로일 때만 준다.
  */
 async function findFiles(folder: unknown, names: string[]): Promise<(string | null)[]> {
-  const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null ? null : openablePath(String(folder), target), () => null);
+  const file = (from: unknown, path: string) => resolveAnswerFile(from, path, null).then(({ target, size }) => size === null && !isAbsolute(path) ? null : openablePath(String(folder), target), () => null);
   const found = await Promise.all(names.map((name) => file(folder, name)));
-  if (found.every(Boolean)) return found;
+  if (found.every((path, index) => path || isAbsolute(names[index]!))) return found;
   const top = await requireDirectory(folder).then((cwd) => runGit(cwd, ["rev-parse", "--show-toplevel"], 4096), () => null);
   if (top?.code !== 0) return found;
   const root = resolve(top.stdout.trim());

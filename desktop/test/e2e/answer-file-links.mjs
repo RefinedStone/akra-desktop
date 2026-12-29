@@ -22,7 +22,7 @@ execFileSync("git", ["init", "-q"], { cwd: folder });
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const text = `[절대](<${target}:12>) [상대](src/app.ts#L7) [폴더](src/) [프로그램](setup.exe) [없음](src/none.ts) [주소](https://example.com/a)`;
 // Claude 는 파일을 코드로 적는다.
-const written = "`src/app.ts:12` 와 `app.ts` 를 고쳤습니다. `none.ts` 는 없고 `npm run test` 는 명령입니다.\n\n```\nsrc/app.ts\n```";
+const written = "`src/app.ts:12` 와 `app.ts` 를 고쳤습니다. `none.ts` 는 없고 `npm run test` 는 명령입니다. 폴더는 `" + folder + "` 이고 `" + folder + " 2` 는 없습니다.\n\n```\nsrc/app.ts\n```";
 const picture = join(folder, "결과.png");
 // 만든 그림은 아이템 안에 있다. 앱을 켠 뒤에 넣는다.
 const made = ["m1", "m2"].map((id) => ({ type: "imageGeneration", id, status: "completed", revisedPrompt: null, failure: null, generationId: null, result: "", savedPath: picture }));
@@ -158,7 +158,7 @@ try {
   await opens("app.ts", editor);
   const codes = page.getByTestId("item-agent").locator("code");
   assert.deepEqual(await codes.evaluateAll((all) => all.map((code) => [code.textContent.trim(), code.closest("a") !== null])),
-    [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], ["src/app.ts", false]], "only a file that exists is a link");
+    [["src/app.ts:12", true], ["app.ts", true], ["none.ts", false], ["npm run test", false], [folder, true], [`${folder} 2`, false], ["src/app.ts", false]], "only a file or a folder that exists is a link");
   // 모델은 만들 파일의 이름을 먼저 적는다. 턴이 끝나면 다시 찾는다.
   await writeFile(join(folder, "src/none.ts"), "");
   const next = (status) => ({ threadId: listed.id, turn: { id: "made", status, error: null, startedAt: 3, completedAt: null, durationMs: null, items: [] } });
@@ -168,6 +168,7 @@ try {
   await rm(join(folder, "src/none.ts"));
   console.log("PASS a file link opens the file at its line");
   await opens("폴더", `show ${join(folder, "src")}`);
+  await opens(folder, `show ${folder}`);
   await opens("프로그램", `show ${join(folder, "setup.exe")}`);
   console.log("PASS folders and programs are only shown");
 
