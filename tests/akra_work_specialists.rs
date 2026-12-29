@@ -359,7 +359,7 @@ fn simultaneous_calls_can_only_start_one_session() {
 
 struct EditingBot<'a> {
     ledger: &'a Ledger,
-    edit: fn(&mut Work),
+    edit: fn(&mut Snapshot),
 }
 
 impl AkraWorkBotPort for EditingBot<'_> {
@@ -372,18 +372,20 @@ impl AkraWorkBotPort for EditingBot<'_> {
         let mut saved = self.ledger.saved.lock().unwrap();
         let snapshot = saved.as_mut().unwrap();
         assert_eq!(snapshot.attempt.state, AttemptState::Thrown);
-        (self.edit)(&mut snapshot.work);
+        (self.edit)(snapshot);
         snapshot.work.version += 1;
-        Ok(answer(Role::Review).to_string())
+        Ok(answer(snapshot.attempt.role).to_string())
     }
 }
 
 #[test]
 fn concurrent_edits_stop_or_head_change_discard_the_late_artifact_without_replaying() {
-    let edits: [fn(&mut Work); 3] = [
-        |work| work.revision += 1,
-        |work| work.stage = WorkStage::Stopped,
-        |work| work.chunks[1].pull.as_mut().unwrap().head_sha.push('c'),
+    let edits: [fn(&mut Snapshot); 5] = [
+        |s| s.work.chunks[1].revision += 1,
+        |s| s.work.stage = WorkStage::Stopped,
+        |s| s.work.chunks[1].pull.as_mut().unwrap().head_sha.push('c'),
+        |s| s.work.chunks[1].attempt_id = None,
+        |s| s.attempt.state = AttemptState::Moved,
     ];
     for edit in edits {
         let ledger = Ledger::new(Role::Review);
@@ -458,5 +460,71 @@ fn plan_and_integrated_reviews_bind_their_own_targets() {
                 .to_string()
                 .contains("maker explanation")
         );
+    }
+}
+
+#[test]
+fn unrelated_writes_keep_both_the_new_ledger_and_the_single_paid_answer() {
+    for role in ROLES {
+        let ledger = Ledger::new(role);
+        let bot = EditingBot {
+            ledger: &ledger,
+            edit: |s| {
+                s.work.budget.sends_left = 0;
+                if s.attempt.role == Role::Review {
+                    s.work.revision += 1;
+                    s.work.chunks[2].state = ChunkState::Building;
+                }
+            },
+        };
+        let input = match role {
+            Role::Review => SpecialistInput::ReviewPull {
+                pull: ledger.work.chunks[1].pull.as_ref().unwrap(),
+                body: "",
+                diff: "diff",
+            },
+            Role::Plan => SpecialistInput::Plan { facts: &[] },
+            Role::Split => SpecialistInput::Split { code: "" },
+            Role::Read => SpecialistInput::Read { dot_text: RAW },
+            _ => unreachable!(),
+        };
+        let receipt = ledger.invoke(&bot, input, &[]).unwrap();
+        let saved = ledger.snapshot();
+        assert_eq!(saved.work.version, ledger.work.version + 3);
+        assert_eq!(saved.work.budget.sends_left, 0);
+        assert_eq!(saved.receipt, Some(receipt));
+        assert_eq!(saved.attempt.state, AttemptState::Passed);
+        match role {
+            Role::Review => {
+                assert_eq!(saved.work.chunks[2].state, ChunkState::Building);
+                assert_eq!(saved.attempt.findings.len(), 1);
+            }
+            Role::Plan | Role::Split => assert_eq!(saved.work.revision, ledger.work.revision + 1),
+            _ => (),
+        }
+    }
+}
+
+#[test]
+fn plan_writers_never_overwrite_a_new_revision() {
+    for role in [Role::Plan, Role::Split] {
+        let ledger = Ledger::new(role);
+        let bot = EditingBot {
+            ledger: &ledger,
+            edit: |s| s.work.revision += 1,
+        };
+        let input = if role == Role::Plan {
+            SpecialistInput::Plan { facts: &[] }
+        } else {
+            SpecialistInput::Split { code: "" }
+        };
+        assert!(matches!(
+            ledger
+                .invoke(&bot, input, &[])
+                .unwrap_err()
+                .downcast_ref::<Error>(),
+            Some(Error::Stale)
+        ));
+        assert!(ledger.snapshot().receipt.is_none());
     }
 }
