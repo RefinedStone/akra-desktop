@@ -65,6 +65,16 @@ pub struct PlanningAuthorityDistributorDeliveryTarget {
     pub github_repository: String,
     pub repository_visibility: GithubRepositoryVisibility,
     pub integration_branch: String,
+    /// Explicit-start leases need both immutable identities in addition to the
+    /// queue's frozen source merge-base. Legacy queues omit the proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_start_identity: Option<PlanningAuthorityExplicitStartIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanningAuthorityExplicitStartIdentity {
+    pub start_commit_sha: String,
+    pub integration_base_commit_sha: String,
 }
 
 impl PlanningAuthorityDistributorDeliveryTarget {
@@ -80,6 +90,7 @@ impl PlanningAuthorityDistributorDeliveryTarget {
             github_repository: github_repository.into(),
             repository_visibility,
             integration_branch: integration_branch.into(),
+            explicit_start_identity: None,
         }
     }
 
@@ -88,6 +99,18 @@ impl PlanningAuthorityDistributorDeliveryTarget {
         credential_redacted_push_url: impl Into<String>,
     ) -> Self {
         self.credential_redacted_push_url = Some(credential_redacted_push_url.into());
+        self
+    }
+
+    pub fn with_explicit_start_identity(
+        mut self,
+        start_commit_sha: &str,
+        integration_base_commit_sha: &str,
+    ) -> Self {
+        self.explicit_start_identity = Some(PlanningAuthorityExplicitStartIdentity {
+            start_commit_sha: start_commit_sha.into(),
+            integration_base_commit_sha: integration_base_commit_sha.into(),
+        });
         self
     }
 }
@@ -200,6 +223,27 @@ pub struct PlanningAuthorityDistributorQueueRecord {
 }
 
 impl PlanningAuthorityDistributorQueueRecord {
+    /// Preserve all three immutable bases when joining a queue row to its lease.
+    pub fn matches_lease_source_range(&self, lease: &ParallelModeSlotLeaseSnapshot) -> bool {
+        if lease.frozen_source_base_commit_sha() != Some(self.source_base_commit_sha.as_str()) {
+            return false;
+        }
+        let identity = self
+            .delivery_target
+            .as_ref()
+            .and_then(|target| target.explicit_start_identity.as_ref());
+        match (&lease.start_commit_sha, identity) {
+            (None, None) => true,
+            (Some(start), Some(identity)) => {
+                identity.start_commit_sha == *start
+                    && lease.delivery_target.as_ref().is_some_and(|target| {
+                        target.integration_base_commit_sha == identity.integration_base_commit_sha
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /*
      * 영속 queue record를 화면/분배 로직용 domain item으로 축약합니다.
      * 모든 복구 메타데이터를 노출하지 않고 agent, 제목, 상태, 기준 브랜치, 짧은 SHA, note만 남겨

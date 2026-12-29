@@ -227,9 +227,24 @@ fn freeze_distributor_source_range(
     github_automation: &dyn GithubAutomationPort,
     repo_root: &str,
     target: &PlanningAuthorityDistributorDeliveryTarget,
-    expected_integration_base_commit_sha: &str,
+    lease: &ParallelModeSlotLeaseSnapshot,
     source_tip: &str,
 ) -> Result<(String, Vec<String>), String> {
+    let expected_integration_base_commit_sha = lease
+        .delivery_target
+        .as_ref()
+        .ok_or_else(|| "slot has no frozen integration target".to_string())?
+        .integration_base_commit_sha
+        .as_str();
+    let expected_source_base = lease
+        .frozen_source_base_commit_sha()
+        .ok_or_else(|| "slot has no frozen source range".to_string())?;
+    super::pool::start_commit::ensure_start_ancestor(
+        runtime,
+        repo_root,
+        lease.start_commit_sha.as_deref(),
+        source_tip,
+    )?;
     let integration_target =
         fetch_distributor_integration_target(github_automation, repo_root, target).map_err(
             |_| {
@@ -278,11 +293,11 @@ fn freeze_distributor_source_range(
             integration_target.commit_sha
         )
     })?;
-    if source_base != expected_integration_base_commit_sha {
+    if source_base != expected_source_base {
         return Err(format!(
             "source result `{}` no longer has lease-frozen base `{}` against integration target `{}`",
             short_sha(source_tip),
-            short_sha(expected_integration_base_commit_sha),
+            short_sha(expected_source_base),
             short_sha(&integration_target.commit_sha)
         ));
     }
@@ -976,19 +991,25 @@ impl ParallelModeDistributorService {
             "legacy slot lease has no immutable delivery target; discard it and dispatch the task again after operator review"
                 .to_string()
         })?;
-        let delivery_target = validate_lease_delivery_target(
+        let mut delivery_target = validate_lease_delivery_target(
             self.parallel_runtime.as_ref(),
             self.github_automation.as_ref(),
             &repo_root,
             lease_delivery_target,
             &self.delivery_safety_policy,
         )?;
+        if let Some(start) = &resolution.lease.start_commit_sha {
+            delivery_target = delivery_target.with_explicit_start_identity(
+                start,
+                &lease_delivery_target.integration_base_commit_sha,
+            );
+        }
         let (source_base_commit_sha, source_commits) = freeze_distributor_source_range(
             self.parallel_runtime.as_ref(),
             self.github_automation.as_ref(),
             &repo_root,
             &delivery_target,
-            &lease_delivery_target.integration_base_commit_sha,
+            &resolution.lease,
             &commit_sha,
         )?;
         let link_reference = self
@@ -2662,7 +2683,7 @@ fn queue_record_owns_lease(
                 && record_target.github_repository == lease_target.github_repository
                 && record_target.repository_visibility == lease_visibility
                 && record_target.integration_branch == lease_target.integration_branch
-                && record.source_base_commit_sha == lease_target.integration_base_commit_sha
+                && record.matches_lease_source_range(lease)
         });
 
     lease_session_key(lease) == record.session_key
