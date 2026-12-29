@@ -181,7 +181,7 @@ impl DotThrowService {
         check_going(work.stage, Some(chunk.state))?;
         let text = first_text(&work, chunk)?;
         let started_at = (self.now)();
-        spend(&mut work.budget, started_at)?;
+        reserve(&mut work.budget, started_at)?;
         // 계정을 읽은 뒤에 목록을 읽는다. 그 사이에 계정이 바뀌면 고른 dot 이 없거나, 보낼 때 거절된다.
         let account = (self.account)().ok_or(DotThrowError::DotNotReady("dot_account_missing"))?;
         let dots = self.dots.list_dots().map_err(DotThrowError::Dots)?;
@@ -282,7 +282,7 @@ impl DotThrowService {
         // 그만하라는 말은 새로 시키는 것이 아니다. 끝난 일과 예산이 끝난 일에도 한다.
         if !stop {
             check_going(work.stage, chunk.map(|chunk| chunk.state))?;
-            spend(&mut work.budget, (self.now)())?;
+            reserve(&mut work.budget, (self.now)())?;
         }
         let title = chunk.map_or(&work.goal, |chunk| &chunk.title);
         throw.messages.push(ThrowMessage {
@@ -627,16 +627,13 @@ fn check_going(stage: WorkStage, chunk: Option<ChunkState>) -> Result<(), DotThr
     Ok(())
 }
 
-/// 적을 때 하나를 쓴다. 보내지 못해도 돌려주지 않는다: 다시 켜져도 예산보다 많이 보내지 않는다.
-fn spend(budget: &mut Budget, now: i64) -> Result<(), DotThrowError> {
-    if now >= budget.until {
-        return Err(DotThrowError::BudgetSpent);
+/// 적을 때 하나를 쓴다. 보내지 못해도 돌려주지 않는다.
+fn reserve(budget: &mut Budget, now: i64) -> Result<(), DotThrowError> {
+    if budget.reserve_send(now) {
+        Ok(())
+    } else {
+        Err(DotThrowError::BudgetSpent)
     }
-    budget.sends_left = budget
-        .sends_left
-        .checked_sub(1)
-        .ok_or(DotThrowError::BudgetSpent)?;
-    Ok(())
 }
 
 fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, DotThrowError> {
