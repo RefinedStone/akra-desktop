@@ -150,7 +150,7 @@ export class NextTurnQueue {
 
   pause(threadId: string, reason: string): void {
     const state = this.snapshot(threadId);
-    if (state.items.length || state.waitingTurnId) this.set(threadId, { ...state, paused: reason });
+    if (state.items.length || state.waitingTurnId) this.stop(threadId, { ...state, paused: reason });
   }
 
   /** 영구히 지운 대화의 예약을 없앤다. 다시 열어 지울 수 없다. */
@@ -167,9 +167,7 @@ export class NextTurnQueue {
   /** 첨부는 그 대화를 보면서 확인하고 보낸다. 그래서 떠나면 첨부가 있는 목록은 사람을 기다린다. */
   pauseAttached(reason: string): void {
     for (const [threadId, state] of this.states) {
-      if (state.paused || !state.items.some((item) => item.attachment)) continue;
-      this.pause(threadId, reason);
-      this.stopped(threadId, reason);
+      if (!state.paused && state.items.some((item) => item.attachment)) this.pause(threadId, reason);
     }
   }
 
@@ -184,9 +182,11 @@ export class NextTurnQueue {
     for (const threadId of this.states.keys()) void this.drain(threadId);
   }
 
+  /** 이미 멈춘 예약은 다시 알리지 않는다. */
   private stop(threadId: string, state: NextTurnQueueState & { paused: string }): void {
+    const before = this.snapshot(threadId).paused;
     this.set(threadId, state);
-    if (state.items.length > 0) this.stopped(threadId, state.paused);
+    if (state.items.length > 0 && !before) this.stopped(threadId, state.paused);
   }
 
   resume(threadId: string, activeTurnId: string | null): void {
@@ -206,9 +206,9 @@ export class NextTurnQueue {
     if (this.terminals.size > 100) this.terminals.delete(this.terminals.keys().next().value!);
     const state = this.snapshot(threadId);
     if (state.waitingTurnId !== turnId) return;
-    const goalPause = goalManaged ? t("session.queueAfterGoal") : null;
     if (status !== "completed") return this.stop(threadId, { ...state, waitingTurnId: null, paused: t("session.queueTurnFailedCheck") });
-    this.set(threadId, { ...state, waitingTurnId: null, paused: state.paused ?? goalPause });
+    if (goalManaged) return this.stop(threadId, { ...state, waitingTurnId: null, paused: state.paused ?? t("session.queueAfterGoal") });
+    this.set(threadId, { ...state, waitingTurnId: null });
     void this.drain(threadId);
   }
 

@@ -459,11 +459,15 @@ export class DesktopSession {
     this.nextTurnSettings = new NextTurnSettingsController((params) => this.client.request("model/list", params),
       (cwd) => this.client.request("config/read", { cwd, includeLayers: false }));
     this.nextTurnQueue = new NextTurnQueue(async (threadId, text, beforeSend, images) => {
-      this.assertWritable("turn/start");
-      this.assertSubscribed(threadId);
-      this.assertTurnSubmissionAvailable(threadId, true);
-      // 연결하지 못했으면 보내지 않은 것이 분명하다. 결과를 모르는 예약으로 보이지 않게 한다.
-      if (this.viewedThreadId === threadId) await this.hold().catch((error) => { throw new JsonRpcError(-32600, errorMessage(error)); });
+      try {
+        this.assertWritable("turn/start");
+        this.assertSubscribed(threadId);
+        this.assertTurnSubmissionAvailable(threadId, true);
+        if (this.viewedThreadId === threadId) await this.hold();
+      } catch (error) {
+        // 보내지 않은 것이 분명하다. 결과를 모르는 예약으로 보이지 않게 한다.
+        throw new JsonRpcError(-32600, errorMessage(error));
+      }
       const response = await this.startTextTurn(threadId, text, { images, beforeSend });
       return response?.turn?.id ?? "";
       // 떠난 대화의 예약도 보낸다. 턴이 도는 대화는 떠나도 구독이 남아서 끝난 것을 안다.
@@ -937,7 +941,8 @@ export class DesktopSession {
   private async startTextTurn(threadId: string, text: string, options?: Readonly<{
     images: readonly string[]; beforeSend: ((id: number) => void) | undefined; allowPrediction?: boolean; proposalId?: string;
   }>): Promise<TurnStartResponse> {
-    this.invalidatePrediction();
+    // 떠난 대화의 예약은 지금 보는 대화의 추천을 지우지 않는다.
+    if (this.store.getOpenThreadId() === threadId) this.invalidatePrediction();
     const generation = this.conversationGeneration;
     let settings = this.nextTurnSettings.prepare(threadId);
     this.pendingTurnStarts.add(threadId);

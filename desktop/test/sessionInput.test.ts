@@ -8,6 +8,7 @@ import { UI_TOOL_NAMES } from "../src/shared/agentUi";
 import { EMPTY_KERNEL_VIEW } from "../src/renderer/kernel/kernelConnection";
 import { DesktopSession, FORK_RESPONSE_TIMEOUT_MS, forkBlockReason } from "../src/renderer/session/desktopSession";
 import { ForkOutcomeJournal } from "../src/renderer/session/forkOutcomeJournal";
+import type { IsolatedWorkspaceStarter } from "../src/renderer/session/isolatedWorkspace";
 import { type DesktopState, mergeWorkspaceFolders, moveWorkspaceThread, removeWorkspaceThread, renameWorkspaceThread, type SessionStore } from "../src/renderer/session/desktopStore";
 import type { Transcript } from "../src/renderer/conversation/transcript";
 import { JsonRpcError } from "../src/renderer/rpc/jsonRpcClient";
@@ -566,11 +567,37 @@ describe("queued session input", () => {
       expect(files.stopped).toEqual([["t1", expect.stringContaining("첨부")]]);
       files.session.stop();
       const cut = left((session) => session.queueMessage("not after a cut"));
-      cut.emitState("disconnected"); cut.emitState("connected");
+      for (let times = 0; times < 2; times += 1) { cut.emitState("disconnected"); cut.emitState("connected"); }
       await cut.finish("turn-1");
       expect(cut.starts()).toHaveLength(0);
       expect(cut.session.nextTurnQueue.snapshot("t1").paused).toContain("연결이 끊겨");
+      expect(cut.stopped).toEqual([["t1", expect.stringContaining("연결이 끊겨")]]);
       cut.session.stop();
+    });
+
+    it("tells that it waits when the turn belonged to a goal", async () => {
+      const { session, stopped, starts, receive } = left((session) => session.queueMessage("after the goal"));
+      receive({ method: "turn/completed", params: { threadId: "t1", akraGoalManaged: true, turn: { id: "turn-1", status: "completed", items: [], error: null } } });
+      await flush();
+      expect(starts()).toHaveLength(0);
+      expect(stopped).toEqual([["t1", expect.stringContaining("목표 작업이 끝난 뒤")]]);
+      session.stop();
+    });
+
+    it("stays reserved when the isolated workspace was not checked before the person left again", async () => {
+      const { session, stopped, starts, finish } = left((session) => {
+        const { isolatedWorkspace } = session as unknown as { isolatedWorkspace: IsolatedWorkspaceStarter };
+        isolatedWorkspace.bind({ id: "t1", cwd: "/work/example-app" }, { requestId: "r", repositoryDir: "/work", workspaceDir: "/work/example-app", branch: "b", baseCommit: "c", state: "prepared", reason: null });
+        session.queueMessage("only in the checked folder");
+      });
+      void session.openThread("t1");
+      await finish("turn-1");
+      void session.openThread("t2");
+      await flush();
+      expect(starts()).toHaveLength(0);
+      expect(session.nextTurnQueue.snapshot("t1").items).toMatchObject([{ state: "queued" }]);
+      expect(stopped).toEqual([["t1", expect.stringContaining("격리")]]);
+      session.stop();
     });
   });
 
@@ -1150,6 +1177,17 @@ describe("optional next prompt on a live turn (#2914)", () => {
     h.replyTo("turn/start", {turn:{id:"live-turn",status:"inProgress",items:[]}});
     await sending;
   }
+  it("stays when a reservation of another conversation goes meanwhile", async () => {
+    const h = await setup();
+    h.session.nextTurnQueue.enqueue("background", "later", "running-turn");
+    await send(h);
+    h.receive({ jsonrpc:"2.0", method:"turn/completed", params:{ threadId:"background", turn:{ id:"running-turn", status:"completed", items:[], error:null } } });
+    expect(h.sent.at(-1)).toMatchObject({ method:"turn/start", params:{ threadId:"background" } });
+    terminal(h);
+    expect(h.session.nextPrompt.snapshot()).toMatchObject({ phase:"offered", source:{ threadId:"prediction-thread" } });
+    h.unsubscribe(); h.session.stop();
+  });
+
   it("offers only the accepted live completed turn once and sends minimal context, not a new turn", async () => {
     const h = await setup();
     await send(h);
