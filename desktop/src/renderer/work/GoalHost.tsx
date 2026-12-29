@@ -68,18 +68,19 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
   const receipt = previous?.receipt;
   const criteria = task?.acceptanceCriteria ?? [];
   const choices = pullCriteria(goal);
-  const editing = open && goalMoves(goal).menu.includes("linkPr");
+  const editing = open && choices && goalMoves(goal).menu.includes("linkPr");
   const [repo, setRepo] = useState(current?.link.repository ?? "");
-  const [number, setNumber] = useState(current ? String(current.link.number) : "");
+  const [enteredNumber, setNumber] = useState(current ? String(current.link.number) : "");
+  const number = choices?.number ?? enteredNumber;
   const [head, setHead] = useState(current?.link.head ?? "");
   const [base, setBase] = useState(current?.link.base ?? "");
-  const [merge, setMerge] = useState(String(current?.link.mergeIndex ?? choices.find(x => x.text.startsWith("pr-merge:"))?.i ?? ""));
-  const [review, setReview] = useState(String(current?.link.reviewIndex ?? choices.find(x => x.text.startsWith("pr-review:"))?.i ?? ""));
+  const [merge, setMerge] = useState(String(choices?.mergeIndex ?? current?.link.mergeIndex ?? ""));
+  const [review, setReview] = useState(String(choices?.reviewIndex ?? current?.link.reviewIndex ?? ""));
   if (!editing && !previous) return null;
-  const valid = /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
+  const valid = choices && /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
     && Number.isSafeInteger(Number(number)) && Number(number) > 0 && review !== merge
-    && choices.some(x => String(x.i) === merge && !x.text.startsWith("pr-review:"))
-    && (review === "" || choices.some(x => String(x.i) === review && !x.text.startsWith("pr-merge:")));
+    && choices.merge.some(x => String(x.i) === merge)
+    && (review === "" ? choices.reviewIndex === undefined : choices.review.some(x => String(x.i) === review));
   async function connect() {
     if (!valid || !await askConfirm([`${repo}#${number} → ${base}`, head, t("work.mergeConditionIs", { condition: criteria[Number(merge)]! }),
       review !== "" && t("work.approvalConditionIs", { condition: criteria[Number(review)]! }),
@@ -99,16 +100,16 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
       <strong>{current ? t("work.editPrLink") : t("work.usePr")}</strong>
       <div className="goal-actions">
         <label>{t("work.repository")} <input value={repo} placeholder="owner/repo" onChange={e => setRepo(e.target.value)} /></label>
-        <label>{t("work.prNumber")} <input type="number" min={1} value={number} onChange={e => setNumber(e.target.value)} /></label>
+        <label>{t("work.prNumber")} <input type="number" min={1} readOnly={!!choices.number} value={number} onChange={e => setNumber(e.target.value)} /></label>
         <label>{t("work.targetBranch")} <input value={base} onChange={e => setBase(e.target.value)} /></label>
         <label>{t("work.reviewedHead")} <input value={head} maxLength={40} onChange={e => setHead(e.target.value)} /></label>
-        <label>{t("work.mergeCondition")} <select value={merge} onChange={e => setMerge(e.target.value)}>
-          <option value="">{t("work.choose")}</option>
-          {choices.filter(x => !x.text.startsWith("pr-review:")).map(x => <option key={x.i} value={x.i}>{x.text}</option>)}
+        <label>{t("work.mergeCondition")} <select value={merge} disabled={choices.mergeIndex !== undefined} onChange={e => setMerge(e.target.value)}>
+          {choices.mergeIndex === undefined && <option value="">{t("work.choose")}</option>}
+          {choices.merge.map(x => <option key={x.i} value={x.i}>{x.text}</option>)}
         </select></label>
-        <label>{t("work.approvalCondition")} <select value={review} onChange={e => setReview(e.target.value)}>
-          <option value="">{t("work.notRequired")}</option>
-          {choices.filter(x => !x.text.startsWith("pr-merge:")).map(x => <option key={x.i} value={x.i}>{x.text}</option>)}
+        <label>{t("work.approvalCondition")} <select value={review} disabled={choices.reviewIndex !== undefined} onChange={e => setReview(e.target.value)}>
+          {choices.reviewIndex === undefined && <option value="">{t("work.notRequired")}</option>}
+          {choices.review.map(x => <option key={x.i} value={x.i}>{x.text}</option>)}
         </select></label>
         <button type="button" disabled={!valid} onClick={connect}>{t("work.confirmPrLink")}</button>
       </div>

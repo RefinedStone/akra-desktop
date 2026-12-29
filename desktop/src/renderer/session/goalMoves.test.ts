@@ -69,9 +69,13 @@ it("keeps machine criteria out of both pull selectors without renumbering the re
   const machine = ["file:a", "contains:a:b", "changes-only:src/", "host-check:t:c", "ci-check:6:Tests"];
   const withCriteria = (acceptanceCriteria: string[]) => ({ ...goal, tasks: [{ ...task, acceptanceCriteria }] });
   expect(at({ ...withCriteria(machine), phase: "blocked" }).menu).not.toContain("linkPr");
-  expect(pullCriteria(withCriteria([...machine, "merge", "pr-review:6"]))).toEqual([
-    { text: "merge", i: 5 }, { text: "pr-review:6", i: 6 },
-  ]);
+  const choices = pullCriteria(withCriteria([...machine, "merge", "pr-review:6"]));
+  expect(choices?.merge.map(row => row.i)).toEqual([5]);
+  expect(choices?.review.map(row => row.i)).toEqual([6]);
+  expect(choices?.number).toBe("6");
+  expect(pullCriteria(withCriteria(["pr-merge:6", "pr-review:7"]))).toBeNull();
+  expect(pullCriteria(withCriteria(["pr-merge:6", "pr-merge:6"]))).toBeNull();
+  expect(pullCriteria(withCriteria(["pr-review:6"]))).toBeNull();
 });
 
 it("keeps a dependent goal on hold through resume, confirmation and PR linking", () => {
