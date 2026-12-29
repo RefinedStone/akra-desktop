@@ -10,6 +10,7 @@ import type { TerminalBridge } from "../../shared/bridge";
 import { shellGivesUp } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
+import { askConfirm } from "../design/askConfirm";
 import { useSettings } from "../session/settingsStore";
 import { toast, useUiStore } from "../session/uiStore";
 import { conversationTerminals } from "./conversationTerminals";
@@ -47,6 +48,9 @@ function clipboardKey(event: KeyboardEvent, selected: boolean): "copy" | "paste"
   if (event.code === "KeyC") return selected ? "copy" : null;
   return event.code === "KeyV" ? "paste" : null;
 }
+
+/** 붙여넣기 전에 보일 글자 수이다. */
+const PASTE_PREVIEW = 2_000;
 
 /** 시험이 화면 대신 버퍼를 읽을 수 있게 터미널을 요소에 붙여 둔다 (WebGL 로 그리면 DOM 에 글자가 없다). */
 export interface TerminalElement extends HTMLDivElement {
@@ -119,6 +123,20 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     const selection = [terminal.onSelectionChange(syncSelection), terminal.onWriteParsed(syncSelection)];
     const syncAfterMouse = () => window.setTimeout(syncSelection);
     document.addEventListener("mouseup", syncAfterMouse);
+    // PowerShell 과 cmd 는 붙여 넣은 줄을 받는 대로 실행한다. 묶음 붙여넣기를 켠 프로그램은 사람이 Enter 를 누를 때까지 실행하지 않는다.
+    const paste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (terminal.modes.bracketedPasteMode || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // 한 줄이면 끝의 줄바꿈만 뺀다. 실행은 사람이 한다.
+      const line = text.replace(/[\r\n]+$/, "");
+      if (!/[\r\n]/.test(line)) return terminal.paste(line);
+      const shown = line.length > PASTE_PREVIEW ? `${line.slice(0, PASTE_PREVIEW)}…` : line;
+      void askConfirm(t("terminal.askPaste", { count: line.split(/\r\n|\r|\n/).length, text: shown }), t("terminal.paste")).then((run) => {
+        if (run && !disposed) terminal.paste(text);
+      });
+    };
     // 끌어 놓은 파일은 경로만 넣는다. 실행은 사용자가 한다.
     const dragOver = (event: DragEvent) => {
       if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
@@ -148,6 +166,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       },
     };
     if (threadId) conversationTerminals.set(threadId, conversation);
+    container.addEventListener("paste", paste, true);
     container.addEventListener("dragover", dragOver);
     container.addEventListener("drop", drop);
     try {
@@ -240,6 +259,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       input.dispose();
       for (const listener of selection) listener.dispose();
       document.removeEventListener("mouseup", syncAfterMouse);
+      container.removeEventListener("paste", paste, true);
       container.removeEventListener("dragover", dragOver);
       container.removeEventListener("drop", drop);
       resize.dispose();

@@ -16,6 +16,8 @@ export const terminal = {
   "terminal.hide": "Hide terminal",
   "terminal.find": "Find in the terminal output",
   "terminal.openLink": "{key}click to open",
+  "terminal.askPaste": "This is {count} lines. The shell runs each line as soon as you paste it.\n\n{text}",
+  "terminal.paste": "Paste",
   "terminal.copied": "Copied the selected output",
   "terminal.shellEnded": "[The shell ended: exit code {code}]",
   "terminal.shellFailed": "Cannot open the shell: {reason}",
