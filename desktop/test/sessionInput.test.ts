@@ -1929,6 +1929,18 @@ describe("a thread that no one has open", () => {
       expect(asked("turn/start")).toBe(0);
     });
 
+    it("does not take a lost connection for a move", async () => {
+      const h = await viewed();
+      const sending = h.session.sendMessage("계속해 줘");
+      sending.catch(() => undefined);
+      await flush();
+      expect(h.asked("thread/resume")).toBe(1);
+      h.emitState("disconnected");
+      await expect(sending).rejects.toThrow();
+      expect(h.asked("turn/start")).toBe(0);
+      expect(h.state.openThreadId).toBe("old");
+    });
+
     it("does not send when another app has the lock", async () => {
       const { sending, answer, replyTo, asked } = await left();
       await answer({ error: { code: -32600, message: "thread old already has an active writer" } });
