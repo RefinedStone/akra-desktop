@@ -319,3 +319,120 @@ fn a_new_plan_is_current_only_until_the_next_edit() {
     w.revision += 1;
     assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
 }
+
+#[test]
+fn late_results_never_reopen_work_or_ask_for_more_budget() {
+    let (mut w, mut a, mut r) = fixture();
+    w.budget.sends_left = 0;
+    let target = r.target.clone();
+    let p = Progress {
+        now: w.budget.until,
+        target: target.as_ref(),
+        consecutive_unchanged: 2,
+        ..Progress::default()
+    };
+    r.target = None;
+    assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
+    r.target = target.clone();
+    r.revision += 1;
+    let p = Progress {
+        target: r.target.as_ref(),
+        ..p
+    };
+    assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
+    r.revision -= 1;
+    for stage in [WorkStage::Done, WorkStage::Stopped] {
+        w.stage = stage;
+        assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
+    }
+    w.stage = WorkStage::Doing;
+    for state in [
+        AttemptState::Moved,
+        AttemptState::Dropped,
+        AttemptState::Failed,
+    ] {
+        a.state = state;
+        assert_eq!(next(&w, &a, None, &p), Next::Ignore);
+    }
+}
+
+#[test]
+fn dot_delivery_and_work_failures_have_distinct_recovery_paths() {
+    for role in [Role::Build, Role::Research] {
+        let (mut w, mut a, mut r) = fixture();
+        a.engine = Engine::Dot;
+        a.role = role;
+        if role == Role::Build {
+            a.id = "a-2".into();
+        } else {
+            a.chunk_id = None;
+            a.revision = w.revision;
+            r.revision = a.revision;
+        }
+        r.attempt_id.clone_from(&a.id);
+        r.target = None;
+        let p = Progress::default();
+        for observed in [Unlinked, NoPull, Asked, Quiet, Fix] {
+            r.result = observed;
+            assert_eq!(next(&w, &a, Some(&r), &p), Next::FollowThrow(observed));
+        }
+        if role == Role::Research {
+            r.result = Done;
+            assert_eq!(next(&w, &a, Some(&r), &p), Next::Call(Role::Read));
+        }
+        r.result = Failed;
+        for (delivery, expected) in [
+            (Delivery::Observed, Next::RetryFresh(role)),
+            (Delivery::Uncertain, Next::FollowThrow(Failed)),
+            (Delivery::NotSent, Next::HandoffToCodex(role)),
+        ] {
+            let progress = Progress {
+                dot_delivery: Some(delivery),
+                ..p
+            };
+            assert_eq!(next(&w, &a, Some(&r), &progress), expected);
+        }
+        w.budget.sends_left = 0;
+        let p = Progress {
+            dot_delivery: Some(Delivery::NotSent),
+            ..p
+        };
+        assert_eq!(next(&w, &a, Some(&r), &p), Next::AskPerson);
+    }
+}
+
+#[test]
+fn stale_integrated_sha_and_foreign_attempt_cannot_verify_work() {
+    let (mut w, mut a, mut r) = fixture();
+    w.stage = WorkStage::Checking;
+    for c in &mut w.chunks {
+        c.state = ChunkState::Merged;
+    }
+    a.chunk_id = None;
+    a.revision = w.revision;
+    r.revision = a.revision;
+    r.result = Pass;
+    r.target = Some(ReceiptTarget::Integrated { sha: "old".into() });
+    let target = ReceiptTarget::Integrated { sha: "new".into() };
+    let p = Progress {
+        target: Some(&target),
+        ..Progress::default()
+    };
+    assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
+    r.target = Some(target.clone());
+    a.work_id = "different".into();
+    assert_eq!(next(&w, &a, Some(&r), &p), Next::Ignore);
+}
+
+#[test]
+fn broken_dependency_graphs_cannot_wait_without_running_work() {
+    let (mut w, _, _) = fixture();
+    w.chunks[1].state = ChunkState::Waiting;
+    for id in ["missing", "c-store", "c-write", "c-photo"] {
+        w.chunks[0].state = ChunkState::Waiting;
+        w.chunks[0].needs = vec![id.into()];
+        assert_eq!(ready_chunks(&w), Next::AskPerson);
+    }
+    w.chunks[1].state = ChunkState::Building;
+    assert_eq!(ready_chunks(&w), Next::Wait);
+}

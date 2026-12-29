@@ -5,6 +5,7 @@ use super::attempt::{
 };
 use super::engine::Engine;
 use super::{Chunk, ChunkState, Work, WorkStage};
+use crate::domain::delegation::Delivery;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
@@ -13,6 +14,9 @@ pub enum Next {
     AskPerson,
     Call(Role),
     RetryFresh(Role),
+    /// D2 §6. Close the dot attempt and check that Codex is enabled before
+    /// reserving its replacement. Never run the default dot-first picker here.
+    HandoffToCodex(Role),
     BuildSmall,
     Build(Vec<String>),
     Review(ReceiptTarget),
@@ -32,6 +36,8 @@ pub struct Progress<'a> {
     pub target: Option<&'a ReceiptTarget>,
     pub public_research: bool,
     pub retried: bool,
+    /// A missing acknowledgement is not proof of non-delivery.
+    pub dot_delivery: Option<Delivery>,
     pub plan_fixes: u32,
     pub pull_fixes: u32,
     pub consecutive_unchanged: u32,
@@ -114,10 +120,20 @@ fn ready_chunks(work: &Work) -> Next {
         .take(work.budget.sends_left as usize)
         .map(|chunk| chunk.id.clone())
         .collect();
-    if ids.is_empty() {
+    if !ids.is_empty() {
+        return Next::Build(ids);
+    }
+    // Split validates the DAG. Even if an edit leaves an orphan or a cycle,
+    // never wait forever with no running chunk to release a dependency.
+    if work.chunks.iter().any(|c| {
+        matches!(
+            c.state,
+            ChunkState::Building | ChunkState::Checking | ChunkState::Fixing
+        )
+    }) {
         Next::Wait
     } else {
-        Next::Build(ids)
+        Next::AskPerson
     }
 }
 
@@ -182,25 +198,32 @@ pub fn next(
     progress: &Progress<'_>,
 ) -> Next {
     use ReceiptResult::*;
+    if !current(work, attempt, progress)
+        || receipt.is_some_and(|r| {
+            r.attempt_id != attempt.id
+                || r.revision != attempt.revision
+                || r.target.as_ref() != progress.target
+        })
+    {
+        return Next::Ignore;
+    }
     if !work.budget.can_send(progress.now) || progress.consecutive_unchanged >= 2 {
         return Next::AskPerson;
-    }
-    if !current(work, attempt, progress) {
-        return Next::Ignore;
     }
     let Some(receipt) = receipt else {
         return retry(attempt.role, progress);
     };
-    if receipt.attempt_id != attempt.id
-        || receipt.revision != attempt.revision
-        || receipt.target.as_ref() != progress.target
-    {
-        return Next::Ignore;
-    }
     if receipt.line.trim().is_empty() || receipt.line.chars().count() > RECEIPT_LINE_MAX_CHARS {
         return retry(attempt.role, progress);
     }
     match (attempt.role, receipt.result) {
+        (Role::Build | Role::Research, Failed) if attempt.engine == Engine::Dot => {
+            match progress.dot_delivery {
+                Some(Delivery::NotSent) => Next::HandoffToCodex(attempt.role),
+                Some(Delivery::Accepted | Delivery::Observed) => retry(attempt.role, progress),
+                _ => Next::FollowThrow(Failed),
+            }
+        }
         (_, Failed) => retry(attempt.role, progress),
         (Role::Plan, Ready) => Next::Call(Role::Split),
         (Role::Plan, Facts) => Next::Call(if progress.public_research {
