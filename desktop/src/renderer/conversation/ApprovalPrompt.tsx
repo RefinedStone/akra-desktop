@@ -7,6 +7,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useMemo } from "react";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { T } from "../design/T";
+import { useSettledClicks } from "../design/useSettledClicks";
 import { useConversationStore } from "../session/desktopStore";
 import { MOD_KEY } from "../session/uiStore";
 import { answerKey, answersWithDecision, APPROVAL_DECISIONS, asksPermission, type ApprovalDecision, type PendingApproval } from "./approvals";
@@ -106,6 +107,7 @@ export function ApprovalPrompt({
   const openThreadId = useConversationStore((state) => state.openThreadId);
   const pending = useConversationStore((state) => state.pendingApprovals);
   const approvals = pending.filter((approval) => approval.threadId === openThreadId);
+  const cards = useSettledClicks(approvals.map(({ requestId }) => requestId).join());
 
   function answer(target: HTMLElement, approval: PendingApproval, decision: ApprovalDecision, key?: string) {
     const input = target.closest(".composer-area")?.querySelector<HTMLTextAreaElement>(".composer > textarea");
@@ -130,7 +132,7 @@ export function ApprovalPrompt({
     return null;
   }
   return (
-    <section className="approvals" data-testid="approvals">
+    <section ref={cards} className="approvals" data-testid="approvals">
       {approvals.map((approval) => (
         <div key={String(approval.requestId)} className={asksPermission(approval) ? "approval-card" : "question-card"} role="alertdialog" aria-label={APPROVAL_TITLE[approval.kind]} data-testid="approval">
           <header>

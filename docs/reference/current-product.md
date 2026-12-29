@@ -273,6 +273,8 @@ Deployments can opt down with `AKRA_APP_SERVER_APPROVAL_POLICY`,
 `CODEX_EXEC_LOOP_APP_SERVER_*` names stop startup with a rename message. When approvals are enabled, only the interactive main
 conversation can answer a reviewable command or bounded additional permission request. Use the
 Desktop approval controls or the matching approval request IDs in the supported CLI decision.
+When an approval or a question comes or goes, Desktop ignores mouse clicks on these cards for half a second, because the buttons
+move. A double click never answers the next request. The keyboard is not blocked.
 Timeout, interrupt, disconnect, invalid payloads, uninspectable file-change requests, and
 unattended workers fail closed. No session-wide grant is cached. On the shared Gateway app-server, the
 kernel answers only the requests of the turn that it runs, and it declines the approval requests of the

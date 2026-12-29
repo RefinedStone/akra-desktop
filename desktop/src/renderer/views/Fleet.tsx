@@ -7,6 +7,7 @@ import { attentionFailureTurn } from "../conversation/attentionFailure";
 import { APPROVAL_TITLE } from "../conversation/ApprovalPrompt";
 import { Icon } from "../design/icons";
 import { MenuItem, PopMenu } from "../design/PopMenu";
+import { useSettledClicks } from "../design/useSettledClicks";
 import { writeAttentionPreference } from "../kernel/attentionPreferences";
 import { attentionCauseText } from "../kernel/attentionWords";
 import { FLEET_GROUPS, fleetFollows, type FleetDemand } from "../kernel/fleetDemands";
@@ -168,6 +169,7 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
   const open = rows.filter((row) => !row.snoozed), snoozed = rows.filter((row) => row.snoozed);
   open.sort((a, b) => Number(b.pinned) - Number(a.pinned));
   if (frozen) open.sort(inOrder(frozen, (row) => row.demand.key));
+  const lists = useSettledClicks(open.map((row) => row.demand.key).join());
   // 할 일의 순서는 자주 바뀐다. 거르기 단추는 이름순으로 두어 누르는 순간에 움직이지 않게 한다.
   const repos = [...new Set(open.flatMap((row) => row.demand.workspace ?? []))]
     .sort((a, b) => folderName(a).localeCompare(folderName(b)) || a.localeCompare(b));
@@ -230,13 +232,14 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
         <Unknown paths={unknown} onWorkspace={connect} />
         {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && ` · ${t("views.lastCheck", { time: new Date(checkedAt).toLocaleString(locale()) })}`}</p>}
         <div className="fleet-groups" onMouseEnter={() => setFrozen(open.map((row) => row.demand.key))} onMouseLeave={() => setFrozen(null)}>
-          {FLEET_GROUPS.map((group) => {
+          {/* 바깥 칸이 마우스를 놓치면 순서가 풀린다. 그래서 안쪽만 쉰다. */}
+          <div ref={lists} style={{ display: "contents" }}>{FLEET_GROUPS.map((group) => {
             const members = shown.filter((row) => row.demand.group === group.id);
             return members.length > 0 && <section key={group.id} aria-label={group.title} data-fleet-group={group.id}>
               <h2>{group.title} <span className="muted">{members.length}</span></h2>
               <ul className="fleet-list">{members.map(draw)}</ul>
             </section>;
-          })}
+          })}</div>
         </div>
         {later.length > 0 && <details data-testid="fleet-later"><summary>{t("views.snoozedCount", { total: later.length })}</summary><ul className="fleet-list">{later.map(draw)}</ul></details>}
         <Follows title={t("sidebar.groupRead")} mark="unread" threads={follows("unread")} onOpenThread={rest.onOpenThread} />

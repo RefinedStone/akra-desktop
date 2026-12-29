@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
+import { useSettledClicks } from "../design/useSettledClicks";
 import { type McpWriteApprovalRequest, useMcpWriteApprovals } from "../session/mcpWriteApprovals";
 
 const ARGUMENT_PREVIEW_CHARS = 600;
@@ -55,9 +56,10 @@ function McpWriteApproval({ request, onAnswer }: { request: McpWriteApprovalRequ
 
 export function McpWriteApprovals({ onAnswer }: { onAnswer: Answer }) {
   const requests = useMcpWriteApprovals((state) => state.requests);
+  const cards = useSettledClicks(requests.map(({ id }) => id).join());
   if (requests.length === 0) return null;
   return (
-    <section className="mcp-write-approvals" data-testid="mcp-write-approvals">
+    <section ref={cards} className="mcp-write-approvals" data-testid="mcp-write-approvals">
       {requests.map((request) => <McpWriteApproval key={request.id} request={request} onAnswer={onAnswer} />)}
     </section>
   );
