@@ -231,15 +231,14 @@ export function Fleet({ workspace, onWorkspace, onOpenItem, onRefresh, ...rest }
         {threads.claudeUnknown && <p className="fleet-unknown" role="status" data-testid="fleet-claude"><Icon name="alert" size={14} /><span>{t("views.claudeItemsUnread")}</span></p>}
         <Unknown paths={unknown} onWorkspace={connect} />
         {offline && <p role="status">ChatGPT · {offline}{checkedAt > 0 && ` · ${t("views.lastCheck", { time: new Date(checkedAt).toLocaleString(locale()) })}`}</p>}
-        <div className="fleet-groups" onMouseEnter={() => setFrozen(open.map((row) => row.demand.key))} onMouseLeave={() => setFrozen(null)}>
-          {/* 바깥 칸이 마우스를 놓치면 순서가 풀린다. 그래서 안쪽만 쉰다. */}
-          <div ref={lists} style={{ display: "contents" }}>{FLEET_GROUPS.map((group) => {
+        <div ref={lists} className="fleet-groups" onMouseEnter={() => setFrozen(open.map((row) => row.demand.key))} onMouseLeave={() => setFrozen(null)}>
+          {FLEET_GROUPS.map((group) => {
             const members = shown.filter((row) => row.demand.group === group.id);
             return members.length > 0 && <section key={group.id} aria-label={group.title} data-fleet-group={group.id}>
               <h2>{group.title} <span className="muted">{members.length}</span></h2>
               <ul className="fleet-list">{members.map(draw)}</ul>
             </section>;
-          })}</div>
+          })}
         </div>
         {later.length > 0 && <details data-testid="fleet-later"><summary>{t("views.snoozedCount", { total: later.length })}</summary><ul className="fleet-list">{later.map(draw)}</ul></details>}
         <Follows title={t("sidebar.groupRead")} mark="unread" threads={follows("unread")} onOpenThread={rest.onOpenThread} />

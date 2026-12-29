@@ -3036,7 +3036,7 @@ a {
   gap: var(--space-4);
 }
 
-.fleet-groups:has(> :empty) {
+.fleet-groups:empty {
   display: none;
 }
 
