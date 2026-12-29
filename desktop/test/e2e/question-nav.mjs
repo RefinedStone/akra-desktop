@@ -247,6 +247,13 @@ try {
   await question(24).click();
   await atTop(24);
   await reads(24);
+  // 끝으로 간 뒤에 스크롤 이벤트를 기다리지 않고 위로 눌러도 마지막 질문에서 센다.
+  await settled();
+  await input.press("Alt+ArrowUp");
+  await atTop(23);
+  await settled();
+  await input.evaluate((element) => { for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) element.dispatchEvent(new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true })); });
+  await atTop(24);
   // 다음 질문이 없으면 답의 끝으로 간다. 마지막 질문으로 가는 중에 눌러도 끝에 머문다.
   await settled();
   await input.press("Alt+ArrowUp");
