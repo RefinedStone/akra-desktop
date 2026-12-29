@@ -1470,6 +1470,8 @@ export class DesktopSession {
     if (claimId) void this.bridge.browser?.agent.releaseUiClaim(claimId).catch(() => undefined);
     this.provisionalTitles.forget(threadId);
     this.addedThreads.delete(threadId);
+    this.keptLeft.delete(threadId);
+    setRunningCommands(threadId, []);
     this.store.removeThread(threadId);
   }
 
@@ -1812,13 +1814,16 @@ export class DesktopSession {
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
     if (previousId && previousId !== nextThreadId) {
       this.titleSources.delete(previousId);
-      leaveRunningCommands(previousId, this.store.getTranscript()?.turns.at(-1));
       this.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId) {
       if (this.fullWrites()) this.keptLeft.add(previousId);
       if (this.runningTurnId(previousId) === null && !this.hasWork(previousId)) void this.release(previousId);
     }
+    if (!previousId || previousId === nextThreadId) return;
+    // 떠난 대화의 목록은 구독을 남긴 동안에만 다시 읽는다. 구독이 없으면 아는 것이 없다.
+    if (this.connected && this.keptLeft.has(previousId)) leaveRunningCommands(previousId, this.store.getTranscript()?.turns.at(-1));
+    else setRunningCommands(previousId, []);
   }
 
   private connectWork(home: string): void {
