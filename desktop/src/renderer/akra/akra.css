@@ -1,0 +1,54 @@
+/* Product version of the selected plan 65 C layout, using shared design tokens. */
+.akra-workspace { flex: 1; display: flex; min-width: 0; min-height: 0; height: 100%; font-size: var(--text-l); container-type: inline-size; }
+.akra-workspace :is(p, h2, h3, ol, ul) { margin: 0; }
+.akra-workspace :is(ol, ul) { padding: 0; list-style: none; }
+.akra-workspace :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.akra-workspace button { padding: var(--space-1-half) var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--bg-elevated); color: var(--text); cursor: pointer; }
+.akra-workspace button:hover { background: var(--bg-hover); }
+.akra-workspace button:disabled { opacity: .45; cursor: default; }
+.akra-workspace button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.akra-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.akra-grow { flex: 1; min-width: 0; }
+.akra-dim { color: var(--text-3); font-size: var(--text-m); }
+.akra-column { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.akra-talk { flex: 0 0 44%; border-right: 1px solid var(--line); }
+.akra-talk > h2 { padding: var(--space-4); font-size: var(--text-l); }
+.akra-alone > .akra-talk { flex: 1; max-width: 720px; margin: 0 auto; border: 0; }
+.akra-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-4) var(--space-4); overflow-wrap: anywhere; }
+.akra-said { display: flex; flex-direction: column; gap: var(--space-2); }
+.akra-said > :first-child { margin-top: auto; }
+.akra-said p { white-space: pre-wrap; }
+.akra-me { align-self: flex-end; max-width: 85%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-l); background: var(--bg-active); }
+.akra-reply { max-width: 94%; line-height: 1.6; }
+.akra-composer { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4) var(--space-4); }
+.akra-composer input { flex: 1; min-width: 100px; height: 38px; padding: 0 var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--bg-elevated); color: var(--text); font: inherit; }
+.akra-composer .akra-dim { font-size: var(--text-s); }
+.akra-sheet > .akra-scroll { padding-top: var(--space-4); }
+.akra-goal { font-size: var(--text-xl); line-height: 1.4; }
+.akra-workspace button.akra-link { padding: 0; border: 0; background: none; color: var(--text-3); font-size: var(--text-s); }
+.akra-workspace button.akra-link:hover { color: var(--text); text-decoration: underline; }
+.akra-part { margin-top: var(--space-3); }
+.akra-workspace button.akra-part-toggle { border: 0; background: none; padding: var(--space-1) 0; color: var(--text-2); font-size: var(--text-m); font-weight: 600; text-align: left; }
+.akra-text { white-space: pre-wrap; line-height: 1.6; }
+.akra-list, .akra-facts { display: grid; gap: var(--space-1); }
+.akra-list li, .akra-facts li { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-1-half) var(--space-2); border-radius: var(--radius-s); font-size: var(--text-m); }
+.akra-list li { border: 1px solid var(--line); }
+.akra-workspace [data-tone="run"] { border-color: var(--accent); background: var(--accent-bg); }
+.akra-workspace [data-tone="warn"] { background: var(--warn-bg); }
+.akra-workspace [data-tone="off"] { color: var(--text-3); border-style: dashed; }
+.akra-workspace [data-tone="ok"] > .akra-state { color: var(--ok); }
+.akra-note { display: block; color: var(--text-2); font-size: var(--text-s); }
+.akra-state { flex: none; font-size: var(--text-s); font-weight: 600; }
+.akra-fact-name { flex: 0 1 112px; color: var(--text-3); }
+.akra-facts .akra-dim { font-size: var(--text-s); }
+.akra-table-scroll { max-width: 100%; overflow-x: auto; }
+.akra-table { width: 100%; border-collapse: collapse; font-size: var(--text-m); }
+.akra-table :is(th, td) { padding: var(--space-1-half) var(--space-2); border-bottom: 1px solid var(--line); text-align: left; min-width: 64px; }
+.akra-table th { color: var(--text-3); font-size: var(--text-s); font-weight: 500; }
+.akra-choice { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-m); background: var(--warn-bg); }
+.akra-options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@container (max-width: 620px) {
+  .akra-talk { flex-basis: 50%; }
+  .akra-scroll { padding-left: var(--space-2); padding-right: var(--space-2); }
+  .akra-composer { padding-left: var(--space-2); padding-right: var(--space-2); }
+}

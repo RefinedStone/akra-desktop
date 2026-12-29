@@ -1,0 +1,146 @@
+import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { ReadResult } from "../../shared/akraWork";
+import { setLanguage } from "../../shared/i18n";
+import { activeWork, AkraWriteNotSent, answerQuestion, sendDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { SheetBody } from "./SheetBody";
+import { AkraWorkspace } from "./AkraWorkspace";
+
+const fixture = JSON.parse(raw);
+const samples = fixture.methods.read.results as Record<string, ReadResult>;
+function source(snapshot: ReadResult): AkraSurfaceSource {
+  return { getSnapshot: () => snapshot, subscribe: () => () => {}, say: async () => {}, answer: async () => {}, openRoom: async () => {} };
+}
+afterEach(() => { setLanguage("ko"); useAkraSurface.setState({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} }); });
+
+describe("Akra sheet contract", () => {
+  it.each(["feature", "research", "bug", "question"])("renders the shared %s fixture with one product renderer", (name) => {
+    const snapshot = samples[name]!;
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }));
+    expect(html).toContain('data-testid="akra-talk"');
+    expect(html).toContain(snapshot.said[0]!.text);
+    expect(html.includes('data-testid="akra-sheet"')).toBe(name !== "question");
+    expect(html).not.toMatch(/sample-model|sample-account|attemptId|sendsLeft|headSha|receipt|Codex|Claude/);
+    expect(html.includes('data-testid="akra-open-room"')).toBe(snapshot.works.some((view) => view.dotRoom !== null));
+  });
+
+  it("does not reopen an old sheet after a short question, even when old works remain", () => {
+    expect(activeWork({ ...samples.question!, works: samples.feature!.works })).toBeNull();
+    const unordered = { ...samples.feature!, said: [...samples.feature!.said].reverse() };
+    expect(activeWork(unordered)?.work.id).toBe("w-1");
+  });
+
+  it("does not invent a sheet for empty parts or a missing work", () => {
+    const snapshot = samples.feature!;
+    expect(activeWork({ ...snapshot, works: [] })).toBeNull();
+    const noParts = { ...samples.deciding!, works: samples.deciding!.works.map((view) => ({ ...view, work: { ...view.work, sheet: [] } })) };
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(noParts), workspace: null }));
+    expect(html).not.toContain('data-testid="akra-sheet"');
+    expect(html).toContain('data-testid="akra-choice"');
+  });
+
+  it("falls back to escaped text without exposing unknown payload internals", () => {
+    const work = samples.feature!.works[0]!.work;
+    const render = (body: unknown) => renderToStaticMarkup(createElement(SheetBody, { body, work }));
+    const html = render({ kind: "future", text: "<script>not executable</script>", engine: "secret-engine", receipt: "private" });
+    expect(html).toContain("&lt;script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toMatch(/secret-engine|private/);
+    expect(render({ kind: "future", receipt: "private" })).toContain("이 부품은 아직 표시할 수 없습니다.");
+    expect(render(null)).toContain("이 부품은 아직 표시할 수 없습니다.");
+    expect(render({ kind: "list", rows: [{ kind: "chunk", chunkId: "missing" }, null] })).toContain("아직 표시");
+    expect(render({ kind: "table", columns: [null], rows: [null, [null]] })).not.toContain("null");
+  });
+
+  it("resolves only referenced chunks and decisions, with translated states", () => {
+    setLanguage("en");
+    const snapshot = samples.feature!;
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }));
+    expect(html).toContain("Merged"); expect(html).toContain("Fixing");
+    expect(html).toContain("You can keep talking while work continues.");
+    const deciding = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(samples.deciding!), workspace: null }));
+    expect(deciding).toContain("Researching"); expect(deciding).toContain("Please decide");
+  });
+
+  it("is off by default and old cleanup cannot remove a newer binding", () => {
+    expect(useAkraSurface.getState().source).toBeNull();
+    const first = source(samples.feature!), second = source(samples.bug!);
+    const dispose = installAkraSurface(first);
+    installAkraSurface(second); dispose();
+    expect(useAkraSurface.getState().source).toBe(second);
+  });
+
+  it("preserves human folds independently of work revision and part id collisions", () => {
+    installAkraSurface(source(samples.feature!));
+    setPartOpen("w-1", "decisions", true); setPartOpen("w-2", "decisions", false);
+    useAkraSurface.setState({ openedAt: null });
+    expect(useAkraSurface.getState().folds[foldKey("w-1", "decisions")]).toBe(true);
+    expect(useAkraSurface.getState().folds[foldKey("w-2", "decisions")]).toBe(false);
+    expect(foldKey("a/b", "c")).not.toBe(foldKey("a", "b/c"));
+  });
+});
+
+it("keeps an in-flight submission locked across navigation and preserves newer words", async () => {
+  let release!: () => void;
+  const say = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+  const current = { ...source(samples.feature!), say };
+  installAkraSurface(current);
+  useAkraSurface.setState({ draft: "first" });
+  const pending = sendDraft(current, "/work");
+  useAkraSurface.setState({ openedAt: null, draft: "next words" });
+  await sendDraft(current, "/work");
+  expect(say).toHaveBeenCalledTimes(1);
+  expect(useAkraSurface.getState().sending).toBe(true);
+  release(); await pending;
+  expect(useAkraSurface.getState().draft).toBe("next words");
+  expect(useAkraSurface.getState().sending).toBe(false);
+});
+
+it("a late send completion cannot clear another source's draft", async () => {
+  let release!: () => void;
+  const first = { ...source(samples.feature!), say: () => new Promise<void>((resolve) => { release = resolve; }) };
+  installAkraSurface(first); useAkraSurface.setState({ draft: "old" });
+  const pending = sendDraft(first, null);
+  const second = source(samples.bug!);
+  installAkraSurface(second); useAkraSurface.setState({ draft: "new" });
+  release(); await pending;
+  expect(useAkraSurface.getState().source).toBe(second);
+  expect(useAkraSurface.getState().draft).toBe("new");
+});
+
+it("keeps failed text and prevents duplicate question answers before a new snapshot", async () => {
+  const answer = vi.fn(async () => {});
+  const current = { ...source(samples.deciding!), answer, say: async () => { throw new Error("lost response"); } };
+  installAkraSurface(current); useAkraSurface.setState({ draft: "keep me" });
+  await sendDraft(current, null);
+  expect(useAkraSurface.getState().sendFailed).toBe("unknown");
+  expect(useAkraSurface.getState().draft).toBe("keep me");
+  const params = { workId: "w-1", questionId: "q-place", optionId: "below" };
+  await answerQuestion(current, "question", params);
+  useAkraSurface.setState({ openedAt: null });
+  await answerQuestion(current, "question", params);
+  expect(answer).toHaveBeenCalledTimes(1);
+});
+
+it("locks unknown sends and choices across navigation, but permits proven pre-dispatch retry", async () => {
+  const say = vi.fn(async () => { throw new Error("response lost after send"); });
+  const answer = vi.fn(async () => { throw new Error("response lost after answer"); });
+  const current = { ...source(samples.deciding!), say, answer };
+  installAkraSurface(current); useAkraSurface.setState({ draft: "do not duplicate" });
+  await sendDraft(current, null); useAkraSurface.setState({ openedAt: null });
+  await sendDraft(current, null);
+  expect(say).toHaveBeenCalledTimes(1);
+  const params = { workId: "w-1", questionId: "q-place", optionId: "below" };
+  await answerQuestion(current, "question", params); await answerQuestion(current, "question", params);
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(useAkraSurface.getState().answers.question).toBe("unknown");
+  const rejected = vi.fn(async () => { throw new AkraWriteNotSent("not dispatched"); });
+  const next = { ...source(samples.feature!), say: rejected };
+  installAkraSurface(next); useAkraSurface.setState({ draft: "safe retry" });
+  await sendDraft(next, null); await sendDraft(next, null);
+  expect(rejected).toHaveBeenCalledTimes(2);
+  expect(useAkraSurface.getState().sendFailed).toBe("rejected");
+});

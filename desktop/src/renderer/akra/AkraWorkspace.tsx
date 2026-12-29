@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+
+import type { Question, WorkView } from "../../shared/akraWork";
+import { t } from "../../shared/i18n";
+import { activeWork, answerQuestion, sendDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { SheetBody } from "./SheetBody";
+import "./akra.css";
+
+function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
+  const folds = useAkraSurface((state) => state.folds);
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { work, dotRoom } = view;
+  const openRoom = async () => {
+    if (!dotRoom || opening) return;
+    setOpening(true); setFailed(false);
+    try { await source.openRoom(dotRoom); } catch { setFailed(true); }
+    finally { setOpening(false); }
+  };
+  return <section className="akra-column akra-sheet" data-testid="akra-sheet" aria-label={t("akra.sheet")}>
+    <div className="akra-scroll">
+      <div className="akra-line"><h2 className="akra-goal akra-grow">{work.goal}</h2>
+        {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
+      </div>
+      <p className="akra-dim">{work.project}</p>
+      {failed && <p role="alert">{t("akra.roomFailed")}</p>}
+      {work.sheet.map((part) => {
+        const open = folds[foldKey(work.id, part.id)] ?? !part.folded;
+        return <section className="akra-part" key={part.id} data-testid={`akra-part-${part.id}`}>
+          <h3><button type="button" className="akra-part-toggle" aria-expanded={open} onClick={() => setPartOpen(work.id, part.id, !open)}
+            aria-controls={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}>
+            <span aria-hidden="true">{open ? "▾" : "▸"}</span> {part.title ?? t("akra.details")}
+          </button></h3>
+          <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} work={work} /></div>
+        </section>;
+      })}
+    </div>
+  </section>;
+}
+
+function Choice({ workId, question, source }: { workId: string; question: Question; source: AkraSurfaceSource }) {
+  const key = JSON.stringify([workId, question.id]);
+  const status = useAkraSurface((state) => state.answers[key]);
+  const pending = status === "pending" || status === "sent" || status === "unknown";
+  const failed = status === "unknown" || status === "rejected";
+  const pick = (optionId: string) => answerQuestion(source, key, { workId, questionId: question.id, optionId });
+  return <div className="akra-choice" data-testid="akra-choice">
+    <p>{question.text}</p><div className="akra-options">{question.options.map((option) =>
+      <button key={option.id} type="button" disabled={pending} onClick={() => void pick(option.id)} data-testid={`akra-pick-${option.id}`}>{option.label}</button>)}</div>
+    {failed && <p role="alert">{t(status === "unknown" ? "akra.answerUnknown" : "akra.answerRejected")}</p>}
+  </div>;
+}
+
+export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource; workspace: string | null }) {
+  const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
+  const work = activeWork(snapshot);
+  const sheet = work && work.work.sheet.length > 0 ? work : null;
+  const draft = useAkraSurface((state) => state.draft);
+  const sending = useAkraSurface((state) => state.sending);
+  const failed = useAkraSurface((state) => state.sendFailed);
+  const talk = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const questions = work?.work.questions;
+  useEffect(() => { if (following.current) talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [snapshot.said, questions]);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void sendDraft(source, workspace);
+  };
+  return <section className={sheet ? "akra-workspace" : "akra-workspace akra-alone"} data-testid="akra-workspace">
+    <section className="akra-column akra-talk" aria-label={t("akra.conversation")}>
+      <h2>{t("akra.name")}</h2>
+      <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
+        const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+      }}>
+        {!snapshot.said.length && <p className="akra-dim">{t("akra.empty")}</p>}
+        {snapshot.said.map((line) => <p key={line.number} className={line.who === "me" ? "akra-me" : "akra-reply"}>{line.text}</p>)}
+        {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source} />)}
+      </div>
+      <form className="akra-composer" onSubmit={(event) => void submit(event)}>
+        <div className="akra-line"><input value={draft} onChange={(event) => useAkraSurface.setState({ draft: event.target.value })}
+          aria-label={t("akra.sayTo")} placeholder={t("akra.placeholder")} data-testid="akra-input"
+          onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
+          <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button></div>
+        <p className="akra-dim">{t("akra.keepTalking")}</p>
+        {failed && <p role="alert">{t(failed === "unknown" ? "akra.sendUnknown" : "akra.sendRejected")}</p>}
+      </form>
+    </section>
+    {sheet && <Sheet key={sheet.work.id} view={sheet} source={source} />}
+  </section>;
+}

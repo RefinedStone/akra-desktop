@@ -1,6 +1,8 @@
 // 사이드바: 작업 폴더(스레드 cwd)별 스레드 목록이다 (D-16). 스레드마다 상태를 표시한다: 진행 중, 승인 대기, 실패, 읽지 않음.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AkraEntry, useAkraOpened } from "../akra/AkraEntry";
+
 import type { ConnectionState, FreeSpace } from "../../shared/bridge";
 import { t } from "../../shared/i18n";
 import { remoteComposerKey } from "../conversation/composerAction";
@@ -810,6 +812,7 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
       chosen={chosen.has(row.thread.id)} many={chosen.has(row.thread.id) && chosenRows.length > 1 ? chosenRows.length - chosenRunning : null} onChoose={() => choose(row.thread.id)}
       onArchive={() => void archive(chosen.has(row.thread.id) ? chosenRows : [row])} onOpenThread={onOpenThread} />;
   const view = useUiStore((state) => state.view);
+  const akraOpened = useAkraOpened();
   const theme = useUiStore((state) => state.theme);
   const phase = connection?.phase ?? "connecting";
   const zoom = useZoomFactor("sidebar");
@@ -820,12 +823,13 @@ export function Sidebar({ onOpenThread, onOpenRemoteThread, onStartRemoteThread,
     <nav className="sidebar" style={zoomStyle(zoom)} data-zoom-scope="sidebar" data-testid="folders">
       <div className="sidebar-drag" style={dragScale === 1 ? undefined : ({ "--drag-scale": dragScale } as React.CSSProperties)} />
       <div className="sidebar-nav">
-        <button type="button" className={view === "home" ? "nav-item selected" : "nav-item"} onClick={() => openNewThread()} data-testid="new-folder-thread">
+        <AkraEntry />
+        <button type="button" className={!akraOpened && view === "home" ? "nav-item selected" : "nav-item"} onClick={() => openNewThread()} data-testid="new-folder-thread">
           <Icon name="pencil" />
           <span>{t("common.newThread")}</span>
           <kbd>{MOD_KEY}N</kbd>
         </button>
-        <button type="button" className={view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
+        <button type="button" className={!akraOpened && view === "fleet" ? "nav-item selected" : "nav-item"} onClick={() => showView("fleet")} data-testid="fleet-open">
           <Icon name="grid" />
           <span>{t("common.fleet")}</span>
           <FleetBadge />
