@@ -2773,7 +2773,8 @@ pub(crate) mod tests {
     /// 턴 실행 요청만 기록하는 포트이다. 실제 app-server 는 부르지 않는다.
     #[derive(Clone, Default)]
     struct RecordingTurnRuntimePort {
-        turns: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        turns: RecordedTurns,
+        steers: RecordedSteers,
         gate: TurnGate,
     }
 
@@ -2848,6 +2849,15 @@ pub(crate) mod tests {
 
         fn request_stop_all_sessions(&self) -> anyhow::Result<()> {
             unreachable!("headless test does not run stop effects")
+        }
+
+        fn steer_turn(
+            &self,
+            request: crate::domain::conversation::ConversationTurnSteerRequest,
+        ) -> anyhow::Result<crate::domain::conversation::ConversationTurnSteerReceipt> {
+            let turn_id = request.expected_turn_id.clone();
+            self.steers.lock().expect("recorded steers should lock").push(request);
+            Ok(crate::domain::conversation::ConversationTurnSteerReceipt { turn_id })
         }
 
         fn run_new_thread_stream(
@@ -3858,9 +3868,24 @@ pub(crate) mod tests {
         recording_runtime_with_turn_gate_for_test(TurnGate::default())
     }
 
+    pub(super) type RecordedSteers =
+        Arc<std::sync::Mutex<Vec<crate::domain::conversation::ConversationTurnSteerRequest>>>;
+
     pub(crate) fn recording_runtime_with_turn_gate_for_test(
         gate: TurnGate,
     ) -> (NativeClientRuntime, RecordedTurns) {
+        let (runtime, turns, _) = recording_runtime_with_spies(gate);
+        (runtime, turns)
+    }
+
+    pub(super) fn recording_runtime_with_steers_for_test()
+    -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
+        recording_runtime_with_spies(TurnGate::default())
+    }
+
+    fn recording_runtime_with_spies(
+        gate: TurnGate,
+    ) -> (NativeClientRuntime, RecordedTurns, RecordedSteers) {
         let planning = test_planning_services(Arc::new(FilesystemPlanningWorkspaceAdapter::new()));
         let parallel = test_parallel_mode_control_plane_composition(planning.clone());
         let parallel_turns = parallel.parallel_mode_turn_service();
@@ -3869,6 +3894,7 @@ pub(crate) mod tests {
             ..RecordingTurnRuntimePort::default()
         });
         let turns = port.turns.clone();
+        let steers = port.steers.clone();
         let runtime = NativeClientRuntime::new_for_test(
             SessionService::new(port.clone()),
             ConversationService::new(port),
@@ -3876,7 +3902,7 @@ pub(crate) mod tests {
             parallel_turns,
             parallel,
         );
-        (runtime, turns)
+        (runtime, turns, steers)
     }
 
     /// 정책 query 경로만 붙인다. 조회 자체가 장부를 초기화하는지 구별하기 위해 관찰자는 시작하지 않는다.

@@ -2,13 +2,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::tests::recording_runtime_for_test;
+use super::tests::{recording_runtime_for_test, recording_runtime_with_steers_for_test};
 use super::{AppCommand, CoreInput, NativeClientRuntime};
 use crate::application::port::outbound::kernel_event_log_port::KernelEventLogPort;
 use crate::domain::kernel_event::{
-    KernelEvent, KernelEventPage, QueuedThreadPrompt, RecordedKernelEvent,
+    KernelEvent, KernelEventPage, OperationEnd, QueuedThreadPrompt, RecordedKernelEvent,
 };
 use crate::domain::planning::ManualPromptMainSessionHandoff;
+
+struct PanicGate {
+    entered: mpsc::Sender<Vec<KernelEvent>>,
+    release: mpsc::Receiver<()>,
+}
 
 #[derive(Default)]
 struct FaultLog {
@@ -18,12 +23,21 @@ struct FaultLog {
     commit_before_error: bool,
     fail_every_append: bool,
     pause_once: Mutex<Option<mpsc::Receiver<()>>>,
+    panic_once: Mutex<Option<PanicGate>>,
 }
 
 impl KernelEventLogPort for FaultLog {
     fn append_kernel_events(&self, _: &str, records: &[RecordedKernelEvent]) -> anyhow::Result<()> {
         if let Some(receiver) = self.pause_once.lock().unwrap().take() {
             receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        let panic_gate = self.panic_once.lock().unwrap().take();
+        if let Some(gate) = panic_gate {
+            gate.entered
+                .send(records.iter().map(|record| record.event.clone()).collect())
+                .unwrap();
+            gate.release.recv_timeout(Duration::from_secs(10)).unwrap();
+            panic!("injected kernel writer panic");
         }
         let fail = self.fail_every_append
             || records
@@ -471,6 +485,15 @@ fn failed_accepted_commands_do_not_accumulate_effect_receipts() {
 
 #[test]
 fn blocked_steer_records_one_failure_without_reaching_the_provider() {
+    verify_steer_receipt(true);
+}
+
+#[test]
+fn written_steer_is_dispatched_exactly_once_after_its_receipt() {
+    verify_steer_receipt(false);
+}
+
+fn verify_steer_receipt(fail: bool) {
     use crate::core::app::TurnStreamEvent;
     use crate::domain::conversation::ConversationTurnSteerRequest;
     use crate::domain::conversation_runtime_envelope::{
@@ -478,11 +501,13 @@ fn blocked_steer_records_one_failure_without_reaching_the_provider() {
     };
     use crate::domain::kernel_event::KernelCommandDescriptor;
     use crate::domain::kernel_spec::KernelCommandKind;
+    let (permit, receiver) = mpsc::channel();
     let log = Arc::new(FaultLog {
-        fail_command_once: AtomicBool::new(true),
+        fail_command_once: AtomicBool::new(fail),
+        pause_once: Mutex::new(Some(receiver)),
         ..FaultLog::default()
     });
-    let (mut runtime, turns) = recording_runtime_for_test();
+    let (mut runtime, turns, steers) = recording_runtime_with_steers_for_test();
     let correlation = runtime.begin_test_turn_submission();
     for event in [
         TurnStreamEvent::ThreadPrepared {
@@ -499,12 +524,13 @@ fn blocked_steer_records_one_failure_without_reaching_the_provider() {
         runtime.dispatch_core_input(CoreInput::ConversationStreamUpdated { correlation, event });
     }
     runtime.attach_kernel_event_log(log.clone(), "/workspace");
+    let request = ConversationTurnSteerRequest {
+        thread_id: "thread-1".into(),
+        expected_turn_id: "turn-1".into(),
+        prompt: "fixture steer".into(),
+    };
     runtime.dispatch_client_command(
-        super::KernelClientCommand::Core(AppCommand::SteerTurn(ConversationTurnSteerRequest {
-            thread_id: "thread-1".into(),
-            expected_turn_id: "turn-1".into(),
-            prompt: "fixture steer".into(),
-        })),
+        super::KernelClientCommand::Core(AppCommand::SteerTurn(request.clone())),
         Some(&KernelCommandDescriptor {
             command: KernelCommandKind::SteerTurn,
             thread_id: "thread-1".into(),
@@ -514,20 +540,167 @@ fn blocked_steer_records_one_failure_without_reaching_the_provider() {
             confirmed: false,
         }),
     );
+    assert_eq!(
+        runtime.effects_awaiting_write.len(),
+        1,
+        "steer must await its admission receipt"
+    );
+    runtime.run_host_cycle(Instant::now(), Duration::ZERO, 16);
+    assert_eq!(runtime.effects_awaiting_write.len(), 1);
+    assert!(
+        steers.lock().unwrap().is_empty(),
+        "no steer before durable admission"
+    );
+    permit.send(()).unwrap();
     pump_until(&mut runtime, |runtime| {
-        runtime.journal.recent().iter().any(|r| matches!(&r.event,
-        KernelEvent::CommandCompleted { op_id: 1, detail: Some(detail), .. } if detail.contains("kernel_record_write_failed")))
+        runtime
+            .journal
+            .recent()
+            .iter()
+            .any(|r| matches!(&r.event, KernelEvent::CommandCompleted { op_id: 1, .. }))
+    });
+    for _ in 0..10 {
+        runtime.run_host_cycle(Instant::now(), Duration::from_millis(2), 16);
+    }
+    assert!(runtime.effects_awaiting_write.is_empty());
+    assert!(turns.lock().unwrap().is_empty());
+    if fail {
+        assert!(
+            steers.lock().unwrap().is_empty(),
+            "failed admission must not reach steer provider"
+        );
+    } else {
+        assert_eq!(steers.lock().unwrap().as_slice(), [request]);
+    }
+    drop(runtime);
+    let stored = log.records.lock().unwrap();
+    let completed: Vec<_> = stored
+        .iter()
+        .filter_map(|r| match &r.event {
+            KernelEvent::CommandCompleted {
+                op_id: 1,
+                result,
+                detail,
+                ..
+            } => Some((result, detail)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed.len(), 1, "steer has one terminal fact");
+    if fail {
+        assert_eq!(completed[0].0, &OperationEnd::Failed);
+        assert!(
+            completed[0]
+                .1
+                .as_deref()
+                .unwrap()
+                .contains("kernel_record_write_failed")
+        );
+    } else {
+        assert_eq!(completed[0].0, &OperationEnd::Done);
+    }
+}
+
+#[test]
+fn writer_panic_withholds_a_queued_submit_and_releases_the_local_effect() {
+    use crate::core::app::CoreEffect;
+    use crate::domain::kernel_event::ThreadPromptSettlement;
+    use crate::domain::kernel_spec::OperationState;
+    use crate::kernel::kernel_event_recorder::WriteOutcome;
+
+    let log = Arc::new(FaultLog::default());
+    let mut prompt = queued("panic-request", "thread-1");
+    prompt.op_id = Some(1);
+    log.records.lock().unwrap().extend([
+        RecordedKernelEvent {
+            sequence: 1,
+            recorded_at: "fixture".into(),
+            event: command_received(),
+        },
+        RecordedKernelEvent {
+            sequence: 2,
+            recorded_at: "fixture".into(),
+            event: KernelEvent::ThreadPromptQueued(prompt),
+        },
+    ]);
+    let (entered, in_append) = mpsc::channel();
+    let (release, permit) = mpsc::channel();
+    *log.panic_once.lock().unwrap() = Some(PanicGate {
+        entered,
+        release: permit,
+    });
+    let (mut runtime, turns) = recording_runtime_for_test();
+    runtime.attach_kernel_event_log(log.clone(), "/workspace");
+    runtime
+        .journal
+        .record(vec![KernelEvent::AutoFollowConfigured {
+            max_auto_turns: 0,
+            continuation_paused: false,
+        }]);
+    assert!(matches!(
+        in_append
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .as_slice(),
+        [KernelEvent::AutoFollowConfigured { .. }]
+    ));
+    // The writer is blocked in the unrelated append; the restored submission must be queued behind it.
+    pump_until(&mut runtime, |runtime| {
+        runtime
+            .effects_awaiting_write
+            .iter()
+            .any(|pending| matches!(&pending.effect, CoreEffect::SubmitTurn { .. }))
+    });
+    assert!(runtime.release_written_effects().is_empty());
+    let pending = runtime.effects_awaiting_write.front().unwrap();
+    assert_eq!(
+        pending.barrier.poll(&runtime.host_waker()),
+        WriteOutcome::Pending
+    );
+    assert!(turns.lock().unwrap().is_empty());
+    release.send(()).unwrap();
+    pump_until(&mut runtime, |runtime| {
+        runtime.effects_awaiting_write.is_empty()
+            && runtime.journal.recent().iter().any(|r| matches!(&r.event,
+                KernelEvent::CommandCompleted { op_id: 1, result: OperationEnd::Failed, detail: Some(detail), .. }
+                if detail.contains("kernel_record_writer_stopped")))
     });
     assert!(turns.lock().unwrap().is_empty());
-    drop(runtime);
     assert_eq!(
-        log.records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|r| matches!(r.event, KernelEvent::CommandCompleted { op_id: 1, .. }))
-            .count(),
-        1,
-        "steer has one terminal fact"
+        runtime.kernel_operation(1).unwrap().state,
+        OperationState::Failed
     );
+    assert!(runtime.journal.recent().iter().any(|r| matches!(
+        &r.event,
+        KernelEvent::ThreadPromptSettled {
+            settlement: ThreadPromptSettlement::RejectedAgain,
+            op_id: Some(1),
+            ..
+        }
+    )));
+    assert!(
+        runtime
+            .kernel_event_history(0, 100)
+            .unwrap()
+            .recorder
+            .unwrap()
+            .degraded
+    );
+    drop(runtime);
+    // The stopped writer could not save the failure closure. Only the original open queue is restored.
+    assert_eq!(log.records.lock().unwrap().len(), 2);
+    let (mut restarted, restarted_turns) = recording_runtime_for_test();
+    restarted.attach_kernel_event_log(log, "/workspace");
+    pump_until(&mut restarted, |_| {
+        !restarted_turns.lock().unwrap().is_empty()
+    });
+    for _ in 0..10 {
+        restarted.run_host_cycle(Instant::now(), Duration::from_millis(2), 16);
+    }
+    assert!(restarted.effects_awaiting_write.is_empty());
+    assert_eq!(
+        restarted_turns.lock().unwrap().as_slice(),
+        [("thread-1".into(), "panic-request".into())]
+    );
+    assert!(turns.lock().unwrap().is_empty());
 }

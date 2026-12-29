@@ -481,22 +481,84 @@ mod tests {
 
     #[test]
     fn writer_panic_settles_inflight_and_queued_receipts_without_dispatch_permission() {
-        struct PanicLog;
+        use crate::core::runtime::{
+            CoreEffectExecutor, CoreRuntime, MailboxWaitReason, core_input_channel,
+        };
+        use std::time::Duration;
+
+        struct NoEffects;
+        impl CoreEffectExecutor for NoEffects {
+            fn run_effect(
+                &self,
+                _: crate::core::app::CoreEffect,
+            ) -> Option<crate::core::app::CoreInput> {
+                None
+            }
+        }
+        struct PanicLog {
+            entered: mpsc::Sender<()>,
+            permit: Mutex<Receiver<()>>,
+        }
         impl KernelEventLogPort for PanicLog {
             fn append_kernel_events(
                 &self,
                 _: &str,
                 _: &[RecordedKernelEvent],
             ) -> anyhow::Result<()> {
+                self.entered.send(()).unwrap();
+                self.permit
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
                 panic!("injected writer panic");
             }
             fn load_kernel_events(&self, _: &str, _: &[&str]) -> anyhow::Result<Vec<KernelEvent>> {
                 Ok(Vec::new())
             }
         }
-        let recorder = KernelEventRecorder::start(Arc::new(PanicLog), "/repo".into());
+        let (entered, in_append) = mpsc::channel();
+        let (release, permit) = mpsc::channel();
+        let recorder = KernelEventRecorder::start(
+            Arc::new(PanicLog {
+                entered,
+                permit: Mutex::new(permit),
+            }),
+            "/repo".into(),
+        );
+
         let first = recorder.record(vec![started("first")]);
+        in_append.recv_timeout(Duration::from_secs(10)).unwrap();
+        // The first append cannot unwind yet; the second is actually queued, not a failed send.
         let second = recorder.record(vec![started("second")]);
+        let (_first_sender, first_receiver) = core_input_channel();
+        let (_second_sender, second_receiver) = core_input_channel();
+        let mut first_waiter = CoreRuntime::new(NoEffects, first_receiver);
+        let mut second_waiter = CoreRuntime::new(NoEffects, second_receiver);
+        let first_waker = first_waiter.input_waker();
+        let second_waker = second_waiter.input_waker();
+        assert_eq!(first.poll(&first_waker), WriteOutcome::Pending);
+        assert_eq!(second.poll(&second_waker), WriteOutcome::Pending);
+        // Independent mailboxes prove both receipts wake their own registered waiter.
+        release.send(()).unwrap();
+        assert!(
+            first_waiter
+                .wait_pending_input(Duration::from_secs(10))
+                .is_none()
+        );
+        assert_eq!(
+            first_waker.last_wait_reason(),
+            Some(MailboxWaitReason::Wake)
+        );
+        assert!(
+            second_waiter
+                .wait_pending_input(Duration::from_secs(10))
+                .is_none()
+        );
+        assert_eq!(
+            second_waker.last_wait_reason(),
+            Some(MailboxWaitReason::Wake)
+        );
         drop(recorder);
         assert_eq!(first.outcome(), WriteOutcome::WriterStopped);
         assert_eq!(second.outcome(), WriteOutcome::WriterStopped);
