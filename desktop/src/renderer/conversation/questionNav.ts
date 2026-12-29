@@ -7,6 +7,9 @@ import { userText } from "./turnBlocks";
 /** 앞 질문과 다음 질문으로 가는 키이다. */
 export const QUESTION_KEYS = navigator.userAgent.includes("Mac") ? ["⌥↑", "⌥↓"] as const : ["Alt+↑", "Alt+↓"] as const;
 
+/** 질문으로 가는 키가 대화에 보내는 사건이다. 질문이 하나라서 질문 줄이 없는 대화도 받는다. */
+export const STEP_QUESTION = "akra:step-question";
+
 export interface Question {
   /** 읽은 턴 가운데 순번이다. */
   readonly index: number;

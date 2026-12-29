@@ -37,7 +37,7 @@ import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget }
 import { conversationMarkdown } from "./conversationMarkdown";
 import { copyText } from "./copyText";
 import { QuestionBar } from "./QuestionBar";
-import { questionAt, questionsOf } from "./questionNav";
+import { questionAt, questionsOf, STEP_QUESTION } from "./questionNav";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
@@ -983,6 +983,16 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const revealing = useRef(false);
   /** 가는 중인 질문이다. 키를 빨리 이어서 누르면 화면의 질문이 아니라 여기에서 센다. */
   const aimed = useRef<string | null>(null);
+  const stepRef = useRef<(step: -1 | 1) => void>(() => {});
+  useEffect(() => {
+    const listener = (event: Event) => {
+      if (!scrollRef.current?.checkVisibility()) return;
+      event.preventDefault();
+      stepRef.current((event as CustomEvent<-1 | 1>).detail);
+    };
+    window.addEventListener(STEP_QUESTION, listener);
+    return () => window.removeEventListener(STEP_QUESTION, listener);
+  }, []);
   /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
   const answerFirst = useRef(false);
   const measureBottom = () => {
@@ -1275,6 +1285,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     else if (step > 0) toBottom();
     else if (transcript.olderTurnsCursor) void loadOlder();
   };
+  stepRef.current = stepQuestion;
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
   if (transcript.olderTurnsCursor) hadOlder.current = true;
 
