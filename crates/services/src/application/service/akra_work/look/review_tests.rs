@@ -416,7 +416,7 @@ fn a_reply_explicitly_addressed_to_another_throw_is_not_this_throws_answer() {
     assert!(!f.attempt().observation.unwrap().saw_dot_message);
 }
 
-fn host_for_fixture(
+pub(super) fn host_for_fixture(
     f: &Fixture,
 ) -> Arc<crate::application::service::akra_work::host::AkraWorkHost> {
     let now = f.now.clone();
@@ -562,6 +562,11 @@ fn pending_restart_rechecks_new_reply_and_unknown_provider_before_asking() {
         f.dots.reply("#42", Some("m-0"));
         if unreadable {
             f.github.missing.lock().unwrap().insert(42);
+            // The question waits for a reading, but not without end.
+            for _ in 0..MAX_UNREAD_LOOKS {
+                assert!(f.service().nudge("work", "attempt").is_err());
+                assert!(f.attempt().observation.unwrap().pending_nudge.is_some());
+            }
         }
         assert!(f.service().nudge("work", "attempt").unwrap());
         assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);

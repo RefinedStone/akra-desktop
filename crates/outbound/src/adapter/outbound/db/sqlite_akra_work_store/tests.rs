@@ -759,6 +759,7 @@ fn observation_cursor_and_consumed_deadlines_survive_restart() {
         after_message: Some("last-message".into()),
         saw_dot_message: true,
         deadlines_seen: 3,
+        unread_looks: 2,
         completed_turn: Some(42),
         pending_nudge: Some(crate::domain::akra_work::observation::PendingNudge {
             ask: "PR?".into(),

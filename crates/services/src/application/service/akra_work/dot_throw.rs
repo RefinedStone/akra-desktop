@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 
+use super::look::deadlines;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
@@ -22,7 +23,7 @@ use crate::domain::akra_work::{Budget, Chunk, ChunkState, Decision, Work, WorkSt
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
 
-/// 결과를 확인하지 않은 던지기의 상한이다.
+/// 결과를 기다리는 던지기의 상한이다. 세는 것은 `takes_place` 가 정한다.
 pub const MAX_OPEN_THROWS: usize = 3;
 /// 말과 말 사이의 간격이다.
 pub const MIN_GAP_MS: i64 = 60_000;
@@ -196,7 +197,12 @@ impl DotThrowService {
             return self.look_for(&attempts, known.clone());
         }
         let dot_id = self.chosen_dot()?;
-        if attempts.iter().filter(|attempt| is_open(attempt)).count() >= MAX_OPEN_THROWS {
+        if attempts
+            .iter()
+            .filter(|attempt| takes_place(attempt))
+            .count()
+            >= MAX_OPEN_THROWS
+        {
             return Err(DotThrowError::TooManyOpen);
         }
         self.check_gap(&attempts, *last_try)?;
@@ -712,8 +718,14 @@ fn add_recovered(found: &mut Vec<DotMessage>, message: DotMessage) -> anyhow::Re
     Ok(())
 }
 
-fn is_open(attempt: &Attempt) -> bool {
-    attempt.throw.is_some() && !attempt.state.is_closed() && attempt.state != AttemptState::Passed
+/// 마감을 다 보고도 잇지 못한 던지기는 열려 있어도 자리를 차지하지 않는다. 닫을 길이 없으면 자리가 영원히 막힌다.
+fn takes_place(attempt: &Attempt) -> bool {
+    attempt.throw.is_some()
+        && !attempt.state.is_closed()
+        && attempt.state != AttemptState::Passed
+        && (attempt.linked.is_some()
+            || attempt.state == AttemptState::Again
+            || deadlines(attempt).next().is_some())
 }
 
 fn sent_messages(messages: &[ThrowMessage]) -> impl DoubleEndedIterator<Item = &SentMessage> {

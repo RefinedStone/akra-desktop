@@ -153,3 +153,22 @@ fn an_attempt_thrown_before_the_rule_keeps_only_a_candidate() {
     assert!(asked.contains("#42 가 이 일의 PR 인가요?"), "{asked}");
     assert!(!asked.contains(&work_branch("attempt")), "{asked}");
 }
+
+#[test]
+fn a_branch_and_a_reply_that_name_different_pulls_never_choose_one() {
+    let f = Fixture::new();
+    f.own_pull(42);
+    f.pull(43, GithubRequiredCheckStatus::Passed);
+    f.dots.reply("#43", Some("m-0"));
+    assert_eq!(f.look().result, ReceiptResult::Unlinked);
+    assert_eq!(linked(&f), None);
+
+    // After the link the result becomes unknown, and the link does not move to #43.
+    let f = Fixture::new();
+    f.own_pull(42);
+    f.look();
+    f.pull(43, GithubRequiredCheckStatus::Passed);
+    f.dots.reply("#43", Some("m-0"));
+    assert_eq!(f.wake(LookWake::Person).result, ReceiptResult::Uncertain);
+    assert_eq!(linked(&f), Some((42, LinkedBy::Branch)));
+}
