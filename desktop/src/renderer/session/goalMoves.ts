@@ -1,7 +1,7 @@
 // 목표의 상태에서 사람이 할 수 있는 일을 고른다 (plan 51). 강조하는 일은 상태마다 하나이다. 가끔 쓰는 일은 메뉴에 있다.
 import { CHAT_CONVERSATION } from "../../shared/delegatedChat";
 import type { Goal } from "./goalControl";
-import { criterionPolicy, requiresPull } from "./goalCriterion";
+import { criterionPolicy, requiresPull, trimCriterion } from "./goalCriterion";
 
 export type GoalMove =
   | "approve" | "edit" | "confirm" | "rework" | "answer" | "confirmProcesses" | "retryNotSent" | "openSource" | "resume"
@@ -36,7 +36,7 @@ export const planComplete = (goal: Pick<Goal, "tasks" | "index">) => {
   const remaining = goal.tasks.slice(goal.index);
   return remaining.length > 0 && remaining.every(task =>
     task.title.trim() && task.scope?.trim() && task.deliverables?.length && task.acceptanceCriteria.length
-      && task.acceptanceCriteria.every(text => !!text.trim() && criterionPolicy(text).valid));
+      && task.acceptanceCriteria.every(text => !!trimCriterion(text) && criterionPolicy(text).valid));
 };
 
 export function goalMoves(goal: Goal): GoalMoves {

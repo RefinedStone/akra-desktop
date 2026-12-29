@@ -9,12 +9,14 @@ interface CriterionPolicy {
   number?: string;
 }
 
+// Rust str::trim includes NEL and excludes BOM, unlike JavaScript trim().
+export const trimCriterion = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 const control = /\p{Cc}/u;
 const positive = (value: string) => /^\+?\d+$/.test(value) && BigInt(value) > 0n && BigInt(value) <= 18446744073709551615n;
 const validPath = (path: string) => !/[\\:]/.test(path) && !control.test(path)
   && path.split("/").every(part => !!part && !part.startsWith("."));
 const allowedPath = (value: string) => {
-  const path = value.trim().replace(/\/$/, "");
+  const path = trimCriterion(value).replace(/\/$/, "");
   return !/[\\:]/.test(path) && !control.test(path)
     && path.split("/").every(part => !!part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 };
@@ -29,7 +31,7 @@ export function criterionPolicy(text: string): CriterionPolicy {
     case "contains": {
       const colon = value.indexOf(":");
       const valid = prefix === "file" ? validPath(value)
-        : colon > 0 && validPath(value.slice(0, colon)) && !!value.slice(colon + 1).trim();
+        : colon > 0 && validPath(value.slice(0, colon)) && !!trimCriterion(value.slice(colon + 1));
       return { ...machine("workspaceFile", valid), manual: valid ? "unavailableFile" : null };
     }
     case "changes-only": return machine("workspaceFile", value.split(",").every(allowedPath));
@@ -38,7 +40,7 @@ export function criterionPolicy(text: string): CriterionPolicy {
       const colon = value.indexOf(":");
       const check = value.slice(colon + 1);
       return machine("githubCheck", colon > 0 && positive(value.slice(0, colon)) && !!check
-        && check.trim() === check && !control.test(check) && new TextEncoder().encode(check).length <= 160);
+        && trimCriterion(check) === check && !control.test(check) && new TextEncoder().encode(check).length <= 160);
     }
     case "pr-merge":
     case "pr-review": {
