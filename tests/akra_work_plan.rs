@@ -1,5 +1,7 @@
 //! 기획의 순환을 실제 SQLite 장부와 대본이 있는 봇, 가짜 저장소로 시험한다. 실제 모델은 부르지 않는다.
-use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Role};
+use akra_domain::domain::akra_work::attempt::{
+    Attempt, AttemptState, Receipt, ReceiptResult, Role,
+};
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
 use akra_domain::domain::akra_work::next::{Next, after_merge};
 use akra_domain::domain::akra_work::{
@@ -683,6 +685,50 @@ fn a_gap_goes_back_to_the_plan_with_its_reason() {
     let asked = world.work().questions;
     assert_eq!(asked.len(), 1);
     assert!(asked[0].text.contains("언제 보낼지 모른다"));
+}
+
+/// 맡은 봇의 물음 뒤에 사람이 정해 바로 다시 나누었다. 그다음 기획은 물음이 아니라 쪼개기가 돌려보낸 까닭을 받는다.
+#[test]
+fn a_gap_after_a_question_of_the_dot_keeps_its_own_reason() {
+    let world = decided([
+        split(&[("쓰기", &[ID_0, ID_1])]),
+        gap("언제 보낼지 모른다"),
+        plan("person", json!([person("언제", &["바로"])])),
+    ]);
+    world.run();
+    let mut work = world.work();
+    let read = Attempt {
+        id: "a-1/asks/dot-1".into(),
+        chunk_id: Some(work.chunks[0].id.clone()),
+        role: Role::Read,
+        state: Passed,
+        ..world.db.attempts(Some("said-1")).unwrap().remove(0)
+    };
+    let receipt = Receipt {
+        attempt_id: read.id.clone(),
+        result: ReceiptResult::Asked,
+        line: "사진은 몇 장까지 받나".into(),
+        ..world.db.receipts("said-1").unwrap().remove(0)
+    };
+    work.stage = WorkStage::Deciding;
+    work.chunks[0].state = ChunkState::Dropped;
+    let change = WorkChange {
+        attempts: &[read],
+        receipt: Some(&receipt),
+        said: None,
+    };
+    world.db.save(&mut work, change).unwrap();
+    decide(&world.db, "사진", "세 장까지");
+    world.run();
+    let calls = world.calls();
+    let returned: Vec<_> = calls[2..].iter().map(|it| &it["returned"]).collect();
+    assert_eq!(
+        returned,
+        [
+            &json!(["맡은 봇이 물었다: 사진은 몇 장까지 받나"]),
+            &json!(["언제 보낼지 모른다"])
+        ]
+    );
 }
 
 #[test]

@@ -439,7 +439,8 @@ async fn a_question_of_the_dot_reaches_the_person_and_the_answer_goes_out_with_a
     *world.bot.understood.lock().unwrap() = Some(asked);
     world.reply("어디에 보일까요?", &world.last_said().0);
     until(|| world.work_of("w-1").questions.len() == 1 && !world.host().has_pending_work()).await;
-    assert_eq!(world.dots.sends(), 1, "답하기 전에는 다시 시키지 않는다");
+    assert_eq!(world.dots.sends(), 2, "답하기 전에는 그만하라고만 한다");
+    assert!(world.last_said().1.contains("이제 그만"));
     let returned = bot.returned.lock().unwrap().clone();
     assert_eq!(
         returned,
@@ -454,11 +455,11 @@ async fn a_question_of_the_dot_reaches_the_person_and_the_answer_goes_out_with_a
     ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen)
         .await
         .unwrap();
-    for (sends, number) in [(2, 41), (3, 42), (4, 43)] {
+    for (sends, number) in [(3, 41), (4, 42), (5, 43)] {
         until(|| world.dots.sends() == sends).await;
         minutes(1).await;
         world.answer_with(number);
-        until(|| world.merged().len() == sends - 1).await;
+        until(|| world.merged().len() == sends - 2).await;
     }
     until(|| world.is_done("w-1")).await;
     let room = world.dots.room.lock().unwrap();
