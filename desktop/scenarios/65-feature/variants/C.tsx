@@ -10,14 +10,14 @@ import { EXAMPLES, pass, pick, stateAt, tell, view, type Block, type State, type
 import "../../65-context/context.css";
 import "../feature.css";
 
-function useJob(stage: string) {
+function useJob(stage: string, paused: boolean) {
   const [state, setState] = useState<State>(() => stateAt(stage));
   const [live, setLive] = useState(false);
   useEffect(() => {
-    if (!live) return;
+    if (!live || paused) return;
     const timer = setInterval(() => setState(pass), 1000);
     return () => clearInterval(timer);
-  }, [live]);
+  }, [live, paused]);
   const go = (change: (before: State) => State) => { setState(change); setLive(true); };
   return { shown: view(state), live, go };
 }
@@ -27,14 +27,16 @@ function Pour({ shown, live, go }: ReturnType<typeof useJob>) {
   const value = (typed ?? shown.next ?? "").trim();
   const started = shown.said.length > 0;
   const nowhere = useEngines((state) => canDo("plan", state.on).length === 0);
-  const submit = (event: FormEvent) => { event.preventDefault(); if (value && !nowhere) { go((before) => tell(before, value)); setTyped(null); } };
-  const hint = nowhere ? "기획할 곳이 꺼져 있습니다. Codex 를 켜 주세요." : !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
+  // 끄면 새 일만 받지 않는다. 하던 일은 멈춰 있고, 바꾸는 말은 받는다.
+  const closed = nowhere && !started;
+  const submit = (event: FormEvent) => { event.preventDefault(); if (value && !closed) { go((before) => tell(before, value)); setTyped(null); } };
+  const hint = closed ? "기획할 곳이 꺼져 있습니다. Codex 를 켜 주세요." : nowhere && !shown.over ? "검토할 곳이 꺼져 있어 멈췄습니다. 바꿀 것은 지금도 말할 수 있습니다." : !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
   return (
     <form className="cx-pour" onSubmit={submit}>
       <div className="cx-line">
         <input className="cx-input" value={typed ?? shown.next ?? ""} onChange={(event) => setTyped(event.target.value)} aria-label="Akra 에게 말하기" placeholder="무엇이든 말하세요" data-testid="feature-input"
           onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
-        <button type="submit" className="primary" disabled={!value || nowhere}>말하기</button>
+        <button type="submit" className="primary" disabled={!value || closed}>말하기</button>
       </div>
       <div className="cx-line cx-small">
         <span className="cx-grow">{hint}</span>
@@ -103,11 +105,14 @@ function useRoom(room: readonly RoomLine[]) {
 }
 
 export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
-  const job = useJob(stage);
+  const nowhere = useEngines((state) => canDo("plan", state.on).length === 0);
+  const job = useJob(stage, nowhere);
   const { shown, go } = job;
   useRoom(shown.room);
   const dotOn = useEngines((state) => state.on.includes("dot"));
-  const nowhere = useEngines((state) => canDo("plan", state.on).length === 0);
+  // 던진 적이 있으면 dot 을 꺼도 방을 열 수 있다. 이미 던진 것은 계속 보기 때문이다.
+  const [threw, setThrew] = useState(false);
+  if (dotOn && shown.room.length > 0 && !threw) setThrew(true);
   const talk = useRef<HTMLDivElement>(null);
   const lines = shown.said.length + (shown.ask ? 1 : 0);
   useEffect(() => { talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [lines]);
@@ -127,7 +132,7 @@ export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
           <div className="cx-scroll cx-sheet fx-sheet">
             <div className="cx-line">
               <p className="fx-goal cx-grow">{shown.goal}</p>
-              {dotOn && shown.room.length > 0 && <button type="button" className="fx-link" onClick={() => showDot(ROOM.host, ROOM.dotId)} data-testid="feature-open-room">dot 방 열기</button>}
+              {threw && <button type="button" className="fx-link" onClick={() => showDot(ROOM.host, ROOM.dotId)} data-testid="feature-open-room">dot 방 열기</button>}
             </div>
             <p className="cx-dim">{shown.project}</p>
             {shown.blocks.map((each) => <BlockView key={each.id} block={each} />)}

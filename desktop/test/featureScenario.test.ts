@@ -101,3 +101,41 @@ it("기획과 검토는 결과를 돌려주는 곳에만 맡기고, 만들기는
   expect(canDo("plan", ["dot"])).toEqual([]);
   expect(worldAt("split").room).toEqual([]);
 });
+
+const answerOf = (world: World, id: string) => world.decisions.find((each) => each.id === id)?.answer;
+const thrown = (world: World) => world.room.filter((each) => each.who === "akra").map((each) => each.text).join("\n");
+const result = (world: World) => JSON.stringify(view({ job: "feature", world }).blocks.find((each) => each.id === "result"));
+
+it.each([["below", "체험 소개 바로 아래"], ["page", "따로 모은 페이지"]] as const)("고른 자리 %s 가 던진 말과 끝난 한 장에 그대로 있다", (place, text) => {
+  const world = run(choose(worldAt("ask"), place), 90);
+  const other = place === "below" ? "따로 모은 페이지" : "체험 소개 바로 아래";
+  expect(world.final).toBe(0);
+  for (const each of [thrown(world), result(world)]) { expect(each).toContain(text); expect(each).not.toContain(other); }
+});
+
+const finish = (world: World) => run(needsMe(run(world, 10)) ? choose(run(world, 10), "below") : world, 120);
+it.each(["plan", "ask", "split", "build", "again"])("%s 에서 사진을 빼면 사진을 만들지도 시키지도 않는다", (stage) => {
+  const world = finish(say(worldAt(stage), "사진은 빼자"));
+  expect(world.final).toBe(0);
+  expect(answerOf(world, "photo")).toBe("받지 않음");
+  expect(world.chunks.some((each) => each.id === "photo" && each.state === "done")).toBe(false);
+  expect(thrown(world)).not.toContain("사진을 3장까지");
+  expect(result(world)).not.toContain("사진");
+});
+
+it.each(["plan", "ask", "split", "build", "again"])("%s 에서 뺐다가 다시 넣으면 사진을 만든다", (stage) => {
+  const world = finish(say(say(worldAt(stage), "사진은 빼자"), "사진 다시 넣자"));
+  expect(world.final).toBe(0);
+  expect(answerOf(world, "photo")).toBe("3장까지");
+  expect(world.chunks.filter((each) => each.id === "photo").map((each) => each.state)).toEqual(["done"]);
+  expect(result(world)).toContain("사진은 3장까지");
+});
+
+it("이미 합친 사진을 빼면 되돌리는 조각을 더하고 처음부터 다시 확인한다", () => {
+  const world = say(finish(worldAt("ask")), "사진은 빼자");
+  expect(world.final).toBeNull();
+  const after = run(world, 60);
+  expect(after.final).toBe(0);
+  expect(after.chunks.find((each) => each.id === "unphoto")?.state).toBe("done");
+  expect(result(after)).not.toContain("사진");
+});
