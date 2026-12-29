@@ -95,9 +95,9 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
   return (
     <li className="fleet-row" data-testid={demand.kind === "goal" ? "fleet-goal" : "fleet-row"} data-group={demand.group} data-workspace={demand.workspace ?? undefined}
       onContextMenu={(event) => {
-        const menu = event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=fleet-menu]");
-        // 고른 글이 있으면 그 글을 복사하는 메뉴가 먼저이다.
-        if (menu && window.getSelection()?.isCollapsed !== false) openOnRightClick(event, () => menu.click());
+        const menu = event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=fleet-menu]"), selected = window.getSelection();
+        // 이 줄에 고른 글이 있으면 그 글을 복사하는 메뉴가 먼저이다.
+        if (menu && !(selected?.isCollapsed === false && selected.containsNode(event.currentTarget, true))) openOnRightClick(event, () => menu.click());
       }}>
       <span className="fleet-dot" aria-hidden />
       <div className="fleet-text">
