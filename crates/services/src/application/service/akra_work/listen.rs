@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStorePort, EngineSettingsPort, WorkChange,
+    AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Role};
 use crate::domain::akra_work::engine::Engine;
@@ -74,6 +74,7 @@ struct Card {
     bot: Option<Role>,
     receipt: String,
     decisions: Vec<(String, String)>,
+    omitted: usize,
     #[serde(skip)]
     revision: u64,
 }
@@ -127,7 +128,8 @@ impl ListenService {
             .missed
             .lock()
             .map_err(|_| anyhow::anyhow!("akra_listener_poisoned"))?;
-        while !cancel.load(Ordering::Relaxed) {
+        let mut conflicts = 0;
+        'listen: while !cancel.load(Ordering::Relaxed) {
             let Some(mut batch) = self.batch(context)? else {
                 break;
             };
@@ -193,14 +195,28 @@ impl ListenService {
                     remaining = &remaining[1..];
                     continue;
                 };
-                if !self.apply(context, &mut batch, turn, now())? {
-                    self.notice(
+                match self.apply(context, &mut batch, turn, now()) {
+                    Ok(true) => (),
+                    Ok(false) => self.notice(
                         context,
                         turn.heard.clone(),
                         "일과 결정, 출처를 확인할 수 없습니다.",
                         now(),
-                    )?;
+                    )?,
+                    Err(e)
+                        if matches!(
+                            e.downcast_ref::<AkraWorkStoreError>(),
+                            Some(AkraWorkStoreError::Stale)
+                        ) && conflicts < 2 =>
+                    {
+                        // No acknowledgement. Rebuild the cards, including new
+                        // arrivals, without replaying already committed turns.
+                        conflicts += 1;
+                        continue 'listen;
+                    }
+                    Err(e) => return Err(e),
                 }
+                conflicts = 0;
                 for n in &turn.heard {
                     missed.remove(n);
                 }
@@ -279,16 +295,40 @@ impl ListenService {
                 bot: running,
                 receipt: cut(&latest.unwrap_or_default(), 60),
                 decisions: vec![],
+                omitted: work.decisions.iter().filter(|d| !d.locked).count(),
                 revision: work.revision,
             };
             if serde_json::to_string(&card)?.chars().count() > 300 {
                 continue;
             }
-            for d in work.decisions.iter().filter(|d| !d.locked) {
+            let mut choices: Vec<_> = work.decisions.iter().filter(|d| !d.locked).collect();
+            let speech = pending
+                .clone()
+                .filter(|s| s.work_id.as_ref().is_none_or(|id| id == &work.id))
+                .flat_map(|s| s.text.chars().chain([' ']))
+                .take(MAX_INPUT)
+                .collect::<String>();
+            choices.sort_by_key(|d| {
+                if speech.contains(&d.id) {
+                    0
+                } else if speech.contains(&d.ask) {
+                    1
+                } else if d
+                    .ask
+                    .split_whitespace()
+                    .any(|word| word.chars().count() > 1 && speech.contains(word))
+                {
+                    2
+                } else {
+                    3
+                }
+            });
+            for d in choices {
                 card.decisions.push((d.id.clone(), cut(&d.ask, 32)));
+                card.omitted -= 1;
                 if serde_json::to_string(&card)?.chars().count() > 300 {
                     card.decisions.pop();
-                    break;
+                    card.omitted += 1;
                 }
             }
             cards.push(card);
@@ -392,13 +432,16 @@ impl ListenService {
                 return Ok(false);
             };
             if work.repository.as_ref() != Some(&context.repository)
-                || !batch
-                    .cards
-                    .iter()
-                    .any(|w| w.id == work.id && w.revision == work.revision)
                 || matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
             {
                 return Ok(false);
+            }
+            if !batch
+                .cards
+                .iter()
+                .any(|w| w.id == work.id && w.revision == work.revision)
+            {
+                return Err(AkraWorkStoreError::Stale.into());
             }
             work
         };
@@ -437,6 +480,7 @@ impl ListenService {
                 work.goal.push('\n');
                 work.goal.push_str(&goal);
                 work.stage = WorkStage::Deciding;
+                changes = retire_chunks(&mut work, None, self.ledger.as_ref())?;
             }
             changes.push(Attempt {
                 id: format!("plan-{}", turn.heard[0]),
@@ -510,9 +554,19 @@ fn change_decision(
     decision.check = None;
     work.questions
         .retain(|q| q.decision_id.as_deref() != Some(id));
+    retire_chunks(work, Some(id), ledger)
+}
+
+fn retire_chunks(
+    work: &mut Work,
+    decision: Option<&str>,
+    ledger: &dyn AkraWorkStorePort,
+) -> Result<Vec<Attempt>> {
     let mut revised = HashSet::new();
     for chunk in &mut work.chunks {
-        if !chunk.keeps.iter().any(|k| k == id) || chunk.state == ChunkState::Dropped {
+        if decision.is_some_and(|id| !chunk.keeps.iter().any(|k| k == id))
+            || chunk.state == ChunkState::Dropped
+        {
             continue;
         }
         if chunk.state == ChunkState::Merged {
@@ -521,7 +575,11 @@ fn change_decision(
             continue;
         }
         revised.insert(&chunk.id);
-        chunk.state = ChunkState::Waiting;
+        chunk.state = if decision.is_some() {
+            ChunkState::Waiting
+        } else {
+            ChunkState::Dropped
+        };
         chunk.revision = work.revision;
         chunk.attempt_id = None;
         chunk.pull = None;
