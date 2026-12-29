@@ -2004,7 +2004,7 @@ export function App() {
       {overlay === "settings" && <SettingsDialog chatSetup={setup && {
         label: setup === "goal" ? t("common.startGoal") : t("common.chatWithChatgpt"),
         connected: chatConnected && goalsEnabled, next: () => startChat(setup),
-      }} extensions={extensions} localExtensions={localExtensions} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
+      }} extensions={extensions} localExtensions={localExtensions} engineSettings={session.current?.engineSettings} readAuxiliaryUsage={async signal => session.current?.readAuxiliaryUsage(signal) ?? null} chooseFolder={async () => {
         const path = await window.akra.chooseFolder();
         if (path) { showView("home"); useUiStore.setState({ homeCwd: path }); }
       }}/>}

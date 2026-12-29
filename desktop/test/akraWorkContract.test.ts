@@ -40,6 +40,7 @@ it("types every sample that the screen sends and reads", () => {
     typed("ReadParams", methods.read.params), ...Object.values(reads).map((result) => typed("ReadResult", result)),
     typed("EnginesResult", methods.readEngines.result),
     typed("EngineSettings", methods.updateEngines.params), typed("EnginesResult", methods.updateEngines.result),
+    typed("UpdateEnginesParams", { ...methods.updateEngines.params, expected: methods.readEngines.result.settings }),
   ])).toBe("");
 });
 
@@ -56,6 +57,7 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
     refused("ListRow", { kind: "chunk", decisionId: "d-who" }),
     refused("SheetBody", { kind: "table", columns: ["곳"], rows: [[1]] }),
     refused("EngineSettings", { ...methods.updateEngines.params, plan: { model: "sample-model" } }),
+    refused("UpdateEnginesParams", { ...methods.updateEngines.params, expected: { on: ["codex"] } }),
   ])).toBe("");
 });
 

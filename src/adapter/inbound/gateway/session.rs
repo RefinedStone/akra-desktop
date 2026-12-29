@@ -83,6 +83,7 @@ pub(super) struct GatewayServices {
     pub(super) auxiliary: Option<AuxiliaryService>,
     pub(super) configured_auxiliary: Option<Arc<OnceLock<Option<AuxiliaryService>>>>,
     pub(super) delegations: super::delegation::DelegationRoute,
+    pub(super) engine_settings: Option<Arc<dyn crate::application::port::inbound::akra_work_host_port::EngineSettingsHostPort>>,
     /// 목표 호스트이다 (#3927). 그 host 의 접속이 보낸 `goal/*` 에만 답한다.
     pub(super) goals: Option<super::goals::GoalRoute>,
     pub(super) web_conversation: Option<Arc<dyn crate::application::port::inbound::web_conversation_port::WebConversationPort>>,
@@ -693,6 +694,20 @@ where
                                     outbox.clone(),
                                 );
                                 None
+                            } else if super::engine_settings::is_method(&method) {
+                                match services.engine_settings.as_ref().filter(|_| is_local) {
+                                    Some(settings) => {
+                                        super::engine_settings::spawn_request(
+                                            settings.clone(),
+                                            id,
+                                            method,
+                                            text.as_str().into(),
+                                            outbox.clone(),
+                                        );
+                                        None
+                                    }
+                                    None => Some(refuse_kernel_on_remote_host(id, &method)),
+                                }
                             } else if method.starts_with(super::delegation::PREFIX) {
                                 Some(match &delegation_driver {
                                     Some(driver) => driver.request(id, &method),

@@ -61,3 +61,11 @@ pub trait EngineSettingsPort: Send + Sync {
     fn load(&self) -> EngineSettings;
     fn save(&self, settings: &EngineSettings) -> anyhow::Result<()>;
 }
+
+/// The trusted, current local Codex model catalog; not a client-provided list.
+pub trait EngineModelCatalogPort: Send + Sync {
+    fn supports(
+        &self,
+        choice: &crate::domain::akra_work::engine::ModelChoice,
+    ) -> anyhow::Result<bool>;
+}

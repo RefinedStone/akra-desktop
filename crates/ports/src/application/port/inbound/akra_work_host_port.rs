@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::akra_work::attempt::{Attempt, Receipt};
-use crate::domain::akra_work::engine::{Engine, EngineSettings};
+use crate::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
 use crate::domain::akra_work::{Said, Work};
 
 /// `SayRequest` -> `SayResponse`. 말을 적고 바로 답한다. 모델을 기다리지 않는다.
@@ -25,7 +25,7 @@ pub const DOTS_THROW_METHOD: &str = "akra/dots/throw";
 pub const DOTS_THROWS_METHOD: &str = "akra/dots/throws";
 /// `{}` -> `EnginesResponse`. 이 method 와 다음 것은 일의 호스트가 아니라 설정이 답한다 (#4444).
 pub const ENGINES_READ_METHOD: &str = "akra/engines/read";
-/// `EngineSettings` -> `EnginesResponse`. `ready` 가 아닌 곳을 켜면 거절한다.
+/// `UpdateEnginesRequest` -> `EnginesResponse`. `ready` 가 아닌 곳을 켜면 거절한다.
 pub const ENGINES_UPDATE_METHOD: &str = "akra/engines/update";
 
 pub trait AkraWorkHostPort: Send + Sync {
@@ -124,6 +124,27 @@ pub struct ThrowsResponse {
     pub throws: Vec<ThrowRecord>,
 }
 
+/// A compare-and-set protects a previously revoked delegation from stale settings windows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateEnginesRequest {
+    pub on: Vec<Engine>,
+    pub dot_id: Option<String>,
+    pub plan: Option<ModelChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<EngineSettings>,
+}
+
+impl UpdateEnginesRequest {
+    pub fn settings(&self) -> EngineSettings {
+        EngineSettings {
+            on: self.on.clone(),
+            dot_id: self.dot_id.clone(),
+            plan: self.plan.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnginesResponse {
@@ -131,6 +152,23 @@ pub struct EnginesResponse {
     /// 켤 수 있는 곳이다. 나머지는 "준비 중" 으로 보인다.
     pub ready: Vec<Engine>,
 }
+
+/// The settings authority is separate from the work ledger and ordinary human sends.
+pub trait EngineSettingsHostPort: Send + Sync {
+    fn read(&self) -> anyhow::Result<EnginesResponse>;
+    fn update(&self, request: UpdateEnginesRequest) -> anyhow::Result<EnginesResponse>;
+    /// Read the current authorization just before dispatching to the exact destination.
+    fn allows_send(&self, engine: Engine, dot_id: Option<&str>) -> bool;
+}
+
+#[derive(Debug)]
+pub struct StaleEngineSettings;
+impl std::fmt::Display for StaleEngineSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("engine settings changed; read again")
+    }
+}
+impl std::error::Error for StaleEngineSettings {}
 
 #[cfg(test)]
 mod tests {
@@ -216,7 +254,10 @@ mod tests {
         assert_method::<SayRequest, SayResponse>("say", WORK_SAY_METHOD);
         assert_method::<AnswerRequest, SayResponse>("answer", WORK_ANSWER_METHOD);
         assert_method::<ThrowRequest, ThrowRecord>("throw", DOTS_THROW_METHOD);
-        assert_method::<EngineSettings, EnginesResponse>("updateEngines", ENGINES_UPDATE_METHOD);
+        assert_method::<UpdateEnginesRequest, EnginesResponse>(
+            "updateEngines",
+            ENGINES_UPDATE_METHOD,
+        );
 
         let contract = contract();
         for (name, method) in [

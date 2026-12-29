@@ -22,6 +22,8 @@ import { BODY_ZOOM_SCOPES, nextZoom, OTHER_ZOOM_SCOPES, panelZoomScope, SHELL_ZO
 import { panels } from "../extensions/panelDefinitions";
 import { useZoomFactor, zoomTargetLabel } from "./useZoom";
 import { typedFilter } from "../design/typedFilter";
+import { useEngineSettingsRows } from "./EngineSettingsRows";
+import type { EngineSettingsController } from "./engineSettings";
 import { Slot } from "../slots";
 import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
@@ -35,7 +37,7 @@ const SETTINGS_GROUPS: readonly { id: SettingsGroupId; name: string; icon: IconN
 ];
 
 /** 설정 항목 하나이다. `hint` 는 늘 보인다: 비용과 권한의 경고는 여기에 적는다. `detail` 은 "자세히" 를 누르면 보인다. */
-interface SettingRow {
+export interface SettingRow {
   id: string;
   group: SettingsGroupId;
   label: string;
@@ -507,7 +509,8 @@ const EXTENSION_HINTS: Partial<Record<string, string>> = {
   "akra.storage-analysis": t("views.storageHint"),
 };
 
-export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage, chatSetup }: {
+export function SettingsDialog({ extensions, localExtensions, chooseFolder, readAuxiliaryUsage, chatSetup, engineSettings }: {
+  engineSettings?: EngineSettingsController;
   chatSetup?: ChatSetup | null;
   extensions?: RepositoryExtensions; localExtensions?: RepositoryExtensions; chooseFolder?: () => Promise<void>; readAuxiliaryUsage?: (signal: AbortSignal) => Promise<AuxiliaryUsageSnapshot | null> } = {}) {
   const settings = useSettings();
@@ -526,7 +529,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
-  const entries = settingsRows(settings, theme, readAuxiliaryUsage);
+  const entries = [...settingsRows(settings, theme, readAuxiliaryUsage), ...useEngineSettingsRows(engineSettings)];
   // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
   const remoteHosts = useDesktopStore(remoteHostKey);
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);

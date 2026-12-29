@@ -26,3 +26,5 @@ pub use sqlite_provider_credentials::SqliteProviderCredentialLedgerAdapter;
 
 pub mod conversation_workspace_store;
 pub mod goal_store;
+
+pub mod engine_settings;
