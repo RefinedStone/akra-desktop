@@ -15,6 +15,10 @@ only the Resend button can replace the outstanding write. A late original
 write can still produce a duplicate. The session keeps the original message
 and workspace in memory. After an app restart, enter the message again.
 
+The line under the input says whether this Gateway replies (`answering`),
+listens now or could not reply (`listening`). Only a failure offers Retry. It
+calls `akra/work/listen`, which hears the saved words again and writes nothing.
+
 The room button checks both IDs with the local Gateway and opens the existing
 DotDock. It does not need remote sidebar discovery or a new delegation.
 `test/e2e/akra-gateway.mjs` runs the production window against a temporary

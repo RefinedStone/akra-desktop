@@ -57,7 +57,7 @@ pub(crate) fn build_host(
         open_host(
             &home,
             dots,
-            settings,
+            settings.clone(),
             // 요청마다 다시 읽는다: 던지는 사이에 사람이 계정을 바꿀 수 있다.
             Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
             PullConnections {
@@ -94,6 +94,7 @@ pub(crate) fn build_host(
         }
     });
     host.start_observing();
+    host.start_listening(Arc::new(CodexThreadBackend::default()), settings);
     Some(host)
 }
 

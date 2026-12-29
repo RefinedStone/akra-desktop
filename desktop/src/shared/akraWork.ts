@@ -6,6 +6,7 @@ export const AKRA_WORK_METHODS = {
   say: "akra/work/say",
   answer: "akra/work/answer",
   read: "akra/work/read",
+  listen: "akra/work/listen",
   throw: "akra/dots/throw",
   throws: "akra/dots/throws",
   look: "akra/dots/look",
@@ -19,6 +20,8 @@ export const WORK_STAGES = ["deciding", "doing", "checking", "done", "stopped"] 
 export const CHUNK_STATES = ["waiting", "building", "checking", "fixing", "merged", "dropped"] as const;
 /** 알아낸 것의 표시이다: 아직 모름, 맞음, 아님, 사람이 볼 것. 진행 상태가 아니다. */
 export const ROW_MARKS = ["open", "yes", "no", "attention"] as const;
+/** Akra 가 지금 듣고 있거나, 마지막으로 들으려다 답하지 못했다. */
+export const LISTENING = ["now", "failed"] as const;
 export const ENGINES = ["dot", "codex", "claude", "tunnel"] as const;
 export type WorkStage = (typeof WORK_STAGES)[number];
 export type ChunkState = (typeof CHUNK_STATES)[number];
@@ -36,6 +39,8 @@ export interface ReadResult {
   readonly works: readonly WorkView[];
   /** 이 Gateway 가 말을 듣고 답한다. 없으면 (옛 Gateway 도) 말을 적기만 한다. */
   readonly answering?: boolean;
+  /** 없으면 듣고 있지도 실패하지도 않았다. `failed` 이면 `listen` 으로 다시 듣는다. */
+  readonly listening?: (typeof LISTENING)[number];
 }
 
 export interface Said {
@@ -52,6 +57,8 @@ export interface WorkView {
   readonly work: Work;
   /** 던진 적이 있으면 여는 단추를 둔다. */
   readonly dotRoom: { readonly dotId: string; readonly roomId: string } | null;
+  /** 적기만 했고 기획을 시작하지 않았다. */
+  readonly notStarted?: boolean;
 }
 export interface Work {
   readonly id: string;

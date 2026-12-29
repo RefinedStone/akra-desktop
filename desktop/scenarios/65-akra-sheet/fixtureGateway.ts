@@ -34,6 +34,7 @@ export function createFixtureGateway(initial: string) {
         ...view, work: { ...view.work, questions: view.work.questions.filter((question) => question.id !== params.questionId) },
       } : view) });
     },
+    listen: async () => {},
     openRoom: async (room) => { rooms.push(room); },
   };
   return {

@@ -65,7 +65,7 @@ async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access
     .unwrap();
     assert_eq!(free.number, written.number + 1);
     let snapshot = read(&world, 0).await;
-    assert!(!snapshot.answering, "nothing listens to the speech yet");
+    assert!(!snapshot.answering, "no bot is connected to this host");
     assert_eq!(snapshot.said[0].text, params["text"].as_str().unwrap());
     assert_eq!(
         snapshot.said[0].workspace.as_deref(),

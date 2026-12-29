@@ -16,6 +16,7 @@ pub struct EngineSettingsService {
     dots: Option<Arc<dyn DotsPort>>,
     // Changes on every completed write, including an explicit no-op revocation.
     serial: Mutex<u64>,
+    changed: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl EngineSettingsService {
@@ -29,7 +30,14 @@ impl EngineSettingsService {
             models,
             dots,
             serial: Mutex::new(0),
+            changed: None,
         }
+    }
+
+    /// 사람이 설정을 저장한 뒤마다 부른다.
+    pub fn on_change(mut self, changed: Box<dyn Fn() + Send + Sync>) -> Self {
+        self.changed = Some(changed);
+        self
     }
 
     fn response(settings: EngineSettings) -> EnginesResponse {
@@ -131,6 +139,10 @@ impl EngineSettingsHostPort for EngineSettingsService {
         let next = guard.checked_add(1).ok_or(StaleEngineSettings)?;
         self.store.save(&settings)?;
         *guard = next;
+        drop(guard);
+        if let Some(changed) = &self.changed {
+            changed();
+        }
         Ok(Self::response(settings))
     }
 

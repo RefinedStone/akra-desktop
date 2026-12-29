@@ -17,6 +17,8 @@ pub const WORK_SAY_METHOD: &str = "akra/work/say";
 pub const WORK_ANSWER_METHOD: &str = "akra/work/answer";
 /// `ReadRequest` -> `ReadResponse`. 화면이 받는 전부이다.
 pub const WORK_READ_METHOD: &str = "akra/work/read";
+/// `{}` -> `{}`. 답하지 못한 말을 다시 듣는다. 모델을 기다리지 않는다. 답할 말이 없으면 아무 일도 하지 않는다.
+pub const WORK_LISTEN_METHOD: &str = "akra/work/listen";
 /// 알림이다. params 는 `{}` 이다. 말이나 일이 바뀌었으므로 다시 읽는다.
 pub const WORK_CHANGED_NOTIFICATION: &str = "akra/work/changed";
 /// `ThrowRequest` -> `ThrowRecord`. 일 하나를 dot 에게 던진다. 실계정 쓰기이다.
@@ -39,6 +41,8 @@ pub trait AkraWorkHostPort: Send + Sync {
     ) -> BoxFuture<'static, Result<Value, AkraWorkRequestError>>;
     /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 내용은 없다.
     fn changes(&self) -> BoxStream<'static, ()>;
+    /// 사람이 일을 맡기는 곳을 바꿨다. 켜졌으면 적어 둔 말을 듣는다. 기다리지 않는다.
+    fn engines_changed(self: Arc<Self>);
     /// 유휴 종료 전에 묻는다. 장부를 읽지 못하면 남은 일이 있는 것으로 답한다.
     fn has_pending_work(&self) -> bool;
 }
@@ -87,9 +91,20 @@ pub struct ReadResponse {
     /// 이 Gateway 가 사람의 말을 듣고 답한다. 참일 때만 보낸다: 없으면 말을 적기만 하고 답하지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answering: bool,
+    /// 듣고 있지도 실패하지도 않았으면 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening: Option<Listening>,
     pub said: Vec<Said>,
     /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
     pub works: Vec<WorkView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Listening {
+    Now,
+    /// 마지막으로 들으려다 답하지 못했다. 말은 남아 있고 `WORK_LISTEN_METHOD` 로 다시 듣는다.
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +113,9 @@ pub struct WorkView {
     pub work: Work,
     /// 던진 적이 있으면 그 dot 방이다. 화면은 이 방을 여는 단추만 둔다.
     pub dot_room: Option<DotRoom>,
+    /// 적기만 했고 기획을 시작하지 않았다. 참일 때만 보낸다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_started: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,7 +211,17 @@ mod tests {
 
     /// 값이 정해진 글자인 칸이다. 모르는 글자는 거절해야 한다.
     const CLOSED_KEYS: &[&str] = &[
-        "stage", "state", "by", "who", "kind", "mark", "role", "engine", "result", "linkedBy",
+        "stage",
+        "state",
+        "by",
+        "who",
+        "kind",
+        "mark",
+        "role",
+        "engine",
+        "result",
+        "linkedBy",
+        "listening",
     ];
 
     fn contract() -> Value {
@@ -277,10 +305,15 @@ mod tests {
         for (name, method) in [
             ("throws", DOTS_THROWS_METHOD),
             ("readEngines", ENGINES_READ_METHOD),
+            ("listen", WORK_LISTEN_METHOD),
         ] {
             assert_eq!(contract["methods"][name]["method"], method);
             assert_eq!(contract["methods"][name]["params"], serde_json::json!({}));
         }
+        assert_eq!(
+            contract["methods"]["listen"]["result"],
+            serde_json::json!({})
+        );
         assert_closed::<ThrowsResponse>(&contract["methods"]["throws"]["result"]);
         assert_closed::<EnginesResponse>(&contract["methods"]["readEngines"]["result"]);
         assert_eq!(contract["changed"]["method"], WORK_CHANGED_NOTIFICATION);
@@ -300,6 +333,15 @@ mod tests {
             assert_closed::<ReadResponse>(&silent);
             let silent: ReadResponse = serde_json::from_value(silent).unwrap();
             assert!(!silent.answering, "an older Gateway does not answer");
+            assert_eq!(silent.listening, None);
+            let mut listening = result.clone();
+            for state in contract["values"]["listening"].as_array().unwrap() {
+                listening["listening"] = state.clone();
+                for view in listening["works"].as_array_mut().unwrap() {
+                    view["notStarted"] = true.into();
+                }
+                assert_closed::<ReadResponse>(&listening);
+            }
             let result: ReadResponse = serde_json::from_value(result.clone()).unwrap();
             assert!(result.answering);
             assert_eq!(result.works.is_empty(), name == "question");
@@ -330,6 +372,7 @@ mod tests {
         assert_closed::<Vec<WorkStage>>(&values["workStage"]);
         assert_closed::<Vec<ChunkState>>(&values["chunkState"]);
         assert_closed::<Vec<RowMark>>(&values["rowMark"]);
+        assert_closed::<Vec<Listening>>(&values["listening"]);
         assert_eq!(serde_json::to_value(Engine::ALL).unwrap(), values["engine"]);
     }
 

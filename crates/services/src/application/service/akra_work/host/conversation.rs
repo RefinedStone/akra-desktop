@@ -1,5 +1,8 @@
-//! Local conversation entry points. Recording speech never calls a model,
+//! Local conversation entry points. Recording speech never waits for a model,
 //! resolves a repository over the network, or grants an engine permission.
+//! The listener reads the recorded speech on its own thread.
+use std::sync::Arc;
+
 use super::{AkraWorkHost, refused};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, AnswerRequest, DotRoom, ReadRequest, ReadResponse, SayRequest,
@@ -16,7 +19,10 @@ use serde_json::Value;
 const MAX_CURSOR: u64 = 9_007_199_254_740_991;
 
 impl AkraWorkHost {
-    pub(super) fn say(&self, request: SayRequest) -> Result<SayResponse, AkraWorkRequestError> {
+    pub(super) fn say(
+        self: &Arc<Self>,
+        request: SayRequest,
+    ) -> Result<SayResponse, AkraWorkRequestError> {
         if request.text.trim().is_empty() {
             return Err(invalid("akra_speech_missing"));
         }
@@ -40,6 +46,7 @@ impl AkraWorkHost {
         };
         let number = self.store.say(&said).map_err(store_error)?;
         self.changes.send_replace(());
+        self.listen();
         Ok(SayResponse { number })
     }
 
@@ -103,6 +110,7 @@ impl AkraWorkHost {
         if request.after > MAX_CURSOR {
             return Err(invalid("akra_cursor_invalid"));
         }
+        let listening = self.listening();
         // Read speech first: a concurrent answer can leave a newer work in
         // this response, never newer speech paired with an older question.
         let said = self.store.said(request.after).map_err(store_error)?;
@@ -121,12 +129,19 @@ impl AkraWorkHost {
                         dot_id: throw.dot_id.clone(),
                         room_id: throw.room_id.clone(),
                     });
-                WorkView { work, dot_room }
+                // 적었지만 아무도 부르지 않았다. "정하는 중" 이 아니다.
+                let not_started = work.stage == WorkStage::Deciding
+                    && !attempts.iter().any(|attempt| attempt.work_id == work.id);
+                WorkView {
+                    work,
+                    dot_room,
+                    not_started,
+                }
             })
             .collect();
         Ok(ReadResponse {
-            // `ListenService` 를 부르는 곳이 아직 없다. 이을 때 여기를 함께 바꾼다 (#4451).
-            answering: false,
+            answering: self.answering(),
+            listening,
             said,
             works,
         })

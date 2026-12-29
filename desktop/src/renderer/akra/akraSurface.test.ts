@@ -12,7 +12,7 @@ import { AkraWorkspace } from "./AkraWorkspace";
 const fixture = JSON.parse(raw);
 const samples = fixture.methods.read.results as Record<string, ReadResult>;
 function source(snapshot: ReadResult): AkraSurfaceSource {
-  return { getSnapshot: () => snapshot, subscribe: () => () => {}, say: async () => {}, answer: async () => {}, openRoom: async () => {} };
+  return { getSnapshot: () => snapshot, subscribe: () => () => {}, say: async () => {}, answer: async () => {}, listen: async () => {}, openRoom: async () => {} };
 }
 afterEach(() => { setLanguage("ko"); useAkraSurface.setState({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} }); });
 
@@ -36,6 +36,29 @@ describe("Akra sheet contract", () => {
     expect(note(samples.question!)).toBe("하는 중에도 말할 수 있습니다.");
     setLanguage("en");
     expect(note(older)).toBe("Your messages are saved. Akra can’t reply yet.");
+  });
+
+  it("shows that Akra listens or could not reply, and only a failure offers a retry", () => {
+    const view = (snapshot: ReadResult) => renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }));
+    const now = view({ ...samples.question!, listening: "now" });
+    expect(now).toContain("Akra가 듣는 중입니다…");
+    expect(now).not.toContain('data-testid="akra-listen"');
+    const failed = view({ ...samples.question!, listening: "failed" });
+    expect(failed).toContain("Akra가 답하지 못했습니다.");
+    expect(failed).toMatch(/data-testid="akra-listen">다시 시도</);
+    // 켜지 않은 곳이 답하지 못한 것은 실패가 아니다.
+    const off = view({ ...samples.question!, answering: false, listening: "failed" });
+    expect(off).toContain("Akra는 아직 답할 수 없습니다.");
+    expect(off).not.toContain('data-testid="akra-listen"');
+    setLanguage("en");
+    expect(view({ ...samples.question!, listening: "failed" })).toMatch(/couldn’t reply.*>Retry</);
+  });
+
+  it("does not call a noted work deciding before anyone starts it", () => {
+    const deciding = samples.deciding!;
+    const noted = { ...deciding, works: deciding.works.map((view) => ({ ...view, notStarted: true })) };
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(noted), workspace: null }));
+    expect(html).toMatch(/data-testid="akra-stage"[^>]*>아직 시작하지 않음</);
   });
 
   it("does not reopen an old sheet after a short question, even when old works remain", () => {

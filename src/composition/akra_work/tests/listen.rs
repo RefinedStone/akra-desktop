@@ -1,0 +1,343 @@
+//! 적힌 말이 답을 받을 때까지이다. 장부와 설정은 진짜이고 봇은 가짜이다: 모델을 부르지 않는다.
+use super::*;
+use crate::application::port::inbound::akra_work_host_port::{
+    Listening, ReadResponse, SayResponse, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+};
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::application::port::outbound::akra_work_store_port::WorkChange;
+use crate::domain::akra_work::engine::EngineSettings;
+use crate::domain::akra_work::{Speaker, Work, WorkStage};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+const FOLDER: &str = "/work/sample-booking";
+
+/// 부를 때마다 받은 자료를 적고, 시험이 답을 줄 때까지 기다린다.
+struct Bot {
+    asked: Mutex<Vec<(String, Value)>>,
+    answers: Mutex<Receiver<Answer>>,
+    calling: AtomicBool,
+}
+
+enum Answer {
+    /// 받은 말 모두에 이 글과 동작으로 답한다.
+    Turn(&'static str, &'static str),
+    Offline,
+    Crash,
+}
+
+impl AkraWorkBotPort for Bot {
+    fn read(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        _: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<String> {
+        assert!(timeout <= Duration::from_secs(120));
+        assert!(!self.calling.swap(true, Ordering::SeqCst), "one at a time");
+        let data: Value = serde_json::from_str(request.data).unwrap();
+        self.asked
+            .lock()
+            .unwrap()
+            .push((request.instructions.to_owned(), data.clone()));
+        let answer = {
+            let answers = self
+                .answers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            answers.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        self.calling.store(false, Ordering::SeqCst);
+        let messages = data["messages"].as_array().unwrap();
+        let heard: Vec<_> = messages.iter().map(|m| m["number"].clone()).collect();
+        match answer {
+            Answer::Turn(action, reply) => {
+                let work = messages.iter().find_map(|m| {
+                    let id = m["text"].as_str().unwrap().strip_prefix("일 ")?;
+                    Some(id.to_owned())
+                });
+                Ok(
+                    json!({"turns":[{"reply":reply,"heard":heard,"cites":[],"action":action,
+                    "workId":work.unwrap_or_default(),"decisionId":"","answer":""}]})
+                    .to_string(),
+                )
+            }
+            Answer::Offline => bail!("offline"),
+            Answer::Crash => panic!("the bot adapter stops"),
+        }
+    }
+}
+
+struct Talk {
+    world: World,
+    bot: Arc<Bot>,
+    answers: Sender<Answer>,
+}
+
+impl Talk {
+    /// Codex 만 켰다.
+    fn new() -> Self {
+        let world = World::new();
+        world.settings.save(&EngineSettings::default()).unwrap();
+        let (answers, received) = channel();
+        let bot = Arc::new(Bot {
+            asked: Mutex::default(),
+            answers: Mutex::new(received),
+            calling: AtomicBool::new(false),
+        });
+        let talk = Self {
+            world,
+            bot,
+            answers,
+        };
+        talk.start();
+        talk
+    }
+
+    fn start(&self) {
+        let settings = self.world.settings.clone();
+        self.world
+            .host()
+            .start_listening(self.bot.clone(), settings);
+    }
+
+    async fn say(&self, text: &str, workspace: Option<&str>) -> u64 {
+        let params = json!({"text": text, "workspace": workspace});
+        let said: SayResponse = ask(self.world.host(), WORK_SAY_METHOD, params)
+            .await
+            .unwrap();
+        said.number
+    }
+
+    async fn read(&self) -> ReadResponse {
+        ask(self.world.host(), WORK_READ_METHOD, json!({"after": 0}))
+            .await
+            .unwrap()
+    }
+
+    async fn until(&self, ready: impl Fn(&ReadResponse) -> bool) -> ReadResponse {
+        for _ in 0..1000 {
+            let read = self.read().await;
+            if ready(&read) {
+                return read;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("not reached: {:?}", self.read().await);
+    }
+
+    async fn asked(&self, calls: usize) -> (String, Value) {
+        for _ in 0..1000 {
+            if let Some(last) = self.bot.asked.lock().unwrap().get(calls - 1) {
+                return last.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the bot is not asked {calls} times");
+    }
+
+    fn calls(&self) -> usize {
+        self.bot.asked.lock().unwrap().len()
+    }
+
+    fn answer(&self, answer: Answer) {
+        self.answers.send(answer).unwrap();
+    }
+}
+
+fn replies(read: &ReadResponse) -> Vec<(&str, &[u64])> {
+    read.said
+        .iter()
+        .filter(|said| said.who == Speaker::Akra)
+        .map(|said| (said.text.as_str(), said.answers.as_slice()))
+        .collect()
+}
+
+#[tokio::test]
+async fn speech_returns_at_once_and_later_speech_goes_together_in_the_next_call() {
+    let talk = Talk::new();
+    assert_eq!(talk.read().await.listening, None);
+    assert!(!talk.world.host().has_pending_work());
+    // `say` 는 봇이 답하기 전에 돌아왔다: 아직 답을 주지 않았다.
+    assert_eq!(talk.say("하나", Some(FOLDER)).await, 1);
+    talk.asked(1).await;
+    let hearing = talk.read().await;
+    assert!(hearing.answering);
+    assert_eq!(hearing.listening, Some(Listening::Now));
+    assert!(talk.world.host().has_pending_work());
+
+    talk.say("둘", Some(FOLDER)).await;
+    talk.say("셋", Some(FOLDER)).await;
+    assert_eq!(talk.calls(), 1);
+    talk.answer(Answer::Turn("talk", "첫 답"));
+    let (_, second) = talk.asked(2).await;
+    let numbers: Vec<_> = second["messages"].as_array().unwrap().iter().collect();
+    assert_eq!(numbers.len(), 2);
+    // 뒤의 말을 듣는 동안 앞의 답이 보인다.
+    assert_eq!(replies(&talk.read().await), [("첫 답", &[1][..])]);
+    talk.answer(Answer::Turn("talk", "둘째 답"));
+    let quiet = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(
+        replies(&quiet),
+        [("첫 답", &[1][..]), ("둘째 답", &[2, 3][..])]
+    );
+    assert!(!talk.world.host().has_pending_work());
+    let _: Value = ask(talk.world.host(), WORK_LISTEN_METHOD, json!({}))
+        .await
+        .unwrap();
+    assert_eq!(talk.calls(), 2, "nothing is owed");
+}
+
+#[tokio::test]
+async fn a_failure_is_shown_and_the_same_speech_is_heard_on_retry_or_restart() {
+    let mut talk = Talk::new();
+    for (broken, again) in [(Answer::Offline, false), (Answer::Crash, true)] {
+        let number = talk.say("들어 주세요", Some(FOLDER)).await;
+        talk.answer(broken);
+        let failed = talk
+            .until(|read| read.listening == Some(Listening::Failed))
+            .await;
+        assert_eq!(failed.said.last().unwrap().number, number);
+        assert!(
+            !talk.world.host().has_pending_work(),
+            "it does not retry alone"
+        );
+        talk.bot.calling.store(false, Ordering::SeqCst);
+        if again {
+            talk.world.restart();
+            talk.start();
+        } else {
+            let _: Value = ask(talk.world.host(), WORK_LISTEN_METHOD, json!({}))
+                .await
+                .unwrap();
+        }
+        talk.answer(Answer::Turn("talk", "들었습니다"));
+        let heard = talk
+            .until(|read| read.listening.is_none() && read.said.last().unwrap().number > number)
+            .await;
+        assert_eq!(
+            *replies(&heard).last().unwrap(),
+            ("들었습니다", &[number][..])
+        );
+    }
+    assert_eq!(talk.calls(), 4);
+}
+
+#[tokio::test]
+async fn codex_off_only_records_and_turning_it_on_hears_what_was_said() {
+    let talk = Talk::new();
+    let off = EngineSettings {
+        on: Vec::new(),
+        ..Default::default()
+    };
+    talk.world.settings.save(&off).unwrap();
+    talk.say("꺼져 있을 때", Some(FOLDER)).await;
+    let _: Value = ask(talk.world.host(), WORK_LISTEN_METHOD, json!({}))
+        .await
+        .unwrap();
+    let silent = talk.read().await;
+    assert!(!silent.answering && silent.listening.is_none());
+    assert_eq!(talk.calls(), 0);
+
+    // production 과 같은 길이다: 설정을 저장하면 호스트가 안다.
+    let host = talk.world.host();
+    EngineSettingsService::new(talk.world.settings.clone(), Arc::new(AnyModel), None)
+        .on_change(Box::new(move || host.clone().engines_changed()))
+        .update(UpdateEnginesRequest {
+            on: vec![Engine::Codex],
+            dot_id: None,
+            plan: None,
+            expected: None,
+        })
+        .unwrap();
+    talk.answer(Answer::Turn("talk", "들었습니다"));
+    let heard = talk.until(|read| read.said.len() == 2).await;
+    assert!(heard.answering);
+}
+
+#[tokio::test]
+async fn a_request_to_build_is_noted_and_never_said_to_be_started() {
+    let talk = Talk::new();
+    talk.say("후기 기능을 만들어 줘", Some(FOLDER)).await;
+    talk.answer(Answer::Turn("plan", "기획을 시작했습니다"));
+    let noted = talk.until(|read| !read.works.is_empty()).await;
+    let view = &noted.works[0];
+    assert_eq!(view.work.goal, "후기 기능을 만들어 줘");
+    assert_eq!(view.work.stage, WorkStage::Deciding);
+    assert!(view.not_started);
+    assert_eq!(
+        noted.said[1].work_id.as_deref(),
+        Some(view.work.id.as_str())
+    );
+    assert_eq!(
+        noted.said[1].text,
+        "할 일로 적어 두었습니다. 기획은 아직 시작할 수 없습니다."
+    );
+    let ledger = SqliteAkraWorkStore::open(&work_directory(&talk.world.home.0)).unwrap();
+    assert!(ledger.attempts(None).unwrap().is_empty());
+    assert_eq!(talk.world.dots.sends(), 0);
+
+    // 하던 일을 다시 기획해 달라고 해도 하던 조각을 멈추지 않는다.
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    let mut doing: Work = serde_json::from_value(
+        fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    doing.version = 0;
+    doing.repository = view.work.repository.clone();
+    ledger.save(&mut doing, WorkChange::default()).unwrap();
+    talk.say("일 w-1", Some(FOLDER)).await;
+    talk.answer(Answer::Turn("plan", "다시 기획합니다"));
+    let after = talk.until(|read| read.said.len() == 4).await;
+    assert!(after.said[3].text.contains("아직 할 수 없습니다"));
+    assert_eq!(ledger.work("w-1").unwrap(), Some(doing));
+}
+
+#[tokio::test]
+async fn an_unknown_repository_state_is_not_in_the_cards_and_is_answered_as_unknown() {
+    let talk = Talk::new();
+    talk.say("epic 몇 퍼센트 완료됐어?", Some(FOLDER)).await;
+    let (instructions, data) = talk.asked(1).await;
+    assert_eq!(data["cards"], json!([]));
+    assert_eq!(data["project"], "sample/booking");
+    for rule in [
+        "아는 것은 cards뿐이다",
+        "진행률은 볼 수 없다",
+        "숫자를 지어내지 말고",
+        "모른다고 답한다",
+        "시작했다거나 하겠다고 말하지 않는다",
+    ] {
+        assert!(instructions.contains(rule), "{rule}");
+    }
+    talk.answer(Answer::Turn("talk", "지금은 볼 수 없어 모릅니다."));
+    let unknown = talk.until(|read| read.said.len() == 2).await;
+    assert_eq!(replies(&unknown)[0].0, "지금은 볼 수 없어 모릅니다.");
+    // 카드에 없는 것을 사실로 말하면 출처가 없다고 보인다.
+    talk.say("정말?", Some(FOLDER)).await;
+    talk.answer(Answer::Turn("reply", "72% 입니다"));
+    let claimed = talk.until(|read| read.said.len() == 4).await;
+    assert_eq!(replies(&claimed)[1].0, "72% 입니다 (출처 없음)");
+}
+
+#[tokio::test]
+async fn speech_without_a_readable_repository_is_answered_but_no_work_is_noted() {
+    let talk = Talk::new();
+    talk.say("안녕", None).await;
+    talk.answer(Answer::Turn("talk", "안녕하세요"));
+    talk.until(|read| read.said.len() == 2).await;
+    talk.world.repository_down.store(true, Ordering::SeqCst);
+    talk.say("이것을 만들어 줘", Some("/work/notes")).await;
+    talk.answer(Answer::Turn("plan", "시작합니다"));
+    let refused = talk.until(|read| read.said.len() == 4).await;
+    assert!(
+        refused.said[3]
+            .text
+            .contains("저장소를 확인하지 못했습니다")
+    );
+    assert!(refused.works.is_empty());
+    let (_, data) = talk.asked(2).await;
+    assert_eq!(data["project"], "notes");
+}

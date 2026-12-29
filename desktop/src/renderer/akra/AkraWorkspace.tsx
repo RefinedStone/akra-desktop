@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
-import type { Question, WorkView } from "../../shared/akraWork";
+import type { Question, ReadResult, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
@@ -25,7 +25,7 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
         {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
       </div>
       <p className="akra-dim">{work.project}</p>
-      <p className="akra-state" data-testid="akra-stage" role="status">{t(STAGE_LABEL[work.stage])}</p>
+      <p className="akra-state" data-testid="akra-stage" role="status">{t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[work.stage])}</p>
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
       {work.sheet.map((part) => {
         const open = folds[foldKey(work.id, part.id)] ?? !part.folded;
@@ -39,6 +39,18 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
       })}
     </div>
   </section>;
+}
+
+/** The one line under the input: whether Akra replies, is listening now, or could not reply. */
+function Note({ snapshot, source }: { snapshot: ReadResult; source: AkraSurfaceSource }) {
+  const text = !snapshot.answering ? "akra.notAnswering"
+    : snapshot.listening === "now" ? "akra.listening"
+    : snapshot.listening === "failed" ? "akra.listenFailed" : "akra.keepTalking";
+  return <div className="akra-line">
+    <p className="akra-dim" role="status" data-testid="akra-note">{t(text)}</p>
+    {text === "akra.listenFailed" && <button type="button" className="akra-link" data-testid="akra-listen"
+      onClick={() => void source.listen().catch(() => undefined)}>{t("common.retry")}</button>}
+  </div>;
 }
 
 function Choice({ workId, question, source }: { workId: string; question: Question; source: AkraSurfaceSource }) {
@@ -99,7 +111,7 @@ export function AkraWorkspace({ source, workspace }: { source: AkraSurfaceSource
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, workspace, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
-        <p className="akra-dim" data-testid="akra-note">{t(snapshot.answering ? "akra.keepTalking" : "akra.notAnswering")}</p>
+        <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft.trim() && t("akra.previousMessage", { text: offer.submitted.params.text })
           : t("akra.reenter")}</p>

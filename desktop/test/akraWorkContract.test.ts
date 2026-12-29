@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { akraMessageIds } from "../src/renderer/views/dotSend";
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS, CHUNK_STATES, ENGINES, ROW_MARKS, WORK_STAGES, type EnginesResult, type ReadResult } from "../src/shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS, CHUNK_STATES, ENGINES, LISTENING, ROW_MARKS, WORK_STAGES, type EnginesResult, type ReadResult } from "../src/shared/akraWork";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 /** Rust 의 `akra_work_host_port.rs` 시험이 같은 파일을 읽는다. */
@@ -40,6 +40,8 @@ it("types every sample that the screen sends and reads", () => {
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),
     typed("ReadParams", methods.read.params), ...Object.values(reads).map((result) => typed("ReadResult", result)),
     typed("ReadResult", { said: [], works: [] }),
+    ...LISTENING.map((listening) => typed("ReadResult", { ...reads.question, listening })),
+    typed("WorkView", { ...reads.deciding!.works[0], notStarted: true }),
     typed("EnginesResult", methods.readEngines.result),
     typed("EngineSettings", methods.updateEngines.params), typed("EnginesResult", methods.updateEngines.result),
     typed("UpdateEnginesParams", { ...methods.updateEngines.params, expected: methods.readEngines.result.settings }),
@@ -56,6 +58,7 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
     refused("Work", { ...work, project: null }),
     refused("Work", { ...work, budget: { ...work.budget, until: "soon" } }),
     refused("Chunk", { ...work.chunks[0], state: "unknown" }),
+    refused("ReadResult", { ...reads.question, listening: "unknown" }),
     refused("ListRow", { kind: "chunk", decisionId: "d-who" }),
     refused("SheetBody", { kind: "table", columns: ["곳"], rows: [[1]] }),
     refused("EngineSettings", { ...methods.updateEngines.params, plan: { model: "sample-model" } }),
@@ -67,7 +70,7 @@ it("names the methods and lists the values as the Gateway does", () => {
   const names = Object.fromEntries(Object.entries(methods).map(([name, sample]) => [name, (sample as { method: string }).method]));
   expect(names).toEqual(AKRA_WORK_METHODS);
   expect(contract.changed).toEqual({ method: AKRA_WORK_CHANGED, params: {} });
-  expect(contract.values).toEqual({ workStage: WORK_STAGES, chunkState: CHUNK_STATES, rowMark: ROW_MARKS, engine: ENGINES });
+  expect(contract.values).toEqual({ workStage: WORK_STAGES, chunkState: CHUNK_STATES, rowMark: ROW_MARKS, engine: ENGINES, listening: LISTENING });
 });
 
 it("draws different works from the same four parts, and a short question has no sheet", () => {

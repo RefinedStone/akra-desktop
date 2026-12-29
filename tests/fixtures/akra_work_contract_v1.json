@@ -1017,6 +1017,11 @@
         ]
       }
     },
+    "listen": {
+      "method": "akra/work/listen",
+      "params": {},
+      "result": {}
+    },
     "readEngines": {
       "method": "akra/engines/read",
       "params": {},
@@ -1093,6 +1098,10 @@
       "codex",
       "claude",
       "tunnel"
+    ],
+    "listening": [
+      "now",
+      "failed"
     ]
   },
   "changed": {
