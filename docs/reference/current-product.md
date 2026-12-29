@@ -986,6 +986,8 @@ Desktop can hold a conversation with the same `claude` CLI on this computer. Cod
   of Codex or Claude in the same worktree blocks the Git operations of the graph.
 - The Akra, issue, work, and skills panels, a new thread, and a browser conversation also use that folder, so Desktop attaches to
   the kernel of that repository. The delegation and tunnel panels stay with the last Codex conversation.
+- The Akra screen shows that folder beside its name and can change it, as the new-thread screen does. A new work is
+  written for the GitHub repository of the folder. Without one, Akra does not take the work.
 - Selected text of an answer, selected terminal output, selected lines of the change panel ("초안에 넣기"), and the
   prompt of a stopped turn go into the draft. Nothing is sent.
 - Claude cannot take more text while it works. The send button and Enter then add the text to the list for the next turn

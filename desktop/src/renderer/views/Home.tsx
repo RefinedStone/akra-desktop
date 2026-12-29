@@ -6,28 +6,23 @@ import { runComposerAction } from "../conversation/composerAction";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import type { WorkingTree } from "../conversation/WorkingTreePanel";
 import { Icon } from "../design/icons";
-import { Picker } from "../design/Picker";
 import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from "../git/gitGraph";
 import { isFetching, RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
 import { HOME_DRAFT, openReview, toast, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
-import { usePcThreads } from "../sidebar/pcThreads";
 import { useResumeThreads } from "../sidebar/resumeThreads";
-import { folderName, isIsolatedSpace, isProjectless, relativeAge } from "../sidebar/threadStatus";
+import { folderName, relativeAge } from "../sidebar/threadStatus";
 import { Slot } from "../slots";
 import type { GatewayRequest } from "../work/notionHub";
 import { folderState } from "./folderState";
+import { chooseHomeFolder, HomeFolderPicker, useMissingFolder } from "./HomeFolderPicker";
 import { StartChecks } from "./StartChecks";
 import { NEW_THREAD, type ThreadModelSettings } from "../session/nextTurnSettings";
 import { WorkspaceRecovery } from "./WorkspaceRecovery";
 
-const CHOOSE_FOLDER = t("views.chooseFolder");
 const RECENT_COUNT = 7;
-/** 폴더의 이름이 먼저 보인다. 자리가 없으면 뒤의 경로만 줄인다. */
-const folderLabel = (option: string) => option === CHOOSE_FOLDER ? option
-  : <><span className="picker-name">{folderName(option)}</span><span className="picker-path">{option}</span></>;
 
 /** `wanted` 는 취소하지 않았는지, `watched` 는 준비 화면을 보고 있는지이다. 대화를 만들면 `started` 를 부른다. */
 interface StartWatch { wanted(): boolean; watched(): boolean; started(): void }
@@ -68,42 +63,6 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [settings, cwd, online]);
-}
-
-/** 지워진 폴더(병합한 워크트리 등)이다. Codex 는 없는 폴더에도 스레드를 만들고, 그 스레드의 명령은 모두 실패한다. */
-function useMissingFolders(cwds: readonly string[]): ReadonlySet<string> {
-  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
-  // 스레드가 끝날 때마다 바뀌는 순서로는 다시 읽지 않는다.
-  const key = JSON.stringify([...cwds].sort());
-  useEffect(() => {
-    let current = true, running = false, again = false;
-    // 하나씩 묻고, 도는 동안에는 새로 시작하지 않는다. 끊긴 네트워크의 폴더를 겹쳐 물어 main 의 파일 읽기를 막지 않는다.
-    const check = async () => {
-      again = running;
-      if (running) return;
-      running = true;
-      do {
-        again = false;
-        for (const cwd of JSON.parse(key) as string[]) {
-          const exists = await window.akra.folderExists(cwd);
-          if (!current) return;
-          setMissing((known) => known.has(cwd) !== exists ? known : new Set(exists ? [...known].filter((item) => item !== cwd) : [...known, cwd]));
-        }
-      } while (again);
-      running = false;
-    };
-    const start = () => void check();
-    start();
-    // 다른 앱에서 폴더를 지우거나 되돌리고 왔을 수 있다.
-    window.addEventListener("focus", start);
-    return () => { current = false; window.removeEventListener("focus", start); };
-  }, [key]);
-  return missing;
-}
-
-export function useMissingFolder(cwd: string | null): boolean {
-  const missing = useMissingFolders(cwd === null ? [] : [cwd]);
-  return cwd !== null && missing.has(cwd);
 }
 
 /** 기존 폴더에서 시작하면 그 폴더의 지금 상태에서 시작한다. 누르면 변경 패널에서 먼저 정리할 수 있다. */
@@ -161,18 +120,8 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const branch = chosen?.key ? names.find(ref => refKey(ref) === chosen.key) : undefined;
   const baseCommit = base?.graph?.repository ? (chosen?.key ? branch?.target : base.graph.head) : null;
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
-  const { folders } = usePcThreads();
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
-  const usedFolders = folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd));
-  const gone = useMissingFolders(usedFolders);
-  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...usedFolders.filter((cwd) => !gone.has(cwd))])];
-  const choose = (value: string) => {
-    if (value !== CHOOSE_FOLDER) {
-      useUiStore.setState({ homeCwd: value });
-      return;
-    }
-    void onChooseFolder().then((cwd) => cwd && useUiStore.setState({ homeCwd: cwd }));
-  };
+  const choose = () => chooseHomeFolder(onChooseFolder);
   const openClaude = async () => {
     setStartingClaude(true);
     try {
@@ -188,7 +137,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     // 권한은 폴더의 기본값과 비교해 확인한다. 폴더가 없으면 폴더부터 고르고, 그 폴더의 기본값을 본 뒤에 보낸다.
     const policy = actions.modelSettings?.snapshot(NEW_THREAD).policyDraft;
     if (!homeCwd && policy && (policy.approvalPolicy !== null || policy.sandbox !== null)) {
-      choose(CHOOSE_FOLDER);
+      choose();
       return false;
     }
     // 스레드를 만들기 전에 확인한다. 만든 뒤에 거절하면 빈 스레드가 남는다.
@@ -198,7 +147,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     if (homeCwd && isFetching(homeCwd)) throw new Error(t("views.fetchingWait"));
     if (workspaceMode !== "isolated") return actions.startThread(text, images);
     if (!isolated) {
-      choose(CHOOSE_FOLDER);
+      choose();
       return false;
     }
     if (!isWorkspaceBaseCommit(baseCommit)) throw new Error(t("views.baseUnchecked"));
@@ -264,9 +213,9 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     <div className="home" data-testid="home">
       <div className="home-inner">
         <h1>{t("views.homeTitle")}</h1>
-        <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={() => choose(CHOOSE_FOLDER)} /></Slot>
+        <Slot name="home-start"><StartChecks onLogin={onLogin} onChooseFolder={choose} /></Slot>
         <div className="home-pickers">
-          <Picker icon={<Icon name="folder" size={12} />} value={homeCwd ?? CHOOSE_FOLDER} options={options} onChange={choose} label={folderLabel} search={t("views.findFolder")} last={CHOOSE_FOLDER} />
+          <HomeFolderPicker cwd={homeCwd} onChooseFolder={onChooseFolder} />
           {missing && <span className="badge badge-warn" role="status" data-testid="home-folder-missing">{t("views.folderMissing")}</span>}
           <label>{t("views.place")} <select aria-label={t("views.place")} value={workspaceMode} onChange={event => useUiStore.setState({ homeWorkspaceMode: event.target.value === "isolated" ? "isolated" : "existing" })}>
             <option value="existing">{t("views.placeFolder")}</option>

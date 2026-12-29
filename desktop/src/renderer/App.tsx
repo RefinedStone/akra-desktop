@@ -108,7 +108,7 @@ import { useAppSettings } from "./views/useAppSettings";
 import { useDelegatedChatSettings } from "./views/useDelegatedChatSettings";
 import { useZoom, useZoomFactor, zoomStyle } from "./views/useZoom";
 import { panelZoomScope, type ZoomScope } from "../shared/zoom";
-import { useMissingFolder } from "./views/Home";
+import { useMissingFolder } from "./views/HomeFolderPicker";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { ClaudeSearch } from "./views/CommandViews";
 import { useTheme } from "./views/useTheme";
@@ -1833,7 +1833,7 @@ export function App() {
           <main className="main">
             {/* 본문 보기만 확대한다. 터미널은 자기 배율을 글자 크기로 쓰므로 이 칸 밖에 둔다. */}
             <div className="main-view" style={zoomStyle(bodyZoom)} data-zoom-scope={view}>
-            <Slot name="main"><AkraMain workspace={defaultWorkspace}>
+            <Slot name="main"><AkraMain workspace={defaultWorkspace} onChooseFolder={() => window.akra.chooseFolder()}>
             {view === "home" && <Home tree={tree} startChat={startChat} startClaude={claudeWritable ? (cwd) => startRemoteThread(CLAUDE_HOST, undefined, cwd) : undefined} actions={composerActions} request={gatewayRequest} onChooseFolder={() => window.akra.chooseFolder()} onOpenThread={resumeThread}
               onLogin={signIn}
               onStartIsolated={async (cwd, baseCommit, text, images, settings, { wanted, watched, started }) => {
