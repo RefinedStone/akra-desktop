@@ -1230,8 +1230,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   "Akra 가 보냄" on the messages that the records name. The person can write in the same room at any time. C2 (#4447)
   observes at a new completed-turn/working-to-idle live signal, at 5/15/45 minutes, or on `look`. Missed deadlines are
   consumed together on restart; there is no repeating read timer. Exact native reply metadata and repository evidence
-  are required to link a PR; an unreadable result stays uncertain. It records a CI receipt and asks once with a durable
-  request id. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too,
+  are required to link a PR; an unreadable result stays uncertain. It records a receipt only when the result changed.
+  It asks at most once, with a durable request id, and only at one of these times: from 5 minutes when the dot said
+  nothing or a PR is not linked, and from 15 minutes when the dot spoke but no PR is there. A dot ends its turn within
+  seconds and works after it, so a live signal or `look` only reads. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too,
   and a reserved request is only settled, never resent. The host never merges or starts another task. A passed throw
   frees a slot and stops automatic observations;
   `look` can explicitly recheck it. Up to three unresolved throws are allowed

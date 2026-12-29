@@ -513,9 +513,19 @@ impl Fixture {
         self.now.store(START + millis, Ordering::SeqCst);
         self.dots.clock.store(START + millis, Ordering::SeqCst);
     }
+    /// Like the host: a due deadline comes first, then a person's look.
     fn look(&self) -> Receipt {
+        let now = self.now.load(Ordering::SeqCst);
+        let due = next_deadline(&self.attempt(), now) == Some(now);
+        self.wake(if due {
+            LookWake::Deadline
+        } else {
+            LookWake::Person
+        })
+    }
+    fn wake(&self, wake: LookWake) -> Receipt {
         self.service()
-            .look("work", "attempt", REPO, LookWake::Person)
+            .look("work", "attempt", REPO, wake)
             .unwrap()
             .unwrap()
     }
@@ -603,7 +613,11 @@ fn five_observations_have_distinct_receipts_and_only_reply_provenance_links() {
         );
         assert_eq!(
             f.dots.sends.load(Ordering::SeqCst),
-            if f.attempt().linked.is_some() { 1 } else { 2 }
+            // At 5 minutes a dot that spoke is still at work.
+            match expected {
+                ReceiptResult::Unlinked | ReceiptResult::Quiet => 2,
+                _ => 1,
+            }
         );
         if expected == ReceiptResult::Done {
             assert_eq!(result.line, "PR #42, CI 통과");
@@ -646,6 +660,61 @@ fn quiet_nudge_is_once_across_events_restart_and_response_loss() {
     f.look();
     assert_eq!(f.dots.sends.load(Ordering::SeqCst), 2);
     assert_eq!(f.attempt().throw.unwrap().messages.len(), 2);
+}
+
+#[test]
+fn a_dot_that_works_after_its_turn_is_asked_once_and_only_at_the_second_deadline() {
+    for missed in [false, true] {
+        let f = Fixture::new();
+        f.advance(10_000);
+        f.dots
+            .reply("별도 서브에이전트에 맡기겠습니다", Some("m-0"));
+        // The room is shared: turns end many times, also for other work. A person looks too.
+        for turn in 0..10 {
+            f.advance(10_000 + turn * 20_000);
+            f.wake(LookWake::Completed(START + turn));
+            f.wake(LookWake::Idle);
+            f.wake(LookWake::Person);
+        }
+        let sends = || f.dots.sends.load(Ordering::SeqCst);
+        let receipts = || f.store.data.lock().unwrap().receipts.clone();
+        assert_eq!(sends(), 1);
+        assert!(f.attempt().observation.unwrap().pending_nudge.is_none());
+        assert_eq!(receipts().len(), 1);
+        assert_eq!(receipts()[0].result, ReceiptResult::NoPull);
+
+        if !missed {
+            f.advance(5 * 60_000);
+            f.wake(LookWake::Deadline);
+            assert_eq!(f.attempt().observation.unwrap().deadlines_seen, 1);
+            assert_eq!(sends(), 1);
+        }
+        // An event right at the deadline neither asks nor uses up the deadline.
+        f.advance(if missed { 46 } else { 15 } * 60_000);
+        f.wake(LookWake::Idle);
+        assert_eq!(sends(), 1);
+        f.wake(LookWake::Deadline);
+        assert_eq!(sends(), 2);
+        f.wake(LookWake::Idle);
+        f.advance(46 * 60_000);
+        f.look();
+        assert_eq!(f.attempt().observation.unwrap().deadlines_seen, 3);
+        assert_eq!(sends(), 2);
+        assert_eq!(receipts().len(), 1);
+    }
+}
+
+#[test]
+fn a_late_pull_of_another_person_is_asked_about_at_the_first_deadline() {
+    let f = Fixture::new();
+    f.advance(2 * 60_000);
+    f.pull(42, GithubRequiredCheckStatus::Passed);
+    assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Unlinked);
+    assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
+    f.advance(5 * 60_000);
+    assert_eq!(f.look().result, ReceiptResult::Unlinked);
+    assert_eq!(f.dots.sends.load(Ordering::SeqCst), 2);
+    assert_eq!(f.store.data.lock().unwrap().receipts.len(), 1);
 }
 
 #[test]
