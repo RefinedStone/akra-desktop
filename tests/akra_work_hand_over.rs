@@ -676,13 +676,11 @@ fn the_dot_is_told_to_stop_once_and_a_refusal_does_not_stop_codex() {
     assert_eq!(going(world.start("c-write")).state, AttemptState::Thrown);
     assert_eq!(world.told(), 0, "앞의 말에서 1분이 지나지 않았다");
 
-    world.clock.fetch_add(60_000, SeqCst);
-    for _ in 0..2 {
-        going(world.look("c-write"));
-        going(world.start("c-write"));
+    for call in [World::look, World::start, World::look] {
         world.clock.fetch_add(60_000, SeqCst);
+        going(call(&world, "c-write"));
+        assert_eq!(world.told(), 1);
     }
-    assert_eq!(world.told(), 1);
     assert!(world.dots.0.lock().unwrap()[0].contains("그만하셔도 됩니다"));
     assert_eq!(world.jobs().len(), 1);
 }
