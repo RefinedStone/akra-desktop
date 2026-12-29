@@ -141,19 +141,38 @@ fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
             if let Some(reason) = sensitive {
                 return ChangeRisk::NeedsPerson(reason);
             }
-            known &= !path.contains(['\\', '\n', '\r'])
-                && !path
-                    .split('/')
-                    .any(|p| p.is_empty() || matches!(p, "." | ".."))
-                && matches!(
-                    name.rsplit_once('.').map(|(_, ext)| ext),
-                    Some("rs" | "ts" | "tsx" | "css" | "md" | "txt")
-                );
+            // No code or configuration is classified by extension alone.
+            // Only literal prose files under docs/ can pass this first policy.
+            known &= path.starts_with("docs/")
+                && (path.ends_with(".md") || path.ends_with(".txt"))
+                && path.split('/').all(|part| {
+                    !part.is_empty()
+                        && !part.starts_with('.')
+                        && part
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || "-_.".contains(c))
+                });
         }
         let Some(patch) = file.patch.as_deref().filter(|p| !p.trim().is_empty()) else {
             known = false;
             continue;
         };
+        let mut prose = false;
+        for line in patch.lines() {
+            if line.starts_with("@@ ") || line.starts_with(' ') {
+                continue;
+            }
+            let Some(body) = line.strip_prefix(['+', '-']) else {
+                known = false;
+                continue;
+            };
+            // Exclude markup, directives, front matter and executable text.
+            known &= body
+                .chars()
+                .all(|c| c.is_alphabetic() || " .,?!".contains(c));
+            prose |= body.chars().any(char::is_alphabetic);
+        }
+        known &= prose && patch.starts_with("@@ ");
         let text = patch.to_lowercase();
         for (reason, markers) in [
             (

@@ -67,7 +67,7 @@ pub struct ReviewRequest<'a> {
 pub enum ReviewOutcome {
     Next(Next),
     Blocked(Decision),
-    Sent(Outcome),
+    Merge(Outcome),
 }
 
 struct Current {
@@ -178,7 +178,16 @@ impl ReviewService<'_> {
             diff: &diff,
         };
         let binding = current.review_key(&input, &read)?;
-        let id = format!("{}/review/{binding}", request.builder_id);
+        let first = format!("{}/review/{binding}", request.builder_id);
+        let retried = current
+            .attempts
+            .iter()
+            .any(|a| a.id == first && a.state == AttemptState::Failed);
+        let id = if retried {
+            format!("{first}/retry")
+        } else {
+            first
+        };
         if current.attempts.iter().any(|a| {
             a.work_id == current.work.id
                 && a.chunk_id == current.builder.chunk_id
@@ -188,6 +197,33 @@ impl ReviewService<'_> {
             return Ok(ReviewOutcome::Next(Next::Wait));
         }
         let receipt = if let Some(existing) = current.attempts.iter().find(|a| a.id == id) {
+            // No call may be repeated under its original ID. If the host
+            // died after reservation, retire the abandoned read after its
+            // deadline. A late writer can no longer commit over this CAS.
+            if existing.role == Role::Review
+                && existing.chunk_id == current.builder.chunk_id
+                && matches!(existing.state, AttemptState::Sending | AttemptState::Thrown)
+                && now().saturating_sub(existing.started_at)
+                    > i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX)
+            {
+                let mut expired = existing.clone();
+                expired.state = AttemptState::Failed;
+                self.specialist.ledger.save(
+                    &mut current.work,
+                    WorkChange {
+                        attempts: &[expired],
+                        ..Default::default()
+                    },
+                )?;
+                return Ok(ReviewOutcome::Next(if retried {
+                    Next::AskPerson
+                } else {
+                    Next::RetryFresh(Role::Review)
+                }));
+            }
+            if existing.state == AttemptState::Failed {
+                return Ok(ReviewOutcome::Next(Next::AskPerson));
+            }
             if existing.state != AttemptState::Passed
                 || existing.role != Role::Review
                 || existing.chunk_id != current.builder.chunk_id
@@ -205,32 +241,10 @@ impl ReviewService<'_> {
             if !self.allowed(&current.work, at, cancel) || !current.work.budget.reserve_send(at) {
                 return Ok(ReviewOutcome::Next(Next::AskPerson));
             }
-            let attempt = Attempt {
-                id: id.clone(),
-                work_id: current.work.id.clone(),
-                chunk_id: current.builder.chunk_id.clone(),
-                role: Role::Review,
-                engine: Engine::Codex,
-                model: None,
-                revision: current.builder.revision,
-                started_at: at,
-                state: AttemptState::Sending,
-                throw: None,
-                candidates: vec![],
-                linked: None,
-                findings: vec![],
-            };
-            self.specialist.ledger.save(
-                &mut current.work,
-                WorkChange {
-                    attempts: &[attempt],
-                    ..Default::default()
-                },
-            )?;
-            if !self.settings.load().allows(Engine::Codex, None) || cancel.load(Ordering::Relaxed) {
+            if !self.reserve(&mut current, &id, at, cancel)? {
                 return Ok(ReviewOutcome::Next(Next::AskPerson));
             }
-            self.specialist.run(
+            match self.specialist.run(
                 SpecialistRequest {
                     work_id: request.work_id,
                     attempt_id: &id,
@@ -239,7 +253,19 @@ impl ReviewService<'_> {
                 },
                 cancel,
                 timeout,
-            )?
+            ) {
+                Ok(receipt) => receipt,
+                Err(error) => {
+                    return self.failed_review(
+                        &request,
+                        &id,
+                        ReceiptTarget::Pull { pull },
+                        retried,
+                        now(),
+                        error,
+                    );
+                }
+            }
         };
         let fresh = self.github.read(request.target)?;
         let current = self.current(&request)?;
@@ -256,6 +282,98 @@ impl ReviewService<'_> {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
         self.after_review(&request, current, &fresh, &receipt, cancel, now)
+    }
+
+    fn reserve(
+        &self,
+        current: &mut Current,
+        id: &str,
+        at: i64,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
+        let mut attempt = Attempt {
+            id: id.to_owned(),
+            work_id: current.work.id.clone(),
+            chunk_id: current.builder.chunk_id.clone(),
+            role: Role::Review,
+            engine: Engine::Codex,
+            model: None,
+            revision: current.builder.revision,
+            started_at: at,
+            state: AttemptState::Sending,
+            throw: None,
+            candidates: vec![],
+            linked: None,
+            findings: vec![],
+        };
+        self.specialist.ledger.save(
+            &mut current.work,
+            WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                ..Default::default()
+            },
+        )?;
+        if !self.settings.load().allows(Engine::Codex, None) || cancel.load(Ordering::Relaxed) {
+            attempt.state = AttemptState::Failed;
+            self.specialist.ledger.save(
+                &mut current.work,
+                WorkChange {
+                    attempts: &[attempt],
+                    ..Default::default()
+                },
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn failed_review(
+        &self,
+        request: &ReviewRequest<'_>,
+        id: &str,
+        target: ReceiptTarget,
+        retried: bool,
+        now: i64,
+        error: anyhow::Error,
+    ) -> Result<ReviewOutcome> {
+        // Only the owner of this failed call may retire it. A
+        // concurrent observer of Thrown must keep waiting.
+        let mut latest = self.current(request)?;
+        let Some(failed) = latest.attempts.iter_mut().find(|a| {
+            a.id == id && matches!(a.state, AttemptState::Sending | AttemptState::Thrown)
+        }) else {
+            return Err(error);
+        };
+        if self
+            .specialist
+            .ledger
+            .receipts(request.work_id)?
+            .iter()
+            .any(|r| r.attempt_id == id)
+        {
+            return Err(error);
+        }
+
+        let action = next(
+            &latest.work,
+            failed,
+            None,
+            &Progress {
+                now,
+                target: Some(&target),
+                retried,
+                ..Default::default()
+            },
+        );
+        failed.state = AttemptState::Failed;
+        self.specialist.ledger.save(
+            &mut latest.work,
+            WorkChange {
+                attempts: std::slice::from_ref(failed),
+                ..Default::default()
+            },
+        )?;
+        Ok(ReviewOutcome::Next(action))
     }
 
     fn after_review(
@@ -316,15 +434,12 @@ impl ReviewService<'_> {
         self.specialist.ledger.save(
             &mut current.work,
             WorkChange {
-                attempts: &[review],
+                attempts: std::slice::from_ref(&review),
                 ..Default::default()
             },
         )?;
-        if !self.allowed(&current.work, now(), cancel) {
-            return Ok(ReviewOutcome::Next(Next::AskPerson));
-        }
-        Ok(ReviewOutcome::Sent(self.github.merge(
-            &GithubPullRequestMergeRequest {
+        let result = if self.allowed(&current.work, now(), cancel) {
+            Some(self.github.merge(&GithubPullRequestMergeRequest {
                 target: request.target.clone(),
                 expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
                 expected_base_branch: permit.base_branch,
@@ -333,7 +448,30 @@ impl ReviewService<'_> {
                     GithubCommitSha::new(permit.base_sha),
                 )),
                 method: GithubMergeMethod::Rebase,
-            },
-        )?))
+            }))
+        } else {
+            None
+        };
+        // The port distinguishes a definite non-merge (including Err) from
+        // a lost response. Only the former permits a fresh B2 check.
+        if !matches!(
+            result,
+            Some(Ok(Outcome::Unknown
+                | Outcome::Merged { .. }
+                | Outcome::AlreadyMerged { .. }))
+        ) {
+            review.state = AttemptState::Passed;
+            self.specialist.ledger.save(
+                &mut current.work,
+                WorkChange {
+                    attempts: &[review],
+                    ..Default::default()
+                },
+            )?;
+        }
+        match result {
+            Some(outcome) => Ok(ReviewOutcome::Merge(outcome?)),
+            None => Ok(ReviewOutcome::Next(Next::AskPerson)),
+        }
     }
 }
