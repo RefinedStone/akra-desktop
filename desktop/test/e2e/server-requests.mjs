@@ -17,6 +17,7 @@ const check = (name, ok, detail = "") => {
   if (!ok) failures.push(name);
 };
 
+let lastRequest;
 function recordingWith(folder, method, params, additionalRequests = []) {
   let requestId;
   const lines = readFileSync(fake.APPROVAL_TURN_RECORDING, "utf8").split(/\r?\n/).filter(Boolean).flatMap((line) => {
@@ -25,6 +26,7 @@ function recordingWith(folder, method, params, additionalRequests = []) {
     if (entry.direction === "gateway" && message.method === "item/commandExecution/requestApproval") {
       const { threadId, turnId, itemId } = message.params;
       requestId = String(message.id);
+      lastRequest = { threadId, turnId };
       const requests = [{ method, id: message.id, params }, ...additionalRequests];
       return requests.map((request) => JSON.stringify({
         ...entry, text: JSON.stringify({ ...request, params: { threadId, turnId, itemId, ...request.params } }),
@@ -81,6 +83,7 @@ const cases = [
         const { left, top, height } = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(left + 8, top + height / 2));
       });
+      await card.page().waitForFunction(() => document.querySelector(".approvals").getAnimations().length === 0);
       check("the answer buttons of a long command are in view without scrolling", await box.evaluate(({ scrollTop, scrollHeight, clientHeight }) => scrollTop === 0 && scrollHeight > clientHeight * 2) && await reachable());
       await more.waitFor({ state: "visible" });
       await box.evaluate((element) => { element.scrollTop = element.scrollHeight; });
@@ -145,6 +148,30 @@ const cases = [
       await page.getByTestId("approval-decline").click();
     },
     expectedById: (first) => ({ [first]: { decision: "decline" }, "second-command": { decision: "accept" } }),
+  },
+  {
+    name: "two short commands",
+    method: "item/commandExecution/requestApproval",
+    params: { startedAtMs: 0, cwd: "/work/example-app", reason: "first", command: "node first.mjs" },
+    answer: async (card, page, gateway) => {
+      const allow = page.getByTestId("approval-accept"), center = async (button) => { const { x, y, width, height } = await button.boundingBox(); return [x + width / 2, y + height / 2]; };
+      await allow.click({ trial: true });
+      const place = await center(allow);
+      await page.mouse.move(...place);
+      const { threadId, turnId } = lastRequest;
+      gateway.sendServerRequest("local", { id: "late-command", method: "item/commandExecution/requestApproval",
+        params: { threadId, turnId, itemId: "late", startedAtMs: 0, cwd: "/work/example-app", reason: "late", command: "node late.mjs" } });
+      await card.nth(1).waitFor();
+      check("a new card takes the place of the button", JSON.stringify(await center(allow.nth(1))) === JSON.stringify(place));
+      await page.mouse.click(...place);
+      await allow.nth(1).click({ trial: true });
+      check("a click at the moment when a card comes answers nothing", await card.count() === 2 && gateway.answeredRequests.length === 0);
+      await page.mouse.dblclick(...place);
+      await allow.click({ trial: true });
+      check("a double click answers only the card that was there", await card.count() === 1 && await card.getByText("node first.mjs").count() === 1);
+      await page.getByTestId("approval-decline").click();
+    },
+    expectedById: (first) => ({ [first]: { decision: "decline" }, "late-command": { decision: "accept" } }),
   },
   {
     name: "permissions",
