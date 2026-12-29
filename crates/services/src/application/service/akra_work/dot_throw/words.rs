@@ -72,9 +72,10 @@ fn newest(words: Vec<(String, String)>) -> Option<Words> {
     let mut left = MAX_CHARS;
     let mut texts: Vec<String> = Vec::new();
     for (_, text) in words.into_iter().rev().take(MAX_WORDS) {
-        let text: String = text.chars().take(left).collect();
-        left -= text.chars().count();
-        texts.push(text);
+        // 긴 보고의 물음은 끝에 있다.
+        let count = text.chars().count();
+        texts.push(text.chars().skip(count.saturating_sub(left)).collect());
+        left = left.saturating_sub(count);
         if left == 0 {
             break;
         }

@@ -433,11 +433,11 @@ impl Now {
         round
     }
 
-    /// 맡은 봇의 물음이다. 그 뒤에 기획이 한 번 답하면 없다: 물음은 새 결정이 되었다.
+    /// 맡은 봇의 물음이다. 그 뒤에 기획이나 쪼개기가 한 번 답하면 없다: 그다음의 까닭은 그 답에 있다.
     fn asked(&self) -> Option<&Receipt> {
         let attempts = self.attempts.iter().rev();
         let mut since = attempts
-            .take_while(|it| it.role != Role::Plan || it.state != AttemptState::Passed)
+            .take_while(|it| it.chunk_id.is_some() || it.state != AttemptState::Passed)
             .filter_map(|it| self.receipt(&it.id));
         since.find(|receipt| receipt.result == ReceiptResult::Asked)
     }
