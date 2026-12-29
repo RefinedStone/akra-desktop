@@ -416,3 +416,36 @@ fn reply_to_stop_cannot_link_even_when_first_send_is_known() {
         PullLinkDecision::Rejected(PullLinkRejection::ReplyNotToThisThrow)
     );
 }
+
+#[test]
+fn replies_to_sent_nudge_and_fix_link_after_the_confirmed_first_send() {
+    for kind in [MessageKind::Nudge, MessageKind::Fix] {
+        let mut f = Fixture::new();
+        let mut follow_up = f.attempt.throw.as_ref().unwrap().messages[0].clone();
+        follow_up.kind = kind;
+        follow_up.request_id = "follow-up-request".into();
+        let sent = follow_up.sent.as_mut().unwrap();
+        sent.message_id = "follow-up-message".into();
+        sent.at = 2_050;
+        f.attempt.throw.as_mut().unwrap().messages.push(follow_up);
+        let mut proof = f.reply();
+        if let PullProvenance::Reply { reply_to, .. } = &mut proof {
+            *reply_to = "follow-up-message".into();
+        }
+        assert_eq!(
+            decide(&f, Some(&proof)),
+            PullLinkDecision::Linked(LinkedPull {
+                pull: f.pull.pull.clone(),
+                linked_by: LinkedBy::Reply,
+            }),
+            "{kind:?}"
+        );
+        // Keep the same reply and confirmed First; only this follow-up loses its send receipt.
+        f.attempt.throw.as_mut().unwrap().messages[1].sent = None;
+        assert_eq!(
+            decide(&f, Some(&proof)),
+            PullLinkDecision::Rejected(PullLinkRejection::ReplyNotToThisThrow),
+            "unsent {kind:?}"
+        );
+    }
+}
