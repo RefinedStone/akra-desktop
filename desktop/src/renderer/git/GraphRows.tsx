@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo
 import { createPortal, flushSync } from "react-dom";
 import { t } from "../../shared/i18n";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
+import { openOnRightClick } from "../design/PopMenu";
 import { realFolder, useRealFolders } from "../session/realFolders";
 import { type BadgeFolder, findRows, GIT_GRAPH_PAGE_LIMIT_MAX, type LoadedGitGraph, nextMatch, refLabels, scrollTopAfterRowsChange, threadBadges } from "./gitGraph";
 import { neighborRow } from "./branchDistance";
@@ -215,12 +216,8 @@ export function GraphRows({ graph, folders, selected, preview, top, findSlot, sc
                 onDrop={event=>{const current=state.refs.find(r=>r.kind==="local_branch"&&r.head);if(!current||row.id===state.head||event.dataTransfer.getData(DRAG_BRANCH)!==current.name)return;event.preventDefault();flushSync(()=>onSelect(row.id));window.dispatchEvent(new Event(GROUP_DROP));}}
                 onClick={() => picks === null ? onSelect(row.id) : togglePick(row.id)}
                 onContextMenu={(event) => {
-                  event.preventDefault();
                   flushSync(() => onSelect(row.id));
-                  // 누른 단추를 떼면 브라우저가 새로 뜬 메뉴를 닫는다. macOS 는 떼기 전에, Windows 는 뗀 뒤에 이 사건을 준다.
-                  const open = () => setTimeout(openCommitActions);
-                  if (event.buttons === 0) open();
-                  else window.addEventListener("pointerup", open, { once: true });
+                  openOnRightClick(event, openCommitActions);
                 }}
                 data-testid="git-graph-row"
                 data-commit={row.id}

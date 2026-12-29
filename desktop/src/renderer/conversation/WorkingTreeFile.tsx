@@ -4,7 +4,7 @@ import { isConflictStatus, stageState } from "../../shared/gitChange";
 import { t } from "../../shared/i18n";
 import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import { Icon, type IconName } from "../design/icons";
-import { MenuItem, PopMenu } from "../design/PopMenu";
+import { MenuItem, openOnRightClick, PopMenu } from "../design/PopMenu";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
 import { ChangedPictures, isPicturePath } from "./ChangedPictures";
@@ -155,7 +155,10 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
   };
   const status = statusLabel(file);
   const summary = (
-    <summary onContextMenu={(event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=git-file-menu]")?.click(); }}>
+    <summary onContextMenu={(event) => {
+      const menu = event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=git-file-menu]");
+      openOnRightClick(event, () => menu?.click());
+    }}>
       <Icon name={open ? "chevronDown" : "chevronRight"} size={13} />
       {file.originalPath && (
         <>

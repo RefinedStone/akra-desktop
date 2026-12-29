@@ -6,7 +6,7 @@ import type { AttentionItem } from "../../shared/kernel-protocol/generated";
 import { attentionFailureTurn } from "../conversation/attentionFailure";
 import { APPROVAL_TITLE } from "../conversation/ApprovalPrompt";
 import { Icon } from "../design/icons";
-import { MenuItem, PopMenu } from "../design/PopMenu";
+import { MenuItem, openOnRightClick, PopMenu } from "../design/PopMenu";
 import { useSettledClicks } from "../design/useSettledClicks";
 import { writeAttentionPreference } from "../kernel/attentionPreferences";
 import { attentionCauseText } from "../kernel/attentionWords";
@@ -93,7 +93,12 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
     main = attached ? <PrCreationOfferActions item={demand.item} onDecide={actions.onDecidePrCreationOffer} /> : button(t("views.connectRepository"), () => actions.onWorkspace(demand.workspace));
   } else main = button(demand.kind === "item" ? OPEN[demand.item.subject.kind] : demand.kind === "goal" ? t("views.openGoal") : t("common.openConversation"), open);
   return (
-    <li className="fleet-row" data-testid={demand.kind === "goal" ? "fleet-goal" : "fleet-row"} data-group={demand.group} data-workspace={demand.workspace ?? undefined}>
+    <li className="fleet-row" data-testid={demand.kind === "goal" ? "fleet-goal" : "fleet-row"} data-group={demand.group} data-workspace={demand.workspace ?? undefined}
+      onContextMenu={(event) => {
+        const menu = event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=fleet-menu]");
+        // 고른 글이 있으면 그 글을 복사하는 메뉴가 먼저이다.
+        if (menu && window.getSelection()?.isCollapsed !== false) openOnRightClick(event, () => menu.click());
+      }}>
       <span className="fleet-dot" aria-hidden />
       <div className="fleet-text">
         <button type="button" className="fleet-title" onClick={open}>{title}</button>

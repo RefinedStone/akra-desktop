@@ -92,6 +92,12 @@ try {
   await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
   await file("src/total.ts").locator("summary").first().click({ button: "right", position: { x: 40, y: 8 } });
   await page.getByTestId("git-copy-path").click();
+  // macOS 는 단추를 떼기 전에 메뉴 사건을 준다. 떼는 일이 새 메뉴를 닫지 않게 뗀 뒤에 연다.
+  await file("src/total.ts").locator("summary").first().evaluate((row) => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, buttons: 2 })));
+  await page.waitForTimeout(100);
+  assert.equal(await page.getByTestId("git-copy-path").count(), 0);
+  await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerup")));
+  await page.getByTestId("git-copy-path").click();
   assert.equal(await page.evaluate(() => globalThis.copied), "src/total.ts");
   await file("src/total.ts").getByTestId("git-file-menu").click();
   await page.getByTestId("git-stage").click();
