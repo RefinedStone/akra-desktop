@@ -88,6 +88,11 @@ try {
 
   // 고른 저장소에만 스테이지한다. 두 저장소에 같은 이름의 바뀐 파일이 있다.
   const staged = (cwd) => git(cwd, "diff", "--cached", "--name-only").toString().trim();
+  // 줄을 오른쪽 클릭해도 그 파일의 메뉴이다. 사용자의 클립보드를 바꾸지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
+  await file("src/total.ts").locator("summary").first().click({ button: "right", position: { x: 40, y: 8 } });
+  await page.getByTestId("git-copy-path").click();
+  assert.equal(await page.evaluate(() => globalThis.copied), "src/total.ts");
   await file("src/total.ts").getByTestId("git-file-menu").click();
   await page.getByTestId("git-stage").click();
   for (let i = 0; i < 100 && staged(fix) === ""; i += 1) await page.waitForTimeout(50);

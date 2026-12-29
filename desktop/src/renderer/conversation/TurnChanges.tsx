@@ -44,7 +44,7 @@ function TurnFileRow({ file, scope, reviewable, open, onOpen }: { file: TurnFile
   const reference = reviewable ? reviewReference(file) : null;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => onOpen(event.currentTarget.open)}>
-      <summary title={from ? `${from} → ${file.path}` : file.path}>
+      <summary title={from ? `${from} → ${file.path}` : file.path} data-file={file.path}>
         <span className={`diff-kind diff-kind-${kind}`}>{from ? t("conversation.moved") : KIND_LABEL[kind]}</span>
         <code>{file.name}</code>
         <span className="diff-folder muted">{file.folder}</span>
