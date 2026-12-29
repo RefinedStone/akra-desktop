@@ -698,11 +698,16 @@ pub(crate) fn build_gateway_backend(
     let akra_work = dots
         .clone()
         .and_then(|dots| super::akra_work::build_host(dots, engine_settings_store.clone()));
+    let listening = akra_work.clone();
     let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
         engine_settings_store,
         Arc::new(crate::adapter::outbound::app_server::thread_transcript::AppServerEngineModelCatalog::new(upstream.clone())),
         dots.clone(),
-    ));
+    ).on_change(Box::new(move || {
+        if let Some(work) = listening.clone() {
+            work.engines_changed();
+        }
+    })));
     let chats = build_chats()?;
     let chatgpt =
         crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());

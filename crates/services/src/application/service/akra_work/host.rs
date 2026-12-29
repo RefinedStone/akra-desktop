@@ -3,13 +3,14 @@
 //! Gateway 마다 하나이다: 한 번에 하나만 보내기와 1분 간격을 `throws` 하나가 지킨다.
 mod conversation;
 mod cycle;
+mod listen;
 mod observe;
 pub use cycle::CycleConnection;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, BoxStream};
@@ -22,8 +23,8 @@ use super::dot_throw::DotThrowService;
 use super::look::{LookService, LookWake};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
-    DOTS_THROWS_METHOD, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse, WORK_ANSWER_METHOD,
-    WORK_READ_METHOD, WORK_SAY_METHOD,
+    DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
+    WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort,
@@ -47,6 +48,7 @@ pub struct AkraWorkHost {
     look: LookService,
     cycle: Option<CycleConnection>,
     cycles: cycle::Cycles,
+    listener: OnceLock<listen::Listener>,
     observing: AtomicBool,
     reading: AtomicBool,
     paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
@@ -73,6 +75,7 @@ impl AkraWorkHost {
             look,
             cycle,
             cycles: cycle::Cycles::default(),
+            listener: OnceLock::new(),
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
             paused_wakes: Mutex::new(BTreeSet::new()),
@@ -190,11 +193,15 @@ impl AkraWorkHost {
             }],
             questions: Vec::new(),
             sheet: Vec::new(),
-            budget: Budget {
-                sends_left: THROW_SENDS,
-                until: (self.now)() + THROW_LIFETIME_MS,
-            },
+            budget: self.new_budget(),
         })
+    }
+
+    fn new_budget(&self) -> Budget {
+        Budget {
+            sends_left: THROW_SENDS,
+            until: (self.now)() + THROW_LIFETIME_MS,
+        }
     }
 
     fn answer_throw(&self, params: Value) -> Result<Value, AkraWorkRequestError> {
@@ -232,6 +239,10 @@ impl AkraWorkHostPort for AkraWorkHost {
                     value(said)
                 }
                 WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
+                WORK_LISTEN_METHOD => {
+                    self.listen();
+                    Ok(Value::Object(Default::default()))
+                }
                 DOTS_THROW_METHOD => self.answer_throw(params),
                 DOTS_THROWS_METHOD => value(self.all_throws().map_err(refused)?),
                 DOTS_LOOK_METHOD => {
@@ -258,9 +269,15 @@ impl AkraWorkHostPort for AkraWorkHost {
         ))
     }
 
-    /// 마감이나 순환이 다시 볼 시각이 남아 있으면 Gateway 의 유휴 종료를 막는다. 그 뒤에는 사람이 다시 볼 수 있다.
+    fn engines_changed(self: Arc<Self>) {
+        self.changes.send_replace(());
+        self.listen();
+    }
+
+    /// 듣고 있거나, 마감이나 순환이 다시 볼 시각이 남아 있으면 Gateway 의 유휴 종료를 막는다. 그 뒤에는 사람이 다시 볼 수 있다.
     fn has_pending_work(&self) -> bool {
         self.reading.load(std::sync::atomic::Ordering::Acquire)
+            || self.listening() == Some(Listening::Now)
             || self.cycles.busy()
             || self.has_observation_deadline()
     }

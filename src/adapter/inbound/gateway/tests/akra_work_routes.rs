@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::{connect_with_services, kernel_request};
 use crate::adapter::inbound::gateway::session::GatewayServices;
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
+    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    DOTS_THROWS_METHOD, WORK_LISTEN_METHOD,
 };
 
 /// Desktop 의 dot 방은 `/host/cloud` 로, CLI 는 `/host/akra-control` 로 묻는다.
@@ -37,6 +38,8 @@ impl AkraWorkHostPort for HostProbe {
         Box::pin(stream::pending())
     }
 
+    fn engines_changed(self: Arc<Self>) {}
+
     fn has_pending_work(&self) -> bool {
         false
     }
@@ -60,11 +63,14 @@ async fn throws_reach_the_host_on_every_connection_that_uses_them() {
         let looked =
             kernel_request(&mut client, "look", DOTS_LOOK_METHOD, json!({"id":"w-4"})).await;
         assert!(looked.get("result").is_some(), "{looked}");
+        let heard = kernel_request(&mut client, "listen", WORK_LISTEN_METHOD, json!({})).await;
+        assert!(heard.get("result").is_some(), "{heard}");
         let calls = std::mem::take(&mut *host.0.lock().unwrap());
         let expected = [
             (DOTS_THROWS_METHOD.to_owned(), json!({})),
             (DOTS_THROW_METHOD.to_owned(), params.clone()),
             (DOTS_LOOK_METHOD.to_owned(), json!({"id":"w-4"})),
+            (WORK_LISTEN_METHOD.to_owned(), json!({})),
         ];
         assert_eq!(calls, expected, "{path}");
     }
@@ -74,7 +80,12 @@ async fn throws_reach_the_host_on_every_connection_that_uses_them() {
 async fn throws_are_unknown_methods_when_dots_is_off() {
     for path in PATHS {
         let mut client = connect_with_services(path, GatewayServices::default()).await;
-        for method in [DOTS_THROW_METHOD, DOTS_THROWS_METHOD, DOTS_LOOK_METHOD] {
+        for method in [
+            DOTS_THROW_METHOD,
+            DOTS_THROWS_METHOD,
+            DOTS_LOOK_METHOD,
+            WORK_LISTEN_METHOD,
+        ] {
             let denied = kernel_request(&mut client, method, method, json!({})).await;
             assert_eq!(denied["error"]["code"], -32601, "{path} {method}: {denied}");
         }

@@ -102,13 +102,16 @@ fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
     let w = work();
     ListenService::new(db.clone(), bot.clone(), bot.clone()).drain(
         &ListenContext {
-            repository: w.repository.unwrap(),
+            workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+            repository: w.repository,
             project: w.project,
             budget: w.budget,
+            planning: true,
         },
         &AtomicBool::new(false),
         Duration::from_secs(1),
         || 2,
+        || (),
     )
 }
 
@@ -247,9 +250,11 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
         *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "plan")])];
         let w = work();
         let mut context = ListenContext {
-            repository: w.repository.unwrap(),
+            workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+            repository: w.repository,
             project: w.project,
             budget: w.budget,
+            planning: true,
         };
         context.budget.sends_left = 0;
         let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
@@ -262,6 +267,7 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
                             &AtomicBool::new(false),
                             Duration::from_secs(1),
                             || 2,
+                            || (),
                         )
                         .unwrap()
                 });

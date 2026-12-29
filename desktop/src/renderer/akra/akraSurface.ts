@@ -10,6 +10,8 @@ export interface AkraSurfaceSource {
   subscribe(changed: () => void): () => void;
   say(params: SayParams, resendId?: string): Promise<void>;
   answer(params: AnswerParams, resendId?: string): Promise<void>;
+  /** Hear the saved words again after a failure. It writes nothing and does not wait for the reply. */
+  listen(): Promise<void>;
   /** Open only the already identified room. Never create a room or send a message. */
   openRoom(room: NonNullable<WorkView["dotRoom"]>): Promise<void>;
 }

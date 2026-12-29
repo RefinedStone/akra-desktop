@@ -57,6 +57,22 @@ it("never exposes an unsupported Gateway or accepts a stale connection's read", 
   expect(state().source).toBeNull();
 });
 
+it("passes on what the listener does, and a retry writes no speech", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  expect(state().source?.getSnapshot().listening).toBeUndefined();
+  for (const listening of ["now", "failed"] as const) {
+    g.api.read = async () => ({ ...empty, answering: true, listening });
+    g.change();
+    await vi.waitFor(() => expect(state().source?.getSnapshot().listening).toBe(listening));
+  }
+  await state().source?.listen();
+  expect(g.calls.at(-1)).toBe(methods.listen);
+  expect(g.writes).toEqual([{}]);
+  expect(g.saved()).toBeNull();
+});
+
 it("follows whether the Gateway answers, and an older Gateway does not", async () => {
   const g = setup();
   g.start();

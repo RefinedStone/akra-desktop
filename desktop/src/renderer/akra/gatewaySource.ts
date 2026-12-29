@@ -1,4 +1,4 @@
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type WorkView } from "../../shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type WorkView } from "../../shared/akraWork";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
 
@@ -60,7 +60,10 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
     if (!Number.isSafeInteger(line.number) || line.number <= 0 || typeof line.text !== "string") throw new Error("Invalid speech number");
     lines.set(line.number, line);
   }
-  return { answering: next.answering === true, works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number) };
+  return {
+    answering: next.answering === true, listening: LISTENING.find(state => state === next.listening),
+    works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number),
+  };
 }
 
 async function observed(row: Pending, snapshot: ReadResult): Promise<number> {
@@ -283,6 +286,9 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       const choice = currentChoice(params);
       if (!choice) throw new AkraWriteNotSent();
       return write(JSON.stringify([params.workId, params.questionId]), params, choice.label, params.workId, resendId);
+    },
+    async listen() {
+      await client.requestBounded(methods.listen, {}, waitMs);
     },
     async openRoom(room) {
       if (!room.dotId || !room.roomId || !isCurrent() || !snapshot.works.some(view => view.dotRoom?.dotId === room.dotId && view.dotRoom.roomId === room.roomId)) throw new Error("Unknown Akra room");
