@@ -20,7 +20,7 @@ it("does not read web addresses, other protocols, and network paths as files", (
 
 it("reads a file name written as code, and no other code", () => {
   const file = (code: string) => { const read = writtenFile(code); return read && `${read.path}|${read.line}`; };
-  expect(["C:\\work\\my app\\a.ts:12", "C:\\work\\my app", "C:/work/app/", "/home/me/app"].map(file)).toEqual(["C:\\work\\my app\\a.ts|12", "C:\\work\\my app|null", "C:/work/app/|null", "/home/me/app|null"]);
+  expect(["C:\\work\\my app\\a.ts:12", "/home/me/my app/a.ts:12", "C:\\work\\my app", "C:/work/app/", "/home/me/app"].map(file)).toEqual(["C:\\work\\my app\\a.ts|12", "/home/me/my app/a.ts|12", "C:\\work\\my app|null", "C:/work/app/|null", "/home/me/app|null"]);
   expect(["App.tsx", "src/app.ts:12", "src\\app.ts:12:3", "C:\\work\\a.rs:3-9", "./.github/ci.yml", "(app)/page.tsx"].map(file))
     .toEqual(["App.tsx|null", "src/app.ts|12", "src\\app.ts|12", "C:\\work\\a.rs|3", "./.github/ci.yml|null", "(app)/page.tsx|null"]);
   for (const code of ["npm run test", "src/main/", "Makefile", "1.2.3", "https://example.com/a.ts", "//server/share/a.ts", "\\\\server\\a.ts", "//server/share/app", "/goal", "/", "C:", "/a/b: c", "*.ts", "a.ts:0", ""]) expect(writtenFile(code), code).toBeNull();
