@@ -286,21 +286,24 @@ async function countNewFiles(root: string, files: GitChangedFile[]): Promise<Git
 }
 
 /** 무엇을 커밋하는지의 지문이다. 같은 경로에 다른 내용을 스테이지해도, 브랜치나 HEAD 가 바뀌어도 달라진다. */
-async function readStagedId(cwd: string, options?: GitReadOptions): Promise<string | undefined> {
+async function readStagedId(cwd: string, options?: GitReadOptions): Promise<{ stagedId?: string; headOid?: string }> {
   const parts = await Promise.all([
     runGit(cwd, ["symbolic-ref", "-q", "HEAD"], 4096, options),
     runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], 256, options),
     runGit(cwd, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--ignore-submodules=none", "--no-ext-diff"], STATUS_OUTPUT_LIMIT, options),
   ]);
-  const staged = parts[2];
-  return staged.code === 0 && !staged.truncated ? createHash("sha256").update(JSON.stringify(parts.map((part) => part.stdout))).digest("hex") : undefined;
+  const staged = parts[2], headOid = parts[1].stdout.trim();
+  return {
+    ...(staged.code === 0 && !staged.truncated ? { stagedId: createHash("sha256").update(JSON.stringify(parts.map((part) => part.stdout))).digest("hex") } : {}),
+    ...(headOid ? { headOid } : {}),
+  };
 }
 
 export async function readGitStatus(cwdInput: unknown, localOnly = false): Promise<GitStatusResult> {
   const cwd = await requireDirectory(cwdInput);
   const options = localOnly ? await localWorktreeRead(cwd) : undefined;
   // 목록보다 먼저 읽는다. 그 사이에 스테이지가 바뀌면 목록에 없는 변경을 커밋하지 않고 거절한다.
-  const stagedId = await readStagedId(cwd, options);
+  const ids = await readStagedId(cwd, options);
   const submodules = localOnly ? ["--ignore-submodules=dirty"] : [];
   const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal", ...submodules], STATUS_OUTPUT_LIMIT, options);
   if (status.code !== 0) {
@@ -313,7 +316,7 @@ export async function readGitStatus(cwdInput: unknown, localOnly = false): Promi
   const numstat = await runGit(cwd, ["diff", "HEAD", "--numstat", "-z", "--no-relative", "--no-ext-diff", "--no-textconv", ...submodules], STATUS_OUTPUT_LIMIT, options);
   const counts = numstat.code === 0 ? parseNumstat(numstat.stdout) : new Map();
   const files = parsed.files.map((file) => ({ ...file, ...(counts.get(file.path) ?? {}) }));
-  const result = { ok: true, branch: parsed.branch, truncated: status.truncated, stagedId } as const;
+  const result = { ok: true, branch: parsed.branch, truncated: status.truncated, ...ids } as const;
   if (!files.some((file) => file.untracked)) return { ...result, files };
   const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096, options);
   if (top.code !== 0) return { ...result, files };

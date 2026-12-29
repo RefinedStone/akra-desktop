@@ -61,13 +61,15 @@ export async function commitStaged(cwd: unknown, messageInput: unknown, stagedId
   if (message.length === 0 || message.length > MESSAGE_LIMIT) return refuse(t("main.messageLength", { limit: MESSAGE_LIMIT.toLocaleString(locale()) }));
   const repository = await readRepository(cwd);
   if (!repository.ok) return repository;
-  if (repository.branch === null) return refuse(t("main.commitNoBranch"));
-  if (!repository.files.some((file) => stageState(file).staged)) return refuse(t("main.nothingStaged"));
-  if (!repository.stagedId || stagedId !== repository.stagedId) return refuse(t("main.stagedDiffers"));
+  const { headOid } = repository;
+  const refused = (reason: string): GitCommitResult => ({ ...refuse(reason), ...(headOid ? { headOid } : {}) });
+  if (repository.branch === null) return refused(t("main.commitNoBranch"));
+  if (!repository.files.some((file) => stageState(file).staged)) return refused(t("main.nothingStaged"));
+  if (!repository.stagedId || stagedId !== repository.stagedId) return refused(t("main.stagedDiffers"));
   const output = await runGit(repository.root, ["commit", "-q", "-F", "-"], 1 << 16, {
     userSettings: true, hookLog: true, stdin: message, timeoutMs: COMMIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
   });
-  if (output.code !== 0 || output.timedOut) return refuse(failureMessage(output, t("main.gitCommitFailed")));
+  if (output.code !== 0 || output.timedOut) return refused(failureMessage(output, t("main.gitCommitFailed")));
   const head = await runGit(repository.root, ["rev-parse", "--short", "HEAD"], 256);
   return { ok: true, shortSha: head.stdout.trim() };
 }

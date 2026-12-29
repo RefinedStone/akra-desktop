@@ -273,6 +273,33 @@ try {
   assert.deepEqual(log(), ["fix: 합계", "README.md", "src/total.ts"]);
   assert.equal(await form.count(), 0);
   console.log("PASS all files are staged, taken back, and committed");
+
+  // hook 이 거절한 커밋을 터미널이나 에이전트가 끝냈다. 그 뒤의 변경에는 옛 까닭이 보이지 않는다. 쓰던 메시지는 남는다.
+  await writeFile(hook, "#!/bin/sh\necho 'lint: total.ts:1 is wrong'\nexit 1\n", { mode: 0o755 });
+  const again = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await writeFile(join(shop, "src/total.ts"), "export const total = 7;\n");
+  git(shop, "add", ".");
+  await again();
+  await message.fill("fix: 다시");
+  await commit("스테이지한 1개 커밋").click();
+  await form.getByTestId("git-failure").waitFor();
+  git(shop, "commit", "--no-verify", "-qm", "fix: 터미널에서");
+  await writeFile(join(shop, "README.md"), "다음 일\n");
+  await again();
+  await file("README.md").waitFor();
+  assert.equal(await form.getByTestId("git-failure").count(), 0, "the failure of a commit that is done is gone");
+  assert.equal(await message.inputValue(), "fix: 다시");
+  // 목록을 다시 읽기 전에 다른 곳에서 커밋이 끝났으면, 거절한 까닭은 새 HEAD 의 것이라 보인다.
+  await rm(hook);
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 1개" }).click();
+  await commit("스테이지한 1개 커밋").waitFor();
+  git(shop, "commit", "-qm", "fix: 그 사이");
+  await writeFile(join(shop, "README.md"), "또 다음 일\n");
+  await commit("스테이지한 1개 커밋").click();
+  // 목록을 다시 읽은 뒤이다. 그때 화면의 HEAD 도 새것이다.
+  await form.getByText("커밋할 파일을 먼저 스테이지하세요.").waitFor();
+  assert.equal(await form.getByTestId("git-failure").locator("pre").innerText(), "스테이지한 변경이 없습니다.");
+  console.log("PASS a failure belongs to the commit that it refused");
 } finally {
   await app?.close();
   await gateway.close();

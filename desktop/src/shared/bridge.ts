@@ -404,7 +404,7 @@ export interface GitChangedFile {
 }
 
 export type GitStatusResult =
-  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string }
+  | { ok: true; branch: string | null; files: GitChangedFile[]; truncated: boolean; /** 브랜치, HEAD, 스테이지한 내용의 지문이다. */ stagedId?: string; /** 첫 커밋 전에는 없다. */ headOid?: string }
   | { ok: false; message: string; /** 읽기에 실패한 것이 아니라 저장소가 없는 폴더이다. */ outsideRepository?: true };
 
 /** 파일 하나에 하는 git 동작이다. `discard` 는 변경을 버린다 (되돌릴 수 없다). */
@@ -414,7 +414,8 @@ export type GitFileAction = "stage" | "unstage" | "discard";
 export type GitActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
 /** `skipped` 는 스테이지하지 않은 새 폴더이다 (파일이 아주 많거나 다른 저장소이다). */
 export type GitStageAllResult = { ok: true; skipped: string[] } | { ok: false; message: string };
-export type GitCommitResult = { ok: true; shortSha: string } | { ok: false; message: string };
+/** `headOid` 는 거절할 때의 HEAD 이다. 화면이 본 뒤에 다른 커밋이 있었으면 화면의 것과 다르다. */
+export type GitCommitResult = { ok: true; shortSha: string } | { ok: false; message: string; headOid?: string };
 
 export type GitDiffSource = "head_worktree" | "head_index" | "index_worktree" | "untracked" | "worktree_file";
 
