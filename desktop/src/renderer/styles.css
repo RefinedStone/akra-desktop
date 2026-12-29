@@ -100,6 +100,8 @@
 .turn-list {
   position: relative;
   width: 100%;
+  /* 턴의 높이가 변할 때 자리를 맞추는 일은 가상 목록이 한다. 브라우저도 하면 두 번 옮긴다. */
+  overflow-anchor: none;
 }
 
 .turn-row {
