@@ -1,5 +1,5 @@
 .snapshot-toolbar { flex-wrap: wrap; gap: var(--space-1-half); }
-.snapshot-toolbar label { display: inline-flex; align-items: center; gap: var(--space-1); }
+.snapshot-toolbar label { display: inline-flex; align-items: center; gap: var(--space-1-half); }
 .snapshot-toolbar input[type="number"] { width: 64px; min-width: 0; }
 .snapshot-toolbar input:not([type]) { min-width: 120px; max-width: 100%; flex: 1 1 160px; }
 .snapshot-diff { min-width: 0; max-width: 100%; }
