@@ -5,13 +5,14 @@ import { useMemo } from "react";
 
 import { t } from "../../shared/i18n";
 import { bundledLanguage } from "../conversation/diffLanguages";
-import { useDiffStyle } from "../conversation/diffStyle";
+import { useDiffStyle, useDiffWrap } from "../conversation/diffStyle";
 import "../conversation/diffWords";
 import { useUiStore } from "../session/uiStore";
 
 export default function SkillFileDiff({ path, oldText, newText }: { path: string; oldText: string; newText: string }) {
   const theme = useUiStore((state) => state.theme);
   const diffStyle = useDiffStyle();
+  const wrap = useDiffWrap();
   const fileDiff = useMemo(() => {
     try {
       return { ...parseDiffFromFile({ name: path, contents: oldText }, { name: path, contents: newText }), lang: bundledLanguage(getFiletypeFromFileName(path)) };
@@ -19,7 +20,7 @@ export default function SkillFileDiff({ path, oldText, newText }: { path: string
       return null;
     }
   }, [path, oldText, newText]);
-  const options = useMemo(() => ({ diffStyle, themeType: theme, disableFileHeader: true, overflow: "scroll" as const, hunkSeparators: "simple" as const }), [diffStyle, theme]);
+  const options = useMemo(() => ({ diffStyle, themeType: theme, disableFileHeader: true, overflow: wrap ? "wrap" as const : "scroll" as const, hunkSeparators: "simple" as const }), [diffStyle, theme, wrap]);
   if (!fileDiff) return <p className="muted">{t("skills.diffFailed")}</p>;
   return (
     <div className="diff-lines diff-patch" data-testid="skill-diff" data-diff-style={diffStyle}>
