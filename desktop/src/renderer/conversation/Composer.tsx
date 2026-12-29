@@ -152,8 +152,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const livePlan = inProgress ? (transcript?.turns.at(-1)?.plan ?? null) : null;
   const percent = contextPercent(transcript);
   // 초안은 화면 저장소에 둔다. 보기를 바꾸거나 업무 패널이 글을 넘겨도 같은 값을 본다.
-  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false) : null;
-  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (transcript?.threadId ?? ""));
+  const target = !home && !remoteDraftKey && actions.manifestRequest ? currentFileTarget(false, false) : null;
+  const openThreadId = useConversationStore((state) => (home ? null : state.openThreadId));
+  const legacyKey = remoteDraftKey ?? (home ? HOME_DRAFT : (openThreadId ?? ""));
   const draftKey = target ? targetKey(target) : legacyKey;
   const draft = useUiStore((state) => state.drafts[draftKey] ?? "");
   const files = useUiStore(s => s.fileLists[draftKey]);
@@ -166,9 +167,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   const setDraft = (text: string) => { setError(null); setDraftFor(draftKey, text); };
   const inserted = useMemo(() => new InsertedText(useUiStore.getState().drafts[draftKey] ?? ""), [draftKey]);
   useLayoutEffect(() => inserted.shown(draft), [inserted, draft]);
+  /** 대화를 읽는 중이다. 큰 대화는 몇 초가 걸리므로 그동안에도 초안을 쓴다. 초안의 자리를 아직 모르면 읽은 뒤에 쓴다. */
+  const opening = useConversationStore((state) => !home && !state.transcript && !state.transcriptError && state.openThreadId !== null)
+    && (!!remoteDraftKey || !actions.manifestRequest || !!target);
   /** 글도 쓸 수 없다. 연결만 끊겼으면 초안은 이 기기에 있으므로 이어서 쓴다. 그때 막는 것은 요청을 보내는 일이다. */
-  const locked = (!home && !transcript) || writerElsewhere;
-  const readOnly = !connected || locked;
+  const locked = (!home && !transcript && !opening) || writerElsewhere;
+  const readOnly = !connected || locked || opening;
   const [rejected, setRejected] = useState<{ id?: string; checkedAt: number } | null>(null);
   const checkingBlock = useGoalFeed(state => !!rejected && state.checkedAt === rejected.checkedAt);
   const blocker = useGoalFeed(state => {
@@ -184,9 +188,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
 
   /** 이 대화를 열 때 포커스가 있던 곳이다. 첫 포커스는 거기에서 가져온다. */
   const opener = useRef<Element | null>(null);
-  useEffect(() => { opener.current = document.activeElement; }, [transcript?.threadId, home]);
+  useEffect(() => { opener.current = document.activeElement; }, [openThreadId, home]);
   useEffect(() => {
-    if (disabled) return;
+    if (disabled && !opening) return;
     const active = document.activeElement;
     // 전송 답이나 재접속으로 다시 쓸 수 있게 됐을 때, 사용자가 다른 칸에 둔 포커스를 가져오지 않는다.
     const free = !active || active === document.body || active === opener.current
@@ -194,7 +198,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     opener.current = null;
     // 현황판에서 목표를 직접 열면 목표 조작에 둔 포커스를 유지한다.
     if (free && !active?.closest(".goal-panel")) input.current?.focus();
-  }, [transcript?.threadId, home, disabled]);
+  }, [transcript?.threadId, home, disabled, opening]);
 
   // 진행 중인 턴은 Esc 를 두 번 눌러 멈춘다. 메뉴를 닫으려고 누른 한 번으로는 멈추지 않는다.
   // 어느 턴에서 눌렀는지 적는다. 다른 스레드로 가면 처음부터 센다.
@@ -228,7 +232,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
 
   // 대화 영역에서 글자를 치거나 붙여 넣으면 입력창으로 옮긴다 (#2839). 입력 칸, 터미널, 패널, 대화 상자의 키와 단추의 글자는 그대로 둔다.
   useEffect(() => {
-    if (disabled) return;
+    if (disabled && !opening) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.isComposing) return;
       // 붙여넣기는 이 키의 기본 동작이라서, 지금 옮긴 초점이 받는다.
@@ -240,7 +244,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [disabled]);
+  }, [disabled, opening]);
 
   // 내용에 맞춰 입력창 높이를 늘린다. 다 보이지 않는 긴 글(붙여넣은 로그, 이슈에서 넘긴 글)은 크게 펼칠 수 있다.
   const [overflowing, setOverflowing] = useState(false);
@@ -310,15 +314,11 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   // "읽는 중", "여는 중"은 그 일이 끝나면 사실이 아니다. 다른 까닭은 사람이 글이나 첨부를 바꿀 때 지운다.
   const readingImages = useImageDrafts((state) => (state.reading[legacyKey] ?? 0) > 0);
   useEffect(() => {
-    setError((shown) => (shown === t("conversation.readingImages") && !readingImages) || (shown === t("conversation.opening") && legacyKey) ? null : shown);
-  }, [readingImages, legacyKey]);
+    setError((shown) => (shown === t("conversation.readingImages") && !readingImages) || (shown === t("conversation.sendWhenOpen") && !opening) ? null : shown);
+  }, [readingImages, opening]);
   const attachFiles = (files: readonly File[]) => {
     prediction?.invalidate();
     setError(null);
-    if (!legacyKey) {
-      setError(t("conversation.opening"));
-      return;
-    }
     if (!takesPaths) attachImages(legacyKey, files, setError);
     else void takeFiles(files);
   };
@@ -390,9 +390,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     const location = sentViewing;
     const images = sent.map((image) => image.url);
     const included = files?.some(item => item.included);
-    if ((text.trim().length === 0 && images.length === 0 && !included) || disabled || hasReservation) {
-      return;
-    }
+    if (text.trim().length === 0 && images.length === 0 && !included) return;
+    if (opening) setError(t("conversation.sendWhenOpen"));
+    if (disabled || hasReservation) return;
     const accept = () => {
       rememberPrompt(text);
       changeImages(legacyKey, (current) => withoutSent(current, sent));

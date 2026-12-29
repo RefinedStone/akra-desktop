@@ -126,7 +126,7 @@ export const conversation = {
   "conversation.stageFirst": "Stage the files to commit first.",
   "conversation.planCount": "Plan {done}/{total}",
   "conversation.contextUsed": "Context {percent}% used",
-  "conversation.opening": "The conversation is opening. Attach it again in a moment.",
+  "conversation.sendWhenOpen": "The conversation is opening. You can send when it is open.",
   "conversation.attachInComposer": "Attach files in the composer of a conversation.",
   "conversation.readingImages": "Reading the images. Try again in a moment.",
   "conversation.imagesOver": "You can send up to {max} images. Remove {count}.",
