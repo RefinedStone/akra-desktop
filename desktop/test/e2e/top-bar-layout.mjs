@@ -220,7 +220,7 @@ try {
       const header = document.querySelector(".top-bar"), item = document.createElement("div");
       header.style.zoom = String(zoom);
       item.className = "toast";
-      item.textContent = "스레드를 보관했습니다.";
+      item.textContent = "대화를 보관했습니다.";
       document.querySelector(".toasts").append(item);
       await Promise.all(item.getAnimations().map(animation => animation.finished));
       const box = item.getBoundingClientRect(), hit = document.elementFromPoint(box.x + 1, box.y + 1);

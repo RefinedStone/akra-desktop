@@ -178,7 +178,7 @@ try {
   await page.getByTestId("composer-send").click();
   await page.getByTestId("workspace-start").getByRole("status").filter({hasText:"moved 기준 격리 공간 준비 중"}).waitFor();
   rejectMoved();
-  await page.getByTestId("workspace-start").getByRole("button",{name:"새 스레드로 돌아가기"}).click();
+  await page.getByTestId("workspace-start").getByRole("button",{name:"새 대화로 돌아가기"}).click();
   requests.length = 0;
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";

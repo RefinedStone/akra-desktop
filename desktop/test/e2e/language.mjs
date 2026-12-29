@@ -71,10 +71,10 @@ async function shown(language) {
 try {
   const [korean, english] = await Promise.all([shown(undefined), shown("en")]);
   assert.equal(korean.lang, "ko");
-  assert.match(korean.newThread, /^새 스레드/);
+  assert.match(korean.newThread, /^새 대화/);
   assert.match(korean.panel, /^저장한 보기\n[\s\S]*2026\. 12\. 28\.[\s\S]* 저장 · 원격 호스트 cloud · 로컬 파일을 열 수 없습니다\. 삭제$/);
   assert.equal(english.lang, "en");
-  assert.match(english.newThread, /^New thread/);
+  assert.match(english.newThread, /^New conversation/);
   assert.deepEqual([korean.newWindow, english.newWindow], ["새 창", "New window"]);
   assert.match(korean.appMenu, /^파일$/m);
   assert.match(english.appMenu, /^File$/m);

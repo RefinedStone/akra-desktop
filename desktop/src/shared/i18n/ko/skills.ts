@@ -35,7 +35,7 @@ export const skills = {
   "skills.branch": "브랜치",
   "skills.refField": "커밋, 태그 또는 브랜치",
   "skills.linkHint": "연결하면 원본을 한 번 확인합니다. 파일은 바꾸지 않습니다. 원본의 파일 묶음이 설치 파일과 같을 때만 설치 커밋을 적습니다.",
-  "skills.checking": "확인하는 중…",
+  "skills.checking": "확인 중…",
   "skills.link": "출처 연결",
   "skills.behaviorHint": "스크립트, 실행 파일 또는 SKILL.md 의 머리(도구 선언 등)가 바뀝니다.",
   "skills.behavior": "동작 변경 가능",

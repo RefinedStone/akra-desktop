@@ -40,7 +40,7 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  const nothing = page.getByText("아직 스레드가 없습니다."), noCodex = page.getByText("Codex 스레드는 아직 없습니다.");
+  const nothing = page.getByText("아직 대화가 없습니다."), noCodex = page.getByText("Codex 대화는 아직 없습니다.");
   const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
   const folders = async () => {
     await picker.locator(":scope > button").click();

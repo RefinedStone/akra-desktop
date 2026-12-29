@@ -218,7 +218,7 @@ try {
   const panel = page.getByTestId("goal-panel");
   const click = name => panel.getByRole("button", { name, exact: true }).click();
   // 5초마다 다시 읽는 상태가 단추를 먼저 없앨 수 있어 화면이 멎기를 기다리지 않고 누른다.
-  const recheckAccount = () => panel.getByRole("button", { name: "인증 상태 재확인", exact: true }).evaluate(button => button.click());
+  const recheckAccount = () => panel.getByRole("button", { name: "로그인 다시 확인", exact: true }).evaluate(button => button.click());
   const createChat = page.getByTestId("remote-new-thread");
   assert.equal(await createChat.evaluate(el => getComputedStyle(el).opacity), "1");
   assert.equal(await createChat.innerText(), "새 대화");
@@ -446,17 +446,17 @@ try {
   await moves.getByRole("button", { name: "GitHub 이슈 발행", exact: true }).click();
   await panel.getByLabel("GitHub 저장소").fill("example/app");
   await panel.getByRole("checkbox", { name: "T2 · Diff 표시 개선" }).check();
-  assert.equal(await panel.getByRole("button", { name: "미리 보기" }).isDisabled(), true);
+  assert.equal(await panel.getByRole("button", { name: "미리보기" }).isDisabled(), true);
   await panel.getByRole("checkbox", { name: "T1 · 테스트 준비" }).check();
   await panel.getByLabel("T2 기존 이슈 번호").fill("25");
-  await click("미리 보기");
+  await click("미리보기");
   await panel.getByText("공개할 작업 목록").waitFor();
   assert.deepEqual(publications.map(item => item.confirmed), [false]);
   assert.deepEqual(publications[0].selection, { tasks: [{ taskId: "T1" }, { taskId: "T2", issueNumber: 25 }] });
   await panel.getByLabel("GitHub 저장소").fill("new/app");
   assert.equal(await panel.getByText("이슈 발행 확인").count(), 0);
   await panel.getByLabel("GitHub 저장소").fill("example/app");
-  await click("미리 보기");
+  await click("미리보기");
   await click("이슈 발행 확인");
   await panel.getByRole("button", { name: "T2 · #25" }).waitFor();
   assert.deepEqual(publications[2].selection, publications[0].selection);
@@ -871,7 +871,7 @@ try {
   // 이 PC 의 스레드 없이 목표만 있는 사람에게 맡긴 일이 없다고 말하지 않는다.
   noThreads = true;
   await gateway.disconnectClients();
-  await restarted.getByText("아직 스레드가 없습니다.", { exact: false }).waitFor();
+  await restarted.getByText("아직 대화가 없습니다.", { exact: false }).waitFor();
   await restarted.getByRole("button", { name: /현황판/ }).click();
   await restarted.getByTestId("fleet-total").getByText(/할 일/).waitFor();
   assert.equal(await restarted.getByTestId("fleet-unused").count(), 0);

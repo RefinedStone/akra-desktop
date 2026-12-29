@@ -50,13 +50,13 @@ try {
   await page.getByTestId("thread-entry").filter({ hasText: "작업 9번" }).getByText("승인", { exact: true }).waitFor();
 
   await openPalette();
-  assert.deepEqual((await lines()).slice(0, 7), ["작업 9번", "작업 7번", "작업 8번", "작업 1번", "작업 2번", "작업 3번", "새 스레드"],
+  assert.deepEqual((await lines()).slice(0, 7), ["작업 9번", "작업 7번", "작업 8번", "작업 1번", "작업 2번", "작업 3번", "새 대화"],
     "threads that wait for the person come first, then the running and the recent ones; the open thread is left out");
-  assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), ["스레드", "명령"]);
+  assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), ["대화", "명령"]);
   assert.equal(await palette.getByRole("img", { name: "승인 대기" }).count(), 1);
   const line = (name) => palette.locator("li").filter({ hasText: name });
   assert.equal(await line("작업 3번").locator(".palette-age").innerText(), "3시간", "a thread says when it changed last");
-  assert.equal(await line("새 스레드").locator(".palette-age").count(), 0);
+  assert.equal(await line("새 대화").locator(".palette-age").count(), 0);
   // 명령 창이 열려 있는 동안 상태가 바뀌어도 고른 줄은 그대로이다.
   // 끝난 때는 초로 센다. 7번보다 늦게 끝나야 한다.
   await page.waitForTimeout(1_100);
@@ -93,8 +93,9 @@ try {
   assert.deepEqual((await lines()).slice(0, 2), ["작업 9번", "작업 7번"], "a folder name narrows the threads");
   assert.equal((await lines()).some((line) => line === "작업 2번"), false);
   assert.deepEqual(await palette.getByRole("heading").allInnerTexts(), []);
+  // 예전 이름으로도 찾는다.
   await input.fill("새 스레드");
-  assert.equal((await lines())[0], "새 스레드");
+  assert.equal((await lines())[0], "새 대화");
   // "터미널"을 치는 동안의 글자이다. 목록이 비었다가 돌아오면 줄이 번쩍인다.
   for (const typed of ["ㅌ", "터", "텀", "터미", "터민", "터미너", "터미널"]) {
     await input.fill(typed);
@@ -146,15 +147,15 @@ try {
   for (const index of [1, 2, 3, 4, 5, 6, 10, 11]) await archive(index);
   await openPalette();
   const selected = () => palette.locator("button.selected > span:not(.palette-hint, .palette-age, .status-mark)").innerText();
-  assert.equal((await lines()).indexOf("새 스레드"), 3);
+  assert.equal((await lines()).indexOf("새 대화"), 3);
   for (let press = 0; press < 3; press += 1) await page.keyboard.press("ArrowDown");
-  assert.equal(await selected(), "새 스레드");
+  assert.equal(await selected(), "새 대화");
   gateway.sendAppServerNotification("thread/started", { thread: { ...data[0], id: "thread-new", name: "다른 창의 작업", updatedAt: now + 60, turns: [] } });
   await entry("다른 창의 작업").waitFor();
-  assert.equal(await selected(), "새 스레드", "a new thread does not move the selection");
+  assert.equal(await selected(), "새 대화", "a new thread does not move the selection");
   assert.equal((await lines()).includes("다른 창의 작업"), false, "a new thread does not push the commands down");
   await archive(0);
-  assert.equal(await selected(), "새 스레드", "a removed thread does not move the selection");
+  assert.equal(await selected(), "새 대화", "a removed thread does not move the selection");
   console.log("PASS the selected line stays when the list of threads changes");
 } finally {
   await app?.close();

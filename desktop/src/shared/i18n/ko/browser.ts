@@ -3,7 +3,7 @@ export const browser = {
   "browser.agentNotHere": "지금은 사람만 이 브라우저를 씁니다.",
   "browser.agentIdle": "사람이 조작 중",
   "browser.agentActive": "에이전트 제어",
-  "browser.agentPaused": "일시 정지",
+  "browser.agentPaused": "일시정지",
   "browser.agentHandoff": "사용자 입력 대기",
   "browser.agentUnavailable": "브라우저 제어 사용 불가",
   "browser.openFailed": "페이지를 열 수 없습니다: {reason}",
@@ -34,7 +34,7 @@ export const browser = {
   "browser.openExternal": "기본 브라우저에서 열기",
   "browser.newAgentThread": "AI 가 조작하는 새 대화",
   "browser.startHint": "주소를 넣으면 페이지가 여기에 열립니다. {example} 도 됩니다.",
-  "browser.pause": "일시 정지",
+  "browser.pause": "일시정지",
   "browser.resume": "제어 재개",
   "browser.lastAction": "마지막 동작: {action}",
 } as const;

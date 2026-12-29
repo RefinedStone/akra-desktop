@@ -35,7 +35,7 @@ export const browser = {
   "browser.newProfileName": "Name of the new profile",
   "browser.create": "Create",
   "browser.openExternal": "Open in default browser",
-  "browser.newAgentThread": "New thread that AI controls",
+  "browser.newAgentThread": "New conversation that AI controls",
   "browser.startHint": "Enter an address to open the page here. {example} also works.",
   "browser.pause": "Pause",
   "browser.resume": "Resume control",

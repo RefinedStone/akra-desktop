@@ -115,7 +115,7 @@ try {
   const archivedReads = () => requests.filter((request) => request.method === "thread/list");
   check("archived threads are not read before the section opens", archivedReads().length === 0);
   await page.getByTestId("archived-toggle").click();
-  await page.getByText("보관한 스레드를 읽지 못했습니다: 목록 오류").waitFor({ timeout: 5_000 });
+  await page.getByText("보관한 대화를 읽지 못했습니다: 목록 오류").waitFor({ timeout: 5_000 });
   await page.getByRole("button", { name: "다시 시도" }).click();
   const archivedRows = page.getByTestId("archived-thread");
   await archivedRows.nth(1).waitFor({ timeout: 5_000 });

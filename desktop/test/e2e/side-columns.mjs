@@ -72,7 +72,7 @@ try {
   status("other", "active");
   status("other", "idle");
   await page.locator('[data-testid="sidebar-waiting"].status-mark-unread').waitFor();
-  assert.match(await toggle.getAttribute("title"), /확인할 스레드 1개 \(/);
+  assert.match(await toggle.getAttribute("title"), /확인할 대화 1개 \(/);
   approval("other", "waits");
   await page.locator('[data-testid="sidebar-waiting"].status-mark-approval').waitFor();
   assert.deepEqual(await back.boundingBox(), place, "the buttons beside it do not move");

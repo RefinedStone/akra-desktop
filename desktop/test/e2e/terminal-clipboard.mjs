@@ -130,7 +130,7 @@ try {
   assert.equal(await quote.count(), 0, "without an open conversation there is nothing to add to");
   held = Promise.withResolvers();
   await page.getByTestId("thread-entry").first().click();
-  await page.getByText("불러오는 중…", { exact: true }).first().waitFor();
+  await page.getByText("읽는 중…", { exact: true }).first().waitFor();
   assert.equal(await quote.count(), 0, "a conversation that is not read yet shows no draft to add to");
   held.resolve();
   held = null;

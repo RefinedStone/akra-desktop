@@ -19,7 +19,7 @@ export const agentUi = {
   "agentUi.openAnyway": "Open anyway",
   "agentUi.pointed": "AI points here · Open {place}",
   "agentUi.closePointer": "Close the pointer",
-  "agentUi.noLocalThread": "No open local thread",
+  "agentUi.noLocalThread": "No open local conversation",
   "agentUi.lightTheme": "Light theme",
   "agentUi.darkTheme": "Dark theme",
 } satisfies Record<keyof typeof ko, Entry>;
