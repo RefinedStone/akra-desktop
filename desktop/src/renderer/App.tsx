@@ -1825,8 +1825,10 @@ export function App() {
                 // 고른 기준은 시작한 일의 것이다. 다음 새 대화는 폴더의 지금 커밋에서 시작한다. 글이 새 대화 화면에 남으면 기준도 남긴다.
                 const { homeBase } = useUiStore.getState();
                 useUiStore.setState({ homeBase: null });
-                const accepted = await finishNewThread(active, threadId, text, images, settings);
-                if (!accepted && !useUiStore.getState().homeBase) useUiStore.setState({ homeBase });
+                let chosenSince = false;
+                const stop = useUiStore.subscribe((now, before) => { chosenSince ||= now.homeBase !== before.homeBase; });
+                const accepted = await finishNewThread(active, threadId, text, images, settings).finally(stop);
+                if (!accepted && !chosenSince) useUiStore.setState({ homeBase });
                 return accepted;
               }} />}
             {view === "fleet" && <Fleet onOpenGoal={goal => {
