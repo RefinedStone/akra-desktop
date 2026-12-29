@@ -200,6 +200,8 @@ const unknownPush = () => null;
 /** 화면이 보인 HEAD 의 자리이다. 계획이 다른 자리의 것이면 보이지 않는다. */
 const planPlace = ({ head, refs }: LoadedGitGraph) => ({ commit: head, branch: refs.find((ref) => ref.kind === "local_branch" && ref.head)?.name ?? null });
 type Scope = "all" | "own" | "incoming";
+/** 폴더마다 마지막에 연 커밋과 보던 범위이다. 패널을 닫거나 다른 탭에 갔다 와도 같은 곳을 보인다. 창의 메모리에만 둔다. */
+const lastPlaces = new Map<string, { readonly opened: string | null; readonly scopeId: Scope }>();
 
 export function GitGraphPanel(props: GitGraphPanelProps) {
   return <RepositoryGraph key={props.cwd} {...props} />;
@@ -222,7 +224,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, openThreadId, onOpe
   const history = !loaded || (filter.hide && applied) ? NO_ROWS : loaded.rows;
 
   // 연 커밋과 작업 기록은 같은 자리를 쓴다. `picks` 는 "여러 개 고르기" 중에 고른 커밋이다.
-  const [opened, setOpened] = useState<string | null>(null);
+  const [opened, setOpened] = useState(() => lastPlaces.get(cwd ?? "")?.opened ?? null);
   const [logOpen, setLogOpen] = useState(false);
   const [picks, setPicks] = useState<readonly string[] | null>(null);
   const selected = opened !== null && (!filter.hide || loaded?.rows.some((row) => row.id === opened)) ? opened : null;
@@ -256,7 +258,8 @@ function RepositoryGraph({ request, cwd, maximized, changes, openThreadId, onOpe
   const busyReason = turnRunning ? t("git.turnRunning") : null;
   const distance = useBranchDistance(cwd, loaded, history);
   const known = distance.phase === "known" ? distance : null;
-  const [scopeId, setScopeId] = useState<Scope>("all");
+  const [scopeId, setScopeId] = useState(() => lastPlaces.get(cwd ?? "")?.scopeId ?? "all");
+  useEffect(() => { if (cwd) lastPlaces.set(cwd, { opened, scopeId }); }, [cwd, opened, scopeId]);
   const scopeRows = scopeId === "own" ? known?.own : scopeId === "incoming" ? known?.incoming : null;
   const scope = useMemo(() => scopeRows ? new Set(scopeRows.map((row) => row.id)) : null, [scopeRows]);
   const [findSlot, setFindSlot] = useState<HTMLElement | null>(null);

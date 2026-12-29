@@ -155,6 +155,12 @@ try {
   await page.keyboard.press("ArrowUp");
   await page.getByTestId("git-commit-message").filter({ hasText: "Another commit" }).waitFor({ timeout: 10_000 });
   check("the arrow keys move the selection", (await rowWith("Main work").getAttribute("aria-selected")) === "true");
+  const tab = (name) => page.locator(".panel-tab-items button").filter({ hasText: name }).first().click();
+  await tab("변경");
+  await page.getByTestId("git-graph-panel").waitFor({ state: "detached" });
+  await tab("그래프");
+  await page.getByTestId("git-commit-message").filter({ hasText: "Another commit" }).waitFor({ timeout: 10_000 });
+  check("the opened commit stays after another tab", (await rowWith("Main work").getAttribute("aria-selected")) === "true");
   await page.getByTestId("git-commit-close").click();
   check("closing the detail goes back to the place in the list", (await page.getByTestId("git-commit-detail").count()) === 0
     && await page.getByTestId("git-graph-scroll").evaluate((element) => element === document.activeElement) && (await rowWith("Main work").getAttribute("aria-selected")) === "true");

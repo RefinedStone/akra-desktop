@@ -2365,7 +2365,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   The "Linear" view reads the latest 30 assigned, incomplete issues through Linear's
   GraphQL API. Gateway validates and stores the personal key through the native provider
   credential authority; Desktop receives only connection metadata. Team/project IDs and the active-cycle filter
-  operate on that cached list. Open and refresh fetch data; filters do not.
+  operate on that cached list. Open and refresh fetch data; filters do not. The filters stay in the memory of the window for the same connection.
   Hand-off reads the description and ten newest comments, preserves the issue URL
   and suggested branch name, and fills a draft capped at 20,000 characters.
   It uses the visible local thread's folder or asks for one; cancellation preserves
@@ -2537,6 +2537,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Highlight keeps the unfiltered graph. Hide paginates only matches; changing criteria discards the cursor. An applied filter stays for the folder, so one line under the tools names it and clears it, also when its branch is gone.
   Desktop remembers the last applied view for each thread working folder, including the hide toggle.
   Unapplied edits, selections and cursors are not saved. Reset clears only that folder’s preference.
+  The open commit and the choice between all commits, "이 브랜치" and the new commits of the base stay in the memory of the window for each folder,
+  so the panel shows the same place after it closed or showed another tab. Picked commits do not stay.
   Switching to hide keeps a selected commit if it is present in the loaded results.
   Right-click a row to open the commit with its "다른 작업" menu. With a commit open,
   Cmd/Ctrl+G or the palette command “선택한 커밋 작업” opens the same menu. Picking an action only
