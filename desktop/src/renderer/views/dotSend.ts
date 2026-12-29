@@ -1,4 +1,5 @@
 // dot 대화의 화면 밖 논리이다: 보내기 허락("세션 한 번 허용", D-19), 시각과 상태 표시, 읽음. React 에 의존하지 않는다.
+import type { ThrowsResult } from "../../shared/akraWork";
 import { locale, t } from "../../shared/i18n";
 import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 
@@ -27,6 +28,11 @@ export function markDotSendingAllowed(dotId: string): void {
 
 export function isDotSendingAllowed(dotId: string): boolean {
   return sendAllowedDots.has(dotId);
+}
+
+/** Akra 가 사용자의 이름으로 보낸 메시지의 id 이다. 방의 글만으로는 사람이 쓴 것과 구별되지 않는다. */
+export function akraMessageIds({ throws }: ThrowsResult): ReadonlySet<string> {
+  return new Set(throws.flatMap(({ attempt }) => attempt.throw?.messages.flatMap(({ sent }) => sent?.messageId ?? []) ?? []));
 }
 
 /** 보낸 뒤 dot 의 답을 기다리며 다시 읽는 간격이다. */

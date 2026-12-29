@@ -74,6 +74,7 @@ export const views = {
   "views.dotNoRoom": "This agent has no message room.",
   "views.dotReadFailed": "Could not read the conversation: {reason}",
   "views.dotEmpty": "No messages yet.",
+  "views.dotSentByAkra": "Sent by Akra",
   "views.dotRecent": "Shows the last {count} messages.",
   "views.dotTyping": "{name} is writing an answer",
   "views.dotRefreshFailed": "Could not read new messages: {reason}",
