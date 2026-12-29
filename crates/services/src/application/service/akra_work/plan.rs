@@ -38,7 +38,8 @@ impl PlanService<'_> {
     /// 시도를 두 번 부르지 않는다.
     pub fn step(&self, work_id: &str, cancel: &AtomicBool) -> Result<Step> {
         let now = read(self.ledger(), work_id)?;
-        let codex_on = self.settings.load().allows(Engine::Codex, None);
+        // 읽지 못한 설정으로 부르지 않는다. 꺼진 것과 다르므로 다시 부르게 알린다.
+        let codex_on = self.settings.try_load()?.allows(Engine::Codex, None);
         if now.work.stage != WorkStage::Deciding || !codex_on || cancelled(cancel) {
             return Ok(Step::Idle);
         }
@@ -63,6 +64,11 @@ impl PlanService<'_> {
     /// 예산을 센 시도 하나를 부른다. 답은 `SpecialistService` 가 영수증과 함께 적는다.
     fn call(&self, now: &Now, attempt: &Attempt, cancel: &AtomicBool) -> Result<Step> {
         let mut work = now.work.clone();
+        // 예약한 뒤에 꺼졌다가 마감이 지나 켜질 수 있다. 횟수는 예약할 때 이미 셌으므로 시각만 본다.
+        if (self.now)() >= work.budget.until {
+            put_question(&mut work, ABOUT, Some(SPENT.into()));
+            return self.save(&mut work, &[closed(attempt, AttemptState::Dropped)]);
+        }
         // 아직 부르지 않았으므로 그 사이에 바뀐 문장과 결정을 그대로 받는다.
         if put_question(&mut work, ABOUT, None) || attempt.revision != work.revision {
             let mut attempt = attempt.clone();
