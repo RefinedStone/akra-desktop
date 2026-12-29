@@ -47,6 +47,8 @@ use crate::domain::recent_sessions::{SessionCatalog, SessionRenameRequest};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::sample_commands;
 
 pub(crate) mod extensions;
 mod next;
