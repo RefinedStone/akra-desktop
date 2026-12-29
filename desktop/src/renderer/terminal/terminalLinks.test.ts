@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../session/uiStore", () => ({ MOD_KEY: "Ctrl+" }));
 import { urlsAt } from "./terminalLinks";
 
-/** 줄마다 글이다. `>` 로 시작하면 앞줄에서 넘친 줄이다. 한글은 두 칸이다. */
+/** 줄마다 글이다. `>` 로 시작하면 앞줄에서 넘친 줄이다. 한글은 두 칸이다. `∅` 는 글이 없는 칸이다. */
 const screen = (...rows: string[]) => ({
   getLine(at: number) {
     if (rows[at] === undefined) return undefined;
-    const cells = [...rows[at]!.replace(/^>/, "")].flatMap((char): [string, number][] => /[가-힣]/.test(char) ? [[char, 2], ["", 0]] : [[char, 1]]);
+    const cells = [...rows[at]!.replace(/^>/, "")].flatMap((char): [string, number][] => /[가-힣]/.test(char) ? [[char, 2], ["", 0]] : [[char === "∅" ? "" : char, 1]]);
     return {
       isWrapped: rows[at]!.startsWith(">"), length: cells.length, translateToString: () => "",
       getCell: (x: number) => cells[x] && { getChars: () => cells[x]![0], getWidth: () => cells[x]![1] },
@@ -46,6 +46,13 @@ describe("a web address in the terminal", () => {
     expect(texts(1, ...long)).toEqual([]);
     expect(texts(240, ...long)).toEqual([]);
     expect(texts(1, ...long.slice(0, 90))).toHaveLength(1);
+  });
+
+  it("goes on when a wide letter did not fit in the last cell", () => {
+    const rows = ["https://a.dev/∅", ">문서 끝"];
+    for (const row of [1, 2]) expect(urlsAt(screen(...rows), row)).toEqual([{ text: "https://a.dev/문서", range: { start: { x: 1, y: 1 }, end: { x: 4, y: 2 } } }]);
+    // 프로그램이 찍은 빈칸은 글이다.
+    expect(texts(1, "https://a.dev/ ", ">문서")).toEqual(["https://a.dev/"]);
   });
 
   it("does not read a huge output without line ends", () => {
