@@ -65,6 +65,15 @@ try {
   await title.getByText("작업 9번").waitFor();
   console.log("PASS the palette starts with the threads that wait for the person");
 
+  // 승인을 기다리는 9번 다음은 보지 않는 동안 끝난 두 대화이다. 연 답은 읽음이 되지만 9번으로 돌아가지 않는다.
+  const visited = [];
+  for (let last = "작업 9번"; visited.length < 3; visited.push(last)) {
+    await page.keyboard.press("ControlOrMeta+y");
+    last = await page.waitForFunction((name) => { const now = document.querySelector(".top-title strong")?.textContent; return now !== name && now; }, last).then((shown) => shown.jsonValue());
+  }
+  assert.deepEqual([visited.slice(0, 2).sort(), visited[2]], [["작업 7번", "작업 8번"], "작업 9번"]);
+  console.log("PASS the next key goes through the waiting threads and then the finished answers");
+
   await openPalette();
   await input.fill("번 billing");
   assert.deepEqual((await lines()).slice(0, 2), ["작업 9번", "작업 7번"], "a folder name narrows the threads");

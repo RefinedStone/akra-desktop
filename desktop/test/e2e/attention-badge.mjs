@@ -110,7 +110,7 @@ try {
   gateway.sendKernelEvent({type:"resync"});
   for (const page of [first,second]) await page.getByTestId("fleet").getByText("지금 할 일이 없습니다",{exact:true}).waitFor();
   await second.keyboard.press(process.platform === "darwin" ? "Meta+y" : "Control+y");
-  await second.getByText("지금 할 일이 없습니다.",{exact:true}).waitFor();
+  await second.getByText("지금은 할 일도 새 답도 없습니다.",{exact:true}).waitFor();
   const cleared = await app.evaluate(() => globalThis.badgeReports.at(-1));
   if (process.platform === "win32") assert.deepEqual(cleared.slice(1), ["",false]); else assert.equal(cleared,0);
   console.log("PASS native badge + focus owner across two windows, no double counting, next/empty/unavailable command");

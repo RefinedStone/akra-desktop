@@ -1206,7 +1206,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
 - Desktop side columns: in a window of 1152 px or less, the sidebar hides while the right panel or a side chat takes
   its place, and comes back when that column closes or the window grows. The sidebar button or `Ctrl+B` shows it again,
   and it then stays until the column closes. While the sidebar is hidden, its button has a dot when a thread out of view waits for an
-  answer, or became unread or failed after the sidebar went away; the tooltip gives the count. "대화로 돌아가기" of a changes panel that
+  answer, or became unread or failed after the sidebar went away; the tooltip gives the count and the key that goes to the next one (`Cmd/Ctrl+Y`). "대화로 돌아가기" of a changes panel that
   covers the conversation has the same dot for that conversation (`desktop/src/renderer/sidebar/HiddenListMark.tsx`). The right panel leaves 440 px for the conversation first, or half of the
   body in a smaller window. In such a window the changes panel covers the conversation; "나란히 보기" puts it beside, "넓게 보기"
   covers again, and the panel opens next time as the person chose last. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
@@ -2190,7 +2190,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   report; pin and snooze do not change the count. Only the focused native window shows a grouped
   toast for new demands. `Cmd/Ctrl+Y` goes to the next demand in the fleet order: it visits the threads
   of every repository, then opens fleet when a demand without a thread is left (an issue decision, a task,
-  a pull request, or a goal). It skips snoozed items and does not report "no demand" before every repository
+  a pull request, or a goal), and then visits the unread threads, the newest first. It skips snoozed items and does not report "no demand" before every repository
   answered. Home and the sidebar status groups read the same items
   (`desktop/src/main/windowState.ts`, `desktop/src/main/contextMenuItems.ts`,
   `desktop/src/renderer/session/navHistory.ts`, `desktop/src/renderer/conversation/find.ts`,

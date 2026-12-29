@@ -27,7 +27,7 @@ export const sidebar = {
   "sidebar.limitsUnknown": "사용 한도를 확인하지 못했습니다.",
   "sidebar.limitReset": "{reset} 초기화",
   "sidebar.showAll": "모두 보기 ({total})",
-  "sidebar.waitingCount": "확인할 스레드 {count}개",
+  "sidebar.waitingCount": "확인할 스레드 {count}개 ({key}Y 로 이동)",
   "sidebar.newThreadHere": "이 폴더에서 새 스레드",
   "sidebar.oldProjectHint": "30일 넘게 쓰지 않은 프로젝트입니다",
   "sidebar.oldProjectsHide": "오래된 프로젝트 접기",
