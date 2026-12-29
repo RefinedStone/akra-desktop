@@ -24,7 +24,7 @@ use super::review_poller::{
 use crate::application::port::outbound::github_pr_validation_port::{
     GithubExpectedCheckStatus, GithubPrMergeState, GithubPrValidationError,
     GithubPrValidationObservationRequest, GithubPrValidationPort, GithubPrValidationSnapshot,
-    GithubValidationProviderMetadata, GithubValidationRunStatus,
+    GithubValidationCheckRun, GithubValidationProviderMetadata, GithubValidationRunStatus,
 };
 use crate::application::port::outbound::github_pull_request_port::{
     GithubChangedFile, GithubMergeMethod, GithubPullRequest, GithubPullRequestListing,
@@ -109,7 +109,7 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
     fn read(&self, target: &GithubPullRequestTarget) -> Reading<GithubPullRequestObservation> {
         let before = self.pull(target)?;
         let changed_files = self.changed_files(target, before.changed_files);
-        let required_checks = self.required_checks(target, &before);
+        let mut required_checks = self.required_checks(target, &before);
         // 읽는 사이에 PR 이 바뀌었으면 파일과 검사가 서로 다른 head 의 것일 수 있다.
         let after = self.pull(target)?;
         if (&after.pull_request, &after.state, &after.merge_sha)
@@ -117,6 +117,15 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         {
             return Err(GithubPrValidationError::identity_failed(
                 "the GitHub pull request changed while it was read",
+            ));
+        }
+        if let Ok(required) = &required_checks
+            && !required.checks.is_empty()
+            && after.test_merge_sha != before.test_merge_sha
+            && self.evidence_sha(&target.repository, &after).as_ref() != Ok(&required.sha)
+        {
+            required_checks = Err(GithubPrValidationError::retryable(
+                "the GitHub test merge commit changed while it was read",
             ));
         }
         Ok(GithubPullRequestObservation {
@@ -179,6 +188,11 @@ impl GithubPullRequestAdapter {
                 "GitHub returned a different pull request",
             ));
         }
+        let test_merge_sha = detail
+            .merge_commit_sha
+            .clone()
+            .filter(|_| detail.state == "open")
+            .map(GithubCommitSha::new);
         let (state, merge_sha) = normalize_merge_state(&PullRequestResponse {
             state: detail.state,
             merged: detail.merged,
@@ -191,6 +205,7 @@ impl GithubPullRequestAdapter {
             pull_request: detail.row.into_pull_request(&target.repository)?,
             state,
             merge_sha,
+            test_merge_sha,
             mergeable_state: detail.mergeable_state,
             changed_files: detail.changed_files,
         })
@@ -253,20 +268,30 @@ impl GithubPullRequestAdapter {
         target: &GithubPullRequestTarget,
         pull: &Pull,
     ) -> Reading<GithubRequiredChecks> {
-        let head_sha = &pull.pull_request.head_sha;
-        let sha = pull.merge_sha.as_ref().unwrap_or(head_sha).clone();
         let required =
             self.required_contexts(&target.repository, &pull.pull_request.base_branch)?;
         if required.is_empty() {
+            let sha = pull.merge_sha.as_ref();
             return Ok(GithubRequiredChecks {
-                sha,
+                sha: sha.unwrap_or(&pull.pull_request.head_sha).clone(),
                 checks: Vec::new(),
             });
         }
-        let snapshot = self.validation_snapshot(
-            GithubPrValidationObservationRequest::new(target.clone(), head_sha.clone(), None)
-                .with_evidence_sha(Some(sha.clone())),
+        let sha = self.evidence_sha(&target.repository, pull)?;
+        let mut snapshot = self.validation_snapshot(
+            GithubPrValidationObservationRequest::new(
+                target.clone(),
+                pull.pull_request.head_sha.clone(),
+                None,
+            )
+            .with_evidence_sha(Some(sha.clone())),
         )?;
+        // 다듬은 이름은 다른 검사의 이름과 같아질 수 있다. 원래 이름이 그대로인 검사만 견준다.
+        let mut runs = std::mem::take(&mut snapshot.check_runs);
+        runs.retain(|run| {
+            run.name_is_exact && counts_for_pull_request(&snapshot, run) != Some(false)
+        });
+        snapshot.check_runs = runs;
         let statuses = self.commit_statuses(&target.repository, &sha)?;
         let checks = required
             .iter()
@@ -275,11 +300,38 @@ impl GithubPullRequestAdapter {
                 status: required_check_status(
                     context,
                     &snapshot,
-                    statuses.get(&context.context).copied(),
+                    statuses.get(&context.context.to_lowercase()).copied(),
                 ),
             })
             .collect();
         Ok(GithubRequiredChecks { sha, checks })
+    }
+
+    /// 필수 검사를 볼 커밋이다. 시험 merge commit 에 결과가 있으면 GitHub 은 head 가 아니라 그것을 본다.
+    fn evidence_sha(&self, repository: &str, pull: &Pull) -> Reading<GithubCommitSha> {
+        if let Some(merge_sha) = &pull.merge_sha {
+            return Ok(merge_sha.clone());
+        }
+        let head_sha = pull.pull_request.head_sha.clone();
+        let Some(test_merge_sha) = &pull.test_merge_sha else {
+            return Ok(head_sha);
+        };
+        ensure_commit_sha(test_merge_sha.as_str(), "test merge")?;
+        let base = format!(
+            "/repos/{repository}/commits/{}/check-runs",
+            test_merge_sha.as_str()
+        );
+        let runs: CheckRunCount = self.get(&paged_path(&base, 1))?;
+        if runs.total_count == 0 && self.commit_statuses(repository, test_merge_sha)?.is_empty() {
+            return Ok(head_sha);
+        }
+        // GitHub 이 다시 합쳐 보는 중이면 이 커밋은 예전 것일 수 있다.
+        if pull.mergeable_state == "unknown" {
+            return Err(GithubPrValidationError::retryable(
+                "GitHub has not decided if the pull request can merge",
+            ));
+        }
+        Ok(test_merge_sha.clone())
     }
 
     /// 필수 검사는 ruleset 과 예전 브랜치 보호의 두 곳에 있다. 둘 다 읽는다.
@@ -365,7 +417,8 @@ impl GithubPullRequestAdapter {
                     "failure" | "error" => GithubRequiredCheckStatus::Failed,
                     _ => GithubRequiredCheckStatus::Unknown,
                 };
-                statuses.insert(row.context, status);
+                // commit status 의 이름은 대소문자를 구분하지 않는다.
+                statuses.insert(row.context.to_lowercase(), status);
             }
         }
         Err(GithubPrValidationError::integrity_failed(
@@ -378,6 +431,8 @@ struct Pull {
     pull_request: GithubPullRequest,
     state: GithubPrMergeState,
     merge_sha: Option<GithubCommitSha>,
+    /// 열린 PR 을 대상 브랜치에 합쳐 본 커밋이다. GitHub 이 만든다.
+    test_merge_sha: Option<GithubCommitSha>,
     mergeable_state: String,
     changed_files: usize,
 }
@@ -445,6 +500,28 @@ fn confirmed_merge_sha(body: &str) -> Option<GithubCommitSha> {
         .then(|| GithubCommitSha::new(response.sha))
 }
 
+/// GitHub Actions 의 job 은 이 사건으로 시작한 workflow 의 것만 필수 검사로 센다. 손으로 돌린
+/// `workflow_dispatch` 의 성공은 세지 않는다. 어느 앱이나 사건인지 모르면 `None` 이다.
+fn counts_for_pull_request(
+    snapshot: &GithubPrValidationSnapshot,
+    run: &GithubValidationCheckRun,
+) -> Option<bool> {
+    if run.app_slug.as_deref()? != "github-actions" {
+        return Some(true);
+    }
+    let workflow = snapshot.diagnostic_workflow_for_check(run)?;
+    Some(matches!(
+        workflow.event.as_deref()?,
+        "push"
+            | "pull_request"
+            | "pull_request_review"
+            | "pull_request_target"
+            | "deployment"
+            | "deployment_status"
+            | "merge_group"
+    ))
+}
+
 /// check run 과 commit status 의 이름이 같으면 GitHub 은 둘 다 통과해야 받는다.
 fn required_check_status(
     required: &RequiredContext,
@@ -455,17 +532,18 @@ fn required_check_status(
     if sanitized_provider_text(&required.context, 160) != required.context {
         return GithubRequiredCheckStatus::Unknown;
     }
-    let app_slugs = snapshot
-        .check_runs
-        .iter()
-        .filter(|run| {
-            run.name == required.context
-                && required
-                    .app_id
-                    .is_none_or(|id| run.app_id == Some(id as u64))
-        })
-        .map(|run| run.app_slug.clone())
-        .collect::<BTreeSet<_>>();
+    let mut app_slugs = BTreeSet::new();
+    for run in snapshot.check_runs.iter().filter(|run| {
+        run.name == required.context
+            && required
+                .app_id
+                .is_none_or(|id| run.app_id == Some(id as u64))
+    }) {
+        if counts_for_pull_request(snapshot, run).is_none() {
+            return GithubRequiredCheckStatus::Unknown;
+        }
+        app_slugs.insert(run.app_slug.clone());
+    }
     let mut results = Vec::new();
     if !app_slugs.is_empty() {
         let contexts = app_slugs
@@ -634,6 +712,11 @@ impl RequiredContext {
             ..self
         }
     }
+}
+
+#[derive(Deserialize)]
+struct CheckRunCount {
+    total_count: usize,
 }
 
 #[derive(Deserialize)]

@@ -70,7 +70,8 @@ pub struct GithubChangedFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubRequiredChecks {
-    /// 검사 결과가 붙은 커밋이다. 합치기 전에는 head, 합친 뒤에는 merge commit 이다.
+    /// 검사 결과가 붙은 커밋이다. 합친 뒤에는 merge commit 이다. 합치기 전에는 head 이고, GitHub 의 시험 merge
+    /// commit 에 결과가 있으면 그 커밋이다. PR 의 head 는 `GithubPullRequest::head_sha` 이다.
     pub sha: GithubCommitSha,
     /// 비어 있으면 저장소가 대상 브랜치에 필수 검사를 두지 않았다.
     pub checks: Vec<GithubRequiredCheck>,

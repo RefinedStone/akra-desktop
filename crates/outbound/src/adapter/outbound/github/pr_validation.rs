@@ -358,6 +358,8 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
             }
             for row in response.check_runs {
                 ensure_run_sha(&row.head_sha, &evidence_sha)?;
+                let name = sanitized_provider_text(&row.name, 160);
+                let name_is_exact = name == row.name;
                 let app_id = row.app.as_ref().and_then(|app| app.id);
                 let app_slug = row
                     .app
@@ -369,11 +371,11 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
                 check_runs.push(
                     GithubValidationCheckRun::new(
                         row.id.opaque("check-run"),
-                        sanitized_provider_text(&row.name, 160),
+                        name,
                         GithubCommitSha::new(row.head_sha),
                         normalize_run_status(&row.status, row.conclusion.as_deref()),
                     )
-                    .with_app_id(app_id)
+                    .with_provider_identity(app_id, name_is_exact)
                     .with_attempt_metadata(
                         app_slug,
                         check_suite_id,
@@ -427,6 +429,7 @@ impl GithubPrValidationPort for GithubPrValidationAdapter {
                         GithubCommitSha::new(row.head_sha),
                         normalize_run_status(&row.status, row.conclusion.as_deref()),
                     )
+                    .with_event(row.event)
                     .with_attempt_metadata(row.run_attempt, created_at, updated_at)
                     .with_attempt_correlation(check_suite_id, run_started_at),
                 );
@@ -1345,6 +1348,7 @@ struct WorkflowRunResponse {
     head_sha: String,
     status: String,
     conclusion: Option<String>,
+    event: Option<String>,
     check_suite_id: Option<ProviderId>,
     #[serde(default = "default_run_attempt")]
     run_attempt: u64,
