@@ -55,6 +55,12 @@ describe("design tokens", () => {
     expect(raw).toEqual([]);
   });
 
+  it("draws an endless animation ten times a second, and none for a person who asked for less motion", () => {
+    const smooth = files.filter((path) => path.endsWith(".css")).flatMap((path) => [...read(path).matchAll(/animation:[^;]*\binfinite\b[^;]*;/g)].filter(([rule]) => !rule.includes("steps(")).map(([rule]) => `${path}: ${rule}`));
+    expect(smooth).toEqual([]);
+    expect(read("design/app.css")).toMatch(/prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation-iteration-count: 1 !important;/);
+  });
+
   it("draws the Hangul in code with a named font", () => {
     // 한글 글꼴을 적지 않은 고정폭 글꼴은 Windows 에서 굴림체가 된다.
     const stacks = files.flatMap((path) => [...read(path).matchAll(/[^;\n]*\bmonospace\b/g)].map(([rule]) => `${path}: ${rule.trim()}`));

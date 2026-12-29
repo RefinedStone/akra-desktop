@@ -1264,7 +1264,7 @@
 
 .dot-status-working .dot-status-mark {
   background: var(--accent);
-  animation: dot-pulse 1.2s ease-in-out infinite;
+  animation: dot-pulse 1.2s steps(6) infinite;
 }
 
 /* 좁은 창에서 긴 코드나 표가 대화 전체를 가로로 밀지 않게 한다. 넘치는 것은 그 블록 안에서만 가로로 움직인다. */
@@ -1366,7 +1366,7 @@
   height: 6px;
   border-radius: 50%;
   background: var(--text-3);
-  animation: dot-bounce 1.2s ease-in-out infinite;
+  animation: dot-bounce 1.2s steps(4) infinite;
 }
 
 .dot-typing-marks i:nth-child(2) {
