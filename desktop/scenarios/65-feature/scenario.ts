@@ -6,6 +6,7 @@ import { WORKSPACE } from "../65-context/core";
 import { answerDots, ROOM } from "./core";
 import { STAGES, type StageName } from "./sheet";
 import { LiveSheet } from "./variants/C";
+import { EngineSettings } from "./variants/C.settings";
 
 const TEXT: Record<StageName, readonly string[]> = {
   start: [],
@@ -20,6 +21,7 @@ const TEXT: Record<StageName, readonly string[]> = {
   column: ["권하는 곳", "바비큐"],
   bug: ["왜 그랬나", "세 분께 84,000원을 돌려드릴까요?"],
   quick: ["11월 3일입니다."],
+  engines: ["Akra 가 일을 맡기는 곳", "준비 중"],
 };
 
 /** 기존 dot 방을 열 수 있도록 원격 호스트 하나와 dot 하나가 있다. */
@@ -35,5 +37,5 @@ export const scenario: Scenario = {
   stages: [{ name: "start", expect: { testIds: ["feature-input"] } }, ...STAGES.slice(1).map((name) => ({ name, expect: { testIds: ["feature-input"] } }))],
   answer,
   bridge: { "dots.getEnabled": true, "dots.isSendAllowed": false },
-  variants: [{ id: "C", label: "C · 일마다 다른 한 장", slots: { main: LiveSheet }, stages: Object.fromEntries(STAGES.map((name): [string, { steps: []; expect: StageExpect }] => [name, { steps: [], expect: { testIds: name === "start" || name === "quick" ? ["feature-talk"] : ["feature-talk", "feature-sheet"], text: [...TEXT[name]] } }])) }],
+  variants: [{ id: "C", label: "C · 일마다 다른 한 장", slots: { main: LiveSheet, settings: EngineSettings }, stages: Object.fromEntries(STAGES.map((name): [string, { steps: { click: string }[]; expect: StageExpect }] => [name, { steps: name === "engines" ? [{ click: "settings-open" }, { click: "settings-nav-chat" }] : [], expect: { testIds: name === "engines" ? ["engine-dot", "engine-codex", "engine-claude", "engine-tunnel"] : name === "start" || name === "quick" ? ["feature-talk"] : ["feature-talk", "feature-sheet"], text: [...TEXT[name]] } }])) }],
 };
