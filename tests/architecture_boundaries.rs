@@ -393,32 +393,79 @@ fn application_layer_has_no_concrete_adapter_dependencies() {
 
 #[test]
 fn application_services_have_no_direct_infrastructure_io() {
+    // Cargo makes the domain/port dependencies available, but std IO is available in every crate.
+    // Keep the source guard for method calls and macro tokens; semantic paths also see grouped imports
+    // such as `use std::{fs as disk}`. Neither check substitutes for the other (#4379).
     assert_no_forbidden_references(BoundaryRule {
         name: "application services must express filesystem, process, environment, and Git effects through outbound ports",
         root: "crates/services/src/application/service",
         fix: "add or use an outbound port under crates/ports/src/application/port/outbound for the effect and implement it in crates/outbound/src/adapter/outbound",
-        forbidden_patterns: &[
-            "crate::git_execution_guard",
-            "crate::git_subprocess",
-            "crate::private_fs",
-            "crate::process_liveness",
-            "crate::subprocess",
-            "crate::trusted_executable",
-            "std::fs",
-            "std::process",
-            "std::env",
-            "Command::new",
-            "File::",
-            "OpenOptions",
-            ".exists()",
-            ".try_exists()",
-            ".canonicalize()",
-            ".metadata()",
-            ".symlink_metadata()",
-            ".is_file()",
-            ".is_dir()",
-        ],
+        forbidden_patterns: SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS,
     });
+    assert_no_semantic_references_in_paths(
+        "application services must use outbound ports, including through aliased infrastructure paths",
+        &["crates/services/src/application/service"],
+        SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS,
+        &[],
+    );
+}
+
+const SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS: &[&str] = &[
+    "crate::git_execution_guard",
+    "crate::git_subprocess",
+    "crate::private_fs",
+    "crate::process_liveness",
+    "crate::subprocess",
+    "crate::trusted_executable",
+    "std::fs",
+    "std::process",
+    "std::env",
+    "Command::new",
+    "File::",
+    "OpenOptions",
+    ".exists()",
+    ".try_exists()",
+    ".canonicalize()",
+    ".metadata()",
+    ".symlink_metadata()",
+    ".is_file()",
+    ".is_dir()",
+];
+
+#[test]
+fn service_io_guard_distinguishes_aliases_from_safe_and_test_only_paths() {
+    let violations = |source: &str| {
+        rust_semantic_references(source)
+            .paths
+            .into_iter()
+            .filter(|path| {
+                semantic_path_is_forbidden(path, SERVICE_INFRASTRUCTURE_FORBIDDEN_PATTERNS, &[])
+            })
+            .collect::<Vec<_>>()
+    };
+    for forbidden in [
+        r#"fn read() { let _ = std::fs::read_to_string("fixture"); }"#,
+        r#"use std::{fs as disk}; fn read() { let _ = disk::read("fixture"); }"#,
+        r#"use std::{self as platform}; fn read() { let _ = platform::fs::read("fixture"); }"#,
+        r#"use std::{process::Command as Child}; fn run() { Child::new("fixture"); }"#,
+        r#"use std::{env as environment}; fn read() { let _ = environment::var("fixture"); }"#,
+        "use crate::{subprocess as child};",
+    ] {
+        assert!(!violations(forbidden).is_empty(), "IO escaped: {forbidden}");
+    }
+    for allowed in [
+        "use crate::application::port::outbound::goal_port::GoalStorePort;",
+        "use std::{io, time::Duration, path::PathBuf};",
+        "use std as platform; type Span = platform::time::Duration;",
+        "#[cfg(test)] mod tests { use std::{fs as disk}; }",
+        r#"// use std::fs;
+        fn describe() { let _ = "std::fs::read"; }"#,
+    ] {
+        assert!(
+            violations(allowed).is_empty(),
+            "safe path rejected: {allowed}"
+        );
+    }
 }
 
 #[test]
