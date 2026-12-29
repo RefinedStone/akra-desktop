@@ -48,6 +48,10 @@ pub struct RequiredChecks {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplicableCiCommit {
     Head,
+    /// C2/C4 must read this exact commit and verify its actual parents against the current
+    /// base and PR head. These fields are observed parents, not copies of the expected refs.
+    /// Missing/ambiguous parent data, lookup failure, or a changed current base yields Unknown.
+    /// The A2 port's head/check SHA alone does not prove this relationship.
     TestMerge {
         sha: String,
         head_sha: String,
@@ -74,6 +78,10 @@ pub enum SensitiveChange {
 
 /// Assessment of the complete changed-file set, including old paths of renames.
 /// C2/C4 must map failed/incomplete reads and unclassified changes to Unknown, not Ordinary.
+/// Ordinary requires all diff pages, both rename paths, and content needed for classification.
+/// A harmless filename is not evidence: e.g. package.json can change dependency install scripts.
+/// Before wiring, integration fixtures must cover incomplete pagination, a sensitive rename
+/// source, unreadable content, and install-script content changes. None may become Ordinary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeRisk {
     Ordinary,
