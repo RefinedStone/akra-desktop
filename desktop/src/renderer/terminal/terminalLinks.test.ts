@@ -23,6 +23,9 @@ describe("a web address in the terminal", () => {
     expect(texts(1, "http://localhost:3000에서 엽니다, https://b.dev/c!")).toEqual(["http://localhost:3000", "https://b.dev/c"]);
     expect(texts(1, "(https://en.dev/wiki/Function_(mathematics)), [http://[::1]:80/a]")).toEqual(["https://en.dev/wiki/Function_(mathematics)", "http://[::1]:80/a"]);
     expect(texts(1, "http://[::1] https://a.dev/b(. https://... http://[")).toEqual(["http://[::1]", "https://a.dev/b"]);
+    expect(texts(1, "https://en.dev/O'Reilly, 'https://a.dev/x','b' fetch('https://b.dev').then **http://c.dev:80**")).toEqual(["https://en.dev/O'Reilly", "https://a.dev/x", "https://b.dev", "http://c.dev:80"]);
+    // RFC 3986 이 주소에 허락하는 글자는 모두 남는다.
+    expect(texts(1, "https://a.dev/-._~:/?#[]@!$&'()*+,;=%20z")).toEqual(["https://a.dev/-._~:/?#[]@!$&'()*+,;=%20z"]);
     expect(texts(1, "file:///etc/passwd javascript:alert(1) https://")).toEqual([]);
   });
 
