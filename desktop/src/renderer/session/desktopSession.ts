@@ -1,4 +1,4 @@
-import { connectAkra } from "../akra/gatewaySource";
+import { connectAkra, type AkraSessionDraft } from "../akra/gatewaySource";
 import { EngineSettingsController } from "../views/engineSettings";
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
@@ -317,6 +317,8 @@ export class DesktopSession {
   readonly engineSettings: EngineSettingsController;
   /** Installed only by the main local window after initialization. */
   onAkraRoom?: (dotId: string, roomId: string) => void;
+  activeAkraRoom?: () => { dotId: string; roomId: string } | null;
+  private readonly akraDraft: AkraSessionDraft = { text: "", revision: 0 };
   private stopAkra?: () => void;
   readonly nextTurnSettings: NextTurnSettingsController;
   readonly nextTurnQueue: NextTurnQueue;
@@ -510,6 +512,7 @@ export class DesktopSession {
     this.unsubscribers.push(
       this.bridge.onConnectionState((state) => {
         this.providerVersionScope = "";
+        this.watchedDotRooms = new Set();
         this.stopAkra?.();
         this.stopAkra = undefined;
         this.store.setConnection(state);
@@ -1700,14 +1703,25 @@ export class DesktopSession {
       this.engineSettings.connectionChanged(!this.readOnly, enginesEpoch);
       if (!this.readOnly && this.onAkraRoom && this.connected) {
         const epoch = this.forkConnectionEpoch;
-        this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
+        const verify = async (dotId: string, roomId: string) => {
           const { dots } = await this.client.requestBounded<{ dots: DotSummary[] }>(DOTS_LIST_METHOD, {}, 25_000);
           if (!this.connected || this.forkConnectionEpoch !== epoch || !dots.some(dot => dot.id === dotId && dot.messagingRoomId === roomId)) {
             throw new Error("Unknown Akra room");
           }
           this.store.setDots(dots);
+        };
+        this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
+          await verify(dotId, roomId);
           this.onAkraRoom?.(dotId, roomId);
-        });
+        }, localStorage, this.akraDraft);
+        const active = this.activeAkraRoom?.();
+        if (active) {
+          void verify(active.dotId, active.roomId).then(() => {
+            if (this.activeAkraRoom?.()?.roomId === active.roomId) return this.watchOpenedDotRoom(active.roomId);
+          }).catch(() => {
+            if (this.forkConnectionEpoch === epoch && this.activeAkraRoom?.()?.roomId === active.roomId) this.store.setDots([]);
+          });
+        }
       }
       const gateway = await this.client.request<GatewayInfo>("akra/gateway/info");
       this.auxiliaryCapabilities = this.readOnly ? undefined : gateway.conversationAuxiliary;
@@ -2574,8 +2588,8 @@ export class DesktopSession {
       return;
     }
     if (method === DOTS_LIVE_NOTIFICATION) {
-      if (!this.bridge.dotCatalog) return;
       const state = params as Partial<DotLiveState> | null;
+      if (!this.bridge.dotCatalog && this.activeAkraRoom?.()?.roomId !== state?.roomId) return;
       if (typeof state?.roomId === "string") {
         this.store.applyDotLive({ roomId: state.roomId, connected: state.connected === true, working: state.working === true, activityLabel: state.activityLabel ?? null, usingComputer: state.usingComputer === true });
       }

@@ -732,6 +732,10 @@ export function App() {
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);
+    created.activeAkraRoom = () => {
+      const dock = useUiStore.getState().dotDock;
+      return dock?.workRoom ? { dotId: dock.dotId, roomId: dock.workRoom } : null;
+    };
     created.onAkraRoom = (dotId, roomId) => showDot("local", dotId, roomId);
     created.agentUi = { enabled: () => useSettings.getState().agentUi };
     created.history = () => experimentalConnection(window.akra.remote, CLIENT_VERSION);

@@ -12,11 +12,13 @@ const root = resolve(import.meta.dirname, "../..");
 const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fixtures/akra_work_contract_v1.json"), "utf8")).methods.read.results;
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
 let state = { works: [], said: [] };
-const reads = [], writes = [], rooms = [];
+const reads = [], writes = [], rooms = [], watches = [];
+const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
   dots: [{ id: "dot-1", displayName: "Fixture", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }],
-  dotMessages: [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }],
+  dotMessages: messages,
   onRequest(method, params) {
+    if (method === "akra/dots/watch") watches.push(params.roomId);
     if (method === "akra/dots/messages") rooms.push(params.roomId);
     if (["akra/dots/send", "akra/dots/throw", "turn/start", "turn/steer"].includes(method)) throw new Error(method);
   },
@@ -67,12 +69,21 @@ try {
   gateway.sendAppServerNotification("akra/work/changed", {});
   await page.getByTestId("akra-talk").getByText("알림 뒤에 보이는 말").waitFor();
   assert.ok(reads.includes(3));
+  await page.getByTestId("akra-input").fill("아직 보내지 않은 초안");
   const initialReads = reads.filter(n => n === 0).length;
   gateway.disconnectClients();
   await page.getByTestId("akra-open").waitFor({ state: "hidden" });
   await page.getByTestId("akra-open").click();
   await page.getByTestId("akra-talk").getByText("알림 뒤에 보이는 말").waitFor();
   assert.equal(await page.getByTestId("akra-talk").locator("p").count(), 4);
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "아직 보내지 않은 초안");
+  await page.getByTestId("dot-message").first().waitFor();
+  for (let i = 0; watches.length < 2 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.deepEqual(watches, ["room-1", "room-1"]);
+  gateway.setDotLiveState(true, true);
+  messages.push({ ...messages[0], id: "two", text: "다시 붙은 방의 답" });
+  gateway.setDotLiveState(true, false);
+  await page.getByTestId("dot-message").filter({ hasText: "다시 붙은 방의 답" }).waitFor();
   assert.equal(writes.length, 2);
   assert.equal(reads.filter(n => n === 0).length, initialReads + 1);
 } finally {

@@ -5,6 +5,11 @@ import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceS
 type Room = NonNullable<WorkView["dotRoom"]>;
 type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
 type Journal = Pick<Storage, "getItem" | "setItem">;
+export interface AkraSessionDraft {
+  text: string;
+  revision: number;
+  submitted?: { id: string; revision: number };
+}
 type Pending = { key: string; after: number; fingerprint: string; id: string };
 class UnconfirmedWrite extends Error {}
 const storageKey = "akra.work.outstanding.v1";
@@ -52,13 +57,14 @@ async function observed(row: Pending, snapshot: ReadResult): Promise<boolean> {
 
 /** One local, initialized Gateway connection. Subscribe before the first
  * read, serialize reads, and coalesce notifications received in flight. */
-export function connectAkra(client: Client, open: (room: Room) => Promise<void>, storage: Journal = localStorage): () => void {
+export function connectAkra(client: Client, open: (room: Room) => Promise<void>, storage: Journal = localStorage,
+  draft: AkraSessionDraft = { text: "", revision: 0 }): () => void {
   let snapshot: ReadResult = { said: [], works: [] };
   let disposed = false, reading = false, dirty = false;
   let uninstall: (() => void) | undefined;
   const listeners = new Set<() => void>();
   const sending = new Set<string>();
-  const drafts = new Map<string, number>();
+
   const after = () => snapshot.said.at(-1)?.number ?? 0;
   const isCurrent = () => !disposed && useAkraSurface.getState().source === source;
 
@@ -66,12 +72,13 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     for (const row of pending(storage)) {
       if (sending.has(row.id) || !await observed(row, next) || disposed) continue;
       remove(storage, row.id);
+      if (row.key === "say" && draft.submitted?.id === row.id && draft.submitted.revision === draft.revision) draft.text = "";
       if (!isCurrent()) continue;
       if (row.key === "say") {
         useAkraSurface.setState(state => ({
-          sendFailed: null, draft: drafts.get(row.id) === state.draftRevision ? "" : state.draft,
+          sendFailed: null, draft: draft.submitted?.id === row.id && draft.submitted.revision === state.draftRevision ? "" : state.draft,
         }));
-        drafts.delete(row.id);
+        if (draft.submitted?.id === row.id) delete draft.submitted;
       } else {
         useAkraSurface.setState(state => ({ answers: { ...state.answers, [row.key]: "sent" } }));
       }
@@ -94,6 +101,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         if (!uninstall) {
           const locks = pending(storage);
           uninstall = installAkraSurface(source, {
+            draft: draft.text, draftRevision: draft.revision,
             sendFailed: locks.some(row => row.key === "say") ? "unknown" : null,
             answers: Object.fromEntries(locks.filter(row => row.key !== "say").map(row => [row.key, "unknown" as const])),
           });
@@ -124,16 +132,16 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       throw new AkraWriteNotSent();
     }
     sending.add(row.id);
-    if (key === "say") drafts.set(row.id, revision);
+    if (key === "say") draft.submitted = { id: row.id, revision };
     try {
       const result = await client.requestBounded<SayResult>(key === "say" ? methods.say : methods.answer, params, waitMs);
       if (!Number.isSafeInteger(result?.number) || result.number <= row.after) throw new Error("Invalid Akra acknowledgement");
       remove(storage, row.id);
-      drafts.delete(row.id);
+      if (draft.submitted?.id === row.id) delete draft.submitted;
     } catch (error) {
       if (isDefiniteRejection(error)) {
         remove(storage, row.id);
-        drafts.delete(row.id);
+        if (draft.submitted?.id === row.id) delete draft.submitted;
         throw new AkraWriteNotSent();
       }
       throw error;
@@ -162,6 +170,11 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   };
   const unsubscribe = client.onNotification(method => { if (method === AKRA_WORK_CHANGED) void refresh(); });
   function dispose() {
+    if (isCurrent()) {
+      const state = useAkraSurface.getState();
+      draft.text = state.draft;
+      draft.revision = state.draftRevision;
+    }
     disposed = true;
     unsubscribe();
     uninstall?.();
