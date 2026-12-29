@@ -599,6 +599,9 @@ try {
   await hand.waitFor({ state: "detached", timeout: 10_000 });
   check("the draft goes to the input of its own terminal, and nothing sends it", (await lastTyped()) === "3 \u001b[200~first line\rsecond line\u001b[201~"
     && (await input.inputValue()) === "" && await page.getByTestId("terminal-dock").isVisible());
+  await page.keyboard.press("Control+j");
+  for (let tries = 0; tries < 100 && (await lastTyped()) !== "3 \n"; tries += 1) await page.waitForTimeout(50);
+  check("Ctrl+J in the tab of a conversation is a new line of Claude, not the key of the app", (await lastTyped()) === "3 \n" && await page.getByTestId("terminal-dock").isVisible());
   await input.press("ArrowUp");
   check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
   // 일하는 Claude 의 탭은 묻고 닫는다. 쉬는 때에는 묻지 않는다.

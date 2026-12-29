@@ -7,6 +7,7 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
+import { shellGivesUp } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import { copyText } from "../conversation/copyText";
 import { useSettings } from "../session/settingsStore";
@@ -76,6 +77,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     terminal.open(container);
     container.akraTerminal = terminal;
     terminal.attachCustomKeyEventHandler((event) => {
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
       const key = clipboardKey(event, terminal.hasSelection());
       if (key === "copy") {
         event.preventDefault();
@@ -153,6 +155,8 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       callbacks.current.onExited(exitCode);
     });
     let used = false;
+    /** 셸이 시작되기 전에 친 글이다. 시작하면 보낸다. 시작했거나 못 했으면 null 이다. */
+    let early: string | null = "";
     const input = terminal.onData((data) => {
       // ESC 로 시작하는 것은 xterm 이 셸에 스스로 하는 대답이거나, Enter 없이는 실행되지 않는 키이다.
       if (!used && !data.startsWith("\x1b")) {
@@ -161,6 +165,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       }
       commands.input(data);
       if (idRef.current !== null) bridge.write(idRef.current, data);
+      else if (early !== null) early += data;
     });
     const resize = terminal.onResize(({ cols, rows }) => {
       if (idRef.current !== null) bridge.resize(idRef.current, cols, rows);
@@ -171,6 +176,8 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
         if (result.ok) bridge.close(result.id);
         return;
       }
+      const typed = early;
+      early = null;
       if (!result.ok) {
         terminal.write(`${t("terminal.shellFailed", { reason: result.message })}\r\n`);
         return;
@@ -178,8 +185,10 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       idRef.current = result.id;
       callbacks.current.onOpened({ cwd: result.cwd, shell: result.shell });
       // 폴더가 없으면 셸은 홈 폴더에서 열린다. 거기서는 실행하지 않는다.
-      if (command && (cwd === null || result.cwd === cwd)) terminal.input(`${command}\r`);
-      else if (command) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
+      const there = cwd === null || result.cwd === cwd;
+      if (command && there) terminal.input(`${command}\r`);
+      if (typed && there) bridge.write(result.id, typed);
+      if (command && !there) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).

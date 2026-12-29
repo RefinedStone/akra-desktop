@@ -116,6 +116,13 @@ export function command(id: CommandId): CommandSpec {
   return found;
 }
 
+/**
+ * 터미널에 포커스가 있어도 앱이 받는 Ctrl 조합이다. 다른 조합은 셸의 것이다. Ctrl+J 는 셸에서 Enter 와 같다. 터미널을 연 글쇠로
+ * 닫으려다 쓰던 명령을 실행하지 않게 한다. 터미널을 여닫는 글쇠가 ⌘J 인 macOS 와, Ctrl+J 로 줄을 바꾸는 Claude Code 의 탭은
+ * Ctrl+J 를 그대로 쓴다.
+ */
+export const shellGivesUp = (code: string, keepsCtrlJ: boolean): boolean => code === "Backquote" || (code === "KeyJ" && !keepsCtrlJ);
+
 /** `Cmd/Ctrl` + 글쇠의 명령이다. 없으면 null 이다. */
 export function commandForKey(code: string): CommandId | null {
   return COMMANDS.find((spec) => spec.keys?.includes(code))?.id ?? null;

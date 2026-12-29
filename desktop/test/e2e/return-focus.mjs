@@ -34,8 +34,11 @@ try {
   // 진짜 셸은 Windows 에서 사용자 화면에 창을 띄울 수 있다. main 의 터미널 요청을 가짜로 받는다.
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("akra:terminal-open");
-    ipcMain.handle("akra:terminal-open", () => ({ ok: true, id: 1, cwd: "fixture", shell: "fixture" }));
+    const start = new Promise((resolve) => { globalThis.startShell = resolve; });
+    ipcMain.handle("akra:terminal-open", async (_event, { cwd }) => { await start; return { ok: true, id: 1, cwd: cwd ?? "fixture", shell: "fixture" }; });
     for (const channel of ["akra:terminal-write", "akra:terminal-resize", "akra:terminal-close"]) ipcMain.removeAllListeners(channel);
+    globalThis.shellInput = "";
+    ipcMain.on("akra:terminal-write", (_event, _id, data) => { globalThis.shellInput += data; });
   });
   page.setDefaultTimeout(20_000);
   const row = (name) => page.getByTestId("thread-entry").filter({ hasText: name });
@@ -215,6 +218,18 @@ try {
   await page.getByTestId("right-panel").getByRole("button", { name: /닫기/ }).first().click();
   await focused(review, "closing the panel");
   await composer.focus();
+  // 셸이 시작되기 전에 친 글도 셸로 간다.
+  await page.keyboard.press("ControlOrMeta+j");
+  await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
+  await page.keyboard.type("git st");
+  await app.evaluate(() => globalThis.startShell());
+  await page.waitForFunction(() => document.querySelector("[data-testid=terminal-view]"));
+  for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.shellInput) !== "git st"; tries += 1) await page.waitForTimeout(50);
+  // 연 글쇠로 닫는다. 셸에서 Ctrl+J 는 Enter 라서, 셸로 가면 쓰던 명령을 실행한다. 다른 Ctrl 조합은 셸의 것이다.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+j");
+  await focused(composer, "hiding the terminal with the key that opened it");
+  assert.equal(await app.evaluate(() => globalThis.shellInput), "git st\v");
   await page.keyboard.press("Control+Backquote");
   await page.waitForFunction(() => document.activeElement?.closest(".terminal-body, [data-testid=terminal-view]"));
   await page.keyboard.press("Control+Backquote");

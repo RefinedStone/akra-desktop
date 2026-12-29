@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER, PALETTE_SEARCHED } from "../../shared/commands";
+import { command, type CommandId, COMMANDS, commandForKey, commandMatches, commandText, PALETTE_ORDER, PALETTE_SEARCHED, shellGivesUp } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import type { ThreadSearchResult } from "../../shared/protocol/generated/v2/ThreadSearchResult";
 import { focusComposer } from "../conversation/addToDraft";
@@ -421,9 +421,9 @@ export function useShortcuts(onNavigate: (delta: -1 | 1) => void, onOpenThread?:
       }
       if (pressedWindowKey(event, onNavigate)) { event.preventDefault(); return; }
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
-      // 터미널 안의 Ctrl 조합은 셸의 것이다 (Ctrl+K, Ctrl+N 등). Ctrl+` 만 받는다.
+      // 터미널 안의 Ctrl 조합은 셸의 것이다 (Ctrl+K, Ctrl+N 등). 터미널을 여닫는 글쇠만 받는다.
       const inTerminal = event.target instanceof Element && event.target.closest(".terminal-body") !== null;
-      if (inTerminal && !event.metaKey && event.code !== "Backquote") return;
+      if (inTerminal && !event.metaKey && !shellGivesUp(event.code, MOD_KEY === "⌘")) return;
       // 글자가 아니라 글쇠 자리로 찾는다. 한글 입력 상태에서는 `event.key` 가 한글 자모이다.
       const id = commandForKey(event.code);
       const actions = commandHandlers(onNavigate, onOpenThread);
