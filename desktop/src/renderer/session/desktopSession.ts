@@ -318,7 +318,9 @@ export class DesktopSession {
   /** Installed only by the main local window after initialization. */
   onAkraRoom?: (dotId: string, roomId: string) => void;
   activeAkraRoom?: () => { dotId: string; roomId: string } | null;
-  private readonly akraDraft: AkraSessionDraft = { text: "", revision: 0 };
+  private akraEndpoint = "";
+  private akraHome = "";
+  private akraDraft: AkraSessionDraft = { text: "", revision: 0 };
   private stopAkra?: () => void;
   readonly nextTurnSettings: NextTurnSettingsController;
   readonly nextTurnQueue: NextTurnQueue;
@@ -512,6 +514,10 @@ export class DesktopSession {
     this.unsubscribers.push(
       this.bridge.onConnectionState((state) => {
         this.providerVersionScope = "";
+        if (state.phase === "connected" && state.endpoint !== this.akraEndpoint) {
+          this.akraDraft = { text: "", revision: 0 };
+          this.akraEndpoint = state.endpoint;
+        }
         this.watchedDotRooms = new Set();
         this.stopAkra?.();
         this.stopAkra = undefined;
@@ -1685,6 +1691,34 @@ export class DesktopSession {
     }
   }
 
+  private connectWork(home: string): void {
+    if (this.readOnly || !this.onAkraRoom || !this.connected) return;
+    if (home !== this.akraHome) {
+      this.akraDraft = { text: "", revision: 0 };
+      this.akraHome = home;
+    }
+    const epoch = this.forkConnectionEpoch;
+    const verify = async (dotId: string, roomId: string) => {
+      const { dots } = await this.client.requestBounded<{ dots: DotSummary[] }>(DOTS_LIST_METHOD, {}, 25_000);
+      if (!this.connected || this.forkConnectionEpoch !== epoch || !dots.some(dot => dot.id === dotId && dot.messagingRoomId === roomId)) {
+        throw new Error("Unknown Akra room");
+      }
+      this.store.setDots(dots);
+    };
+    this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
+      await verify(dotId, roomId);
+      this.onAkraRoom?.(dotId, roomId);
+    }, localStorage, this.akraDraft);
+    const active = this.activeAkraRoom?.();
+    if (active) {
+      void verify(active.dotId, active.roomId).then(() => {
+        if (this.activeAkraRoom?.()?.roomId === active.roomId) return this.watchOpenedDotRoom(active.roomId);
+      }).catch(() => {
+        if (this.forkConnectionEpoch === epoch && this.activeAkraRoom?.()?.roomId === active.roomId) this.store.setDots([]);
+      });
+    }
+  }
+
   private async initialize(): Promise<void> {
     const settingsEpoch = this.nextTurnSettings.connectionChanged(false);
     const enginesEpoch = this.engineSettings.connectionChanged(false);
@@ -1701,28 +1735,7 @@ export class DesktopSession {
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
       this.nextTurnSettings.connectionChanged(true, settingsEpoch);
       this.engineSettings.connectionChanged(!this.readOnly, enginesEpoch);
-      if (!this.readOnly && this.onAkraRoom && this.connected) {
-        const epoch = this.forkConnectionEpoch;
-        const verify = async (dotId: string, roomId: string) => {
-          const { dots } = await this.client.requestBounded<{ dots: DotSummary[] }>(DOTS_LIST_METHOD, {}, 25_000);
-          if (!this.connected || this.forkConnectionEpoch !== epoch || !dots.some(dot => dot.id === dotId && dot.messagingRoomId === roomId)) {
-            throw new Error("Unknown Akra room");
-          }
-          this.store.setDots(dots);
-        };
-        this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
-          await verify(dotId, roomId);
-          this.onAkraRoom?.(dotId, roomId);
-        }, localStorage, this.akraDraft);
-        const active = this.activeAkraRoom?.();
-        if (active) {
-          void verify(active.dotId, active.roomId).then(() => {
-            if (this.activeAkraRoom?.()?.roomId === active.roomId) return this.watchOpenedDotRoom(active.roomId);
-          }).catch(() => {
-            if (this.forkConnectionEpoch === epoch && this.activeAkraRoom?.()?.roomId === active.roomId) this.store.setDots([]);
-          });
-        }
-      }
+      this.connectWork(codexHome);
       const gateway = await this.client.request<GatewayInfo>("akra/gateway/info");
       this.auxiliaryCapabilities = this.readOnly ? undefined : gateway.conversationAuxiliary;
       // 목록을 읽는 동안 온 상태 변경은 목록의 상태보다 새롭다. 따로 모았다가 목록 결과 위에 덮는다.
@@ -2556,6 +2569,12 @@ export class DesktopSession {
       return;
     }
     if (!this.readOnly && applyLoginNotification(method, params)) {
+      if (this.onAkraRoom) {
+        this.stopAkra?.();
+        this.akraDraft = { text: "", revision: 0 };
+        this.store.setDots([]);
+        this.connectWork(this.akraHome);
+      }
       void this.readCodexLogin(true);
       return;
     }

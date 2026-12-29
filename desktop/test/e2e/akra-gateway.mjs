@@ -11,6 +11,7 @@ import { closeApp } from "./fixtures/closeApp.mjs";
 const root = resolve(import.meta.dirname, "../..");
 const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fixtures/akra_work_contract_v1.json"), "utf8")).methods.read.results;
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
+let concealAnswer = true;
 let state = { works: [], said: [] };
 const reads = [], writes = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
@@ -25,6 +26,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
   work(method, params) {
     if (method === "akra/work/read") {
       reads.push(params.after);
+      if (concealAnswer && writes.length === 2) return { result: { works: deciding.works, said: state.said.slice(0, 2).filter(item => item.number > params.after) } };
       return { result: { works: state.works, said: state.said.filter(item => item.number > params.after) } };
     }
     writes.push({ method, params });
@@ -54,7 +56,9 @@ try {
   await page.getByTestId("akra-input").fill(deciding.said[0].text);
   await page.getByTestId("akra-send").click();
   await page.getByTestId("akra-pick-below").click();
-  await page.getByTestId("akra-open-room").waitFor();
+  await page.getByTestId("akra-choice").getByRole("alert").waitFor();
+  const pendingCount = () => page.evaluate(() => JSON.parse(localStorage.getItem("akra.work.outstanding.v1")).rows.length);
+  assert.equal(await pendingCount(), 1);
   assert.equal(writes.length, 2);
   assert.ok(reads.includes(2));
   const talk = await page.getByTestId("akra-talk").innerText();
@@ -62,6 +66,12 @@ try {
   app = undefined;
   page = await open();
   assert.equal(await page.getByTestId("akra-talk").innerText(), talk);
+  assert.equal(await pendingCount(), 1);
+  assert.ok(await page.getByTestId("akra-pick-below").isDisabled());
+  concealAnswer = false;
+  gateway.sendAppServerNotification("akra/work/changed", {});
+  await page.getByTestId("akra-open-room").waitFor();
+  assert.equal(await pendingCount(), 0);
   await page.getByTestId("akra-open-room").click();
   await page.getByTestId("dot-message").filter({ hasText: "방에서만 읽는 말" }).waitFor();
   assert.deepEqual([...new Set(rooms)], ["room-1"]);

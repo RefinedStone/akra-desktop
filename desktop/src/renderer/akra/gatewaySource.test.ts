@@ -22,8 +22,8 @@ function setup() {
     read: async (_after: number): Promise<ReadResult> => empty,
     write: async (): Promise<unknown> => ({ number: 1 }),
   };
-  function start() {
-    const stop = connectAkra({
+  function start(connect = connectAkra) {
+    const stop = connect({
       requestBounded: async <T>(method: string, params: unknown) => {
         calls.push(method);
         if (method === methods.read) {
@@ -118,4 +118,71 @@ it("reconciles the original choice after restart and never resends on missing ac
   g.change();
   await vi.waitFor(() => expect(state().answers[key]).toBe("sent"));
   expect(g.calls.filter(m => m === methods.answer)).toHaveLength(1);
+});
+
+it("does not use the preceding identical ACK as proof when a read is late", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const source = state().source!;
+  const line = deciding.said[0]!;
+  let release!: (r: ReadResult) => void;
+  g.api.read = () => new Promise(resolve => { release = resolve; });
+  setDraft(line.text);
+  await sendDraft(source, line.workspace);
+  expect(g.reads).toEqual([0, 0]);
+  g.api.write = async () => { throw new Error("unknown"); };
+  setDraft(line.text);
+  await sendDraft(source, line.workspace);
+  g.api.read = async () => empty;
+  release({ works: [], said: [line] });
+  await vi.waitFor(() => expect(g.reads).toEqual([0, 0, 1]));
+  expect(state().sendFailed).toBe("unknown");
+  expect(state().draft).toBe(line.text);
+  g.api.read = async () => ({ works: [], said: [{ ...line, number: 2 }] });
+  g.change();
+  await vi.waitFor(() => expect(state().sendFailed).toBeNull());
+  expect(state().draft).toBe("");
+});
+
+it("a second window confirming a pending row cannot strand its owner after a lost ACK", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const line = deciding.said[0]!;
+  let reject!: (error: Error) => void;
+  g.api.write = () => new Promise((_, fail) => { reject = fail; });
+  setDraft(line.text);
+  const sent = sendDraft(state().source!, line.workspace);
+  await vi.waitFor(() => expect(g.saved()).toContain("fingerprint"));
+  // A different module instance has a distinct window store and shares only the journal.
+  vi.resetModules();
+  const peer = await import("./gatewaySource");
+  g.api.read = async () => deciding;
+  const close = g.start(peer.connectAkra);
+  await vi.waitFor(() => expect(g.saved()).not.toContain("fingerprint"));
+  close();
+  reject(new Error("lost"));
+  await sent;
+  await vi.waitFor(() => expect(state().sendFailed).toBeNull());
+  expect(state().draft).toBe("");
+  expect(g.calls.filter(m => m === methods.say)).toHaveLength(1);
+});
+
+it("bounds recovery to two extra reads and never retries the write", async () => {
+  const g = setup();
+  g.api.read = async () => {
+    if (g.reads.length < 3) throw new Error("temporary");
+    return empty;
+  };
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull(), { timeout: 2000 });
+  expect(g.reads).toEqual([0, 0, 0]);
+  g.api.write = async () => { throw new Error("unknown"); };
+  g.api.read = async () => { throw new Error("temporary"); };
+  setDraft("keep");
+  await sendDraft(state().source!, null);
+  await vi.waitFor(() => expect(g.reads).toHaveLength(6), { timeout: 2000 });
+  expect(state().sendFailed).toBe("unknown");
+  expect(g.calls.filter(m => m === methods.say)).toHaveLength(1);
 });
