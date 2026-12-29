@@ -173,7 +173,9 @@ impl Drop for Home {
     }
 }
 
-struct World {
+mod conversation;
+
+pub(crate) struct World {
     clock: Arc<AtomicI64>,
     dots: Arc<FakeDots>,
     settings: Arc<SqliteEngineSettingsStore>,
@@ -184,7 +186,7 @@ struct World {
 }
 
 impl World {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let name = format!("akra-work-host-{:032x}", rand::random::<u128>());
         let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
         // 진짜 Akra 홈처럼 이미 있고, 장부만의 폴더가 아니다.
@@ -225,7 +227,7 @@ impl World {
     }
 
     /// Gateway 가 다시 켜졌다. 장부의 파일과 방만 남는다.
-    fn restart(&mut self) {
+    pub(crate) fn restart(&mut self) {
         self.host = None;
         self.dots.on_send(OnSend::Answer);
         self.dots.room_down.store(false, Ordering::SeqCst);
@@ -255,7 +257,7 @@ impl World {
         self.host = Some(host.unwrap());
     }
 
-    fn host(&self) -> Arc<AkraWorkHost> {
+    pub(crate) fn host(&self) -> Arc<AkraWorkHost> {
         self.host.clone().unwrap()
     }
 
@@ -279,7 +281,9 @@ async fn ask<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     match host.request(method.to_owned(), params).await {
         Ok(answer) => Ok(serde_json::from_value(answer).unwrap()),
-        Err(AkraWorkRequestError::Refused(reason)) => Err(reason),
+        Err(
+            AkraWorkRequestError::Refused(reason) | AkraWorkRequestError::InvalidParams(reason),
+        ) => Err(reason),
         Err(AkraWorkRequestError::Unsupported) => Err("unsupported".into()),
     }
 }
@@ -379,7 +383,7 @@ async fn nothing_is_sent_or_written_when_a_throw_is_refused() {
     assert_eq!(soon, "dot_too_soon");
     assert_eq!(world.throws().await.len(), 1);
 
-    let other = ask::<Value>(world.host(), "akra/work/read", json!({})).await;
+    let other = ask::<Value>(world.host(), "akra/work/unknown", json!({})).await;
     assert_eq!(other.unwrap_err(), "unsupported");
 }
 

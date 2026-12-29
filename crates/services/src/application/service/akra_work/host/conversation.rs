@@ -1,0 +1,151 @@
+//! Local conversation entry points. Recording speech never calls a model,
+//! resolves a repository over the network, or grants an engine permission.
+use super::{AkraWorkHost, refused};
+use crate::application::port::inbound::akra_work_host_port::{
+    AkraWorkRequestError, AnswerRequest, DotRoom, ReadRequest, ReadResponse, SayRequest,
+    SayResponse, WorkView,
+};
+use crate::application::port::outbound::akra_work_store_port::AkraWorkStoreError;
+use crate::application::service::akra_work::listen::change_decision;
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::{Said, Speaker, WorkStage};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// Desktop cursors and acknowledgements are JavaScript safe integers.
+const MAX_CURSOR: u64 = 9_007_199_254_740_991;
+
+impl AkraWorkHost {
+    pub(super) fn say(&self, request: SayRequest) -> Result<SayResponse, AkraWorkRequestError> {
+        if request.text.trim().is_empty() {
+            return Err(invalid("akra_speech_missing"));
+        }
+        if request
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.trim().is_empty())
+        {
+            return Err(invalid("akra_workspace_missing"));
+        }
+        // Keep the exact text and scope. C7 uses both as durable evidence when
+        // a committed request loses its response; normalization breaks that.
+        let said = Said {
+            number: 0,
+            who: Speaker::Me,
+            text: request.text,
+            at: (self.now)(),
+            work_id: None,
+            workspace: request.workspace,
+            answers: Vec::new(),
+        };
+        let number = self.store.say(&said).map_err(store_error)?;
+        self.changes.send_replace(());
+        Ok(SayResponse { number })
+    }
+
+    pub(super) fn answer(
+        &self,
+        request: AnswerRequest,
+    ) -> Result<SayResponse, AkraWorkRequestError> {
+        let mut work = self
+            .store
+            .work(&request.work_id)
+            .map_err(store_error)?
+            .ok_or_else(|| invalid("akra_work_missing"))?;
+        if matches!(work.stage, WorkStage::Done | WorkStage::Stopped) {
+            return Err(invalid("akra_work_closed"));
+        }
+        let question = work
+            .questions
+            .iter()
+            .find(|question| question.id == request.question_id)
+            .cloned()
+            .ok_or_else(|| invalid("akra_question_missing"))?;
+        let option = question
+            .options
+            .iter()
+            .find(|option| option.id == request.option_id)
+            .ok_or_else(|| invalid("akra_option_missing"))?;
+        if option.label.trim().is_empty() {
+            return Err(invalid("akra_option_missing"));
+        }
+        let said = Said {
+            number: 0,
+            who: Speaker::Me,
+            text: option.label.clone(),
+            at: (self.now)(),
+            work_id: Some(work.id.clone()),
+            workspace: work
+                .repository
+                .as_ref()
+                .map(|repository| repository.workspace.clone()),
+            answers: Vec::new(),
+        };
+        let attempts = match question.decision_id.as_deref() {
+            Some(id) => change_decision(&mut work, id, &option.label, self.store.as_ref())
+                .map_err(decision_error)?,
+            None => Vec::new(),
+        };
+        // A new question must have a new ID. Removing this exact question and
+        // appending the selected label share the same version-checked commit.
+        // A stale/duplicate selection cannot consume a later question.
+        work.questions
+            .retain(|question| question.id != request.question_id);
+        let number = self
+            .store
+            .save_and_say(&mut work, &attempts, &said)
+            .map_err(store_error)?;
+        self.changes.send_replace(());
+        Ok(SayResponse { number })
+    }
+
+    pub(super) fn read(&self, request: ReadRequest) -> Result<ReadResponse, AkraWorkRequestError> {
+        if request.after > MAX_CURSOR {
+            return Err(invalid("akra_cursor_invalid"));
+        }
+        // Read speech first: a concurrent answer can leave a newer work in
+        // this response, never newer speech paired with an older question.
+        let said = self.store.said(request.after).map_err(store_error)?;
+        let works = self.store.works().map_err(store_error)?;
+        let attempts = self.store.attempts(None).map_err(store_error)?;
+        let works = works
+            .into_iter()
+            .map(|work| {
+                let dot_room = attempts
+                    .iter()
+                    .rev()
+                    .filter(|attempt| attempt.work_id == work.id && attempt.engine == Engine::Dot)
+                    .filter_map(|attempt| attempt.throw.as_ref())
+                    .find(|throw| !throw.dot_id.is_empty() && !throw.room_id.is_empty())
+                    .map(|throw| DotRoom {
+                        dot_id: throw.dot_id.clone(),
+                        room_id: throw.room_id.clone(),
+                    });
+                WorkView { work, dot_room }
+            })
+            .collect();
+        Ok(ReadResponse { said, works })
+    }
+}
+
+pub(super) fn parse<T: DeserializeOwned>(params: Value) -> Result<T, AkraWorkRequestError> {
+    serde_json::from_value(params).map_err(invalid)
+}
+
+fn invalid(reason: impl std::fmt::Display) -> AkraWorkRequestError {
+    AkraWorkRequestError::InvalidParams(reason.to_string())
+}
+
+fn store_error(error: AkraWorkStoreError) -> AkraWorkRequestError {
+    match error {
+        AkraWorkStoreError::Storage(_) => refused(error),
+        _ => invalid(error),
+    }
+}
+
+fn decision_error(error: anyhow::Error) -> AkraWorkRequestError {
+    match error.downcast::<AkraWorkStoreError>() {
+        Ok(error) => store_error(error),
+        Err(error) => invalid(error),
+    }
+}

@@ -1,5 +1,8 @@
-//! dot 에게 던지기와 그 기록이다 (plan 65, #4446). 받아서 일의 호스트를 부르기만 한다. dots 가 꺼져 있으면 호스트가 없고,
-//! 요청은 다른 `akra/dots/*` 처럼 모르는 method 이다. 요청과 답에는 방에 보낸 글이 있으므로 녹화하지 않는다 (plan 25 §3.1).
+//! Akra 대화 장부와 dot 시도를 Gateway 의 일 호스트에 보낸다.
+//! 호스트가 없으면 모르는 method 이고, 대화나 dot 방의 글은 녹화하지 않는다.
+mod changes;
+pub(super) use changes::WorkChanges;
+
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -8,11 +11,13 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
+    AkraWorkHostPort, AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    DOTS_THROWS_METHOD, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 
 const JSON_RPC_METHOD_NOT_FOUND: i64 = -32601;
-/// 요청을 거절했다. 이 요청은 dot 에게 아무것도 보내지 않았다.
+const INVALID_PARAMS: i64 = -32602;
+/// 기존 dot 거절 또는 결과를 확인할 수 없는 작업 오류이다.
 const REFUSED: i64 = -32000;
 
 #[derive(Deserialize)]
@@ -24,7 +29,12 @@ struct Params {
 pub(super) fn is_method(method: &str) -> bool {
     matches!(
         method,
-        DOTS_THROW_METHOD | DOTS_THROWS_METHOD | DOTS_LOOK_METHOD
+        DOTS_THROW_METHOD
+            | DOTS_THROWS_METHOD
+            | DOTS_LOOK_METHOD
+            | WORK_ANSWER_METHOD
+            | WORK_READ_METHOD
+            | WORK_SAY_METHOD
     )
 }
 
@@ -47,6 +57,7 @@ fn reply(id: Value, method: &str, answer: Result<Value, AkraWorkRequestError>) -
     let (code, message) = match answer {
         Ok(result) => return json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
         Err(AkraWorkRequestError::Refused(reason)) => (REFUSED, reason),
+        Err(AkraWorkRequestError::InvalidParams(reason)) => (INVALID_PARAMS, reason),
         Err(AkraWorkRequestError::Unsupported) => (
             JSON_RPC_METHOD_NOT_FOUND,
             format!("unknown gateway method `{method}`"),

@@ -48,6 +48,8 @@ pub enum AkraWorkRequestError {
     /// 이 호스트의 method 가 아니다.
     Unsupported,
     Refused(String),
+    /// 확실히 적지 않은 대화 요청. 클라이언트는 안전하게 다시 입력할 수 있다.
+    InvalidParams(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

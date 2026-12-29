@@ -89,6 +89,15 @@ impl AkraWorkStorePort for Store {
     fn receipts(&self, _: &str) -> Result<Vec<Receipt>, AkraWorkStoreError> {
         Ok(self.data.lock().unwrap().receipts.clone())
     }
+    fn save_and_say(
+        &self,
+        _: &mut Work,
+        _: &[Attempt],
+        _: &Said,
+    ) -> Result<u64, AkraWorkStoreError> {
+        unreachable!()
+    }
+
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
         let mut data = self.data.lock().unwrap();
         if change.receipt.is_some()
