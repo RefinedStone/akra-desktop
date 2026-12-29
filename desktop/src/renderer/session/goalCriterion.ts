@@ -10,7 +10,15 @@ interface CriterionPolicy {
 }
 
 // Rust str::trim includes NEL and excludes BOM, unlike JavaScript trim().
-export const trimCriterion = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+const whitespace = /\p{White_Space}/u;
+export function trimCriterion(value: string) {
+  let start = 0;
+  let end = value.length;
+  while (start < end && whitespace.test(value.charAt(start))) start++;
+  while (end > start && whitespace.test(value.charAt(end - 1))) end--;
+  return value.slice(start, end);
+}
+
 const control = /\p{Cc}/u;
 const positive = (value: string) => /^\+?\d+$/.test(value) && BigInt(value) > 0n && BigInt(value) <= 18446744073709551615n;
 const validPath = (path: string) => !/[\\:]/.test(path) && !control.test(path)
