@@ -50,6 +50,8 @@ it("finds the heading of a link as GitHub does", () => {
   expect(["a.md#%EC%84%A4%EC%B9%98", "a.md#100%", "a.md#L7", "a.md:7#x", "a.md"].map((href) => answerFile(href)?.heading)).toEqual(["설치", "100%", undefined, undefined, undefined]);
   const titles = ["1. 문제 (요약)", "설치", "설치", "`akra_core` / Kernel"];
   expect(["1-문제-요약", "설치", "설치-1", "akra_core--Kernel", "설치-2", "없음"].map((heading) => headingIndex(titles, heading))).toEqual([0, 1, 2, 3, -1, -1]);
+  expect(["a", "a-1", "a-2"].map((heading) => headingIndex(["A", "A-1", "A"], heading))).toEqual([0, 1, 2]);
+  expect(["a", "a-1", "a-1-1"].map((heading) => headingIndex(["A", "A", "A-1"], heading))).toEqual([0, 1, 2]);
 });
 
 it("shows the properties at the start of a document as code", () => {

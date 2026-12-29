@@ -48,16 +48,22 @@ export function fullPath(folder: string, path: string): string {
 export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; /** 글이 문서이면 그 파일의 이름이다. `#제목` 링크가 문서 안에서 간다. */ document?: string; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
 
 /**
- * GitHub 와 같은 규칙으로 제목의 자리를 찾는다: `## 1. 문제 (요약)` 은 `1-문제-요약` 이고, 같은 제목이 또 있으면 `-1` 이 붙는다.
- * 없으면 -1 이다.
+ * GitHub 와 같은 규칙으로 제목의 자리를 찾는다: `## 1. 문제 (요약)` 은 `1-문제-요약` 이고, 이미 쓴 이름이면 쓰지 않은 번호가 나올
+ * 때까지 `-1`, `-2` 를 붙인다. 없으면 -1 이다.
  */
 export function headingIndex(titles: readonly string[], heading: string): number {
-  const seen = new Map<string, number>();
+  /** 쓴 이름마다 마지막에 붙인 번호이다. */
+  const used = new Map<string, number>();
   return titles.findIndex((title) => {
     const name = title.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
-    const count = seen.get(name) ?? 0;
-    seen.set(name, count + 1);
-    return (count === 0 ? name : `${name}-${count}`) === heading.toLowerCase();
+    let own = name;
+    while (used.has(own)) {
+      const count = used.get(name)! + 1;
+      used.set(name, count);
+      own = `${name}-${count}`;
+    }
+    used.set(own, 0);
+    return own === heading.toLowerCase();
   });
 }
 
