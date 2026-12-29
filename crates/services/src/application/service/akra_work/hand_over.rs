@@ -1,5 +1,5 @@
-//! 일 조각 하나를 dot 에서 Codex 로 넘기고 그 끝을 읽는다 (plan 65 D2 §6 "넘기기", C5, #4450).
-//! 언제 넘기고 언제 볼지는 부르는 쪽이 정한다. 두 메서드는 여러 번 불러도 시도 하나, 예산 하나이다. dot 과 kernel 의
+//! 일 조각 하나를 dot 에서 Codex 로 넘기고 그 끝을 읽고, 걸린 것을 고치게 한다 (plan 65 D2 §6 "넘기기", C5, #4450).
+//! 언제 넘기고 보고 고칠지는 부르는 쪽이 정한다. 같은 것을 여러 번 불러도 시도 하나, 예산 하나이다. dot 과 kernel 의
 //! 답을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
 use super::dot_throw::{DotThrowService, FollowUp};
 use crate::application::port::outbound::akra_work_kernel_port::{
@@ -29,7 +29,7 @@ pub struct HandOverService<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandOver {
-    /// Codex 의 시도이다. PR 이 열렸으면 `linked` 가 있다.
+    /// Codex 의 시도이다. PR 이 열렸으면 `linked` 가 있다. 그 뒤의 새 커밋은 부르는 쪽이 GitHub 에서 읽어 적는다.
     Going(Attempt),
     /// kernel 이 받았는지 모른다. 시도는 `Sending` 이다. 어느 메서드든 다시 부르면 같은 id 로 이어 간다.
     Unknown { detail: String },
@@ -50,7 +50,8 @@ pub enum HandOverError {
     Undecided,
     /// 제목에 잠긴 결정의 글이 있다. 제목은 PR 의 제목이 된다.
     LockedTitle,
-    /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다.
+    /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다. 고치기이면 그 PR 을
+    /// 만든 열린 Codex 의 시도가 아니다.
     OtherAttempt,
     Missing(&'static str),
     Store(AkraWorkStoreError),
@@ -90,6 +91,13 @@ enum Seen<'a> {
     Failed(&'a str),
 }
 
+/// 고치게 할 것이다.
+#[derive(Clone, Copy)]
+struct Fix<'a> {
+    reviewed: &'a str,
+    seen: &'a str,
+}
+
 /// 진행 중인 일의 한 조각을 장부에서 한 번 읽은 것이다.
 struct Current {
     work: Work,
@@ -106,7 +114,26 @@ impl HandOverService<'_> {
         chunk_id: &str,
         now: i64,
     ) -> Result<HandOver, HandOverError> {
-        let started = self.start_codex(work_id, chunk_id, now);
+        let started = self.start_codex(work_id, chunk_id, None, now);
+        self.stop_dot(work_id, chunk_id);
+        started
+    }
+
+    /// Codex 의 시도 `reviewed_attempt_id` 가 만든 PR 이 검토나 CI 에서 걸렸다. 그 PR 의 끝에서 새 Codex 시도가 새 PR 로
+    /// 고친다. `seen` 은 걸린 까닭이고 조각의 `note` 가 된다. 앞의 PR 은 열린 채 둔다. 몇 번까지인지는 세지 않는다.
+    pub fn fix(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        reviewed_attempt_id: &str,
+        seen: &str,
+        now: i64,
+    ) -> Result<HandOver, HandOverError> {
+        let fix = Fix {
+            reviewed: reviewed_attempt_id,
+            seen,
+        };
+        let started = self.start_codex(work_id, chunk_id, Some(fix), now);
         self.stop_dot(work_id, chunk_id);
         started
     }
@@ -122,11 +149,16 @@ impl HandOverService<'_> {
         &self,
         work_id: &str,
         chunk_id: &str,
+        fix: Option<Fix<'_>>,
         now: i64,
     ) -> Result<HandOver, HandOverError> {
         for _ in 0..SAVE_TRIES {
             let mut current = self.current(work_id, chunk_id)?;
-            if let Some(handed) = current.handed()? {
+            let started = match fix {
+                None => current.handed()?,
+                Some(fix) => current.fixing(fix.reviewed)?,
+            };
+            if let Some(handed) = started {
                 return match handed.state {
                     AttemptState::Sending => self.send(&current, handed),
                     AttemptState::Failed => self.failed(handed),
@@ -134,10 +166,15 @@ impl HandOverService<'_> {
                 };
             }
             self.check_codex_on()?;
+            let (attempt, changed) = current.reserve(now)?;
+            if let Some(fix) = fix {
+                let chunk = current.chunk_mut();
+                chunk.state = ChunkState::Fixing;
+                chunk.note = Some(fix.seen.to_owned());
+            }
             // 보낼 것을 만들 수 없으면 적지 않는다.
             current.repository()?;
             current.task()?;
-            let (attempt, changed) = current.reserve(now)?;
             let change = WorkChange {
                 attempts: &changed,
                 ..WorkChange::default()
@@ -157,16 +194,18 @@ impl HandOverService<'_> {
         if handed.state == AttemptState::Failed {
             return self.failed(handed);
         }
+        // kernel 은 PR 을 열 때의 커밋만 안다. 이은 뒤에는 물을 것이 없다.
+        if handed.linked.is_some() {
+            return Ok(HandOver::Going(handed.clone()));
+        }
         let seen = self
             .kernel
             .look(current.repository()?, &handed.id)
             .map_err(HandOverError::Kernel)?;
         match seen {
             // 앞의 요청이 아직 가는 중일 수 있다. 실패로 닫지 않고 같은 id 로 다시 보낸다.
-            KernelWork::NotKnown if handed.linked.is_none() => self.send(&current, handed),
-            KernelWork::NotKnown | KernelWork::Waiting | KernelWork::Running => {
-                Ok(HandOver::Going(handed.clone()))
-            }
+            KernelWork::NotKnown => self.send(&current, handed),
+            KernelWork::Waiting | KernelWork::Running => Ok(HandOver::Going(handed.clone())),
             KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
             KernelWork::Failed(failure) => {
                 let line = Seen::Failed(failure_line(failure));
@@ -225,16 +264,14 @@ impl HandOverService<'_> {
                     attempt.state = AttemptState::Thrown;
                 }
                 Seen::Accepted => return Ok(HandOver::Going(attempt)),
+                // 묻는 사이에 이었으면 그 뒤에 적은 새 커밋을 덮지 않는다.
+                Seen::Pull(_) if attempt.linked.is_some() => return Ok(HandOver::Going(attempt)),
                 Seen::Pull(pull) => {
-                    let linked = Some(LinkedPull {
+                    attempt.state = AttemptState::Looking;
+                    attempt.linked = Some(LinkedPull {
                         pull: pull.clone(),
                         linked_by: LinkedBy::Delivery,
                     });
-                    if attempt.linked == linked {
-                        return Ok(HandOver::Going(attempt));
-                    }
-                    attempt.state = AttemptState::Looking;
-                    attempt.linked = linked;
                     current.chunk_mut().pull = Some(pull.clone());
                 }
                 Seen::Failed(line) => {
@@ -371,7 +408,23 @@ impl Current {
         }
     }
 
-    /// 새 Codex 시도와, 함께 적을 시도들이다. 조각과 예산도 고친다.
+    /// `reviewed` 를 고치는 시도가 이미 있으면 그것이다. 없으면 `reviewed` 는 고치게 할 수 있는 지금 시도이다.
+    fn fixing(&self, reviewed: &str) -> Result<Option<&Attempt>, HandOverError> {
+        let handed = self.handed()?.ok_or(HandOverError::OtherAttempt)?;
+        let by_codex = |it: &Attempt| it.engine == Engine::Codex;
+        if handed.id.strip_suffix(CODEX) == Some(reviewed)
+            && self.find(reviewed).is_some_and(by_codex)
+        {
+            return Ok(Some(handed));
+        }
+        if handed.id == reviewed && !handed.state.is_closed() && handed.linked.is_some() {
+            return Ok(None);
+        }
+        Err(HandOverError::OtherAttempt)
+    }
+
+    /// 새 Codex 시도와, 함께 적을 시도들이다. 조각과 예산도 고친다. 앞의 시도는 `start` 이면 dot 의 것, 고치기이면
+    /// `fixing` 이 확인한 것이다.
     fn reserve(&mut self, now: i64) -> Result<(Attempt, Vec<Attempt>), HandOverError> {
         let previous = self.attempt()?.cloned();
         let id = match &previous {
@@ -380,15 +433,12 @@ impl Current {
             None => format!("{}/{}{CODEX}", self.chunk().id, self.chunk().revision),
         };
         let mut changed = Vec::new();
-        if let Some(mut dot) = previous {
-            if dot.engine != Engine::Dot
-                || (dot.state.is_closed() && !(dot.state == AttemptState::Failed && unsent(&dot)))
-            {
+        if let Some(mut previous) = previous {
+            if !previous.state.is_closed() {
+                previous.state = AttemptState::Moved;
+                changed.push(previous);
+            } else if previous.state != AttemptState::Failed || !unsent(&previous) {
                 return Err(HandOverError::OtherAttempt);
-            }
-            if !dot.state.is_closed() {
-                dot.state = AttemptState::Moved;
-                changed.push(dot);
             }
         }
         // 조각이 가리키지 않는 앞의 시도를 덮지 않는다.
