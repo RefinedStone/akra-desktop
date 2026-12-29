@@ -287,7 +287,7 @@ export const views = {
   "views.findTools": "Find tools",
   "views.noTools": "No matching tools.",
   "views.manageExtensions": "Manage extensions",
-  "views.closeNotice": "Close the notification",
+  "views.closeNotice": "Close the notice",
   "views.spacePreparingState": "Preparing",
   "views.spacePreserved": "Kept",
   "views.spacesFailed": "Could not read the list of isolated spaces.",

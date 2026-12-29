@@ -298,7 +298,7 @@ function Result({ article, back, working, act, workspace, hidden, onEdit, childr
     </div>
     {article.exported && <div className="blog-row" data-testid="blog-exported">
       <span className="muted">{stale ? t("extensions.newerThanExport") : <><T k="extensions.exportedTo" values={{ path: <code>{article.exported.path}</code> }} /></>}</span>
-      {!stale && workspace && <button type="button" className="ghost" onClick={() => window.akra.gitOpenFile(workspace, article.exported!.path).catch(() => {})}>{t("extensions.openInEditor")}</button>}
+      {!stale && workspace && <button type="button" className="ghost" onClick={() => window.akra.gitOpenFile(workspace, article.exported!.path).catch(() => {})}>{t("conversation.openInEditor")}</button>}
     </div>}
     {asking && <div className="blog-request">
       <label>{t("extensions.whatToChange")}<textarea rows={2} maxLength={1000} value={request} placeholder={t("extensions.whatToChangeExample")}

@@ -271,7 +271,7 @@ export const main = {
   "main.delegationInvalid": "위임 설정 값이 올바르지 않습니다.",
   "main.delegationTitle": "ChatGPT 위임 켜기",
   "main.delegationAsk": "이 PC의 ChatGPT 계정으로 작업을 위임할까요?",
-  "main.delegationDetail": "선택한 작업의 지시와 내용을 ChatGPT에 전송할 수 있습니다. 끄면 새 전송은 즉시 차단됩니다. 이미 보낸 작업은 ChatGPT에서 계속 실행될 수 있으며 자동으로 다시 보내지 않습니다.",
+  "main.delegationDetail": "선택한 작업의 지시와 내용을 ChatGPT에 전송할 수 있습니다. 끄면 새 전송은 즉시 차단됩니다. 이미 보낸 작업은 ChatGPT 에서 계속 실행될 수 있으며 자동으로 다시 보내지 않습니다.",
   "main.cancelled": "취소했습니다.",
   "main.discardRestores": "이전 경로를 되살립니다: {path}",
   "main.discardFileDetail": "{path}{restored}\n\n버린 변경은 되돌릴 수 없습니다. 새 파일은 지워집니다.",

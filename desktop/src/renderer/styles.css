@@ -2011,7 +2011,8 @@
   border: 1px solid transparent;
   border-radius: 4px;
   font-size: var(--text-s);
-  line-height: 18px;
+  /* 글자를 키우면 함께 커지고, 28px 줄 안에 남는다. */
+  line-height: clamp(18px, 1.3em, 26px);
   text-overflow: ellipsis;
 }
 

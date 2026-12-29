@@ -77,7 +77,6 @@ export const extensions = {
   "extensions.askDelete": "Delete this article? You cannot undo this.",
   "extensions.newerThanExport": "This edition is newer than the exported file.",
   "extensions.exportedTo": "Written to {path}.",
-  "extensions.openInEditor": "Open in editor",
   "extensions.whatToChange": "What should change?",
   "extensions.whatToChangeExample": "Example: Describe the problem first in the introduction",
   "extensions.rewriteCost": "2 model calls · the current draft stays as the previous edition",
