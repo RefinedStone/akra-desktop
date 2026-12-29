@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 
 import { choose, finished, needsMe, nextLine, open, say, STAGES, tick, worldAt, type World } from "../scenarios/65-feature/core";
+import { STAGES as SHEETS, stateAt, view } from "../scenarios/65-feature/sheet";
 
 const run = (world: World, seconds: number) => { let now = world; for (let at = 0; at < seconds; at += 1) now = tick(now); return now; };
 
@@ -45,10 +46,24 @@ it("정한 것마다 맡은 조각이 있다", () => {
 });
 
 it("사용자에게 보이는 글에 안에서 쓰는 것의 이름이 없다", () => {
-  for (const name of STAGES) {
-    const { said, chunks, decisions, desk } = worldAt(name);
-    expect(JSON.stringify([said, chunks.map((each) => [each.title, each.note]), decisions, desk?.doing])).not.toMatch(/dot|Codex|봇|영수증/i);
+  for (const name of SHEETS) {
+    const { said, goal, blocks, ask } = view(stateAt(name));
+    expect(JSON.stringify([said, goal, blocks, ask])).not.toMatch(/dot|Codex|봇|영수증/i);
   }
+});
+
+it("한 장의 구성은 일마다 다르고, 짧은 물음에는 열리지 않는다", () => {
+  const titles = (name: string) => view(stateAt(name)).blocks.map((each) => each.id);
+  expect(new Set(["again", "research", "bug"].map((name) => titles(name).join())).size).toBe(3);
+  expect(view(stateAt("quick")).goal).toBeNull();
+});
+
+it("사용자의 말이 표의 칸을 더하고 줄을 뺀다", () => {
+  const places = (name: string) => view(stateAt(name)).blocks.find((each) => each.kind === "table")!;
+  const [before, after] = [places("research"), places("column")];
+  expect(after.columns).toEqual([...before.columns, "바비큐"]);
+  expect(after.rows.map((row) => row[0])).toEqual(["가평", "양양"]);
+  for (const row of after.rows) expect(row).toHaveLength(after.columns.length);
 });
 
 it("dot 이 끝났다고 말한 것만으로는 합치지 않는다", () => {
