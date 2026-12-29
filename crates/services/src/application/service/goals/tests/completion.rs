@@ -74,6 +74,7 @@ fn audit_cancelled_prerequisite_cannot_be_confirmed_without_evidence() {
 
 pub(super) fn verified(g: &Goal) -> GoalVerificationRecord {
     GoalVerificationRecord {
+        unresolved_failures: vec![],
         task_id: g.tasks[0].id.clone(),
         plan_version: g.plan_version,
         attempt: g.sequence,
@@ -319,4 +320,401 @@ fn restoring_a_prerequisite_rechecks_the_held_response_and_runs_the_successor_on
         service(&j).tick(&mut d, now).unwrap();
     }
     assert_eq!(d.send_rooms, ["t", "t", "c"]);
+}
+
+#[test]
+fn unavailable_files_require_explicit_manual_confirmation_after_process_end() {
+    for remote in [false, true] {
+        let (j, mut d) = (Journal::default(), Driver::default());
+        d.remote = remote;
+        ready(&j, &mut d);
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        g.tasks.truncate(1);
+        g.tasks[0].acceptance_criteria =
+            vec!["file:result.txt".into(), "contains:result.txt:done".into()];
+        g.auto = false;
+        j.save(&mut book).unwrap();
+        service(&j).tick(&mut d, 12).unwrap();
+        d.no_receipt = true;
+        report(&mut d, "T1", "done", "unreadable");
+        service(&j).tick(&mut d, 13).unwrap();
+        let before = item(&j);
+        assert_eq!(before.phase, Phase::Verify);
+        assert!(before.process_unconfirmed && before.verification.is_none());
+        command(&j, &mut d, "confirmProcesses").unwrap();
+        let checked = item(&j);
+        assert!(!checked.process_unconfirmed);
+        assert_eq!(
+            checked.verification.as_ref().unwrap().status,
+            CriterionStatus::Unavailable
+        );
+        assert!(command(&j, &mut d, "confirm").is_err());
+        let p = json!({"id":checked.id,"revision":checked.revision,"action":"confirm","confirmed":true,"unavailableConfirmed":true});
+        service(&j).control(&mut d, &p, 41).unwrap();
+        let done = item(&j);
+        assert_eq!(done.phase, Phase::Done);
+        assert_eq!(
+            done.verification, checked.verification,
+            "machine evidence is never promoted"
+        );
+        assert_eq!(done.verified_steps.len(), 1);
+        let confirmation = done.verified_steps[0].user_confirmation.as_ref().unwrap();
+        assert_eq!(confirmation.confirmed_at, 41);
+        assert_eq!(confirmation.criteria, done.tasks[0].acceptance_criteria);
+        assert_eq!(
+            Some(&confirmation.verification),
+            checked.verification.as_ref()
+        );
+        assert!(done.reason.contains("사용자 직접 확인"));
+        assert_eq!(j.load().unwrap().required_schema(), 5);
+        let view = GoalService::snapshot(&j.load().unwrap());
+        assert!(view["goals"][0].get("verifiedSteps").is_none());
+        assert_eq!(
+            view["goals"][0]["userConfirmedFiles"],
+            serde_json::from_str::<Value>(include_str!(
+                "../../../../../../../tests/fixtures/goal_unavailable_confirmation_v1.json"
+            ))
+            .unwrap()["userConfirmedFiles"]
+        );
+        let mut handed = done.clone();
+        handed.previous_rooms.push("old-room".into());
+        handed.last = None;
+        let summary = super::super::handoff::summary(&handed).unwrap();
+        assert!(summary["completed"][0].get("verified").is_none());
+        assert_eq!(
+            summary["completed"][0]["userConfirmedFiles"]["machineStatus"],
+            "unavailable"
+        );
+        assert_eq!(d.sends.len(), 2, "no retry or real turn");
+        let restored: Book = serde_json::from_value(json!(j.load().unwrap())).unwrap();
+        assert_eq!(restored.goals[0], done);
+    }
+}
+
+fn manual_unavailable() -> (Journal, Driver) {
+    let (j, mut d) = (Journal::default(), Driver::default());
+    ready(&j, &mut d);
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    g.tasks.truncate(1);
+    g.tasks[0].acceptance_criteria = vec!["file:result.txt".into(), "looks right".into()];
+    g.auto = false;
+    j.save(&mut book).unwrap();
+    service(&j).tick(&mut d, 12).unwrap();
+    d.no_receipt = true;
+    report(&mut d, "T1", "done", "unreadable");
+    service(&j).tick(&mut d, 13).unwrap();
+    command(&j, &mut d, "confirmProcesses").unwrap();
+    (j, d)
+}
+
+fn attest(host: &GoalService, j: &Journal, d: &mut Driver) -> Result<Value> {
+    let g = item(j);
+    host.control(
+        d,
+        &json!({"id":g.id,"revision":g.revision,"action":"confirm",
+        "confirmed":true,"unavailableConfirmed":true}),
+        41,
+    )
+}
+
+#[test]
+fn unavailable_confirmation_keeps_all_machine_and_authority_guards() {
+    for case in [
+        "auto",
+        "failed",
+        "pending",
+        "absent",
+        "version",
+        "attempt",
+        "step",
+        "index",
+        "duplicate",
+        "source",
+        "parent",
+        "active",
+        "process",
+        "unapproved",
+        "missing-confirmation",
+        "old-revision",
+        "host-check:x:y",
+        "ci-check:1:Tests",
+        "changes-only:src",
+        "pr-merge:1",
+        "file:",
+        "file:../outside",
+        "file:/absolute",
+        "file:.git/config",
+        "contains:result.txt:",
+    ] {
+        let (j, mut d) = manual_unavailable();
+        let mut book = j.load().unwrap();
+        let g = &mut book.goals[0];
+        let record = g.verification.as_mut().unwrap();
+        match case {
+            "auto" => g.auto = true,
+            "failed" => record.criteria[0].status = CriterionStatus::Failed,
+            "pending" => record.criteria[0].status = CriterionStatus::Pending,
+            "version" => record.plan_version += 1,
+            "attempt" => record.attempt += 1,
+            "step" => record.task_id = "old".into(),
+            "index" => record.criteria[0].index = 2,
+            "duplicate" => record.criteria[1] = record.criteria[0].clone(),
+            "source" => record.criteria[0].source = CriterionSource::UserReview,
+            "parent" => {
+                g.project = Some(ProjectLink {
+                    id: "p".into(),
+                    after: vec!["missing".into()],
+                })
+            }
+            "active" => g.active = Some("another".into()),
+            "process" => g.process_unconfirmed = true,
+            "unapproved" => g.approved = false,
+            "absent" => g.verification = None,
+            "missing-confirmation" | "old-revision" => (),
+            text => {
+                g.tasks[0].acceptance_criteria[0] = text.into();
+                record.criteria[0].source = CriterionSource::for_criterion(text);
+            }
+        }
+        j.save(&mut book).unwrap();
+        let held = item(&j);
+        let p = json!({"id":held.id,"revision":held.revision - u64::from(case == "old-revision"),
+            "action":"confirm","confirmed":case != "missing-confirmation","unavailableConfirmed":true});
+        assert!(service(&j).control(&mut d, &p, 41).is_err(), "{case}");
+        assert_eq!(item(&j), held, "{case}");
+        assert!(!held.can_finish_step(StepCompletion::Verified), "{case}");
+        if case == "auto" {
+            for now in 42..45 {
+                service(&j).tick(&mut d, now).unwrap();
+            }
+            assert_eq!(item(&j).index, 0);
+        }
+        assert_eq!(d.sends.len(), 2, "{case}");
+    }
+}
+
+struct FreshFiles(Evidence);
+impl GoalVerifierPort for FreshFiles {
+    fn verify(
+        &self,
+        _: &Room,
+        task: &Task,
+        _: VerifyGoalAttempt<'_>,
+        _: &str,
+    ) -> VerificationEvidence {
+        let mut facts = test_evidence(self.0.clone());
+        facts.criteria = task
+            .acceptance_criteria
+            .iter()
+            .enumerate()
+            .map(|(index, text)| CriterionVerification {
+                index,
+                source: CriterionSource::for_criterion(text),
+                status: if index == 0 {
+                    CriterionStatus::from(&self.0)
+                } else {
+                    CriterionStatus::Unavailable
+                },
+            })
+            .collect();
+        facts
+    }
+}
+
+#[test]
+fn manual_confirmation_rechecks_files_and_preserves_failures_until_machine_repair() {
+    for result in [
+        Evidence::Fail("missing".into()),
+        Evidence::Pass,
+        Evidence::Pending,
+    ] {
+        let (j, mut d) = manual_unavailable();
+        let host = GoalService::new(Box::new(j.clone()), Box::new(FreshFiles(result.clone())));
+        attest(&host, &j, &mut d).unwrap();
+        let checked = item(&j);
+        assert_eq!(checked.index, 0, "changed facts require a new decision");
+        assert!(checked.verified_steps.is_empty());
+        assert_eq!(
+            checked.verification.as_ref().unwrap().criteria[0].status,
+            CriterionStatus::from(&result)
+        );
+        assert_eq!(d.sends.len(), 2);
+        if matches!(result, Evidence::Fail(_)) {
+            // The file becomes inaccessible after the known failure. Rechecking must not erase it.
+            let host = GoalService::new(
+                Box::new(j.clone()),
+                Box::new(FreshFiles(Evidence::NeedsReview)),
+            );
+            let mut book = j.load().unwrap();
+            host.verify_step(
+                &mut book.goals[0],
+                &d.room("t").unwrap(),
+                42,
+                false,
+                None,
+                true,
+            );
+            j.save(&mut book).unwrap();
+            assert_eq!(
+                item(&j).verification.as_ref().unwrap().unresolved_failures,
+                [0]
+            );
+            assert_eq!(j.load().unwrap().required_schema(), 5);
+            assert!(attest(&host, &j, &mut d).is_err());
+            // A real machine pass clears the old failure; qualitative work still needs its human check.
+            let host = GoalService::new(
+                Box::new(j.clone()),
+                Box::new(FreshFiles(Evidence::NeedsReview)),
+            );
+            let mut book = j.load().unwrap();
+            let repaired =
+                GoalService::new(Box::new(j.clone()), Box::new(FreshFiles(Evidence::Pass)));
+            repaired.verify_step(
+                &mut book.goals[0],
+                &d.room("t").unwrap(),
+                43,
+                false,
+                None,
+                true,
+            );
+            assert!(
+                book.goals[0]
+                    .verification
+                    .as_ref()
+                    .unwrap()
+                    .unresolved_failures
+                    .is_empty()
+            );
+            host.verify_step(
+                &mut book.goals[0],
+                &d.room("t").unwrap(),
+                44,
+                false,
+                None,
+                true,
+            );
+            j.save(&mut book).unwrap();
+            attest(&host, &j, &mut d).unwrap();
+            assert_eq!(item(&j).phase, Phase::Done);
+        }
+    }
+}
+
+#[test]
+fn repaired_manual_attempt_can_still_attest_inaccessible_files_without_extra_turns() {
+    let (j, mut d) = manual_unavailable();
+    command(&j, &mut d, "rework").unwrap();
+    service(&j).tick(&mut d, 42).unwrap();
+    report(&mut d, "T1", "done", "unreadable");
+    service(&j).tick(&mut d, 43).unwrap();
+    command(&j, &mut d, "confirmProcesses").unwrap();
+    assert_eq!(item(&j).repairs, 1);
+    attest(&service(&j), &j, &mut d).unwrap();
+    assert_eq!(item(&j).phase, Phase::Done);
+    assert_eq!(d.sends.len(), 3);
+}
+
+#[test]
+fn asking_for_a_repair_does_not_erase_a_known_machine_failure() {
+    let (j, mut d) = manual_unavailable();
+    let failed = GoalService::new(
+        Box::new(j.clone()),
+        Box::new(FreshFiles(Evidence::Fail("missing".into()))),
+    );
+    attest(&failed, &j, &mut d).unwrap();
+    // A schema-3/4 journal contains the failed observation but not the new memory.
+    let mut legacy = j.load().unwrap();
+    legacy.goals[0].verification_failures = None;
+    legacy.goals[0]
+        .verification
+        .as_mut()
+        .unwrap()
+        .unresolved_failures
+        .clear();
+    j.save(&mut legacy).unwrap();
+    command(&j, &mut d, "rework").unwrap();
+    let mut restored: Book = serde_json::from_value(json!(j.load().unwrap())).unwrap();
+    assert!(restored.goals[0].verification.is_none());
+    assert!(restored.goals[0].verification_failures.is_some());
+    j.save(&mut restored).unwrap();
+    service(&j).tick(&mut d, 42).unwrap();
+    report(&mut d, "T1", "done", "unreadable");
+    service(&j).tick(&mut d, 43).unwrap();
+    command(&j, &mut d, "confirmProcesses").unwrap();
+    assert_eq!(
+        item(&j).verification.as_ref().unwrap().unresolved_failures,
+        [0]
+    );
+    assert!(attest(&service(&j), &j, &mut d).is_err());
+    assert_eq!(item(&j).index, 0);
+}
+
+#[test]
+fn an_independent_step_cannot_erase_the_deferred_steps_failed_files() {
+    let (j, mut d) = manual_unavailable();
+    let failed = GoalService::new(
+        Box::new(j.clone()),
+        Box::new(FreshFiles(Evidence::Fail("missing".into()))),
+    );
+    attest(&failed, &j, &mut d).unwrap();
+    let mut book = j.load().unwrap();
+    let g = &mut book.goals[0];
+    let mut independent = g.tasks[0].clone();
+    independent.id = "T2".into();
+    independent.depends_on.clear();
+    g.tasks.push(independent);
+    g.auto = true;
+    j.save(&mut book).unwrap();
+    command(&j, &mut d, "rework").unwrap();
+    d.no_receipt = false;
+    service(&j).tick(&mut d, 42).unwrap();
+    report(
+        &mut d,
+        "T1",
+        "blocked",
+        r#"{"question":"Which target?","blockScope":"task","nextTaskId":"T2"}"#,
+    );
+    service(&j).tick(&mut d, 43).unwrap();
+    let deferred = item(&j);
+    assert_eq!(deferred.tasks[0].id, "T2");
+    assert!(deferred.verification_failures.is_none());
+    assert_eq!(
+        deferred
+            .deferred
+            .as_ref()
+            .unwrap()
+            .verification_failures
+            .as_ref()
+            .unwrap()
+            .task_id,
+        "T1"
+    );
+    assert_eq!(j.load().unwrap().required_schema(), 5);
+    let mut restored: Book = serde_json::from_value(json!(j.load().unwrap())).unwrap();
+    j.save(&mut restored).unwrap();
+    service(&j).tick(&mut d, 44).unwrap();
+    report(&mut d, "T2", "done", "ready");
+    service(&j).tick(&mut d, 45).unwrap();
+    let held = item(&j);
+    assert_eq!((held.phase, held.index), (Phase::Blocked, 1));
+    assert_eq!(held.verification_failures.as_ref().unwrap().task_id, "T1");
+    service(&j)
+        .control(
+            &mut d,
+            &json!({"id":held.id,"revision":held.revision,"action":"auto","enabled":false}),
+            46,
+        )
+        .unwrap();
+    service(&j).control(&mut d, &json!({"id":"one","revision":item(&j).revision,"action":"answer","answer":"Stay in scope","confirmed":true}), 47).unwrap();
+    service(&j).tick(&mut d, 48).unwrap();
+    report(&mut d, "T1", "done", "unreadable");
+    service(&j).tick(&mut d, 49).unwrap();
+    assert_eq!(
+        item(&j).verification.as_ref().unwrap().unresolved_failures,
+        [0]
+    );
+    assert!(attest(&service(&j), &j, &mut d).is_err());
+    assert_eq!(item(&j).index, 1);
 }

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canDispatchGoal, parseGoalReadiness, blockedSendLabel, blockingGoal, attentionKey, attentionNotices, goalStatus, canConfirmVerification, goalPhaseLabel, progress, type Goal } from "./goalControl";
+import { canDispatchGoal, parseGoalReadiness, blockedSendLabel, blockingGoal, attentionKey, attentionNotices, goalStatus, canConfirmVerification, canConfirmUnavailableFiles, goalPhaseLabel, progress, type Goal } from "./goalControl";
 
 const goal: Goal = {
   id: "one", revision: 2, threadId: "thread", goal: "diff", phase: "running", reason: "working", backend: "chat", host: "win",
@@ -93,4 +93,24 @@ it("requires current, complete evidence for machine criteria and allows human ju
     expect(canConfirmVerification({ ...step, verification: { ...verification, ...mismatch } })).toBe(false);
   }
   expect(canConfirmVerification({ ...step, tasks: [{ ...task, acceptanceCriteria: ["looks right"] }] })).toBe(true);
+});
+
+it("offers a distinct manual file attestation, never a machine pass", () => {
+  const step: Goal = { ...goal, approved: true, auto: false, phase: "verify", index: 0, planVersion: 3, sequence: 4,
+    tasks: [{ id: "T1", title: "result", dependsOn: [], acceptanceCriteria: ["file:result.txt", "looks right"] }],
+    verification: { planVersion: 3, taskId: "T1", attempt: 4, status: "unavailable",
+      criteria: [{ index: 0, source: "workspaceFile", status: "unavailable" }, { index: 1, source: "userReview", status: "unavailable" }] } };
+  expect(canConfirmVerification(step)).toBe(false);
+  expect(canConfirmUnavailableFiles(step)).toBe(true);
+  for (const extra of [{ auto: true }, { approved: false }, { hasActive: true }, { processUnconfirmed: true },
+    { pendingEvidence: true }, { projectGate: "broken" as const }, { verification: null }]) {
+    expect(canConfirmUnavailableFiles({ ...step, ...extra })).toBe(false);
+  }
+  for (const update of [{ attempt: 3 }, { planVersion: 2 }, { taskId: "other" }, { unresolvedFailures: [0] },
+    ...(["failed", "pending"] as const).map(status => ({ criteria: [{ ...step.verification!.criteria[0]!, status }, step.verification!.criteria[1]!] }))]) {
+    expect(canConfirmUnavailableFiles({ ...step, verification: { ...step.verification!, ...update } })).toBe(false);
+  }
+  for (const text of ["changes-only:src", "host-check:x:y", "ci-check:1:Tests", "file:", "file:../outside", "file:.git/config", "contains:result:"]) {
+    expect(canConfirmUnavailableFiles({ ...step, tasks: [{ ...step.tasks[0]!, acceptanceCriteria: [text, "looks right"] }] })).toBe(false);
+  }
 });

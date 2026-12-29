@@ -2,6 +2,8 @@ import type { Entry } from "..";
 import type { goalText as ko } from "../ko/goalText";
 
 export const goalText = {
+  "goalText.all_user_confirmed_files": "Complete, including unreadable file criteria confirmed by the user, not Akra",
+  "goalText.step_user_confirmed_files": "Unreadable file criteria confirmed by the user, not Akra · Waiting for the next step",
   "goalText.capacity_setting_unverified": "Check the settings of the host.",
   "goalText.capacity_out_of_range": "A limit must be a whole number from 1 to 1024.",
   "goalText.capacity_store_unverified": "Check the store of the host.",

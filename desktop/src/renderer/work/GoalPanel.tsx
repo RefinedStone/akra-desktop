@@ -8,7 +8,7 @@ import type { DesktopSession } from "../session/desktopSession";
 import { executionText } from "../session/akraExecution";
 import { useConversationStore } from "../session/desktopStore";
 import {
-  artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, criterionLabel, criterionSource, criterionSourceLabels, criterionStatusLabels,
+  artifactChangeLabels, attentionKey, budgetLabel, canConfirmVerification, canConfirmUnavailableFiles, criterionLabel, criterionSource, criterionSourceLabels, criterionStatusLabels,
   canDispatchGoal, goalReadinessLabels, type GoalReadiness, eventLabels, goalPhaseLabel, goalStatus, progress, recoveryLabels, toolReceiptLabel, toolPolicyLabel,
   type Goal, type GoalAction, type GoalCommand, type GoalTask,
 } from "../session/goalControl";
@@ -303,7 +303,7 @@ const PROMPTS: Partial<Record<GoalMove, (goal: Goal) => string | undefined>> = {
   confirmProcesses: goal => goal.phase === "verify"
     ? t("work.askProcessesEnded")
     : t("work.askProcessesUnseen"),
-  confirm: () => t("work.askConfirm"),
+  confirm: goal => canConfirmUnavailableFiles(goal) ? t("work.askConfirmUnavailableFiles") : t("work.askConfirm"),
   rework: goal => goal.processUnconfirmed ? t("work.askRework") : undefined,
   stop: () => t("work.askStop"),
   cancel: goal => goal.phase === "uncertain" || goal.processUnconfirmed
@@ -345,7 +345,7 @@ function GoalState({ goal }: { goal: Goal }) {
 
 function GoalProgress({ goal }: { goal: Goal }) {
   const { total, completed, percent } = progress(goal);
-  return total > 0 && <span className="goal-progress"><progress aria-label={t("work.verified")} value={completed} max={total} />
+  return total > 0 && <span className="goal-progress"><progress aria-label={t(goal.userConfirmedFiles?.length ? "work.completedIncludingUser" : "work.verified")} value={completed} max={total} />
     <span data-testid="goal-progress">{completed} / {total} · {percent}%</span></span>;
 }
 
@@ -403,7 +403,7 @@ function RunInfo({ goal, now, openThread }: { goal: Goal; now: number; openThrea
     {goal.reason && !STOPPED.includes(phase) && <span>{goal.reason}</span>}
     <span>{t("work.backendHost", { backend: goal.backend, host: goal.host || t("work.notSet") })}</span>
     <span>{t("work.elapsed", { elapsed: age(goal.startedAt, finished ? goal.events.at(-1)?.at ?? now : now), progress: ago(lastProgress, now) })}</span>
-    {goal.verifiedCheckpointAt && <span>{t("work.lastVerified", { time: ago(goal.verifiedCheckpointAt, now) })}</span>}
+    {goal.verifiedCheckpointAt && <span>{t(goal.userConfirmedFiles?.length ? "work.lastCompleted" : "work.lastVerified", { time: ago(goal.verifiedCheckpointAt, now) })}</span>}
     {goal.artifactChange && <span>{artifactChangeLabels[goal.artifactChange]}</span>}
     <span>{t("work.autoResumes", { count: Math.max(goal.resumes, goal.continuations?.length ?? 0) })}</span>
     {goal.remaining && <span>{t("work.remaining", { probes: goal.remaining.probes, reconnects: goal.remaining.reconnects, resumes: goal.remaining.resumes, repairs: goal.remaining.repairs })}</span>}
@@ -459,14 +459,14 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
     if (move === "openSource") return openSource(goal);
     if (move === "answer" || move === "auto" || move === "autoHandoff") return;
     const prompt = PROMPTS[move]?.(goal);
-    if (!prompt || await askConfirm(prompt, t("work.confirm"))) void send({ action: move satisfies GoalAction, id, revision, ...(prompt ? { confirmed: true } : {}) });
+    if (!prompt || await askConfirm(prompt, t("work.confirm"))) void send({ action: move satisfies GoalAction, id, revision, ...(prompt ? { confirmed: true } : {}), ...(move === "confirm" && canConfirmUnavailableFiles(goal) ? { unavailableConfirmed: true } : {}) });
   };
   const blocked = (move: GoalMove) => move === "approve" ? !executionReady || !planComplete(goal)
     : move === "retryNotSent" ? !executionReady
-    : move === "confirm" && (main !== "confirm" || !canConfirmVerification(goal));
+    : move === "confirm" && (main !== "confirm" || !(canConfirmVerification(goal) || canConfirmUnavailableFiles(goal)));
   const button = (move: GoalMove) => move !== "answer" && move !== "auto" && move !== "autoHandoff" &&
     <button key={move} type="button" className={move === main ? "primary" : move === "stop" ? "goal-danger" : undefined} disabled={blocked(move)}
-      onClick={() => void act(move)}>{MOVE_LABELS[move]}</button>;
+      onClick={() => void act(move)}>{move === "confirm" && canConfirmUnavailableFiles(goal) ? t("work.confirmUnavailableFiles") : MOVE_LABELS[move]}</button>;
   const pending = handoffPending(goal);
   const showEvidence = phase !== "verify" && !!(goal.report || goal.verification);
   const capacityHolds = !!goal.capacity && !["legacy", "unsupported", "available"].includes(goal.capacity.reason);
@@ -510,6 +510,11 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
         {capacityHolds && <GoalHost key={goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />}
         <GoalPullControl key={goal.index + "/" + goal.pull?.link.head} goal={goal} send={send} open={section === "linkPr"} />
         <GoalSteps goal={goal} />
+        {goal.userConfirmedFiles?.map((confirmation, i) =>
+          <details key={i} data-testid="goal-user-file-confirmation">
+            <summary>{confirmation.taskId} · {t("work.userConfirmedFiles")}</summary>
+            <ul>{confirmation.criteria.map((text, index) => <li key={index}>{text}</li>)}</ul>
+          </details>)}
         {!!goal.decisions?.length && <details className="goal-decisions">
           <summary>{t("work.decisions", { count: goal.decisions.length })}</summary>
           <ol>{goal.decisions.map(({ taskId, choice, reason }, i) => <li key={i}>
@@ -545,7 +550,7 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
         {phase === "verify" && <>
           <Criteria goal={goal} />
           {!goal.projectGate && !goal.pendingEvidence && !goal.processUnconfirmed && !canConfirmVerification(goal) &&
-            <small>{t("work.verificationRequired")}</small>}
+            <small>{t(canConfirmUnavailableFiles(goal) ? "work.unavailableFilesHint" : "work.verificationRequired")}</small>}
           {report && goal.report && <pre>{goal.report}</pre>}
         </>}
         {main === "answer" && <GoalDecision key={goal.index + "/" + goal.decisionQuestion} goal={goal} send={send} ready={executionReady} />}

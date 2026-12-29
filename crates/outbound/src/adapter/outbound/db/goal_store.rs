@@ -244,8 +244,21 @@ fn a_rollback_never_rewrites_a_newer_goal_journal() {
     book.goals[0].renew_budget(1);
     db.save(&mut book).unwrap();
     let stored = db.load().unwrap();
-    assert_eq!(stored.schema, GOAL_BOOK_SCHEMA);
+    assert_eq!(stored.schema, 4);
     assert_eq!(stored.goals[0].budget, book.goals[0].budget);
+    // A rollback must not discard a known failure merely because a repair starts.
+    book.goals[0].verification_failures = Some(crate::domain::goal::VerificationFailures {
+        plan_version: 1,
+        task_id: "T1".into(),
+        criteria: vec![0],
+    });
+    db.save(&mut book).unwrap();
+    let stored = db.load().unwrap();
+    assert_eq!(stored.schema, 5);
+    assert_eq!(
+        stored.goals[0].verification_failures,
+        book.goals[0].verification_failures
+    );
 
     // A newer binary wrote a field this binary does not know.
     let newer = format!(

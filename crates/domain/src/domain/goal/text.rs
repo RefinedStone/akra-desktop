@@ -53,6 +53,8 @@ kernel_texts! {
         OtherTurnFirst => "Not sent, because another turn started first · Akra checks again",
         AttemptSaved => "Attempt {} · {} · Intent to send saved",
         IndependentStepDone => "Independent step complete · Decide on the step on hold",
+        AllUserConfirmedFiles => "Complete, including unreadable file criteria confirmed by the user, not Akra",
+        StepUserConfirmedFiles => "Unreadable file criteria confirmed by the user, not Akra · Waiting for the next step",
         AllVerified => "All completion criteria are verified",
         StepVerified => "Verification passed · Waiting for the next step",
         DriverRecordMissing => "The runner has no record of the request · Send result unknown",
@@ -403,6 +405,12 @@ impl GoalText {
             Self::OtherTurnFirst => "다른 턴이 먼저 시작되어 보내지 않음 · 다시 확인",
             Self::AttemptSaved => "시도 {} · {} · 전송 의도 저장",
             Self::IndependentStepDone => "독립 단계 완료 · 보류한 단계의 결정 필요",
+            Self::AllUserConfirmedFiles => {
+                "Akra 미검증 파일 조건의 사용자 직접 확인 포함 · 전체 완료"
+            }
+            Self::StepUserConfirmedFiles => {
+                "Akra 미검증 파일 조건을 사용자 직접 확인 · 다음 단계 대기"
+            }
             Self::AllVerified => "전체 완료 조건 검증 완료",
             Self::StepVerified => "검증 통과 · 다음 단계 대기",
             Self::DriverRecordMissing => "드라이버 요청 기록 누락 · 전송 결과 불명",

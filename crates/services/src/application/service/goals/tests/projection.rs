@@ -160,6 +160,7 @@ fn projection_does_not_copy_journal_or_infer_execution_from_a_reconnect() {
             "target",
             "execution",
             "verifiedSteps",
+            "verificationFailures",
             "deferred",
             "initialOptions",
             "guidance",

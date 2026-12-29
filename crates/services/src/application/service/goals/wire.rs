@@ -206,6 +206,8 @@ struct ContinuationWire<'a>(#[serde(with = "ContinuationFields")] &'a Continuati
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GoalWire<'a> {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    user_confirmed_files: Vec<UserConfirmedFilesWire<'a>>,
     #[serde(flatten, with = "GoalFields")]
     goal: &'a Goal,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -226,6 +228,19 @@ impl<'a> From<&'a Goal> for GoalWire<'a> {
         let can_retry_not_sent = commands::can_retry_not_sent(goal);
         Self {
             goal,
+            user_confirmed_files: goal
+                .verified_steps
+                .iter()
+                .filter_map(|step| {
+                    step.user_confirmation
+                        .as_ref()
+                        .map(|confirmation| UserConfirmedFilesWire {
+                            task_id: &step.task_id,
+                            confirmed_at: confirmation.confirmed_at,
+                            criteria: &confirmation.criteria,
+                        })
+                })
+                .collect(),
             continuations: goal.continuations.iter().map(ContinuationWire).collect(),
             has_active: goal.active.is_some(),
             can_edit_plan: plan::can_edit(goal),
@@ -251,4 +266,12 @@ impl<'a> From<&'a Goal> for GoalWire<'a> {
             },
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UserConfirmedFilesWire<'a> {
+    task_id: &'a str,
+    confirmed_at: i64,
+    criteria: &'a [String],
 }

@@ -103,6 +103,12 @@ pub(super) fn apply(
             "기존 호스트 실행 확인 필요"
         );
     }
+    if action == "confirm" && p["unavailableConfirmed"] == true {
+        ensure!(
+            !g.process_unconfirmed,
+            "동일한 방에서 외부 실행이 종료됐음을 먼저 확인하세요."
+        );
+    }
     if g.process_unconfirmed
         && g.active.is_none()
         && matches!(action, "confirm" | "rework" | "cancel")
@@ -114,6 +120,7 @@ pub(super) fn apply(
         );
         g.process_unconfirmed = false;
     }
+    g.preserve_failed_verification();
     match action {
         "answer" => {
             let reply = p["answer"].as_str().unwrap_or_default().trim();
@@ -313,22 +320,30 @@ pub(super) fn apply(
             g.change(Stopping, "중지 요청 기록", now);
         }
         "confirm" if g.phase == Verify && g.active.is_none() => {
+            let completion = if p["unavailableConfirmed"] == true {
+                ensure!(
+                    p["confirmed"] == true,
+                    "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
+                );
+                StepCompletion::UserConfirmedUnavailableFiles
+            } else {
+                StepCompletion::UserConfirmed
+            };
             ensure!(
-                g.can_finish_step(StepCompletion::UserConfirmed),
+                g.can_finish_step(completion),
                 "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
             );
+            if completion == StepCompletion::UserConfirmedUnavailableFiles
+                && !service.recheck_unavailable_files(executor, g, now)?
+            {
+                return Ok(());
+            }
             let room = executor.room(&g.thread_id)?;
             ensure!(
                 super::changes::recheck_limit(service.verifier.as_ref(), g, &room),
                 "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
             );
-            super::handoff::finish_step(
-                service.verifier.as_ref(),
-                g,
-                &room,
-                StepCompletion::UserConfirmed,
-                now,
-            );
+            super::handoff::finish_step(service.verifier.as_ref(), g, &room, completion, now);
         }
         "rework" if g.phase == Verify && g.active.is_none() => {
             g.verification = None;

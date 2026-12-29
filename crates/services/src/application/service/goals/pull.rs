@@ -269,6 +269,7 @@ pub(super) fn reconcile(
     }
     let needs_review = link.review_index.is_some() && !receipt.approved_before_merge();
     g.verification = Some(GoalVerificationRecord {
+        unresolved_failures: vec![],
         plan_version: g.plan_version,
         task_id: task.id.clone(),
         attempt: g.sequence,

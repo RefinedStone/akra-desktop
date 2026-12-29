@@ -74,6 +74,8 @@ let goals = initial.goals;
 function record(kind, message) {
   goals[0].events.push({ at: Date.now(), kind, message });
 }
+const userFileConfirmation = JSON.parse(readFileSync(join(desktop, "../tests/fixtures/goal_unavailable_confirmation_v1.json"), "utf8"));
+let unavailableFilesScenario = false;
 let manualAttempts = 0;
 const otherRoom = "other-room";
 const starts = [];
@@ -182,6 +184,15 @@ const gatewayOptions = {
     if (params.action === "confirmProcesses") {
       goals[0].processUnconfirmed = false;
       delete goals[0].turnBlock;
+      if (unavailableFilesScenario) goals[0].verification = {
+        planVersion: 3, taskId: "T1", attempt: 4, status: "unavailable",
+        criteria: [0, 1].map(index => ({ index, source: "workspaceFile", status: "unavailable" })),
+      };
+    }
+    if (params.action === "confirm" && unavailableFilesScenario) {
+      assert.equal(params.unavailableConfirmed, true);
+      assert.equal(params.confirmed, true);
+      Object.assign(goals[0], userFileConfirmation, { phase: "done", index: 1, reason: "Akra 미검증 파일 조건의 사용자 직접 확인 포함 · 전체 완료" });
     }
     if (params.action === "stop") Object.assign(goals[0], {
       revision: goals[0].revision + 1, phase: "stopped", reason: "직접 중지한 작업", hasActive: false,
@@ -629,7 +640,7 @@ try {
   await capacity.getByText(/외부 부하로 배정 대기/).waitFor();
   await restored.evaluate(el => { el.scrollTop = 0; });
   await captureHost("external");
-  await acceptConfirms(restarted);
+  const restartedConfirms = await acceptConfirms(restarted);
   await capacity.getByRole("button", { name: "새 배정 전체 중지" }).click();
   await capacity.getByText(/새 배정 중지됨/).waitFor();
   assert.match(await capacity.innerText(), /ADE 1\/2/);
@@ -852,6 +863,28 @@ try {
   await restored.getByRole("button", { name: "답변하고 계속" }).waitFor();
   assert.ok(await reachable(restored.getByRole("button", { name: "답변하고 계속" })));
   await restored.evaluate(el => el.style.removeProperty("height"));
+  // #4465: original done → unknown process end → explicit termination → unavailable file evidence.
+  unavailableFilesScenario = true;
+  goals = [{ ...reviewed[0], revision: 30, phase: "verify", approved: true, auto: false, planVersion: 3, sequence: 4,
+    index: 0, hasActive: false, processUnconfirmed: true, pendingEvidence: false, verification: null,
+    decisionQuestion: undefined, reason: "외부 실행 종료 확인 필요",
+    tasks: [{ ...longPlan[0], id: "T1", acceptanceCriteria: userFileConfirmation.userConfirmedFiles[0].criteria }] }];
+  announce();
+  await restored.getByRole("button", { name: "외부 실행 종료 확인", exact: true }).click();
+  const manualFiles = restored.getByRole("button", { name: "미검증 파일 직접 확인", exact: true });
+  await manualFiles.waitFor();
+  assert.equal(await manualFiles.isEnabled(), true);
+  assert.equal(await restored.getByRole("button", { name: "검증 통과 확인", exact: true }).count(), 0);
+  const machine = structuredClone(goals[0].verification);
+  await manualFiles.click();
+  await restored.getByTestId("goal-user-file-confirmation").waitFor();
+  assert.match(restartedConfirms.at(-1), /기계 검증은 ‘확인 불가’로 남고/);
+  assert.deepEqual(goals[0].verification, machine);
+  assert.deepEqual(writes.at(-1), { action: "confirm", id: goals[0].id, revision: 30, confirmed: true, unavailableConfirmed: true });
+  assert.equal(await restored.getByRole("progressbar").getAttribute("aria-label"), "사용자 직접 확인을 포함한 완료");
+  await restored.getByTestId("goal-user-file-confirmation").getByText(/사용자 직접 확인한 파일 조건/).click();
+  assert.match(await restored.getByTestId("goal-user-file-confirmation").innerText(), /file:result.txt/);
+  unavailableFilesScenario = false;
   goals = reviewed;
   announce();
   await restored.getByRole("button", { name: "계획 승인 및 실행" }).waitFor();

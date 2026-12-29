@@ -1,5 +1,7 @@
 // 목표의 까닭, 기록, 명령 오류의 글이다 (plan 60 §4.3). key 의 끝은 커널의 code 이고, 글은 커널이 저장하는 글과 같다 (`goal/text.rs`).
 export const goalText = {
+  "goalText.all_user_confirmed_files": "Akra 미검증 파일 조건의 사용자 직접 확인 포함 · 전체 완료",
+  "goalText.step_user_confirmed_files": "Akra 미검증 파일 조건을 사용자 직접 확인 · 다음 단계 대기",
   "goalText.capacity_setting_unverified": "호스트 설정 확인 필요",
   "goalText.capacity_out_of_range": "한도는 1~1024 사이의 정수입니다",
   "goalText.capacity_store_unverified": "호스트 저장소 확인 필요",

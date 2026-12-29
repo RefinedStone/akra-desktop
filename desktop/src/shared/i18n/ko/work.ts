@@ -1,4 +1,10 @@
 export const work = {
+  "work.completedIncludingUser": "사용자 직접 확인을 포함한 완료",
+  "work.lastCompleted": "마지막 완료 · {time}",
+  "work.confirmUnavailableFiles": "미검증 파일 직접 확인",
+  "work.askConfirmUnavailableFiles": "Akra가 읽지 못한 파일 조건을 직접 확인했습니까? 기계 검증은 ‘확인 불가’로 남고, 사용자 직접 확인으로 별도 기록됩니다. 실패한 조건은 통과 처리하지 않습니다.",
+  "work.unavailableFilesHint": "Akra가 파일 조건을 확인하지 못했습니다. 직접 확인한 경우에만 별도 기록을 남기고 완료할 수 있습니다.",
+  "work.userConfirmedFiles": "Akra 미검증 · 사용자 직접 확인한 파일 조건",
   "work.readingDetail": "상세 읽는 중…",
   "work.attempts": "시도",
   "work.fallbacks": "대체 이력",
