@@ -16,7 +16,7 @@ import { CLAUDE_HOST, groupThreadsByCwd, lastUsedAt } from "../session/desktopSe
 import { remoteHostStore, useDesktopStore } from "../session/desktopStore";
 import { showsLocalConversation, useLocalStore } from "../session/localConversation";
 import { openNewThread } from "../session/newThread";
-import { closePanel, EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
+import { closePanel, EFFORT_KEYS, MOD_KEY, openPanel, openSettings, showView, TERMINAL_FIND_KEYS, togglePanel, toggleDotsCloud, toggleSidebar, toggleTerminal, toggleTheme, useUiStore, toast } from "../session/uiStore";
 import { typedFilter } from "../design/typedFilter";
 import { StatusMark } from "../sidebar/Sidebar";
 import { claudePlace, useFolderParents, useResumeThreads } from "../sidebar/resumeThreads";
@@ -341,6 +341,7 @@ const SHORTCUTS: ReadonlyArray<readonly [string, string]> = [
   ...COMMANDS.filter((spec) => (spec.keys || spec.accelerator) && spec.keyLabel).map((spec) => [`${MOD_KEY}${spec.keyLabel}`, spec.title] as const),
   ...INPUT_KEYS,
   [CHOOSE_KEYS, t("views.keyChoose")],
+  [TERMINAL_FIND_KEYS, t("terminal.find")],
   [`${MOD_KEY}W`, t("views.keyClose")],
 ];
 

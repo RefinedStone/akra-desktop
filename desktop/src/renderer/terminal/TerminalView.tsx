@@ -30,6 +30,8 @@ export interface TerminalViewProps {
   onExited(exitCode: number): void;
   /** 고른 출력이 생기거나 없어졌다. 글은 쓸 때 읽는다: 새 출력이 고른 줄을 바꾸거나 밀어낼 수 있다. */
   onSelection(read: (() => string) | null): void;
+  /** 출력에서 찾는 글쇠를 눌렀다. */
+  onFind(): void;
   /** 사람이 처음 입력했다. 그때부터 셸은 다른 폴더에 있을 수 있다. */
   onUsed(): void;
 }
@@ -56,12 +58,12 @@ function terminalFontSize(): number {
   return Math.round(useSettings.getState().fonts.terminal * (useUiStore.getState().zooms.terminal ?? 1));
 }
 
-export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, onOpened, onExited, onSelection, onUsed }: TerminalViewProps) {
+export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, onOpened, onExited, onSelection, onFind, onUsed }: TerminalViewProps) {
   const containerRef = useRef<TerminalElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const idRef = useRef<number | null>(null);
-  const callbacks = useRef({ onShow, onOpened, onExited, onSelection, onUsed });
-  callbacks.current = { onShow, onOpened, onExited, onSelection, onUsed };
+  const callbacks = useRef({ onShow, onOpened, onExited, onSelection, onFind, onUsed });
+  callbacks.current = { onShow, onOpened, onExited, onSelection, onFind, onUsed };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -88,6 +90,13 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       // Claude Code 의 입력창에서 Shift+Enter 이다. xterm 은 Enter 와 같게 보내서 쓰던 글을 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
       if (event.type === "keydown") newLine = threadId !== undefined && event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
       if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
+      // Ctrl+F 는 셸과 Claude Code 의 것이다. 다른 터미널 앱처럼 Shift 를 더한다.
+      if (event.code === "KeyF" && !event.altKey && (MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "keydown") callbacks.current.onFind();
+        return false;
+      }
       const key = clipboardKey(event, terminal.hasSelection());
       if (key === "copy") {
         event.preventDefault();

@@ -14,6 +14,7 @@ export const terminal = {
   "terminal.new": "New terminal",
   "terminal.quote": "Add selected output to the conversation",
   "terminal.hide": "Hide terminal",
+  "terminal.find": "Find in the terminal output",
   "terminal.openLink": "{key}click to open",
   "terminal.copied": "Copied the selected output",
   "terminal.shellEnded": "[The shell ended: exit code {code}]",

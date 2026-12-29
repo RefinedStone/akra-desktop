@@ -259,6 +259,32 @@ try {
   await onLink(2, 3, `${printed}:3\n`);
   for (let tries = 0; tries < 100 && await app.evaluate(() => globalThis.opened.length) < 3; tries += 1) await page.waitForTimeout(50);
   assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://example.com/device", "https://example.com/hidden", `${printed} 3`]);
+  // 출력에서 찾는다. 스크롤백에 있는 것도 찾고, 찾은 글을 고르고, 닫으면 셸로 돌아간다. 셸에는 아무 글쇠도 가지 않는다.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("akra:terminal-data", 1, `첫 FAIL\r\n${"ok\r\n".repeat(200)}둘째 fail\r\n${"ok\r\n".repeat(100)}`));
+  await page.waitForFunction(() => document.querySelector("[data-testid=terminal-view]").akraTerminal.buffer.active.viewportY > 290);
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const finder = page.getByTestId("terminal-find"), findField = finder.getByRole("textbox");
+  await focused(findField, "opening find in the terminal");
+  const place = async (text, chosen) => {
+    await finder.getByRole("status").filter({ hasText: text }).waitFor();
+    const now = await terminalView.evaluate(({ akraTerminal: { buffer: { active }, rows, getSelection, getSelectionPosition }, akraTerminal }) => {
+      const at = getSelectionPosition.call(akraTerminal)?.start.y ?? -1;
+      return [getSelection.call(akraTerminal), at >= active.viewportY && at < active.viewportY + rows];
+    });
+    assert.deepEqual(now, chosen);
+  };
+  await findField.fill("fail");
+  await place("2/2", ["fail", true]);
+  await page.keyboard.press("Enter");
+  await place("1/2", ["FAIL", true]);
+  await page.keyboard.press("Shift+Enter");
+  await place("2/2", ["fail", true]);
+  await findField.fill("nowhere");
+  await place("없음", ["", false]);
+  await page.keyboard.press("Escape");
+  assert.equal(await finder.count(), 0);
+  await focused(page.locator(".xterm-helper-textarea").first(), "closing find in the terminal");
+  assert.equal(await app.evaluate(() => globalThis.shellInput), "git st");
   // 연 글쇠로 닫는다. 셸에서 Ctrl+J 는 Enter 라서, 셸로 가면 쓰던 명령을 실행한다. 다른 Ctrl 조합은 셸의 것이다.
   await page.keyboard.press("Control+k");
   await page.keyboard.press("ControlOrMeta+j");

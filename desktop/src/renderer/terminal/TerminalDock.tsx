@@ -1,5 +1,6 @@
 // 화면 아래의 터미널 영역이다 (R2). 탭으로 여러 터미널을 연다. 새 탭은 화면의 작업 폴더에서, 없으면 홈 폴더에서 연다.
 // 스레드를 바꿔도 터미널은 그대로 둔다. 위 막대의 버튼, Ctrl+`, Ctrl/⌘+J 로 보이거나 숨긴다 (`useShortcuts`).
+import type { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 
 import type { TerminalBridge } from "../../shared/bridge";
@@ -10,10 +11,11 @@ import { useReturnFocus } from "../design/useReturnFocus";
 import { CLAUDE_HOST } from "../session/desktopSession";
 import { remoteHostStore } from "../session/desktopStore";
 import { useShownFolder } from "../session/localConversation";
-import { toast, useUiStore } from "../session/uiStore";
+import { TERMINAL_FIND_KEYS, toast, useUiStore } from "../session/uiStore";
 import { folderName } from "../sidebar/threadStatus";
 import { conversationTerminals } from "./conversationTerminals";
-import { TerminalView } from "./TerminalView";
+import { TerminalFind } from "./TerminalFind";
+import { type TerminalElement, TerminalView } from "./TerminalView";
 
 /** 이 탭을 닫기 전에 물을 말이다. 이 탭에서 연 Claude 가 쉬는 때에는 묻지 않는다. */
 function closeQuestion({ threadId }: TerminalTab): string | null {
@@ -61,6 +63,13 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
     setTabs((current) => [...current, { key, cwd, command, threadId, title: cwd ? folderName(cwd) : t("terminal.home"), exited: false, used: false, selection: null }]);
     setActiveKey(key);
   };
+
+  /** 찾는 막대가 보는 터미널이다. 탭을 바꾸거나 숨기면 닫는다. */
+  const [finding, setFinding] = useState<Terminal | null>(null);
+  const body = useRef<HTMLDivElement>(null), findField = useRef<HTMLInputElement>(null);
+  const shown = () => body.current?.querySelector<TerminalElement>(".terminal-view:not([hidden])")?.akraTerminal ?? null;
+  const find = () => { if (finding) findField.current?.select(); else setFinding(shown()); };
+  useEffect(() => setFinding(null), [open, activeKey]);
 
   const latest = useRef(tabs);
   latest.current = tabs;
@@ -120,11 +129,15 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
         {onQuote && selection && (
           <button type="button" className="subtle-button" onClick={quote} data-testid="terminal-quote">{t("terminal.quote")}</button>
         )}
+        <button type="button" className="icon-button" title={`${t("terminal.find")} (${TERMINAL_FIND_KEYS})`} onClick={find} data-testid="terminal-find-open">
+          <Icon name="search" size={14} />
+        </button>
         <button type="button" className="icon-button" title={t("terminal.hide")} onClick={() => useUiStore.setState({ terminalOpen: false })} data-testid="terminal-hide">
           <Icon name="close" size={14} />
         </button>
       </header>
-      <div className="terminal-body">
+      {finding && <TerminalFind terminal={finding} field={findField} onClose={() => { setFinding(null); finding.focus(); }} />}
+      <div className="terminal-body" ref={body}>
         {tabs.map((tab) => (
           <TerminalView
             key={tab.key}
@@ -137,6 +150,7 @@ export function TerminalDock({ bridge, onQuote }: { bridge: TerminalBridge; onQu
             onOpened={({ cwd }) => updateTab(tab.key, { title: folderName(cwd) })}
             onExited={() => updateTab(tab.key, { exited: true })}
             onSelection={(read) => updateTab(tab.key, { selection: read })}
+            onFind={find}
             onUsed={() => updateTab(tab.key, { used: true })}
           />
         ))}

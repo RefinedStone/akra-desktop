@@ -730,6 +730,11 @@
   height: 100%;
 }
 
+/* 찾기 막대는 출력의 위에 뜬다. */
+.terminal-find {
+  position: relative;
+}
+
 /* ---- 오른쪽 패널의 내용 ---- */
 
 .panel-body > .browser-panel,
