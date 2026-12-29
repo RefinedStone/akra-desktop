@@ -118,7 +118,7 @@ fn pull(number: u64, opened_at: &str) -> Value {
         "number": number,
         "html_url": format!("https://github.com/acme/widgets/pull/{number}"),
         "created_at": opened_at,
-        "head": {"sha": HEAD, "repo": {"node_id": "R_base", "full_name": "acme/widgets"}},
+        "head": {"ref": "work/a", "sha": HEAD, "repo": {"node_id": "R_base", "full_name": "acme/widgets"}},
         "base": {"ref": "release/1", "repo": {"node_id": "R_base", "full_name": "acme/widgets"}},
         "state": "open", "merged": false, "merge_commit_sha": NEW_HEAD,
         "mergeable_state": "clean", "changed_files": 1,
@@ -243,6 +243,7 @@ fn finding_shows_the_repository_of_the_head_and_rejects_other_repositories() {
         [Some("R_fork"), None, Some("R_base")]
     );
     assert!(found.iter().all(|pull| pull.repository_id == "R_base"));
+    assert!(found.iter().all(|pull| pull.head_branch == "work/a"));
 
     let (port, api) = FakeGithub::default()
         .on(

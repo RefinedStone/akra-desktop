@@ -3,7 +3,9 @@ use super::attempt::{
 };
 use super::engine::Engine;
 use super::pull_facts::{PullAssignment, PullAssignments, PullContext, PullFacts, PullState};
-use super::pull_link::{LinkQuestionState, PullLinkDecision, PullProvenance, decide_pull_link};
+use super::pull_link::{
+    LinkQuestionState, PullLinkDecision, PullProvenance, decide_pull_link, work_branch,
+};
 use super::pull_merge::{
     ApplicableCiCommit, ChangeRisk, GateState, MergeFacts, MergeTargetKind, PullReview,
     RequiredCheck, RequiredCheckStatus, RequiredChecks,
@@ -140,6 +142,16 @@ impl Fixture {
             room_id: "room-a".into(),
             reply_to: "message-a".into(),
             replied_at: 2_100,
+        }
+    }
+
+    /// The throw asked for its branch, and GitHub reports `head_branch`.
+    pub fn branch(&mut self, head_branch: &str) -> PullProvenance {
+        self.attempt.throw.as_mut().unwrap().messages[0].text =
+            format!("build on {}", work_branch(&self.attempt.id));
+        PullProvenance::Branch {
+            pull: self.pull.pull.clone(),
+            head_branch: head_branch.into(),
         }
     }
 

@@ -27,7 +27,8 @@ use crate::domain::akra_work::pull_facts::{
     PullAssignment, PullAssignments, PullContext, PullContextRejection,
 };
 use crate::domain::akra_work::pull_link::{
-    LinkQuestionState, PullLinkDecision, PullLinkRejection, PullProvenance, decide_pull_link,
+    LinkQuestionState, PullLinkDecision, PullLinkRejection, PullProvenance, asked_branch,
+    decide_pull_link,
 };
 use crate::domain::akra_work::{ChunkState, Work, WorkStage};
 use crate::domain::github_review::GithubPullRequestTarget;
@@ -177,24 +178,33 @@ impl LookService {
             let pulls = (self.pulls)(&work).ok();
             let since = DateTime::<Utc>::from_timestamp_millis(first.at);
             if let (Some(pulls), Some(since)) = (&pulls, since) {
-                match pulls.find_opened_since(repository, since) {
+                let listed = match pulls.find_opened_since(repository, since) {
                     Ok(GithubPullRequestListing::Complete(pulls)) => {
                         read.list_complete = true;
-                        read.numbers
-                            .extend(pulls.into_iter().map(|pull| (pull.number, ())));
+                        read.named_complete = true;
+                        pulls
                     }
-                    Ok(GithubPullRequestListing::Incomplete(pulls)) => {
-                        read.numbers
-                            .extend(pulls.into_iter().map(|pull| (pull.number, ())));
-                    }
-                    Err(_) => {}
-                }
+                    Ok(GithubPullRequestListing::Incomplete(pulls)) => pulls,
+                    Err(_) => Vec::new(),
+                };
+                let branch = asked_branch(&attempt);
+                read.named = listed
+                    .iter()
+                    .filter(|pull| {
+                        Some(&pull.head_branch) == branch.as_ref()
+                            && pull.head_repository_id.as_ref() == Some(&pull.repository_id)
+                    })
+                    .map(|pull| pull.number)
+                    .collect();
+                read.numbers
+                    .extend(listed.into_iter().map(|pull| (pull.number, ())));
             }
-            // Direct reply evidence and an existing link cannot be starved by an old listing.
+            // Direct reply or branch evidence and an existing link cannot be starved by an old listing.
             let evidence: BTreeSet<_> = state
                 .replies
                 .iter()
                 .map(|reply| reply.number)
+                .chain(read.named.iter().copied())
                 .chain(attempt.linked.iter().map(|linked| linked.pull.number))
                 .collect();
             read.numbers.extend(
@@ -277,10 +287,15 @@ impl LookService {
             && state.deadlines_seen >= asks_from
             && !nudge_recorded(&attempt, NUDGE_KEY)
         {
-            let ask = match attempt.candidates.as_slice() {
-                [candidate] => format!("#{} 가 이 일의 PR 인가요?", candidate.pull.number),
-                [] => "이 일의 PR 이 보이지 않습니다. PR 주소와 진행 상황을 알려 주세요.".into(),
-                _ => "이 일의 PR 이 어느 것인지 주소를 알려 주세요.".into(),
+            let ask = match (asked_branch(&attempt), attempt.candidates.as_slice()) {
+                (Some(branch), _) => format!(
+                    "`{branch}` 브랜치의 PR 하나를 찾지 못했습니다. 다른 이름으로 올렸으면 PR 주소를, 아직이면 진행 상황을 알려 주세요."
+                ),
+                (None, [candidate]) => format!("#{} 가 이 일의 PR 인가요?", candidate.pull.number),
+                (None, []) => {
+                    "이 일의 PR 이 보이지 않습니다. PR 주소와 진행 상황을 알려 주세요.".into()
+                }
+                (None, _) => "이 일의 PR 이 어느 것인지 주소를 알려 주세요.".into(),
             };
             let ready_at = state
                 .pending_nudge
@@ -461,6 +476,9 @@ struct Readings {
     list_complete: bool,
     pull_failed: bool,
     numbers: BTreeMap<u64, ()>,
+    /// Same-repository PRs of any state whose head is the branch this throw asked for.
+    named: BTreeSet<u64>,
+    named_complete: bool,
     pulls: Vec<GithubPullRequestObservation>,
 }
 
@@ -519,18 +537,34 @@ fn due(attempt: &Attempt, now: i64, wake: LookWake) -> bool {
 fn provenance(
     attempt: &Attempt,
     state: &Observation,
+    read: &Readings,
     observed: &GithubPullRequestObservation,
 ) -> Option<PullProvenance> {
     let pull = facts::pull(observed).pull;
-    if let Some(known) = &attempt.linked
-        && known.pull.repository_id == pull.repository_id
-        && known.pull.number == pull.number
-        && known.linked_by == LinkedBy::Person
-    {
+    let known = attempt
+        .linked
+        .as_ref()
+        .filter(|known| {
+            known.pull.repository_id == pull.repository_id && known.pull.number == pull.number
+        })
+        .map(|known| known.linked_by);
+    if known == Some(LinkedBy::Person) {
         return Some(PullProvenance::Person {
             pull,
             attempt_id: attempt.id.clone(),
             revision: attempt.revision,
+        });
+    }
+    // Two PRs of one branch name prove nothing. An unfinished list may hide the second one, but it
+    // does not take back a link that a full list has proved.
+    let head_branch = &observed.pull_request.head_branch;
+    if asked_branch(attempt).as_ref() == Some(head_branch)
+        && read.named.iter().all(|number| *number == pull.number)
+        && (read.named_complete || known == Some(LinkedBy::Branch))
+    {
+        return Some(PullProvenance::Branch {
+            pull,
+            head_branch: head_branch.clone(),
         });
     }
     let thrown = attempt.throw.as_ref()?;
@@ -564,7 +598,7 @@ fn record_pulls(
     if validation
         .linked
         .as_ref()
-        .is_some_and(|linked| linked.linked_by == LinkedBy::Reply)
+        .is_some_and(|linked| matches!(linked.linked_by, LinkedBy::Reply | LinkedBy::Branch))
     {
         validation.linked = None;
     }
@@ -576,7 +610,7 @@ fn record_pulls(
             pull: &pull,
             assignments: PullAssignments::Complete(assignments),
         };
-        let proof = provenance(attempt, state, observed);
+        let proof = provenance(attempt, state, read, observed);
         let decision = decide_pull_link(&context, proof.as_ref(), LinkQuestionState::Asked);
         if let PullLinkDecision::Rejected(reason) = decision {
             if matches!(

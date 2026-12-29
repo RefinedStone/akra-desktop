@@ -38,6 +38,8 @@ pub struct GithubPullRequest {
     pub base_branch: String,
     /// `repository_id` 와 다르면 포크이다. head 저장소가 지워졌으면 `None` 이다.
     pub head_repository_id: Option<String>,
+    /// head 브랜치의 이름이다. 포크도 같은 이름을 쓸 수 있다.
+    pub head_branch: String,
     pub head_sha: GithubCommitSha,
     pub opened_at: DateTime<Utc>,
 }

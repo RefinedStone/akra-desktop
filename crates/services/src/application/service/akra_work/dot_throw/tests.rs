@@ -543,6 +543,7 @@ fn the_first_message_is_written_then_sent_once() {
         "develop 브랜치로 PR",
         "CI 가 실패하면 고쳐 주세요",
         "합치지는 마세요",
+        "작업 브랜치의 이름은 `akra/2f8fe63a6224`",
         "Codex 를 부르지 말고",
     ] {
         assert!(text.contains(part), "{part}: {text}");

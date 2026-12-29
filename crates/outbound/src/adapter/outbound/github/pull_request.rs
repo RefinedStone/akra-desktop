@@ -689,6 +689,7 @@ impl PullRow {
             url: self.html_url,
             base_branch: self.base.name,
             head_repository_id: self.head.repo.map(|repo| repo.node_id),
+            head_branch: self.head.name,
             head_sha: GithubCommitSha::new(self.head.sha),
             opened_at: self.created_at,
         })
@@ -697,6 +698,8 @@ impl PullRow {
 
 #[derive(Deserialize)]
 struct HeadRow {
+    #[serde(rename = "ref")]
+    name: String,
     sha: String,
     repo: Option<RepositoryRow>,
 }

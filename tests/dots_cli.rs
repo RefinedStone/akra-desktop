@@ -147,6 +147,7 @@ impl FakePull {
             url: format!("https://github.com/{REPO}/pull/42"),
             base_branch: "dev".into(),
             head_repository_id: Some("repo-sample-1".into()),
+            head_branch: "work/42".into(),
             head_sha: GithubCommitSha::new("a".repeat(40)),
             opened_at: DateTime::from_timestamp_millis(START + 60_000).unwrap(),
         }

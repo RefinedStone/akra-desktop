@@ -173,7 +173,8 @@ fn validate_merge(
     let chunk = validate_context(context).map_err(Reject::Context)?;
     let linked = context.attempt.linked.as_ref().ok_or(Reject::NotLinked)?;
     if (linked.linked_by == LinkedBy::Delivery && context.attempt.engine != Engine::Codex)
-        || (linked.linked_by == LinkedBy::Reply && context.attempt.engine != Engine::Dot)
+        || (matches!(linked.linked_by, LinkedBy::Reply | LinkedBy::Branch)
+            && context.attempt.engine != Engine::Dot)
     {
         return Err(Reject::InvalidLinkProvenance);
     }

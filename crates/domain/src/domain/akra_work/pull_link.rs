@@ -1,7 +1,24 @@
 //! Provenance plus every context check is required to attach a PR (#4440, D2 section 5).
-use super::attempt::{LinkedBy, LinkedPull, MessageKind, PullRef};
+use sha2::{Digest, Sha256};
+
+use super::attempt::{Attempt, LinkedBy, LinkedPull, MessageKind, PullRef};
 use super::engine::Engine;
 use super::pull_facts::{PullContext, PullContextRejection, has_text, validate_context};
+
+/// The branch a throw asks for. The attempt id alone gives it, so it is unique and never read from a reply.
+pub fn work_branch(attempt_id: &str) -> String {
+    let digest = format!("{:x}", Sha256::digest(attempt_id));
+    format!("akra/{}", &digest[..12])
+}
+
+/// `None`: the first message did not ask for a branch. Attempts from before the rule stay candidates.
+pub fn asked_branch(attempt: &Attempt) -> Option<String> {
+    let branch = work_branch(&attempt.id);
+    let mut messages = attempt.throw.iter().flat_map(|throw| &throw.messages);
+    messages
+        .any(|message| message.kind == MessageKind::First && message.text.contains(&branch))
+        .then_some(branch)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PullProvenance {
@@ -13,6 +30,8 @@ pub enum PullProvenance {
         reply_to: String,
         replied_at: i64,
     },
+    /// GitHub reports this head branch. The caller saw no other PR of the repository with the same name.
+    Branch { pull: PullRef, head_branch: String },
     /// Explicit confirmation, scoped to this attempt and chunk revision.
     Person {
         pull: PullRef,
@@ -50,6 +69,7 @@ pub enum PullLinkRejection {
     ReplySourceMismatch,
     ReplyNotToThisThrow,
     ReplyPredatesMessage,
+    BranchNotAsked,
     ConfirmationAttemptMismatch,
     ConfirmationRevisionMismatch,
     DeliveryNotFromCodex,
@@ -108,6 +128,7 @@ fn validate_provenance(
     use PullLinkRejection as Reject;
     let pull = match provenance {
         PullProvenance::Reply { pull, .. }
+        | PullProvenance::Branch { pull, .. }
         | PullProvenance::Person { pull, .. }
         | PullProvenance::Delivery { pull, .. } => pull,
     };
@@ -146,6 +167,12 @@ fn validate_provenance(
                 return Err(Reject::ReplyPredatesMessage);
             }
             Ok(LinkedBy::Reply)
+        }
+        PullProvenance::Branch { head_branch, .. } => {
+            if asked_branch(context.attempt).as_ref() != Some(head_branch) {
+                return Err(Reject::BranchNotAsked);
+            }
+            Ok(LinkedBy::Branch)
         }
         PullProvenance::Person {
             attempt_id,

@@ -17,6 +17,7 @@ use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, MessageKind, Role, SentMessage, Throw, ThrowMessage,
 };
 use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::pull_link::work_branch;
 use crate::domain::akra_work::{Budget, Chunk, ChunkState, Decision, Work, WorkStage};
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
@@ -201,7 +202,7 @@ impl DotThrowService {
         self.check_gap(&attempts, *last_try)?;
         let chunk = free_chunk(&work.chunks, chunk_id, &attempts)?;
         check_going(work.stage, Some(chunk.state))?;
-        let text = first_text(&work, chunk)?;
+        let text = first_text(&work, chunk, attempt_id)?;
         let started_at = (self.now)();
         reserve(&mut work.budget, started_at)?;
         // 계정을 읽은 뒤에 목록을 읽는다. 그 사이에 계정이 바뀌면 고른 dot 이 없거나, 보낼 때 거절된다.
@@ -819,8 +820,8 @@ fn ready_room(dots: &[DotSummary], dot_id: &str) -> Result<String, DotThrowError
         .ok_or(DotThrowError::DotNotReady("dot_room_missing"))
 }
 
-/// 첫 말이다. 할 일 하나와 지킬 결정만 담고, 표식이나 정해진 답장을 시키지 않는다.
-fn first_text(work: &Work, chunk: &Chunk) -> Result<String, DotThrowError> {
+/// 첫 말이다. 할 일 하나, 지킬 결정, 작업 브랜치의 이름만 담고, 글에 넣을 표식이나 정해진 답장을 시키지 않는다.
+fn first_text(work: &Work, chunk: &Chunk, attempt_id: &str) -> Result<String, DotThrowError> {
     let repository = work
         .repository
         .as_ref()
@@ -851,9 +852,12 @@ fn first_text(work: &Work, chunk: &Chunk) -> Result<String, DotThrowError> {
     };
     let text = format!(
         "{} 저장소에서 할 일 하나를 부탁합니다.\n\n{title}{task}{keeps}\n\n\
-         직접 만들고 시험한 뒤 {} 브랜치로 PR 을 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요.\n\n\
+         직접 만들고 시험한 뒤 {} 브랜치로 PR 을 올려 주세요. CI 가 실패하면 고쳐 주세요. 합치지는 마세요. \
+         작업 브랜치의 이름은 `{}` 로 해 주세요.\n\n\
          Codex 를 부르지 말고 자체 서브에이전트로 해 주세요.",
-        work.project, repository.base_branch,
+        work.project,
+        repository.base_branch,
+        work_branch(attempt_id),
     );
     checked(text, &work.decisions)
 }

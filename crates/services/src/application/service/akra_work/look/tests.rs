@@ -16,6 +16,7 @@ use crate::application::port::outbound::github_pull_request_port::{
 };
 use crate::domain::akra_work::Said;
 use crate::domain::akra_work::engine::EngineSettings;
+use crate::domain::akra_work::pull_link::work_branch;
 use crate::domain::github_review::GithubCommitSha;
 use anyhow::{Result, bail};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -532,6 +533,16 @@ impl Fixture {
     fn attempt(&self) -> Attempt {
         self.store.data.lock().unwrap().attempts[0].clone()
     }
+    /// A pull request of this repository on the branch that this throw asked for.
+    fn own_pull(&self, number: u64) {
+        self.pull(number, GithubRequiredCheckStatus::Passed);
+        self.edit(number, |pull| pull.head_branch = work_branch("attempt"));
+    }
+    fn edit(&self, number: u64, edit: impl Fn(&mut GithubPullRequest)) {
+        let mut pulls = self.github.pulls.lock().unwrap();
+        let mut found = pulls.iter_mut().map(|pull| &mut pull.pull_request);
+        edit(found.find(|pull| pull.number == number).unwrap());
+    }
     fn pull(&self, number: u64, status: GithubRequiredCheckStatus) {
         self.github
             .pulls
@@ -544,6 +555,7 @@ impl Fixture {
                     url: format!("https://github.com/{REPO}/pull/{number}"),
                     base_branch: "dev".into(),
                     head_repository_id: Some("repo-sample-1".into()),
+                    head_branch: format!("work/{number}"),
                     head_sha: GithubCommitSha::new("a".repeat(40)),
                     opened_at: DateTime::from_timestamp_millis(START + 60_000).unwrap(),
                 },
@@ -833,6 +845,8 @@ fn ambiguous_two_proven_pulls_never_choose_one_arbitrarily() {
     assert!(f.attempt().linked.is_none());
 }
 
+#[path = "branch_tests.rs"]
+mod branch;
 #[path = "edge_tests.rs"]
 mod edges;
 

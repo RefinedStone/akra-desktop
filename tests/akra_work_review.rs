@@ -44,6 +44,7 @@ fn clean() -> GithubPullRequestObservation {
             url: String::new(),
             base_branch: "dev".into(),
             head_repository_id: Some("repo-sample-1".into()),
+            head_branch: "work/42".into(),
             head_sha: Sha::new(HEAD),
             opened_at: DateTime::from_timestamp(100, 0).unwrap(),
         },
