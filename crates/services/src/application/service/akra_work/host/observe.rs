@@ -21,6 +21,31 @@ struct Job {
     nudge_at: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum TimerKind {
+    Deadline,
+    Nudge,
+}
+impl TimerKind {
+    fn wake(self) -> LookWake {
+        match self {
+            Self::Deadline => LookWake::Deadline,
+            Self::Nudge => LookWake::Nudge,
+        }
+    }
+}
+impl Job {
+    fn at(&self, kind: TimerKind) -> Option<i64> {
+        match kind {
+            TimerKind::Deadline => self.deadlines.first().copied(),
+            TimerKind::Nudge => self.nudge_at,
+        }
+    }
+    fn key(&self, kind: TimerKind) -> (String, TimerKind) {
+        (self.attempt.clone(), kind)
+    }
+}
+
 impl AkraWorkHost {
     pub(super) fn observe(&self, id: &str, wake: LookWake) -> anyhow::Result<()> {
         let Some(work) = self.store.work(id)? else {
@@ -70,13 +95,17 @@ impl AkraWorkHost {
 
     pub(super) fn has_observation_deadline(&self) -> bool {
         let paused = self
-            .paused_nudges
+            .paused_wakes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.jobs().map_or(true, |jobs| {
             jobs.iter().any(|job| {
-                !job.deadlines.is_empty()
-                    || (job.nudge_at.is_some() && !paused.contains(&job.attempt))
+                [TimerKind::Deadline, TimerKind::Nudge]
+                    .into_iter()
+                    .any(|kind| {
+                        job.at(kind)
+                            .is_some_and(|at| !paused.contains(&(job.attempt.clone(), kind, at)))
+                    })
             })
         })
     }
@@ -127,10 +156,9 @@ type Room = (String, String);
 async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
     let (events, mut incoming) = mpsc::channel::<(Room, LookWake)>(32);
     let mut watches: BTreeMap<Room, Box<dyn Send>> = BTreeMap::new();
-    // A refused/stale write must not spin on an already-due deadline. Another event/person or a
-    // restart can try it again; keep other throws and future deadlines independent.
-    let mut failed: BTreeMap<String, i64> = BTreeMap::new();
-    let mut nudge_retries: BTreeMap<String, LocalRetry> = BTreeMap::new();
+    // A local read/CAS failure is neither completion nor absence. Bound one-shot recovery
+    // of each durable timer independently; pause after exhaustion until a real event/restart.
+    let mut retries: BTreeMap<(String, TimerKind), LocalRetry> = BTreeMap::new();
     let mut jobs: Vec<Job> = Vec::new();
     let mut deferred: BTreeMap<Room, LookWake> = BTreeMap::new();
     let mut read_failures = 0usize;
@@ -165,21 +193,25 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
                 let wait = [retry, future_deadline].into_iter().flatten().min();
                 drop(owner);
                 tokio::select! {
-                    result = changed.changed() => { if result.is_err() { return; } read_failures = 0; }
+                    result = changed.changed() => { if result.is_err() { return; } read_failures = 0; retries.retain(|_, retry| retry.ready_at.is_some()); }
                     event = incoming.recv() => { let Some((room, wake)) = event else { return }; defer(&mut deferred, room, wake); read_failures = 0; }
                     _ = wait_for(wait) => {}
                 }
                 continue;
             }
         }
-        let active: BTreeSet<_> = jobs.iter().map(|job| job.attempt.as_str()).collect();
-        failed.retain(|id, _| active.contains(id.as_str()));
-        nudge_retries.retain(|id, _| active.contains(id.as_str()));
-        owner
-            .paused_nudges
+        retries.retain(|(id, kind), retry| {
+            jobs.iter()
+                .any(|job| job.attempt == *id && job.at(*kind) == Some(retry.for_at))
+        });
+        *owner
+            .paused_wakes
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|id| active.contains(id.as_str()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = retries
+            .iter()
+            .filter(|(_, retry)| retry.ready_at.is_none())
+            .map(|((id, kind), retry)| (id.clone(), *kind, retry.for_at))
+            .collect();
         let events_to_handle = std::mem::take(&mut deferred);
         let handled_event = !events_to_handle.is_empty();
         for (room, wake) in events_to_handle {
@@ -190,15 +222,15 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
                 .iter()
                 .filter(|job| job.account == room.0 && job.room == room.1)
             {
-                nudge_retries.remove(&job.attempt);
+                for kind in [TimerKind::Deadline, TimerKind::Nudge] {
+                    retries.remove(&job.key(kind));
+                }
                 owner
-                    .paused_nudges
+                    .paused_wakes
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(&job.attempt);
-                if look(&owner, job, wake).await {
-                    failed.remove(&job.attempt);
-                }
+                    .retain(|(id, _, _)| id != &job.attempt);
+                look(&owner, job, wake).await;
             }
         }
         if handled_event {
@@ -237,8 +269,8 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
         let eligible = |job: &Job| {
             scheduled(
                 job,
-                failed.get(&job.attempt).copied(),
-                nudge_retries.get(&job.attempt),
+                retries.get(&job.key(TimerKind::Deadline)),
+                retries.get(&job.key(TimerKind::Nudge)),
                 now,
             )
         };
@@ -247,29 +279,28 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
             .filter_map(|job| {
                 eligible(job)
                     .filter(|(at, _)| *at <= now)
-                    .map(|(_, wake)| (job.clone(), wake))
+                    .map(|(_, kind)| (job.clone(), kind))
             })
             .collect();
         if !due.is_empty() {
-            for (job, wake) in due {
-                let ok = look(&owner, &job, wake).await;
-                if wake == LookWake::Nudge {
-                    let mut paused = owner
-                        .paused_nudges
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if ok {
-                        nudge_retries.remove(&job.attempt);
-                        paused.remove(&job.attempt);
-                    } else {
-                        let retry = nudge_retries.entry(job.attempt.clone()).or_default();
-                        retry.failed(now);
-                        if retry.ready_at.is_none() {
-                            paused.insert(job.attempt);
-                        }
+            for (job, kind) in due {
+                let ok = look(&owner, &job, kind.wake()).await;
+                let key = job.key(kind);
+                let mut paused = owner
+                    .paused_wakes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if ok {
+                    retries.remove(&key);
+                    paused.retain(|(id, timer, _)| id != &job.attempt || *timer != kind);
+                } else if let Some(for_at) = job.at(kind) {
+                    let retry = retries
+                        .entry(key.clone())
+                        .or_insert_with(|| LocalRetry::new(for_at));
+                    retry.failed(now);
+                    if retry.ready_at.is_none() {
+                        paused.insert((job.attempt, kind, for_at));
                     }
-                } else if !ok {
-                    failed.insert(job.attempt, now);
                 }
             }
             continue;
@@ -282,7 +313,13 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
             .map(|at| Duration::from_millis(at.saturating_sub(now).max(0) as u64));
         drop(owner);
         tokio::select! {
-            result = changed.changed() => { if result.is_err() { return; } if let Some(owner) = host.upgrade() { owner.paused_nudges.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear(); } nudge_retries.retain(|_, retry| retry.ready_at.is_some()); }
+            result = changed.changed() => {
+                if result.is_err() { return; }
+                if let Some(owner) = host.upgrade() {
+                    owner.paused_wakes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+                }
+                retries.retain(|_, retry| retry.ready_at.is_some());
+            }
             event = incoming.recv() => { let Some((room, wake)) = event else { return }; defer(&mut deferred, room, wake); }
             _ = wait_for(wait) => {}
 
@@ -303,41 +340,53 @@ fn defer(events: &mut BTreeMap<Room, LookWake>, room: Room, wake: LookWake) {
         .or_insert(wake);
 }
 
-/// A bounded in-process recovery wake when the observer could not advance the durable
-/// intent itself (e.g. snapshot/CAS unavailable). The intent remains on disk for restart.
-#[derive(Default)]
+/// Bounded in-process recovery when the durable state could not be advanced. A later timer
+/// has its own retry budget; an exhausted timer remains on disk for restart/person wake.
 struct LocalRetry {
+    for_at: i64,
     failures: usize,
     ready_at: Option<i64>,
 }
 impl LocalRetry {
+    fn new(for_at: i64) -> Self {
+        Self {
+            for_at,
+            failures: 0,
+            ready_at: Some(for_at),
+        }
+    }
     fn failed(&mut self, now: i64) {
         self.ready_at = [1_000, 2_000, 4_000]
             .get(self.failures)
             .map(|delay| now.saturating_add(*delay));
         self.failures = self.failures.saturating_add(1);
     }
+    fn effective(&self, at: i64) -> Option<i64> {
+        self.ready_at.map(|ready| at.max(ready))
+    }
 }
 fn scheduled(
     job: &Job,
-    ignored: Option<i64>,
-    retry: Option<&LocalRetry>,
+    deadline_retry: Option<&LocalRetry>,
+    nudge_retry: Option<&LocalRetry>,
     now: i64,
-) -> Option<(i64, LookWake)> {
-    let valid = |at: &i64| ignored.is_none_or(|ignored| *at > ignored);
-    let deadline = job.deadlines.iter().copied().find(valid);
+) -> Option<(i64, TimerKind)> {
+    let effective = |kind, retry: Option<&LocalRetry>| {
+        job.at(kind).and_then(|at| match retry {
+            Some(retry) => retry.effective(at),
+            None => Some(at),
+        })
+    };
+    let deadline = effective(TimerKind::Deadline, deadline_retry);
     if deadline.is_some_and(|at| at <= now) {
-        return deadline.map(|at| (at, LookWake::Deadline));
+        return deadline.map(|at| (at, TimerKind::Deadline));
     }
-    let nudge = job.nudge_at.and_then(|at| match retry {
-        Some(retry) => retry.ready_at.map(|ready| at.max(ready)),
-        None => Some(at),
-    });
+    let nudge = effective(TimerKind::Nudge, nudge_retry);
     match (deadline, nudge) {
         (_, Some(at)) if deadline.is_none_or(|deadline| at < deadline) => {
-            Some((at, LookWake::Nudge))
+            Some((at, TimerKind::Nudge))
         }
-        (Some(at), _) => Some((at, LookWake::Deadline)),
+        (Some(at), _) => Some((at, TimerKind::Deadline)),
         _ => None,
     }
 }
@@ -402,8 +451,8 @@ mod tests {
         assert_eq!(wake.update(&state), Some(LookWake::Completed(43)));
     }
     #[test]
-    fn pending_intent_remains_a_one_shot_wake_even_after_all_look_deadlines() {
-        let job = Job {
+    fn each_timer_has_its_own_bounded_retry_even_after_the_last_deadline() {
+        let mut job = Job {
             work: "work".into(),
             attempt: "a".into(),
             repository: "o/r".into(),
@@ -412,38 +461,26 @@ mod tests {
             deadlines: vec![],
             nudge_at: Some(42),
         };
-        assert_eq!(scheduled(&job, None, None, 1), Some((42, LookWake::Nudge)));
-        assert_eq!(
-            scheduled(
-                &job,
-                Some(42),
-                Some(&LocalRetry {
-                    failures: 4,
-                    ready_at: None
-                }),
-                42
-            ),
-            None
-        );
-        assert_eq!(
-            scheduled(&job, Some(42), None, 42),
-            Some((42, LookWake::Nudge))
-        );
-        let mut retry = LocalRetry::default();
-        retry.failed(42);
-        assert_eq!(
-            scheduled(&job, Some(42), Some(&retry), 42),
-            Some((1042, LookWake::Nudge))
-        );
-        let mut job = job;
+        assert_eq!(scheduled(&job, None, None, 1), Some((42, TimerKind::Nudge)));
+        let mut paused = LocalRetry::new(42);
+        for now in [42, 1042, 3042, 7042] {
+            paused.failed(now);
+        }
+        assert_eq!(scheduled(&job, None, Some(&paused), 8000), None);
         job.deadlines = vec![40, 80];
         assert_eq!(
             scheduled(&job, None, None, 50),
-            Some((40, LookWake::Deadline))
+            Some((40, TimerKind::Deadline))
+        );
+        let mut deadline = LocalRetry::new(40);
+        deadline.failed(50);
+        assert_eq!(
+            scheduled(&job, Some(&deadline), None, 50),
+            Some((42, TimerKind::Nudge))
         );
         assert_eq!(
-            scheduled(&job, Some(40), None, 50),
-            Some((42, LookWake::Nudge))
+            scheduled(&job, Some(&deadline), Some(&paused), 50),
+            Some((1050, TimerKind::Deadline))
         );
     }
 }

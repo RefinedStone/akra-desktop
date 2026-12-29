@@ -43,7 +43,7 @@ pub struct AkraWorkHost {
     look: LookService,
     observing: AtomicBool,
     reading: AtomicBool,
-    paused_nudges: Mutex<BTreeSet<String>>,
+    paused_wakes: Mutex<BTreeSet<(String, observe::TimerKind, i64)>>,
     repository: RepositoryReader,
     now: Clock,
     /// 같은 id 의 두 요청이 함께 오면 뒤의 것은 앞의 것이 남긴 기록을 받는다.
@@ -66,7 +66,7 @@ impl AkraWorkHost {
             look,
             observing: AtomicBool::new(false),
             reading: AtomicBool::new(false),
-            paused_nudges: Mutex::new(BTreeSet::new()),
+            paused_wakes: Mutex::new(BTreeSet::new()),
             repository,
             now,
             throwing: Mutex::new(()),
