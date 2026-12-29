@@ -4,6 +4,7 @@ pub mod issue_creation;
  * 각 service는 domain 모델과 outbound port를 조합하고, adapter는 이 공개 진입점만 호출한다.
  */
 pub mod admin_debug_harness;
+pub mod akra_work;
 pub mod app_server_prompt_log_query;
 pub mod kernel_command;
 // stored_command 는 저장 명령을 planning 서비스로 실행한다 (plan 18 K4-9d).
