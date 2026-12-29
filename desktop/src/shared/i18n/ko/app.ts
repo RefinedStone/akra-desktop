@@ -75,6 +75,7 @@ export const app = {
   "app.areaPanel": "이 패널",
   "app.limitReset": "Codex 사용 한도가 초기화되었습니다. 이어서 할 수 있습니다.",
   "app.queuedImage": "예약한 이미지",
+  "app.queueStopped": "'{title}' 대화의 예약이 기다립니다. {reason}",
   "app.queueReturned": "보내지 않은 예약 {count}건을 그 대화의 입력창에 돌려놓았습니다.",
   "app.remoteSendUnknown": "원격 호스트 {host}의 전송 결과가 미확정입니다. 다시 연결한 뒤 기록을 확인하세요.",
   "app.remoteDisconnected": "원격 호스트에 연결되어 있지 않습니다.",

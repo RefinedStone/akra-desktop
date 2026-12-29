@@ -423,6 +423,8 @@ export class DesktopSession {
   private readonly kernel: KernelConnection;
   /** AI 화면 조작의 설정이다 (plan 36 §5.9). 로컬 창의 세션만 App 이 넣는다. 등록 상태는 main 이 가진다. */
   agentUi: { enabled(): boolean } | null = null;
+  /** 예약을 보내지 못하고 멈췄다. App 이 넣는다. */
+  onQueueStopped: ((threadId: string, reason: string) => void) | null = null;
   /** 그림 없이 기록을 읽는 둘째 접속이다. 처음 부를 때 연다. 로컬 창의 세션만 App 이 넣는다. */
   history: (() => Pick<ExperimentalConnection, "ready" | "request">) | null = null;
   /** 창이 성공적으로 연 대화의 UI 등록. 다른 창의 claim은 main이 따로 보유한다. */
@@ -460,13 +462,15 @@ export class DesktopSession {
       this.assertWritable("turn/start");
       this.assertSubscribed(threadId);
       this.assertTurnSubmissionAvailable(threadId, true);
-      if (this.viewedThreadId === threadId) await this.hold();
-      if (this.store.getOpenThreadId() !== threadId || this.loading) throw new Error(t("session.queuedNotOpen"));
+      // 연결하지 못했으면 보내지 않은 것이 분명하다. 결과를 모르는 예약으로 보이지 않게 한다.
+      if (this.viewedThreadId === threadId) await this.hold().catch((error) => { throw new JsonRpcError(-32600, errorMessage(error)); });
       const response = await this.startTextTurn(threadId, text, { images, beforeSend });
       return response?.turn?.id ?? "";
-    }, (threadId) => this.connected && this.canSend() && !this.loading && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
-      && this.store.getOpenThreadId() === threadId && this.writerElsewhereThreadId !== threadId,
-      (threadId) => this.nextTurnSettings.validationReason(threadId));
+      // 떠난 대화의 예약도 보낸다. 턴이 도는 대화는 떠나도 구독이 남아서 끝난 것을 안다.
+    }, (threadId) => this.connected && this.canSend() && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
+      && !(this.store.getOpenThreadId() === threadId && this.loading) && this.writerElsewhereThreadId !== threadId,
+      (threadId) => this.nextTurnSettings.validationReason(threadId),
+      (threadId, reason) => this.onQueueStopped?.(threadId, reason));
     this.compaction = new ThreadCompactionController({
       prepare: () => this.hold(),
       request: (method, params) => this.client.request(method, params),
@@ -544,6 +548,7 @@ export class DesktopSession {
           this.engineSettings.connectionChanged(false);
           this.chatHistory?.disconnected();
           this.invalidateConversation();
+          this.nextTurnQueue.pauseAll(t("session.queueDisconnected"));
           this.taskAuthoringEpoch++;
           this.client.reset(state.phase);
           this.kernel.connectionChanged(false);
@@ -1746,9 +1751,13 @@ export class DesktopSession {
     const previousId = this.store.getOpenThreadId();
     const previousSubscribed = previousId !== this.viewedThreadId;
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
-    if (previousId && previousId !== nextThreadId) this.titleSources.delete(previousId);
+    if (previousId && previousId !== nextThreadId) {
+      this.titleSources.delete(previousId);
+      this.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
+    }
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId
-        && !this.pendingTurnStarts.has(previousId) && !this.sendsWaiting.has(previousId) && this.runningTurnId(previousId) === null) {
+        && !this.pendingTurnStarts.has(previousId) && !this.sendsWaiting.has(previousId) && !this.nextTurnQueue.isDue(previousId)
+        && this.runningTurnId(previousId) === null) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
   }
@@ -2260,9 +2269,10 @@ export class DesktopSession {
   private invalidateConversation(): number {
     this.invalidatePrediction();
     this.acknowledgedTurnStarts.clear();
-    this.nextTurnQueue.pauseAll(t("session.queueMoved"));
     this.loading = null;
-    return ++this.conversationGeneration;
+    const generation = ++this.conversationGeneration;
+    this.nextTurnQueue.wake();
+    return generation;
   }
 
   /** `alreadyOpened` 는 이미 구독한 스레드(예: 방금 분기한 대화)이다. 그때는 resume 하지 않고 턴만 읽는다. */
@@ -2365,6 +2375,7 @@ export class DesktopSession {
       if (uiClaim && !retainedUiClaim) await this.releaseUi(uiClaim);
       if (this.loading === loading) {
         this.loading = null;
+        this.nextTurnQueue.wake();
       }
     }
   }

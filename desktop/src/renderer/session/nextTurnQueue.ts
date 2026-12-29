@@ -54,6 +54,8 @@ export class NextTurnQueue {
     private readonly send: (threadId: string, text: string, beforeSend: ((id: number) => void) | undefined, images: readonly string[]) => Promise<string>,
     private readonly canDispatch: (threadId: string) => boolean,
     private readonly preflight: (threadId: string) => string | null = () => null,
+    /** 보내지 못했거나 턴이 실패해서 예약이 멈췄다. 사람이 그 대화를 보고 있지 않을 수 있다. */
+    private readonly stopped: (threadId: string, reason: string) => void = () => {},
   ) {}
 
   snapshot = (threadId: string): NextTurnQueueState => this.states.get(threadId) ?? EMPTY;
@@ -162,6 +164,31 @@ export class NextTurnQueue {
     for (const threadId of this.states.keys()) this.pause(threadId, reason);
   }
 
+  /** 첨부는 그 대화를 보면서 확인하고 보낸다. 그래서 떠나면 첨부가 있는 목록은 사람을 기다린다. */
+  pauseAttached(reason: string): void {
+    for (const [threadId, state] of this.states) {
+      if (state.paused || !state.items.some((item) => item.attachment)) continue;
+      this.pause(threadId, reason);
+      this.stopped(threadId, reason);
+    }
+  }
+
+  /** 곧 저절로 보낼 예약이 있다. */
+  isDue(threadId: string): boolean {
+    const { items, paused } = this.snapshot(threadId);
+    return items.length > 0 && !paused;
+  }
+
+  /** 대화를 읽는 동안 미룬 예약을 보낸다. */
+  wake(): void {
+    for (const threadId of this.states.keys()) void this.drain(threadId);
+  }
+
+  private stop(threadId: string, state: NextTurnQueueState & { paused: string }): void {
+    this.set(threadId, state);
+    if (state.items.length > 0) this.stopped(threadId, state.paused);
+  }
+
   resume(threadId: string, activeTurnId: string | null): void {
     const state = this.snapshot(threadId);
     if (state.items.some((item) => item.state === "unknown")) {
@@ -180,8 +207,8 @@ export class NextTurnQueue {
     const state = this.snapshot(threadId);
     if (state.waitingTurnId !== turnId) return;
     const goalPause = goalManaged ? t("session.queueAfterGoal") : null;
-    this.set(threadId, { ...state, waitingTurnId: null,
-      paused: status === "completed" ? state.paused ?? goalPause : t("session.queueTurnFailedCheck") });
+    if (status !== "completed") return this.stop(threadId, { ...state, waitingTurnId: null, paused: t("session.queueTurnFailedCheck") });
+    this.set(threadId, { ...state, waitingTurnId: null, paused: state.paused ?? goalPause });
     void this.drain(threadId);
   }
 
@@ -211,7 +238,7 @@ export class NextTurnQueue {
     const item = state.items[0];
     if (this.disposed || this.inFlight.has(threadId) || state.paused || state.waitingTurnId || item?.state !== "queued" || item.editing !== undefined || !this.canDispatch(threadId)) return;
     const refusal = this.preflight(threadId);
-    if (refusal) { this.set(threadId, { ...state, paused: refusal }); return; }
+    if (refusal) return this.stop(threadId, { ...state, paused: refusal });
     const active = { id: item.id, controller: new AbortController() };
     this.inFlight.set(threadId, active);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -221,7 +248,7 @@ export class NextTurnQueue {
       const ready = this.snapshot(threadId);
       if (active.controller.signal.aborted || ready.items[0] !== item || ready.paused || ready.waitingTurnId || !this.canDispatch(threadId)) return;
       const changed = prepared && this.preflight(threadId);
-      if (changed) { this.set(threadId, { ...ready, paused: changed }); return; }
+      if (changed) return this.stop(threadId, { ...ready, paused: changed });
       this.set(threadId, { ...ready, items: ready.items.map((value) => value.id === item.id ? { ...value, state: "sending" } : value) });
       const request = this.send(threadId, prepared?.wire ?? item.text, prepared && (id => {
         prepared.beforeSend(id);
@@ -239,21 +266,18 @@ export class NextTurnQueue {
       if (this.disposed) return;
       const current = this.snapshot(threadId);
       const terminal = this.terminals.get(this.key(threadId, turnId));
-      this.set(threadId, { ...current,
-        items: current.items.filter((value) => value.id !== item.id),
-        waitingTurnId: terminal ? null : turnId,
-        paused: terminal && terminal !== "completed" ? t("session.queueTurnFailed") : current.paused,
-      });
+      const next = { ...current, items: current.items.filter((value) => value.id !== item.id), waitingTurnId: terminal ? null : turnId };
+      if (terminal && terminal !== "completed") return this.stop(threadId, { ...next, paused: t("session.queueTurnFailed") });
+      this.set(threadId, next);
     } catch (error) {
       if (!active.controller.signal.aborted) {
         const current = this.snapshot(threadId);
         // 서버가 실행하지 않은 것이 분명하다. 이유를 보이고 예약을 그대로 둔다.
         if ((error instanceof JsonRpcError && error.code === GOAL_WORK_IN_PROGRESS) || (!item.attachment && isDefiniteRejection(error))) {
-          this.set(threadId, { ...current,
+          return this.stop(threadId, { ...current,
             items: current.items.map(value => value.id === item.id ? { ...value, state: "queued" } : value),
             paused: error.message,
           });
-          return;
         }
         if (item.attachment && (!submitted || error instanceof JsonRpcError)) {
           if (!current.items.some(value => value.id === item.id)) return;
@@ -262,7 +286,7 @@ export class NextTurnQueue {
             paused: t("session.queueReviewAttachments"), attachmentNotice: { scope: item.attachment.scope, message } });
           return;
         }
-        this.set(threadId, { ...current,
+        this.stop(threadId, { ...current,
           items: current.items.map((value) => value.id === item.id ? { ...value, state: "unknown" } : value),
           paused: t("session.queueSendUnknown"),
         });
