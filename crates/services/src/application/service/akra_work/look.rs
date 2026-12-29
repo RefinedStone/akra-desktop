@@ -1,5 +1,7 @@
 //! C2 observes a thrown build. Events/deadlines invoke one bounded read, never a polling loop.
+//! `codex` observes a build that was handed to Codex.
 //! This service records evidence and at most one durable nudge. It never retries, hands off or merges.
+mod codex;
 mod facts;
 mod room;
 
@@ -56,18 +58,20 @@ pub fn next_deadline(attempt: &Attempt, now: i64) -> Option<i64> {
 
 /// Empty: every deadline has been used, or the attempt is not observed.
 pub(super) fn deadlines(attempt: &Attempt) -> impl Iterator<Item = i64> + '_ {
-    let seen = if attempt.state.is_closed() || attempt.engine != Engine::Dot {
-        DEADLINES.len()
-    } else {
-        attempt
-            .observation
-            .as_ref()
-            .map_or(0, |state| state.deadlines_seen) as usize
+    let (since, offsets): (i64, &[i64]) = match attempt.engine {
+        _ if attempt.state.is_closed() => (0, &[]),
+        Engine::Dot => (attempt.started_at, &DEADLINES),
+        Engine::Codex => (codex::since(attempt), &codex::DEADLINES),
+        _ => (0, &[]),
     };
-    DEADLINES
+    let seen = attempt
+        .observation
+        .as_ref()
+        .map_or(0, |state| state.deadlines_seen) as usize;
+    offsets
         .iter()
         .skip(seen)
-        .map(|offset| attempt.started_at.saturating_add(*offset))
+        .map(move |offset| since.saturating_add(*offset))
 }
 
 type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
@@ -81,6 +85,7 @@ pub struct LookService {
     thrower: Arc<DotThrowService>,
     account: AccountReader,
     now: Clock,
+    codex: Option<codex::Handed>,
     /// One observer for the Gateway ledger: assignments cannot race between different works.
     turn: Mutex<()>,
 }
@@ -101,6 +106,7 @@ impl LookService {
             thrower,
             account,
             now,
+            codex: None,
             turn: Mutex::new(()),
         }
     }
@@ -111,6 +117,15 @@ impl LookService {
 
     pub(super) fn account(&self) -> Option<String> {
         (self.account)()
+    }
+
+    /// The host schedules only attempts that this service can read.
+    pub(super) fn watches(&self, work: &Work, attempt: &Attempt) -> bool {
+        current(work, attempt)
+            && match attempt.engine {
+                Engine::Codex => self.codex.is_some(),
+                _ => attempt.throw.is_some(),
+            }
     }
 
     pub(super) fn watch_room(
@@ -136,6 +151,12 @@ impl LookService {
         let attempt = find_attempt(&attempts, attempt_id)?;
         if !current(&work, attempt) || !due(attempt, now, wake) {
             return Ok(None);
+        }
+        if attempt.engine == Engine::Codex {
+            return match &self.codex {
+                Some(handed) => self.look_codex(handed, &work, attempt, repository, wake, now),
+                None => Ok(None),
+            };
         }
         // Recovery looks for the original request_id. It never dispatches an uncertain message.
         let same_account = attempt
@@ -514,7 +535,7 @@ fn find_attempt<'a>(attempts: &'a [Attempt], id: &str) -> Result<&'a Attempt> {
 
 pub(super) fn current(work: &Work, attempt: &Attempt) -> bool {
     attempt.work_id == work.id
-        && attempt.engine == Engine::Dot
+        && matches!(attempt.engine, Engine::Dot | Engine::Codex)
         && attempt.role == Role::Build
         && !attempt.state.is_closed()
         && !matches!(work.stage, WorkStage::Done | WorkStage::Stopped)

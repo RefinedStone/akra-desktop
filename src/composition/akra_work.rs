@@ -12,6 +12,7 @@ use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
+use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
@@ -29,6 +30,8 @@ type RepositoryReader = Box<dyn Fn(&str) -> Result<(String, WorkRepository)> + S
 
 struct PullConnections {
     reader: PullReader,
+    /// Codex 에게 넘긴 시도의 PR 은 저장소 kernel 이 연다.
+    kernel: Arc<dyn AkraWorkKernelPort>,
     /// Not installed in production until C3 establishes the response contract.
     review: Option<(Arc<dyn AkraWorkBotPort>, ReviewPolicy)>,
 }
@@ -53,6 +56,7 @@ pub(crate) fn build_host(
             Arc::new(|| codex_auth_path().ok().and_then(|path| dots_account(&path))),
             PullConnections {
                 review: None,
+                kernel: Arc::new(super::akra_work_kernel::AkraWorkKernelAdapter::new()),
                 reader: Box::new(|work| {
                     let repo = work
                         .repository
@@ -113,7 +117,8 @@ fn open_host(
         throws.clone(),
         Box::new(move || account()),
         Box::new(move || look_clock()),
-    );
+    )
+    .with_codex(settings.clone(), pulls.kernel);
     Ok(AkraWorkHost::new(
         store,
         throws,

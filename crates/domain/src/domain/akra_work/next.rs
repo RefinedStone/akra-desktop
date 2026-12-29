@@ -232,7 +232,7 @@ pub fn next(
         } else {
             Role::Explore
         }),
-        (Role::Plan, Person) => Next::AskPerson,
+        (Role::Plan | Role::Build, Person) => Next::AskPerson,
         (Role::Plan, Small) => Next::BuildSmall,
         (Role::Split, Ready) => {
             let count = work
