@@ -2187,7 +2187,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   `Ctrl+J` and ``Ctrl+` `` hide the terminal also when it has the focus. `Ctrl`+click (`⌘`+click on macOS)
   opens a web address in the output, or a link that a program sent, in the default browser; the pointer on it shows the address. It also opens a file of the output, such as `src/a.ts:12`, at that
   line in the chosen editor: a path from the folder where the terminal started, or the only file of that repository with this ending. In a tab that this app opened for a Claude conversation, `Ctrl+J` and `Shift+Enter` are the new line of Claude Code.
-  `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
+  `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. `Ctrl+Shift+F` (`⌘F` on macOS) or the magnifier finds a text in the
+  whole output with its scrollback: it starts at the nearest place and selects it; `Ctrl+F` stays with the shell. **고른 출력을 대화에 넣기** adds the selected
   output to the draft of the open thread as a code block; it does not send.
   In an empty composer the arrow keys recall sent prompts (kept in the window's local storage). While the
   window is not focused, a finished or failed turn and a new approval request raise an OS notification that
