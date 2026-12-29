@@ -6,8 +6,8 @@ import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import { useConversationStore } from "../session/desktopStore";
-import { MOD_KEY, showDocument, type ShownDocument } from "../session/uiStore";
-import { type AnswerFiles, AnswerFilesContext, documentText, folderOf, fullPath } from "./answerFile";
+import { MOD_KEY, showDocument, type ShownDocument, toast } from "../session/uiStore";
+import { type AnswerFiles, AnswerFilesContext, documentText, folderOf, fullPath, headingIndex } from "./answerFile";
 import { DocumentFind } from "./DocumentFind";
 import { rememberPlace, returnToPlace } from "./documentPlace";
 import { Markdown } from "./Markdown";
@@ -15,8 +15,22 @@ import { turnMoment } from "./transcript";
 
 const nameOf = (path: string) => path.split(/[\\/]/).at(-1)!;
 
+/** 제목으로 간 문서이다. 탭을 옮겼다 돌아오면 제목이 아니라 읽던 자리로 간다. */
+const arrived = new WeakSet<ShownDocument>();
+
+function goToHeading(shown: ShownDocument, box: HTMLElement): boolean {
+  if (shown.heading === undefined || arrived.has(shown)) return false;
+  arrived.add(shown);
+  const headings = [...box.querySelectorAll("h1, h2, h3, h4, h5, h6")];
+  const heading = headings[headingIndex(headings.map(({ textContent }) => textContent), shown.heading)];
+  if (!heading) toast(t("conversation.noHeading", { heading: shown.heading }));
+  heading?.scrollIntoView({ block: "start" });
+  return heading !== undefined;
+}
+
 /** 턴이 시작하거나 끝나거나 다른 앱에서 돌아오면 글과 그림을 다시 읽는다: 모델이나 사람이 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
-export function AnswerDocument({ document: { folder, path, from }, files }: { document: ShownDocument; files: AnswerFiles }) {
+export function AnswerDocument({ document: shown, files }: { document: ShownDocument; files: AnswerFiles }) {
+  const { folder, path, from } = shown;
   const moment = useConversationStore((state) => turnMoment(state.transcript));
   const [returns, setReturns] = useState(0);
   useEffect(() => {
@@ -41,9 +55,9 @@ export function AnswerDocument({ document: { folder, path, from }, files }: { do
   useLayoutEffect(() => {
     const box = textRef.current;
     if (!drawn || !box) return;
-    returnToPlace(full, box);
+    if (!goToHeading(shown, box)) returnToPlace(full, box);
     return () => rememberPlace(full, box);
-  }, [drawn, full]);
+  }, [drawn, full, shown]);
   // 연 문서에 포커스를 둔다: 글쇠로 내리고, 찾기도 이 문서에서 한다. 글을 쓰는 중이면 그대로 둔다.
   useReturnFocus(true);
   useEffect(() => {
@@ -74,7 +88,7 @@ export function AnswerDocument({ document: { folder, path, from }, files }: { do
       {finding && <DocumentFind textRef={textRef} text={text} onClose={() => setFinding(false)} />}
       {error && <p className="error" role="alert">{error}</p>}
       {/* 문서 안의 링크와 그림은 문서의 폴더에서 시작한다. */}
-      <AnswerFilesContext.Provider value={{ folder: folderOf(full), files, revision, moment: revision }}>
+      <AnswerFilesContext.Provider value={{ folder: folderOf(full), document: nameOf(full), files, revision, moment: revision }}>
         <div className="answer-document-text" tabIndex={0} ref={textRef}>{text !== null && <Markdown text={text} internalLinks={false} />}</div>
       </AnswerFilesContext.Provider>
     </aside>

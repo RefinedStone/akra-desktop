@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { answerFile, documentText, findWrittenFile, folderOf, fullPath, writtenFile } from "./answerFile";
+import { answerFile, documentText, findWrittenFile, folderOf, fullPath, headingIndex, writtenFile } from "./answerFile";
 
 it("reads the file and the line that an answer links to", () => {
   const file = (href: string) => { const read = answerFile(href); return read && `${read.path}|${read.line}`; };
@@ -44,6 +44,12 @@ it("starts the links of a document from its folder, also at the root", () => {
   expect(fullPath("C:/work", "/home/a.md")).toBe("/home/a.md");
   expect([fullPath("C:\\work\\docs\\", "../README.md"), fullPath("/work/docs", "./../docs//a.md"), fullPath("/", "../a.md")]).toEqual(["C:/work/README.md", "/work/docs/a.md", "/a.md"]);
   expect(fullPath("\\\\wsl.localhost\\Ubuntu\\repo\\docs", "../README.md")).toBe("//wsl.localhost/Ubuntu/repo/README.md");
+});
+
+it("finds the heading of a link as GitHub does", () => {
+  expect(["a.md#%EC%84%A4%EC%B9%98", "a.md#100%", "a.md#L7", "a.md:7#x", "a.md"].map((href) => answerFile(href)?.heading)).toEqual(["설치", "100%", undefined, undefined, undefined]);
+  const titles = ["1. 문제 (요약)", "설치", "설치", "`akra_core` / Kernel"];
+  expect(["1-문제-요약", "설치", "설치-1", "akra_core--Kernel", "설치-2", "없음"].map((heading) => headingIndex(titles, heading))).toEqual([0, 1, 2, 3, -1, -1]);
 });
 
 it("shows the properties at the start of a document as code", () => {

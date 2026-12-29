@@ -21,11 +21,13 @@ await writeFile(join(folder, "docs/report.md"), report("처음"));
 const LINES = Array.from({ length: 300 }, (_, index) => `${index > 160 ? "  " : ""}- ${index === 20 || index === 180 ? "주의" : `${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`}`);
 const next = (added, inner = []) => writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${added}${[...LINES.slice(0, 170), ...inner, ...LINES.slice(170)].join("\n")}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
 await next("");
+const chapter = (title) => `## ${title}\n\n${"이 장의 문단입니다.\n\n".repeat(60)}`;
+await writeFile(join(folder, "docs/guide.md"), `# 안내\n\n[첫 장으로](#1-첫째-장) [둘째 장으로](guide.md#2-둘째-장) [없는 장으로](#3-셋째-장)\n\n${chapter("1. 첫째 장")}${chapter("2. 둘째 장")}[보고서로](report.md)\n`);
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turn = (id, status, items) => ({ id, status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
 const turns = [turn("first", "completed", [
   { type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: "주문 화면을 점검하세요", text_elements: [] }] },
-  { type: "agentMessage", id: "a", text: `점검을 마쳤습니다. [보고서](<${folder}/docs/report.md>)를 보세요. [줄](docs/report.md:3) [없는 문서](docs/none.md)`, phase: "final_answer", questions: null },
+  { type: "agentMessage", id: "a", text: `점검을 마쳤습니다. [보고서](<${folder}/docs/report.md>)를 보세요. [줄](docs/report.md:3) [없는 문서](docs/none.md) [둘째 장](docs/guide.md#2-%EB%91%98%EC%A7%B8-%EC%9E%A5)`, phase: "final_answer", questions: null },
 ])];
 const threads = [{ ...listed, cwd: folder }, { ...listed, id: "other", name: "다른 대화", cwd: folder, updatedAt: listed.updatedAt - 100 }];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -238,6 +240,33 @@ try {
   assert.equal(await back.getAttribute("title"), "관련 문서 목록");
   await back.click();
   await page.getByTestId("documents-panel").waitFor();
+
+  // 제목을 가리키는 링크는 그 제목으로 간다. 문서 안의 차례도 같다.
+  const atTop = (title) => page.waitForFunction((name) => {
+    const heading = [...document.querySelectorAll(".answer-document-text h2")].find((each) => each.textContent === name);
+    return heading && Math.abs(heading.getBoundingClientRect().top - document.querySelector(".answer-document-text").getBoundingClientRect().top) < 30;
+  }, title);
+  await link("둘째 장").click();
+  await atTop("2. 둘째 장");
+  await body.evaluate((element) => { element.scrollTop += 300; });
+  const read = await body.evaluate((element) => element.scrollTop);
+  await tab("변경");
+  await doc.waitFor({ state: "detached" });
+  await tab("문서");
+  await doc.getByRole("heading", { name: "2. 둘째 장" }).waitFor();
+  assert.ok(Math.abs(await body.evaluate((element) => element.scrollTop) - read) <= 1, "the place that the person read, not the heading again");
+  await body.evaluate((element) => { element.scrollTop = 0; });
+  await doc.getByRole("link", { name: "첫 장으로" }).click();
+  await atTop("1. 첫째 장");
+  await doc.getByRole("link", { name: "둘째 장으로" }).evaluate((element) => element.click());
+  await atTop("2. 둘째 장");
+  const there = await body.evaluate((element) => element.scrollTop);
+  await doc.getByRole("link", { name: "없는 장으로" }).evaluate((element) => element.click());
+  await page.locator(".toast").filter({ hasText: "이 문서에 '3-셋째-장' 제목이 없습니다." }).waitFor();
+  assert.equal(await body.evaluate((element) => element.scrollTop), there, "a heading that is not there does not move the text");
+  assert.equal(await back.getAttribute("title"), "관련 문서 목록", "a link in the same document is not another document");
+  console.log("PASS a link to a heading goes to that heading");
+
   await link("보고서").click();
   await doc.waitFor();
   await page.getByRole("button", { name: "현황판", exact: true }).click();

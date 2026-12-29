@@ -5,6 +5,8 @@ export interface AnswerFile {
   /** 절대 경로이거나 대화의 작업 폴더에서 시작하는 경로이다. */
   path: string;
   line: number | null;
+  /** 문서 안의 제목이다: `guide.md#설치` 의 `설치`. */
+  heading?: string;
 }
 
 /** 답이 가리키는 이 PC 의 파일로 하는 일이다. `folder` 는 대화의 작업 폴더이다. */
@@ -43,19 +45,36 @@ export function fullPath(folder: string, path: string): string {
 }
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
-export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
+export const AnswerFilesContext = createContext<{ folder: string; files: AnswerFiles; /** 글이 문서이면 그 파일의 이름이다. `#제목` 링크가 문서 안에서 간다. */ document?: string; revision?: unknown; /** 턴이 시작하거나 끝나면 바뀐다. */ moment?: unknown; /** 대화의 글이다. 커밋 그래프는 대화의 저장소를 보이므로 문서 안의 커밋은 열지 않는다. */ commits?: true } | null>(null);
+
+/**
+ * GitHub 와 같은 규칙으로 제목의 자리를 찾는다: `## 1. 문제 (요약)` 은 `1-문제-요약` 이고, 같은 제목이 또 있으면 `-1` 이 붙는다.
+ * 없으면 -1 이다.
+ */
+export function headingIndex(titles: readonly string[], heading: string): number {
+  const seen = new Map<string, number>();
+  return titles.findIndex((title) => {
+    const name = title.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "").replaceAll(" ", "-");
+    const count = seen.get(name) ?? 0;
+    seen.set(name, count + 1);
+    return (count === 0 ? name : `${name}-${count}`) === heading.toLowerCase();
+  });
+}
 
 /** 링크가 가리키는 파일과 줄이다. 웹 주소, 다른 프로토콜, 네트워크 경로, 글 안의 위치는 null 이다. */
 export function answerFile(href: string | undefined): AnswerFile | null {
   const [address = "", fragment = ""] = (href ?? "").split("#", 2);
-  let path = address.replace(/^file:\/\/(?=\/)/i, "");
-  try { path = decodeURIComponent(path); } catch { /* 이름에 `%` 가 있는 파일이다. */ }
+  let path = decoded(address.replace(/^file:\/\/(?=\/)/i, ""));
   const position = /:(\d+)(?::\d+)?$/.exec(path);
   if (position) path = path.slice(0, position.index);
   path = path.replace(/^\/(?=[A-Za-z]:[\\/])/, "");
   if (path === "" || path.startsWith("?") || /^[\\/]{2}/.test(path) || /^[a-z][a-z\d+.-]+:/i.test(path)) return null;
   const line = Number(position?.[1] ?? /^L(\d+)/.exec(fragment)?.[1] ?? 0);
-  return { path, line: line > 0 ? line : null };
+  return { path, line: line > 0 ? line : null, ...(line === 0 && fragment !== "" && { heading: decoded(fragment) }) };
+}
+
+function decoded(text: string): string {
+  try { return decodeURIComponent(text); } catch { return text; } // 이름에 `%` 가 있는 파일이다.
 }
 
 /** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`. 그런 파일이 있는지는 모른다. */

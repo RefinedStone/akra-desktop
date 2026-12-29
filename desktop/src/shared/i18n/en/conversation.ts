@@ -17,6 +17,7 @@ export const conversation = {
   "conversation.document": "Document {path}",
   "conversation.relatedDocuments": "List of related documents",
   "conversation.previousDocument": "Back to {name}",
+  "conversation.noHeading": "This document has no heading '{heading}'.",
   "conversation.findInDocumentKey": "Find in the document ({key}F)",
   "conversation.openInEditor": "Open in the editor",
   "conversation.cannotPlay": "This app cannot play this file.",
