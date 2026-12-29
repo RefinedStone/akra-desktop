@@ -2430,7 +2430,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   The commits of a turn, of the branch, and of the graph show them too, and a file without changed lines says why (binary, renamed, empty, mode only).
   The panel head has the branch, the file count, and the "보기" menu (comparison, split or unified, wrap, fold all,
   refresh); a comparison other than "모든 변경" stays visible in the head.
-  The opened files, the lines in view, the comparison, and the wrap choice stay when the panel closes, shows another tab, or shows another
+  Split or unified and the wrap choice apply to every diff, also in the conversation, and stay after a restart.
+  The opened files, the lines in view, and the comparison stay when the panel closes, shows another tab, or shows another
   conversation. The files and the place belong to the folder; all of it is in the memory of the window (`desktop/src/renderer/conversation/reviewPlace.ts`).
   The search is always visible.
   It finds file paths and, from two characters, the added and removed lines of the comparison, also those of new files (`desktop/src/main/gitChangedText.ts`, at most 4 MB of changed text and 200 new files;

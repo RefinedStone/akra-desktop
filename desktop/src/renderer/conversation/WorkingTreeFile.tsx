@@ -99,9 +99,9 @@ const SOURCE_LABELS: Record<GitDiffSource, string> = {
   untracked: t("conversation.untracked"),
 };
 
-export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, onOpenChange, source, wrap, localOnly, onLineControl, reviewed, onToggleReviewed }: {
+export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, onOpenChange, source, localOnly, onLineControl, reviewed, onToggleReviewed }: {
   cwd: string; file: GitChangedFile; /** 목록을 읽은 차례이다. */ revision: number; git: GitAccess; lock: ActionLock; onChanged(): void;
-  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">; wrap: boolean;
+  open: boolean; onOpenChange(open: boolean): void; source: Exclude<GitDiffSource, "untracked">;
   localOnly?: boolean; onLineControl?(path: string, control: ReviewLineControl | null): void;
   reviewed?: boolean; onToggleReviewed?(content: string | null, revision: number): void;
 }) {
@@ -205,7 +205,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
         {conflict && <div className="muted diff-hint">{t("conversation.conflictFile")}</div>}
         {shown.diff && (shown.snapshot
           ? <SnapshotDiffView key={shown.content} cwd={cwd} file={shown.diff} snapshot={shown.snapshot} git={git} onLineControl={reportLine}
-              tools={{ stepper, shown: tools, wrap }} />
+              tools={{ stepper, shown: tools }} />
           : <DiffBody key={file.path} file={shown.diff} />)}
         {shown.snapshot?.contentStatus === "binary" && isPicturePath(file.path)
           ? <ChangedPictures key={shown.snapshot.snapshotId} path={file.path} read={() => git.gitPictures(cwd, shown.snapshot!.snapshotId)}>

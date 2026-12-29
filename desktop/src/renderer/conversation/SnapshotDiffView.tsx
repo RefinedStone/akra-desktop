@@ -8,6 +8,7 @@ import type { ReviewLineControl } from "../agentUi/desktopAgentReview";
 import type { DiffFile } from "./diff";
 import { Icon } from "../design/icons";
 import { diffCoordinates, selectionAt, type DiffCoordinate, type DiffSelection } from "./diffCoordinates";
+import { setDiffWrap, useDiffWrap } from "./diffStyle";
 import { DiffBody, type DiffLineNote, selectablePatch } from "./DiffView";
 import { CONTEXT_REASON, SnapshotContext } from "./SnapshotContext";
 import { DiffFeedbackAction, FeedbackPlace, usePendingComments, useWritingRange } from "./DiffFeedbackSelection";
@@ -22,7 +23,6 @@ export interface FileDiffTools {
   readonly stepper: HTMLElement | null;
   /** 찾기와 줄 범위의 줄을 보인다. */
   readonly shown: boolean;
-  readonly wrap: boolean;
 }
 
 /** #2827 consumes source/side/file coordinates through onSelectionChange. This surface never sends a message. */
@@ -49,8 +49,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   /** diff 엔진은 우리가 넣은 줄도 사람이 고른 것처럼 알린다. 같은 객체이면 무시한다. */
   const given = useRef<SelectedLineRange | null>(null);
   const root = useRef<HTMLElement>(null);
-  const [ownWrap, setWrap] = useState(false);
-  const wrap = tools?.wrap ?? ownWrap;
+  const wrap = useDiffWrap();
   const [whitespace, setWhitespace] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [revealSelection, setRevealSelection] = useState(false);
@@ -157,7 +156,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
   const view = useId();
   const writing = useWritingRange(view, snapshot);
   const pageKey = `${cwd}\0${snapshot.source}\0${file.path}`;
-  const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, wrap, pageKey }), [selectedLines, fromEngine, wrap, pageKey]);
+  const interaction = useMemo(() => ({ selectedLines, onLineSelected: fromEngine, pageKey }), [selectedLines, fromEngine, pageKey]);
   const rangeIsValid = typeof start === "number" && typeof end === "number" &&
     Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start;
   if (selection && (selection.snapshotId !== snapshot.snapshotId || selection.source !== snapshot.source ||
@@ -213,7 +212,7 @@ export function SnapshotDiffView({ cwd, file, snapshot, git, selection: controll
       <label>{t("conversation.lastLine")} <input aria-label={t("conversation.lastLineToChoose")} type="number" min={start || 1} value={end} onChange={(event) => setEnd(Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : "")} /></label>
       <button type="button" className="button" disabled={!rangeIsValid}
         onClick={() => { if (rangeIsValid) choose(selectionAt(snapshot, { side, startLine: start, endLine: end })); }}>{t("conversation.showLines")}</button>
-      {!tools && <label><input type="checkbox" checked={wrap} onChange={(event) => setWrap(event.target.checked)} />{t("conversation.wrapShort")}</label>}
+      {!tools && <label><input type="checkbox" checked={wrap} onChange={(event) => setDiffWrap(event.target.checked)} />{t("conversation.wrapShort")}</label>}
       <label><input type="checkbox" checked={whitespace} onChange={(event) => setWhitespace(event.target.checked)} />{t("conversation.showSpaces")}</label>
     </div>
     {(["old", "new"] as const).map((contentSide) => {

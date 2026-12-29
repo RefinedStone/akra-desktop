@@ -22,7 +22,7 @@ import { type ChangedLine, useChangeSearch } from "./changeSearch";
 import { awaitsChecks, CHECKS_RECHECK_MS } from "./checksWatch";
 import { CommitForm, useCommitRunning } from "./CommitForm";
 import { DiffCounts } from "./DiffView";
-import { setDiffStyle, useDiffStyle } from "./diffStyle";
+import { setDiffStyle, setDiffWrap, useDiffStyle, useDiffWrap } from "./diffStyle";
 import { FoundLines } from "./FoundLines";
 import { GitHubHandoff } from "./GitHubHandoff";
 import { deliveryProgress } from "./deliveryProgress";
@@ -46,9 +46,8 @@ const COMPARISONS: readonly { readonly id: Comparison; readonly label: string; r
   { id: "head_index", label: t("conversation.stagedOnly"), title: t("conversation.headIndex") },
   { id: "index_worktree", label: t("conversation.unstagedOnly"), title: t("conversation.indexWorktree") },
 ];
-/** 변경 패널의 보기 설정이다. 새로 고치거나 패널을 닫았다 열어도 남는다. */
-interface ReviewView { readonly source: Comparison; readonly wrap: boolean }
-let lastView: ReviewView = { source: "head_worktree", wrap: false };
+/** 변경 패널의 비교 기준이다. 새로 고치거나 패널을 닫았다 열어도 남는다. */
+let lastSource: Comparison = "head_worktree";
 
 type PanelState = { phase: "idle" } | { phase: "loading" } | { phase: "failed"; message: string }
   | { phase: "loaded"; cwd: string; result: GitStatusResult;
@@ -214,19 +213,19 @@ export function workingTreeCounts(tree: WorkingTree): { branch: string | null; a
 }
 
 /** 비교 기준, diff 모양, 새로 고침이다. 한 번 고르고 오래 두는 것만 있다. */
-function ViewMenu({ view, onView, loading, onCollapse, onRefresh }: {
-  view: ReviewView; onView(view: ReviewView): void; loading: boolean; onCollapse(): void; onRefresh(): void;
+function ViewMenu({ source, onSource, loading, onCollapse, onRefresh }: {
+  source: Comparison; onSource(source: Comparison): void; loading: boolean; onCollapse(): void; onRefresh(): void;
 }) {
-  const style = useDiffStyle();
+  const style = useDiffStyle(), wrap = useDiffWrap();
   return (
     <PopMenu name={t("conversation.viewSettings")} icon="sliders" testId="review-view-menu">{(close) => <>
       <h4>{t("conversation.compare")}</h4>
-      {COMPARISONS.map(({ id, label, title }) => <MenuItem key={id} on={view.source === id} testId={`compare-${id}`} onClick={() => { onView({ ...view, source: id }); close(); }}>
+      {COMPARISONS.map(({ id, label, title }) => <MenuItem key={id} on={source === id} testId={`compare-${id}`} onClick={() => { onSource(id); close(); }}>
         {label}<span className="menu-hint">{title}</span>
       </MenuItem>)}
       <h4>{t("conversation.shape")}</h4>
       <MenuItem on={style === "split"} testId="diff-style-toggle" onClick={() => setDiffStyle(style === "split" ? "unified" : "split")}>{t("conversation.twoColumns")}</MenuItem>
-      <MenuItem on={view.wrap} testId="diff-wrap-toggle" onClick={() => onView({ ...view, wrap: !view.wrap })}>{t("conversation.wrapLong")}</MenuItem>
+      <MenuItem on={wrap} testId="diff-wrap-toggle" onClick={() => setDiffWrap(!wrap)}>{t("conversation.wrapLong")}</MenuItem>
       <hr />
       <MenuItem icon="chevronRight" testId="review-collapse-all" onClick={() => { close(); onCollapse(); }}>{t("conversation.collapseAll")}</MenuItem>
       <MenuItem icon="refresh" disabled={loading} testId="review-refresh" onClick={() => { close(); onRefresh(); }}>{loading ? t("common.loading") : t("common.refresh")}</MenuItem>
@@ -234,11 +233,10 @@ function ViewMenu({ view, onView, loading, onCollapse, onRefresh }: {
   );
 }
 
-function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, collapses, onSource, onChanged }: {
+function WorkingTreeFiles({ files, revision, cwd, git, lock, review, source, collapses, onSource, onChanged }: {
   files: GitChangedFile[]; revision: number; cwd: string; git: GitAccess; lock: ActionLock; review: WorkingTree["review"];
-  view: ReviewView; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
+  source: Comparison; /** "파일 모두 접기" 를 누른 수이다. */ collapses: number; onSource(source: Comparison): void; onChanged(): void;
 }) {
-  const { source } = view;
   const [unreadOnly, setUnreadOnly] = useUnreadOnly();
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => reviewPlaces.get(cwd)?.opened ?? new Set());
@@ -408,7 +406,7 @@ function WorkingTreeFiles({ files, revision, cwd, git, lock, review, view, colla
     <div className="working-tree-files diff-file-list" ref={list}>
       {visible.map((file) => <div key={file.untracked + ":" + file.path} data-git-path={file.path}>
         <ChangedFile cwd={cwd} file={file} revision={revision} git={git} lock={lock} onChanged={onChanged} localOnly={localReads.has(file.path)} onLineControl={setLineControl}
-          open={opened.has(file.path)} source={source} wrap={view.wrap} reviewed={review.reviewed.has(file.path)}
+          open={opened.has(file.path)} source={source} reviewed={review.reviewed.has(file.path)}
           onToggleReviewed={(content, read) => toggleReviewed(file.path, content, read)}
           // 이미 펼친 파일을 그릴 때도 부른다. 사람이 펼친 것만 고른 파일이다.
           onOpenChange={(open) => { if (open && !opened.has(file.path)) setSelected(file.path); setOpen(file.path, open); }} />
@@ -426,8 +424,8 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
   onVerify?(): void;
 }) {
   const { cwd, own, panel } = tree;
-  const [reviewView, setReviewView] = useState(lastView);
-  useEffect(() => { lastView = reviewView; }, [reviewView]);
+  const [source, setSource] = useState(lastSource);
+  useEffect(() => { lastSource = source; }, [source]);
   const [collapses, setCollapses] = useState(0);
   const running = useActing((all) => all[cwd ?? ""]);
   const setBusy = (acting: boolean, name: RunningAction | "other" = "other") => useActing.setState({ [cwd ?? ""]: acting ? name : undefined });
@@ -504,12 +502,12 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
         <span className="review-branch"><Icon name={result?.ok ? "branch" : "folder"} size={13} /><span>{result?.ok ? result.branch ?? t("conversation.detached") : folderName(cwd)}</span></span>
         {result?.ok && <span className="muted" data-testid="working-tree-summary">{result.truncated ? t("conversation.fileCountPart", { count: result.files.length }) : t("conversation.fileCount", { count: result.files.length })}</span>}
         {counts && files && files.length > 0 && <span title={t("conversation.countsHint", { known: files.filter((file) => file.added !== null && file.removed !== null).length, total: files.length })}><DiffCounts added={counts.added} removed={counts.removed} /></span>}
-        {reviewView.source !== "head_worktree" && <button type="button" className="chip-button selected" title={t("conversation.backToAll")} data-testid="review-comparison"
-          onClick={() => setReviewView({ ...reviewView, source: "head_worktree" })}>
-          {COMPARISONS.find(({ id }) => id === reviewView.source)?.label}<Icon name="close" size={11} />
+        {source !== "head_worktree" && <button type="button" className="chip-button selected" title={t("conversation.backToAll")} data-testid="review-comparison"
+          onClick={() => setSource("head_worktree")}>
+          {COMPARISONS.find(({ id }) => id === source)?.label}<Icon name="close" size={11} />
         </button>}
         <span className="bar-spacer" />
-        <ViewMenu view={reviewView} onView={setReviewView} loading={reading} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
+        <ViewMenu source={source} onSource={setSource} loading={reading} onCollapse={() => setCollapses(collapses + 1)} onRefresh={() => tree.refresh()} />
       </header>
       {(progress || verification) && <div className="delivery" data-testid="delivery-progress">
         <div className="delivery-line"><ol className="delivery-steps" aria-label={t("conversation.deliverySteps")}>
@@ -541,7 +539,7 @@ export function WorkingTreePanel({ tree, git, onOpenUrl, children, verification,
       {files && files.length === 0 && <div className="muted diff-hint" data-testid="working-tree-empty">{t("conversation.noChangedFiles")}</div>}
       {panel.phase === "loaded" && files && files.length > 0 && (
         <WorkingTreeFiles key={`files:${cwd}`} files={files} revision={panel.revision} cwd={cwd} git={git} lock={lock} review={tree.review}
-          view={reviewView} collapses={collapses} onSource={(source) => setReviewView((view) => ({ ...view, source }))} onChanged={() => tree.refresh(false)} />
+          source={source} collapses={collapses} onSource={setSource} onChanged={() => tree.refresh(false)} />
       )}
       {progress?.needsBranch && !conflicted && tree.branch.phase === "loaded" && tree.branch.summary.ok && (
         <NewBranch key={`branch:${cwd}`} cwd={cwd} summary={tree.branch.summary} git={git} lock={lock} onDone={(moved) => { tree.refresh(moved); if (moved) focusPublish("commit"); }} />

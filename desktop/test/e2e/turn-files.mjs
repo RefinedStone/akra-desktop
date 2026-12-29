@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 
 import * as fake from "../fake-gateway/fakeGateway.ts";
+import { pickView } from "./fixtures/reviewMenu.mjs";
+import { clickTool } from "./fixtures/toolMenu.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(await realpath(tmpdir()), "akra-turn-files-"));
@@ -90,6 +92,25 @@ try {
   assert.deepEqual(places, places.toSorted((a, b) => a - b), "the edits are in their order");
   assert.equal(await first.getByTestId("turn-source").count(), 0, "the source tool stays folded");
   console.log("PASS a file has one row with all of its edits, and a long list is folded");
+
+  // 변경 패널에서 고른 diff 의 모양은 대화의 diff 에도 맞고, 앱을 다시 켜도 남는다.
+  const lines = (overflow) => first.locator(`[data-overflow="${overflow}"]`).first().waitFor();
+  const toggleWrap = async () => {
+    await clickTool(page, "review-toggle");
+    await pickView(page, "diff-wrap-toggle");
+    await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  };
+  await lines("scroll");
+  await toggleWrap();
+  await lines("wrap");
+  await page.reload();
+  await page.getByTestId("thread-entry").first().click();
+  await card("안").waitFor();
+  await first.locator("summary").first().click();
+  await lines("wrap");
+  await toggleWrap();
+  await lines("scroll");
+  console.log("PASS long lines wrap in every diff, also after a restart");
 
   assert.equal(await card("안").getByRole("button", { name: "변경 검토" }).count(), 1);
   assert.equal(await card("밖").getByRole("button", { name: "변경 검토" }).count(), 0, "the review panel does not have these files");

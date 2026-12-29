@@ -6,7 +6,7 @@ import { useMemo, type ReactNode } from "react";
 
 import { useUiStore } from "../session/uiStore";
 import { bundledLanguage } from "./diffLanguages";
-import { useDiffStyle } from "./diffStyle";
+import { useDiffStyle, useDiffWrap } from "./diffStyle";
 import type { DiffInteraction, DiffLineNote } from "./DiffView";
 import "./diffWords";
 
@@ -14,6 +14,7 @@ import "./diffWords";
 export default function PatchDiffView({ patch, fallback, interaction, notes }: { patch: string; fallback: ReactNode; interaction?: DiffInteraction; notes: readonly DiffLineNote[] }) {
   const theme = useUiStore((state) => state.theme);
   const diffStyle = useDiffStyle();
+  const wrap = useDiffWrap();
   const fileDiff = useMemo(() => {
     try {
       const parsed = getSingularPatch(patch);
@@ -26,10 +27,10 @@ export default function PatchDiffView({ patch, fallback, interaction, notes }: {
     // 파일 이름과 줄 수는 접는 줄(`summary`)이 이미 보인다. 그래서 라이브러리의 파일 머리는 끈다.
     // 덩어리 사이의 줄은 글 없는 선이다. patch 는 파일의 일부라서 "바뀌지 않은 줄 N개"를 펼칠 수 없다.
     () => ({ diffStyle, themeType: theme, disableFileHeader: true,
-      overflow: interaction?.wrap ? "wrap" as const : "scroll" as const, hunkSeparators: "simple" as const,
+      overflow: wrap ? "wrap" as const : "scroll" as const, hunkSeparators: "simple" as const,
       enableLineSelection: interaction !== undefined, controlledSelection: interaction !== undefined,
       onLineSelected: interaction?.onLineSelected }),
-    [diffStyle, theme, interaction],
+    [diffStyle, theme, wrap, interaction],
   );
   // 자리가 같으면 같은 배열을 준다. 배열이 바뀌면 엔진이 diff 를 다시 그린다.
   const places = JSON.stringify(notes.map(({ side, line }) => [side === "old" ? "deletions" : "additions", line]));
