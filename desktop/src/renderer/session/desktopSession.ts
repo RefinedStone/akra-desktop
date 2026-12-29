@@ -380,7 +380,7 @@ export class DesktopSession {
   private newTurnsRead = 0;
   private holding: { generation: number; done: Promise<void> } | null = null;
   /** 보낼 글이 연결을 기다리는 대화이다. */
-  private readonly sendsWaiting = new Set<string>();
+  private readonly sendsWaiting = new Map<string, OpenedThread | null>();
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
   private followed: { threadId: string; updatedAt: number; at: number } | null = null;
@@ -764,15 +764,13 @@ export class DesktopSession {
     }
     if (this.viewedThreadId === threadId) {
       const generation = this.conversationGeneration;
-      this.sendsWaiting.add(threadId);
+      this.sendsWaiting.set(threadId, null);
       try {
-        await this.hold();
-      } catch (error) {
-        if (generation === this.conversationGeneration) throw error;
+        await this.hold().catch((error: unknown) => { if (generation === this.conversationGeneration) throw error; });
+        if (generation !== this.conversationGeneration) return await this.sendAfterLeaving(threadId, trimmed, images, beforeSend, approval);
       } finally {
         this.sendsWaiting.delete(threadId);
       }
-      if (generation !== this.conversationGeneration) return this.sendAfterLeaving(threadId, trimmed, images, beforeSend, approval);
     }
     this.assertTurnSubmissionAvailable(threadId);
     const transcript = this.store.getTranscript();
@@ -803,8 +801,7 @@ export class DesktopSession {
     if (this.store.getOpenThreadId() === threadId) return this.sendMessage(text, images, beforeSend, approval);
     try {
       if (beforeSend || approval) throw new Error(t("session.movedNotSent"));
-      if (await this.readLeftoverOf(threadId)) throw new Error(t("session.leftoverFirst"));
-      const { thread, writerElsewhere } = await this.subscribeOrRead(threadId);
+      const { thread, writerElsewhere } = this.sendsWaiting.get(threadId) ?? await this.subscribeLeft(threadId);
       if (writerElsewhere) throw new Error(WRITER_ELSEWHERE_SEND_ERROR);
       if (thread.status.type === "active") throw new Error(t("session.turnChanged"));
       this.assertTurnSubmissionAvailable(threadId);
@@ -814,6 +811,18 @@ export class DesktopSession {
       if (!(error instanceof JsonRpcError) || isDefiniteRejection(error)) this.releaseUnopened(threadId);
       throw error;
     }
+  }
+
+  /**
+   * 구독을 요청하기 전에 떠났다. Gateway 는 마지막에 구독한 대화를 이 창의 대화로 알고, 문서와 작업 문맥은 그 대화에만 준다. 그래서 지금
+   * 화면의 대화를 구독했으면 그 뒤에 떠난 대화를 구독하지 않는다.
+   */
+  private async subscribeLeft(threadId: string): Promise<OpenedThread> {
+    if (await this.readLeftoverOf(threadId)) throw new Error(t("session.leftoverFirst"));
+    await this.opening.catch(() => undefined);
+    const shown = this.store.getOpenThreadId();
+    if (shown && shown !== this.viewedThreadId) throw new Error(t("session.movedNotSent"));
+    return this.subscribeOrRead(threadId);
   }
 
   /** 방금 만든 대화의 첫 메시지이다. 사용자가 그사이 옮겨 열지 않은 대화에도 보낸다. */
@@ -1598,8 +1607,11 @@ export class DesktopSession {
       this.store.updateTranscript((current) => current.threadId === threadId ? applyNotifications(current, loading.buffer) : current);
     };
     // 연결하는 동안 떠난 대화의 잠금을 돌려준다. 떠날 때에는 아직 보기만 한 대화라서 구독을 끝내지 않았다. 보낼 글이 있으면 그 글이 쓴다.
-    const giveBack = () => {
-      if (this.connected && !this.sendsWaiting.has(threadId)) this.releaseUnopened(threadId);
+    const leave = async (opened: OpenedThread) => {
+      if (this.sendsWaiting.has(threadId)) {
+        this.sendsWaiting.set(threadId, opened);
+        if (claim && !opened.writerElsewhere) kept = await this.commitUi(threadId, claim);
+      } else if (this.connected && !opened.writerElsewhere) this.releaseUnopened(threadId);
     };
     try {
       if (!isCurrent()) return;
@@ -1611,10 +1623,7 @@ export class DesktopSession {
       if (!isCurrent()) return;
       this.loading = loading;
       const opened = await this.subscribeOrRead(threadId, claim);
-      if (!isCurrent()) {
-        if (!opened.writerElsewhere) giveBack();
-        return;
-      }
+      if (!isCurrent()) return await leave(opened);
       if (opened.writerElsewhere) {
         if (!runsElsewhere(this.store.getTranscript()?.turns.at(-1))) this.store.setLockedElsewhere(true);
         throw new Error(WRITER_ELSEWHERE_SEND_ERROR);
@@ -1625,7 +1634,7 @@ export class DesktopSession {
       this.nextTurnSettings.observeSnapshot(threadId, opened.model, opened.effort, settingsRevision, opened);
       // 보는 동안 다른 앱이 이어 갔을 수 있다. 읽지 못해도 구독은 되었다.
       await this.readNewTurns(loading).catch(() => undefined);
-      if (!isCurrent()) { giveBack(); return; }
+      if (!isCurrent()) return await leave(opened);
       flush();
       // 새 글까지 읽은 뒤에 보낸다. 그 전에 보내는 것은 이 연결을 기다린다.
       this.viewedThreadId = null;
@@ -1737,7 +1746,7 @@ export class DesktopSession {
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
     if (previousId && previousId !== nextThreadId) this.titleSources.delete(previousId);
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId
-        && !this.pendingTurnStarts.has(previousId) && this.runningTurnId(previousId) === null) {
+        && !this.pendingTurnStarts.has(previousId) && !this.sendsWaiting.has(previousId) && this.runningTurnId(previousId) === null) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
   }

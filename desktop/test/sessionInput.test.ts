@@ -1864,9 +1864,9 @@ describe("a thread that no one has open", () => {
     }
 
     it("sends the text there and leaves the open conversation alone", async () => {
-      const { sending, sent, state, answer, replyTo, asked } = await left();
+      const { sending, sent, state, answer, replyTo, asked, resumes } = await left();
       await answer({ result: { thread: thread(5, "idle") } });
-      await answer({ result: { thread: thread(5, "idle") } });
+      expect(resumes()).toHaveLength(1); // 나중에 다시 구독하면 Gateway 가 이 창의 대화를 떠난 대화로 안다.
       expect(sent.find((message) => message.method === "turn/start")?.params).toMatchObject({ threadId: "old", input: [{ type: "text", text: "계속해 줘" }] });
       replyTo("turn/start", { turn: { id: "t2", items: [], status: "inProgress" } });
       await expect(sending).resolves.toBe("t2");
@@ -1893,13 +1893,45 @@ describe("a thread that no one has open", () => {
       expect(asked("turn/start")).toBe(1);
     });
 
+    /** 처음 읽기가 끝나기 전에 보내고 떠난다. 그래서 떠난 뒤에 구독을 요청한다. */
+    async function leftEarly(otherStatus: "idle" | "notLoaded") {
+      const h = await viewed();
+      const last = (method: string, threadId: string) => h.sent.filter((message) => message.method === method && (message.params as { threadId?: string }).threadId === threadId).at(-1)!;
+      const answer = async (method: string, threadId: string, result: object) => { h.receive({ jsonrpc: "2.0", id: last(method, threadId).id, result }); await flush(); };
+      void h.session.reopenThread();
+      const sending = h.session.sendMessage("계속해 줘");
+      sending.catch(() => undefined);
+      h.receive({ jsonrpc: "2.0", method: "thread/status/changed", params: { threadId: "other", status: { type: otherStatus } } });
+      void h.session.openThread("other");
+      await answer("thread/read", "old", { thread: thread(5) });
+      const resumed = () => h.sent.filter((message) => message.method === "thread/resume").map(({ params }) => (params as { threadId: string }).threadId);
+      return { ...h, sending, answer, resumed };
+    }
+
+    it("also sends when the person left before the first read ended", async () => {
+      const { sending, answer, resumed, asked } = await leftEarly("notLoaded");
+      await answer("thread/read", "other", { thread: { ...thread(5), id: "other" } });
+      expect(resumed()).toEqual([]); // 지금 화면의 대화를 먼저 연다.
+      await answer("thread/turns/list", "other", page([turn("t9")]));
+      expect(resumed()).toEqual(["old"]);
+      await answer("thread/resume", "old", { thread: thread(5, "idle") });
+      await answer("turn/start", "old", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(asked("turn/start")).toBe(1);
+    });
+
+    it("does not subscribe there after the conversation on the screen, which the Gateway then forgets", async () => {
+      const { sending, answer, resumed, asked } = await leftEarly("idle");
+      await answer("thread/resume", "other", { thread: { ...thread(5, "idle"), id: "other" } });
+      await answer("thread/turns/list", "other", page([turn("t9")]));
+      await expect(sending).rejects.toThrow("대화를 옮겨서");
+      expect(resumed()).toEqual(["other"]);
+      expect(asked("turn/start")).toBe(0);
+    });
+
     it("does not send when another app has the lock", async () => {
       const { sending, answer, replyTo, asked } = await left();
-      const locked = { error: { code: -32600, message: "thread old already has an active writer" } };
-      await answer(locked);
-      replyTo("thread/read", { thread: thread(5) });
-      await flush();
-      await answer(locked);
+      await answer({ error: { code: -32600, message: "thread old already has an active writer" } });
       replyTo("thread/read", { thread: thread(5) });
       await expect(sending).rejects.toThrow("다른 Codex 앱");
       expect(asked("turn/start")).toBe(0);
@@ -1907,7 +1939,6 @@ describe("a thread that no one has open", () => {
 
     it("gives the lock back when the server refuses the turn", async () => {
       const { sending, sent, answer, refuse } = await left();
-      await answer({ result: { thread: thread(5, "idle") } });
       await answer({ result: { thread: thread(5, "idle") } });
       refuse("turn/start", "no model");
       await expect(sending).rejects.toThrow("no model");
