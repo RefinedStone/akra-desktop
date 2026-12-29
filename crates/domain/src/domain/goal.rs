@@ -317,6 +317,8 @@ pub struct GoalVerificationRecord {
     pub artifact_digest: Option<String>,
     pub next_check_at: Option<i64>,
 }
+mod completion;
+pub use completion::StepCompletion;
 mod recovery;
 pub use recovery::*;
 mod continuation;

@@ -240,13 +240,9 @@ impl GoalService {
             .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
         ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
         ensure!(
-            g.verification.as_ref().is_none_or(|record| {
-                record.plan_version == g.plan_version
-                    && record.attempt == g.sequence
-                    && g.tasks
-                        .get(g.index)
-                        .is_some_and(|task| task.id == record.task_id)
-            }),
+            g.verification
+                .as_ref()
+                .is_none_or(|record| record.matches_step(g)),
             "검증 대상 단계 변경"
         );
         // Re-read the exact durable completion. A recorded external check proves that
@@ -417,7 +413,13 @@ impl GoalService {
         }
         match action {
             Some(GoalAction::Complete) => {
-                super::handoff::finish_step(self.verifier.as_ref(), g, room, now);
+                super::handoff::finish_step(
+                    self.verifier.as_ref(),
+                    g,
+                    room,
+                    StepCompletion::Verified,
+                    now,
+                );
             }
             Some(GoalAction::RecordIntent(IntentKind::Resume)) => {
                 let remaining = match evidence {

@@ -10,7 +10,19 @@ impl GoalService {
     pub(super) fn snapshot(book: &Book) -> Value {
         let goals: Vec<_> = book.goals.iter().rev().map(GoalWire::from).collect();
         let mut view = json!({"goals": goals});
-        for goal in view["goals"].as_array_mut().into_iter().flatten() {
+        for (stored, goal) in book
+            .goals
+            .iter()
+            .rev()
+            .zip(view["goals"].as_array_mut().into_iter().flatten())
+        {
+            let gate = project_gate(&book.goals, stored);
+            if stored.approved
+                && !matches!(stored.phase, Phase::Done | Phase::Cancelled)
+                && gate != ProjectGate::Open
+            {
+                goal["projectGate"] = json!(gate);
+            }
             translate(goal, "reason");
             // 사람이 쓴 이유와 host 의 이름은 그대로 보낸다. 값이 없을 때의 글만 커널의 글이다.
             // DB 는 누가 썼는지 저장하지 않으므로, 사람이 그 글을 똑같이 쓰면 함께 옮긴다. 뜻은 같다.

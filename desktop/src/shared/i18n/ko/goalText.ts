@@ -135,6 +135,7 @@ export const goalText = {
   "goalText.publish_stable_plan": "안정된 승인 계획만 게시할 수 있습니다.",
   "goalText.handoff_stopped": "자동 인계 중단 · 기존 대화와 새 방을 확인하세요",
   "goalText.target_rechecking": "기존 요청의 검증 대상을 다시 확인하는 중",
+  "goalText.parent_pending": "선행 목표를 먼저 완료한 뒤 다시 확인하세요.",
   "goalText.parent_gone": "선행 목표가 취소되었거나 없습니다 · 프로젝트 확인 필요",
   "goalText.budget_spent": "승인한 요청 횟수 또는 시간 소진 · 보내지 않음 · 결과를 확인하고 계속하려면 재개하세요",
   "goalText.room_or_turn_changed": "방 또는 최근 턴 변경 · 대상 확인 필요",

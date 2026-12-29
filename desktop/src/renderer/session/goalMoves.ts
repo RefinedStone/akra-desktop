@@ -40,9 +40,9 @@ export function goalMoves(goal: Goal): GoalMoves {
     confirmProcesses: unproven && (phase === "verify" ? !goal.hasActive : phase === "uncertain" && !!goal.hasActive && goal.recovery?.state === "ended"),
     answer: phase === "blocked" && !!goal.decisionQuestion,
     approve: phase === "review",
-    confirm: phase === "verify",
-    rework: phase === "verify",
-    resume: (phase === "paused" || phase === "blocked") && !goal.decisionQuestion && !goal.pull && !handoffPending(goal) && !waitsForPull,
+    confirm: phase === "verify" && !goal.projectGate,
+    rework: phase === "verify" && !goal.projectGate,
+    resume: !goal.projectGate && (phase === "paused" || phase === "blocked") && !goal.decisionQuestion && !goal.pull && !handoffPending(goal) && !waitsForPull,
     pause: active || phase === "queued",
     stop: active || pausedActive || (phase === "uncertain" && !!goal.recovery?.canStop),
     edit: phase === "review" || !!goal.canEditPlan,
@@ -51,7 +51,7 @@ export function goalMoves(goal: Goal): GoalMoves {
       && ["blocked", "stopped", "review", "queued", "paused", "uncertain", "verify"].includes(phase),
     auto: !finished,
     autoHandoff: !finished && !goal.pull && !!goal.auto,
-    linkPr: !!goal.approved && pullCriteria(goal).length > 0 && !goal.processUnconfirmed && !goal.openingRoom
+    linkPr: !goal.projectGate && !!goal.approved && pullCriteria(goal).length > 0 && !goal.processUnconfirmed && !goal.openingRoom
       && (!goal.handoff || goal.handoff.stage === "ready") && ["queued", "blocked", "verify", "uncertain"].includes(phase),
     publish: !!goal.approved && ["verify", "paused", "blocked", "done"].includes(phase),
   };

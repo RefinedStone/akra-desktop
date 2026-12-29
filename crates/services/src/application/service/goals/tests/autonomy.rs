@@ -196,7 +196,7 @@ fn exhausted_legacy_goal_accepts_a_decision_without_losing_verified_steps() {
     let mut g = item(&j);
     g.last = g.active.take();
     g.report = Some("done".into());
-    g.finish_step(15);
+    g.finish_step(StepCompletion::UserConfirmed, 15);
     g.resumes = 3;
     g.report = Some(r#"{"remainingCondition":"Choose"}"#.into());
     g.change(
@@ -273,12 +273,12 @@ fn final_step_cannot_override_an_explicitly_unfinished_goal() {
     g.last = g.active.take();
     let partial = r#"{"goalComplete":false,"remainingCondition":"Seven on hold"}"#;
     g.report = Some(partial.into());
-    g.finish_step(12);
+    g.finish_step(StepCompletion::UserConfirmed, 12);
     assert_eq!(g.index, 1);
     g.report = Some("ready".into());
-    g.finish_step(13);
+    g.finish_step(StepCompletion::UserConfirmed, 13);
     g.report = Some(partial.into());
-    g.finish_step(14);
+    g.finish_step(StepCompletion::UserConfirmed, 14);
     assert_eq!(
         (g.phase, g.index, g.checkpoints.len()),
         (Phase::Blocked, 2, 2)
@@ -288,7 +288,7 @@ fn final_step_cannot_override_an_explicitly_unfinished_goal() {
         Some("Seven on hold")
     );
     g.report = Some(r#"{"goalComplete":true}"#.into());
-    g.finish_step(15);
+    g.finish_step(StepCompletion::UserConfirmed, 15);
     g.recheck_completion(16);
     assert_eq!(g.phase, Phase::Done);
     g.checkpoints[2] = r#"{"epicComplete":false,"remainingCondition":"Held"}"#.into();
