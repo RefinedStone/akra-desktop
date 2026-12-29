@@ -1711,6 +1711,9 @@ export function App() {
 
   const finishNewThread = async (current: DesktopSession, threadId: string, text: string, images: readonly ImageAttachment[], settings: ThreadModelSettings) => {
     const emptied = current.nextTurnSettings.adopt(threadId, settings);
+    // 고른 기준은 시작한 일의 것이다. 다음 새 대화는 폴더의 지금 커밋에서 시작한다.
+    const { homeBase } = useUiStore.getState();
+    useUiStore.setState({ homeBase: null });
     // 답을 기다리는 동안 사용자가 옮겼으면 세션이 새 스레드를 열지 않았다. 그때는 보내기만 한다.
     if (useDesktopStore.getState().openThreadId === threadId) visit({ view: "thread", threadId });
     try {
@@ -1721,13 +1724,12 @@ export function App() {
       const key = threadDraftKey(threadId);
       if (key === threadId || useUiStore.getState().drafts[key] || hasImages(threadId)) {
         current.nextTurnSettings.giveBack(settings, emptied);
+        if (!useUiStore.getState().homeBase) useUiStore.setState({ homeBase });
         return false;
       }
       setDraft(key, text);
       changeImages(threadId, () => images);
     }
-    // 고른 기준은 시작한 일의 것이다. 다음 새 대화는 폴더의 지금 커밋에서 시작한다.
-    useUiStore.setState({ homeBase: null });
     return true;
   };
   const writerCard = <WriterElsewhereCard onReconnect={async () => session.current?.hold()} onFork={forkOpenThread} />;

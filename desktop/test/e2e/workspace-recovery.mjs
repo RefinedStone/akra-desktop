@@ -35,6 +35,7 @@ const template = listResponse.result.data[0];
 let firstPrepare;
 let prepared;
 let sentMessage;
+let answerTurn;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
   gitGraph: () => ({repository: true, head, rows: [], refs: [
     {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
@@ -50,7 +51,7 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
     }}};
     if (method === "turn/start") {
       sentMessage = params;
-      return {result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
+      return {replyAfter: new Promise(resolve => { answerTurn = resolve; }), result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
     }
     if (!method.startsWith("akra/conversationWorkspace/")) return undefined;
     requests.push({ method, params });
@@ -228,7 +229,13 @@ try {
   await folderPicker.getByRole("option").filter({ hasText: startFolder.split("\n").at(-1) }).first().click();
   assert.equal(await folderPicker.locator(":scope > button").innerText(), startFolder);
   await baseRead();
-  assert.deepEqual(await chosen(), ["", "isolated", "현재 브랜치 · moved"], "the base belonged to the request that started");
+  // 첫 메시지의 답이 오기 전에 다음 기준을 고른다. 늦은 답이 그 기준을 지우지 않는다.
+  assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved", "the base belonged to the request that started");
+  await branch.selectOption({label:"origin/dev"});
+  answerTurn();
+  await page.waitForFunction(() => document.querySelector('[data-testid="composer-input"]').value === "");
+  await page.waitForTimeout(300);
+  assert.deepEqual(await chosen(), ["", "isolated", "origin/dev"], "a late answer keeps the next base");
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
   assert.equal(sentMessage.threadId,"prepared-thread");
   assert.equal(sentMessage.input[0].text,text);
