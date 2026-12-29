@@ -266,6 +266,14 @@ export function progress(goal: Pick<Goal, "index" | "tasks">) {
   return { total, completed, percent: total ? Math.round(completed / total * 1000) / 10 : 0 };
 }
 
+/** Mirrors CriterionSource::for_criterion before an explicit PR binding. */
+export function criterionSource(text: string): keyof typeof criterionSourceLabels {
+  if (/^(file|contains|changes-only):/.test(text)) return "workspaceFile";
+  if (text.startsWith("host-check:")) return "hostVerification";
+  if (/^(ci-check|pr-merge|pr-review):/.test(text)) return "githubCheck";
+  return "userReview";
+}
+
 export function canConfirmVerification(goal: Goal) {
   if (goal.pendingEvidence) return false;
   const verification = goal.verification;

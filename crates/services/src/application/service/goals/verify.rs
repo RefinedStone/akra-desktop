@@ -366,17 +366,13 @@ impl GoalService {
             (Some(_), Some(_)) => ArtifactChange::Unchanged,
             _ => ArtifactChange::Unavailable,
         });
-        if task
-            .acceptance_criteria
-            .iter()
-            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
-        {
+        if let (Evidence::Fail(_), Evidence::Fail(reason)) = (&evidence, &changes) {
+            g.record_event(EventKind::Verification, reason, now);
+        }
+        if g.tasks[g.index].requires_pull() {
             g.pending_evidence = false;
             g.change(Phase::Blocked, "PR 연결 필요 · 자동 보완 중단", now);
             return;
-        }
-        if let (Evidence::Fail(_), Evidence::Fail(reason)) = (&evidence, &changes) {
-            g.record_event(EventKind::Verification, reason, now);
         }
         let result = match &evidence {
             Evidence::Pass if !incomplete => VerificationResult::Passed,

@@ -382,11 +382,7 @@ fn answer_room_ready(
 }
 
 fn pr_evidence_required(g: &Goal) -> bool {
-    g.tasks.get(g.index).is_some_and(|task| {
-        task.acceptance_criteria
-            .iter()
-            .any(|s| s.starts_with("pr-merge:") || s.starts_with("pr-review:"))
-    })
+    g.tasks.get(g.index).is_some_and(Task::requires_pull)
 }
 
 /// Applies the first valid coordinator answer to the current question (#3743). The question is

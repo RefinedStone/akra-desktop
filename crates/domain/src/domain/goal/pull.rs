@@ -1,3 +1,4 @@
+use super::{CriterionSource, CriterionStatus, CriterionVerification, Task};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,6 +10,14 @@ pub struct PullLink {
     pub head: String,
     pub merge_index: usize,
     pub review_index: Option<usize>,
+}
+
+impl Task {
+    pub fn requires_pull(&self) -> bool {
+        self.acceptance_criteria
+            .iter()
+            .any(|text| text.starts_with("pr-merge:") || text.starts_with("pr-review:"))
+    }
 }
 
 impl PullLink {
@@ -32,6 +41,24 @@ impl PullLink {
             && self.head.bytes().all(|c| c.is_ascii_hexdigit())
             && self.review_index != Some(self.merge_index)
     }
+
+    /// Only a qualitative criterion can be reassigned. Explicit PR criteria pin both role and number.
+    pub fn valid_for(&self, task: &Task) -> bool {
+        let criteria = &task.acceptance_criteria;
+        self.valid()
+            && self.merge_index < criteria.len()
+            && self.review_index.is_none_or(|i| i < criteria.len())
+            && criteria.iter().enumerate().all(|(i, text)| {
+                if let Some(number) = text.strip_prefix("pr-merge:") {
+                    return i == self.merge_index && number == self.number.to_string();
+                }
+                if let Some(number) = text.strip_prefix("pr-review:") {
+                    return Some(i) == self.review_index && number == self.number.to_string();
+                }
+                (i != self.merge_index && Some(i) != self.review_index)
+                    || CriterionSource::for_criterion(text) == CriterionSource::UserReview
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +73,71 @@ pub struct PullReceipt {
     #[serde(default)]
     pub failed_checks: Vec<String>,
     pub observed_at: i64,
+}
+
+impl PullReceipt {
+    pub fn approved_before_merge(&self) -> bool {
+        self.reviewer.is_some() && self.reviewed_at.is_some_and(|at| at <= self.merged_at)
+    }
+
+    /// Overlay a validated binding on fresh evidence, keeping each other row's original source.
+    pub fn criteria(
+        &self,
+        link: &PullLink,
+        task: &Task,
+        facts: &[CriterionVerification],
+    ) -> Vec<CriterionVerification> {
+        use CriterionStatus::{Failed, Passed, Unavailable};
+        let ci = format!("ci-check:{}:", link.number);
+        task.acceptance_criteria
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let source = CriterionSource::for_criterion(text);
+                let status = if matches!(
+                    source,
+                    CriterionSource::WorkspaceFile | CriterionSource::HostVerification
+                ) {
+                    return facts
+                        .iter()
+                        .find(|r| r.index == index && r.source == source)
+                        .cloned()
+                        .unwrap_or(CriterionVerification {
+                            index,
+                            source,
+                            status: Unavailable,
+                        });
+                } else if index == link.merge_index {
+                    Passed
+                } else if Some(index) == link.review_index {
+                    if self.approved_before_merge() {
+                        Passed
+                    } else {
+                        Unavailable
+                    }
+                } else if let Some(name) = text.strip_prefix(&ci) {
+                    if self.failed_checks.iter().any(|check| check == name) {
+                        Failed
+                    } else if self.checks.iter().any(|check| check == name) {
+                        Passed
+                    } else {
+                        Unavailable
+                    }
+                } else {
+                    return CriterionVerification {
+                        index,
+                        source,
+                        status: Unavailable,
+                    };
+                };
+                CriterionVerification {
+                    index,
+                    source: CriterionSource::GithubCheck,
+                    status,
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

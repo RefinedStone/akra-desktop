@@ -77,7 +77,9 @@ export function GoalPullControl({ goal, send, open }: Props & { open: boolean })
   const [review, setReview] = useState(String(current?.link.reviewIndex ?? choices.find(x => x.text.startsWith("pr-review:"))?.i ?? ""));
   if (!editing && !previous) return null;
   const valid = /^[\w.-]+\/[\w.-]+$/.test(repo) && /^[a-f\d]{40}$/i.test(head) && base.trim()
-    && Number.isSafeInteger(Number(number)) && Number(number) > 0 && merge !== "" && review !== merge;
+    && Number.isSafeInteger(Number(number)) && Number(number) > 0 && review !== merge
+    && choices.some(x => String(x.i) === merge && !x.text.startsWith("pr-review:"))
+    && (review === "" || choices.some(x => String(x.i) === review && !x.text.startsWith("pr-merge:")));
   async function connect() {
     if (!valid || !await askConfirm([`${repo}#${number} → ${base}`, head, t("work.mergeConditionIs", { condition: criteria[Number(merge)]! }),
       review !== "" && t("work.approvalConditionIs", { condition: criteria[Number(review)]! }),
