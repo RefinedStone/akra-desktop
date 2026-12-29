@@ -1,6 +1,6 @@
 //! 요청에서 SQLite 장부와 엔진 설정까지 이은 시험이다. dot 과 시계와 GitHub 저장소만 가짜이다: 실제 계정에는 보내지 않는다.
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 
 use anyhow::bail;
 use chrono::DateTime;
@@ -28,7 +28,7 @@ use crate::application::port::outbound::github_pr_validation_port::{
 use crate::application::port::outbound::github_pull_request_port::*;
 use crate::application::service::engine_settings::EngineSettingsService;
 use crate::configuration::{ConfigPaths, ConfigurationService};
-use crate::domain::akra_work::attempt::{AttemptState, ReceiptResult};
+use crate::domain::akra_work::attempt::{AttemptState, PullRef, ReceiptResult};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 
@@ -170,15 +170,28 @@ impl EngineModelCatalogPort for AnyModel {
     }
 }
 
-/// 이 시험은 Codex 에게 넘기지 않는다.
-struct NoKernel;
+#[derive(Default)]
+struct FakeKernel {
+    /// 받은 것마다 시도의 id 이다.
+    jobs: Mutex<Vec<String>>,
+    /// 지금 아는 시도 하나이다.
+    known: Mutex<Option<String>>,
+    /// 그 시도가 연 PR 이다. 없으면 도는 중이다.
+    pull: Mutex<Option<PullRef>>,
+}
 
-impl AkraWorkKernelPort for NoKernel {
-    fn hand_over(&self, _: AkraWorkHandOver<'_>) -> HandOverOutcome {
-        unreachable!()
+impl AkraWorkKernelPort for FakeKernel {
+    fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
+        self.jobs.lock().unwrap().push(request.attempt_id.into());
+        *self.known.lock().unwrap() = Some(request.attempt_id.into());
+        HandOverOutcome::Accepted
     }
-    fn look(&self, _: &WorkRepository, _: &str) -> Result<KernelWork> {
-        unreachable!()
+    fn look(&self, _: &WorkRepository, id: &str) -> Result<KernelWork> {
+        if self.known.lock().unwrap().as_deref() != Some(id) {
+            return Ok(KernelWork::NotKnown);
+        }
+        let pull = self.pull.lock().unwrap().clone();
+        Ok(pull.map_or(KernelWork::Running, KernelWork::Pull))
     }
 }
 
@@ -191,8 +204,8 @@ impl Drop for Home {
 }
 
 mod conversation;
-mod review;
-use review::FakeReviewBot;
+mod cycle;
+use cycle::FakeReviewBot;
 
 pub(crate) struct World {
     clock: Arc<AtomicI64>,
@@ -200,12 +213,15 @@ pub(crate) struct World {
     settings: Arc<SqliteEngineSettingsStore>,
     github: Arc<FakeGithub>,
     repository_down: Arc<AtomicBool>,
+    github_down: Arc<AtomicBool>,
     repository_changed: Arc<AtomicBool>,
     branch_changed: Arc<AtomicBool>,
     workspace_changed: Arc<AtomicBool>,
     account_changed: Arc<AtomicBool>,
+    repository_reads: Arc<AtomicUsize>,
     bot: Arc<FakeReviewBot>,
-    review_enabled: bool,
+    kernel: Arc<FakeKernel>,
+    cycle_on: bool,
     host: Option<Arc<AkraWorkHost>>,
     home: Home,
 }
@@ -230,12 +246,15 @@ impl World {
             github: Arc::new(FakeGithub::default()),
             settings: Arc::new(SqliteEngineSettingsStore::new(work_directory(&home.0))),
             repository_down: Arc::default(),
+            github_down: Arc::default(),
             repository_changed: Arc::default(),
             branch_changed: Arc::default(),
             workspace_changed: Arc::default(),
             account_changed: Arc::default(),
-            bot: Arc::new(FakeReviewBot::default()),
-            review_enabled: false,
+            repository_reads: Arc::default(),
+            bot: Arc::default(),
+            kernel: Arc::default(),
+            cycle_on: false,
             host: None,
             home,
         };
@@ -257,6 +276,14 @@ impl World {
             .unwrap();
     }
 
+    /// Gateway 를 끄고, 하던 일이 끝날 때까지 기다린다. 기다리지 않으면 앞의 것과 다음 것이 함께 장부를 쓴다.
+    async fn stop(&mut self) {
+        let old = Arc::downgrade(&self.host.take().unwrap());
+        while old.strong_count() > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// Gateway 가 다시 켜졌다. 장부의 파일과 방만 남는다.
     pub(crate) fn restart(&mut self) {
         self.host = None;
@@ -267,6 +294,7 @@ impl World {
         let branch_changed = self.branch_changed.clone();
         let workspace_changed = self.workspace_changed.clone();
         let account_changed = self.account_changed.clone();
+        let repository_reads = self.repository_reads.clone();
         let host = open_host(
             &self.home.0,
             self.dots.clone(),
@@ -283,20 +311,19 @@ impl World {
             }),
             PullConnections {
                 reader: {
-                    let github = self.github.clone();
-                    Box::new(move |_| Ok(github.clone()))
+                    let (github, down) = (self.github.clone(), self.github_down.clone());
+                    Box::new(move |_| {
+                        anyhow::ensure!(!down.load(Ordering::SeqCst), "no credentials");
+                        Ok(github.clone())
+                    })
                 },
-                review: Some((
-                    self.bot.clone(),
-                    ReviewPolicy {
-                        enabled: self.review_enabled,
-                        development_branch: Some("develop".into()),
-                        integration_branch: None,
-                    },
-                )),
-                kernel: Arc::new(NoKernel),
+                cycle: self
+                    .cycle_on
+                    .then(|| self.bot.clone() as Arc<dyn AkraWorkBotPort>),
+                kernel: self.kernel.clone(),
             },
             Box::new(move |workspace| {
+                repository_reads.fetch_add(1, Ordering::SeqCst);
                 if repository_down.load(Ordering::SeqCst) {
                     bail!("akra_repository_unreadable");
                 }
@@ -569,7 +596,7 @@ impl GithubPullRequestPort for FakeGithub {
     ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
         assert!(
             self.allow_merge.load(Ordering::SeqCst),
-            "disabled C4 must not merge"
+            "a cycle that is off must not merge"
         );
         self.merges.lock().unwrap().push(request.clone());
         let outcome = self
@@ -578,7 +605,7 @@ impl GithubPullRequestPort for FakeGithub {
             .unwrap()
             .clone()
             .unwrap_or_else(|| GithubPullRequestMergeOutcome::Merged {
-                merge_sha: GithubCommitSha::new("c".repeat(40)),
+                merge_sha: GithubCommitSha::new(format!("{:c>40}", request.target.number)),
             });
         if let GithubPullRequestMergeOutcome::Merged { merge_sha }
         | GithubPullRequestMergeOutcome::AlreadyMerged { merge_sha, .. } = &outcome
@@ -778,6 +805,7 @@ async fn a_question_without_a_new_receipt_survives_restarts_and_is_asked_once() 
         world
             .clock
             .store(started + MINUTE * minutes, Ordering::SeqCst);
+        world.stop().await;
         world.restart();
         world.host().start_observing();
         until(|| !pending() && world.dots.sends() >= 3).await;

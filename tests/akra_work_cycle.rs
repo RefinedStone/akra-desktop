@@ -448,6 +448,8 @@ impl World {
                 dots: &dots,
             },
             now: &move || clock.load(SeqCst),
+            // 호스트의 시험이 이것을 본다.
+            unchanged: &|_| Ok(true),
         }
         .step(work_id, &AtomicBool::new(cancel))
     }
@@ -1273,7 +1275,8 @@ fn a_moved_base_waits_for_its_checks_and_a_failure_there_is_told() {
         panic!("the cycle waits for the checks");
     };
     assert!(at > world.clock.load(SeqCst));
-    assert_eq!((world.asked(), world.merges().len()), (1, 0));
+    // CI 를 모르는 동안은 검토도 부르지 않는다.
+    assert_eq!((world.asked(), world.merges().len()), (0, 0));
     world.github.checks(40, GithubRequiredCheckStatus::Failed);
     world.run();
     assert!(world.said()[1].contains("PR #40, CI 실패: gate"));

@@ -46,6 +46,9 @@ impl CycleService<'_> {
         if let Some(why) = self.halted(work) {
             return Ok(Act::Ask(why.into()));
         }
+        if let Some(barred) = self.barred(None)? {
+            return Ok(barred);
+        }
         let clock = (self.now)();
         let mut work = work.clone();
         let review = Attempt {

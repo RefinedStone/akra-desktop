@@ -49,7 +49,7 @@ impl Job {
 }
 
 impl AkraWorkHost {
-    pub(super) fn observe(&self, id: &str, wake: LookWake) -> anyhow::Result<()> {
+    pub(super) fn observe(self: &Arc<Self>, id: &str, wake: LookWake) -> anyhow::Result<()> {
         let Some(work) = self.store.work(id)? else {
             return Ok(());
         };
@@ -61,13 +61,9 @@ impl AkraWorkHost {
         else {
             return Ok(());
         };
-        if self
-            .look
-            .look(id, &attempt.id, &work.project, wake)?
-            .is_some()
-        {
-            self.review_observed(id, &attempt.id);
-        }
+        self.look.look(id, &attempt.id, &work.project, wake)?;
+        // 새 영수증이 없어도 부른다: 보기는 kernel 이 잃은 시도를 다시 보내지 않는다.
+        self.start_cycle(id);
         self.changes.send_replace(());
         Ok(())
     }
@@ -124,17 +120,8 @@ impl AkraWorkHost {
         }
         let host = Arc::downgrade(self);
         let changes = self.changes.subscribe();
-        if self.review.as_ref().is_some_and(|r| r.policy.enabled) {
-            // Only an explicitly installed review connection adds a recovery wake.
-            tokio::spawn(async move {
-                if let Some(owner) = host.upgrade() {
-                    let _ = tokio::task::spawn_blocking(move || owner.recover_reviews()).await;
-                }
-                run(host, changes).await;
-            });
-        } else {
-            tokio::spawn(run(host, changes));
-        }
+        tokio::spawn(run(host, changes));
+        self.find_cycles();
     }
 }
 
@@ -411,7 +398,7 @@ fn scheduled(job: &Job, retries: &BTreeMap<TimerKey, LocalRetry>, now: i64) -> O
     }
 }
 
-async fn wait_for(wait: Option<Duration>) {
+pub(super) async fn wait_for(wait: Option<Duration>) {
     match wait {
         Some(wait) => tokio::time::sleep(wait).await,
         None => std::future::pending().await,
@@ -432,12 +419,14 @@ async fn look(host: &Arc<AkraWorkHost>, job: &Job, wake: LookWake) -> bool {
                 .map(|receipt| receipt.is_some()),
         };
         match observed {
-            Ok(true) => {
-                worker.review_observed(&job.work, &job.attempt);
-                worker.changes.send_replace(());
+            Ok(changed) => {
+                // Without a new receipt too: this may have been the last deadline.
+                worker.start_cycle(&job.work);
+                if changed {
+                    worker.changes.send_replace(());
+                }
                 true
             }
-            Ok(false) => true,
             Err(error) => {
                 tracing::warn!(%error, attempt = %job.attempt, "dot observation did not finish");
                 false

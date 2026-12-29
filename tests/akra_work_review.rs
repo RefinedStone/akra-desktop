@@ -226,7 +226,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
         settings: fake,
         policy: &policy,
     }
-    .run(
+    .run_guarded(
         ReviewRequest {
             work_id: "w-1",
             builder_id: "a-2",
@@ -236,6 +236,7 @@ fn run(fake: &Fake, db: &SqliteAkraWorkStore, enabled: bool) -> ReviewOutcome {
         &AtomicBool::new(false),
         Duration::from_secs(2),
         || 10,
+        || true,
     )
     .unwrap()
 }
@@ -651,14 +652,8 @@ fn stale_test_merge_then_pending_new_ci_then_pass_reuses_the_one_review() {
             let mut pending = passed.clone();
             pending.required_checks.as_mut().unwrap().checks[0].status =
                 GithubRequiredCheckStatus::Pending;
-            *f.sequence.lock().unwrap() = VecDeque::from([
-                clean(),
-                stale,
-                pending.clone(),
-                pending,
-                passed.clone(),
-                passed,
-            ]);
+            *f.sequence.lock().unwrap() =
+                VecDeque::from([clean(), stale, pending, passed.clone(), passed]);
             f.merged.store(true, Ordering::Relaxed);
             for expected in [
                 ReviewOutcome::Blocked(PullMergeDecision::Rejected(

@@ -49,7 +49,12 @@ pub struct CycleService<'a> {
     /// `review` 와 같은 장부로 만든 것이다. 던지는 것도 이것의 `dots` 로 한다.
     pub codex: HandOverService<'a>,
     pub now: &'a (dyn Fn() -> i64 + Send + Sync),
+    pub unchanged: &'a Unchanged<'a>,
 }
+
+/// 밖으로 나가는 일 (검토, 합치기, 던지기, 넘기기) 의 바로 앞에서 부른다. 일의 폴더가 아직 그 저장소인지 본다. 검토하고 합칠
+/// 시도를 주면 그것이 조각의 지금 시도이고 던진 계정이 지금 계정인지도 본다. 읽지 못하면 오류이다: 바뀌었다고 하지 않는다.
+pub type Unchanged<'a> = dyn Fn(Option<&Attempt>) -> Result<bool> + Send + Sync + 'a;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -97,7 +102,9 @@ impl CycleService<'_> {
         match now.work.stage {
             // 기획과 쪼개기의 순환이 한다 (#4451).
             WorkStage::Deciding => Ok(Step::Idle),
-            WorkStage::Done | WorkStage::Stopped => self.close_rest(now),
+            WorkStage::Done | WorkStage::Stopped => {
+                close_rest(self.ledger(), &now.work, &now.attempts)
+            }
             WorkStage::Checking => {
                 let act = self.check_whole(&now, cancel)?;
                 self.answer(work_id, WHOLE, act, cancel)
@@ -152,7 +159,17 @@ impl CycleService<'_> {
         self.answer(&work.id, WHOLE, rest, cancel)
     }
 
+    /// 저장소나 계정이 바뀌었으면 밖으로 나가지 않고 묻는다.
+    fn barred(&self, builder: Option<&Attempt>) -> Result<Option<Act>> {
+        let why =
+            "일의 폴더나 로그인한 계정이 바뀌어 멈췄습니다. 되돌리거나 어떻게 할지 말씀해 주세요.";
+        Ok((!(self.unchanged)(builder)?).then(|| Act::Ask(why.into())))
+    }
+
     fn throw(&self, work: &Work, chunk: &Chunk) -> Result<Act> {
+        if let Some(barred) = self.barred(None)? {
+            return Ok(barred);
+        }
         // 결정이 바뀌면 같은 조각이 새 버전으로 다시 온다.
         let attempt_id = format!("{}/{}/dot", chunk.id, chunk.revision);
         match self.codex.dots.throw(&work.id, &chunk.id, &attempt_id) {
@@ -177,6 +194,9 @@ impl CycleService<'_> {
     }
 
     fn hand_over(&self, work_id: &str, chunk_id: &str) -> Result<Act> {
+        if let Some(barred) = self.barred(None)? {
+            return Ok(barred);
+        }
         self.handed(self.codex.start(work_id, chunk_id, (self.now)()))
     }
 
@@ -210,9 +230,13 @@ impl CycleService<'_> {
         let builder = chunk.attempt_id.as_deref().and_then(|id| now.attempt(id));
         let builder = builder.context("akra_attempt_missing")?;
         if builder.engine == Engine::Codex && builder.linked.is_none() {
+            // kernel 이 모르면 다시 보낸다.
+            if let Some(barred) = self.barred(None)? {
+                return Ok(barred);
+            }
             return match self.codex.look(&now.work.id, &chunk.id) {
                 Ok(HandOver::Going(seen)) if seen.linked.is_none() => {
-                    Ok(Act::Again((self.now)() + RECHECK_MS))
+                    Ok(self.wait_for_look(builder))
                 }
                 looked => self.handed(looked),
             };
@@ -368,6 +392,9 @@ impl CycleService<'_> {
             self.mark(&work.id, &chunk.id, ChunkState::Checking, None)?;
             return Ok(Act::Moved);
         }
+        if let Some(barred) = self.barred(Some(built.builder))? {
+            return Ok(barred);
+        }
         let number = built.pull.number;
         let request = ReviewRequest {
             work_id: &work.id,
@@ -375,7 +402,11 @@ impl CycleService<'_> {
             target: &GithubPullRequestTarget::new(&work.project, number),
             pull_fixes: built.fixes(),
         };
-        match self.review.run(request, cancel, REVIEW_TIMEOUT, self.now)? {
+        let unchanged = || (self.unchanged)(Some(built.builder)).unwrap_or(false);
+        let reviewed =
+            self.review
+                .run_guarded(request, cancel, REVIEW_TIMEOUT, self.now, unchanged)?;
+        match reviewed {
             ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
                 self.merged(built, merge_sha.as_str())
             }
@@ -452,8 +483,10 @@ impl CycleService<'_> {
             }
             (Next::Resplit(_), Some((_, receipt))) => Ok(Act::Ask(receipt.line.clone())),
             _ => {
-                let number = built.pull.number;
-                Ok(Act::Ask(blocked_line(number, "스스로 검토하지 못했습니다")))
+                let why = blocked_line(built.pull.number, "스스로 검토하지 못했습니다");
+                // 검토하는 동안 저장소나 계정이 바뀌었을 수 있다.
+                let barred = self.barred(Some(built.builder))?;
+                Ok(barred.unwrap_or(Act::Ask(why)))
             }
         }
     }
@@ -469,6 +502,9 @@ impl CycleService<'_> {
 
     /// 본 것을 그대로 적어 다시 시킨다. 두 번까지이고, 그다음은 dot 이면 Codex 에게 넘긴다.
     fn fix(&self, built: &Built<'_>, seen: &str) -> Result<Act> {
+        if let Some(barred) = self.barred(None)? {
+            return Ok(barred);
+        }
         let (work, chunk, builder) = (&built.now.work, built.chunk, built.builder);
         if builder.engine != Engine::Dot {
             if built.fixes() >= MAX_FIXES {
@@ -629,21 +665,6 @@ impl CycleService<'_> {
         Ok(Act::Moved)
     }
 
-    /// 사람이 그만둔 일이다. 열린 던지기로 세지 않게 남은 시도를 닫는다.
-    fn close_rest(&self, now: Now) -> Result<Step> {
-        let mut work = now.work;
-        let rest = dropped(&now.attempts);
-        if rest.is_empty() {
-            return Ok(Step::Idle);
-        }
-        let change = WorkChange {
-            attempts: &rest,
-            ..WorkChange::default()
-        };
-        self.write(&mut work, change)?;
-        Ok(Step::Moved)
-    }
-
     fn read_pull(&self, built: &Built<'_>) -> Result<GithubPullRequestObservation> {
         let target = GithubPullRequestTarget::new(&built.now.work.project, built.pull.number);
         Ok(self.review.github.read(&target)?)
@@ -687,39 +708,20 @@ impl CycleService<'_> {
             Act::Ask(_) if cancelled(cancel) => return Ok(Step::Idle),
             Act::Ask(_) => Step::AskPerson,
         };
-        let mut work = self.read(work_id)?.work;
-        let mut asked = work
-            .questions
-            .iter()
-            .filter(|it| is_asked(it, work_id, Some(about)));
         let text = match act {
-            Act::Ask(text) if asked.any(|question| question.text == text) => return Ok(Step::Idle),
             Act::Ask(text) => Some(text),
-            _ if asked.next().is_none() => return Ok(step),
             _ => None,
         };
-        work.questions
-            .retain(|question| !is_asked(question, work_id, Some(about)));
-        if let Some(text) = text {
-            work.questions.push(Question {
-                // 답한 물음의 id 를 다시 쓰지 않는다.
-                id: format!("{work_id}/cycle/{about}/{}", work.version),
-                decision_id: None,
-                text,
-                options: Vec::new(),
-            });
-        }
-        let written = self.write(&mut work, WorkChange::default())?;
-        Ok(if written { step } else { Step::Moved })
+        Ok(match set_question(self.ledger(), work_id, about, text)? {
+            Asked::Before if step == Step::AskPerson => Step::Idle,
+            Asked::Before | Asked::Written => step,
+            Asked::Stale => Step::Moved,
+        })
     }
 
     /// 그 사이에 다른 쓰기가 있었으면 적지 않고 거짓이다. 다시 불러 처음부터 정한다.
     fn write(&self, work: &mut Work, change: WorkChange<'_>) -> Result<bool> {
-        match self.ledger().save(work, change) {
-            Ok(()) => Ok(true),
-            Err(AkraWorkStoreError::Stale) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
+        save(self.ledger(), work, change)
     }
 
     /// 읽는 사이에 적힌 것이 섞이지 않은 한 판이다. 섞이면 묻기 전의 시도와 물은 뒤의 영수증을 함께 볼 수 있다.
@@ -821,6 +823,91 @@ impl Built<'_> {
     }
 }
 
+/// 호스트가 `step` 을 부를 일이다: 조각을 만드는 중이거나, 끝났는데 닫지 않은 시도가 있다.
+pub(super) fn needs_step(work: &Work, attempts: &[Attempt]) -> bool {
+    let open = |attempt: &Attempt| attempt.work_id == work.id && is_open(attempt.state);
+    !thrown_by_person(work)
+        && match work.stage {
+            WorkStage::Deciding => false,
+            WorkStage::Doing | WorkStage::Checking => true,
+            WorkStage::Done | WorkStage::Stopped => attempts.iter().any(open),
+        }
+}
+
+/// 사람이 그만둔 일이다. 열린 던지기로 세지 않게 남은 시도를 닫는다. 장부만 쓴다: GitHub 이 없어도 자리를 돌려준다.
+pub(super) fn close_rest(
+    ledger: &dyn AkraWorkStorePort,
+    work: &Work,
+    attempts: &[Attempt],
+) -> Result<Step> {
+    let rest = dropped(attempts);
+    if rest.is_empty() {
+        return Ok(Step::Idle);
+    }
+    let change = WorkChange {
+        attempts: &rest,
+        ..WorkChange::default()
+    };
+    save(ledger, &mut work.clone(), change)?;
+    Ok(Step::Moved)
+}
+
+/// `step` 이 거듭 실패했다. 사람이 볼 수 있게 한 번 적는다. 다시 되면 `step` 이 지운다.
+pub(super) fn tell_failure(ledger: &dyn AkraWorkStorePort, work_id: &str) -> Result<()> {
+    let why = "GitHub 이나 일의 폴더를 읽지 못해 멈췄습니다. 로그인과 폴더를 확인하고 알려 주세요.";
+    set_question(ledger, work_id, WHOLE, Some(why.into()))?;
+    Ok(())
+}
+
+enum Asked {
+    /// 이미 그대로였다.
+    Before,
+    Written,
+    /// 그 사이에 장부가 바뀌었다.
+    Stale,
+}
+
+/// `about` 의 물음을 `text` 로 바꾸거나, 없으면 지운다.
+fn set_question(
+    ledger: &dyn AkraWorkStorePort,
+    work_id: &str,
+    about: &str,
+    text: Option<String>,
+) -> Result<Asked> {
+    let mut work = ledger.work(work_id)?.context("akra_work_missing")?;
+    let asked = |question: &Question| is_asked(question, work_id, Some(about));
+    let mut before = work.questions.iter().filter(|it| asked(it));
+    let same = match &text {
+        Some(text) => before.any(|question| question.text == *text),
+        None => before.next().is_none(),
+    };
+    if same {
+        return Ok(Asked::Before);
+    }
+    work.questions.retain(|question| !asked(question));
+    work.questions.extend(text.map(|text| Question {
+        // 답한 물음의 id 를 다시 쓰지 않는다.
+        id: format!("{work_id}/cycle/{about}/{}", work.version),
+        decision_id: None,
+        text,
+        options: Vec::new(),
+    }));
+    Ok(if save(ledger, &mut work, WorkChange::default())? {
+        Asked::Written
+    } else {
+        Asked::Stale
+    })
+}
+
+/// 그 사이에 다른 쓰기가 있었으면 적지 않고 거짓이다.
+fn save(ledger: &dyn AkraWorkStorePort, work: &mut Work, change: WorkChange<'_>) -> Result<bool> {
+    match ledger.save(work, change) {
+        Ok(()) => Ok(true),
+        Err(AkraWorkStoreError::Stale) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// 사람이 `akra dots throw` 로 던진 일이다. 검토하거나 합치지 않는다. 장부에 표시가 없으므로 호스트가 그 일에만 붙이는
 /// 조각의 id 로 안다.
 fn thrown_by_person(work: &Work) -> bool {
@@ -861,11 +948,14 @@ fn will_look(builder: &Attempt, clock: i64) -> bool {
     next_deadline(builder, clock).is_some()
 }
 
-/// 마지막으로 말한 뒤에 답을 기다리는 끝이다.
+/// 마지막으로 말했거나 지금 커밋을 처음 본 뒤에 기다리는 끝이다. 커밋마다 CI 가 다시 돈다.
 fn silent_until(builder: &Attempt) -> i64 {
     let messages = builder.throw.iter().flat_map(|throw| &throw.messages);
     let said_at = messages.filter_map(|message| message.sent.as_ref().map(|sent| sent.at));
-    said_at.fold(builder.started_at, i64::max) + DOT_PATIENCE_MS
+    let linked = builder.linked.as_ref().map(|linked| &linked.pull);
+    let commits = builder.candidates.iter();
+    let seen_at = commits.filter_map(|seen| (Some(&seen.pull) == linked).then_some(seen.seen_at));
+    said_at.chain(seen_at).fold(builder.started_at, i64::max) + DOT_PATIENCE_MS
 }
 
 fn will_ask(builder: &Attempt) -> bool {

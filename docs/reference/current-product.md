@@ -1239,10 +1239,23 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   15 minutes when the dot spoke but no PR is linked. Unlinked candidates do not make it earlier, except for an attempt
   thrown without a branch name. A dot ends its turn within seconds and works after it, so a live signal or `look` only
   reads. The receipt durably records the pending question before dispatch; the rate-limit wake is one-shot too, and a
-  reserved request is only settled, never resent. The host never merges or starts another task. A passed throw
+  reserved request is only settled, never resent. The host never reviews or merges a thrown task. A passed throw
   stops automatic observations; `look` can explicitly recheck it. Up to three throws can wait for a result. A passed
   throw, and one that used all its deadlines without a linked PR, do not count; a linked one and one under repair do
   (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
+- Work cycle (plan 65 C4, #4449), off by default: the Gateway takes a work that already has chunks to its end: it
+  throws a chunk to the dot, hands it to Codex in the repository kernel when the dot cannot do it, asks for repairs, reviews the PR with a
+  separate read-only Codex thread, merges it into the base branch of the work, starts the next chunk, and reviews the
+  merged result. No command makes such a work yet (#4451), and `akra dots throw` never enters the cycle. The one
+  switch is the file `akra-work/cycle-enabled` in the Akra home. The Gateway makes that private folder at its first
+  start and reads the file only when it starts. Without the file the host only observes, as above. With it, the cycle
+  runs after each observation, after the person speaks or answers, at the start, at the time that the last step named,
+  and at the end of the budget. When the Gateway was off at that end, the next start tells it. It does not poll the ledger. Each work has one runner, so a review of up to 10 minutes
+  does not stop another work. The host reads the repository of the folder again before each throw, hand-over, review
+  and merge, and the account again before it reviews or merges the PR of a dot. When one of them changed, it stops and
+  writes a question in the ledger. A step that fails is tried again after 1 minute three times and then after 5 minutes;
+  after 13 failures it waits for the next event, and the third failure is told as a question
+  (`crates/services/src/application/service/akra_work/host/cycle.rs`, `cycle.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and
   its watches end with it. The Gateway then sends `akra/dots/live` notifications with `roomId`,

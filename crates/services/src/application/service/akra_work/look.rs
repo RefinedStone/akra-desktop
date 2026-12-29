@@ -533,7 +533,7 @@ fn find_attempt<'a>(attempts: &'a [Attempt], id: &str) -> Result<&'a Attempt> {
         .context("akra_attempt_missing")
 }
 
-pub(super) fn current(work: &Work, attempt: &Attempt) -> bool {
+fn current(work: &Work, attempt: &Attempt) -> bool {
     attempt.work_id == work.id
         && matches!(attempt.engine, Engine::Dot | Engine::Codex)
         && attempt.role == Role::Build
@@ -682,13 +682,15 @@ fn record_pulls(
             }
             continue;
         }
+        // 커밋을 처음 본 때를 지킨다. 순환이 이때부터 기다린다.
+        let known = attempt.candidates.iter().find(|it| it.pull == pull.pull);
         candidates.push(Candidate {
+            seen_at: known.map_or(now, |known| known.seen_at),
             pull: pull.pull,
             base_branch: observed.pull_request.base_branch.clone(),
             from_fork: observed.pull_request.head_repository_id.as_ref()
                 != Some(&observed.pull_request.repository_id),
             opened_at: observed.pull_request.opened_at.timestamp_millis(),
-            seen_at: now,
         });
         if let PullLinkDecision::Linked(linked) = decision {
             let (result, line) = facts::result(observed);
