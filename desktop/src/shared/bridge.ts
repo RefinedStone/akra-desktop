@@ -413,9 +413,13 @@ export type GitFileAction = "stage" | "unstage" | "discard";
 /** `cancelled` 는 사용자가 확인 창에서 취소했다는 뜻이다. */
 export type GitActionResult = { ok: true } | { ok: false; message: string; cancelled?: boolean };
 /** `skipped` 는 스테이지하지 않은 새 폴더이다 (파일이 아주 많거나 다른 저장소이다). */
-export type GitStageAllResult = { ok: true; skipped: string[] } | { ok: false; message: string };
-/** `headOid` 는 거절할 때의 HEAD 이다. 화면이 본 뒤에 다른 커밋이 있었으면 화면의 것과 다르다. */
-export type GitCommitResult = { ok: true; shortSha: string } | { ok: false; message: string; headOid?: string };
+/**
+ * `headOid` 는 실행하기 전에 읽은 HEAD 이다. 화면이 본 뒤에 다른 커밋이 있었으면 화면의 것과 다르다. 첫 커밋 전이면 null 이고,
+ * 저장소를 읽지 못했으면 없다.
+ */
+export interface GitCommitRefusal { ok: false; message: string; headOid?: string | null }
+export type GitStageAllResult = { ok: true; skipped: string[] } | GitCommitRefusal;
+export type GitCommitResult = { ok: true; shortSha: string } | GitCommitRefusal;
 
 export type GitDiffSource = "head_worktree" | "head_index" | "index_worktree" | "untracked" | "worktree_file";
 

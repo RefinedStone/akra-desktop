@@ -97,6 +97,7 @@ describe("stage all and commit", () => {
 
   it("takes back what is staged before the first commit, also when the file changed again", async () => {
     git("checkout", "-q", "--orphan", "fresh");
+    expect(await commitStaged(root, "x", "before the branch")).toMatchObject({ ok: false, headOid: null });
     for (const all of [true, false]) {
       git("add", ".");
       write("a.txt", `changed again ${all}\n`);
@@ -157,7 +158,7 @@ describe("stage all and commit", () => {
     git("checkout", "-q", "main");
     write(".gitattributes", "*.txt filter=lfs\n");
     write("a.txt", "three\n");
-    expect(await stageAll(root, true)).toEqual({ ok: false, message: FILTER_MESSAGE });
+    expect(await stageAll(root, true)).toEqual({ ok: false, message: FILTER_MESSAGE, headOid: git("rev-parse", "HEAD").trim() });
     rmSync(join(root, ".gitattributes"));
 
     git("commit", "-q", "-a", "-m", "mine");
