@@ -693,3 +693,58 @@ fn stale_test_merge_then_pending_new_ci_then_pass_reuses_the_one_review() {
         },
     );
 }
+
+#[test]
+fn repository_ci_policy_sources_cannot_be_merged_automatically() {
+    use SensitiveChange::{CiConfiguration, DependencyInstallScripts, RepositoryRules};
+    for (path, reason) in [
+        ("scripts/ci-branch-rules.json", RepositoryRules),
+        ("deny.toml", CiConfiguration),
+        ("sonar-project.properties", CiConfiguration),
+        ("scripts/ci-crate-ownership.json", CiConfiguration),
+        ("scripts/ci-dev-policy.json", CiConfiguration),
+        ("scripts/ci-quality-policy.json", CiConfiguration),
+        ("scripts/ci-quality-gitleaks.toml", CiConfiguration),
+        (
+            "scripts/ci-quality-gitleaks-exceptions.json",
+            CiConfiguration,
+        ),
+        (
+            "scripts/ci-python-requirements.txt",
+            DependencyInstallScripts,
+        ),
+    ] {
+        for renamed in [false, true] {
+            scenario(
+                |_| {},
+                false,
+                4,
+                |f, db| {
+                    let mut initial = f.initial.lock().unwrap();
+                    let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                    file.path = if renamed { "src/ordinary.rs" } else { path }.into();
+                    file.previous_path = renamed.then(|| path.into());
+                    assert_eq!(
+                        merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                        ChangeRisk::NeedsPerson(reason),
+                        "{path}, renamed={renamed}"
+                    );
+                    drop(initial);
+                    assert_eq!(
+                        run(f, db, true),
+                        ReviewOutcome::Blocked(PullMergeDecision::NeedsPerson(reason))
+                    );
+                    assert!(f.sent.lock().unwrap().is_empty());
+                },
+            );
+        }
+    }
+    let mut read = clean();
+    let file = &mut read.changed_files.as_mut().unwrap()[0];
+    file.path = "scripts/ci-branch-rules.json".into();
+    file.patch = Some("@@ -1 +1 @@\n-\"required_review_thread_resolution\": true\n+\"required_review_thread_resolution\": false".into());
+    assert_eq!(
+        merge_facts(&read, None, MergeTargetKind::Development).changes,
+        ChangeRisk::NeedsPerson(RepositoryRules)
+    );
+}
