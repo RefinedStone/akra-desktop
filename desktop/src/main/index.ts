@@ -943,7 +943,7 @@ ipcMain.handle(IPC_CHANNELS.answerMediaUrl, (_event, folder: unknown, path: unkn
 // 앱 창의 세션에만 있다. 브라우저 패널의 페이지는 다른 세션을 쓴다.
 protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
 void app.whenReady().then(() => protocol.handle(MEDIA_SCHEME, serveAnswerMedia));
-// Chromium 은 `localStorage` 의 바뀐 값을 1분에 한 번만 디스크에 쓴다. 앱이나 PC 가 갑자기 꺼지면 그동안의 초안, 고정, 읽지 않음 표시를
+// Chromium 은 `localStorage` 의 바뀐 값을 1분에 한 번만 디스크에 쓴다. 앱이 갑자기 끝나면 그동안의 초안, 고정, 읽지 않음 표시를
 // 잃는다. 쓸 것이 없으면 이 호출은 아무 일도 하지 않는다.
 void app.whenReady().then(() => setInterval(() => session.defaultSession.flushStorageData(), 5_000));
 // 숨긴 창은 시험이다. 사용자의 화면에 진짜 알림을 띄우지 않는다. 다른 권한은 기본값(허용)과 같다.
