@@ -29,7 +29,7 @@ import { GraphFilters } from "./GraphFilters";
 import { ALL_HISTORY, branchName, filterSummary, type GraphFilter, readGraphView, saveGraphView } from "./graphView";
 import { GIT_GRAPH_METHOD } from "./gitGraph";
 import { GraphRows } from "./GraphRows";
-import { useCommitDetail, useGitGraph, type CommitDetailState } from "./useGitGraph";
+import { type CommitDetailState, type GraphStart, useCommitDetail, useGitGraph } from "./useGitGraph";
 
 /** 이보다 많은 파일은 접어 둔다. 한 번에 다 그리면 느리다. */
 const OPEN_FILES = 10;
@@ -201,7 +201,7 @@ const unknownPush = () => null;
 const planPlace = ({ head, refs }: LoadedGitGraph) => ({ commit: head, branch: refs.find((ref) => ref.kind === "local_branch" && ref.head)?.name ?? null });
 type Scope = "all" | "own" | "incoming";
 /** 폴더마다 마지막에 연 커밋과 보던 범위이다. 패널을 닫거나 다른 탭에 갔다 와도 같은 곳을 보인다. 창의 메모리에만 둔다. */
-const lastPlaces = new Map<string, { readonly opened: string | null; readonly scopeId: Scope; /** 연 커밋의 줄까지의 줄 수이다. */ readonly rows: number }>();
+const lastPlaces = new Map<string, GraphStart & { readonly scopeId: Scope }>();
 
 export function GitGraphPanel(props: GitGraphPanelProps) {
   return <RepositoryGraph key={props.cwd} {...props} />;
@@ -216,7 +216,8 @@ function RepositoryGraph({ request, cwd, maximized, changes, openThreadId, onOpe
   const [cleared, setCleared] = useState(0);
   const applied = filterSummary(filter);
   const filteredRead = useCallback<GatewayRequest>((method, params) => request(method, method === GIT_GRAPH_METHOD && filter !== ALL_HISTORY && typeof params === "object" && params !== null ? { ...params, filter } : params), [request, filter]);
-  const graph = useGitGraph(filteredRead, cwd, lastPlaces.get(cwd ?? "")?.rows ?? 0);
+  const [before] = useState(() => lastPlaces.get(cwd ?? ""));
+  const graph = useGitGraph(filteredRead, cwd, before);
   const { state, reload } = graph;
   const loaded = state.phase === "loaded" && state.repository ? state : null;
 
@@ -224,7 +225,7 @@ function RepositoryGraph({ request, cwd, maximized, changes, openThreadId, onOpe
   const history = !loaded || (filter.hide && applied) ? NO_ROWS : loaded.rows;
 
   // 연 커밋과 작업 기록은 같은 자리를 쓴다. `picks` 는 "여러 개 고르기" 중에 고른 커밋이다.
-  const [opened, setOpened] = useState(() => lastPlaces.get(cwd ?? "")?.opened ?? null);
+  const [opened, setOpened] = useState(before?.commit ?? null);
   const [logOpen, setLogOpen] = useState(false);
   const [picks, setPicks] = useState<readonly string[] | null>(null);
   const selected = opened !== null && (!filter.hide || loaded?.rows.some((row) => row.id === opened)) ? opened : null;
@@ -258,10 +259,12 @@ function RepositoryGraph({ request, cwd, maximized, changes, openThreadId, onOpe
   const busyReason = turnRunning ? t("git.turnRunning") : null;
   const distance = useBranchDistance(cwd, loaded, history);
   const known = distance.phase === "known" ? distance : null;
-  const [scopeId, setScopeId] = useState(() => lastPlaces.get(cwd ?? "")?.scopeId ?? "all");
+  const [scopeId, setScopeId] = useState<Scope>(before?.scopeId ?? "all");
   useEffect(() => {
-    if (cwd) lastPlaces.set(cwd, { opened, scopeId, rows: loaded ? loaded.rows.findIndex(({ id }) => id === opened) + 1 : lastPlaces.get(cwd)?.rows ?? 0 });
-  }, [cwd, opened, scopeId, loaded]);
+    // 범위는 갈라진 자리까지 읽은 줄로 센다.
+    const rows = !loaded ? before?.rows ?? 0 : scopeId === "all" ? loaded.rows.findIndex(({ id }) => id === opened) + 1 : loaded.rows.length;
+    if (cwd) lastPlaces.set(cwd, { commit: opened, scopeId, rows });
+  }, [cwd, opened, scopeId, loaded, before]);
   const scopeRows = scopeId === "own" ? known?.own : scopeId === "incoming" ? known?.incoming : null;
   const scope = useMemo(() => scopeRows ? new Set(scopeRows.map((row) => row.id)) : null, [scopeRows]);
   const [findSlot, setFindSlot] = useState<HTMLElement | null>(null);

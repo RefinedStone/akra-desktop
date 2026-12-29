@@ -40,14 +40,24 @@ const template = (await readFile(new URL("../fake-gateway/fixtures/thread-start.
   .trim().split(/\r?\n/).map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread).result.thread;
 const KINDS = { heads: "local_branch", remotes: "remote_branch", tags: "tag" };
 const refsText = () => `${git("symbolic-ref", "-q", "HEAD")} ${git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes")}`;
-let readable = false, limit = 200, blockers = [], progress = { operationInProgress: null, conflictedFiles: 0 };
+let readable = false, limit = 200, pageRows = null, blockers = [], progress = { operationInProgress: null, conflictedFiles: 0 };
 const plans = [], executed = [];
 const planned = (operation) => {
   const place = { commit: git("rev-parse", "HEAD"), branch: git("branch", "--show-current") };
   return { operation, expectation: refsText(), branch: place.branch, before: place, after: null, impact: null, blockers, picks: [{ commit: place.commit, prediction: { status: "clean" } }] };
 };
+// `pageRows` 가 있으면 진짜 Gateway 처럼 쪽으로 나누어 준다.
+const page = (rows, { cursor, limit: asked }) => {
+  if (pageRows === null) return { rows: rows.slice(0, limit), next: null };
+  const from = cursor?.skip ?? 0, end = from + (asked ?? pageRows);
+  return { rows: rows.slice(from, end), next: end < rows.length ? { skip: end } : null };
+};
+const manyCommits = (from, to) => execFileSync("git", ["fast-import", "--quiet"], { cwd: repository, windowsHide: true, input: Array.from({ length: to - from + 1 }, (_, index) => {
+  const subject = `long ${from + index}.`;
+  return `commit refs/heads/feat/lock\ncommitter Tester <t@example.invalid> ${1_800_000_000 + from + index} +0000\ndata ${subject.length}\n${subject}\n${index === 0 ? "from refs/heads/feat/lock^0\n" : ""}\n`;
+}).join("") });
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
-  gitGraph: () => {
+  gitGraph: (params) => {
     if (!readable) throw new Error("git log failed: cannot open the object database");
     const rows = git("log", "--branches", "--remotes", "--topo-order", "--format=%H%x09%P%x09%at%x09%s").split("\n").map((line) => {
       const [id, parents, time, subject] = line.split("\t");
@@ -56,7 +66,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], 
     const current = git("branch", "--show-current");
     const refs = git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes").split("\n").map((line) => line.split(" ")).filter(([name]) => !name.endsWith("/HEAD"))
       .map(([name, target]) => { const [, area, ...rest] = name.split("/"); return { name: rest.join("/"), kind: KINDS[area], target, head: area === "heads" && rest.join("/") === current }; });
-    return { repository: true, stale: false, head: git("rev-parse", "HEAD"), refsDigest: refsText(), refs, worktrees: [], rows: rows.slice(0, limit), next: null };
+    return { repository: true, stale: false, head: git("rev-parse", "HEAD"), refsDigest: refsText(), refs, worktrees: [], ...page(rows, params) };
   },
   gitRefs: () => { if (!readable) throw new Error("git log failed"); return { repository: true, refsDigest: refsText(), ...progress }; },
   gitPlan: ({ operation }) => { plans.push(operation); return planned(operation); },
@@ -187,6 +197,38 @@ try {
   await says("origin/main 의 새 커밋 없음");
   assert.equal(await merge.count(), 0);
   assert.equal(await page.getByTestId("git-scope-incoming").isDisabled(), true);
+
+  // 첫 쪽보다 긴 브랜치의 범위를 고르고 다른 탭에 갔다 온다. 갈라진 자리까지 다시 읽어야 범위를 그대로 보인다.
+  const tab = (name) => page.locator(".panel-tab-items button").filter({ hasText: name }).first().click();
+  const own = page.getByTestId("git-scope-own"), count = page.getByTestId("git-graph-count");
+  pageRows = 100;
+  manyCommits(1, 120);
+  await own.filter({ hasText: "126" }).waitFor();
+  await page.getByTestId("git-graph-refresh").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="git-scope-own"]')?.disabled);
+  await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-scope-own"]')?.disabled);
+  await own.click();
+  const scoped = await count.innerText();
+  const leaveAndReturn = async (between = () => {}) => {
+    await tab("변경");
+    await page.getByTestId("git-graph-panel").waitFor({ state: "detached" });
+    between();
+    await tab("그래프");
+    await page.getByTestId("git-graph-row").first().waitFor({ state: "attached" });
+  };
+  await leaveAndReturn();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-scope-own"]')?.disabled);
+  assert.equal(await count.innerText(), scoped, "the scope that the person chose is still in use");
+
+  // 연 커밋이 둘째 쪽에 있고, 갔다 온 사이에 커밋이 늘었다.
+  await page.getByTestId("git-scope-all").click();
+  await list.evaluate((element) => element.scrollTo(0, 108 * 28));
+  await page.getByTestId("git-graph-row").filter({ hasText: "long 10." }).click();
+  await page.getByTestId("git-commit-detail").waitFor();
+  await leaveAndReturn(() => manyCommits(121, 125));
+  await page.locator(".git-row-selected").filter({ hasText: "long 10." }).waitFor({ state: "attached" });
+  await page.getByTestId("git-commit-close").click();
 
   // 기준 브랜치를 모르면 수를 쓰지 않는다.
   git("remote", "set-head", "origin", "--delete");
