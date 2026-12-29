@@ -1,4 +1,6 @@
-use super::{CriterionSource, CriterionStatus, CriterionVerification, Task};
+use super::{
+    CriterionSource, CriterionStatus, CriterionVerification, GoalCriterion, PullEvidence, Task,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,14 +12,6 @@ pub struct PullLink {
     pub head: String,
     pub merge_index: usize,
     pub review_index: Option<usize>,
-}
-
-impl Task {
-    pub fn requires_pull(&self) -> bool {
-        self.acceptance_criteria
-            .iter()
-            .any(|text| text.starts_with("pr-merge:") || text.starts_with("pr-review:"))
-    }
 }
 
 impl PullLink {
@@ -48,15 +42,19 @@ impl PullLink {
         self.valid()
             && self.merge_index < criteria.len()
             && self.review_index.is_none_or(|i| i < criteria.len())
-            && criteria.iter().enumerate().all(|(i, text)| {
-                if let Some(number) = text.strip_prefix("pr-merge:") {
-                    return i == self.merge_index && number == self.number.to_string();
-                }
-                if let Some(number) = text.strip_prefix("pr-review:") {
-                    return Some(i) == self.review_index && number == self.number.to_string();
-                }
-                (i != self.merge_index && Some(i) != self.review_index)
-                    || CriterionSource::for_criterion(text) == CriterionSource::UserReview
+            && task.criteria().enumerate().all(|(i, criterion)| {
+                let policy = criterion.policy();
+                policy.valid
+                    && match policy.pull {
+                        PullEvidence::Merge(number) => {
+                            i == self.merge_index && number == self.number
+                        }
+                        PullEvidence::Review(number) => {
+                            Some(i) == self.review_index && number == self.number
+                        }
+                        PullEvidence::Optional => true,
+                        PullEvidence::None => i != self.merge_index && Some(i) != self.review_index,
+                    }
             })
     }
 }
@@ -88,13 +86,19 @@ impl PullReceipt {
         facts: &[CriterionVerification],
     ) -> Vec<CriterionVerification> {
         use CriterionStatus::{Failed, Passed, Unavailable};
-        let ci = format!("ci-check:{}:", link.number);
-        task.acceptance_criteria
-            .iter()
+        let valid = link.valid_for(task);
+        task.criteria()
             .enumerate()
-            .map(|(index, text)| {
-                let source = CriterionSource::for_criterion(text);
-                let status = if matches!(
+            .map(|(index, criterion)| {
+                let policy = criterion.policy();
+                let source = policy.source;
+                let status = if !valid {
+                    return CriterionVerification {
+                        index,
+                        source,
+                        status: Unavailable,
+                    };
+                } else if matches!(
                     source,
                     CriterionSource::WorkspaceFile | CriterionSource::HostVerification
                 ) {
@@ -115,7 +119,9 @@ impl PullReceipt {
                     } else {
                         Unavailable
                     }
-                } else if let Some(name) = text.strip_prefix(&ci) {
+                } else if let GoalCriterion::CiCheck(Some((number, name))) = criterion
+                    && number == link.number
+                {
                     if self.failed_checks.iter().any(|check| check == name) {
                         Failed
                     } else if self.checks.iter().any(|check| check == name) {

@@ -1,8 +1,8 @@
 //! Only the current approved step can consume verification. A person may supply
 //! qualitative judgment. Unreadable file checks require a separate, recorded manual attestation.
 use super::{
-    CriterionSource, CriterionStatus, ExecutionIntent, Goal, GoalVerificationRecord, Task,
-    VerificationFailures,
+    CriterionSource, CriterionStatus, ExecutionIntent, Goal, GoalCriterion, GoalVerificationRecord,
+    ManualEvidence, VerificationFailures,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,10 +123,10 @@ impl Goal {
                 || !record.criteria.iter().any(|row| {
                     row.source == CriterionSource::WorkspaceFile
                         && row.status == CriterionStatus::Unavailable
-                        && task
-                            .acceptance_criteria
-                            .get(row.index)
-                            .is_some_and(|text| file_criterion(text))
+                        && task.acceptance_criteria.get(row.index).is_some_and(|text| {
+                            GoalCriterion::parse(text).policy().manual
+                                == ManualEvidence::UnavailableFile
+                        })
                 }))
         {
             return false;
@@ -143,57 +143,28 @@ impl Goal {
         {
             return false;
         }
-        task.acceptance_criteria
-            .iter()
-            .enumerate()
-            .all(|(index, text)| {
-                let source = if link.is_some_and(|link| {
-                    index == link.merge_index || Some(index) == link.review_index
-                }) {
-                    CriterionSource::GithubCheck
-                } else {
-                    CriterionSource::for_criterion(text)
-                };
-                record.criteria.iter().any(|row| {
-                    row.index == index
-                        && row.source == source
-                        && (row.status == CriterionStatus::Passed
-                            || (manual
-                                && row.status == CriterionStatus::Unavailable
-                                && (source == CriterionSource::UserReview
-                                    || unavailable_files && file_criterion(text))))
-                })
+        task.criteria().enumerate().all(|(index, criterion)| {
+            let policy = criterion.policy();
+            if !policy.valid {
+                return false;
+            }
+            let source = if link
+                .is_some_and(|link| index == link.merge_index || Some(index) == link.review_index)
+            {
+                CriterionSource::GithubCheck
+            } else {
+                policy.source
+            };
+            record.criteria.iter().any(|row| {
+                row.index == index
+                    && row.source == source
+                    && (row.status == CriterionStatus::Passed
+                        || (manual
+                            && row.status == CriterionStatus::Unavailable
+                            && (policy.manual == ManualEvidence::Judgment
+                                || unavailable_files
+                                    && policy.manual == ManualEvidence::UnavailableFile)))
             })
+        })
     }
-}
-
-impl Task {
-    pub fn only_user_review(&self) -> bool {
-        self.acceptance_criteria
-            .iter()
-            .all(|text| CriterionSource::for_criterion(text) == CriterionSource::UserReview)
-    }
-}
-
-fn file_criterion(text: &str) -> bool {
-    let path = if let Some(path) = text.strip_prefix("file:") {
-        path
-    } else if let Some((path, needle)) = text
-        .strip_prefix("contains:")
-        .and_then(|text| text.split_once(':'))
-    {
-        if needle.trim().is_empty() {
-            return false;
-        }
-        path
-    } else {
-        return false;
-    };
-    // Match the verifier's portable relative-file contract, not invalid predicates
-    // that were also classified as unavailable by an older verifier.
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && !part.starts_with('.'))
 }

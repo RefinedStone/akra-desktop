@@ -131,12 +131,12 @@ fn validate(tasks: &[Task]) -> Result<()> {
                     .all(|v| !v.trim().is_empty() && v.len() <= 1024),
             "단계마다 완료 기준을 입력하세요."
         );
-        let mut limits = t
-            .acceptance_criteria
-            .iter()
-            .filter(|v| v.starts_with(CHANGES_ONLY));
+        let mut limits = t.criteria().filter_map(|criterion| match criterion {
+            GoalCriterion::ChangesOnly(paths) => Some(paths),
+            _ => None,
+        });
         ensure!(
-            limits.next().is_none_or(|v| allowed_paths(v).is_some()) && limits.next().is_none(),
+            limits.next().is_none_or(|paths| paths.is_some()) && limits.next().is_none(),
             "허용 경로를 확인하세요. 저장소 안의 상대 경로를 쉼표로 나눠 기준 하나에 쓰세요."
         );
         ensure!(
@@ -161,6 +161,14 @@ fn validate(tasks: &[Task]) -> Result<()> {
 
 fn validate_review_plan(tasks: &[Task], completed: usize) -> Result<()> {
     validate(tasks)?;
+    // Old completed steps remain readable. A new approval cannot authorize a malformed check.
+    ensure!(
+        tasks
+            .iter()
+            .skip(completed)
+            .all(|task| task.criteria().all(|c| c.policy().valid)),
+        "단계마다 완료 기준을 입력하세요."
+    );
     ensure!(
         tasks
             .get(completed..)

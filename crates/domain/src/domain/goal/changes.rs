@@ -1,22 +1,9 @@
 //! The files that one step changed (#3706). Trees come from the kernel, never from the answer.
-use super::Task;
 use serde::{Deserialize, Serialize};
 
-/// `changes-only:src/goals,docs/goals.md` lists every path that a step may change.
-pub const CHANGES_ONLY: &str = "changes-only:";
-
-impl Task {
-    pub fn limits_changes(&self) -> bool {
-        self.acceptance_criteria
-            .iter()
-            .any(|criterion| criterion.starts_with(CHANGES_ONLY))
-    }
-}
-
 /// `None` when a path is empty, absolute or can leave the repository.
-pub fn allowed_paths(criterion: &str) -> Option<Vec<&str>> {
-    criterion
-        .strip_prefix(CHANGES_ONLY)?
+pub(super) fn parse_paths(value: &str) -> Option<Vec<&str>> {
+    value
         .split(',')
         .map(|path| {
             let path = path.trim();

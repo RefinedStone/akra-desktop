@@ -239,26 +239,8 @@ pub enum CriterionSource {
     UserReview,
 }
 
-impl CriterionSource {
-    /// The evidence a criterion needs before any explicit PR binding.
-    pub fn for_criterion(text: &str) -> Self {
-        if text.starts_with("file:")
-            || text.starts_with("contains:")
-            || text.starts_with(CHANGES_ONLY)
-        {
-            Self::WorkspaceFile
-        } else if text.starts_with("host-check:") {
-            Self::HostVerification
-        } else if text.starts_with("ci-check:")
-            || text.starts_with("pr-merge:")
-            || text.starts_with("pr-review:")
-        {
-            Self::GithubCheck
-        } else {
-            Self::UserReview
-        }
-    }
-}
+mod criterion;
+pub use criterion::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
