@@ -7,12 +7,13 @@ import { t } from "../../shared/i18n";
 import { GATEWAY_OFFLINE } from "../rpc/jsonRpcClient";
 import { DesktopSession, remoteHostBridge } from "../session/desktopSession";
 import { desktopSessionStore, remoteHostStore } from "../session/desktopStore";
-import { dotDraftKey, followOtherWindows, setDraft, useUiStore } from "../session/uiStore";
+import { dotDraftKey, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { DotChat } from "./DotChat";
 import { notePressed, scrollConversationByKey, selectTextByKey } from "./pageKeys";
 import { notifyDotReply } from "./notify";
 import { useAppSettings } from "./useAppSettings";
+import { useTheme } from "./useTheme";
 import { useZoom } from "./useZoom";
 import { ZoomNotice } from "./Views";
 import type { ZoomScope } from "../../shared/zoom";
@@ -45,12 +46,7 @@ export function DotWindow({ host, dotId, clientVersion }: { host: string; dotId:
       () => undefined,
     );
   }, [host, dotId]);
-  // 이 창은 본 창과 같은 밝기를 쓴다.
-  const theme = useUiStore((state) => state.theme);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  useEffect(followOtherWindows, []);
+  useTheme();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { scrollConversationByKey(event); selectTextByKey(event); };
     window.addEventListener("keydown", onKey);

@@ -2225,7 +2225,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   sidebar footer, and the command palette. It fills the app window (plan 52). The contents on the left list five groups
   ("화면", "대화와 AI", "연결", "알림과 전원", "확장") and follow the scroll; all groups are in one scrolling page. "확장 관리" in the
   tool menu opens it at "확장". Each setting shows one sentence, with cost and permission warnings; "자세히" shows the rest.
-  It has a search field that looks in every group, and these settings: theme (it follows the operating system until the user picks one, and "시스템" goes back), zoom per area, font size
+  It has a search field that looks in every group, and these settings: theme (it follows the operating system until the user picks one, and "시스템" goes back; the window background, the title bar, the native menus, and the pages of the browser panel follow the same choice), zoom per area, font size
   for the UI, the conversation, code and diffs, and the terminal (10–24 px, icons grow with the UI text up to 1.4 times); OS notifications (off, only when
   no app window has focus, always) and their sound; sleep prevention (off, only while a turn runs, also one in the Codex app or in a Claude terminal, always);
   the editor that opens files.

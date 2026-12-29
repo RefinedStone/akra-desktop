@@ -80,7 +80,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, followOtherWindows, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -109,6 +109,7 @@ import { panelZoomScope, type ZoomScope } from "../shared/zoom";
 import { useMissingFolder } from "./views/Home";
 import { commandHandlers, CommandPalette, Fleet, Home, ShortcutsDialog, Toasts, useShortcuts, ZoomNotice } from "./views/Views";
 import type { ClaudeSearch } from "./views/CommandViews";
+import { useTheme } from "./views/useTheme";
 import type { FleetApprovalDecision, ReadAttentionFailure } from "./views/FleetAttentionActions";
 import type { Goal } from "./session/goalControl";
 import { useObserveGoals, revealGoal, useGoalFeed } from "./session/goalFeed";
@@ -669,7 +670,6 @@ export function App() {
   const { state: delegationSettings } = useDelegatedChatSettings();
   const delegationEnabled = delegationSettings?.active === true;
   const homeCwd = useUiStore((state) => state.homeCwd);
-  const theme = useUiStore((state) => state.theme);
   const view = useUiStore((state) => state.view);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
@@ -727,10 +727,7 @@ export function App() {
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
   useEffect(() => () => window.akra.vaultRestore.projectChanged(), [openCwd]);
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  useEffect(followOtherWindows, []);
+  useTheme();
 
   useEffect(() => {
     const created = new DesktopSession(window.akra, { ...desktopSessionStore(), notice: toast }, CLIENT_VERSION);

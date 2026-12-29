@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
+import { app, type BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, type MenuItemConstructorOptions, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, utilityProcess, webContents } from "electron";
 
 import { command } from "../shared/commands";
 import { language, t } from "../shared/i18n";
@@ -1283,6 +1283,14 @@ ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, texts: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.sender.getURL(), event.sender)) return;
   unsavedWindows.set(event.sender.id, unsavedTexts(texts));
+});
+ipcMain.on(IPC_CHANNELS.reportTheme, (event, choice: unknown, background: unknown) => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.sender.getURL(), event.sender)) return;
+  if (choice !== "system" && choice !== "light" && choice !== "dark") return;
+  nativeTheme.themeSource = choice;
+  // 창의 바탕은 처음에 흰색이다. 그대로 두면 어두운 화면의 창을 키울 때 새로 드러난 자리가 희다.
+  if (typeof background === "string" && /^rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)$/.test(background)) owner.setBackgroundColor(background);
 });
 ipcMain.on(IPC_CHANNELS.reportWorking, (event, working: unknown, threads: unknown, elsewhere: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);

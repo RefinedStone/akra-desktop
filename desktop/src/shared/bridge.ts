@@ -175,6 +175,7 @@ export const IPC_CHANNELS = {
   settingsChanged: "akra:settings-changed",
   settingsOpen: "akra:settings-open",
   reportWorking: "akra:report-working",
+  reportTheme: "akra:report-theme",
   reportReservations: "akra:report-reservations",
   reportUnsaved: "akra:report-unsaved",
   reportAttention: "akra:report-attention",
@@ -779,6 +780,8 @@ interface SettingsBridge {
   /** 이 창에 실행 중인 턴이 있는지 알린다. main 이 "일할 때만 잠자기 방지"에 쓴다. `elsewhere` 는 터미널이나 Codex 앱이 일하는 것이고, 잠자기에만 쓴다. */
   reportWorking(working: boolean, activeThreadIds: readonly string[] | null, elsewhere: boolean): void;
   reportReservations(count: number): void;
+  /** 사용자가 고른 밝기와 이 창의 바탕색(`rgb(…)`)이다. main 이 창의 바탕, 제목 막대, 운영체제의 메뉴에 쓴다. */
+  reportTheme(choice: "system" | "light" | "dark", background: string): void;
   /** 이 창에 저장하지 않은 이슈 글이 있는지 알린다. main 이 창 닫기, 종료, 새로 고침 전에 묻는다. */
   reportUnsaved(texts: readonly UnsavedText[]): void;
   reportAttention(kernel: string | null, count: number): void;

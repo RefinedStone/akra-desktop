@@ -176,6 +176,7 @@ export const BRIDGE_KINDS = {
     onChanged: "subscribe",
     onOpen: "subscribe",
     reportWorking: "notify",
+    reportTheme: "notify",
     reportReservations: "notify",
     reportUnsaved: "notify",
     reportAttention: "notify",

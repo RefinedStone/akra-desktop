@@ -223,17 +223,34 @@ try {
   // 고르지 않았으면 운영체제를 따른다. 켜진 동안 바뀌어도 따라가고, 고른 뒤에는 따라가지 않는다.
   const theme = page.getByTestId("settings-theme"), chosen = () => theme.locator('[aria-checked="true"], [aria-pressed="true"]').getAttribute("data-value");
   const shows = (value) => page.waitForFunction((expected) => document.documentElement.dataset.theme === expected, value, { timeout: 5_000 }).then(() => true, () => false);
+  /** 창의 바탕, 제목 막대와 운영체제의 메뉴도 고른 밝기이다. */
+  const native = async (source, background) => {
+    let now;
+    for (let tries = 0; tries < 100; tries += 1) {
+      now = await app.evaluate(({ BrowserWindow, nativeTheme }) => [nativeTheme.themeSource, BrowserWindow.getAllWindows()[0].getBackgroundColor()].join(" "));
+      if (now === `${source} ${background}`) return true;
+      await page.waitForTimeout(50);
+    }
+    console.log("native theme:", now);
+    return false;
+  };
   check("without a choice the theme is the one of the system", (await chosen()) === "system");
   await page.emulateMedia({ colorScheme: "dark" });
-  check("the app turns dark together with the system", await shows("dark"));
+  check("the app turns dark together with the system", await shows("dark") && await native("system", "#111214"));
   await theme.locator('[data-value="light"]').click();
-  check("a choice wins over the system", await shows("light"));
+  check("a choice wins over the system", await shows("light") && await native("light", "#FFFFFF"));
   await page.emulateMedia({ colorScheme: "light" });
   await page.emulateMedia({ colorScheme: "dark" });
   check("a choice stays when the system changes", (await page.evaluate(() => new Promise(requestAnimationFrame).then(() => document.documentElement.dataset.theme))) === "light");
   await theme.locator('[data-value="system"]').click();
   check("the person can go back to the system", await shows("dark") && (await page.evaluate(() => localStorage.getItem("akra.theme"))) === null);
   await page.emulateMedia({ colorScheme: null });
+  // 흉내 없이도 되돌아온다. 고른 밝기가 운영체제의 값을 덮고 있다가 늦게 풀린다.
+  await theme.locator('[data-value="light"]').click();
+  await native("light", "#FFFFFF");
+  await theme.locator('[data-value="system"]').click();
+  const system = await app.evaluate(async ({ nativeTheme }) => { for (let tries = 0; tries < 200 && nativeTheme.themeSource !== "system"; tries += 1) await new Promise((done) => setTimeout(done, 20)); return nativeTheme.shouldUseDarkColors ? "dark" : "light"; });
+  check("back at the system the page has its real theme", await shows(system));
   await page.getByTestId("settings-theme").locator('[data-value="dark"]').click();
   await page.evaluate(async () => {
     await window.akra.settings.set({ fonts: { ui: 24 } });
