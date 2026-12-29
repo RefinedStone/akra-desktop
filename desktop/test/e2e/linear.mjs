@@ -32,8 +32,8 @@ const events = new EventEmitter();
 const requests = [];
 let state = { profileId, provider: "linear", revision: 0, status: "disconnected", activeConnection: null, operation: null,
   capabilities: { nativeInput: true, legacyImport: true, keyring: true } };
-let connects = 0, failSummary = false, holdSummary = false, emptySummary = false, pendingSummary;
-const summary = () => ({ issues: emptySummary ? [] : issues, teams: [], projects: [], totalCached: emptySummary ? 0 : issues.length, limit: 30 });
+let connects = 0, failSummary = false, holdSummary = false, emptySummary = false, oneTeam = false, pendingSummary;
+const summary = () => ({ issues: emptySummary ? [] : oneTeam ? issues.slice(0, 1) : issues, teams: [], projects: [], totalCached: emptySummary ? 0 : issues.length, limit: 30 });
 const operation = (params, kind, status = "committed", error = null) => ({
   profileId, provider: "linear", operationId: params.operationId, expectedRevision: params.expectedRevision,
   kind, status, error, connection: state.activeConnection?.reference ?? null,
@@ -193,7 +193,22 @@ try {
   await page.getByTestId("linear-issue").first().waitFor();
   assert.equal(await page.getByTestId("linear-cycle").isChecked(), true);
   assert.equal(await page.getByTestId("linear-issue").count(), 1);
-  console.log("PASS the filters stay when the panel closes");
+  // 닫은 사이에 고른 팀의 이슈가 모두 끝났다. 고를 칸에 없는 팀으로 목록을 비워 두지 않는다.
+  await page.getByTestId("linear-cycle").uncheck();
+  await page.getByTestId("linear-team").selectOption(ids.teamTwo);
+  await page.getByTestId("linear-issue").filter({ hasText: "OPS-2" }).waitFor();
+  await page.getByTestId("right-panel").getByTitle("패널 닫기").click();
+  await page.getByTestId("linear-panel").waitFor({ state: "detached" });
+  oneTeam = true;
+  await clickTool(page, "work-toggle");
+  await page.getByTestId("linear-issue").filter({ hasText: "AKR-1" }).waitFor();
+  assert.equal(await page.getByTestId("linear-team").inputValue(), "");
+  oneTeam = false;
+  await page.getByTestId("linear-refresh").click();
+  await page.getByTestId("linear-issue").nth(1).waitFor();
+  await page.getByTestId("linear-cycle").check();
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="linear-issue"]').length === 1);
+  console.log("PASS the filters stay when the panel closes, except a team that has no issue now");
 
   for (const width of [1440, 900]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 900), width);

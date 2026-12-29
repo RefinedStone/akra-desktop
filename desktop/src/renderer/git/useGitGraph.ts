@@ -21,8 +21,11 @@ export interface GitGraph {
   progress: GitWorktreeProgress | null;
 }
 
-/** 저장소의 그래프를 읽는다. 폴더가 바뀌면 첫 쪽부터 다시 읽는다. 저장소가 바뀌면 읽은 만큼 다시 읽는다. */
-export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGraph {
+/**
+ * 저장소의 그래프를 읽는다. 폴더가 바뀌면 첫 쪽부터 다시 읽는다. 저장소가 바뀌면 읽은 만큼 다시 읽는다. `startRows` 는 처음 읽을 때 있어야
+ * 하는 줄 수이다: 패널을 다시 열 때 앞에서 연 커밋의 줄까지 읽는다.
+ */
+export function useGitGraph(request: GatewayRequest, cwd: string | null, startRows: number): GitGraph {
   const [state, setState] = useState<GitGraphState>({ phase: "idle" });
   // 늦게 온 답이 새 요청의 화면을 덮지 않게 한다. 다시 읽을 때마다 올린다.
   const generation = useRef(0);
@@ -33,15 +36,19 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null): GitGra
   // 다른 폴더의 값은 쓰지 않는다.
   const [progress, setProgress] = useState<{ cwd: string; progress: GitWorktreeProgress } | null>(null);
 
+  const wantedRows = useRef(startRows);
   const reload = useCallback(() => {
     const current = ++generation.current;
+    const wanted = wantedRows.current;
+    wantedRows.current = 0;
     if (!cwd) {
       setState({ phase: "idle" });
       return;
     }
     setState({ phase: "loading", cwd });
     fetchFirstGraphPage(request, cwd)
-      .then((page) => current === generation.current && setState(loadedFromFirstPage(cwd, page)))
+      .then((page) => page.rows.length < wanted && page.next !== null ? fetchGraphRows(request, cwd, wanted) : loadedFromFirstPage(cwd, page))
+      .then((graph) => current === generation.current && setState(graph))
       .catch((error) => current === generation.current && setState({ phase: "failed", cwd, message: errorText(error) }));
   }, [request, cwd]);
 
