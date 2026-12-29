@@ -176,8 +176,7 @@ impl ListenService {
                 .into_root_schema_for::<Answer>()
                 .to_value();
             schema.as_object_mut().unwrap().remove("$schema");
-            let settings = self.settings.load();
-            if !settings.allows(Engine::Codex, None) {
+            if !self.settings.try_load()?.allows(Engine::Codex, None) {
                 break;
             }
             let output = self.bot.read(

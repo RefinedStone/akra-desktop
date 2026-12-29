@@ -41,7 +41,8 @@ pub trait AkraWorkHostPort: Send + Sync {
     ) -> BoxFuture<'static, Result<Value, AkraWorkRequestError>>;
     /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 내용은 없다.
     fn changes(&self) -> BoxStream<'static, ()>;
-    /// 사람이 일을 맡기는 곳을 바꿨다. 켜졌으면 적어 둔 말을 듣는다. 기다리지 않는다.
+    /// 사람이 일을 맡기는 곳을 바꿨다. 듣던 것을 멈추고, 켜져 있으면 답하지 않은 말을 다시 듣는다.
+    /// 기다리지 않는다.
     fn engines_changed(self: Arc<Self>);
     /// 유휴 종료 전에 묻는다. 장부를 읽지 못하면 남은 일이 있는 것으로 답한다.
     fn has_pending_work(&self) -> bool;

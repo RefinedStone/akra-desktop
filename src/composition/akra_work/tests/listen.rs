@@ -17,6 +17,8 @@ struct Bot {
     asked: Mutex<Vec<(String, Value)>>,
     answers: Mutex<Receiver<Answer>>,
     calling: AtomicBool,
+    /// 답할 때 이미 멈추라고 했는지이다. 부른 순서대로이다.
+    cancelled: Mutex<Vec<bool>>,
 }
 
 enum Answer {
@@ -30,7 +32,7 @@ impl AkraWorkBotPort for Bot {
     fn read(
         &self,
         request: AkraWorkBotRequest<'_>,
-        _: &AtomicBool,
+        cancel: &AtomicBool,
         timeout: Duration,
     ) -> Result<String> {
         assert!(timeout <= Duration::from_secs(120));
@@ -47,6 +49,10 @@ impl AkraWorkBotPort for Bot {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             answers.recv_timeout(Duration::from_secs(10)).unwrap()
         };
+        self.cancelled
+            .lock()
+            .unwrap()
+            .push(cancel.load(Ordering::SeqCst));
         self.calling.store(false, Ordering::SeqCst);
         let messages = data["messages"].as_array().unwrap();
         let heard: Vec<_> = messages.iter().map(|m| m["number"].clone()).collect();
@@ -84,6 +90,7 @@ impl Talk {
             asked: Mutex::default(),
             answers: Mutex::new(received),
             calling: AtomicBool::new(false),
+            cancelled: Mutex::default(),
         });
         let talk = Self {
             world,
@@ -138,6 +145,20 @@ impl Talk {
 
     fn calls(&self) -> usize {
         self.bot.asked.lock().unwrap().len()
+    }
+
+    /// production 과 같은 길이다: 설정을 저장하면 호스트가 안다.
+    fn turn_codex(&self, on: bool) {
+        let host = self.world.host();
+        EngineSettingsService::new(self.world.settings.clone(), Arc::new(AnyModel), None)
+            .on_change(Box::new(move || host.clone().engines_changed()))
+            .update(UpdateEnginesRequest {
+                on: if on { vec![Engine::Codex] } else { Vec::new() },
+                dot_id: None,
+                plan: None,
+                expected: None,
+            })
+            .unwrap();
     }
 
     fn answer(&self, answer: Answer) {
@@ -239,20 +260,85 @@ async fn codex_off_only_records_and_turning_it_on_hears_what_was_said() {
     assert!(!silent.answering && silent.listening.is_none());
     assert_eq!(talk.calls(), 0);
 
-    // production 과 같은 길이다: 설정을 저장하면 호스트가 안다.
-    let host = talk.world.host();
-    EngineSettingsService::new(talk.world.settings.clone(), Arc::new(AnyModel), None)
-        .on_change(Box::new(move || host.clone().engines_changed()))
-        .update(UpdateEnginesRequest {
-            on: vec![Engine::Codex],
-            dot_id: None,
-            plan: None,
-            expected: None,
-        })
-        .unwrap();
+    talk.turn_codex(true);
     talk.answer(Answer::Turn("talk", "들었습니다"));
     let heard = talk.until(|read| read.said.len() == 2).await;
     assert!(heard.answering);
+}
+
+#[tokio::test]
+async fn turning_codex_off_cancels_the_call_and_its_late_answer_is_not_written() {
+    let talk = Talk::new();
+    talk.say("들어 주세요", Some(FOLDER)).await;
+    talk.asked(1).await;
+    talk.turn_codex(false);
+    talk.answer(Answer::Turn("plan", "늦은 답"));
+    let off = talk.until(|read| read.listening.is_none()).await;
+    assert!(!off.answering && off.works.is_empty());
+    assert_eq!(off.said.len(), 1);
+
+    // 껐다가 바로 켜도 앞의 부름은 멈춘 채이고, 같은 말을 새로 듣는다.
+    talk.turn_codex(true);
+    talk.asked(2).await;
+    talk.turn_codex(false);
+    talk.turn_codex(true);
+    talk.answer(Answer::Turn("plan", "늦은 답"));
+    talk.asked(3).await;
+    assert_eq!(talk.read().await.said.len(), 1);
+    talk.answer(Answer::Turn("talk", "들었습니다"));
+    let heard = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(replies(&heard), [("들었습니다", &[1][..])]);
+    assert!(heard.works.is_empty());
+    assert_eq!(*talk.bot.cancelled.lock().unwrap(), [true, true, false]);
+    assert_eq!(talk.calls(), 3);
+}
+
+/// 읽지 못한 설정은 처음 값 (켜짐) 이 아니다.
+#[tokio::test]
+async fn unreadable_settings_call_nobody_and_are_shown_as_not_answered() {
+    let mut talk = Talk::new();
+    talk.turn_codex(false);
+    let file = work_directory(&talk.world.home.0).join("engine-settings.db");
+    let saved = std::fs::read(&file).unwrap();
+    std::fs::write(&file, b"corrupt").unwrap();
+    talk.say("들어 주세요", Some(FOLDER)).await;
+    let failed = |read: &ReadResponse| read.listening == Some(Listening::Failed);
+    assert!(talk.until(failed).await.answering);
+    talk.world.restart();
+    talk.start();
+    talk.until(failed).await;
+    assert_eq!(talk.calls(), 0);
+
+    std::fs::write(&file, saved).unwrap();
+    assert!(!talk.read().await.answering);
+    talk.turn_codex(true);
+    talk.answer(Answer::Turn("talk", "들었습니다"));
+    talk.until(|read| read.said.len() == 2).await;
+}
+
+#[tokio::test]
+async fn speech_that_was_heard_and_failed_waits_for_a_retry_or_new_speech() {
+    let talk = Talk::new();
+    talk.say("하나", Some(FOLDER)).await;
+    talk.asked(1).await;
+    talk.say("둘", Some(FOLDER)).await;
+    talk.answer(Answer::Turn("talk", "첫 답"));
+    talk.asked(2).await;
+    talk.answer(Answer::Offline);
+    let failed = |read: &ReadResponse| read.listening == Some(Listening::Failed);
+    talk.until(failed).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let still = talk.read().await;
+    assert!(failed(&still));
+    assert_eq!(replies(&still), [("첫 답", &[1][..])]);
+    assert_eq!(talk.calls(), 2);
+
+    // 3 은 Akra 의 첫 답이다.
+    talk.say("셋", Some(FOLDER)).await;
+    talk.answer(Answer::Turn("talk", "함께 답합니다"));
+    let heard = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(replies(&heard)[1], ("함께 답합니다", &[2, 4][..]));
+    assert_eq!(talk.calls(), 3);
 }
 
 #[tokio::test]

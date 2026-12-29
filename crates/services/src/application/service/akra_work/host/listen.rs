@@ -2,7 +2,7 @@
 //! 한 번에 하나만 듣는다. 듣는 동안 적힌 말은 같은 고리가 장부에서 다시 읽는다.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -24,15 +24,26 @@ pub(super) struct Listener {
     state: Mutex<State>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 enum State {
     #[default]
     Idle,
-    /// `again` 이면 듣는 동안 또 불렀다.
+    /// `again` 이면 듣는 동안 또 불렀다. `cancel` 은 이번 듣기만의 것이고 다시 쓰지 않는다: 껐다가 바로 켜도 앞의
+    /// 듣기는 멈춘 채이다.
     Now {
         again: bool,
+        cancel: Arc<AtomicBool>,
     },
     Failed,
+}
+
+impl State {
+    fn now() -> Self {
+        Self::Now {
+            again: false,
+            cancel: Arc::default(),
+        }
+    }
 }
 
 impl Listener {
@@ -40,8 +51,21 @@ impl Listener {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn allowed(&self) -> bool {
-        self.settings.load().allows(Engine::Codex, None)
+    /// 지금 듣는 것을 멈추는 표시이다.
+    fn cancel(&self) -> Option<Arc<AtomicBool>> {
+        match &*self.state() {
+            State::Now { cancel, .. } => Some(cancel.clone()),
+            State::Idle | State::Failed => None,
+        }
+    }
+
+    fn allowed(&self) -> Result<bool> {
+        Ok(self.settings.try_load()?.allows(Engine::Codex, None))
+    }
+
+    /// 설정을 읽지 못한 것은 꺼진 것이 아니다. 부르지 않고 답하지 못했다고 알린다.
+    fn off(&self) -> bool {
+        matches!(self.allowed(), Ok(false))
     }
 }
 
@@ -61,7 +85,7 @@ impl AkraWorkHost {
     }
 
     pub(super) fn answering(&self) -> bool {
-        self.listener.get().is_some_and(Listener::allowed)
+        self.listener.get().is_some_and(|listener| !listener.off())
     }
 
     pub(super) fn listening(&self) -> Option<Listening> {
@@ -72,14 +96,21 @@ impl AkraWorkHost {
         }
     }
 
+    /// 앞의 설정으로 준비하던 듣기를 멈춘다. 설정을 저장한 요청이 돌아오기 전이므로, 끈 뒤에는 턴이 나가지 않는다.
+    pub(super) fn stop_listening(&self) {
+        if let Some(cancel) = self.listener.get().and_then(Listener::cancel) {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
     /// 답하지 않은 말이 있으면 듣기 시작하고 바로 돌아온다.
     pub(super) fn listen(self: &Arc<Self>) {
-        let Some(listener) = self.listener.get().filter(|listener| listener.allowed()) else {
+        let Some(listener) = self.listener.get().filter(|listener| !listener.off()) else {
             return;
         };
         {
             let mut state = listener.state();
-            if let State::Now { again } = &mut *state {
+            if let State::Now { again, .. } = &mut *state {
                 *again = true;
                 return;
             }
@@ -88,7 +119,7 @@ impl AkraWorkHost {
                 *state = State::Idle;
                 return;
             }
-            *state = State::Now { again: false };
+            *state = State::now();
         }
         self.changes.send_replace(());
         let host = self.clone();
@@ -101,15 +132,17 @@ impl AkraWorkHost {
     }
 
     fn listen_until_quiet(&self, listener: &Listener) {
-        loop {
-            let heard = catch_unwind(AssertUnwindSafe(|| self.hear(listener)))
+        while let Some(cancel) = listener.cancel() {
+            let heard = catch_unwind(AssertUnwindSafe(|| self.hear(listener, &cancel)))
                 .unwrap_or_else(|_| Err(anyhow!("akra_listener_stopped")));
             if let Err(error) = &heard {
                 tracing::warn!(error = %format!("{error:#}"), "akra did not answer");
             }
             let mut state = listener.state();
-            if matches!(*state, State::Now { again: true }) {
-                *state = State::Now { again: false };
+            // 실패하면 듣는 동안 온 부름으로 다시 부르지 않는다: 그 말을 이미 듣고 실패했을 수 있다.
+            let again = heard.is_ok() && matches!(*state, State::Now { again: true, .. });
+            if again || cancel.load(Ordering::Acquire) {
+                *state = State::now();
                 continue;
             }
             *state = if heard.is_ok() {
@@ -123,14 +156,14 @@ impl AkraWorkHost {
     }
 
     /// 먼저 한 말의 폴더부터, 폴더마다 듣는다.
-    fn hear(&self, listener: &Listener) -> Result<()> {
-        while listener.allowed() {
+    fn hear(&self, listener: &Listener, cancel: &AtomicBool) -> Result<()> {
+        while !cancel.load(Ordering::Acquire) && listener.allowed()? {
             let Some(first) = listener.service.owed()?.into_iter().next() else {
                 break;
             };
             listener.service.drain(
                 &self.listen_context(first.workspace),
-                &AtomicBool::new(false),
+                cancel,
                 TIMEOUT,
                 || (self.now)(),
                 || {

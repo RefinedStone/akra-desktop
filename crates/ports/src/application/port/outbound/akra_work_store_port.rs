@@ -64,8 +64,12 @@ impl std::error::Error for AkraWorkStoreError {}
 
 /// "Akra 가 일을 맡기는 곳" 의 설정이다 (#4444). 부르거나 보내기 직전마다 `load` 로 다시 읽는다 (#4442).
 pub trait EngineSettingsPort: Send + Sync {
-    /// 저장한 것이 없거나 읽지 못하면 `EngineSettings::default()` 이다: dot 은 꺼짐이다.
+    /// 저장한 것이 없으면 `EngineSettings::default()` 이다: dot 은 꺼짐이다. 읽지 못하면 모두 꺼짐이다.
     fn load(&self) -> EngineSettings;
+    /// 읽지 못한 것과 꺼 둔 것을 다르게 알려야 하는 곳이 쓴다.
+    fn try_load(&self) -> anyhow::Result<EngineSettings> {
+        Ok(self.load())
+    }
     fn save(&self, settings: &EngineSettings) -> anyhow::Result<()>;
 }
 

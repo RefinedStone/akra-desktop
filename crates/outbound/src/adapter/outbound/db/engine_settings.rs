@@ -39,7 +39,17 @@ impl SqliteEngineSettingsStore {
 
 impl EngineSettingsPort for SqliteEngineSettingsStore {
     fn load(&self) -> EngineSettings {
-        self.read().ok().flatten().unwrap_or_default()
+        self.try_load().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the engine settings are unreadable; nothing is delegated");
+            EngineSettings {
+                on: Vec::new(),
+                ..EngineSettings::default()
+            }
+        })
+    }
+
+    fn try_load(&self) -> anyhow::Result<EngineSettings> {
+        Ok(self.read()?.unwrap_or_default())
     }
 
     fn save(&self, settings: &EngineSettings) -> anyhow::Result<()> {
@@ -92,10 +102,10 @@ mod tests {
             conn.execute("UPDATE engine_settings SET payload=?1 WHERE slot=1", [bad])
                 .unwrap();
             drop(db);
-            assert_eq!(store.load(), EngineSettings::default());
+            assert!(store.load().on.is_empty() && store.try_load().is_err());
         }
         std::fs::write(root.join("engine-settings.db"), b"corrupt").unwrap();
-        assert_eq!(store.load(), EngineSettings::default());
+        assert!(store.load().on.is_empty() && store.try_load().is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -270,6 +270,7 @@ impl AkraWorkHostPort for AkraWorkHost {
     }
 
     fn engines_changed(self: Arc<Self>) {
+        self.stop_listening();
         self.changes.send_replace(());
         self.listen();
     }
