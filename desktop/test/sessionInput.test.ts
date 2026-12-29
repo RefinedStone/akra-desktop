@@ -178,7 +178,10 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     clearBlock: () => undefined,
     setSession: (session) => Object.assign(state, session),
     setSessionError: () => undefined,
-    setThreadActive: () => undefined,
+    setThreadActive: (threadId, active) => {
+      const others = (state.activeThreadIds ?? []).filter((id) => id !== threadId);
+      state.activeThreadIds = active ? [...others, threadId] : others;
+    },
     setThreadFailed: () => undefined,
     updateQuestions: () => undefined,
     shareUnread: () => undefined,
@@ -1708,7 +1711,7 @@ describe("subscription of the thread that the window leaves", () => {
     const plain = harness(); plain.emitState("connected"); plain.openWith(transcript("completed"));
     const starting = plain.session.startThread("/work/example-app");
     expect(unsubscribed(plain)).toEqual([]);
-    plain.replyTo("thread/start", { thread }); await starting;
+    plain.replyTo("thread/start", { thread }); await starting; await flush();
     expect(unsubscribed(plain)).toEqual(["t1"]);
     plain.session.stop();
 
@@ -1718,9 +1721,83 @@ describe("subscription of the thread that the window leaves", () => {
     browser.replyTo("thread/start", { thread }); await flush();
     browser.replyTo("mcpServerStatus/list", { data: [{ name: "akra_desktop", runtimeStatus: "connected", toolsError: null,
       tools: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, { name }])) }], nextCursor: null });
-    await startingBrowser;
+    await startingBrowser; await flush();
     expect(unsubscribed(browser)).toEqual(["t1"]);
     browser.session.stop();
+  });
+
+  const command = { itemId: "server", processId: "7", command: "npm run dev", cwd: "/work/example-app" };
+  const goal = { threadId: "t1", objective: "finish", status: "active" };
+  /** 도는 명령과 Codex 의 남은 일을 답하는 실험 접속이다. */
+  const withHistory = (h: ReturnType<typeof harness>, answers: { commands: object[] | Error; goal: object | null }) => {
+    h.session.history = () => ({ ready: async () => true, search: async () => [], request: async (method: string) => {
+      if (method === "thread/backgroundTerminals/list") { if (answers.commands instanceof Error) throw answers.commands; return { data: answers.commands } as never; }
+      return (method === "thread/goal/get" ? { goal: answers.goal } : { data: [] }) as never;
+    } });
+    return answers;
+  };
+  const leave = async (h: ReturnType<typeof harness>, to = "b") => { void h.session.openThread(to); await flush(); await flush(); };
+  const ended = async (h: ReturnType<typeof harness>, method: string, params: object) => { h.receive({ method, params: { threadId: "t1", ...params } }); await flush(); await flush(); };
+
+  it("ends it when the turn that ran while the person left has ended", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("inProgress"));
+    h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
+    await leave(h);
+    await ended(h, "item/completed", { turnId: "turn-1", item: { ...command, type: "commandExecution", id: "one" } });
+    await ended(h, "turn/completed", { turn: { id: "turn-1", status: "completed", items: [], error: null } });
+    expect(unsubscribed(h)).toEqual([]);
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("keeps it while a command of the agent runs, because Codex ends the command of a conversation that nobody has", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    await leave(h);
+    expect(unsubscribed(h)).toEqual([]);
+    answers.commands = new Error("no answer");
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual([]);
+    answers.commands = [];
+    await ended(h, "item/completed", { turnId: "turn-1", item: { ...command, type: "commandExecution", id: "server" } });
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("keeps it while a Codex goal goes on, and ends it when this Codex does not know such requests", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [], goal });
+    await leave(h);
+    expect(unsubscribed(h)).toEqual([]);
+    answers.commands = new JsonRpcError(-32601, "unknown"); answers.goal = null;
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
+  });
+
+  it("does not end it for a conversation that the person opened again, and ends it after they leave once more", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    const answers = withHistory(h, { commands: [command], goal: null });
+    await leave(h);
+    answers.commands = [];
+    await leave(h, "t1");
+    await ended(h, "thread/status/changed", { status: { type: "idle" } });
+    expect(unsubscribed(h)).not.toContain("t1");
+    await leave(h);
+    expect(unsubscribed(h)).toContain("t1");
+    h.session.stop();
+  });
+
+  it("leaves the subscription of a ChatGPT conversation whose turn ran, because it holds the right to approve", async () => {
+    const h = harness(true); h.session.allowLimitedWrites(); h.emitState("connected"); h.openWith(transcript("inProgress"));
+    await leave(h);
+    await ended(h, "turn/completed", { turn: { id: "turn-1", status: "completed", items: [], error: null } });
+    expect(unsubscribed(h)).toEqual([]);
+    h.openWith(transcript("completed"));
+    await leave(h);
+    expect(unsubscribed(h)).toEqual(["t1"]);
+    h.session.stop();
   });
 });
 
@@ -1982,7 +2059,7 @@ describe("a thread that no one has open", () => {
     }
 
     it("sends the text there and leaves the open conversation alone", async () => {
-      const { sending, sent, state, answer, replyTo, asked, resumes } = await left();
+      const { sending, sent, state, answer, replyTo, asked, resumes, receive } = await left();
       await answer({ result: { thread: thread(5, "idle") } });
       expect(resumes()).toHaveLength(1); // 나중에 다시 구독하면 Gateway 가 이 창의 대화를 떠난 대화로 안다.
       expect(sent.find((message) => message.method === "turn/start")?.params).toMatchObject({ threadId: "old", input: [{ type: "text", text: "계속해 줘" }] });
@@ -1991,6 +2068,9 @@ describe("a thread that no one has open", () => {
       expect(state.openThreadId).toBe("other");
       expect(asked("turn/start")).toBe(1);
       expect(asked("thread/unsubscribe")).toBe(0); // 도는 턴의 구독은 떠난 대화처럼 남긴다.
+      receive({ method: "turn/completed", params: { threadId: "old", turn: { id: "t2", items: [], status: "completed", error: null } } });
+      await flush();
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
     });
 
     it("sends one time after a return to the conversation", async () => {

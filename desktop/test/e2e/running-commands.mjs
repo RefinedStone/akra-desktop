@@ -27,6 +27,8 @@ const running = {
   old: [terminal("4102", "older", "python -m http.server 8000 --bind 127.0.0.1 --directory C:/work/example-app/build/output/storybook-static/with-a-long-name"), terminal("4103", "watch", "npm run watch")],
 };
 const stops = [];
+/** 구독을 끝낸 대화이다. 아무도 구독하지 않으면 Codex 가 1분 뒤에 그 대화의 명령도 끝낸다. */
+const left = [];
 /** 참이면 목록의 요청에 답하지 않는다. */
 let silent = false, asked = 0;
 /** 멈추지 못하는 명령이다. */
@@ -35,6 +37,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
   appServer(method, params) {
     if (method === "thread/list") return { result: { data: params.archived ? [] : listing, nextCursor: null, backwardsCursor: null } };
     if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listing.find(({ id }) => id === params.threadId), turns: [] } } };
+    if (method === "thread/unsubscribe") { left.push(params.threadId); return { result: { status: "unsubscribed" } }; }
     if (method === "thread/turns/list") return { result: { data: threads[params.threadId], nextCursor: null, backwardsCursor: null } };
     if (method === "thread/backgroundTerminals/list" && silent) { asked += 1; return null; }
     if (method === "thread/backgroundTerminals/list") return running[params.threadId] ? { result: { data: running[params.threadId], nextCursor: null } } : { error: { code: -32600, message: `thread not found: ${params.threadId}` } };
@@ -73,6 +76,16 @@ try {
   await step.getByText("아직 실행 중", { exact: true }).waitFor();
   assert.equal(await page.getByText("확인 못 함").count(), 0);
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "running-commands.png") });
+
+  // 다른 대화를 보고 와도 서버는 돈다. 떠난 대화의 구독을 끝내지 않는다.
+  threads.live = [{ ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [...live.items, answer] }];
+  await open("elsewhere");
+  await line.waitFor({ state: "detached" });
+  await page.waitForTimeout(500);
+  assert.deepEqual(left, [], "a conversation whose command runs keeps its subscription");
+  await open("live");
+  await line.waitFor();
+
   await button.click();
   await list.getByRole("button", { name: "멈추기" }).click();
   await line.waitFor({ state: "detached" });
@@ -82,6 +95,7 @@ try {
   // 다시 연 대화의 기록에는 이 명령이 없다. 줄은 서버가 아는 것으로 보인다.
   await open("old");
   await button.filter({ hasText: "실행 중인 명령 2개" }).waitFor();
+  assert.ok(left.includes("live"), "a conversation without a running command lets other apps go on with it");
   await button.click();
   if (process.env.AKRA_QA_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.AKRA_QA_SCREENSHOT_DIR, "running-commands-list.png") });
   await list.getByRole("listitem").filter({ hasText: "npm run watch" }).getByRole("button").click();

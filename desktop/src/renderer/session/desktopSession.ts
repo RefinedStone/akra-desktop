@@ -381,6 +381,8 @@ export class DesktopSession {
   private holding: { generation: number; done: Promise<void> } | null = null;
   /** 보낼 글이 연결을 기다리는 대화이다. */
   private readonly sendsWaiting = new Map<string, OpenedThread | null>();
+  /** 떠났지만 할 일이 남아서 구독을 끝내지 않은 대화이다. */
+  private readonly keptLeft = new Set<string>();
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
   private followed: { threadId: string; updatedAt: number; at: number } | null = null;
@@ -474,7 +476,7 @@ export class DesktopSession {
     }, (threadId) => this.connected && this.canSend() && !this.pendingTurnStarts.has(threadId) && !this.compaction.isBlocking(threadId)
       && !(this.store.getOpenThreadId() === threadId && this.loading) && this.writerElsewhereThreadId !== threadId,
       (threadId) => this.nextTurnSettings.validationReason(threadId),
-      (threadId, reason) => this.onQueueStopped?.(threadId, reason));
+      (threadId, reason) => { this.onQueueStopped?.(threadId, reason); this.releaseLeft(threadId); });
     this.compaction = new ThreadCompactionController({
       prepare: () => this.hold(),
       request: (method, params) => this.client.request(method, params),
@@ -541,6 +543,7 @@ export class DesktopSession {
         this.invalidatePrediction();
         this.isolatedWorkspace.beginResume(this.store.getOpenThreadId());
         this.forkConnectionEpoch++;
+        this.keptLeft.clear();
         // A new connection has new Gateway sources: a saved title source cannot be authorized again.
         this.titleSources.clear();
         if (!this.connected) this.provisionalTitles.clear();
@@ -816,10 +819,12 @@ export class DesktopSession {
       if (writerElsewhere) throw new Error(WRITER_ELSEWHERE_SEND_ERROR);
       if (thread.status.type === "active") throw new Error(t("session.turnChanged"));
       this.assertTurnSubmissionAvailable(threadId);
+      this.keptLeft.add(threadId);
       return (await this.startTextTurn(threadId, text, { images, beforeSend: undefined })).turn?.id;
     } catch (error) {
       // 턴이 시작했는지 모르면 구독을 남긴다. 보내지 않은 것이 분명하면 잠금을 돌려준다.
-      if (!(error instanceof JsonRpcError) || isDefiniteRejection(error)) this.releaseUnopened(threadId);
+      this.sendsWaiting.delete(threadId);
+      if (!(error instanceof JsonRpcError) || isDefiniteRejection(error)) void this.release(threadId);
       throw error;
     }
   }
@@ -843,6 +848,7 @@ export class DesktopSession {
       return;
     }
     this.assertWritable("turn/start");
+    this.keptLeft.add(threadId);
     await this.startTextTurn(threadId, text.trim(), { images, beforeSend: undefined });
   }
 
@@ -1313,7 +1319,7 @@ export class DesktopSession {
           this.forkOutcomes.resolve(sourceThreadId, attemptId);
           if (this.listFork(forked)) {
             onCreated(forked.id);
-            this.releaseUnopened(forked.id);
+            void this.release(forked.id);
           }
         }
       }, error => {
@@ -1335,7 +1341,7 @@ export class DesktopSession {
       await this.resumeOpenThread({ thread: forked, writerElsewhere: false });
       return { kind: "opened", threadId: forked.id };
     }
-    this.releaseUnopened(forked.id);
+    void this.release(forked.id);
     return { kind: "created", threadId: forked.id };
   }
 
@@ -1352,11 +1358,36 @@ export class DesktopSession {
     return true;
   }
 
-  /** 사용자가 보고 있지 않은 대화의 구독을 끝낸다: 열지 않은 포크와 연결하는 동안 떠난 대화. */
-  private releaseUnopened(threadId: string): void {
-    if (this.store.getOpenThreadId() !== threadId) {
-      void this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
-    }
+  /**
+   * 사용자가 보고 있지 않은 대화의 구독을 끝낸다. 구독하는 동안에는 다른 앱이 그 대화를 이어서 쓰지 못한다. 할 일이 남은 대화는 그 일이
+   * 끝난 뒤에 끝낸다: 아무도 구독하지 않으면 Codex 는 1분 뒤에 대화를 내리고, 에이전트가 켜 둔 명령(개발 서버)도 함께 끝낸다.
+   */
+  private async release(threadId: string): Promise<void> {
+    const waits = this.fullWrites();
+    if (waits) this.keptLeft.add(threadId);
+    await null; // 부른 쪽이 화면의 대화를 바꾼 뒤에 본다.
+    if (waits && (await this.runsCommands(threadId) || await this.readLeftoverOf(threadId))) return;
+    // 묻는 동안 다시 열었거나, 일이 생겼거나, 접속이 바뀌었다.
+    if (!this.connected || waits && !this.keptLeft.has(threadId) || this.store.getOpenThreadId() === threadId || this.hasWork(threadId)) return;
+    this.keptLeft.delete(threadId);
+    await this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
+  }
+
+  /** 떠난 대화의 일이 끝났을 수 있다. 알림과 예약의 상태를 모두 반영한 뒤에 본다. */
+  private releaseLeft(threadId: string): void {
+    if (this.keptLeft.has(threadId)) queueMicrotask(() => { if (this.store.getOpenThreadId() !== threadId && !this.hasWork(threadId)) void this.release(threadId); });
+  }
+
+  private hasWork(threadId: string): boolean {
+    return this.pendingTurnStarts.has(threadId) || this.sendsWaiting.has(threadId) || this.nextTurnQueue.isDue(threadId)
+      || this.compaction.isBlocking(threadId) || this.store.getActiveThreadIds().includes(threadId);
+  }
+
+  /** 턴이 끝난 뒤에도 도는 명령이 있다. 답이 오지 않으면 있다고 보고 구독을 남긴다. */
+  private async runsCommands(threadId: string): Promise<boolean> {
+    const history = this.history?.();
+    if (!history || !(await history.ready())) return false;
+    return this.runningCommands(threadId).then((commands) => commands.length > 0, (error: unknown) => !(error instanceof JsonRpcError));
   }
 
   /** 스레드 이름을 바꾼다 (#2841). app-server 가 모든 창에 `thread/name/updated` 를 보낸다. */
@@ -1623,7 +1654,7 @@ export class DesktopSession {
       if (this.sendsWaiting.has(threadId)) {
         this.sendsWaiting.set(threadId, opened);
         if (claim && !opened.writerElsewhere) kept = await this.commitUi(threadId, claim);
-      } else if (this.connected && !opened.writerElsewhere) this.releaseUnopened(threadId);
+      } else if (this.connected && !opened.writerElsewhere) void this.release(threadId);
     };
     try {
       if (!isCurrent()) return;
@@ -1751,7 +1782,7 @@ export class DesktopSession {
     await this.resumeOpenThread();
   }
 
-  /** 다른 스레드로 옮기기 전에 이전 스레드의 구독을 끝낸다. 진행 중이거나 막 보낸 턴이 있거나 읽기만 한 스레드는 그대로 둔다. */
+  /** 다른 스레드로 옮기기 전에 이전 스레드의 구독을 끝낸다. 읽기만 한 스레드는 구독하지 않았다. 도는 턴이 있으면 그 턴이 끝난 뒤에 끝낸다. */
   private leaveOpenThread(nextThreadId: string): void {
     const previousId = this.store.getOpenThreadId();
     const previousSubscribed = previousId !== this.viewedThreadId;
@@ -1760,10 +1791,9 @@ export class DesktopSession {
       this.titleSources.delete(previousId);
       this.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
-    if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId
-        && !this.pendingTurnStarts.has(previousId) && !this.sendsWaiting.has(previousId) && !this.nextTurnQueue.isDue(previousId)
-        && this.runningTurnId(previousId) === null && !this.compaction.isBlocking(previousId)) {
-      void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
+    if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId) {
+      if (this.fullWrites()) this.keptLeft.add(previousId);
+      if (this.runningTurnId(previousId) === null && !this.hasWork(previousId)) void this.release(previousId);
     }
   }
 
@@ -2707,6 +2737,8 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
+    if (method === "turn/completed" || method === "thread/status/changed"
+      || method === "item/completed" && (params as { item?: { type?: unknown } }).item?.type === "commandExecution") this.releaseLeft(threadId);
     if (applyThreadNotice(threadId, method, params)) return;
     if (!this.readOnly && applyCodexGoal(this.store.getOpenThreadId(), method, params)) return;
     this.store.updateQuestions(threadId, (waiting) => notedQuestions(waiting, method, params));
