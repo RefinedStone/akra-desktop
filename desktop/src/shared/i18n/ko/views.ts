@@ -23,6 +23,7 @@ export const views = {
   "views.keyNewLine": "줄바꿈",
   "views.keySendAfter": "입력창에서: 진행 중인 턴이 끝나면 보내기",
   "views.keyStop": "진행 중인 턴 중단 (입력창이나 대화에서)",
+  "views.keyQuestions": "대화의 앞 질문 · 다음 질문으로 가기",
   "views.keyEffort": "입력창에서: 다음 턴의 추론 수준 낮추기 · 높이기",
   "views.keyAllow": "승인 카드에서: 허용",
   "views.keyDeny": "승인 카드에서: 거부",

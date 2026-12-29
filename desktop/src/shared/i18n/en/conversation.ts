@@ -566,6 +566,8 @@ export const conversation = {
   "conversation.confirmWider": "Confirm the wider permissions",
   "conversation.questions": "Questions in the conversation",
   "conversation.toThisQuestion": "Go to this question: {question}",
+  "conversation.previousQuestion": "Previous question ({key})",
+  "conversation.nextQuestion": "Next question ({key})",
   "conversation.questionList": "Questions",
   "conversation.queueRemoved": "Deleted the queued message.",
   "conversation.queueNotRestored": "The connection changed, so it did not come back. Deleted message: {text}",

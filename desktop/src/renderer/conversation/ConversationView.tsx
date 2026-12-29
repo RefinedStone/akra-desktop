@@ -37,6 +37,7 @@ import { ConversationMenu, conversationMenuTarget, type ConversationMenuTarget }
 import { conversationMarkdown } from "./conversationMarkdown";
 import { copyText } from "./copyText";
 import { QuestionBar } from "./QuestionBar";
+import { questionAt, questionsOf } from "./questionNav";
 import { memoryOnLeave, newContentTurnId, restoreStep } from "./newContent";
 import { diffFileFromChange } from "./diff";
 import { DiffFileList } from "./DiffView";
@@ -980,6 +981,8 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
   const reveals = useRef(0);
   /** 찾은 자리로 옮기는 중이다. 이때의 스크롤은 사람이 위로 올린 것이 아니므로 이전 턴을 읽지 않는다. */
   const revealing = useRef(false);
+  /** 가는 중인 질문이다. 키를 빨리 이어서 누르면 화면의 질문이 아니라 여기에서 센다. */
+  const aimed = useRef<string | null>(null);
   /** 답의 시작을 보이려고 연 뒤에 아직 맨 아래에 있다. 늦게 온 그림이 답을 키우면 다시 맞춘다. 맨 아래를 떠나면 끝난다. */
   const answerFirst = useRef(false);
   const measureBottom = () => {
@@ -1243,12 +1246,30 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     return <div className="empty"><p className="muted column">{t("conversation.loadingMore")}</p></div>;
   }
 
+  const toBottom = () => {
+    followBottom.current = true;
+    setAtBottom(true);
+    virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+  };
   const goToQuestion = (turnId: string) => {
+    aimed.current = turnId;
     followBottom.current = false;
     virtualizer.scrollToIndex(turns.findIndex(({ id }) => id === turnId), { align: "start" });
     // 가는 동안 이전 턴이 앞에 붙으면 순번이 바뀌므로 그릴 때마다 찾는다.
     reveal(() => scrollRef.current?.querySelector(`.turn-row[data-index="${virtualizer.getVirtualItems().find(({ key }) => key === turnId)?.index}"] .user-message`)?.getBoundingClientRect(),
       (rect, view) => rect.top - view.top - QUESTION_MARGIN_PX);
+  };
+  const stepQuestion = (step: -1 | 1) => {
+    const view = scrollRef.current, questions = questionsOf(turns), aim = revealing.current ? aimed.current : null;
+    const from = questionAt(questions, turns.findIndex(({ id }) => id === (aim ?? topTurnId)));
+    if (!view || !from) return;
+    const row = view.querySelector(`.turn-row[data-index="${from.index}"]`), asked = row?.querySelector(".user-message") ?? row;
+    // 답을 읽는 중이면 먼저 그 답의 질문으로 간다.
+    const inAnswer = aim === null && (!asked || asked.getBoundingClientRect().top < view.getBoundingClientRect().top - 1);
+    const next = questions[questions.indexOf(from) + (step < 0 && inAnswer ? 0 : step)];
+    if (next) goToQuestion(turns[next.index]!.id);
+    else if (step > 0) toBottom();
+    else if (transcript.olderTurnsCursor) void loadOlder();
   };
   const unreadOlder = query.trim() !== "" && transcript.olderTurnsCursor !== null;
   if (transcript.olderTurnsCursor) hadOlder.current = true;
@@ -1282,7 +1303,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
       </div>
     )}
     <Slot name="question-nav">
-      <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} older={transcript.olderTurnsCursor ? {
+      <QuestionBar turns={turns} topTurnId={topTurnId} onGoTo={goToQuestion} onStep={stepQuestion} older={transcript.olderTurnsCursor ? {
         label: loadingOlder ? t("conversation.loadingMore") : olderError ? t("conversation.olderFailed") : t("conversation.olderQuestions"), load: () => void loadOlder(),
       } : null} />
     </Slot>
@@ -1422,11 +1443,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
           type="button"
           className="jump-bottom"
           title={t("common.toBottom")}
-          onClick={() => {
-            followBottom.current = true;
-            setAtBottom(true);
-            virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
-          }}
+          onClick={toBottom}
         >
           <Icon name="chevronDown" />
         </button>

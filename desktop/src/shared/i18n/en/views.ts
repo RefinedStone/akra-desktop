@@ -26,6 +26,7 @@ export const views = {
   "views.keyNewLine": "New line",
   "views.keySendAfter": "In the composer: send when the current turn ends",
   "views.keyStop": "Stop the current turn (in the composer or the conversation)",
+  "views.keyQuestions": "Go to the previous or next question of the conversation",
   "views.keyEffort": "In the composer: lower or raise the reasoning effort of the next turn",
   "views.keyAllow": "On an approval card: allow",
   "views.keyDeny": "On an approval card: deny",

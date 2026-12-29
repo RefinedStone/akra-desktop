@@ -17,6 +17,19 @@ export function scrollConversationByKey(event: KeyboardEvent): void {
   view.scrollBy({ top: view.clientHeight * (event.key === "PageUp" ? -PAGE_STEP : PAGE_STEP) });
 }
 
+/** Alt+↑ 와 Alt+↓ 는 대화의 앞 질문과 다음 질문으로 간다. 쓰던 글과 포커스는 그대로이다. */
+export function stepQuestionByKey(event: KeyboardEvent): void {
+  if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.isComposing) return;
+  const target = event.target;
+  // 터미널에서는 셸의 키이고, 목록 상자에서는 여는 키이고, macOS 에서는 쓰던 글의 문단을 옮기는 키이다.
+  if (target instanceof HTMLSelectElement || (target instanceof Element && target.closest(".terminal-body"))
+    || (navigator.userAgent.includes("Mac") && target instanceof HTMLTextAreaElement && target.value !== "")) return;
+  const button = document.querySelector<HTMLElement>(`[data-question-step="${event.key === "ArrowUp" ? -1 : 1}"]`);
+  if (!button?.checkVisibility() || document.querySelector("dialog:modal")) return;
+  event.preventDefault();
+  button.click();
+}
+
 /** Ctrl+A 가 한 번에 고르는 글이다. 대화 전체는 없다: 긴 대화는 화면 근처의 턴만 그리므로 일부만 고르게 된다. `[data-code]` 는 변경 보기의 한쪽이다. */
 const TEXTS = "pre:not([data-diff]), [data-code], .markdown, .diff-lines, .user-message, .dot-bubble-me, .answer-document-text, .diff-file";
 

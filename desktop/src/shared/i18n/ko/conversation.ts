@@ -563,6 +563,8 @@ export const conversation = {
   "conversation.confirmWider": "넓은 권한 적용 확인",
   "conversation.questions": "대화의 질문",
   "conversation.toThisQuestion": "이 질문으로 가기: {question}",
+  "conversation.previousQuestion": "앞 질문 ({key})",
+  "conversation.nextQuestion": "다음 질문 ({key})",
   "conversation.questionList": "질문 목록",
   "conversation.queueRemoved": "예약한 글을 지웠습니다.",
   "conversation.queueNotRestored": "연결이 바뀌어 되돌리지 못했습니다. 지운 글: {text}",

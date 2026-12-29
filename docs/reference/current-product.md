@@ -2021,6 +2021,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   Questions in a conversation: with two or more questions, one line above the conversation shows the question of the answer at the
   top of the view. A click goes to that question. "질문 목록" lists the first line of every question that was read, with its age;
   a click goes there, and "이전 질문 더 보기" reads older turns (`desktop/src/renderer/conversation/QuestionBar.tsx`).
+  `Alt+↑` and `Alt+↓` (`⌥` on macOS), or the two buttons of the line, go to the previous and the next question, also from the input. In the
+  middle of an answer `Alt+↑` first goes to the question of that answer; after the last question `Alt+↓` goes to the end.
   A date line stands where the day changes between two turns, and above the first turn that was read when that turn is not from today.
   Below a finished answer, the time when it ended follows the duration (`desktop/src/renderer/conversation/turnTime.ts`).
   `PageUp` and `PageDown` in the input scroll the conversation by nearly one view. A draft that scrolls inside the input keeps these keys.
