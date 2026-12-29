@@ -1,0 +1,501 @@
+//! 일 조각 하나를 dot 에서 Codex 로 넘기고 그 끝을 읽는다 (plan 65 D2 §6 "넘기기", C5, #4450).
+//! 언제 넘기고 언제 볼지는 부르는 쪽이 정한다. 두 메서드는 여러 번 불러도 시도 하나, 예산 하나이다. dot 과 kernel 의
+//! 답을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
+use super::dot_throw::{DotThrowService, FollowUp};
+use crate::application::port::outbound::akra_work_kernel_port::{
+    AkraWorkHandOver, AkraWorkKernelPort, HandOverOutcome, KernelWork,
+};
+use crate::application::port::outbound::akra_work_store_port::{
+    AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
+};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, LinkedBy, LinkedPull, MessageKind, PullRef, Receipt, ReceiptResult, Role,
+};
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::{Chunk, ChunkState, Work, WorkRepository, WorkStage};
+use crate::domain::handed_work::HandedWorkFailure;
+
+const SAVE_TRIES: usize = 8;
+/// 넘긴 시도의 id 는 앞의 시도의 id (없으면 조각의 id 와 버전) 에 이것을 붙인 것이다. 다시 켜져도 같은 시도를 찾는다.
+const CODEX: &str = "/codex";
+
+pub struct HandOverService<'a> {
+    pub ledger: &'a dyn AkraWorkStorePort,
+    pub settings: &'a dyn EngineSettingsPort,
+    pub kernel: &'a dyn AkraWorkKernelPort,
+    /// 같은 `ledger` 로 만든 것이다. 그만하라는 말에만 쓴다.
+    pub dots: &'a DotThrowService,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandOver {
+    /// Codex 의 시도이다. PR 이 열렸으면 `linked` 가 있다.
+    Going(Attempt),
+    /// kernel 이 받았는지 모른다. 시도는 `Sending` 이다. 어느 메서드든 다시 부르면 같은 id 로 이어 간다.
+    Unknown { detail: String },
+    /// Codex 의 시도가 실패로 닫혔다. 까닭은 영수증에 있다. 다시 부르면 같은 영수증이다.
+    Failed(Receipt),
+}
+
+/// 넘기지 않은 까닭이다. 아직 넘기지 않은 조각을 거절하면 장부에 아무것도 적지 않는다. 적은 뒤에 Codex 가 꺼지거나, 일이
+/// 끝나거나, 조각이 다른 시도로 가도 이 오류이다: 그때 적은 시도는 그대로 남고, 다시 부르면 이어 간다.
+#[derive(Debug)]
+pub enum HandOverError {
+    CodexOff,
+    /// dot 의 시도도 열린 채이다. 사람에게 묻는다.
+    BudgetSpent,
+    /// 일이 끝났거나 멈췄다. 또는 조각을 합쳤거나 뺐다.
+    WorkEnded,
+    /// 지킬 결정을 아직 정하지 않았다.
+    Undecided,
+    /// 제목에 잠긴 결정의 글이 있다. 제목은 PR 의 제목이 된다.
+    LockedTitle,
+    /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다.
+    OtherAttempt,
+    Missing(&'static str),
+    Store(AkraWorkStoreError),
+    /// kernel 의 답을 읽지 못했다. 실패가 아니다.
+    Kernel(anyhow::Error),
+}
+
+impl std::fmt::Display for HandOverError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::CodexOff => "akra_codex_off",
+            Self::BudgetSpent => "akra_budget_spent",
+            Self::WorkEnded => "akra_work_ended",
+            Self::Undecided => "akra_decision_open",
+            Self::LockedTitle => "akra_locked_text",
+            Self::OtherAttempt => "akra_attempt_not_movable",
+            Self::Missing(what) => return write!(formatter, "akra_{what}_missing"),
+            Self::Store(error) => return error.fmt(formatter),
+            Self::Kernel(error) => return write!(formatter, "{error:#}"),
+        })
+    }
+}
+
+impl std::error::Error for HandOverError {}
+
+impl From<AkraWorkStoreError> for HandOverError {
+    fn from(error: AkraWorkStoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// kernel 에서 본 것이다.
+#[derive(Clone, Copy)]
+enum Seen<'a> {
+    Accepted,
+    Pull(&'a PullRef),
+    Failed(&'a str),
+}
+
+/// 진행 중인 일의 한 조각을 장부에서 한 번 읽은 것이다.
+struct Current {
+    work: Work,
+    chunk: usize,
+    attempts: Vec<Attempt>,
+}
+
+impl HandOverService<'_> {
+    /// 조각을 Codex 에게 넘긴다. 열린 dot 의 시도, 보내지 못해 닫힌 dot 의 시도, 시도가 없는 조각을 받는다. 이미 넘긴
+    /// 조각이면 있는 시도를 돌려주고, 보냈는지 모르는 시도는 같은 id 로 다시 보낸다.
+    pub fn start(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        now: i64,
+    ) -> Result<HandOver, HandOverError> {
+        let started = self.start_codex(work_id, chunk_id, now);
+        self.stop_dot(work_id, chunk_id);
+        started
+    }
+
+    /// 넘긴 조각의 끝을 kernel 에서 읽어 적는다. PR 을 잇기만 한다: CI 를 보지 않으므로 `Done` 영수증은 쓰지 않는다.
+    pub fn look(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
+        let looked = self.look_at_kernel(work_id, chunk_id);
+        self.stop_dot(work_id, chunk_id);
+        looked
+    }
+
+    fn start_codex(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        now: i64,
+    ) -> Result<HandOver, HandOverError> {
+        for _ in 0..SAVE_TRIES {
+            let mut current = self.current(work_id, chunk_id)?;
+            if let Some(handed) = current.handed()? {
+                return match handed.state {
+                    AttemptState::Sending => self.send(&current, handed),
+                    AttemptState::Failed => self.failed(handed),
+                    _ => Ok(HandOver::Going(handed.clone())),
+                };
+            }
+            self.check_codex_on()?;
+            // 보낼 것을 만들 수 없으면 적지 않는다.
+            current.repository()?;
+            current.task()?;
+            let (attempt, changed) = current.reserve(now)?;
+            let change = WorkChange {
+                attempts: &changed,
+                ..WorkChange::default()
+            };
+            match self.ledger.save(&mut current.work, change) {
+                Err(AkraWorkStoreError::Stale) => continue,
+                saved => saved?,
+            }
+            return self.send(&current, &attempt);
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
+    fn look_at_kernel(&self, work_id: &str, chunk_id: &str) -> Result<HandOver, HandOverError> {
+        let current = self.current(work_id, chunk_id)?;
+        let handed = current.handed()?.ok_or(HandOverError::OtherAttempt)?;
+        if handed.state == AttemptState::Failed {
+            return self.failed(handed);
+        }
+        let seen = self
+            .kernel
+            .look(current.repository()?, &handed.id)
+            .map_err(HandOverError::Kernel)?;
+        match seen {
+            // 앞의 요청이 아직 가는 중일 수 있다. 실패로 닫지 않고 같은 id 로 다시 보낸다.
+            KernelWork::NotKnown if handed.linked.is_none() => self.send(&current, handed),
+            KernelWork::NotKnown | KernelWork::Waiting | KernelWork::Running => {
+                Ok(HandOver::Going(handed.clone()))
+            }
+            KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
+            KernelWork::Failed(failure) => {
+                let line = Seen::Failed(failure_line(failure));
+                self.record(work_id, chunk_id, handed, line)
+            }
+        }
+    }
+
+    /// 장부에 적은 시도를 kernel 에 보낸다. 예산은 적을 때 이미 썼다.
+    fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
+        let task = current.task()?;
+        let chunk = current.chunk();
+        self.check_codex_on()?;
+        let outcome = self.kernel.hand_over(AkraWorkHandOver {
+            attempt_id: &attempt.id,
+            repository: current.repository()?,
+            title: &chunk.title,
+            task: &task,
+            start_commit_sha: current.start_commit(),
+        });
+        match outcome {
+            HandOverOutcome::Accepted => {
+                self.record(&current.work.id, &chunk.id, attempt, Seen::Accepted)
+            }
+            HandOverOutcome::Refused { reason, message } => {
+                // 영수증에는 code 만 둔다. kernel 의 글에 비밀로 보이는 것이 있으면 장부가 거절한다.
+                tracing::warn!(%reason, %message, attempt = %attempt.id, "the kernel refused the work");
+                let line = format!("Codex 에게 맡기지 못했습니다 ({reason})");
+                self.record(&current.work.id, &chunk.id, attempt, Seen::Failed(&line))
+            }
+            HandOverOutcome::Unknown { detail } => Ok(HandOver::Unknown { detail }),
+        }
+    }
+
+    /// 본 것을 적는다. 그 사이에 조각이 다른 시도로 갔으면 적지 않는다.
+    fn record(
+        &self,
+        work_id: &str,
+        chunk_id: &str,
+        attempt: &Attempt,
+        seen: Seen<'_>,
+    ) -> Result<HandOver, HandOverError> {
+        for _ in 0..SAVE_TRIES {
+            let mut current = self.current(work_id, chunk_id)?;
+            let mut attempt = current
+                .handed()?
+                .filter(|handed| handed.id == attempt.id)
+                .cloned()
+                .ok_or(HandOverError::OtherAttempt)?;
+            if attempt.state == AttemptState::Failed {
+                return self.failed(&attempt);
+            }
+            let mut receipt = None;
+            match seen {
+                Seen::Accepted if attempt.state == AttemptState::Sending => {
+                    attempt.state = AttemptState::Thrown;
+                }
+                Seen::Accepted => return Ok(HandOver::Going(attempt)),
+                Seen::Pull(pull) => {
+                    let linked = Some(LinkedPull {
+                        pull: pull.clone(),
+                        linked_by: LinkedBy::Delivery,
+                    });
+                    if attempt.linked == linked {
+                        return Ok(HandOver::Going(attempt));
+                    }
+                    attempt.state = AttemptState::Looking;
+                    attempt.linked = linked;
+                    current.chunk_mut().pull = Some(pull.clone());
+                }
+                Seen::Failed(line) => {
+                    attempt.state = AttemptState::Failed;
+                    receipt = Some(Receipt {
+                        attempt_id: attempt.id.clone(),
+                        result: ReceiptResult::Failed,
+                        line: line.to_owned(),
+                        refs: Vec::new(),
+                        touches: vec![chunk_id.to_owned()],
+                        target: None,
+                        revision: attempt.revision,
+                    });
+                }
+            }
+            let change = WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                receipt: receipt.as_ref(),
+                said: None,
+            };
+            match self.ledger.save(&mut current.work, change) {
+                Err(AkraWorkStoreError::Stale) => continue,
+                saved => saved?,
+            }
+            return Ok(receipt.map_or(HandOver::Going(attempt), HandOver::Failed));
+        }
+        Err(AkraWorkStoreError::Stale.into())
+    }
+
+    fn failed(&self, attempt: &Attempt) -> Result<HandOver, HandOverError> {
+        self.ledger
+            .receipts(&attempt.work_id)?
+            .into_iter()
+            .find(|receipt| receipt.attempt_id == attempt.id)
+            .map(HandOver::Failed)
+            .ok_or(HandOverError::Missing("receipt"))
+    }
+
+    /// 넘긴 dot 에게 그만해도 된다고 한 번 말한다. 거절되면 다음 호출이 다시 해 본다. Codex 의 일은 이것을 기다리지 않는다.
+    fn stop_dot(&self, work_id: &str, chunk_id: &str) {
+        let attempts = self.ledger.attempts(Some(work_id)).unwrap_or_default();
+        let moved = attempts.iter().filter(|attempt| {
+            attempt.chunk_id.as_deref() == Some(chunk_id)
+                && attempt.state == AttemptState::Moved
+                && attempt.throw.as_ref().is_some_and(|throw| {
+                    throw
+                        .messages
+                        .iter()
+                        .all(|message| message.kind != MessageKind::Stop)
+                })
+        });
+        for attempt in moved {
+            if let Err(error) = self.dots.follow_up(work_id, &attempt.id, FollowUp::Stop) {
+                tracing::warn!(%error, attempt = %attempt.id, "the dot is not told to stop yet");
+            }
+        }
+    }
+
+    fn check_codex_on(&self) -> Result<(), HandOverError> {
+        if self.settings.load().allows(Engine::Codex, None) {
+            Ok(())
+        } else {
+            Err(HandOverError::CodexOff)
+        }
+    }
+
+    /// 일을 먼저 읽는다. 그 뒤의 다른 쓰기는 저장할 때 판이 달라 드러난다.
+    fn current(&self, work_id: &str, chunk_id: &str) -> Result<Current, HandOverError> {
+        let work = self
+            .ledger
+            .work(work_id)?
+            .ok_or(HandOverError::Missing("work"))?;
+        let attempts = self.ledger.attempts(Some(work_id))?;
+        let chunk = work
+            .chunks
+            .iter()
+            .position(|chunk| chunk.id == chunk_id)
+            .ok_or(HandOverError::Missing("chunk"))?;
+        if matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
+            || matches!(
+                work.chunks[chunk].state,
+                ChunkState::Merged | ChunkState::Dropped
+            )
+        {
+            return Err(HandOverError::WorkEnded);
+        }
+        Ok(Current {
+            work,
+            chunk,
+            attempts,
+        })
+    }
+}
+
+impl Current {
+    fn chunk(&self) -> &Chunk {
+        &self.work.chunks[self.chunk]
+    }
+
+    fn chunk_mut(&mut self) -> &mut Chunk {
+        &mut self.work.chunks[self.chunk]
+    }
+
+    fn repository(&self) -> Result<&WorkRepository, HandOverError> {
+        let repository = self.work.repository.as_ref();
+        repository.ok_or(HandOverError::Missing("repository"))
+    }
+
+    fn find(&self, attempt_id: &str) -> Option<&Attempt> {
+        self.attempts
+            .iter()
+            .find(|attempt| attempt.id == attempt_id)
+    }
+
+    /// 조각의 지금 시도이다.
+    fn attempt(&self) -> Result<Option<&Attempt>, HandOverError> {
+        let Some(id) = &self.chunk().attempt_id else {
+            return Ok(None);
+        };
+        let attempt = self.find(id).ok_or(HandOverError::Missing("attempt"))?;
+        Ok(Some(attempt))
+    }
+
+    /// 조각의 지금 시도가 Codex 의 것이면 그것이다. 열려 있거나 실패로 닫혔다.
+    fn handed(&self) -> Result<Option<&Attempt>, HandOverError> {
+        let Some(attempt) = self.attempt()?.filter(|it| it.engine == Engine::Codex) else {
+            return Ok(None);
+        };
+        match attempt.state {
+            AttemptState::Failed => Ok(Some(attempt)),
+            AttemptState::Moved | AttemptState::Dropped => Err(HandOverError::OtherAttempt),
+            _ if attempt.revision != self.chunk().revision => Err(HandOverError::OtherAttempt),
+            _ => Ok(Some(attempt)),
+        }
+    }
+
+    /// 새 Codex 시도와, 함께 적을 시도들이다. 조각과 예산도 고친다.
+    fn reserve(&mut self, now: i64) -> Result<(Attempt, Vec<Attempt>), HandOverError> {
+        let previous = self.attempt()?.cloned();
+        let id = match &previous {
+            Some(attempt) => format!("{}{CODEX}", attempt.id),
+            // 결정이 바뀌면 같은 조각이 새 버전으로 다시 온다. 앞의 버전의 시도와 다른 id 이어야 한다.
+            None => format!("{}/{}{CODEX}", self.chunk().id, self.chunk().revision),
+        };
+        let mut changed = Vec::new();
+        if let Some(mut dot) = previous {
+            if dot.engine != Engine::Dot
+                || (dot.state.is_closed() && !(dot.state == AttemptState::Failed && unsent(&dot)))
+            {
+                return Err(HandOverError::OtherAttempt);
+            }
+            if !dot.state.is_closed() {
+                dot.state = AttemptState::Moved;
+                changed.push(dot);
+            }
+        }
+        // 조각이 가리키지 않는 앞의 시도를 덮지 않는다.
+        if self.find(&id).is_some() {
+            return Err(HandOverError::OtherAttempt);
+        }
+        if !self.work.budget.reserve_send(now) {
+            return Err(HandOverError::BudgetSpent);
+        }
+        let work_id = self.work.id.clone();
+        let chunk = self.chunk_mut();
+        chunk.state = ChunkState::Building;
+        chunk.attempt_id = Some(id.clone());
+        chunk.pull = None;
+        let attempt = Attempt {
+            id,
+            work_id,
+            chunk_id: Some(chunk.id.clone()),
+            role: Role::Build,
+            engine: Engine::Codex,
+            // kernel 이 slot 의 설정으로 고른다.
+            model: None,
+            revision: chunk.revision,
+            started_at: now,
+            state: AttemptState::Sending,
+            throw: None,
+            candidates: Vec::new(),
+            linked: None,
+            findings: Vec::new(),
+        };
+        changed.push(attempt.clone());
+        Ok((attempt, changed))
+    }
+
+    /// 앞의 시도에 이은 PR 의 끝이다. 후보는 남의 코드일 수 있으므로 쓰지 않는다. 닫힌 시도의 이은 PR 은 바뀌지 않으므로
+    /// 다시 보내도 같다.
+    fn start_commit(&self) -> Option<&str> {
+        let id = self.chunk().attempt_id.as_deref()?;
+        let previous = self.find(id.strip_suffix(CODEX).unwrap_or(id))?;
+        let linked = previous.linked.as_ref()?;
+        Some(&linked.pull.head_sha)
+    }
+
+    /// Codex 가 읽을 할 일이다. 잠긴 결정은 dot 에게만 숨긴다: Codex 는 지켜야 하므로 읽고, 밖에 옮겨 적지 않는다.
+    fn task(&self) -> Result<String, HandOverError> {
+        let chunk = self.chunk();
+        let locked = self.work.decisions.iter().filter(|it| it.locked);
+        let in_title = locked
+            .flat_map(|it| {
+                [
+                    Some(&it.ask),
+                    it.answer.as_ref(),
+                    it.source.as_ref(),
+                    it.check.as_ref(),
+                ]
+            })
+            .flatten()
+            .any(|text| !text.trim().is_empty() && chunk.title.contains(text.trim()));
+        if in_title {
+            return Err(HandOverError::LockedTitle);
+        }
+        let mut task = chunk.task.trim().to_owned();
+        for (index, id) in chunk.keeps.iter().enumerate() {
+            let decision = self.work.decisions.iter().find(|it| it.id == *id);
+            let decision = decision.ok_or(HandOverError::Undecided)?;
+            let answer = decision.answer.as_ref().ok_or(HandOverError::Undecided)?;
+            if index == 0 {
+                task.push_str("\n\n지킬 결정:");
+            }
+            task.push_str(&format!("\n- {}: {answer}", decision.ask));
+            if decision.locked {
+                task.push_str(
+                    " (잠긴 결정: 지키되 코드 주석, 커밋, PR, 마지막 답에 옮겨 적지 않는다)",
+                );
+            }
+        }
+        if self.start_commit().is_some() {
+            task.push_str(
+                "\n\n앞의 시도가 만든 코드에서 시작한다. 할 일과 결정에 맞는지 먼저 보고, 모자라거나 틀린 것을 고쳐 끝낸다.",
+            );
+            if let Some(note) = &chunk.note {
+                task.push_str(&format!(" 앞에서 걸린 것: {note}"));
+            }
+        }
+        Ok(task)
+    }
+}
+
+fn unsent(attempt: &Attempt) -> bool {
+    let throw = attempt.throw.as_ref();
+    throw.is_none_or(|throw| throw.messages.iter().all(|message| message.sent.is_none()))
+}
+
+fn failure_line(failure: HandedWorkFailure) -> &'static str {
+    use HandedWorkFailure as Failure;
+    match failure {
+        Failure::StartCommitUnavailable => {
+            "Codex 가 시작하지 못했습니다: 이어서 만들 커밋을 쓸 수 없습니다"
+        }
+        Failure::BaseBranchChanged => {
+            "Codex 가 시작하지 못했습니다: 저장소의 통합 브랜치가 바뀌었습니다"
+        }
+        Failure::StartupFailed => "Codex 가 시작하지 못했습니다",
+        Failure::RunFailed => "Codex 의 실행이 실패했습니다",
+        Failure::RunInterrupted => "Codex 를 돌리던 Akra 가 멈췄습니다",
+        Failure::DeliveryBlocked => "Codex 의 결과를 PR 로 올리지 못했습니다",
+        Failure::NoPullRequest => "Codex 가 PR 없이 끝났습니다",
+        Failure::TaskClosed => "사람이 이 작업을 닫았습니다",
+    }
+}
