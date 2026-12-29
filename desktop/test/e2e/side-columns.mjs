@@ -103,6 +103,20 @@ try {
   await clickTool(page, "issues-toggle");
   await sidebar.waitFor({ state: "hidden" });
   assert.equal(await mark.count(), 0, "the person came back and saw the answer and the list");
+  // "다음 할 일이나 새 답"도 덮인 대화를 다시 보인다: 패널이 옆으로 비킨다. 읽지 않은 다른 대화보다 늦게 끝났다.
+  await clickTool(page, "review-toggle");
+  await reviewBack.waitFor();
+  await page.waitForTimeout(1_100);
+  status("in-alpha", "active");
+  status("in-alpha", "idle");
+  await reviewBack.locator(".status-mark-unread").waitFor();
+  await page.keyboard.press("ControlOrMeta+y");
+  await page.locator('[data-testid="right-panel"][data-maximized="false"]').waitFor();
+  await page.getByTestId("composer-input").waitFor();
+  assert.equal(await reviewBack.locator(".status-mark").count(), 0);
+  assert.equal(await page.locator(".top-title strong").innerText(), "in-alpha");
+  await clickTool(page, "issues-toggle");
+  await sidebar.waitFor({ state: "hidden" });
   console.log("PASS a panel that covers the conversation says when it needs a look");
 
   await page.getByTestId("sidebar-toggle").click();
