@@ -2186,6 +2186,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   it reads the earlier turns first, and copies nothing when it cannot read them all. A conversation that was read only as a summary
   is copied with a notice that messages sent during a turn are missing.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
+  A shell such as PowerShell runs each pasted line at once, so a paste of several lines asks first and shows them; one line is pasted without its line end.
   `Ctrl+J` and ``Ctrl+` `` hide the terminal also when it has the focus. `Ctrl`+click (`⌘`+click on macOS)
   opens a web address in the output, or a link that a program sent, in the default browser; the pointer on it shows the address. It also opens a file of the output, such as `src/a.ts:12`, at that
   line in the chosen editor: a path from the folder where the terminal started, or the only file of that repository with this ending. In a tab that this app opened for a Claude conversation, `Ctrl+J` and `Shift+Enter` are the new line of Claude Code.

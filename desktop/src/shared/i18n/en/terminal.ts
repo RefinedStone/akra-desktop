@@ -15,6 +15,8 @@ export const terminal = {
   "terminal.quote": "Add selected output to the conversation",
   "terminal.hide": "Hide terminal",
   "terminal.openLink": "{key}click to open",
+  "terminal.askPaste": "This is {count} lines. The shell runs each line as soon as you paste it.\n\n{text}",
+  "terminal.paste": "Paste",
   "terminal.copied": "Copied the selected output",
   "terminal.shellEnded": "[The shell ended: exit code {code}]",
   "terminal.shellFailed": "Cannot open the shell: {reason}",

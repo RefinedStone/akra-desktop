@@ -12,6 +12,8 @@ export const terminal = {
   "terminal.quote": "고른 출력을 대화에 넣기",
   "terminal.hide": "터미널 숨기기",
   "terminal.openLink": "{key}클릭으로 열기",
+  "terminal.askPaste": "{count}줄입니다. 붙여 넣으면 셸이 줄마다 바로 실행합니다.\n\n{text}",
+  "terminal.paste": "붙여넣기",
   "terminal.copied": "고른 출력을 복사했습니다",
   "terminal.shellEnded": "[셸이 끝났습니다: 종료 코드 {code}]",
   "terminal.shellFailed": "셸을 열 수 없습니다: {reason}",
