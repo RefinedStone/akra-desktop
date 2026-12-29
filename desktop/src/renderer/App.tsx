@@ -28,7 +28,7 @@ import type { AkraReference } from "../shared/akraReference";
 import type { GitPullRequest } from "../shared/bridge";
 import { submitAgentAnswer } from "./conversation/agentAnswerSubmission";
 import { AKRA_REFERENCE_EVENT } from "./conversation/akraReferenceLink";
-import { type AnswerFile, type AnswerFiles, isDocument } from "./conversation/answerFile";
+import { type AnswerFile, type AnswerFiles, fullPath, isDocument } from "./conversation/answerFile";
 import { openAkraReference } from "./session/akraReferences";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { AgentUiBar } from "./agentUi/AgentUiBar";
@@ -80,7 +80,7 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, forgetDrafts, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, forgetDrafts, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showDocument, type ShownDocument, shownDocument, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
@@ -147,19 +147,20 @@ function errorText(error: unknown): string {
 }
 
 let lastOpenedFile: AnswerFile | null = null;
+/** 없는 파일은 이유와 경로를 알린다. `from` 은 링크가 있는 문서이다. */
+function openLinkedFile(folder: string, file: AnswerFile, from: ShownDocument | null): void {
+  const revision = useUiStore.getState().navigationRevision;
+  lastOpenedFile = file;
+  const opened = isDocument(file) ? window.akra.readAnswerDocument(folder, file.path).then(() => {
+    // 읽는 동안 다른 대화로 옮겼거나 다른 파일을 눌렀으면 열지 않는다.
+    if (useUiStore.getState().navigationRevision !== revision || lastOpenedFile !== file) return;
+    openPanel("docs");
+    showDocument({ folder, path: file.path, from });
+  }) : window.akra.openAnswerFile(folder, file.path, file.line);
+  opened.catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path: file.path })));
+}
 const ANSWER_FILES: AnswerFiles = {
-  /** 없는 파일은 이유와 경로를 알린다. */
-  open: (folder, file) => {
-    const from = useUiStore.getState().navigationRevision;
-    lastOpenedFile = file;
-    const opened = isDocument(file) ? window.akra.readAnswerDocument(folder, file.path).then(() => {
-      // 읽는 동안 다른 대화로 옮겼거나 다른 파일을 눌렀으면 열지 않는다.
-      if (useUiStore.getState().navigationRevision !== from || lastOpenedFile !== file) return;
-      openPanel("docs");
-      useUiStore.setState({ answerDocument: { folder, path: file.path } });
-    }) : window.akra.openAnswerFile(folder, file.path, file.line);
-    opened.catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path: file.path })));
-  },
+  open: (folder, file) => openLinkedFile(folder, file, null),
   edit: (folder, path) => void window.akra.openAnswerFile(folder, path, null)
     .catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path }))),
   readDocument: (folder, path) => window.akra.readAnswerDocument(folder, path),
@@ -167,6 +168,7 @@ const ANSWER_FILES: AnswerFiles = {
   find: (folder, names) => window.akra.findAnswerFiles(folder, names),
   readImage: (folder, path) => window.akra.readAnswerImage(folder, path),
 };
+const DOCUMENT_FILES: AnswerFiles = { ...ANSWER_FILES, open: (folder, file) => openLinkedFile(folder, file, shownDocument(useUiStore.getState())) };
 
 /** 이동 기록의 항목으로 지금 갈 수 있는지 본다. 보관했거나 지운 스레드와 꺼진 원격 호스트는 건너뛴다 (plan 26 U-2). */
 function navEntryExists(entry: NavEntry): boolean {
@@ -675,7 +677,7 @@ export function App() {
   const view = useUiStore((state) => state.view);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const panel = useUiStore((state) => state.panel);
-  const answerDocument = useUiStore((state) => state.answerDocument);
+  const answerDocument = useUiStore(shownDocument);
   const remoteHost = useUiStore((state) => state.remoteHost);
   /** 화면에 있는 대화의 저장소이다. */
   const shownStore = view === "remote" && remoteHost ? remoteHostStore(remoteHost) : useDesktopStore;
@@ -1996,7 +1998,7 @@ export function App() {
               {panel === "docs" && (
                 <ConversationStoreContext.Provider value={shownStore}>
                   {answerDocument
-                    ? <AnswerDocument key={JSON.stringify(answerDocument)} {...answerDocument} files={ANSWER_FILES} onClose={() => useUiStore.setState({ answerDocument: null })} />
+                    ? <AnswerDocument key={fullPath(answerDocument.folder, answerDocument.path)} document={answerDocument} files={DOCUMENT_FILES} />
                     : <DocumentsPanel state={shownDocuments} files={shownFiles} written={written}
                       onLoadOlder={async () => (view === "remote" && remoteHost ? remoteSessions.current.get(remoteHost) : session.current)?.loadOlderTurns()}
                       onRefresh={() => setDocumentsRefresh((count) => count + 1)} onOpenChanged={markDocumentRead} />}

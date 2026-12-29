@@ -1,19 +1,22 @@
 // 답이 가리키는 이 PC 의 마크다운 문서이다. 문서 패널에 그리므로 읽으면서 다음 말을 쓸 수 있다. 원시 HTML 은 그리지 않는다.
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { commandForKey } from "../../shared/commands";
 import { t } from "../../shared/i18n";
 import { Icon } from "../design/icons";
 import { useReturnFocus } from "../design/useReturnFocus";
 import { useConversationStore } from "../session/desktopStore";
-import { MOD_KEY } from "../session/uiStore";
+import { MOD_KEY, showDocument, type ShownDocument } from "../session/uiStore";
 import { type AnswerFiles, AnswerFilesContext, documentText, folderOf, fullPath } from "./answerFile";
 import { DocumentFind } from "./DocumentFind";
+import { rememberPlace, returnToPlace } from "./documentPlace";
 import { Markdown } from "./Markdown";
 import { turnMoment } from "./transcript";
 
+const nameOf = (path: string) => path.split(/[\\/]/).at(-1)!;
+
 /** 턴이 시작하거나 끝나거나 다른 앱에서 돌아오면 글과 그림을 다시 읽는다: 모델이나 사람이 고쳤을 수 있다. 읽는 동안 앞의 글과 스크롤 자리는 그대로이다. */
-export function AnswerDocument({ folder, path, files, onClose }: { folder: string; path: string; files: AnswerFiles; onClose(): void }) {
+export function AnswerDocument({ document: { folder, path, from }, files }: { document: ShownDocument; files: AnswerFiles }) {
   const moment = useConversationStore((state) => turnMoment(state.transcript));
   const [returns, setReturns] = useState(0);
   useEffect(() => {
@@ -34,6 +37,13 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
   }, [files, folder, path, revision]);
   const full = fullPath(folder, path);
   const textRef = useRef<HTMLDivElement>(null);
+  const drawn = text !== null;
+  useLayoutEffect(() => {
+    const box = textRef.current;
+    if (!drawn || !box) return;
+    returnToPlace(full, box);
+    return () => rememberPlace(full, box);
+  }, [drawn, full]);
   // 연 문서에 포커스를 둔다: 글쇠로 내리고, 찾기도 이 문서에서 한다. 글을 쓰는 중이면 그대로 둔다.
   useReturnFocus(true);
   useEffect(() => {
@@ -56,8 +66,8 @@ export function AnswerDocument({ folder, path, files, onClose }: { folder: strin
   return (
     <aside className="answer-document" aria-label={t("conversation.document", { path: full })} data-testid="answer-document" onKeyDown={onKeyDown}>
       <header>
-        <button type="button" className="icon-button" title={t("conversation.relatedDocuments")} onClick={onClose} data-testid="answer-document-close"><Icon name="chevronLeft" /></button>
-        <strong title={full}>{full.split(/[\\/]/).at(-1)}</strong>
+        <button type="button" className="icon-button" title={from ? t("conversation.previousDocument", { name: nameOf(from.path) }) : t("conversation.relatedDocuments")} onClick={() => showDocument(from)} data-testid="answer-document-close"><Icon name="chevronLeft" /></button>
+        <strong title={full}>{nameOf(full)}</strong>
         <button type="button" className="icon-button" title={t("conversation.findInDocumentKey", { key: MOD_KEY })} aria-pressed={finding} onClick={() => setFinding(!finding)} data-testid="answer-document-find"><Icon name="search" /></button>
         <button type="button" className="ghost" onClick={() => files.edit(folder, path)} data-testid="answer-document-edit">{t("conversation.openInEditor")}</button>
       </header>

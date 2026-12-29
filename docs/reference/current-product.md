@@ -1465,6 +1465,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in the editor. The limit is 2 MB.
   The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
+  A document that a link in a document opened goes back to that document with "‹"; the first document goes back to the list. Each conversation keeps
+  its open document, and each document opens at the paragraph that the person read last, in the memory of the window (`desktop/src/renderer/conversation/documentPlace.ts`).
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,
   or is the only file of the repository whose path ends so (`desktop/src/main/answerFile.ts`). Other code stays code.
   In an answer, a commit id written as inline code (`1a2b3c4`) opens that commit in the commit graph, when the commit is in the repository of the work folder.

@@ -16,6 +16,7 @@ export const conversation = {
   "conversation.saveFailed": "Could not save it.",
   "conversation.document": "Document {path}",
   "conversation.relatedDocuments": "List of related documents",
+  "conversation.previousDocument": "Back to {name}",
   "conversation.findInDocumentKey": "Find in the document ({key}F)",
   "conversation.openInEditor": "Open in the editor",
   "conversation.cannotPlay": "This app cannot play this file.",

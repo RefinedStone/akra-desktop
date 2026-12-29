@@ -18,17 +18,19 @@ await mkdir(join(folder, "docs"), { recursive: true });
 const report = (result) => `# 주문 화면 점검\n\n결과: ${result}\n\n| 화면 | 상태 |\n| --- | --- |\n| 주문 | 정상 |\n| 결제 | 느림 |\n\n![그림](shot.png)\n\n자세한 내용은 [다음 문서](next.md)를 보세요. [변경](akra:panel/review) ![대화](akra:panel/graph)\n\n${Array.from({ length: 60 }, (_, index) => `${index + 1}. 점검 항목 ${index + 1}`).join("\n")}\n`;
 await writeFile(join(folder, "docs/report.md"), report("처음"));
 const LINES = Array.from({ length: 300 }, (_, index) => `- ${index} 번째 줄${index % 100 === 50 ? "의 **결제** 화면" : ""}`).join("\n");
-await writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
+await writeFile(join(folder, "docs/next.md"), `---\nstatus: draft\n---\n# 다음 문서\n\n<script>alert(1)</script>\n\n![그림](shot.png)\n\n${LINES}\n\n\`\`\`\n${"긴 줄 ".repeat(60)}끝의 결제\n\`\`\`\n`);
 const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0];
 const turn = (id, status, items) => ({ id, status, error: null, startedAt: 1, completedAt: status === "completed" ? 2 : null, durationMs: null, items });
 const turns = [turn("first", "completed", [
   { type: "userMessage", id: "u", clientId: null, content: [{ type: "text", text: "주문 화면을 점검하세요", text_elements: [] }] },
   { type: "agentMessage", id: "a", text: `점검을 마쳤습니다. [보고서](<${folder}/docs/report.md>)를 보세요. [줄](docs/report.md:3) [없는 문서](docs/none.md)`, phase: "final_answer", questions: null },
 ])];
+const threads = [{ ...listed, cwd: folder }, { ...listed, id: "other", name: "다른 대화", cwd: folder, updatedAt: listed.updatedAt - 100 }];
 const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
-  appServer(method) {
-    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...listed, cwd: folder, turns: [] }, cwd: folder } };
-    if (method === "thread/turns/list") return { result: { data: turns, nextCursor: null, backwardsCursor: null } };
+  appServer(method, params) {
+    if (method === "thread/list") return { result: { data: params.archived ? [] : threads, nextCursor: null, backwardsCursor: null } };
+    if (method === "thread/resume" || method === "thread/read") return { result: { thread: { ...threads.find(({ id }) => id === params.threadId), turns: [] }, cwd: folder } };
+    if (method === "thread/turns/list") return { result: { data: params.threadId === "other" ? [] : turns, nextCursor: null, backwardsCursor: null } };
     return undefined;
   },
 });
@@ -183,7 +185,44 @@ try {
   assert.equal(await count.innerText(), "1/1");
   console.log("PASS the search works in the document that the person reads");
 
-  await doc.getByTestId("answer-document-close").click();
+  // 읽다가 다른 탭, 앞 문서, 다른 대화에 갔다 와도 읽던 줄이 그대로 있다.
+  const line = doc.locator("li").filter({ hasText: /^180 번째 줄$/ });
+  const topOf = async () => (await line.boundingBox()).y - (await body.boundingBox()).y;
+  await line.evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await body.evaluate((element) => { element.scrollTop -= 60; });
+  const before = await topOf();
+  assert.ok(before > 40 && before < 100, `the line is in view: ${before}px`);
+  const stays = async (when) => {
+    await line.waitFor();
+    // 읽던 줄의 위에 있는 그림은 글보다 늦게 온다.
+    await page.waitForFunction(() => document.querySelector('[data-testid="answer-document"] [data-testid="answer-image"] img')?.naturalHeight > 0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const now = await topOf();
+    assert.ok(Math.abs(now - before) <= 1, `${when}: the line was at ${before}px and is at ${now}px`);
+  };
+  const tab = (name) => page.locator(".panel-tab-items button").filter({ hasText: name }).first().click();
+  await tab("변경");
+  await doc.waitFor({ state: "detached" });
+  await tab("문서");
+  await stays("after another tab");
+  const back = doc.getByTestId("answer-document-close");
+  assert.equal(await back.getAttribute("title"), "앞 문서로: report.md");
+  await back.click();
+  await doc.getByRole("heading", { name: "주문 화면 점검" }).waitFor();
+  await doc.getByRole("link", { name: "다음 문서" }).click();
+  await stays("after the document before it");
+  await page.getByTestId("thread-entry").filter({ hasText: "다른 대화" }).click();
+  await page.getByTestId("documents-panel").waitFor();
+  const own = page.getByTestId("thread-entry").filter({ hasNotText: "다른 대화" }).first();
+  await own.click();
+  await stays("after another conversation");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.testid), "composer-input", "a document that comes back does not take the focus");
+  console.log("PASS the place in a document stays, and the button goes back to the document before it");
+
+  await back.click();
+  await doc.getByRole("heading", { name: "주문 화면 점검" }).waitFor();
+  assert.equal(await back.getAttribute("title"), "관련 문서 목록");
+  await back.click();
   await page.getByTestId("documents-panel").waitFor();
   await link("보고서").click();
   await doc.waitFor();
