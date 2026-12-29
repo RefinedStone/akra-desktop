@@ -266,3 +266,41 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
         assert_eq!(db.said(1).unwrap().len(), 1);
     });
 }
+
+#[test]
+fn named_work_outranks_insertion_order_and_overflow_waits_for_the_next_batch() {
+    setup(|db, bot| {
+        let mut turns = vec![];
+        for i in 1..=11 {
+            let mut w = work();
+            w.id = format!("w-{i}");
+            db.save(&mut w, WorkChange::default()).unwrap();
+        }
+        for i in 1..=11 {
+            let id = format!("w-{}", 12 - i);
+            db.say(&Said {
+                number: 0,
+                who: Speaker::Me,
+                text: "확인".into(),
+                at: 1,
+                work_id: Some(id.clone()),
+                workspace: Some("/work/sample-booking".into()),
+                answers: vec![],
+            })
+            .unwrap();
+            let mut t = turn(&[i], "reply");
+            t["workId"] = json!(id);
+            turns.push(t);
+        }
+        let last = turns.pop().unwrap();
+        *bot.outputs.lock().unwrap() = vec![json!(turns), json!([last])];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs[0]["cards"][0]["id"], "w-11");
+        assert_eq!(inputs[0]["messages"].as_array().unwrap().len(), 10);
+        assert_eq!(inputs[1]["cards"][0]["id"], "w-1");
+        let replies = db.said(11).unwrap();
+        assert_eq!(replies.len(), 11);
+        assert!(replies.iter().all(|s| s.work_id.is_some()));
+    });
+}
