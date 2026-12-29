@@ -66,6 +66,77 @@ async function open() {
   await page.getByTestId("akra-open").click();
   return page;
 }
+// Hold the same browser lock used by the journal so both renderers see
+// the same pending row until their clicks have been handled.
+async function holdJournal(page) {
+  await page.evaluate(() => new Promise(ready => {
+    void navigator.locks.request("akra.work.outstanding.v1", () => new Promise(release => {
+      window.addEventListener("release-test-journal", () => release(), { once: true });
+      ready();
+    }));
+  }));
+  return () => page.evaluate(() => window.dispatchEvent(new Event("release-test-journal")));
+}
+
+function resendButton(view) {
+  return view.getByTestId("akra-workspace").getByRole("button", { name: "다시 보내기", exact: true });
+}
+
+async function resendFromBothWindows(page) {
+  const opening = app.waitForEvent("window");
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
+  const peer = await opening;
+  await peer.getByTestId("akra-open").click();
+  await peer.getByTestId("akra-input").fill(deciding.said[0].text);
+  const release = await holdJournal(page);
+  try {
+    await Promise.all([resendButton(page).click(), resendButton(peer).click()]);
+    await page.waitForFunction(async () => (await navigator.locks.query()).pending.some(lock => lock.name === "akra.work.outstanding.v1"));
+    assert.equal(writes.length, 0);
+  } finally {
+    await release();
+  }
+  await Promise.all([page, peer].map(view => view.getByTestId("akra-pick-below").waitFor()));
+  assert.deepEqual(writes, [dropped[0]]);
+  await (await app.browserWindow(peer)).evaluate(win => win.destroy());
+}
+
+async function changeOptionsDuringResend(page) {
+  const choice = page.getByTestId("akra-choice");
+  const question = state.works[0].work.questions[0];
+  const options = question.options;
+  const change = (next) => {
+    question.options = next;
+    gateway.sendAppServerNotification("akra/work/changed", {});
+  };
+  // Two matching labels need an explicit choice. Never guess between them.
+  change(options.map(option => ({ ...option, label: options[0].label })));
+  await choice.getByText(/다시 보낼 답을 골라 주세요/).waitFor();
+  assert.ok(await resendButton(page).isDisabled());
+  await page.getByTestId("akra-pick-page").click();
+  const release = await holdJournal(page);
+  try {
+    await resendButton(page).click();
+    await page.waitForFunction(async () => (await navigator.locks.query()).pending.some(lock => lock.name === "akra.work.outstanding.v1"));
+    change([{ id: "replacement", label: "바뀐 선택지" }]);
+    await choice.getByText("바뀐 선택지").waitFor();
+  } finally {
+    await release();
+  }
+  // The chosen option disappeared while the journal was busy. No match remains.
+  await choice.getByText(/다시 보낼 답을 골라 주세요/).waitFor();
+  assert.ok(await resendButton(page).isDisabled());
+  assert.equal(writes.length, 1);
+  await page.getByTestId("akra-pick-replacement").click();
+  assert.ok(await resendButton(page).isEnabled());
+  change([{ id: "replacement", label: "한 번 더 바뀐 선택지" }]);
+  await choice.getByText("한 번 더 바뀐 선택지").waitFor();
+  await resendButton(page).waitFor();
+  assert.ok(await resendButton(page).isDisabled(), "new wording needs a fresh choice");
+  change(options);
+  await page.waitForFunction(() => document.querySelector('[data-testid="akra-pick-below"]')?.getAttribute("aria-pressed") === "true");
+}
+
 try {
   let page = await open();
   const pendingCount = () => page.evaluate(() => JSON.parse(localStorage.getItem("akra.work.outstanding.v1")).rows.length);
@@ -73,7 +144,7 @@ try {
     await page.getByTestId("akra-open").waitFor({ state: "hidden" });
     await page.getByTestId("akra-open").click();
   };
-  const resend = () => page.getByTestId("akra-workspace").getByRole("button", { name: "다시 보내기", exact: true });
+  const resend = () => resendButton(page);
   await page.getByTestId("akra-input").fill(deciding.said[0].text);
   await page.getByTestId("akra-send").click();
   await reconnect();
@@ -82,15 +153,14 @@ try {
   assert.equal(await page.getByTestId("akra-input").inputValue(), deciding.said[0].text);
   await page.getByTestId("akra-input").press("Enter");
   assert.equal(writes.length, 0);
-  await resend().click();
-  await page.getByTestId("akra-pick-below").waitFor();
-  assert.deepEqual(writes, [dropped[0]]);
+  await resendFromBothWindows(page);
   assert.equal(await pendingCount(), 0);
   await page.getByTestId("akra-pick-below").click();
   await reconnect();
   await resend().waitFor();
   assert.equal(await page.getByTestId("akra-pick-below").getAttribute("aria-pressed"), "true");
   assert.equal(writes.length, 1);
+  await changeOptionsDuringResend(page);
   await resend().click();
   await resend().waitFor();
   assert.deepEqual(writes, dropped);

@@ -45,16 +45,16 @@ function Choice({ workId, question, source }: { workId: string; question: Questi
   const key = JSON.stringify([workId, question.id]);
   const status = useAkraSurface((state) => state.answers[key]);
   const offer = useAkraSurface(state => status === "unknown" ? state.resends[key] : undefined);
-  const [selection, setSelection] = useState<{ id: string; optionId: string }>();
+  const [selection, setSelection] = useState<{ id: string; optionId: string; label: string }>();
   const selected = offer?.optionId ?? (selection && selection.id === offer?.id
-    ? question.options.find(option => option.id === selection.optionId)?.id : undefined);
+    ? question.options.find(option => option.id === selection.optionId && option.label === selection.label)?.id : undefined);
   const pending = status === "pending" || status === "sent" || status === "unknown";
   const failed = status === "unknown" || status === "rejected";
   const pick = (optionId: string, resendId?: string) => answerQuestion(source, key, { workId, questionId: question.id, optionId }, resendId);
   return <div className="akra-choice" data-testid="akra-choice">
     <p>{question.text}</p><div className="akra-options">{question.options.map((option) =>
       <button key={option.id} type="button" disabled={pending && (!offer || !!offer.optionId)} aria-pressed={offer && option.id === selected}
-        onClick={() => offer ? setSelection({ id: offer.id, optionId: option.id }) : void pick(option.id)}
+        onClick={() => offer ? setSelection({ id: offer.id, optionId: option.id, label: option.label }) : void pick(option.id)}
         data-testid={`akra-pick-${option.id}`}>{option.label}</button>)}</div>
     {offer ? <div className="akra-line">
       <p role="alert">{t("akra.notDelivered")} {!selected && t("akra.reselect")}</p>
