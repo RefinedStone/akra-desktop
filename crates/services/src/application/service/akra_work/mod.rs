@@ -1,0 +1,130 @@
+//! Plan 65 B5. Run one already reserved read-only attempt. The caller owns
+//! scheduling and retries. A successful call exposes only the ledger receipt.
+mod answer;
+mod prompt;
+
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
+use crate::application::port::outbound::akra_work_store_port::{AkraWorkStorePort, WorkChange};
+use crate::domain::akra_work::WorkStage;
+use crate::domain::akra_work::attempt::{AttemptState, Finding, PullRef, Receipt, Role};
+use crate::domain::akra_work::engine::{Engine, ModelChoice};
+use anyhow::{Context, Result, ensure};
+
+pub enum SpecialistInput<'a> {
+    Plan {
+        facts: &'a [Finding],
+    },
+    Split {
+        code: &'a str,
+    },
+    ReviewPlan,
+    ReviewPull {
+        pull: &'a PullRef,
+        body: &'a str,
+        diff: &'a str,
+    },
+    ReviewIntegrated {
+        sha: &'a str,
+        diff: &'a str,
+    },
+    Read {
+        dot_text: &'a str,
+    },
+}
+
+impl SpecialistInput<'_> {
+    fn role(&self) -> Role {
+        match self {
+            Self::Plan { .. } => Role::Plan,
+            Self::Split { .. } => Role::Split,
+            Self::ReviewPlan | Self::ReviewPull { .. } | Self::ReviewIntegrated { .. } => {
+                Role::Review
+            }
+            Self::Read { .. } => Role::Read,
+        }
+    }
+}
+
+pub struct SpecialistRequest<'a> {
+    pub work_id: &'a str,
+    pub attempt_id: &'a str,
+    pub input: SpecialistInput<'a>,
+    /// Current model/list pairs supplied by the caller, never by the assistant.
+    pub models: &'a [ModelChoice],
+}
+
+pub struct SpecialistService<'a> {
+    pub ledger: &'a dyn AkraWorkStorePort,
+    pub bot: &'a dyn AkraWorkBotPort,
+}
+
+impl SpecialistService<'_> {
+    pub fn run(
+        &self,
+        request: SpecialistRequest<'_>,
+        cancellation: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Receipt> {
+        let SpecialistRequest {
+            work_id,
+            attempt_id,
+            input,
+            models,
+        } = request;
+        let mut work = self.ledger.work(work_id)?.context("akra_work_missing")?;
+        let mut attempt = self
+            .ledger
+            .attempts(Some(work_id))?
+            .into_iter()
+            .find(|a| a.id == attempt_id)
+            .context("akra_attempt_missing")?;
+        ensure!(
+            attempt.work_id == work.id
+                && work.id == work_id
+                && !matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
+                && attempt.state == AttemptState::Sending
+                && attempt.engine == Engine::Codex
+                && attempt.role == input.role()
+                && !self
+                    .ledger
+                    .receipts(work_id)?
+                    .iter()
+                    .any(|r| r.attempt_id == attempt_id),
+            "akra_attempt_not_pending"
+        );
+        let prompt = prompt::prepare(&work, &attempt, &input, models)?;
+        let schema = answer::schema(&input);
+        let model = attempt.model.as_ref().filter(|m| models.contains(m));
+        let output = self.bot.read(
+            AkraWorkBotRequest {
+                instructions: &prompt.instructions,
+                data: &prompt.data,
+                output_schema: schema.clone(),
+                model,
+            },
+            cancellation,
+            timeout,
+        )?;
+        if model.is_none() {
+            attempt.model = None;
+        }
+        let receipt = answer::record(&mut work, &mut attempt, &input, models, &schema, &output)?;
+        // The specialist returned a valid artifact. This is not the verdict
+        // on the builder's attempt, which is owned by the host.
+        attempt.state = AttemptState::Passed;
+        // Save against the version read before the turn. A concurrent edit
+        // rejects both the artifact and the receipt.
+        self.ledger.save(
+            &mut work,
+            WorkChange {
+                attempts: &[attempt],
+                receipt: Some(&receipt),
+                said: None,
+            },
+        )?;
+        Ok(receipt)
+    }
+}
