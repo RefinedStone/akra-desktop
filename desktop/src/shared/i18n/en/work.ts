@@ -5,7 +5,7 @@ export const work = {
   "work.completedIncludingUser": "Completed, including user-confirmed criteria",
   "work.lastCompleted": "Last completion · {time}",
   "work.confirmUnavailableFiles": "Confirm unreadable files yourself",
-  "work.askConfirmUnavailableFiles": "Have you personally checked the file criteria Akra could not read? Machine verification stays unavailable. Your confirmation is recorded separately and cannot override failed checks.",
+  "work.askConfirmUnavailableFiles": "Have you personally checked the file criteria Akra could not read and confirmed all other completion criteria for this step? Machine verification stays unavailable. Your confirmation is recorded separately and cannot override failed checks.",
   "work.unavailableFilesHint": "Akra could not verify the file criteria. Complete only after checking them yourself; your confirmation will be recorded separately.",
   "work.userConfirmedFiles": "Not verified by Akra · File criteria confirmed by the user",
   "work.readingDetail": "Reading the details…",

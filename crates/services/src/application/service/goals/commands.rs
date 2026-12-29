@@ -333,16 +333,19 @@ pub(super) fn apply(
                 g.can_finish_step(completion),
                 "검증이 끝나거나 미충족 조건을 보완한 뒤 확인하세요."
             );
-            if completion == StepCompletion::UserConfirmedUnavailableFiles
-                && !service.recheck_unavailable_files(executor, g, now)?
-            {
-                return Ok(());
-            }
-            let room = executor.room(&g.thread_id)?;
-            ensure!(
-                super::changes::recheck_limit(service.verifier.as_ref(), g, &room),
-                "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
-            );
+            let room = if completion == StepCompletion::UserConfirmedUnavailableFiles {
+                let Some(room) = service.recheck_unavailable_files(executor, g, now)? else {
+                    return Ok(());
+                };
+                room
+            } else {
+                let room = executor.room(&g.thread_id)?;
+                ensure!(
+                    super::changes::recheck_limit(service.verifier.as_ref(), g, &room),
+                    "검증 뒤에 파일이 바뀌었습니다. 상태를 다시 확인하세요."
+                );
+                room
+            };
             super::handoff::finish_step(service.verifier.as_ref(), g, &room, completion, now);
         }
         "rework" if g.phase == Verify && g.active.is_none() => {

@@ -186,7 +186,7 @@ const gatewayOptions = {
       delete goals[0].turnBlock;
       if (unavailableFilesScenario) goals[0].verification = {
         planVersion: 3, taskId: "T1", attempt: 4, status: "unavailable",
-        criteria: [0, 1].map(index => ({ index, source: "workspaceFile", status: "unavailable" })),
+        criteria: [0, 1, 2].map(index => ({ index, source: index === 2 ? "userReview" : "workspaceFile", status: "unavailable" })),
       };
     }
     if (params.action === "confirm" && unavailableFilesScenario) {
@@ -868,7 +868,7 @@ try {
   goals = [{ ...reviewed[0], revision: 30, phase: "verify", approved: true, auto: false, planVersion: 3, sequence: 4,
     index: 0, hasActive: false, processUnconfirmed: true, pendingEvidence: false, verification: null,
     decisionQuestion: undefined, reason: "외부 실행 종료 확인 필요",
-    tasks: [{ ...longPlan[0], id: "T1", acceptanceCriteria: userFileConfirmation.userConfirmedFiles[0].criteria }] }];
+    tasks: [{ ...longPlan[0], id: "T1", acceptanceCriteria: [...userFileConfirmation.userConfirmedFiles[0].criteria, "직접 결과 검토"] }] }];
   announce();
   await restored.getByRole("button", { name: "외부 실행 종료 확인", exact: true }).click();
   const manualFiles = restored.getByRole("button", { name: "미검증 파일 직접 확인", exact: true });
@@ -879,6 +879,7 @@ try {
   await manualFiles.click();
   await restored.getByTestId("goal-user-file-confirmation").waitFor();
   assert.match(restartedConfirms.at(-1), /기계 검증은 ‘확인 불가’로 남고/);
+  assert.match(restartedConfirms.at(-1), /나머지 완료 기준도 모두 충족/);
   assert.deepEqual(goals[0].verification, machine);
   assert.deepEqual(writes.at(-1), { action: "confirm", id: goals[0].id, revision: 30, confirmed: true, unavailableConfirmed: true });
   assert.equal(await restored.getByRole("progressbar").getAttribute("aria-label"), "사용자 직접 확인을 포함한 완료");
