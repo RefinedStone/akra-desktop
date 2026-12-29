@@ -177,9 +177,18 @@ try {
   const requestsBeforeFind = graphRequests.length;
   await find.fill("Commit 3");
   check("a text only on the next page is not found in the loaded rows", (await page.getByTestId("git-graph-find-count").innerText()).startsWith("없음"));
-  // 좁은 패널에서도 찾기의 조작은 한 줄이고, 옆의 두 단추는 높이가 같다.
-  const middles = await page.locator(".git-find > *").evaluateAll((parts) => parts.map((part) => { const box = part.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }));
-  check("the find controls stay in one row", middles.length === 4 && Math.max(...middles) - Math.min(...middles) <= 1, middles.join());
+  // 찾기의 조작은 한 줄이다. 가장 좁은 패널에서도 건수와 두 단추는 갈라지지 않고, 넘치지 않는다. 옆의 두 단추는 높이가 같다.
+  const findRows = (width) => page.locator(".git-graph-tools").evaluate((tools, width) => {
+    tools.style.width = width;
+    const rows = (parts) => new Set(parts.map((part) => { const box = part.getBoundingClientRect(); return Math.round((box.top + box.height / 2) / 4); })).size;
+    const steps = [...tools.querySelectorAll(".git-find-steps > *")];
+    const found = { all: rows([tools.querySelector(".git-find input"), ...steps]), steps: rows(steps), count: steps.length, over: tools.scrollWidth - tools.clientWidth };
+    tools.style.width = "";
+    return JSON.stringify(found);
+  }, width);
+  const [usual, narrow] = [await findRows(""), await findRows("360px")];
+  check("the find controls stay in one row", usual === JSON.stringify({ all: 1, steps: 1, count: 3, over: 0 }), usual);
+  check("the count and its two buttons stay together in the narrowest panel", narrow === JSON.stringify({ all: 2, steps: 1, count: 3, over: 0 }), narrow);
   const heights = await page.locator(".git-graph-filters > summary, [data-testid=git-pick-toggle]").evaluateAll((parts) => parts.map((part) => Math.round(part.getBoundingClientRect().height)));
   check("the filter and the pick button have one height", heights.length === 2 && heights[0] === heights[1], heights.join());
   await page.getByTestId("git-graph-find-next").click();
