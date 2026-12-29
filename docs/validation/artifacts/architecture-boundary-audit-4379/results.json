@@ -1,0 +1,313 @@
+{
+  "issue": 4379,
+  "verifiedAt": "2026-12-29",
+  "baselineCommit": "35ce9ad5e3462c3a0bd1c655736398e52110f41f",
+  "environment": {
+    "os": "Windows x86_64 MSVC",
+    "rust": "1.95.0",
+    "node": "24.13.0",
+    "buildJobs": 4,
+    "isolatedWorktreeAndTarget": true,
+    "mutationFunctionsExecuted": false
+  },
+  "architecture": {
+    "command": "cargo test --locked --test architecture_boundaries",
+    "before": "test result: ok. 117 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.89s",
+    "after": "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.93s",
+    "beforeTestSourceLfSha256": "0b166df60358ad27e3f5d26705b7c7bbd42f2608630bce83ff171e7ff9c369cf",
+    "afterTestSourceLfSha256": "afc0e2822fb02a26349ec0a06c7da79cce08fd557a5ae682fd498dab1f7845ce",
+    "removedNames": [],
+    "addedNames": [
+      "service_io_guard_distinguishes_aliases_from_safe_and_test_only_paths"
+    ]
+  },
+  "experiments": [
+    {
+      "name": "positive-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "positive-io-policy",
+      "command": [
+        "$OWNED_TARGET/debug/deps/architecture_boundaries-1da04e942ae5e311.exe",
+        "--exact",
+        "application_services_have_no_direct_infrastructure_io",
+        "--nocapture"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "positive-evidence-policy",
+      "command": [
+        "$OWNED_TARGET/debug/deps/architecture_boundaries-1da04e942ae5e311.exe",
+        "--exact",
+        "gateway_surfaces::human_confirmation_evidence_is_issued_only_after_the_broker_reply",
+        "--nocapture"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "positive-dependency-policy",
+      "command": [
+        "node",
+        "scripts/check_crate_boundaries.mjs"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "dependency-absent-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 101,
+      "afterExit": 101,
+      "beforeExpected": 101,
+      "afterExpected": 101,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "dependency-added-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--offline",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "dependency-added-policy",
+      "command": [
+        "node",
+        "scripts/check_crate_boundaries.mjs"
+      ],
+      "beforeExit": 1,
+      "afterExit": 1,
+      "beforeExpected": 1,
+      "afterExpected": 1,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "direct-io-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "direct-io-policy",
+      "command": [
+        "$OWNED_TARGET/debug/deps/architecture_boundaries-1da04e942ae5e311.exe",
+        "--exact",
+        "application_services_have_no_direct_infrastructure_io",
+        "--nocapture"
+      ],
+      "beforeExit": 101,
+      "afterExit": 101,
+      "beforeExpected": 101,
+      "afterExpected": 101,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "evidence-issuer-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "evidence-issuer-policy",
+      "command": [
+        "$OWNED_TARGET/debug/deps/architecture_boundaries-1da04e942ae5e311.exe",
+        "--exact",
+        "gateway_surfaces::human_confirmation_evidence_is_issued_only_after_the_broker_reply",
+        "--nocapture"
+      ],
+      "beforeExit": 101,
+      "afterExit": 101,
+      "beforeExpected": 101,
+      "afterExpected": 101,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "aliased-io-compiler",
+      "command": [
+        "cargo",
+        "check",
+        "--locked",
+        "-p",
+        "akra-services",
+        "--lib"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "aliased-io-policy",
+      "command": [
+        "$OWNED_TARGET/debug/deps/architecture_boundaries-1da04e942ae5e311.exe",
+        "--exact",
+        "application_services_have_no_direct_infrastructure_io",
+        "--nocapture"
+      ],
+      "beforeExit": 0,
+      "afterExit": 101,
+      "beforeExpected": 0,
+      "afterExpected": 101,
+      "bothExpectedDiagnosticsMatched": true
+    },
+    {
+      "name": "ports-doctests",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "akra-ports",
+        "--doc"
+      ],
+      "beforeExit": 0,
+      "afterExit": 0,
+      "beforeExpected": 0,
+      "afterExpected": 0,
+      "bothExpectedDiagnosticsMatched": true
+    }
+  ],
+  "portsDoctests": {
+    "positiveExamples": 4,
+    "compileFailExamples": 4,
+    "beforePassed": 8,
+    "afterPassed": 8
+  },
+  "restoration": {
+    "before": [
+      {
+        "file": "crates/services/src/application/service/mod.rs",
+        "before": "bcecfdb5ac5f58ee788beb0c141ac22d733250868d9440180d6081c395598808",
+        "after": "bcecfdb5ac5f58ee788beb0c141ac22d733250868d9440180d6081c395598808"
+      },
+      {
+        "file": "crates/services/Cargo.toml",
+        "before": "8cad9365ccc7df3ae9bd3b1089ff571f65534c46c5fab4e4d9a7d7b9f28bc111",
+        "after": "8cad9365ccc7df3ae9bd3b1089ff571f65534c46c5fab4e4d9a7d7b9f28bc111"
+      },
+      {
+        "file": "Cargo.lock",
+        "before": "417892432d9f8a48e4035ea1fdf7b5d8f7448da9be557b4e4c514f1e0e1f017f",
+        "after": "417892432d9f8a48e4035ea1fdf7b5d8f7448da9be557b4e4c514f1e0e1f017f"
+      }
+    ],
+    "after": [
+      {
+        "file": "crates/services/src/application/service/mod.rs",
+        "before": "bcecfdb5ac5f58ee788beb0c141ac22d733250868d9440180d6081c395598808",
+        "after": "bcecfdb5ac5f58ee788beb0c141ac22d733250868d9440180d6081c395598808"
+      },
+      {
+        "file": "crates/services/Cargo.toml",
+        "before": "8cad9365ccc7df3ae9bd3b1089ff571f65534c46c5fab4e4d9a7d7b9f28bc111",
+        "after": "8cad9365ccc7df3ae9bd3b1089ff571f65534c46c5fab4e4d9a7d7b9f28bc111"
+      },
+      {
+        "file": "Cargo.lock",
+        "before": "417892432d9f8a48e4035ea1fdf7b5d8f7448da9be557b4e4c514f1e0e1f017f",
+        "after": "417892432d9f8a48e4035ea1fdf7b5d8f7448da9be557b4e4c514f1e0e1f017f"
+      }
+    ]
+  },
+  "ciSelectionFixture": [
+    {
+      "stage": "pre",
+      "fixture": "live unchanged Cargo metadata with changed architecture source",
+      "target": {
+        "kind": "test",
+        "name": "architecture_boundaries",
+        "srcPath": "tests/architecture_boundaries.rs",
+        "requiredFeatures": [],
+        "test": true,
+        "doctest": false,
+        "package": "akra-ade"
+      },
+      "requiredLanes": [
+        "rust"
+      ]
+    },
+    {
+      "stage": "after",
+      "fixture": "live unchanged Cargo metadata with changed architecture source",
+      "target": {
+        "kind": "test",
+        "name": "architecture_boundaries",
+        "srcPath": "tests/architecture_boundaries.rs",
+        "requiredFeatures": [],
+        "test": true,
+        "doctest": false,
+        "package": "akra-ade"
+      },
+      "requiredLanes": [
+        "rust"
+      ]
+    }
+  ],
+  "ciContractTests": {
+    "command": "node --test scripts/crate-boundaries.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-workflow-plan.test.mjs",
+    "passed": 108,
+    "failed": 0
+  }
+}
