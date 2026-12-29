@@ -78,7 +78,7 @@ import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
 import { type ExperimentalConnection, within } from "./experimentalConnection";
 import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
-import { type Leftover, readLeftover } from "./leftover";
+import { type Leftover, readLeftover, refused } from "./leftover";
 import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
@@ -988,6 +988,8 @@ export class DesktopSession {
       return response;
     } finally {
       this.pendingTurnStarts.delete(threadId);
+      // 떠난 대화의 턴이 이 답보다 먼저 끝났거나, 시작하지 못했다.
+      if (this.nextTurnQueue.snapshot(threadId).waitingTurnId === null) this.releaseLeft(threadId);
     }
   }
 
@@ -1370,13 +1372,16 @@ export class DesktopSession {
     const waits = this.fullWrites();
     if (waits) this.keptLeft.add(threadId);
     await null; // 부른 쪽이 화면의 대화를 바꾼 뒤에 본다.
-    if (waits && (await this.runsCommands(threadId) || await this.readLeftoverOf(threadId))) {
-      clearTimeout(this.keptLeftTimer);
-      this.keptLeftTimer = setTimeout(() => { for (const id of this.keptLeft) this.releaseLeft(id); }, KEPT_LEFT_MS);
-      return;
-    }
+    const done = !waits || await this.nothingLeft(threadId);
     // 묻는 동안 다시 열었거나, 일이 생겼거나, 접속이 바뀌었다.
     if (!this.connected || waits && !this.keptLeft.has(threadId) || this.store.getOpenThreadId() === threadId || this.hasWork(threadId)) return;
+    if (!done) {
+      this.keptLeftTimer ??= setTimeout(() => {
+        this.keptLeftTimer = undefined;
+        for (const id of this.keptLeft) this.releaseLeft(id);
+      }, KEPT_LEFT_MS);
+      return;
+    }
     this.keptLeft.delete(threadId);
     await this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
   }
@@ -1391,11 +1396,16 @@ export class DesktopSession {
       || this.compaction.isBlocking(threadId) || this.store.getActiveThreadIds().includes(threadId);
   }
 
-  /** 턴이 끝난 뒤에도 도는 명령이 있다. 답이 오지 않으면 있다고 보고 구독을 남긴다. */
-  private async runsCommands(threadId: string): Promise<boolean> {
+  /** 서버가 아는 일이 떠난 대화에 없다: 도는 명령, 켜진 Codex 목표, Codex 대기열의 말. 확인하지 못했으면 있다고 보고 나중에 다시 묻는다. */
+  private async nothingLeft(threadId: string): Promise<boolean> {
     const history = this.history?.();
-    if (!history || !(await history.ready())) return false;
-    return this.runningCommands(threadId).then((commands) => commands.length > 0, (error: unknown) => !(error instanceof JsonRpcError));
+    if (!history) return true;
+    try {
+      if ((await this.runningCommands(threadId).catch(refused))?.length) return false;
+      return await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list") === null;
+    } catch {
+      return false;
+    }
   }
 
   /** 스레드 이름을 바꾼다 (#2841). app-server 가 모든 창에 `thread/name/updated` 를 보낸다. */
