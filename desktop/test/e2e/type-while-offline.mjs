@@ -1,4 +1,4 @@
-// 화면 시험: Gateway 가 잠깐 끊겨도 쓰던 글을 이어서 쓴다. 막는 것은 보내기뿐이다. 턴을 보내지 않는다 (가짜 Gateway).
+// 화면 시험: Gateway 가 잠깐 끊겨도 쓰던 글을 이어서 쓴다. 막는 것은 보내기뿐이다. 앱이 갑자기 꺼져도 쓴 글은 남는다. 턴을 보내지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -33,7 +33,8 @@ delete env.ELECTRON_RUN_AS_NODE;
 
 let app;
 try {
-  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const open = () => electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  app = await open();
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   const phase = (text) => page.getByTestId("connection-phase").filter({ hasText: text }).waitFor({ timeout: 30_000 });
@@ -69,6 +70,20 @@ try {
   await page.getByTestId("new-thread").first().click();
   await page.waitForFunction(() => document.querySelector("[data-testid=composer-input]")?.value === "");
   await typeThroughRestart("new thread");
+
+  // 정전이나 강제 종료이다. 정상으로 끝낼 때의 저장이 없다. Chromium 은 바뀐 값을 1분에 한 번만 디스크에 쓴다.
+  await page.waitForTimeout(6_000);
+  process.kill(await app.evaluate(() => process.pid), "SIGKILL");
+  await new Promise((done) => setTimeout(done, 2_000));
+  app = await open();
+  const again = await app.firstWindow();
+  const draft = (text) => again.waitForFunction((expected) => document.querySelector("[data-testid=composer-input]")?.value === expected, text, { timeout: 15_000 });
+  await again.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
+  await again.getByTestId("thread-entry").first().click();
+  await draft("끊기 전 끊긴 동안 이은 뒤");
+  await again.getByTestId("new-thread").first().click();
+  await draft("끊기 전 끊긴 동안 이은 뒤");
+  console.log("PASS the drafts are there after the app ended without closing");
 } finally {
   await app?.close();
   await gateway.close().catch(() => undefined);
