@@ -10,6 +10,7 @@ use super::{
 };
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
+use crate::application::service::akra_work::review::facts::is_complete;
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, ReceiptResult, ReceiptTarget, Role,
@@ -35,7 +36,10 @@ impl CycleService<'_> {
         if let Some(review) = now.attempt(&id) {
             return self.judge_whole(now, review, sha);
         }
-        let files = self.merged_files(work)?;
+        let Some(files) = self.merged_files(work)? else {
+            let why = "합친 것에 글로 볼 수 없는 변경이 있어 스스로 검토하지 못했습니다. 직접 보고 말씀해 주세요.";
+            return Ok(Act::Ask(why.into()));
+        };
         if cancelled(cancel) {
             return Ok(Act::Wait);
         }
@@ -204,8 +208,8 @@ impl CycleService<'_> {
         Ok(())
     }
 
-    /// 합친 PR 이 바꾼 파일이다. 글로 볼 수 없는 파일은 이름만 있다.
-    fn merged_files(&self, work: &Work) -> Result<String> {
+    /// 합친 PR 이 바꾼 파일이다. 다 볼 수 없으면 없다: 빠진 것을 본 것으로 치지 않는다.
+    fn merged_files(&self, work: &Work) -> Result<Option<String>> {
         let mut files = Vec::new();
         for chunk in work
             .chunks
@@ -215,12 +219,15 @@ impl CycleService<'_> {
             let Some(pull) = &chunk.pull else { continue };
             let target = GithubPullRequestTarget::new(&work.project, pull.number);
             let changed = self.review.github.read(&target)?.changed_files?;
+            if !is_complete(&changed) {
+                return Ok(None);
+            }
             files.extend(
                 changed
                     .into_iter()
                     .map(|it| (it.path, it.previous_path, it.patch)),
             );
         }
-        Ok(serde_json::to_string(&files)?)
+        Ok(Some(serde_json::to_string(&files)?))
     }
 }

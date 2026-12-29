@@ -99,19 +99,26 @@ pub fn merge_facts(
     }
 }
 
+/// Every changed file has readable text. A binary, cut, or missing patch is not evidence.
+pub(in crate::application::service::akra_work) fn is_complete(files: &[GithubChangedFile]) -> bool {
+    let readable = |file: &GithubChangedFile| {
+        let patch = file.patch.as_deref();
+        patch.is_some_and(|patch| !patch.trim().is_empty())
+    };
+    !files.is_empty() && files.iter().all(readable)
+}
+
 // The provider proves patch completeness; ordinary code then goes through the
 // independent review and CI. Sensitive paths/content still require a person.
 fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
     use SensitiveChange::*;
-    let mut known = !files.is_empty();
     for file in files {
         for path in std::iter::once(&file.path).chain(file.previous_path.iter()) {
             if let Some(reason) = super::risk_paths::sensitive_path(path) {
                 return ChangeRisk::NeedsPerson(reason);
             }
         }
-        let Some(patch) = file.patch.as_deref().filter(|p| !p.trim().is_empty()) else {
-            known = false;
+        let Some(patch) = file.patch.as_deref() else {
             continue;
         };
         let text = patch.to_lowercase();
@@ -171,7 +178,7 @@ fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
             }
         }
     }
-    if known {
+    if is_complete(files) {
         ChangeRisk::Ordinary
     } else {
         ChangeRisk::Unknown

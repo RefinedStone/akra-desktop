@@ -17,7 +17,8 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
 use crate::application::port::outbound::github_pull_request_port::{
-    GithubPullRequestMergeOutcome as Merge, GithubPullRequestObservation, GithubRequiredCheckStatus,
+    GithubPullRequestMergeOutcome as Merge, GithubPullRequestObservation, GithubRequiredCheck,
+    GithubRequiredCheckStatus,
 };
 use crate::domain::akra_work::attempt::{
     Attempt, AttemptState, MessageKind, PullRef, Receipt, ReceiptResult, ReceiptTarget, Role,
@@ -257,7 +258,7 @@ impl CycleService<'_> {
             (Next::FollowThrow(_) | Next::RetryFresh(_), Some(pull))
                 if receipt.result == ReceiptResult::Fix =>
             {
-                self.fix_checks(&built(pull))
+                self.fix_checks(&built(pull), cancel)
             }
             // dot 은 바로 답하고 뒤에서 일한다. 마지막 마감까지 본 뒤에만 넘긴다. 물음은 C2 가 한다: 마감이 다 지났는데
             // 물은 것도 물을 것도 없으면 물음을 보내지 못한 것이다.
@@ -303,7 +304,8 @@ impl CycleService<'_> {
         }
     }
 
-    /// CI 를 기다리던 PR 이다. C2 가 더 보지 않으면 여기서 끝을 본다. 합쳐도 되는지는 `ReviewService` 가 다시 정한다.
+    /// 지금 GitHub 의 CI 로 정한다: 실패는 고치게 하고, 모두 통과했으면 검토한다. 아직 모르면 `wait_for_look` 의 기한까지
+    /// 기다린다. 합쳐도 되는지는 `ReviewService` 가 다시 정한다.
     fn follow_checks(
         &self,
         built: &Built<'_>,
@@ -311,19 +313,24 @@ impl CycleService<'_> {
         cancel: &AtomicBool,
     ) -> Result<Act> {
         use GithubRequiredCheckStatus::{Failed, Passed, Skipped};
-        let same = read.pull_request.head_sha.as_str() == built.pull.head_sha;
-        let ended = same
-            && read.required_checks.as_ref().is_ok_and(|required| {
-                let mut checks = required.checks.iter();
-                checks.all(|check| matches!(check.status, Passed | Skipped | Failed))
-            });
-        if !ended {
-            return Ok(self.wait_for_look(built.builder));
+        let checks = match &read.required_checks {
+            Ok(required) if read.pull_request.head_sha.as_str() == built.pull.head_sha => {
+                &required.checks
+            }
+            _ => return Ok(self.wait_for_look(built.builder)),
+        };
+        let failed = checks.iter().filter(|check| check.status == Failed);
+        let failed: Vec<&str> = failed.map(|check| check.name.as_str()).collect();
+        if !failed.is_empty() {
+            let number = built.pull.number;
+            let seen = format!("PR #{number}, CI 실패: {}", failed.join(", "));
+            return self.fix(built, &seen);
         }
-        if failed_checks(read).is_empty() {
+        let passed = |check: &GithubRequiredCheck| matches!(check.status, Passed | Skipped);
+        if checks.iter().all(passed) {
             self.review(built, cancel)
         } else {
-            self.fix_checks(built)
+            Ok(self.wait_for_look(built.builder))
         }
     }
 
@@ -369,9 +376,11 @@ impl CycleService<'_> {
             pull_fixes: built.fixes(),
         };
         match self.review.run(request, cancel, REVIEW_TIMEOUT, self.now)? {
-            ReviewOutcome::Merge(
-                Merge::Merged { merge_sha } | Merge::AlreadyMerged { merge_sha, .. },
-            ) => self.merged(built, merge_sha.as_str()),
+            ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
+                self.merged(built, merge_sha.as_str())
+            }
+            // 우리가 합친 것이 아니다. 다음 호출이 닫힌 PR 을 읽고 어디에 합쳤는지 본다.
+            ReviewOutcome::Merge(Merge::AlreadyMerged { .. }) => Ok(Act::Moved),
             ReviewOutcome::Merge(Merge::Unknown) | ReviewOutcome::Next(Next::Wait) => {
                 self.wait_for_review(built)
             }
@@ -449,22 +458,13 @@ impl CycleService<'_> {
         }
     }
 
-    /// CI 가 실패했다. 무엇이 실패했는지는 GitHub 에서 읽는다.
-    fn fix_checks(&self, built: &Built<'_>) -> Result<Act> {
+    /// CI 가 실패했다고 적혔다. 그 사이에 다시 돌았을 수 있으므로 지금 것을 읽는다.
+    fn fix_checks(&self, built: &Built<'_>, cancel: &AtomicBool) -> Result<Act> {
         let read = self.read_pull(built)?;
-        if let Some(changed) = self.changed_outside(built, &read)? {
-            return Ok(changed);
+        match self.changed_outside(built, &read)? {
+            Some(changed) => Ok(changed),
+            None => self.follow_checks(built, &read, cancel),
         }
-        let failed = failed_checks(&read);
-        // 그 사이에 다시 돌았다. 고칠 것이 없으므로 C2 가 다시 볼 때까지 말하지 않는다.
-        if failed.is_empty() {
-            return Ok(Act::Again((self.now)() + RECHECK_MS));
-        }
-        let number = built.pull.number;
-        self.fix(
-            built,
-            &format!("PR #{number}, CI 실패: {}", failed.join(", ")),
-        )
     }
 
     /// 본 것을 그대로 적어 다시 시킨다. 두 번까지이고, 그다음은 dot 이면 Codex 에게 넘긴다.
@@ -553,16 +553,31 @@ impl CycleService<'_> {
         Ok(Act::Moved)
     }
 
-    /// 다른 쪽이 (dot 이나 사람이) 합쳤거나, 합친 뒤에 적지 못했다. 되돌리지 않는다: 합친 것의 검토가 본다.
+    /// 다른 쪽이 (dot 이나 사람이) 합쳤거나, 합친 뒤에 적지 못했다. 되돌리지 않는다: 합친 것의 검토가 본다. 이 일의 개발
+    /// 브랜치에 합친 것만 끝난 것이다.
     fn merged_outside(
         &self,
         built: &Built<'_>,
         read: &GithubPullRequestObservation,
     ) -> Result<Option<Act>> {
-        match (&read.state, &read.merge_sha) {
-            (GithubPrMergeState::Merged, Some(sha)) => self.merged(built, sha.as_str()).map(Some),
-            _ => Ok(None),
+        if read.state != GithubPrMergeState::Merged {
+            return Ok(None);
         }
+        let (pull, repository) = (&read.pull_request, &built.now.work.repository);
+        let ours = pull.repository_id == built.pull.repository_id
+            && pull.number == built.pull.number
+            && repository
+                .as_ref()
+                .is_some_and(|repository| repository.base_branch == pull.base_branch);
+        let act = match &read.merge_sha {
+            _ if !ours => Act::Ask(format!(
+                "PR #{} 이 이 일의 개발 브랜치가 아닌 곳에 합쳐졌습니다. 어떻게 할지 말씀해 주세요.",
+                built.pull.number
+            )),
+            Some(sha) => self.merged(built, sha.as_str())?,
+            None => Act::Again((self.now)() + RECHECK_MS),
+        };
+        Ok(Some(act))
     }
 
     /// 영수증을 적은 뒤에 합쳐졌거나 새 커밋이 왔으면 그것을 적는다.
@@ -851,15 +866,6 @@ fn silent_until(builder: &Attempt) -> i64 {
     let messages = builder.throw.iter().flat_map(|throw| &throw.messages);
     let said_at = messages.filter_map(|message| message.sent.as_ref().map(|sent| sent.at));
     said_at.fold(builder.started_at, i64::max) + DOT_PATIENCE_MS
-}
-
-fn failed_checks(read: &GithubPullRequestObservation) -> Vec<&str> {
-    let checks = read
-        .required_checks
-        .iter()
-        .flat_map(|required| &required.checks);
-    let failed = checks.filter(|check| check.status == GithubRequiredCheckStatus::Failed);
-    failed.map(|check| check.name.as_str()).collect()
 }
 
 fn will_ask(builder: &Attempt) -> bool {
