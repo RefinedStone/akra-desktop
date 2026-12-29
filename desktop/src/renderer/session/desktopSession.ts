@@ -1762,7 +1762,7 @@ export class DesktopSession {
     }
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId
         && !this.pendingTurnStarts.has(previousId) && !this.sendsWaiting.has(previousId) && !this.nextTurnQueue.isDue(previousId)
-        && this.runningTurnId(previousId) === null) {
+        && this.runningTurnId(previousId) === null && !this.compaction.isBlocking(previousId)) {
       void this.client.request("thread/unsubscribe", { threadId: previousId }).catch(() => undefined);
     }
   }

@@ -2783,6 +2783,20 @@ describe("manual compaction and session input exclusion", () => {
     h.session.stop();
   });
 
+  it("hears the end of a compaction whose conversation was left before its turn started", async () => {
+    const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
+    h.session.compaction.start("t1");
+    const moved = h.session.openThread("other"); await flush();
+    h.replyTo("thread/resume", resumed("other")); await moved;
+    expect(h.sent.some((message) => message.method === "thread/unsubscribe")).toBe(false);
+    h.replyTo("thread/compact/start", {}); await flush();
+    h.receive({ method: "turn/started", params: { threadId: "t1", turn: { ...compactTurn, status: "inProgress", items: [] } } });
+    h.receive({ method: "item/completed", params: { threadId: "t1", turnId: compactTurn.id, item: compactItem } });
+    h.receive({ method: "turn/completed", params: { threadId: "t1", turn: compactTurn } });
+    expect(h.session.compaction.snapshot("t1").phase).toBe("completed");
+    h.session.stop();
+  });
+
   it("keeps unknown if reopening swallowed an error or the user selected another conversation", async () => {
     for (const moveAway of [false, true]) {
       const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
