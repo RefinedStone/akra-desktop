@@ -2,6 +2,7 @@
 //   node run.mjs send <모델> <결과.json>    실제 계정으로 묶음마다 한 번 보낸다. 이미 답이 있는 묶음은 보내지 않는다. 보내기 전에 사용자의 허락을 받는다.
 //   node run.mjs score <결과.json>...       보내지 않고 점수만 낸다.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +51,9 @@ function prompt({ focus, candidates, said }) {
   return [...lines, "", "새 말:", ...said.map((each, index) => `${index + 1}. ${each}`)].join("\n");
 }
 
+/** 묶음, 지시문, 모양이 바뀌면 달라진다. 다른 조건의 답을 한 파일에 섞지 않는다. */
+const INPUT = createHash("sha256").update(JSON.stringify([cases, projects, RULES, SCHEMA])).digest("hex").slice(0, 16);
+
 // --- 보내기: 제품의 격리 위임(codex_thread.rs)과 같은 조건이다. 도구, MCP, 웹 검색, 쓰기가 없고 스레드를 남기지 않는다.
 const OFF = ["shell_tool", "unified_exec", "code_mode", "view_image", "apps", "plugins", "hooks", "memories"];
 
@@ -74,7 +78,8 @@ async function send(model, output) {
     waiting.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)));
     child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
   });
-  const results = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")) : { model, effort: "low", answers: {} };
+  const results = existsSync(output) ? JSON.parse(readFileSync(output, "utf8")) : { model, effort: "low", input: INPUT, answers: {} };
+  if (results.model !== model || results.effort !== "low" || results.input !== INPUT) throw new Error("다른 모델, effort, 묶음, 지시문으로 잰 파일이다. 새 파일에 잰다");
   try {
     await request("initialize", { clientInfo: { name: "akra-listening-v0", title: "akra-listening-v0", version: "0" }, capabilities: { experimentalApi: true } });
     child.stdin.write('{"method":"initialized"}\n');
@@ -155,7 +160,7 @@ const at = (values, share) => values.toSorted((a, b) => a - b)[Math.min(values.l
 function read(path) {
   const saved = JSON.parse(readFileSync(path, "utf8"));
   if (!saved.runs) return [saved];
-  return Object.entries(saved.runs).map(([model, run]) => ({ model, answers: Object.fromEntries(Object.entries(run).map(([id, each]) => [id, { ...each, text: JSON.stringify(each.answer), items: [], tokens: { inputTokens: each.input, outputTokens: each.output } }])) }));
+  return Object.entries(saved.runs).map(([model, run]) => ({ model, answers: Object.fromEntries(Object.entries(run).map(([id, each]) => [id, { ...each, text: JSON.stringify(each.answer), items: null, tokens: { inputTokens: each.input, outputTokens: each.output } }])) }));
 }
 
 function score({ model, answers }) {
@@ -172,7 +177,7 @@ function score({ model, answers }) {
     프로젝트: ok(() => true, /^(프로젝트|묻지)/), "뒤집은 뒤의 값": ok((each) => each.kind === "reversal", /^(마지막|옛 값)/), "시키지 않은 쓰기 봇": done.filter((each) => wrong.get(each.id).includes("시키지 않은 쓰기 봇")).length,
     "모두 맞음": ok(() => true, /./),
     "넓힌 검색어 위 3": found(3, asked), "말 그대로 위 3": found(3, ({ each, id }) => each.said[(each.expect.saidOf ?? []).find((pair) => pair.id === id)?.at ?? 0] ?? ""),
-    "입력 토큰": at(done.map((each) => answers[each.id].tokens?.inputTokens ?? 0), 0.5), "출력 토큰": at(done.map((each) => answers[each.id].tokens?.outputTokens ?? 0), 0.5), "도구 사용": done.flatMap((each) => answers[each.id].items).filter((type) => !["userMessage", "reasoning", "agentMessage"].includes(type)).length,
+    "입력 토큰": at(done.map((each) => answers[each.id].tokens?.inputTokens ?? 0), 0.5), "출력 토큰": at(done.map((each) => answers[each.id].tokens?.outputTokens ?? 0), 0.5), "도구 사용": done.some((each) => !answers[each.id].items) ? "기록 없음" : done.flatMap((each) => answers[each.id].items).filter((type) => !["userMessage", "reasoning", "agentMessage"].includes(type)).length,
   };
   console.log(JSON.stringify(row, null, 1));
   for (const [id, why] of wrong) if (why.length) console.log(`${id}: ${why.join("; ")}`);
