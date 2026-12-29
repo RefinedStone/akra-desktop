@@ -41,6 +41,7 @@ fn run(
     let draft = r#"{"title":"Trusted title","body":"Run with [masked-1]."}"#;
     backend.run(
         CodexThreadRequest {
+            effort: None,
             model: Some("fixture-model"),
             developer_instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
             text: draft,

@@ -32,6 +32,16 @@ impl Fixture {
         CodexThreadDriver::fixture(self.0.root.join("codex-fixture"))
     }
 
+    pub fn set_specialist_answer(&self, answer: &Value) {
+        fs::write(self.0.root.join("answer.json"), answer.to_string()).unwrap();
+    }
+
+    pub fn specialist_params(&self) -> (Value, Value) {
+        let read =
+            |name| serde_json::from_slice(&fs::read(self.0.root.join(name)).unwrap()).unwrap();
+        (read("thread.json"), read("turn.json"))
+    }
+
     pub fn calls(&self) -> String {
         fs::read_to_string(self.0.root.join("calls")).unwrap_or_default()
     }

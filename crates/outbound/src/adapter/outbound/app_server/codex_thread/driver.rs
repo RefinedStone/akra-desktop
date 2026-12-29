@@ -132,6 +132,7 @@ impl CodexThreadDriver {
                     let timeout = request.timeout;
                     tokio::task::spawn_blocking(move || {
                         let request = CodexThreadRequest {
+                            effort: None,
                             model: model.as_deref(),
                             developer_instructions: profile.map_or(
                                 "Use the read-only isolated environment. Return text only.",
