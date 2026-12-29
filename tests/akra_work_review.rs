@@ -55,7 +55,7 @@ fn clean() -> GithubPullRequestObservation {
             parents: [Sha::new(BASE), Sha::new(HEAD)],
         }),
         changed_files: Ok(vec![GithubChangedFile {
-            path: "src/review.ts".into(),
+            path: "docs/review.md".into(),
             previous_path: None,
             patch: Some("@@ -1 +1 @@\n-old\n+new".into()),
         }]),
@@ -70,6 +70,8 @@ fn clean() -> GithubPullRequestObservation {
 }
 struct Fake {
     calls: AtomicUsize,
+    malformed: AtomicBool,
+    refused: AtomicBool,
     reads: AtomicUsize,
     sent: Mutex<Vec<GithubPullRequestMergeRequest>>,
     change: fn(&mut GithubPullRequestObservation),
@@ -95,6 +97,9 @@ impl GithubPullRequestPort for Fake {
         &self,
         r: &GithubPullRequestMergeRequest,
     ) -> Result<GithubPullRequestMergeOutcome, Error> {
+        if self.refused.swap(false, Ordering::Relaxed) {
+            return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
+        }
         self.sent.lock().unwrap().push(r.clone());
         Ok(GithubPullRequestMergeOutcome::Unknown)
     }
@@ -117,13 +122,16 @@ impl AkraWorkBotPort for Fake {
         _: Duration,
     ) -> anyhow::Result<String> {
         self.calls.fetch_add(1, Ordering::Relaxed);
+        if self.malformed.load(Ordering::Relaxed) {
+            return Ok("{}".into());
+        }
         assert!(
-            r.data.contains("본문") && r.data.contains("src/review.ts") && r.data.contains("+new")
+            r.data.contains("본문") && r.data.contains("docs/review.md") && r.data.contains("+new")
         );
         let (result, findings) = if self.fix {
             (
                 "fix",
-                json!([{"source":"src/review.ts:1","text":"다시 확인"}]),
+                json!([{"source":"docs/review.md:1","text":"다시 확인"}]),
             )
         } else {
             ("pass", json!([]))
@@ -172,6 +180,8 @@ fn scenario(
     .unwrap();
     let fake = Fake {
         calls: AtomicUsize::new(0),
+        malformed: AtomicBool::new(false),
+        refused: AtomicBool::new(false),
         reads: AtomicUsize::new(0),
         sent: Mutex::default(),
         change,
@@ -220,7 +230,7 @@ fn only_a_current_pass_can_dispatch_and_a_lost_answer_is_not_replayed() {
         |f, db| {
             assert_eq!(
                 run(f, db, true),
-                ReviewOutcome::Sent(GithubPullRequestMergeOutcome::Unknown)
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
             );
             assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
             let sent = f.sent.lock().unwrap();
@@ -258,7 +268,7 @@ fn changed_head_wrong_parents_missing_facts_or_a_denial_never_dispatch() {
     for change in changes {
         scenario(change, false, 4, |f, db| {
             let result = run(f, db, true);
-            assert!(!matches!(result, ReviewOutcome::Sent(_)));
+            assert!(!matches!(result, ReviewOutcome::Merge(_)));
             assert!(f.sent.lock().unwrap().is_empty());
             assert_eq!(f.calls.load(Ordering::Relaxed), 1);
         });
@@ -318,4 +328,124 @@ fn risk_needs_complete_pages_content_and_both_paths() {
         risk(&read),
         ChangeRisk::NeedsPerson(SensitiveChange::DependencyInstallScripts)
     );
+}
+
+#[test]
+fn invalid_read_only_reviews_get_one_fresh_budgeted_attempt_but_merges_do_not() {
+    for recover in [true, false] {
+        scenario(
+            |_| {},
+            false,
+            5,
+            |f, db| {
+                f.malformed.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Next(Next::RetryFresh(Role::Review))
+                );
+                f.malformed.store(!recover, Ordering::Relaxed);
+                let second = run(f, db, true);
+                assert_eq!(
+                    second,
+                    if recover {
+                        ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                    } else {
+                        ReviewOutcome::Next(Next::AskPerson)
+                    }
+                );
+                let _ = run(f, db, true);
+                assert_eq!(f.calls.load(Ordering::Relaxed), 2);
+                assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+                assert_eq!(f.sent.lock().unwrap().len(), usize::from(recover));
+            },
+        );
+    }
+}
+
+#[test]
+fn positive_prose_evidence_is_required_even_after_a_passing_review() {
+    let risk = |read: &GithubPullRequestObservation| {
+        merge_facts(read, None, MergeTargetKind::Development).changes
+    };
+    let mut read = clean();
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
+    read.changed_files.as_mut().unwrap()[0].path = "src/check.rs".into();
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    read = clean();
+    read.changed_files.as_mut().unwrap()[0].patch = Some("@@ -1 +1 @@\n-before\n+<script>".into());
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+}
+
+#[test]
+fn definite_refusal_rechecks_the_same_review_while_unknown_stays_locked() {
+    scenario(
+        |_| {},
+        false,
+        5,
+        |f, db| {
+            f.refused.store(true, Ordering::Relaxed);
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+            );
+            assert!(f.sent.lock().unwrap().is_empty());
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+            );
+            assert_eq!(run(f, db, true), ReviewOutcome::Next(Next::Wait));
+            assert_eq!(f.sent.lock().unwrap().len(), 1);
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+        },
+    );
+}
+
+#[test]
+fn abandoned_read_reservations_expire_into_a_bounded_fresh_attempt() {
+    for state in [AttemptState::Sending, AttemptState::Thrown] {
+        scenario(
+            |_| {},
+            false,
+            5,
+            |f, db| {
+                f.malformed.store(true, Ordering::Relaxed);
+                let _ = run(f, db, true);
+                // Use an independent empty ledger to model the crash before a reply.
+                let mut old = db
+                    .attempts(None)
+                    .unwrap()
+                    .into_iter()
+                    .find(|a| a.role == Role::Review)
+                    .unwrap();
+                old.started_at = -3000;
+                old.state = state;
+                scenario(
+                    |_| {},
+                    false,
+                    4,
+                    |fresh, store| {
+                        let mut w = store.works().unwrap().remove(0);
+                        store
+                            .save(
+                                &mut w,
+                                WorkChange {
+                                    attempts: &[old],
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        assert_eq!(
+                            run(fresh, store, true),
+                            ReviewOutcome::Next(Next::RetryFresh(Role::Review))
+                        );
+                        assert_eq!(
+                            run(fresh, store, true),
+                            ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                        );
+                        assert_eq!(fresh.calls.load(Ordering::Relaxed), 1);
+                    },
+                );
+            },
+        );
+    }
 }
