@@ -38,6 +38,9 @@ export interface Toast {
 
 export interface ReviewFolder { readonly threadId: string; readonly folder: string }
 
+/** 격리 공간의 기준으로 고른 브랜치이다. `key` 는 종류와 이름이다. */
+export interface HomeBase { readonly cwd: string; readonly key: string; readonly name: string }
+
 export interface UiState {
   theme: Theme;
   /** 사람이 고른 것이다. `system` 이면 `theme` 이 운영체제를 따른다. */
@@ -78,6 +81,8 @@ export interface UiState {
   /** 새 스레드 화면이 고른 작업 폴더이다. null 이면 보낼 때 폴더를 고르게 한다. */
   homeCwd: string | null;
   homeWorkspaceMode: "existing" | "isolated";
+  /** 그 폴더의 격리 공간이 시작할 브랜치이다. null 이면 폴더의 지금 커밋에서 시작한다. */
+  homeBase: HomeBase | null;
   /** 입력창에 쓰던 글이다. 키는 스레드 id 이고, 새 스레드 화면은 `HOME_DRAFT` 이다. 보기를 바꿔도 남는다. */
   drafts: Record<string, string>;
   fileLists: Record<string, readonly FileAttachment[]>;
@@ -285,6 +290,7 @@ export const useUiStore = create<UiState>((_set, _get, store) => { askBeforeLeav
   zooms: {},
   homeCwd: null,
   homeWorkspaceMode: "existing",
+  homeBase: null,
   drafts: Object.fromEntries(restoredRecords.map((r) => [r.key, r.text])),
   fileLists: Object.fromEntries(restoredRecords.map((r) => [r.key, r.attachments ?? []])),
   draftRevisions: Object.fromEntries(restoredRecords.map((r) => [r.key, r.revision])),
