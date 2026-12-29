@@ -8,6 +8,7 @@ import { useUiStore } from "../session/uiStore";
 import { bundledLanguage } from "./diffLanguages";
 import { useDiffStyle } from "./diffStyle";
 import type { DiffInteraction, DiffLineNote } from "./DiffView";
+import "./diffWords";
 
 /** `patch` 를 읽지 못하면 `fallback` (줄을 그대로 그린 것)을 보인다. */
 export default function PatchDiffView({ patch, fallback, interaction, notes }: { patch: string; fallback: ReactNode; interaction?: DiffInteraction; notes: readonly DiffLineNote[] }) {

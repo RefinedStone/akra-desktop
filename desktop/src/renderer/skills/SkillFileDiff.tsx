@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { t } from "../../shared/i18n";
 import { bundledLanguage } from "../conversation/diffLanguages";
 import { useDiffStyle } from "../conversation/diffStyle";
+import "../conversation/diffWords";
 import { useUiStore } from "../session/uiStore";
 
 export default function SkillFileDiff({ path, oldText, newText }: { path: string; oldText: string; newText: string }) {

@@ -16,7 +16,8 @@ const listed = fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("th
 const turn = (id, items) => ({ id, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [
   { type: "userMessage", id: `${id}-q`, content: [{ type: "text", text: `${id} 질문`, text_elements: [] }] }, ...items] });
 const turns = [
-  turn("둘째", [{ type: "fileChange", id: "f", status: "completed", changes: [{ path: "src/total.ts", kind: { type: "update", move_path: null }, diff: "@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n" }] },
+  turn("둘째", [{ type: "fileChange", id: "f", status: "completed", changes: [{ path: "src/total.ts", kind: { type: "update", move_path: null }, diff: "@@ -1,2 +1,2 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n" },
+      { path: "src/end.ts", kind: { type: "update", move_path: null }, diff: `@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+${"z".repeat(1_200)}\n` }] },
     { type: "agentMessage", id: "a2", phase: "final_answer", text: "둘째 답" }]),
   turn("첫째", [{ type: "agentMessage", id: "a1", phase: "final_answer", text: "첫째 답의 처음\n\n```ts\nif (ok) {\n  total = 1;\n\n}\n```\n\n첫째 답의 끝" }]),
 ];
@@ -59,6 +60,13 @@ try {
   await page.keyboard.press("ControlOrMeta+a");
   assert.equal(await page.evaluate(() => getSelection().anchorNode.className), "diff-lines diff-patch");
   console.log("PASS Ctrl+A in a diff selects the side that was pressed");
+
+  // 라이브러리가 diff 안에 스스로 그리는 글도 화면의 언어이다.
+  if (await file.nth(1).getAttribute("open") === null) await file.nth(1).locator("summary").click();
+  await file.nth(1).getByText("파일 끝에 줄바꿈 없음", { exact: true }).waitFor();
+  await file.nth(1).getByRole("button", { name: "줄 전체 보기" }).click();
+  await file.nth(1).getByText("z".repeat(1_200), { exact: true }).waitFor();
+  console.log("PASS the texts of the diff library are in the language of the screen");
 
   // 여러 턴을 끌어서 고르면 답 아래의 버튼 글자는 들어가지 않는다.
   await page.evaluate(() => {
