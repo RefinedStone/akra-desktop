@@ -92,7 +92,6 @@ export const views = {
   "views.connectRepository": "Connect to this repository",
   "views.openGoal": "Open goal",
   "views.otherActions": "{title}, other actions",
-  "views.dismissFailure": "Dismiss the failure",
   "views.pinToTop": "Pin to the top",
   "views.snoozeHour": "Snooze for 1 hour",
   "views.privateMarks": "Pin and snooze change only what this device shows. They do not send an answer.",

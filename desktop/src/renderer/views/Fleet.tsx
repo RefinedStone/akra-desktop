@@ -104,7 +104,7 @@ function DemandRow({ row: { demand, pinned, snoozed }, attached, save, actions }
       <div className="fleet-actions">
         {main}
         {demand.kind === "item" && <PopMenu name={t("views.otherActions", { title })} icon="more" testId="fleet-menu">{(close) => <>
-          {failed && <MenuItem disabled={reader.preview === "loading"} onClick={() => { close(); reader.show(true); }}>{t("views.dismissFailure")}</MenuItem>}
+          {failed && <MenuItem disabled={reader.preview === "loading"} onClick={() => { close(); reader.show(true); }}>{t("conversation.handFailure")}</MenuItem>}
           <MenuItem on={pinned} onClick={() => { close(); save(demand, "pinned", !pinned); }}>{t("views.pinToTop")}</MenuItem>
           <MenuItem on={snoozed} onClick={() => { close(); save(demand, "snoozedUntil", !snoozed); }}>{t("views.snoozeHour")}</MenuItem>
           <p className="muted fleet-menu-note">{t("views.privateMarks")}</p>
