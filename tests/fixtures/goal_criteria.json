@@ -15,5 +15,13 @@
   { "text": "host-check:missing", "source": "hostVerification", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
   { "text": "ci-check:0:Tests", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
   { "text": "pr-review:0", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
-  { "text": "pr-merge:dev", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true }
+  { "text": "pr-merge:dev", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "host-check:t:c\n", "source": "hostVerification", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "pr-merge:6\n", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "contains:x:\u0085", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "contains:x:\ufeff", "source": "workspaceFile", "auto": false, "manual": "unavailableFile", "merge": false, "review": false },
+  { "text": "changes-only:\u0085src\u0085", "source": "workspaceFile", "auto": false, "manual": null, "merge": false, "review": false },
+  { "text": "ci-check:18446744073709551615:Tests", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false },
+  { "text": "ci-check:18446744073709551616:Tests", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true },
+  { "text": "pr-review:18446744073709551616", "source": "githubCheck", "auto": false, "manual": null, "merge": false, "review": false, "invalid": true }
 ]
