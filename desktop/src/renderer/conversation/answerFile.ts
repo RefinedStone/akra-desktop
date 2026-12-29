@@ -31,13 +31,15 @@ export const folderOf = (path: string): string => path.replace(/[^\\/]*$/, "");
 
 /** 파일을 여는 쪽(`path.resolve`)과 같이 `.`, `..`, 겹친 구분자를 없앤 절대 경로이다. 같은 파일은 어디에서 가리켜도 같은 글이다. */
 export function fullPath(folder: string, path: string): string {
-  const [root = "", ...parts] = (/^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder}/${path}`).replaceAll("\\", "/").split("/");
+  const full = (/^(?:[A-Za-z]:)?[\\/]/.test(path) ? path : `${folder.replace(/[\\/]$/, "")}/${path}`).replaceAll("\\", "/");
+  const [root = "", ...parts] = full.split("/");
   const kept: string[] = [];
   for (const part of parts) {
     if (part === "..") kept.pop();
     else if (part !== "" && part !== ".") kept.push(part);
   }
-  return [root, ...kept].join("/");
+  // 앞의 구분자 둘은 네트워크나 WSL 의 폴더이다.
+  return `${full.startsWith("//") ? "/" : ""}${[root, ...kept].join("/")}`;
 }
 
 /** 파일이 이 PC 에 없는 곳(원격 대화, dot, 이슈 본문)에서는 null 이다. */
