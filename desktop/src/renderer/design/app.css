@@ -1059,16 +1059,27 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   background: rgb(0 0 0 / 60%);
 }
 
-.picture-view > img,
-.picture-view > video {
-  display: block;
-  margin: 0 auto;
+.picture-area,
+.picture-area:not(.actual) > :is(img, video) {
   max-width: 94vw;
   max-height: calc(94vh - 72px);
 }
 
-.picture-view > img {
+.picture-area {
+  overflow: auto;
+}
+
+.picture-area > :is(img, video) {
+  display: block;
+  margin: 0 auto;
+}
+
+.picture-area > img {
   cursor: zoom-out;
+}
+
+.picture-area.reduced:not(.actual) > img {
+  cursor: zoom-in;
 }
 
 .picture-view > footer {

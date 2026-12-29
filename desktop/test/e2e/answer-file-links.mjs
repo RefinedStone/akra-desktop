@@ -98,6 +98,22 @@ try {
   await image.click();
   const view = page.getByTestId("picture-view");
   assert.ok((await box(view.locator("img")))[1] > 450);
+  // 줄인 그림을 누르면 누른 자리를 실제 크기로 보인다. 그림의 오른쪽 아래를 누른다.
+  const area = view.locator(".picture-area"), scrolled = () => area.evaluate(({ scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight }) => [scrollLeft / (scrollWidth - clientWidth), scrollTop / (scrollHeight - clientHeight)]);
+  await view.getByTestId("picture-size").filter({ hasText: "실제 크기" }).waitFor();
+  const [wide, high] = await box(view.locator("img"));
+  assert.ok(wide < 1600);
+  await view.locator("img").click({ position: { x: wide - 4, y: high - 4 } });
+  assert.deepEqual(await box(view.locator("img")), [1600, 900]);
+  assert.ok((await scrolled()).every((part) => part > 0.95), "the pressed place is in view");
+  assert.ok(await view.getByTestId("picture-close").evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), "the buttons stay in view");
+  await page.keyboard.press("Home");
+  await page.waitForFunction(() => document.querySelector(".picture-area").scrollTop === 0);
+  await view.locator("img").click();
+  assert.deepEqual(await box(view.locator("img")), [wide, high]);
+  await view.getByTestId("picture-size").click();
+  assert.deepEqual([await box(view.locator("img")), await scrolled()], [[1600, 900], [0, 0]]);
+  await view.getByTestId("picture-size").filter({ hasText: "창에 맞추기" }).click();
   await view.getByTestId("picture-reveal").click();
   await page.keyboard.press("Escape");
   await view.waitFor({ state: "detached" });
@@ -105,7 +121,10 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.testid), "answer-image");
   assert.deepEqual(await app.evaluate(() => globalThis.opened.splice(0)), [`show ${picture}`]);
   await page.keyboard.press("Escape");
-  console.log("PASS a click shows the image large, and Escape returns to it");
+  await image.click();
+  await page.mouse.click(3, 300);
+  await view.waitFor({ state: "detached" });
+  console.log("PASS a click shows the image large, a second one in its actual size, and Escape returns to it");
 
   // 같은 이름으로 다시 만든 그림은 대화를 다시 열 때 새것이다.
   await paint(300, 200);

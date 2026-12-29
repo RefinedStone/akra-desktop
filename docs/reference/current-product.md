@@ -1383,7 +1383,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   A number of two to five digits written as `#4420` is a link to that issue or pull request, when `origin` is on GitHub. Akra does not check that the number exists.
   Another file link, or a link to a line, opens the file at its line in the editor of the setting "파일을 여는 편집기", or shows it in the
   file manager when there is no editor. The setting lists the editors that Akra finds on this computer: VS Code and its relatives and Zed by
-  their registered address, JetBrains products by their program (`desktop/src/main/editors.ts`). Without a choice it is the first one. A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window;
+  their registered address, JetBrains products by their program (`desktop/src/main/editors.ts`). Without a choice it is the first one.
+  A link to a png, jpg, gif, or webp image, a video, or a sound opens it in the app at the size of the window. A click on a
+  picture that Akra made smaller for this shows the pressed place in its actual size, and one more click fits it again;
   the player can start from any place. A file that cannot play says so, and "파일 관리자에서 보기" shows it there.
   An HTML file opens in the default browser. Folders, programs, installers, `.cmd`, `.bat` and `.command` files, and
   office files are only shown in the file manager. A network path is refused, and a
