@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
+import { everyFolderExists } from "./fixtures/folders.mjs";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -35,6 +36,7 @@ try {
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
+  await everyFolderExists(app, page);
   const folder = (name) => page.locator("section.project").filter({ has: page.getByTestId("project-toggle").filter({ hasText: name }) });
   const rows = (name) => folder(name).locator(".thread-title").allInnerTexts();
   await folder("shop").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
