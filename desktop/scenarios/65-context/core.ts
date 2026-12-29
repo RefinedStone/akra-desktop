@@ -182,6 +182,8 @@ const RETURNS: Readonly<Record<string, (world: World) => World>> = {
     "키캡 색상표를 고쳤습니다. 휴대전화 크기 3가지에서 확인했습니다.", { tag: "먼저 알림" }),
   paydev: (w) => speak(kept(keep(w, { id: "m-now", project: "mallang", kind: "상태", text: "예약과 결제가 됨", from: "PR #12" }), "pay", "시험 결제 1건 확인"),
     "말랭이 체험에서 결제가 됩니다. 시험 결제로 확인했습니다.", { tag: "먼저 알림" }),
+  jejubot: (w) => speak(keep(w, { id: "m-jeju", project: "mallang", kind: "사실", text: "제주의 비슷한 체험 5곳은 1인 3만–4만 5천 원", from: "리서치 봇, 출처 5개" }),
+    "제주의 비슷한 체험 5곳은 1인 3만 원에서 4만 5천 원입니다.", { tag: "먼저 알림", used: ["m-jeju"] }),
   pushdev: (w) => speak(keep(w, { id: "m-push", project: "mallang", kind: "방법", text: "예약 전날 저녁 7시에 알림을 한 번 보낸다", from: "PR #13" }), "말랭이 체험이 예약 전날 알림을 보냅니다. 시험 알림으로 확인했습니다.", { tag: "먼저 알림" }),
   bigdev: (w) => speak(w, "버튼 글자를 키웠습니다. 화면으로 확인했습니다.", { tag: "먼저 알림" }),
   wondev: (w) => speak(w, "말랭이 결제에 3만 원을 넣었습니다.", { tag: "먼저 알림" }),
