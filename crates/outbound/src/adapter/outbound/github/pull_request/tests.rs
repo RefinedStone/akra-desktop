@@ -161,8 +161,8 @@ fn since() -> DateTime<Utc> {
     "2026-01-01T00:00:00.700Z".parse().unwrap()
 }
 
-fn numbers(pulls: &[GithubPullRequest]) -> Vec<u64> {
-    pulls.iter().map(|pull| pull.number).collect()
+fn numbers(pulls: &[GithubListedPullRequest]) -> Vec<u64> {
+    pulls.iter().map(|pull| pull.pull_request.number).collect()
 }
 
 #[test]
@@ -238,12 +238,12 @@ fn finding_shows_the_repository_of_the_head_and_rejects_other_repositories() {
     assert_eq!(
         found
             .iter()
-            .map(|pull| pull.head_repository_id.as_deref())
+            .map(|pull| pull.pull_request.head_repository_id.as_deref())
             .collect::<Vec<_>>(),
         [Some("R_fork"), None, Some("R_base")]
     );
-    assert!(found.iter().all(|pull| pull.repository_id == "R_base"));
-    assert!(found.iter().all(|pull| pull.head_branch == "work/a"));
+    let mut pulls = found.iter().map(|pull| &pull.pull_request);
+    assert!(pulls.all(|pull| pull.repository_id == "R_base" && pull.head_branch == "work/a"));
 
     let (port, api) = FakeGithub::default()
         .on(
@@ -257,6 +257,48 @@ fn finding_shows_the_repository_of_the_head_and_rejects_other_repositories() {
             .is_err()
     );
     assert_eq!(api.gets.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn finding_tells_open_closed_and_merged_pull_requests_apart() {
+    let row = |number, state: &str, merged_at: Value| {
+        let mut row = pull(number, "2026-01-02T00:00:00Z");
+        // 목록의 줄에는 상세의 칸이 없다.
+        for detail in ["merged", "mergeable_state", "changed_files"] {
+            row.as_object_mut().unwrap().remove(detail);
+        }
+        row["state"] = json!(state);
+        row["merged_at"] = merged_at;
+        row
+    };
+    let (port, api) = FakeGithub::default()
+        .on(
+            list_page(1),
+            [json!([
+                row(4, "locked", Value::Null),
+                row(3, "closed", json!("2026-01-03T00:00:00Z")),
+                row(2, "closed", Value::Null),
+                row(1, "open", Value::Null),
+            ])],
+        )
+        .on(list_page(2), [json!([])])
+        .port();
+    let GithubPullRequestListing::Complete(found) =
+        port.find_opened_since("acme/widgets", since()).unwrap()
+    else {
+        panic!("the listing is complete")
+    };
+    let states: Vec<_> = found.into_iter().map(|pull| pull.state).collect();
+    assert_eq!(
+        states,
+        [
+            GithubPrMergeState::Unknown("locked".into()),
+            GithubPrMergeState::Merged,
+            GithubPrMergeState::Closed,
+            GithubPrMergeState::Open,
+        ]
+    );
+    assert_eq!(api.gets.lock().unwrap().len(), 2);
 }
 
 fn protection(checks: Value) -> Value {

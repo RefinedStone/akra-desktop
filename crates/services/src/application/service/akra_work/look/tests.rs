@@ -10,7 +10,7 @@ use crate::application::port::outbound::github_pr_validation_port::{
     GithubPrMergeState, GithubPrValidationError,
 };
 use crate::application::port::outbound::github_pull_request_port::{
-    GithubChangedFile, GithubPullRequest, GithubPullRequestMergeOutcome,
+    GithubChangedFile, GithubListedPullRequest, GithubPullRequest, GithubPullRequestMergeOutcome,
     GithubPullRequestMergeRequest, GithubRequiredCheck, GithubRequiredCheckStatus,
     GithubRequiredChecks, GithubTestMerge,
 };
@@ -391,7 +391,10 @@ impl GithubPullRequestPort for Github {
                     .unwrap()
                     .contains(&p.pull_request.number)
             })
-            .map(|p| p.pull_request.clone())
+            .map(|p| GithubListedPullRequest {
+                pull_request: p.pull_request.clone(),
+                state: p.state.clone(),
+            })
             .collect();
         Ok(if self.incomplete.load(Ordering::SeqCst) {
             GithubPullRequestListing::Incomplete(pulls)

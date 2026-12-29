@@ -1231,7 +1231,10 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   observes at a new completed-turn/working-to-idle live signal, at 5/15/45 minutes, or on `look`. Missed deadlines are
   consumed together on restart; there is no repeating read timer. A deadline whose result stays unknown is not used up:
   the host looks again after 1, 2, and 4 seconds, counts these looks in the ledger, and then uses it up. After the last
-  one the ledger shows `deadlinesSeen: 3` with the `uncertain` receipt. The first message asks for one branch name that the code makes from the attempt id. A PR is linked by one proof: its head branch in the
+  one the ledger shows `deadlinesSeen: 3` with the `uncertain` receipt. A throw that used all its deadlines without a
+  linked PR no longer wakes on the live signal: an answer or a PR that comes after 45 minutes shows only after `look`.
+  A look reads the files and checks only of a PR that a reply, the branch name, or an earlier link names; the GitHub list
+  tells the other open PRs apart. The first message asks for one branch name that the code makes from the attempt id. A PR is linked by one proof: its head branch in the
   same repository is exactly that name and no other PR has it, or native reply metadata of this throw names the PR. An
   attempt thrown without a branch name needs the reply. The repository, base branch, opening time, and other links must
   match too; an unreadable result stays uncertain. It records a receipt only when the result changed. It asks at most

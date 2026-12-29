@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::AkraWorkHost;
 use crate::application::port::outbound::dots_port::DotLiveState;
+use crate::application::service::akra_work::dot_throw::takes_place;
 use crate::application::service::akra_work::look::{LookWake, deadlines};
 use crate::domain::akra_work::attempt::AttemptState;
 
@@ -15,7 +16,9 @@ struct Job {
     work: String,
     attempt: String,
     repository: String,
-    /// Only a dot has a room. The kernel has no event for the end of a handed attempt.
+    /// Only a dot has a room. The kernel has no event for the end of a handed attempt. A throw that used every
+    /// deadline without a link has none either: the room is shared, so each later turn of the dot would read GitHub
+    /// for it. A question that still waits keeps its timer.
     room: Option<Room>,
     deadlines: Vec<i64>,
     nudge_at: Option<i64>,
@@ -86,6 +89,7 @@ impl AkraWorkHost {
                     room: attempt
                         .throw
                         .as_ref()
+                        .filter(|_| takes_place(&attempt))
                         .map(|thrown| (thrown.account.clone(), thrown.room_id.clone())),
                     deadlines: deadlines(&attempt).collect(),
                     nudge_at: attempt

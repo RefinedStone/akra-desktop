@@ -1,8 +1,8 @@
 //! Only complete provider observations produce positive merge evidence.
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
 use crate::application::port::outbound::github_pull_request_port::{
-    GithubChangedFile, GithubPullRequestObservation as Observation,
-    GithubRequiredCheckStatus as Status,
+    GithubChangedFile, GithubListedPullRequest, GithubPullRequest,
+    GithubPullRequestObservation as Observation, GithubRequiredCheckStatus as Status,
 };
 use crate::domain::akra_work::attempt::PullRef;
 use crate::domain::akra_work::pull_facts::{PullFacts, PullState};
@@ -12,7 +12,29 @@ use crate::domain::akra_work::pull_merge::{
 };
 
 pub fn pull_facts(read: &Observation) -> PullFacts {
-    let pr = &read.pull_request;
+    let state = match (&read.state, read.draft) {
+        (GithubPrMergeState::Open, Some(true)) => PullState::Draft,
+        (GithubPrMergeState::Open, None) => PullState::Unknown,
+        (state, _) => pull_state(state),
+    };
+    facts(&read.pull_request, state)
+}
+
+/// A listed draft is reported as open: both can be a candidate.
+pub fn listed_facts(listed: &GithubListedPullRequest) -> PullFacts {
+    facts(&listed.pull_request, pull_state(&listed.state))
+}
+
+fn pull_state(state: &GithubPrMergeState) -> PullState {
+    match state {
+        GithubPrMergeState::Open => PullState::Open,
+        GithubPrMergeState::Closed => PullState::Closed,
+        GithubPrMergeState::Merged => PullState::Merged,
+        GithubPrMergeState::Unknown(_) => PullState::Unknown,
+    }
+}
+
+fn facts(pr: &GithubPullRequest, state: PullState) -> PullFacts {
     PullFacts {
         pull: PullRef {
             repository_id: pr.repository_id.clone(),
@@ -22,16 +44,7 @@ pub fn pull_facts(read: &Observation) -> PullFacts {
         base_branch: Some(pr.base_branch.clone()),
         head_repository_id: pr.head_repository_id.clone(),
         opened_at: Some(pr.opened_at.timestamp_millis()),
-        state: match read.state {
-            GithubPrMergeState::Open => match read.draft {
-                Some(true) => PullState::Draft,
-                Some(false) => PullState::Open,
-                None => PullState::Unknown,
-            },
-            GithubPrMergeState::Closed => PullState::Closed,
-            GithubPrMergeState::Merged => PullState::Merged,
-            GithubPrMergeState::Unknown(_) => PullState::Unknown,
-        },
+        state,
     }
 }
 

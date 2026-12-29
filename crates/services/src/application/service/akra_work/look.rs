@@ -5,7 +5,7 @@ mod codex;
 mod facts;
 mod room;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
@@ -17,16 +17,17 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::application::port::outbound::dots_port::{DotLiveListener, DotsPort};
 use crate::application::port::outbound::github_pull_request_port::{
-    GithubPullRequestListing, GithubPullRequestObservation, GithubPullRequestPort,
+    GithubListedPullRequest, GithubPullRequestListing, GithubPullRequestObservation,
+    GithubPullRequestPort,
 };
 use crate::domain::akra_work::attempt::{
-    Attempt, AttemptState, Candidate, LinkedBy, LinkedPull, MessageKind, Receipt, ReceiptResult,
-    ReceiptTarget, Role,
+    Attempt, AttemptState, Candidate, LinkedBy, LinkedPull, MessageKind, PullRef, Receipt,
+    ReceiptResult, ReceiptTarget, Role,
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::observation::{Observation, PendingNudge};
 use crate::domain::akra_work::pull_facts::{
-    PullAssignment, PullAssignments, PullContext, PullContextRejection,
+    PullAssignment, PullAssignments, PullContext, PullContextRejection, PullState,
 };
 use crate::domain::akra_work::pull_link::{
     LinkQuestionState, PullLinkDecision, PullLinkRejection, PullProvenance, asked_branch,
@@ -39,6 +40,7 @@ const DEADLINES: [i64; 3] = [5 * 60_000, 15 * 60_000, 45 * 60_000];
 /// The host waits 1, 2 and 4 seconds between these looks (`LocalRetry`).
 const MAX_UNREAD_LOOKS: u8 = 3;
 const NUDGE_KEY: &str = "observe-evidence";
+/// PRs read in detail in one look, and candidates kept in the ledger.
 const MAX_PULLS: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,16 +220,17 @@ impl LookService {
                 let branch = asked_branch(&attempt);
                 read.named = listed
                     .iter()
+                    .map(|listed| &listed.pull_request)
                     .filter(|pull| {
                         Some(&pull.head_branch) == branch.as_ref()
                             && pull.head_repository_id.as_ref() == Some(&pull.repository_id)
                     })
                     .map(|pull| pull.number)
                     .collect();
-                read.numbers
-                    .extend(listed.into_iter().map(|pull| (pull.number, ())));
+                read.listed = listed;
             }
-            // Direct reply or branch evidence and an existing link cannot be starved by an old listing.
+            // Only a PR that can be linked needs its files and checks. The listing row already tells if another one is
+            // a candidate, so a busy repository costs no read, and the evidence cannot be starved by its PRs.
             let evidence: BTreeSet<_> = state
                 .replies
                 .iter()
@@ -235,26 +238,10 @@ impl LookService {
                 .chain(read.named.iter().copied())
                 .chain(attempt.linked.iter().map(|linked| linked.pull.number))
                 .collect();
-            read.numbers.extend(
-                attempt
-                    .candidates
-                    .iter()
-                    .map(|candidate| (candidate.pull.number, ())),
-            );
-            let mut selected = BTreeSet::new();
-            let ordered: Vec<_> = evidence
-                .iter()
-                .rev()
-                .copied()
-                .chain(read.numbers.keys().rev().copied())
-                .filter(|number| selected.insert(*number))
-                .take(MAX_PULLS)
-                .collect();
-            read.evidence_complete = evidence.iter().all(|number| ordered.contains(number));
-            if !read.numbers.keys().all(|number| selected.contains(number)) {
-                read.list_complete = false;
-            }
-            for number in ordered {
+            read.listed
+                .retain(|listed| !evidence.contains(&listed.pull_request.number));
+            read.evidence_complete = evidence.len() <= MAX_PULLS;
+            for number in evidence.into_iter().rev().take(MAX_PULLS) {
                 let Some(pulls) = &pulls else {
                     read.pull_failed = true;
                     read.evidence_complete = false;
@@ -266,9 +253,7 @@ impl LookService {
                     }
                     _ => {
                         read.pull_failed = true;
-                        if evidence.contains(&number) {
-                            read.evidence_complete = false;
-                        }
+                        read.evidence_complete = false;
                     }
                 }
             }
@@ -519,10 +504,12 @@ struct Readings {
     evidence_complete: bool,
     list_complete: bool,
     pull_failed: bool,
-    numbers: BTreeMap<u64, ()>,
+    /// Every PR of the listing that no evidence names.
+    listed: Vec<GithubListedPullRequest>,
     /// Same-repository PRs of any state whose head is the branch this throw asked for.
     named: BTreeSet<u64>,
     named_complete: bool,
+    /// The PRs that evidence names, read in detail.
     pulls: Vec<GithubPullRequestObservation>,
 }
 
@@ -582,9 +569,9 @@ fn provenance(
     attempt: &Attempt,
     state: &Observation,
     read: &Readings,
-    observed: &GithubPullRequestObservation,
+    pull: PullRef,
+    head_branch: &str,
 ) -> Option<PullProvenance> {
-    let pull = facts::pull(observed).pull;
     let known = attempt
         .linked
         .as_ref()
@@ -601,14 +588,13 @@ fn provenance(
     }
     // Two PRs of one branch name prove nothing. An unfinished list may hide the second one, but it
     // does not take back a link that a full list has proved.
-    let head_branch = &observed.pull_request.head_branch;
-    if asked_branch(attempt).as_ref() == Some(head_branch)
+    if asked_branch(attempt).as_deref() == Some(head_branch)
         && read.named.iter().all(|number| *number == pull.number)
         && (read.named_complete || known == Some(LinkedBy::Branch))
     {
         return Some(PullProvenance::Branch {
             pull,
-            head_branch: head_branch.clone(),
+            head_branch: head_branch.into(),
         });
     }
     let thrown = attempt.throw.as_ref()?;
@@ -646,15 +632,36 @@ fn record_pulls(
     {
         validation.linked = None;
     }
-    for observed in &read.pulls {
-        let pull = facts::pull(observed);
+    let read_pulls = read.pulls.iter().map(|observed| {
+        (
+            facts::pull(observed),
+            &observed.pull_request,
+            Some(observed),
+        )
+    });
+    // A closed PR that no evidence names can be neither linked nor asked about.
+    let listed_pulls = read.listed.iter().filter_map(|listed| {
+        let facts = facts::listed(listed);
+        (!matches!(facts.state, PullState::Closed | PullState::Merged)).then_some((
+            facts,
+            &listed.pull_request,
+            None,
+        ))
+    });
+    for (pull, pull_request, observed) in read_pulls.chain(listed_pulls) {
         let context = PullContext {
             work,
             attempt: &validation,
             pull: &pull,
             assignments: PullAssignments::Complete(assignments),
         };
-        let proof = provenance(attempt, state, read, observed);
+        let proof = provenance(
+            attempt,
+            state,
+            read,
+            pull.pull.clone(),
+            &pull_request.head_branch,
+        );
         let decision = decide_pull_link(&context, proof.as_ref(), LinkQuestionState::Asked);
         if let PullLinkDecision::Rejected(reason) = decision {
             if matches!(
@@ -687,16 +694,27 @@ fn record_pulls(
         candidates.push(Candidate {
             seen_at: known.map_or(now, |known| known.seen_at),
             pull: pull.pull,
-            base_branch: observed.pull_request.base_branch.clone(),
-            from_fork: observed.pull_request.head_repository_id.as_ref()
-                != Some(&observed.pull_request.repository_id),
-            opened_at: observed.pull_request.opened_at.timestamp_millis(),
+            base_branch: pull_request.base_branch.clone(),
+            from_fork: pull_request.head_repository_id.as_ref()
+                != Some(&pull_request.repository_id),
+            opened_at: pull_request.opened_at.timestamp_millis(),
         });
-        if let PullLinkDecision::Linked(linked) = decision {
+        if let (PullLinkDecision::Linked(linked), Some(observed)) = (decision, observed) {
             let (result, line) = facts::result(observed);
             links.push((linked, result, line));
         }
     }
+    // An unfinished listing does not take back a candidate that it did not reach.
+    if !read.list_complete {
+        let known = |number| {
+            let listed = read.listed.iter().map(|listed| &listed.pull_request);
+            let mut pulls = listed.chain(read.pulls.iter().map(|observed| &observed.pull_request));
+            pulls.any(|pull| pull.number == number)
+        };
+        let unseen = attempt.candidates.iter();
+        candidates.extend(unseen.filter(|it| !known(it.pull.number)).cloned());
+    }
+    candidates.truncate(MAX_PULLS);
     // Even multiple proven replies can be contradictory. Do not choose arbitrarily.
     if let [selected] = links.as_slice()
         && read.room_complete

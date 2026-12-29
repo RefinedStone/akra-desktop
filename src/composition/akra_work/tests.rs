@@ -574,7 +574,10 @@ impl GithubPullRequestPort for FakeGithub {
                 .unwrap()
                 .iter()
                 .filter(|pr| pr.pull_request.opened_at >= since)
-                .map(|pr| pr.pull_request.clone())
+                .map(|pr| GithubListedPullRequest {
+                    pull_request: pr.pull_request.clone(),
+                    state: pr.state.clone(),
+                })
                 .collect(),
         ))
     }

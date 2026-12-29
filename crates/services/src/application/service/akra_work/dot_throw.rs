@@ -719,7 +719,7 @@ fn add_recovered(found: &mut Vec<DotMessage>, message: DotMessage) -> anyhow::Re
 }
 
 /// 마감을 다 보고도 잇지 못한 던지기는 열려 있어도 자리를 차지하지 않는다. 닫을 길이 없으면 자리가 영원히 막힌다.
-fn takes_place(attempt: &Attempt) -> bool {
+pub(super) fn takes_place(attempt: &Attempt) -> bool {
     attempt.throw.is_some()
         && !attempt.state.is_closed()
         && attempt.state != AttemptState::Passed

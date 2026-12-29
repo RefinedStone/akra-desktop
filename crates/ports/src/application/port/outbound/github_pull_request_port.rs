@@ -44,12 +44,19 @@ pub struct GithubPullRequest {
     pub opened_at: DateTime<Utc>,
 }
 
+/// 목록의 한 줄이다. 후보인지는 이것만으로 안다. 파일과 검사는 `read` 로 읽는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubListedPullRequest {
+    pub pull_request: GithubPullRequest,
+    pub state: GithubPrMergeState,
+}
+
 /// 끝까지 읽지 못한 목록을 "없음" 으로 읽지 않게 둘을 나눈다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GithubPullRequestListing {
-    Complete(Vec<GithubPullRequest>),
+    Complete(Vec<GithubListedPullRequest>),
     /// 쪽 수의 상한에서 멈췄다. 더 오래된 PR 이 남아 있을 수 있다.
-    Incomplete(Vec<GithubPullRequest>),
+    Incomplete(Vec<GithubListedPullRequest>),
 }
 
 /// 모두 같은 head SHA 에서 읽었다. `Err` 인 항목은 "없음" 이나 "통과" 가 아니라 "모름" 이다.
