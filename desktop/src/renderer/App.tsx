@@ -80,12 +80,13 @@ import { ConversationStoreContext, type DesktopStore, desktopSessionStore, openT
 import { limitReopened, useAccountLimits } from "./session/accountLimits";
 import { ATTENTION_TEXT, type AttentionEvent, attentionEvents, isCurrentIssueDecisionAttention, issueDecisionAttentionEvents } from "./session/attention";
 import { type NavEntry, stepNav } from "./session/navHistory";
-import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, followOtherWindows, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleSidebar, toggleTerminal, useUiStore, visit } from "./session/uiStore";
+import { accountServiceHost, chooseReviewBeside, clearHandedDraft, closeChat, closeDot, COMPACT_MAX_WIDTH, conversationHost, dotDraftKey, fitSideColumns, followOtherWindows, handOffToNewThread, HOME_DRAFT, isCrowded, isDotDockVisible, isSidebarShown, migrateThreadDraft, MOD_KEY, ON_WINDOWS, openingPanel, openPanel, openReview, openSettings, openTerminal, type PanelId, progressToast, type ReviewFolder, setDraft, showDot, showHome, showNavEntry, showRemoteAgentsWhenDotsAreOn, shownRemoteHosts, showView, toast, togglePanel, toggleTerminal, useUiStore, visit } from "./session/uiStore";
 import { watchUnsaved } from "./session/unsavedEdits";
 import { openThreadWorks, turnInWorktree, useTurnEnds, watchEndsElsewhere } from "./session/turnInWorktree";
 import type { ThreadImageRef } from "./session/turnPages";
 import { keepUnread } from "./session/unreadMarks";
 import { isClaudeThread } from "./sidebar/pcThreads";
+import { CoveredConversationMark, SidebarToggle } from "./sidebar/HiddenListMark";
 import { Sidebar, type ThreadActions } from "./sidebar/Sidebar";
 import { archiveBlocked, branchLabel, folderName, placeName } from "./sidebar/threadStatus";
 import { useFolderParents } from "./sidebar/resumeThreads";
@@ -470,9 +471,7 @@ function TopBar({ sidebarShown, goalVisible, tree, documentCount, changedDocumen
   const style = zoom === 1 ? undefined : ({ zoom, "--zoom": zoom } as React.CSSProperties);
   return (
     <header className={sidebarShown ? "top-bar" : "top-bar no-sidebar"} style={style} data-zoom-scope="topbar" data-testid="gateway-info">
-      <button type="button" className="icon-button" title={t("app.sidebarKey", { key: MOD_KEY })} onClick={toggleSidebar} aria-expanded={sidebarShown} data-testid="sidebar-toggle">
-        <Icon name="sidebar" />
-      </button>
+      <SidebarToggle shown={sidebarShown} />
       <button type="button" className="icon-button" title={t("app.backKey", { key: MOD_KEY })} onClick={() => onNavigate(-1)} disabled={!canGoBack} data-testid="nav-back">
         <Icon name="chevronLeft" />
       </button>
@@ -635,7 +634,7 @@ function RightPanel({ goalVisible, panel, maximized, allowReviewSplit, delegatio
         {review && <button type="button" className="button review-back" data-testid="review-back" onClick={() => {
           useUiStore.setState({ reviewLayout: "conversation", panelMaximized: false });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="review-toggle"]')?.focus());
-        }}>{t("app.backToConversation")}</button>}
+        }}><CoveredConversationMark />{t("app.backToConversation")}</button>}
         {review && allowReviewSplit && <button type="button" className="button review-split"
           onClick={() => chooseReviewBeside(layout !== "split")}>
           {layout === "split" ? t("app.wideView") : t("app.besideView")}

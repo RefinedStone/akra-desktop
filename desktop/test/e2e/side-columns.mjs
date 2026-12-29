@@ -19,9 +19,10 @@ await mkdir(cwd);
 const template = (await readFile(new URL("../fake-gateway/fixtures/thread-start.jsonl", import.meta.url), "utf8"))
   .trim().split(/\r?\n/).map((line) => JSON.parse(JSON.parse(line).text)).find((frame) => frame.result?.thread).result.thread;
 const thread = { ...template, id: "in-alpha", name: "in-alpha", cwd, turns: [] };
+const other = { ...thread, id: "other", name: "other" };
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING], {
   appServer(method, params) {
-    if (method === "thread/list") return { result: { data: params.archived ? [] : [thread], nextCursor: null } };
+    if (method === "thread/list") return { result: { data: params.archived ? [] : [thread, other], nextCursor: null } };
     if (method === "thread/resume") return { result: { thread } };
     if (method === "thread/turns/list") return { result: { data: [], nextCursor: null } };
     return undefined;
@@ -36,7 +37,7 @@ async function open() {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
-  await page.getByTestId("thread-entry").click();
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
   await page.getByTestId("gateway-info").getByText("in-alpha", { exact: true }).waitFor();
   const window = await app.browserWindow(page);
   return {
@@ -57,6 +58,48 @@ try {
   await sidebar.waitFor({ state: "hidden" });
   await widthIs(".main", 480);
   console.log("PASS the sidebar gives its place to a panel in a narrow window");
+
+  // 숨긴 목록에 볼 일이 생기면 단추에 점이 있다. 보이는 대화의 일은 말하지 않는다.
+  const mark = page.getByTestId("sidebar-waiting"), toggle = page.getByTestId("sidebar-toggle"), back = page.getByTestId("nav-back");
+  const status = (threadId, type) => gateway.sendAppServerNotification("thread/status/changed", { threadId, status: type === "active" ? { type, activeFlags: [] } : { type } });
+  const approval = (threadId, id) => gateway.sendServerRequest("local", { id, method: "item/commandExecution/requestApproval",
+    params: { threadId, turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd, reason: null } });
+  approval("in-alpha", "seen");
+  await page.getByTestId("approval").waitFor();
+  assert.equal(await mark.count(), 0, "the open conversation shows its own request");
+  gateway.resolveServerRequest("seen");
+  const place = await back.boundingBox();
+  status("other", "active");
+  status("other", "idle");
+  await page.locator('[data-testid="sidebar-waiting"].status-mark-unread').waitFor();
+  assert.match(await toggle.getAttribute("title"), /확인할 스레드 1개$/);
+  approval("other", "waits");
+  await page.locator('[data-testid="sidebar-waiting"].status-mark-approval').waitFor();
+  assert.deepEqual(await back.boundingBox(), place, "the buttons beside it do not move");
+  gateway.resolveServerRequest("waits");
+  await toggle.click();
+  await sidebar.waitFor();
+  assert.equal(await mark.count(), 0);
+  await toggle.click();
+  await sidebar.waitFor({ state: "hidden" });
+  assert.equal(await mark.count(), 0, "what the person saw in the list is not new");
+  assert.doesNotMatch(await toggle.getAttribute("title"), /확인할/);
+  console.log("PASS the button of a hidden sidebar says when another conversation needs a look");
+
+  // 변경 패널은 좁은 창에서 대화를 덮는다. 그동안 끝난 답을 "대화로 돌아가기"가 말한다.
+  await clickTool(page, "review-toggle");
+  const reviewBack = page.getByTestId("review-back");
+  await reviewBack.waitFor();
+  assert.equal(await reviewBack.locator(".status-mark").count(), 0);
+  status("in-alpha", "active");
+  status("in-alpha", "idle");
+  await reviewBack.locator(".status-mark-unread").waitFor();
+  await reviewBack.click();
+  await page.getByTestId("composer-input").waitFor();
+  await clickTool(page, "issues-toggle");
+  await sidebar.waitFor({ state: "hidden" });
+  assert.equal(await mark.count(), 0, "the person came back and saw the answer");
+  console.log("PASS a panel that covers the conversation says when it needs a look");
 
   await page.getByTestId("sidebar-toggle").click();
   await sidebar.waitFor();
@@ -139,7 +182,7 @@ try {
   await reopen();
   await composer.waitFor();
   await page.reload();
-  await page.getByTestId("thread-entry").click();
+  await page.getByTestId("thread-entry").filter({ hasText: "in-alpha" }).click();
   await composer.waitFor();
   await clickTool(page, "review-toggle");
   await panel.getByRole("button", { name: "넓게 보기" }).waitFor();

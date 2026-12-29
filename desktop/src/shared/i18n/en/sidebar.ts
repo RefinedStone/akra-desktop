@@ -30,7 +30,7 @@ export const sidebar = {
   "sidebar.limitsUnknown": "Could not check the usage limits.",
   "sidebar.limitReset": "resets {reset}",
   "sidebar.showAll": "Show all ({total})",
-  "sidebar.mineCount": { one: "{count} thread waits for you", other: "{count} threads wait for you" },
+  "sidebar.waitingCount": { one: "{count} thread to check", other: "{count} threads to check" },
   "sidebar.newThreadHere": "New thread in this folder",
   "sidebar.oldProjectHint": "Not used for more than 30 days",
   "sidebar.oldProjectsHide": "Hide old projects",

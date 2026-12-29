@@ -1205,7 +1205,9 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   (`desktop/src/renderer/views/DotDock.tsx`, `desktop/src/renderer/session/uiStore.ts`).
 - Desktop side columns: in a window of 1152 px or less, the sidebar hides while the right panel or a side chat takes
   its place, and comes back when that column closes or the window grows. The sidebar button or `Ctrl+B` shows it again,
-  and it then stays until the column closes. The right panel leaves 440 px for the conversation first, or half of the
+  and it then stays until the column closes. While the sidebar is hidden, its button has a dot when a thread out of view waits for an
+  answer, or became unread or failed after the sidebar went away; the tooltip gives the count. "대화로 돌아가기" of a changes panel that
+  covers the conversation has the same dot for that conversation (`desktop/src/renderer/sidebar/HiddenListMark.tsx`). The right panel leaves 440 px for the conversation first, or half of the
   body in a smaller window. In such a window the changes panel covers the conversation; "나란히 보기" puts it beside, "넓게 보기"
   covers again, and the panel opens next time as the person chose last. The handle at the left edge of a column moves with the pointer or with ←/→, and a double
   click restores the first width. The changed width stays after a restart
@@ -1912,7 +1914,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   ends goes to the front; rows do not move and do not change their height while the pointer is over the list. A row shows its branch only when it is not
   the branch that most threads of the folder use; the tooltip always shows it. Pinned threads and the status groups show the folder name in the row. A pencil in a row says that its composer holds an unsent message, line comment, or image; the open thread has none.
   A folder whose threads are all pinned says so. A folder that the user folds
-  stays folded after a restart, and then shows how many of its threads wait for the user (`desktop/src/renderer/sidebar/Sidebar.tsx`).
+  stays folded after a restart. It still shows the open thread and the threads that need the user, are unread, or are running
+  (`desktop/src/renderer/sidebar/Sidebar.tsx`).
   When the drive of the home folder or of the open thread has less than 5 GB left, one line at the end of the sidebar says how much is left.
   With more than 10 folders, the folders that were not used for 30 days are one row, "오래된 프로젝트 보기 (N)". A folder stays when one of
   its threads needs the user, is unread, is running, or is open.

@@ -128,17 +128,32 @@ try {
   await folder("billing").getByTestId("thread-entry").filter({ hasText: "작업 39번" }).waitFor({ state: "detached" });
   console.log("PASS a row that goes away waits until the pointer leaves the list");
 
+  // 접으면 연 스레드와 일하는 스레드(30번)만 남는다. 접은 폴더의 스레드에 볼 일이 생기면 그 줄이 보이고, 볼 일이 끝나면 사라진다.
+  const opened = await folder("shop").locator(".thread.selected .thread-title").innerText();
+  const only = (...names) => page.waitForFunction(([wanted]) => {
+    const section = [...document.querySelectorAll("section.project")].find((each) => each.querySelector(".project-name")?.textContent.startsWith("shop"));
+    return JSON.stringify([...section.querySelectorAll(".thread-title")].map((title) => title.textContent).sort()) === wanted;
+  }, [JSON.stringify([...names, "작업 30번"].sort())]);
   await folder("shop").getByTestId("project-toggle").click();
-  await folder("shop").getByTestId("thread-entry").first().waitFor({ state: "detached" });
+  await only(opened);
+  assert.equal(await folder("shop").getByTestId("threads-show-all").count(), 0);
+  await page.mouse.move(900, 400);
   gateway.sendServerRequest("local", { id: "approval-1", method: "item/commandExecution/requestApproval",
     params: { threadId: "thread-38", turnId: "turn", itemId: "command", startedAtMs: Date.now(), command: "npm test", cwd: "/work/shop", reason: null } });
-  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor();
+  await only(opened, "작업 38번");
   gateway.sendAppServerNotification("serverRequest/resolved", { threadId: "thread-38", requestId: "approval-1" });
-  await folder("shop").getByTitle("내 차례인 스레드 1개").waitFor({ state: "detached" });
+  await only(opened);
+  status("thread-36", "active");
+  await only(opened, "작업 36번");
+  status("thread-36", "idle");
+  await folder("shop").locator(".status-mark-unread").waitFor();
+  await folder("shop").getByTestId("thread-entry").filter({ hasText: "작업 36번" }).click();
+  await page.mouse.move(900, 400);
+  await only("작업 36번");
   await page.reload();
   await folder("billing").getByTestId("threads-show-all").waitFor({ timeout: 30_000 });
   assert.equal(await folder("shop").getByTestId("project-toggle").getAttribute("aria-expanded"), "false");
-  assert.equal(await folder("shop").getByTestId("thread-entry").count(), 0, "a folded folder stays folded after a restart of the window");
+  await only();
   await folder("shop").getByTestId("project-toggle").click();
   assert.equal((await rows("shop")).length, 7);
   console.log("PASS a folded folder stays folded");
