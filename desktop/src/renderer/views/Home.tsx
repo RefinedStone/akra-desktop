@@ -59,18 +59,35 @@ function useNewThreadDefaults(settings: ComposerActions["modelSettings"], cwd: s
   }, [settings, cwd, online]);
 }
 
-/** 지워진 폴더(병합한 워크트리 등)인지이다. Codex 는 없는 폴더에도 스레드를 만들고, 그 스레드의 명령은 모두 실패한다. */
-export function useMissingFolder(cwd: string | null): boolean {
-  const [missing, setMissing] = useState<string | null>(null);
+/** 지워진 폴더(병합한 워크트리 등)이다. Codex 는 없는 폴더에도 스레드를 만들고, 그 스레드의 명령은 모두 실패한다. */
+function useMissingFolders(cwds: readonly string[]): ReadonlySet<string> {
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
+  // 스레드가 끝날 때마다 바뀌는 순서로는 다시 읽지 않는다.
+  const key = JSON.stringify([...cwds].sort());
   useEffect(() => {
-    let current = true;
-    const check = () => { if (cwd) void window.akra.folderExists(cwd).then((exists) => { if (current) setMissing(exists ? null : cwd); }); };
-    check();
+    let run = 0;
+    const check = async () => {
+      const mine = ++run;
+      const found = new Set<string>();
+      // 하나씩 묻는다. 끊긴 네트워크의 폴더 여럿이 main 의 파일 읽기를 함께 막지 않는다.
+      for (const cwd of JSON.parse(key) as string[]) {
+        if (!(await window.akra.folderExists(cwd))) found.add(cwd);
+        if (mine !== run) return;
+      }
+      setMissing(found);
+    };
+    const start = () => void check();
+    start();
     // 다른 앱에서 폴더를 지우거나 되돌리고 왔을 수 있다.
-    window.addEventListener("focus", check);
-    return () => { current = false; window.removeEventListener("focus", check); };
-  }, [cwd]);
-  return cwd !== null && missing === cwd;
+    window.addEventListener("focus", start);
+    return () => { run += 1; window.removeEventListener("focus", start); };
+  }, [key]);
+  return missing;
+}
+
+export function useMissingFolder(cwd: string | null): boolean {
+  const missing = useMissingFolders(cwd === null ? [] : [cwd]);
+  return cwd !== null && missing.has(cwd);
 }
 
 /** 기존 폴더에서 시작하면 그 폴더의 지금 상태에서 시작한다. 누르면 변경 패널에서 먼저 정리할 수 있다. */
@@ -128,7 +145,9 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const summary = tree.branch.phase === "loaded" && tree.branch.summary.ok ? tree.branch.summary : null;
   const { folders } = usePcThreads();
   const recent = useResumeThreads().slice(0, RECENT_COUNT);
-  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd))])];
+  const usedFolders = folders.map((folder) => folder.cwd).filter((cwd) => !isIsolatedSpace(cwd) && !isProjectless(cwd));
+  const gone = useMissingFolders(usedFolders);
+  const options = [...new Set([...(homeCwd ? [homeCwd] : []), ...usedFolders.filter((cwd) => !gone.has(cwd))])];
   const choose = (value: string) => {
     if (value !== CHOOSE_FOLDER) {
       useUiStore.setState({ homeCwd: value });

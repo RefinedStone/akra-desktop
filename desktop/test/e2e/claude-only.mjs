@@ -55,7 +55,7 @@ try {
   await page.getByTestId("confirm").getByRole("button", { name: "켜기" }).click();
   await noCodex.waitFor();
   assert.equal(await nothing.count(), 0);
-  assert.deepEqual((await folders()).sort(), [gone, kept].sort(), "a folder with two conversations is in the list once");
+  assert.deepEqual(await folders(), [kept], "a folder with two conversations is in the list once, and a deleted folder is not");
   console.log("PASS the list and the folders know that only Claude has conversations");
 
   const row = (id) => page.getByTestId("remote-thread-entry").filter({ hasText: id });

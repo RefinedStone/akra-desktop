@@ -13,6 +13,7 @@ import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { closeApp } from "./fixtures/closeApp.mjs";
 import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const userData = await mkdtemp(join(tmpdir(), "akra-plan-mode-"));
@@ -99,6 +100,7 @@ try {
 
   // 새 스레드를 계획부터 세우게 한다. 첫 턴 앞에서 켠다.
   await page.getByTestId("new-folder-thread").first().click();
+  await everyFolderExists(app, page);
   const folder = page.getByTestId("home").locator(".home-pickers .picker").first();
   await folder.locator(":scope > button").click();
   await folder.getByRole("option").filter({ hasText: thread.cwd }).click();

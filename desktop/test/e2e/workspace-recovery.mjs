@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -77,6 +78,7 @@ try {
   const selectRepository = async () => {
     await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
     await page.getByTestId("thread-entry").first().waitFor({ timeout: 15_000 });
+    await everyFolderExists(app, page);
     await folderPicker.locator(":scope > button").click();
     await folderPicker.getByRole("option").filter({ hasNotText: "폴더 고르기" }).first().click();
     await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
