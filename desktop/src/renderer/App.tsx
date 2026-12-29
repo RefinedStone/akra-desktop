@@ -98,6 +98,7 @@ import { TerminalDock } from "./terminal/TerminalDock";
 import { ChatDock } from "./views/ChatDock";
 import { DotDock } from "./views/DotDock";
 import { notifyDotReply, notifyIssueDecision, notifyOs } from "./views/notify";
+import { watchPastes } from "./views/pasteNotice";
 import { DiagnosticsDialog } from "./views/DiagnosticsDialog";
 import { announceNewFeatures, NewFeaturesDialog } from "./views/NewFeaturesDialog";
 import { LimitResetContext } from "./views/LimitResetButton";
@@ -761,6 +762,7 @@ export function App() {
   }, []);
 
   useEffect(() => watchUnsaved(window.akra.settings.reportUnsaved), []);
+  useEffect(watchPastes, []);
 
   useEffect(() => {
     void showRemoteAgentsWhenDotsAreOn().catch(() => undefined);

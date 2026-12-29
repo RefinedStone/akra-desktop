@@ -86,6 +86,23 @@ try {
   check("the menu covers the text below it", await page.getByTestId("thread-menu").evaluate((menu) => getComputedStyle(menu).backgroundColor.startsWith("rgb(")));
   check("the menu offers the copy items", (await page.getByTestId("thread-menu-copy-id").count()) === 1);
   await page.getByTestId("thread-menu-rename").click();
+  // 이름은 200자까지이다. 브라우저는 넘친 글을 말없이 자르므로 앱이 알린다. 그림도 말없이 버린다.
+  const rename = page.getByTestId("thread-rename-input"), before = await rename.inputValue();
+  const paste = (text) => rename.evaluate((input, pasted) => {
+    const clipboardData = new DataTransfer();
+    if (pasted === null) clipboardData.items.add(new File(["x"], "image.png", { type: "image/png" }));
+    else clipboardData.setData("text/plain", pasted);
+    const native = input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    if (native && pasted !== null) document.execCommand("insertText", false, pasted);
+    return input.value;
+  }, text);
+  check("a pasted name that fits gives no notice", await paste("가".repeat(200)) === "가".repeat(200) && await page.locator(".toast").count() === 0);
+  await rename.evaluate((input) => input.setSelectionRange(10, 20));
+  check("the browser cuts the end of a long paste", await paste("나".repeat(13)) === "가".repeat(10) + "나".repeat(10) + "가".repeat(180));
+  await page.getByText("이 칸에는 200자까지 쓸 수 있습니다. 붙여 넣은 글의 끝 3자가 빠졌습니다.").waitFor();
+  await paste(null);
+  await page.getByText("이 칸에는 글만 붙여 넣을 수 있습니다.").waitFor();
+  await rename.fill(before);
   await page.getByTestId("thread-rename-input").fill("새 이름");
   await page.getByTestId("thread-rename-input").press("Enter");
   await page.getByTestId("thread-entry").filter({ hasText: "새 이름" }).waitFor({ timeout: 5_000 });
