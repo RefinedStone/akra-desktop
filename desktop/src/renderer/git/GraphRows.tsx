@@ -175,7 +175,7 @@ export function GraphRows({ graph, folders, selected, preview, top, findSlot, sc
           }}
         />
         {query.trim() !== "" && (
-          <>
+          <div className="git-find-steps">
             <span className="muted" aria-live="polite" data-testid="git-graph-find-count">
               {searching ? t("git.finding") : matches.length === 0 ? t("git.none") : position >= 0 ? t("git.matchPosition", { position: position + 1, count: matches.length }) : t("git.matchCount", { count: matches.length })}
               {!searching && state.next !== null && ` ${t("git.ofRead", { count: state.rows.length })}`}
@@ -186,7 +186,7 @@ export function GraphRows({ graph, folders, selected, preview, top, findSlot, sc
             <button type="button" disabled={searching || (matches.length === 0 && state.next === null)} onClick={() => void findNext(1)} data-testid="git-graph-find-next">
               {t("git.next")}
             </button>
-          </>
+          </div>
         )}
       </div>, findSlot)}
       {top}
