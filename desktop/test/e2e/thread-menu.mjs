@@ -96,7 +96,7 @@ try {
     if (native && pasted !== null) document.execCommand("insertText", false, pasted);
     return input.value;
   }, text);
-  check("a pasted name that fits gives no notice", await paste("가".repeat(200)) === "가".repeat(200) && await page.locator(".toast").count() === 0);
+  check("a pasted name that fits gives no notice", await paste(`${"가".repeat(200)}\n`) === "가".repeat(200) && await page.locator(".toast").count() === 0);
   await rename.evaluate((input) => input.setSelectionRange(10, 20));
   check("the browser cuts the end of a long paste", await paste("나".repeat(13)) === "가".repeat(10) + "나".repeat(10) + "가".repeat(180));
   await page.getByText("이 칸에는 200자까지 쓸 수 있습니다. 붙여 넣은 글의 끝 3자가 빠졌습니다.").waitFor();
