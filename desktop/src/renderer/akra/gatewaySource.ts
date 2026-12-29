@@ -206,6 +206,11 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
   }
 
+  function currentChoice(params: AnswerParams) {
+    const work = snapshot.works.find(view => view.work.id === params.workId)?.work;
+    return work?.questions.find(q => q.id === params.questionId)?.options.find(option => option.id === params.optionId);
+  }
+
   async function dispatch(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, revision: number, resendId?: string) {
     let row: Pending;
     try {
@@ -217,6 +222,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
           if (other) tracked.set(other.id, other);
           throw new UnconfirmedWrite();
         }
+        // The options can change while fingerprinting or waiting for the journal.
+        if (resendId && "optionId" in params && currentChoice(params)?.label !== text) throw new UnconfirmedWrite();
         if (other) state.rows = state.rows.filter(item => item.id !== other.id);
         row.after = Math.max(after(), state.confirmed);
         state.rows.push(row);
@@ -273,8 +280,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     say: (params, resendId) => write("say", params, params.text, params.workspace, resendId),
     async answer(params, resendId) {
-      const question = snapshot.works.find(view => view.work.id === params.workId)?.work.questions.find(q => q.id === params.questionId);
-      const choice = question?.options.find(o => o.id === params.optionId);
+      const choice = currentChoice(params);
       if (!choice) throw new AkraWriteNotSent();
       return write(JSON.stringify([params.workId, params.questionId]), params, choice.label, params.workId, resendId);
     },
