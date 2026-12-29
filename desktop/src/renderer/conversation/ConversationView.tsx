@@ -114,7 +114,9 @@ function StepText({ text, atEnd = false, command = false, className, testId }: {
       // 펴면 상자에서 보던 줄을 제자리에 둔다. 대화 목록이 새 높이를 잰 다음이어야 한다. 먼저 옮기면 목록이 한 번 더 옮긴다.
       const measured = new ResizeObserver(() => {
         measured.disconnect();
-        pre.closest(".conversation")!.scrollTop += above;
+        // 그 사이에 이 줄이 화면을 떠났으면 옮길 것이 없다.
+        const list = pre.closest(".conversation");
+        if (list) list.scrollTop += above;
       });
       measured.observe(pre);
     }}>{whole ? t("common.collapse") : t("conversation.showAll", { size: lines > 1 ? t("conversation.lineCount", { count: lines }) : t("conversation.characterCount", { count: text.length }) })}</button>}
