@@ -27,8 +27,12 @@ B6 settings and the actual Gateway adapter are deliberately not implemented here
 
 Human folds and unsent text survive screen navigation in the installed source.
 The last numbered conversation line selects its work; a line without a work
-does not resurrect an old sheet. A work with questions but no parts keeps its
-questions in the conversation without opening an empty sheet.
+does not resurrect an old sheet. A work with no parts still shows its stage and
+existing room link; its questions stay in the conversation. Input edit revisions
+keep a newly retyped draft after an older send completes. Each installation has
+a new generation, even for the same source object, so stale cleanup and write
+completions cannot mutate a replacement binding. Reinstallation is not a recovery
+mechanism: C7 must still reconcile outstanding writes first.
 
 ## Isolated verification
 

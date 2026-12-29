@@ -20,20 +20,30 @@ export const useAkraSurface = create<{
   source: AkraSurfaceSource | null;
   openedAt: number | null;
   draft: string;
+  draftRevision: number;
   sending: boolean;
   sendFailed: "rejected" | "unknown" | null;
   answers: Readonly<Record<string, "pending" | "sent" | "rejected" | "unknown">>;
   folds: Readonly<Record<string, boolean>>;
-}>(() => ({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} }));
+}>(() => ({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {} }));
 
-/** Explicit opt-in, off by default. Disposal cannot remove a newer binding. */
+let bindingGeneration = 0;
+
+/** Explicit opt-in, off by default. Disposal cannot remove a newer binding, even of the same source. */
 export function installAkraSurface(source: AkraSurfaceSource): () => void {
-  useAkraSurface.setState({ source, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} });
+  const generation = ++bindingGeneration;
+  useAkraSurface.setState({ source, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {} });
   return () => {
-    if (useAkraSurface.getState().source === source) {
-      useAkraSurface.setState({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} });
+    if (bindingGeneration === generation && useAkraSurface.getState().source === source) {
+      ++bindingGeneration;
+      useAkraSurface.setState({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {} });
     }
   };
+}
+
+/** Count input edits, not text equality: clearing and retyping is a new draft. */
+export function setDraft(draft: string): void {
+  useAkraSurface.setState((state) => ({ draft, draftRevision: state.draftRevision + 1 }));
 }
 
 export function foldKey(workId: string, partId: string): string {
@@ -57,23 +67,26 @@ export function activeWork(snapshot: ReadResult): WorkView | null {
 export async function sendDraft(source: AkraSurfaceSource, workspace: string | null): Promise<void> {
   const state = useAkraSurface.getState();
   const submitted = state.draft;
+  const generation = bindingGeneration;
+  const isCurrent = () => bindingGeneration === generation && useAkraSurface.getState().source === source;
   if (state.source !== source || state.sending || state.sendFailed === "unknown" || !submitted.trim()) return;
   useAkraSurface.setState({ sending: true, sendFailed: null });
   try {
     await source.say({ text: submitted.trim(), workspace });
-    if (useAkraSurface.getState().source === source) {
-      useAkraSurface.setState((current) => ({ sending: false, draft: current.draft === submitted ? "" : current.draft }));
+    if (isCurrent()) {
+      useAkraSurface.setState((current) => ({ sending: false, draft: current.draftRevision === state.draftRevision && current.draft === submitted ? "" : current.draft }));
     }
   } catch (error) {
-    if (useAkraSurface.getState().source === source) useAkraSurface.setState({ sending: false, sendFailed: error instanceof AkraWriteNotSent ? "rejected" : "unknown" });
+    if (isCurrent()) useAkraSurface.setState({ sending: false, sendFailed: error instanceof AkraWriteNotSent ? "rejected" : "unknown" });
   }
 }
 
 export async function answerQuestion(source: AkraSurfaceSource, key: string, params: AnswerParams): Promise<void> {
   const state = useAkraSurface.getState();
   if (state.source !== source || state.answers[key] === "pending" || state.answers[key] === "sent" || state.answers[key] === "unknown") return;
+  const generation = bindingGeneration;
   const record = (status: "pending" | "sent" | "rejected" | "unknown") => {
-    if (useAkraSurface.getState().source === source) useAkraSurface.setState((current) => ({ answers: { ...current.answers, [key]: status } }));
+    if (bindingGeneration === generation && useAkraSurface.getState().source === source) useAkraSurface.setState((current) => ({ answers: { ...current.answers, [key]: status } }));
   };
   record("pending");
   try { await source.answer(params); record("sent"); }

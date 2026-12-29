@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReadResult } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
-import { activeWork, AkraWriteNotSent, answerQuestion, sendDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, AkraWriteNotSent, answerQuestion, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import { AkraWorkspace } from "./AkraWorkspace";
 
@@ -33,13 +33,20 @@ describe("Akra sheet contract", () => {
     expect(activeWork(unordered)?.work.id).toBe("w-1");
   });
 
-  it("does not invent a sheet for empty parts or a missing work", () => {
+  it("keeps stage and existing room for empty parts, but never invents a missing work", () => {
     const snapshot = samples.feature!;
     expect(activeWork({ ...snapshot, works: [] })).toBeNull();
     const noParts = { ...samples.deciding!, works: samples.deciding!.works.map((view) => ({ ...view, work: { ...view.work, sheet: [] } })) };
     const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(noParts), workspace: null }));
-    expect(html).not.toContain('data-testid="akra-sheet"');
+    expect(html).toContain('data-testid="akra-sheet"');
+    expect(html).toContain('data-testid="akra-stage"');
+    expect(html).toContain("정하는 중");
+    expect(html).not.toContain('data-testid="akra-open-room"');
     expect(html).toContain('data-testid="akra-choice"');
+    const doing = { ...snapshot, works: snapshot.works.map((view) => ({ ...view, work: { ...view.work, sheet: [] } })) };
+    const active = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(doing), workspace: null }));
+    expect(active).toContain("하는 중");
+    expect(active).toContain('data-testid="akra-open-room"');
   });
 
   it("falls back to escaped text without exposing unknown payload internals", () => {
@@ -143,4 +150,65 @@ it("locks unknown sends and choices across navigation, but permits proven pre-di
   await sendDraft(next, null); await sendDraft(next, null);
   expect(rejected).toHaveBeenCalledTimes(2);
   expect(useAkraSurface.getState().sendFailed).toBe("rejected");
+});
+
+
+it("preserves the same words retyped while the earlier draft is sending (ABA)", async () => {
+  let release!: () => void;
+  const current = { ...source(samples.feature!), say: () => new Promise<void>((resolve) => { release = resolve; }) };
+  installAkraSurface(current); setDraft("계속");
+  const pending = sendDraft(current, null);
+  setDraft(""); setDraft("계속");
+  release(); await pending;
+  expect(useAkraSurface.getState().draft).toBe("계속");
+  expect(useAkraSurface.getState().sending).toBe(false);
+  const next = sendDraft(current, null);
+  release(); await next;
+  expect(useAkraSurface.getState().draft).toBe("");
+});
+
+it("an older disposer cannot remove a reinstalled identical source", () => {
+  const current = source(samples.feature!);
+  const disposeOld = installAkraSurface(current);
+  const disposeNew = installAkraSurface(current);
+  setDraft("new binding");
+  disposeOld();
+  expect(useAkraSurface.getState().source).toBe(current);
+  expect(useAkraSurface.getState().draft).toBe("new binding");
+  disposeNew();
+  expect(useAkraSurface.getState().source).toBeNull();
+});
+
+it.each(["success", "rejected", "unknown"])("ignores a %s send completion from the previous same-source installation", async (outcome) => {
+  const writes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const current = { ...source(samples.feature!), say: () => new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); }) };
+  installAkraSurface(current); setDraft("same");
+  const old = sendDraft(current, null);
+  installAkraSurface(current); setDraft("same");
+  const fresh = sendDraft(current, null);
+  if (outcome === "success") writes[0]!.resolve();
+  else writes[0]!.reject(outcome === "rejected" ? new AkraWriteNotSent() : new Error("lost response"));
+  await old;
+  expect(useAkraSurface.getState().sending).toBe(true);
+  expect(useAkraSurface.getState().sendFailed).toBeNull();
+  expect(useAkraSurface.getState().draft).toBe("same");
+  writes[1]!.resolve(); await fresh;
+  expect(useAkraSurface.getState().sending).toBe(false);
+  expect(useAkraSurface.getState().draft).toBe("");
+});
+
+it.each(["success", "rejected", "unknown"])("ignores a %s answer completion from the previous same-source installation", async (outcome) => {
+  const writes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const current = { ...source(samples.deciding!), answer: () => new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); }) };
+  const params = { workId: "w-1", questionId: "q-place", optionId: "below" };
+  installAkraSurface(current);
+  const old = answerQuestion(current, "question", params);
+  installAkraSurface(current);
+  const fresh = answerQuestion(current, "question", params);
+  if (outcome === "success") writes[0]!.resolve();
+  else writes[0]!.reject(outcome === "rejected" ? new AkraWriteNotSent() : new Error("lost response"));
+  await old;
+  expect(useAkraSurface.getState().answers.question).toBe("pending");
+  writes[1]!.resolve(); await fresh;
+  expect(useAkraSurface.getState().answers.question).toBe("sent");
 });
