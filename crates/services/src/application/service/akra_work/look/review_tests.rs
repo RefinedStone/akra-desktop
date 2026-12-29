@@ -656,3 +656,40 @@ async fn persistent_pending_snapshot_failure_pauses_only_the_local_wake_and_keep
     assert_eq!(f.dots.sends.load(Ordering::SeqCst), 2);
     assert!(f.attempt().observation.unwrap().pending_nudge.is_none());
 }
+
+#[tokio::test]
+async fn final_deadline_stale_receipt_save_retries_without_losing_the_due_observation() {
+    use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+    use std::time::Duration;
+    let f = Fixture::new();
+    f.advance(46 * 60_000);
+    f.pull(42, GithubRequiredCheckStatus::Passed);
+    f.dots.reply("#42", Some("m-0"));
+    f.store.stale.store(true, Ordering::SeqCst);
+    let host = host_for_fixture(&f);
+    host.start_observing();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while f.store.stale.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(f.store.data.lock().unwrap().receipts.is_empty());
+    assert!(host.has_pending_work());
+    f.advance(46 * 60_000 + 1000);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while host.has_pending_work() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(f.attempt().observation.unwrap().deadlines_seen, 3);
+    assert_eq!(f.store.data.lock().unwrap().receipts.len(), 1);
+    assert_eq!(
+        f.store.data.lock().unwrap().receipts[0].result,
+        ReceiptResult::Done
+    );
+    assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
+}

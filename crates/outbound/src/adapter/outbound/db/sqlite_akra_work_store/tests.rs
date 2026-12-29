@@ -753,7 +753,7 @@ fn observation_cursor_and_consumed_deadlines_survive_restart() {
     let home = Home::new();
     let mut work = new_work("feature");
     let mut attempt = new_throw();
-    attempt.observation = Some(Observation {
+    attempt.observation = Some(Box::new(Observation {
         after_message: Some("last-message".into()),
         saw_dot_message: true,
         deadlines_seen: 3,
@@ -769,7 +769,7 @@ fn observation_cursor_and_consumed_deadlines_survive_restart() {
             replied_at: 42,
             number: 42,
         }],
-    });
+    }));
     home.open()
         .save(&mut work, attempts(&[attempt.clone()]))
         .unwrap();

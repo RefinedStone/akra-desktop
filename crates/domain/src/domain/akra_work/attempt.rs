@@ -45,7 +45,7 @@ pub struct Attempt {
     pub findings: Vec<Finding>,
     /// Durable observation cursor and consumed deadlines. Older ledgers have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observation: Option<super::observation::Observation>,
+    pub observation: Option<Box<super::observation::Observation>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
