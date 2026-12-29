@@ -690,23 +690,27 @@ fn a_message_that_is_not_found_is_never_sent_again() {
     assert_eq!(world.dots.calls(), 1);
 }
 
-/// 앞에 던진 메시지가 있으면 그 뒤를 끝까지 읽는다.
+/// 앞에 던진 메시지가 있으면 그 뒤를 찾을 때까지 읽는다.
 #[test]
-fn a_lost_message_is_found_behind_many_newer_ones() {
+fn a_lost_message_is_found_far_from_both_ends_of_the_room() {
     let mut world = World::new();
     world.throw().unwrap();
+    let chat = |count: usize| {
+        for number in 0..count {
+            world.dots.put(None, &format!("말 {number}"), true);
+        }
+    };
+    chat(650);
     world.wait(MIN_GAP_MS);
     world.dots.on_send(OnSend::LoseAnswer);
     world.dots.room_down.store(true, Ordering::SeqCst);
     world.service.throw("w-1", "c-2", "a-2").unwrap();
-    for number in 0..70 {
-        world.dots.put(None, &format!("말 {number}"), true);
-    }
+    chat(40);
     world.dots.room_down.store(false, Ordering::SeqCst);
     world.restart();
     let attempt = world.service.settle("w-1", "a-2").unwrap();
     let sent = messages(&attempt)[0].sent.as_ref().unwrap();
-    assert_eq!(sent.message_id, "msg-2");
+    assert_eq!(sent.message_id, "msg-652");
 }
 
 #[test]
@@ -818,6 +822,54 @@ fn a_closed_attempt_gets_only_the_stop_message() {
         assert_eq!(messages(&attempt)[1].kind, MessageKind::Stop);
         assert_eq!(world.dots.received().len(), 2);
     }
+}
+
+/// 재촉의 답을 잃었고 방도 읽지 못한다. 그래도 그만하라는 말은 한 번 간다.
+#[test]
+fn a_room_that_cannot_be_read_does_not_block_the_stop_message() {
+    let world = World::thrown(MessageKind::Nudge);
+    world.dots.on_send(OnSend::LoseAnswer);
+    world.dots.room_down.store(true, Ordering::SeqCst);
+    world.say(NUDGE).unwrap();
+    world.wait(MIN_GAP_MS);
+    world.dots.on_send(OnSend::Answer);
+    assert!(matches!(world.say(FIX), Err(DotThrowError::Dots(_))));
+    world.store.set_state("a-1", AttemptState::Moved);
+    for _ in 0..2 {
+        let attempt = world.say(FollowUp::Stop).unwrap();
+        assert_eq!(messages(&attempt)[1].sent, None);
+        assert!(messages(&attempt)[2].sent.is_some());
+    }
+    assert_eq!(world.dots.calls(), 3);
+
+    // 첫 말이 갔는지 모르면 그만하라고도 하지 않는다.
+    let world = World::new();
+    world.dots.on_send(OnSend::LoseAnswer);
+    world.dots.room_down.store(true, Ordering::SeqCst);
+    world.throw().unwrap();
+    world.wait(MIN_GAP_MS);
+    world.store.set_state("a-1", AttemptState::Moved);
+    assert!(matches!(
+        world.say(FollowUp::Stop),
+        Err(DotThrowError::Unsettled)
+    ));
+    assert_eq!(world.dots.calls(), 1);
+}
+
+#[test]
+fn a_merged_chunk_gets_no_nudge_and_an_attempt_id_belongs_to_one_chunk() {
+    let world = World::thrown(MessageKind::Nudge);
+    assert!(matches!(
+        world.service.throw("w-1", "c-2", "a-1"),
+        Err(DotThrowError::AttemptTaken)
+    ));
+    world
+        .store
+        .edit_work(|work| work.chunks[0].state = ChunkState::Merged);
+    for say in [NUDGE, FIX] {
+        assert!(matches!(world.say(say), Err(DotThrowError::WorkEnded)));
+    }
+    assert_eq!(world.dots.calls(), 1);
 }
 
 fn refused_throw(change: impl FnOnce(&mut Work)) -> DotThrowError {
@@ -937,16 +989,43 @@ fn messages_are_a_minute_apart_and_at_most_three_throws_are_open() {
     fourth().unwrap();
 }
 
-/// 답을 잃은 말도 1분을 센다. 그 시각은 장부에 없다.
+/// 답을 잃은 말도 1분을 센다. 그 시각은 장부에 없다. 다시 켜져도 센다.
 #[test]
 fn a_lost_follow_up_also_starts_the_minute() {
-    let world = World::thrown(MessageKind::Nudge);
+    let mut world = World::thrown(MessageKind::Nudge);
     world.dots.on_send(OnSend::Refuse);
     world.say(NUDGE).unwrap();
-    assert!(matches!(
-        world.service.throw("w-1", "c-2", "a-2"),
-        Err(DotThrowError::TooSoon { .. })
-    ));
+    for _ in 0..2 {
+        assert!(matches!(
+            world.service.throw("w-1", "c-2", "a-2"),
+            Err(DotThrowError::TooSoon { .. })
+        ));
+        world.restart();
+    }
+    world.wait(MIN_GAP_MS);
+    world.service.throw("w-1", "c-2", "a-2").unwrap();
+}
+
+/// 앞에 다른 던지기가 없어도, 잃은 재촉은 같은 시도의 첫 말 뒤에서 찾는다. 서비스의 시계는 조금 빠르다.
+#[test]
+fn a_lost_follow_up_is_looked_for_after_its_own_first_message() {
+    let world = World::thrown(MessageKind::Nudge);
+    {
+        let mut attempts = world.store.attempts.lock().unwrap();
+        let first = &mut attempts[0].throw.as_mut().unwrap().messages[0];
+        first.sent.as_mut().unwrap().at += 500;
+    }
+    world.wait(500);
+    world.dots.on_send(OnSend::LoseAnswer);
+    world.dots.room_down.store(true, Ordering::SeqCst);
+    world.say(NUDGE).unwrap();
+    for number in 0..40 {
+        world.dots.put(None, &format!("말 {number}"), true);
+    }
+    world.dots.room_down.store(false, Ordering::SeqCst);
+    let attempt = world.service.settle("w-1", "a-1").unwrap();
+    let sent = messages(&attempt)[1].sent.as_ref().unwrap();
+    assert_eq!(sent.message_id, "msg-2");
 }
 
 #[test]

@@ -26,7 +26,6 @@ pub const MAX_OPEN_THROWS: usize = 3;
 pub const MIN_GAP_MS: i64 = 60_000;
 /// dots 방이 받는 글의 한도이다.
 pub const MESSAGE_MAX_CHARS: usize = 8_000;
-const MAX_ROOM_PAGES: usize = 20;
 const RECORD_RETRIES: usize = 5;
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
@@ -60,6 +59,8 @@ pub enum DotThrowError {
     WorkEnded,
     /// 이 조각을 만드는 다른 시도가 아직 열려 있다.
     ChunkTaken,
+    /// 이 id 는 다른 조각의 시도이다.
+    AttemptTaken,
     /// 지킬 결정을 아직 정하지 않았다.
     Undecided,
     /// 닫힌 시도에는 그만하라는 말만 한다.
@@ -94,6 +95,7 @@ impl std::fmt::Display for DotThrowError {
             Self::Missing(what) => return write!(formatter, "akra_{what}_missing"),
             Self::WorkEnded => "akra_work_ended",
             Self::ChunkTaken => "akra_chunk_taken",
+            Self::AttemptTaken => "akra_attempt_taken",
             Self::Undecided => "akra_decision_open",
             Self::AttemptClosed => "akra_attempt_closed",
             Self::AttemptOpen => "akra_attempt_open",
@@ -125,6 +127,8 @@ pub struct DotThrowService {
     dots: Arc<dyn DotsPort>,
     account: AccountReader,
     now: Clock,
+    /// 이 service 를 연 시각이다. 앞의 실행이 보낸, 시각을 모르는 말은 늦어도 이때 갔다.
+    opened_at: i64,
     /// 마지막으로 보내 본 시각이다. 부르는 동안 잡고 있다: 한 번에 하나만 보낸다.
     last_try: Mutex<i64>,
 }
@@ -144,6 +148,7 @@ impl DotThrowService {
             settings,
             dots,
             account,
+            opened_at: now(),
             now,
             last_try: Mutex::new(i64::MIN),
         }
@@ -162,6 +167,9 @@ impl DotThrowService {
         let mut work = self.work(work_id)?;
         let attempts = self.store.attempts(None)?;
         if let Some(known) = attempts.iter().find(|attempt| attempt.id == attempt_id) {
+            if known.work_id != work_id || known.chunk_id.as_deref() != Some(chunk_id) {
+                return Err(DotThrowError::AttemptTaken);
+            }
             return self.look_for(&attempts, known.clone());
         }
         let dot_id = self.chosen_dot()?;
@@ -169,8 +177,9 @@ impl DotThrowService {
             return Err(DotThrowError::TooManyOpen);
         }
         self.check_gap(&attempts, *last_try)?;
-        check_going(work.stage)?;
-        let text = first_text(&work, free_chunk(&work.chunks, chunk_id, &attempts)?)?;
+        let chunk = free_chunk(&work.chunks, chunk_id, &attempts)?;
+        check_going(work.stage, Some(chunk.state))?;
+        let text = first_text(&work, chunk)?;
         let started_at = (self.now)();
         spend(&mut work.budget, started_at)?;
         // 계정을 읽은 뒤에 목록을 읽는다. 그 사이에 계정이 바뀌면 고른 dot 이 없거나, 보낼 때 거절된다.
@@ -219,7 +228,11 @@ impl DotThrowService {
         say: FollowUp<'_>,
     ) -> Result<Attempt, DotThrowError> {
         let mut last_try = self.turn();
-        self.settle_in_turn(work_id, attempt_id)?;
+        let settled = self.settle_in_turn(work_id, attempt_id);
+        // 방을 읽지 못해도 그만하라는 말은 한다. 첫 말이 간 것을 아는지는 아래에서 본다.
+        if !matches!(say, FollowUp::Stop) {
+            settled?;
+        }
         let mut work = self.work(work_id)?;
         let attempts = self.store.attempts(None)?;
         let mut attempt = find_attempt(&attempts, work_id, attempt_id)?.clone();
@@ -262,16 +275,16 @@ impl DotThrowService {
             return Err(DotThrowError::AccountChanged);
         }
         self.check_gap(&attempts, *last_try)?;
-        // 그만하라는 말은 새로 시키는 것이 아니다. 끝난 일과 예산이 끝난 일에도 한다.
-        if !stop {
-            check_going(work.stage)?;
-            spend(&mut work.budget, (self.now)())?;
-        }
-        let title = attempt
+        let chunk = attempt
             .chunk_id
             .as_ref()
-            .and_then(|id| work.chunks.iter().find(|chunk| chunk.id == *id))
-            .map_or(&work.goal, |chunk| &chunk.title);
+            .and_then(|id| work.chunks.iter().find(|chunk| chunk.id == *id));
+        // 그만하라는 말은 새로 시키는 것이 아니다. 끝난 일과 예산이 끝난 일에도 한다.
+        if !stop {
+            check_going(work.stage, chunk.map(|chunk| chunk.state))?;
+            spend(&mut work.budget, (self.now)())?;
+        }
+        let title = chunk.map_or(&work.goal, |chunk| &chunk.title);
         throw.messages.push(ThrowMessage {
             request_id,
             kind,
@@ -366,30 +379,33 @@ impl DotThrowService {
             .throw
             .as_ref()
             .ok_or(DotThrowError::Missing("throw"))?;
+        let Some(first_unknown) = throw
+            .messages
+            .iter()
+            .position(|message| message.sent.is_none())
+        else {
+            return Ok(attempt);
+        };
         let unknown: Vec<&str> = throw
             .messages
             .iter()
             .filter(|message| message.sent.is_none())
             .map(|message| message.request_id.as_str())
             .collect();
-        if unknown.is_empty() {
-            return Ok(attempt);
-        }
-        let anchor = sent_before(attempts, &throw.room_id, attempt.started_at);
+        // 모르는 말보다 먼저 간 것이 분명한 메시지이다. 그 뒤만 읽으면 된다.
+        let anchor = sent_messages(&throw.messages[..first_unknown])
+            .next_back()
+            .or_else(|| sent_before(attempts, &throw.room_id, attempt.started_at));
         let found: Vec<(String, SentMessage)> = self
-            .room_since(&throw.room_id, anchor)
+            .find_in_room(&throw.room_id, anchor, &unknown)
             .map_err(DotThrowError::Dots)?
             .into_iter()
-            .filter(|message| !message.from_dot)
             .filter_map(|message| {
-                let request_id = message.request_id?;
                 let sent = SentMessage {
                     at: millis(&message.created_at).unwrap_or(attempt.started_at),
                     message_id: message.id,
                 };
-                unknown
-                    .contains(&request_id.as_str())
-                    .then_some((request_id, sent))
+                Some((message.request_id?, sent))
             })
             .collect();
         if found.is_empty() {
@@ -398,22 +414,34 @@ impl DotThrowService {
         self.record_sent(&attempt.work_id, &attempt.id, &found)
     }
 
-    /// `anchor` 뒤의 메시지를 모두 읽는다. 던진 적이 없는 방이면 앞을 알 수 없으므로 최근 메시지만 읽는다.
-    fn room_since(&self, room_id: &str, anchor: Option<&str>) -> anyhow::Result<Vec<DotMessage>> {
-        let Some(anchor) = anchor else {
-            return Ok(self.dots.room_messages(room_id)?.messages);
+    /// 내가 보낸 `unknown` 의 메시지이다. `anchor` 뒤를 모두 찾을 때까지 읽는다: 중간에 그만두면 다음에도 같은 곳까지만
+    /// 읽는다.
+    // shortcut: 던진 적이 없는 방이면 앞을 알 수 없으므로 최근 메시지만 본다. 그 방의 첫 던지기가 답을 잃고 말이 30개
+    // 넘게 쌓이면 모르는 채로 남는다. 잦으면 장부의 `Throw` 에 보내기 전의 마지막 메시지 id 를 더한다.
+    fn find_in_room(
+        &self,
+        room_id: &str,
+        anchor: Option<&SentMessage>,
+        unknown: &[&str],
+    ) -> anyhow::Result<Vec<DotMessage>> {
+        let wanted = |message: &DotMessage| {
+            let request_id = message.request_id.as_deref();
+            !message.from_dot && request_id.is_some_and(|id| unknown.contains(&id))
         };
-        let mut messages = Vec::new();
-        let mut after = anchor.to_owned();
-        for _ in 0..MAX_ROOM_PAGES {
+        let Some(anchor) = anchor else {
+            let recent = self.dots.room_messages(room_id)?.messages;
+            return Ok(recent.into_iter().filter(wanted).collect());
+        };
+        let mut found = Vec::new();
+        let mut after = anchor.message_id.clone();
+        loop {
             let page = self.dots.room_messages_after(room_id, &after)?;
-            messages.extend(page.messages);
+            found.extend(page.messages.into_iter().filter(wanted));
             match page.next_after {
-                Some(next) => after = next,
-                None => break,
+                Some(next) if found.len() < unknown.len() && next != after => after = next,
+                _ => return Ok(found),
             }
         }
-        Ok(messages)
     }
 
     fn record_sent(
@@ -496,13 +524,17 @@ impl DotThrowService {
         }
     }
 
-    /// 모든 던지기의 마지막 말에서 1분이 지났는지 본다. 답을 잃은 말의 시각은 장부에 없으므로 `last_try` 도 본다.
+    /// 모든 던지기의 마지막 말에서 1분이 지났는지 본다. 답을 잃은 말의 시각은 장부에 없다: 이 실행이 보낸 것은
+    /// `last_try` 로, 앞의 실행이 보낸 것은 `opened_at` 으로 센다.
     fn check_gap(&self, attempts: &[Attempt], last_try: i64) -> Result<(), DotThrowError> {
         let last = attempts
             .iter()
             .filter_map(|attempt| Some((attempt.started_at, attempt.throw.as_ref()?)))
             .flat_map(|(started_at, throw)| {
-                sent_messages(throw).map(|sent| sent.at).chain([started_at])
+                let said_at = |message: &ThrowMessage| {
+                    message.sent.as_ref().map_or(self.opened_at, |sent| sent.at)
+                };
+                throw.messages.iter().map(said_at).chain([started_at])
             })
             .fold(last_try, i64::max);
         let ready_at = last.saturating_add(MIN_GAP_MS);
@@ -530,23 +562,23 @@ fn is_open(attempt: &Attempt) -> bool {
     attempt.throw.is_some() && !attempt.state.is_closed() && attempt.state != AttemptState::Passed
 }
 
-fn sent_messages(throw: &Throw) -> impl Iterator<Item = &SentMessage> {
-    throw
-        .messages
-        .iter()
-        .filter_map(|message| message.sent.as_ref())
+fn sent_messages(messages: &[ThrowMessage]) -> impl DoubleEndedIterator<Item = &SentMessage> {
+    messages.iter().filter_map(|message| message.sent.as_ref())
 }
 
-/// 이 방에서 `started_at` 이나 그 전에 보낸 마지막 메시지의 id 이다.
-fn sent_before<'a>(attempts: &'a [Attempt], room_id: &str, started_at: i64) -> Option<&'a str> {
+/// 이 방에서 `started_at` 이나 그 전에 보낸 마지막 메시지이다.
+fn sent_before<'a>(
+    attempts: &'a [Attempt],
+    room_id: &str,
+    started_at: i64,
+) -> Option<&'a SentMessage> {
     attempts
         .iter()
         .filter_map(|attempt| attempt.throw.as_ref())
         .filter(|throw| throw.room_id == room_id)
-        .flat_map(sent_messages)
+        .flat_map(|throw| sent_messages(&throw.messages))
         .filter(|sent| sent.at <= started_at)
         .max_by_key(|sent| sent.at)
-        .map(|sent| sent.message_id.as_str())
 }
 
 fn find_attempt<'a>(
@@ -560,7 +592,7 @@ fn find_attempt<'a>(
         .ok_or(DotThrowError::Missing("attempt"))
 }
 
-/// 지금 던져도 되는 조각이다.
+/// 다른 시도가 만들고 있지 않은 조각이다.
 fn free_chunk<'a>(
     chunks: &'a [Chunk],
     chunk_id: &str,
@@ -570,9 +602,6 @@ fn free_chunk<'a>(
         .iter()
         .find(|chunk| chunk.id == chunk_id)
         .ok_or(DotThrowError::Missing("chunk"))?;
-    if matches!(chunk.state, ChunkState::Merged | ChunkState::Dropped) {
-        return Err(DotThrowError::WorkEnded);
-    }
     let taken = attempts.iter().any(|attempt| {
         chunk.attempt_id.as_ref() == Some(&attempt.id) && !attempt.state.is_closed()
     });
@@ -589,11 +618,13 @@ fn chunk_mut<'a>(chunks: &'a mut [Chunk], chunk_id: &str) -> Result<&'a mut Chun
         .ok_or(DotThrowError::Missing("chunk"))
 }
 
-fn check_going(stage: WorkStage) -> Result<(), DotThrowError> {
-    match stage {
-        WorkStage::Done | WorkStage::Stopped => Err(DotThrowError::WorkEnded),
-        WorkStage::Deciding | WorkStage::Doing | WorkStage::Checking => Ok(()),
+fn check_going(stage: WorkStage, chunk: Option<ChunkState>) -> Result<(), DotThrowError> {
+    if matches!(stage, WorkStage::Done | WorkStage::Stopped)
+        || matches!(chunk, Some(ChunkState::Merged | ChunkState::Dropped))
+    {
+        return Err(DotThrowError::WorkEnded);
     }
+    Ok(())
 }
 
 /// 적을 때 하나를 쓴다. 보내지 못해도 돌려주지 않는다: 다시 켜져도 예산보다 많이 보내지 않는다.
