@@ -1,5 +1,5 @@
 use super::SpecialistInput;
-use super::answer::split::owed;
+use super::answer::{split::owed, told};
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
@@ -23,7 +23,7 @@ pub(super) fn prepare(
     models: &[ModelChoice],
 ) -> Result<Prompt> {
     use SpecialistInput::*;
-    if !matches!(input, ReviewPull { .. }) {
+    if !matches!(input, ReviewPull { .. } | DotAsks { .. }) {
         // 탐색은 장부의 기획을 바꾸지 않는다. 그 사이에 사람이 답해도 찾은 것을 버리지 않는다.
         ensure!(
             attempt.chunk_id.is_none()
@@ -100,6 +100,21 @@ pub(super) fn prepare(
             "dot의 답에서 출처가 있는 사실만 추린다. 같은 줄에서 원문 그대로 text와 출처 주소 또는 파일 위치 source를 인용한다. 출처 없는 말은 빼고 빈칸을 채우지 않는다.",
             json!({"dotText":dot_text}),
         ),
+        DotAsks { said } => {
+            let chunk = work
+                .chunks
+                .iter()
+                .find(|c| Some(&c.id) == attempt.chunk_id.as_ref())
+                .context("akra_chunk_missing")?;
+            ensure!(chunk.revision == attempt.revision, "akra_plan_changed");
+            let decided: Vec<_> = told(work)
+                .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer}))
+                .collect();
+            (
+                "said는 task를 맡은 다른 봇이 방에 한 말이다. 오래된 것부터이고 다른 일의 말도 섞인다. 이 task를 하려고 답을 기다리는 물음이 지금 있는지 본다. 진행 보고, 인사, 다른 일의 말, 스스로 정하고 이어서 하는 것은 물음이 아니다: done과 빈 decisions를 낸다. 물음의 답이 decided에 모두 있으면 ready와 그 id를 decisions에 적는다. 하나라도 없으면 asked와 빈 decisions를 내고 line에 물음을 한 문장으로 옮긴다. 답을 지어내지 않는다.",
+                json!({"goal":goal,"title":chunk.title,"task":chunk.task,"decided":decided,"said":said}),
+            )
+        }
     };
     let extra = if matches!(input, ReviewPull { .. }) {
         " PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."

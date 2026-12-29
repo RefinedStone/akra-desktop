@@ -17,10 +17,17 @@ pub(super) struct FakeReviewBot {
     calls: AtomicUsize,
     /// 다음 검토를 하는 사이에 일어나는 일이다.
     during: Mutex<Option<DuringReview>>,
+    /// dot 의 말을 다음에 읽은 결과이다. 없으면 물음이 없다.
+    pub(super) understood: Mutex<Option<Value>>,
 }
 
 impl AkraWorkBotPort for FakeReviewBot {
     fn read(&self, request: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
+        if request.data.contains("\"said\"") {
+            let done = || json!({"result": "done", "line": "없음", "artifact": {"decisions": []}});
+            let understood = self.understood.lock().unwrap().take();
+            return Ok(understood.unwrap_or_else(done).to_string());
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         assert!(request.data.contains("+new"));
         let during = self.during.lock().unwrap().take();

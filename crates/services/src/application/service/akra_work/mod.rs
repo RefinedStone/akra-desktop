@@ -51,6 +51,10 @@ pub enum SpecialistInput<'a> {
     Read {
         dot_text: &'a str,
     },
+    /// `said` 는 조각을 맡은 dot 이 방에 한 말이다. 답을 기다리는 물음이 있는지 읽는다.
+    DotAsks {
+        said: &'a [String],
+    },
 }
 
 impl SpecialistInput<'_> {
@@ -62,7 +66,7 @@ impl SpecialistInput<'_> {
             Self::ReviewPlan | Self::ReviewPull { .. } | Self::ReviewIntegrated { .. } => {
                 Role::Review
             }
-            Self::Read { .. } => Role::Read,
+            Self::Read { .. } | Self::DotAsks { .. } => Role::Read,
         }
     }
 }

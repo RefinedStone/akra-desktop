@@ -39,7 +39,7 @@ use crate::domain::github_review::GithubPullRequestTarget;
 const DEADLINES: [i64; 3] = [5 * 60_000, 15 * 60_000, 45 * 60_000];
 /// The host waits 1, 2 and 4 seconds between these looks (`LocalRetry`).
 const MAX_UNREAD_LOOKS: u8 = 3;
-const NUDGE_KEY: &str = "observe-evidence";
+pub(super) const NUDGE_KEY: &str = "observe-evidence";
 /// PRs read in detail in one look, and candidates kept in the ledger.
 const MAX_PULLS: usize = 100;
 

@@ -575,19 +575,36 @@ fn retire_chunks(
     ledger: &dyn AkraWorkStorePort,
 ) -> Result<Vec<Attempt>> {
     let keeps = |chunk: &Chunk| decision.is_none_or(|id| chunk.keeps.iter().any(|k| k == id));
+    if decision.is_some() {
+        for chunk in work.chunks.iter_mut().filter(|chunk| keeps(chunk)) {
+            if chunk.state == ChunkState::Dropped {
+                // 전에 뺀 조각도 지금의 답을 안다: 쪼개기가 만들 것이 없다고 할 수 있다.
+                chunk.revision = work.revision;
+            } else {
+                work.stage = WorkStage::Deciding;
+            }
+        }
+    }
+    retire(work, keeps, "결정이 바뀌어 뺐습니다.", ledger)
+}
+
+/// `first` 의 조각과 거기에 기댄 끝나지 않은 조각을 뺀다. 합친 것은 그대로 둔다. 닫을 시도를 준다.
+pub(super) fn retire(
+    work: &mut Work,
+    first: impl Fn(&Chunk) -> bool,
+    note: &str,
+    ledger: &dyn AkraWorkStorePort,
+) -> Result<Vec<Attempt>> {
     // 합친 것도 센다: 그것이 먼저 끝나야 하던 조각은 앞의 답 위에서 시작한다.
     let mut touched = HashSet::new();
     loop {
         let more = work.chunks.iter().find(|chunk| {
             chunk.state != ChunkState::Dropped
                 && !touched.contains(&chunk.id)
-                && (keeps(chunk) || chunk.needs.iter().any(|id| touched.contains(id)))
+                && (first(chunk) || chunk.needs.iter().any(|id| touched.contains(id)))
         });
         let Some(chunk) = more else { break };
         touched.insert(chunk.id.clone());
-    }
-    if decision.is_some() && !touched.is_empty() {
-        work.stage = WorkStage::Deciding;
     }
     for chunk in &work.chunks {
         if chunk.state == ChunkState::Merged {
@@ -596,16 +613,12 @@ fn retire_chunks(
     }
     let retired = touched;
     for chunk in &mut work.chunks {
-        // 전에 뺀 조각도 지금의 답을 안다: 쪼개기가 만들 것이 없다고 할 수 있다.
-        if decision.is_some() && chunk.state == ChunkState::Dropped && keeps(chunk) {
-            chunk.revision = work.revision;
-        }
         if retired.contains(&chunk.id) {
             chunk.state = ChunkState::Dropped;
             chunk.revision = work.revision;
             chunk.attempt_id = None;
             chunk.pull = None;
-            chunk.note = Some("결정이 바뀌어 뺐습니다.".into());
+            chunk.note = Some(note.into());
         }
     }
     let mut changes = vec![];

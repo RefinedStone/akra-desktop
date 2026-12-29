@@ -366,24 +366,10 @@ impl PlanService<'_> {
             .map(|it| closed(it, AttemptState::Failed))
             .into_iter()
             .collect();
-        attempts.push(Attempt {
-            id: format!("{}{}", own(&work.id), now.attempts.len()),
-            work_id: work.id.clone(),
-            chunk_id: None,
-            role,
-            engine: Engine::Codex,
-            model: matches!(role, Role::Plan | Role::Explore)
-                .then(|| self.settings.load().plan)
-                .flatten(),
-            revision: work.revision,
-            started_at: at,
-            state: AttemptState::Sending,
-            throw: None,
-            candidates: Vec::new(),
-            linked: None,
-            findings: Vec::new(),
-            observation: None,
-        });
+        let model = matches!(role, Role::Plan | Role::Explore)
+            .then(|| self.settings.load().plan)
+            .flatten();
+        attempts.push(reserved(&work, now, role, model, at));
         self.save(&mut work, &attempts)
     }
 
@@ -406,6 +392,32 @@ impl PlanService<'_> {
     }
 }
 
+/// 예산을 센 새 시도이다. 부르는 것은 `PlanService::step` 이다.
+pub(super) fn reserved(
+    work: &Work,
+    now: &Now,
+    role: Role,
+    model: Option<ModelChoice>,
+    at: i64,
+) -> Attempt {
+    Attempt {
+        id: format!("{}{}", own(&work.id), now.attempts.len()),
+        work_id: work.id.clone(),
+        chunk_id: None,
+        role,
+        engine: Engine::Codex,
+        model,
+        revision: work.revision,
+        started_at: at,
+        state: AttemptState::Sending,
+        throw: None,
+        candidates: Vec::new(),
+        linked: None,
+        findings: Vec::new(),
+        observation: None,
+    }
+}
+
 impl Now {
     /// 사람이 마지막으로 시킨 기획부터 답한 것이다. 새것이 먼저이다.
     fn round(&self, work_id: &str) -> Vec<(&Attempt, &Receipt)> {
@@ -421,8 +433,20 @@ impl Now {
         round
     }
 
+    /// 맡은 봇의 물음이다. 그 뒤에 기획이 한 번 답하면 없다: 물음은 새 결정이 되었다.
+    fn asked(&self) -> Option<&Receipt> {
+        let attempts = self.attempts.iter().rev();
+        let mut since = attempts
+            .take_while(|it| it.role != Role::Plan || it.state != AttemptState::Passed)
+            .filter_map(|it| self.receipt(&it.id));
+        since.find(|receipt| receipt.result == ReceiptResult::Asked)
+    }
+
     /// 마지막으로 나눈 것을 돌려보낸 까닭이다. 다시 나눈 뒤에는 없다.
     fn returned(&self, work_id: &str) -> Vec<String> {
+        if let Some(asked) = self.asked() {
+            return vec![format!("맡은 봇이 물었다: {}", asked.line)];
+        }
         for (attempt, receipt) in self.round(work_id) {
             match (attempt.role, receipt.result) {
                 (Role::Split, ReceiptResult::Gap) => return vec![receipt.line.clone()],

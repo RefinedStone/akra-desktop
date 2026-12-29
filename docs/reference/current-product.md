@@ -1258,6 +1258,11 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   and merge, and the account again before it reviews or merges the PR of a dot. When one of them changed, it stops and
   writes a question in the ledger. A step that fails is tried again after 1 minute three times and then after 5 minutes;
   after 13 failures it waits for the next event, and the third failure is told as a question
+  A dot that asks instead of working is answered: from the first deadline (5 minutes), a read-only Codex thread reads
+  what the dot said after the last message of this throw, once for each new last message and at most three times for
+  each throw. When the plan already has the answer, code sends those decisions to the room. When it does not, the chunk
+  is dropped and the question goes back to planning, which can ask the person; the third such question of a work goes
+  to the person at once. The words of the dot are not stored (`cycle/question.rs`, `dot_throw/words.rs`)
   (`crates/services/src/application/service/akra_work/host/cycle.rs`, `cycle.rs`).
 - Planning (plan 65 C6, #4451): a work that the listener starts from speech is planned by Codex. It only reads, so it
   runs when Codex is on in the engine settings and needs no `cycle-enabled` file. The plan writes the decisions, the

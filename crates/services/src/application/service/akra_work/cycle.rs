@@ -1,6 +1,7 @@
 //! Akra 의 순환이다 (plan 65 §4.2, D2 §6, C4, #4449): 장부를 읽고 다음 하나만 한다. 순서를 모델에게 묻지 않는다.
 //! `ReviewPolicy::enabled` 일 때만 돈다. 한 일은 장부의 시도와 영수증으로만 안다: 중간에 꺼져도 다음 호출이 그 자리에서
 //! 잇는다. 네트워크와 모델을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
+mod question;
 mod whole;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -296,7 +297,9 @@ impl CycleService<'_> {
                 ),
                 _,
             ) => {
-                if will_look(builder, progress.now) || will_ask(builder) {
+                if let Some(asked) = self.dot_asks(now, chunk, builder, cancel)? {
+                    Ok(asked)
+                } else if will_look(builder, progress.now) || will_ask(builder) {
                     Ok(Act::Wait)
                 } else {
                     self.hand_over(&now.work.id, &chunk.id)

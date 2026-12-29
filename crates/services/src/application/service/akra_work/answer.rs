@@ -4,12 +4,12 @@ pub(super) mod split;
 use super::SpecialistInput;
 use super::output_schema::output_schema;
 use crate::application::port::outbound::akra_work_code_port::MAX_CODE_FILES;
-use crate::domain::akra_work::Work;
 use crate::domain::akra_work::attempt::{
     Attempt, Finding, RECEIPT_LINE_MAX_CHARS, Receipt, ReceiptResult, ReceiptTarget,
 };
 use crate::domain::akra_work::engine::ModelChoice;
-use anyhow::{Result, ensure};
+use crate::domain::akra_work::{Decision, Work};
+use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,6 +43,13 @@ struct Picked {
     paths: Vec<String>,
 }
 
+/// dot 의 물음에 이미 답한 결정의 id 이다.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Decided {
+    decisions: Vec<String>,
+}
+
 fn contract<T: JsonSchema>(results: &[&str]) -> Value {
     let mut schema = output_schema::<Answer<T>>();
     schema["properties"]["result"]["enum"] = json!(results);
@@ -58,6 +65,7 @@ pub(super) fn schema(input: &SpecialistInput<'_>) -> Value {
         ReviewPull { .. } => contract::<Evidence>(&["pass", "fix", "resplit"]),
         ReviewPlan | ReviewIntegrated { .. } => contract::<Evidence>(&["pass", "fix"]),
         Read { .. } => contract::<Evidence>(&["done"]),
+        DotAsks { .. } => contract::<Decided>(&["done", "ready", "asked"]),
     }
 }
 
@@ -109,6 +117,11 @@ pub(super) fn record(
                 revision: work.revision,
             })
         }
+        DotAsks { .. } => {
+            let decided: Decided = serde_json::from_value(artifact)?;
+            attempt.findings = decided.checked(&attempt.id, work, result)?;
+            None
+        }
         ReviewPlan | ReviewPull { .. } | ReviewIntegrated { .. } | Read { .. } => {
             let evidence: Evidence = serde_json::from_value(artifact)?;
             attempt.findings = evidence.checked(&attempt.id, input, result)?;
@@ -157,6 +170,32 @@ impl Picked {
         });
         findings.collect()
     }
+}
+
+impl Decided {
+    /// 답한 결정만 가리킬 수 있다. 잠긴 답은 dot 에게 가지 않는다.
+    fn checked(self, id: &str, work: &Work, result: ReceiptResult) -> Result<Vec<Finding>> {
+        ensure!(
+            (result == ReceiptResult::Ready) != self.decisions.is_empty(),
+            "akra_invalid_reply"
+        );
+        let chosen: BTreeSet<_> = self.decisions.into_iter().collect();
+        let findings = chosen.into_iter().enumerate().map(|(i, source)| {
+            let decision = told(work).find(|it| it.id == source);
+            Ok(Finding {
+                id: format!("{id}/finding/{i}"),
+                text: decision.context("akra_unknown_decision")?.ask.clone(),
+                source,
+            })
+        });
+        findings.collect()
+    }
+}
+
+/// dot 에게 말해도 되는 정한 것이다.
+pub(super) fn told(work: &Work) -> impl Iterator<Item = &Decision> {
+    let decisions = work.decisions.iter();
+    decisions.filter(|it| !it.locked && it.answer.is_some())
 }
 
 impl Citation {

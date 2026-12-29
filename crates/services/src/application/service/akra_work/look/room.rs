@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
 use crate::application::port::outbound::dots_port::DotsPort;
+use crate::application::service::akra_work::dot_throw::words::is_bound;
 use crate::domain::akra_work::attempt::{MessageKind, Throw};
 use crate::domain::akra_work::observation::{Observation, PullReply};
 
 const MAX_PAGES: usize = 100;
 const MAX_REPLIES: usize = 300;
 
-/// A room membership list alone does not identify the configured dot. Check the dot-to-room binding,
-/// require a one-dot room, and then compare each sender to that room's one provider member.
+/// Check the dot-to-room binding, require a one-dot room, and then compare each sender to that room's one provider member.
 pub(super) fn read(
     dots: &dyn DotsPort,
     thrown: &Throw,
@@ -16,12 +16,7 @@ pub(super) fn read(
     repository: &str,
     state: &mut Observation,
 ) -> bool {
-    let Ok(bindings) = dots.list_dots() else {
-        return false;
-    };
-    if !bindings.iter().any(|dot| {
-        dot.id == thrown.dot_id && dot.messaging_room_id.as_deref() == Some(&thrown.room_id)
-    }) {
+    if !is_bound(dots, thrown) {
         return false;
     }
     let mut after = state.after_message.clone().unwrap_or_else(|| first.into());
