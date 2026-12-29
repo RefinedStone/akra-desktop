@@ -206,7 +206,7 @@ impl KernelJournal {
     pub(super) fn has_written(&self, sequence: i64, waker: &CoreInputWaker) -> bool {
         self.store
             .as_ref()
-            .is_none_or(|store| store.recorder.has_finished(sequence, Some(waker)))
+            .is_none_or(|store| store.recorder.has_finished(sequence, waker))
     }
 
     /// 저장했거나 기록기에 넘긴 기록을 조회와 클라이언트에 보이게 한다.
@@ -240,9 +240,7 @@ impl KernelJournal {
         // read does not mean the page includes it. A finished gap (e.g. a failed
         // append) cannot be filled by waiting for a later batch.
         let recent_after = self.recent.front().map_or(0, |record| record.sequence - 1);
-        let pending_prefix = (after < recent_after
-            && !store.recorder.has_finished(recent_after, None))
-        .then(|| store.recorder.health());
+        let pending_prefix = store.recorder.pending_through(recent_after);
         let stored_end = store.log.last_kernel_event_sequence(&store.workspace_dir)?;
         let mut page = store
             .log
@@ -263,9 +261,11 @@ impl KernelJournal {
             }
         }
         // An empty retry page must still explain the delay if the writer just drained.
-        page.recorder = pending_prefix
-            .filter(|_| page.next_after == after)
-            .or_else(|| Some(store.recorder.health()));
+        page.recorder = Some(
+            pending_prefix
+                .filter(|_| page.next_after == after)
+                .unwrap_or_else(|| store.recorder.health()),
+        );
         page.stream = Some(store.stream.clone());
         Ok(page)
     }
