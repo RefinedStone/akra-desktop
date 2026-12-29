@@ -62,6 +62,9 @@ pub struct SpecialistService<'a> {
 }
 
 impl SpecialistService<'_> {
+    /// Claim Sending -> Thrown before dispatch. If the turn or final save
+    /// fails, this attempt stays claimed across restarts. The host must use
+    /// a fresh budgeted attempt for any retry, never replay this id.
     pub fn run(
         &self,
         request: SpecialistRequest<'_>,
@@ -97,25 +100,30 @@ impl SpecialistService<'_> {
         );
         let prompt = prompt::prepare(&work, &attempt, &input, models)?;
         let schema = answer::schema(&input);
-        let model = attempt.model.as_ref().filter(|m| models.contains(m));
+        attempt.model = attempt.model.filter(|m| models.contains(m));
+        attempt.state = AttemptState::Thrown;
+        self.ledger.save(
+            &mut work,
+            WorkChange {
+                attempts: std::slice::from_ref(&attempt),
+                ..WorkChange::default()
+            },
+        )?;
         let output = self.bot.read(
             AkraWorkBotRequest {
                 instructions: &prompt.instructions,
                 data: &prompt.data,
                 output_schema: schema.clone(),
-                model,
+                model: attempt.model.as_ref(),
             },
             cancellation,
             timeout,
         )?;
-        if model.is_none() {
-            attempt.model = None;
-        }
         let receipt = answer::record(&mut work, &mut attempt, &input, models, &schema, &output)?;
         // The specialist returned a valid artifact. This is not the verdict
         // on the builder's attempt, which is owned by the host.
         attempt.state = AttemptState::Passed;
-        // Save against the version read before the turn. A concurrent edit
+        // Save against the version returned by the claim. A concurrent edit
         // rejects both the artifact and the receipt.
         self.ledger.save(
             &mut work,

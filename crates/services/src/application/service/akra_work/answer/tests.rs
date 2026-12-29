@@ -20,6 +20,25 @@ fn source_must_be_an_actual_location_quoted_with_its_claim() {
 }
 
 #[test]
+fn line_ranges_and_quoted_windows_paths_are_matched_in_full() {
+    let raw = r"사실 `C:\Program Files\Akra\src\main.rs:42`
+사실 src/review.rs:12-20
+사실 src/review.rs:20-12";
+    for (source, expected) in [
+        (r"C:\Program Files\Akra\src\main.rs:42", true),
+        ("src/review.rs:12-20", true),
+        ("src/review.rs:12", false),
+        ("src/review.rs:20-12", false),
+    ] {
+        let citation = Citation {
+            text: "사실".into(),
+            source: source.into(),
+        };
+        assert_eq!(citation.quoted_in(raw), expected);
+    }
+}
+
+#[test]
 fn review_result_and_evidence_cannot_disagree() {
     let input = SpecialistInput::ReviewPlan;
     let evidence = || Evidence {
