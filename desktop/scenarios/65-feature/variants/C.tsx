@@ -5,7 +5,7 @@ import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge
 import { remoteHostStore } from "../../../src/renderer/session/desktopStore";
 import { openSettings, showDot, useUiStore } from "../../../src/renderer/session/uiStore";
 import { keepRoom, ROOM, type RoomLine } from "../core";
-import { useEngines } from "../engines";
+import { canDo, useEngines } from "../engines";
 import { EXAMPLES, pass, pick, stateAt, tell, view, type Block, type State, type View } from "../sheet";
 import "../../65-context/context.css";
 import "../feature.css";
@@ -26,9 +26,9 @@ function Pour({ shown, live, go }: ReturnType<typeof useJob>) {
   const [typed, setTyped] = useState<string | null>(null);
   const value = (typed ?? shown.next ?? "").trim();
   const started = shown.said.length > 0;
-  const nowhere = useEngines((state) => state.on.length === 0);
+  const nowhere = useEngines((state) => canDo("plan", state.on).length === 0);
   const submit = (event: FormEvent) => { event.preventDefault(); if (value && !nowhere) { go((before) => tell(before, value)); setTyped(null); } };
-  const hint = nowhere ? "일을 맡길 곳이 모두 꺼져 있습니다." : !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
+  const hint = nowhere ? "기획할 곳이 꺼져 있습니다. Codex 를 켜 주세요." : !started ? "엔터를 누르거나, 위에서 다른 말을 고르세요." : shown.ask ? "위에서 하나를 고르세요." : shown.over ? "끝났습니다. 새로 고치면 다른 일을 볼 수 있습니다." : "하는 중에도 말할 수 있습니다.";
   return (
     <form className="cx-pour" onSubmit={submit}>
       <div className="cx-line">
@@ -107,7 +107,7 @@ export function LiveSheet({ stage }: Pick<VariantProps, "stage">) {
   const { shown, go } = job;
   useRoom(shown.room);
   const dotOn = useEngines((state) => state.on.includes("dot"));
-  const nowhere = useEngines((state) => state.on.length === 0);
+  const nowhere = useEngines((state) => canDo("plan", state.on).length === 0);
   const talk = useRef<HTMLDivElement>(null);
   const lines = shown.said.length + (shown.ask ? 1 : 0);
   useEffect(() => { talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [lines]);

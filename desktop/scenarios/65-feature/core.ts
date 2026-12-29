@@ -132,9 +132,7 @@ export function nextLine(world: World): string | null {
 
 export function say(world: World, text: string): World {
   const heard: World = { ...world, said: [...world.said, { who: "me", text }] };
-  if (!world.goal) return speak(inRoom({ ...heard, goal: "체험한 사람이 후기를 남길 수 있다", desk: { bot: "기획 봇", doing: "지난 결정을 보며 정할 것을 정리하고 있습니다", left: 3 } },
-    "akra", "말랭이 체험에 후기 기능을 넣으려고 합니다. 만들기 전에 정할 것을 모두 뽑아 주세요. 키캡 후기와 러닝 모임에서 정한 것을 붙입니다."),
-    "기획부터 하겠습니다. 꼭 정하실 것만 여쭙겠습니다.");
+  if (!world.goal) return speak({ ...heard, goal: "체험한 사람이 후기를 남길 수 있다", desk: { bot: "기획 봇", doing: "지난 결정을 보며 정할 것을 정리하고 있습니다", left: 3 } }, "기획부터 하겠습니다. 꼭 정하실 것만 여쭙겠습니다.");
   if (/사진/.test(text) && /빼|없/.test(text)) return dropPhoto(heard);
   const working = world.chunks.filter(busy).map((each) => `"${each.title}"`).join(", ");
   if (!world.chunks.length) return speak(heard, world.desk ? "아직 만들지 않습니다. 기획하고 있습니다." : `아직 만들지 않습니다. 정할 것이 ${open(world).length}개 남았습니다.`);
@@ -163,7 +161,7 @@ export function tick(world: World): World {
   let next: World = { ...world, clock: world.goal ? world.clock + 1 : world.clock };
   if (next.desk) return next.desk.left > 1 ? { ...next, desk: { ...next.desk, left: next.desk.left - 1 } } : leave(next, next.desk.bot);
   next = { ...next, decisions: next.decisions.map((each) => (each.due && !each.answer && next.clock >= each.due[0] ? { ...each, answer: each.due[1] } : each)) };
-  if (next.decisions.length && !open(next).length && !next.chunks.length) return { ...next, desk: { bot: "쪼개기 봇", doing: "만들 순서를 정하고 있습니다", left: 3 }, room: [...next.room, akra("다 정했습니다. 이 기획을 PR 하나 크기로 나누고 순서를 정해 주세요.")] };
+  if (next.decisions.length && !open(next).length && !next.chunks.length) return { ...next, desk: { bot: "쪼개기 봇", doing: "만들 순서를 정하고 있습니다", left: 3 } };
   for (const { id } of next.chunks) next = step(next, id);
   next = start(next);
   if (next.chunks.length && next.final === null && alive(next).every((each) => each.state === "done")) return { ...next, final: 3 };
@@ -172,11 +170,10 @@ export function tick(world: World): World {
   return next;
 }
 
-/** dot 의 글을 읽어 기획이나 조각의 모양으로 옮긴다. dot 에게 모양을 요구하지 않는다. */
+/** 기획과 쪼개기는 결과가 꼭 돌아와야 하므로 dot 에게 던지지 않는다. */
 function leave(world: World, bot: Desk["bot"]): World {
-  if (bot === "기획 봇") return speak(inRoom({ ...world, desk: null, decisions: DECISIONS }, "dot", "정리했어요. 정할 게 8개쯤 돼요. 대부분은 키캡 때랑 같으면 될 것 같고, 저장하는 곳이랑 나쁜 글은 더 봐야 해요. 어디에 보일지는 직접 고르셔야 해요."),
-    "정할 것 8개 가운데 하나만 정해 주세요. 나머지는 지난 결정과 조사로 채웁니다.");
-  return start(inRoom({ ...world, desk: null, chunks: CHUNKS }, "dot", "5개면 될 것 같아요. 저장 먼저, 그다음 쓰기랑 보여 주기, 사진이랑 신고는 뒤에요."));
+  if (bot === "기획 봇") return speak({ ...world, desk: null, decisions: DECISIONS }, "정할 것 8개 가운데 하나만 정해 주세요. 나머지는 지난 결정과 조사로 채웁니다.");
+  return start({ ...world, desk: null, chunks: CHUNKS });
 }
 
 const patch = (world: World, id: string, change: Partial<Chunk>): World => ({ ...world, chunks: world.chunks.map((each) => (each.id === id ? { ...each, ...change } : each)) });
