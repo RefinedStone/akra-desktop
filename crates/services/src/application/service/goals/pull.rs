@@ -6,12 +6,11 @@ use crate::application::port::outbound::goal_port::VerifyGoalAttempt;
 pub(super) fn link(
     executor: &dyn GoalExecutorPort,
     g: &mut Goal,
-    params: &Value,
+    link: &PullLink,
     now: i64,
 ) -> Result<()> {
     ensure!(
-        params["confirmed"] == true
-            && g.approved
+        g.approved
             && !g.stop_requested
             && !g.handoff_pending()
             && !g.opening_room
@@ -22,7 +21,6 @@ pub(super) fn link(
             ),
         "PR 검증 대상 단계를 확인하세요"
     );
-    let link: PullLink = serde_json::from_value(params["link"].clone())?;
     let task = g
         .tasks
         .get(g.index)
@@ -77,14 +75,14 @@ pub(super) fn link(
         }
     }
     if let Some(old) = g.pull.take() {
-        if old.link == link {
+        if &old.link == link {
             g.pull = Some(old);
             return Ok(());
         }
         g.push_pull_history(old);
     }
     g.pull = Some(GoalPull {
-        link,
+        link: link.clone(),
         task_id,
         plan_version: g.plan_version,
         attempt: g.sequence,

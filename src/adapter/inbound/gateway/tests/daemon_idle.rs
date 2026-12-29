@@ -5,7 +5,9 @@ use super::super::{
 };
 use super::*;
 use crate::adapter::outbound::app_server::thread_transcript::confirmed_idle;
-use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::inbound::goal_host_port::{
+    GoalHostPort, GoalRequest, GoalRequestError,
+};
 use crate::composition::production::acquire_repository_kernel_lock;
 use crate::composition::repository_kernel::{KERNEL_IDLE_UNLOAD_AFTER, RepositoryKernelRegistry};
 use crate::gateway_endpoint::{STOP_PATH, STOP_REQUEST};
@@ -185,8 +187,7 @@ struct GoalsBetweenTurns(AtomicBool);
 impl GoalHostPort for GoalsBetweenTurns {
     fn request(
         self: Arc<Self>,
-        _: String,
-        _: Value,
+        _: GoalRequest,
     ) -> futures_util::future::BoxFuture<'static, Result<Value, GoalRequestError>> {
         panic!("the idle check only reads")
     }

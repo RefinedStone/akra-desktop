@@ -26,3 +26,18 @@ impl Request {
         }
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CapacityChange {
+    pub token: String,
+    pub host_revision: u64,
+    pub operation: CapacityOperation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapacityOperation {
+    Stop,
+    Resume,
+    Reset,
+    Limits { room: u64, managed: u64, total: u64 },
+}

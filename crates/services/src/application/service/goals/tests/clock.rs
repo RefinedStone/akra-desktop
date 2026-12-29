@@ -1,6 +1,6 @@
 //! The goal host on a paused clock (#3928). Time moves only when every task waits.
 use super::*;
-use crate::application::port::inbound::goal_host_port::GoalHostPort;
+use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequest};
 use crate::application::port::outbound::goal_port::{
     GoalAdmission, GoalBackend, GoalBackendPort, GoalExecutionPort, GoalOwner,
 };
@@ -131,7 +131,10 @@ async fn a_lost_end_of_turn_is_found_by_the_observation_period() {
 async fn a_goal_that_waits_for_a_person_is_not_polled_but_a_request_wakes_the_host() {
     let (journal, page, host) = approved();
     let paused = json!({"action":"pause","id":"one","revision":item(&journal).revision});
-    let control = |params| host.clone().request("goal/control".into(), params);
+    let control = |params| {
+        host.clone()
+            .request(GoalRequest::parse("goal/control", params).unwrap())
+    };
     control(paused).await.unwrap();
     host.start();
     page.looks.store(0, Ordering::SeqCst);

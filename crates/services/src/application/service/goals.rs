@@ -7,6 +7,9 @@ mod pull;
 mod wire;
 use crate::application::port::outbound::goal_port::GoalPullReaderPort;
 mod reconciliation;
+use crate::application::port::inbound::goal_host_port::{
+    GoalChange, GoalCommand, GoalOperation, GoalPlan, GoalPublication,
+};
 use crate::application::port::outbound::goal_port::PublishGoalPort;
 use std::sync::Mutex;
 mod commands;
@@ -74,7 +77,7 @@ impl GoalService {
     fn register_plan(
         &self,
         executor: &mut dyn GoalExecutorPort,
-        p: &Value,
+        p: &GoalPlan,
         now: i64,
     ) -> Result<Value> {
         let mut retries = 2;
@@ -150,77 +153,48 @@ fn rechecks_processes(g: &Goal) -> bool {
         && !g.handoff_pending()
 }
 
-/// The receipt of a keyed change (#3737). `list` reads and `plan` uses its own `requestId`.
-fn control_receipt(p: &Value) -> Result<Option<ControlReceipt>> {
-    use sha2::{Digest, Sha256};
-    let Some(key) = p.get("requestKey") else {
-        return Ok(None);
-    };
-    // The same key rule as the web host's `requestKey`.
-    let key = key.as_str().filter(|key| {
-        (16..=128).contains(&key.len())
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte))
-    });
-    let key = key.ok_or_else(|| anyhow!("요청 키 형식을 확인하세요."))?;
-    if p["action"] == "list" {
-        return Ok(None);
-    }
-    // Capacity changes the host store, not the journal. Its own `hostRevision` check guards a resend.
-    ensure!(
-        p["action"] != "capacity",
-        "capacity 변경은 requestKey 대신 hostRevision으로 재전송을 검사합니다."
-    );
-    let mut input = p.clone();
-    if let Some(fields) = input.as_object_mut() {
-        fields.remove("requestKey");
-    }
-    let digest = Sha256::digest(input.to_string().as_bytes());
-    Ok(Some(ControlReceipt {
-        key: key.to_owned(),
-        fingerprint: format!("{digest:x}"),
-    }))
-}
-
 impl GoalService {
-    pub fn control(
+    pub fn execute(
         &self,
         executor: &mut dyn GoalExecutorPort,
-        p: &Value,
+        command: GoalCommand,
         now: i64,
     ) -> Result<Value> {
         let sending = self
             .publishing
             .lock()
             .map_err(|_| anyhow!("게시 상태 확인 실패"))?;
-        // A stop, pause or cancel blocks new work at once (#3742). The publish in flight ends on its own.
-        let urgent = matches!(
-            p["action"].as_str(),
-            Some("list" | "pause" | "stop" | "cancel")
-        );
-        if !urgent && sending.as_ref().is_some_and(|s| p["id"] == *s) {
-            anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
-        }
-        if p["action"] == "plan" {
-            return self.register_plan(executor, p, now);
-        }
-        let receipt = control_receipt(p)?;
+        let change = match command {
+            GoalCommand::Plan(plan) => return self.register_plan(executor, &plan, now),
+            GoalCommand::List => None,
+            GoalCommand::Change(change) => {
+                // A stop, pause or cancel blocks new work at once (#3742).
+                if sending.as_ref() == Some(&change.id)
+                    && !matches!(
+                        change.operation,
+                        GoalOperation::Stop | GoalOperation::Pause | GoalOperation::Cancel { .. }
+                    )
+                {
+                    anyhow::bail!("GitHub 게시를 마친 뒤 다시 시도하세요.");
+                }
+                Some(change)
+            }
+        };
+        let receipt = change.as_ref().and_then(|c| c.receipt.as_ref());
         let mut book = self.load()?;
-        let replayed = receipt
-            .as_ref()
-            .is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
-        if let Some(receipt) = receipt.as_ref().filter(|_| replayed) {
+        let replayed =
+            receipt.is_some_and(|receipt| book.controls.iter().any(|old| old.key == receipt.key));
+        if let Some(receipt) = receipt.filter(|_| replayed) {
             ensure!(
                 book.controls.contains(receipt),
                 "다른 목표 명령이 이 요청 키를 이미 사용했습니다."
             );
         }
-        if p["action"] != "list" && !replayed {
+        if let Some(change) = change.as_ref().filter(|_| !replayed) {
             let before = book.clone();
-            commands::apply(self, &mut book, executor, p, now)?;
-            if p["action"] == "check"
-                && let Some(index) = book.goals.iter().position(|g| p["id"] == g.id)
+            commands::apply(self, &mut book, executor, change, now)?;
+            if matches!(change.operation, GoalOperation::Check)
+                && let Some(index) = book.goals.iter().position(|g| change.id == g.id)
             {
                 let gate = project_gate(&book.goals, &book.goals[index]);
                 let g = &mut book.goals[index];
@@ -244,9 +218,8 @@ impl GoalService {
             }
             // A step that waits only for user-review criteria passes them now. The tick never
             // rechecks a finished verification without pending evidence.
-            if p["action"] == "auto"
-                && p["enabled"] == true
-                && let Some(g) = eligible_goal(&mut book, |g| p["id"] == g.id)
+            if matches!(change.operation, GoalOperation::Auto(true))
+                && let Some(g) = eligible_goal(&mut book, |g| change.id == g.id)
                 && g.phase == Phase::Verify
                 && g.active.is_none()
                 && g.verification.is_some()
@@ -255,7 +228,7 @@ impl GoalService {
                 let _ = self.recheck_pending_evidence(executor, g, now);
             }
             // A keyed control is remembered even when it changed nothing, so a resend replays it.
-            if let Some(receipt) = receipt.clone() {
+            if let Some(receipt) = receipt.cloned() {
                 book.remember_control(receipt);
             }
             if book != before {
@@ -287,31 +260,11 @@ impl GoalService {
         }
         Ok(view)
     }
-    /// A coordinator AI answer (#3743). Not a user instruction or approval. Gateway clients cannot call it.
-    /// The coordinator wake applies answers inside the tick, so only tests call it.
-    #[cfg(test)]
-    fn advise(&self, executor: &mut dyn GoalExecutorPort, p: &Value, now: i64) -> Result<Value> {
-        let mut book = self.load()?;
-        commands::advise(&mut book, executor, p, now)?;
-        self.save(&mut book)?;
-        Ok(Self::snapshot(&book))
-    }
-    pub fn publish(&self, p: &Value) -> Result<Value> {
+    pub(super) fn publish(&self, publication: GoalPublication) -> Result<Value> {
         let publisher = self
             .publisher
             .as_ref()
             .ok_or_else(|| anyhow!("게시 기능을 사용할 수 없습니다."))?;
-        let repo = p["repository"]
-            .as_str()
-            .ok_or_else(|| anyhow!("대상 저장소를 확인하세요."))?;
-        let confirmed = p["confirmed"]
-            .as_bool()
-            .ok_or_else(|| anyhow!("명시적 확인이 필요합니다."))?;
-        let selection = p
-            .get("selection")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()?;
         let goal = {
             let mut guard = self
                 .publishing
@@ -323,7 +276,7 @@ impl GoalService {
                 .load()?
                 .goals
                 .into_iter()
-                .find(|g| p["id"] == g.id && p["revision"] == g.revision)
+                .find(|g| publication.id == g.id && publication.revision == g.revision)
                 .ok_or_else(|| anyhow!("목표 또는 버전이 변경됐습니다."))?;
             ensure!(
                 g.approved
@@ -337,7 +290,12 @@ impl GoalService {
             *guard = Some(g.id.clone());
             g
         };
-        let result = publisher.publish(&goal, repo, confirmed, selection.as_ref());
+        let result = publisher.publish(
+            &goal,
+            &publication.repository,
+            publication.confirmed,
+            publication.selection.as_ref(),
+        );
         *self
             .publishing
             .lock()

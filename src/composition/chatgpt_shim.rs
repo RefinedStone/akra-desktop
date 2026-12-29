@@ -20,7 +20,9 @@ use crate::adapter::outbound::app_server::cloud_chats::CloudChatsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_connectors::CloudConnectorsRestAdapter;
 use crate::adapter::outbound::app_server::cloud_upstream::chats_auth_path;
 use crate::adapter::outbound::chatgpt_shim::{ChatgptShimGatewayUpstream, ChatgptToolSource};
-use crate::application::port::inbound::goal_host_port::{GoalHostPort, GoalRequestError};
+use crate::application::port::inbound::goal_host_port::{
+    GoalHostPort, GoalRequest, GoalRequestError,
+};
 use crate::application::port::inbound::web_conversation_port::{
     WebConversationApprovalRequest, WebConversationPort, WebConversationTarget,
     WebConversationThread, WebConversationTurnReceipt, WebConversationTurnRequest,
@@ -101,8 +103,7 @@ struct MissingGoalJournal;
 impl GoalHostPort for MissingGoalJournal {
     fn request(
         self: Arc<Self>,
-        _: String,
-        _: serde_json::Value,
+        _: GoalRequest,
     ) -> BoxFuture<'static, Result<serde_json::Value, GoalRequestError>> {
         Box::pin(async {
             Err(GoalRequestError::Refused(
@@ -334,9 +335,11 @@ mod tests {
     fn a_persisted_dom_goal_result_can_park_without_becoming_an_original() {
         use crate::adapter::outbound::db::goal_store::SqliteGoals;
         use crate::adapter::outbound::filesystem::goal_verify::WorkspaceVerifier;
+        use crate::application::port::inbound::goal_host_port::{
+            GoalChange, GoalCommand, GoalOperation,
+        };
         use crate::application::port::outbound::goal_port::GoalStorePort;
         use crate::domain::goal::{Book, Goal, Outcome, Phase, Task};
-        use serde_json::json;
 
         ChatgptShimGatewayUpstream::with_persisted_dom_goal(|host, path, id, key, now| {
             let mut goal = Goal::create(
@@ -377,8 +380,13 @@ mod tests {
                 goal.checkpoint_field("question").as_deref(),
                 Some("Expand scope?")
             );
-            let check = json!({"action":"check","id":goal.id,"revision":goal.revision});
-            service.control(host, &check, now + 1).unwrap();
+            let check = GoalCommand::Change(GoalChange {
+                id: goal.id,
+                revision: goal.revision,
+                operation: GoalOperation::Check,
+                receipt: None,
+            });
+            service.execute(host, check, now + 1).unwrap();
             assert!(matches!(
                 host.sample(id, key, now + 1).state,
                 Outcome::Complete { exact: false, .. }
@@ -427,7 +435,7 @@ mod tests {
         let refused = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
-            .block_on(goals.request("goal/control".into(), serde_json::json!({"action": "list"})));
+            .block_on(goals.request(GoalRequest::Capabilities));
         assert!(matches!(refused, Err(GoalRequestError::Refused(_))));
         drop(unobserved.host);
         let _ = std::fs::remove_dir_all(home);
