@@ -1,0 +1,43 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../session/uiStore", () => ({ MOD_KEY: "Ctrl+" }));
+import { urlsAt } from "./terminalLinks";
+
+/** 줄마다 글이다. `>` 로 시작하면 앞줄에서 넘친 줄이다. 한글은 두 칸이다. */
+const screen = (...rows: string[]) => ({
+  getLine(at: number) {
+    if (rows[at] === undefined) return undefined;
+    const cells = [...rows[at]!.replace(/^>/, "")].flatMap((char): [string, number][] => /[가-힣]/.test(char) ? [[char, 2], ["", 0]] : [[char, 1]]);
+    return {
+      isWrapped: rows[at]!.startsWith(">"), length: cells.length, translateToString: () => "",
+      getCell: (x: number) => cells[x] && { getChars: () => cells[x]![0], getWidth: () => cells[x]![1] },
+    } as never;
+  },
+});
+const texts = (row: number, ...rows: string[]) => urlsAt(screen(...rows), row).map(({ text }) => text);
+
+describe("a web address in the terminal", () => {
+  it("ends before the punctuation, the brackets and the Korean text behind it", () => {
+    expect(texts(1, "  Local: http://localhost:5173/")).toEqual(["http://localhost:5173/"]);
+    expect(texts(1, "(see https://a.dev/x?y=1&z=%20#top).")).toEqual(["https://a.dev/x?y=1&z=%20#top"]);
+    expect(texts(1, "http://localhost:3000에서 엽니다, https://b.dev/c!")).toEqual(["http://localhost:3000", "https://b.dev/c"]);
+    expect(texts(1, "file:///etc/passwd javascript:alert(1) https://")).toEqual([]);
+  });
+
+  it("goes on over the edge of the screen, and is found from each of its rows", () => {
+    const rows = ["https://a.dev/", ">long/", ">path next", "https://other.dev"];
+    for (const row of [1, 2, 3]) expect(urlsAt(screen(...rows), row)).toEqual([{ text: "https://a.dev/long/path", range: { start: { x: 1, y: 1 }, end: { x: 4, y: 3 } } }]);
+    expect(texts(4, ...rows)).toEqual(["https://other.dev"]);
+  });
+
+  it("counts a wide letter as two cells", () => {
+    expect(urlsAt(screen("주소 https://a.dev"), 1)[0]!.range).toEqual({ start: { x: 6, y: 1 }, end: { x: 18, y: 1 } });
+  });
+
+  it("does not read a huge output without line ends", () => {
+    let read = 0;
+    const huge = { getLine: (at: number) => { read += 1; return screen(...Array.from({ length: 3 }, () => ">aaaa")).getLine(at % 3); } };
+    expect(urlsAt(huge, 5_000)).toEqual([]);
+    expect(read).toBeLessThan(100);
+  });
+});
