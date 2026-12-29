@@ -18,6 +18,7 @@ use std::time::Duration;
 struct Bot {
     inputs: Mutex<Vec<Value>>,
     outputs: Mutex<Vec<Value>>,
+    revise: Mutex<Option<Arc<SqliteAkraWorkStore>>>,
     append: Mutex<Option<Arc<SqliteAkraWorkStore>>>,
     settings: Mutex<EngineSettings>,
 }
@@ -45,6 +46,11 @@ impl AkraWorkBotPort for Bot {
         let cards = data["cards"].as_array().unwrap();
         assert!(cards.len() <= 10 && cards.iter().all(|c| c.to_string().chars().count() <= 300));
         self.inputs.lock().unwrap().push(data);
+        if let Some(ledger) = self.revise.lock().unwrap().take() {
+            let mut w = ledger.work("w-1")?.unwrap();
+            w.revision += 1;
+            ledger.save(&mut w, WorkChange::default())?;
+        }
         if let Some(ledger) = self.append.lock().unwrap().take() {
             say(&ledger, "둘");
             say(&ledger, "셋");
@@ -302,5 +308,78 @@ fn named_work_outranks_insertion_order_and_overflow_waits_for_the_next_batch() {
         let replies = db.said(11).unwrap();
         assert_eq!(replies.len(), 11);
         assert!(replies.iter().all(|s| s.work_id.is_some()));
+    });
+}
+
+#[test]
+fn simultaneous_revision_refreshes_a_named_late_decision_without_consuming_speech() {
+    setup(|db, bot| {
+        let mut w = work();
+        for i in 0..30 {
+            let mut d = w.decisions[0].clone();
+            d.id = format!("extra-{i}");
+            d.ask = format!("후순위 확인 {i}");
+            w.decisions.push(d);
+        }
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "extra-29만 변경");
+        *bot.revise.lock().unwrap() = Some(db.clone());
+        let mut t = turn(&[1], "decide");
+        t["workId"] = json!("w-1");
+        t["decisionId"] = json!("extra-29");
+        t["answer"] = json!("수정");
+        *bot.outputs.lock().unwrap() = vec![json!([t]), json!([t])];
+        run(&db, &bot).unwrap();
+        run(&db, &bot).unwrap();
+        let updated = db.work("w-1").unwrap().unwrap();
+        assert_eq!(updated.revision, w.revision + 2);
+        assert_eq!(
+            updated.decisions.last().unwrap().answer.as_deref(),
+            Some("수정")
+        );
+        assert_eq!(db.said(1).unwrap().len(), 1);
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert!(inputs[0]["cards"][0]["omitted"].as_u64().unwrap() > 0);
+    });
+}
+
+#[test]
+fn full_replan_retires_old_unmerged_targets_only() {
+    setup(|db, bot| {
+        let mut w = work();
+        let mut a: Attempt =
+            serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
+        a.id = "a-2".into();
+        a.role = Role::Build;
+        a.state = AttemptState::Thrown;
+        db.save(
+            &mut w,
+            WorkChange {
+                attempts: &[a],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        say(&db, "질문 게시판으로 변경");
+        let mut t = turn(&[1], "plan");
+        t["workId"] = json!("w-1");
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        let updated = db.work("w-1").unwrap().unwrap();
+        assert_eq!(updated.chunks[0], w.chunks[0]);
+        assert!(
+            updated.chunks[1..]
+                .iter()
+                .all(|c| c.state == ChunkState::Dropped
+                    && c.pull.is_none()
+                    && c.attempt_id.is_none())
+        );
+        assert!(
+            db.attempts(None)
+                .unwrap()
+                .iter()
+                .any(|a| a.id == "a-2" && a.state == AttemptState::Dropped)
+        );
     });
 }
