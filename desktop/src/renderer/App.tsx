@@ -759,9 +759,12 @@ export function App() {
     created.start();
     session.current = created;
     const unqueue = created.nextTurnQueue.subscribe(reportReservations), uncount = useRunningCommands.subscribe(reportReservations);
+    // 턴이 끝나면 그 턴의 명령도 센다. 목록을 다시 읽지 못해도 센다.
+    const unturn = useDesktopStore.subscribe((now, before) => { if (now.transcript?.turns.at(-1)?.status !== before.transcript?.turns.at(-1)?.status) reportReservations(); });
     return () => {
       unqueue();
       uncount();
+      unturn();
       window.akra.settings.reportReservations(0, 0);
       unsubscribe();
       created.stop();

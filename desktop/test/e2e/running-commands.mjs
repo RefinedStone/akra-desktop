@@ -82,9 +82,14 @@ try {
   assert.equal(await line.count(), 0, "a running turn shows its command itself");
   for (let tries = 0; tries < 200 && await app.evaluate(() => globalThis.counted.length) === 0; tries += 1) await page.waitForTimeout(50);
   assert.deepEqual(await app.evaluate(() => [...new Set(globalThis.counted)]), [0], "closing the window during a turn asks nothing new");
+  broken = true;
   gateway.sendAppServerNotification("item/completed", { threadId: "live", turnId: "live", completedAtMs: 1, item: answer });
   gateway.sendAppServerNotification("turn/completed", { threadId: "live", turn: { ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
   await line.waitFor();
+  const warns = /에이전트가 켜 둔 명령 1개 \(창을 닫고 1분 뒤에 종료될 수 있음\)/;
+  await page.waitForTimeout(300);
+  assert.match(await exitQuestion(), warns, "the end of the turn counts its command, also when the list cannot be read again");
+  broken = false;
   assert.match(await button.innerText(), /실행 중인 명령 1개\s*npm run dev/);
   const step = page.getByTestId("item-command");
   if (await step.count() === 0) await page.locator(".activity-summary").first().click();
@@ -94,7 +99,6 @@ try {
 
   // 다른 대화를 보고 와도 서버는 돈다. 떠난 대화의 구독을 끝내지 않는다.
   threads.live = [{ ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [...live.items, answer] }];
-  const warns = /에이전트가 켜 둔 명령 1개 \(창을 닫고 1분 뒤에 종료될 수 있음\)/;
   await page.getByTestId("fleet-open").click();
   await line.waitFor({ state: "detached" });
   assert.match(await exitQuestion(), warns, "the board hides the line, not the command");
