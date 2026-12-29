@@ -495,6 +495,7 @@ impl ListenService {
                 throw: None,
                 candidates: vec![],
                 linked: None,
+                observation: None,
                 findings: vec![],
             });
         }

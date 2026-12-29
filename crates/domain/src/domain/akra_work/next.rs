@@ -217,6 +217,7 @@ pub fn next(
         return retry(attempt.role, progress);
     }
     match (attempt.role, receipt.result) {
+        (_, Pending | Uncertain) => Next::Wait,
         (Role::Build | Role::Research, Failed) if attempt.engine == Engine::Dot => {
             match progress.dot_delivery {
                 Some(Delivery::NotSent) => Next::HandoffToCodex(attempt.role),

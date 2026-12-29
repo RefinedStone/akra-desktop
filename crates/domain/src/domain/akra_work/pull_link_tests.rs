@@ -449,3 +449,41 @@ fn replies_to_sent_nudge_and_fix_link_after_the_confirmed_first_send() {
         );
     }
 }
+
+#[test]
+fn pc_clock_two_minutes_ahead_does_not_reject_service_timestamps() {
+    let mut f = Fixture::new();
+    f.attempt.started_at += 120_000;
+    for proof in [f.reply(), f.person()] {
+        assert!(matches!(
+            decide(&f, Some(&proof)),
+            PullLinkDecision::Linked(_)
+        ));
+    }
+    let mut proof = f.reply();
+    if let PullProvenance::Reply { replied_at, .. } = &mut proof {
+        *replied_at = 1_000;
+    }
+    assert_eq!(
+        decide(&f, Some(&proof)),
+        PullLinkDecision::Rejected(PullLinkRejection::ReplyPredatesMessage)
+    );
+}
+
+#[test]
+fn legacy_local_send_timestamp_is_not_a_provider_opening_bound() {
+    let mut f = Fixture::new();
+    f.attempt.throw.as_mut().unwrap().messages[0]
+        .sent
+        .as_mut()
+        .unwrap()
+        .service_time = false;
+    for proof in [f.reply(), f.person()] {
+        assert_eq!(
+            decide(&f, Some(&proof)),
+            PullLinkDecision::Rejected(PullLinkRejection::Context(
+                PullContextRejection::ThrowTimeUnknown
+            ))
+        );
+    }
+}

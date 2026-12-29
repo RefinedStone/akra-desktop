@@ -8,6 +8,7 @@ export const AKRA_WORK_METHODS = {
   read: "akra/work/read",
   throw: "akra/dots/throw",
   throws: "akra/dots/throws",
+  look: "akra/dots/look",
   readEngines: "akra/engines/read",
   updateEngines: "akra/engines/update",
 } as const;

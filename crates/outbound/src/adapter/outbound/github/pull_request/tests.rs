@@ -960,3 +960,59 @@ fn complete_patches_include_every_hunk_and_unchanged_context_line() {
         assert!(row.complete_patch().is_none(), "{status}: {patch}");
     }
 }
+
+#[test]
+fn same_test_merge_sha_with_new_results_invalidates_head_checks() {
+    let fake = readable(
+        vec![run("Gate", 7, "completed", json!("success"))],
+        json!([]),
+    )
+    .on(
+        TEST_MERGE_RUNS,
+        [json!({"total_count": 0}), json!({"total_count": 1})],
+    );
+    assert!(
+        fake.port()
+            .0
+            .read(&target())
+            .unwrap()
+            .required_checks
+            .is_err()
+    );
+}
+
+#[test]
+fn actual_base_tip_must_bracket_files_and_required_checks() {
+    let mut pr = open();
+    pr["base"]["sha"] = json!(MERGE);
+    let tip = |sha| {
+        let mut row = protection(json!([]));
+        row["name"] = json!("release/1");
+        row["commit"] = json!({"sha":sha});
+        row
+    };
+    for moved in [false, true] {
+        let (port, fake) = readable(vec![], json!([]))
+            .on(PULL, [pr.clone()])
+            .on(
+                BRANCH,
+                [
+                    tip(MERGE),
+                    tip(MERGE),
+                    tip(if moved { HEAD } else { MERGE }),
+                ],
+            )
+            .port();
+        let read = port.read(&target()).unwrap();
+        assert_eq!(read.base_sha, (!moved).then(|| sha(MERGE)));
+        let gets = fake.gets.lock().unwrap();
+        let first = gets.iter().position(|path| path == BRANCH).unwrap();
+        let files = gets
+            .iter()
+            .position(|path| path == &format!("{FILES}1"))
+            .unwrap();
+        let last = gets.iter().rposition(|path| path == BRANCH).unwrap();
+        assert!(first < files && files < last);
+        assert_eq!(fake.sent(), 0);
+    }
+}

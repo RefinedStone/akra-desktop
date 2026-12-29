@@ -109,9 +109,9 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
 
     fn read(&self, target: &GithubPullRequestTarget) -> Reading<GithubPullRequestObservation> {
         let before = self.pull(target)?;
+        let base_before = self.base_tip(target, &before);
         let changed_files = self.changed_files(target, before.changed_files);
         let mut required_checks = self.required_checks(target, &before);
-        let base_sha = self.base_tip(target, &before);
         let can_push = self.can_push(target, &before);
         let test_merge = self.test_merge(target, &before);
         // 읽는 사이에 PR 이 바뀌었으면 파일과 검사가 서로 다른 head 의 것일 수 있다.
@@ -120,6 +120,7 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
             != (&before.pull_request, &before.state, &before.merge_sha)
             || after.changed_files != before.changed_files
             || after.body != before.body
+            || after.draft != before.draft
         {
             return Err(GithubPrValidationError::identity_failed(
                 "the GitHub pull request changed while it was read",
@@ -127,13 +128,14 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         }
         if let Ok(required) = &required_checks
             && !required.checks.is_empty()
-            && after.test_merge_sha != before.test_merge_sha
             && self.evidence_sha(&target.repository, &after).as_ref() != Ok(&required.sha)
         {
             required_checks = Err(GithubPrValidationError::retryable(
                 "the GitHub test merge commit changed while it was read",
             ));
         }
+        let base_sha =
+            base_before.filter(|base| self.base_tip(target, &after).as_ref() == Some(base));
         Ok(GithubPullRequestObservation {
             pull_request: before.pull_request,
             state: before.state,
@@ -318,6 +320,7 @@ impl GithubPullRequestAdapter {
         // GitHub 은 파일을 3000개까지만 준다. 모자란 목록을 전부로 보이지 않는다.
         if files.len() != expected
             || files.iter().map(|f| &f.path).collect::<BTreeSet<_>>().len() != expected
+            || files.iter().any(|f| f.path.trim().is_empty())
         {
             return Err(GithubPrValidationError::integrity_failed(
                 "GitHub did not return every changed file",

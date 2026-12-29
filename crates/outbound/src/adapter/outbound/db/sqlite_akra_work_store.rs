@@ -270,6 +270,24 @@ fn write_attempt(tx: &Transaction<'_>, work_id: &str, attempt: &Attempt) -> Resu
             AkraWorkStoreError::Stale
         );
     }
+    // A complete read can become stale while GitHub is queried. Enforce PR ownership inside
+    // the write transaction across all works, including closed attempts and earlier head SHAs.
+    if let Some(linked) = &attempt.linked {
+        let others: Vec<Attempt> = rows(
+            tx,
+            "SELECT payload FROM attempt WHERE id<>?1",
+            [&attempt.id],
+        )?;
+        ensure!(
+            !others
+                .iter()
+                .any(|other| other.linked.as_ref().is_some_and(|known| {
+                    known.pull.repository_id == linked.pull.repository_id
+                        && known.pull.number == linked.pull.number
+                })),
+            AkraWorkStoreError::Stale
+        );
+    }
     let mut row = attempt.clone();
     if let Some(throw) = &mut row.throw {
         throw.messages.clear();
@@ -316,9 +334,22 @@ fn write_message(tx: &Transaction<'_>, attempt_id: &str, message: &ThrowMessage)
             owner == attempt_id && stored.kind == message.kind && stored.text == message.text,
             "the request id belongs to another message"
         );
+        ensure!(
+            !(stored.not_sent && (!message.not_sent || message.sent.is_some()))
+                && !(message.not_sent && (stored.sent.is_some() || message.sent.is_some())),
+            AkraWorkStoreError::Stale
+        );
         // 보낸 표시가 없는 사본은 보내기 전에 읽은 것이다.
         ensure!(
-            stored.sent.is_none() || stored.sent == message.sent,
+            stored.sent.is_none()
+                || stored.sent == message.sent
+                || stored
+                    .sent
+                    .as_ref()
+                    .zip(message.sent.as_ref())
+                    .is_some_and(|(old, new)| {
+                        !old.service_time && new.service_time && old.message_id == new.message_id
+                    }),
             AkraWorkStoreError::Stale
         );
     }

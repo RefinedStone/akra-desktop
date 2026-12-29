@@ -475,6 +475,7 @@ impl Current {
             throw: None,
             candidates: Vec::new(),
             linked: None,
+            observation: None,
             findings: Vec::new(),
         };
         changed.push(attempt.clone());

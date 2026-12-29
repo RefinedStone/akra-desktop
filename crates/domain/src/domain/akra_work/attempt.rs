@@ -43,6 +43,9 @@ pub struct Attempt {
     pub linked: Option<LinkedPull>,
     /// 검토의 지적이나, 탐색과 리서치가 찾은 것이다.
     pub findings: Vec<Finding>,
+    /// Durable observation cursor and consumed deadlines. Older ledgers have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation: Option<super::observation::Observation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +98,9 @@ pub struct ThrowMessage {
     pub text: String,
     /// 없으면 보냈는지 모른다. 다시 보내지 않고 방에서 `request_id` 를 찾는다.
     pub sent: Option<SentMessage>,
+    /// The provider or local consent check definitely refused this dispatch. Never resend the request.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub not_sent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +117,13 @@ pub enum MessageKind {
 pub struct SentMessage {
     pub message_id: String,
     pub at: i64,
+    /// True only for a parsed provider timestamp. Legacy PC fallbacks must be recovered from the room.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub service_time: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// PR 하나의 한 시점이다. 커밋이 늘면 다른 값이다.
@@ -209,6 +222,10 @@ pub enum ReceiptResult {
     Asked,
     /// 던지기: 답도 흔적도 없다.
     Quiet,
+    /// 이은 PR 의 검사가 아직 끝나지 않았다. 새 봇을 부르지 않는다.
+    Pending,
+    /// 읽지 못했거나 근거가 모자라 결과를 모른다. 없음이나 실패로 해석하지 않는다.
+    Uncertain,
     /// 부르거나 보내지 못했거나, 결과의 모양이 틀렸다.
     Failed,
 }

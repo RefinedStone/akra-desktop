@@ -621,8 +621,10 @@ pub(crate) fn dots_cli_request(
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value> {
-    use crate::application::port::inbound::akra_work_host_port::DOTS_THROW_METHOD;
-    prepare_cli_gateway(method == DOTS_THROW_METHOD)?;
+    use crate::application::port::inbound::akra_work_host_port::{
+        DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
+    };
+    prepare_cli_gateway(matches!(method, DOTS_THROW_METHOD | DOTS_LOOK_METHOD))?;
     crate::adapter::outbound::gateway_kernel_client::request_dots(method, params)
 }
 

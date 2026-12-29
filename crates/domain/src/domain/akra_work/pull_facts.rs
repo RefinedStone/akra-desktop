@@ -214,10 +214,8 @@ fn opening_bound(attempt: &Attempt) -> Result<i64, PullContextRejection> {
     let sent = first
         .sent
         .as_ref()
-        .filter(|sent| has_text(&sent.message_id))
+        .filter(|sent| sent.service_time && has_text(&sent.message_id))
         .ok_or(Reject::ThrowTimeUnknown)?;
-    if sent.at < attempt.started_at {
-        return Err(Reject::ThrowTimeUnknown);
-    }
+    // sent.at is a service timestamp; started_at belongs to this PC.
     Ok(sent.at)
 }

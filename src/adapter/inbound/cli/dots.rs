@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use crate::application::port::inbound::akra_work_host_port::{
-    DOTS_THROW_METHOD, DOTS_THROWS_METHOD, ThrowRecord, ThrowRequest, ThrowsResponse,
+    DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, LookRequest, ThrowRecord,
+    ThrowRequest, ThrowsResponse,
 };
 use crate::composition::production::GatewayStartupFailure;
 use crate::domain::akra_work::attempt::AttemptState;
@@ -15,7 +16,8 @@ use crate::domain::kernel_spec::KernelCallError;
 
 pub(super) const USAGE: &str = "\
 Usage: akra dots throw <task|-> [--workspace <path>] [--id <id>]\n\
-       akra dots throws";
+       akra dots throws\n\
+       akra dots look <id>";
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const MAX_TASK_BYTES: u64 = 64 << 10;
@@ -56,6 +58,14 @@ fn run_with(
                 serde_json::from_value(answer).context("invalid Gateway reply")?;
             let throws: Vec<Value> = answer.throws.iter().map(report).collect();
             (0, json!({"throws": throws}))
+        }
+        [command, id] if command == "look" => {
+            let id = id.to_str().context("the id is not UTF-8")?.to_owned();
+            let answer = request(DOTS_LOOK_METHOD, serde_json::to_value(LookRequest { id })?)
+                .map_err(readable)?;
+            let record: ThrowRecord =
+                serde_json::from_value(answer).context("invalid Gateway reply")?;
+            (0, report(&record))
         }
         [command, rest @ ..] if command == "throw" => {
             let params = parse_throw(rest, input)?;
@@ -271,6 +281,23 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(value["throws"][0]["delivery"], "unknown");
         assert_eq!(value["throws"][0]["id"], "w-4");
+    }
+
+    #[test]
+    fn look_reports_the_actual_receipt_and_preserves_delivery() {
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let mut answer = fixture["methods"]["look"]["result"].clone();
+        for state in ["passed", "failed"] {
+            answer["attempt"]["state"] = json!(state);
+            let (code, value) = run_dots(&["look", "w-4"], |method, params| {
+                assert_eq!(method, DOTS_LOOK_METHOD);
+                assert_eq!(params, json!({"id":"w-4"}));
+                Ok(answer.clone())
+            });
+            assert_eq!(code, 0);
+            assert_eq!(value["delivery"], "sent");
+            assert_eq!(value["receipts"][0]["line"], "PR #42, CI 통과");
+        }
     }
 
     #[test]

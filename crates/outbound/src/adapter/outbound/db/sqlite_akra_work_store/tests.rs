@@ -93,11 +93,13 @@ fn message(request_id: &str, kind: MessageKind) -> ThrowMessage {
         kind,
         text: format!("{request_id} 의 글"),
         sent: None,
+        not_sent: false,
     }
 }
 
 fn sent() -> Option<SentMessage> {
     Some(SentMessage {
+        service_time: true,
         message_id: "msg-1".into(),
         at: 5,
     })
@@ -713,4 +715,110 @@ fn a_first_open_that_stopped_before_the_tables_starts_again() {
     std::fs::write(home.file(), []).unwrap();
     let store = home.open();
     assert_eq!(store.say(&said("하나")).unwrap(), 1);
+}
+
+#[test]
+fn another_work_cannot_claim_the_same_pr_after_reading_old_assignments() {
+    let home = Home::new();
+    let store = home.open();
+    let mut first_work = new_work("feature");
+    let mut second_work = first_work.clone();
+    second_work.id = "second-work".into();
+    let mut first = new_throw();
+    first.linked = Some(LinkedPull {
+        pull: candidate(42).pull,
+        linked_by: LinkedBy::Reply,
+    });
+    first.state = AttemptState::Moved;
+    store
+        .save(&mut first_work, attempts(&[first.clone()]))
+        .unwrap();
+    let mut second = new_throw();
+    second.id = "second-attempt".into();
+    second.work_id = second_work.id.clone();
+    second.throw = None;
+    second.linked = first.linked.clone();
+    second.linked.as_mut().unwrap().pull.head_sha = "new-head".into();
+    let before = everything(&store);
+    assert!(matches!(
+        store.save(&mut second_work, attempts(&[second])),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    assert_eq!(everything(&store), before);
+}
+
+#[test]
+fn observation_cursor_and_consumed_deadlines_survive_restart() {
+    use crate::domain::akra_work::observation::{Observation, PullReply};
+    let home = Home::new();
+    let mut work = new_work("feature");
+    let mut attempt = new_throw();
+    attempt.observation = Some(Observation {
+        after_message: Some("last-message".into()),
+        saw_dot_message: true,
+        deadlines_seen: 3,
+        completed_turn: Some(42),
+        pending_nudge: Some(crate::domain::akra_work::observation::PendingNudge {
+            ask: "PR?".into(),
+            ready_at: 77,
+            storage_retries: 0,
+        }),
+        replies: vec![PullReply {
+            message_id: "reply".into(),
+            reply_to: "sent".into(),
+            replied_at: 42,
+            number: 42,
+        }],
+    });
+    home.open()
+        .save(&mut work, attempts(&[attempt.clone()]))
+        .unwrap();
+    assert_eq!(home.open().attempts(Some(&work.id)).unwrap(), [attempt]);
+}
+
+#[test]
+fn legacy_timestamp_is_upgraded_only_for_the_same_confirmed_message() {
+    let home = Home::new();
+    let mut work = new_work("feature");
+    let mut attempt = new_throw();
+    attempt.throw.as_mut().unwrap().messages[0].sent = Some(SentMessage {
+        message_id: "legacy-message".into(),
+        at: 1000,
+        service_time: false,
+    });
+    home.open()
+        .save(&mut work, attempts(&[attempt.clone()]))
+        .unwrap();
+    let mut recovered = attempt.clone();
+    recovered.throw.as_mut().unwrap().messages[0].sent = Some(SentMessage {
+        message_id: "different-message".into(),
+        at: 800,
+        service_time: true,
+    });
+    assert!(matches!(
+        home.open().save(&mut work, attempts(&[recovered.clone()])),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    recovered.throw.as_mut().unwrap().messages[0]
+        .sent
+        .as_mut()
+        .unwrap()
+        .message_id = "legacy-message".into();
+    home.open()
+        .save(&mut work, attempts(&[recovered.clone()]))
+        .unwrap();
+    assert_eq!(home.open().attempts(None).unwrap(), [recovered.clone()]);
+    assert!(matches!(
+        home.open().save(&mut work, attempts(&[attempt])),
+        Err(AkraWorkStoreError::Stale)
+    ));
+    recovered.throw.as_mut().unwrap().messages[0]
+        .sent
+        .as_mut()
+        .unwrap()
+        .at = 900;
+    assert!(matches!(
+        home.open().save(&mut work, attempts(&[recovered])),
+        Err(AkraWorkStoreError::Stale)
+    ));
 }
