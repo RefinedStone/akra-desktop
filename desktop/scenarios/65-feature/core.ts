@@ -39,6 +39,8 @@ export interface World {
   readonly said: readonly Said[];
   readonly goal: string | null;
   readonly decisions: readonly Decision[];
+  /** 사람이 사진에 대해 한 말이다. 기획보다 먼저 말해도 잃지 않는다. */
+  readonly photo: "받지 않음" | "3장까지" | null;
   readonly chunks: readonly Chunk[];
   readonly desk: Desk | null;
   readonly room: readonly RoomLine[];
@@ -47,7 +49,7 @@ export interface World {
 }
 export type Place = "below" | "page";
 
-export const EMPTY: World = { clock: 0, said: [], goal: null, decisions: [], chunks: [], desk: null, room: [], final: null };
+export const EMPTY: World = { clock: 0, said: [], goal: null, decisions: [], photo: null, chunks: [], desk: null, room: [], final: null };
 const speak = (world: World, text: string, tag?: string): World => ({ ...world, said: [...world.said, { who: "akra", text, ...(tag ? { tag } : {}) }] });
 const inRoom = (world: World, who: RoomLine["who"], text: string): World => ({ ...world, room: [...world.room, { who, text }] });
 
@@ -69,12 +71,14 @@ const CHUNKS: readonly Chunk[] = [
   chunk("photo", "사진을 올린다", ["write"], ["photo"]),
   chunk("abuse", "신고하고 가린다", ["show"], ["abuse", "erase"]),
 ];
-/** Akra 가 dot 방에 던지는 말이다. 사람이 쓰는 말과 같고, 결과의 모양을 요구하지 않는다. */
-const ASK: Readonly<Record<string, string>> = {
+export const answerTo = (world: World, id: string) => world.decisions.find((each) => each.id === id)?.answer ?? "";
+/** Akra 가 dot 방에 던지는 말이다. 결정에서 온 값은 던질 때의 결정에서 읽는다. 사람이 쓰는 말과 같고, 결과의 모양을 요구하지 않는다. */
+const ASK: Readonly<Record<string, string | ((world: World) => string)>> = {
   store: "말랭이 체험에 후기를 저장하는 부분만 만들어 PR 로 올려 주세요. 예약 기록에 이어 붙이고, 체험을 마친 사람만 씁니다.",
   write: "#41 합쳤습니다. 다음은 후기를 쓰는 화면과, 다음 날 한 번 보내는 알림입니다. 별점은 넣지 않습니다.",
-  show: "후기를 체험 소개 바로 아래에 보여 주는 부분도 부탁합니다. 앞의 것과 따로 PR 하나로 해 주세요.",
-  photo: "이제 후기에 사진을 3장까지 올리게 해 주세요.",
+  show: (world) => `후기를 ${answerTo(world, "place")}에 보여 주는 부분도 부탁합니다. 앞의 것과 따로 PR 하나로 해 주세요.`,
+  photo: (world) => `이제 후기에 사진을 ${answerTo(world, "photo")} 올리게 해 주세요.`,
+  unphoto: "후기에 올리는 사진은 빼기로 했습니다. #44 를 되돌리는 PR 을 올려 주세요.",
   abuse: "마지막으로, 신고가 오면 후기를 가리고 운영자가 보게 해 주세요.",
 };
 interface Beat {
@@ -108,6 +112,10 @@ const SCRIPT: Readonly<Record<string, readonly Beat[]>> = {
     { after: 4, state: "looking", room: [dot("사진도 됩니다. #44")] },
     { after: 2, state: "done", note: "PR #44" },
   ],
+  unphoto: [
+    { after: 3, state: "looking", room: [dot("되돌렸어요. #46")] },
+    { after: 2, state: "done", note: "PR #46" },
+  ],
   abuse: [
     { after: 3, state: "looking", room: [dot("신고 기능 끝냈습니다!")] },
     { after: 2, state: "building", room: [akra("저장소에 PR 이 보이지 않습니다. PR 로 올려 주세요.")] },
@@ -133,20 +141,30 @@ export function nextLine(world: World): string | null {
 export function say(world: World, text: string): World {
   const heard: World = { ...world, said: [...world.said, { who: "me", text }] };
   if (!world.goal) return speak({ ...heard, goal: "체험한 사람이 후기를 남길 수 있다", desk: { bot: "기획 봇", doing: "지난 결정을 보며 정할 것을 정리하고 있습니다", left: 3 } }, "기획부터 하겠습니다. 꼭 정하실 것만 여쭙겠습니다.");
-  if (/사진/.test(text) && /빼|없/.test(text)) return dropPhoto(heard);
+  if (/사진/.test(text) && /빼|없|넣지/.test(text)) return setPhoto(heard, "받지 않음");
+  if (/사진/.test(text) && /넣|다시/.test(text)) return setPhoto(heard, "3장까지");
   const working = world.chunks.filter(busy).map((each) => `"${each.title}"`).join(", ");
   if (!world.chunks.length) return speak(heard, world.desk ? "아직 만들지 않습니다. 기획하고 있습니다." : `아직 만들지 않습니다. 정할 것이 ${open(world).length}개 남았습니다.`);
   return speak(heard, world.final === 0 ? "모두 끝났습니다." : `조각 ${alive(world).length}개 가운데 ${finished(world)}개가 끝났습니다. 지금은 ${working || "다음 조각"} 차례입니다.`);
 }
 
-/** 결정 하나가 바뀐다. 그 결정에 기댄 조각만 고친다. */
-function dropPhoto(world: World): World {
-  const decisions = world.decisions.map((each) => (each.id === "photo" ? { ...each, answer: "받지 않음", by: "나" as const, from: "방금 하신 말", changed: true } : each));
-  const photo = world.chunks.find((each) => each.id === "photo");
-  if (!photo || photo.state === "dropped") return speak({ ...world, decisions }, "사진을 받지 않는 것으로 적었습니다.");
-  const chunks = world.chunks.map((each) => (each.id === "photo" ? { ...each, state: "dropped" as const, note: "결정이 바뀌어 뺌" } : each));
-  return speak({ ...world, decisions, chunks },
-    "사진을 뺐습니다. 여기에 기댄 조각은 하나뿐이라 그것만 멈췄습니다. 나머지는 그대로 만듭니다.");
+const withPhoto = (decisions: readonly Decision[], answer: World["photo"]) => (answer ? decisions.map((each) => (each.id === "photo" ? { ...each, answer, by: "나" as const, from: "방금 하신 말", changed: true } : each)) : decisions);
+
+/** 결정 하나가 바뀐다. 그 결정에 기댄 조각만 고친다. 이미 합친 것은 지우지 않고 되돌리는 조각을 더한다. */
+function setPhoto(world: World, photo: NonNullable<World["photo"]>): World {
+  const [on, off] = ["photo", "unphoto"].map((id) => world.chunks.find((each) => each.id === id));
+  if (off?.state === "done" && photo === "3장까지") return speak(world, "되돌린 사진을 다시 넣는 일은 이 시안에 없습니다.");
+  const next: World = { ...world, photo, decisions: withPhoto(world.decisions, photo) };
+  if (!world.chunks.length) return speak(next, photo === "3장까지" ? "사진을 3장까지 받는 것으로 적었습니다." : "사진을 받지 않는 것으로 적었습니다. 만들 때 그대로 지킵니다.");
+  const merged = on?.state === "done";
+  // 원하는 것이 이미 합친 것과 다를 때만 새로 시킨다. 하던 것은 멈춘다.
+  const [add, stop] = photo === "3장까지" ? [merged ? null : chunk("photo", "사진을 올린다", ["write"], ["photo"]), "unphoto"] : [merged ? chunk("unphoto", "사진 올리기를 되돌린다", [], ["photo"]) : null, "photo"];
+  const stopped = next.chunks.map((each) => (each.id === stop && each.state !== "done" ? { ...each, state: "dropped" as const, note: "결정이 바뀌어 뺌" } : each));
+  const going = add && stopped.some((each) => each.id === add.id && each.state !== "dropped");
+  const chunks = add && !going ? [...stopped.filter((each) => each.id !== add.id), add] : stopped;
+  const told = world.chunks.some((each) => each.id === stop && busy(each)) ? inRoom(next, "akra", "방금 부탁한 사진 일은 하지 않으셔도 됩니다.") : next;
+  return speak({ ...told, chunks, final: add && !going ? null : world.final },
+    photo === "3장까지" ? "사진을 다시 넣었습니다. 나머지는 그대로 만듭니다." : merged ? "사진은 이미 합쳤습니다. 되돌리는 조각을 더했습니다. 끝나면 처음부터 다시 확인합니다." : "사진을 뺐습니다. 여기에 기댄 조각은 하나뿐이라 그것만 멈췄습니다. 나머지는 그대로 만듭니다.");
 }
 
 export function choose(world: World, place: Place): World {
@@ -166,14 +184,14 @@ export function tick(world: World): World {
   next = start(next);
   if (next.chunks.length && next.final === null && alive(next).every((each) => each.state === "done")) return { ...next, final: 3 };
   if (next.final) next = { ...next, final: next.final - 1 };
-  if (next.final === 0 && world.final === 1) next = speak(next, `말랭이 체험에 후기 기능이 생겼습니다. PR ${finished(next)}개를 합쳤고, 정한 것 8개를 모두 지킵니다.`, "먼저 알림");
+  if (next.final === 0 && world.final === 1) next = speak(next, `말랭이 체험에 후기 기능이 생겼습니다. PR ${finished(next)}개를 합쳤고, 정한 것 ${next.decisions.length}개를 모두 지킵니다.`, "먼저 알림");
   return next;
 }
 
 /** 기획과 쪼개기는 결과가 꼭 돌아와야 하므로 dot 에게 던지지 않는다. */
 function leave(world: World, bot: Desk["bot"]): World {
-  if (bot === "기획 봇") return speak({ ...world, desk: null, decisions: DECISIONS }, "정할 것 8개 가운데 하나만 정해 주세요. 나머지는 지난 결정과 조사로 채웁니다.");
-  return start({ ...world, desk: null, chunks: CHUNKS });
+  if (bot === "기획 봇") return speak({ ...world, desk: null, decisions: withPhoto(DECISIONS, world.photo) }, "정할 것 8개 가운데 하나만 정해 주세요. 나머지는 지난 결정과 조사로 채웁니다.");
+  return start({ ...world, desk: null, chunks: CHUNKS.filter((each) => each.id !== "photo" || answerTo(world, "photo") !== "받지 않음") });
 }
 
 const patch = (world: World, id: string, change: Partial<Chunk>): World => ({ ...world, chunks: world.chunks.map((each) => (each.id === id ? { ...each, ...change } : each)) });
@@ -193,7 +211,10 @@ function start(world: World): World {
   const done = new Set(world.chunks.filter((each) => each.state === "done").map((each) => each.id));
   const room = 2 - world.chunks.filter(busy).length;
   const ready = world.chunks.filter((each) => each.state === "wait" && each.needs.every((id) => done.has(id))).slice(0, Math.max(0, room));
-  return ready.reduce((now, each) => inRoom(patch(now, each.id, { state: "building", left: SCRIPT[each.id]![0]!.after }), "akra", ASK[each.id]!), world);
+  return ready.reduce((now, each) => {
+    const ask = ASK[each.id]!;
+    return inRoom(patch(now, each.id, { state: "building", left: SCRIPT[each.id]![0]!.after }), "akra", typeof ask === "string" ? ask : ask(now));
+  }, world);
 }
 
 /** 기존 dot 방을 열면 보이는 말이다. Akra 의 말은 사용자의 이름으로 간다. */

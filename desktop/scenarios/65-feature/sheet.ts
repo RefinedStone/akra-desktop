@@ -1,6 +1,6 @@
 // 오른쪽 한 장에 정해진 칸은 없다. 한 장은 부품의 목록이고, 부품의 이름과 구성은 일마다 다르다 (제품에서는 기획 봇이 정한다).
 // 코드가 아는 것은 부품 네 가지를 그리는 법뿐이다. "합침" 같은 상태는 코드가 확인한 사실로 채운다.
-import { choose, EMPTY, finished, needsMe, nextLine, open, say, STAGES as FEATURE_STAGES, tick, worldAt, type ChunkState, type RoomLine, type Said, type World } from "./core";
+import { answerTo, choose, EMPTY, finished, needsMe, nextLine, open, say, STAGES as FEATURE_STAGES, tick, worldAt, type ChunkState, type RoomLine, type Said, type World } from "./core";
 
 export type Tone = "run" | "warn" | "ok" | "off" | "plain";
 interface Named { readonly id: string; readonly title?: string; /** 지금 중요하지 않아 접어 둔다. */ readonly folded?: boolean }
@@ -39,7 +39,7 @@ function featureBlocks(world: World): readonly Block[] {
   };
   return [
     ...(world.desk ? [{ kind: "text", id: "now", text: world.desk.doing } as const] : []),
-    ...(over ? [{ kind: "text", id: "result", title: "이제 되는 것", text: "체험을 마친 사람이 후기를 씁니다. 후기는 체험 소개 바로 아래에 보입니다. 다음 날 한 번 알리고, 신고가 오면 가립니다." } as const] : []),
+    ...(over ? [{ kind: "text", id: "result", title: "이제 되는 것", text: `체험을 마친 사람이 후기를 씁니다. 후기는 ${answerTo(world, "place")}에 보입니다. ${world.chunks.some((each) => each.id === "photo" && each.state === "done") && answerTo(world, "photo") !== "받지 않음" ? `사진은 ${answerTo(world, "photo")} 올립니다. ` : ""}다음 날 한 번 알리고, 신고가 오면 가립니다.` } as const] : []),
     ...(world.final ? [{ kind: "text", id: "final", text: "합친 것을 정한 것과 처음부터 다시 확인하고 있습니다" } as const] : []),
     ...(total ? [chunks] : []),
     ...(world.decisions.length ? [facts] : []),

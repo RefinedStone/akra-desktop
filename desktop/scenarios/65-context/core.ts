@@ -194,11 +194,11 @@ export function nextLine(world: World): string | null {
   return open ? open[1].text : null;
 }
 
-/** 두 글자씩 겹치는 수로 조각을 찾는다. 모델을 부르지 않는 검색의 본보기이다. */
-export function find({ pieces }: World, text: string): readonly Piece[] {
+/** 두 글자씩 겹치는 수로 조각을 찾는다. 모델을 부르지 않는 검색의 본보기이다. 잠긴 프로젝트는 찾기 전에 뺀다 (D1 §7). */
+export function find({ pieces, focus }: World, text: string): readonly Piece[] {
   const pairs = (value: string) => { const letters = value.replace(/[\s.,?!]/g, ""); return new Set(Array.from({ length: Math.max(letters.length - 1, 0) }, (_, at) => letters.slice(at, at + 2))); };
   const wanted = pairs(text);
-  return pieces.map((piece) => ({ piece, score: [...pairs(`${nameOf(piece.project)} ${piece.text}`)].filter((pair) => wanted.has(pair)).length }))
+  return pieces.filter(({ project }) => !PROJECTS[project].locked || project === focus).map((piece) => ({ piece, score: [...pairs(`${nameOf(piece.project)} ${piece.text}`)].filter((pair) => wanted.has(pair)).length }))
     .filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).slice(0, 2).map(({ piece }) => piece);
 }
 
@@ -208,7 +208,7 @@ export function say(world: World, text: string): World {
   const line = Object.entries(LINES).find(([id, each]) => each.text === text && !world.done.includes(id) && (each.when?.(world) ?? true));
   if (line) return line[1].apply({ ...(line[1].project ? focusOn(heard, line[1].project) : heard), done: [...world.done, line[0]] });
   const found = find(world, text);
-  if (!found.length) return speak(heard, "맥락에 없습니다. 실제로는 여기서 탐색 봇을 부릅니다. 시안은 준비된 말만 끝까지 따라갑니다.");
+  if (!found.length) return speak(heard, "맥락에 없습니다. 잠긴 프로젝트는 보지 않았습니다. 실제로는 여기서 탐색 봇을 부릅니다. 시안은 준비된 말만 끝까지 따라갑니다.");
   return speak(focusOn(heard, found[0]!.project), found.map((each) => each.text).join(". ") + ".", { used: found.map((each) => each.id), tag: "맥락에서 찾은 조각" });
 }
 

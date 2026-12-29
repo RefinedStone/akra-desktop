@@ -68,3 +68,13 @@ it("멈추지 않고 기다려도 모든 봇이 돌아온다", () => {
   expect(world.bots).toEqual([]);
   expect(world.pieces.some((each) => each.text.includes("제주"))).toBe(true);
 });
+
+it("허락하지 않은 잠긴 프로젝트는 찾기에도 답의 인용에도 나오지 않는다", () => {
+  const rest = worldAt("rest");
+  for (const text of ["하루 전 저녁 7시", ...rest.pieces.map((each) => each.text)]) {
+    expect(find(rest, text).some((each) => each.project === "lunch")).toBe(false);
+    const after = say(rest, text);
+    expect(after.focus).not.toBe("lunch");
+    expect((after.said.at(-1)?.used ?? []).some((each) => each.project === "lunch")).toBe(false);
+  }
+});
