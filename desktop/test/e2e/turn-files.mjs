@@ -78,6 +78,11 @@ try {
   await fold.filter({ hasText: "접기" }).click();
   assert.equal((await rows("안")).length, 5);
   const first = card("안").getByTestId("diff-file").first();
+  // 바뀐 파일을 오른쪽 클릭하면 그 경로를 복사한다. 사용자의 클립보드를 바꾸지 않는다.
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }; });
+  await first.locator("summary").first().click({ button: "right" });
+  await page.getByTestId("conversation-menu-copy-file").click();
+  assert.equal(await page.evaluate(() => globalThis.copied), await first.locator("summary").first().getAttribute("title"));
   await first.locator("summary").first().click();
   await first.getByText("3번째 변경").waitFor();
   for (const index of [1, 2, 3]) await first.getByText(`edit-${index}`).first().waitFor();

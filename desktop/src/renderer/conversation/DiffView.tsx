@@ -130,7 +130,7 @@ function DiffFileView({ file, defaultOpen, oneLine, pictures }: { file: DiffFile
   const nameAt = oneLine ? Math.max(file.path.lastIndexOf("/"), file.path.lastIndexOf("\\")) + 1 : 0;
   return (
     <details className="diff-file" data-testid="diff-file" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary title={file.movePath ? `${file.path} → ${file.movePath}` : file.path}>
+      <summary title={file.movePath ? `${file.path} → ${file.movePath}` : file.path} data-file={file.movePath ?? file.path}>
         <span className={`diff-kind diff-kind-${file.kind}`}>{file.movePath ? t("conversation.moved") : KIND_LABEL[file.kind]}</span>
         <code>{file.path.slice(nameAt)}</code>
         {file.movePath && (

@@ -8,6 +8,7 @@ import { MenuItem, PopMenu } from "../design/PopMenu";
 import { toast } from "../session/uiStore";
 import type { ActionLock } from "./BranchCommits";
 import { ChangedPictures, isPicturePath } from "./ChangedPictures";
+import { copyText } from "./copyText";
 import { type DiffFile, fileFromDiff } from "./diff";
 import { reviewedContent } from "./reviewedContent";
 import { DiffBody, DiffCounts, selectablePatch } from "./DiffView";
@@ -66,6 +67,7 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
       const action = (each: GitFileAction) => <MenuItem icon={ACTION_ICON[each]} disabled={busy} testId={`git-${each}`} onClick={pick(() => run(each))}>{ACTION_LABEL[each]}</MenuItem>;
       return <>
         {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>{t("conversation.openInEditor")}</MenuItem>}
+        <MenuItem icon="file" testId="git-copy-path" onClick={pick(() => copyText(file.path, t("conversation.filePathCopied")))}>{t("conversation.copyFilePath")}</MenuItem>
         {!conflict && unstaged && action("stage")}
         {file.newFolder && !file.directory && <MenuItem icon="folder" disabled={busy} testId="git-stage-folder" onClick={pick(() => run("stage", file.newFolder))}>
           {t("conversation.stageNewFolder")}<span className="menu-hint">{file.newFolder}</span>
@@ -153,7 +155,7 @@ export function ChangedFile({ cwd, file, revision, git, lock, onChanged, open, o
   };
   const status = statusLabel(file);
   const summary = (
-    <summary>
+    <summary onContextMenu={(event) => { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>("[data-testid=git-file-menu]")?.click(); }}>
       <Icon name={open ? "chevronDown" : "chevronRight"} size={13} />
       {file.originalPath && (
         <>
