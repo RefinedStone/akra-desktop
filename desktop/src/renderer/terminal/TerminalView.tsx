@@ -80,6 +80,13 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
     openLinks(terminal, container);
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && shellGivesUp(event.code, MAC || threadId !== undefined)) return false;
+      // Claude Code 의 입력창이다. xterm 은 Shift+Enter 를 Enter 와 같게 보내서 쓰던 글을 보낸다. Claude Code 가 어느 터미널에서나 줄바꿈으로 받는
+      // Ctrl+J 를 대신 보낸다. 보통 셸에서는 줄바꿈이 실행이라서 바꾸지 않는다.
+      if (threadId !== undefined && event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        if (event.type === "keydown") terminal.input("\n");
+        return false;
+      }
       const key = clipboardKey(event, terminal.hasSelection());
       if (key === "copy") {
         event.preventDefault();
