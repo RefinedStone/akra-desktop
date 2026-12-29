@@ -189,6 +189,8 @@ try {
   const allRows = await page.getByTestId("git-graph-count").textContent();
   await tab("변경");
   await page.getByTestId("git-graph-panel").waitFor({ state: "detached" });
+  // 처음의 읽기는 저장소가 바뀌는 중이라 실패한다. 다음 읽기도 그 줄까지 읽는다.
+  state.initialStalePages = 3;
   await tab("그래프");
   await page.getByTestId("git-commit-detail").waitFor();
   await page.locator(".git-row-selected").waitFor({ state: "attached" });

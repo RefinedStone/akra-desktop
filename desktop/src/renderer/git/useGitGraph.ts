@@ -36,23 +36,26 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null, startRo
   // 다른 폴더의 값은 쓰지 않는다.
   const [progress, setProgress] = useState<{ cwd: string; progress: GitWorktreeProgress } | null>(null);
 
+  // 한 번 읽을 때까지 남긴다. 처음의 읽기가 실패하면 다음 읽기도 그만큼 읽는다.
   const wantedRows = useRef(startRows);
+  const readStart = useCallback(async (folder: string): Promise<LoadedGitGraph> => {
+    const page = await fetchFirstGraphPage(request, folder);
+    return page.rows.length < wantedRows.current && page.next !== null ? fetchGraphRows(request, folder, wantedRows.current) : loadedFromFirstPage(folder, page);
+  }, [request]);
   const reload = useCallback(() => {
     const current = ++generation.current;
-    const wanted = wantedRows.current;
-    wantedRows.current = 0;
     if (!cwd) {
       setState({ phase: "idle" });
       return;
     }
     setState({ phase: "loading", cwd });
-    fetchFirstGraphPage(request, cwd)
-      .then((page) => page.rows.length < wanted && page.next !== null ? fetchGraphRows(request, cwd, wanted) : loadedFromFirstPage(cwd, page))
+    readStart(cwd)
       .then((graph) => current === generation.current && setState(graph))
       .catch((error) => current === generation.current && setState({ phase: "failed", cwd, message: errorText(error) }));
-  }, [request, cwd]);
+  }, [readStart, cwd]);
 
   useEffect(reload, [reload]);
+  useEffect(() => { if (state.phase === "loaded") wantedRows.current = 0; }, [state.phase]);
 
   const pendingMore = useRef<Promise<LoadedGitGraph | null> | null>(null);
   const readMore = useCallback(
@@ -109,8 +112,8 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null, startRo
       const shown = latest.current;
       // 저장소를 잠깐 읽지 못하는 때가 있다. 읽을 수 있게 되면 저절로 보인다.
       if (shown.phase === "failed") {
-        const page = await fetchFirstGraphPage(request, cwd);
-        if (current === generation.current) setState(loadedFromFirstPage(cwd, page));
+        const graph = await readStart(cwd);
+        if (current === generation.current) setState(graph);
         return;
       }
       if (shown.phase !== "loaded" || shown.loadingMore || refs.refsDigest === shown.refsDigest) return;
@@ -122,7 +125,7 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null, startRo
     } finally {
       polling.current = false;
     }
-  }, [request, cwd]);
+  }, [request, readStart, cwd]);
 
   useEffect(() => {
     if (!cwd) return undefined;
