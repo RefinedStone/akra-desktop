@@ -2159,6 +2159,8 @@ The Gateway records the external documents that a thread mentions, without a mod
   query or receiving a notification does not mark anything read. Those choices are shared between
   windows of that profile and survive a restart; they do not sync to another device. They never
   acknowledge a demand, remove its history, or suspend the task.
+- In the contrast themes of Windows (`forced-colors`) the state dots and the chosen rows, tabs, and buttons use the system colors, and a diff keeps the
+  colors of the app.
 - Desktop basics (plan 26 U1, #2626): zoom is per area. The window page stays at 100%; the renderer applies
   CSS `zoom` to each body view (home, fleet, thread, remote), the sidebar, the top bar, each right-panel tab,
   the dot dock, the dot window, and the ChatGPT dock. The terminal multiplies its font size, and the browser
