@@ -60,7 +60,7 @@ pub struct GithubPullRequestObservation {
     pub body: Option<String>,
     pub draft: Option<bool>,
     pub mergeable_state: String,
-    /// Independently read tip, only if it agrees with the observed PR base.
+    /// Current branch endpoint tip, verified against the PR base branch name (not PR base.sha).
     pub base_sha: Option<GithubCommitSha>,
     pub can_push: Option<bool>,
     /// Exact commit read from GitHub, in first and second parent order.

@@ -72,10 +72,12 @@ struct Fake {
     calls: AtomicUsize,
     malformed: AtomicBool,
     refused: AtomicBool,
+    merged: AtomicBool,
     reads: AtomicUsize,
     sent: Mutex<Vec<GithubPullRequestMergeRequest>>,
     change: fn(&mut GithubPullRequestObservation),
     fix: bool,
+    initial: Mutex<GithubPullRequestObservation>,
 }
 
 impl GithubPullRequestPort for Fake {
@@ -87,7 +89,7 @@ impl GithubPullRequestPort for Fake {
         unreachable!()
     }
     fn read(&self, _: &Target) -> Result<GithubPullRequestObservation, Error> {
-        let mut observed = clean();
+        let mut observed = self.initial.lock().unwrap().clone();
         if self.reads.fetch_add(1, Ordering::Relaxed) > 0 {
             (self.change)(&mut observed);
         }
@@ -101,7 +103,13 @@ impl GithubPullRequestPort for Fake {
             return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
         }
         self.sent.lock().unwrap().push(r.clone());
-        Ok(GithubPullRequestMergeOutcome::Unknown)
+        Ok(if self.merged.load(Ordering::Relaxed) {
+            GithubPullRequestMergeOutcome::Merged {
+                merge_sha: Sha::new(TEST),
+            }
+        } else {
+            GithubPullRequestMergeOutcome::Unknown
+        })
     }
 }
 
@@ -125,9 +133,7 @@ impl AkraWorkBotPort for Fake {
         if self.malformed.load(Ordering::Relaxed) {
             return Ok("{}".into());
         }
-        assert!(
-            r.data.contains("본문") && r.data.contains("docs/review.md") && r.data.contains("+new")
-        );
+        assert!(r.data.contains("본문") && r.data.contains("+new"));
         let (result, findings) = if self.fix {
             (
                 "fix",
@@ -182,10 +188,12 @@ fn scenario(
         calls: AtomicUsize::new(0),
         malformed: AtomicBool::new(false),
         refused: AtomicBool::new(false),
+        merged: AtomicBool::new(false),
         reads: AtomicUsize::new(0),
         sent: Mutex::default(),
         change,
         fix,
+        initial: Mutex::new(clean()),
     };
     test(&fake, &db);
     drop(db);
@@ -249,8 +257,9 @@ fn only_a_current_pass_can_dispatch_and_a_lost_answer_is_not_replayed() {
 
 #[test]
 fn changed_head_wrong_parents_missing_facts_or_a_denial_never_dispatch() {
-    let changes: [fn(&mut GithubPullRequestObservation); 11] = [
+    let changes: [fn(&mut GithubPullRequestObservation); 12] = [
         |r| r.pull_request.head_sha = Sha::new(TEST),
+        |r| r.pull_request.base_branch = "other".into(),
         |r| r.test_merge.as_mut().unwrap().parents.swap(0, 1),
         |r| r.test_merge = None,
         |r| r.can_push = None,
@@ -363,17 +372,17 @@ fn invalid_read_only_reviews_get_one_fresh_budgeted_attempt_but_merges_do_not() 
 }
 
 #[test]
-fn positive_prose_evidence_is_required_even_after_a_passing_review() {
+fn complete_ordinary_code_and_markup_are_not_unknown() {
     let risk = |read: &GithubPullRequestObservation| {
         merge_facts(read, None, MergeTargetKind::Development).changes
     };
     let mut read = clean();
     assert_eq!(risk(&read), ChangeRisk::Ordinary);
     read.changed_files.as_mut().unwrap()[0].path = "src/check.rs".into();
-    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
     read = clean();
     read.changed_files.as_mut().unwrap()[0].patch = Some("@@ -1 +1 @@\n-before\n+<script>".into());
-    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    assert_eq!(risk(&read), ChangeRisk::Ordinary);
 }
 
 #[test]
@@ -446,6 +455,122 @@ fn abandoned_read_reservations_expire_into_a_bounded_fresh_attempt() {
                     },
                 );
             },
+        );
+    }
+}
+
+#[test]
+fn ordinary_rust_and_tsx_pulls_pass_review_and_ci_then_dispatch_the_exact_head() {
+    for path in ["src/calculation.rs", "desktop/src/renderer/Counter.tsx"] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                let mut initial = f.initial.lock().unwrap();
+                initial.changed_files.as_mut().unwrap()[0].path = path.into();
+                initial.changed_files.as_mut().unwrap()[0].patch =
+                    Some("@@ -1 +1 @@\n-old()\n+new()".into());
+                drop(initial);
+                f.merged.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Merged {
+                        merge_sha: Sha::new(TEST)
+                    })
+                );
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                assert_eq!(f.sent.lock().unwrap()[0].expected_head_sha, Sha::new(HEAD));
+            },
+        );
+    }
+}
+
+fn advance_base(read: &mut GithubPullRequestObservation) {
+    let base = Sha::new("dddddddddddddddddddddddddddddddddddddddd");
+    read.base_sha = Some(base.clone());
+    read.test_merge.as_mut().unwrap().parents[0] = base;
+}
+
+#[test]
+fn base_move_refreshes_facts_without_another_review_even_after_a_refused_dispatch() {
+    for refused in [false, true] {
+        scenario(advance_base, false, 4, |f, db| {
+            f.refused.store(refused, Ordering::Relaxed);
+            let first = run(f, db, true);
+            if refused {
+                assert_eq!(
+                    first,
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::BlockedByRules)
+                );
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                );
+            } else {
+                assert_eq!(
+                    first,
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown)
+                );
+            }
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            let sent = f.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0].expected_base,
+                Some((
+                    "repo-sample-1".into(),
+                    Sha::new("dddddddddddddddddddddddddddddddddddddddd")
+                ))
+            );
+        });
+    }
+}
+
+#[test]
+fn dependency_manifests_and_locks_need_a_person_without_install_keywords() {
+    for path in [
+        "package.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "desktop/package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "Pipfile.lock",
+        "poetry.lock",
+        "uv.lock",
+    ] {
+        let mut read = clean();
+        read.changed_files.as_mut().unwrap()[0].path = path.into();
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(SensitiveChange::DependencyInstallScripts),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn ordinary_code_sensitive_content_and_renames_still_need_a_person() {
+    for (body, reason) in [
+        (
+            "npm install anything",
+            SensitiveChange::DependencyInstallScripts,
+        ),
+        ("permissions changed", SensitiveChange::Permissions),
+        ("api_key changed", SensitiveChange::Secrets),
+        ("workflow_dispatch", SensitiveChange::CiConfiguration),
+        ("branch protection", SensitiveChange::RepositoryRules),
+    ] {
+        let mut read = clean();
+        let file = &mut read.changed_files.as_mut().unwrap()[0];
+        file.path = "src/widget.rs".into();
+        file.patch = Some(format!("@@ -1 +1 @@\n-old\n+{body}"));
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(reason)
         );
     }
 }

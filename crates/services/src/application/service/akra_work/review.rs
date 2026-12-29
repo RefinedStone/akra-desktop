@@ -83,7 +83,9 @@ impl Current {
         let key = serde_json::to_vec(&(
             prompt.instructions,
             prompt.data,
-            read.base_sha.as_ref().map(|s| s.as_str()),
+            super::answer::schema(input),
+            self.builder.revision,
+            &read.pull_request.base_branch,
         ))?;
         Ok(format!("{:x}", Sha256::digest(key)))
     }
@@ -274,8 +276,10 @@ impl ReviewService<'_> {
             body: read.body.as_deref().unwrap_or_default(),
             diff: &diff,
         };
-        if read.base_sha != fresh.base_sha
-            || read.body != fresh.body
+        // A moving base refreshes merge facts, not the head-bound review. The
+        // fresh B2 decision checks test-merge parents; the adapter checks the
+        // same base tip again immediately before dispatch.
+        if read.body != fresh.body
             || read.changed_files != fresh.changed_files
             || current.review_key(&input, &read).ok().as_ref() != Some(&binding)
         {

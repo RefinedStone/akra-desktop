@@ -118,7 +118,6 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         let after = self.pull(target)?;
         if (&after.pull_request, &after.state, &after.merge_sha)
             != (&before.pull_request, &before.state, &before.merge_sha)
-            || after.base_sha != before.base_sha
             || after.changed_files != before.changed_files
             || after.body != before.body
         {
@@ -205,14 +204,12 @@ impl GithubPullRequestAdapter {
     }
 
     fn base_tip(&self, target: &GithubPullRequestTarget, pull: &Pull) -> Option<GithubCommitSha> {
-        let base = pull.base_sha.as_ref()?;
         let branch = utf8_percent_encode(&pull.pull_request.base_branch, NON_ALPHANUMERIC);
         let tip: BranchTip = self
             .get(&format!("/repos/{}/branches/{branch}", target.repository))
             .ok()?;
         ensure_commit_sha(&tip.commit.sha, "base").ok()?;
-        (tip.name == pull.pull_request.base_branch && tip.commit.sha == *base)
-            .then(|| GithubCommitSha::new(tip.commit.sha))
+        (tip.name == pull.pull_request.base_branch).then(|| GithubCommitSha::new(tip.commit.sha))
     }
 
     fn can_push(&self, target: &GithubPullRequestTarget, pull: &Pull) -> Option<bool> {
@@ -265,7 +262,6 @@ impl GithubPullRequestAdapter {
         Ok(Pull {
             draft: detail.draft,
             body: detail.body,
-            base_sha: detail.row.base.sha.clone(),
             pull_request: detail.row.into_pull_request(&target.repository)?,
             state,
             merge_sha,
@@ -497,7 +493,6 @@ impl GithubPullRequestAdapter {
 struct Pull {
     draft: Option<bool>,
     body: Option<String>,
-    base_sha: Option<String>,
     pull_request: GithubPullRequest,
     state: GithubPrMergeState,
     merge_sha: Option<GithubCommitSha>,
@@ -705,7 +700,6 @@ struct HeadRow {
 
 #[derive(Deserialize)]
 struct BaseRow {
-    sha: Option<String>,
     #[serde(rename = "ref")]
     name: String,
     repo: RepositoryRow,
@@ -748,24 +742,52 @@ impl FileRow {
             _ => return None,
         }
         let patch = self.patch.as_ref()?;
-        let mut added = 0;
-        let mut removed = 0;
-        if !patch.starts_with("@@ ") {
-            return None;
-        }
-        for line in patch.lines() {
-            match line.as_bytes().first()? {
-                b'+' => added += 1,
-                b'-' => removed += 1,
-                b' ' => (),
-                b'@' if line.starts_with("@@ ") && line.contains(" @@") => (),
-                b'\\' if line == "\\ No newline at end of file" => (),
-                _ => return None,
-            }
-        }
+        let (added, removed) = patch_line_counts(patch)?;
         (added + removed > 0 && added == self.additions? && removed == self.deletions?)
             .then(|| patch.clone())
     }
+}
+
+/// Match every hunk's old/new line counts as well as GitHub's changed-line
+/// totals. A patch truncated in unchanged context is incomplete too.
+fn patch_line_counts(patch: &str) -> Option<(usize, usize)> {
+    let mut remaining = None;
+    let (mut added, mut removed) = (0usize, 0usize);
+    for line in patch.lines() {
+        if line.starts_with("@@ ") {
+            if remaining.is_some_and(|counts| counts != (0, 0)) {
+                return None;
+            }
+            let ranges = line.strip_prefix("@@ -")?.split_once(" @@")?.0;
+            let (old, new) = ranges.split_once(" +")?;
+            remaining = Some((hunk_range_count(old)?, hunk_range_count(new)?));
+            continue;
+        }
+        let (old, new) = remaining.as_mut()?;
+        match line.as_bytes().first()? {
+            b'+' => {
+                *new = new.checked_sub(1)?;
+                added = added.checked_add(1)?;
+            }
+            b'-' => {
+                *old = old.checked_sub(1)?;
+                removed = removed.checked_add(1)?;
+            }
+            b' ' => {
+                *old = old.checked_sub(1)?;
+                *new = new.checked_sub(1)?;
+            }
+            b'\\' if line == "\\ No newline at end of file" => (),
+            _ => return None,
+        }
+    }
+    (remaining == Some((0, 0))).then_some((added, removed))
+}
+
+fn hunk_range_count(range: &str) -> Option<usize> {
+    let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+    start.parse::<usize>().ok()?;
+    count.parse().ok()
 }
 
 #[derive(Deserialize)]
