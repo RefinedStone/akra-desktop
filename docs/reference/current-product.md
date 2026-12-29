@@ -1177,6 +1177,18 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   conversation and names the reason under it. After a send that the service did not refuse, but that failed, Desktop says that
   the result is unknown and that a second send can make a duplicate, and it reads the room again. When the room answers 30 messages, the chat says that older ones are not shown
   (`desktop/src/renderer/views/DotChat.tsx`).
+- Throw to a dot (plan 65, #4446): `akra/dots/throw` with `{ id, workspace, task }` sends one task to the dot that the
+  engine settings name, and answers `{ attempt, receipts }`. The work, the attempt, and the text are in `akra-work/akra-work.db`
+  of the Akra home before the message leaves. The dot gets the GitHub repository of the folder (`owner/name`) and the
+  integration branch as the base of its pull request. The same `id` never sends again: it looks in the room for a
+  message whose answer was lost, and answers the stored record. An error means that this request sent nothing. A record whose first message has `sent: null`
+  is unknown, except in state `failed`, which was not sent. After a restart the Gateway only looks in the room; it
+  never sends again. `akra/dots/throws` answers all records as `{ throws }`. Both methods are unknown (`-32601`)
+  while the cloud host is off. `akra dots throw <task|-> [--workspace <path>] [--id <id>]` and `akra dots throws` use
+  them through the Gateway. The answer of `throw` has the `id` and `delivery`: `sent` (exit 0), `not_sent`, or
+  `unknown` (exit 1); repeat an unknown throw only with the same `--id`. The dot chat shows "Akra 가 보냄" on the messages that the
+  records name. The person can write in the same room at any time. Akra does not look at the result yet (#4447)
+  (`crates/services/src/application/service/akra_work/`, `src/composition/akra_work.rs`).
 - Dot live state (D-19): `akra/dots/watch` with `{ roomId }` starts a watch for that connection and
   answers `{ watching: true }`; `akra/dots/unwatch` stops it; a connection watches at most 8 rooms and
   its watches end with it. The Gateway then sends `akra/dots/live` notifications with `roomId`,
