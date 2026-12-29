@@ -27,10 +27,10 @@ use crate::application::port::outbound::github_pr_validation_port::{
     GithubValidationCheckRun, GithubValidationProviderMetadata, GithubValidationRunStatus,
 };
 use crate::application::port::outbound::github_pull_request_port::{
-    GithubChangedFile, GithubMergeMethod, GithubPullRequest, GithubPullRequestListing,
-    GithubPullRequestMergeOutcome, GithubPullRequestMergeRequest, GithubPullRequestObservation,
-    GithubPullRequestPort, GithubRequiredCheck, GithubRequiredCheckStatus, GithubRequiredChecks,
-    GithubTestMerge,
+    GithubChangedFile, GithubListedPullRequest, GithubMergeMethod, GithubPullRequest,
+    GithubPullRequestListing, GithubPullRequestMergeOutcome, GithubPullRequestMergeRequest,
+    GithubPullRequestObservation, GithubPullRequestPort, GithubRequiredCheck,
+    GithubRequiredCheckStatus, GithubRequiredChecks, GithubTestMerge,
 };
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use crate::domain::parallel_mode::{
@@ -87,18 +87,18 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         let since = since.trunc_subsecs(0);
         let mut found = BTreeMap::new();
         for page in 1..=MAX_PAGINATED_PAGES {
-            let rows: Vec<PullRow> = self.get(&format!(
+            let rows: Vec<ListRow> = self.get(&format!(
                 "/repos/{repository}/pulls?state=all&sort=created&direction=desc&per_page={PER_PAGE}&page={page}"
             ))?;
             // 짧은 쪽을 끝으로 보지 않는다. 빈 쪽이나 더 오래된 PR 이 끝이다.
             let mut reached_end = rows.is_empty();
             for row in rows {
-                if row.created_at < since {
+                if row.row.created_at < since {
                     reached_end = true;
                     break;
                 }
                 // 읽는 동안 새 PR 이 열리면 같은 PR 이 다음 쪽에 다시 나온다.
-                found.insert(row.number, row.into_pull_request(repository)?);
+                found.insert(row.row.number, row.into_listed(repository)?);
             }
             if reached_end {
                 return Ok(GithubPullRequestListing::Complete(newest_first(found)));
@@ -550,7 +550,7 @@ impl Pull {
     }
 }
 
-fn newest_first(found: BTreeMap<u64, GithubPullRequest>) -> Vec<GithubPullRequest> {
+fn newest_first(found: BTreeMap<u64, GithubListedPullRequest>) -> Vec<GithubListedPullRequest> {
     found.into_values().rev().collect()
 }
 
@@ -692,6 +692,30 @@ impl PullRow {
             head_branch: self.head.name,
             head_sha: GithubCommitSha::new(self.head.sha),
             opened_at: self.created_at,
+        })
+    }
+}
+
+/// 목록에는 `merged` 가 없다. 합친 때가 있으면 합친 것이다.
+#[derive(Deserialize)]
+struct ListRow {
+    #[serde(flatten)]
+    row: PullRow,
+    state: String,
+    merged_at: Option<DateTime<Utc>>,
+}
+
+impl ListRow {
+    fn into_listed(self, repository: &str) -> Reading<GithubListedPullRequest> {
+        let state = match self.state.as_str() {
+            _ if self.merged_at.is_some() => GithubPrMergeState::Merged,
+            "open" => GithubPrMergeState::Open,
+            "closed" => GithubPrMergeState::Closed,
+            _ => GithubPrMergeState::Unknown(self.state),
+        };
+        Ok(GithubListedPullRequest {
+            pull_request: self.row.into_pull_request(repository)?,
+            state,
         })
     }
 }

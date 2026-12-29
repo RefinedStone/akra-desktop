@@ -42,7 +42,49 @@ fn direct_reply_and_linked_pr_are_not_starved_by_more_than_one_hundred_candidate
     assert_eq!(f.look().result, ReceiptResult::Done);
     assert_eq!(f.attempt().linked.unwrap().pull.number, 142);
     assert_eq!(f.look().result, ReceiptResult::Done);
-    assert_eq!(f.github.reads.load(Ordering::SeqCst), 200);
+    // Only the PR that the reply names, once in each look.
+    assert_eq!(f.github.reads.load(Ordering::SeqCst), 2);
+}
+
+/// A shared repository and a shared room: the PRs and the turns are of other work.
+#[test]
+fn pulls_that_no_evidence_names_are_not_read_in_detail() {
+    let f = Fixture::new();
+    for number in 1..=26 {
+        f.pull(number, GithubRequiredCheckStatus::Passed);
+    }
+    for (index, pull) in f.github.pulls.lock().unwrap().iter_mut().enumerate() {
+        pull.state = match index {
+            0..10 => GithubPrMergeState::Merged,
+            10..20 => GithubPrMergeState::Closed,
+            _ => GithubPrMergeState::Open,
+        };
+    }
+    let candidates = || {
+        let candidates = f.attempt().candidates;
+        let numbers = candidates.iter().map(|it| it.pull.number);
+        numbers.collect::<Vec<_>>()
+    };
+    let reads = || f.github.reads.load(Ordering::SeqCst);
+    for _ in 0..40 {
+        assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Unlinked);
+    }
+    assert_eq!(candidates(), [21, 22, 23, 24, 25, 26]);
+    assert_eq!(reads(), 0);
+
+    // A listing that stops early does not take back what it did not reach.
+    f.github.incomplete.store(true, Ordering::SeqCst);
+    f.github.unlisted.lock().unwrap().extend(1..=25);
+    assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Uncertain);
+    assert_eq!(candidates(), [26, 21, 22, 23, 24, 25]);
+    assert_eq!(reads(), 0);
+
+    f.github.incomplete.store(false, Ordering::SeqCst);
+    f.github.unlisted.lock().unwrap().clear();
+    f.own_pull(27);
+    assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Done);
+    assert_eq!(f.attempt().linked.unwrap().pull.number, 27);
+    assert_eq!(reads(), 1);
 }
 
 #[test]
@@ -154,8 +196,9 @@ fn unlisted_direct_evidence_does_not_hide_a_skipped_listing_entry() {
     }
     f.github.unlisted.lock().unwrap().insert(101);
     f.dots.reply("#101", Some("m-0"));
-    assert_eq!(f.look().result, ReceiptResult::Uncertain);
+    assert_eq!(f.look().result, ReceiptResult::Unlinked);
     assert!(f.attempt().linked.is_none());
+    assert_eq!(f.attempt().candidates[0].pull.number, 1);
     assert_eq!(f.dots.sends.load(Ordering::SeqCst), 1);
 }
 
@@ -502,6 +545,32 @@ async fn transient_snapshot_failure_retains_the_existing_room_watch() {
         f.store.data.lock().unwrap().receipts[0].result,
         ReceiptResult::Done
     );
+}
+
+/// The room is shared, so its events never end. A linked pull still changes and keeps the room.
+#[tokio::test]
+async fn a_throw_that_used_every_deadline_without_a_link_does_not_watch_the_room() {
+    use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+    use std::time::Duration;
+    for linked in [false, true] {
+        let f = Fixture::new();
+        f.store.data.lock().unwrap().work.project = REPO.into();
+        if linked {
+            f.own_pull(42);
+            f.edit(42, |pull| {
+                pull.head_sha = GithubCommitSha::new("b".repeat(40))
+            });
+        }
+        f.advance(46 * 60_000);
+        f.look();
+        assert_eq!(f.attempt().linked.is_some(), linked);
+        assert_eq!(f.attempt().observation.unwrap().deadlines_seen, 3);
+        let host = host_for_fixture(&f);
+        host.start_observing();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(f.dots.watches.load(Ordering::SeqCst), usize::from(linked));
+        assert!(!host.has_pending_work());
+    }
 }
 
 #[tokio::test]

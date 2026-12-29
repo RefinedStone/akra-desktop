@@ -161,7 +161,12 @@ impl GithubPullRequestPort for FakePull {
     ) -> Result<GithubPullRequestListing, GithubPrValidationError> {
         assert_eq!(repository, REPO);
         assert_eq!(since.timestamp_millis(), START);
-        Ok(GithubPullRequestListing::Complete(vec![Self::pull()]))
+        Ok(GithubPullRequestListing::Complete(vec![
+            GithubListedPullRequest {
+                pull_request: Self::pull(),
+                state: GithubPrMergeState::Open,
+            },
+        ]))
     }
     fn read(
         &self,

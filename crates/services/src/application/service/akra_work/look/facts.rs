@@ -1,4 +1,4 @@
-pub(super) use super::super::review::facts::pull_facts as pull;
+pub(super) use super::super::review::facts::{listed_facts as listed, pull_facts as pull};
 use crate::application::port::outbound::github_pull_request_port::{
     GithubPullRequestObservation, GithubRequiredCheckStatus,
 };
