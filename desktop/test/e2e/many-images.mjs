@@ -111,7 +111,7 @@ try {
   await pictures.first().click();
   const large = page.getByTestId("picture-view");
   await large.locator("output").filter({ hasText: `1 / ${PICTURES - 1}` }).waitFor();
-  const opened = (width) => page.waitForFunction((wanted) => document.querySelector('[data-testid="picture-view"] > img')?.naturalWidth === wanted, width);
+  const opened = (width) => page.waitForFunction((wanted) => document.querySelector('[data-testid="picture-view"] img')?.naturalWidth === wanted, width);
   await page.keyboard.press("ArrowRight");
   await opened(101);
   // 아직 읽지 않은 먼 그림으로 가면 그때 읽는다.
