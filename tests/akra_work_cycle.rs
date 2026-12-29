@@ -169,8 +169,8 @@ impl DotsPort for Dots {
 
 struct Kernel {
     crash: Arc<Crash>,
-    /// 받은 작업이다: 시도 id 와 (할 일, 시작 커밋).
-    jobs: Mutex<BTreeMap<String, (String, Option<String>)>>,
+    /// 부른 것마다 하나이다: 시도 id, 할 일, 시작 커밋. 같은 id 로 다시 불러도 센다.
+    jobs: Mutex<Vec<(String, String, Option<String>)>>,
     work: Mutex<KernelWork>,
 }
 
@@ -178,11 +178,11 @@ impl AkraWorkKernelPort for Kernel {
     fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
         self.crash.around(|| {
             let job = (
+                request.attempt_id.to_owned(),
                 request.task.to_owned(),
                 request.start_commit_sha.map(str::to_owned),
             );
-            let mut jobs = self.jobs.lock().unwrap();
-            jobs.entry(request.attempt_id.into()).or_insert(job);
+            self.jobs.lock().unwrap().push(job);
         });
         HandOverOutcome::Accepted
     }
@@ -191,7 +191,7 @@ impl AkraWorkKernelPort for Kernel {
         _: &akra_domain::domain::akra_work::WorkRepository,
         id: &str,
     ) -> Result<KernelWork> {
-        if self.jobs.lock().unwrap().contains_key(id) {
+        if self.jobs.lock().unwrap().iter().any(|job| job.0 == id) {
             Ok(self.work.lock().unwrap().clone())
         } else {
             Ok(KernelWork::NotKnown)
@@ -508,6 +508,7 @@ impl World {
                 url: String::new(),
                 base_branch: "dev".into(),
                 head_repository_id: Some("repo-sample-1".into()),
+                head_branch: format!("work/{number}"),
                 head_sha: Sha::new(sha.as_str()),
                 opened_at: at(self.clock.load(SeqCst)),
             },
@@ -627,7 +628,8 @@ impl World {
     }
 
     fn jobs(&self) -> Vec<String> {
-        self.kernel.jobs.lock().unwrap().keys().cloned().collect()
+        let jobs = self.kernel.jobs.lock().unwrap();
+        jobs.iter().map(|job| job.0.clone()).collect()
     }
 
     fn merges(&self) -> Vec<u64> {
@@ -760,7 +762,8 @@ fn a_wrong_dot_pull_is_told_twice_and_then_goes_to_codex() {
     world.run();
     let jobs = world.kernel.jobs.lock().unwrap().clone();
     assert_eq!(jobs.len(), 1);
-    let (task, start) = &jobs["c-1/1/dot/codex"];
+    let (id, task, start) = &jobs[0];
+    assert_eq!(id, "c-1/1/dot/codex");
     assert_eq!(start.as_deref(), Some(head(40, 2).as_str()));
     assert!(task.contains("CI 실패: gate"));
     let said = world.said();
@@ -874,13 +877,76 @@ fn a_refused_fix_goes_to_codex_but_a_refused_nudge_says_nothing_about_the_work()
 }
 
 #[test]
-fn checks_that_passed_again_are_not_told_as_a_failure() {
-    let world = World::one();
+fn checks_that_passed_again_after_the_last_deadline_go_to_the_review() {
+    use GithubRequiredCheckStatus::{Passed, Pending, Unknown};
+    let failed_once = |status| {
+        let world = World::one();
+        world.run();
+        world.open(40);
+        world.sees_pull("c-1", 40, ReceiptResult::Fix);
+        let mut attempt = world.builder("c-1");
+        after_the_last_deadline(&mut attempt);
+        let change = WorkChange {
+            attempts: &[attempt],
+            ..WorkChange::default()
+        };
+        world.ledger.db.save(&mut world.work(), change).unwrap();
+        world.github.checks(40, status);
+        world
+    };
+    // 같은 커밋의 CI 가 다시 돌아 통과했다. 고치라고 하지 않고 검토로 간다.
+    let world = failed_once(Passed);
+    assert_eq!(world.run(), Step::Idle);
+    assert!(world.github.is_merged(40));
+    assert_eq!(world.calls(), [1, 0, 2, 1]);
+    // 아직 모르면 기한까지 기다리고, 그 뒤에는 묻는다.
+    for status in [Pending, Unknown] {
+        let world = failed_once(status);
+        assert!(matches!(world.run(), Step::Again { .. }));
+        assert!(world.questions().is_empty());
+        world.clock.fetch_add(45 * MINUTE, SeqCst);
+        assert_eq!(world.step(), Step::AskPerson);
+        assert_eq!(world.calls(), [1, 0, 0, 0]);
+    }
+}
+
+#[test]
+fn a_pull_merged_into_another_branch_does_not_finish_the_chunk() {
+    let retarget = |read: &mut GithubPullRequestObservation| {
+        read.pull_request.base_branch = "other".into();
+        set_merged(read);
+    };
+    // CI 를 기다리는 동안, 고치게 할 때, 검토할 때, 합치려는 순간에 사람이 다른 브랜치로 돌려 합쳤다.
+    for result in [
+        ReceiptResult::Pending,
+        ReceiptResult::Fix,
+        ReceiptResult::Done,
+    ] {
+        let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &["c-1"])]);
+        world.run();
+        world.open(40);
+        world.sees_pull("c-1", 40, result);
+        world.github.edit(40, retarget);
+        world.run();
+        assert_ne!(world.chunk("c-1").state, ChunkState::Merged, "{result:?}");
+        assert_eq!(world.questions().len(), 1, "{result:?}");
+        // 다음 조각을 던지지 않고, 되돌리지도 않는다.
+        assert_eq!(world.calls(), [1, 0, 0, 0], "{result:?}");
+    }
+    let world = World::new(vec![chunk("c-1", &[]), chunk("c-2", &["c-1"])]);
     world.run();
-    world.open(40);
-    world.sees_pull("c-1", 40, ReceiptResult::Fix);
-    assert!(matches!(world.run(), Step::Again { .. }));
-    assert_eq!(world.calls(), [1, 0, 0, 0]);
+    world.dot_done("c-1", 40);
+    *world.github.answer.lock().unwrap() = Some(GithubPullRequestMergeOutcome::AlreadyMerged {
+        head_sha: Sha::new(head(40, 0)),
+        merge_sha: Sha::new(merge_sha(40)),
+    });
+    while world.merges().is_empty() {
+        world.step();
+    }
+    world.github.edit(40, retarget);
+    world.run();
+    assert_ne!(world.chunk("c-1").state, ChunkState::Merged);
+    assert_eq!((world.questions().len(), world.said().len()), (1, 1));
 }
 
 #[test]
@@ -1064,6 +1130,33 @@ fn a_pull_the_dot_merged_itself_is_kept_reviewed_and_repaired() {
     assert_eq!(world.work().stage, WorkStage::Done);
     assert_eq!(world.merges(), [41]);
     assert_eq!(world.asked(), 3);
+}
+
+#[test]
+fn a_merged_change_that_cannot_be_read_is_not_passed() {
+    let cut = |read: &mut GithubPullRequestObservation| {
+        let files = read.changed_files.as_mut().unwrap();
+        files.push(GithubChangedFile {
+            path: "assets/logo.png".into(),
+            previous_path: None,
+            patch: None,
+        });
+    };
+    let empty = |read: &mut GithubPullRequestObservation| read.changed_files = Ok(Vec::new());
+    let edits: [fn(&mut GithubPullRequestObservation); 2] = [cut, empty];
+    for edit in edits {
+        let world = World::one();
+        world.run();
+        world.open(40);
+        world.sees_pull("c-1", 40, ReceiptResult::Pending);
+        world.github.edit(40, set_merged);
+        world.github.edit(40, edit);
+        assert_eq!(world.run(), Step::AskPerson);
+        // 검토 봇은 통과라고 답하겠지만 부르지 않는다.
+        assert_eq!(world.asked(), 0);
+        assert_eq!(world.work().stage, WorkStage::Checking);
+        assert_eq!(world.questions().len(), 1);
+    }
 }
 
 #[test]
@@ -1354,6 +1447,7 @@ async fn a_work_thrown_by_a_person_is_neither_reviewed_nor_merged() {
         look,
         Box::new(move |_| Ok(("acme/widgets".into(), repository.clone()))),
         Box::new(move || clock.load(SeqCst)),
+        None,
     );
     // 이 시험의 dot 은 앞의 말이 없으므로 1분을 기다린 것으로 한다.
     world.clock.fetch_add(MINUTE, SeqCst);
@@ -1482,7 +1576,10 @@ fn a_restart_at_any_point_never_does_the_same_thing_twice() {
             let merges = world.merges();
             let unique: BTreeSet<_> = merges.iter().collect();
             assert_eq!(unique.len(), merges.len(), "{context}: 같은 합치기");
-            assert!(world.jobs().len() <= 2, "{context}");
+            // kernel 의 답을 잃었으면 같은 id 로 다시 보낸다. kernel 은 id 마다 한 번만 한다.
+            let unique: BTreeSet<_> = world.jobs().into_iter().collect();
+            assert!(unique.len() <= 2, "{context}");
+            assert!(world.jobs().len() <= unique.len() + 1, "{context}");
             // 꺼진 검토만 한 번 새로 부른다.
             assert!(world.asked() <= 5, "{context}");
             let work = world.work();

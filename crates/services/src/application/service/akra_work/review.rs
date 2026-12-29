@@ -22,7 +22,7 @@ use crate::domain::akra_work::pull_merge::{
 use crate::domain::akra_work::{Work, WorkStage};
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use anyhow::{Context, Result, ensure};
-use facts::{merge_facts, pull_facts};
+use facts::{is_complete, merge_facts, pull_facts};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -241,7 +241,7 @@ impl ReviewService<'_> {
             }
         }
         let files = read.changed_files.as_ref().map_err(Clone::clone)?;
-        if files.is_empty() || files.iter().any(|file| file.patch.is_none()) {
+        if !is_complete(files) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
         // Delimit file names as data even when a path contains newlines.
