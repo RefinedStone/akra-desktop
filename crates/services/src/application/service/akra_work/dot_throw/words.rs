@@ -3,15 +3,14 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::{DotThrowService, request_id};
+use super::DotThrowService;
 use crate::application::port::outbound::dots_port::DotsPort;
-use crate::application::service::akra_work::look::NUDGE_KEY;
 use crate::domain::akra_work::attempt::{Attempt, MessageKind, Throw};
 
 const MAX_PAGES: usize = 100;
-/// 새것부터 이만큼만 읽힌다. 물음은 마지막 말에 있다.
+/// 새것부터 이만큼만 읽힌다. 글자는 말마다 센다: 긴 보고가 앞의 물음을 밀어내지 않는다.
 const MAX_WORDS: usize = 20;
-const MAX_CHARS: usize = 6_000;
+const MAX_CHARS: usize = 2_000;
 
 /// 오래된 것부터 온다.
 pub(in super::super) struct Words {
@@ -20,19 +19,23 @@ pub(in super::super) struct Words {
 }
 
 impl DotThrowService {
-    /// 이 던지기에 마지막으로 시킨 말 뒤에 dot 이 한 말이다. 없거나, 시킨 말이 갔는지 모르면 없다. 다른 말에 단 답장은 뺀다.
-    pub(in super::super) fn words(&self, attempt: &Attempt) -> Result<Option<Words>> {
+    /// `since` 의 말 뒤에 dot 이 한 말이다. `since` 가 없으면 마지막으로 시킨 말부터이다. 없거나, 시킨 말이 갔는지 모르면
+    /// 없다. 다른 말에 단 답장은 뺀다.
+    pub(in super::super) fn words(
+        &self,
+        attempt: &Attempt,
+        since: Option<&str>,
+    ) -> Result<Option<Words>> {
         let thrown = attempt.throw.as_ref().context("akra_throw_missing")?;
         ensure!(
             (self.account)().as_ref() == Some(&thrown.account)
                 && is_bound(self.dots.as_ref(), thrown),
             "akra_dot_changed"
         );
-        // PR 을 달라는 고정한 재촉은 답이 아니다. 그 앞의 물음을 가리지 않는다.
-        let nudge = request_id(&attempt.id, &format!("nudge\0{NUDGE_KEY}"));
+        // 재촉과 답은 시킨 말이 아니다. 그 앞의 물음을 가리지 않는다.
+        let asks = |kind| matches!(kind, MessageKind::First | MessageKind::Fix);
         let mut told = thrown.messages.iter().rev();
-        let last =
-            told.find(|it| it.kind != MessageKind::Stop && !it.not_sent && it.request_id != nudge);
+        let last = told.find(|it| asks(it.kind) && !it.not_sent);
         let Some(sent) = last.and_then(|it| it.sent.as_ref()) else {
             return Ok(None);
         };
@@ -43,7 +46,7 @@ impl DotThrowService {
             .map(|sent| sent.message_id.as_str())
             .collect();
         let mut words: Vec<(String, String)> = Vec::new();
-        let mut after = sent.message_id.clone();
+        let mut after = since.unwrap_or(&sent.message_id).to_owned();
         for _ in 0..MAX_PAGES {
             let page = self.dots.room_messages_after(&thrown.room_id, &after)?;
             let [member] = page.dot_member_ids.as_slice() else {
@@ -69,18 +72,13 @@ impl DotThrowService {
 
 fn newest(words: Vec<(String, String)>) -> Option<Words> {
     let last_id = words.last()?.0.clone();
-    let mut left = MAX_CHARS;
-    let mut texts: Vec<String> = Vec::new();
-    for (_, text) in words.into_iter().rev().take(MAX_WORDS) {
-        // 긴 보고의 물음은 끝에 있다.
+    let from = words.len().saturating_sub(MAX_WORDS);
+    // 긴 보고의 물음은 끝에 있다.
+    let end = |text: &String| {
         let count = text.chars().count();
-        texts.push(text.chars().skip(count.saturating_sub(left)).collect());
-        left = left.saturating_sub(count);
-        if left == 0 {
-            break;
-        }
-    }
-    texts.reverse();
+        text.chars().skip(count.saturating_sub(MAX_CHARS)).collect()
+    };
+    let texts = words[from..].iter().map(|(_, text)| end(text)).collect();
     Some(Words { last_id, texts })
 }
 

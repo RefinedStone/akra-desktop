@@ -664,6 +664,15 @@ impl DotThrowService {
 
     /// 모든 던지기의 마지막 말에서 1분이 지났는지 본다. 답을 잃은 말의 시각은 장부에 없다: 이 실행이 보낸 것은
     /// `last_try` 로, 앞의 실행이 보낸 것은 `opened_at` 으로 센다.
+    /// 지금 말하기에 이르면 말할 수 있는 시각이다.
+    pub(super) fn ready_at(&self) -> Result<Option<i64>, DotThrowError> {
+        let last_try = self.turn();
+        match self.check_gap(&self.store.attempts(None)?, *last_try) {
+            Err(DotThrowError::TooSoon { ready_at }) => Ok(Some(ready_at)),
+            other => other.map(|()| None),
+        }
+    }
+
     fn check_gap(&self, attempts: &[Attempt], last_try: i64) -> Result<(), DotThrowError> {
         let last = attempts
             .iter()

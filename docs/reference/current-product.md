@@ -1259,7 +1259,7 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   writes a question in the ledger. A step that fails is tried again after 1 minute three times and then after 5 minutes;
   after 13 failures it waits for the next event, and the third failure is told as a question.
   A dot that asks instead of working is answered: from the first deadline (5 minutes), a read-only Codex thread reads
-  what the dot said after the last message of this throw, once for each new last message and at most every ten
+  what the dot said for this throw after the last read, once for each new last message and at most every ten
   minutes. When the plan already has the answer, code adds those decisions to the ones that the chunk keeps and sends
   them to the room. When it does not, the chunk is dropped, the dot is told to stop, and the question goes back to
   planning, which can ask the person; the third such question of a work goes to the person at once. The words of the

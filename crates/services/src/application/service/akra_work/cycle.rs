@@ -257,6 +257,12 @@ impl CycleService<'_> {
             }
             // 말한 뒤에 아직 보지 않았다. 있는 영수증은 말하기 전의 것이다.
             if matches!(builder.state, AttemptState::Again | AttemptState::Quiet) {
+                // 재촉한 뒤에도 그 앞의 물음은 읽는다.
+                if builder.linked.is_none()
+                    && let Some(asked) = self.dot_asks(now, chunk, builder, cancel)?
+                {
+                    return Ok(asked);
+                }
                 return self.wait_for_dot(now, chunk, builder);
             }
         }
