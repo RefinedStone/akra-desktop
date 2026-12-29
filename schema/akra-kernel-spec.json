@@ -19,7 +19,7 @@
         "change": { "required": ["action", "id", "revision", "requestKey"] },
         "actions": ["edit", "approve", "pause", "resume", "check", "retryNotSent", "confirmProcesses", "answer", "stop", "cancel", "confirm", "rework", "handoff", "linkPr", "auto", "autoHandoff"],
         "extra": { "edit": ["tasks"], "answer": ["answer"], "handoff": ["threadId"], "linkPr": ["link"], "auto": ["enabled"], "autoHandoff": ["enabled"] },
-        "optional": { "edit": ["reason"], "rework": ["confirmed"] },
+        "optional": { "edit": ["reason"], "rework": ["confirmed"], "confirm": ["unavailableConfirmed"] },
         "confirmedTrue": ["answer", "handoff", "linkPr", "stop", "cancel", "confirm", "confirmProcesses", "retryNotSent"],
         "interactiveWhenConfirmed": ["answer", "cancel", "confirm", "confirmProcesses", "retryNotSent", "rework"]
       },

@@ -306,6 +306,9 @@ pub struct GoalVerificationSource {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoalVerificationRecord {
+    /// Failed checks from this or earlier attempts remain until a machine pass repairs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_failures: Vec<usize>,
     pub plan_version: u64,
     pub task_id: String,
     pub attempt: u64,
@@ -317,6 +320,16 @@ pub struct GoalVerificationRecord {
     pub artifact_digest: Option<String>,
     pub next_check_at: Option<i64>,
 }
+/// A retry alone does not repair a known machine failure. Kept outside the current
+/// verification record because starting another attempt clears that record.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerificationFailures {
+    pub plan_version: u64,
+    pub task_id: String,
+    pub criteria: Vec<usize>,
+}
+
 mod completion;
 pub use completion::StepCompletion;
 mod recovery;

@@ -311,6 +311,69 @@ impl GoalService {
         Ok(())
     }
 
+    /// Re-read the same settled attempt before recording a user's exception.
+    /// A changed observation is shown for a new decision, never silently accepted.
+    pub(super) fn recheck_unavailable_files(
+        &self,
+        executor: &dyn GoalExecutorPort,
+        g: &mut Goal,
+        now: i64,
+    ) -> Result<bool> {
+        backend_matches(executor, g)?;
+        let room = executor.room(&g.thread_id)?;
+        ensure!(matches_recheck_room(g, &room), "실행 대상 변경");
+        ensure!(
+            super::reconciliation::may_continue(executor, g),
+            "호스트 종료 증거가 필요합니다."
+        );
+        let previous = g
+            .verification
+            .clone()
+            .ok_or_else(|| anyhow!("검증 대상 단계 변경"))?;
+        let key = g
+            .last
+            .as_deref()
+            .ok_or_else(|| anyhow!("이전 실행 미확인"))?;
+        let sample = executor.sample(&g.thread_id, key, now);
+        let a = &sample.activity;
+        let report = match sample.state {
+            Outcome::Complete {
+                answer,
+                exact: true,
+            } => g.current_report(&answer),
+            _ => None,
+        };
+        ensure!(
+            report.is_some_and(|report| report.status == "done"
+                && report.processes_finished
+                && Some(report.checkpoint.as_str()) == g.report.as_deref())
+                && !a.running
+                && !a.pending
+                && !a.approval
+                && !a.terminal_write_failed
+                && !a.identity_unconfirmed
+                && a.account_match != AccountMatch::Mismatch
+                && a.room_match != Some(false),
+            "동일 요청의 종료와 도구 상태 재확인 필요"
+        );
+        self.record_verification(g, &room, now, false, a.send_started_at);
+        let unchanged = g.verification.as_ref().is_some_and(|current| {
+            current.status == previous.status
+                && current.criteria == previous.criteria
+                && current.source == previous.source
+        });
+        if unchanged && g.can_finish_step(StepCompletion::UserConfirmedUnavailableFiles) {
+            return Ok(true);
+        }
+        g.change_with_event(
+            Phase::Verify,
+            "검증 결과와 완료 기준을 직접 확인하세요",
+            now,
+            EventKind::Verification,
+        );
+        Ok(false)
+    }
+
     fn record_verification(
         &self,
         g: &mut Goal,
@@ -319,6 +382,7 @@ impl GoalService {
         incomplete: bool,
         send_started_at: Option<i64>,
     ) -> Option<Evidence> {
+        g.preserve_failed_verification();
         let request_id = g.last.as_deref()?;
         let task = g.tasks.get(g.index)?;
         let changes = super::changes::check(self.verifier.as_ref(), task, g.changes.as_ref(), room);
@@ -341,7 +405,32 @@ impl GoalService {
         );
         let evidence = facts.result;
         let current = self.verifier.artifact_digest(room, task);
+        let mut unresolved_failures = std::collections::BTreeSet::new();
+        if let Some(known) = g
+            .verification_failures
+            .as_ref()
+            .filter(|known| known.plan_version == g.plan_version && known.task_id == task.id)
+        {
+            unresolved_failures.extend(known.criteria.iter().copied());
+        }
+        for row in &facts.criteria {
+            match row.status {
+                CriterionStatus::Failed => {
+                    unresolved_failures.insert(row.index);
+                }
+                CriterionStatus::Passed => {
+                    unresolved_failures.remove(&row.index);
+                }
+                _ => {}
+            }
+        }
+        g.verification_failures = (!unresolved_failures.is_empty()).then(|| VerificationFailures {
+            plan_version: g.plan_version,
+            task_id: task.id.clone(),
+            criteria: unresolved_failures.iter().copied().collect(),
+        });
         g.verification = Some(GoalVerificationRecord {
+            unresolved_failures: unresolved_failures.into_iter().collect(),
             plan_version: g.plan_version,
             task_id: task.id.clone(),
             attempt: g.sequence,

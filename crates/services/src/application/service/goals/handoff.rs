@@ -314,8 +314,20 @@ pub(super) fn summary(g: &Goal) -> Option<Value> {
             let tree = proof
                 .and_then(|proof| proof.source.as_ref())
                 .map(|source| &source.tree);
-            json!({"id":t.id,"verified":c.chars().take(512).collect::<String>(),
-                "planVersion": proof.map(|p| p.plan_version), "verifiedTree": tree})
+            let mut completed = json!({"id":t.id,"verified":c.chars().take(512).collect::<String>(),
+                "planVersion": proof.map(|p| p.plan_version), "verifiedTree": tree});
+            if let Some(confirmation) = proof.and_then(|proof| proof.user_confirmation.as_ref()) {
+                let checkpoint = completed
+                    .as_object_mut()
+                    .and_then(|value| value.remove("verified"));
+                completed["checkpoint"] = json!(checkpoint);
+                completed["userConfirmedFiles"] = json!({
+                    "confirmedAt": confirmation.confirmed_at,
+                    "criteria": confirmation.criteria,
+                    "machineStatus": "unavailable",
+                });
+            }
+            completed
         })
         .collect::<Vec<_>>();
     Some(json!({

@@ -75,6 +75,7 @@ const pull = fields({
   })),
 });
 const verification = fields({
+  unresolvedFailures: optional(array(count)),
   taskId: id, planVersion: optional(count), attempt: count, status: named(criterionStatusLabels),
   source: nullable(fields({ githubRepository: nullable(text) })), nextCheckAt: time,
   criteria: array(fields({ index: count, source: named(criterionSourceLabels), status: named(criterionStatusLabels) })),
@@ -99,6 +100,7 @@ const goal = translated(fields({
       ? v as keyof typeof toolReceiptLimitLabels : undefined,
   })),
   toolPending: optional(flag), toolRunning: optional(flag), answerProgressAt: time,
+  userConfirmedFiles: optional(array(fields({ taskId: id, confirmedAt: integer, criteria: array(text) }))),
   verifiedCheckpointAt: time, artifactChange: nullable(named(artifactChangeLabels)),
   checkpoints: optional(array(text)), report: nullable(text), decisionQuestion: optional(id),
   decisions: optional(array(fields({ taskId: id, choice: text, reason: text }))),

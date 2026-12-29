@@ -217,6 +217,7 @@ export interface Goal extends GoalKey {
   verification?: {
     planVersion?: number;
     taskId: string;
+    unresolvedFailures?: number[];
     attempt: number;
     status: keyof typeof criterionStatusLabels;
     source?: { githubRepository?: string | null } | null;
@@ -228,6 +229,7 @@ export interface Goal extends GoalKey {
   toolRunning?: boolean;
   answerProgressAt?: number | null;
   verifiedCheckpointAt?: number | null;
+  userConfirmedFiles?: Array<{ taskId: string; confirmedAt: number; criteria: string[] }>;
   artifactChange?: keyof typeof artifactChangeLabels | null;
   calls: number;
   report?: string | null;
@@ -252,7 +254,7 @@ export type GoalCommand =
   | (GoalKey & { action: "capacity"; confirmed: true; token: string; hostRevision: number; operation: "stop" | "resume" | "limits" | "reset"; room?: number; managed?: number; total?: number })
   | { action: "list" }
   | { action: "plan"; threadId: string; goal: string; requestId: string; backendId?: string; auto?: boolean; verified?: boolean }
-  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean }));
+  | (GoalKey & ({ action: "edit"; tasks: GoalTask[]; reason?: string } | { action: "auto" | "autoHandoff"; enabled: boolean } | { action: "handoff"; threadId: string; confirmed: true } | { action: GoalAction; confirmed?: boolean; unavailableConfirmed?: boolean }));
 export type GoalPublish = GoalKey & {
   repository: string;
   confirmed: boolean;
@@ -279,19 +281,31 @@ export function criterionSource(text: string): keyof typeof criterionSourceLabel
 }
 
 export function canConfirmVerification(goal: Goal) {
+  return canConfirmStep(goal, false);
+}
+
+/** Explicit user attestation is separate from a machine pass and unavailable to automation. */
+export function canConfirmUnavailableFiles(goal: Goal) {
+  return goal.phase === "verify" && !!goal.approved && !goal.auto && !goal.hasActive
+    && !goal.processUnconfirmed && !goal.decisionQuestion && !goal.verification?.unresolvedFailures?.length && canConfirmStep(goal, true);
+}
+
+function canConfirmStep(goal: Goal, unavailableFiles: boolean) {
   const task = goal.tasks[goal.index];
   if (goal.projectGate || goal.pendingEvidence || goal.pull || !task?.acceptanceCriteria.length
     || task.acceptanceCriteria.some(text => /^pr-(merge|review):/.test(text))) return false;
   const record = goal.verification;
-  if (!record) return task.acceptanceCriteria.every(text => criterionSource(text) === "userReview");
+  if (!record) return !unavailableFiles && task.acceptanceCriteria.every(text => criterionSource(text) === "userReview");
+  if (unavailableFiles && (record.status !== "unavailable" || !record.criteria.some(row =>
+    row.source === "workspaceFile" && row.status === "unavailable" && attestableFileCriterion(task.acceptanceCriteria[row.index] ?? "")))) return false;
   const awaitingUser = record.status === "unavailable"
-    && record.criteria.some(row => row.source === "userReview" && row.status === "unavailable");
+    && record.criteria.some(row => row.status === "unavailable" && (row.source === "userReview" || unavailableFiles));
   if (record.taskId !== task.id || record.planVersion !== goal.planVersion || record.attempt !== goal.sequence
     || (record.status !== "passed" && !awaitingUser)
     || record.criteria.length !== task.acceptanceCriteria.length) return false;
   return task.acceptanceCriteria.every((text, index) => record.criteria.some(row =>
     row.index === index && row.source === criterionSource(text)
-    && (row.status === "passed" || (row.status === "unavailable" && row.source === "userReview"))));
+    && (row.status === "passed" || (row.status === "unavailable" && (row.source === "userReview" || unavailableFiles && attestableFileCriterion(text))))));
 }
 
 export function goalStatus(goal: Goal) {
@@ -335,4 +349,12 @@ export function attentionNotices(goals: Goal[], seen: Set<string>) {
     seen.add(key);
   }
   return notices;
+}
+
+/** Portable relative-file predicates only, as in the domain's attestation policy. */
+function attestableFileCriterion(text: string) {
+  const match = /^(?:file:(.+)|contains:([^:]+):([\s\S]+))$/.exec(text);
+  const path = match?.[1] ?? match?.[2];
+  return !!path && (match?.[3] === undefined || !!match[3].trim()) && !/[\\:]/.test(path)
+    && path.split("/").every(part => !!part && !part.startsWith("."));
 }

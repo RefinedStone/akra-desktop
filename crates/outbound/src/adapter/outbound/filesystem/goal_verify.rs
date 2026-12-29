@@ -581,3 +581,53 @@ fn plan40_workspace_verification_reports_only_failed_criteria_for_repair() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn remote_and_non_git_file_checks_are_unavailable_not_passed_or_failed() {
+    let root = std::env::temp_dir().join(format!("goal-unavailable-{:x}", rand::random::<u128>()));
+    fs::create_dir_all(&root).unwrap();
+    let mut room = Room {
+        target: None,
+        thread_id: "synthetic".into(),
+        host: "test".into(),
+        cwd: root.to_string_lossy().into_owned(),
+        remote: false,
+        last: None,
+        busy: false,
+        backend: "fake".into(),
+    };
+    let task = Task {
+        id: "T1".into(),
+        acceptance_criteria: vec!["file:result.txt".into(), "contains:result.txt:done".into()],
+        ..Task::default()
+    };
+    let verifier = WorkspaceVerifier::new(|_, _| unreachable!(), |_, _| unreachable!());
+    let check_files = |room: &Room| {
+        verifier.verify(
+            room,
+            &task,
+            VerifyGoalAttempt {
+                request_id: "test",
+                plan_version: 1,
+                send_started_at: None,
+                expected_source: None,
+                now: 2,
+                accept_user_review: false,
+                changes: Evidence::NeedsReview,
+            },
+            "done",
+        )
+    };
+    assert_eq!(check_files(&room).result, Evidence::NeedsReview);
+    fs::create_dir(root.join(".git")).unwrap();
+    room.remote = true;
+    assert_eq!(check_files(&room).result, Evidence::NeedsReview);
+    room.remote = false;
+    assert!(
+        matches!(check_files(&room).result, Evidence::Fail(_)),
+        "now readable: missing file is failed"
+    );
+    fs::write(root.join("result.txt"), "done").unwrap();
+    assert_eq!(check_files(&room).result, Evidence::Pass);
+    fs::remove_dir_all(root).unwrap();
+}

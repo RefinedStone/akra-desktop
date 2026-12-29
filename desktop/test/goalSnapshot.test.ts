@@ -119,3 +119,13 @@ it("rejects malformed or unfamiliar state as one bad snapshot without copying pr
     ].map(patch => ({ goals: [{ ...sample, ...patch }] })),
   ]) expect(() => parseGoalSnapshot(input)).toThrow(/^목표 상태를 읽을 수 없습니다\.$/);
 });
+
+it("decodes the Rust user-confirmation projection without exposing the journal evidence", () => {
+  const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/goal_unavailable_confirmation_v1.json", import.meta.url), "utf8"));
+  const shown = view({ ...contract, verifiedSteps: [{ secret: "not exposed" }] });
+  expect(shown.userConfirmedFiles).toEqual(contract.userConfirmedFiles);
+  expect(shown).not.toHaveProperty("verifiedSteps");
+  expect(view({}).userConfirmedFiles).toBeUndefined();
+  for (const bad of [{ taskId: "", confirmedAt: 41, criteria: [] }, { taskId: "T1", confirmedAt: "41", criteria: [] },
+    { taskId: "T1", confirmedAt: 41, criteria: [5] }]) expect(() => view({ userConfirmedFiles: [bad] })).toThrow();
+});

@@ -100,7 +100,7 @@ fn a_change_outside_the_allowed_paths_is_repaired_and_earlier_work_is_not_counte
     let host = files.host(&j);
     assert!(d.sends[0].1.contains("changes-only:경로"));
     assert!(d.sends[1].1.contains(r#""startTree""#));
-    assert_eq!(j.load().unwrap().required_schema(), GOAL_BOOK_SCHEMA);
+    assert_eq!(j.load().unwrap().required_schema(), 4);
 
     files.write("src/a.rs", "new");
     files.write("srcs/b.rs", "outside");

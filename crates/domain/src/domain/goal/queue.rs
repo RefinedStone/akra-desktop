@@ -49,11 +49,22 @@ pub struct Advice {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DeferredStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_failures: Option<super::VerificationFailures>,
     pub checkpoint: String,
     pub resumes: u8,
     pub repairs: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<super::StepChanges>,
+}
+
+/// The user attested these criteria; the preserved machine observation remains unavailable.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnavailableFileConfirmation {
+    pub confirmed_at: i64,
+    pub criteria: Vec<String>,
+    pub verification: GoalVerificationRecord,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -87,8 +98,24 @@ impl Book {
     /// Only a goal that uses a newer rule needs its format. Other journals stay readable after a rollback.
     pub fn required_schema(&self) -> u32 {
         let limits_changes = |goal: &Goal| goal.tasks.iter().any(Task::limits_changes);
-        if self.goals.iter().any(|goal| goal.budget.is_some()) {
+        if self.goals.iter().any(|goal| {
+            goal.verification_failures.is_some()
+                || goal
+                    .deferred
+                    .as_ref()
+                    .is_some_and(|saved| saved.verification_failures.is_some())
+                || goal
+                    .verification
+                    .as_ref()
+                    .is_some_and(|record| !record.unresolved_failures.is_empty())
+                || goal
+                    .verified_steps
+                    .iter()
+                    .any(|step| step.user_confirmation.is_some())
+        }) {
             GOAL_BOOK_SCHEMA
+        } else if self.goals.iter().any(|goal| goal.budget.is_some()) {
+            4
         } else if self.goals.iter().any(limits_changes) {
             3
         } else if self.goals.iter().any(|goal| goal.verified) {
@@ -109,7 +136,8 @@ impl Book {
 /// 3 adds the `changes-only:` criterion. A binary without it would ask a person, or pass it in full automation.
 /// 4 adds `Goal::budget`. A binary without it would drop the limit and go on sending. `Goal::failure` needs no
 /// version: without it a goal sends at most the repairs that its step already allows.
-pub const GOAL_BOOK_SCHEMA: u32 = 4;
+/// 5 preserves explicit file attestations and unresolved machine failures across rollback.
+pub const GOAL_BOOK_SCHEMA: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -161,6 +189,12 @@ pub struct VerifiedStepEvidence {
     pub artifact_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<super::StepChanges>,
+    #[serde(
+        default,
+        rename = "userConfirmation",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub user_confirmation: Option<UnavailableFileConfirmation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +252,8 @@ pub struct Goal {
     pub pending_evidence: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<GoalVerificationRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_failures: Option<super::VerificationFailures>,
     pub phase: Phase,
     pub reason: String,
     pub tasks: Vec<Task>,
@@ -452,6 +488,7 @@ impl Goal {
             process_unconfirmed: false,
             pending_evidence: false,
             verification: None,
+            verification_failures: None,
             phase: Phase::Queued,
             reason: "계획 생성 대기".into(),
             tasks: vec![],
@@ -548,6 +585,7 @@ impl Goal {
     }
 
     pub fn reserve(&mut self, now: i64) -> String {
+        self.preserve_failed_verification();
         // A new worker turn can ask a new question. Settings/revision changes
         // alone must not resubmit a failed or escalated coordinator request.
         self.coordination = None;
@@ -644,6 +682,23 @@ impl Goal {
                 source: record.source.clone(),
                 artifact_digest: record.artifact_digest.clone(),
                 changes,
+                user_confirmation: (completion
+                    == super::StepCompletion::UserConfirmedUnavailableFiles)
+                    .then(|| UnavailableFileConfirmation {
+                        confirmed_at: now,
+                        criteria: record
+                            .criteria
+                            .iter()
+                            .filter(|row| {
+                                row.source == super::CriterionSource::WorkspaceFile
+                                    && row.status == super::CriterionStatus::Unavailable
+                            })
+                            .map(|row| {
+                                self.tasks[self.index].acceptance_criteria[row.index].clone()
+                            })
+                            .collect(),
+                        verification: record.clone(),
+                    }),
             });
         }
         if let Some(handoff) = &mut self.handoff
@@ -671,6 +726,7 @@ impl Goal {
         self.progress_at = now;
         if let Some(saved) = self.deferred.take() {
             self.verification = None;
+            self.verification_failures = saved.verification_failures;
             self.awaiting_decision = true;
             self.report = Some(saved.checkpoint);
             self.repairs = saved.repairs;
@@ -700,14 +756,26 @@ impl Goal {
             );
             self.change_with_event(
                 Phase::Done,
-                "전체 완료 조건 검증 완료",
+                if self
+                    .verified_steps
+                    .iter()
+                    .any(|step| step.user_confirmation.is_some())
+                {
+                    "Akra 미검증 파일 조건의 사용자 직접 확인 포함 · 전체 완료"
+                } else {
+                    "전체 완료 조건 검증 완료"
+                },
                 now,
                 EventKind::Verification,
             );
         } else {
             self.change_with_event(
                 Phase::Queued,
-                "검증 통과 · 다음 단계 대기",
+                if completion == super::StepCompletion::UserConfirmedUnavailableFiles {
+                    "Akra 미검증 파일 조건을 사용자 직접 확인 · 다음 단계 대기"
+                } else {
+                    "검증 통과 · 다음 단계 대기"
+                },
                 now,
                 EventKind::Verification,
             );
