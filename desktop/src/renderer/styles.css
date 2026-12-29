@@ -1670,6 +1670,11 @@
   min-width: 0;
 }
 
+/* 찾는 동안에는 건수와 "이전", "다음" 이 한 줄에 선다. 좁으면 필터가 다음 줄로 간다. */
+.git-find-slot:has(button) {
+  flex-basis: 380px;
+}
+
 .git-find {
   display: flex;
   flex-wrap: wrap;
@@ -1692,6 +1697,9 @@
 }
 
 .git-graph-filters > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
   padding: var(--space-half) var(--space-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-s);
@@ -2086,7 +2094,7 @@
 .git-graph-filters label {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-1-half);
 }
 
 /* 접힌 필터가 걸려 있음을 알린다. 이력의 일부만 보고 있기 때문이다. */
@@ -3265,7 +3273,7 @@ button.issues-title:hover {
 }
 .issues-decision-option:has(input:checked) .issues-recommended { background: none; }
 .issues-decision-option:has(input:disabled) { cursor: default; }
-.issues-decision-option input { flex: none; margin: var(--space-1) 0 0; accent-color: var(--accent); }
+.issues-decision-option input { margin-top: var(--space-half); }
 .issues-decision-option > span { min-width: 0; }
 .issues-decision-option-label {
   display: flex;

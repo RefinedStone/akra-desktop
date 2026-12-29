@@ -50,8 +50,7 @@ export function NewChatDialog({ start, session, create, close }: {
     {goal && <p>{t("work.autoIsOff")}</p>}
     {goal && start.draft?.trim() && <label>
       <input type="checkbox" checked={copy} disabled={pending} onChange={event => setCopy(event.target.checked)} />
-      {t("work.copyDraftOnly")}
-      <strong>{start.draft}</strong>
+      <span>{t("work.copyDraftOnly")}<strong>{start.draft}</strong></span>
     </label>}
     {error && <p role="alert">{error}</p>}
     <div className="goal-actions">

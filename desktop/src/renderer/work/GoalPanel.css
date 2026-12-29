@@ -88,7 +88,7 @@
 .goal-host input[type="number"] { width: 7em; }
 .goal-panel label { display: grid; gap: var(--space-1); min-width: 0; color: var(--text-2); }
 .goal-panel label :is(input, select, textarea, strong) { color: var(--text); }
-.goal-panel label.goal-publish-choice { display: inline-flex; align-items: center; }
+.goal-panel label.goal-publish-choice { display: inline-flex; align-items: center; gap: var(--space-1-half); }
 .goal-links { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; list-style: none; }
 .goal-decisions ol { padding-inline-start: var(--space-4); }
 .goal-decisions li { margin-block: var(--space-2); }
@@ -111,7 +111,7 @@
 .confirm-dialog p { color: var(--text-2); }
 .confirm-dialog ul { list-style: disc; padding-inline-start: 1.3em; margin-block: var(--space-3); }
 .confirm-dialog li + li { margin-top: var(--space-1); }
-.confirm-dialog .goal-verified { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.confirm-dialog .goal-verified { display: flex; align-items: center; gap: var(--space-1-half); margin-top: var(--space-3); }
 
 .goal-mode {
   display: inline-flex; align-items: center; gap: var(--space-half); padding: var(--space-half);

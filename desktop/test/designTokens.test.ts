@@ -61,6 +61,11 @@ describe("design tokens", () => {
     expect(read("design/app.css")).toMatch(/prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation-iteration-count: 1 !important;/);
   });
 
+  it("colors every checkbox and radio button with one rule", () => {
+    expect(files.filter((path) => path.endsWith(".css")).flatMap((path) => [...read(path).matchAll(/accent-color:\s*([^;]+);/g)].map(([rule]) => `${path}: ${rule}`)))
+      .toEqual([expect.stringMatching(/app\.css: accent-color: var\(--accent\);$/)]);
+  });
+
   it("draws the Hangul in code with a named font", () => {
     // 한글 글꼴을 적지 않은 고정폭 글꼴은 Windows 에서 굴림체가 된다.
     const stacks = files.flatMap((path) => [...read(path).matchAll(/[^;\n]*\bmonospace\b/g)].map(([rule]) => `${path}: ${rule.trim()}`));

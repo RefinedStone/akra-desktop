@@ -222,6 +222,22 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   font-size: var(--text-s);
 }
 
+/* 고르는 칸은 글과 단추의 왼쪽 끝에 서고 앱의 색을 쓴다. 브라우저의 여백은 자리마다 간격을 다르게 하고, 색은 파랑이다. */
+input:where([type="checkbox"], [type="radio"]) {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* 찾기 칸의 지우기 단추도 브라우저의 파랑이다. */
+input::-webkit-search-cancel-button { filter: grayscale(1); }
+
+label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)) {
+  display: inline-flex;
+  align-items: first baseline;
+  gap: var(--space-1-half);
+}
+
 /* 답을 기다리는 작은 창이다 (`askConfirm`, 자동 실행, 새 대화). */
 .confirm-dialog {
   width: min(440px, 90vw);

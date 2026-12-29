@@ -251,6 +251,8 @@ try {
   assert.equal(await form.getByLabel("제목", { exact: true }).inputValue(), "Add example");
   assert.equal(await form.getByLabel("대상 브랜치").inputValue(), "main");
   await form.getByLabel("초안으로 만들기").check();
+  const [box, label] = await form.locator(".publish-check, .publish-check > input").evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().left)).then(([outer, inner]) => [inner, outer]);
+  assert.equal(box, label, "a checkbox starts at the left edge of its form");
   assert.equal(await form.getByLabel("본문").inputValue(), "## 까닭\n\n## 확인", "the form starts with the template of the repository");
   // 실제 저장소의 양식은 17~43줄이다. 칸이 글만큼 커지고, 아주 길면 창의 절반에서 멈춘다.
   const bodyBox = async (lines) => {
