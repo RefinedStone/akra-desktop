@@ -106,6 +106,17 @@ function trimRecords(storage: Storage, records: readonly DraftRecord[]): void {
   }
 }
 
+/** 영구히 지운 대화의 초안을 다른 창이 쓴 것까지 지운다. 열쇠에 대화의 번호가 들어 있다. */
+export function forgetStoredDrafts(threadId: string): void {
+  try {
+    for (const record of latestRecords(readRecords(window.localStorage)).values()) {
+      if (!record.key.includes(threadId)) continue;
+      seen.set(record.key, record.storageKey);
+      saveDraft(record.key, "");
+    }
+  } catch { /* 저장소를 읽지 못하면 남은 것도 보이지 않는다. */ }
+}
+
 /** 빈 값은 최신 삭제 버전으로 남겨 오래된 창의 레코드나 구 형식이 초안을 되살리지 못하게 한다. */
 export function saveDraft(key: string, text: string, attachments: readonly FileAttachment[] = [], handed = false): boolean {
   try {
