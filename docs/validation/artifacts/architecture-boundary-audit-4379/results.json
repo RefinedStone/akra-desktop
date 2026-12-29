@@ -13,9 +13,9 @@
   "architecture": {
     "command": "cargo test --locked --test architecture_boundaries",
     "before": "test result: ok. 117 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.89s",
-    "after": "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.93s",
+    "after": "test result: ok. 118 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.46s",
     "beforeTestSourceLfSha256": "0b166df60358ad27e3f5d26705b7c7bbd42f2608630bce83ff171e7ff9c369cf",
-    "afterTestSourceLfSha256": "afc0e2822fb02a26349ec0a06c7da79cce08fd557a5ae682fd498dab1f7845ce",
+    "afterTestSourceLfSha256": "bbf20509146d7873d07c75a44be626068c241f9b6ffc175ec3c693b9b8080730",
     "removedNames": [],
     "addedNames": [
       "service_io_guard_distinguishes_aliases_from_safe_and_test_only_paths"
@@ -309,5 +309,43 @@
     "command": "node --test scripts/crate-boundaries.test.mjs scripts/ci-dev-plan.test.mjs scripts/ci-dev-execution.test.mjs scripts/ci-workflow-plan.test.mjs",
     "passed": 108,
     "failed": 0
-  }
+  },
+  "scopeRegression": {
+    "firstImplementationCommit": "11b0d4d5397358c2aae439d1cb04188811d657e4",
+    "before": {
+      "phase": "before-fix",
+      "fixture": "\npub mod a3_scope_a {\n    use std as platform;\n    pub fn span() -> platform::time::Duration { platform::time::Duration::ZERO }\n}\npub mod a3_scope_b {\n    pub mod platform { pub mod fs { pub fn count() -> usize { 1 } } }\n    pub fn count() -> usize { platform::fs::count() }\n}\n",
+      "results": [
+        {
+          "label": "compiler",
+          "exitCode": 0,
+          "expected": 0
+        },
+        {
+          "label": "policy",
+          "exitCode": 101,
+          "expected": 101
+        }
+      ],
+      "restored": true
+    },
+    "after": {
+      "phase": "after-fix",
+      "fixture": "\npub mod a3_scope_a {\n    use std as platform;\n    pub fn span() -> platform::time::Duration { platform::time::Duration::ZERO }\n}\npub mod a3_scope_b {\n    pub mod platform { pub mod fs { pub fn count() -> usize { 1 } } }\n    pub fn count() -> usize { platform::fs::count() }\n}\n",
+      "results": [
+        {
+          "label": "compiler",
+          "exitCode": 0,
+          "expected": 0
+        },
+        {
+          "label": "policy",
+          "exitCode": 0,
+          "expected": 0
+        }
+      ],
+      "restored": true
+    }
+  },
+  "reproduction": "mutations.md"
 }
