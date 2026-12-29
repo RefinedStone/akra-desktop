@@ -21,11 +21,13 @@ export interface GitGraph {
   progress: GitWorktreeProgress | null;
 }
 
-/**
- * 저장소의 그래프를 읽는다. 폴더가 바뀌면 첫 쪽부터 다시 읽는다. 저장소가 바뀌면 읽은 만큼 다시 읽는다. `startRows` 는 처음 읽을 때 있어야
- * 하는 줄 수이다: 패널을 다시 열 때 앞에서 연 커밋의 줄까지 읽는다.
- */
-export function useGitGraph(request: GatewayRequest, cwd: string | null, startRows: number): GitGraph {
+/** 패널을 닫기 전에 보던 것이다. 처음 읽을 때 `rows` 줄과 `commit` 의 줄까지 읽는다. */
+export interface GraphStart { readonly rows: number; readonly commit: string | null }
+/** 패널을 닫은 사이에 늘어난 커밋의 몫이다. shortcut: 이보다 많이 늘면 연 커밋의 줄이 없을 수 있다. */
+const NEW_COMMIT_ROWS = 100;
+
+/** 저장소의 그래프를 읽는다. 폴더가 바뀌면 첫 쪽부터 다시 읽는다. 저장소가 바뀌면 읽은 만큼 다시 읽는다. */
+export function useGitGraph(request: GatewayRequest, cwd: string | null, before: GraphStart | undefined): GitGraph {
   const [state, setState] = useState<GitGraphState>({ phase: "idle" });
   // 늦게 온 답이 새 요청의 화면을 덮지 않게 한다. 다시 읽을 때마다 올린다.
   const generation = useRef(0);
@@ -37,10 +39,13 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null, startRo
   const [progress, setProgress] = useState<{ cwd: string; progress: GitWorktreeProgress } | null>(null);
 
   // 한 번 읽을 때까지 남긴다. 처음의 읽기가 실패하면 다음 읽기도 그만큼 읽는다.
-  const wantedRows = useRef(startRows);
+  const start = useRef(before);
   const readStart = useCallback(async (folder: string): Promise<LoadedGitGraph> => {
-    const page = await fetchFirstGraphPage(request, folder);
-    return page.rows.length < wantedRows.current && page.next !== null ? fetchGraphRows(request, folder, wantedRows.current) : loadedFromFirstPage(folder, page);
+    const { rows = 0, commit = null } = start.current ?? {};
+    let graph = loadedFromFirstPage(folder, await fetchFirstGraphPage(request, folder));
+    if (graph.next !== null && graph.rows.length < rows) graph = await fetchGraphRows(request, folder, rows);
+    if (graph.next !== null && commit !== null && !graph.rows.some(({ id }) => id === commit)) graph = await fetchGraphRows(request, folder, graph.rows.length + NEW_COMMIT_ROWS);
+    return graph;
   }, [request]);
   const reload = useCallback(() => {
     const current = ++generation.current;
@@ -55,7 +60,7 @@ export function useGitGraph(request: GatewayRequest, cwd: string | null, startRo
   }, [readStart, cwd]);
 
   useEffect(reload, [reload]);
-  useEffect(() => { if (state.phase === "loaded") wantedRows.current = 0; }, [state.phase]);
+  useEffect(() => { if (state.phase === "loaded") start.current = undefined; }, [state.phase]);
 
   const pendingMore = useRef<Promise<LoadedGitGraph | null> | null>(null);
   const readMore = useCallback(
