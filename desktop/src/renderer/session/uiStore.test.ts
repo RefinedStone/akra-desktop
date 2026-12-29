@@ -260,6 +260,25 @@ describe("drafts that survive a restart (#2839)", () => {
     }
   });
 
+  it("removes every draft of a deleted conversation, also what another window wrote", () => {
+    const storage = memory();
+    const original = window.localStorage;
+    Object.assign(window, { localStorage: storage });
+    try {
+      ui.setDraft("deleted-1", "mine");
+      ui.setDraft("kept-1", "stays");
+      const theirs = (id: string, key: string) => storage.setItem(`akra.draft-record:${id}`, JSON.stringify({ schemaVersion: 1, key, text: "theirs", attachments: [], revision: Date.now() + 1_000 }));
+      theirs("a", "deleted-1");
+      theirs("b", JSON.stringify(["file-draft-v1", "host", "/work", "deleted-1"]));
+      ui.forgetDrafts("deleted-1");
+      expect(ui.storedDrafts()).toEqual({ "kept-1": "stays" });
+      expect([...storage.values.values()].filter((value) => /mine|theirs/.test(value))).toEqual([]);
+      expect(ui.useUiStore.getState().drafts["deleted-1"]).toBe("");
+    } finally {
+      Object.assign(window, { localStorage: original });
+    }
+  });
+
   it("keeps the newest 50 drafts and skips a huge one", () => {
     const storage = memory();
     const original = window.localStorage;

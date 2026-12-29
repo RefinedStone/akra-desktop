@@ -27,6 +27,7 @@ let releaseRestore = null;
 let failUnarchive = true;
 let failDelete = true;
 const deleted = [];
+let releaseRead = null;
 // 보관한 스레드의 두 쪽이다. 둘째 쪽은 첫 쪽의 스레드를 다시 준다.
 const archivedThreads = ["a", "b", "c"].map((id, index) => ({ ...listed, id: `archived-${id}`, name: `보관한 대화 ${id}`, updatedAt: listed.updatedAt - index }));
 const failArchivedPages = [null, "page-2"];
@@ -55,7 +56,7 @@ const gateway = await fake.startFakeGateway(endpoint, [external, fake.APPROVAL_T
       return { result: params.cursor ? { data: kept.slice(1), nextCursor: null, backwardsCursor: null } : { data: kept.slice(0, 2), nextCursor: "page-2", backwardsCursor: null } };
     }
     const archived = archivedThreads.find((thread) => thread.id === params?.threadId);
-    if (method === "thread/read" && archived) return { result: { thread: { ...archived, turns: [] } } };
+    if (method === "thread/read" && archived) return { result: { thread: { ...archived, turns: [] } }, replyAfter: new Promise((resolve) => { releaseRead = resolve; }) };
     if (method === "thread/resume" && archived) return { result: { thread: { ...archived, turns: [] } } };
     if (method === "thread/turns/list" && archived) {
       return { result: { data: [{ id: `turn-${archived.id}`, status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1000,
@@ -198,10 +199,13 @@ try {
   await deleting.and(page.locator(":enabled")).click();
   restored.push("archived-a");
   gateway.sendAppServerNotification("thread/unarchived", { threadId: "archived-a" });
-  await deletable.waitFor({ timeout: 5_000 });
+  // 되돌린 대화를 아직 읽는 중이라 목록에는 없다.
+  while (!releaseRead) await page.waitForTimeout(20);
   await page.getByTestId("confirm").getByRole("button", { name: "영구히 지우기" }).click();
   await page.getByText("그사이에 목록으로 되돌린 대화입니다.").waitFor({ timeout: 5_000 });
-  check("a conversation that came back while the question was open is not deleted", deletions().length === 1);
+  check("a conversation that came back while the question was open is not deleted", deletions().length === 1 && (await deletable.count()) === 0);
+  releaseRead();
+  await deletable.waitFor({ timeout: 5_000 });
   await deletable.click({ button: "right" });
   await page.getByTestId("thread-menu-archive").click();
   await deleting.waitFor({ timeout: 5_000 });

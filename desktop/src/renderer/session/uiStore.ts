@@ -8,7 +8,7 @@ import { create, type StoreApi } from "zustand";
 
 import { INITIAL_NAV, type NavEntry, type NavHistory, pushNav } from "./navHistory";
 import { noteUnsavedText, unsavedQuestion } from "./unsavedEdits";
-import { saveDraft, storedDraftRecords } from "./draftStorage";
+import { forgetStoredDrafts, saveDraft, storedDraftRecords } from "./draftStorage";
 import { checkBundle, type FileAttachment } from "../conversation/fileAttachment";
 export { storedDrafts } from "./draftStorage";
 import type { ZoomFactors } from "../../shared/zoom";
@@ -451,6 +451,13 @@ export function clearHandedDraft(key: string): void {
 /** 보낸 글과 첨부를 한 번에 지운다. 나누어 지우면 첫 저장이 다른 창의 새 초안을 덮는다. `text` 는 보낸 뒤에 쓴 글이다. */
 export function clearSentDraft(key: string, text: string, sent: readonly FileAttachment[]): void {
   saveContents(key, text, (useUiStore.getState().fileLists[key] ?? []).filter((file) => !sent.includes(file)), true);
+}
+
+/** 영구히 지운 대화에 보내지 않은 글과 의견을 모두 지운다. */
+export function forgetDrafts(threadId: string): void {
+  forgetStoredDrafts(threadId);
+  const { drafts, fileLists } = useUiStore.getState();
+  for (const key of Object.keys(drafts)) if (key.includes(threadId)) clearSentDraft(key, "", fileLists[key] ?? []);
 }
 
 function saveContents(key: string, text: string, files: readonly FileAttachment[], handed = false): void {

@@ -393,6 +393,8 @@ export class DesktopSession {
    * 결과(첫 목록, rollout 전체 검사)에 덮어 쓴다. 접속마다 비운다.
    */
   private removedThreadIds = new Set<string>();
+  /** 이 연결에서 보관을 되돌린 대화이다. */
+  private readonly restoredThreadIds = new Set<string>();
   private renamedThreads = new Map<string, string>();
   // List/resume responses cannot overwrite names learned or edited after the request started.
   private titleRevision = 0;
@@ -1345,6 +1347,7 @@ export class DesktopSession {
 
   private removeThreadProjection(threadId: string): void {
     this.removedThreadIds.add(threadId);
+    this.restoredThreadIds.delete(threadId);
     // Invalidate only the in-flight resume of the removed thread, even if it is
     // unarchived again before the outstanding registration RPC completes.
     const open = this.store.getOpenThreadId() === threadId;
@@ -1371,6 +1374,8 @@ export class DesktopSession {
   /** 보관한 대화의 기록을 지운다. 서버는 그 대화가 시킨 에이전트의 기록도 함께 지우고, 되돌리는 요청은 없다. */
   async deleteThread(threadId: string): Promise<void> {
     this.assertWritable("thread/delete");
+    // 서버는 보관하지 않은 대화도 지운다. 목록을 다시 읽기 전이라도 되돌린 대화는 지우지 않는다.
+    if (this.restoredThreadIds.has(threadId)) throw new Error(t("sidebar.deleteRestored"));
     await this.client.request("thread/delete", { threadId }).catch((error: unknown) => { throw archiveError(error); });
   }
 
@@ -1749,6 +1754,7 @@ export class DesktopSession {
       this.statusChangesWhileListing = statusChanges;
       const generation = ++this.listGeneration;
       this.removedThreadIds.clear();
+      this.restoredThreadIds.clear();
       this.renamedThreads.clear();
       this.titleRevisions.clear();
       this.pendingThreadRenames.clear();
@@ -2681,6 +2687,7 @@ export class DesktopSession {
     }
     if (method === "thread/unarchived") {
       this.removedThreadIds.delete(threadId);
+      this.restoredThreadIds.add(threadId);
       void this.addUnarchivedThread(threadId);
     }
     if (method === "thread/status/changed") {
