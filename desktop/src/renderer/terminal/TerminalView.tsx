@@ -188,7 +188,7 @@ export function TerminalView({ bridge, cwd, command, threadId, visible, onShow, 
       const there = cwd === null || result.cwd === cwd;
       if (command && there) terminal.input(`${command}\r`);
       if (typed && there) bridge.write(result.id, typed);
-      if (command && !there) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
+      if ((command || typed) && !there) terminal.write(`${t("terminal.folderMissing", { path: cwd! })}\r\n`);
     });
 
     // 터미널 글자 크기 설정이나 터미널 배율이 바뀌면 열과 행을 다시 맞춘다 (plan 26 Z4, #2629).
