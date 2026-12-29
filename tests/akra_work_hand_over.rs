@@ -12,7 +12,7 @@ use akra_services::application::service::akra_work::hand_over::*;
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 const NOW: i64 = 1_798_510_000_000;
@@ -31,10 +31,33 @@ fn pull(number: u64, head: &str) -> PullRef {
     }
 }
 
+fn write_goal(db: &SqliteAkraWorkStore) {
+    let mut work = db.work("w-1").unwrap().unwrap();
+    work.goal = "다른 쓰기".into();
+    db.save(&mut work, WorkChange::default()).unwrap();
+}
+
+/// 순환이 `c-write` 를 만드는 시도에 PR #50 의 커밋을 적는다.
+fn write_head(ledger: &dyn AkraWorkStorePort, head: &str) {
+    let mut work = ledger.work("w-1").unwrap().unwrap();
+    let mut attempt = ledger.attempts(None).unwrap().pop().unwrap();
+    attempt.linked = Some(LinkedPull {
+        pull: pull(50, head),
+        linked_by: LinkedBy::Delivery,
+    });
+    attempt.state = AttemptState::Passed;
+    work.chunks[1].pull = Some(pull(50, head));
+    let change = WorkChange {
+        attempts: &[attempt],
+        ..WorkChange::default()
+    };
+    ledger.save(&mut work, change).unwrap();
+}
+
 /// 다음 저장 앞에 다른 쓰기가 끼어들 수 있는 실제 장부이다.
 struct Ledger {
     db: SqliteAkraWorkStore,
-    other_write: AtomicBool,
+    other_write: Mutex<Option<fn(&SqliteAkraWorkStore)>>,
 }
 
 impl AkraWorkStorePort for Ledger {
@@ -57,10 +80,8 @@ impl AkraWorkStorePort for Ledger {
         self.db.receipts(work_id)
     }
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
-        if self.other_write.swap(false, SeqCst) {
-            let mut other = self.db.work("w-1")?.unwrap();
-            other.goal = "다른 쓰기".into();
-            self.db.save(&mut other, WorkChange::default())?;
+        if let Some(write) = self.other_write.lock().unwrap().take() {
+            write(&self.db);
         }
         self.db.save(work, change)
     }
@@ -244,7 +265,7 @@ impl World {
         edit(&mut work, &mut dot);
         let ledger = Ledger {
             db: SqliteAkraWorkStore::open(&home).unwrap(),
-            other_write: AtomicBool::new(false),
+            other_write: Mutex::default(),
         };
         let change = WorkChange {
             attempts: &[dot],
@@ -299,8 +320,13 @@ impl World {
         self.with(|service| service.look("w-1", chunk))
     }
 
+    /// 순환이 마지막으로 적은 커밋을 검토했다.
     fn fix(&self, reviewed: &str) -> Result<HandOver, HandOverError> {
-        self.with(|service| service.fix("w-1", "c-write", reviewed, SEEN, NOW))
+        self.fix_at(reviewed, &pull(50, NEW_HEAD))
+    }
+
+    fn fix_at(&self, attempt_id: &str, reviewed: &PullRef) -> Result<HandOver, HandOverError> {
+        self.with(|service| service.fix("w-1", "c-write", attempt_id, reviewed, SEEN, NOW))
     }
 
     /// Codex 가 만든 PR #50 이 `c-write` 에 이어졌고, 순환이 새 커밋을 적었다.
@@ -309,11 +335,7 @@ impl World {
         going(world.start("c-write"));
         world.kernel_has(KernelWork::Pull(pull(50, HEAD)));
         going(world.look("c-write"));
-        world.edit(CODEX_ID, |work, attempt| {
-            attempt.linked.as_mut().unwrap().pull = pull(50, NEW_HEAD);
-            attempt.state = AttemptState::Passed;
-            work.chunks[1].pull = Some(pull(50, NEW_HEAD));
-        });
+        write_head(&*world.ledger, NEW_HEAD);
         world
     }
 
@@ -648,7 +670,7 @@ fn codex_off_stops_a_new_hand_over_and_a_resend() {
 fn another_write_in_between_is_read_again_and_kept() {
     let world = World::new(|_, _| {});
     let budget = world.work().budget.sends_left;
-    world.ledger.other_write.store(true, SeqCst);
+    *world.ledger.other_write.lock().unwrap() = Some(write_goal);
     going(world.start("c-write"));
     world.kernel_has(KernelWork::Pull(pull(50, HEAD)));
     assert_eq!(world.work().goal, "다른 쓰기");
@@ -657,7 +679,7 @@ fn another_write_in_between_is_read_again_and_kept() {
     let mut work = world.work();
     work.goal = "앞의 글".into();
     world.ledger.save(&mut work, WorkChange::default()).unwrap();
-    world.ledger.other_write.store(true, SeqCst);
+    *world.ledger.other_write.lock().unwrap() = Some(write_goal);
     going(world.look("c-write"));
     let work = world.work();
     assert_eq!(work.goal, "다른 쓰기");
@@ -735,24 +757,52 @@ fn looking_again_keeps_the_newer_head_and_the_verdict() {
     assert_eq!((world.work(), world.attempts()), before);
 
     // 다른 보기가 먼저 잇고, 새 커밋까지 적은 뒤에 이 보기의 답이 왔다.
-    let world = World::new(|_, _| {});
-    going(world.start("c-write"));
-    world.kernel_has(KernelWork::Pull(pull(50, HEAD)));
-    *world.kernel.during_look.lock().unwrap() = Some(|ledger| {
-        let mut work = ledger.work("w-1").unwrap().unwrap();
-        let mut attempt = ledger.attempts(None).unwrap().pop().unwrap();
-        attempt.linked = Some(LinkedPull {
-            pull: pull(50, NEW_HEAD),
-            linked_by: LinkedBy::Delivery,
-        });
-        let change = WorkChange {
-            attempts: &[attempt],
-            ..WorkChange::default()
-        };
-        ledger.save(&mut work, change).unwrap();
-    });
-    let kept = going(world.look("c-write"));
-    assert_eq!(kept.linked.unwrap().pull, pull(50, NEW_HEAD));
+    for late in [
+        KernelWork::Pull(pull(50, HEAD)),
+        KernelWork::Failed(HandedWorkFailure::RunFailed),
+    ] {
+        let world = World::new(|_, _| {});
+        going(world.start("c-write"));
+        world.kernel_has(late);
+        *world.kernel.during_look.lock().unwrap() = Some(|ledger| write_head(ledger, NEW_HEAD));
+        let kept = going(world.look("c-write"));
+        assert_eq!(kept.state, AttemptState::Passed);
+        assert_eq!(kept.linked.as_ref().unwrap().pull, pull(50, NEW_HEAD));
+        assert_eq!(world.attempt(CODEX_ID), kept);
+        assert_eq!(world.work().chunks[1].pull, Some(pull(50, NEW_HEAD)));
+        assert_eq!(world.ledger.receipts("w-1").unwrap(), []);
+    }
+}
+
+#[test]
+fn a_verdict_on_an_older_commit_starts_no_fix() {
+    let world = World::linked();
+    let before = (world.work(), world.attempts(), world.calls());
+    let refused = world.fix_at(CODEX_ID, &pull(50, HEAD));
+    assert!(matches!(refused, Err(HandOverError::OtherAttempt)));
+    assert_eq!((world.work(), world.attempts(), world.calls()), before);
+
+    // 새 커밋이 저장 바로 앞에 적혔다.
+    let world = World::linked();
+    let before = (world.work(), world.attempts().len(), world.calls());
+    *world.ledger.other_write.lock().unwrap() = Some(|db| write_head(db, HEAD));
+    let refused = world.fix(CODEX_ID);
+    assert!(matches!(refused, Err(HandOverError::OtherAttempt)));
+    let work = world.work();
+    assert_eq!(work.chunks[1].pull, Some(pull(50, HEAD)));
+    assert_eq!(work.chunks[1].attempt_id, before.0.chunks[1].attempt_id);
+    assert_eq!(work.chunks[1].note, before.0.chunks[1].note);
+    assert_eq!(work.budget, before.0.budget);
+    assert_eq!(world.attempt(CODEX_ID).state, AttemptState::Passed);
+    assert_eq!(
+        (world.attempts().len(), world.calls()),
+        (before.1, before.2)
+    );
+
+    // 이미 고치고 있으면 어느 커밋을 봤든 그 시도를 이어 간다.
+    let world = World::linked();
+    let fixing = going(world.fix(CODEX_ID));
+    assert_eq!(going(world.fix_at(CODEX_ID, &pull(50, HEAD))), fixing);
 }
 
 #[test]
@@ -791,7 +841,7 @@ fn a_pull_with_findings_is_fixed_by_one_new_attempt_at_its_newest_head() {
     // 고친 PR 이 다시 걸리면 그 시도를 고친다.
     world.kernel_has(KernelWork::Pull(pull(51, HEAD)));
     assert_eq!(going(world.look("c-write")).linked.unwrap().pull.number, 51);
-    let again = going(world.fix(FIX_ID));
+    let again = going(world.fix_at(FIX_ID, &pull(51, HEAD)));
     assert_eq!(again.id, format!("{FIX_ID}/codex"));
     assert_eq!(world.jobs()[2].start.as_deref(), Some(HEAD));
 }

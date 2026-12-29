@@ -50,8 +50,8 @@ pub enum HandOverError {
     Undecided,
     /// 제목에 잠긴 결정의 글이 있다. 제목은 PR 의 제목이 된다.
     LockedTitle,
-    /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다. 고치기이면 그 PR 을
-    /// 만든 열린 Codex 의 시도가 아니다.
+    /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다. 고치기이면 검토한
+    /// 커밋의 PR 이 이어진 열린 Codex 의 시도가 아니다.
     OtherAttempt,
     Missing(&'static str),
     Store(AkraWorkStoreError),
@@ -94,7 +94,8 @@ enum Seen<'a> {
 /// 고치게 할 것이다.
 #[derive(Clone, Copy)]
 struct Fix<'a> {
-    reviewed: &'a str,
+    attempt_id: &'a str,
+    pull: &'a PullRef,
     seen: &'a str,
 }
 
@@ -120,17 +121,20 @@ impl HandOverService<'_> {
     }
 
     /// Codex 의 시도 `reviewed_attempt_id` 가 만든 PR 이 검토나 CI 에서 걸렸다. 그 PR 의 끝에서 새 Codex 시도가 새 PR 로
-    /// 고친다. `seen` 은 걸린 까닭이고 조각의 `note` 가 된다. 앞의 PR 은 열린 채 둔다. 몇 번까지인지는 세지 않는다.
+    /// 고친다. `reviewed` 는 걸린 그 커밋이다: 그 뒤에 새 커밋이 적혔으면 다시 봐야 하므로 `OtherAttempt` 이다. `seen` 은
+    /// 걸린 까닭이고 조각의 `note` 가 된다. 앞의 PR 은 열린 채 둔다. 몇 번까지인지는 세지 않는다.
     pub fn fix(
         &self,
         work_id: &str,
         chunk_id: &str,
         reviewed_attempt_id: &str,
+        reviewed: &PullRef,
         seen: &str,
         now: i64,
     ) -> Result<HandOver, HandOverError> {
         let fix = Fix {
-            reviewed: reviewed_attempt_id,
+            attempt_id: reviewed_attempt_id,
+            pull: reviewed,
             seen,
         };
         let started = self.start_codex(work_id, chunk_id, Some(fix), now);
@@ -156,7 +160,7 @@ impl HandOverService<'_> {
             let mut current = self.current(work_id, chunk_id)?;
             let started = match fix {
                 None => current.handed()?,
-                Some(fix) => current.fixing(fix.reviewed)?,
+                Some(fix) => current.fixing(fix.attempt_id, fix.pull)?,
             };
             if let Some(handed) = started {
                 return match handed.state {
@@ -264,8 +268,10 @@ impl HandOverService<'_> {
                     attempt.state = AttemptState::Thrown;
                 }
                 Seen::Accepted => return Ok(HandOver::Going(attempt)),
-                // 묻는 사이에 이었으면 그 뒤에 적은 새 커밋을 덮지 않는다.
-                Seen::Pull(_) if attempt.linked.is_some() => return Ok(HandOver::Going(attempt)),
+                // 묻는 사이에 이었으면 늦은 답이다. 그 뒤에 적은 새 커밋을 덮거나 시도를 닫지 않는다.
+                Seen::Pull(_) | Seen::Failed(_) if attempt.linked.is_some() => {
+                    return Ok(HandOver::Going(attempt));
+                }
                 Seen::Pull(pull) => {
                     attempt.state = AttemptState::Looking;
                     attempt.linked = Some(LinkedPull {
@@ -408,8 +414,9 @@ impl Current {
         }
     }
 
-    /// `reviewed` 를 고치는 시도가 이미 있으면 그것이다. 없으면 `reviewed` 는 고치게 할 수 있는 지금 시도이다.
-    fn fixing(&self, reviewed: &str) -> Result<Option<&Attempt>, HandOverError> {
+    /// `reviewed` 를 고치는 시도가 이미 있으면 그것이다. 없으면 `reviewed` 는 고치게 할 수 있는 지금 시도이고, 이은 PR 이
+    /// 아직 `pull` 이다.
+    fn fixing(&self, reviewed: &str, pull: &PullRef) -> Result<Option<&Attempt>, HandOverError> {
         let handed = self.handed()?.ok_or(HandOverError::OtherAttempt)?;
         let by_codex = |it: &Attempt| it.engine == Engine::Codex;
         if handed.id.strip_suffix(CODEX) == Some(reviewed)
@@ -417,7 +424,8 @@ impl Current {
         {
             return Ok(Some(handed));
         }
-        if handed.id == reviewed && !handed.state.is_closed() && handed.linked.is_some() {
+        let linked = handed.linked.as_ref().map(|linked| &linked.pull);
+        if handed.id == reviewed && !handed.state.is_closed() && linked == Some(pull) {
             return Ok(None);
         }
         Err(HandOverError::OtherAttempt)
