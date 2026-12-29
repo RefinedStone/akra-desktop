@@ -113,6 +113,10 @@ async fn observed_done_enters_the_existing_review_service_with_the_exact_link() 
     );
     assert_eq!(request.method, GithubMergeMethod::Rebase);
     drop(requests);
+    assert_eq!(
+        world.github.pulls.lock().unwrap()[0].state,
+        GithubPrMergeState::Merged
+    );
     let ledger = world.ledger();
     assert_eq!(
         ledger.work("w-1").unwrap().unwrap().budget.sends_left,
@@ -196,17 +200,12 @@ async fn failed_ci_or_budget_or_disabled_codex_never_calls_the_review_bot() {
     }
 }
 
-#[tokio::test]
-async fn restart_recovers_a_persisted_done_and_does_not_replay_an_uncertain_merge() {
-    let mut world = World::new();
-    world.linked_pr().await;
-    world.observe_pull().await; // persisted Done, no review installed/enabled
-    world.enable_review();
-    world.github.merge_unknown.store(true, Ordering::SeqCst);
-    world.host().start_observing();
+async fn wait_for_merge(world: &World, count: usize) {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if world.github.merges.lock().unwrap().len() == 1 {
+            if world.github.merges.lock().unwrap().len() == count
+                && !world.host().has_pending_work()
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -214,11 +213,95 @@ async fn restart_recovers_a_persisted_done_and_does_not_replay_an_uncertain_merg
     })
     .await
     .unwrap();
-    world.restart();
-    world.host().start_observing();
+}
+
+fn review_state(world: &World) -> AttemptState {
+    world
+        .ledger()
+        .attempts(Some("w-1"))
+        .unwrap()
+        .into_iter()
+        .find(|a| a.role == Role::Review)
+        .unwrap()
+        .state
+}
+
+#[tokio::test]
+async fn restart_recovers_persisted_done_without_replaying_confirmed_or_uncertain_merge() {
+    for outcome in [
+        GithubPullRequestMergeOutcome::Merged {
+            merge_sha: GithubCommitSha::new("c".repeat(40)),
+        },
+        GithubPullRequestMergeOutcome::Unknown,
+    ] {
+        let mut world = World::new();
+        world.linked_pr().await;
+        world.observe_pull().await; // persisted Done, no review installed/enabled
+        world.enable_review();
+        *world.github.merge_outcome.lock().unwrap() = Some(outcome.clone());
+        world.host().start_observing();
+        wait_for_merge(&world, 1).await;
+        let expected = if matches!(outcome, GithubPullRequestMergeOutcome::Merged { .. }) {
+            GithubPrMergeState::Merged
+        } else {
+            GithubPrMergeState::Open
+        };
+        assert_eq!(world.github.pulls.lock().unwrap()[0].state, expected);
+        assert_eq!(review_state(&world), AttemptState::Looking);
+        world.restart();
+        world.host().start_observing();
+        world.observe_pull().await;
+        assert_eq!(world.review_calls(), 1);
+        assert_eq!(world.github.merges.lock().unwrap().len(), 1);
+        assert_eq!(review_state(&world), AttemptState::Looking);
+        assert_eq!(world.dots.sends(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_definite_merge_refusal_reuses_the_same_review_after_restart() {
+    let mut world = World::new();
+    world.enable_review();
+    world.linked_pr().await;
+    let before = world
+        .ledger()
+        .work("w-1")
+        .unwrap()
+        .unwrap()
+        .budget
+        .sends_left;
+    *world.github.merge_outcome.lock().unwrap() =
+        Some(GithubPullRequestMergeOutcome::BlockedByRules);
     world.observe_pull().await;
     assert_eq!(world.review_calls(), 1);
     assert_eq!(world.github.merges.lock().unwrap().len(), 1);
+    assert_eq!(review_state(&world), AttemptState::Passed);
+    assert_eq!(
+        world.github.pulls.lock().unwrap()[0].state,
+        GithubPrMergeState::Open
+    );
+    *world.github.merge_outcome.lock().unwrap() = Some(GithubPullRequestMergeOutcome::Merged {
+        merge_sha: GithubCommitSha::new("c".repeat(40)),
+    });
+    world.restart();
+    world.host().start_observing();
+    wait_for_merge(&world, 2).await;
+    assert_eq!(world.review_calls(), 1);
+    assert_eq!(review_state(&world), AttemptState::Looking);
+    assert_eq!(
+        world.github.pulls.lock().unwrap()[0].state,
+        GithubPrMergeState::Merged
+    );
+    assert_eq!(
+        world
+            .ledger()
+            .work("w-1")
+            .unwrap()
+            .unwrap()
+            .budget
+            .sends_left,
+        before - 1
+    );
     assert_eq!(world.dots.sends(), 1);
 }
 
