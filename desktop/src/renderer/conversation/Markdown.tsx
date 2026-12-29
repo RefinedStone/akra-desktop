@@ -59,6 +59,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   // 링크 안의 그림은 대체 글로 둔다. 누르면 링크를 연다.
   const label = <AnswerFilesContext.Provider value={null}>{children}</AnswerFilesContext.Provider>;
   const internal = href?.startsWith("akra:") ?? false;
+  const address = href?.startsWith("#") && local?.document !== undefined ? `${encodeURIComponent(local.document)}${href}` : href;
   if (isStorageReference(href)) {
     return <button type="button" className="storage-evidence-link" onClick={() => requestStorageEvidence(href)}>{t("conversation.showInTable")} · {children}</button>;
   }
@@ -74,7 +75,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   // `[12절](#12)` 은 문서 안의 자리이다. 글이 번호 그대로일 때만 이슈이다.
   if (href && children === href && WRITTEN_NUMBER.test(href)) return <AnswerNumber number={href}>{label}</AnswerNumber>;
   if (/^https?:/i.test(href ?? "")) return <a href={href} target="_blank" rel="noreferrer">{label}</a>;
-  const file = answerFile(href);
+  const file = answerFile(address);
   if (!file) return <>{children}</>;
   if (!local) return <span title={file.line ? `${file.path}:${file.line}` : file.path} data-file={file.path}>{children}</span>;
   return <FileLink folder={local.folder} files={local.files} file={file}>{label}</FileLink>;

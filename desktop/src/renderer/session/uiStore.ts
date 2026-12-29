@@ -356,6 +356,8 @@ function viewOf(entry: NavEntry): Partial<UiState> {
 export interface ShownDocument {
   readonly folder: string;
   readonly path: string;
+  /** 링크가 가리킨 제목이다. 처음 그릴 때 한 번 간다. */
+  readonly heading: string | undefined;
   /** 이 문서의 링크를 누른 앞 문서이다. */
   readonly from: ShownDocument | null;
 }

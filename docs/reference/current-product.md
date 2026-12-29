@@ -1479,6 +1479,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   when a turn starts or ends and when the user comes back to the window. "편집기에서 열기" opens it in the editor. The limit is 2 MB.
   The document that opens gets the focus, so the arrow keys scroll it and `Ctrl+F` / `⌘F` searches in it. In the composer and in the
   conversation the same keys search the conversation. The magnifier in the header opens the same search.
+  A link with a heading (`guide.md#설치`, or `#설치` inside a document) goes to that heading by the rule of GitHub; a notice says when the document
+  has no such heading. In an answer, `#설치` alone stays text.
   A document that a link in a document opened goes back to that document with "‹"; the first document goes back to the list. Each conversation keeps
   its open document, and each document opens at the paragraph that the person read last, in the memory of the window (`desktop/src/renderer/conversation/documentPlace.ts`).
   A file name that an answer or a document writes as inline code (`src/app.ts:12`) is a link too, when that file is in the work folder,

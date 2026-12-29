@@ -14,6 +14,7 @@ export const conversation = {
   "conversation.document": "문서 {path}",
   "conversation.relatedDocuments": "관련 문서 목록",
   "conversation.previousDocument": "앞 문서로: {name}",
+  "conversation.noHeading": "이 문서에 '{heading}' 제목이 없습니다.",
   "conversation.findInDocumentKey": "문서에서 찾기 ({key}F)",
   "conversation.openInEditor": "편집기에서 열기",
   "conversation.cannotPlay": "이 앱에서 재생할 수 없는 파일입니다.",

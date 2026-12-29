@@ -155,7 +155,9 @@ function openLinkedFile(folder: string, file: AnswerFile, from: ShownDocument | 
     // 읽는 동안 다른 대화로 옮겼거나 다른 파일을 눌렀으면 열지 않는다.
     if (useUiStore.getState().navigationRevision !== revision || lastOpenedFile !== file) return;
     openPanel("docs");
-    showDocument({ folder, path: file.path, from });
+    // 문서 안의 제목으로 가는 링크이면 앞 문서는 그대로이다.
+    const same = from !== null && fullPath(from.folder, from.path) === fullPath(folder, file.path);
+    showDocument({ folder, path: file.path, heading: file.heading, from: same ? from.from : from });
   }) : window.akra.openAnswerFile(folder, file.path, file.line);
   opened.catch((error: unknown) => toast(t("app.openFailed", { reason: errorText(error), path: file.path })));
 }
