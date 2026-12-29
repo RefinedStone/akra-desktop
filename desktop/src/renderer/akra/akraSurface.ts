@@ -8,13 +8,20 @@ import type { AnswerParams, ReadResult, SayParams, WorkView } from "../../shared
 export interface AkraSurfaceSource {
   getSnapshot(): ReadResult;
   subscribe(changed: () => void): () => void;
-  say(params: SayParams): Promise<void>;
-  answer(params: AnswerParams): Promise<void>;
+  say(params: SayParams, resendId?: string): Promise<void>;
+  answer(params: AnswerParams, resendId?: string): Promise<void>;
   /** Open only the already identified room. Never create a room or send a message. */
   openRoom(room: NonNullable<WorkView["dotRoom"]>): Promise<void>;
 }
 /** A definitive pre-dispatch rejection, never a transport timeout or lost acknowledgement. */
 export class AkraWriteNotSent extends Error {}
+
+/** An offer is valid only for the outstanding row seen by the completed read. */
+export interface Resend {
+  id: string;
+  submitted?: { params: SayParams; revision: number };
+  optionId?: string;
+}
 
 export const useAkraSurface = create<{
   source: AkraSurfaceSource | null;
@@ -24,20 +31,21 @@ export const useAkraSurface = create<{
   sending: boolean;
   sendFailed: "rejected" | "unknown" | null;
   answers: Readonly<Record<string, "pending" | "sent" | "rejected" | "unknown">>;
+  resends: Readonly<Record<string, Resend>>;
   folds: Readonly<Record<string, boolean>>;
-}>(() => ({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {} }));
+}>(() => ({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} }));
 
 let bindingGeneration = 0;
 
 /** Explicit opt-in, off by default. Disposal cannot remove a newer binding, even of the same source. */
 export function installAkraSurface(source: AkraSurfaceSource,
-  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "draftRevision">): () => void {
+  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "draftRevision" | "resends">): () => void {
   const generation = ++bindingGeneration;
-  useAkraSurface.setState({ source, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {}, ...recovered });
+  useAkraSurface.setState({ source, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, ...recovered });
   return () => {
     if (bindingGeneration === generation && useAkraSurface.getState().source === source) {
       ++bindingGeneration;
-      useAkraSurface.setState({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, folds: {} });
+      useAkraSurface.setState({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} });
     }
   };
 }
@@ -64,32 +72,43 @@ export function activeWork(snapshot: ReadResult): WorkView | null {
   return snapshot.works.find(({ work }) => work.id === last.workId) ?? null;
 }
 
+// Ordinary submission (including Enter) can never spend a resend offer.
+function canSubmit(unknown: boolean, offer: Resend | undefined, resendId?: string) {
+  if (!unknown) return resendId === undefined;
+  return !!resendId && offer?.id === resendId;
+}
+
 /** Submission state outlives the mounted screen, so navigating away cannot send it twice. */
-export async function sendDraft(source: AkraSurfaceSource, workspace: string | null): Promise<void> {
+export async function sendDraft(source: AkraSurfaceSource, workspace: string | null, resendId?: string): Promise<void> {
   const state = useAkraSurface.getState();
-  const submitted = state.draft;
+  if (state.source !== source || state.sending) return;
+  if (!canSubmit(state.sendFailed === "unknown", state.resends.say, resendId)) return;
+  const original = resendId ? state.resends.say?.submitted : undefined;
+  const params = original?.params ?? { text: state.draft.trim(), workspace };
+  const revision = original?.revision ?? state.draftRevision;
+  if (!params.text) return;
   const generation = bindingGeneration;
   const isCurrent = () => bindingGeneration === generation && useAkraSurface.getState().source === source;
-  if (state.source !== source || state.sending || state.sendFailed === "unknown" || !submitted.trim()) return;
   useAkraSurface.setState({ sending: true, sendFailed: null });
   try {
-    await source.say({ text: submitted.trim(), workspace });
+    await source.say(params, resendId);
     if (isCurrent()) {
-      useAkraSurface.setState((current) => ({ sending: false, draft: current.draftRevision === state.draftRevision && current.draft === submitted ? "" : current.draft }));
+      useAkraSurface.setState((current) => ({ sending: false, draft: current.draftRevision === revision && current.draft === state.draft ? "" : current.draft }));
     }
   } catch (error) {
     if (isCurrent()) useAkraSurface.setState({ sending: false, sendFailed: error instanceof AkraWriteNotSent ? "rejected" : "unknown" });
   }
 }
 
-export async function answerQuestion(source: AkraSurfaceSource, key: string, params: AnswerParams): Promise<void> {
+export async function answerQuestion(source: AkraSurfaceSource, key: string, params: AnswerParams, resendId?: string): Promise<void> {
   const state = useAkraSurface.getState();
-  if (state.source !== source || state.answers[key] === "pending" || state.answers[key] === "sent" || state.answers[key] === "unknown") return;
+  if (state.source !== source || state.answers[key] === "pending" || state.answers[key] === "sent") return;
+  if (!canSubmit(state.answers[key] === "unknown", state.resends[key], resendId)) return;
   const generation = bindingGeneration;
   const record = (status: "pending" | "sent" | "rejected" | "unknown") => {
     if (bindingGeneration === generation && useAkraSurface.getState().source === source) useAkraSurface.setState((current) => ({ answers: { ...current.answers, [key]: status } }));
   };
   record("pending");
-  try { await source.answer(params); record("sent"); }
+  try { await source.answer(params, resendId); record("sent"); }
   catch (error) { record(error instanceof AkraWriteNotSent ? "rejected" : "unknown"); }
 }

@@ -1,6 +1,6 @@
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type WorkView } from "../../shared/akraWork";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
-import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
 
 type Room = NonNullable<WorkView["dotRoom"]>;
 type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
@@ -8,15 +8,16 @@ type Journal = Pick<Storage, "getItem" | "setItem">;
 export interface AkraSessionDraft {
   text: string;
   revision: number;
-  submitted?: { id: string; revision: number };
+  submitted?: { id: string; revision: number; params: SayParams };
 }
 type Pending = { key: string; after: number; fingerprint: string; id: string };
 class UnconfirmedWrite extends Error {}
 const storageKey = "akra.work.outstanding.v1";
 const waitMs = 25_000;
+const writeLock = (key: string) => `${storageKey}/${key}`;
 
 // Keep conversation text out of localStorage. A1 has no client write ID.
-// Positive evidence can clear a lock, absence from a read never can.
+// Only positive evidence clears a row automatically. An explicit resend replaces it by ID.
 async function fingerprint(text: string, scope: string | null) {
   const data = new TextEncoder().encode(JSON.stringify([text, scope]));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -34,13 +35,14 @@ function readJournal(storage: Journal): JournalState {
 }
 
 async function update(storage: Journal, change: (state: JournalState) => void) {
-  const apply = () => {
+  // Return a rejected promise on a stale row so the lock is released on all runtimes.
+  const apply = async () => {
     const state = readJournal(storage);
     change(state);
     storage.setItem(storageKey, JSON.stringify(state));
   };
   if (globalThis.navigator?.locks) await navigator.locks.request(storageKey, apply);
-  else apply();
+  else await apply();
 }
 
 function settle(storage: Journal, id: string, number: number) {
@@ -114,6 +116,47 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
   }
 
+  // The previous connection may still be finishing its RPC. Read once more
+  // when it releases its lock, even if a lost write produced no notification.
+  const waiting = new Set<string>();
+  function readAfterWrite(name: string) {
+    if (waiting.has(name)) return;
+    waiting.add(name);
+    void navigator.locks.request(name, { mode: "shared" }, () => undefined).then(() => {
+      waiting.delete(name);
+      if (!disposed) void refresh();
+    }, () => waiting.delete(name));
+  }
+
+  // A read that started before a write, or has a notification queued behind it,
+  // cannot authorize replacing that write. Keep the old row until the button is pressed.
+  async function resendOffers(before: Pending[], next: ReadResult) {
+    const offers: Record<string, Resend> = {};
+    if (!before.length) return offers;
+    const held = (await globalThis.navigator?.locks?.query())?.held ?? [];
+    const outstanding = readJournal(storage).rows;
+    for (const row of before) {
+      if (!outstanding.some(item => item.id === row.id)) continue;
+      if (held.some(lock => lock.name === writeLock(row.key))) {
+        readAfterWrite(writeLock(row.key));
+        continue;
+      }
+      if (row.key === "say") {
+        offers.say = { id: row.id, submitted: draft.submitted?.id === row.id ? draft.submitted : undefined };
+        continue;
+      }
+      const [workId, questionId] = JSON.parse(row.key) as [string, string];
+      const question = next.works.find(view => view.work.id === workId)?.work.questions.find(q => q.id === questionId);
+      if (!question) continue;
+      const matches: string[] = [];
+      for (const option of question.options) {
+        if (await fingerprint(option.label, workId) === row.fingerprint) matches.push(option.id);
+      }
+      offers[row.key] = { id: row.id, optionId: matches.length === 1 ? matches[0] : undefined };
+    }
+    return offers;
+  }
+
   async function refresh() {
     dirty = true;
     if (reading || disposed) return;
@@ -122,6 +165,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     try {
       while (dirty && !disposed) {
         dirty = false;
+        const before = readJournal(storage).rows.filter(row => !sending.has(row.id));
+        if (isCurrent() && Object.keys(useAkraSurface.getState().resends).length) useAkraSurface.setState({ resends: {} });
         const delta = await client.requestBounded<ReadResult>(methods.read, { after: after() }, waitMs);
         if (disposed) return;
         const next = combine(snapshot, delta);
@@ -129,13 +174,23 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         if (disposed) return;
         snapshot = next;
         retries = 0;
+        const offers = await resendOffers(dirty ? [] : before, next);
+        if (disposed) return;
+        const resends = dirty ? {} : offers;
+        const locks = readJournal(storage).rows;
         if (!uninstall) {
-          const locks = readJournal(storage).rows;
           uninstall = installAkraSurface(source, {
-            draft: draft.text, draftRevision: draft.revision,
+            draft: draft.text, draftRevision: draft.revision, resends,
             sendFailed: locks.some(row => row.key === "say") ? "unknown" : null,
             answers: Object.fromEntries(locks.filter(row => row.key !== "say").map(row => [row.key, "unknown" as const])),
           });
+        } else if (isCurrent()) {
+          useAkraSurface.setState(state => ({
+            resends,
+            sendFailed: state.sendFailed === "unknown" && !locks.some(row => row.key === "say") ? null : state.sendFailed,
+            answers: Object.fromEntries(Object.entries(state.answers).filter(([key, status]) =>
+              status !== "unknown" || locks.some(row => row.key === key))),
+          }));
         }
         listeners.forEach(listener => listener());
       }
@@ -150,18 +205,18 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
   }
 
-  async function write(key: string, params: SayParams | AnswerParams, text: string, scope: string | null) {
-    const revision = useAkraSurface.getState().draftRevision;
+  async function dispatch(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, revision: number, resendId?: string) {
     let row: Pending;
     try {
       row = { key, after: after(), id: crypto.randomUUID(), fingerprint: await fingerprint(text, scope) };
       await update(storage, state => {
         if (!isCurrent()) throw new AkraWriteNotSent();
         const other = state.rows.find(item => item.key === key);
-        if (other) {
-          tracked.set(other.id, other);
+        if (other?.id !== resendId || (resendId && useAkraSurface.getState().resends[key]?.id !== resendId)) {
+          if (other) tracked.set(other.id, other);
           throw new UnconfirmedWrite();
         }
+        if (other) state.rows = state.rows.filter(item => item.id !== other.id);
         row.after = Math.max(after(), state.confirmed);
         state.rows.push(row);
       });
@@ -173,9 +228,10 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       await settle(storage, row.id, 0);
       throw new AkraWriteNotSent();
     }
+    if (resendId) tracked.delete(resendId);
     tracked.set(row.id, row);
     sending.add(row.id);
-    if (key === "say") draft.submitted = { id: row.id, revision };
+    if ("text" in params) draft.submitted = { id: row.id, revision, params };
     try {
       const result = await client.requestBounded<SayResult>(key === "say" ? methods.say : methods.answer, params, waitMs);
       if (!Number.isSafeInteger(result?.number) || result.number <= row.after) throw new Error("Invalid Akra acknowledgement");
@@ -192,8 +248,21 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       throw error;
     } finally {
       sending.delete(row.id);
-      // Handles a notification arriving before its write response, including
-      // a lost acknowledgement. Never repeat a write.
+    }
+  }
+
+  async function write(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, resendId?: string) {
+    // A reconnect in another window must not replace a still-running RPC.
+    const revision = resendId && draft.submitted?.id === resendId ? draft.submitted.revision : useAkraSurface.getState().draftRevision;
+    const send = () => dispatch(key, params, text, scope, revision, resendId);
+    try {
+      if (!globalThis.navigator?.locks) return await send();
+      await navigator.locks.request(writeLock(key), { ifAvailable: true }, async lock => {
+        if (!lock) throw new UnconfirmedWrite();
+        return send();
+      });
+    } finally {
+      // Reconcile late notifications and lost acknowledgements. Never repeat a write.
       if (!disposed) void refresh();
     }
   }
@@ -201,12 +270,12 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   const source: AkraSurfaceSource = {
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    say: params => write("say", params, params.text, params.workspace),
-    async answer(params) {
+    say: (params, resendId) => write("say", params, params.text, params.workspace, resendId),
+    async answer(params, resendId) {
       const question = snapshot.works.find(view => view.work.id === params.workId)?.work.questions.find(q => q.id === params.questionId);
       const choice = question?.options.find(o => o.id === params.optionId);
       if (!choice) throw new AkraWriteNotSent();
-      return write(JSON.stringify([params.workId, params.questionId]), params, choice.label, params.workId);
+      return write(JSON.stringify([params.workId, params.questionId]), params, choice.label, params.workId, resendId);
     },
     async openRoom(room) {
       if (!room.dotId || !room.roomId || !isCurrent() || !snapshot.works.some(view => view.dotRoom?.dotId === room.dotId && view.dotRoom.roomId === room.roomId)) throw new Error("Unknown Akra room");

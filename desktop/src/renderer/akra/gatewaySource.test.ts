@@ -16,6 +16,7 @@ function setup() {
   const storage = { getItem: () => saved, setItem: (_: string, value: string) => { saved = value; } };
   const calls: string[] = [];
   const reads: number[] = [];
+  const writes: unknown[] = [];
   let notify: (name: string) => void = () => {};
   const open = vi.fn(async () => {});
   const api = {
@@ -31,6 +32,7 @@ function setup() {
           reads.push(after);
           return await api.read(after) as T;
         }
+        writes.push(params);
         return await api.write() as T;
       },
       onNotification(listener) { notify = name => listener(name, {}); return () => { notify = () => {}; }; },
@@ -38,7 +40,7 @@ function setup() {
     disposers.push(stop);
     return stop;
   }
-  return { api, start, calls, reads, open, saved: () => saved, change: () => notify(AKRA_WORK_CHANGED) };
+  return { api, start, calls, reads, writes, storage, open, saved: () => saved, change: () => notify(AKRA_WORK_CHANGED) };
 }
 
 it("never exposes an unsupported Gateway or accepts a stale connection's read", async () => {
@@ -185,4 +187,134 @@ it("bounds recovery to two extra reads and never retries the write", async () =>
   await vi.waitFor(() => expect(g.reads).toHaveLength(6), { timeout: 2000 });
   expect(state().sendFailed).toBe("unknown");
   expect(g.calls.filter(m => m === methods.say)).toHaveLength(1);
+});
+
+it("offers a missing line only after reconnect has drained its reads, then replaces that row once", async () => {
+  const g = setup();
+  const session = { text: "", revision: 0 };
+  const connect: typeof connectAkra = (client, open, storage) => connectAkra(client, open, storage, session);
+  const stop = g.start(connect);
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const line = deciding.said[0]!;
+  g.api.write = async () => { throw new Error("disconnected before commit"); };
+  g.api.read = async () => { throw new Error("disconnected"); };
+  setDraft(line.text);
+  await sendDraft(state().source!, line.workspace);
+  const old = JSON.parse(g.saved()!).rows[0].id;
+  expect(g.saved()).not.toContain(line.text);
+  expect(state().resends.say).toBeUndefined();
+  setDraft("next draft");
+  stop();
+  let finish!: (result: ReadResult) => void;
+  g.api.read = () => new Promise(resolve => { finish = resolve; });
+  g.start(connect);
+  g.change();
+  const firstRead = finish;
+  firstRead(empty);
+  await vi.waitFor(() => expect(finish).not.toBe(firstRead));
+  expect(state().resends.say).toBeUndefined();
+  finish(empty);
+  await vi.waitFor(() => expect(state().resends.say?.id).toBe(old));
+  const source = state().source!;
+  await sendDraft(source, null);
+  expect(g.calls.filter(m => m === methods.say)).toHaveLength(1);
+  g.api.read = async () => deciding;
+  g.api.write = async () => {
+    const rows = JSON.parse(g.saved()!).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).not.toBe(old);
+    return { number: 1 };
+  };
+  await Promise.all([sendDraft(source, null, old), sendDraft(source, null, old)]);
+  expect(g.writes).toEqual([{ text: line.text, workspace: line.workspace }, { text: line.text, workspace: line.workspace }]);
+  expect(state().draft).toBe("next draft");
+  expect(JSON.parse(g.saved()!).rows).toEqual([]);
+  await sendDraft(source, null, old);
+  expect(g.writes).toHaveLength(2);
+  g.api.write = async () => ({ number: 3 });
+  await sendDraft(source, null);
+  expect(g.writes.at(-1)).toEqual({ text: "next draft", workspace: null });
+});
+
+it("allows a re-entered draft after app restart but never replaces a different window's row", async () => {
+  const g = setup();
+  const stop = g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  g.api.write = async () => { throw new Error("unknown"); };
+  setDraft("not persisted");
+  await sendDraft(state().source!, null);
+  stop();
+  g.start();
+  await vi.waitFor(() => expect(state().resends.say).toBeDefined());
+  const retry = state().resends.say!;
+  expect(state().draft).toBe("");
+  await sendDraft(state().source!, null, retry.id);
+  expect(g.writes).toHaveLength(1);
+  setDraft("typed again");
+  const journal = JSON.parse(g.saved()!);
+  journal.rows[0].id = "another-window";
+  g.storage.setItem("", JSON.stringify(journal));
+  await sendDraft(state().source!, null, retry.id);
+  expect(JSON.parse(g.saved()!).rows[0].id).toBe("another-window");
+  expect(g.writes).toHaveLength(1);
+});
+
+it("resends only the open question's missing choice, even after an app restart", async () => {
+  const g = setup();
+  g.api.read = async () => deciding;
+  g.api.write = async () => { throw new Error("disconnected"); };
+  const stop = g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const params = { workId: "w-1", questionId: "q-place", optionId: "below" };
+  const key = JSON.stringify([params.workId, params.questionId]);
+  await answerQuestion(state().source!, key, params);
+  stop();
+  g.start();
+  await vi.waitFor(() => expect(state().resends[key]?.optionId).toBe("below"));
+  const id = state().resends[key]!.id;
+  await answerQuestion(state().source!, key, params);
+  expect(g.writes).toHaveLength(1);
+  g.api.write = async () => ({ number: 3 });
+  await answerQuestion(state().source!, key, params, id);
+  expect(g.writes).toEqual([params, params]);
+  expect(state().answers[key]).toBe("sent");
+  expect(JSON.parse(g.saved()!).rows).toEqual([]);
+});
+
+it("does not offer the old answer after the question closes without a matching line", async () => {
+  const g = setup();
+  g.api.read = async () => deciding;
+  g.api.write = async () => { throw new Error("unknown"); };
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const params = { workId: "w-1", questionId: "q-place", optionId: "below" };
+  const key = JSON.stringify([params.workId, params.questionId]);
+  await answerQuestion(state().source!, key, params);
+  await vi.waitFor(() => expect(state().resends[key]).toBeDefined());
+  const old = state().resends[key]!.id;
+  g.api.read = async () => ({ works: feature.works, said: [] });
+  g.change();
+  await vi.waitFor(() => expect(state().source!.getSnapshot().works).toBe(feature.works));
+  expect(state().resends[key]).toBeUndefined();
+  await answerQuestion(state().source!, key, params, old);
+  expect(g.writes).toHaveLength(1);
+});
+
+it.skipIf(!globalThis.navigator?.locks)("waits for an older connection's in-flight RPC before offering a missing write", async () => {
+  const g = setup();
+  let reject!: (cause: Error) => void;
+  g.api.write = () => new Promise((_, fail) => { reject = fail; });
+  const stop = g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  setDraft("before disconnect");
+  const sending = sendDraft(state().source!, null);
+  await vi.waitFor(() => expect(g.writes).toHaveLength(1));
+  stop();
+  g.start();
+  await vi.waitFor(() => expect(state().sendFailed).toBe("unknown"));
+  expect(state().resends.say).toBeUndefined();
+  reject(new Error("ack lost"));
+  await sending;
+  await vi.waitFor(() => expect(state().resends.say).toBeDefined());
+  expect(g.writes).toHaveLength(1);
 });
