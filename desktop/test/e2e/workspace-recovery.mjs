@@ -185,6 +185,21 @@ try {
   await branch.selectOption({label:"origin/feature"});
   const text = "Prepare the isolated fixture";
   await page.getByTestId("composer-input").fill(text);
+  // 글은 다른 화면에 갔다 와도, 앱을 다시 켜도 남는다. 어디에서 시작할지도 함께 남아야 다른 곳에서 시작하지 않는다.
+  const chosen = async () => [await page.getByTestId("composer-input").inputValue(), await page.getByRole("combobox", {name:"작업 위치"}).inputValue(), await branch.locator("option:checked").textContent()];
+  const startFolder = await folderPicker.locator(":scope > button").innerText();
+  const baseRead = () => page.waitForFunction(() => document.querySelector('select[aria-label="기준 브랜치"]:enabled') !== null);
+  await page.getByTestId("fleet-open").click();
+  await page.getByTestId("home").waitFor({ state: "detached" });
+  await page.getByTestId("new-thread").click();
+  await baseRead();
+  assert.deepEqual(await chosen(), [text, "isolated", "origin/feature"], "after another screen");
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.getByRole("combobox", {name:"작업 위치"}).waitFor();
+  await baseRead();
+  assert.deepEqual(await chosen(), [text, "isolated", "origin/feature"], "after a restart");
+  requests.length = 0;
   // 홈을 연 뒤에 생긴 커밋에서 시작한다. 다시 시도는 처음 시작한 커밋을 그대로 쓴다.
   const startCommit = branchCommit = "c".repeat(40);
   let rejectFirst;
@@ -208,7 +223,12 @@ try {
   assert.equal(prepares[0].params.baseCommit,startCommit);
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/start").length,1);
   await page.getByTestId("new-folder-thread").click();
-  assert.equal(await page.getByTestId("composer-input").inputValue(),"");
+  // 시작한 대화의 격리 공간이 아니라 처음의 폴더를 다시 고른다.
+  await folderPicker.locator(":scope > button").click();
+  await folderPicker.getByRole("option").filter({ hasText: startFolder.split("\n").at(-1) }).first().click();
+  assert.equal(await folderPicker.locator(":scope > button").innerText(), startFolder);
+  await baseRead();
+  assert.deepEqual(await chosen(), ["", "isolated", "현재 브랜치 · moved"], "the base belonged to the request that started");
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
   assert.equal(sentMessage.threadId,"prepared-thread");
   assert.equal(sentMessage.input[0].text,text);

@@ -129,7 +129,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
   const isolated = workspaceMode === "isolated" ? homeCwd : null;
   const [baseResult, setBaseResult] = useState<{cwd: string; connection: typeof connection; graph?: GitGraphPage; error?: string} | null>(null);
   const [baseRead, setBaseRead] = useState(0);
-  const [baseChoice, setBaseChoice] = useState<{cwd: string; key: string; name: string} | null>(null);
+  const baseChoice = useUiStore((state) => state.homeBase);
   const [starting, setStarting] = useState<WorkspaceStart | null>(null);
   const [startingClaude, setStartingClaude] = useState(false);
   useEffect(() => {
@@ -258,7 +258,7 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
           {isolated && <label>{t("views.baseBranch")} <select aria-label={t("views.baseBranch")} value={chosen?.key ?? ""} disabled={!base?.graph?.head}
             onChange={event => {
               const ref = names.find(candidate => refKey(candidate) === event.currentTarget.value);
-              setBaseChoice(ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null);
+              useUiStore.setState({ homeBase: ref ? {cwd: isolated, key: refKey(ref), name: ref.name} : null });
             }}>
             <option value="">{base?.graph?.head ? `${names.some(ref => ref.head) ? t("views.currentBranch") : t("views.currentCommit")} · ${headName(base.graph)}` : t("views.currentHead")}</option>
             {chosen && !branch && <option value={chosen.key} disabled>{t("views.refMissing", { name: chosen.name })}</option>}

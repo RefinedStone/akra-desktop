@@ -6,7 +6,7 @@ import { useAttentionSignals } from "./kernel/useAttentionSignals";
 // 화면 틀이다 (R10): 사이드바, 위 막대, 본문(새 스레드 · 현황판 · 대화와 입력창), 터미널, 오른쪽 패널.
 // 모양은 UX 블루프린트(`blueprint/`)를 따른다. 대화 상태는 `DesktopSession` 과 `desktopStore` 가 가진다.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { keepFolder, openNewThread, openThreadFolder } from "./session/newThread";
+import { keepPlace, openNewThread, openThreadFolder } from "./session/newThread";
 import { NEW_THREAD, type ThreadModelSettings } from "./session/nextTurnSettings";
 
 import { extensionEvent, useRepositoryExtensions, useLocalUserExtensions, type ChangeSubscription, type ExtensionCall } from "./extensions/repositoryExtensions";
@@ -727,7 +727,7 @@ export function App() {
   useEffect(() => window.akra.settings.reportWorking(Boolean(activeThreads?.length || claudeThreads?.length), activeThreads && [...activeThreads, ...claudeThreads ?? []],
     codexElsewhere || terminalWorks), [activeThreads, claudeThreads, codexElsewhere, terminalWorks]);
   useAttentionSignals();
-  useEffect(keepFolder, []);
+  useEffect(keepPlace, []);
   useEffect(() => keepUnread(useDesktopStore, "codex"), []);
   useEffect(() => keepUnread(remoteHostStore(CLAUDE_HOST), "claude"), []);
   // 프로젝트(열린 스레드의 폴더)가 바뀌면 이 창이 연 로컬 복원본을 다시 잠근다 (#2427).
@@ -1726,6 +1726,8 @@ export function App() {
       setDraft(key, text);
       changeImages(threadId, () => images);
     }
+    // 고른 기준은 시작한 일의 것이다. 다음 새 대화는 폴더의 지금 커밋에서 시작한다.
+    useUiStore.setState({ homeBase: null });
     return true;
   };
   const writerCard = <WriterElsewhereCard onReconnect={async () => session.current?.hold()} onFork={forkOpenThread} />;
