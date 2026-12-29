@@ -842,9 +842,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
           </div>}
           {!home && <AgentFillMark name="composer/message" />}
           <div className="composer-bar">
-            {(home || remoteDraftKey) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || readOnly} /></div>}
+            {(home || remoteDraftKey) && <div data-agent-deny style={{ display: "contents" }}><AddImageButton images={attachFiles} disabled={sending || !connected || locked} /></div>}
             {target && actions.manifestRequest && <div data-agent-deny style={{ display: "contents" }}>
-              <ComposerAddMenu key={draftKey} disabled={readOnly} items={{
+              <ComposerAddMenu key={draftKey} disabled={!connected || locked} items={{
                 images: attachFiles,
                 fileRange: (done) => <FileRangeForm target={target} request={actions.manifestRequest!} turnId={transcript?.turns.at(-1)?.id ?? null} disabled={readOnly} done={done} />,
                 documents: !inProgress && actions.proposeTurnContext ? <TurnContextReview threadId={target.threadId} revision={revision}

@@ -103,6 +103,12 @@ try {
   await page.keyboard.type(" 에 이어서");
   await give("paste", "early.png");
   await shows(["a.png", "early.png"]);
+  await page.getByTestId("composer-add").click();
+  await page.getByTestId("add-image").waitFor();
+  await page.getByTestId("image-picker").setInputFiles({ name: "chosen.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  await shows(["a.png", "early.png", "chosen.png"]);
+  await page.keyboard.press("Escape");
+  await composer.focus();
   await page.keyboard.press("Enter");
   const wait = page.locator(".composer-area .error");
   await wait.filter({ hasText: "대화를 여는 중입니다" }).waitFor();
@@ -112,6 +118,8 @@ try {
   assert.equal(await composer.inputValue(), "a 의 글 에 이어서");
   assert.equal(await composer.evaluate((input) => document.activeElement === input), true);
   assert.deepEqual(starts, [], "nothing is sent by itself");
+  await page.getByTestId("attachment-remove").last().click();
+  await shows(["a.png", "early.png"]);
   await page.getByTestId("attachment-remove").last().click();
   // 여는 동안 다른 칸으로 간 사람의 포커스는 가져오지 않는다.
   holdPage = new Promise((resolve) => { opened = resolve; });
