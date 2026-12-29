@@ -79,7 +79,7 @@ import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } 
 import { type ExperimentalConnection, within } from "./experimentalConnection";
 import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
 import { type Leftover, readLeftover, refused } from "./leftover";
-import { outlivingCommands, type RunningCommand, setRunningCommands } from "./runningCommand";
+import { leaveRunningCommands, type RunningCommand, setRunningCommands } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
@@ -1812,8 +1812,7 @@ export class DesktopSession {
     // The Gateway drops an unsubscribed thread's sources, so a saved title source cannot be used again.
     if (previousId && previousId !== nextThreadId) {
       this.titleSources.delete(previousId);
-      // 도는 턴의 명령은 턴과 함께 끝난다. 턴이 끝나면 세션이 다시 읽는다.
-      setRunningCommands(previousId, outlivingCommands(previousId, this.store.getTranscript()?.turns.at(-1)));
+      leaveRunningCommands(previousId, this.store.getTranscript()?.turns.at(-1));
       this.nextTurnQueue.pauseAttached(t("session.queueAttachmentsMoved"));
     }
     if (this.canSend() && previousId && previousSubscribed && previousId !== nextThreadId) {

@@ -19,7 +19,7 @@ const server = (status) => ({ type: "commandExecution", id: "serve", command: "n
 const answer = { type: "agentMessage", id: "answer", text: "서버를 켰습니다.", phase: "final_answer", memoryCitation: null };
 const live = { id: "live", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null, items: [ask, server("inProgress")] };
 const old = { id: "old", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000, items: [ask, answer] };
-const threads = { live: [live], old: [old], elsewhere: [old] };
+const threads = { live: [live], old: [old], elsewhere: [old], away: [{ ...live, id: "away", items: [ask, { ...server("inProgress"), id: "api" }] }] };
 const listing = Object.keys(threads).map((id, index) => ({ ...listed, id, name: id, updatedAt: 100 - index }));
 const terminal = (processId, itemId, command) => ({ itemId, processId, command, cwd: listed.cwd, osPid: null, cpuPercent: null, rssKb: null });
 const running = {
@@ -155,6 +155,25 @@ try {
   await open("elsewhere");
   await line.waitFor({ state: "detached" });
   console.log("PASS the list tells the truth about a command that did not stop");
+
+  // 도는 턴을 두고 떠나면 그 턴의 명령은 턴이 끝난 뒤부터 센다. 그때 목록을 읽지 못해도 센다.
+  const counted = () => app.evaluate(() => globalThis.counted.at(-1));
+  assert.equal(await counted(), 1, "the command of the conversation before");
+  running.away = [terminal("4105", "api", "npm run api")];
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "away", status: { type: "active", activeFlags: [] } });
+  await open("away");
+  await page.getByTestId("item-command").waitFor();
+  await page.waitForTimeout(300);
+  await open("elsewhere");
+  await page.getByTestId("item-command").waitFor({ state: "detached" });
+  await page.waitForTimeout(300);
+  assert.equal(await counted(), 1, "a running turn that the person left asks nothing new");
+  broken = true;
+  gateway.sendAppServerNotification("turn/completed", { threadId: "away", turn: { ...threads.away[0], status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
+  gateway.sendAppServerNotification("thread/status/changed", { threadId: "away", status: { type: "idle" } });
+  for (let tries = 0; tries < 100 && await counted() !== 2; tries += 1) await page.waitForTimeout(50);
+  assert.equal(await counted(), 2, "its end counts the command, also when the list cannot be read");
+  console.log("PASS a command of a turn that the person left is counted from the end of the turn");
 } finally {
   await app?.close();
   await gateway.close();
