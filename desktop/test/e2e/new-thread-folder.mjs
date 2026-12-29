@@ -205,23 +205,31 @@ try {
   assert.equal(await missing.count(), 0);
   await chip.click();
   assert.equal(await row.getByRole("textbox").count(), 0, "a short list has no search field");
-  await row.getByRole("option").filter({ hasText: gone }).click();
-  await missing.waitFor();
-  // 다른 앱에서 폴더를 되돌리고 오면 표시가 없어진다.
+  const offered = row.getByRole("option").filter({ hasText: gone });
+  await row.getByRole("option").filter({ hasText: app1 }).waitFor();
+  await offered.waitFor({ state: "detached" });
+  // 다른 앱에서 폴더를 되돌리고 오면 다시 고를 수 있다. 고른 폴더를 지우면 그렇다고 말한다.
   await mkdir(gone);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await missing.waitFor({ state: "detached" });
-  await rm(gone, { recursive: true });
+  await offered.click();
+  await picked(gone);
+  assert.equal(await missing.count(), 0);
+  await rm(gone, { recursive: true, maxRetries: 20, retryDelay: 250 }); // Windows 에서는 Git 이 이 폴더를 읽는 동안 지우지 못한다.
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await missing.waitFor();
   await chip.click();
+  await offered.waitFor();
   await row.getByRole("option").filter({ hasText: app2 }).click();
   await missing.waitFor({ state: "detached" });
-  console.log("PASS a deleted folder is not chosen, and says so when the user chooses it");
+  await chip.click();
+  await offered.waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+  console.log("PASS a deleted folder is not offered, and a chosen folder that is deleted says so");
 
   // 폴더가 많으면 찾는다. 다른 폴더를 고르는 줄은 찾아도 남는다.
   const few = listed.length;
   listed.push(...Array.from({ length: 12 }, (_, index) => thread(`many-${index}`, join(root, `many-${index}`))));
+  for (let index = 0; index < 12; index += 1) await mkdir(join(root, `many-${index}`));
   await page.reload();
   await page.getByTestId("thread-entry").nth(8).waitFor({ timeout: 30_000 });
   await newThreadAfter("in-beta");

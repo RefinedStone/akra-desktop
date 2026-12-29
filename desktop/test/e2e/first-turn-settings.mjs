@@ -10,6 +10,7 @@ import { _electron as electron } from "playwright-core";
 
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
 import { closePop, openPop, option } from "./fixtures/composerBar.mjs";
+import { everyFolderExists } from "./fixtures/folders.mjs";
 
 const desktopDir = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const userData = await mkdtemp(join(tmpdir(), "akra-first-turn-"));
@@ -51,6 +52,7 @@ try {
   page.setDefaultTimeout(15_000);
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   await page.getByTestId("thread-entry").nth(1).waitFor();
+  await everyFolderExists(app, page);
   const chip = (name) => page.getByTestId(`next-turn-${name}`);
   const pickFolder = async (cwd) => {
     const picker = page.getByTestId("home").locator(".home-pickers .picker").first();
