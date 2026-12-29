@@ -22,6 +22,7 @@ use akra_services::application::service::akra_work::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -31,6 +32,9 @@ use std::time::Duration;
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const TEST: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const NEW_BASE: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const NEW_TEST: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const MERGED: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 fn clean() -> GithubPullRequestObservation {
     GithubPullRequestObservation {
@@ -78,6 +82,7 @@ struct Fake {
     change: fn(&mut GithubPullRequestObservation),
     fix: bool,
     initial: Mutex<GithubPullRequestObservation>,
+    sequence: Mutex<VecDeque<GithubPullRequestObservation>>,
 }
 
 impl GithubPullRequestPort for Fake {
@@ -89,8 +94,12 @@ impl GithubPullRequestPort for Fake {
         unreachable!()
     }
     fn read(&self, _: &Target) -> Result<GithubPullRequestObservation, Error> {
+        let index = self.reads.fetch_add(1, Ordering::Relaxed);
+        if let Some(observed) = self.sequence.lock().unwrap().pop_front() {
+            return Ok(observed);
+        }
         let mut observed = self.initial.lock().unwrap().clone();
-        if self.reads.fetch_add(1, Ordering::Relaxed) > 0 {
+        if index > 0 {
             (self.change)(&mut observed);
         }
         Ok(observed)
@@ -105,7 +114,7 @@ impl GithubPullRequestPort for Fake {
         self.sent.lock().unwrap().push(r.clone());
         Ok(if self.merged.load(Ordering::Relaxed) {
             GithubPullRequestMergeOutcome::Merged {
-                merge_sha: Sha::new(TEST),
+                merge_sha: Sha::new(MERGED),
             }
         } else {
             GithubPullRequestMergeOutcome::Unknown
@@ -194,6 +203,7 @@ fn scenario(
         change,
         fix,
         initial: Mutex::new(clean()),
+        sequence: Mutex::default(),
     };
     test(&fake, &db);
     drop(db);
@@ -476,7 +486,7 @@ fn ordinary_rust_and_tsx_pulls_pass_review_and_ci_then_dispatch_the_exact_head()
                 assert_eq!(
                     run(f, db, true),
                     ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Merged {
-                        merge_sha: Sha::new(TEST)
+                        merge_sha: Sha::new(MERGED)
                     })
                 );
                 assert_eq!(f.calls.load(Ordering::Relaxed), 1);
@@ -487,9 +497,12 @@ fn ordinary_rust_and_tsx_pulls_pass_review_and_ci_then_dispatch_the_exact_head()
 }
 
 fn advance_base(read: &mut GithubPullRequestObservation) {
-    let base = Sha::new("dddddddddddddddddddddddddddddddddddddddd");
-    read.base_sha = Some(base.clone());
-    read.test_merge.as_mut().unwrap().parents[0] = base;
+    read.base_sha = Some(Sha::new(NEW_BASE));
+    read.test_merge = Some(GithubTestMerge {
+        sha: Sha::new(NEW_TEST),
+        parents: [Sha::new(NEW_BASE), Sha::new(HEAD)],
+    });
+    read.required_checks.as_mut().unwrap().sha = Sha::new(NEW_TEST);
 }
 
 #[test]
@@ -520,10 +533,7 @@ fn base_move_refreshes_facts_without_another_review_even_after_a_refused_dispatc
             assert_eq!(sent.len(), 1);
             assert_eq!(
                 sent[0].expected_base,
-                Some((
-                    "repo-sample-1".into(),
-                    Sha::new("dddddddddddddddddddddddddddddddddddddddd")
-                ))
+                Some(("repo-sample-1".into(), Sha::new(NEW_BASE)))
             );
         });
     }
@@ -573,4 +583,113 @@ fn ordinary_code_sensitive_content_and_renames_still_need_a_person() {
             ChangeRisk::NeedsPerson(reason)
         );
     }
+}
+
+#[test]
+fn standard_ci_and_dependency_paths_require_a_person_including_rename_sources() {
+    use SensitiveChange::{CiConfiguration, DependencyInstallScripts};
+    for (path, reason) in [
+        (".circleci/config.yml", CiConfiguration),
+        (".buildkite/pipeline.yml", CiConfiguration),
+        (".travis.yml", CiConfiguration),
+        ("azure-pipelines.yml", CiConfiguration),
+        ("bitbucket-pipelines.yml", CiConfiguration),
+        ("npm-shrinkwrap.json", DependencyInstallScripts),
+        ("pubspec.yaml", DependencyInstallScripts),
+        ("src/Widgets.csproj", DependencyInstallScripts),
+        ("requirements.in", DependencyInstallScripts),
+        ("go.sum", DependencyInstallScripts),
+        ("Package.resolved", DependencyInstallScripts),
+        (".yarnrc.yml", DependencyInstallScripts),
+    ] {
+        for renamed in [false, true] {
+            scenario(
+                |_| {},
+                false,
+                4,
+                |f, db| {
+                    let mut initial = f.initial.lock().unwrap();
+                    let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                    if renamed {
+                        file.path = "src/ordinary.rs".into();
+                        file.previous_path = Some(path.into());
+                    } else {
+                        file.path = path.into();
+                    }
+                    assert_eq!(
+                        merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                        ChangeRisk::NeedsPerson(reason),
+                        "{path}, renamed={renamed}"
+                    );
+                    drop(initial);
+                    assert_eq!(
+                        run(f, db, true),
+                        ReviewOutcome::Blocked(PullMergeDecision::NeedsPerson(reason))
+                    );
+                    assert!(
+                        f.sent.lock().unwrap().is_empty(),
+                        "{path}, renamed={renamed}"
+                    );
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn stale_test_merge_then_pending_new_ci_then_pass_reuses_the_one_review() {
+    scenario(
+        |_| {},
+        false,
+        4,
+        |f, db| {
+            let mut stale = clean();
+            stale.base_sha = Some(Sha::new(NEW_BASE));
+            let mut passed = clean();
+            advance_base(&mut passed);
+            let mut pending = passed.clone();
+            pending.required_checks.as_mut().unwrap().checks[0].status =
+                GithubRequiredCheckStatus::Pending;
+            *f.sequence.lock().unwrap() = VecDeque::from([
+                clean(),
+                stale,
+                pending.clone(),
+                pending,
+                passed.clone(),
+                passed,
+            ]);
+            f.merged.store(true, Ordering::Relaxed);
+            for expected in [
+                ReviewOutcome::Blocked(PullMergeDecision::Rejected(
+                    PullMergeRejection::TestMergeBaseChanged,
+                )),
+                ReviewOutcome::Blocked(PullMergeDecision::Rejected(
+                    PullMergeRejection::RequiredCheck {
+                        name: "Gate".into(),
+                        status: RequiredCheckStatus::Pending,
+                    },
+                )),
+            ] {
+                assert_eq!(run(f, db, true), expected);
+                assert!(f.sent.lock().unwrap().is_empty());
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            }
+            assert_eq!(
+                run(f, db, true),
+                ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Merged {
+                    merge_sha: Sha::new(MERGED),
+                })
+            );
+            assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(db.works().unwrap()[0].budget.sends_left, 3);
+            assert_eq!(db.receipts("w-1").unwrap().len(), 1);
+            let sent = f.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(
+                sent[0].expected_base,
+                Some(("repo-sample-1".into(), Sha::new(NEW_BASE)))
+            );
+        },
+    );
 }
