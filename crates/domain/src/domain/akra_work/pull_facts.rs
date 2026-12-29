@@ -1,6 +1,7 @@
 //! Pure facts for PR decisions. Callers map provider results here without erasing unknowns.
 //! No transport, clock, credential, or repository access belongs in this module.
-use super::attempt::{Attempt, PullRef, Role};
+use super::attempt::{Attempt, MessageKind, PullRef, Role};
+use super::engine::Engine;
 use super::{Chunk, ChunkState, Work, WorkStage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +63,8 @@ pub enum PullContextRejection {
     BaseUnknown,
     BaseMismatch,
     OpenedAtUnknown,
+    ThrowUnknown,
+    ThrowTimeUnknown,
     OpenedBeforeAttempt,
     HeadRepositoryUnknown,
     ForkNotSupported,
@@ -157,7 +160,7 @@ pub(super) fn validate_context<'a>(
         return Err(Reject::BaseMismatch);
     }
     let opened_at = pull.opened_at.ok_or(Reject::OpenedAtUnknown)?;
-    if opened_at < attempt.started_at {
+    if opened_at < opening_bound(attempt)? {
         return Err(Reject::OpenedBeforeAttempt);
     }
     let head_repository = pull
@@ -192,4 +195,29 @@ pub(super) fn validate_context<'a>(
         return Err(Reject::AttemptAlreadyLinked);
     }
     Ok(chunk)
+}
+
+fn opening_bound(attempt: &Attempt) -> Result<i64, PullContextRejection> {
+    use PullContextRejection as Reject;
+    if attempt.engine != Engine::Dot {
+        return Ok(attempt.started_at);
+    }
+    let thrown = attempt.throw.as_ref().ok_or(Reject::ThrowUnknown)?;
+    let mut first_messages = thrown
+        .messages
+        .iter()
+        .filter(|message| message.kind == MessageKind::First);
+    let first = first_messages.next().ok_or(Reject::ThrowTimeUnknown)?;
+    if first_messages.next().is_some() {
+        return Err(Reject::ThrowTimeUnknown);
+    }
+    let sent = first
+        .sent
+        .as_ref()
+        .filter(|sent| has_text(&sent.message_id))
+        .ok_or(Reject::ThrowTimeUnknown)?;
+    if sent.at < attempt.started_at {
+        return Err(Reject::ThrowTimeUnknown);
+    }
+    Ok(sent.at)
 }
