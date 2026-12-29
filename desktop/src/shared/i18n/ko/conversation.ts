@@ -768,6 +768,7 @@ export const conversation = {
   "conversation.answerElsewhere": "다른 창에서 이 답을 보내고 있거나 이미 보냈습니다. 대화 기록을 확인하세요.",
   "conversation.answerMoved": "답을 보낼 대화가 바뀌었습니다.",
   "conversation.answerNotConfirmed": "답의 접수를 확인하지 못했습니다. 대화 기록에 답이 없으면 입력창에 써서 보내세요.",
+  "conversation.failedAway": "'{title}' 대화의 요청이 실패했습니다. {reason}",
   "conversation.movedNotSent": "다른 대화로 옮겨서 보내지 않았습니다. 원래 대화에서 보내세요.",
   "conversation.changedNotQueued": "바뀐 첨부는 예약할 수 없습니다. 줄을 다시 고르거나, 턴이 끝난 뒤에 보내세요.",
   "conversation.attachmentsChanged": "그 사이에 첨부가 바뀌어 보내지 않았습니다. 다시 확인하세요.",

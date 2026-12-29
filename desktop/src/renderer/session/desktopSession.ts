@@ -78,7 +78,7 @@ import { ThreadCompactionController } from "./threadCompaction";
 import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } from "./turnPages";
 import { type ExperimentalConnection, within } from "./experimentalConnection";
 import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
-import { readLeftover } from "./leftover";
+import { type Leftover, readLeftover } from "./leftover";
 import type { RunningCommand } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
@@ -379,6 +379,8 @@ export class DesktopSession {
   /** 새 글을 읽은 차례이다. 나중에 시작한 읽기가 있으면 앞의 답은 옛 기록이라서 버린다. */
   private newTurnsRead = 0;
   private holding: { generation: number; done: Promise<void> } | null = null;
+  /** 보낼 글이 연결을 기다리는 대화이다. */
+  private readonly sendsWaiting = new Set<string>();
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
   private followed: { threadId: string; updatedAt: number; at: number } | null = null;
@@ -760,7 +762,18 @@ export class DesktopSession {
     if (!threadId || (trimmed.length === 0 && images.length === 0)) {
       return;
     }
-    if (this.viewedThreadId === threadId) await this.hold();
+    if (this.viewedThreadId === threadId) {
+      const generation = this.conversationGeneration;
+      this.sendsWaiting.add(threadId);
+      try {
+        await this.hold();
+      } catch (error) {
+        if (generation === this.conversationGeneration) throw error;
+      } finally {
+        this.sendsWaiting.delete(threadId);
+      }
+      if (generation !== this.conversationGeneration) return this.sendAfterLeaving(threadId, trimmed, images, beforeSend, approval);
+    }
     this.assertTurnSubmissionAvailable(threadId);
     const transcript = this.store.getTranscript();
     const activeTurn = isTurnInProgress(transcript) ? transcript?.turns.at(-1) : undefined;
@@ -779,6 +792,28 @@ export class DesktopSession {
     this.store.addSteer({ threadId, turnId: expectedTurnId, item });
     this.displayAcceptedTitle(threadId, trimmed);
     return response?.turnId;
+  }
+
+  /**
+   * 연결을 기다리는 동안 사용자가 다른 대화로 옮겼다. 긴 대화의 연결은 몇 초 걸린다. 보던 화면은 그대로 두고 글만 보낸다. 첨부한 파일과
+   * 승인은 그 대화의 화면을 보고 정한 것이라서 보내지 않는다.
+   */
+  private async sendAfterLeaving(threadId: string, text: string, images: readonly string[], beforeSend?: (id: number) => void,
+    approval?: TurnContextApproval): Promise<string | undefined> {
+    if (this.store.getOpenThreadId() === threadId) return this.sendMessage(text, images, beforeSend, approval);
+    try {
+      if (beforeSend || approval) throw new Error(t("session.movedNotSent"));
+      if (await this.readLeftoverOf(threadId)) throw new Error(t("session.leftoverFirst"));
+      const { thread, writerElsewhere } = await this.subscribeOrRead(threadId);
+      if (writerElsewhere) throw new Error(WRITER_ELSEWHERE_SEND_ERROR);
+      if (thread.status.type === "active") throw new Error(t("session.turnChanged"));
+      this.assertTurnSubmissionAvailable(threadId);
+      return (await this.startTextTurn(threadId, text, { images, beforeSend: undefined })).turn?.id;
+    } catch (error) {
+      // 턴이 시작했는지 모르면 구독을 남긴다. 보내지 않은 것이 분명하면 잠금을 돌려준다.
+      if (!(error instanceof JsonRpcError) || isDefiniteRejection(error)) this.releaseUnopened(threadId);
+      throw error;
+    }
   }
 
   /** 방금 만든 대화의 첫 메시지이다. 사용자가 그사이 옮겨 열지 않은 대화에도 보낸다. */
@@ -1257,7 +1292,7 @@ export class DesktopSession {
           this.forkOutcomes.resolve(sourceThreadId, attemptId);
           if (this.listFork(forked)) {
             onCreated(forked.id);
-            this.releaseUnopenedFork(forked.id);
+            this.releaseUnopened(forked.id);
           }
         }
       }, error => {
@@ -1279,7 +1314,7 @@ export class DesktopSession {
       await this.resumeOpenThread({ thread: forked, writerElsewhere: false });
       return { kind: "opened", threadId: forked.id };
     }
-    this.releaseUnopenedFork(forked.id);
+    this.releaseUnopened(forked.id);
     return { kind: "created", threadId: forked.id };
   }
 
@@ -1296,10 +1331,10 @@ export class DesktopSession {
     return true;
   }
 
-  /** 사용자가 열지 않은 포크는 fork 가 건 구독을 끝낸다. */
-  private releaseUnopenedFork(forkThreadId: string): void {
-    if (this.store.getOpenThreadId() !== forkThreadId) {
-      void this.client.request("thread/unsubscribe", { threadId: forkThreadId }).catch(() => undefined);
+  /** 사용자가 보고 있지 않은 대화의 구독을 끝낸다: 열지 않은 포크와 연결하는 동안 떠난 대화. */
+  private releaseUnopened(threadId: string): void {
+    if (this.store.getOpenThreadId() !== threadId) {
+      void this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
     }
   }
 
@@ -1524,14 +1559,18 @@ export class DesktopSession {
    */
   private async findLeftover(threadId: string): Promise<boolean> {
     const read = ++this.leftoverReads;
-    const history = this.history?.();
     // `undefined` 는 읽지 못한 것이다. 이미 보인 카드는 사람이 정하거나 다시 읽을 때까지 그대로 둔다.
-    const leftover = history && await history.ready()
-      ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => undefined) : undefined;
+    const leftover = await this.readLeftoverOf(threadId);
     if (this.store.getOpenThreadId() !== threadId || this.viewedThreadId !== threadId) return false;
     // 늦게 온 앞의 답이 새 답을 덮지 않는다. 앞의 답이 "없음" 이어도 새 답이 찾은 것이 있으면 있는 것이다.
     if (leftover !== undefined && read === this.leftoverReads) this.store.setLeftover(leftover);
     return (leftover ?? this.store.getLeftover()) !== null;
+  }
+
+  private async readLeftoverOf(threadId: string): Promise<Leftover | null | undefined> {
+    const history = this.history?.();
+    return history && await history.ready()
+      ? await within(EXPERIMENTAL_TIMEOUT_MS, readLeftover(history.request, threadId), "thread/queue/list").catch(() => undefined) : undefined;
   }
 
   /** Codex 앱에서 예약한 말을 지운다. */
@@ -1558,9 +1597,9 @@ export class DesktopSession {
       this.loading = null;
       this.store.updateTranscript((current) => current.threadId === threadId ? applyNotifications(current, loading.buffer) : current);
     };
-    // 연결하는 동안 떠난 대화의 잠금을 돌려준다. 떠날 때에는 아직 보기만 한 대화라서 구독을 끝내지 않았다.
+    // 연결하는 동안 떠난 대화의 잠금을 돌려준다. 떠날 때에는 아직 보기만 한 대화라서 구독을 끝내지 않았다. 보낼 글이 있으면 그 글이 쓴다.
     const giveBack = () => {
-      if (this.connected && this.store.getOpenThreadId() !== threadId) void this.client.request("thread/unsubscribe", { threadId }).catch(() => undefined);
+      if (this.connected && !this.sendsWaiting.has(threadId)) this.releaseUnopened(threadId);
     };
     try {
       if (!isCurrent()) return;

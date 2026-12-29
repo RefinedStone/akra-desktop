@@ -269,6 +269,12 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     return () => observer.disconnect();
   }, [editingGoal, fit]);
 
+  // 답을 기다리는 동안 다른 화면으로 옮기면 이 입력창은 없다. 그때의 오류는 알림으로 보인다.
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
   const run = async (action: () => Promise<void>) => {
     setError(null);
     setRejected(null);
@@ -282,7 +288,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         refreshGoals();
         return;
       }
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      if (shown.current) setError(reason);
+      else toast(t("conversation.failedAway", { title: transcript?.title || t("common.newThread"), reason }));
     }
   };
 

@@ -1839,19 +1839,88 @@ describe("a thread that no one has open", () => {
     expect(state).toMatchObject({ writerElsewhere: false, lockedElsewhere: false });
   });
 
-  it("gives the lock back when the person left before the subscription, and does not send there", async () => {
+  it("gives the lock back when the person only typed and left before the subscription", async () => {
     const { session, sent, receive, asked } = await viewed();
-    const sending = session.sendMessage("계속해 줘");
-    sending.catch(() => undefined);
+    const typing = session.hold();
+    typing.catch(() => undefined);
     await flush();
     void session.openThread("other");
     expect(asked("thread/unsubscribe")).toBe(0);
-    const resume = sent.find((message) => message.method === "thread/resume" && (message.params as { threadId: string }).threadId === "old");
-    expect(resume).toBeDefined();
-    receive({ jsonrpc: "2.0", id: resume?.id, result: { thread: thread(5, "idle") } });
-    await expect(sending).rejects.toThrow("대화를 옮겨서");
+    receive({ jsonrpc: "2.0", id: sent.find((message) => message.method === "thread/resume")?.id, result: { thread: thread(5, "idle") } });
+    await expect(typing).rejects.toThrow("대화를 옮겨서");
     expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
-    expect(asked("turn/start")).toBe(0);
+  });
+
+  describe("when the person sends and leaves before the subscription", () => {
+    async function left(beforeSend?: (id: number) => void) {
+      const h = await viewed();
+      const sending = h.session.sendMessage("계속해 줘", [], beforeSend);
+      sending.catch(() => undefined);
+      await flush();
+      void h.session.openThread("other");
+      const resumes = () => h.sent.filter((message) => message.method === "thread/resume" && (message.params as { threadId: string }).threadId === "old");
+      const answer = async (result: object) => { h.receive({ jsonrpc: "2.0", id: resumes().at(-1)?.id, ...result }); await flush(); };
+      return { ...h, sending, resumes, answer };
+    }
+
+    it("sends the text there and leaves the open conversation alone", async () => {
+      const { sending, sent, state, answer, replyTo, asked } = await left();
+      await answer({ result: { thread: thread(5, "idle") } });
+      await answer({ result: { thread: thread(5, "idle") } });
+      expect(sent.find((message) => message.method === "turn/start")?.params).toMatchObject({ threadId: "old", input: [{ type: "text", text: "계속해 줘" }] });
+      replyTo("turn/start", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(state.openThreadId).toBe("other");
+      expect(asked("turn/start")).toBe(1);
+      expect(asked("thread/unsubscribe")).toBe(0); // 도는 턴의 구독은 떠난 대화처럼 남긴다.
+    });
+
+    it("sends one time after a return to the conversation", async () => {
+      const { session, sending, state, answer, replyTo, asked } = await left();
+      const back = session.openThread("old");
+      await answer({ result: { thread: thread(5, "idle") } });
+      replyTo("thread/read", { thread: thread(5) });
+      await flush();
+      replyTo("thread/turns/list", page([turn("t1")]));
+      await back;
+      await flush();
+      await answer({ result: { thread: thread(5, "idle") } });
+      replyTo("thread/turns/list", page([turn("t1")]));
+      await flush();
+      replyTo("turn/start", { turn: { id: "t2", items: [], status: "inProgress" } });
+      await expect(sending).resolves.toBe("t2");
+      expect(state.openThreadId).toBe("old");
+      expect(asked("turn/start")).toBe(1);
+    });
+
+    it("does not send when another app has the lock", async () => {
+      const { sending, answer, replyTo, asked } = await left();
+      const locked = { error: { code: -32600, message: "thread old already has an active writer" } };
+      await answer(locked);
+      replyTo("thread/read", { thread: thread(5) });
+      await flush();
+      await answer(locked);
+      replyTo("thread/read", { thread: thread(5) });
+      await expect(sending).rejects.toThrow("다른 Codex 앱");
+      expect(asked("turn/start")).toBe(0);
+    });
+
+    it("gives the lock back when the server refuses the turn", async () => {
+      const { sending, sent, answer, refuse } = await left();
+      await answer({ result: { thread: thread(5, "idle") } });
+      await answer({ result: { thread: thread(5, "idle") } });
+      refuse("turn/start", "no model");
+      await expect(sending).rejects.toThrow("no model");
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    });
+
+    it("does not send attached files, which belong to the screen of that conversation", async () => {
+      const { sending, sent, answer, asked } = await left(() => undefined);
+      await answer({ result: { thread: thread(5, "idle") } });
+      await expect(sending).rejects.toThrow("대화를 옮겨서");
+      expect(asked("turn/start")).toBe(0);
+      expect(sent.find((message) => message.method === "thread/unsubscribe")?.params).toEqual({ threadId: "old" });
+    });
   });
 
   it("keeps a turn that ended while the history was read, and sends only after that", async () => {
