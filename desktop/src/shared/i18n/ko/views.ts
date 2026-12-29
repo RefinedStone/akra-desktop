@@ -129,6 +129,7 @@ export const views = {
   "views.baseMissingCommit": "기준으로 쓸 커밋이 없습니다. 기준 브랜치를 다시 고르세요.",
   "views.imageCount": "이미지 {count}개",
   "views.spaceFailed": "격리 공간을 준비하지 못했습니다.",
+  "views.startFailedAway": "격리 공간에서 시작하지 못했습니다. 글은 새 대화 화면에 있습니다. {reason}",
   "views.threadUnconfirmed": "대화 생성 결과를 확인하지 못했습니다.",
   "views.spacePreparing": "{folder} · {branch} 기준 격리 공간 준비 중…",
   "views.backToNewThread": "새 대화로 돌아가기",

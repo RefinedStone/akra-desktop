@@ -573,17 +573,18 @@ describe("sending input", () => {
     await pending;
   });
 
-  it("retries isolated creation after navigation cancels before thread/start", async () => {
+  it("retries isolated creation after the person cancels before thread/start", async () => {
     const h = harness();
     const cwd = "/work/example-app";
     const head = "a".repeat(40);
     const getting = h.nextRequest("akra/conversationWorkspace/get");
-    const first = h.session.startIsolatedThread(cwd);
+    let wanted = true;
+    const first = h.session.startIsolatedThread(cwd, undefined, () => wanted);
     h.replyTo("akra/git/graph", { repository: true, stale: false, head, refs: [], rows: [] });
     const query = await getting;
     const workspace = { requestId: query.params!.requestId, repositoryDir: cwd, workspaceDir: cwd + "-worktree",
       branch: "akra-work", baseCommit: head, state: "prepared", reason: null };
-    await h.session.openThread("other-thread");
+    wanted = false;
     h.replyTo("akra/conversationWorkspace/get", workspace);
     await expect(first).rejects.toThrow("대화 위치가 바뀌었습니다");
     expect(h.sent.filter(message => message.method === "thread/start")).toHaveLength(0);
@@ -600,6 +601,30 @@ describe("sending input", () => {
     expect(h.sent.filter(message => message.method === "akra/git/graph")).toHaveLength(1);
     expect(h.sent.filter(message => message.method === "akra/conversationWorkspace/prepare")).toHaveLength(0);
     expect(h.sent.filter(message => message.method === "thread/start")).toHaveLength(1);
+    h.session.stop();
+  });
+
+  it("makes the isolated thread when the person looks at another one, and does not refuse the next start after a late cancel", async () => {
+    const h = harness();
+    const cwd = "/work/example-app";
+    const head = "a".repeat(40);
+    let wanted = true;
+    const start = async (id: string, act: () => unknown) => {
+      const getting = h.nextRequest("akra/conversationWorkspace/get"), starting = h.nextRequest("thread/start");
+      const made = h.session.startIsolatedThread(cwd, head, () => wanted, () => false);
+      const { requestId } = (await getting).params as { requestId: string };
+      const workspace = { requestId, repositoryDir: cwd, workspaceDir: `${cwd}-${id}`, branch: `akra-${id}`, baseCommit: head, state: "prepared", reason: null };
+      h.replyTo("akra/conversationWorkspace/get", workspace);
+      await starting;
+      await act();
+      h.replyTo("thread/start", { thread: { id, cwd: workspace.workspaceDir, gitInfo: { branch: workspace.branch }, name: null, preview: "", status: { type: "idle" }, turns: [], updatedAt: 1 } });
+      return made;
+    };
+    await expect(start("one", () => void h.session.openThread("other-thread"))).resolves.toBe("one");
+    expect(h.state.openThreadId).toBe("other-thread");
+    await expect(start("two", () => { wanted = false; })).resolves.toBe("two");
+    wanted = true;
+    await expect(start("three", () => undefined)).resolves.toBe("three");
     h.session.stop();
   });
 

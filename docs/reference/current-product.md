@@ -1439,6 +1439,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   changed and new files, and the commits that `origin` had at the last fetch and the branch does not (`desktop/src/renderer/views/folderState.ts`).
   A click opens the "변경" panel on that folder, which works there without a conversation. Text that a panel adds goes to the draft of the new thread. An isolated space starts from the current branch, which the form names, or from a
   chosen branch: `main`, `master`, `dev`, `develop`, and `trunk` come first, then the local and the remote branches.
+  The start goes on when the person looks at another conversation during the preparation, and that conversation stays open. "새 대화" shows the
+  running preparation again, for every folder. A failure during that time is a notice, and the prompt stays in the new-thread screen. Only "새 대화로 돌아가기" cancels the start.
   The form says when `origin` was last fetched, and "지금 가져오기" runs `git fetch origin`
   (`desktop/src/renderer/git/RemoteFetch.tsx`). It changes only `refs/remotes/origin/`, no local branch or tag, and it refuses a
   repository whose fetch setting writes elsewhere. For an existing folder the button is "최신 커밋 받기": after the fetch it fast-forwards the branch of the
