@@ -7,7 +7,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::AkraWorkHost;
 use crate::application::port::outbound::dots_port::DotLiveState;
-use crate::application::service::akra_work::look::{LookWake, current, deadlines};
+use crate::application::service::akra_work::look::{LookWake, deadlines};
 use crate::domain::akra_work::attempt::AttemptState;
 
 #[derive(Clone)]
@@ -15,8 +15,8 @@ struct Job {
     work: String,
     attempt: String,
     repository: String,
-    room: String,
-    account: String,
+    /// Only a dot has a room. The kernel has no event for the end of a handed attempt.
+    room: Option<Room>,
     deadlines: Vec<i64>,
     nudge_at: Option<i64>,
 }
@@ -57,7 +57,7 @@ impl AkraWorkHost {
             .store
             .attempts(Some(id))?
             .into_iter()
-            .find(|a| a.throw.is_some() && current(&work, a))
+            .find(|a| self.look.watches(&work, a))
         else {
             return Ok(());
         };
@@ -80,16 +80,17 @@ impl AkraWorkHost {
             .into_iter()
             .filter_map(|attempt| {
                 let work = works.iter().find(|work| work.id == attempt.work_id)?;
-                let thrown = attempt.throw.as_ref()?;
-                if !current(work, &attempt) || attempt.state == AttemptState::Passed {
+                if !self.look.watches(work, &attempt) || attempt.state == AttemptState::Passed {
                     return None;
                 }
                 Some(Job {
                     work: work.id.clone(),
                     attempt: attempt.id.clone(),
                     repository: work.project.clone(),
-                    room: thrown.room_id.clone(),
-                    account: thrown.account.clone(),
+                    room: attempt
+                        .throw
+                        .as_ref()
+                        .map(|thrown| (thrown.account.clone(), thrown.room_id.clone())),
                     deadlines: deadlines(&attempt).collect(),
                     nudge_at: attempt
                         .observation
@@ -234,10 +235,7 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
             if account.as_deref() != Some(&room.0) {
                 continue;
             }
-            for job in jobs
-                .iter()
-                .filter(|job| job.account == room.0 && job.room == room.1)
-            {
+            for job in jobs.iter().filter(|job| job.room.as_ref() == Some(&room)) {
                 retries.retain(|(id, _, _), _| id != &job.attempt);
                 owner
                     .paused_wakes
@@ -252,8 +250,8 @@ async fn run(host: Weak<AkraWorkHost>, mut changed: watch::Receiver<()>) {
         }
         let wanted: BTreeSet<_> = jobs
             .iter()
-            .filter(|job| account.as_deref() == Some(&job.account))
-            .map(|job| (job.account.clone(), job.room.clone()))
+            .filter_map(|job| job.room.clone())
+            .filter(|room| account.as_deref() == Some(&room.0))
             .collect();
         watches.retain(|room, _| wanted.contains(room));
         for room in wanted {
@@ -479,8 +477,7 @@ mod tests {
             work: "work".into(),
             attempt: "a".into(),
             repository: "o/r".into(),
-            room: "room".into(),
-            account: "account".into(),
+            room: None,
             deadlines: vec![],
             nudge_at: Some(42),
         };

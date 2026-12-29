@@ -6,8 +6,6 @@
  * application port/service 계약에 연결한다.
  */
 pub(crate) mod akra_work;
-// Akra 가 일 조각을 저장소 kernel 에 맡기는 길이다 (plan 65 C5). #4449 의 호스트가 부르기 전까지는 시험만 쓴다.
-#[allow(dead_code)]
 pub(crate) mod akra_work_kernel;
 pub(crate) mod attention;
 pub(crate) mod pr_creation_offer;

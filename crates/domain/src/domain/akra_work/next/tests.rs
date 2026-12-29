@@ -42,6 +42,7 @@ fn planning_gaps_and_returning_facts() {
         (Role::Plan, Ready, Next::Call(Role::Split)),
         (Role::Plan, Facts, Next::Call(Role::Explore)),
         (Role::Plan, Person, Next::AskPerson),
+        (Role::Build, Person, Next::AskPerson),
         (Role::Plan, Small, Next::BuildSmall),
         (Role::Split, Gap, Next::Call(Role::Plan)),
         (Role::Build, Gap, Next::Call(Role::Plan)),

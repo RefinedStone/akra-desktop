@@ -12,6 +12,9 @@ use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, DOTS_LOOK_METHOD, DOTS_THROW_METHOD, DOTS_THROWS_METHOD,
     EngineSettingsHostPort, ThrowRecord, ThrowsResponse, UpdateEnginesRequest,
 };
+use crate::application::port::outbound::akra_work_kernel_port::{
+    AkraWorkHandOver, HandOverOutcome, KernelWork,
+};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStorePort, EngineModelCatalogPort,
 };
@@ -167,6 +170,18 @@ impl EngineModelCatalogPort for AnyModel {
     }
 }
 
+/// 이 시험은 Codex 에게 넘기지 않는다.
+struct NoKernel;
+
+impl AkraWorkKernelPort for NoKernel {
+    fn hand_over(&self, _: AkraWorkHandOver<'_>) -> HandOverOutcome {
+        unreachable!()
+    }
+    fn look(&self, _: &WorkRepository, _: &str) -> Result<KernelWork> {
+        unreachable!()
+    }
+}
+
 struct Home(PathBuf);
 
 impl Drop for Home {
@@ -279,6 +294,7 @@ impl World {
                         integration_branch: None,
                     },
                 )),
+                kernel: Arc::new(NoKernel),
             },
             Box::new(move |workspace| {
                 if repository_down.load(Ordering::SeqCst) {

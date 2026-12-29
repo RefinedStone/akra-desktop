@@ -279,6 +279,11 @@ impl HandOverService<'_> {
                         linked_by: LinkedBy::Delivery,
                     });
                     current.chunk_mut().pull = Some(pull.clone());
+                    // PR 은 새로 볼 것이다. 기다리는 동안 쓴 마감을 되돌려 바로 보게 한다.
+                    if let Some(state) = &mut attempt.observation {
+                        state.deadlines_seen = 0;
+                        state.unread_looks = 0;
+                    }
                 }
                 Seen::Failed(line) => {
                     attempt.state = AttemptState::Failed;
@@ -311,6 +316,7 @@ impl HandOverService<'_> {
         self.ledger
             .receipts(&attempt.work_id)?
             .into_iter()
+            .rev()
             .find(|receipt| receipt.attempt_id == attempt.id)
             .map(HandOver::Failed)
             .ok_or(HandOverError::Missing("receipt"))
