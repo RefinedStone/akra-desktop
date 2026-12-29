@@ -190,7 +190,7 @@ fn answer(role: Role) -> Value {
             "person",
             json!({
                 "check":"테스트를 돌린다",
-                "decisions":[{"ask":"노출할까","answer":"","by":"person","source":"","check":""}],
+                "decisions":[{"ask":"노출할까","answer":"","by":"person","source":"","check":"","options":[]}],
                 "sheet":[{"title":"확인","text":"노출 여부","folded":false}]
             }),
         ),

@@ -77,10 +77,10 @@ enum Act {
 }
 
 /// 장부의 한 판이다.
-struct Now {
-    work: Work,
-    attempts: Vec<Attempt>,
-    receipts: Vec<Receipt>,
+pub(super) struct Now {
+    pub work: Work,
+    pub attempts: Vec<Attempt>,
+    pub receipts: Vec<Receipt>,
 }
 
 /// 만든 시도와 그 PR 이다.
@@ -724,21 +724,8 @@ impl CycleService<'_> {
         save(self.ledger(), work, change)
     }
 
-    /// 읽는 사이에 적힌 것이 섞이지 않은 한 판이다. 섞이면 묻기 전의 시도와 물은 뒤의 영수증을 함께 볼 수 있다.
     fn read(&self, work_id: &str) -> Result<Now> {
-        let ledger = self.ledger();
-        for _ in 0..READ_TRIES {
-            let now = Now {
-                work: ledger.work(work_id)?.context("akra_work_missing")?,
-                attempts: ledger.attempts(Some(work_id))?,
-                receipts: ledger.receipts(work_id)?,
-            };
-            let again = ledger.work(work_id)?.context("akra_work_missing")?;
-            if again.version == now.work.version {
-                return Ok(now);
-            }
-        }
-        Err(AkraWorkStoreError::Stale.into())
+        read(self.ledger(), work_id)
     }
 
     fn ledger(&self) -> &dyn AkraWorkStorePort {
@@ -875,14 +862,27 @@ fn set_question(
     text: Option<String>,
 ) -> Result<Asked> {
     let mut work = ledger.work(work_id)?.context("akra_work_missing")?;
-    let asked = |question: &Question| is_asked(question, work_id, Some(about));
+    if !put_question(&mut work, about, text) {
+        return Ok(Asked::Before);
+    }
+    Ok(if save(ledger, &mut work, WorkChange::default())? {
+        Asked::Written
+    } else {
+        Asked::Stale
+    })
+}
+
+/// 장부에 적기 전의 `set_question` 이다. 바뀐 것이 있으면 참이다.
+pub(super) fn put_question(work: &mut Work, about: &str, text: Option<String>) -> bool {
+    let work_id = work.id.clone();
+    let asked = |question: &Question| is_asked(question, &work_id, Some(about));
     let mut before = work.questions.iter().filter(|it| asked(it));
     let same = match &text {
         Some(text) => before.any(|question| question.text == *text),
         None => before.next().is_none(),
     };
     if same {
-        return Ok(Asked::Before);
+        return false;
     }
     work.questions.retain(|question| !asked(question));
     work.questions.extend(text.map(|text| Question {
@@ -892,15 +892,31 @@ fn set_question(
         text,
         options: Vec::new(),
     }));
-    Ok(if save(ledger, &mut work, WorkChange::default())? {
-        Asked::Written
-    } else {
-        Asked::Stale
-    })
+    true
+}
+
+/// 읽는 사이에 적힌 것이 섞이지 않은 한 판이다. 섞이면 묻기 전의 시도와 물은 뒤의 영수증을 함께 볼 수 있다.
+pub(super) fn read(ledger: &dyn AkraWorkStorePort, work_id: &str) -> Result<Now> {
+    for _ in 0..READ_TRIES {
+        let now = Now {
+            work: ledger.work(work_id)?.context("akra_work_missing")?,
+            attempts: ledger.attempts(Some(work_id))?,
+            receipts: ledger.receipts(work_id)?,
+        };
+        let again = ledger.work(work_id)?.context("akra_work_missing")?;
+        if again.version == now.work.version {
+            return Ok(now);
+        }
+    }
+    Err(AkraWorkStoreError::Stale.into())
 }
 
 /// 그 사이에 다른 쓰기가 있었으면 적지 않고 거짓이다.
-fn save(ledger: &dyn AkraWorkStorePort, work: &mut Work, change: WorkChange<'_>) -> Result<bool> {
+pub(super) fn save(
+    ledger: &dyn AkraWorkStorePort,
+    work: &mut Work,
+    change: WorkChange<'_>,
+) -> Result<bool> {
     match ledger.save(work, change) {
         Ok(()) => Ok(true),
         Err(AkraWorkStoreError::Stale) => Ok(false),
