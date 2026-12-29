@@ -7,6 +7,7 @@ import type { BrowserAgentState } from "../../shared/browserAgent";
 import { t } from "../../shared/i18n";
 import { MenuItem, PopMenu } from "../design/PopMenu";
 import { T } from "../design/T";
+import { openFailure } from "./openFailure";
 import { profileIdFromName } from "./profileId";
 import { AgentArmedMark } from "../agentUi/AgentArmedMark";
 import { AgentFillMark } from "../agentUi/AgentFillMark";
@@ -122,7 +123,6 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
         return;
       }
       setState(next);
-      if (next.error) setMessage(t("browser.openFailed", { reason: next.error }));
     });
     return () => {
       unsubscribe();
@@ -168,6 +168,11 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
       return;
     }
     if (!(await bridge.navigate(url))) setMessage(t("browser.onlyHttp"));
+  };
+
+  const command = (name: Parameters<typeof bridge.command>[0]) => {
+    setMessage(null);
+    bridge.command(name);
   };
 
   const submitAddress = (event: FormEvent) => {
@@ -225,13 +230,13 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
         {profileId !== settings?.profiles[0]?.id && <span className="chip" title={t("browser.profileHint")} data-testid="browser-profile">{profileName(profileId)}</span>}
       {/* 주소 칸은 입력만으로 이동하지 않는다. 이동은 "이동"(Enter)이라 commit 이다 (plan 36 §5.3). 뒤로·앞으로·새로 고침·프리셋·프로필은 바로 적용되므로 붙이지 않는다. */}
       <form className="browser-go" onSubmit={submitAddress} data-agent-surface="browser" data-agent-target={profileId}>
-        <button type="button" onClick={() => bridge.command("back")} disabled={!state?.canGoBack} aria-label={t("browser.back")}>
+        <button type="button" onClick={() => command("back")} disabled={!state?.canGoBack} aria-label={t("browser.back")}>
           ←
         </button>
-        <button type="button" onClick={() => bridge.command("forward")} disabled={!state?.canGoForward} aria-label={t("browser.forward")}>
+        <button type="button" onClick={() => command("forward")} disabled={!state?.canGoForward} aria-label={t("browser.forward")}>
           →
         </button>
-        <button type="button" onClick={() => bridge.command(state?.loading ? "stop" : "reload")} aria-label={state?.loading ? t("browser.stop") : t("common.refresh")}>
+        <button type="button" onClick={() => command(state?.loading ? "stop" : "reload")} aria-label={state?.loading ? t("browser.stop") : t("common.refresh")}>
           {state?.loading ? "×" : "↻"}
         </button>
         <input
@@ -310,6 +315,12 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
           {agent.lastAction && <div>{t("browser.lastAction", { action: agent.lastAction })}</div>}
         </div>}
       </div>}
+      {state?.error && (
+        <div className="browser-toolbar" data-testid="browser-failure">
+          <span className="error" role="alert" title={state.error.code}>{openFailure(state.error)}</span>
+          <button type="button" onClick={() => command("reload")} data-testid="browser-retry">{t("common.retry")}</button>
+        </div>
+      )}
       {message && (
         <div className="error browser-message" data-testid="browser-message">
           {message}
