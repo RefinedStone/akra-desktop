@@ -426,6 +426,7 @@ fn host_for_fixture(
         f.service(),
         Box::new(|_| unreachable!("stored repository is used")),
         Box::new(move || now.load(Ordering::SeqCst)),
+        None,
     )
 }
 

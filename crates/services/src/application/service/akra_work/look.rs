@@ -101,6 +101,10 @@ impl LookService {
         }
     }
 
+    pub(super) fn pull_port(&self, work: &Work) -> Result<Arc<dyn GithubPullRequestPort>> {
+        (self.pulls)(work)
+    }
+
     pub(super) fn account(&self) -> Option<String> {
         (self.account)()
     }

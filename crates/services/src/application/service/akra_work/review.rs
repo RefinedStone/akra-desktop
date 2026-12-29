@@ -71,6 +71,19 @@ pub enum ReviewOutcome {
     Merge(Outcome),
 }
 
+struct ReviewExecution<'a> {
+    cancel: &'a AtomicBool,
+    now: &'a dyn Fn() -> i64,
+    /// The host requires fresh CI and repository authorization before spending a model turn.
+    authority: Option<&'a dyn Fn() -> bool>,
+}
+
+impl ReviewExecution<'_> {
+    fn authorized(&self) -> bool {
+        self.authority.is_none_or(|check| check())
+    }
+}
+
 struct Current {
     work: Work,
     builder: Attempt,
@@ -136,11 +149,18 @@ impl ReviewService<'_> {
         })
     }
 
-    fn allowed(&self, work: &Work, now: i64, cancel: &AtomicBool) -> bool {
+    fn allowed(
+        &self,
+        work: &Work,
+        now: i64,
+        cancel: &AtomicBool,
+        authority: &impl Fn() -> bool,
+    ) -> bool {
         self.policy.enabled
             && !cancel.load(Ordering::Relaxed)
             && work.stage == WorkStage::Doing
             && work.budget.can_send(now)
+            && authority()
             && self.settings.load().allows(Engine::Codex, None)
     }
 
@@ -151,8 +171,48 @@ impl ReviewService<'_> {
         timeout: Duration,
         now: impl Fn() -> i64,
     ) -> Result<ReviewOutcome> {
+        self.run_inner(
+            request,
+            timeout,
+            ReviewExecution {
+                cancel,
+                now: &now,
+                authority: None,
+            },
+        )
+    }
+
+    /// The resident host rechecks its workspace/repository authority before each external action.
+    pub(super) fn run_guarded(
+        &self,
+        request: ReviewRequest<'_>,
+        cancel: &AtomicBool,
+        timeout: Duration,
+        now: impl Fn() -> i64,
+        authority: impl Fn() -> bool,
+    ) -> Result<ReviewOutcome> {
+        self.run_inner(
+            request,
+            timeout,
+            ReviewExecution {
+                cancel,
+                now: &now,
+                authority: Some(&authority),
+            },
+        )
+    }
+
+    fn run_inner(
+        &self,
+        request: ReviewRequest<'_>,
+        timeout: Duration,
+        execution: ReviewExecution<'_>,
+    ) -> Result<ReviewOutcome> {
+        let now = execution.now;
+        let cancel = execution.cancel;
+        let authority = || execution.authorized();
         let mut current = self.current(&request)?;
-        if !self.allowed(&current.work, now(), cancel) {
+        if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
         let read = self.github.read(request.target)?;
@@ -164,6 +224,22 @@ impl ReviewService<'_> {
         }
         let pull = pull_facts(&read).pull;
         ensure!(request.target.number == pull.number, "akra_pull_changed");
+        if execution.authority.is_some() {
+            // Done was a durable observation, not perpetual proof. Revalidate all
+            // material facts before reserving a new model read (never use this
+            // simulated pass as merge authorization).
+            let ready = current.decision(
+                &read,
+                kind,
+                Some(PullReview {
+                    pull: pull.clone(),
+                    passed: Some(true),
+                }),
+            );
+            if !matches!(ready, Decision::Allowed(_)) {
+                return Ok(ReviewOutcome::Blocked(ready));
+            }
+        }
         let files = read.changed_files.as_ref().map_err(Clone::clone)?;
         if files.is_empty() || files.iter().any(|file| file.patch.is_none()) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
@@ -241,10 +317,12 @@ impl ReviewService<'_> {
                 .context("akra_receipt_missing")?
         } else {
             let at = now();
-            if !self.allowed(&current.work, at, cancel) || !current.work.budget.reserve_send(at) {
+            if !self.allowed(&current.work, at, cancel, &authority)
+                || !current.work.budget.reserve_send(at)
+            {
                 return Ok(ReviewOutcome::Next(Next::AskPerson));
             }
-            if !self.reserve(&mut current, &id, at, cancel)? {
+            if !self.reserve(&mut current, &id, at, cancel, &authority)? {
                 return Ok(ReviewOutcome::Next(Next::AskPerson));
             }
             match self.specialist.run(
@@ -270,6 +348,9 @@ impl ReviewService<'_> {
                 }
             }
         };
+        if !authority() {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
         let fresh = self.github.read(request.target)?;
         let current = self.current(&request)?;
         let input = SpecialistInput::ReviewPull {
@@ -286,7 +367,7 @@ impl ReviewService<'_> {
         {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
-        self.after_review(&request, current, &fresh, &receipt, cancel, now)
+        self.after_review(&request, current, &fresh, &receipt, &execution)
     }
 
     fn reserve(
@@ -295,6 +376,7 @@ impl ReviewService<'_> {
         id: &str,
         at: i64,
         cancel: &AtomicBool,
+        authority: &impl Fn() -> bool,
     ) -> Result<bool> {
         let mut attempt = Attempt {
             id: id.to_owned(),
@@ -319,7 +401,10 @@ impl ReviewService<'_> {
                 ..Default::default()
             },
         )?;
-        if !self.settings.load().allows(Engine::Codex, None) || cancel.load(Ordering::Relaxed) {
+        if !authority()
+            || !self.settings.load().allows(Engine::Codex, None)
+            || cancel.load(Ordering::Relaxed)
+        {
             attempt.state = AttemptState::Failed;
             self.specialist.ledger.save(
                 &mut current.work,
@@ -388,9 +473,11 @@ impl ReviewService<'_> {
         mut current: Current,
         fresh: &Observation,
         receipt: &Receipt,
-        cancel: &AtomicBool,
-        now: impl Fn() -> i64,
+        execution: &ReviewExecution<'_>,
     ) -> Result<ReviewOutcome> {
+        let now = execution.now;
+        let cancel = execution.cancel;
+        let authority = || execution.authorized();
         let Some(mut review) = current
             .attempts
             .iter()
@@ -431,7 +518,7 @@ impl ReviewService<'_> {
         let Decision::Allowed(permit) = decision else {
             return Ok(ReviewOutcome::Blocked(decision));
         };
-        if !self.allowed(&current.work, now(), cancel) {
+        if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
         }
         // Claim the single merge dispatch with CAS. After a crash or lost
@@ -444,7 +531,7 @@ impl ReviewService<'_> {
                 ..Default::default()
             },
         )?;
-        let result = if self.allowed(&current.work, now(), cancel) {
+        let result = if self.allowed(&current.work, now(), cancel, &authority) {
             Some(self.github.merge(&GithubPullRequestMergeRequest {
                 target: request.target.clone(),
                 expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
