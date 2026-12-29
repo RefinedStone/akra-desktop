@@ -120,6 +120,27 @@ fn fixture_classifies_terminal_receipts_and_accepts_only_final_text() {
     }
 }
 
+/// 까닭이 없으면 "답하지 못했다" 뒤에 무엇을 고칠지 알 수 없다.
+#[cfg(unix)]
+#[test]
+fn a_failed_read_tells_the_words_of_the_provider() {
+    let fixture = Fixture::new("failed");
+    let request = AkraWorkBotRequest {
+        instructions: ISSUE_DRAFT_REVIEW_SKILL_TEXT,
+        data: r#"{"title":"Trusted title","body":"Run with [masked-1]."}"#,
+        output_schema: json!({"type": "object"}),
+        model: None,
+    };
+    let cancel = AtomicBool::new(false);
+    let failed = fixture
+        .backend()
+        .read(request, &cancel, Duration::from_secs(5));
+    assert_eq!(
+        failed.unwrap_err().to_string(),
+        "akra_work_bot_ended: Transient fixture failure"
+    );
+}
+
 /// 준비하는 동안 사람이 Codex 를 껐다.
 #[cfg(unix)]
 #[test]

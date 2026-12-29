@@ -63,7 +63,7 @@ fn valid_key(key: &str) -> bool {
     (16..=512).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
 }
 
-fn redacted(text: &str) -> String {
+pub(super) fn redacted(text: &str) -> String {
     let mut ranges = secret_spans(IssueTextField::Body, text);
     ranges.sort_unstable_by_key(|s| s.range.start);
     let mut out = String::with_capacity(text.len());

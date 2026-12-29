@@ -7,6 +7,7 @@ pub mod hand_over;
 pub mod host;
 pub mod listen;
 pub mod look;
+mod output_schema;
 pub mod plan;
 mod prompt;
 pub mod review;

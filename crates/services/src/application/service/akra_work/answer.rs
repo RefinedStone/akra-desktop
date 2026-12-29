@@ -2,6 +2,7 @@ pub(super) mod plan;
 mod split;
 
 use super::SpecialistInput;
+use super::output_schema::output_schema;
 use crate::application::port::outbound::akra_work_code_port::MAX_CODE_FILES;
 use crate::domain::akra_work::Work;
 use crate::domain::akra_work::attempt::{
@@ -9,7 +10,7 @@ use crate::domain::akra_work::attempt::{
 };
 use crate::domain::akra_work::engine::ModelChoice;
 use anyhow::{Result, ensure};
-use schemars::{JsonSchema, Schema, generate::SchemaSettings, transform::RecursiveTransform};
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -43,15 +44,7 @@ struct Picked {
 }
 
 fn contract<T: JsonSchema>(results: &[&str]) -> Value {
-    let settings =
-        SchemaSettings::draft2020_12().with_transform(RecursiveTransform(|s: &mut Schema| {
-            s.remove("format");
-        }));
-    let mut schema = settings
-        .into_generator()
-        .into_root_schema_for::<Answer<T>>()
-        .to_value();
-    schema.as_object_mut().unwrap().remove("$schema");
+    let mut schema = output_schema::<Answer<T>>();
     schema["properties"]["result"]["enum"] = json!(results);
     schema
 }

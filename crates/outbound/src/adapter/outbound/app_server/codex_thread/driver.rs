@@ -149,6 +149,7 @@ impl CodexThreadDriver {
                             || {
                                 state.started.store(true, Ordering::Release);
                             },
+                            |_| {},
                         );
                         if let Some(profile) = profile
                             && let CodexThreadOutcome::Complete(reply) = &outcome

@@ -8,10 +8,11 @@ use std::sync::{
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use schemars::{JsonSchema, Schema, generate::SchemaSettings, transform::RecursiveTransform};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::output_schema::output_schema;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
@@ -74,7 +75,7 @@ struct Turn {
 #[serde(rename_all = "camelCase")]
 enum Action {
     Reply,
-    /// 사실을 말하지 않으므로 출처가 없다.
+    // 사실을 말하지 않으므로 출처가 없다. `///` 로 적으면 strict 가 받지 않는 schema 가 된다.
     Talk,
     Decide,
     Plan,
@@ -168,14 +169,6 @@ impl ListenService {
                 answered();
                 continue;
             }
-            let mut schema = SchemaSettings::draft2020_12()
-                .with_transform(RecursiveTransform(|s: &mut Schema| {
-                    s.remove("format");
-                }))
-                .into_generator()
-                .into_root_schema_for::<Answer>()
-                .to_value();
-            schema.as_object_mut().unwrap().remove("$schema");
             if !self.settings.try_load()?.allows(Engine::Codex, None) {
                 break;
             }
@@ -183,7 +176,7 @@ impl ListenService {
                 AkraWorkBotRequest {
                     instructions: INSTRUCTIONS,
                     data: &data,
-                    output_schema: schema,
+                    output_schema: output_schema::<Answer>(),
                     model: None,
                 },
                 cancel,
