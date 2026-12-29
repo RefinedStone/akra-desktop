@@ -86,7 +86,7 @@ function decoded(text: string): string {
 /** 코드로 적은 글이 파일의 이름이면 그 이름과 줄이다: `src/app.ts`, `App.tsx:12`, `a.rs:3-9`, `C:/work/app`. 그런 것이 있는지는 모른다. */
 export function writtenFile(code: string): AnswerFile | null {
   if (/^[\\/]{2}/.test(code)) return null;
-  const [, path, line] = /^((?:[A-Za-z]:[\\/][^:*?"<>|\n]*|[^\s:*?"<>|]*)\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
+  const [, path, line] = /^((?:(?:[A-Za-z]:[\\/]|\/[^/]+\/)[^:*?"<>|\n]*|[^\s:*?"<>|]*)\.[A-Za-z][A-Za-z0-9]{0,9})(?::([1-9]\d*)(?:[:-]\d+)?)?$/.exec(code) ?? [];
   if (path) return { path, line: line ? Number(line) : null };
   // 절대 경로는 폴더일 수 있다.
   return /^(?:[A-Za-z]:[\\/]|\/[^/]+\/)[^:*?"<>|\n]+$/.test(code) ? { path: code, line: null } : null;
