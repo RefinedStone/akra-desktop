@@ -1,9 +1,12 @@
 // 입력창의 글쇠 판정과 이전 프롬프트 불러오기이다 (plan 26 I1, I9).
 
+import type { SendKey } from "../../shared/settings";
+
 export const PROMPT_LIMIT = 50;
 
 interface SendKeyEvent {
   key: string;
+  altKey: boolean;
   shiftKey: boolean;
   ctrlKey: boolean;
   metaKey: boolean;
@@ -15,8 +18,20 @@ interface SendKeyEvent {
  * Enter 가 보내기인지 정한다. 한글 같은 IME 조합 중의 Enter 는 조합을 끝내는 글쇠이다: 보내지 않는다. 조합 중에는
  * `isComposing` 이 true 이거나 `keyCode` 가 229 이다.
  */
-export function isSendKey(event: SendKeyEvent): boolean {
-  return event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing && event.keyCode !== 229;
+export function isSendKey(event: SendKeyEvent, sendKey: SendKey): boolean {
+  return isEnter(event) && !event.shiftKey && (event.ctrlKey || event.metaKey) === (sendKey === "mod-enter");
+}
+
+/** 진행 중인 턴이 끝나면 보내는 글쇠이다. 보내는 글쇠가 Ctrl(⌘)+Enter 이면 Shift 를 더한다. */
+export function isReserveKey(event: SendKeyEvent, sendKey: SendKey): boolean {
+  return isEnter(event) && !event.altKey && (event.ctrlKey || event.metaKey) && event.shiftKey === (sendKey === "mod-enter");
+}
+
+const isEnter = (event: SendKeyEvent) => event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229;
+
+/** 브라우저가 줄을 바꾸는 글쇠이다. */
+export function isNewLineKey(event: SendKeyEvent, sendKey: SendKey): boolean {
+  return isEnter(event) && !event.altKey && !event.ctrlKey && !event.metaKey && (event.shiftKey || sendKey === "mod-enter");
 }
 
 /** 보낸 글을 목록 끝에 더한다. 바로 앞과 같은 글은 더하지 않는다. 오래된 것부터 버린다. */

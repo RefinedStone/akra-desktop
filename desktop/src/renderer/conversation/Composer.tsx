@@ -11,6 +11,7 @@ import { Icon } from "../design/icons";
 import { ConversationStoreContext, useConversationStore, useDesktopStore } from "../session/desktopStore";
 import { localThreadCwd } from "../session/localConversation";
 import type { NextPromptController, PromptSnapshot, PromptSource } from "../session/nextPrompt";
+import { useSettings } from "../session/settingsStore";
 import { clearSentDraft, HOME_DRAFT, migrateThreadDraft, MOD_KEY, setDraft as setDraftFor, toast, useUiStore } from "../session/uiStore";
 import { putBackLater } from "../session/undoOrder";
 import { currentFileTarget, type ManifestRequest } from "./attachmentSource";
@@ -26,7 +27,7 @@ import { blockedSendLabel, blockingGoal, GOAL_WORK_IN_PROGRESS, type Goal } from
 import { refreshGoals, useGoalFeed } from "../session/goalFeed";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { asksPermission } from "./approvals";
-import { isSendKey, recallCursor } from "./composerKeys";
+import { isNewLineKey, isReserveKey, isSendKey, recallCursor } from "./composerKeys";
 import { InsertedText } from "./insertedText";
 import { useCompositionCommit } from "./useCompositionCommit";
 import { slashCommandQuery, matchingSlashCommands } from "./slashCommands";
@@ -572,8 +573,9 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
   };
   const promptText = prompt && prediction?.canAccept(prompt) ? prompt.candidate : undefined;
 
+  const sendKey = useSettings((state) => state.sendKey);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (ime.isCommitKey(event)) return;
+    if (ime.isCommitKey(event, !visibleSlash && !mention && isNewLineKey(event, sendKey))) return;
     // 글자가 아니라 글쇠 자리로 찾는다: macOS 의 ⌥ 는 다른 글자를 만들고, 한글 입력 상태의 글자도 다르다.
     // 바꿀 수 없는 입력창에서는 글쇠의 원래 동작을 남긴다.
     if (nextTurn && !nextTurn.disabled && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.code === "Comma" || event.code === "Period")) {
@@ -624,7 +626,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
         setMention({ ...mention, cursor: (mention.cursor + step + mention.files.length) % mention.files.length });
         return;
       }
-      // `Ctrl/⌘+Enter` 는 후보가 열려 있어도 예약이다.
+      // `Ctrl/⌘+Enter` 는 후보가 열려 있어도 예약이거나 보내기이다.
       if ((event.key === "Enter" && !event.ctrlKey && !event.metaKey) || event.key === "Tab") {
         event.preventDefault();
         chooseMention(mention.files[mention.cursor]!);
@@ -644,13 +646,13 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
     if (plain && event.key === "Escape" && promptText) {
       event.preventDefault(); prediction?.invalidate(); return;
     }
-    if (isSendKey(event)) {
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       if (sendReserves) reserve();
       else send();
       return;
     }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+    if (isReserveKey(event, sendKey)) {
       event.preventDefault();
       if (!canReserve) send();
       else if (reserveProblem && !blocked) setError(reserveProblem);
@@ -862,7 +864,7 @@ export function Composer({ actions, home = false, above, remoteDraftKey, mode, e
               {waitingFor === "approval" ? t("conversation.toApproval") : t("conversation.toQuestion")}
             </button>}
             {canReserve && !sendReserves &&
-              <button type="button" className="subtle-button" title={reserveProblem ?? t("conversation.queueHint", { key: MOD_KEY })} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
+              <button type="button" className="subtle-button" title={reserveProblem ?? t("conversation.queueHint", { key: sendKey === "enter" ? MOD_KEY : `${MOD_KEY}⇧` })} disabled={disabled || !!reserveProblem || (!draft.trim() && !attachments.length && !files?.some(item => item.included))} onClick={reserve} data-testid="composer-queue">
                 {inProgress ? t("conversation.sendLater") : t("conversation.addToQueue")}
               </button>}
             <div className="bar-end">

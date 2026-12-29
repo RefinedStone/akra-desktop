@@ -11,11 +11,12 @@ import { t } from "../../shared/i18n";
 import { askConfirm } from "../design/askConfirm";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
-import { isSendKey } from "../conversation/composerKeys";
+import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { Markdown } from "../conversation/Markdown";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { Icon } from "../design/icons";
 import type { DotLive, DotMessage, DotSummary } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
 import { dotDraftKey, setDotSend, setDraft, useUiStore } from "../session/uiStore";
 import type { GatewayRequest } from "../work/notionHub";
 import { akraMessageIds, allowDotSending, dayLabel, dotStatusLine, nextDotReplyWait, isDotSendingAllowed, isSentDraft, lastReadMessageId, markDotSendingAllowed, messageClock, REPLY_POLL_MS, REPLY_WAIT_LIMIT_MS, ROOM_MESSAGE_LIMIT, sendFailure, tooLong } from "./dotSend";
@@ -304,8 +305,9 @@ export function DotChat({ dot, live, replies, request, visible = true, watchRoom
   };
   const ime = useCompositionCommit();
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (ime.isCommitKey(event)) return;
-    if (isSendKey(event)) {
+    const { sendKey } = useSettings.getState();
+    if (ime.isCommitKey(event, isNewLineKey(event, sendKey))) return;
+    if (isSendKey(event, sendKey)) {
       event.preventDefault();
       send();
     }

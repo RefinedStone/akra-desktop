@@ -4,6 +4,8 @@
 export type NotificationMode = "off" | "background" | "always";
 export type KeepAwakeMode = "off" | "working" | "on";
 type ConversationDetail = "normal" | "detailed";
+/** 글을 보내는 글쇠이다. `mod-enter` 이면 Ctrl(⌘)+Enter 가 보내고 Enter 는 줄을 바꾼다. */
+export type SendKey = "enter" | "mod-enter";
 
 /** 글자 크기를 따로 정하는 자리이다. 값은 CSS 픽셀이다. */
 export type FontArea = "ui" | "reading" | "code" | "terminal";
@@ -26,6 +28,7 @@ export interface AppSettings {
   /** AI 화면 조작 (plan 36 §5.9, Q1): 켜면 새 대화에 UI 도구 묶음을 등록한다. 기본값은 꺼짐이다. */
   agentUi: boolean;
   conversationDetail: ConversationDetail;
+  sendKey: SendKey;
   /** 파일을 여는 편집기의 `Editor.id` 이다. `auto` 는 처음 찾은 것, `folder` 는 파일 관리자이다. */
   editor: string;
 }
@@ -37,6 +40,7 @@ export interface AppSettingsPatch {
   keepAwake?: KeepAwakeMode;
   agentUi?: boolean;
   conversationDetail?: ConversationDetail;
+  sendKey?: SendKey;
   editor?: string;
 }
 
@@ -49,6 +53,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepAwake: "off",
   agentUi: false,
   conversationDetail: "normal",
+  sendKey: "enter",
   editor: "auto",
 };
 
@@ -63,7 +68,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
 
 /** 모르는 값은 기본값으로 바꾼다. 모르는 키는 버린다. */
 export function validateSettings(input: unknown): AppSettings {
-  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown; conversationDetail?: unknown; editor?: unknown };
+  const raw = (input ?? {}) as { fonts?: Record<string, unknown>; notifications?: Record<string, unknown>; keepAwake?: unknown; agentUi?: unknown; conversationDetail?: unknown; sendKey?: unknown; editor?: unknown };
   const fonts = raw.fonts ?? {};
   const notifications = raw.notifications ?? {};
   return {
@@ -80,6 +85,7 @@ export function validateSettings(input: unknown): AppSettings {
     keepAwake: oneOf<KeepAwakeMode>(raw.keepAwake, ["off", "working", "on"], DEFAULT_SETTINGS.keepAwake),
     agentUi: raw.agentUi === true,
     conversationDetail: oneOf<ConversationDetail>(raw.conversationDetail, ["normal", "detailed"], DEFAULT_SETTINGS.conversationDetail),
+    sendKey: oneOf<SendKey>(raw.sendKey, ["enter", "mod-enter"], DEFAULT_SETTINGS.sendKey),
     editor: typeof raw.editor === "string" && /^[a-z-]{1,32}$/.test(raw.editor) ? raw.editor : DEFAULT_SETTINGS.editor,
   };
 }

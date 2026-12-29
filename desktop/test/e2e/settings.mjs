@@ -159,6 +159,10 @@ try {
   await detail.getByRole("button",{name:"자세히",exact:true}).click();
   check("main saves detailed conversation view", await savedWhen(page, settings => settings.conversationDetail === "detailed"));
 
+  check("Enter sends at first", (await page.getByTestId("settings-send-key").locator(".selected").getAttribute("data-value")) === "enter");
+  await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  check("main saves the send key", await savedWhen(page, settings => settings.sendKey === "mod-enter"));
+
   // 글자 크기: 대화 글자를 두 단계 키운다.
   const reading = page.getByTestId("settings-font-reading");
   await reading.getByRole("button", { name: "대화 글자 크기 늘리기" }).click();

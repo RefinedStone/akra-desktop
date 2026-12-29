@@ -8,6 +8,7 @@ import { t } from "../../shared/i18n";
 import { questionReplyMessage } from "../../shared/questionReply";
 import { Icon } from "../design/icons";
 import { useConversationStore } from "../session/desktopStore";
+import { useSettings } from "../session/settingsStore";
 import { openQuestions, type QuestionItem } from "./asyncQuestions";
 import { isSendKey } from "./composerKeys";
 import { Markdown } from "./Markdown";
@@ -44,7 +45,7 @@ function QuestionCard({ item, onAnswer }: { item: QuestionItem; onAnswer(text: s
   };
   if (draft.phase === "sent") return null;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!isSendKey(event)) return;
+    if (!isSendKey(event, useSettings.getState().sendKey)) return;
     event.preventDefault();
     submit();
   };
