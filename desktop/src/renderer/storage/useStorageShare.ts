@@ -39,7 +39,7 @@ export function useStorageShare({ call, scopeKey, threadId, snapshot, nodeId, on
     create: () => run(async current => {
       if (!preview || !threadId || preview.thread_id !== threadId) return;
       const draftKey = threadDraftKey(threadId);
-      // 대화를 읽기 전에는 입력창의 초안 키를 모른다. 넣어도 보이지 않는다.
+      // 목록에 없는 대화는 읽기 전에 입력창의 초안 키를 모른다. 넣어도 보이지 않는다.
       if (draftKey === threadId) { toast(t("storage.shareAfterRead")); return; }
       const value = await call<StorageGrant>("share_create", { preview_id: preview.id, thread_id: threadId });
       if (!current() || value.thread_id !== threadId || threadDraftKey(threadId) !== draftKey) {

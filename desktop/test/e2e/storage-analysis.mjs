@@ -268,16 +268,19 @@ try {
   const sharePreview = panel.getByRole("region", { name: "폴더 공유 미리보기" });
   await sharePreview.waitFor();
   assert.deepEqual(await sharePreview.locator("li").allInnerTexts(), ["선택 폴더와 하위 항목의 이름·노드 ID", "Sent field of a newer Gateway"]);
-  await panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
-  await view.getByText("대화를 다 읽은 뒤에 공유하세요.").waitFor();
-  assert.equal(grants, 0, "a conversation that is not read yet has no draft to share into");
-  releaseThread(); heldThread = null;
+  assert.equal(grants, 0, "the preview does not share");
+  // 대화를 아직 읽는 중이다. 공유한 글은 그 대화의 초안에 들어가고, 다 읽은 뒤에도 남는다.
   const draft = view.getByTestId("composer-input");
   await draft.fill("Existing conversation draft");
   await panel.getByRole("button", { name: "대화 입력창에 공유", exact: true }).click();
   await panel.getByRole("button", { name: "공유 해제", exact: true }).waitFor();
   assert.equal(grants, 1);
-  assert.equal(await draft.inputValue(), "Existing conversation draft\n\n공유한 저장 공간: grant-1, root. 이 폴더에서 큰 항목을 설명해 주세요.");
+  const shared = "Existing conversation draft\n\n공유한 저장 공간: grant-1, root. 이 폴더에서 큰 항목을 설명해 주세요.";
+  assert.equal(await draft.inputValue(), shared);
+  assert.equal(await view.getByTestId("composer-send").isDisabled(), true, "the conversation is still being read");
+  releaseThread(); heldThread = null;
+  await view.locator('[data-testid="composer-send"]:enabled').waitFor();
+  assert.equal(await draft.inputValue(), shared);
   assert.ok(!gateway.receivedMethods.includes("turn/start") && !gateway.receivedMethods.includes("turn/steer"));
   await level("assets").click();
   await focused("assets");

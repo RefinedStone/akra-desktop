@@ -123,7 +123,7 @@ export const conversation = {
   "conversation.stageFirst": "커밋할 파일을 먼저 스테이지하세요.",
   "conversation.planCount": "계획 {done}/{total}",
   "conversation.contextUsed": "문맥 {percent}% 사용",
-  "conversation.opening": "대화를 여는 중입니다. 잠시 후 다시 붙이세요.",
+  "conversation.sendWhenOpen": "대화를 여는 중입니다. 열리면 보낼 수 있습니다.",
   "conversation.attachInComposer": "파일은 대화 입력창에서 첨부하세요.",
   "conversation.readingImages": "이미지를 읽는 중입니다. 잠시 후 다시 시도하세요.",
   "conversation.imagesOver": "이미지는 {max}개까지 보낼 수 있습니다. {count}개를 빼세요.",

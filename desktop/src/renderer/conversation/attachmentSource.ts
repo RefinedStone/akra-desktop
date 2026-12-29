@@ -6,10 +6,11 @@ import { AttachmentError, targetKey, type DraftTarget, type FileAttachment } fro
 import { isManifestLedger, type ManifestLedger } from "./attachmentManifest";
 
 export type ManifestRequest = <T>(method: string, params: unknown) => Promise<T>;
-export function currentFileTarget(requireConnection = true): DraftTarget | null {
+/** `requireRead` 가 false 이면 아직 읽는 중인 대화도 준다. 목록이 그 대화의 폴더를 알 때이다. */
+export function currentFileTarget(requireConnection = true, requireRead = true): DraftTarget | null {
   const state = useDesktopStore.getState(), worktree = openThreadCwd(state);
   return useUiStore.getState().view === "thread" && state.connection && (!requireConnection || state.connection.phase === "connected")
-    && state.openThreadId && state.openThreadId === state.transcript?.threadId && worktree
+    && state.openThreadId && (!requireRead || state.openThreadId === state.transcript?.threadId) && worktree
     ? { hostId: state.connection.endpoint, worktree, threadId: state.openThreadId } : null;
 }
 
