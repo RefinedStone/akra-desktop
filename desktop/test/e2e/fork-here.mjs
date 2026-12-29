@@ -82,7 +82,7 @@ try {
 
   await openSource();
   await menuAt("첫 답");
-  await page.getByRole("menuitem", { name: "여기서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "여기서 분기" }).click();
   await forked(1, "t1", 1);
   await page.getByText("고른 턴까지의 대화로 분기했습니다. 그 뒤에 고친 파일은 되돌리지 않습니다.").waitFor();
   assert.equal(await composer.inputValue(), "");
@@ -110,12 +110,12 @@ try {
   console.log("PASS an earlier question is edited in a new fork");
 
   await menuAt("셋째 답");
-  assert.equal(await page.getByRole("menuitem", { name: "여기서 갈래" }).count(), 0, "a running turn is not a place to fork");
-  await page.getByRole("menuitem", { name: "채팅 브랜치" }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "여기서 분기" }).count(), 0, "a running turn is not a place to fork");
+  await page.getByRole("menuitem", { name: "대화 분기" }).click();
   await forked(3, "t2", 2);
   await openSource();
   await menuAt("셋째 질문");
-  await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "고쳐서 분기" }).click();
   await forked(4, "t2", 2);
   assert.equal(await composer.inputValue(), "셋째 질문");
   console.log("PASS a running turn forks at the turn before it");
@@ -125,7 +125,7 @@ try {
   let release;
   holdFork = new Promise((resolve) => { release = resolve; });
   await menuAt("둘째 질문");
-  await page.getByRole("menuitem", { name: "고쳐서 갈래" }).click();
+  await page.getByRole("menuitem", { name: "고쳐서 분기" }).click();
   // 창을 보고 있어도 시간이 지나서 사라지지 않는다.
   await page.evaluate(() => { document.hasFocus = () => true; });
   const progress = page.locator(".toast").filter({ hasText: "분기하는 중…" });

@@ -39,10 +39,11 @@ describe("command table (#2840)", () => {
     expect(found("다크")).toEqual(["theme"]);
     expect(found("linear")).toEqual(["work"]);
     expect(found("kern")).toEqual(["kernel"]);
+    expect([found("새 대화"), found("새 스레드"), found("new thread")]).toEqual([["new-thread"], ["new-thread"], ["new-thread"]]);
     expect(found("없는 낱말")).toEqual([]);
   });
 
-  it("finds the graph command by the English name of its button", async () => {
+  it("finds the graph command by the English name of its button, and a new conversation by its old name", async () => {
     // 명령의 글은 모듈을 읽을 때 정한다. 영어로 시작한 앱처럼 새로 읽는다.
     vi.resetModules();
     const { setLanguage, t } = await import("../src/shared/i18n");
@@ -50,6 +51,7 @@ describe("command table (#2840)", () => {
     const english = await import("../src/shared/commands");
     expect(t("git.cleanup")).toBe("Clean up branches");
     expect(english.PALETTE_ORDER.filter((id) => english.commandMatches(english.command(id), t("git.cleanup").toLowerCase()))).toEqual(["graph"]);
+    expect(english.PALETTE_ORDER.filter((id) => english.commandMatches(english.command(id), "new thread"))).toEqual(["new-thread"]);
   });
 
   it("offers only the panels that are on", () => {

@@ -1,4 +1,4 @@
-// 대화 영역의 오른쪽 클릭 메뉴이다 (#2842). 선택한 글의 인용·복사, 메시지·코드 복사, 찾기, 여기서 갈래를 준다.
+// 대화 영역의 오른쪽 클릭 메뉴이다 (#2842). 선택한 글의 인용·복사, 메시지·코드 복사, 찾기, 여기서 분기를 준다.
 // 되감기는 넣지 않는다. 메뉴를 그리면 운영체제의 편집 메뉴는 이 영역에서 뜨지 않는다.
 import { useEffect, useRef } from "react";
 
@@ -16,7 +16,7 @@ export interface ConversationMenuTarget {
   taskSource?: TaskDraftSource | null;
   /** 누른 자리의 메시지에 있는 복사 단추이다. 원문(Markdown)을 복사한다. */
   messageCopy: HTMLButtonElement | null;
-  /** 누른 자리의 질문에 있는 "고쳐서 갈래" 단추이다. */
+  /** 누른 자리의 질문에 있는 "고쳐서 분기" 단추이다. */
   questionEdit?: HTMLButtonElement | null;
   /** 누른 자리의 끝난 턴이다. 진행 중인 턴은 나눌 수 없다. */
   turnId?: string | null;

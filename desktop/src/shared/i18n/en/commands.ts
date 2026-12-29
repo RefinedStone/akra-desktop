@@ -2,7 +2,7 @@ import type { Entry } from "..";
 import type { commands as ko } from "../ko/commands";
 
 export const commands = {
-  "commands.newThreadWords": "new chat thread",
+  "commands.newThreadWords": "new thread new chat",
   "commands.sidebar": "Open or close the sidebar",
   "commands.rightPanel": "Open or close the right panel",
   "commands.terminal": "Open or close the terminal",
