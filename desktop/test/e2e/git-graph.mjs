@@ -182,6 +182,20 @@ try {
   const findRequest = graphRequests[requestsBeforeFind];
   check("next reads further pages until it finds the text", graphRequests.length === requestsBeforeFind + 1 && findRequest.cursor?.skip === FIRST_PAGE_ROWS && findRequest.limit === 1000);
 
+  // 다음 쪽에 있는 커밋을 열고 다른 탭에 갔다 오면 그 줄까지 읽는다. 맞는 커밋만 보이는 목록에서는 줄이 있어야 커밋이 열린다.
+  await page.getByTestId("git-graph-scroll").press("Enter");
+  await page.getByTestId("git-commit-detail").waitFor();
+  const openedAt = await page.locator(".git-row-selected").innerText();
+  const allRows = await page.getByTestId("git-graph-count").textContent();
+  await tab("변경");
+  await page.getByTestId("git-graph-panel").waitFor({ state: "detached" });
+  await tab("그래프");
+  await page.getByTestId("git-commit-detail").waitFor();
+  await page.locator(".git-row-selected").waitFor({ state: "attached" });
+  check("a commit of the next page opens again with its row", (await page.locator(".git-row-selected").innerText()) === openedAt
+    && (await page.getByTestId("git-graph-count").textContent()) === allRows, JSON.stringify([openedAt, allRows, await page.getByTestId("git-graph-count").textContent()]));
+  await page.getByTestId("git-commit-close").click();
+
   // ---- G3 ----
   await find.fill("");
   await page.getByTestId("git-graph-scroll").evaluate((element) => element.scrollTo(0, 0));

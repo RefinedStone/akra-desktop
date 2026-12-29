@@ -92,8 +92,18 @@ export function LinearPanel({ linear, onHandOff }: { linear: LinearBridge; onHan
     setLoading(true);
     setListError(null);
     try {
-      const next = await linear.summary(nextFilters, refresh);
-      if (mounted.current && request.current === id) setSummary(next);
+      let next = await linear.summary(nextFilters, refresh);
+      if (!mounted.current || request.current !== id) return;
+      // 고른 팀이나 프로젝트의 이슈가 더 없으면 고를 칸에도 없다. 화면은 "모두" 이고 목록은 비므로 그 필터를 푼다.
+      const here = (choices: readonly { readonly id: string }[], chosen: string | null) => choices.some((choice) => choice.id === chosen) ? chosen : null;
+      const possible = { ...nextFilters, teamId: here(next.teams, nextFilters.teamId), projectId: here(next.projects, nextFilters.projectId) };
+      if (possible.teamId !== nextFilters.teamId || possible.projectId !== nextFilters.projectId) {
+        setFilters(possible);
+        if (lastFilters) lastFilters = { ...lastFilters, filters: possible };
+        next = await linear.summary(possible, false);
+        if (!mounted.current || request.current !== id) return;
+      }
+      setSummary(next);
     } catch (cause) {
       if (mounted.current && request.current === id) {
         setSummary(null);
