@@ -299,6 +299,17 @@ try {
   // 목록을 다시 읽은 뒤이다. 그때 화면의 HEAD 도 새것이다.
   await form.getByText("커밋할 파일을 먼저 스테이지하세요.").waitFor();
   assert.equal(await form.getByTestId("git-failure").locator("pre").innerText(), "스테이지한 변경이 없습니다.");
+  // "모두 스테이지" 의 실패도 같다. 다른 git 이 index 를 잠그고 있다.
+  git(shop, "add", ".");
+  git(shop, "commit", "-qm", "fix: 또 그 사이");
+  await writeFile(join(shop, "README.md"), "세 번째 일\n");
+  await writeFile(join(shop, ".git/index.lock"), "");
+  await panel.getByTestId("git-stage-all").filter({ hasText: "모두 스테이지 1개" }).click();
+  await form.getByTestId("git-failure").getByText("index.lock").waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="git-stage-all"]').disabled);
+  await page.waitForTimeout(500);
+  assert.equal(await form.getByTestId("git-failure").count(), 1, "the reason stays after the list is read again");
+  await rm(join(shop, ".git/index.lock"));
   console.log("PASS a failure belongs to the commit that it refused");
 } finally {
   await app?.close();
