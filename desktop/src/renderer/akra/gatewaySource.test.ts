@@ -2,7 +2,7 @@ import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
 import { afterEach, expect, it, vi } from "vitest";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type ReadResult } from "../../shared/akraWork";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { AkraWriteNotSent, answerQuestion, sendDraft, setDraft, useAkraSurface } from "./akraSurface";
+import { AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, useAkraSurface } from "./akraSurface";
 import { connectAkra } from "./gatewaySource";
 
 const { deciding, feature } = JSON.parse(raw).methods.read.results as { deciding: ReadResult; feature: ReadResult };
@@ -317,4 +317,27 @@ it.skipIf(!globalThis.navigator?.locks)("waits for an older connection's in-flig
   await sending;
   await vi.waitFor(() => expect(state().resends.say).toBeDefined());
   expect(g.writes).toHaveLength(1);
+});
+
+it("keeps both the rejected resend and the newer draft without sending either automatically", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  const source = state().source!;
+  g.api.write = async () => { throw new Error("unknown"); };
+  setDraft("A");
+  await sendDraft(source, "/original");
+  setDraft("B");
+  await vi.waitFor(() => expect(state().resends.say).toBeDefined());
+  g.api.write = async () => { throw new JsonRpcError(-32602, "invalid"); };
+  await sendDraft(source, "/changed", state().resends.say!.id);
+  expect(state().sendFailed).toBe("rejected");
+  expect(state().draft).toBe("B");
+  expect(state().savedDraft).toBe("A");
+  expect(JSON.parse(g.saved()!).rows).toEqual([]);
+  expect(g.saved()).not.toContain('"A"');
+  restoreDraft();
+  expect(state().draft).toBe("A");
+  expect(state().savedDraft).toBe("B");
+  expect(g.writes).toEqual([{ text: "A", workspace: "/original" }, { text: "A", workspace: "/original" }]);
 });

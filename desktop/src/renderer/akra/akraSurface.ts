@@ -27,25 +27,26 @@ export const useAkraSurface = create<{
   source: AkraSurfaceSource | null;
   openedAt: number | null;
   draft: string;
+  savedDraft: string;
   draftRevision: number;
   sending: boolean;
   sendFailed: "rejected" | "unknown" | null;
   answers: Readonly<Record<string, "pending" | "sent" | "rejected" | "unknown">>;
   resends: Readonly<Record<string, Resend>>;
   folds: Readonly<Record<string, boolean>>;
-}>(() => ({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} }));
+}>(() => ({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} }));
 
 let bindingGeneration = 0;
 
 /** Explicit opt-in, off by default. Disposal cannot remove a newer binding, even of the same source. */
 export function installAkraSurface(source: AkraSurfaceSource,
-  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "draftRevision" | "resends">): () => void {
+  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "savedDraft" | "draftRevision" | "resends">): () => void {
   const generation = ++bindingGeneration;
-  useAkraSurface.setState({ source, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, ...recovered });
+  useAkraSurface.setState({ source, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, ...recovered });
   return () => {
     if (bindingGeneration === generation && useAkraSurface.getState().source === source) {
       ++bindingGeneration;
-      useAkraSurface.setState({ source: null, openedAt: null, draft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} });
+      useAkraSurface.setState({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} });
     }
   };
 }
@@ -53,6 +54,15 @@ export function installAkraSurface(source: AkraSurfaceSource,
 /** Count input edits, not text equality: clearing and retyping is a new draft. */
 export function setDraft(draft: string): void {
   useAkraSurface.setState((state) => ({ draft, draftRevision: state.draftRevision + 1 }));
+}
+
+/** A rejected resend must leave both the original and the newer input editable. */
+export function restoreDraft() {
+  const state = useAkraSurface.getState();
+  if (!state.savedDraft || state.sending || state.sendFailed === "unknown") return;
+  useAkraSurface.setState({
+    draft: state.savedDraft, savedDraft: state.draft, draftRevision: state.draftRevision + 1, sendFailed: null,
+  });
 }
 
 export function foldKey(workId: string, partId: string): string {
@@ -96,7 +106,12 @@ export async function sendDraft(source: AkraSurfaceSource, workspace: string | n
       useAkraSurface.setState((current) => ({ sending: false, draft: current.draftRevision === revision && current.draft === state.draft ? "" : current.draft }));
     }
   } catch (error) {
-    if (isCurrent()) useAkraSurface.setState({ sending: false, sendFailed: error instanceof AkraWriteNotSent ? "rejected" : "unknown" });
+    if (!isCurrent()) return;
+    const rejected = error instanceof AkraWriteNotSent;
+    useAkraSurface.setState(current => ({
+      sending: false, sendFailed: rejected ? "rejected" : "unknown",
+      savedDraft: rejected && resendId && current.draft.trim() !== params.text ? params.text : current.savedDraft,
+    }));
   }
 }
 
