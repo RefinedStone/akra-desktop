@@ -219,11 +219,11 @@ let agentUiSettingsRevision = 0;
 const workingWindows = new Map<number, ReadonlySet<string> | null>();
 /** 터미널이나 Codex 앱의 에이전트가 일한다고 알린 창이다. 잠자기만 막는다. */
 const elsewhereWindows = new Set<number>();
-const queuedByWindow = new Map<number, number>();
+const queuedByWindow = new Map<number, { reservations: number; commands: number }>();
 /** 저장하지 않은 글이 있다고 알린 창(webContents id)과 글의 종류이다. 글은 받지 않는다. */
 const unsavedWindows = new Map<number, readonly UnsavedText[]>();
 const exitGuard = new DesktopExitGuard(owner => ({
-  reservations: queuedByWindow.get(owner) ?? 0,
+  ...(queuedByWindow.get(owner) ?? { reservations: 0, commands: 0 }),
   unsaved: unsavedWindows.get(owner) ?? [],
   browser: browserAgents.exitThreads(owner, workingWindows.get(owner) ?? undefined),
   ui: agentUi.pendingThreads(owner, thread => browserAgents.lastUiOwner(owner, thread)),
@@ -1272,12 +1272,12 @@ ipcMain.on(IPC_CHANNELS.reportAttention, (event, kernel: unknown, count: unknown
     reportAttention(owner, mainWindows, kernel, count);
   }
 });
-ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown) => {
+ipcMain.on(IPC_CHANNELS.reportReservations, (event, count: unknown, commands: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
+  const counted = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
-      !isAppUrl(event.sender.getURL(), event.sender) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
-  if (count === 0) queuedByWindow.delete(event.sender.id);
-  else queuedByWindow.set(event.sender.id, Math.min(count, 10_000));
+      !isAppUrl(event.sender.getURL(), event.sender) || !counted(count) || !counted(commands)) return;
+  queuedByWindow.set(event.sender.id, { reservations: Math.min(count, 10_000), commands });
 });
 ipcMain.on(IPC_CHANNELS.reportUnsaved, (event, texts: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender);

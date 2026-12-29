@@ -21,7 +21,7 @@ const owner = (id: number, send = vi.fn()) => ({
 it("keeps every affected owner and work kind visible after eight browser threads", () => {
   const browser = Array.from({ length: 10 }, (_, i) => "browser-" + i);
   const guard = new DesktopExitGuard(id => ({
-    reservations: 0, unsaved: [], browser: id === 1 ? browser : [], cli: id === 2, terminals: id === 2 ? 2 : 0, ui: id === 2 ? ["ui-9"] : [],
+    reservations: 0, commands: 0, unsaved: [], browser: id === 1 ? browser : [], cli: id === 2, terminals: id === 2 ? 2 : 0, ui: id === 2 ? ["ui-9"] : [],
   }));
   ask.mockReturnValueOnce(0);
   expect(guard.allow([owner(1), owner(2), owner(3)], true)).toBe(false);
@@ -33,8 +33,15 @@ it("keeps every affected owner and work kind visible after eight browser threads
   expect(detail).not.toContain("창 3");
 });
 
+it("asks before a close ends the commands that agents started", () => {
+  const guard = new DesktopExitGuard(() => ({ reservations: 0, commands: 2, unsaved: [], browser: [], cli: false, terminals: 0, ui: [] }));
+  ask.mockReturnValueOnce(0);
+  expect(guard.allow([owner(1)], true)).toBe(false);
+  expect(ask.mock.lastCall![1].detail).toContain("에이전트가 켜 둔 명령 2개 (창을 닫으면 1분 뒤에 종료)");
+});
+
 it("asks for explicit discard of memory-only reservations but never for an empty queue", () => {
-  const work = { reservations: 0, unsaved: [], browser: [], cli: false, terminals: 0, ui: [] };
+  const work = { reservations: 0, commands: 0, unsaved: [], browser: [], cli: false, terminals: 0, ui: [] };
   const guard = new DesktopExitGuard(() => work);
   ask.mockClear();
   expect(guard.allow([owner(1)], false)).toBe(true);
@@ -47,7 +54,7 @@ it("asks for explicit discard of memory-only reservations but never for an empty
 });
 
 it("asks before a close, quit or reload drops unsaved text, says which text, and a reload ignores other work", () => {
-  const work: WindowWork = { reservations: 2, unsaved: [], browser: [], cli: false, terminals: 1, ui: [] };
+  const work: WindowWork = { reservations: 2, commands: 0, unsaved: [], browser: [], cli: false, terminals: 1, ui: [] };
   const guard = new DesktopExitGuard(() => work);
   ask.mockClear();
   expect(guard.allowReload(owner(1))).toBe(true);

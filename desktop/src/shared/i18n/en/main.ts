@@ -69,6 +69,7 @@ export const main = {
   "main.workScreen": "Screen control request · {threads} (if you hide the window, the answer can be late)",
   "main.workCli": "Waiting for a screen request or approval of the external CLI (the connection also ends if you hide the window to the tray)",
   "main.workTerminals": { one: "{count} built-in terminal", other: "{count} built-in terminals" },
+  "main.workCommands": { one: "{count} command that an agent started (ends one minute after the window closes)", other: "{count} commands that agents started (they end one minute after the window closes)" },
   "main.workQueuedMany": "10,000 or more scheduled inputs (the list is deleted when you close the window)",
   "main.workQueued": { one: "{count} scheduled input (the list is deleted when you close the window)", other: "{count} scheduled inputs (the list is deleted when you close the window)" },
   "main.workUnsaved": "Not saved, will be lost: {texts}",

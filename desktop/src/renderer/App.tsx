@@ -123,7 +123,7 @@ import { delegationActions } from "./work/delegationGateway";
 import { dotActions } from "./conversation/dotDelegationView";
 import { CodexGoalLine } from "./conversation/CodexGoalLine";
 import { type LeftoverActions, LeftoverCard } from "./conversation/LeftoverCard";
-import { RunningCommandsLine } from "./conversation/RunningCommands";
+import { outlivingCommands, RunningCommandsLine, useRunningCommands } from "./conversation/RunningCommands";
 import { DotJobsLine, DotJobsPanel, DotSendButton, useDotJobs, useDotJobsFeed } from "./conversation/DotDelegation";
 import { DocumentsPanel } from "./work/DocumentsPanel";
 import { threadFiles } from "./work/threadFiles";
@@ -757,10 +757,12 @@ export function App() {
     created.onQueueStopped = tellQueueStopped("local");
     created.start();
     session.current = created;
-    const unqueue = created.nextTurnQueue.subscribe(reportReservations);
+    created.onLeftCommands = reportReservations;
+    const unqueue = created.nextTurnQueue.subscribe(reportReservations), uncount = useRunningCommands.subscribe(reportReservations);
     return () => {
       unqueue();
-      window.akra.settings.reportReservations(0);
+      uncount();
+      window.akra.settings.reportReservations(0, 0);
       unsubscribe();
       created.stop();
     };
@@ -796,7 +798,7 @@ export function App() {
     }
   }), []);
   const reportReservations = () => window.akra.settings.reportReservations([session.current, ...remoteSessions.current.values()]
-    .reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0));
+    .reduce((sum, each) => sum + (each?.nextTurnQueue.reservationCount() ?? 0), 0), outlivingCommands().length + (session.current?.leftCommands() ?? 0));
   const remoteAgents = useUiStore((state) => state.remoteAgents);
   const remoteHosts = useDesktopStore(remoteHostKey);
   const accountHost = accountServiceHost(remoteAgents, remoteHosts);

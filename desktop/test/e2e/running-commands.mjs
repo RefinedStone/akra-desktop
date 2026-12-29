@@ -63,10 +63,22 @@ try {
   const button = page.getByTestId("running-commands-open");
   const list = page.getByTestId("running-commands-open-pop");
 
+  /** 창을 닫으려 할 때 묻는 글이다. "취소" 로 답한다. */
+  const exitQuestion = () => app.evaluate(({ BrowserWindow, dialog }) => {
+    const show = dialog.showMessageBoxSync, asked = [];
+    dialog.showMessageBoxSync = (...args) => { asked.push(args.at(-1).detail); return 0; };
+    BrowserWindow.getAllWindows()[0].close();
+    dialog.showMessageBoxSync = show;
+    return asked.join();
+  });
+
   // 진행 중인 턴이 켠 명령은 그 턴의 단계에 보인다. 턴이 끝나도 돌면 줄이 생긴다.
+  await app.evaluate(({ ipcMain }) => { globalThis.counted = []; ipcMain.on("akra:report-reservations", (_event, _reservations, commands) => globalThis.counted.push(commands)); });
   await open("live");
   await page.getByTestId("item-command").waitFor();
   assert.equal(await line.count(), 0, "a running turn shows its command itself");
+  while (await app.evaluate(() => globalThis.counted.length) === 0) await page.waitForTimeout(50);
+  assert.deepEqual(await app.evaluate(() => [...new Set(globalThis.counted)]), [0], "closing the window during a turn asks nothing new");
   gateway.sendAppServerNotification("item/completed", { threadId: "live", turnId: "live", completedAtMs: 1, item: answer });
   gateway.sendAppServerNotification("turn/completed", { threadId: "live", turn: { ...live, status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
   await line.waitFor();
@@ -83,8 +95,10 @@ try {
   await line.waitFor({ state: "detached" });
   await page.waitForTimeout(500);
   assert.deepEqual(left, [], "a conversation whose command runs keeps its subscription");
+  assert.match(await exitQuestion(), /에이전트가 켜 둔 명령 1개 \(창을 닫으면 1분 뒤에 종료\)/);
   await open("live");
   await line.waitFor();
+  assert.match(await exitQuestion(), /에이전트가 켜 둔 명령 1개/, "a command that the person sees again counts once");
 
   await button.click();
   await list.getByRole("button", { name: "멈추기" }).click();
