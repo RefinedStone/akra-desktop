@@ -1743,7 +1743,6 @@ describe("subscription of the thread that the window leaves", () => {
     const h = harness(); h.emitState("connected"); h.openWith(transcript("inProgress"));
     h.receive({ method: "thread/status/changed", params: { threadId: "t1", status: { type: "active", activeFlags: [] } } });
     await leave(h);
-    await ended(h, "item/completed", { turnId: "turn-1", item: { ...command, type: "commandExecution", id: "one" } });
     await ended(h, "turn/completed", { turn: { id: "turn-1", status: "completed", items: [], error: null } });
     expect(unsubscribed(h)).toEqual([]);
     await ended(h, "thread/status/changed", { status: { type: "idle" } });
@@ -1754,15 +1753,22 @@ describe("subscription of the thread that the window leaves", () => {
   it("keeps it while a command of the agent runs, because Codex ends the command of a conversation that nobody has", async () => {
     const h = harness(); h.emitState("connected"); h.openWith(transcript("completed"));
     const answers = withHistory(h, { commands: [command], goal: null });
-    await leave(h);
-    expect(unsubscribed(h)).toEqual([]);
-    answers.commands = new Error("no answer");
-    await ended(h, "thread/status/changed", { status: { type: "idle" } });
-    expect(unsubscribed(h)).toEqual([]);
-    answers.commands = [];
-    await ended(h, "item/completed", { turnId: "turn-1", item: { ...command, type: "commandExecution", id: "server" } });
-    expect(unsubscribed(h)).toEqual(["t1"]);
-    h.session.stop();
+    vi.useFakeTimers();
+    try {
+      void h.session.openThread("b");
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(unsubscribed(h)).toEqual([]);
+      answers.commands = new Error("no answer");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(unsubscribed(h)).toEqual([]);
+      answers.commands = [];
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(unsubscribed(h)).toEqual(["t1"]);
+      h.session.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps it while a Codex goal goes on, and ends it when this Codex does not know such requests", async () => {

@@ -94,6 +94,8 @@ const ARCHIVED_LIST_LIMIT = 30;
 /** 스레드를 열 때와 "이전 턴 더 보기" 한 번에 읽는 턴 수이다. 가장 큰 실측 스레드에서 10턴은 약 11 MB, 270ms 였다. */
 const TURN_PAGE_SIZE = 10;
 const EXPERIMENTAL_TIMEOUT_MS = 15_000;
+/** 떠난 대화에서 도는 명령이 끝났는지 다시 보는 사이이다. */
+const KEPT_LEFT_MS = 60_000;
 /** 기록의 요약을 읽다가 이만큼 이어서 끊기면 그만둔다. */
 const SUMMARY_DROP_LIMIT = 3;
 /** 첫 턴 전의 새 스레드에 대한 app-server 오류이다 (2026-11-05 실측: `no rollout found for thread id …`). */
@@ -383,6 +385,7 @@ export class DesktopSession {
   private readonly sendsWaiting = new Map<string, OpenedThread | null>();
   /** 떠났지만 할 일이 남아서 구독을 끝내지 않은 대화이다. */
   private readonly keptLeft = new Set<string>();
+  private keptLeftTimer: ReturnType<typeof setTimeout> | undefined;
   /** 이 접속의 app-server 가 열지 않은 스레드이다. 목록과 상태 알림에서 안다. */
   private readonly unloaded = new Set<string>();
   private followed: { threadId: string; updatedAt: number; at: number } | null = null;
@@ -577,6 +580,7 @@ export class DesktopSession {
     this.stopAkra = undefined;
     this.connected = false;
     clearTimeout(this.limitResetTimer);
+    clearTimeout(this.keptLeftTimer);
     this.auxiliaryCapabilities = undefined;
     this.provisionalTitles.clear();
     this.titleSources.clear();
@@ -1366,7 +1370,11 @@ export class DesktopSession {
     const waits = this.fullWrites();
     if (waits) this.keptLeft.add(threadId);
     await null; // 부른 쪽이 화면의 대화를 바꾼 뒤에 본다.
-    if (waits && (await this.runsCommands(threadId) || await this.readLeftoverOf(threadId))) return;
+    if (waits && (await this.runsCommands(threadId) || await this.readLeftoverOf(threadId))) {
+      clearTimeout(this.keptLeftTimer);
+      this.keptLeftTimer = setTimeout(() => { for (const id of this.keptLeft) this.releaseLeft(id); }, KEPT_LEFT_MS);
+      return;
+    }
     // 묻는 동안 다시 열었거나, 일이 생겼거나, 접속이 바뀌었다.
     if (!this.connected || waits && !this.keptLeft.has(threadId) || this.store.getOpenThreadId() === threadId || this.hasWork(threadId)) return;
     this.keptLeft.delete(threadId);
@@ -2737,8 +2745,7 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
-    if (method === "turn/completed" || method === "thread/status/changed"
-      || method === "item/completed" && (params as { item?: { type?: unknown } }).item?.type === "commandExecution") this.releaseLeft(threadId);
+    if (method === "turn/completed" || method === "thread/status/changed") this.releaseLeft(threadId);
     if (applyThreadNotice(threadId, method, params)) return;
     if (!this.readOnly && applyCodexGoal(this.store.getOpenThreadId(), method, params)) return;
     this.store.updateQuestions(threadId, (waiting) => notedQuestions(waiting, method, params));
