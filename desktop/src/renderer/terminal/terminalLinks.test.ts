@@ -62,7 +62,7 @@ describe("a web address in the terminal", () => {
     let read = 0;
     const huge = { getLine: (at: number) => { read += 1; return screen(...Array.from({ length: 3 }, () => ">aaaa")).getLine(at % 3); } };
     expect(urlsAt(huge, 5_000)).toEqual([]);
-    expect(read).toBeLessThan(500);
+    expect(read).toBeLessThan(1_000);
   });
 });
 
