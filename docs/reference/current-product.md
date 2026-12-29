@@ -1909,7 +1909,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   A thread that does not open: the conversation shows the reason and "다시 시도", which opens it again in place. The top bar shows
   the thread name from the list while the history loads and after a failure.
   Lost Gateway connection: the composer stays writable, because the draft is on this device. Only sending is blocked until the
-  connection is back, and the caret stays where it was. Drafts, pins, and unread marks reach the disk within five seconds, so an app or a computer that stops suddenly loses only the last seconds.
+  connection is back, and the caret stays where it was. Desktop asks for a write of drafts, pins, and unread marks to the disk every five seconds, so an app that ends without closing loses less. A power failure has no guarantee.
   Thread list: each folder in the sidebar shows its 5 newest threads, or more when there are fewer than 4 folders (20 for one
   folder). The status list shows the 20 newest of "나머지". A thread that needs the user, is unread, is running, or is open
   shows even when it is older. "모두 보기 (N)" shows the rest. A thread whose turn starts or
