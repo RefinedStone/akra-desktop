@@ -270,6 +270,14 @@ try {
   await useProfile("QA", "qa");
   await go("/set");
   check("the new profile gets its own login and its name is on the toolbar", await titleIs("set") && (await page.getByTestId("browser-profile").innerText()) === "QA");
+  // 페이지에 쓰던 것은 다른 탭에 갔다 와도 남는다. 다른 프로필로 열면 페이지가 닫힌다.
+  await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((each) => each.getURL() === `http://${address}/set`).executeJavaScript('window.typed = "half"'), origin);
+  await clickTool(page, "issues-toggle");
+  await slot.waitFor({ state: "detached" });
+  await clickTool(page, "browser-toggle");
+  await page.waitForFunction(() => document.querySelector('[data-testid="browser-slot"]')?.getAttribute("data-active-profile"));
+  const back = await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find((each) => each.getURL() === `http://${address}/set`)?.executeJavaScript("window.typed") ?? "closed", origin);
+  check("another panel leaves the page of the chosen profile open", back === "half" && (await slot.getAttribute("data-active-profile")) === "qa", back);
   await page.getByTestId("browser-menu").click();
   await shoot("browser-menu.png");
   await page.getByTestId("browser-menu-favorite").click();

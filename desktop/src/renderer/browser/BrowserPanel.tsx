@@ -40,6 +40,8 @@ function useCoveredByOverlay(): boolean {
   return covered;
 }
 
+/** 이 창에서 마지막으로 쓴 프로필이다. 다른 프로필로 다시 열면 main 이 보던 페이지를 닫는다. */
+let lastProfile: string | null = null;
 
 export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   bridge: BrowserBridge;
@@ -108,7 +110,7 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
   useEffect(() => {
     void bridge.loadSettings().then((loaded) => {
       setSettings(loaded);
-      setProfileId(loaded.profiles[0]?.id ?? "default");
+      setProfileId((loaded.profiles.find(({ id }) => id === lastProfile) ?? loaded.profiles[0])?.id ?? "default");
     });
     const unsubscribe = bridge.onState((next) => {
       if ("closeRequested" in next) {
@@ -129,6 +131,8 @@ export function BrowserPanel({ bridge, threadId, onStartConversation }: {
       bridge.hide();
     };
   }, [bridge]);
+
+  useEffect(() => { if (settings) lastProfile = profileId; }, [settings, profileId]);
 
   const covered = useCoveredByOverlay();
 
