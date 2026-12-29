@@ -4,6 +4,7 @@ mod answer;
 pub mod dot_throw;
 pub mod listen;
 mod prompt;
+pub mod review;
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;

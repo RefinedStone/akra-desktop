@@ -338,7 +338,8 @@ fn reading_returns_the_state_the_files_and_the_required_checks_of_one_head() {
         observation.changed_files.unwrap(),
         [GithubChangedFile {
             path: "b".into(),
-            previous_path: Some("a".into())
+            previous_path: Some("a".into()),
+            patch: None
         }]
     );
     assert_eq!(
@@ -664,6 +665,7 @@ fn request() -> GithubPullRequestMergeRequest {
     GithubPullRequestMergeRequest {
         target: target(),
         expected_base_branch: "release/1".into(),
+        expected_base: None,
         expected_head_sha: sha(HEAD),
         method: GithubMergeMethod::Rebase,
     }
@@ -822,4 +824,47 @@ fn a_lost_answer_is_settled_by_reading_and_never_by_sending_again() {
         .on_merge(lost())
         .port();
     assert_eq!(port.merge(&request()).unwrap(), Unknown);
+}
+
+#[test]
+fn automated_merge_checks_independent_parents_tip_permissions_and_rename_content() {
+    let mut pr = open();
+    pr["base"]["sha"] = json!(MERGE);
+    pr["draft"] = json!(false);
+    pr["body"] = json!("test");
+    let mut tip = protection(json!([]));
+    tip["name"] = json!("release/1");
+    tip["commit"] = json!({"sha":MERGE});
+    let patch = "@@ -1 +1 @@\n-old\n+new";
+    let (port,fake)=readable(vec![],json!([]))
+        .on(PULL,[pr])
+        .on(BRANCH,[tip])
+        .on("/repos/acme/widgets",[json!({"node_id":"R_base","permissions":{"push":true}})])
+        .on(format!("/repos/acme/widgets/git/commits/{NEW_HEAD}"),[json!({"sha":NEW_HEAD,"parents":[{"sha":MERGE},{"sha":HEAD}]})])
+        .on(format!("{FILES}1"),[json!([{"filename":"b","status":"renamed","previous_filename":"a","patch":patch,"additions":1,"deletions":1}])])
+        .port();
+    let read = port.read(&target()).unwrap();
+    assert_eq!(read.base_sha, Some(sha(MERGE)));
+    assert_eq!(read.can_push, Some(true));
+    assert_eq!(read.test_merge.unwrap().parents, [sha(MERGE), sha(HEAD)]);
+    assert_eq!(read.changed_files.unwrap()[0].patch.as_deref(), Some(patch));
+    let mut req = request();
+    req.expected_base = Some(("R_base".into(), sha(HEAD)));
+    assert_eq!(
+        port.merge(&req).unwrap(),
+        GithubPullRequestMergeOutcome::BlockedByRules
+    );
+    assert_eq!(fake.sent(), 0);
+}
+
+#[test]
+fn truncated_or_unattributed_patches_are_never_complete() {
+    for file in [
+        json!({"filename":"f","status":"renamed","patch":"@@ -1 +1 @@\n-a\n+b","additions":1,"deletions":1}),
+        json!({"filename":"f","status":"modified","patch":"@@ -1 +1 @@\n-a\n+b","additions":2,"deletions":1}),
+        json!({"filename":"f","status":"modified","additions":1,"deletions":1}),
+    ] {
+        let row: FileRow = serde_json::from_value(file).unwrap();
+        assert!(row.complete_patch().is_none());
+    }
 }

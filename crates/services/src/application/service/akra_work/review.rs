@@ -1,0 +1,339 @@
+//! One linked PR, one isolated review, then a fresh B2 decision. No polling,
+//! dot sends or automatic recovery of a merge with an unknown outcome.
+pub mod facts;
+
+use super::{SpecialistInput, SpecialistRequest, SpecialistService};
+use crate::application::port::outbound::akra_work_store_port::{EngineSettingsPort, WorkChange};
+use crate::application::port::outbound::github_pull_request_port::{
+    GithubMergeMethod, GithubPullRequestMergeOutcome as Outcome, GithubPullRequestMergeRequest,
+    GithubPullRequestObservation as Observation, GithubPullRequestPort,
+};
+use crate::domain::akra_work::attempt::{
+    Attempt, AttemptState, Receipt, ReceiptResult, ReceiptTarget, Role,
+};
+use crate::domain::akra_work::engine::Engine;
+use crate::domain::akra_work::next::{Next, Progress, next};
+use crate::domain::akra_work::pull_facts::{PullAssignment, PullAssignments, PullContext};
+use crate::domain::akra_work::pull_merge::{
+    MergeTargetKind, PullMergeDecision as Decision, PullMergeRejection, PullReview,
+    decide_pull_merge,
+};
+use crate::domain::akra_work::{Work, WorkStage};
+use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
+use anyhow::{Context, Result, ensure};
+use facts::{merge_facts, pull_facts};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+#[derive(Default)]
+pub struct ReviewPolicy {
+    /// Trusted host configuration, never supplied by a builder or a PR.
+    pub enabled: bool,
+    pub development_branch: Option<String>,
+    pub integration_branch: Option<String>,
+}
+
+impl ReviewPolicy {
+    fn kind(&self, base: &str) -> MergeTargetKind {
+        if matches!(base, "main" | "master" | "prerelease") {
+            return MergeTargetKind::Other;
+        }
+        if self.development_branch.as_deref() == Some(base) {
+            MergeTargetKind::Development
+        } else if self.integration_branch.as_deref() == Some(base) {
+            MergeTargetKind::Integration
+        } else {
+            MergeTargetKind::Other
+        }
+    }
+}
+
+pub struct ReviewService<'a> {
+    pub specialist: SpecialistService<'a>,
+    pub github: &'a dyn GithubPullRequestPort,
+    pub settings: &'a dyn EngineSettingsPort,
+    pub policy: &'a ReviewPolicy,
+}
+
+pub struct ReviewRequest<'a> {
+    pub work_id: &'a str,
+    pub builder_id: &'a str,
+    pub target: &'a GithubPullRequestTarget,
+    pub pull_fixes: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviewOutcome {
+    Next(Next),
+    Blocked(Decision),
+    Sent(Outcome),
+}
+
+struct Current {
+    work: Work,
+    builder: Attempt,
+    attempts: Vec<Attempt>,
+}
+
+impl Current {
+    fn review_key(&self, input: &SpecialistInput<'_>, read: &Observation) -> Result<String> {
+        // A restart can reuse a receipt only for the identical review input.
+        let prompt = super::prompt::prepare(&self.work, &self.builder, input, &[])?;
+        let key = serde_json::to_vec(&(
+            prompt.instructions,
+            prompt.data,
+            read.base_sha.as_ref().map(|s| s.as_str()),
+        ))?;
+        Ok(format!("{:x}", Sha256::digest(key)))
+    }
+
+    fn decision(
+        &self,
+        read: &Observation,
+        kind: MergeTargetKind,
+        review: Option<PullReview>,
+    ) -> Decision {
+        let assignments: Vec<_> = self
+            .attempts
+            .iter()
+            .filter_map(|a| {
+                a.linked.as_ref().map(|l| PullAssignment {
+                    attempt_id: a.id.clone(),
+                    pull: l.pull.clone(),
+                })
+            })
+            .collect();
+        decide_pull_merge(
+            &PullContext {
+                work: &self.work,
+                attempt: &self.builder,
+                pull: &pull_facts(read),
+                assignments: PullAssignments::Complete(&assignments),
+            },
+            &merge_facts(read, review, kind),
+        )
+    }
+}
+
+impl ReviewService<'_> {
+    fn current(&self, request: &ReviewRequest<'_>) -> Result<Current> {
+        let ledger = self.specialist.ledger;
+        let work = ledger.work(request.work_id)?.context("akra_work_missing")?;
+        let attempts = ledger.attempts(None)?;
+        let builder = attempts
+            .iter()
+            .find(|a| a.id == request.builder_id)
+            .context("akra_builder_missing")?
+            .clone();
+        Ok(Current {
+            work,
+            builder,
+            attempts,
+        })
+    }
+
+    fn allowed(&self, work: &Work, now: i64, cancel: &AtomicBool) -> bool {
+        self.policy.enabled
+            && !cancel.load(Ordering::Relaxed)
+            && work.stage == WorkStage::Doing
+            && work.budget.can_send(now)
+            && self.settings.load().allows(Engine::Codex, None)
+    }
+
+    pub fn run(
+        &self,
+        request: ReviewRequest<'_>,
+        cancel: &AtomicBool,
+        timeout: Duration,
+        now: impl Fn() -> i64,
+    ) -> Result<ReviewOutcome> {
+        let mut current = self.current(&request)?;
+        if !self.allowed(&current.work, now(), cancel) {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        let read = self.github.read(request.target)?;
+        let kind = self.policy.kind(&read.pull_request.base_branch);
+        let preflight = current.decision(&read, kind, None);
+        // B2 checks ownership, provenance, draft and target before review.
+        if preflight != Decision::Rejected(PullMergeRejection::ReviewUnknown) {
+            return Ok(ReviewOutcome::Blocked(preflight));
+        }
+        let pull = pull_facts(&read).pull;
+        ensure!(request.target.number == pull.number, "akra_pull_changed");
+        let files = read.changed_files.as_ref().map_err(Clone::clone)?;
+        if files.is_empty() || files.iter().any(|file| file.patch.is_none()) {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        // Delimit file names as data even when a path contains newlines.
+        let diff = serde_json::to_string(
+            &files
+                .iter()
+                .map(|f| (&f.path, &f.previous_path, &f.patch))
+                .collect::<Vec<_>>(),
+        )?;
+        let input = SpecialistInput::ReviewPull {
+            pull: &pull,
+            body: read.body.as_deref().unwrap_or_default(),
+            diff: &diff,
+        };
+        let binding = current.review_key(&input, &read)?;
+        let id = format!("{}/review/{binding}", request.builder_id);
+        if current.attempts.iter().any(|a| {
+            a.work_id == current.work.id
+                && a.chunk_id == current.builder.chunk_id
+                && a.role == Role::Review
+                && a.state == AttemptState::Looking
+        }) {
+            return Ok(ReviewOutcome::Next(Next::Wait));
+        }
+        let receipt = if let Some(existing) = current.attempts.iter().find(|a| a.id == id) {
+            if existing.state != AttemptState::Passed
+                || existing.role != Role::Review
+                || existing.chunk_id != current.builder.chunk_id
+            {
+                return Ok(ReviewOutcome::Next(Next::Wait));
+            }
+            self.specialist
+                .ledger
+                .receipts(request.work_id)?
+                .into_iter()
+                .find(|r| r.attempt_id == id)
+                .context("akra_receipt_missing")?
+        } else {
+            let at = now();
+            if !self.allowed(&current.work, at, cancel) || !current.work.budget.reserve_send(at) {
+                return Ok(ReviewOutcome::Next(Next::AskPerson));
+            }
+            let attempt = Attempt {
+                id: id.clone(),
+                work_id: current.work.id.clone(),
+                chunk_id: current.builder.chunk_id.clone(),
+                role: Role::Review,
+                engine: Engine::Codex,
+                model: None,
+                revision: current.builder.revision,
+                started_at: at,
+                state: AttemptState::Sending,
+                throw: None,
+                candidates: vec![],
+                linked: None,
+                findings: vec![],
+            };
+            self.specialist.ledger.save(
+                &mut current.work,
+                WorkChange {
+                    attempts: &[attempt],
+                    ..Default::default()
+                },
+            )?;
+            if !self.settings.load().allows(Engine::Codex, None) || cancel.load(Ordering::Relaxed) {
+                return Ok(ReviewOutcome::Next(Next::AskPerson));
+            }
+            self.specialist.run(
+                SpecialistRequest {
+                    work_id: request.work_id,
+                    attempt_id: &id,
+                    input,
+                    models: &[],
+                },
+                cancel,
+                timeout,
+            )?
+        };
+        let fresh = self.github.read(request.target)?;
+        let current = self.current(&request)?;
+        let input = SpecialistInput::ReviewPull {
+            pull: &pull,
+            body: read.body.as_deref().unwrap_or_default(),
+            diff: &diff,
+        };
+        if read.base_sha != fresh.base_sha
+            || read.body != fresh.body
+            || read.changed_files != fresh.changed_files
+            || current.review_key(&input, &read).ok().as_ref() != Some(&binding)
+        {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        self.after_review(&request, current, &fresh, &receipt, cancel, now)
+    }
+
+    fn after_review(
+        &self,
+        request: &ReviewRequest<'_>,
+        mut current: Current,
+        fresh: &Observation,
+        receipt: &Receipt,
+        cancel: &AtomicBool,
+        now: impl Fn() -> i64,
+    ) -> Result<ReviewOutcome> {
+        let Some(mut review) = current
+            .attempts
+            .iter()
+            .find(|a| {
+                a.id == receipt.attempt_id
+                    && a.state == AttemptState::Passed
+                    && a.role == Role::Review
+            })
+            .cloned()
+        else {
+            return Ok(ReviewOutcome::Next(Next::Ignore));
+        };
+        let target = ReceiptTarget::Pull {
+            pull: pull_facts(fresh).pull,
+        };
+        let action = next(
+            &current.work,
+            &review,
+            Some(receipt),
+            &Progress {
+                target: Some(&target),
+                pull_fixes: request.pull_fixes,
+                now: now(),
+                ..Default::default()
+            },
+        );
+        let Next::CheckMerge(pull) = action else {
+            return Ok(ReviewOutcome::Next(action));
+        };
+        let decision = current.decision(
+            fresh,
+            self.policy.kind(&fresh.pull_request.base_branch),
+            Some(PullReview {
+                pull,
+                passed: Some(receipt.result == ReceiptResult::Pass),
+            }),
+        );
+        let Decision::Allowed(permit) = decision else {
+            return Ok(ReviewOutcome::Blocked(decision));
+        };
+        if !self.allowed(&current.work, now(), cancel) {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        // Claim the single merge dispatch with CAS. After a crash or lost
+        // acknowledgement only observation can settle this intent.
+        review.state = AttemptState::Looking;
+        self.specialist.ledger.save(
+            &mut current.work,
+            WorkChange {
+                attempts: &[review],
+                ..Default::default()
+            },
+        )?;
+        if !self.allowed(&current.work, now(), cancel) {
+            return Ok(ReviewOutcome::Next(Next::AskPerson));
+        }
+        Ok(ReviewOutcome::Sent(self.github.merge(
+            &GithubPullRequestMergeRequest {
+                target: request.target.clone(),
+                expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
+                expected_base_branch: permit.base_branch,
+                expected_base: Some((
+                    permit.pull.repository_id,
+                    GithubCommitSha::new(permit.base_sha),
+                )),
+                method: GithubMergeMethod::Rebase,
+            },
+        )?))
+    }
+}

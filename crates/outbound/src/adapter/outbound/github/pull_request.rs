@@ -30,6 +30,7 @@ use crate::application::port::outbound::github_pull_request_port::{
     GithubChangedFile, GithubMergeMethod, GithubPullRequest, GithubPullRequestListing,
     GithubPullRequestMergeOutcome, GithubPullRequestMergeRequest, GithubPullRequestObservation,
     GithubPullRequestPort, GithubRequiredCheck, GithubRequiredCheckStatus, GithubRequiredChecks,
+    GithubTestMerge,
 };
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use crate::domain::parallel_mode::{
@@ -110,10 +111,16 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         let before = self.pull(target)?;
         let changed_files = self.changed_files(target, before.changed_files);
         let mut required_checks = self.required_checks(target, &before);
+        let base_sha = self.base_tip(target, &before);
+        let can_push = self.can_push(target, &before);
+        let test_merge = self.test_merge(target, &before);
         // 읽는 사이에 PR 이 바뀌었으면 파일과 검사가 서로 다른 head 의 것일 수 있다.
         let after = self.pull(target)?;
         if (&after.pull_request, &after.state, &after.merge_sha)
             != (&before.pull_request, &before.state, &before.merge_sha)
+            || after.base_sha != before.base_sha
+            || after.changed_files != before.changed_files
+            || after.body != before.body
         {
             return Err(GithubPrValidationError::identity_failed(
                 "the GitHub pull request changed while it was read",
@@ -132,6 +139,12 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
             pull_request: before.pull_request,
             state: before.state,
             merge_sha: before.merge_sha,
+            body: after.body,
+            draft: after.draft,
+            mergeable_state: after.mergeable_state,
+            base_sha,
+            can_push,
+            test_merge: test_merge.filter(|t| Some(&t.sha) == after.test_merge_sha.as_ref()),
             changed_files,
             required_checks,
         })
@@ -142,7 +155,17 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         request: &GithubPullRequestMergeRequest,
     ) -> Reading<GithubPullRequestMergeOutcome> {
         ensure_commit_sha(request.expected_head_sha.as_str(), "expected head")?;
-        if let Some(outcome) = self.pull(&request.target)?.merge_refusal(request)? {
+        let current = self.pull(&request.target)?;
+        if let Some((repo, sha)) = &request.expected_base
+            && (current.pull_request.repository_id != *repo
+                || current.pull_request.head_repository_id.as_ref() != Some(repo)
+                || current.draft != Some(false)
+                || self.base_tip(&request.target, &current).as_ref() != Some(sha)
+                || self.can_push(&request.target, &current) != Some(true))
+        {
+            return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
+        }
+        if let Some(outcome) = current.merge_refusal(request)? {
             return Ok(outcome);
         }
         self.writer
@@ -181,6 +204,44 @@ impl GithubPullRequestAdapter {
             .get_json(endpoint, &mut GithubValidationProviderMetadata::default())
     }
 
+    fn base_tip(&self, target: &GithubPullRequestTarget, pull: &Pull) -> Option<GithubCommitSha> {
+        let base = pull.base_sha.as_ref()?;
+        let branch = utf8_percent_encode(&pull.pull_request.base_branch, NON_ALPHANUMERIC);
+        let tip: BranchTip = self
+            .get(&format!("/repos/{}/branches/{branch}", target.repository))
+            .ok()?;
+        ensure_commit_sha(&tip.commit.sha, "base").ok()?;
+        (tip.name == pull.pull_request.base_branch && tip.commit.sha == *base)
+            .then(|| GithubCommitSha::new(tip.commit.sha))
+    }
+
+    fn can_push(&self, target: &GithubPullRequestTarget, pull: &Pull) -> Option<bool> {
+        let repo: ViewerRepo = self.get(&format!("/repos/{}", target.repository)).ok()?;
+        (repo.node_id == pull.pull_request.repository_id).then_some(repo.permissions.push)
+    }
+
+    fn test_merge(&self, target: &GithubPullRequestTarget, pull: &Pull) -> Option<GithubTestMerge> {
+        let sha = pull.test_merge_sha.as_ref()?;
+        ensure_commit_sha(sha.as_str(), "test merge").ok()?;
+        let commit: TestCommit = self
+            .get(&format!(
+                "/repos/{}/git/commits/{}",
+                target.repository,
+                sha.as_str()
+            ))
+            .ok()?;
+        if commit.sha != sha.as_str() {
+            return None;
+        }
+        for parent in &commit.parents {
+            ensure_commit_sha(&parent.sha, "parent").ok()?;
+        }
+        Some(GithubTestMerge {
+            sha: sha.clone(),
+            parents: commit.parents.map(|p| GithubCommitSha::new(p.sha)),
+        })
+    }
+
     fn pull(&self, target: &GithubPullRequestTarget) -> Reading<Pull> {
         let detail: PullDetail = self.get(&review_pull_endpoint(target)?)?;
         if detail.row.number != target.number {
@@ -202,6 +263,9 @@ impl GithubPullRequestAdapter {
             },
         })?;
         Ok(Pull {
+            draft: detail.draft,
+            body: detail.body,
+            base_sha: detail.row.base.sha.clone(),
             pull_request: detail.row.into_pull_request(&target.repository)?,
             state,
             merge_sha,
@@ -250,12 +314,15 @@ impl GithubPullRequestAdapter {
                 break;
             }
             files.extend(rows.into_iter().map(|row| GithubChangedFile {
+                patch: row.complete_patch(),
                 path: row.filename,
                 previous_path: row.previous_filename,
             }));
         }
         // GitHub 은 파일을 3000개까지만 준다. 모자란 목록을 전부로 보이지 않는다.
-        if files.len() != expected {
+        if files.len() != expected
+            || files.iter().map(|f| &f.path).collect::<BTreeSet<_>>().len() != expected
+        {
             return Err(GithubPrValidationError::integrity_failed(
                 "GitHub did not return every changed file",
             ));
@@ -428,6 +495,9 @@ impl GithubPullRequestAdapter {
 }
 
 struct Pull {
+    draft: Option<bool>,
+    body: Option<String>,
+    base_sha: Option<String>,
     pull_request: GithubPullRequest,
     state: GithubPrMergeState,
     merge_sha: Option<GithubCommitSha>,
@@ -635,6 +705,7 @@ struct HeadRow {
 
 #[derive(Deserialize)]
 struct BaseRow {
+    sha: Option<String>,
     #[serde(rename = "ref")]
     name: String,
     repo: RepositoryRow,
@@ -648,6 +719,8 @@ struct RepositoryRow {
 
 #[derive(Deserialize)]
 struct PullDetail {
+    draft: Option<bool>,
+    body: Option<String>,
     #[serde(flatten)]
     row: PullRow,
     state: String,
@@ -661,6 +734,62 @@ struct PullDetail {
 struct FileRow {
     filename: String,
     previous_filename: Option<String>,
+    status: Option<String>,
+    patch: Option<String>,
+    additions: Option<usize>,
+    deletions: Option<usize>,
+}
+
+impl FileRow {
+    fn complete_patch(&self) -> Option<String> {
+        match (self.status.as_deref()?, &self.previous_filename) {
+            ("renamed", Some(path)) if !path.trim().is_empty() => (),
+            ("added" | "removed" | "modified", None) => (),
+            _ => return None,
+        }
+        let patch = self.patch.as_ref()?;
+        let mut added = 0;
+        let mut removed = 0;
+        if !patch.starts_with("@@ ") {
+            return None;
+        }
+        for line in patch.lines() {
+            match line.as_bytes().first()? {
+                b'+' => added += 1,
+                b'-' => removed += 1,
+                b' ' => (),
+                b'@' if line.starts_with("@@ ") && line.contains(" @@") => (),
+                b'\\' if line == "\\ No newline at end of file" => (),
+                _ => return None,
+            }
+        }
+        (added + removed > 0 && added == self.additions? && removed == self.deletions?)
+            .then(|| patch.clone())
+    }
+}
+
+#[derive(Deserialize)]
+struct BranchTip {
+    name: String,
+    commit: ShaRow,
+}
+#[derive(Deserialize)]
+struct ViewerRepo {
+    node_id: String,
+    permissions: ViewerPermissions,
+}
+#[derive(Deserialize)]
+struct ViewerPermissions {
+    push: bool,
+}
+#[derive(Deserialize)]
+struct ShaRow {
+    sha: String,
+}
+#[derive(Deserialize)]
+struct TestCommit {
+    sha: String,
+    parents: [ShaRow; 2],
 }
 
 #[derive(Deserialize)]
