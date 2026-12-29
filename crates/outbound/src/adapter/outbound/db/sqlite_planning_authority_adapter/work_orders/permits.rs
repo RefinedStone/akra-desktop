@@ -350,7 +350,9 @@ pub(in crate::adapter::outbound::db::sqlite_planning_authority_adapter) fn check
         ));
     }
     if stage == PlanningWorkPermitStage::Dispatch
-        && !super::execution::task_attempt_allowed(transaction, &work_order_id, task_id)?
+        && (!super::execution::task_attempt_allowed(transaction, &work_order_id, task_id)?
+            || (work_order.origin == crate::domain::handed_work::HANDED_WORK_ORIGIN
+                && !super::handed::may_run(transaction, &work_order_id, task_id)?))
     {
         return Ok(PlanningWorkPermitDecision::Denied(
             crate::application::port::outbound::planning_work_order_repository_port::PlanningWorkPermitBlockReason::ExecutionAttemptLimit,

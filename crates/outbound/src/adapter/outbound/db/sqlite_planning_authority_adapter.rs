@@ -1366,6 +1366,23 @@ impl ParallelModeRuntimeEventLogPort for SqlitePlanningAuthorityAdapter {
 }
 
 impl PlanningAuthorityPort for SqlitePlanningAuthorityAdapter {
+    fn handed_work_for_task(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> Result<Option<crate::domain::handed_work::HandedWork>> {
+        work_orders::load_handed_work(workspace, task_id)
+    }
+
+    fn fail_handed_work(
+        &self,
+        workspace: &str,
+        task_id: &str,
+        reason: crate::domain::handed_work::HandedWorkFailure,
+    ) -> Result<()> {
+        work_orders::fail_handed_work(workspace, task_id, reason)
+    }
+
     fn worker_action_identity_for_task(
         &self,
         workspace: &str,

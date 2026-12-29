@@ -113,6 +113,8 @@ pub fn reason_next(reason: ReasonCode) -> Vec<NextStep> {
         }
         // 다른 변경이나 병렬 작업이 끝나는 것을 알리는 이벤트는 없다.
         ReasonCode::PlanningLocked => vec![Step::short_wait(), Step::Resend],
+        // 다른 브랜치로 맡기거나 저장소의 통합 브랜치를 바꾸는 것은 사람이 정한다.
+        ReasonCode::BaseBranchMismatch => vec![Step::AskUser],
         ReasonCode::NotYetObserved
         | ReasonCode::SourceUnavailable
         | ReasonCode::MetadataIncomplete

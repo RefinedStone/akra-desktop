@@ -462,7 +462,7 @@ row requires the exact locally admitted correlation.
 | cursor, modal, overlay, editor buffer, selected row | inbound adapter |
 | session/conversation lifecycle, active turn, approval, auto-follow/post-turn, in-flight effects, stream reduction | core |
 | parallel wake/effect ordering and stale-completion guards | application control-plane |
-| task/direction/queue authority, leases, session records, delivery claims | SQLite-backed stores |
+| task/direction/queue authority, leases, session records, delivery claims, the outcome of a handed attempt | SQLite-backed stores |
 | eligibility, capacity, retry, validation, stale-event decisions | domain |
 | delivered frame, transcript viewport trust, frame receipt, terminal recovery | terminal transaction/adapter |
 | proposed (plan 65): works, decisions, attempts, receipts and lines that cross repositories | Gateway user ledger |
@@ -470,8 +470,8 @@ row requires the exact locally admitted correlation.
 The last row is a contract, not shipped behavior. The Gateway decides **what is wanted** across
 repositories; each repository kernel decides **how it runs and what was verified**, and reports results
 as events. The rules of that loop belong to domain and application services, so a Gateway handler only
-receives a request and calls the inbound port. The types are `domain::akra_work`, the ports are `AkraWorkHostPort`, `AkraWorkStorePort` and
-`EngineSettingsPort`, and `tests/fixtures/akra_work_contract_v1.json` holds the sample messages that
+receives a request and calls the inbound port. The types are `domain::akra_work`, the ports are `AkraWorkHostPort`, `AkraWorkStorePort`,
+`AkraWorkKernelPort` and `EngineSettingsPort`, and `tests/fixtures/akra_work_contract_v1.json` holds the sample messages that
 the Rust and Desktop tests share. See [plan 65 §4.1](../plan/65-borrowed-context.md#41-누가-무엇을-가지는가).
 
 State that affects an invariant or must survive restart cannot live only in TUI state. Rendering or

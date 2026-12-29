@@ -161,6 +161,10 @@ pub enum StoredCommand {
     CreateTask {
         task: StoredTaskFields,
     },
+    /// Akra 가 일 조각 하나를 맡긴다 (plan 65 C5).
+    HandOverWork {
+        work: crate::domain::handed_work::HandedWorkRequest,
+    },
     UpdateTask {
         task_id: String,
         task: StoredTaskFields,
@@ -230,6 +234,7 @@ impl StoredCommand {
             Self::AnswerIssueDecision { .. } => KernelCommandKind::AnswerIssueDecision,
             Self::AskIssueDecision { .. } => KernelCommandKind::AskIssueDecision,
             Self::CreateTask { .. } => KernelCommandKind::CreateTask,
+            Self::HandOverWork { .. } => KernelCommandKind::HandOverWork,
             Self::UpdateTask { .. } => KernelCommandKind::UpdateTask,
             Self::DeleteTask { .. } => KernelCommandKind::DeleteTask,
             Self::CreateDirection { .. } => KernelCommandKind::CreateDirection,
@@ -310,6 +315,10 @@ pub enum StoredCommandResult {
     TaskCreated {
         task_id: String,
         planning_revision: i64,
+    },
+    /// 이 시도의 작업이다. 전에 받은 시도이면 그때의 작업이다.
+    WorkHandedOver {
+        task_id: String,
     },
     TaskUpdated {
         task_id: String,

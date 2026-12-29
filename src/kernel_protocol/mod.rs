@@ -11,6 +11,7 @@ use crate::application::port::inbound::stored_command_port::{
     StoredCommand, StoredCommandOutcome, StoredCommandResult, StoredDirectionFields,
     StoredTaskFields,
 };
+use crate::domain::handed_work::{HandedWorkRequest, HandedWorkState, HandedWorkTerms};
 use crate::domain::issue_automation::decision::{IssueDecisionOutcome, IssueDecisionState};
 use crate::domain::issue_automation::intervention::IssueInterventionAction;
 use crate::domain::kernel_event::IssueDecisionFactRecord;
@@ -51,6 +52,8 @@ mod tests;
 pub(crate) use tests::sample_commands;
 
 pub(crate) mod extensions;
+mod handed_work;
+use handed_work::{valid_attempt_id, valid_start_commit};
 mod next;
 use next::error_next;
 pub use next::{NextStep, reason_next};
@@ -347,6 +350,7 @@ impl CommandRequest {
             | KernelCommand::RecordEvidence { .. }
             | KernelCommand::WaiveCriterion { .. }
             | KernelCommand::CreateTask { .. }
+            | KernelCommand::HandOverWork { .. }
             | KernelCommand::UpdateTask { .. }
             | KernelCommand::DeleteTask { .. }
             | KernelCommand::CreateDirection { .. }
@@ -539,6 +543,10 @@ pub enum CommandResult {
         task_id: String,
         planning_revision: i64,
     },
+    /// 이 시도의 작업이다. 같은 시도를 다시 보내면 같은 작업이다.
+    WorkHandedOver {
+        task_id: String,
+    },
     TaskUpdated {
         task_id: String,
         planning_revision: i64,
@@ -672,6 +680,7 @@ impl CommandResult {
                 task_id,
                 planning_revision,
             },
+            StoredCommandResult::WorkHandedOver { task_id } => Self::WorkHandedOver { task_id },
             StoredCommandResult::TaskUpdated {
                 task_id,
                 planning_revision,
@@ -791,6 +800,7 @@ impl CommandResult {
             KernelCommandKind::RecordEvidence => Some("criterion_evidence_recorded"),
             KernelCommandKind::WaiveCriterion => Some("criterion_waived"),
             KernelCommandKind::CreateTask => Some("task_created"),
+            KernelCommandKind::HandOverWork => Some("work_handed_over"),
             KernelCommandKind::UpdateTask => Some("task_updated"),
             KernelCommandKind::DeleteTask => Some("task_deleted"),
             KernelCommandKind::CreateDirection => Some("direction_created"),
@@ -1091,6 +1101,21 @@ pub enum KernelCommand {
     /// 사용자의 작업 만들기이다 (plan 18 K4-9d). 저장 명령이다: 커널이 떠 있지 않아도 실행된다.
     CreateTask {
         task: TaskFields,
+    },
+    /// Akra 의 일 조각 맡기기이다 (plan 65 C5). 저장 명령이지만 도는 커널이 받아야 봇이 시작한다.
+    HandOverWork {
+        #[schemars(length(min = 1, max = 512), regex(pattern = NON_BLANK))]
+        attempt_id: String,
+        #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
+        title: String,
+        #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
+        task: String,
+        #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
+        base_branch: String,
+        /// A full commit SHA of the repository. Without it the work starts at the tip of the base branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 1), regex(pattern = NON_BLANK))]
+        start_commit_sha: Option<String>,
     },
     /// 사용자의 작업 고치기이다. 작업의 필드 전체를 바꾼다. 보낸 쪽이 읽은 revision 이 필수이다.
     UpdateTask {
@@ -1515,6 +1540,7 @@ impl KernelCommand {
             Self::RecordEvidence { .. } => KernelCommandKind::RecordEvidence,
             Self::WaiveCriterion { .. } => KernelCommandKind::WaiveCriterion,
             Self::CreateTask { .. } => KernelCommandKind::CreateTask,
+            Self::HandOverWork { .. } => KernelCommandKind::HandOverWork,
             Self::UpdateTask { .. } => KernelCommandKind::UpdateTask,
             Self::DeleteTask { .. } => KernelCommandKind::DeleteTask,
             Self::CreateDirection { .. } => KernelCommandKind::CreateDirection,
@@ -1558,6 +1584,7 @@ impl KernelCommand {
             | Self::DeleteDirection { confirm, .. }
             | Self::CancelIssueWork { confirm, .. } => *confirm,
             Self::CreateTask { .. }
+            | Self::HandOverWork { .. }
             | Self::RequestTaskVerification { .. }
             | Self::PrepareEvidence { .. }
             | Self::RecordEvidence { .. }
@@ -1646,6 +1673,13 @@ impl KernelCommand {
             },
             StoredCommand::CreateTask { task } => Self::CreateTask {
                 task: TaskFields::from_stored(task),
+            },
+            StoredCommand::HandOverWork { work } => Self::HandOverWork {
+                attempt_id: work.attempt_id,
+                title: work.title,
+                task: work.task,
+                base_branch: work.terms.base_branch,
+                start_commit_sha: work.terms.start_commit_sha,
             },
             StoredCommand::UpdateTask {
                 task_id,
@@ -2080,6 +2114,23 @@ impl KernelCommand {
             Self::CreateTask { task } => StoredCommand::CreateTask {
                 task: task.into_stored()?,
             },
+            Self::HandOverWork {
+                attempt_id,
+                title,
+                task,
+                base_branch,
+                start_commit_sha,
+            } => StoredCommand::HandOverWork {
+                work: HandedWorkRequest {
+                    attempt_id: valid_attempt_id(&attempt_id)?.to_owned(),
+                    title: non_blank("title", title)?,
+                    task: non_blank("task", task)?,
+                    terms: HandedWorkTerms {
+                        base_branch: non_blank("base_branch", base_branch)?,
+                        start_commit_sha: valid_start_commit(start_commit_sha)?,
+                    },
+                },
+            },
             Self::UpdateTask {
                 task_id,
                 task,
@@ -2215,6 +2266,7 @@ impl KernelCommand {
             | Self::RecordEvidence { .. }
             | Self::WaiveCriterion { .. }
             | Self::CreateTask { .. }
+            | Self::HandOverWork { .. }
             | Self::UpdateTask { .. }
             | Self::DeleteTask { .. }
             | Self::CreateDirection { .. }
@@ -2332,6 +2384,11 @@ pub enum KernelQuery {
         #[schemars(length(min = 1, max = 4096), regex(pattern = NON_BLANK))]
         task_id: String,
     },
+    /// What became of one attempt that `hand_over_work` sent. It reads stored records and starts nothing.
+    HandedWork {
+        #[schemars(length(min = 1, max = 512), regex(pattern = NON_BLANK))]
+        attempt_id: String,
+    },
     TaskUsage {
         #[schemars(length(min = 1, max = 4096), regex(pattern = NON_BLANK))]
         task_id: String,
@@ -2402,6 +2459,13 @@ impl KernelQuery {
             return Ok(Some(task_id));
         }
         Ok(None)
+    }
+
+    pub fn handed_attempt_id(&self) -> Result<Option<&str>, KernelProtocolError> {
+        match self {
+            Self::HandedWork { attempt_id } => valid_attempt_id(attempt_id).map(Some),
+            _ => Ok(None),
+        }
     }
 
     pub fn task_result_id(&self) -> Result<Option<&str>, KernelProtocolError> {
@@ -2480,6 +2544,10 @@ impl KernelQuery {
             Self::TaskResult { task_id } => KernelQueryAnswer::TaskResult(Box::new(
                 TaskResultState::unavailable(task_id.clone()),
             )),
+            Self::HandedWork { attempt_id } => KernelQueryAnswer::HandedWork {
+                attempt_id,
+                work: None,
+            },
             Self::TaskUsage { task_id } => {
                 KernelQueryAnswer::TaskUsage(TaskUsageState::unavailable(task_id))
             }
@@ -2569,6 +2637,8 @@ spec_names! {
             "Read all persisted tasks, including completed and cancelled tasks, with their editable fields and the planning revision from the same authority snapshot. This reuses the planning-tool list_tasks read and never starts work.";
         TaskResult => "task_result",
             "Read one exact persisted task ID with stored execution, delivery, host evidence and immutable work-order/PR lineage. Completed and cancelled tasks remain queryable after delivery-queue pruning. Missing or unavailable lineage is explicit; the query never starts work or infers external issue closure.";
+        HandedWork => "handed_work",
+            "What became of one attempt that hand_over_work sent: not_known, waiting, running, pull with the number and the head commit, or failed with a reason. It is read from stored records, so a restart does not change it. A missing work means that the records cannot be read; it does not mean not_known.";
         TaskUsage => "task_usage",
             "Read one task's observed token lower bound, exact operation/thread links and unobserved executions. Repeated cumulative snapshots are deduplicated. Missing usage is null; old unlinked delegations are repository-scoped gaps, not zero-cost task executions. This is not billing or a complete cost estimate.";
         TaskEvidence => "task_evidence",
@@ -2640,6 +2710,12 @@ pub enum KernelQueryAnswer {
     Planning(PlanningState),
     ListTasks(PlanningTaskList),
     TaskResult(Box<TaskResultState>),
+    HandedWork {
+        attempt_id: String,
+        /// Missing when the records cannot be read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<HandedWorkState>,
+    },
     TaskUsage(TaskUsageState),
     TaskEvidence(TaskEvidenceState),
     Parallel(ParallelState),

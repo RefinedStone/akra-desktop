@@ -44,6 +44,7 @@ pub mod control_plane;
 pub mod distributor;
 pub(crate) mod evidence;
 pub mod git_sequence;
+mod handed_work;
 mod orchestration;
 pub mod orchestrator_loop;
 pub mod pool;

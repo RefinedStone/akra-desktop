@@ -31,6 +31,7 @@ use crate::application::port::outbound::planning_authority_port::{
 };
 // parallel mode의 slot lease와 agent session은 domain 타입이므로,
 // 여기서는 DB row를 도메인이 이해하는 스냅샷 값으로 복원하는 역할만 맡는다.
+use crate::domain::handed_work::{HandedWorkFailure, HandedWorkState};
 use crate::domain::parallel_mode::{
     ParallelModeAgentSessionDetailSnapshot, ParallelModeDispatchCommandSnapshot,
     ParallelModeDispatchCommandState, ParallelModePoolResetReport, ParallelModeRuntimeEventEntry,
@@ -3424,6 +3425,17 @@ impl SqlitePlanningAuthorityAdapter {
                     block.task_id
                 )
             })?;
+        if block.reason
+            == crate::domain::parallel_mode::ParallelModeDispatchBlockReason::StartupFailedUntilTaskChanges
+        {
+            super::work_orders::settle_handed_work(
+                &transaction,
+                &block.task_id,
+                &HandedWorkState::Failed {
+                    reason: HandedWorkFailure::StartupFailed,
+                },
+            )?;
+        }
         if changed_rows > 0 {
             append_runtime_event(
                 &transaction,
@@ -3494,6 +3506,7 @@ impl SqlitePlanningAuthorityAdapter {
         if changed == 0 {
             return Ok(false);
         }
+        super::work_orders::settle_handed_pull(&transaction, replacement)?;
         super::work_orders::link_validation_source_in_transaction(
             &transaction,
             &replacement.queue_item_id,
@@ -3547,6 +3560,7 @@ impl SqlitePlanningAuthorityAdapter {
             &record.queue_item_id,
             &record.task_id,
         )?;
+        super::work_orders::settle_handed_pull(&transaction, record)?;
         // projection 변경 시각을 갱신해 외부 polling이 queue snapshot을 다시 읽을 수 있게 한다.
         upsert_authority_metadata(&transaction, &location, "last_runtime_projection_at")?;
         // queue_item_id가 같은 row는 최신 상태로 덮어쓴다.

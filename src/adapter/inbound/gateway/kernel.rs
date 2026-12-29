@@ -749,6 +749,14 @@ impl KernelSession {
                     .map_err(|_| unavailable("task result authority is unavailable".into()))?;
             return to_result(KernelQueryAnswer::TaskResult(Box::new(result)));
         }
+        if let Some(attempt_id) = request.query.handed_attempt_id()? {
+            let workspace = attached.issue_workspace.clone();
+            let attempt_id = attempt_id.to_owned();
+            return to_result(
+                blocking(move || crate::composition::handed_work::query(&workspace, &attempt_id))
+                    .await?,
+            );
+        }
         if let Some(task_id) = request.query.task_usage_id()? {
             let workspace = attached.issue_workspace.clone();
             let task_id = task_id.to_owned();

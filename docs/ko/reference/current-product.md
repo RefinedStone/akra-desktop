@@ -350,6 +350,9 @@ GUI를 사용하는 구성으로 계획한다. WSLg GUI와 GitHub·모델 인증
   source commit을 만듭니다.
 - 전달은 source push, PR 자동화/검토 확인, 정확히 검토된 범위의 integration branch 통합, remote
   확인, identity-checked cleanup 순서로 직렬 실행됩니다.
+- `hand_over_work` 는 Akra 의 일 조각 하나를 병렬 작업으로 받습니다 (plan 65 C5). `attempt_id` 하나가 작업 하나,
+  실행 하나이고, 전달은 새 PR 을 열기만 하고 합치지 않습니다. 결과는 `handed_work` 조회로 읽습니다. 자세한 것은
+  [영문 문서](../../reference/current-product.md#work-that-akra-hands-over)에 있습니다.
 - Remote, repository, visibility, integration branch, base OID, source SHA, reviewed range는 전달
   전에 고정합니다. Drift가 생기면 mutable checkout 상태로 fallback하지 않고 차단합니다.
 - 기본은 사람 review 필수입니다. Public repository 또는 autonomous delivery는 parent process의

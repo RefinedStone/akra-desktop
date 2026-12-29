@@ -282,6 +282,7 @@ impl KernelCommandPort for CommandOnlyKernel {
                 | KernelCommandKind::SetIssueBindingPaused
                 | KernelCommandKind::RetryIssueAccountQuota
                 | KernelCommandKind::DecidePrCreationOffer
+                | KernelCommandKind::HandOverWork
         ) {
             return unreachable_answer("This command requires the running repository kernel.");
         }
@@ -400,6 +401,12 @@ impl CommandOnlyKernel {
         if let Some(task_id) = query.task_result_id().map_err(protocol_error)? {
             return Ok(serde_json::to_value(KernelQueryAnswer::TaskResult(
                 Box::new(super::task_result::query(&self.workspace, task_id)?),
+            ))?);
+        }
+        if let Some(attempt_id) = query.handed_attempt_id().map_err(protocol_error)? {
+            return Ok(serde_json::to_value(super::handed_work::query(
+                &self.workspace,
+                attempt_id,
             ))?);
         }
         if let Some(task_id) = query.task_usage_id().map_err(protocol_error)? {

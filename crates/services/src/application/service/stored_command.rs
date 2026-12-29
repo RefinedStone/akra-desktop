@@ -35,6 +35,7 @@ pub struct StoredCommandService {
     binding_pause: Option<Arc<super::issue_binding_pause::IssueBindingPauseService>>,
     parallel_agent_profiles: Option<ParallelAgentProfileService>,
     pr_creation_offers: Option<Arc<super::pr_creation_offer::PrCreationOfferService>>,
+    handed_work: Option<super::handed_work::HandedWorkService>,
 }
 
 impl StoredCommandService {
@@ -49,7 +50,13 @@ impl StoredCommandService {
             binding_pause: None,
             parallel_agent_profiles: None,
             pr_creation_offers: None,
+            handed_work: None,
         }
+    }
+
+    pub fn with_handed_work(mut self, service: super::handed_work::HandedWorkService) -> Self {
+        self.handed_work = Some(service);
+        self
     }
 
     pub fn with_pr_creation_offers(
@@ -331,6 +338,16 @@ impl StoredCommandService {
                 Ok(StoredCommandResult::TaskCreated {
                     task_id: change.task_id,
                     planning_revision: change.planning_revision,
+                })
+            }
+            StoredCommand::HandOverWork { work } => {
+                let service = self
+                    .handed_work
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("handed work is unavailable"))?;
+                self.planning.ensure_default_authority()?;
+                Ok(StoredCommandResult::WorkHandedOver {
+                    task_id: service.hand_over(self.planning.workspace_dir(), &work)?,
                 })
             }
             StoredCommand::UpdateTask {

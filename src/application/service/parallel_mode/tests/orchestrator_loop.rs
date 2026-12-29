@@ -51,6 +51,8 @@ use std::time::Duration;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
+mod handed_work;
+
 // The completion tests exercise a real Git worktree delivery path.  It is
 // intentionally asynchronous and can legitimately spend more than five
 // seconds in host Git on a loaded development filesystem; keep the bound
