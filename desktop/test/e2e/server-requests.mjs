@@ -243,6 +243,9 @@ const cases = [
       await note.press("Enter");
       await note.pressSequentially("b");
       check("Enter is a new line in an answer", await note.inputValue() === "a\nb");
+      await token.press("Enter");
+      await page.waitForTimeout(300);
+      check("Enter does not send a secret answer", await card.getByTestId("user-input-submit").isEnabled() && await token.inputValue() === "secret");
       await token.press("ControlOrMeta+Enter");
     },
     expected: { answers: { q1: { answers: ["a\nb"] }, q2: { answers: ["secret"] } } },

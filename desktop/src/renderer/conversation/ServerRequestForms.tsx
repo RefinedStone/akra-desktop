@@ -64,9 +64,11 @@ function QuestionInput({ question, value, onChange }: {
   const title = useId();
   const text = { className: "approval-text", "aria-label": question.question, value, "data-testid": "user-input-text",
     onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (!isSendKey(event, useSettings.getState().sendKey)) return;
+      const send = isSendKey(event, useSettings.getState().sendKey);
+      // 한 줄 칸의 Enter 는 브라우저가 폼을 보낸다. 고른 키가 아니면 보내지 않는다.
+      if (!send && !(question.isSecret && event.key === "Enter")) return;
       event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
+      if (send) event.currentTarget.form?.requestSubmit();
     } };
   return (
     <div className="approval-question question-field" role={options.length > 0 ? "radiogroup" : "group"} aria-labelledby={title} data-testid="user-input-question">
