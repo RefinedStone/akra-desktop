@@ -1,5 +1,5 @@
 //! dot 에게 던지는 일의 호스트를 조립한다 (plan 65, #4446). dots 가 켜졌을 때만 Gateway 가 부른다.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
@@ -7,28 +7,28 @@ use anyhow::{Context, Result, anyhow};
 use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
-use crate::adapter::outbound::git::parallel_mode_runtime::GitParallelModeRuntimeAdapter;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
-use crate::adapter::outbound::github::{GithubIssueCreateAdapter, GithubReviewPollerAdapter};
+use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
-use crate::application::port::outbound::issue_create_port::{
-    IssueCreatePort, IssueRepositoryResolveRequest,
-};
-use crate::application::port::outbound::parallel_mode_runtime_port::ParallelModeRuntimePort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
 use crate::application::service::akra_work::host::AkraWorkHost;
+use crate::configuration::{
+    ResolvedAkraConfig, SettingKey, SettingOrigin, current_process_config_for_workspace,
+};
 use crate::domain::akra_work::WorkRepository;
-use crate::domain::issue_work::IssueProjectScope;
 
 type AccountReader = Box<dyn Fn() -> Option<String> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type RepositoryReader = Box<dyn Fn(&str) -> Result<(String, WorkRepository)> + Send + Sync>;
 
+/// 일의 장부와 엔진 설정의 폴더이다. 홈은 0700 이 아닐 수 있고, 둘은 비공개가 아닌 폴더를 고치지 않고 거절한다.
+pub(crate) fn work_directory(home: &Path) -> PathBuf {
+    home.join("akra-work")
+}
+
 /// 장부를 열지 못하면 Gateway 는 던지기 없이 시작한다. 대화와 dot 방은 계속 되어야 한다.
-// #4444 의 설정 저장이 들어오면 `production` 이 부른다.
-#[expect(dead_code)]
 pub(crate) fn build_host(
     dots: Arc<dyn DotsPort>,
     settings: Arc<dyn EngineSettingsPort>,
@@ -61,7 +61,6 @@ pub(crate) fn build_host(
     Some(host)
 }
 
-/// 장부는 홈 안의 비공개 폴더에 둔다. 홈은 0700 이 아닐 수 있고, 장부는 그런 폴더를 고치지 않고 거절한다.
 fn open_host(
     home: &Path,
     dots: Arc<dyn DotsPort>,
@@ -70,7 +69,7 @@ fn open_host(
     repository: RepositoryReader,
     now: Clock,
 ) -> Result<Arc<AkraWorkHost>> {
-    let store = Arc::new(SqliteAkraWorkStore::open(&home.join("akra-work"))?);
+    let store = Arc::new(SqliteAkraWorkStore::open(&work_directory(home))?);
     let clock = now.clone();
     let throws = DotThrowService::new(
         store.clone(),
@@ -95,29 +94,26 @@ fn read_repository(home: &Path, workspace: &str) -> Result<(String, WorkReposito
         .context("akra_workspace_not_git")?;
     let project = GithubReviewPollerAdapter::review_repository(Path::new(&root))
         .map_err(|error| refused("akra_repository_not_github", &error))?;
-    let (owner, name) = project
-        .split_once('/')
-        .context("akra_repository_not_github")?;
-    let request = IssueRepositoryResolveRequest {
-        owner: owner.to_owned(),
-        repository: name.to_owned(),
-        project_scope: IssueProjectScope {
-            workspace_dir: root.clone(),
-        },
-    };
-    let id = GithubIssueCreateAdapter::new(home.to_owned())
-        .resolve_repository(request)
-        .map_err(|error| refused("akra_repository_unreadable", &error))?
-        .repository_id;
-    let base_branch = GitParallelModeRuntimeAdapter::new()
-        .integration_branch_for_workspace(&root)
+    let github = repository::read_repository(home, &project)
+        .map_err(|error| refused("akra_repository_unreadable", &format!("{error:#}")))?;
+    // 사람이 개발 브랜치를 정하지 않았으면 GitHub 의 기본 브랜치이다.
+    let config = current_process_config_for_workspace(Path::new(&root))
         .map_err(|error| refused("akra_base_branch_unreadable", &error))?;
+    let base_branch = config
+        .and_then(chosen_branch)
+        .unwrap_or(github.default_branch);
     let repository = WorkRepository {
-        id,
+        id: github.id,
         workspace: root,
         base_branch,
     };
-    Ok((project, repository))
+    Ok((github.full_name, repository))
+}
+
+/// Akra 가 처음부터 가진 값은 다른 저장소에 없는 이름이므로 정한 것으로 보지 않는다.
+fn chosen_branch(config: ResolvedAkraConfig) -> Option<String> {
+    let origin = config.origin_for(SettingKey::ParallelIntegrationBranch);
+    (*origin != SettingOrigin::Builtin).then_some(config.config.parallel.integration_branch)
 }
 
 /// 어댑터의 글은 다른 기능의 말이므로 사람에게는 code 만 주고, 까닭은 log 에 남긴다.

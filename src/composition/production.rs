@@ -687,10 +687,17 @@ pub(crate) fn build_gateway_backend(
     );
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
+    // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.
+    let engine_settings_store = Arc::new(
+        crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
+            super::akra_work::work_directory(&crate::configuration::akra_home_dir()?),
+        ),
+    );
+    let akra_work = dots
+        .clone()
+        .and_then(|dots| super::akra_work::build_host(dots, engine_settings_store.clone()));
     let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
-        Arc::new(crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore::new(
-            crate::configuration::akra_home_dir()?.join("akra-work")
-        )),
+        engine_settings_store,
         Arc::new(crate::adapter::outbound::app_server::thread_transcript::AppServerEngineModelCatalog::new(upstream.clone())),
         dots.clone(),
     ));
@@ -745,7 +752,7 @@ pub(crate) fn build_gateway_backend(
             }).with_creation_journal(build_issue_creation_journal()),
         ),
         dots,
-        akra_work: None,
+        akra_work,
         chats,
         issue_drafts: build_issue_drafts(providers.clone())?,
         delegations,

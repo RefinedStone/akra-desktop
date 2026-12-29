@@ -1,5 +1,4 @@
-//! 요청에서 SQLite 장부까지 이은 시험이다. dot 과 시계와 GitHub 저장소만 가짜이다: 실제 계정에는 보내지 않는다.
-use std::path::PathBuf;
+//! 요청에서 SQLite 장부와 엔진 설정까지 이은 시험이다. dot 과 시계와 GitHub 저장소만 가짜이다: 실제 계정에는 보내지 않는다.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
@@ -8,15 +7,20 @@ use chrono::DateTime;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::adapter::outbound::db::engine_settings::SqliteEngineSettingsStore;
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, ThrowRecord, ThrowsResponse,
+    AkraWorkRequestError, DOTS_THROW_METHOD, DOTS_THROWS_METHOD, EngineSettingsHostPort,
+    ThrowRecord, ThrowsResponse, UpdateEnginesRequest,
 };
+use crate::application::port::outbound::akra_work_store_port::EngineModelCatalogPort;
 use crate::application::port::outbound::dots_port::{
     DotActivityItem, DotActivityTopicPage, DotLiveListener, DotMessage, DotMessagePage,
     DotRoomMessages, DotSendReceipt, DotSummary,
 };
+use crate::application::service::engine_settings::EngineSettingsService;
+use crate::configuration::{ConfigPaths, ConfigurationService};
 use crate::domain::akra_work::attempt::AttemptState;
-use crate::domain::akra_work::engine::{Engine, EngineSettings};
+use crate::domain::akra_work::engine::{Engine, ModelChoice};
 
 const START: i64 = 1_798_506_000_000;
 const MINUTE: i64 = 60_000;
@@ -144,19 +148,12 @@ impl DotsPort for FakeDots {
     }
 }
 
-struct FakeSettings(Mutex<Vec<Engine>>);
+/// 고른 모델은 이 시험의 일이 아니다.
+struct AnyModel;
 
-impl EngineSettingsPort for FakeSettings {
-    fn load(&self) -> EngineSettings {
-        EngineSettings {
-            on: self.0.lock().unwrap().clone(),
-            dot_id: Some("dot-1".into()),
-            plan: None,
-        }
-    }
-
-    fn save(&self, _: &EngineSettings) -> Result<()> {
-        bail!("not used")
+impl EngineModelCatalogPort for AnyModel {
+    fn supports(&self, _: &ModelChoice) -> Result<bool> {
+        Ok(true)
     }
 }
 
@@ -171,7 +168,7 @@ impl Drop for Home {
 struct World {
     clock: Arc<AtomicI64>,
     dots: Arc<FakeDots>,
-    settings: Arc<FakeSettings>,
+    settings: Arc<SqliteEngineSettingsStore>,
     repository_down: Arc<AtomicBool>,
     host: Option<Arc<AkraWorkHost>>,
     home: Home,
@@ -193,13 +190,27 @@ impl World {
                 room_down: AtomicBool::new(false),
             }),
             clock,
-            settings: Arc::new(FakeSettings(Mutex::new(vec![Engine::Dot]))),
+            settings: Arc::new(SqliteEngineSettingsStore::new(work_directory(&home.0))),
             repository_down: Arc::default(),
             host: None,
             home,
         };
+        world.turn_dot(true);
         world.restart();
         world
+    }
+
+    /// 사람이 설정 창에서 dot 을 켜거나 끈다. 설정의 호스트와 던지기는 저장소 하나를 함께 쓴다.
+    fn turn_dot(&self, on: bool) {
+        let models = Arc::new(AnyModel);
+        EngineSettingsService::new(self.settings.clone(), models, Some(self.dots.clone()))
+            .update(UpdateEnginesRequest {
+                on: if on { vec![Engine::Dot] } else { Vec::new() },
+                dot_id: Some("dot-1".into()),
+                plan: None,
+                expected: None,
+            })
+            .unwrap();
     }
 
     /// Gateway 가 다시 켜졌다. 장부의 파일과 방만 남는다.
@@ -333,9 +344,9 @@ async fn a_restart_reads_the_room_and_sends_nothing() {
 #[tokio::test]
 async fn nothing_is_sent_or_written_when_a_throw_is_refused() {
     let world = World::new();
-    world.settings.0.lock().unwrap().clear();
+    world.turn_dot(false);
     assert_eq!(world.throw("w-1").await.unwrap_err(), "dot_off");
-    world.settings.0.lock().unwrap().push(Engine::Dot);
+    world.turn_dot(true);
     world.repository_down.store(true, Ordering::SeqCst);
     let refusal = world.throw("w-1").await.unwrap_err();
     assert_eq!(refusal, "akra_repository_unreadable");
@@ -355,6 +366,24 @@ async fn nothing_is_sent_or_written_when_a_throw_is_refused() {
 
     let other = ask::<Value>(world.host(), "akra/work/read", json!({})).await;
     assert_eq!(other.unwrap_err(), "unsupported");
+}
+
+#[tokio::test]
+async fn turning_dot_off_in_the_settings_stops_the_next_throw() {
+    let mut world = World::new();
+    world.throw("w-1").await.unwrap();
+    world.clock.fetch_add(MINUTE, Ordering::SeqCst);
+    world.turn_dot(false);
+    assert_eq!(world.throw("w-2").await.unwrap_err(), "dot_off");
+    // 다시 켜진 Gateway 도 저장한 설정을 읽는다. 앞의 기록은 남는다.
+    world.restart();
+    world.clock.fetch_add(MINUTE, Ordering::SeqCst);
+    assert_eq!(world.throw("w-2").await.unwrap_err(), "dot_off");
+    assert_eq!(world.throws().await.len(), 1);
+    assert_eq!(world.dots.sends(), 1);
+
+    world.turn_dot(true);
+    assert_eq!(sent(&world.throw("w-2").await.unwrap()), Some("msg-2"));
 }
 
 #[test]
@@ -383,4 +412,24 @@ fn a_folder_without_a_github_repository_is_refused_before_the_network() {
             .to_string(),
         "akra_repository_not_github"
     );
+}
+
+#[test]
+fn only_a_branch_that_a_person_set_is_the_base() {
+    let name = format!("akra-work-base-{:032x}", rand::random::<u128>());
+    let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
+    std::fs::create_dir(&home.0).unwrap();
+    let project = home.0.join("project.toml");
+    let chosen = |text: &str| {
+        std::fs::write(&project, text).unwrap();
+        let paths = ConfigPaths {
+            global: home.0.join("config.toml"),
+            project: Some(project.clone()),
+            workspace_root: Some(home.0.clone()),
+        };
+        chosen_branch(ConfigurationService::resolve_with_paths(paths, &[]).unwrap())
+    };
+    assert_eq!(chosen("schema_version = 1\n"), None);
+    let set = "schema_version = 1\n[parallel]\nintegration_branch = \"develop\"\n";
+    assert_eq!(chosen(set).as_deref(), Some("develop"));
 }
