@@ -1,6 +1,7 @@
 //! Plan 65 B5. Run one already reserved read-only attempt. The caller owns
 //! scheduling and retries. A successful call exposes only the ledger receipt.
 mod answer;
+pub mod dot_throw;
 mod prompt;
 
 use std::sync::atomic::AtomicBool;
