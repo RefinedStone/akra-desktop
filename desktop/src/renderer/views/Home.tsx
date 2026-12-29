@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { t } from "../../shared/i18n";
 import { Composer, type ComposerActions } from "../conversation/Composer";
+import { runComposerAction } from "../conversation/composerAction";
 import type { ImageAttachment } from "../conversation/imageAttachments";
 import type { WorkingTree } from "../conversation/WorkingTreePanel";
 import { Icon } from "../design/icons";
@@ -10,7 +11,7 @@ import { fetchFirstGraphPage, type GitGraphPage, type GitRef, shortSha } from ".
 import { isFetching, RemoteFetch } from "../git/RemoteFetch";
 import { useDesktopStore } from "../session/desktopStore";
 import { isWorkspaceBaseCommit, UnconfirmedWorkspaceThread } from "../session/isolatedWorkspace";
-import { openReview, toast, useUiStore } from "../session/uiStore";
+import { HOME_DRAFT, openReview, toast, useUiStore } from "../session/uiStore";
 import { StatusMark } from "../sidebar/Sidebar";
 import { usePcThreads } from "../sidebar/pcThreads";
 import { useResumeThreads } from "../sidebar/resumeThreads";
@@ -209,7 +210,9 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
     const watched = () => useUiStore.getState().view === "home";
     let attempt: WorkspaceStart = { cwd: isolated, branch: branch?.name ?? headName(base?.graph), text, imageCount: images.length,
       cancel() { cancelled = true; setStarting(null); } };
-    const run = async (retry = false) => {
+    // 입력창이 없어도 첫 메시지를 보낼 때까지 같은 글을 다시 보내지 못하게 한다.
+    const retry = () => void runComposerAction(HOME_DRAFT, async () => { if (await run()) acceptRetry?.(); });
+    const run = async () => {
       if (!wanted()) return false;
       setStarting(attempt);
       try {
@@ -223,15 +226,13 @@ export function Home({ tree, startChat, startClaude, actions, request, onLogin, 
           // 홈을 연 뒤에 브랜치를 바꿨을 수 있다. 시작하는 커밋의 이름을 보인다.
           if (!key) setStarting(attempt = { ...attempt, branch: headName(graph) });
         }
-        const accepted = await onStartIsolated(isolated, commit, text, images, { wanted, watched, started: () => { if (wanted()) setStarting(null); } });
-        if (retry && accepted) acceptRetry?.();
-        return accepted;
+        return await onStartIsolated(isolated, commit, text, images, { wanted, watched, started: () => { if (wanted()) setStarting(null); } });
       } catch (error) {
         if (!wanted()) return false;
         const reason = error instanceof Error ? error.message : String(error);
         if (watched()) {
           const retryable = !(error instanceof UnconfirmedWorkspaceThread);
-          setStarting({ ...attempt, error: reason, retryable, retry: retryable ? () => { void run(true); } : undefined });
+          setStarting({ ...attempt, error: reason, retryable, retry: retryable ? retry : undefined });
         } else {
           setStarting(null);
           toast(t("views.startFailedAway", { reason }));
