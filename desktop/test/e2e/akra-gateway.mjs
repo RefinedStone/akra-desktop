@@ -1,0 +1,82 @@
+// Product window, local WebSocket fixture, disposable profile. No real turn.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { _electron as electron } from "playwright-core";
+import { APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING, startFakeGateway, uniqueTestEndpoint } from "../fake-gateway/fakeGateway.ts";
+import { closeApp } from "./fixtures/closeApp.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fixtures/akra_work_contract_v1.json"), "utf8")).methods.read.results;
+const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
+let state = { works: [], said: [] };
+const reads = [], writes = [], rooms = [];
+const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
+  dots: [{ id: "dot-1", displayName: "Fixture", status: "active", kind: "orbit", paused: false, rootThreadId: null, messagingRoomId: "room-1" }],
+  dotMessages: [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }],
+  onRequest(method, params) {
+    if (method === "akra/dots/messages") rooms.push(params.roomId);
+    if (["akra/dots/send", "akra/dots/throw", "turn/start", "turn/steer"].includes(method)) throw new Error(method);
+  },
+  work(method, params) {
+    if (method === "akra/work/read") {
+      reads.push(params.after);
+      return { result: { works: state.works, said: state.said.filter(item => item.number > params.after) } };
+    }
+    writes.push({ method, params });
+    if (method === "akra/work/say") {
+      state = structuredClone(deciding);
+      state.said[0].workspace = params.workspace;
+      return { result: { number: 1 } };
+    }
+    assert.equal(method, "akra/work/answer");
+    assert.deepEqual(params, { workId: "w-1", questionId: "q-place", optionId: "below" });
+    state = { works: feature.works, said: [...state.said, { ...feature.said[2], text: "체험 소개 바로 아래" }] };
+    return { error: { code: -32603, message: "ack lost" } };
+  },
+});
+const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: profile, AKRA_HOME: profile };
+delete env.ELECTRON_RUN_AS_NODE;
+let app;
+async function open() {
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, ...(process.env.CI ? ["--no-sandbox"] : [])], env });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15_000);
+  await page.getByTestId("akra-open").click();
+  return page;
+}
+try {
+  let page = await open();
+  await page.getByTestId("akra-input").fill(deciding.said[0].text);
+  await page.getByTestId("akra-send").click();
+  await page.getByTestId("akra-pick-below").click();
+  await page.getByTestId("akra-open-room").waitFor();
+  assert.equal(writes.length, 2);
+  assert.ok(reads.includes(2));
+  const talk = await page.getByTestId("akra-talk").innerText();
+  assert.ok(await closeApp(app));
+  app = undefined;
+  page = await open();
+  assert.equal(await page.getByTestId("akra-talk").innerText(), talk);
+  await page.getByTestId("akra-open-room").click();
+  await page.getByTestId("dot-message").filter({ hasText: "방에서만 읽는 말" }).waitFor();
+  assert.deepEqual([...new Set(rooms)], ["room-1"]);
+  state.said.push({ ...feature.said[4], number: 4, text: "알림 뒤에 보이는 말" });
+  gateway.sendAppServerNotification("akra/work/changed", {});
+  await page.getByTestId("akra-talk").getByText("알림 뒤에 보이는 말").waitFor();
+  assert.ok(reads.includes(3));
+  const initialReads = reads.filter(n => n === 0).length;
+  gateway.disconnectClients();
+  await page.getByTestId("akra-open").waitFor({ state: "hidden" });
+  await page.getByTestId("akra-open").click();
+  await page.getByTestId("akra-talk").getByText("알림 뒤에 보이는 말").waitFor();
+  assert.equal(await page.getByTestId("akra-talk").locator("p").count(), 4);
+  assert.equal(writes.length, 2);
+  assert.equal(reads.filter(n => n === 0).length, initialReads + 1);
+} finally {
+  if (app) await closeApp(app);
+  await gateway.close();
+  await rm(profile, { force: true, recursive: true });
+}

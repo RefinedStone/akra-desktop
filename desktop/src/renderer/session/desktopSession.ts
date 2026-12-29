@@ -1,3 +1,4 @@
+import { connectAkra } from "../akra/gatewaySource";
 import { EngineSettingsController } from "../views/engineSettings";
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
@@ -314,6 +315,9 @@ interface OpenedThread {
 
 export class DesktopSession {
   readonly engineSettings: EngineSettingsController;
+  /** Installed only by the main local window after initialization. */
+  onAkraRoom?: (dotId: string, roomId: string) => void;
+  private stopAkra?: () => void;
   readonly nextTurnSettings: NextTurnSettingsController;
   readonly nextTurnQueue: NextTurnQueue;
   readonly nextPrompt: NextPromptController;
@@ -506,6 +510,8 @@ export class DesktopSession {
     this.unsubscribers.push(
       this.bridge.onConnectionState((state) => {
         this.providerVersionScope = "";
+        this.stopAkra?.();
+        this.stopAkra = undefined;
         this.store.setConnection(state);
         this.connected = state.phase === "connected";
         // 새 접속은 남은 문제를 다시 알린다.
@@ -538,6 +544,8 @@ export class DesktopSession {
   }
 
   stop(): void {
+    this.stopAkra?.();
+    this.stopAkra = undefined;
     this.connected = false;
     clearTimeout(this.limitResetTimer);
     this.auxiliaryCapabilities = undefined;
@@ -1690,6 +1698,17 @@ export class DesktopSession {
       if (!this.readOnly) void this.client.request(MCP_WRITE_APPROVAL_SUBSCRIBE).catch(() => undefined);
       this.nextTurnSettings.connectionChanged(true, settingsEpoch);
       this.engineSettings.connectionChanged(!this.readOnly, enginesEpoch);
+      if (!this.readOnly && this.onAkraRoom && this.connected) {
+        const epoch = this.forkConnectionEpoch;
+        this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
+          const { dots } = await this.client.requestBounded<{ dots: DotSummary[] }>(DOTS_LIST_METHOD, {}, 25_000);
+          if (!this.connected || this.forkConnectionEpoch !== epoch || !dots.some(dot => dot.id === dotId && dot.messagingRoomId === roomId)) {
+            throw new Error("Unknown Akra room");
+          }
+          this.store.setDots(dots);
+          this.onAkraRoom?.(dotId, roomId);
+        });
+      }
       const gateway = await this.client.request<GatewayInfo>("akra/gateway/info");
       this.auxiliaryCapabilities = this.readOnly ? undefined : gateway.conversationAuxiliary;
       // 목록을 읽는 동안 온 상태 변경은 목록의 상태보다 새롭다. 따로 모았다가 목록 결과 위에 덮는다.

@@ -4,10 +4,18 @@ This is the product renderer for plan 65's selected C layout. It uses A1's
 `ReadResult`, `SheetBody`, `SayParams` and `AnswerParams`. It does not choose
 engines, interpret receipts, create dot rooms, poll a Gateway, or start work.
 
-The entry is **off by default**. No production code calls `installAkraSurface`.
-C7 can install an `AkraSurfaceSource` after its feature gate and connection are
-ready; disposing it removes the sidebar entry and restores the existing screen.
-B6 settings and the actual Gateway adapter are deliberately not implemented here.
+The local main window installs the source after initialization and a successful
+`akra/work/read`. An unsupported Gateway has no sidebar entry. Notifications
+drive subsequent reads. Reconnect starts at zero. Before dispatch we save a
+cursor and a digest of the expected user line, never the text. A matching new
+line can settle a lost acknowledgement. For an answer the original question
+must also be gone. A1 has no client write ID, so identical lines from another
+writer cannot be distinguished. Missing evidence keeps retries locked.
+
+The room button checks both IDs with the local Gateway and opens the existing
+DotDock. It does not need remote sidebar discovery or a new delegation.
+`test/e2e/akra-gateway.mjs` runs the production window against a temporary
+WebSocket Gateway, including close, reopen, notification and reconnection.
 
 ## Source contract for C7
 
