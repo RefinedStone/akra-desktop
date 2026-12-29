@@ -2183,7 +2183,7 @@ The Gateway records the external documents that a thread mentions, without a mod
   is copied with a notice that messages sent during a turn are missing.
   In the terminal, `Ctrl+C` on Windows copies the selection when there is one and interrupts otherwise; `Ctrl+V` pastes.
   `Ctrl+J` and ``Ctrl+` `` hide the terminal also when it has the focus. `Ctrl`+click (`⌘`+click on macOS)
-  opens a web address in the output, or a link that a program sent, in the default browser; the pointer on it shows the address. In a tab that this app opened for a Claude conversation, `Ctrl+J` is the new line of Claude Code.
+  opens a web address in the output, or a link that a program sent, in the default browser; the pointer on it shows the address. In a tab that this app opened for a Claude conversation, `Ctrl+J` and `Shift+Enter` are the new line of Claude Code.
   `Ctrl+Shift+C` and `Ctrl+Shift+V` do the same on Windows and Linux. **고른 출력을 대화에 넣기** adds the selected
   output to the draft of the open thread as a code block; it does not send.
   In an empty composer the arrow keys recall sent prompts (kept in the window's local storage). While the

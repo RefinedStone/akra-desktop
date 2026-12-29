@@ -602,6 +602,12 @@ try {
   await page.keyboard.press("Control+j");
   for (let tries = 0; tries < 100 && (await lastTyped()) !== "3 \n"; tries += 1) await page.waitForTimeout(50);
   check("Ctrl+J in the tab of a conversation is a new line of Claude, not the key of the app", (await lastTyped()) === "3 \n" && await page.getByTestId("terminal-dock").isVisible());
+  const typedLines = () => app.evaluate(() => globalThis.typed.slice(-3).join("|"));
+  await page.keyboard.type("a");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("b");
+  for (let tries = 0; tries < 100 && !(await typedLines()).endsWith("3 b"); tries += 1) await page.waitForTimeout(50);
+  check("Shift+Enter in the tab of a conversation is a new line, and does not send", (await typedLines()) === "3 a|3 \n|3 b", await typedLines());
   await input.press("ArrowUp");
   check("words that were handed over can be found again", (await input.inputValue()) === "first line\nsecond line");
   // 일하는 Claude 의 탭은 묻고 닫는다. 쉬는 때에는 묻지 않는다.
