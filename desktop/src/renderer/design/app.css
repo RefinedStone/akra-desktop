@@ -3973,6 +3973,12 @@ p.fleet-unknown,
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
+
+  /* 함께 고른 대화이다. 열린 대화와 다른 선이라야 무엇을 보관하는지 안다. */
+  .thread.chosen:not(:focus-visible) {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

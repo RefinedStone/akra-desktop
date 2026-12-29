@@ -66,6 +66,10 @@ try {
   const line = (text) => style(file.locator("[data-line]").filter({ hasText: text }).first(), "backgroundColor");
   const [same, removed, added] = [await line("const a = 1;"), await line("const b = 2;"), await line("const b = 3;")];
   assert.equal(new Set([same, removed, added]).size, 3, `the changed lines of a diff differ from the others: ${[same, removed, added]}`);
+  await row("끝난 것").click({ modifiers: ["ControlOrMeta"] });
+  await page.getByTestId("chosen-threads").waitFor();
+  assert.equal(await style(row("끝난 것"), "outlineStyle"), "dashed", "a row chosen together differs from the open one");
+  assert.equal(await style(row("열린 것"), "outlineStyle"), "solid", "the open row keeps its own line");
   console.log("PASS high contrast keeps the dots, the chosen rows and the changed lines");
 } finally {
   await app?.close();

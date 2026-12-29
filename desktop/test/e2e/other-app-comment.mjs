@@ -72,6 +72,11 @@ try {
   await file.locator("summary").first().click();
   await file.locator('[data-additions] [data-column-number="2"]').click();
   await file.getByRole("button", { name: "AI에게 피드백" }).click();
+  // 고대비 모드에서 diff 의 코드는 앱의 색으로 그리지만, 의견 칸은 사용자의 색을 따른다.
+  await page.emulateMedia({ forcedColors: "active" });
+  const adjusts = (target) => target.evaluate((element) => getComputedStyle(element).forcedColorAdjust);
+  assert.deepEqual([await adjusts(file.locator("[data-line]").first()), await adjusts(page.getByLabel("AI에게 보낼 의견"))], ["none", "auto"]);
+  await page.emulateMedia({ forcedColors: "none" });
   await page.getByLabel("AI에게 보낼 의견").fill("이름을 바꿔 주세요");
   // 좁은 창에서는 변경 패널이 대화를 덮는다. 입력창이 없어도 담은 의견으로 가는 길이 있다.
   await page.setViewportSize({ width: 1000, height: 900 });
