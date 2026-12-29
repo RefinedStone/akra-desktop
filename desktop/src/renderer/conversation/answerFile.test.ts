@@ -43,6 +43,7 @@ it("starts the links of a document from its folder, also at the root", () => {
   expect([folderOf("C:/a.md"), folderOf("/a.md")]).toEqual(["C:/", "/"]);
   expect(fullPath("C:/work", "/home/a.md")).toBe("/home/a.md");
   expect([fullPath("C:\\work\\docs\\", "../README.md"), fullPath("/work/docs", "./../docs//a.md"), fullPath("/", "../a.md")]).toEqual(["C:/work/README.md", "/work/docs/a.md", "/a.md"]);
+  expect(fullPath("\\\\wsl.localhost\\Ubuntu\\repo\\docs", "../README.md")).toBe("//wsl.localhost/Ubuntu/repo/README.md");
 });
 
 it("shows the properties at the start of a document as code", () => {
