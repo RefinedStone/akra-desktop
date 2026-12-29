@@ -21,6 +21,11 @@ const check = (name, ok, detail = "") => {
 // 녹화의 스레드 하나이다. 보관을 되돌리는 응답으로 돌려준다.
 const listed = readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").split(/\r?\n/).filter(Boolean)
   .map((line) => JSON.parse(JSON.parse(line).text)).find((message) => message.result?.data)?.result.data[0];
+listed.gitInfo = { branch: "menu-copy-fixture", sha: null, originUrl: null };
+const claudeThread = { ...listed, id: "claude-copy-thread", sessionId: "stale-session-id", name: "Claude copy fixture" };
+let claudeSessionId = "current-session-id";
+let failClaudeRead = false;
+const claudeReads = [];
 const requests = [];
 const restored = [];
 let releaseRestore = null;
@@ -32,6 +37,13 @@ let releaseRead = null;
 const archivedThreads = ["a", "b", "c"].map((id, index) => ({ ...listed, id: `archived-${id}`, name: `보관한 대화 ${id}`, updatedAt: listed.updatedAt - index }));
 const failArchivedPages = [null, "page-2"];
 const userData = mkdtempSync(join(tmpdir(), "akra-e2e-thread-menu-"));
+// 이 시험만 브랜치가 있는 목록을 쓴다. 공용 녹화와 실제 클립보드는 바꾸지 않는다.
+const threadList = join(userData, "thread-list.jsonl");
+writeFileSync(threadList, readFileSync(fake.APPROVAL_THREAD_LIST_RECORDING, "utf8").split(/\r?\n/).filter(Boolean).map((line) => {
+  const record = JSON.parse(line), frame = JSON.parse(record.text);
+  if (frame.result?.data) frame.result.data[0] = listed;
+  return JSON.stringify({ ...record, text: JSON.stringify(frame) });
+}).join("\n"));
 const endpoint = fake.uniqueTestEndpoint();
 let newThreads = 0;
 const task = "Kafka 결제 중복 재현";
@@ -41,8 +53,15 @@ writeFileSync(external, [
   ["gateway", { method: "thread/name/updated", params: { threadId: "new-2", threadName: `${task} #2` } }],
 ].map(([direction, frame]) => JSON.stringify({ direction, text: JSON.stringify(frame) })).join("\n"));
 // 녹화 둘: 스레드 목록과, initialize 응답이 있는 턴 녹화이다.
-const gateway = await fake.startFakeGateway(endpoint, [external, fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
-  appServer(method, params) {
+const gateway = await fake.startFakeGateway(endpoint, [external, threadList, fake.INTERRUPTED_TURN_RECORDING], {
+  hosts: ["claude"],
+  appServer(method, params, _id, host) {
+    if (host === "claude" && method === "thread/list") return { result: { data: [claudeThread], nextCursor: null, backwardsCursor: null } };
+    if (host === "claude" && method === "thread/read") {
+      claudeReads.push(params.threadId);
+      if (failClaudeRead) return { error: { code: -32000, message: "session lookup failed" } };
+      return { result: { thread: { ...claudeThread, sessionId: claudeSessionId, turns: [] } } };
+    }
     if (method === "thread/start") return { result: { thread: { ...listed, name: null, preview: "", id: `new-${++newThreads}`, turns: [] } } };
     if (method === "turn/start") return { result: { turn: { id: "active-fixture", status: "inProgress", items: [] } } };
     if (method === "turn/steer") return { result: { turnId: params.expectedTurnId } };
@@ -90,6 +109,57 @@ try {
   await page.getByTestId("connection-phase").filter({ hasText: "연결됨" }).waitFor({ timeout: 30_000 });
   const entry = page.getByTestId("thread-entry").first();
   await entry.waitFor({ timeout: 10_000 });
+
+  // 운영 클립보드를 건드리지 않고 실제 메뉴의 성공, 실패, 다시 시도를 검증한다.
+  await page.evaluate(() => {
+    window.copyWrites = [];
+    window.copyAttempts = [];
+    window.rejectCopy = false;
+    navigator.clipboard.writeText = async (text) => {
+      window.copyAttempts.push(text);
+      if (window.rejectCopy) throw new Error("fixture clipboard unavailable");
+      window.copyWrites.push(text);
+    };
+  });
+  const clearNotices = async () => {
+    // 숨긴 창의 그리기를 기다리는 동안 성공 알림이 자동으로 닫힐 수 있다. 정리는 남은 알림에만 한다.
+    await page.locator(".toast").getByTitle("알림 닫기").evaluateAll((buttons) => buttons.forEach((button) => button.click()));
+  };
+  const copyFromMenu = async (row, item) => {
+    await row.click({ button: "right" });
+    await page.getByTestId(`thread-menu-copy-${item}`).click();
+  };
+  const checkCopy = async (row, item, text, done, name) => {
+    await clearNotices();
+    await page.evaluate(() => { window.copyWrites = []; window.copyAttempts = []; window.rejectCopy = false; });
+    await copyFromMenu(row, item);
+    await page.locator(".toast").getByText(done, { exact: true }).waitFor({ timeout: 5_000 });
+    check(`${name} copies the value, closes the menu, and announces success`,
+      JSON.stringify(await page.evaluate(() => window.copyWrites)) === JSON.stringify([text])
+      && (await page.getByTestId("thread-menu").count()) === 0
+      && (await page.getByTestId("toast-action").count()) === 0);
+
+    await clearNotices();
+    await page.evaluate(() => { window.copyWrites = []; window.copyAttempts = []; window.rejectCopy = true; });
+    await copyFromMenu(row, item);
+    const failed = page.locator(".toast").filter({ hasText: "복사하지 못했습니다" });
+    await failed.getByRole("button", { name: "다시 시도", exact: true }).waitFor({ timeout: 5_000 });
+    check(`${name} announces failure without claiming success`,
+      (await page.evaluate(() => window.copyWrites.length)) === 0
+      && (await page.getByText(done, { exact: true }).count()) === 0
+      && (await page.getByTestId("thread-menu").count()) === 0);
+    await page.evaluate(() => { window.rejectCopy = false; });
+    await failed.getByRole("button", { name: "다시 시도", exact: true }).click();
+    await page.locator(".toast").getByText(done, { exact: true }).waitFor({ timeout: 5_000 });
+    check(`${name} retries the same value and announces success`,
+      JSON.stringify(await page.evaluate(() => window.copyWrites)) === JSON.stringify([text])
+      && JSON.stringify(await page.evaluate(() => window.copyAttempts)) === JSON.stringify([text, text])
+      && (await failed.count()) === 0);
+    await clearNotices();
+  };
+  await checkCopy(entry, "path", listed.cwd, "경로를 복사했습니다.", "Codex path");
+  await checkCopy(entry, "branch", listed.gitInfo.branch, "브랜치를 복사했습니다.", "Codex branch");
+  await checkCopy(entry, "id", listed.id, "ID 를 복사했습니다.", "Codex ID");
 
   await entry.click({ button: "right" });
   await page.getByTestId("thread-menu").waitFor({ timeout: 5_000 });
@@ -260,7 +330,35 @@ try {
     await editor.inputValue() === "정산 지연 조사");
   await editor.press("Escape");
   check("dismissing the safe candidate does not write a name", nameWrites().length === 2);
+
+
+  // Claude 목록의 오래된 id 가 아니라 host 에서 지금 읽은 세션 id 를 복사한다.
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-remote-write-claude").check();
+  await page.getByTestId("settings").getByTitle("닫기").click();
+  const claudeRow = page.getByTestId("remote-thread-entry").filter({ hasText: "Claude copy fixture" });
+  await claudeRow.waitFor({ timeout: 15_000 });
+  await checkCopy(claudeRow, "id", claudeSessionId, "ID 를 복사했습니다.", "Claude session ID");
+  check("Claude copies read the host session rather than the list id",
+    JSON.stringify(claudeReads) === JSON.stringify([claudeThread.id, claudeThread.id]));
+
+  // 세션 읽기 실패도 삼키지 않는다. 다시 시도는 세션부터 다시 읽고 복사한다.
+  failClaudeRead = true;
+  await page.evaluate(() => { window.copyWrites = []; window.copyAttempts = []; });
+  await copyFromMenu(claudeRow, "id");
+  const readFailed = page.locator(".toast").filter({ hasText: "ID 를 복사하지 못했습니다: session lookup failed" });
+  await readFailed.getByRole("button", { name: "다시 시도", exact: true }).waitFor({ timeout: 5_000 });
+  check("a failed Claude session read never writes to the clipboard", (await page.evaluate(() => window.copyAttempts.length)) === 0);
+  failClaudeRead = false;
+  claudeSessionId = "session-after-read-retry";
+  await readFailed.getByRole("button", { name: "다시 시도", exact: true }).click();
+  await page.locator(".toast").getByText("ID 를 복사했습니다.", { exact: true }).waitFor({ timeout: 5_000 });
+  check("retry after a Claude session read failure reads and copies the current session",
+    JSON.stringify(await page.evaluate(() => window.copyWrites)) === JSON.stringify([claudeSessionId])
+    && claudeReads.length === 4 && (await readFailed.count()) === 0);
+
 } catch (error) {
+  console.error(error);
   check(`flow finished without error (${String(error).split("\n")[0]})`, false);
 } finally {
   const exited = new Promise((resolve) => app.process().once("exit", resolve));
