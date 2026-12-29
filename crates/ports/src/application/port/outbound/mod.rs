@@ -4,6 +4,8 @@
  */
 // app-server prompt log port는 main/worker Codex session 입출력 trace를 admin surface에 제공한다.
 pub mod agent_backend_port;
+// akra work store port 는 Gateway 의 사용자 장부에 일, 시도, 영수증, 말을 적는다 (plan 65).
+pub mod akra_work_store_port;
 pub mod app_server_prompt_log_port;
 pub mod auxiliary_model_port;
 // chat page driver port 는 local 연결의 Desktop 위임 ChatGPT 페이지에 보내고 관찰한다 (plan 37 §5.2).

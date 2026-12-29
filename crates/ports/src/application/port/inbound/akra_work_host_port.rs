@@ -1,0 +1,279 @@
+//! Akra 에게 맡긴 일의 입구와 Gateway method 의 계약이다 (plan 65 V1, #4436). 요청과 응답의 본보기는
+//! `tests/fixtures/akra_work_contract_v1.json` 이고 Desktop 시험도 같은 파일을 읽는다.
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use futures_util::stream::BoxStream;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::domain::akra_work::attempt::{Attempt, Receipt};
+use crate::domain::akra_work::engine::{Engine, EngineSettings};
+use crate::domain::akra_work::{Said, Work};
+
+/// `SayRequest` -> `SayResponse`. 말을 적고 바로 답한다. 모델을 기다리지 않는다.
+pub const WORK_SAY_METHOD: &str = "akra/work/say";
+/// `AnswerRequest` -> `SayResponse`. 고른 선택지도 대화의 말로 적는다.
+pub const WORK_ANSWER_METHOD: &str = "akra/work/answer";
+/// `ReadRequest` -> `ReadResponse`. 화면이 받는 전부이다.
+pub const WORK_READ_METHOD: &str = "akra/work/read";
+/// 알림이다. params 는 `{}` 이다. 말이나 일이 바뀌었으므로 다시 읽는다.
+pub const WORK_CHANGED_NOTIFICATION: &str = "akra/work/changed";
+/// `ThrowRequest` -> `ThrowRecord`. 일 하나를 dot 에게 던진다. 실계정 쓰기이다.
+pub const DOTS_THROW_METHOD: &str = "akra/dots/throw";
+/// `{}` -> `ThrowsResponse`.
+pub const DOTS_THROWS_METHOD: &str = "akra/dots/throws";
+/// `{}` -> `EnginesResponse`. 이 method 와 다음 것은 일의 호스트가 아니라 설정이 답한다 (#4444).
+pub const ENGINES_READ_METHOD: &str = "akra/engines/read";
+/// `EngineSettings` -> `EnginesResponse`. `ready` 가 아닌 곳을 켜면 거절한다.
+pub const ENGINES_UPDATE_METHOD: &str = "akra/engines/update";
+
+pub trait AkraWorkHostPort: Send + Sync {
+    /// `akra/work/*`, `akra/dots/throw`, `akra/dots/throws` 요청 하나에 답한다. 클라이언트가 떠나도 일은 이어진다.
+    fn request(
+        self: Arc<Self>,
+        method: String,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, AkraWorkRequestError>>;
+    /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 내용은 없다.
+    fn changes(&self) -> BoxStream<'static, ()>;
+    /// 유휴 종료 전에 묻는다. 장부를 읽지 못하면 남은 일이 있는 것으로 답한다.
+    fn has_pending_work(&self) -> bool;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AkraWorkRequestError {
+    /// 이 호스트의 method 가 아니다.
+    Unsupported,
+    Refused(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SayRequest {
+    pub text: String,
+    /// 열려 있는 폴더이다. 저장소와 관계없는 말이면 없다.
+    pub workspace: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SayResponse {
+    pub number: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnswerRequest {
+    pub work_id: String,
+    pub question_id: String,
+    pub option_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadRequest {
+    /// 이 번호 뒤의 말만 받는다. 처음에는 0 이다. 일은 늘 모두 받는다.
+    pub after: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadResponse {
+    pub said: Vec<Said>,
+    /// 짧은 물음은 일을 만들지 않는다. 그러면 화면은 한 장을 열지 않는다.
+    pub works: Vec<WorkView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkView {
+    pub work: Work,
+    /// 던진 적이 있으면 그 dot 방이다. 화면은 이 방을 여는 단추만 둔다.
+    pub dot_room: Option<DotRoom>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DotRoom {
+    pub dot_id: String,
+    pub room_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThrowRequest {
+    /// 클라이언트가 만드는 일의 id 이다. 같은 id 로 다시 부르면 던지지 않고 있는 기록을 돌려준다.
+    pub id: String,
+    pub workspace: String,
+    /// 할 일 하나이다.
+    pub task: String,
+}
+
+/// 던진 시도 하나와, 가서 본 것이다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThrowRecord {
+    pub attempt: Attempt,
+    pub receipts: Vec<Receipt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThrowsResponse {
+    pub throws: Vec<ThrowRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnginesResponse {
+    pub settings: EngineSettings,
+    /// 켤 수 있는 곳이다. 나머지는 "준비 중" 으로 보인다.
+    pub ready: Vec<Engine>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::de::DeserializeOwned;
+
+    use super::*;
+    use crate::domain::akra_work::sheet::{SheetBody, SheetPart};
+
+    /// 값이 정해진 글자인 칸이다. 모르는 글자는 거절해야 한다.
+    const CLOSED_KEYS: &[&str] = &[
+        "stage", "state", "by", "who", "kind", "mark", "role", "engine", "result", "linkedBy",
+    ];
+
+    fn contract() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../../../tests/fixtures/akra_work_contract_v1.json"
+        ))
+        .unwrap()
+    }
+
+    /// 읽고 다시 쓰면 같다. 어디에 모르는 칸이나 모르는 값을 넣어도 거절한다.
+    fn assert_closed<T: DeserializeOwned + Serialize>(sample: &Value) {
+        let read: T = serde_json::from_value(sample.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(&read).unwrap(), sample);
+        for broken in broken_copies(sample) {
+            assert!(
+                serde_json::from_value::<T>(broken.clone()).is_err(),
+                "{broken}"
+            );
+        }
+    }
+
+    /// `value` 의 한 자리만 틀린 사본들이다.
+    fn broken_copies(value: &Value) -> Vec<Value> {
+        let mut copies = Vec::new();
+        match value {
+            Value::Object(fields) => {
+                let mut extra = fields.clone();
+                extra.insert("unknown".into(), Value::Null);
+                copies.push(Value::Object(extra));
+                for (key, field) in fields {
+                    let closed = CLOSED_KEYS.contains(&key.as_str()) && field.is_string();
+                    let inner = if closed {
+                        vec!["unknown".into()]
+                    } else {
+                        broken_copies(field)
+                    };
+                    copies.extend(inner.into_iter().map(|broken| {
+                        let mut copy = fields.clone();
+                        copy.insert(key.clone(), broken);
+                        Value::Object(copy)
+                    }));
+                }
+            }
+            Value::Array(items) => {
+                for (at, item) in items.iter().enumerate() {
+                    copies.extend(broken_copies(item).into_iter().map(|broken| {
+                        let mut copy = items.clone();
+                        copy[at] = broken;
+                        Value::Array(copy)
+                    }));
+                }
+            }
+            _ => {}
+        }
+        copies
+    }
+
+    fn assert_method<P, R>(name: &str, method: &str)
+    where
+        P: DeserializeOwned + Serialize,
+        R: DeserializeOwned + Serialize,
+    {
+        let sample = &contract()["methods"][name];
+        assert_eq!(sample["method"], method);
+        assert_closed::<P>(&sample["params"]);
+        assert_closed::<R>(&sample["result"]);
+    }
+
+    #[test]
+    fn every_method_reads_and_writes_its_sample() {
+        assert_method::<SayRequest, SayResponse>("say", WORK_SAY_METHOD);
+        assert_method::<AnswerRequest, SayResponse>("answer", WORK_ANSWER_METHOD);
+        assert_method::<ThrowRequest, ThrowRecord>("throw", DOTS_THROW_METHOD);
+        assert_method::<EngineSettings, EnginesResponse>("updateEngines", ENGINES_UPDATE_METHOD);
+
+        let contract = contract();
+        for (name, method) in [
+            ("throws", DOTS_THROWS_METHOD),
+            ("readEngines", ENGINES_READ_METHOD),
+        ] {
+            assert_eq!(contract["methods"][name]["method"], method);
+            assert_eq!(contract["methods"][name]["params"], serde_json::json!({}));
+        }
+        assert_closed::<ThrowsResponse>(&contract["methods"]["throws"]["result"]);
+        assert_closed::<EnginesResponse>(&contract["methods"]["readEngines"]["result"]);
+        assert_eq!(contract["changed"]["method"], WORK_CHANGED_NOTIFICATION);
+    }
+
+    #[test]
+    fn different_works_are_the_same_type() {
+        let contract = contract();
+        let read = &contract["methods"]["read"];
+        assert_eq!(read["method"], WORK_READ_METHOD);
+        assert_closed::<ReadRequest>(&read["params"]);
+        for name in ["deciding", "feature", "research", "bug", "question"] {
+            let result = &read["results"][name];
+            assert_closed::<ReadResponse>(result);
+            let result: ReadResponse = serde_json::from_value(result.clone()).unwrap();
+            assert_eq!(result.works.is_empty(), name == "question");
+            for view in result.works {
+                assert!(view.work.sheet.iter().all(columns_match));
+            }
+        }
+    }
+
+    fn columns_match(part: &SheetPart) -> bool {
+        match &part.body {
+            SheetBody::Table { columns, rows } => rows.iter().all(|row| row.len() == columns.len()),
+            _ => true,
+        }
+    }
+
+    #[test]
+    fn the_ledger_only_values_read_and_write_their_samples() {
+        let ledger = &contract()["ledger"];
+        assert_closed::<Vec<Attempt>>(&ledger["attempts"]);
+        assert_closed::<Vec<Receipt>>(&ledger["receipts"]);
+    }
+
+    #[test]
+    fn the_first_settings_and_the_ready_list_match_the_sample() {
+        let ready: Vec<Engine> = Engine::ALL
+            .into_iter()
+            .filter(|engine| engine.traits().ready)
+            .collect();
+        let first = EnginesResponse {
+            settings: EngineSettings::default(),
+            ready,
+        };
+        assert_eq!(
+            serde_json::to_value(first).unwrap(),
+            contract()["methods"]["readEngines"]["result"]
+        );
+    }
+}

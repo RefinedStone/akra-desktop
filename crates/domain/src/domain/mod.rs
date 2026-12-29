@@ -2,6 +2,8 @@
  * domain 계층은 adapter나 I/O 없이도 설명 가능한 핵심 상태와 규칙을 둔다.
  * service는 이 모델들을 조합하고, adapter는 domain 타입을 화면이나 외부 API 형식으로 변환한다.
  */
+// akra_work 는 저장소를 넘는 일의 값이다. Gateway 의 사용자 장부가 가진다 (plan 65).
+pub mod akra_work;
 pub mod app_server_prompt_log;
 pub mod conversation;
 // conversation_runtime_envelope preserves requested, applied, and later-observed app-server
