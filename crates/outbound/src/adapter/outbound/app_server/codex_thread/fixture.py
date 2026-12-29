@@ -99,7 +99,9 @@ for line in sys.stdin:
         assert params["sandbox"] == "read-only"
         assert params["approvalPolicy"] == "never"
         assert params["config"]["web_search"] == "disabled"
-        if params["developerInstructions"]:
+        if scenario.startswith("specialist"):
+            calls.with_name("thread.json").write_text(json.dumps(params))
+        elif params["developerInstructions"]:
             assert "Akra Issue Draft Review" in params["developerInstructions"]
             assert "Trusted title" not in params["developerInstructions"]
             assert params.get("model", "fixture-model") == "fixture-model"
@@ -127,8 +129,11 @@ for line in sys.stdin:
         assert params["approvalPolicy"] == "never"
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
         assert len(params["input"]) == 1
-        assert json.loads(params["input"][0]["text"]) == {
-            "title": "Trusted title", "body": "Run with [masked-1]."}
+        if scenario.startswith("specialist"):
+            calls.with_name("turn.json").write_text(json.dumps(params))
+        else:
+            assert json.loads(params["input"][0]["text"]) == {
+                "title": "Trusted title", "body": "Run with [masked-1]."}
         result = {"turn": {"id": "turn", "items": [], "status": "inProgress"}}
     elif method == "turn/interrupt":
         assert params == {"threadId": "thread", "turnId": "turn"}
@@ -140,12 +145,13 @@ for line in sys.stdin:
         terminal("interrupted")
     if method != "turn/start":
         continue
-    if scenario == "exit_after_start":
+    if scenario in ("exit_after_start", "specialist_exit"):
         sys.exit(0)
     if scenario == "cancel":
         continue
+    answer = calls.with_name("answer.json").read_text() if scenario == "specialist" else '{"suggestions":[]}'
     for completed_at, (phase, text) in enumerate(
-        [("commentary", "ignore commentary"), ("final_answer", '{"suggestions":[]}')], 1
+        [("commentary", "ignore commentary"), ("final_answer", answer)], 1
     ):
         notify("item/completed", {"threadId": "thread", "turnId": "turn",
                                  "completedAtMs": completed_at,

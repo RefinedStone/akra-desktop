@@ -18,6 +18,7 @@ use super::connection::{
 };
 use super::{AppServerEventSender, AppServerEventTrySendError, protected_thread_workspace};
 use crate::application::port::conversation_stream::ConversationStreamEvent;
+use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::issue_account_quota_port::IssueAccountQuota;
 use crate::domain::delegation::{Delivery, EndReason};
 use crate::domain::turn_terminal::{ConversationTurnErrorInfo, ConversationTurnTerminalOutcome};
@@ -63,9 +64,33 @@ pub(crate) enum CodexThreadOutcome {
 
 pub(crate) struct CodexThreadRequest<'a> {
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub developer_instructions: &'a str,
     pub text: &'a str,
     pub output_schema: Option<Value>,
+}
+
+impl AkraWorkBotPort for CodexThreadBackend {
+    fn read(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        cancellation: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<String> {
+        let turn = CodexThreadRequest {
+            model: request.model.map(|choice| choice.model.as_str()),
+            effort: request.model.map(|choice| choice.effort.as_str()),
+            developer_instructions: request.instructions,
+            text: request.data,
+            output_schema: Some(request.output_schema),
+        };
+        match self.run_authorized(turn, cancellation, timeout, None, || {}) {
+            CodexThreadOutcome::Complete(text) => Ok(text),
+            CodexThreadOutcome::End { reason, .. } => {
+                anyhow::bail!("akra_work_bot_ended: {reason:?}")
+            }
+        }
+    }
 }
 
 impl CodexThreadBackend {
@@ -215,6 +240,9 @@ impl CodexThreadBackend {
                 "approvalPolicy":"never",
                 "sandboxPolicy":{"type":"readOnly","networkAccess":false}
             });
+            if let Some(effort) = request.effort {
+                params["effort"] = json!(effort);
+            }
             if let Some(schema) = request.output_schema {
                 params["outputSchema"] = schema;
             }
