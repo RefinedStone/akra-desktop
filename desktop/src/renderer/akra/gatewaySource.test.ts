@@ -57,6 +57,17 @@ it("never exposes an unsupported Gateway or accepts a stale connection's read", 
   expect(state().source).toBeNull();
 });
 
+it("follows whether the Gateway answers, and an older Gateway does not", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().answering).toBe(false));
+  for (const answering of [true, false]) {
+    g.api.read = async () => ({ ...empty, answering });
+    g.change();
+    await vi.waitFor(() => expect(state().source?.getSnapshot().answering).toBe(answering));
+  }
+});
+
 it("subscribes before reading and merges overlapping deltas by number with the latest complete works", async () => {
   const g = setup();
   let release!: (r: ReadResult) => void;

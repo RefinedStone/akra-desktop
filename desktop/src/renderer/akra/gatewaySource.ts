@@ -60,7 +60,7 @@ function combine(previous: ReadResult, next: ReadResult): ReadResult {
     if (!Number.isSafeInteger(line.number) || line.number <= 0 || typeof line.text !== "string") throw new Error("Invalid speech number");
     lines.set(line.number, line);
   }
-  return { works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number) };
+  return { answering: next.answering === true, works: next.works, said: [...lines.values()].sort((a, b) => a.number - b.number) };
 }
 
 async function observed(row: Pending, snapshot: ReadResult): Promise<number> {

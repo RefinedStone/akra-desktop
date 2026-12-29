@@ -551,7 +551,11 @@ export class DesktopSession {
       }),
     );
     // 수신 함수를 모두 등록한 뒤에 접속을 시작하게 한다 (빠른 접속의 connected 알림을 놓치지 않는다).
-    this.bridge.ready();
+    // 바로 멈춘 세션은 접속을 열지 않는다. StrictMode 는 앱을 두 번 붙인다: 첫 접속의 늦은 connected 를 둘째 세션이 받으면
+    // 둘째 접속에 initialize 를 두 번 보낸다.
+    queueMicrotask(() => {
+      if (this.unsubscribers.length > 0) this.bridge.ready();
+    });
   }
 
   stop(): void {

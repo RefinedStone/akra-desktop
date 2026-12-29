@@ -13,7 +13,7 @@ const { deciding, feature } = JSON.parse(await readFile(join(root, "../tests/fix
 const profile = await mkdtemp(join(tmpdir(), "akra-work-"));
 let concealAnswer = true;
 const rejected = [];
-let state = { works: [], said: [] };
+let state = { works: [], said: [] }, answering;
 const reads = [], writes = [], dropped = [], rooms = [], watches = [];
 const messages = [{ id: "one", createdAt: "2026-11-14T02:10:00Z", author: "Fixture", fromDot: true, text: "방에서만 읽는 말" }];
 const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LIST_RECORDING, INTERRUPTED_TURN_RECORDING], {
@@ -28,7 +28,7 @@ const gateway = await startFakeGateway(uniqueTestEndpoint(), [APPROVAL_THREAD_LI
     if (method === "akra/work/read") {
       reads.push(params.after);
       if (concealAnswer && writes.length === 2) return { result: { works: deciding.works, said: state.said.slice(0, 2).filter(item => item.number > params.after) } };
-      return { result: { works: state.works, said: state.said.filter(item => item.number > params.after) } };
+      return { result: { ...(answering && { answering }), works: state.works, said: state.said.filter(item => item.number > params.after) } };
     }
     if (!dropped.some(request => request.method === method)) {
       dropped.push({ method, params });
@@ -185,6 +185,11 @@ try {
   gateway.sendAppServerNotification("akra/work/changed", {});
   await page.getByTestId("akra-talk").getByText("알림 뒤에 보이는 말").waitFor();
   assert.ok(reads.includes(3));
+  // The note under the input follows the Gateway. An older Gateway does not send the field.
+  await page.getByTestId("akra-note").getByText("Akra는 아직 답할 수 없습니다.").waitFor();
+  answering = true;
+  gateway.sendAppServerNotification("akra/work/changed", {});
+  await page.getByTestId("akra-note").getByText("하는 중에도 말할 수 있습니다.").waitFor();
   await page.getByTestId("akra-input").fill("아직 보내지 않은 초안");
   const initialReads = reads.filter(n => n === 0).length;
   gateway.disconnectClients();

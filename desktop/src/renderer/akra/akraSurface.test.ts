@@ -27,6 +27,17 @@ describe("Akra sheet contract", () => {
     expect(html.includes('data-testid="akra-open-room"')).toBe(snapshot.works.some((view) => view.dotRoom !== null));
   });
 
+  it("says that Akra cannot reply until the Gateway says that it answers", () => {
+    const note = (snapshot: ReadResult) => renderToStaticMarkup(createElement(AkraWorkspace, { source: source(snapshot), workspace: null }))
+      .match(/data-testid="akra-note">([^<]*)</)?.[1];
+    const { answering: _answering, ...older } = samples.question!;
+    expect(note(older)).toBe("말은 저장됩니다. Akra는 아직 답할 수 없습니다.");
+    expect(note({ ...older, answering: false })).toBe(note(older));
+    expect(note(samples.question!)).toBe("하는 중에도 말할 수 있습니다.");
+    setLanguage("en");
+    expect(note(older)).toBe("Your messages are saved. Akra can’t reply yet.");
+  });
+
   it("does not reopen an old sheet after a short question, even when old works remain", () => {
     expect(activeWork({ ...samples.question!, works: samples.feature!.works })).toBeNull();
     const unordered = { ...samples.feature!, said: [...samples.feature!.said].reverse() };

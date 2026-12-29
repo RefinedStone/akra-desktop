@@ -28,6 +28,7 @@
       },
       "results": {
         "deciding": {
+          "answering": true,
           "said": [
             {
               "number": 1,
@@ -149,6 +150,7 @@
           ]
         },
         "feature": {
+          "answering": true,
           "said": [
             {
               "number": 1,
@@ -439,6 +441,7 @@
           ]
         },
         "research": {
+          "answering": true,
           "said": [
             {
               "number": 1,
@@ -546,6 +549,7 @@
           ]
         },
         "bug": {
+          "answering": true,
           "said": [
             {
               "number": 1,
@@ -717,6 +721,7 @@
           ]
         },
         "question": {
+          "answering": true,
           "said": [
             {
               "number": 1,
