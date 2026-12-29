@@ -79,7 +79,7 @@ import { readThreadImage, readTurns, type ThreadImageRef, type TurnPageParams } 
 import { type ExperimentalConnection, within } from "./experimentalConnection";
 import { applyCodexGoal, showCodexGoal, useCodexGoal } from "./codexGoal";
 import { type Leftover, readLeftover, refused } from "./leftover";
-import { leaveRunningCommands, type RunningCommand, setRunningCommands } from "./runningCommand";
+import { endTurnOfCommands, leaveRunningCommands, type RunningCommand, setRunningCommands } from "./runningCommand";
 import { EMPTY_FORK_SNAPSHOT, ForkOutcomeJournal } from "./forkOutcomeJournal";
 import { type ReadState, ReadReceipts } from "./readReceipts";
 import { applyThreadNotice } from "./threadNotices";
@@ -2761,6 +2761,7 @@ export class DesktopSession {
     if (!threadId) {
       return;
     }
+    if (method === "turn/completed") endTurnOfCommands(threadId);
     if (method === "turn/completed" || method === "thread/status/changed") this.releaseLeft(threadId);
     if (applyThreadNotice(threadId, method, params)) return;
     if (!this.readOnly && applyCodexGoal(this.store.getOpenThreadId(), method, params)) return;

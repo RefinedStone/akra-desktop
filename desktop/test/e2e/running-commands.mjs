@@ -170,7 +170,6 @@ try {
   assert.equal(await counted(), 1, "a running turn that the person left asks nothing new");
   broken = true;
   gateway.sendAppServerNotification("turn/completed", { threadId: "away", turn: { ...threads.away[0], status: "completed", completedAt: 61, durationMs: 60_000, items: [] } });
-  gateway.sendAppServerNotification("thread/status/changed", { threadId: "away", status: { type: "idle" } });
   for (let tries = 0; tries < 100 && await counted() !== 2; tries += 1) await page.waitForTimeout(50);
   assert.equal(await counted(), 2, "its end counts the command, also when the list cannot be read");
   console.log("PASS a command of a turn that the person left is counted from the end of the turn");
