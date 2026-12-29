@@ -2752,6 +2752,7 @@ impl SqlitePlanningAuthorityAdapter {
             .is_some_and(|previous| previous.same_generation_as(lease));
         // An intervention fences new claims, but does not interrupt an already running turn.
         if !same_generation {
+            super::work_orders::require_handed_base(&transaction, lease)?;
             let decision = super::work_orders::check_work_order_permit_in_transaction(
                 &transaction,
                 &lease.task_id,

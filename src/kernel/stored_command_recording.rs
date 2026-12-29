@@ -35,6 +35,7 @@ impl StoredFollowUp {
             | RequestTaskVerification { .. } => Self::Evidence,
             DecidePrCreationOffer { .. } => Self::PrCreation,
             CreateTask { .. }
+            | HandOverWork { .. }
             | UpdateTask { .. }
             | DeleteTask { .. }
             | CreateDirection { .. }

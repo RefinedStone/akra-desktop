@@ -10,7 +10,7 @@ use crate::application::port::outbound::akra_work_kernel_port::{
 use crate::domain::akra_work::WorkRepository;
 use crate::domain::akra_work::attempt::PullRef;
 use crate::domain::handed_work::HandedWorkState;
-use crate::domain::kernel_spec::KernelCallError;
+use crate::domain::kernel_spec::{KernelCallError, ReasonCode};
 use crate::kernel_protocol::{
     CommandResponse, CommandResult, ERROR_INVALID_PARAMS, KernelCommand, KernelQuery,
     KernelQueryAnswer,
@@ -45,6 +45,10 @@ impl AkraWorkKernelAdapter {
         message: String,
     ) -> HandOverOutcome {
         match self.look(repository, attempt_id) {
+            // kernel 이 줄을 읽고 한 거절이 아니다. 답을 잃은 앞의 요청이 아직 그 줄에 있을 수 있다.
+            Ok(KernelWork::NotKnown) if reason == ReasonCode::KernelUnreachable.name() => {
+                unknown(&message)
+            }
             Ok(KernelWork::NotKnown) => HandOverOutcome::Refused {
                 reason: reason.to_owned(),
                 message,
