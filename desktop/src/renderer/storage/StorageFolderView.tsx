@@ -15,7 +15,7 @@ import { sameSnapshot } from "./useStorageExplorer";
 import type { StorageShare } from "./useStorageShare";
 
 const MAC = navigator.userAgent.includes("Mac");
-const REVEAL = MAC ? t("storage.revealFinder") : t("storage.reveal");
+const REVEAL = MAC ? t("storage.revealFinder") : t("common.showInFileManager");
 
 interface Common { call: ExtensionCall; snapshot: StorageSnapshot; onOpen(node: StorageNode): void; onError(message: string): void; }
 

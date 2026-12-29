@@ -45,7 +45,6 @@ export const storage = {
   "storage.viewMode": "저장 공간 보기",
   "storage.provisional": "잠정",
   "storage.selectedDetails": "선택 항목 상세",
-  "storage.reveal": "탐색기에서 보기",
   "storage.askAi": "대화에서 묻기",
   "storage.sizesInBytes": "확인한 크기 {allocated} B · 파일 내용의 크기 {logical} B",
   "storage.partlyChecked": "일부만 확인",

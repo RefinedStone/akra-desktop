@@ -142,7 +142,7 @@ try {
   await monitor.getByText("설치 파일 없음", { exact: true }).waitFor();
   if (env.AKRA_DESKTOP_TUNNEL_RECEIPT) {
     await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).click();
-    await monitor.getByText("Desktop에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
+    await monitor.getByText("Desktop 에서 설치", { exact: true }).waitFor({ timeout: 45_000 });
     await monitor.locator("dd").filter({ hasText: "설치됨" }).waitFor();
     assert.equal(await monitor.getByRole("button", { name: "Tunnel 설치", exact: true }).count(), 0);
     if (env.AKRA_E2E_TUNNEL_CONTROL === "1") {

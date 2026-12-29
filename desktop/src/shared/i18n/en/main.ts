@@ -121,7 +121,7 @@ export const main = {
   "main.commitNotHere": "This commit is not in this repository. It is a commit of another repository, or it was deleted.",
   "main.gitShowFailed": "git show failed.",
   "main.branchesUnreadable": "Could not read the branches.",
-  "main.notGit": "This is not a git repository.",
+  "main.notGit": "This is not a Git repository.",
   "main.readBranchesAgain": "Read the branch list again, then do this.",
   "main.gitBranchFailed": "git branch failed.",
   "main.branchesLost": "A branch that changed in the meantime was deleted and could not be restored. Restore it in the terminal:\n{commands}",

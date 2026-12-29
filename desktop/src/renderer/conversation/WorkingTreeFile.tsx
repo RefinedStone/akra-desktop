@@ -65,7 +65,7 @@ function FileMenu({ cwd, file, git, lock, onChanged, onParts, diff }: {
       const pick = (act: () => void) => () => { close(); act(); };
       const action = (each: GitFileAction) => <MenuItem icon={ACTION_ICON[each]} disabled={busy} testId={`git-${each}`} onClick={pick(() => run(each))}>{ACTION_LABEL[each]}</MenuItem>;
       return <>
-        {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>{t("conversation.openWithEditor")}</MenuItem>}
+        {!file.directory && <MenuItem icon="pencil" testId="git-open" onClick={pick(openFile)}>{t("conversation.openInEditor")}</MenuItem>}
         {!conflict && unstaged && action("stage")}
         {file.newFolder && !file.directory && <MenuItem icon="folder" disabled={busy} testId="git-stage-folder" onClick={pick(() => run("stage", file.newFolder))}>
           {t("conversation.stageNewFolder")}<span className="menu-hint">{file.newFolder}</span>

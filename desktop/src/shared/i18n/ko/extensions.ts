@@ -74,7 +74,6 @@ export const extensions = {
   "extensions.askDelete": "이 글을 지웁니까? 되돌릴 수 없습니다.",
   "extensions.newerThanExport": "내보낸 파일보다 새 판입니다.",
   "extensions.exportedTo": "{path} 에 썼습니다.",
-  "extensions.openInEditor": "편집기로 열기",
   "extensions.whatToChange": "무엇을 바꿀까요?",
   "extensions.whatToChangeExample": "예: 도입부에 문제 상황을 먼저 적어 주세요",
   "extensions.rewriteCost": "모델 호출 2회 · 지금 원고는 이전 판으로 남습니다",

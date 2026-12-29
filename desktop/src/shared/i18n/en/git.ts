@@ -177,7 +177,7 @@ export const git = {
   "git.stashKeeps": "Keeps the staged changes and the worktree changes of tracked files.",
   "git.stashRestores": "Restores the kept staged changes and worktree changes. The stash entry stays.",
   "git.detachedPlan": "This place has no branch. Commits that you make here stay only if you create a branch.",
-  "git.blockedNotRepository": "This folder is not a git repository.",
+  "git.blockedNotRepository": "This folder is not a Git repository.",
   "git.blockedConfig": "Akra does not change this repository. Its files use a filter (Git LFS and others), or the git settings run a program. Use git in the terminal.",
   "git.blockedOperation": "A git action (merge, rebase, cherry-pick and others) is not finished. First finish it or stop it.",
   "git.blockedCommit": "The repository does not have that commit.",

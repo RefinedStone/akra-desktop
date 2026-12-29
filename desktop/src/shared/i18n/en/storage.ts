@@ -48,7 +48,6 @@ export const storage = {
   "storage.viewMode": "Storage view",
   "storage.provisional": "provisional",
   "storage.selectedDetails": "Details of the selected item",
-  "storage.reveal": "Show in file manager",
   "storage.askAi": "Ask in a conversation",
   "storage.sizesInBytes": "Checked size {allocated} B · Size of the file contents {logical} B",
   "storage.partlyChecked": "Only partly checked",
