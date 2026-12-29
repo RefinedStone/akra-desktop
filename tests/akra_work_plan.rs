@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
 use std::time::Duration;
 
 const NOW: i64 = 1_798_510_000_000;
@@ -30,6 +30,9 @@ struct World {
     answers: Mutex<VecDeque<Value>>,
     /// 부른 역할과 준 자료이다.
     calls: Mutex<Vec<Value>>,
+    /// 부를 때 고른 모델이다.
+    models: Mutex<Vec<Option<ModelChoice>>>,
+    clock: AtomicI64,
     /// 봇이 답하는 사이에 일어나는 일이다.
     during: Mutex<Option<During>>,
     cancel: AtomicBool,
@@ -67,6 +70,7 @@ impl AkraWorkCodePort for World {
 impl AkraWorkBotPort for World {
     fn read(&self, request: AkraWorkBotRequest<'_>, _: &AtomicBool, _: Duration) -> Result<String> {
         let mut data: Value = serde_json::from_str(request.data)?;
+        self.models.lock().unwrap().push(request.model.cloned());
         self.calls
             .lock()
             .unwrap()
@@ -97,6 +101,8 @@ impl World {
             ],
             answers: Mutex::new(answers.into_iter().collect()),
             calls: Mutex::default(),
+            models: Mutex::default(),
+            clock: AtomicI64::new(NOW),
             during: Mutex::default(),
             cancel: AtomicBool::new(false),
         };
@@ -127,6 +133,10 @@ impl World {
     }
 
     fn step(&self) -> Result<Step> {
+        self.step_with(&[])
+    }
+
+    fn step_with(&self, models: &[ModelChoice]) -> Result<Step> {
         PlanService {
             specialist: SpecialistService {
                 ledger: &self.db,
@@ -134,8 +144,8 @@ impl World {
             },
             settings: self,
             code: self,
-            models: &[],
-            now: &|| NOW,
+            models,
+            now: &|| self.clock.load(SeqCst),
         }
         .step("said-1", &self.cancel)
     }
@@ -459,14 +469,40 @@ fn a_work_that_was_only_noted_and_a_work_that_ended_are_not_planned() {
 }
 
 #[test]
+fn a_reservation_is_not_called_after_the_deadline() {
+    for sends_left in [0, 5] {
+        let world = World::new([]);
+        let mut work = world.work();
+        work.budget.sends_left = sends_left;
+        world.db.save(&mut work, WorkChange::default()).unwrap();
+        world.clock.store(work.budget.until, SeqCst);
+        world.run();
+        world.run();
+        assert!(world.calls().is_empty());
+        assert_eq!(world.attempts(), [(Plan, Dropped)]);
+        let work = world.work();
+        assert_eq!(work.questions.len(), 1);
+        assert_eq!(work.budget.sends_left, sends_left);
+    }
+}
+
+#[test]
 fn only_a_model_that_is_listed_now_is_used() {
-    let world = World::new([plan("facts", json!([research("취소")]))]);
-    world.settings.lock().unwrap().plan = Some(ModelChoice {
+    let chosen = ModelChoice {
         model: "sample-model".into(),
         effort: "high".into(),
-    });
-    world.step().unwrap();
-    world.step().unwrap();
-    let explore = &world.db.attempts(None).unwrap()[1];
-    assert_eq!(explore.model, world.settings.lock().unwrap().plan);
+    };
+    for (listed, used) in [(vec![], None), (vec![chosen.clone()], Some(chosen.clone()))] {
+        let world = World::new([
+            plan("facts", json!([research("취소")])),
+            pick(&["app/reserve.rs"]),
+        ]);
+        world.settings.lock().unwrap().plan = Some(chosen.clone());
+        for _ in 0..3 {
+            world.step_with(&listed).unwrap();
+        }
+        // 첫 기획은 듣기가 고른 모델 없이 적은 것이다.
+        assert_eq!(*world.models.lock().unwrap(), [None, used.clone()]);
+        assert_eq!(world.db.attempts(None).unwrap()[1].model, used);
+    }
 }
