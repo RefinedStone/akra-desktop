@@ -36,6 +36,8 @@ let firstPrepare;
 let prepared;
 let sentMessage;
 let answerTurn;
+let turnFails = false;
+let laterThreads = 0;
 const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST_RECORDING, fake.BASIC_RECORDING], {
   gitGraph: () => ({repository: true, head, rows: [], refs: [
     {name: `agent/${"long-name-".repeat(14)}`, kind: "local_branch", target: head},
@@ -46,12 +48,14 @@ const gateway = await fake.startFakeGateway(endpoint, [fake.APPROVAL_THREAD_LIST
   ]}),
   appServer(method, params) {
     if (method === "thread/start" && prepared) return {result:{thread: {
-      ...template, id: "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
+      ...template, id: sentMessage ? `prepared-thread-${++laterThreads}` : "prepared-thread", name: "Isolated fixture", cwd: params.cwd, turns: [],
       gitInfo: {branch: prepared.branch, sha: prepared.baseCommit}, status:{type:"idle"},
     }}};
     if (method === "turn/start") {
       sentMessage = params;
-      return {replyAfter: new Promise(resolve => { answerTurn = resolve; }), result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
+      const replyAfter = new Promise(resolve => { answerTurn = resolve; });
+      if (turnFails) return {replyAfter, error:{code:-32000,message:"Synthetic send failure"}};
+      return {replyAfter, result:{turn:{id: "fixture-turn", status:"inProgress", items:[], error:null}}};
     }
     if (!method.startsWith("akra/conversationWorkspace/")) return undefined;
     requests.push({ method, params });
@@ -225,9 +229,12 @@ try {
   assert.equal(gateway.receivedMethods.filter(method => method === "thread/start").length,1);
   await page.getByTestId("new-folder-thread").click();
   // 시작한 대화의 격리 공간이 아니라 처음의 폴더를 다시 고른다.
-  await folderPicker.locator(":scope > button").click();
-  await folderPicker.getByRole("option").filter({ hasText: startFolder.split("\n").at(-1) }).first().click();
-  assert.equal(await folderPicker.locator(":scope > button").innerText(), startFolder);
+  const chooseStartFolder = async () => {
+    await folderPicker.locator(":scope > button").click();
+    await folderPicker.getByRole("option").filter({ hasText: startFolder.split("\n").at(-1) }).first().click();
+    assert.equal(await folderPicker.locator(":scope > button").innerText(), startFolder);
+  };
+  await chooseStartFolder();
   await baseRead();
   // 첫 메시지의 답이 오기 전에 다음 기준을 고른다. 늦은 답이 그 기준을 지우지 않는다.
   assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved", "the base belonged to the request that started");
@@ -239,6 +246,33 @@ try {
   assert.equal(gateway.receivedMethods.filter(method => method === "turn/start").length,1);
   assert.equal(sentMessage.threadId,"prepared-thread");
   assert.equal(sentMessage.input[0].text,text);
+  // 첫 전송이 실패하고 새 대화에 이미 쓴 글이 있으면, 요청은 새 대화 화면에 남는다. 그사이 고르지 않았으면 기준도 돌아온다.
+  const failStart = async (between) => {
+    turnFails = true;
+    await page.getByTestId("composer-input").fill("Try again later");
+    await page.getByTestId("composer-send").click();
+    await page.getByTestId("home").waitFor({state:"detached"});
+    await page.getByTestId("workspace-start").waitFor({state:"detached"});
+    while (!answerTurn) await new Promise(resolve => setTimeout(resolve, 20));
+    await page.getByTestId("composer-input").fill("typed in the new thread");
+    await page.getByTestId("new-folder-thread").click();
+    await chooseStartFolder();
+    await baseRead();
+    assert.equal(await branch.locator("option:checked").textContent(), "현재 브랜치 · moved");
+    await between();
+    answerTurn();
+    answerTurn = null;
+    await page.getByText("Synthetic send failure").first().waitFor();
+    await page.waitForTimeout(300);
+    return chosen();
+  };
+  answerTurn = null;
+  assert.deepEqual(await failStart(async () => {}), ["Try again later", "isolated", "origin/dev"], "the base comes back with the request");
+  assert.deepEqual(await failStart(async () => {
+    await branch.selectOption({label:"origin/feature"});
+    await branch.selectOption("");
+  }), ["Try again later", "isolated", "현재 브랜치 · moved"], "the last choice stays");
+  await page.getByTestId("composer-input").fill("");
   await page.getByRole("button", { name: "격리 공간 복구 목록", exact: true }).click();
   await rows.getByText("Isolated fixture", { exact: true }).waitFor();
   await rows.getByRole("button", { name: "대화 열기", exact: true }).click();
