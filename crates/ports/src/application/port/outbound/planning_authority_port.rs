@@ -357,6 +357,32 @@ pub struct PlanningAuthorityRuntimeProjectionSnapshot {
     pub runtime_events: Vec<PlanningAuthorityRuntimeEventRecord>,
 }
 
+impl PlanningAuthorityRuntimeProjectionSnapshot {
+    /// 그 작업의 가장 새 실행이다.
+    pub fn latest_session(&self, task_id: &str) -> Option<&ParallelModeAgentSessionDetailSnapshot> {
+        self.session_details
+            .iter()
+            .filter(|session| session.task_id == task_id)
+            .max_by(|left, right| left.lease_started_at.cmp(&right.lease_started_at))
+    }
+
+    /// 그 작업의 가장 새 배달이다.
+    pub fn latest_delivery(
+        &self,
+        task_id: &str,
+    ) -> Option<&PlanningAuthorityDistributorQueueRecord> {
+        self.distributor_queue_records
+            .iter()
+            .rfind(|record| record.task_id == task_id)
+    }
+
+    pub fn has_lease(&self, task_id: &str) -> bool {
+        self.slot_leases
+            .values()
+            .any(|lease| lease.task_id == task_id)
+    }
+}
+
 /// Exact durable ownership returned after a scheduler wins one due validation record. The token is
 /// single-claim entropy; owner, token, and expiry must all match for renew or settle.
 #[derive(Debug, Clone, PartialEq, Eq)]

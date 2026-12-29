@@ -2491,6 +2491,15 @@ fn claim_distributor_retry(
     Ok(DistributorRetryClaim::Claimed)
 }
 
+/// 막힌 배달을 자동으로 다시 시도하는지이다. 언제 하는지는 보지 않는다.
+pub(in crate::application::service) fn blocked_delivery_retries(
+    record: &ParallelModeDistributorQueueRecord,
+) -> bool {
+    is_retryable_distributor_block(&record.integration_note)
+        && (record.retry_attempts < DISTRIBUTOR_RETRY_MAX_ATTEMPTS
+            || is_human_review_gate(&record.integration_note))
+}
+
 fn distributor_retry_is_due(
     record: &ParallelModeDistributorQueueRecord,
     now: DateTime<Utc>,
@@ -2505,9 +2514,7 @@ fn distributor_retry_is_due(
         | ParallelModeQueueItemState::Done
         | ParallelModeQueueItemState::Failed => false,
         ParallelModeQueueItemState::Blocked => {
-            is_retryable_distributor_block(&record.integration_note)
-                && (record.retry_attempts < DISTRIBUTOR_RETRY_MAX_ATTEMPTS
-                    || is_human_review_gate(&record.integration_note))
+            blocked_delivery_retries(record)
                 && record
                     .retry_not_before
                     .as_deref()

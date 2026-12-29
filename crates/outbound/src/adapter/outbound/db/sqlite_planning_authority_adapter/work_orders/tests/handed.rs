@@ -6,6 +6,10 @@ use crate::application::port::outbound::planning_work_order_repository_port::{
 use crate::domain::handed_work::{
     HANDED_WORK_ORIGIN, HandedWork, HandedWorkFailure, HandedWorkState, HandedWorkTerms,
 };
+use crate::domain::parallel_mode::{
+    ParallelModeAgentSessionDetailSnapshot, ParallelModePoolResetPolicy,
+    ParallelModePoolResetReport, ParallelModePoolResetRunId,
+};
 
 use super::super::handed;
 use super::{
@@ -188,4 +192,57 @@ fn an_attempt_starts_without_a_stored_permit_but_never_runs_or_merges_by_itself_
         permit(&workspace, PlanningWorkPermitStage::Dispatch),
         PlanningWorkPermitDecision::Denied(_)
     ));
+}
+
+fn failed_run(workspace: &str) {
+    let detail: ParallelModeAgentSessionDetailSnapshot = serde_json::from_value(serde_json::json!({
+        "session_key": "run-1", "agent_id": "agent", "task_id": "handed-task", "task_title": "t",
+        "slot_id": "slot-1", "thread_id": null, "worktree_path": "/w", "branch_name": "b",
+        "lease_started_at": "2026-12-29T00:00:00Z", "state_label": "failed",
+        "completion_state_label": "failed", "latest_summary": "the run failed",
+        "validation_summary": "", "authority_refresh_outcome": "", "distributor_outcome": null,
+        "history": [], "updated_at": "2026-12-29T00:00:00Z"
+    }))
+    .unwrap();
+    PlanningAuthorityPort::upsert_runtime_session_detail(
+        &SqlitePlanningAuthorityAdapter::new(),
+        workspace,
+        &detail,
+    )
+    .unwrap();
+}
+
+fn reset_report(workspace: &str, session_keys: &[&str]) {
+    let mut report = ParallelModePoolResetReport::new(
+        ParallelModePoolResetRunId::new("reset-1"),
+        ParallelModePoolResetPolicy::ForceDisposable,
+    );
+    report.reset_session_keys = session_keys.iter().map(|key| key.to_string()).collect();
+    SqlitePlanningAuthorityAdapter::apply_parallel_pool_reset_report(workspace, &report).unwrap();
+}
+
+#[test]
+fn a_pool_reset_keeps_why_a_run_failed() {
+    let run_failed = Some(HandedWorkState::Failed {
+        reason: HandedWorkFailure::RunFailed,
+    });
+    let workspace = handed_over("handed-reset-all");
+    failed_run(&workspace);
+    SqlitePlanningAuthorityAdapter::clear_parallel_runtime_projections(&workspace, "test").unwrap();
+    assert_eq!(outcome(&workspace), run_failed);
+
+    // 일부 slot 만 되돌리면, 지우는 줄의 끝만 적는다.
+    let workspace = handed_over("handed-reset-some");
+    failed_run(&workspace);
+    reset_report(&workspace, &["another-run"]);
+    assert_eq!(outcome(&workspace), None);
+    reset_report(&workspace, &["run-1"]);
+    assert_eq!(outcome(&workspace), run_failed);
+}
+
+#[test]
+fn a_pool_reset_does_not_end_an_attempt_that_waits() {
+    let workspace = handed_over("handed-reset-waiting");
+    SqlitePlanningAuthorityAdapter::clear_parallel_runtime_projections(&workspace, "test").unwrap();
+    assert_eq!(outcome(&workspace), None);
 }

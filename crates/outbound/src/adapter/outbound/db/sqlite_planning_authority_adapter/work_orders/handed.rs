@@ -2,12 +2,15 @@
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use super::super::runtime_projection::load_runtime_projection_snapshot;
+use super::super::store::load_task_authority_from_connection;
 use super::super::{SqlitePlanningAuthorityAdapter, open_authority_connection};
 use super::{ensure_work_order_tables, load_task_membership};
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityDistributorQueueRecord;
 use crate::application::port::outbound::planning_work_order_repository_port::validate_work_order_id;
 use crate::domain::handed_work::{
-    HANDED_WORK_ORIGIN, HandedWork, HandedWorkFailure, HandedWorkState, HandedWorkTerms,
+    HANDED_WORK_ORIGIN, HandedWork, HandedWorkDelivery, HandedWorkFailure, HandedWorkRecords,
+    HandedWorkState, HandedWorkTerms,
 };
 
 fn connect(workspace: &str) -> Result<Connection> {
@@ -36,8 +39,11 @@ pub(super) fn store_terms(
 
 pub(in super::super) fn load(workspace: &str, task_id: &str) -> Result<Option<HandedWork>> {
     let mut connection = connect(workspace)?;
-    let transaction = connection.transaction()?;
-    let Some(attempt_id) = handed_attempt(&transaction, task_id)? else {
+    read(&connection.transaction()?, task_id)
+}
+
+fn read(transaction: &Transaction<'_>, task_id: &str) -> Result<Option<HandedWork>> {
+    let Some(attempt_id) = handed_attempt(transaction, task_id)? else {
         return Ok(None);
     };
     let (terms, outcome, started): (String, Option<String>, bool) = transaction
@@ -108,6 +114,59 @@ pub(in super::super) fn settle_pull(
         &record.task_id,
         &HandedWorkState::Pull { number, head_sha },
     )
+}
+
+/// 실행과 배달의 줄을 지우기 전에, 그 줄로만 알 수 있는 실패를 적는다. 그래야 지운 뒤에도 까닭이 같다. 줄이 사라진
+/// slot 의 lease 를 지운 다음에 부른다. 지우는 배달은 다시 시도되지 않으므로 기다리는 것으로 보지 않는다.
+pub(in super::super) fn settle_removed(
+    transaction: &Transaction<'_>,
+    removes: impl Fn(&str) -> bool,
+) -> Result<()> {
+    ensure_work_order_tables(transaction)?;
+    let open = transaction
+        .prepare(
+            "SELECT task_id FROM planning_work_order_tasks
+             JOIN planning_work_order_handed_work USING (work_order_id) WHERE outcome IS NULL",
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    let runtime = load_runtime_projection_snapshot(transaction)?;
+    let tasks = load_task_authority_from_connection(transaction)?
+        .context("planning task authority is unavailable")?
+        .tasks;
+    for task_id in &open {
+        let session = runtime.latest_session(task_id);
+        let delivery = runtime.latest_delivery(task_id);
+        let row = delivery
+            .map(|record| &record.queue_item_id)
+            .or(session.map(|session| &session.session_key));
+        if !row.is_some_and(|key| removes(key)) {
+            continue;
+        }
+        let Some(work) = read(transaction, task_id)? else {
+            continue;
+        };
+        let state = HandedWorkState::from_records(HandedWorkRecords {
+            work: &work,
+            task: tasks
+                .iter()
+                .find(|task| &task.id == task_id)
+                .map(|task| task.status),
+            leased: runtime.has_lease(task_id),
+            session,
+            delivery: delivery.map(|record| HandedWorkDelivery {
+                state: record.queue_state,
+                waits: false,
+            }),
+        });
+        if matches!(state, HandedWorkState::Failed { .. }) {
+            settle(transaction, task_id, &state)?;
+        }
+    }
+    Ok(())
 }
 
 /// 시도 하나는 한 번만 돈다. 시작한 뒤에는 slot 을 쥔 동안만 허가한다. 그래서 kernel 이 죽었다 살아나도 끝난 시도가
