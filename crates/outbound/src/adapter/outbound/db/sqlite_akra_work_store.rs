@@ -28,24 +28,14 @@ const FILES: DatabaseFiles = DatabaseFiles::new(
     "akra-work.db-shm",
 );
 const SCHEMA_VERSION: i64 = 1;
-const TABLES: &str = "
-    CREATE TABLE work (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);
-    CREATE TABLE attempt (
-        id TEXT PRIMARY KEY NOT NULL,
-        work_id TEXT NOT NULL REFERENCES work(id),
-        payload TEXT NOT NULL
-    );
-    CREATE TABLE message (
-        request_id TEXT PRIMARY KEY NOT NULL,
-        attempt_id TEXT NOT NULL REFERENCES attempt(id),
-        payload TEXT NOT NULL
-    );
-    CREATE TABLE receipt (
-        number INTEGER PRIMARY KEY,
-        attempt_id TEXT NOT NULL REFERENCES attempt(id),
-        payload TEXT NOT NULL
-    );
-    CREATE TABLE said (number INTEGER PRIMARY KEY, payload TEXT NOT NULL);";
+/// 이름 순서이다. 장부의 표가 이것과 다르면 손상된 것으로 본다.
+const TABLES: [&str; 5] = [
+    "CREATE TABLE attempt (id TEXT PRIMARY KEY NOT NULL, work_id TEXT NOT NULL REFERENCES work(id), payload TEXT NOT NULL)",
+    "CREATE TABLE message (request_id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES attempt(id), payload TEXT NOT NULL)",
+    "CREATE TABLE receipt (number INTEGER PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES attempt(id), payload TEXT NOT NULL)",
+    "CREATE TABLE said (number INTEGER PRIMARY KEY, payload TEXT NOT NULL)",
+    "CREATE TABLE work (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)",
+];
 
 pub struct SqliteAkraWorkStore(Mutex<PrivateConnection>);
 
@@ -55,10 +45,9 @@ impl SqliteAkraWorkStore {
         let (connection, guard) = db.parts();
         guard.verify_identity()?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let objects: i64 =
-            tx.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
-        if objects == 0 && schema_version(&tx)? == 0 {
-            tx.execute_batch(TABLES)?;
+        // 0바이트 파일도 새 장부이다: 첫 생성이 표를 적기 전에 멈추면 이렇게 남는다.
+        if schema_version(&tx)? == 0 && tables(&tx)?.is_empty() {
+            tx.execute_batch(&TABLES.join(";"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         ensure_known_schema(&tx)?;
@@ -196,11 +185,18 @@ fn schema_version(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
+fn tables(tx: &Transaction<'_>) -> Result<Vec<String>> {
+    Ok(tx
+        .prepare("SELECT sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 fn ensure_known_schema(tx: &Transaction<'_>) -> Result<()> {
     let version = schema_version(tx)?;
     ensure!(
-        version == SCHEMA_VERSION,
-        "이 버전이 모르는 일의 장부입니다 (schema {version}) · 읽거나 바꾸지 않습니다"
+        version == SCHEMA_VERSION && tables(tx)? == TABLES,
+        "모르거나 손상된 일의 장부입니다 (schema {version}) · 읽거나 바꾸지 않습니다"
     );
     Ok(())
 }

@@ -5,6 +5,7 @@ use super::*;
 use crate::domain::akra_work::attempt::{
     AttemptState, Candidate, Finding, LinkedBy, LinkedPull, ReceiptResult, SentMessage,
 };
+use crate::domain::akra_work::sheet::SheetBody;
 
 struct Home(PathBuf);
 
@@ -577,11 +578,27 @@ fn text_that_looks_like_a_secret_is_not_written() {
         goal: SECRET.into(),
         ..work.clone()
     };
-    assert!(matches!(
-        store.save(&mut goal, WorkChange::default()),
-        Err(AkraWorkStoreError::SecretInText)
-    ));
+    let mut cell = work.clone();
+    cell.sheet[0].body = SheetBody::Table {
+        columns: vec!["칸".into()],
+        rows: vec![vec![SECRET.into()]],
+    };
+    for secret in [&mut goal, &mut cell] {
+        assert!(matches!(
+            store.save(secret, WorkChange::default()),
+            Err(AkraWorkStoreError::SecretInText)
+        ));
+    }
     assert_eq!(everything(&store), before);
+
+    // 코드의 타입, 브랜치, 경로는 비밀이 아니다.
+    let ordinary = "token: string 은 feat/desk-booking-by-room-number 의 src/token.ts:42 에 있다";
+    cell.sheet[0].body = SheetBody::Table {
+        columns: vec!["token".into()],
+        rows: vec![vec![ordinary.into()]],
+    };
+    store.save(&mut cell, WorkChange::default()).unwrap();
+    assert_eq!(store.works().unwrap(), [cell]);
 }
 
 /// 읽기는 모두 오류이고, 쓰기는 거절되며 파일은 그대로이다.
@@ -669,4 +686,31 @@ fn an_unreadable_ledger_is_an_error_and_stays_as_it_is() {
         assert!(SqliteAkraWorkStore::open(&other.0).is_err());
         assert_eq!(std::fs::read(other.file()).unwrap(), bytes);
     }
+}
+
+#[test]
+fn a_ledger_without_one_of_its_tables_is_an_error_and_stays_as_it_is() {
+    for table in ["attempt", "message", "receipt", "said", "work"] {
+        let home = Home::new();
+        let store = home.open();
+        change_file(
+            &store,
+            &format!("PRAGMA foreign_keys = OFF; DROP TABLE {table}"),
+        );
+        assert_closed_to_us(&home, &store, &new_work("feature"));
+        assert!(store.say(&said("말")).is_err());
+        drop(store);
+        let bytes = std::fs::read(home.file()).unwrap();
+        assert!(SqliteAkraWorkStore::open(&home.0).is_err());
+        assert_eq!(std::fs::read(home.file()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn a_first_open_that_stopped_before_the_tables_starts_again() {
+    let home = Home::new();
+    drop(home.open());
+    std::fs::write(home.file(), []).unwrap();
+    let store = home.open();
+    assert_eq!(store.say(&said("하나")).unwrap(), 1);
 }
