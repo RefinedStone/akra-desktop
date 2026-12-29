@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { watchUnsaved } from "../session/unsavedEdits";
-import { changeImages, MAX_IMAGE_BYTES, MAX_IMAGES, reattachImages, refuseAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
+import { changeImages, MAX_IMAGE_BYTES, MAX_IMAGES, pastedFiles, reattachImages, refuseAttachment, useImageDrafts, withoutSent } from "./imageAttachments";
 
 describe("image attachments (#2838)", () => {
   it("accepts images within the limits and says why it refuses others", () => {
@@ -10,6 +10,17 @@ describe("image attachments (#2838)", () => {
     expect(refuseAttachment({ name: "logo.svg", type: "image/svg+xml", size: 10 }, 0)).toContain("이미지만");
     expect(refuseAttachment({ name: "big.png", type: "image/png", size: MAX_IMAGE_BYTES + 1 }, 0)).toContain("MB 까지");
     expect(refuseAttachment({ name: "b.png", type: "image/png", size: 10 }, MAX_IMAGES)).toContain(`${MAX_IMAGES}개까지`);
+  });
+
+  it("takes the text of a copied table, not the picture of it", () => {
+    const pasted = (text: string, ...files: string[]) => pastedFiles(files.map((name) => new File(["x"], name)), text).map((file) => file.name);
+    expect(pasted("이름\t금액\r\n가\t100\r\n", "image.png")).toEqual([]);
+    expect(pasted("100\r\n", "image.png")).toEqual([]);
+    expect(pasted("https://example.com/a\r\n", "image.png")).toEqual([]);
+    // 화면 갈무리, 브라우저의 그림 복사, macOS 의 Finder 에서 복사한 파일이다.
+    expect(pasted("", "image.png")).toEqual(["image.png"]);
+    expect(pasted("https://example.com/cat.png", "image.png")).toEqual(["image.png"]);
+    expect(pasted("a.png\rb c.pdf", "a.png", "b c.pdf")).toEqual(["a.png", "b c.pdf"]);
   });
 
   it("removes only the sent attachments and keeps ones added while sending", () => {
