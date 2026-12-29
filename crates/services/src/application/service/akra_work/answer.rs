@@ -140,16 +140,26 @@ impl Citation {
             .strip_prefix("https://")
             .or_else(|| source.strip_prefix("http://"))
             .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'));
-        let location = source.rsplit_once(':').is_some_and(|(path, line)| {
-            !path.is_empty() && line.parse::<u32>().is_ok_and(|n| n > 0)
-        });
+        let location = source
+            .rsplit_once(':')
+            .is_some_and(|(path, lines)| !path.trim().is_empty() && valid_lines(lines));
+        let boundary = |c: char| c.is_whitespace() || "()[]<>`".contains(c);
         (address || location)
             && raw.lines().any(|line| {
-                line.split(|c: char| c.is_whitespace() || "()[]<>`".contains(c))
-                    .any(|part| part == source)
-                    && line.replace(source, "").contains(&self.text)
+                line.match_indices(source).any(|(start, _)| {
+                    let before = &line[..start];
+                    let after = &line[start + source.len()..];
+                    before.chars().next_back().is_none_or(boundary)
+                        && after.chars().next().is_none_or(boundary)
+                        && (before.contains(&self.text) || after.contains(&self.text))
+                })
             })
     }
+}
+
+fn valid_lines(lines: &str) -> bool {
+    let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
+    matches!((first.parse::<u32>(), last.parse::<u32>()), (Ok(a), Ok(b)) if a > 0 && a <= b)
 }
 
 impl Evidence {
