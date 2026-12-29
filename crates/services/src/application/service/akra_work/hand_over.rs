@@ -193,7 +193,7 @@ impl HandOverService<'_> {
             }
             HandOverOutcome::Refused { reason, message } => {
                 // 영수증에는 code 만 둔다. kernel 의 글에 비밀로 보이는 것이 있으면 장부가 거절한다.
-                tracing::warn!(%reason, %message, attempt = %attempt.id, "the kernel refused the work");
+                tracing::warn!(%reason, detail = %message, attempt = %attempt.id, "the kernel refused the work");
                 let line = format!("Codex 에게 맡기지 못했습니다 ({reason})");
                 self.record(&current.work.id, &chunk.id, attempt, Seen::Failed(&line))
             }
