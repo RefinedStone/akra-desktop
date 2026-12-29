@@ -215,6 +215,7 @@ const threadsShown = (folders: number) => Math.max(5, Math.floor(THREADS_SHOWN /
 
 /**
  * 최근 스레드만 보인다. 열린 스레드와, 할 일이 있거나 안 읽었거나 일하거나 이름을 바꾸는 스레드는 오래되어도 보인다.
+ * `count` 가 0 이면 접은 폴더이다: 그런 스레드만 남기고 나머지를 펴는 단추도 없다.
  * `hold` 인 동안은 한 번 보인 줄을 빼지 않는다: 빼면 아래의 줄이 포인터 밑으로 올라온다.
  */
 function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & { rows: readonly AttentionThread[]; count: number; render(row: AttentionThread): ReactNode }) {
@@ -228,7 +229,7 @@ function RecentThreads({ rows, count, hold, isRenaming, render }: RecentRows & {
   return (
     <>
       <ul>{(all ? rows : recent).map(render)}</ul>
-      {recent.length < rows.length && (
+      {count > 0 && recent.length < rows.length && (
         <button type="button" className="empty-row subtle-button" aria-expanded={all} onClick={() => setAll(!all)} data-testid="threads-show-all">
           {all ? t("common.collapse") : t("sidebar.showAll", { total: rows.length })}
         </button>
@@ -300,7 +301,6 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
 }) {
   const [folded, toggleFolded] = useFolded(section.id);
   const open = !folded;
-  const mine = rows.filter((row) => row.group === "mine").length;
   return (
     <section className="project">
       <header className="project-header" title={section.cwd}>
@@ -309,13 +309,13 @@ function FolderSection({ section, parent, rows, count, connected, recentRows, re
           <Icon name="folder" size={14} />
           <span>{folderName(section.cwd)}</span>
           {parent && <span className="project-parent">{parent}</span>}
-          {folded && mine > 0 && <span className="badge badge-warn" title={t("sidebar.mineCount", { count: mine })}>{mine}</span>}
         </button>
         {section.startCwd !== null && <button type="button" className="icon-button" title={t("sidebar.newThreadHere")} onClick={() => showHome(section.startCwd!)} disabled={!connected} data-testid="new-thread">
           <Icon name="plus" size={14} />
         </button>}
       </header>
-      {open && <RecentThreads rows={rows} count={count} {...recentRows} render={render} />}
+      {/* 접을 때 새로 그린다. 그러지 않으면 목록 위에 있는 포인터가 접은 줄을 붙잡는다 (`hold`). */}
+      <RecentThreads key={String(open)} rows={rows} count={open ? count : 0} {...recentRows} render={render} />
       {open && rows.length === 0 && <p className="empty-row">{t("sidebar.allPinned")}</p>}
     </section>
   );

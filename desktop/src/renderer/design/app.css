@@ -132,6 +132,24 @@ kbd {
   color: var(--text);
 }
 
+/* 점이 생겨도 옆 단추의 자리는 그대로이다. */
+.sidebar-toggle {
+  position: relative;
+}
+
+.sidebar-toggle > .status-mark {
+  position: absolute;
+  top: var(--space-half);
+  right: var(--space-half);
+}
+
+.sidebar-toggle > .status-mark,
+.review-back > .status-mark {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
