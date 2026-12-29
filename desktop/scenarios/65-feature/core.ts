@@ -47,7 +47,7 @@ export interface World {
 }
 export type Place = "below" | "page";
 
-const EMPTY: World = { clock: 0, said: [], goal: null, decisions: [], chunks: [], desk: null, room: [], final: null };
+export const EMPTY: World = { clock: 0, said: [], goal: null, decisions: [], chunks: [], desk: null, room: [], final: null };
 const speak = (world: World, text: string, tag?: string): World => ({ ...world, said: [...world.said, { who: "akra", text, ...(tag ? { tag } : {}) }] });
 const inRoom = (world: World, who: RoomLine["who"], text: string): World => ({ ...world, room: [...world.room, { who, text }] });
 
