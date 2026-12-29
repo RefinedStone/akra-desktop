@@ -529,7 +529,7 @@ function GoalDetails({ goal, head, tail, account, accountItem, error, newGoal, a
           <RunInfo goal={goal} now={now} openThread={openThread} />
           {!capacityHolds && <GoalHost key={goal.capacity?.token + "/" + goal.capacity?.revision} goal={goal} send={send} />}
         </>}
-        {section === "log" && <GoalTimeline events={goal.events} now={now} />}
+        {section === "log" && <GoalTimeline events={goal.events} />}
         {section === "publish" && menu.includes("publish") && <GoalPublicationPanel key={revision} goal={goal} session={session} />}
         {tail}
       </div>
