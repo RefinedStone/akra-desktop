@@ -569,6 +569,26 @@ fn a_project_that_was_not_among_the_buttons_is_not_picked() {
 }
 
 #[test]
+fn the_open_folder_is_a_project_only_when_exactly_one_project_has_that_place() {
+    for (path, current) in [
+        ("/work/sample-booking", None),
+        ("/work", Some(HERE)),
+        ("/work/sample-booking/child", Some(HERE)),
+    ] {
+        setup(|db, bot| {
+            let past = knows(FindResponse::default());
+            past.state.lock().unwrap().listed.projects[2].project.places =
+                vec![ProjectPlace::Folder { path: path.into() }];
+            say(&db, "결제는?");
+            *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", json!([]))])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let find = &past.state.lock().unwrap().finds[0];
+            assert_eq!(find.current_project.as_deref(), current, "{path}");
+        });
+    }
+}
+
+#[test]
 fn a_plan_for_another_project_never_starts_in_the_open_repository() {
     setup(|db, bot| {
         let past = knows(found(&[KEYCAP], vec![], vec![]));
