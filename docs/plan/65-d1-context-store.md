@@ -159,7 +159,39 @@ find(허용한 프로젝트, 말, 지금 프로젝트, 검색어) -> 프로젝�
 ### M1 계약 (#4560)
 
 공통 값은 `domain/project_context.rs`, 입구는 `project_context_port.rs` 이다. 구현은 아직 없다.
-기본은 꺼짐이다. 꺼져 있어도 `akra/project/status` 와 `akra/project/configure` 에 답한다. 다른 알려진 method 는
-`project_context_disabled` 로 거절한다. port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
+기본은 꺼짐이다. 꺼져 있어도 `akra/project/status`, `akra/project/configure`, `akra/project/list` 에 답한다. 다른 알려진 method 는
+`project_context_disabled` 로 거절한다. 켜기 전에 잠글 프로젝트를 고르므로 목록이 필요하다. 꺼져 있을 때의 목록은 프로젝트만 주고 조각은 비운다.
+port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
 공유 본보기는 `tests/fixtures/project_context_contract_v1.json` 이다. 정본의 세대 (`generation`) 를 잊을 때 증가시키고,
 쓰기와 색인 checkpoint 에서 비교한다. `ReadPiece` 와 `Lend` 는 그때의 글과 출처를 보존한다.
+
+**읽기 상태.** `ContextStatus.progress` 는 `reading`, `readTalks`, `failedTalks`, `totalTalks` 이다. 단계의 이름은 보내지 않는다. 화면은 위에서부터 처음 맞는
+줄을 보인다. 단계마다의 본보기는 `progressByPhase` 이다.
+
+| 화면 | 값 |
+| --- | --- |
+| 꺼짐 | `enabled` 가 거짓 |
+| 읽지 못한 대화를 다시 읽는 중 | `reading` 이고, `failedTalks` 가 0 이 아니고, 읽은 수와 읽지 못한 수의 합이 전체 수 |
+| 읽는 중 | `reading` |
+| 잠시 멈춤 | 읽은 수나 읽지 못한 수가 있고, 그 합이 전체 수보다 작다 |
+| 읽지 못한 대화 N개 | `failedTalks` 가 0 이 아니다 |
+| 검색용 사본 없음 | 읽은 수가 0 이고 전체 수가 0 이 아니다 |
+| 다 읽음 | 그 밖 |
+
+`akra/project/reading` 은 `{ "reading": false }` 로 멈추고 `{ "reading": true }` 로 읽는다. 읽을 때는 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 "이어서 읽기",
+"다시 시도", 사본을 지운 뒤의 "다시 읽기" 가 같은 요청이다. 색인을 지우면 읽기를 멈춘다. 읽은 수는 모으기 (M16) 만 적고, 그 쓰기는 켜짐을 바꾸지 못한다.
+다 읽은 뒤에 새 대화가 생기면 모으기가 `totalTalks` 와 `reading` 을 함께 적는다. 사람이 멈춘 동안에는 `reading` 을 바꾸지 않는다.
+
+**구조 보기.** 지금 부른 봇은 `akra/work/read` 의 `WorkView.bots` 이다. 봇이 빌린 조각은 그 시도의 id 로 `akra/project/lends` 에 묻는다.
+
+**허락.** `FindRequest` 와 `LendRequest` 의 `grantedProjects` 는 사람이 이번에 허락한 잠긴 프로젝트이다. §7 의 허용 목록이 아니다. 비어 있으면 허락이 없고,
+잠기지 않은 프로젝트와 지금 프로젝트만 쓴다. 부르는 쪽은 잠금을 계산하지 않는다. M7 이 M4 의 규칙으로 허용 목록을 한 곳에서 만들어 `TalkSearch` 와
+`ProjectContextStorePort::pieces` 의 `allowed_projects` 로 넘긴다. 이 목록이 비면 결과도 비어 있다. `lend` 는 허락이 필요한데 없는 조각을 빼고 답한다. 부르는 쪽은 빠진 조각을 보고 묻는다.
+
+**카드와 덮기.** 듣기 (M9) 는 잠금을 계산하지 않으므로 카드를 스스로 만들 수 없다. 그래서 `FindResponse.cards` 로 받는다. 모델이 덮는다고 제안한 앞 조각은
+`PutPieceRequest.covers` 로 온다. 힘이 모자라거나 둘 다 고정이면 `put_piece` 는 넣지 않고 `AskPerson` 으로 답한다. 부르는 쪽은 두 글을 이미 가지고 있으므로 그것을 보이고 묻는다.
+사람이 새것을 고르면 앞 조각의 고정을 풀고, 사람이 정한 조각으로 다시 넣는다.
+
+**색인 점수.** `TalkMatch.score` 는 높을수록 좋은 유한한 값이다. 낮을수록 좋은 점수는 M3 이 뒤집는다.
+
+**고른 프로젝트.** 사람이 후보의 단추를 누르면 `SayRequest.projectId` 로 온다. 듣기는 장부를 읽으므로 `Said.projectId` 에도 남긴다.
