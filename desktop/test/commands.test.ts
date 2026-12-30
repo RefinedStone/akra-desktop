@@ -40,6 +40,9 @@ describe("command table (#2840)", () => {
     expect(command("new-window")).toMatchObject({ paletteIcon: "popOut", accelerator: "CmdOrCtrl+Shift+N" });
     expect(commandMatches(command("new-window"), "새 창")).toBe(true);
     expect(commandMatches(command("new-window"), "new-window")).toBe(true);
+    for (const query of ["새 창", "new window"]) {
+      expect(PALETTE_SEARCHED.filter(id => commandMatches(command(id), query))).toEqual(["new-window"]);
+    }
   });
 
   it("finds a command by its id, its name, and the words people use", () => {
