@@ -366,6 +366,74 @@ fn a_question_for_the_person_does_not_stop_the_research() {
 }
 
 #[test]
+fn a_plan_that_opens_too_much_is_kept_and_the_rest_is_folded() {
+    let mut open = plan("person", json!([person("어디", &[])]));
+    let parts = (0..5).map(|i| json!({"title": "", "text": i.to_string(), "folded": i == 1}));
+    open["artifact"]["sheet"] = parts.collect();
+    let world = World::new([open]);
+    world.run();
+    let folded: Vec<bool> = world.work().sheet.iter().map(|it| it.folded).collect();
+    assert_eq!(folded, [false, true, false, false, true]);
+    assert_eq!(world.attempts(), [(Plan, Passed)]);
+}
+
+#[test]
+fn a_plan_may_cite_two_files_and_repeat_what_is_still_open() {
+    let two = "app/reserve.rs\napp/review.rs";
+    let world = World::new([
+        plan(
+            "facts",
+            json!([person("어디", &["홈"]), research("취소"), research("환불")]),
+        ),
+        pick(&["app/reserve.rs", "app/review.rs"]),
+        plan(
+            "person",
+            json!([
+                person("어디", &["홈", "목록"]),
+                found("취소", "남는다", two),
+                person("환불", &["한다", "안 한다"]),
+            ]),
+        ),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(
+        world.attempts(),
+        [(Plan, Passed), (Explore, Passed), (Plan, Passed)]
+    );
+    assert_eq!(
+        work.decisions[1].source.as_deref(),
+        Some("app/reserve.rs, app/review.rs")
+    );
+    let asked: Vec<_> = work.questions.iter().map(|it| it.text.as_str()).collect();
+    assert_eq!(asked, ["어디", "환불"]);
+    assert_eq!(work.questions[1].options.len(), 2);
+    assert_eq!(work.decisions[2].by, DecidedBy::Person);
+}
+
+#[test]
+fn a_plan_that_cites_a_file_it_was_not_given_is_refused() {
+    let made_up = "app/reserve.rs\napp/made_up.rs";
+    let bad = plan("ready", json!([found("취소", "남는다", made_up)]));
+    let world = World::new([
+        plan("facts", json!([research("취소")])),
+        pick(&["app/reserve.rs"]),
+        bad.clone(),
+        bad,
+    ]);
+    world.run();
+    assert_eq!(
+        world.attempts(),
+        [
+            (Plan, Passed),
+            (Explore, Passed),
+            (Plan, Failed),
+            (Plan, Failed)
+        ]
+    );
+}
+
+#[test]
 fn what_the_research_cannot_answer_is_asked_once() {
     let world = World::new([
         plan("facts", json!([research("환불은 누가 하나")])),

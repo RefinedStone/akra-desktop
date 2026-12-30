@@ -39,6 +39,16 @@ fn line_ranges_and_quoted_windows_paths_are_matched_in_full() {
 }
 
 #[test]
+fn the_plan_bot_is_told_how_many_sheet_parts_fit() {
+    let input = SpecialistInput::Plan {
+        facts: &[],
+        returned: &[],
+    };
+    let schema = schema(&input).to_string();
+    assert!(schema.contains(r#""maxItems":6"#), "{schema}");
+}
+
+#[test]
 fn review_result_and_evidence_cannot_disagree() {
     let input = SpecialistInput::ReviewPlan;
     let evidence = || Evidence {
