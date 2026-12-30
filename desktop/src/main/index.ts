@@ -834,6 +834,14 @@ registerGatewayWindowIpc<IpcMainEvent>(
   },
 );
 
+// 새 창의 생성과 단축키는 기존 앱 메뉴가 맡는다. renderer 요청마다 같은 항목을 한 번만 누른다.
+ipcMain.on(IPC_CHANNELS.newWindow, event => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  if (!owner || !mainWindows.has(owner) || event.senderFrame !== event.sender.mainFrame ||
+      !isAppUrl(event.sender.getURL(), event.sender)) return;
+  Menu.getApplicationMenu()?.getMenuItemById("new-window")?.click();
+});
+
 /** 창 여럿이 눌러도 한 번만 다시 시작한다. */
 let gatewayRestarting: Promise<GatewayRestart> | undefined;
 ipcMain.handle(IPC_CHANNELS.gatewayRestart, (): Promise<GatewayRestart> => {

@@ -32,6 +32,7 @@ function harness(readOnly = false, scheduler: (callback: () => void) => void = (
     confirmTaskCriterionWaiver: async () => ({ cancelled: true }),
     revealStoragePath: async () => undefined,
     restartGateway: async () => "restarted",
+    newWindow: () => undefined,
     tunnel: {
       toolHosts: async () => ({ status: "missing", version: null, defaultToolHost: null, hosts: [] }),
       observe: async () => { throw new Error("not used"); }, images: async () => ({ jobs: [], skipped: 0 }),

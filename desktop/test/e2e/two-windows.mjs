@@ -46,9 +46,26 @@ try {
     await unread(page, name).waitFor();
   };
   const first = await ready(await app.firstWindow());
-  const opened = app.waitForEvent("window");
-  await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
-  const second = await ready(await opened);
+  // renderer 의 전용 요청도 앱 메뉴의 같은 click 을 딱 한 번 부른다.
+  await app.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu().getMenuItemById("new-window");
+    if (!item) throw new Error("new-window menu is missing");
+    globalThis.newWindowClicks = 0;
+    const click = item.click;
+    item.click = (...args) => { globalThis.newWindowClicks += 1; return click(...args); };
+  });
+  const [opened] = await Promise.all([app.waitForEvent("window"), first.evaluate(() => window.akra.newWindow())]);
+  const second = await ready(opened);
+  const expectWindows = async (count, clicks) => {
+    // IPC와 새 창 로딩을 마친 뒤에도 중복 창이 뒤늦게 생기지 않는다.
+    await first.waitForTimeout(250);
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => ({
+      count: BrowserWindow.getAllWindows().length, clicks: globalThis.newWindowClicks,
+      visible: BrowserWindow.getAllWindows().some(window => window.isVisible()),
+    })), { count, clicks, visible: false });
+  };
+  await expectWindows(2, 1);
+  console.log("PASS renderer request calls the existing menu once and opens one hidden window");
 
   // 두 창에서 하나씩 표시한다. 두 창 모두 둘을 보인다.
   await mark(first, "one");
@@ -99,6 +116,29 @@ try {
   await unread(second, "one").waitFor();
   assert.equal(await unread(second, "two").count(), 0);
   console.log("PASS two windows share unread marks, pinned tools and hosts");
+
+  const fromMenu = app.waitForEvent("window");
+  const accelerator = await app.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu().getMenuItemById("new-window");
+    item.click();
+    return item.accelerator;
+  });
+  await ready(await fromMenu);
+  assert.equal(accelerator, "CmdOrCtrl+Shift+N");
+  await expectWindows(3, 2);
+  console.log("PASS existing application menu opens exactly one window");
+
+  // 숨긴 창은 OS 포커스를 받지 못한다. 실제 키 입력 대신 메뉴의 바인딩과 renderer 의 중복 처리 방지를 검사한다.
+  const shortcut = await first.evaluate(() => {
+    const event = new KeyboardEvent("keydown", { key: "N", code: "KeyN", shiftKey: true,
+      ctrlKey: !navigator.userAgent.includes("Mac"), metaKey: navigator.userAgent.includes("Mac"),
+      bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    return { prevented: event.defaultPrevented };
+  });
+  assert.equal(shortcut.prevented, false);
+  await expectWindows(3, 2);
+  console.log("PASS CmdOrCtrl+Shift+N stays menu-owned without a duplicate renderer request (physical shortcut not exercised)");
 } finally {
   await closeApp(app);
   await gateway.close();

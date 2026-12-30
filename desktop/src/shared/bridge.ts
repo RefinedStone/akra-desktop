@@ -36,6 +36,7 @@ export const IPC_CHANNELS = {
   message: "akra:message",
   connectionState: "akra:connection-state",
   ready: "akra:ready",
+  newWindow: "akra:new-window",
   diagnosticsPreview: "akra:diagnostics-preview",
   diagnosticsSave: "akra:diagnostics-save",
   diagnosticsDiscard: "akra:diagnostics-discard",
@@ -652,6 +653,8 @@ export interface AkraBridge {
    * `connected` 알림을 renderer 가 놓치지 않는다.
    */
   ready(): void;
+  /** 기존 앱 메뉴의 새 창 동작을 한 번 요청한다. */
+  newWindow(): void;
   /** 시스템 폴더 선택 대화상자를 연다. 고르지 않으면 null 이다. */
   chooseFolder(): Promise<string | null>;
   /** 이 PC 에 그 절대 경로의 폴더가 있는지이다. */
