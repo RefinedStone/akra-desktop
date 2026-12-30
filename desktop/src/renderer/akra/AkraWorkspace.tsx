@@ -4,7 +4,6 @@ import type { Question, ReadResult, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
-import { useSettings } from "../session/settingsStore";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
@@ -100,7 +99,6 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const following = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const ime = useCompositionCommit();
-  const sendKey = useSettings(state => state.sendKey);
   // Composer처럼 내용에 맞추되, 긴 글은 입력창 안에서 스크롤한다.
   const fit = useCallback(() => {
     const node = input.current;
@@ -149,8 +147,9 @@ export function AkraWorkspace({ source, workspace, picker }: {
           aria-label={t("akra.sayTo")} placeholder={t("akra.placeholder")} data-testid="akra-input"
           {...ime.props}
           onKeyDown={(event) => {
-            if (ime.isCommitKey(event, isNewLineKey(event, sendKey))) return;
-            if (isSendKey(event, sendKey)) {
+            // Akra는 대화 입력 설정과 별개로 Enter 전송, Shift+Enter 개행을 쓴다.
+            if (ime.isCommitKey(event, isNewLineKey(event, "enter"))) return;
+            if (isSendKey(event, "enter")) {
               event.preventDefault();
               if (!event.repeat) event.currentTarget.form?.requestSubmit();
             }
