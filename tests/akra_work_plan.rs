@@ -1850,3 +1850,71 @@ fn all_decisions_generated_after_private_context_stay_private_even_when_their_ci
         "public-project"
     );
 }
+
+#[test]
+fn existing_unanswered_person_options_gain_past_answers_without_reusing_option_ids() {
+    use akra_domain::domain::akra_work::{Decision, Question, QuestionOption};
+    for by_id in [true, false] {
+        for old_count in [1, 4] {
+            let answer = contextual(
+                "person",
+                if by_id {
+                    json!([])
+                } else {
+                    json!([person("저장 위치", &["봇의 새 선택"])])
+                },
+                json!([coverage(
+                    0,
+                    if by_id { "existing" } else { "저장 위치" },
+                    ""
+                )]),
+            );
+            let world = with_context(answer);
+            let mut work = world.work();
+            work.decisions.push(Decision {
+                id: "existing".into(),
+                ask: "저장 위치".into(),
+                research_ask: None,
+                borrowed: None,
+                answer: None,
+                by: DecidedBy::Person,
+                source: None,
+                check: None,
+                revision: 1,
+                locked: false,
+            });
+            work.questions.push(Question {
+                id: "original-question".into(),
+                decision_id: Some("existing".into()),
+                text: "어디에 둘까요?".into(),
+                options: (0..old_count)
+                    .map(|i| QuestionOption {
+                        id: format!("old-option-{i}"),
+                        label: format!("기존 선택 {i}"),
+                    })
+                    .collect(),
+            });
+            world.db.save(&mut work, WorkChange::default()).unwrap();
+            world.step().unwrap();
+            let work = world.work();
+            assert_eq!(work.decisions.len(), 1);
+            assert_eq!(work.decisions[0].by, DecidedBy::Person);
+            assert!(work.decisions[0].answer.is_none());
+            assert_eq!(work.questions.len(), 1);
+            let question = &work.questions[0];
+            assert_eq!(question.id, "original-question");
+            assert_eq!(question.text, "어디에 둘까요?");
+            assert_eq!(question.options.len(), (old_count + 1).min(4));
+            assert_eq!(question.options[0].label, "샘플은 로컬에 둔다.");
+            assert!(!question.options[0].id.starts_with("old-option-"));
+            assert_eq!(question.options[1].id, "old-option-0");
+            assert_eq!(question.options[1].label, "기존 선택 0");
+            assert!(
+                !question
+                    .options
+                    .iter()
+                    .any(|option| option.id == "old-option-3")
+            );
+        }
+    }
+}
