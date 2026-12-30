@@ -274,33 +274,7 @@ impl ListenService {
             .collect();
         // Select explicitly addressed work in speech order. When there are
         // more targets than cards the next batch starts at the first overflow.
-        let mut priority = Vec::new();
-        for id in pending.clone().filter_map(|m| m.work_id.as_deref()) {
-            if !priority.contains(&id) {
-                priority.push(id);
-            }
-            if priority.len() == 10 {
-                break;
-            }
-        }
-        let speech = pending
-            .clone()
-            .flat_map(|s| s.text.chars().chain([' ']))
-            .take(MAX_INPUT)
-            .collect::<String>();
-        let references = card::references(&speech);
-        works.sort_by_key(|w| {
-            priority
-                .iter()
-                .position(|&id| id == w.id)
-                .unwrap_or_else(|| {
-                    if card::mentioned(w, &references) {
-                        10
-                    } else {
-                        11
-                    }
-                })
-        });
+        let links = card::prioritize(&mut works, pending.clone());
         let more = works.len().saturating_sub(10);
         works.truncate(10);
         let mut cards = vec![];
@@ -340,11 +314,7 @@ impl ListenService {
             messages: vec![],
         };
         for m in pending {
-            if !batch.messages.is_empty()
-                && m.work_id
-                    .as_ref()
-                    .is_some_and(|id| !batch.cards.iter().any(|c| c.id == *id))
-            {
+            if !batch.messages.is_empty() && card::missing(&batch.cards, &links, m) {
                 break;
             }
             batch.messages.push(Message {

@@ -480,3 +480,79 @@ fn a_card_does_not_report_a_link_from_a_different_repository() {
         assert_eq!(chunk["pr"], Value::Null);
     });
 }
+
+#[test]
+fn named_links_follow_speech_order_and_unseen_links_wait_for_another_batch() {
+    setup(|db, bot| {
+        let escaped = "\"\\\n".repeat(50);
+        for n in 1..=11 {
+            let mut w = work();
+            w.id = format!("w-{n}");
+            w.goal = escaped.clone();
+            w.chunks[1].title = escaped.clone();
+            w.chunks[1].pull.as_mut().unwrap().number = n;
+            let mut attempt: Attempt =
+                serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
+            attempt.id = format!("a-{n}");
+            attempt.work_id.clone_from(&w.id);
+            let mut receipt: akra_domain::domain::akra_work::attempt::Receipt =
+                serde_json::from_value(fixture()["ledger"]["receipts"][0].clone()).unwrap();
+            receipt.attempt_id.clone_from(&attempt.id);
+            receipt.line = escaped.replace('\n', "x");
+            db.save(
+                &mut w,
+                WorkChange {
+                    attempts: &[attempt],
+                    receipt: Some(&receipt),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        for n in (1..=11).rev() {
+            say(&db, &format!("PR #{n}은요? {}", "가".repeat(180)));
+        }
+        *bot.outputs.lock().unwrap() = vec![
+            json!([turn(&(1..=10).collect::<Vec<_>>(), "reply")]),
+            json!([turn(&[11], "reply")]),
+        ];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0]["cards"][0]["chunks"][0]["pr"], 11);
+        assert_eq!(inputs[0]["more"], 1);
+        assert_eq!(inputs[0]["messages"].as_array().unwrap().len(), 10);
+        assert_eq!(inputs[1]["messages"][0]["number"], 11);
+        assert_eq!(inputs[1]["cards"][0]["chunks"][0]["pr"], 1);
+    });
+}
+
+#[test]
+fn pr_overflow_on_a_single_card_is_rebuilt_with_the_next_utterance_first() {
+    setup(|db, bot| {
+        let mut w = work();
+        let template = w.chunks[1].clone();
+        w.chunks = (1..=10)
+            .map(|n| {
+                let mut c = template.clone();
+                c.id = format!("c-{n}");
+                c.title = "여러 줄과 따옴표\"\n".repeat(5);
+                c.pull.as_mut().unwrap().number = n;
+                c
+            })
+            .collect();
+        db.save(&mut w, WorkChange::default()).unwrap();
+        for n in (1..=10).rev() {
+            say(&db, &format!("PR #{n}"));
+        }
+        *bot.outputs.lock().unwrap() = (1..=10).map(|n| json!([turn(&[n], "reply")])).collect();
+        run(&db, &bot).unwrap();
+        for input in bot.inputs.lock().unwrap().iter() {
+            let chunks = input["cards"][0]["chunks"].as_array().unwrap();
+            for message in input["messages"].as_array().unwrap() {
+                let n = 11 - message["number"].as_u64().unwrap();
+                assert!(chunks.iter().any(|c| c["pr"] == n));
+            }
+        }
+    });
+}
