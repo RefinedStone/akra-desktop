@@ -190,6 +190,19 @@ impl World {
         }
     }
 
+    /// 다 읽은 대화에 더한 말은 이 일이 일어난 뒤에 읽는다.
+    fn reads_after(&self, added: &str, happens: impl FnOnce()) {
+        self.say("talk-refund", "sample-booking", &[added]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(self.texts(added).iter().all(|it| it != added));
+        happens();
+        let deadline = Instant::now() + LONG;
+        while !self.texts(added).iter().any(|it| it == added) {
+            assert!(Instant::now() < deadline, "{added}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     pub(crate) fn project(&self, name: &str) -> Project {
         let projects = self.context().list().unwrap().projects;
         let listed = projects.into_iter().find(|it| it.project.name == name);
@@ -480,24 +493,24 @@ fn a_running_turn_holds_reading_until_it_ends_or_its_connection_does() {
 
     // 끝까지 읽은 대화에 말이 더해졌다. 턴의 끝이 그 뒤만 읽게 한다.
     first.turn_running("talk-refund", true);
-    let added = "단체 환불은 따로 정합니다";
-    world.say("talk-refund", "sample-booking", &[added]);
-    first.turn_running("talk-refund", false);
-    let deadline = Instant::now() + LONG;
-    while !world.texts("단체 환불").iter().any(|it| it == added) {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    world.reads_after("단체 환불은 따로 정합니다", || {
+        first.turn_running("talk-refund", false);
+    });
 
-    // 턴의 끝을 보지 못한 채 접속이 사라져도 멈춰 있지 않는다.
-    let second = watched.observe_connection();
-    second.thread_snapshot("talk-seat", &folder, Some(true));
-    world.say("talk-new", "sample-memo", &["새 화분을 샀습니다"]);
-    world.context().list().unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(world.reads("talk-new"), 0);
-    drop(second);
-    world.collected(4);
+    // 끝을 보지 못하고 접속이 사라지거나 구독을 멈춰도, 다 읽은 대화의 새 말을 읽는다.
+    first.turn_running("talk-refund", true);
+    world.reads_after("쿠폰은 받지 않습니다", || {
+        first.forget_thread("talk-refund")
+    });
+    let second = watched.clone().observe_connection();
+    second.thread_snapshot("talk-refund", &folder, Some(true));
+    world.reads_after("영수증은 문자로 보냅니다", || drop(second));
+
+    // 접속이 없는 사이에 턴이 끝났다. 그 대화를 다시 열 때 읽는다.
+    let third = watched.observe_connection();
+    world.reads_after("주차는 두 시간입니다", || {
+        third.thread_snapshot("talk-refund", &folder, Some(false));
+    });
 }
 
 #[test]

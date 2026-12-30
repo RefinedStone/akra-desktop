@@ -3,6 +3,7 @@
 //!
 //! 잠금은 찾기 (M7) 의 상태, 모으기 (M16) 의 상태, 색인, 장부의 순서로만 잡는다. 모으기, 원본의 확인, 사건은 찾기를
 //! 부르지 않는다.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -428,7 +429,10 @@ impl TurnActivityPort for ObservedTurns {
     fn observe_connection(self: Arc<Self>) -> Box<dyn TurnActivityObserverPort> {
         Box::new(ObservedConnection {
             turns: self.turns.clone().observe_connection(),
-            events: EventsOnDrop(self.events.clone()),
+            running: Running {
+                threads: Mutex::default(),
+                events: self.events.clone(),
+            },
         })
     }
 }
@@ -437,39 +441,60 @@ impl TurnActivityPort for ObservedTurns {
 struct ObservedConnection {
     /// 먼저 사라져야 한다: 접속이 끝나면 그 접속의 턴이 읽기를 막지 않는다.
     turns: Box<dyn TurnActivityObserverPort>,
-    events: EventsOnDrop,
+    running: Running,
 }
 
-struct EventsOnDrop(Sender<Event>);
+/// 이 접속이 도는 것을 본 대화이다. 끝을 보지 못하고 놓친 것도 그때까지의 말을 읽게 한다.
+struct Running {
+    threads: Mutex<BTreeSet<String>>,
+    events: Sender<Event>,
+}
 
-impl EventsOnDrop {
-    fn send(&self, event: Event) {
-        let _ = self.0.send(event);
+impl Running {
+    fn threads(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, thread_id: &str, running: bool) {
+        if running {
+            self.threads().insert(thread_id.to_owned());
+        } else {
+            self.threads().remove(thread_id);
+            self.finished(thread_id.to_owned());
+        }
+    }
+
+    fn finished(&self, thread_id: String) {
+        let _ = self.events.send(Event::TurnFinished(thread_id));
     }
 }
 
-impl Drop for EventsOnDrop {
+impl Drop for Running {
     fn drop(&mut self) {
-        self.send(Event::Changed);
+        let left = std::mem::take(&mut *self.threads());
+        left.into_iter().for_each(|thread| self.finished(thread));
     }
 }
 
 impl TurnActivityObserverPort for ObservedConnection {
+    /// 쉬는 대화를 다시 열면, 접속이 끊긴 사이에 끝난 턴의 말이 있을 수 있다.
     fn thread_snapshot(&self, thread_id: &str, folder: &str, running: Option<bool>) {
         self.turns.thread_snapshot(thread_id, folder, running);
-        self.events.send(Event::Changed);
+        if let Some(running) = running {
+            self.running.set(thread_id, running);
+        }
     }
 
     fn turn_running(&self, thread_id: &str, running: bool) {
         self.turns.turn_running(thread_id, running);
-        if !running {
-            self.events.send(Event::TurnFinished(thread_id.to_owned()));
-        }
+        self.running.set(thread_id, running);
     }
 
     fn forget_thread(&self, thread_id: &str) {
         self.turns.forget_thread(thread_id);
-        self.events.send(Event::Changed);
+        if self.running.threads().remove(thread_id) {
+            self.running.finished(thread_id.to_owned());
+        }
     }
 
     fn turn_ended(&self, thread_id: &str, turn_id: &str, outcome: TurnEndOutcome) {
