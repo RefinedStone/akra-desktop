@@ -1,0 +1,32 @@
+//! M3 의 지울 수 있는 색인 경계. 원본 읽기 port 와 다른 계약이다.
+use super::project_context_store_port::StoreResult;
+use crate::domain::project_context::*;
+
+pub trait TalkIndexPort: Send + Sync {
+    /// checkpoint 와 같은 세대의 항목을 한 거래로 넣는다. source/item/provider 가 같으면 겹치지 않는다.
+    fn put(&self, talks: &[IndexedTalk], checkpoint: &TalkCheckpoint) -> StoreResult<()>;
+    fn checkpoint(
+        &self,
+        provider: TalkProvider,
+        source_id: &str,
+    ) -> StoreResult<Option<TalkCheckpoint>>;
+    /// 허용 목록을 질의 조건에 적용한다. 목록 밖의 글은 점수 계산에도 들어가지 않는다.
+    fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>>;
+    fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>>;
+    /// 잊기를 반영하고 이전 세대의 늦은 put 도 거절한다.
+    fn forget(&self, forgotten: &ForgottenProject) -> StoreResult<()>;
+    /// 색인만 지운다. None 은 전체이고 정본 장부를 지우지 않는다.
+    fn clear(&self, project_id: Option<&str>) -> StoreResult<()>;
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkSearch {
+    pub allowed_projects: Vec<String>,
+    pub terms: Vec<String>,
+    pub limit: usize,
+    pub excerpt_chars: usize,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct TalkMatch {
+    pub excerpt: TalkExcerpt,
+    pub score: f64,
+}

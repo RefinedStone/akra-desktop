@@ -204,6 +204,7 @@ impl Plan {
                         .push(question(&decision_id, &person_ask, options));
                 }
                 work.decisions.push(Decision {
+                    borrowed: None,
                     id: decision_id,
                     research_ask: (ask != person_ask).then_some(ask),
                     ask: person_ask,

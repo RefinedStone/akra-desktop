@@ -91,6 +91,8 @@ fn setup(test: impl FnOnce(Arc<SqliteAkraWorkStore>, Arc<Bot>)) {
 
 fn say(db: &SqliteAkraWorkStore, text: &str) {
     db.say(&Said {
+        read_pieces: Vec::new(),
+        project_candidates: Vec::new(),
         number: 0,
         who: Speaker::Me,
         text: text.into(),
@@ -406,6 +408,8 @@ fn named_work_outranks_insertion_order_and_overflow_waits_for_the_next_batch() {
         for i in 1..=11 {
             let id = format!("w-{}", 12 - i);
             db.say(&Said {
+                read_pieces: Vec::new(),
+                project_candidates: Vec::new(),
                 number: 0,
                 who: Speaker::Me,
                 text: "확인".into(),
@@ -556,6 +560,8 @@ fn closed(id: &str, number: u64, stage: WorkStage) -> Work {
 
 fn previous(db: &SqliteAkraWorkStore, id: Option<&str>) {
     db.say(&Said {
+        read_pieces: Vec::new(),
+        project_candidates: Vec::new(),
         number: 0,
         who: Speaker::Akra,
         text: "기획했습니다".into(),
@@ -989,6 +995,8 @@ fn the_listener_cannot_replan_or_change_a_button_answer() {
             let mut w = asking(1);
             db.save(&mut w, WorkChange::default()).unwrap();
             db.say(&Said {
+                read_pieces: Vec::new(),
+                project_candidates: Vec::new(),
                 number: 0,
                 who: Speaker::Me,
                 text: "기록한 선택".into(),

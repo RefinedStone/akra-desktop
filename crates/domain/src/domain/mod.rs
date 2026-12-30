@@ -94,3 +94,5 @@ pub mod goal;
 
 // PR creation offer correlation and decision state (plan 20 A02-4).
 pub mod pr_creation_offer;
+
+pub mod project_context;

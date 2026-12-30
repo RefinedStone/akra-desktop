@@ -1,0 +1,57 @@
+//! M2 정본 장부 경계. 순위나 원본 읽기를 구현하지 않는다.
+use crate::domain::project_context::*;
+
+#[derive(Debug)]
+pub enum ProjectContextStoreError {
+    Stale,
+    SecretInText,
+    Storage(anyhow::Error),
+}
+impl std::fmt::Display for ProjectContextStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stale => f.write_str("project_context_stale"),
+            Self::SecretInText => f.write_str("project_context_secret_in_text"),
+            Self::Storage(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+impl std::error::Error for ProjectContextStoreError {}
+pub type StoreResult<T> = Result<T, ProjectContextStoreError>;
+
+pub trait ProjectContextStorePort: Send + Sync {
+    /// 파일이 없으면 기본 OFF. 읽기 실패를 켜짐으로 해석하지 않는다.
+    fn status(&self) -> StoreResult<ContextStatus>;
+    fn configure(&self, enabled: bool, locked_projects: &[String]) -> StoreResult<ContextStatus>;
+    fn projects(&self) -> StoreResult<Vec<Project>>;
+    fn project(&self, id: &str) -> StoreResult<Option<Project>>;
+    fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
+    fn pieces(&self, allowed_projects: &[String]) -> StoreResult<Vec<Piece>>;
+    fn piece(&self, reference: &PieceRef) -> StoreResult<Option<Piece>>;
+    /// 덮인 앞 조각과 새 조각은 같은 거래로 남긴다. expected_generation 이 다르면 쓰지 않는다.
+    fn save_piece(
+        &self,
+        piece: &Piece,
+        covers: Option<&PieceRef>,
+        expected_generation: u64,
+    ) -> StoreResult<()>;
+    fn delete_piece(&self, reference: &PieceRef, expected_generation: u64) -> StoreResult<()>;
+    /// 같은 attempt 와 piece 는 한 번만 기록한다. 모든 세대를 한 거래에서 견준다.
+    fn save_lends(&self, lends: &[Lend], generations: &[ProjectGeneration]) -> StoreResult<()>;
+    fn lends(&self, reference: &PieceRef) -> StoreResult<Vec<Lend>>;
+    /// 이름, 조각, 말, 빌림은 지우고 원본 id 와 증가한 세대만 남긴다.
+    fn forget(
+        &self,
+        project_id: &str,
+        expected_generation: u64,
+        source_ids: &[String],
+    ) -> StoreResult<ForgottenProject>;
+    fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>>;
+    fn save_progress(&self, read_talks: u64, total_talks: u64) -> StoreResult<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectGeneration {
+    pub project_id: String,
+    pub generation: u64,
+}

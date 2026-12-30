@@ -69,6 +69,7 @@ pub mod application;
 /// Fixtures of the ports for the tests of other crates.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_utils {
+    pub mod project_context;
     pub mod vault_binding;
 }
 

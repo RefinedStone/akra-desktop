@@ -172,6 +172,8 @@ impl CycleService<'_> {
         work.questions
             .retain(|question| !is_asked(question, &now.work.id, None));
         let said = Said {
+            read_pieces: Vec::new(),
+            project_candidates: Vec::new(),
             number: 0,
             who: Speaker::Akra,
             text: format!(

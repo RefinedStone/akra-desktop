@@ -1,0 +1,209 @@
+//! V2 맥락의 값만 정의한다 (#4560). 저장, 순위, 잠금 판단과 원본 읽기는 후속 이슈이다.
+//! id 와 source_ref 는 불투명한 주소이다. 시각은 epoch 밀리초이다.
+pub mod rules;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub places: Vec<ProjectPlace>,
+    pub locked: bool,
+    /// 잊을 때 증가한다. 이전 세대의 늦은 읽기와 봇의 쓰기는 되살리지 못한다.
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ProjectPlace {
+    Repository {
+        repository_id: String,
+        workspace: String,
+    },
+    Folder {
+        path: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PieceKind {
+    Decision,
+    Fact,
+    Method,
+    State,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    Said,
+    Talk,
+    Commit,
+    PullRequest,
+    File,
+    Document,
+    Web,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum PieceAuthor {
+    Person {},
+    Akra {},
+    Bot { work_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Piece {
+    pub id: String,
+    pub project_id: String,
+    pub kind: PieceKind,
+    /// 결정의 물음이다. 다른 종류에는 없다. 결정의 필수 여부는 M4 가 검증한다.
+    pub ask: Option<String>,
+    pub text: String,
+    pub source_kind: SourceKind,
+    /// 대화는 원본의 대화와 아이템을 함께 가리킨다. 본문 자체가 아니다.
+    pub source_ref: String,
+    pub source_version: Option<String>,
+    pub seen_at: i64,
+    pub author: PieceAuthor,
+    pub covered_by: Option<String>,
+    pub pinned: bool,
+}
+
+/// 결정이 빌린 조각의 식별자이다. 출처 문구와 별개로 둔다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PieceRef {
+    pub piece_id: String,
+    pub project_id: String,
+}
+
+/// 그때 읽은 글과 출처이다. 현재 조각을 다시 읽어서 과거의 답을 바꾸지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadPiece {
+    pub piece_id: String,
+    pub project_id: String,
+    pub ask: Option<String>,
+    pub text: String,
+    pub source_kind: SourceKind,
+    pub source_ref: String,
+    pub source_version: Option<String>,
+    pub seen_at: i64,
+}
+
+impl From<&Piece> for ReadPiece {
+    fn from(piece: &Piece) -> Self {
+        Self {
+            piece_id: piece.id.clone(),
+            project_id: piece.project_id.clone(),
+            ask: piece.ask.clone(),
+            text: piece.text.clone(),
+            source_kind: piece.source_kind,
+            source_ref: piece.source_ref.clone(),
+            source_version: piece.source_version.clone(),
+            seen_at: piece.seen_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectCandidate {
+    pub project_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Lend {
+    pub work_id: String,
+    pub attempt_id: String,
+    pub piece: ReadPiece,
+    pub at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ContextStatus {
+    pub enabled: bool,
+    pub read_talks: u64,
+    pub total_talks: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgottenProject {
+    pub project_id: String,
+    pub generation: u64,
+    /// 원본 id 만 남긴다. 원본의 글과 프로젝트 이름은 남기지 않는다.
+    pub source_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TalkProvider {
+    Codex,
+    Claude,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TalkSpeaker {
+    User,
+    Agent,
+}
+
+/// 색인으로 넘기는 값이다. 원본을 읽는 port 자체와 독립적이다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndexedTalk {
+    pub project_id: String,
+    pub generation: u64,
+    pub provider: TalkProvider,
+    pub source_id: String,
+    pub item_id: String,
+    pub speaker: TalkSpeaker,
+    pub text: String,
+    pub source_version: Option<String>,
+    pub seen_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TalkExcerpt {
+    pub project_id: String,
+    pub provider: TalkProvider,
+    pub source_id: String,
+    pub item_id: String,
+    pub text: String,
+    pub source_version: Option<String>,
+    pub seen_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TalkCheckpoint {
+    pub project_id: String,
+    pub generation: u64,
+    pub provider: TalkProvider,
+    pub source_id: String,
+    /// 원본 port 가 발급한 불투명한 이어 읽기 값이다.
+    pub cursor: Option<String>,
+    pub complete: bool,
+}

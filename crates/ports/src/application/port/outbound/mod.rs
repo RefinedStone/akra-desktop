@@ -172,3 +172,7 @@ pub mod conversation_workspace_store_port;
 
 pub mod git_operator_repository_port;
 pub mod goal_port;
+
+pub mod project_context_store_port;
+
+pub mod talk_index_port;
