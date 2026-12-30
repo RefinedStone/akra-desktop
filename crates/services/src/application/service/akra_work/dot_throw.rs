@@ -3,11 +3,12 @@
 //! 보낸다. 보냈는지 모르면 다시 보내지 않고 방에서 같은 `request_id` 를 찾는다.
 //! 부르면 네트워크를 기다린다. async 안에서는 `spawn_blocking` 으로 부른다.
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sha2::{Digest, Sha256};
 
 use super::look::deadlines;
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
 };
@@ -126,6 +127,7 @@ impl From<AkraWorkStoreError> for DotThrowError {
 }
 
 pub struct DotThrowService {
+    project_context: OnceLock<Arc<dyn ProjectContextPort>>,
     store: Arc<dyn AkraWorkStorePort>,
     settings: Arc<dyn EngineSettingsPort>,
     dots: Arc<dyn DotsPort>,
@@ -138,6 +140,19 @@ pub struct DotThrowService {
 }
 
 impl DotThrowService {
+    /// M18 이 시작 전에 한 번 꽂는다. M1 은 port 를 부르거나 동작을 켜지 않는다.
+    pub fn connect_project_context(
+        &self,
+        context: Arc<dyn ProjectContextPort>,
+    ) -> Result<(), Arc<dyn ProjectContextPort>> {
+        self.project_context.set(context)
+    }
+
+    /// 비어 있으면 기존 입력과 보내는 글을 그대로 쓴다.
+    pub fn project_context(&self) -> Option<&Arc<dyn ProjectContextPort>> {
+        self.project_context.get()
+    }
+
     /// `account` 는 지금 dots 자격 증명의 계정 지문을 읽는다 (`DotsPort::send_room_request` 가 견주는 값). 읽지
     /// 못하면 없다.
     pub fn new(
@@ -148,6 +163,7 @@ impl DotThrowService {
         now: Clock,
     ) -> Self {
         Self {
+            project_context: OnceLock::new(),
             store,
             settings,
             dots,

@@ -28,3 +28,7 @@ pub mod conversation_workspace_store;
 pub mod goal_store;
 
 pub mod engine_settings;
+
+pub mod sqlite_project_context_store;
+
+pub mod sqlite_talk_index;

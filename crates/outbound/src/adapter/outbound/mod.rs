@@ -55,3 +55,5 @@ fn ring_provider() -> rustls::crypto::CryptoProvider {
     )]
     rustls::crypto::ring::default_provider()
 }
+
+pub mod project_places;

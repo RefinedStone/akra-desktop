@@ -6,12 +6,13 @@ mod facts;
 mod room;
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 
 use super::dot_throw::{DotThrowError, DotThrowService, FollowUp, fix_recorded, nudge_recorded};
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
@@ -81,6 +82,7 @@ type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 pub type PullReader = Box<dyn Fn(&Work) -> Result<Arc<dyn GithubPullRequestPort>> + Send + Sync>;
 
 pub struct LookService {
+    project_context: OnceLock<Arc<dyn ProjectContextPort>>,
     store: Arc<dyn AkraWorkStorePort>,
     dots: Arc<dyn DotsPort>,
     pulls: PullReader,
@@ -93,6 +95,19 @@ pub struct LookService {
 }
 
 impl LookService {
+    /// M18 이 시작 전에 한 번 꽂는다. M1 은 port 를 부르거나 동작을 켜지 않는다.
+    pub fn connect_project_context(
+        &self,
+        context: Arc<dyn ProjectContextPort>,
+    ) -> Result<(), Arc<dyn ProjectContextPort>> {
+        self.project_context.set(context)
+    }
+
+    /// 비어 있으면 기존 입력과 보내는 글을 그대로 쓴다.
+    pub fn project_context(&self) -> Option<&Arc<dyn ProjectContextPort>> {
+        self.project_context.get()
+    }
+
     pub fn new(
         store: Arc<dyn AkraWorkStorePort>,
         dots: Arc<dyn DotsPort>,
@@ -102,6 +117,7 @@ impl LookService {
         now: Clock,
     ) -> Self {
         Self {
+            project_context: OnceLock::new(),
             store,
             dots,
             pulls,

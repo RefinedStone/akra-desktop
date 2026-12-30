@@ -27,6 +27,7 @@ use crate::application::port::inbound::akra_work_host_port::{
     DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
     WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
 };
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort,
 };
@@ -47,6 +48,7 @@ type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 type RepositoryReader = Box<dyn Fn(&str) -> anyhow::Result<(String, WorkRepository)> + Send + Sync>;
 
 pub struct AkraWorkHost {
+    project_context: OnceLock<Arc<dyn ProjectContextPort>>,
     store: Arc<dyn AkraWorkStorePort>,
     throws: Arc<DotThrowService>,
     look: LookService,
@@ -65,6 +67,19 @@ pub struct AkraWorkHost {
 }
 
 impl AkraWorkHost {
+    /// M18 이 시작 전에 한 번 꽂는다. M1 은 port 를 부르거나 동작을 켜지 않는다.
+    pub fn connect_project_context(
+        &self,
+        context: Arc<dyn ProjectContextPort>,
+    ) -> Result<(), Arc<dyn ProjectContextPort>> {
+        self.project_context.set(context)
+    }
+
+    /// 비어 있으면 기존 입력과 보내는 글을 그대로 쓴다.
+    pub fn project_context(&self) -> Option<&Arc<dyn ProjectContextPort>> {
+        self.project_context.get()
+    }
+
     /// `throws` 는 같은 `store` 로 만든 것이다.
     pub fn new(
         store: Arc<dyn AkraWorkStorePort>,
@@ -75,6 +90,7 @@ impl AkraWorkHost {
         cycle: Option<CycleConnection>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            project_context: OnceLock::new(),
             store,
             throws,
             look,
