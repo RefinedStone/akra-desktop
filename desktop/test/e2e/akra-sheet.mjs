@@ -308,9 +308,11 @@ try {
   assert.equal(overflow.height, 220);
   assert.ok(overflow.content > overflow.client);
   assert.equal(overflow.overflow, "auto");
-  await page.getByTestId("akra-input").press("ControlOrMeta+Home");
+  // macOS moves the caret with other keys: Home and End only scroll there.
+  const mac = process.platform === "darwin";
+  await page.getByTestId("akra-input").press(mac ? "Meta+ArrowUp" : "Control+Home");
   for (let line = 0; line < 20; line += 1) await page.getByTestId("akra-input").press("ArrowDown");
-  await page.getByTestId("akra-input").press("Home");
+  await page.getByTestId("akra-input").press(mac ? "Meta+ArrowLeft" : "Home");
   const middle = await page.getByTestId("akra-input").evaluate(node => ({
     cursor: node.selectionStart, scroll: node.scrollTop, lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
   }));
@@ -322,7 +324,7 @@ try {
   assert.equal(await page.getByTestId("akra-input").evaluate(node => node.selectionStart), middle.cursor + 3);
   assert.ok(await page.getByTestId("akra-input").evaluate((node, before) =>
     Math.abs(node.scrollTop - before.scroll) <= before.lineHeight * 2, middle), "editing a middle line keeps the reading position");
-  await page.getByTestId("akra-input").press("ControlOrMeta+End");
+  await page.getByTestId("akra-input").press(mac ? "Meta+ArrowDown" : "Control+End");
   await page.waitForFunction(() => {
     const node = document.querySelector('[data-testid="akra-input"]');
     return node.scrollTop + node.clientHeight >= node.scrollHeight - Number.parseFloat(getComputedStyle(node).paddingBottom) - 2;
