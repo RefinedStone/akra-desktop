@@ -78,6 +78,7 @@ export interface Work {
 export interface Decision {
   readonly id: string;
   readonly ask: string;
+  readonly researchAsk?: string;
   /** 없으면 `research` 는 조사 중, `person` 은 사람을 기다린다. */
   readonly answer: string | null;
   readonly by: "past" | "research" | "person";

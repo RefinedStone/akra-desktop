@@ -238,15 +238,15 @@ fn plan(result: &str, decisions: Value) -> Value {
 }
 
 fn research(ask: &str) -> Value {
-    json!({"ask": ask, "answer": "", "by": "research", "personAsk": "", "source": "", "check": "", "options": []})
+    json!({"ask": ask, "answer": "", "by": "research", "personAsk": ask, "source": "", "check": "", "options": []})
 }
 
 fn found(ask: &str, answer: &str, source: &str) -> Value {
-    json!({"ask": ask, "answer": answer, "by": "research", "personAsk": "", "source": source, "check": "시험", "options": []})
+    json!({"ask": ask, "answer": answer, "by": "research", "personAsk": ask, "source": source, "check": "시험", "options": []})
 }
 
 fn person(ask: &str, options: &[&str]) -> Value {
-    json!({"ask": ask, "answer": "", "by": "person", "personAsk": "", "source": "", "check": "", "options": options})
+    json!({"ask": ask, "answer": "", "by": "person", "personAsk": ask, "source": "", "check": "", "options": options})
 }
 
 /// 조각의 이름과 지킬 결정이다. 앞의 것이 끝나야 뒤의 것을 한다.
@@ -1097,6 +1097,15 @@ fn a_product_question_keeps_the_researched_decision_but_hides_the_internal_name(
     assert_eq!(q.options[0].label, "예약한 사람만");
     assert_eq!(q.decision_id.as_ref(), Some(&work.decisions[0].id));
     assert!(work.decisions[0].answer.is_none());
+    assert_eq!(work.decisions[0].ask, q.text);
+    assert_eq!(work.decisions[0].research_ask.as_deref(), Some(ask));
+    world.then(split(&[("쓰기", &[ID_0])]));
+    decide(&world.db, &q.text, &q.options[1].label);
+    world.run();
+    assert!(world.work().questions.is_empty());
+    let calls = world.calls();
+    assert_eq!(calls[3]["decisions"][0]["ask"], q.text);
+    assert_eq!(calls[3]["decisions"][0]["answer"], "누구나");
 }
 
 #[test]
@@ -1124,4 +1133,20 @@ fn a_large_repository_offers_a_bounded_list_and_rejects_unoffered_paths() {
     assert!(!files.to_string().contains("module_5999"));
     assert_eq!(calls[2]["facts"].as_array().unwrap().len(), 1);
     assert_eq!(calls[2]["facts"][0]["source"], "zz/BillingInfo.rs");
+}
+
+#[test]
+fn even_an_omitted_research_item_uses_the_prepared_plain_question() {
+    let mut lookup = research("internal::find_reservation_id");
+    lookup["personAsk"] = json!("취소한 사람에게도 후기를 허용할까요?");
+    let world = World::new([
+        plan("facts", json!([lookup])),
+        pick(&[]),
+        plan("person", json!([])),
+    ]);
+    world.run();
+    let work = world.work();
+    assert!(work.questions[0].text.contains("취소한 사람"));
+    assert!(!work.questions[0].text.contains("internal"));
+    assert_eq!(world.calls()[1]["ask"][0], "internal::find_reservation_id");
 }

@@ -14,7 +14,8 @@ const PLAN: &str = "기획한다. 말한 사람의 언어로 쓴다.
 - 기존 사용자와 예전 자료에도 적용하는가? 저장하거나 공유하는 것은 무엇인가? 한 PR에 함께 넣을 범위와 나눌 일은 무엇인가?
 - 기존 설정과 동작을 먼저 조사한다. 따로 변경하라는 요청이 없으면 그대로 존중한다. 새 요구와 충돌하면 각각을 고를 때 달라지는 동작을 묻는다.
 사람에게는 화면과 결과가 어떻게 달라지는지 한 물음에 한 가지씩, 쉬운 말과 짧고 구체적인 선택지로 묻는다. 파일명, 식별자, 내부 구조, 구현 방법을 고르라고 하지 않는다. 만드는 봇이 정할 세부 구현은 결정에 넣지 않는다.
-조사가 필요하면 research의 ask도 사용자가 이해할 수 있는 동작으로 쓰고 관련 제품 용어를 영문으로 함께 적는다. 조사 뒤에도 모르면 ask는 연결을 위해 그대로 두고 person으로 돌린다. person이면 personAsk에 사용자가 답할 쉬운 물음을 적고 options에 가능한 행동을 적는다. personAsk에는 영문 검색어와 내부 용어를 빼고, 그 밖의 경우 빈 문자열로 둔다.
+모든 결정에 personAsk를 채운다. 조사 중이어도 사용자가 답할 쉬운 물음으로 적고, 검색어와 내부 용어는 뺀다. person이면 options에 가능한 행동을 적는다.
+ask는 결정을 잇는 이름이다. 처음 조사할 때는 관련 제품 용어를 영문으로 함께 적는다. 기존 결정을 이어 답할 때는 decisions의 researchAsk가 있으면 그 값, 없으면 ask를 그대로 쓴다. 조사한 뒤에도 모르면 같은 이름으로 person에 돌린다.
 check와 화면에 보일 글 묶음 sheet를 만든다. sheet는 6개까지이고, 지금 중요한 3개까지만 펼치고(folded false) 나머지는 접는다. 기존 결정은 유지하고 새 결정이나 미답 질문의 답만 낸다. 조사한 답은 facts의 source 경로만 파일마다 한 줄씩 그대로 인용하고 by는 research로 한다. 모르면 answer, source, check를 빈 문자열로 두고 by를 정한다. 저장소의 코드에서 알 수 있으면 research, 원하는 것, 돈, 공개 범위처럼 사람만 정할 수 있으면 person이다. person에는 options에 짧은 선택지를 4개까지 넣고, 나머지의 options는 비운다. unread는 비밀처럼 보이는 글이 있거나 너무 커서 줄 수 없는 파일이다: 거기에만 답이 있는 구현 세부 사항은 만드는 봇이 정하므로 새 결정으로 적지 않는다. 이미 열린 물음은 원하는 동작을 묻는다. returned는 앞의 기획을 돌려보낸 까닭이다: 거기서 모자란다고 한 것을 새 결정으로 더한다. 조사할 것은 facts, 사람이 정하면 person, 정할 것이 없으면 small, 끝났으면 ready이다.";
 const REVIEW: &str = "독립적으로 검토한다. 결정과 확인 방법을 실제 자료에 대조한다. 위반하면 fix와 위치를 포함한 근거를, 모두 지키면 pass와 빈 findings를 낸다.";
 
@@ -60,7 +61,7 @@ pub(super) fn prepare(
             "ask의 물음에 답이 있을 저장소 파일을 고른다. files는 관련 이름과 폴더를 우선한 파일 목록이며 큰 저장소에서는 일부만 보인다. 목록에 없다는 이유로 기능이 없다고 단정하지 않는다. 거기에 있는 것만 폴더와 이름을 이어 paths에 적는다. 꼭 필요한 것부터 16개까지 고르고, 없으면 비운다.",
             json!({
                 "goal": goal,
-                "ask": decisions.iter().filter(|d| d.answer.is_none() && d.by == DecidedBy::Research).map(|d| &d.ask).collect::<Vec<_>>(),
+                "ask": decisions.iter().filter(|d| d.answer.is_none() && d.by == DecidedBy::Research).map(|d| d.research_ask.as_ref().unwrap_or(&d.ask)).collect::<Vec<_>>(),
                 "files": by_folder(paths),
             }),
         ),

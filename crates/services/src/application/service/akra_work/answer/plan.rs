@@ -21,6 +21,7 @@ pub(super) struct Plan {
 struct Proposal {
     ask: String,
     #[serde(rename = "personAsk")]
+    #[schemars(length(min = 1))]
     person_ask: String,
     answer: String,
     #[schemars(with = "String")]
@@ -142,11 +143,22 @@ impl Plan {
                     && (asks_person || proposal.options.is_empty()),
                 "akra_invalid_options"
             );
-            let person_ask = nonempty(proposal.person_ask).unwrap_or_else(|| ask.clone());
-            if let Some(d) = work.decisions.iter_mut().find(|d| d.ask == ask) {
+            let person_ask = nonempty(proposal.person_ask).context("akra_missing_person_ask")?;
+            // A reworded question still has one identity. Neither the sheet
+            // nor a later split, review or hand-off should pair the short
+            // answer with a different (internal) research question.
+            if let Some(d) = work
+                .decisions
+                .iter_mut()
+                .find(|d| d.research_ask.as_ref().unwrap_or(&d.ask) == &ask)
+            {
                 if answer.is_none() {
                     // 정한 것이나 아직 모르는 것을 다시 적었다. 사람에게 돌린 것만 새 말이다.
                     if d.answer.is_none() && asks_person && d.by == DecidedBy::Research {
+                        if d.ask != person_ask {
+                            d.research_ask = Some(ask.clone());
+                            d.ask.clone_from(&person_ask);
+                        }
                         d.by = by;
                         d.revision = revision;
                         let asked = if proposal.options.is_empty() && person_ask == ask {
@@ -174,7 +186,8 @@ impl Plan {
                 }
                 work.decisions.push(Decision {
                     id: decision_id,
-                    ask,
+                    research_ask: (ask != person_ask).then_some(ask),
+                    ask: person_ask,
                     answer,
                     by,
                     source,

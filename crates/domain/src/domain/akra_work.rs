@@ -74,7 +74,11 @@ pub enum WorkStage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Decision {
     pub id: String,
+    /// 사람이 보는 물음이다. 답한 뒤에도 답의 뜻과 함께 남는다.
     pub ask: String,
+    /// 조사할 때 쓴 말이 다르면 다음 기획이 같은 결정을 찾을 때만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research_ask: Option<String>,
     /// 없으면 아직 정하지 않았다: `research` 는 조사 중, `person` 은 사람을 기다린다.
     pub answer: Option<String>,
     pub by: DecidedBy,
