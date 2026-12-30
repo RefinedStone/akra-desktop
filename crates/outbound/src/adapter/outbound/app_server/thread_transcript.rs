@@ -23,11 +23,13 @@ use crate::application::port::outbound::thread_transcript_port::{
 };
 use crate::domain::work_context::path_observation::ObservedFileChange;
 
+mod talk;
+
 const UPSTREAM_WEBSOCKET_URL: &str = "ws://localhost/rpc";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_LIMIT: u64 = 100;
 /// 한 번에 읽는 최대 쪽수이다. 넘으면 거기까지만 읽고, 가장 새 아이템을 읽은 위치로 남긴다.
-/// shortcut: 처음 여는 아주 긴 스레드는 최근 5,000 아이템만 본다. 더 필요하면 오래된 쪽을 나누어 읽는다.
+/// shortcut: `text_after` 는 처음 여는 아주 긴 스레드의 최근 5,000 아이템만 본다. 끝까지 읽는 쪽은 `talk` 이다.
 const MAX_PAGES: usize = 50;
 const MAX_OBSERVED_TURN_PAGES: usize = 5;
 /// 명령 출력이 든 아이템 한 쪽은 tungstenite 기본 한도(64 MiB)를 넘을 수 있다. Gateway 세션과 같은 값이다.
