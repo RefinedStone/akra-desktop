@@ -118,6 +118,51 @@ Codex 사용량은 각 호출의 마지막 누적값을 한 번씩 더했다. �
 dot 내부 사용량과 구현 및 시험만 끝난 정확한 시각은 미상이다. 첫 요청부터 dot이 구현과 시험 결과를 담은 PR을 게시하기까지 357.5초가 걸렸다.
 외부 리뷰와 CI가 사용한 자원은 Codex 합계에 넣지 않았다. 이 값으로 전체 비용을 추정할 수 없다.
 
+### 호출별 자료로 다시 계산하기
+
+[정제한 실행 기록 51행](akra-v1-replay-events.csv)에 Codex 36회와 별도 사건 15건을 남겼다.
+원문, 계정, 경로와 세션 식별자는 뺐다. 시각은 UTC, 경과 시간은 밀리초다. 빈칸은 적용되지 않거나 확인할 수 없는 값이다.
+
+- `r46/r62/r64`는 기획, `f1/f2/f3`는 기능, `c1`은 비교다. `seq`는 실행별로 Codex와 dot을 따로 센 순번이다.
+- `turn_status`는 모델 응답의 종료 상태다. `outcome`은 장부나 관찰한 처리 결과다. 기획·탐색·검토 등은 영수증의 결과 또는 시도 실패를 적었다.
+  듣기는 기획 시작, 대화, 거절, 상태를 알 수 없음으로 나눴다. 두 검토는 영수증의 대상이 PR인지 합친 코드인지로 구분했다.
+- `feature`의 첫 요청부터 `finish`까지가 완료 시간이다. `resend`는 같은 문장 재전송이다.
+  `review_hold`는 보류 시작과 해제까지의 간격이다. `after`는 완료 뒤의 질문이고 `comparison`은 비교 한 턴이다.
+  아래 합계에는 실패한 호출도 포함하고, 완료 뒤 질문과 비교는 따로 센다.
+
+저장소 루트에서 Python 3으로 합계와 개입 횟수를 확인할 수 있다. 모델과 네트워크를 쓰지 않는다.
+
+```python
+import csv
+from pathlib import Path
+
+path = Path("docs/validation/akra-v1-replay-events.csv")
+with path.open(encoding="utf-8", newline="") as file:
+    events = list(csv.DictReader(file))
+calls = [r for r in events if r["event"] == "codex"]
+assert len(calls) == 36
+keys = ["input_tokens", "cached_input_tokens", "output_tokens", "elapsed_ms"]
+for phase in ["planning", "feature", "after", "comparison"]:
+    rows = [r for r in calls if r["phase"] == phase]
+    totals = [sum(int(r[key]) for r in rows) for key in keys]
+    print(phase, len(rows), totals)
+    if phase == "feature":
+        assert len(rows) == 25 and totals == [571117, 100096, 5587, 165355]
+assert sum(r["role"] == "resend" for r in events) == 2
+assert sum(r["event"] == "review_hold" for r in events) == 3
+```
+
+`meter`는 임시 계측 소스를 구분하는 SHA-256의 앞 16자리다. 기획과 기능은 연결부의 Git 패치, 계측 모듈, 실행 스크립트 순으로 이어 계산했다.
+모듈은 시험 함수를 제외하고 끝의 공백과 개행을 개행 하나로 맞췄다. 비교는 별도 실행 스크립트만 썼다.
+제품 커밋은 위 표와 본문에 따로 적었다. 이 자료로 집계를 확인할 수 있다. 임시 빌드 자체를 저장하거나 실제 실행을 재현한 것은 아니다.
+
+| 계측 식별자 | 적용 범위 |
+| --- | --- |
+| `99291ca6ec706e19` | 기획 세 건의 호출 상한, 사용량, 시각 |
+| `aa4963f5f0a43a3b` | 기능 1에서 검토 보류와 해제 기록 추가 |
+| `5ca6dc452d87a1fb` | 기능 2·3에서 듣기의 빈 응답 여부와 항목 수 기록 추가 |
+| `aa69bcf30c8742fb` | 비교 한 턴 |
+
 ### 기능 1의 재요청과 완료 뒤 질문
 
 첫 발화 뒤 “일과 결정, 출처를 확인할 수 없습니다.”라는 안내가 왔다. 장부에 일과 전송이 없는 것을 확인했다.
