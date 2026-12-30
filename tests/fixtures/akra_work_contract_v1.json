@@ -1305,16 +1305,16 @@
       ],
       "readPieces": [
         {
-          "pieceId": "piece-1",
+          "pieceId": "piece-state",
           "projectId": "p-example",
-          "ask": "샘플 저장 위치는?",
-          "text": "샘플은 로컬에 둔다.",
-          "sourceKind": "talk",
-          "sourceRef": "codex:thread-example:item-1",
-          "sourceVersion": "v1",
-          "seenAt": 1800000000000,
-          "kind": "decision",
-          "status": "needsReview"
+          "kind": "state",
+          "status": "needsReview",
+          "ask": null,
+          "text": "샘플 파일의 현재 상태를 확인했다.",
+          "sourceKind": "file",
+          "sourceRef": "fixture:commit-example:sample.txt:1",
+          "sourceVersion": "file-v1",
+          "seenAt": 1800000000000
         }
       ],
       "projectCandidates": [

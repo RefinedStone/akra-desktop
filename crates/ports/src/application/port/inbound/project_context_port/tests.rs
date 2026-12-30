@@ -177,6 +177,7 @@ fn every_listed_enum_and_author_shape_round_trips_and_rejects_unknown_values() {
     values::<TalkSpeaker>(&fixture["values"]["speaker"]);
     values::<PieceAuthor>(&fixture["authors"]);
     closed::<Vec<ReadPiece>>(&fixture["readPiecesByStatus"]);
+    closed::<Vec<ListedPiece>>(&fixture["listedPiecesByStatus"]);
     assert!(serde_json::from_value::<PieceAuthor>(serde_json::json!({"kind":"bot"})).is_err());
 }
 
@@ -194,9 +195,25 @@ fn a_snapshot_kind_and_source_status_are_explicit_without_claiming_a_check() {
     assert_eq!(snapshots[2].status, PieceStatus::NeedsReview);
     assert_eq!(snapshots[3].status, PieceStatus::Checking);
     assert_eq!(snapshots[4].status, PieceStatus::SourceMissing);
+    let state: Piece =
+        serde_json::from_value(fixture["methods"]["list"]["result"]["pieces"][1]["piece"].clone())
+            .unwrap();
+    assert_eq!(state.kind, PieceKind::State);
     assert!(
         snapshots
             .iter()
-            .all(|sample| sample.text == piece.text && sample.ask == piece.ask)
+            .all(|sample| sample.kind == PieceKind::State
+                && sample.text == state.text
+                && sample.ask.is_none())
     );
+    let listed: Vec<ListedPiece> =
+        serde_json::from_value(fixture["listedPiecesByStatus"].clone()).unwrap();
+    assert_eq!(
+        listed.iter().map(|entry| entry.status).collect::<Vec<_>>(),
+        snapshots
+            .iter()
+            .map(|entry| entry.status)
+            .collect::<Vec<_>>()
+    );
+    assert!(listed.iter().all(|entry| entry.piece == state));
 }

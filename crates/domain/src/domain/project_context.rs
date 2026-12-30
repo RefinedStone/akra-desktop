@@ -105,6 +105,14 @@ pub enum PieceStatus {
     SourceMissing,
 }
 
+/// 목록의 조각과 출처 확인 상태이다. 상태는 조회 값이며 정본 Piece 에 저장하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListedPiece {
+    pub piece: Piece,
+    pub status: PieceStatus,
+}
+
 /// 그때 읽은 글과 출처이다. 현재 조각을 다시 읽어서 과거의 답을 바꾸지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

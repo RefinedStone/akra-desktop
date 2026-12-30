@@ -93,7 +93,7 @@ pub struct ConfigureRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListResponse {
     pub projects: Vec<Project>,
-    pub pieces: Vec<Piece>,
+    pub pieces: Vec<ListedPiece>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

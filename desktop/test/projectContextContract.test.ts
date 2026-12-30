@@ -28,6 +28,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
   lines.push(typed("IndexedTalk", contract.indexedTalk), typed("TalkCheckpoint", contract.checkpoint));
   for (const author of contract.authors) lines.push(typed("PieceAuthor", author));
   for (const snapshot of contract.readPiecesByStatus) lines.push(typed("ReadPiece", snapshot));
+  for (const listed of contract.listedPiecesByStatus) lines.push(typed("ListedPiece", listed));
   for (const recipient of CONTEXT_RECIPIENTS) lines.push(typed("LendParams", { ...contract.methods.lend.params, recipient }));
   for (const provider of TALK_PROVIDERS) lines.push(typed("IndexedTalk", { ...contract.indexedTalk, provider }));
   for (const speaker of TALK_SPEAKERS) lines.push(typed("IndexedTalk", { ...contract.indexedTalk, speaker }));
@@ -41,6 +42,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     bad("IndexedTalk", { ...contract.indexedTalk, speaker: "tool" }),
     bad("ReadPiece", { ...contract.readPiecesByStatus[0], status: "unknown" }),
     bad("PieceAuthor", { kind: "bot" }),
+    bad("ListedPiece", { ...contract.listedPiecesByStatus[0], status: "unknown" }),
     bad("ContextStatus", { ...contract.methods.status.result, enabled: "yes" }),
   );
   expect(contractTypeErrors("projectContext", lines)).toBe("");
