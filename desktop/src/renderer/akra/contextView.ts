@@ -27,14 +27,21 @@ export function saidNumber(sourceRef: string): number | null {
   return /^[1-9]\d*$/.test(sourceRef) ? Number(sourceRef) : null;
 }
 
-/**
- * 이 물음의 단추를 아직 누를 수 있는가. 단추로 고른 말에는 물음의 번호가 없다. 그래서 Gateway 는 같은 폴더에서 그 후보를 보인
- * 물음이 하나뿐일 때만 받는다. 뒤에 고른 말이 있거나 더 새 물음이 같은 후보를 보이면 앞의 것은 끝난 물음이다.
- */
+const offers = (ask: Said, projectId: string | undefined) => ask.projectCandidates?.some((each) => each.projectId === projectId) ?? false;
+const after = (said: readonly Said[], ask: Said) => said.filter((line) => line.number > ask.number && line.workspace === ask.workspace);
+const picked = (said: readonly Said[], ask: Said) => after(said, ask).some((line) => offers(ask, line.projectId));
+
+/** 아직 답을 기다리는 물음인가. 뒤에 고른 말이 있거나 더 새 물음이 같은 후보를 보이면 끝난 물음이다. */
 export function canPick(said: readonly Said[], ask: Said): boolean {
-  const offers = (projectId: string | undefined) => ask.projectCandidates?.some((each) => each.projectId === projectId) ?? false;
-  return !said.some((line) => line.number > ask.number && line.workspace === ask.workspace
-    && (offers(line.projectId) || line.projectCandidates?.some((each) => offers(each.projectId))));
+  return !picked(said, ask) && !after(said, ask).some((line) => line.projectCandidates?.some((each) => offers(ask, each.projectId)));
+}
+
+/**
+ * 그 단추가 어느 물음의 답인지 Gateway 가 알 수 없는가. 고른 말에는 물음의 번호가 없다. 그래서 Gateway (`ask_of`) 는 같은
+ * 폴더에서 그 후보를 보이고 아직 고르지 않은 물음이 둘 이상이면 받지 않는다. 글로 답한 물음도 고르지 않은 물음이다.
+ */
+export function isUnclearPick(said: readonly Said[], ask: Said, projectId: string): boolean {
+  return said.some((line) => line.number < ask.number && line.workspace === ask.workspace && offers(line, projectId) && !picked(said, line));
 }
 
 /** 이 대화에서 이야기한 프로젝트이다. 가장 최근의 것이 먼저이다. */

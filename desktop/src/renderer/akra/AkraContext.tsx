@@ -10,7 +10,7 @@ import { askConfirm } from "../design/askConfirm";
 import { NAMES as ENGINE_NAMES } from "../views/EngineSettingsRows";
 import { endEdit, pickProject, pieceKey, saveEdit, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource, type PieceEdit } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
-import { canPick, charCount, contextFailure, type ContextFailure, dayOf, MAX_PIECE_CHARS, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { canPick, charCount, contextFailure, type ContextFailure, dayOf, isUnclearPick, MAX_PIECE_CHARS, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
 const KIND: Record<PieceKind, Extract<Key, `akra.context.kind.${string}`>> = { decision: "akra.context.kind.decision", fact: "akra.context.kind.fact", method: "akra.context.kind.method", state: "akra.context.kind.state" };
 /** 할 말이 있는 상태만 보인다. */
@@ -73,7 +73,8 @@ export function Candidates({ ask, said, context, source, children }: { ask: Said
   const [sent, setSent] = useState(false);
   const open = canPick(said, ask);
   // 물은 뒤에 잠그거나 지운 프로젝트일 수 있다.
-  const options = ask.projectCandidates!.filter(({ projectId }) => projectOf(context, projectId)?.locked === false);
+  const options = ask.projectCandidates!.filter(({ projectId }) => projectOf(context, projectId)?.locked === false)
+    .map((option) => ({ ...option, unclear: isUnclearPick(said, ask, option.projectId) }));
   const pick = async (projectId: string, text: string) => {
     setSent(true);
     await pickProject(source, { text, workspace: ask.workspace, projectId });
@@ -81,8 +82,9 @@ export function Candidates({ ask, said, context, source, children }: { ask: Said
   };
   return <div className="akra-choice" data-closed={!open || !options.length || undefined} data-testid="akra-candidates">
     {children}
-    {options.length > 0 && <div className="akra-options">{options.map(({ projectId, name }) =>
-      <button key={projectId} type="button" disabled={!open || busy || sent} data-testid={`akra-project-${projectId}`} onClick={() => void pick(projectId, name)}>{name}</button>)}</div>}
+    {options.length > 0 && <div className="akra-options">{options.map(({ projectId, name, unclear }) =>
+      <button key={projectId} type="button" disabled={!open || unclear || busy || sent} data-testid={`akra-project-${projectId}`} onClick={() => void pick(projectId, name)}>{name}</button>)}</div>}
+    {open && options.some(({ unclear }) => unclear) && <p className="akra-dim">{t("akra.context.typeProject")}</p>}
     {open && ask.projectCandidates!.some(({ projectId }) => projectOf(context, projectId)?.locked) && <p className="akra-dim">{t("akra.context.hasLocked")}</p>}
   </div>;
 }
