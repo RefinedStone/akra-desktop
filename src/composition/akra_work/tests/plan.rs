@@ -98,14 +98,14 @@ impl AkraWorkBotPort for Bot {
             }
             let (result, decisions) = if data["facts"].as_array().unwrap().is_empty() {
                 let decisions = json!([
-                    {"ask": "어디에 보일까요?", "answer": "", "by": "person", "personAsk": "", "source": "",
+                    {"ask": "review_placement", "answer": "", "by": "person", "personAsk": "어디에 보일까요?", "source": "",
                         "check": "", "options": ["상품 화면", "따로"]},
-                    {"ask": "취소는 어떻게 남나", "answer": "", "by": "research", "personAsk": "", "source": "",
+                    {"ask": "취소는 어떻게 남나", "answer": "", "by": "research", "personAsk": "취소는 어떻게 남나", "source": "",
                         "check": "", "options": []},
                 ]);
                 ("person", decisions)
             } else {
-                let decisions = json!([{"ask": "취소는 어떻게 남나", "answer": "남는다", "by": "research", "personAsk": "",
+                let decisions = json!([{"ask": "취소는 어떻게 남나", "answer": "남는다", "by": "research", "personAsk": "취소는 어떻게 남나",
                     "source": "app/reserve.rs", "check": "시험", "options": []}]);
                 ("person", decisions)
             };
@@ -211,7 +211,14 @@ async fn one_sentence_becomes_chunks_and_the_first_is_thrown_only_when_the_cycle
         soon(|| planned(&world).unwrap().stage == WorkStage::Doing).await;
         soon(|| world.dots.sends() == usize::from(on)).await;
         assert_eq!(planned(&world).unwrap().chunks.len(), 2);
+        let reloaded = planned(&world).unwrap();
+        assert!(reloaded.questions.is_empty());
+        assert_eq!(reloaded.decisions[0].ask, "어디에 보일까요?");
+        assert_eq!(reloaded.decisions[0].answer.as_deref(), Some("상품 화면"));
         if on {
+            let text = world.last_said().1;
+            assert!(text.contains("어디에 보일까요?: 상품 화면"), "{text}");
+            assert!(!text.contains("review_placement"));
             continue;
         }
         soon(|| !world.host().has_pending_work()).await;

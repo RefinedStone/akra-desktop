@@ -452,6 +452,7 @@ fn decision(id: &str, ask: &str, answer: Option<&str>) -> Decision {
     Decision {
         id: id.into(),
         ask: ask.into(),
+        research_ask: None,
         answer: answer.map(str::to_owned),
         by: DecidedBy::Person,
         source: None,

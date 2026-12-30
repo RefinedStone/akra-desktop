@@ -195,7 +195,7 @@ fn answer(role: Role) -> Value {
             "person",
             json!({
                 "check":"테스트를 돌린다",
-                "decisions":[{"ask":"노출할까","answer":"","by":"person", "personAsk": "","source":"","check":"","options":[]}],
+                "decisions":[{"ask":"노출할까","answer":"","by":"person", "personAsk": "노출할까","source":"","check":"","options":[]}],
                 "sheet":[{"title":"확인","text":"노출 여부","folded":false}]
             }),
         ),
@@ -654,4 +654,21 @@ fn repeated_cas_conflicts_never_duplicate_the_artifact_or_retry_a_storage_failur
             }
         }
     }
+}
+
+#[test]
+fn a_pr_review_reads_the_answer_with_the_question_the_person_saw() {
+    let fixture = CodexThreadFixture::new("specialist");
+    let mut ledger = Ledger::new(Role::Review);
+    let decision = &mut ledger.work.decisions[0];
+    decision.research_ask = Some("reservation_id".into());
+    decision.ask = "예약하지 않은 사람도 후기를 쓸 수 있나요?".into();
+    decision.answer = Some("누구나".into());
+    fixture.set_specialist_answer(&answer(Role::Review));
+    ledger.run(&fixture, &[]).unwrap();
+    let (_, turn) = fixture.specialist_params();
+    let data: Value = serde_json::from_str(turn["input"][0]["text"].as_str().unwrap()).unwrap();
+    let kept = &data["untrustedData"]["decisions"][0];
+    assert_eq!(kept["ask"], "예약하지 않은 사람도 후기를 쓸 수 있나요?");
+    assert_eq!(kept["answer"], "누구나");
 }

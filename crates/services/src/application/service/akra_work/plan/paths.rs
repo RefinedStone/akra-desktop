@@ -59,7 +59,7 @@ fn terms(work: &Work) -> Vec<String> {
         .decisions
         .iter()
         .filter(|d| d.answer.is_none() && d.by == DecidedBy::Research)
-        .map(|d| &d.ask);
+        .map(|d| d.research_ask.as_ref().unwrap_or(&d.ask));
     let mut words = Vec::new();
     for text in open.chain([&work.goal]).chain(work.check.iter()) {
         for word in text.split(|ch: char| !ch.is_alphanumeric()) {
