@@ -20,6 +20,8 @@ pub(super) struct Plan {
 #[serde(deny_unknown_fields)]
 struct Proposal {
     ask: String,
+    #[serde(rename = "personAsk")]
+    person_ask: String,
     answer: String,
     #[schemars(with = "String")]
     by: DecidedBy,
@@ -42,8 +44,23 @@ fn nonempty(value: String) -> Option<String> {
     (!value.trim().is_empty()).then_some(value)
 }
 
+/// The code could not establish an answer. Ask for the desired outcome,
+/// not for a fact about the implementation. This is also the fallback for
+/// older ledgers and a planner that simply omits the unresolved item.
+pub(in super::super) fn unresolved_question(decision: &Decision) -> Question {
+    let text = format!(
+        "‘{}’에 대해 원하는 동작을 알려 주세요. 따로 원하는 동작이 없으면 기존 설정을 지키면서 세부 구현을 맡길 수 있어요.",
+        decision.ask
+    );
+    question(
+        &decision.id,
+        &text,
+        vec!["기존 설정과 동작을 지키며 세부 구현은 만드는 봇에게 맡깁니다".into()],
+    )
+}
+
 /// 결정 하나를 사람에게 묻는다. 결정마다 한 번만 물으므로 id 가 다시 쓰이지 않는다.
-pub(in super::super) fn question(decision_id: &str, ask: &str, options: Vec<String>) -> Question {
+fn question(decision_id: &str, ask: &str, options: Vec<String>) -> Question {
     let id = format!("{decision_id}/question");
     let options = options.into_iter().filter(|label| !label.trim().is_empty());
     let options = options.enumerate().map(|(i, label)| QuestionOption {
@@ -125,13 +142,18 @@ impl Plan {
                     && (asks_person || proposal.options.is_empty()),
                 "akra_invalid_options"
             );
+            let person_ask = nonempty(proposal.person_ask).unwrap_or_else(|| ask.clone());
             if let Some(d) = work.decisions.iter_mut().find(|d| d.ask == ask) {
                 if answer.is_none() {
                     // 정한 것이나 아직 모르는 것을 다시 적었다. 사람에게 돌린 것만 새 말이다.
                     if d.answer.is_none() && asks_person && d.by == DecidedBy::Research {
                         d.by = by;
                         d.revision = revision;
-                        let asked = question(&d.id, &ask, proposal.options);
+                        let asked = if proposal.options.is_empty() && person_ask == ask {
+                            unresolved_question(d)
+                        } else {
+                            question(&d.id, &person_ask, proposal.options)
+                        };
                         work.questions.push(asked);
                     }
                     continue;
@@ -148,7 +170,7 @@ impl Plan {
                 let decision_id = format!("{id}/decision/{i}");
                 if asks_person {
                     work.questions
-                        .push(question(&decision_id, &ask, proposal.options));
+                        .push(question(&decision_id, &person_ask, proposal.options));
                 }
                 work.decisions.push(Decision {
                     id: decision_id,

@@ -1,12 +1,13 @@
 //! 기획과 쪼개기의 순환이다 (plan 65 §4.2, #4451): 장부를 읽고 다음 하나만 한다. 기획 봇이 정할 것과 한 장을 적고, 코드에서
 //! 알 수 있는 것은 탐색이 찾아 기획으로 돌아가고, 사람만 정할 것은 묻는다. 모두 정하면 조각으로 나누고, 조각이 많으면 검토한
 //! 뒤에 `Doing` 으로 옮긴다. 거기부터는 `CycleService` 가 한다. 모두 읽기만 한다: 던지거나 합치지 않는다.
+mod paths;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::answer::plan::question;
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
@@ -93,9 +94,10 @@ impl PlanService<'_> {
         let input = match attempt.role {
             Role::Explore => {
                 let repository = work.repository.as_ref();
-                paths = self
+                let offered = self
                     .code
                     .paths(repository.context("akra_repository_missing")?)?;
+                paths = paths::shortlist(&work, offered);
                 SpecialistInput::Explore { paths: &paths }
             }
             Role::Split => {
@@ -181,7 +183,7 @@ impl PlanService<'_> {
             let unknown = work.decisions.iter_mut();
             for decision in unknown.filter(|it| researching(it) && looked(it)) {
                 decision.by = DecidedBy::Person;
-                let asked = question(&decision.id, &decision.ask, Vec::new());
+                let asked = super::answer::plan::unresolved_question(decision);
                 work.questions.push(asked);
             }
             return self.save(&mut work, &[]);

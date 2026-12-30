@@ -238,15 +238,15 @@ fn plan(result: &str, decisions: Value) -> Value {
 }
 
 fn research(ask: &str) -> Value {
-    json!({"ask": ask, "answer": "", "by": "research", "source": "", "check": "", "options": []})
+    json!({"ask": ask, "answer": "", "by": "research", "personAsk": "", "source": "", "check": "", "options": []})
 }
 
 fn found(ask: &str, answer: &str, source: &str) -> Value {
-    json!({"ask": ask, "answer": answer, "by": "research", "source": source, "check": "시험", "options": []})
+    json!({"ask": ask, "answer": answer, "by": "research", "personAsk": "", "source": source, "check": "시험", "options": []})
 }
 
 fn person(ask: &str, options: &[&str]) -> Value {
-    json!({"ask": ask, "answer": "", "by": "person", "source": "", "check": "", "options": options})
+    json!({"ask": ask, "answer": "", "by": "person", "personAsk": "", "source": "", "check": "", "options": options})
 }
 
 /// 조각의 이름과 지킬 결정이다. 앞의 것이 끝나야 뒤의 것을 한다.
@@ -470,7 +470,7 @@ fn a_plan_that_still_wants_to_research_what_a_person_was_asked_is_kept() {
     let work = world.work();
     assert!(world.attempts().iter().all(|(_, state)| *state == Passed));
     assert_eq!(work.questions.len(), 1);
-    assert_eq!(work.questions[0].text, "환불");
+    assert!(work.questions[0].text.contains("환불"));
 }
 
 #[test]
@@ -512,7 +512,9 @@ fn what_the_research_cannot_answer_is_asked_once() {
     assert_eq!(world.calls().len(), 5);
     assert_eq!(world.calls()[3]["ask"], json!(["알림은 있나"]));
     assert_eq!(work.questions.len(), 1);
-    assert_eq!(work.questions[0].text, "환불은 누가 하나");
+    assert!(work.questions[0].text.contains("환불은 누가 하나"));
+    assert!(work.questions[0].text.contains("원하는 동작"));
+    assert!(work.questions[0].options[0].label.contains("기존 설정"));
     assert_eq!(work.decisions[0].by, DecidedBy::Person);
 }
 
@@ -1074,4 +1076,52 @@ fn a_new_chunk_waits_for_a_chunk_that_was_kept() {
     work.chunks[0].state = ChunkState::Merged;
     let ready = vec![work.chunks[2].id.clone()];
     assert_eq!(after_merge(&work, "sha", NOW), Next::Build(ready));
+}
+
+#[test]
+fn a_product_question_keeps_the_researched_decision_but_hides_the_internal_name() {
+    let ask = "reservation_id를 어디서 가져오나";
+    let mut choice = person(ask, &["예약한 사람만", "누구나"]);
+    choice["personAsk"] = json!("예약하지 않은 사람도 후기를 쓸 수 있나요?");
+    let world = World::new([
+        plan("facts", json!([research(ask)])),
+        pick(&[]),
+        plan("person", json!([choice])),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(work.questions.len(), 1);
+    assert_eq!(work.decisions.len(), 1);
+    let q = &work.questions[0];
+    assert_eq!(q.text, "예약하지 않은 사람도 후기를 쓸 수 있나요?");
+    assert_eq!(q.options[0].label, "예약한 사람만");
+    assert_eq!(q.decision_id.as_ref(), Some(&work.decisions[0].id));
+    assert!(work.decisions[0].answer.is_none());
+}
+
+#[test]
+fn a_large_repository_offers_a_bounded_list_and_rejects_unoffered_paths() {
+    let mut world = World::new([
+        plan("facts", json!([research("정산 내역 billing")])),
+        pick(&["zz/BillingInfo.rs", "aa/module_5999.rs"]),
+        plan(
+            "ready",
+            json!([found("정산 내역 billing", "있음", "zz/BillingInfo.rs")]),
+        ),
+        split(&[("정산", &[ID_0])]),
+    ]);
+    world
+        .files
+        .extend((0..6000).map(|i| (format!("aa/module_{i}.rs"), "unused".into())));
+    world
+        .files
+        .push(("zz/BillingInfo.rs".into(), "billing".into()));
+    world.run();
+    let calls = world.calls();
+    let files = &calls[1]["files"];
+    assert!(files.to_string().len() <= 24 * 1024);
+    assert_eq!(files["zz"], json!(["BillingInfo.rs"]));
+    assert!(!files.to_string().contains("module_5999"));
+    assert_eq!(calls[2]["facts"].as_array().unwrap().len(), 1);
+    assert_eq!(calls[2]["facts"][0]["source"], "zz/BillingInfo.rs");
 }

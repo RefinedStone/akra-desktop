@@ -98,14 +98,14 @@ impl AkraWorkBotPort for Bot {
             }
             let (result, decisions) = if data["facts"].as_array().unwrap().is_empty() {
                 let decisions = json!([
-                    {"ask": "어디에 보일까요?", "answer": "", "by": "person", "source": "",
+                    {"ask": "어디에 보일까요?", "answer": "", "by": "person", "personAsk": "", "source": "",
                         "check": "", "options": ["상품 화면", "따로"]},
-                    {"ask": "취소는 어떻게 남나", "answer": "", "by": "research", "source": "",
+                    {"ask": "취소는 어떻게 남나", "answer": "", "by": "research", "personAsk": "", "source": "",
                         "check": "", "options": []},
                 ]);
                 ("person", decisions)
             } else {
-                let decisions = json!([{"ask": "취소는 어떻게 남나", "answer": "남는다", "by": "research",
+                let decisions = json!([{"ask": "취소는 어떻게 남나", "answer": "남는다", "by": "research", "personAsk": "",
                     "source": "app/reserve.rs", "check": "시험", "options": []}]);
                 ("person", decisions)
             };
