@@ -49,6 +49,7 @@ export const BRIDGE_KINDS = {
   onMessage: "subscribe",
   onConnectionState: "subscribe",
   ready: "notify",
+  newWindow: "notify",
   chooseFolder: "call",
   folderExists: "call",
   freeSpace: "call",

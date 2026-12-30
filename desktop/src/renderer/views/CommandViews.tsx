@@ -53,8 +53,8 @@ const PALETTE_THREADS = 6;
 let readAt = -1;
 
 /**
- * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 메뉴가 맡는 명령(확대, 새 창)은 main 이
- * 처리한다. `onNavigate` 는 단축키에서만 준다.
+ * 명령 표의 id 마다 renderer 가 하는 일이다 (#2840). 표에 없는 동작은 여기에 없다. 새 창은 main 의 기존 메뉴에
+ * 요청한다. 메뉴 단축키는 main 이 처리한다. `onNavigate` 는 단축키에서만 준다.
  */
 export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThread?: (id: string) => void): Partial<Record<CommandId, () => void>> {
   return {
@@ -77,6 +77,7 @@ export function commandHandlers(onNavigate?: (delta: -1 | 1) => void, onOpenThre
     },
     palette: () => useUiStore.setState((state) => ({ overlay: state.overlay === "palette" ? null : "palette" })),
     "new-thread": () => openNewThread(),
+    "new-window": () => window.akra.newWindow(),
     sidebar: toggleSidebar,
     "right-panel": () => (useUiStore.getState().panel ? closePanel() : openPanel("review")),
     terminal: toggleTerminal,

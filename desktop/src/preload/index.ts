@@ -65,6 +65,7 @@ const bridge: AkraBridge = {
   ready(): void {
     ipcRenderer.send(IPC_CHANNELS.ready);
   },
+  newWindow: () => ipcRenderer.send(IPC_CHANNELS.newWindow),
   remote: {
     open: (host) => ipcRenderer.send(IPC_CHANNELS.remoteOpen, host),
     close: (host) => ipcRenderer.send(IPC_CHANNELS.remoteClose, host),
