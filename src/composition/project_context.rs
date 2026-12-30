@@ -18,7 +18,6 @@ use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectCon
 use crate::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
 use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
 use crate::adapter::outbound::git::history::GitHistoryAdapter;
-use crate::adapter::outbound::github::resource_version::GithubResourceVersionAdapter;
 use crate::adapter::outbound::github::review_poller::GithubReviewPollerAdapter;
 use crate::adapter::outbound::project_places::ProjectPlacesAdapter;
 use crate::application::port::inbound::project_context_port::*;
@@ -62,12 +61,12 @@ pub(crate) fn build(
     upstream: Arc<dyn GatewayUpstreamPort>,
     turns: Arc<TurnActivityRegistry>,
     work_context: Arc<dyn WorkContextPort>,
+    versions: Vec<Arc<dyn ExternalResourceVersionPort>>,
 ) -> Result<Arc<ProjectContext>> {
     let mut readiness = upstream.readiness();
     let ready = readiness.clone();
-    let home = crate::configuration::akra_home_dir()?;
     let context = ProjectContext::new(
-        &home,
+        &crate::configuration::akra_home_dir()?,
         Arc::new(AppServerThreadTranscript::new(upstream)),
         readiness.clone(),
         // app-server 가 다시 켜지는 동안 읽으면 남은 대화가 모두 "읽지 못한 대화" 가 된다.
@@ -76,7 +75,7 @@ pub(crate) fn build(
         }),
     );
     let _ = context.sources.outside.set(Outside {
-        github: Arc::new(GithubResourceVersionAdapter::new(home)),
+        versions,
         documents: Box::new(move |cwd| {
             let scope = ContextScope::Repository;
             work_context.scope_resources(&ContextScopeRequest { cwd, scope })
@@ -505,8 +504,8 @@ impl TalkIndexPort for TalkIndex {
 
 /// 이 컴퓨터의 git 과 대화 밖에 있는 출처이다. 꽂지 않으면 PR 과 문서는 확인하지 못한다.
 struct Outside {
-    /// PR 의 `updated_at` 을 GitHub 에 묻는다. 새 조각을 넣을 때만 부른다.
-    github: Arc<dyn ExternalResourceVersionPort>,
+    /// 문서의 장부가 쓰는 것과 같다. 서비스마다 하나이고, 새 조각을 넣을 때만 묻는다.
+    versions: Vec<Arc<dyn ExternalResourceVersionPort>>,
     /// 그 폴더의 저장소에 이은 문서이다. 문서의 장부 (plan 22) 만 읽는다.
     documents: Box<LinkedDocuments>,
 }
@@ -548,8 +547,8 @@ impl Sources {
         Some(Source { text, version })
     }
 
-    /// 새 조각을 넣기 전에 한 번 한다: 파일은 그때의 커밋으로 고정하고, PR 은 GitHub 에 있는지 묻는다. 찾기의 상태를 잡기
-    /// 전이므로 GitHub 이 늦어도 목록과 찾기는 답한다.
+    /// 새 조각을 넣기 전에 한 번 한다: 파일은 그때의 커밋으로 고정하고, PR 과 문서는 지금 읽을 수 있는지 그 서비스에 묻는다.
+    /// 찾기의 상태를 잡기 전이므로 서비스가 늦어도 목록과 찾기는 답한다.
     fn settle(&self, piece: &mut Piece) -> Option<()> {
         match piece.source_kind {
             SourceKind::File => {
@@ -557,12 +556,28 @@ impl Sources {
             }
             SourceKind::PullRequest => {
                 let pull = self.pull(&piece.project_id, &piece.source_ref)?;
-                let version = self.outside.get()?.github.current_version(&pull);
-                piece.source_version = Some(version.ok()?);
+                piece.source_version = Some(self.version(&pull)?);
+            }
+            SourceKind::Document => {
+                let document = self.document(&piece.project_id, &piece.source_ref)?;
+                let document = ExternalResourceRef {
+                    kind: document.kind,
+                    key: document.key,
+                    url: document.url,
+                    title_hint: None,
+                };
+                piece.source_version = Some(self.version(&document)?);
             }
             _ => {}
         }
         Some(())
+    }
+
+    /// 그 서비스에 물을 수 없거나 읽지 못하면 없다. 이은 뒤에 지워졌거나 접근을 잃은 문서도 그렇다.
+    fn version(&self, resource: &ExternalResourceRef) -> Option<String> {
+        let mut versions = self.outside.get()?.versions.iter();
+        let port = versions.find(|it| it.kind() == resource.kind)?;
+        port.current_version(resource).ok()
     }
 
     fn folders(&self, project_id: &str) -> Option<Vec<String>> {
@@ -624,7 +639,7 @@ impl Sources {
         })
     }
 
-    /// `<서비스>:<문서>` 이다. 사람이나 봇이 그 저장소에 이은 문서만 안다.
+    /// `<서비스>:<문서>` 이다. 사람이나 봇이 그 저장소에 이은 문서만 안다. 원본은 넣을 때 본다 (`settle`).
     fn document(&self, project_id: &str, address: &str) -> Option<ContextResource> {
         let (kind, key) = address.split_once(':')?;
         let documents = &self.outside.get()?.documents;
