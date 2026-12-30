@@ -71,8 +71,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "zoom-in", title: t("commands.zoomIn"), accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
   { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },
   { id: "zoom-reset", title: t("commands.zoomReset"), accelerator: "CmdOrCtrl+0", keyLabel: "0" },
-  // 번역 안 함: "new window"는 한국어 화면에서도 찾는 영문 별칭이다.
-  { id: "new-window", title: t("commands.newWindow"), paletteIcon: "popOut", words: "new window", accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
+  { id: "new-window", title: t("commands.newWindow"), paletteIcon: "popOut", words: t("commands.newWindowWords"), accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
   { id: "next-attention", title: t("commands.nextToSee"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextToSeeWords") },
   { id: "fleet", title: t("commands.fleet"), paletteIcon: "grid", words: t("commands.fleetWords") },
   { id: "review", title: t("commands.review"), paletteIcon: "diff", keyLabel: "\\", words: t("commands.reviewWords") },
