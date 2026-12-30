@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ReadResult } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
-import { activeWork, AkraWriteNotSent, answerQuestion, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import { AkraWorkspace } from "./AkraWorkspace";
 
@@ -245,4 +245,60 @@ it.each(["success", "rejected", "unknown"])("ignores a %s answer completion from
   expect(useAkraSurface.getState().answers.question).toBe("pending");
   writes[1]!.resolve(); await fresh;
   expect(useAkraSurface.getState().answers.question).toBe("sent");
+});
+
+
+it.each(["\n\nfirst\n\n\nsecond\n\n", "\r\n\r\nfirst\r\n\r\nsecond\r\n\r\n"])("sends draft line breaks unchanged: %j", async (draft) => {
+  const say = vi.fn(async () => {});
+  const current = { ...source(samples.feature!), say };
+  installAkraSurface(current); setDraft(draft);
+  expect(useAkraSurface.getState().draft).toBe(draft);
+  await sendDraft(current, "/work");
+  expect(say).toHaveBeenCalledExactlyOnceWith({ text: draft, workspace: "/work" }, undefined);
+  expect(useAkraSurface.getState().draft).toBe("");
+});
+
+it.each(["", " \t\r\n\n "])("does not send whitespace-only draft %j, even with a recovered resend offer", async (draft) => {
+  const say = vi.fn(async () => {});
+  const current = { ...source(samples.feature!), say };
+  installAkraSurface(current); setDraft(draft);
+  await sendDraft(current, null);
+  expect(useAkraSurface.getState()).toMatchObject({ draft, sending: false, sendFailed: null });
+  useAkraSurface.setState({ sendFailed: "unknown", resends: { say: { id: "recovered" } } });
+  await sendDraft(current, null, "recovered");
+  expect(say).not.toHaveBeenCalled();
+  expect(useAkraSurface.getState()).toMatchObject({ draft, sending: false, sendFailed: "unknown" });
+});
+
+it("resends the original line breaks and workspace while keeping the newer draft unchanged", async () => {
+  let release!: () => void;
+  const say = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+  const current = { ...source(samples.feature!), say };
+  const original = "\n\noriginal\n\n\nmessage\n\n", draft = "\nnew\n\ndraft\n";
+  installAkraSurface(current); setDraft(original);
+  const submitted = { params: { text: original, workspace: "/original" }, revision: useAkraSurface.getState().draftRevision };
+  useAkraSurface.setState({ sendFailed: "unknown", resends: { say: { id: "resend", submitted } } });
+  setDraft(draft);
+  const pending = sendDraft(current, "/changed", "resend");
+  expect(say).toHaveBeenCalledExactlyOnceWith(submitted.params, "resend");
+  release(); await pending;
+  expect(useAkraSurface.getState()).toMatchObject({ draft, sending: false, sendFailed: null });
+});
+
+it.each([
+  { original: "same", draft: "\n\nsame\n\n" },
+  { original: "\noriginal\n\nmessage\n", draft: "\nnew\n\ndraft\n" },
+])("keeps the rejected resend and new draft separately using raw text: %j", async ({ original, draft }) => {
+  const say = vi.fn(async () => { throw new AkraWriteNotSent("not dispatched"); });
+  const current = { ...source(samples.feature!), say };
+  installAkraSurface(current); setDraft(original);
+  const submitted = { params: { text: original, workspace: "/original" }, revision: useAkraSurface.getState().draftRevision };
+  useAkraSurface.setState({ sendFailed: "unknown", resends: { say: { id: "resend", submitted } } });
+  setDraft(draft);
+  await sendDraft(current, "/changed", "resend");
+  expect(say).toHaveBeenCalledExactlyOnceWith(submitted.params, "resend");
+  expect(useAkraSurface.getState()).toMatchObject({ draft, savedDraft: original, sendFailed: "rejected" });
+  restoreDraft();
+  expect(useAkraSurface.getState()).toMatchObject({ draft: original, savedDraft: draft, sendFailed: null });
+  expect(say).toHaveBeenCalledTimes(1);
 });

@@ -121,7 +121,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
             : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
-          ? offer.submitted.params.text !== draft.trim() && t("akra.previousMessage", { text: offer.submitted.params.text })
+          ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })
           : t("akra.reenter")}</p>
           : failed && <p role="alert">{t(failed === "unknown" ? "akra.sendUnknown" : "akra.sendRejected")}</p>}
         {savedDraft && failed !== "unknown" && <div className="akra-line">
