@@ -8,6 +8,8 @@ use anyhow::Result;
 /// 스레드 아이템 하나에서 꺼낸 글이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadTextFragment {
+    /// 글이 나온 아이템의 id 이다. 다시 읽어도 같다.
+    pub item_id: String,
     /// 누가 쓴 글인지이다: `user`, `agent`, `tool`.
     pub source: String,
     pub text: String,

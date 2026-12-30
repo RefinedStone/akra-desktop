@@ -111,6 +111,7 @@ impl ThreadTranscriptPort for TestTranscript {
         Ok(CompletedTurnEvidence {
             thread_cwd: "/repo".into(),
             fragments: vec![ThreadTextFragment {
+                item_id: String::new(),
                 source: "user".into(),
                 text,
             }],

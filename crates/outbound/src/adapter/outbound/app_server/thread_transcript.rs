@@ -440,6 +440,7 @@ fn fragment_from_item(item: &Value) -> Option<ThreadTextFragment> {
         return None;
     }
     Some(ThreadTextFragment {
+        item_id: text_field("id").unwrap_or_default(),
         source: source.to_string(),
         text,
     })
@@ -544,10 +545,12 @@ mod tests {
             page.fragments,
             vec![
                 ThreadTextFragment {
+                    item_id: "i2".into(),
                     source: "user".into(),
                     text: "fix it".into()
                 },
                 ThreadTextFragment {
+                    item_id: "i3".into(),
                     source: "agent".into(),
                     text: "done https://github.com/a/b/pull/1".into()
                 },
