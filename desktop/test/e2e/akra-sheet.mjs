@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { build } from "vite";
-import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+import { drawAlways, observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
 import { commitComposition } from "./fixtures/imeCommit.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -27,6 +27,7 @@ const results = [];
 const passed = (name) => { results.push(name); console.log("PASS " + name); };
 try {
   const page = await app.firstWindow();
+  await drawAlways(app);
   const hidden = await observeHiddenWindow(app, page);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
