@@ -1060,8 +1060,8 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   same socket) before it starts its own.
 - Sessions: each client WebSocket gets its own `codex app-server proxy --sock …` child, so `initialize`,
   request ids, and thread subscriptions stay per connection. Frames pass through unchanged; only
-  `akra/*` requests are answered by the Gateway (`akra/mcp/*` is the MCP hub and `akra/context/*` is the
-  work context, see below;
+  `akra/*` requests are answered by the Gateway (`akra/mcp/*` is the MCP hub, `akra/context/*` is the
+  work context, and `akra/project/*` is the project context, see below;
   `akra/gateway/info` returns gateway and codex versions,
   start time, and upstream restarts). An upstream restart closes clients with WebSocket close `1012`;
   an unavailable upstream closes them with `1013`.
@@ -1884,6 +1884,33 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Limits: ephemeral threads and threads without turns have no items to read; the first read of a very
   long thread covers the newest 5,000 items.
 
+## Project Context
+
+The Gateway can keep and search what past Codex conversations decided, for each project on this computer
+([plan 65 D1](../plan/65-d1-context-store.md)). It is off by default. There is no Desktop screen for it yet.
+Collection and search do not call a model.
+
+- Switch: `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
+  is off, `akra/project/status` and `akra/project/list` answer, the other `akra/project/*` requests return
+  `project_context_disabled`, no conversation text is read, and `$AKRA_HOME/context/` is not created. The list
+  shows the projects (from the folders of the conversations) so that a user can lock some before the first start.
+- Files: `$AKRA_HOME/context/context.sqlite` holds the projects, pieces, locks, and forgotten projects.
+  `talk-index.sqlite` holds the searchable copy of the conversations. Text that looks like a secret is not
+  written. Only the index can be deleted: stop the Gateway, delete the `talk-index.sqlite*` files, and the next
+  start reads the conversations again.
+- Collection reads one page at a time in the background and only while no Codex turn that a client of this Gateway
+  watches is running. It continues when a turn ends, when the Codex server becomes ready, and after a request that
+  changes or lists projects; it does not poll. A Gateway stop does not wait for a read. Claude conversations are
+  not read.
+- Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
+  unless it is the current project or the request grants it. When it is on, Akra also uses the search to answer
+  what the user says to it, and keeps decisions with their source.
+- `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
+  also after the switch is turned off and on.
+- Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
+  the Gateway and conversations continue. Archived conversations and `codex exec` runs are not in the list.
+  A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
+
 ## Recovery and Limits
 
 - Invalid or conflicting planning updates pause continuation and preserve review evidence.
@@ -1904,6 +1931,8 @@ The Gateway records the external documents that a thread mentions, without a mod
 - Gateway: `src/adapter/inbound/gateway/`, `crates/outbound/src/adapter/outbound/app_server/gateway_upstream.rs`
 - Work context: `crates/domain/src/domain/work_context.rs`, `crates/services/src/application/service/work_context.rs`,
   `src/adapter/inbound/gateway/context.rs`, `desktop/src/renderer/work/threadDocuments.ts`
+- Project context: `src/composition/project_context.rs`, `crates/services/src/application/service/project_context/`,
+  `src/adapter/inbound/gateway/project_context.rs`, `src/adapter/inbound/cli/project.rs`
 - MCP hub: `src/adapter/inbound/cli/mcp.rs`, `crates/services/src/application/service/mcp_hub.rs`,
   `crates/outbound/src/adapter/outbound/mcp_hub/`
 - Desktop (in development, plan P2): `desktop/` — Electron shell that connects each window to `akra-gateway`;

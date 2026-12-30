@@ -930,7 +930,8 @@ Run `bash scripts/check_native_pr.sh` for broad native changes.
 
 ### V2 프로젝트 맥락의 공통 계약 (M1, #4560)
 
-아직 동작과 저장을 조립하지 않았다. `domain/project_context.rs` 는 값만, ports 는 입출력만 정의한다.
+`domain/project_context.rs` 는 값만, ports 는 입출력만 정의한다. 조립은 `composition/project_context.rs` 하나이다 (M18, #4590).
+잠금은 M7 의 상태, M16 의 상태, 색인, 장부의 순서로만 잡는다.
 원본 읽기 port 의 아이템 id·이전 페이지·작업 폴더 계약은 별도 워커 범위이며 여기서 바꾸지 않는다.
 `Said.readPieces/projectCandidates/projectId`, `SayRequest.projectId`, `WorkView.bots`, `Decision.borrowed` 는 없으면 예전 JSON 과 같은 바이트로 직렬화된다.
 새 장부는 기본 OFF 이다. 상태, 켜기, 목록만 OFF 에서도 허용하며, 나머지는 알려진 method 의 Disabled 응답이다. OFF 의 목록에는 조각이 없다.
