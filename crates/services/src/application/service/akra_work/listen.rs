@@ -266,9 +266,19 @@ impl ListenService {
                 break;
             }
             let wait = timeout.min(records::WAIT);
-            self.find_records(context, &history, &mut batch, wait)?;
+            let lost = self.find_records(context, &history, &mut batch, wait)?;
             if cancel.load(Ordering::Relaxed) {
                 break;
+            }
+            if !lost.is_empty() {
+                let text = if batch.unread {
+                    records::PICK_UNREAD
+                } else {
+                    records::PICK_UNKNOWN
+                };
+                self.notice(context, lost, text, now())?;
+                answered();
+                continue;
             }
             if self.note_records(context, &history, &batch, now()) {
                 answered();
@@ -356,33 +366,47 @@ impl ListenService {
         Ok(())
     }
 
-    /// 찾기는 코드가 한다. 꺼져 있으면 아무것도 바꾸지 않고, 읽지 못하면 기록 없이 듣는다.
+    /// 찾기는 코드가 한다. 꺼져 있으면 아무것도 바꾸지 않고, 읽지 못하면 기록 없이 듣는다. 처리할 수 없는
+    /// 단추의 말을 돌려준다.
     fn find_records(
         &self,
         context: &ListenContext,
         history: &[Said],
         batch: &mut Batch,
         wait: Duration,
-    ) -> Result<()> {
+    ) -> Result<Vec<u64>> {
         // 일이 있는 말은 이미 적힌 선택이다. 찾을 것이 없다.
-        let questions: Vec<_> = history
+        let said = history
             .iter()
-            .filter(|s| s.work_id.is_none() && batch.messages.iter().any(|m| m.number == s.number))
-            .map(|s| Question::of(history, s))
-            .collect();
-        let Some(port) = context.past.as_ref().filter(|_| !questions.is_empty()) else {
-            return Ok(());
+            .filter(|s| s.work_id.is_none() && batch.messages.iter().any(|m| m.number == s.number));
+        let (mut questions, mut lost) = (Vec::new(), Vec::new());
+        for said in said {
+            match Question::of(history, said) {
+                Some(question) => questions.push(question),
+                None => lost.push(said.number),
+            }
+        }
+        let some = !questions.is_empty() || !lost.is_empty();
+        let Some(port) = context.past.as_ref().filter(|_| some) else {
+            return Ok(vec![]);
         };
+        let picked: Vec<_> = questions.iter().filter_map(Question::pick).collect();
         let root = context.repository.as_ref().ok().map(|r| &r.workspace);
         let folders = context.workspace.iter().chain(root).cloned().collect();
         match self.records.read(port, wait, folders, questions) {
-            Past::Off => Ok(()),
-            Past::Unread => {
-                batch.unread = true;
-                Ok(())
+            Past::Off => return Ok(vec![]),
+            Past::Unread => batch.unread = true,
+            Past::Read(records) => {
+                lost.extend(records.gone());
+                batch.add_records(records)?;
             }
-            Past::Read(records) => batch.add_records(records),
         }
+        if batch.unread {
+            lost.extend(picked);
+        }
+        lost.sort_unstable();
+        lost.dedup();
+        Ok(lost)
     }
 
     /// 찾은 것을 답보다 먼저 적는다. 적지 못해도 답은 한다. 다시 들을 때는 새로 찾은 것이 있을 때만 적는다.
@@ -401,7 +425,7 @@ impl ListenService {
                 && s.workspace == context.workspace
                 && records::is_note(s)
         });
-        if shown.any(|s| pieces.iter().all(|piece| s.read_pieces.contains(piece))) {
+        if shown.any(|s| s.text == text && s.read_pieces == pieces) {
             return false;
         }
         let mut said = reply(context, vec![], text, at);
@@ -585,17 +609,21 @@ impl ListenService {
         }) {
             return Ok(false);
         }
-        // 일을 만들지 못하는 까닭이다. 이번에 정한 말은 그래도 남긴다.
+        // 일을 만들거나 고치지 못하는 까닭이다. 이번에 정한 말은 그래도 남긴다.
         let elsewhere = records.and_then(|r| r.target(turn)).filter(|p| !p.now);
         let guidance = match (elsewhere, &context.repository) {
             (Some(project), _) => Some(format!(
-                "지금은 열어 둔 저장소의 일만 시작할 수 있습니다. ‘{}’의 일은 그 프로젝트의 폴더를 연 뒤 다시 말씀해 주세요.",
+                "지금은 열어 둔 저장소의 일만 할 수 있습니다. ‘{}’의 일은 그 프로젝트의 폴더를 연 뒤 다시 말씀해 주세요.",
                 project.name
             )),
-            (None, Err(issue)) if turn.work_id.is_empty() => Some(issue.guidance().to_owned()),
+            (None, Err(issue))
+                if turn.work_id.is_empty() && matches!(turn.action, Action::Plan) =>
+            {
+                Some(issue.guidance().to_owned())
+            }
             _ => None,
         };
-        if let Some(guidance) = guidance.filter(|_| matches!(turn.action, Action::Plan)) {
+        if let Some(guidance) = guidance {
             said.text = guidance;
             self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
