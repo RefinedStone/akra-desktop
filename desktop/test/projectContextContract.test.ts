@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { CONTEXT_RECIPIENTS, PIECE_KINDS, PROJECT_CHANGED, PROJECT_METHODS, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS } from "../src/shared/projectContext";
+import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS } from "../src/shared/projectContext";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "./fake-gateway/fakeGateway";
 import { contractTypeErrors } from "./fixtures/contractTypes";
 
@@ -26,6 +26,11 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     lines.push(bad(paramsType, { ...sample.params, unknown: null }), bad(resultType, { ...sample.result, unknown: null }));
   }
   lines.push(typed("IndexedTalk", contract.indexedTalk), typed("TalkCheckpoint", contract.checkpoint));
+  for (const author of contract.authors) lines.push(typed("PieceAuthor", author));
+  for (const snapshot of contract.readPiecesByStatus) lines.push(typed("ReadPiece", snapshot));
+  for (const recipient of CONTEXT_RECIPIENTS) lines.push(typed("LendParams", { ...contract.methods.lend.params, recipient }));
+  for (const provider of TALK_PROVIDERS) lines.push(typed("IndexedTalk", { ...contract.indexedTalk, provider }));
+  for (const speaker of TALK_SPEAKERS) lines.push(typed("IndexedTalk", { ...contract.indexedTalk, speaker }));
   for (const kind of PIECE_KINDS) lines.push(typed("Piece", { ...contract.methods.putPiece.result, kind }));
   for (const sourceKind of SOURCE_KINDS) lines.push(typed("Piece", { ...contract.methods.putPiece.result, sourceKind }));
   lines.push(
@@ -34,6 +39,8 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     bad("Piece", { ...contract.methods.putPiece.result, author: { kind: "person", unknown: null } }),
     bad("LendParams", { ...contract.methods.lend.params, recipient: "unknown" }),
     bad("IndexedTalk", { ...contract.indexedTalk, speaker: "tool" }),
+    bad("ReadPiece", { ...contract.readPiecesByStatus[0], status: "unknown" }),
+    bad("PieceAuthor", { kind: "bot" }),
     bad("ContextStatus", { ...contract.methods.status.result, enabled: "yes" }),
   );
   expect(contractTypeErrors("projectContext", lines)).toBe("");
@@ -42,7 +49,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
 it("names every method, closed value and OFF response from the common fixture", () => {
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
   expect(contract.changed).toEqual({ method: PROJECT_CHANGED, params: {} });
-  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS });
+  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS });
   expect(contract.methods.status.result).toEqual({ enabled: false, readTalks: 0, totalTalks: 0 });
 });
 

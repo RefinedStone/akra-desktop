@@ -955,3 +955,6 @@ Run `bash scripts/check_native_pr.sh` for broad native changes.
 
 봇 시험은 `akra_ports::test_utils::project_context::FakeProjectContext` 하나를 쓴다.
 test-support 에서만 존재하며, 정한 결과와 빌림·넣은 조각을 기록한다. 운영의 허용 목록과 순위 판단을 대신하지 않는다.
+
+`ReadPiece.kind/status` 는 읽은 종류와 출처의 확인 상태를 함께 남긴다. 상태는 `unchecked/current/needsReview/checking/sourceMissing` 이다.
+단순한 `Piece` 변환은 `unchecked` 이며, 낡음 판정·원본 확인·재확인 동작은 M4/M7/M19 에 남긴다.

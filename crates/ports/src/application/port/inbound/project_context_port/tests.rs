@@ -28,8 +28,15 @@ fn broken_copies(value: &Value) -> Vec<Value> {
             unknown.insert("unknown".into(), Value::Null);
             out.push(Value::Object(unknown));
             for (key, field) in fields {
-                let closed = ["kind", "sourceKind", "recipient", "provider", "speaker"]
-                    .contains(&key.as_str());
+                let closed = [
+                    "kind",
+                    "status",
+                    "sourceKind",
+                    "recipient",
+                    "provider",
+                    "speaker",
+                ]
+                .contains(&key.as_str());
                 let broken = if closed {
                     vec![Value::String("unknown".into())]
                 } else {
@@ -150,4 +157,46 @@ fn old_work_records_omit_empty_context_and_new_records_preserve_snapshots() {
     }
     closed::<Said>(&fixture["projectContext"]["said"]);
     closed::<Decision>(&fixture["projectContext"]["decision"]);
+}
+
+#[test]
+fn every_listed_enum_and_author_shape_round_trips_and_rejects_unknown_values() {
+    fn values<T: DeserializeOwned + Serialize>(samples: &Value) {
+        closed::<Vec<T>>(samples);
+        for value in samples.as_array().unwrap() {
+            closed::<T>(value);
+        }
+        assert!(serde_json::from_value::<T>(Value::String("unknown".into())).is_err());
+    }
+    let fixture = contract();
+    values::<PieceKind>(&fixture["values"]["pieceKind"]);
+    values::<PieceStatus>(&fixture["values"]["pieceStatus"]);
+    values::<SourceKind>(&fixture["values"]["sourceKind"]);
+    values::<ContextRecipient>(&fixture["values"]["recipient"]);
+    values::<TalkProvider>(&fixture["values"]["provider"]);
+    values::<TalkSpeaker>(&fixture["values"]["speaker"]);
+    values::<PieceAuthor>(&fixture["authors"]);
+    closed::<Vec<ReadPiece>>(&fixture["readPiecesByStatus"]);
+    assert!(serde_json::from_value::<PieceAuthor>(serde_json::json!({"kind":"bot"})).is_err());
+}
+
+#[test]
+fn a_snapshot_kind_and_source_status_are_explicit_without_claiming_a_check() {
+    let fixture = contract();
+    let piece: Piece =
+        serde_json::from_value(fixture["methods"]["putPiece"]["result"].clone()).unwrap();
+    let snapshot = ReadPiece::from(&piece);
+    assert_eq!(snapshot.kind, piece.kind);
+    assert_eq!(snapshot.status, PieceStatus::Unchecked);
+    let snapshots: Vec<ReadPiece> =
+        serde_json::from_value(fixture["readPiecesByStatus"].clone()).unwrap();
+    assert_eq!(snapshots.len(), 5);
+    assert_eq!(snapshots[2].status, PieceStatus::NeedsReview);
+    assert_eq!(snapshots[3].status, PieceStatus::Checking);
+    assert_eq!(snapshots[4].status, PieceStatus::SourceMissing);
+    assert!(
+        snapshots
+            .iter()
+            .all(|sample| sample.text == piece.text && sample.ask == piece.ask)
+    );
 }

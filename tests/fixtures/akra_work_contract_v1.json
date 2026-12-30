@@ -1312,7 +1312,9 @@
           "sourceKind": "talk",
           "sourceRef": "codex:thread-example:item-1",
           "sourceVersion": "v1",
-          "seenAt": 1800000000000
+          "seenAt": 1800000000000,
+          "kind": "decision",
+          "status": "needsReview"
         }
       ],
       "projectCandidates": [

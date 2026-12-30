@@ -93,10 +93,24 @@ pub struct PieceRef {
     pub project_id: String,
 }
 
+/// 출처를 읽어 본 결과의 표시이다. 판정과 다시 읽기는 M4/M7/M19 에서 한다.
+/// 단순한 값 변환은 검증이 아니므로 Unchecked 이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PieceStatus {
+    Unchecked,
+    Current,
+    NeedsReview,
+    Checking,
+    SourceMissing,
+}
+
 /// 그때 읽은 글과 출처이다. 현재 조각을 다시 읽어서 과거의 답을 바꾸지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadPiece {
+    pub kind: PieceKind,
+    pub status: PieceStatus,
     pub piece_id: String,
     pub project_id: String,
     pub ask: Option<String>,
@@ -110,6 +124,8 @@ pub struct ReadPiece {
 impl From<&Piece> for ReadPiece {
     fn from(piece: &Piece) -> Self {
         Self {
+            kind: piece.kind,
+            status: PieceStatus::Unchecked,
             piece_id: piece.id.clone(),
             project_id: piece.project_id.clone(),
             ask: piece.ask.clone(),
