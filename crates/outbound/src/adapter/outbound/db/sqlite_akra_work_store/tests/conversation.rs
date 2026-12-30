@@ -33,6 +33,33 @@ fn answer_number_is_the_committed_row_and_stale_or_secret_writes_are_atomic() {
     assert_eq!(everything(&home.open()), before);
 }
 
+/// V2 맥락의 칸이 다시 연 장부에서도 같다.
+#[test]
+fn context_fields_of_speech_and_decisions_survive_a_restart() {
+    let home = Home::new();
+    let store = home.open();
+    let answered: Said = sample("/projectContext/said");
+    let picked: Said = sample("/projectContext/picked");
+    assert!(!answered.read_pieces.is_empty() && !answered.project_candidates.is_empty());
+    assert!(picked.project_id.is_some());
+    let mut work = new_work("feature");
+    work.decisions = vec![sample("/projectContext/decision")];
+    assert!(work.decisions[0].borrowed.is_some());
+
+    let first = store.say(&picked).unwrap();
+    let change = WorkChange {
+        said: Some(&answered),
+        ..WorkChange::default()
+    };
+    store.save(&mut work, change).unwrap();
+    drop(store);
+    let said = [(first, picked), (first + 1, answered)];
+    let said = said.map(|(number, said)| Said { number, ..said });
+    let store = home.open();
+    assert_eq!(store.said(0).unwrap(), said);
+    assert_eq!(store.work(&work.id).unwrap(), Some(work));
+}
+
 #[test]
 fn a_numbered_answer_cannot_write_speech_for_another_work() {
     let home = Home::new();

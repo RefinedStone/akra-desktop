@@ -1112,6 +1112,26 @@
     "listening": [
       "now",
       "failed"
+    ],
+    "role": [
+      "plan",
+      "split",
+      "build",
+      "review",
+      "explore",
+      "research",
+      "read"
+    ],
+    "attemptState": [
+      "sending",
+      "thrown",
+      "looking",
+      "again",
+      "quiet",
+      "passed",
+      "moved",
+      "dropped",
+      "failed"
     ]
   },
   "changed": {
@@ -1324,6 +1344,21 @@
         }
       ]
     },
+    "say": {
+      "text": "샘플 프로젝트",
+      "workspace": null,
+      "projectId": "p-example"
+    },
+    "picked": {
+      "number": 3,
+      "who": "me",
+      "text": "샘플 프로젝트",
+      "at": 1798506180000,
+      "workId": null,
+      "workspace": null,
+      "answers": [],
+      "projectId": "p-example"
+    },
     "decision": {
       "id": "d-who",
       "ask": "누가 쓰나",
@@ -1337,6 +1372,22 @@
         "pieceId": "piece-1",
         "projectId": "p-example"
       }
-    }
+    },
+    "bots": [
+      {
+        "attemptId": "attempt-example",
+        "chunkId": "c-1",
+        "role": "build",
+        "engine": "dot",
+        "state": "thrown"
+      },
+      {
+        "attemptId": "attempt-plan",
+        "chunkId": null,
+        "role": "plan",
+        "engine": "codex",
+        "state": "looking"
+      }
+    ]
   }
 }

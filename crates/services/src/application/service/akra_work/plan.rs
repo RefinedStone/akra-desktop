@@ -295,6 +295,7 @@ impl PlanService<'_> {
         let said = Said {
             read_pieces: Vec::new(),
             project_candidates: Vec::new(),
+            project_id: None,
             number: 0,
             who: Speaker::Akra,
             text: format!(

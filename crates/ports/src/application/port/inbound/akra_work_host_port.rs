@@ -7,7 +7,7 @@ use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::akra_work::attempt::{Attempt, Receipt};
+use crate::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, EngineSettings, ModelChoice};
 use crate::domain::akra_work::{Said, Work};
 
@@ -65,6 +65,10 @@ pub struct SayRequest {
     pub text: String,
     /// 열려 있는 폴더이다. 저장소와 관계없는 말이면 없다.
     pub workspace: Option<String>,
+    /// 후보의 단추로 고른 프로젝트 (`ProjectCandidate::project_id`) 이다. `text` 는 그 단추의 글이다. 고르지 않았으면
+    /// 보내지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +136,20 @@ pub struct WorkView {
     /// 적기만 했고 기획을 시작하지 않았다. 참일 때만 보낸다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_started: bool,
+    /// 지금 부른 봇이다. 구조 보기만 쓴다. 비어 있으면 보내지 않는다. 채우는 일은 #4570 이다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bots: Vec<CalledBot>,
+}
+
+/// 닫히지도 통과하지도 않은 `Attempt` 하나이다. 빌린 조각은 `akra/project/lends` 에 `attempt_id` 로 묻는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CalledBot {
+    pub attempt_id: String,
+    pub chunk_id: Option<String>,
+    pub role: Role,
+    pub engine: Engine,
+    pub state: AttemptState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,6 +355,25 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_project_and_called_bots_are_sent_only_when_present() {
+        let sample = &contract()["projectContext"];
+        assert_closed::<SayRequest>(&sample["say"]);
+        assert_closed::<Vec<CalledBot>>(&sample["bots"]);
+        let mut view = contract()["methods"]["read"]["results"]["feature"]["works"][0].clone();
+        view["bots"] = sample["bots"].clone();
+        assert_closed::<WorkView>(&view);
+        let say = SayRequest {
+            text: "말".into(),
+            workspace: None,
+            project_id: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&say).unwrap(),
+            r#"{"text":"말","workspace":null}"#
+        );
+    }
+
+    #[test]
     fn different_works_are_the_same_type() {
         let contract = contract();
         let read = &contract["methods"]["read"];
@@ -389,6 +426,8 @@ mod tests {
         assert_closed::<Vec<WorkStage>>(&values["workStage"]);
         assert_closed::<Vec<ChunkState>>(&values["chunkState"]);
         assert_closed::<Vec<RowMark>>(&values["rowMark"]);
+        assert_closed::<Vec<Role>>(&values["role"]);
+        assert_closed::<Vec<AttemptState>>(&values["attemptState"]);
         assert_closed::<Vec<Listening>>(&values["listening"]);
         assert_eq!(serde_json::to_value(Engine::ALL).unwrap(), values["engine"]);
     }

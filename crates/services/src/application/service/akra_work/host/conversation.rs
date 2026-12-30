@@ -35,11 +35,19 @@ impl AkraWorkHost {
         {
             return Err(invalid("akra_workspace_missing"));
         }
+        if request
+            .project_id
+            .as_ref()
+            .is_some_and(|project| project.trim().is_empty())
+        {
+            return Err(invalid("akra_project_missing"));
+        }
         // Keep the exact text and scope. C7 uses both as durable evidence when
         // a committed request loses its response; normalization breaks that.
         let said = Said {
             read_pieces: Vec::new(),
             project_candidates: Vec::new(),
+            project_id: request.project_id,
             number: 0,
             who: Speaker::Me,
             text: request.text,
@@ -83,6 +91,7 @@ impl AkraWorkHost {
         let said = Said {
             read_pieces: Vec::new(),
             project_candidates: Vec::new(),
+            project_id: None,
             number: 0,
             who: Speaker::Me,
             text: option.label.clone(),
@@ -217,6 +226,7 @@ impl AkraWorkHost {
                     work,
                     dot_room,
                     not_started,
+                    bots: Vec::new(),
                 }
             })
             .collect();

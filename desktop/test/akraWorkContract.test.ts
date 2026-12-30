@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 import { akraMessageIds } from "../src/renderer/views/dotSend";
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS, CHUNK_STATES, ENGINES, LISTENING, ROW_MARKS, WORK_STAGES, type EnginesResult, type ReadResult } from "../src/shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS, ATTEMPT_STATES, BOT_ROLES, CHUNK_STATES, ENGINES, LISTENING, ROW_MARKS, WORK_STAGES, type EnginesResult, type ReadResult } from "../src/shared/akraWork";
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 /** Rust 의 `akra_work_host_port.rs` 시험이 같은 파일을 읽는다. */
@@ -24,6 +24,8 @@ const refused = (type: string, value: unknown) => `// @ts-expect-error\n${typed(
 it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
     typed("Said", contract.projectContext.said), typed("Decision", contract.projectContext.decision),
+    typed("SayParams", contract.projectContext.say), typed("Said", contract.projectContext.picked),
+    typed("WorkView", { ...reads.deciding!.works[0], bots: contract.projectContext.bots }),
     typed("SayParams", methods.say.params), typed("SayResult", methods.say.result),
     typed("StopParams", methods.stop.params), typed("StopResult", methods.stop.result),
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),
@@ -42,6 +44,9 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
   const { goal: _goal, ...noGoal } = work;
   expect(typeErrors([
     refused("SayResult", { number: "1" }),
+    refused("SayParams", { ...contract.projectContext.say, projectId: null }),
+    refused("CalledBot", { ...contract.projectContext.bots[0], role: "unknown" }),
+    refused("CalledBot", { ...contract.projectContext.bots[0], state: "unknown" }),
     refused("Work", noGoal),
     refused("Work", { ...work, unknown: null }),
     refused("Work", { ...work, project: null }),
@@ -59,7 +64,7 @@ it("names the methods and lists the values as the Gateway does", () => {
   const names = Object.fromEntries(Object.entries(methods).map(([name, sample]) => [name, (sample as { method: string }).method]));
   expect(names).toEqual(AKRA_WORK_METHODS);
   expect(contract.changed).toEqual({ method: AKRA_WORK_CHANGED, params: {} });
-  expect(contract.values).toEqual({ workStage: WORK_STAGES, chunkState: CHUNK_STATES, rowMark: ROW_MARKS, engine: ENGINES, listening: LISTENING });
+  expect(contract.values).toEqual({ workStage: WORK_STAGES, chunkState: CHUNK_STATES, rowMark: ROW_MARKS, engine: ENGINES, listening: LISTENING, role: BOT_ROLES, attemptState: ATTEMPT_STATES });
 });
 
 it("draws different works from the same four parts, and a short question has no sheet", () => {

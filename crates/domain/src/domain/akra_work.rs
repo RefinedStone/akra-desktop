@@ -185,6 +185,9 @@ pub struct Said {
     pub read_pieces: Vec<crate::domain::project_context::ReadPiece>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub project_candidates: Vec<crate::domain::project_context::ProjectCandidate>,
+    /// 사람이 후보의 단추로 고른 프로젝트이다. 듣기는 요청이 아니라 장부를 읽으므로 말과 함께 남긴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

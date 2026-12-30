@@ -26,12 +26,20 @@ export const ROW_MARKS = ["open", "yes", "no", "attention"] as const;
 /** Akra 가 지금 듣고 있거나, 마지막으로 들으려다 답하지 못했다. */
 export const LISTENING = ["now", "failed"] as const;
 export const ENGINES = ["dot", "codex", "claude", "tunnel"] as const;
+/** 봇의 역할과 시도의 상태이다. 구조 보기만 쓴다. */
+export const BOT_ROLES = ["plan", "split", "build", "review", "explore", "research", "read"] as const;
+export const ATTEMPT_STATES = ["sending", "thrown", "looking", "again", "quiet", "passed", "moved", "dropped", "failed"] as const;
 export type WorkStage = (typeof WORK_STAGES)[number];
 export type ChunkState = (typeof CHUNK_STATES)[number];
 export type RowMark = (typeof ROW_MARKS)[number];
 export type Engine = (typeof ENGINES)[number];
 
-export interface SayParams { readonly text: string; readonly workspace: string | null }
+export interface SayParams {
+  readonly text: string;
+  readonly workspace: string | null;
+  /** 후보의 단추로 고른 프로젝트이다. `text` 는 그 단추의 글이다. */
+  readonly projectId?: string;
+}
 export interface StopParams { readonly workId: string; readonly revision: number }
 export interface StopResult { readonly workId: string }
 export interface AnswerParams { readonly workId: string; readonly questionId: string; readonly optionId: string }
@@ -59,6 +67,8 @@ export interface Said {
   readonly answers: readonly number[];
   readonly readPieces?: readonly ReadPiece[];
   readonly projectCandidates?: readonly ProjectCandidate[];
+  /** 사람이 후보의 단추로 고른 프로젝트이다. */
+  readonly projectId?: string;
 }
 export interface WorkView {
   readonly work: Work;
@@ -66,6 +76,16 @@ export interface WorkView {
   readonly dotRoom: { readonly dotId: string; readonly roomId: string } | null;
   /** 적기만 했고 기획을 시작하지 않았다. */
   readonly notStarted?: boolean;
+  /** 지금 부른 봇이다. 구조 보기만 쓴다. */
+  readonly bots?: readonly CalledBot[];
+}
+/** 빌린 조각은 `akra/project/lends` 에 `attemptId` 로 묻는다. */
+export interface CalledBot {
+  readonly attemptId: string;
+  readonly chunkId: string | null;
+  readonly role: (typeof BOT_ROLES)[number];
+  readonly engine: Engine;
+  readonly state: (typeof ATTEMPT_STATES)[number];
 }
 export interface Work {
   readonly id: string;
