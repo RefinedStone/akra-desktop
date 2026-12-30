@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 
 use crate::adapter::outbound::app_server::cloud_dots::dots_account;
 use crate::adapter::outbound::app_server::cloud_upstream::codex_auth_path;
@@ -10,6 +10,7 @@ use crate::adapter::outbound::app_server::codex_thread::CodexThreadBackend;
 use crate::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
 use crate::adapter::outbound::git::repository_state::GitRepositoryStateAdapter;
+use crate::adapter::outbound::github::issue_snapshot::GithubApiAccessError;
 use crate::adapter::outbound::github::pull_request::GithubPullRequestAdapter;
 use crate::adapter::outbound::github::{GithubReviewPollerAdapter, repository};
 use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
@@ -19,6 +20,7 @@ use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort
 use crate::application::port::outbound::dots_port::DotsPort;
 use crate::application::service::akra_work::dot_throw::DotThrowService;
 use crate::application::service::akra_work::host::{AkraWorkHost, CycleConnection};
+use crate::application::service::akra_work::listen::RepositoryIssue;
 use crate::application::service::akra_work::look::{LookService, PullReader};
 use crate::configuration::{
     ResolvedAkraConfig, SettingKey, SettingOrigin, current_process_config_for_workspace,
@@ -153,14 +155,13 @@ fn read_repository(home: &Path, workspace: &str) -> Result<(String, WorkReposito
     let root = GitRepositoryStateAdapter::worktree_root(Path::new(workspace))
         .ok()
         .flatten()
-        .context("akra_workspace_not_git")?;
+        .ok_or(RepositoryIssue::NotGit)?;
     let project = GithubReviewPollerAdapter::review_repository(Path::new(&root))
-        .map_err(|error| refused("akra_repository_not_github", &error))?;
-    let github = repository::read_repository(home, &project)
-        .map_err(|error| refused("akra_repository_unreadable", &format!("{error:#}")))?;
+        .map_err(|_| RepositoryIssue::NotGitHub)?;
+    let github = repository::read_repository(home, &project).map_err(repository_issue)?;
     // 사람이 개발 브랜치를 정하지 않았으면 GitHub 의 기본 브랜치이다.
     let config = current_process_config_for_workspace(Path::new(&root))
-        .map_err(|error| refused("akra_base_branch_unreadable", &error))?;
+        .map_err(|_| RepositoryIssue::BranchUnreadable)?;
     let base_branch = config
         .and_then(chosen_branch)
         .unwrap_or(github.default_branch);
@@ -178,10 +179,12 @@ fn chosen_branch(config: ResolvedAkraConfig) -> Option<String> {
     (*origin != SettingOrigin::Builtin).then_some(config.config.parallel.integration_branch)
 }
 
-/// 어댑터의 글은 다른 기능의 말이므로 사람에게는 code 만 주고, 까닭은 log 에 남긴다.
-fn refused(code: &'static str, cause: &dyn std::fmt::Display) -> anyhow::Error {
-    tracing::warn!(code, %cause, "the repository of a dot throw is not known");
-    anyhow!(code)
+fn repository_issue(error: anyhow::Error) -> RepositoryIssue {
+    match error.downcast_ref::<GithubApiAccessError>() {
+        Some(GithubApiAccessError::LoginRequired) => RepositoryIssue::LoginRequired,
+        Some(GithubApiAccessError::CliUnavailable) => RepositoryIssue::CliUnavailable,
+        None => RepositoryIssue::ReadFailed,
+    }
 }
 
 #[cfg(test)]

@@ -103,7 +103,7 @@ fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
     ListenService::new(db.clone(), bot.clone(), bot.clone()).drain(
         &ListenContext {
             workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
-            repository: w.repository,
+            repository: Ok(w.repository.unwrap()),
             project: w.project,
             budget: w.budget,
         },
@@ -291,7 +291,7 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
         let w = work();
         let mut context = ListenContext {
             workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
-            repository: w.repository,
+            repository: Ok(w.repository.unwrap()),
             project: w.project,
             budget: w.budget,
         };
@@ -831,7 +831,7 @@ fn changing_a_question_during_delegation_does_not_delegate_the_replacement() {
             .drain(
                 &ListenContext {
                     workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
-                    repository: w.repository.clone(),
+                    repository: Ok(w.repository.clone().unwrap()),
                     project: w.project.clone(),
                     budget: w.budget.clone(),
                 },

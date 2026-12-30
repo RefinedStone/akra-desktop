@@ -12,7 +12,9 @@ use super::AkraWorkHost;
 use crate::application::port::inbound::akra_work_host_port::Listening;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
-use crate::application::service::akra_work::listen::{ListenContext, ListenService};
+use crate::application::service::akra_work::listen::{
+    ListenContext, ListenService, RepositoryIssue,
+};
 use crate::domain::akra_work::engine::Engine;
 
 /// 한 번 부르는 시간이다. 넘으면 답하지 못한 것이다.
@@ -182,16 +184,20 @@ impl AkraWorkHost {
     fn listen_context(&self, workspace: Option<String>) -> ListenContext {
         let known = workspace
             .as_deref()
-            .and_then(|folder| match (self.repository)(folder) {
-                Ok(known) => Some(known),
-                Err(error) => {
-                    tracing::warn!(%error, "akra listens without a repository");
-                    None
-                }
+            .ok_or(RepositoryIssue::NoFolder)
+            .and_then(|folder| {
+                (self.repository)(folder).map_err(|error| {
+                    let issue = error
+                        .downcast_ref::<RepositoryIssue>()
+                        .copied()
+                        .unwrap_or(RepositoryIssue::ReadFailed);
+                    tracing::warn!(%issue, "akra listens without a repository");
+                    issue
+                })
             });
         let (project, repository) = match known {
-            Some((project, repository)) => (project, Some(repository)),
-            None => (folder_name(workspace.as_deref()), None),
+            Ok((project, repository)) => (project, Ok(repository)),
+            Err(issue) => (folder_name(workspace.as_deref()), Err(issue)),
         };
         ListenContext {
             project,
