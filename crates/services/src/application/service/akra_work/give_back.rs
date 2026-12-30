@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 
 use super::cycle::{self, Now};
-use super::dot_throw::{contains_text, past_piece, protected_text};
+use super::dot_throw::{DATA_HEADER, contains_text, past_piece, protected_text};
 use super::listen::DELEGATED;
 use crate::application::port::inbound::project_context_port::{
     ListResponse, ProjectContextError, ProjectContextPort, PutPieceRequest,
@@ -16,7 +16,7 @@ use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{DecidedBy, Decision, Said, Speaker, Work, WorkStage};
 use crate::domain::git_graph::is_git_commit_id;
 use crate::domain::project_context::{
-    Lend, Piece, PieceAuthor, PieceKind, Project, ProjectPlace, SourceKind,
+    Lend, Piece, PieceAuthor, PieceKind, Project, ProjectPlace, ReadPiece, SourceKind,
 };
 use crate::domain::work_context::{external_resource_recognizers, extract_external_resources};
 
@@ -31,6 +31,11 @@ pub(super) fn read_id(work_id: &str) -> String {
 /// 다 돌려주었다는 표시이다. 부른 봇은 없다. 표시가 없으면 사람이 지운 조각이 다시 생긴다.
 fn given_id(work_id: &str) -> String {
     format!("{work_id}/given")
+}
+
+/// 기다리는 것이 있을 때, 이미 처리한 조각의 표시이다. 그 id 가 `findings` 에 있다. 까닭은 `given_id` 와 같다.
+fn partly_id(work_id: &str) -> String {
+    format!("{work_id}/given/partly")
 }
 
 pub struct GiveBackService<'a> {
@@ -80,8 +85,7 @@ impl GiveBackService<'_> {
 
     fn give_one(&self, work_id: &str, listed: &ListResponse, said: &[Said]) -> Result<()> {
         let now = cycle::read(self.ledger, work_id)?;
-        let given = given_id(work_id);
-        if now.work.stage != WorkStage::Done || now.attempts.iter().any(|it| it.id == given) {
+        if now.work.stage != WorkStage::Done || now.attempt(&given_id(work_id)).is_some() {
             return Ok(());
         }
         let Some(project) = project_of(&now.work, listed) else {
@@ -89,25 +93,48 @@ impl GiveBackService<'_> {
         };
         let mut found = self.decisions(&now, project, said);
         found.extend(self.facts(&now, project)?);
-        let mut missing = false;
+        let partly = now.attempt(&partly_id(work_id));
+        let before = partly.map_or(&[][..], |it| &it.findings);
+        let mut handled = before.to_vec();
+        let (mut missing, mut failed) = (false, None);
         for found in found {
-            missing |= !self.put(found, project.generation)?;
+            let id = found.piece.id.clone();
+            if handled.iter().any(|it| it.id == id) {
+                continue;
+            }
+            match self.put(found, project.generation) {
+                Ok(true) => handled.push(Finding {
+                    id,
+                    text: String::new(),
+                    source: String::new(),
+                }),
+                Ok(false) => missing = true,
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
         }
-        let last = now.attempts.iter().map(|it| it.started_at).max();
-        if missing && last.is_some_and(|at| self.now - at < WAIT_MS) {
-            return Ok(());
+        // 표시는 일이 끝난 뒤의 것이므로 기다린 시간에 넣지 않는다.
+        let last = now.attempts.iter().filter(|it| it.id != partly_id(work_id));
+        let last = last.map(|it| it.started_at).max();
+        let waits = missing && last.is_some_and(|at| self.now - at < WAIT_MS);
+        let is_done = !waits && failed.is_none();
+        if is_done || handled.len() > before.len() {
+            let id = if is_done { given_id } else { partly_id };
+            let mark = Attempt {
+                state: AttemptState::Passed,
+                findings: handled,
+                ..reader(&now.work, id(work_id), self.now)
+            };
+            let change = WorkChange {
+                attempts: &[mark],
+                ..WorkChange::default()
+            };
+            // 그 사이에 바뀌었으면 다음에 다시 한다. 조각의 id 가 같으므로 늘지 않는다.
+            cycle::save(self.ledger, &mut now.work.clone(), change)?;
         }
-        let attempt = Attempt {
-            state: AttemptState::Passed,
-            ..reader(&now.work, given, self.now)
-        };
-        let change = WorkChange {
-            attempts: &[attempt],
-            ..WorkChange::default()
-        };
-        // 그 사이에 바뀌었으면 다음에 다시 한다. 조각의 id 가 같으므로 늘지 않는다.
-        cycle::save(self.ledger, &mut now.work.clone(), change)?;
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     /// 열리는 출처가 없으면 거짓이다. 앞 조각을 덮으라고 하지 않는다: 서로 다르면 사람이 정한다 (D1 §6).
@@ -282,6 +309,33 @@ pub(super) fn reader(work: &Work, id: String, at: i64) -> Attempt {
     }
 }
 
+/// 만든 dot 의 말을 다른 봇에 보내도 되는지이다. 보낸 자료와 지난 답이 모두 이 프로젝트이거나 지금 열린 프로젝트의 것이어야
+/// 한다. 허락은 그 보내기 한 번의 것이고, 보낸 뒤에 잠그거나 잊은 프로젝트의 글도 말에 섞여 있을 수 있다. 빌림의 기록은 잊으면
+/// 지워지므로 보낸 글에서 읽는다.
+pub(super) fn may_read(
+    builder: &Attempt,
+    work: &Work,
+    own: &Project,
+    listed: &ListResponse,
+) -> bool {
+    let open = |id: &String| {
+        let mut projects = listed.projects.iter().map(|it| &it.project);
+        *id == own.id || projects.any(|it| it.id == *id && !it.locked)
+    };
+    let granted = builder.granted_projects.iter().flatten().next().is_some();
+    let messages = builder.throw.iter().flat_map(|it| &it.messages);
+    let mut lent = messages.filter_map(|it| Some(it.text.split_once(DATA_HEADER)?.1));
+    let mut past = work.decisions.iter().filter_map(past_piece);
+    !granted
+        && past.all(|it| open(&it.project_id))
+        && lent.all(|data| {
+            // 읽지 못하면 무엇을 보냈는지 모른다.
+            let mut pieces = serde_json::Deserializer::from_str(data).into_iter::<Vec<ReadPiece>>();
+            let pieces = pieces.next().and_then(|it| it.ok());
+            pieces.is_some_and(|it| it.iter().all(|piece| open(&piece.project_id)))
+        })
+}
+
 /// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만이다. 듣기와 던지기의 규칙과 같다.
 pub(super) fn project_of<'a>(work: &Work, listed: &'a ListResponse) -> Option<&'a Project> {
     let root = &work.repository.as_ref()?.workspace;
@@ -310,6 +364,11 @@ impl<'a> Spoken<'a> {
             said.iter()
                 .find(|it| it.number == *number && it.who == Speaker::Me)
         };
+        // 단추로 고른 말은 결정을 바로 바꾼다. 거기에 단 답은 확인일 뿐이다 (`ListenService::apply`).
+        let picked = |it: &Said| {
+            let mut heard = it.answers.iter().filter_map(mine);
+            heard.any(|it| it.work_id.is_some())
+        };
         // 문장을 더한 말은 기획을 부른다. 답이 아니다.
         let plans = |it: &Said| {
             let first = it.answers.first().map(|number| format!("plan-{number}"));
@@ -322,7 +381,7 @@ impl<'a> Spoken<'a> {
             .filter(|it| it.work_id.as_ref() == Some(&work.id));
         let heard = of_work.filter_map(|it| match it.who {
             Speaker::Me => Some(vec![it]),
-            Speaker::Akra if it.answers.is_empty() || plans(it) => None,
+            Speaker::Akra if it.answers.is_empty() || plans(it) || picked(it) => None,
             Speaker::Akra => Some(it.answers.iter().filter_map(mine).collect()),
         });
         let person = work.decisions.iter();
@@ -334,11 +393,13 @@ impl<'a> Spoken<'a> {
     }
 
     /// 어느 말인지 모르면 없다. 틀린 출처를 적지 않는다.
+    /// shortcut: 짝이 맞지 않고 같은 답이 둘이면 뺀다, 결정이 말의 번호를 갖게 되면 (`Decision` 의 새 칸) 바로 읽는다.
     fn of(&self, decision: &Decision) -> Option<&'a Said> {
         let answer = decision.answer.as_deref()?.trim();
+        // 짧은 답은 다른 말에도 우연히 들어 있다.
         let says = |it: &&&Said| {
             let text = it.text.trim();
-            text == answer || (answer.chars().count() > 1 && text.contains(answer))
+            text == answer || (answer.chars().count() >= 4 && text.contains(answer))
         };
         // 남은 버전마다 말이 하나씩 있다. 수가 같으면 순서대로 짝이다.
         if self.heard.len() == self.revisions.len() {
@@ -350,7 +411,9 @@ impl<'a> Spoken<'a> {
             let only = heard.first().filter(|_| heard.len() == 1);
             return heard.iter().rfind(says).or(only).copied();
         }
-        self.heard.iter().flatten().rfind(says).copied()
+        let mut same = self.heard.iter().flatten().filter(says);
+        let only = same.next().copied()?;
+        same.all(|it| it.number == only.number).then_some(only)
     }
 }
 

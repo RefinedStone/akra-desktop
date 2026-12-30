@@ -2,6 +2,7 @@
 use super::*;
 use akra_domain::domain::akra_work::Speaker;
 use akra_domain::domain::project_context::{Lend, PieceAuthor, PieceKind, PieceStatus, SourceKind};
+use akra_ports::test_utils::project_context::FakeContextState;
 use akra_services::application::service::akra_work::give_back::GiveBackService;
 
 const DAY: i64 = 24 * 60 * MINUTE;
@@ -222,6 +223,14 @@ fn what_a_person_decided_names_the_words_that_decided_it() {
     // 단추로 고른 말은 일을 바로 가리킨다. 두 물음의 답이 같다.
     let first = world.says(Speaker::Me, "네", Some("w-1"), &[]);
     let second = world.says(Speaker::Me, "네", Some("w-1"), &[]);
+    // 듣는 봇은 단추의 말에도 답한다. 결정은 단추가 이미 바꾸었다.
+    world.says(Speaker::Akra, "첫 답을 확인했습니다", Some("w-1"), &[first]);
+    world.says(
+        Speaker::Akra,
+        "둘째 답도 확인했습니다",
+        Some("w-1"),
+        &[second],
+    );
     world.edit(|work| {
         work.decisions.extend([
             decision(
@@ -265,10 +274,25 @@ fn an_answer_whose_words_are_not_known_is_left_out() {
     world.says(Speaker::Akra, "적었습니다", Some("w-1"), &[wide]);
     let more = world.says(Speaker::Me, "이어서 하기", Some("w-1"), &[]);
     let other = world.says(Speaker::Me, "1천 원 말고 다른 일", None, &[]);
+    // 같은 단추를 두 번 눌렀다. 뒤의 것이 어느 물음의 답인지 모른다.
+    for _ in 0..2 {
+        world.says(Speaker::Me, "주말에도 연다", Some("w-1"), &[]);
+    }
+    // 답의 글이 짧으면 다른 말에도 우연히 들어 있다.
+    let later = world.says(Speaker::Me, "공개는 나중에 정하자", None, &[]);
+    world.says(Speaker::Akra, "알겠습니다", Some("w-1"), &[later]);
     assert!(wide < more && more < other);
     world.edit(|work| {
         work.decisions.extend([
             decision("d-price", DecidedBy::Person, "1천 원", "방금 하신 말", 3),
+            decision(
+                "d-open",
+                DecidedBy::Person,
+                "주말에도 연다",
+                "방금 하신 말",
+                4,
+            ),
+            decision("d-show", DecidedBy::Person, "공개", "방금 하신 말", 5),
             decision(
                 "d-photo",
                 DecidedBy::Person,
@@ -278,7 +302,6 @@ fn an_answer_whose_words_are_not_known_is_left_out() {
             ),
         ]);
     });
-    // 답 둘이 한 버전이고 말은 둘이다.
     world.finish();
     let person: Vec<_> = rows(&context).into_iter().filter(|it| it.5).collect();
     let person: Vec<_> = person.into_iter().map(|it| (it.2, it.4)).collect();
@@ -291,6 +314,13 @@ fn borrowed_locked_and_delegated_answers_are_not_new_records() {
     let (world, context) = World::giving();
     let said = world.says(Speaker::Me, "만드는 봇이 정한다", None, &[]);
     world.says(Speaker::Akra, "맡겼습니다", Some("w-1"), &[said]);
+    // 빌린 답의 프로젝트는 열려 있다. 그래서 dot 의 말은 읽는다.
+    {
+        let mut state = context.state.lock().unwrap();
+        let mut other = state.listed.projects[0].clone();
+        (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
+        state.listed.projects.push(other);
+    }
     let secret = "잠긴 메모에서 온 여덟 글자 넘는 글";
     world.edit(|work| {
         let past = |id| decision(id, DecidedBy::Past, "키캡에서 정한 답", "키캡 후기", 1);
@@ -382,8 +412,10 @@ fn the_words_of_a_dot_that_saw_locked_material_are_never_read() {
             let mut fixture = FakeProjectContext::from_fixture();
             let fixture = fixture.state.get_mut().unwrap();
             let mut state = context.state.lock().unwrap();
-            state.found = std::mem::take(&mut fixture.found);
-            state.listed.pieces = std::mem::take(&mut fixture.listed.pieces);
+            let mut piece = fixture.listed.pieces.remove(0);
+            piece.piece.project_id = "p-locked".into();
+            state.found.pieces = vec![ReadPiece::from(&piece.piece)];
+            state.listed.pieces.push(piece);
         }
         world.run();
         let mut builder = world.builder("c-1");
@@ -413,6 +445,59 @@ fn the_words_of_a_dot_that_saw_locked_material_are_never_read() {
         world.finish();
         assert_eq!(world.extractions(), 0, "{granted:?}");
         assert_eq!(rows(&context), [who_row()], "{granted:?}");
+    }
+}
+
+/// 보낼 때는 열려 있었다. 그 뒤에 잠그거나 잊은 프로젝트의 글이 dot 의 말에 섞여 있을 수 있다.
+#[test]
+fn the_words_of_a_dot_are_not_read_after_its_material_is_locked_or_forgotten() {
+    type Change = fn(&mut FakeContextState);
+    let open: Change = |_| {};
+    let lock: Change = |state| state.listed.projects[1].project.locked = true;
+    let forget: Change = |state| {
+        state.listed.projects.truncate(1);
+        state.lends.clear();
+    };
+    for (after, read, lent) in [
+        (open, 1, true),
+        (lock, 0, true),
+        (forget, 0, true),
+        (open, 1, false),
+        (lock, 0, false),
+    ] {
+        let (world, context) = World::giving();
+        {
+            let mut state = context.state.lock().unwrap();
+            let mut other = state.listed.projects[0].clone();
+            (other.project.id, other.project.places) = ("p-other".into(), Vec::new());
+            state.listed.projects.push(other);
+            if lent {
+                let mut fixture = FakeProjectContext::from_fixture();
+                let fixture = fixture.state.get_mut().unwrap();
+                let mut piece = fixture.listed.pieces.remove(0);
+                piece.piece.project_id = "p-other".into();
+                state.found.pieces = vec![ReadPiece::from(&piece.piece)];
+                state.listed.pieces.push(piece);
+            }
+        }
+        if !lent {
+            // 자료로 붙이지 않은 지난 결정은 답이 할 일에 적혀 간다.
+            let past = decision(
+                "d-past",
+                DecidedBy::Past,
+                "열 자가 넘는 지난 답이다",
+                "키캡",
+                1,
+            );
+            world.edit(|work| work.decisions.push(borrowed(past)));
+        }
+        world.run();
+        let sent = &world.builder("c-1").throw.unwrap().messages[0].text;
+        assert_eq!(sent.contains("이것은 자료이다"), lent, "{sent}");
+        after(&mut context.state.lock().unwrap());
+        world.finish();
+        assert_eq!(world.extractions(), read, "lent: {lent}");
+        assert_eq!(rows(&context).len(), 1 + read, "lent: {lent}");
     }
 }
 
@@ -558,6 +643,8 @@ fn the_words_of_an_attempt_that_was_replaced_are_not_read() {
 struct Refusing {
     fake: Arc<FakeProjectContext>,
     why: Mutex<Option<fn() -> ProjectContextError>>,
+    /// 있으면 이 종류만 거절한다.
+    only: Mutex<Option<PieceKind>>,
 }
 
 impl Refusing {
@@ -565,6 +652,15 @@ impl Refusing {
         Arc::new(Self {
             fake: fake.clone(),
             why: Mutex::new(Some(why)),
+            only: Mutex::default(),
+        })
+    }
+
+    fn facts(fake: &Arc<FakeProjectContext>, why: fn() -> ProjectContextError) -> Arc<Self> {
+        Arc::new(Self {
+            fake: fake.clone(),
+            why: Mutex::new(Some(why)),
+            only: Mutex::new(Some(PieceKind::Fact)),
         })
     }
 }
@@ -572,8 +668,16 @@ impl Refusing {
 impl ProjectContextPort for Refusing {
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         match *self.why.lock().unwrap() {
-            Some(why) => Err(why()),
-            None => self.fake.put_piece(request),
+            Some(why)
+                if self
+                    .only
+                    .lock()
+                    .unwrap()
+                    .is_none_or(|it| it == request.piece.kind) =>
+            {
+                Err(why())
+            }
+            _ => self.fake.put_piece(request),
         }
     }
     fn status(&self) -> ContextResult<ContextStatus> {
@@ -651,6 +755,38 @@ fn what_could_not_be_recorded_is_filled_in_later_and_the_work_stays_done() {
     world.finish();
     world.give_later(&*refusing, 8);
     assert!(texts(&context).is_empty() && !world.waits());
+}
+
+/// 하나는 들어가고 하나는 기다린다. 그 사이에 사람이 지운 것은 돌아오지 않고, 기다리던 것만 들어간다.
+#[test]
+fn a_deleted_piece_stays_deleted_while_the_rest_of_the_work_waits() {
+    type Why = fn() -> ProjectContextError;
+    let storage: Why = || ProjectContextError::Storage("offline".into());
+    let missing: Why = || ProjectContextError::Refused("source_missing".into());
+    for why in [storage, missing] {
+        let (mut world, context) = World::giving();
+        let refusing = Refusing::facts(&context, why);
+        world.connect(refusing.clone());
+        world.finish();
+        assert_eq!((rows(&context), world.waits()), (vec![who_row()], true));
+        context.state.lock().unwrap().listed.pieces.clear();
+        world.give_later(&*refusing, 1);
+        assert_eq!((rows(&context), world.waits()), (vec![who_row()], true));
+        *refusing.why.lock().unwrap() = None;
+        world.give_later(&*refusing, 2);
+        let both = vec![who_row(), point_row()];
+        assert_eq!((rows(&context), world.waits()), (both, false));
+    }
+    // 이레는 일이 끝난 때부터 센다. 그 사이에 다시 해 본 것이 때를 미루지 않는다.
+    let (mut world, context) = World::giving();
+    let refusing = Refusing::new(&context, missing);
+    world.connect(refusing.clone());
+    world.finish();
+    *refusing.only.lock().unwrap() = Some(PieceKind::Fact);
+    for (days, waits) in [(5, true), (8, false)] {
+        world.give_later(&*refusing, days);
+        assert_eq!((rows(&context), world.waits()), (vec![who_row()], waits));
+    }
 }
 
 /// 어디에서 꺼져도 봇은 한 번만 부르고, 조각은 하나씩이고, 빠진 것은 다음에 채운다.

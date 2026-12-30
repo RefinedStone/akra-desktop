@@ -906,7 +906,7 @@ impl CycleService<'_> {
 }
 
 impl Now {
-    fn attempt(&self, id: &str) -> Option<&Attempt> {
+    pub(super) fn attempt(&self, id: &str) -> Option<&Attempt> {
         self.attempts.iter().find(|attempt| attempt.id == id)
     }
 

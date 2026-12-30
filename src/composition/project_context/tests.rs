@@ -212,6 +212,11 @@ impl World {
         assert!(!self.codex.a_list_waits());
     }
 
+    pub(crate) fn restart(&mut self) {
+        self.stop();
+        self.start();
+    }
+
     pub(crate) fn context(&self) -> Arc<ProjectContext> {
         self.context.clone().unwrap()
     }
