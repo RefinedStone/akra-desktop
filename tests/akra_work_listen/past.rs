@@ -516,7 +516,8 @@ fn an_unclear_project_is_asked_with_buttons_and_the_choice_answers_the_first_que
             .iter()
             .map(|it| it.current_project.as_deref())
             .collect();
-        assert_eq!(current, [Some(HERE), Some(KEYCAP), Some(HERE)]);
+        // 고른 것은 허락이 아니다. 지금 프로젝트로 보내지 않는다.
+        assert_eq!(current, [Some(HERE); 3]);
         // 고른 프로젝트의 기록만 준다.
         let inputs = bot.inputs.lock().unwrap();
         assert_eq!(
@@ -536,6 +537,39 @@ fn an_unclear_project_is_asked_with_buttons_and_the_choice_answers_the_first_que
 }
 
 #[test]
+fn a_choice_that_cannot_be_read_is_told_and_starts_nothing() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        say(&db, "단추 글자를 키워 줘");
+        *bot.outputs.lock().unwrap() = vec![
+            json!([told(&[1], "ask", &[], "", json!([]))]),
+            json!([turn(&[3], "talk")]),
+        ];
+        hear(&db, &bot, past.clone()).unwrap();
+        say(&db, "안녕");
+        pick(&db, "키캡", KEYCAP);
+        {
+            let held = past.state.lock().unwrap();
+            hear(&db, &bot, past.clone()).unwrap();
+            drop(held);
+        }
+        let (answers, _) = akra(&db);
+        assert_eq!(answers[1].answers, [4]);
+        assert!(
+            answers[1]
+                .text
+                .contains("고르신 프로젝트로 답하지 못했습니다")
+        );
+        // 함께 온 다른 말은 지금처럼 답하고, 단추의 글은 모델에게 가지 않는다.
+        assert_eq!(answers[2].answers, [3]);
+        assert!(answers[2].text.starts_with("들었습니다"));
+        assert_eq!(bot.requests.lock().unwrap().len(), 2);
+        assert!(!bot.requests.lock().unwrap()[1].contains("키캡"));
+        assert!(db.works().unwrap().is_empty());
+    });
+}
+
+#[test]
 fn a_single_candidate_is_not_asked() {
     setup(|db, bot| {
         let past = knows(found(&[KEYCAP], vec![], vec![]));
@@ -546,30 +580,170 @@ fn a_single_candidate_is_not_asked() {
     });
 }
 
-/// 지금 프로젝트는 잠겨 있어도 보인다. 그래서 보인 단추만 지금 프로젝트로 쓴다.
+/// 단추의 말에는 물음의 번호가 없다. 어느 물음인지 모르면 짐작하지 않는다.
 #[test]
-fn a_project_that_was_not_among_the_buttons_is_not_picked() {
+fn a_choice_without_a_single_open_question_starts_nothing() {
+    let unknown = "고르신 프로젝트와 처음의 말을 찾지 못했습니다. 처음의 말을 다시 해 주세요.";
     setup(|db, bot| {
         let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
-        say(&db, "단추는?");
+        let ask = |number| json!([told(&[number], "ask", &[], "", json!([]))]);
         *bot.outputs.lock().unwrap() = vec![
-            json!([told(&[1], "ask", &[], "", json!([]))]),
-            json!([told(&[4], "talk", &[], "", json!([]))]),
+            ask(1),
+            ask(5),
+            ask(9),
+            json!([told(&[12], "plan", &[], "p1", json!([]))]),
         ];
-        hear(&db, &bot, past.clone()).unwrap();
-        let mut other = akra(&db).0.remove(0);
-        assert_eq!(other.project_candidates.len(), 2);
-        // 다른 폴더에서 보인 단추도 아니다.
-        other.workspace = Some("/work/other".into());
-        other.project_candidates = vec![candidate(SECRET)];
-        db.say(&other).unwrap();
+        let hear = || hear(&db, &bot, past.clone()).unwrap();
+        let last = || db.said(0).unwrap().pop().unwrap();
+        say(&db, "단추 글자를 키워 줘");
+        hear();
+        // 보인 적이 없는 프로젝트이다.
         pick(&db, "비밀 상점", SECRET);
+        hear();
+        assert_eq!((last().text.as_str(), last().answers), (unknown, vec![3]));
+        // 두 물음이 같은 후보를 보였다.
+        say(&db, "색을 바꿔 줘");
+        hear();
+        pick(&db, "말랭이 체험", HERE);
+        hear();
+        assert_eq!((last().text.as_str(), last().answers), (unknown, vec![7]));
+        assert_eq!(bot.requests.lock().unwrap().len(), 2);
+        assert!(db.works().unwrap().is_empty());
+        // 다시 말하면 물음은 하나이다. 다른 폴더의 같은 후보는 세지 않는다.
+        say(&db, "색을 바꿔 줘");
+        hear();
+        assert_eq!(last().number, 10);
+        let mut other = akra(&db).0.remove(0);
+        other.workspace = Some("/work/other".into());
+        db.say(&other).unwrap();
+        pick(&db, "말랭이 체험", HERE);
+        hear();
+        assert_eq!(db.works().unwrap()[0].goal, "색을 바꿔 줘");
+    });
+}
+
+#[test]
+fn another_project_never_changes_a_decision_of_the_open_repository() {
+    for picked in [false, true] {
+        setup(|db, bot| {
+            db.save(&mut work(), WorkChange::default()).unwrap();
+            let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+            say(&db, "누구나 쓰게 하자");
+            // 고른 뒤에는 고른 프로젝트만 주므로 그것이 첫째이다.
+            let (heard, project) = if picked { (3, "p1") } else { (1, "p2") };
+            let mut decide = told(&[heard], "decide", &[], project, json!([]));
+            decide["workId"] = json!("w-1");
+            decide["answers"] = json!([{"decisionId":"d-who","answer":"누구나"}]);
+            let mut outputs = vec![json!([decide])];
+            if picked {
+                outputs.insert(0, json!([told(&[1], "ask", &[], "", json!([]))]));
+            }
+            *bot.outputs.lock().unwrap() = outputs;
+            hear(&db, &bot, past.clone()).unwrap();
+            if picked {
+                pick(&db, "키캡", KEYCAP);
+                hear(&db, &bot, past).unwrap();
+            }
+            let said = akra(&db).0.pop().unwrap();
+            assert!(said.text.contains("‘키캡’의 일은"), "{}", said.text);
+            let mut before = work();
+            before.version = db.works().unwrap()[0].version;
+            assert_eq!(json!(db.works().unwrap()), json!([before]));
+        });
+    }
+}
+
+#[test]
+fn a_late_save_is_not_called_a_failure() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE], vec![], vec![]));
+        say(&db, "체험비는 3만 원으로 하자");
+        let keep = kept("decision", "체험비는", "체험비는 3만 원", "1", "");
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", keep)])];
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let slow = past.clone();
+        let holder = Arc::new(Mutex::new(None));
+        let started = holder.clone();
+        // 모델이 답하는 동안 장부가 멈춘다. 저장은 그 뒤에 시작한다.
+        *bot.during.lock().unwrap() = Some(Box::new(move || {
+            let (locked, ready) = std::sync::mpsc::channel();
+            *started.lock().unwrap() = Some(std::thread::spawn(move || {
+                let state = slow.state.lock().unwrap();
+                locked.send(()).unwrap();
+                wait.recv().unwrap();
+                drop(state);
+            }));
+            ready.recv().unwrap();
+        }));
         hear(&db, &bot, past.clone()).unwrap();
-        let find = &past.state.lock().unwrap().finds[1];
-        assert_eq!(find.current_project.as_deref(), Some(HERE));
-        assert_eq!(find.query, "비밀 상점");
-        let input = &bot.inputs.lock().unwrap()[1];
-        assert!(input["messages"][0].get("picked").is_none());
+        let text = akra(&db).0.remove(0).text;
+        assert!(
+            text.contains("적어 두었는지 아직 확인하지 못했습니다"),
+            "{text}"
+        );
+        assert!(!text.contains("적어 두지 못한 것"), "{text}");
+        release.send(()).unwrap();
+        holder.lock().unwrap().take().unwrap().join().unwrap();
+        for _ in 0..200 {
+            if !past.state.lock().unwrap().puts.is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the late save did not finish");
+    });
+}
+
+/// 사람이 답에서 여는 것은 장부의 조각이다. 같은 문장이 이미 있으면 그 조각과 그 출처를 남긴다.
+#[test]
+fn a_quote_that_is_already_kept_points_to_the_kept_piece() {
+    setup(|db, bot| {
+        let quote = "각인은 염료 승화로 한다";
+        let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, quote)]));
+        let earlier = Piece {
+            id: "piece-earlier".into(),
+            project_id: KEYCAP.into(),
+            kind: PieceKind::Fact,
+            ask: None,
+            text: quote.into(),
+            source_kind: SourceKind::Talk,
+            source_ref: "codex:earlier-talk:item-2".into(),
+            source_version: None,
+            seen_at: SEEN - 1,
+            author: PieceAuthor::Akra {},
+            covered_by: None,
+            pinned: false,
+        };
+        past.state.lock().unwrap().listed.pieces = vec![ListedPiece {
+            piece: earlier.clone(),
+            status: PieceStatus::Current,
+        }];
+        say(&db, "키캡 각인은?");
+        let keep = kept("fact", "", quote, "t1", "");
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "reply", &["t1"], "p1", keep)])];
+        hear(&db, &bot, past.clone()).unwrap();
+        assert_eq!(akra(&db).0[0].read_pieces, [ReadPiece::from(&earlier)]);
+        assert!(past.state.lock().unwrap().puts.is_empty());
+    });
+}
+
+#[test]
+fn excerpts_that_changed_before_a_retry_are_shown_again() {
+    setup(|db, bot| {
+        let past = knows(found(&[KEYCAP], vec![], vec![excerpt(KEYCAP, "하나")]));
+        say(&db, "키캡은?");
+        *bot.outputs.lock().unwrap() = vec![
+            Value::Null,
+            Value::Null,
+            json!([told(&[1], "talk", &[], "", json!([]))]),
+        ];
+        assert!(hear(&db, &bot, past.clone()).is_err());
+        assert!(hear(&db, &bot, past.clone()).is_err());
+        assert_eq!(akra(&db).1.len(), 1);
+        let more = excerpt(KEYCAP, "둘");
+        past.state.lock().unwrap().found.excerpts.push(more);
+        hear(&db, &bot, past.clone()).unwrap();
+        assert_eq!(akra(&db).1.len(), 2);
     });
 }
 
@@ -760,6 +934,67 @@ fn the_records_only_use_the_room_that_the_speech_leaves() {
     }
 }
 
+/// 실제 장부와 색인이다. 원본의 글만 지어냈다. 비밀 상점은 잠겨 있다.
+fn real(
+    home: &std::path::Path,
+    talks: [(&'static str, &'static str, String); 2],
+) -> Arc<ProjectContextService> {
+    let index = Arc::new(SqliteTalkIndex::open(home).unwrap());
+    let originals = talks.clone();
+    let past = Arc::new(ProjectContextService::new(
+        Arc::new(SqliteProjectContextStore::new(home)),
+        index.clone(),
+        ContextStatus::default(),
+        ContextInputs {
+            now_ms: Box::new(|| SEEN),
+            source: Box::new(move |project, _, address| {
+                let talk = originals.iter().find(|(id, talk, _)| {
+                    *id == project && address == format!("codex:{talk}:item")
+                });
+                Ok(talk.map(|(_, _, text)| Source {
+                    text: Some(text.clone()),
+                    version: None,
+                }))
+            }),
+            source_ids: Box::new(|_| Ok(vec![])),
+            reading: Box::new(|_| Ok(ReadProgress::default())),
+            list_projects: Box::new(|_| Ok(projects())),
+        },
+    ));
+    past.configure(ConfigureRequest {
+        enabled: true,
+        locked_projects: vec![SECRET.into()],
+    })
+    .unwrap();
+    for (project, talk, text) in &talks {
+        let text = text.clone();
+        index
+            .put(
+                &[IndexedTalk {
+                    project_id: (*project).into(),
+                    generation: 4,
+                    provider: TalkProvider::Codex,
+                    source_id: (*talk).into(),
+                    item_id: "item".into(),
+                    speaker: TalkSpeaker::User,
+                    text,
+                    source_version: None,
+                    seen_at: SEEN,
+                }],
+                &TalkCheckpoint {
+                    project_id: (*project).into(),
+                    generation: 4,
+                    provider: TalkProvider::Codex,
+                    source_id: (*talk).into(),
+                    cursor: None,
+                    complete: true,
+                },
+            )
+            .unwrap();
+    }
+    past
+}
+
 /// 실제 장부와 색인, 실제 찾기의 규칙이다. 원본과 봇만 지어냈다.
 #[test]
 fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
@@ -769,64 +1004,12 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
             .unwrap()
             .join(format!("listen-past-{:x}", rand::random::<u64>()));
         std::fs::create_dir(&home).unwrap();
-        let index = Arc::new(SqliteTalkIndex::open(&home).unwrap());
         let quote = "키캡 결제는 주문서를 먼저 저장하기로 했다";
         let talks = [
             (KEYCAP, "talk-1", format!("{quote}. 끊겨도 주문이 남는다.")),
             (SECRET, "talk-2", "비밀 결제는 새벽에 저장한다".to_owned()),
         ];
-        let originals = talks.clone();
-        let past = Arc::new(ProjectContextService::new(
-            Arc::new(SqliteProjectContextStore::new(&home)),
-            index.clone(),
-            ContextStatus::default(),
-            ContextInputs {
-                now_ms: Box::new(|| SEEN),
-                source: Box::new(move |project, _, address| {
-                    let talk = originals.iter().find(|(id, talk, _)| {
-                        *id == project && address == format!("codex:{talk}:item")
-                    });
-                    Ok(talk.map(|(_, _, text)| Source {
-                        text: Some(text.clone()),
-                        version: None,
-                    }))
-                }),
-                source_ids: Box::new(|_| Ok(vec![])),
-                reading: Box::new(|_| Ok(ReadProgress::default())),
-                list_projects: Box::new(|_| Ok(projects())),
-            },
-        ));
-        past.configure(ConfigureRequest {
-            enabled: true,
-            locked_projects: vec![SECRET.into()],
-        })
-        .unwrap();
-        for (project, talk, text) in &talks {
-            let text = text.clone();
-            index
-                .put(
-                    &[IndexedTalk {
-                        project_id: (*project).into(),
-                        generation: 4,
-                        provider: TalkProvider::Codex,
-                        source_id: (*talk).into(),
-                        item_id: "item".into(),
-                        speaker: TalkSpeaker::User,
-                        text,
-                        source_version: None,
-                        seen_at: SEEN,
-                    }],
-                    &TalkCheckpoint {
-                        project_id: (*project).into(),
-                        generation: 4,
-                        provider: TalkProvider::Codex,
-                        source_id: (*talk).into(),
-                        cursor: None,
-                        complete: true,
-                    },
-                )
-                .unwrap();
-        }
+        let past = real(&home, talks);
 
         say(&db, "결제 저장은 어떻게 하기로 했지?");
         let decided = |text: &str| kept("decision", "결제는 언제 저장하나", text, "t1", "");
@@ -869,6 +1052,48 @@ fn the_real_store_answers_from_the_index_and_keeps_a_locked_project_out() {
         for hidden in ["비밀", SECRET, "새벽", "talk-2"] {
             assert!(!everything.contains(hidden), "{hidden}");
         }
+        std::fs::remove_dir_all(home).unwrap();
+    });
+}
+
+/// 단추를 보인 뒤에 잠갔다. 오래된 단추는 새 허락이 아니다.
+#[test]
+fn a_button_does_not_open_a_project_that_was_locked_later() {
+    setup(|db, bot| {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-button-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let talks = [
+            (HERE, "talk-1", "결제 저장은 하루에 한 번 한다".to_owned()),
+            (KEYCAP, "talk-2", "결제 저장은 주문서가 먼저이다".to_owned()),
+        ];
+        let past = real(&home, talks);
+        say(&db, "결제 저장을 바꿔 줘");
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "ask", &[], "", json!([]))])];
+        hear(&db, &bot, past.clone()).unwrap();
+        let asked = akra(&db).0.remove(0);
+        assert!(asked.project_candidates.contains(&candidate(KEYCAP)));
+        assert!(bot.requests.lock().unwrap()[0].contains("주문서가 먼저"));
+
+        past.lock(LockRequest {
+            project_id: KEYCAP.into(),
+            locked: true,
+            expected_generation: 4,
+        })
+        .unwrap();
+        let before = db.said(0).unwrap().len();
+        pick(&db, "키캡", KEYCAP);
+        hear(&db, &bot, past).unwrap();
+        // 모델에게도 답에도 잠근 프로젝트의 글이 가지 않는다.
+        assert_eq!(bot.requests.lock().unwrap().len(), 1);
+        let after = json!(db.said(0).unwrap()[before..]).to_string();
+        assert!(
+            after.contains("처음의 말을 다시") && !after.contains("주문서"),
+            "{after}"
+        );
+        assert!(db.works().unwrap().is_empty());
         std::fs::remove_dir_all(home).unwrap();
     });
 }
