@@ -21,6 +21,7 @@ export const akra = {
   "akra.sayTo": "Talk to Akra",
   "akra.placeholder": "What would you like to do?",
   "akra.say": "Send",
+  "akra.sendShortcut": "Send ({key})",
   "akra.sending": "Sending…",
   "akra.keepTalking": "You can keep talking while work continues.",
   "akra.listening": "Akra is listening…",

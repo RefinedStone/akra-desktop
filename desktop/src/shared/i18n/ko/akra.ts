@@ -21,6 +21,7 @@ export const akra = {
   "akra.sayTo": "Akra에게 말하기",
   "akra.placeholder": "무엇이든 말하세요",
   "akra.say": "말하기",
+  "akra.sendShortcut": "말하기 ({key})",
   "akra.sending": "보내는 중…",
   "akra.keepTalking": "하는 중에도 말할 수 있습니다.",
   "akra.listening": "Akra가 듣는 중입니다…",
