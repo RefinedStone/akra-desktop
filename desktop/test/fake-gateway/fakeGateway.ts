@@ -224,6 +224,8 @@ export async function startFakeGateway(
     kernel?: FakeKernel;
     /** V2 shared synthetic contract. Omitted means unsupported; `true` starts OFF, a status starts there. */
     projectContext?: boolean | ContextStatus;
+    /** `projectContext` 보다 먼저 답한다. undefined 를 돌려주면 공용 본보기로 답한다. */
+    projectReply?(method: string, params: Record<string, unknown>): FakeKernelReply | undefined;
     work?(method: string, params: Record<string, unknown>): FakeKernelReply;
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
@@ -387,7 +389,7 @@ export async function startFakeGateway(
       const hasId = message.id !== undefined && message.id !== null;
       if (hasId && message.method.startsWith("akra/project/")) {
         const reply = !remote && projectContext
-          ? projectContext(message.method, message.params ?? {})
+          ? options.projectReply?.(message.method, message.params ?? {}) ?? projectContext(message.method, message.params ?? {})
           : { error: { code: -32601, message: "project fixture unsupported" } };
         socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply }));
         return;
