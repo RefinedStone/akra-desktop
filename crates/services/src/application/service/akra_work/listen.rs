@@ -2,10 +2,12 @@
 //! listener. No lock on the ledger is held during a model call.
 mod card;
 mod decisions;
+mod records;
 mod repository;
 
 pub(super) use decisions::change_decision;
 use decisions::{Choice, change_decisions};
+use records::{Past, Question, Records};
 pub use repository::RepositoryIssue;
 
 use std::collections::HashSet;
@@ -21,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, EngineSettingsPort, WorkChange,
@@ -41,6 +44,7 @@ pub struct ListenService {
     settings: Arc<dyn EngineSettingsPort>,
     // A first omission survives a temporary failure of the next call.
     missed: Mutex<HashSet<u64>>,
+    records: records::Reader,
 }
 
 pub struct ListenContext {
@@ -50,6 +54,8 @@ pub struct ListenContext {
     /// 확인하지 못했으면 카드 없이 듣고 일을 적지 않는다. 까닭은 모델에게 보내지 않는다.
     pub repository: Result<WorkRepository, RepositoryIssue>,
     pub budget: Budget,
+    /// 지난 기록이다. 없거나 꺼져 있으면 보내는 글이 그대로이다.
+    pub past: Option<Arc<dyn ProjectContextPort>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -70,6 +76,26 @@ struct Turn {
     action: Action,
     work_id: String,
     answers: Vec<Choice>,
+    #[serde(skip)]
+    more: records::More,
+}
+
+/// 기록을 함께 주었으면 답의 모양도 다르다.
+pub(super) fn answer_schema(with_records: bool) -> Value {
+    if with_records {
+        output_schema::<records::Answer>()
+    } else {
+        output_schema::<Answer>()
+    }
+}
+
+fn read_turn(value: Value, with_records: bool) -> Option<Turn> {
+    if with_records {
+        let turn: records::Turn = serde_json::from_value(value).ok()?;
+        Some(turn.into())
+    } else {
+        serde_json::from_value(value).ok()
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -103,6 +129,16 @@ struct Message {
     number: u64,
     text: String,
     work_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    picked: Option<records::Picked>,
+}
+
+impl Message {
+    /// 후보를 골랐으면 그 단추가 묻던 말이다.
+    fn speech(&self) -> &str {
+        let picked = self.picked.as_ref();
+        picked.map_or(&self.text, |picked| &picked.question)
+    }
 }
 
 #[derive(Serialize)]
@@ -111,11 +147,34 @@ struct Batch {
     cards: Vec<Card>,
     more: usize,
     messages: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    records: Option<Records>,
+    /// 기록을 읽지 못했다. 답에 그렇게 적는다.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Batch {
     fn input(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
+    }
+
+    /// 말과 일의 카드가 먼저이다. 기록은 남은 자리에만 넣는다.
+    fn add_records(&mut self, records: Records) -> Result<()> {
+        for message in &mut self.messages {
+            message.picked = records.picked(message.number);
+        }
+        self.records = Some(records);
+        while self.input()?.chars().count() > MAX_INPUT {
+            if !self.records.as_mut().is_some_and(Records::drop_last) {
+                self.records = None;
+                self.unread = true;
+                for message in &mut self.messages {
+                    message.picked = None;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -130,6 +189,7 @@ impl ListenService {
             bot,
             settings,
             missed: Mutex::default(),
+            records: records::Reader::default(),
         }
     }
 
@@ -168,9 +228,10 @@ impl ListenService {
             let previous = history
                 .iter()
                 .rev()
+                .filter(|s| !records::is_note(s))
                 .find(|s| s.who == Speaker::Akra && s.workspace == context.workspace)
                 .and_then(|s| s.work_id.clone());
-            let owed = Self::unanswered(history);
+            let owed = Self::unanswered(history.clone());
             let mut pending = owed
                 .iter()
                 .filter(|s| s.workspace == context.workspace)
@@ -191,8 +252,7 @@ impl ListenService {
                 previous.as_deref(),
                 pending.take_while(|s| decisions::delegation(s).is_none()),
             )?;
-            let data = batch.input()?;
-            if data.chars().count() > MAX_INPUT {
+            if batch.input()?.chars().count() > MAX_INPUT {
                 self.notice(
                     context,
                     vec![batch.messages[0].number],
@@ -205,14 +265,26 @@ impl ListenService {
             if !self.settings.try_load()?.allows(Engine::Codex, None) {
                 break;
             }
+            let wait = timeout.min(records::WAIT);
+            self.find_records(context, &history, &mut batch, wait)?;
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if self.note_records(context, &history, &batch, now()) {
+                answered();
+            }
+            let data = batch.input()?;
+            let with_records = batch.records.is_some();
             let instructions = batch.cards.iter().any(|c| c.closed.is_some()).then(|| {
                 format!("{INSTRUCTIONS} closed가 있는 카드는 완료(done) 또는 중단(stopped)한 일이다. 장부에 적힌 상태와 연결된 PR을 답하는 데만 쓴다. dropped는 조각을 뺐다는 뜻이며 PR 자체가 닫혔다는 뜻은 아니다. plan이나 decide의 대상으로 쓰지 않는다.")
             });
+            let instructions = instructions.as_deref().unwrap_or(INSTRUCTIONS);
+            let wider = with_records.then(|| records::instructions(instructions));
             let output = self.bot.read(
                 AkraWorkBotRequest {
-                    instructions: instructions.as_deref().unwrap_or(INSTRUCTIONS),
+                    instructions: wider.as_deref().unwrap_or(instructions),
                     data: &data,
-                    output_schema: output_schema::<Answer>(),
+                    output_schema: answer_schema(with_records),
                     model: None,
                 },
                 cancel,
@@ -225,7 +297,7 @@ impl ListenService {
             let turns: Vec<_> = response
                 .turns
                 .into_iter()
-                .filter_map(|v| serde_json::from_value::<Turn>(v).ok())
+                .filter_map(|v| read_turn(v, with_records))
                 .collect();
             let numbers: Vec<_> = batch.messages.iter().map(|m| m.number).collect();
             let mut remaining = numbers.as_slice();
@@ -248,7 +320,7 @@ impl ListenService {
                     remaining = &remaining[1..];
                     continue;
                 };
-                match self.apply(context, &mut batch, turn, now()) {
+                match self.apply(context, &mut batch, turn, wait, now()) {
                     Ok(true) => (),
                     Ok(false) => self.notice(
                         context,
@@ -282,6 +354,63 @@ impl ListenService {
             answered();
         }
         Ok(())
+    }
+
+    /// 찾기는 코드가 한다. 꺼져 있으면 아무것도 바꾸지 않고, 읽지 못하면 기록 없이 듣는다.
+    fn find_records(
+        &self,
+        context: &ListenContext,
+        history: &[Said],
+        batch: &mut Batch,
+        wait: Duration,
+    ) -> Result<()> {
+        // 일이 있는 말은 이미 적힌 선택이다. 찾을 것이 없다.
+        let questions: Vec<_> = history
+            .iter()
+            .filter(|s| s.work_id.is_none() && batch.messages.iter().any(|m| m.number == s.number))
+            .map(|s| Question::of(history, s))
+            .collect();
+        let Some(port) = context.past.as_ref().filter(|_| !questions.is_empty()) else {
+            return Ok(());
+        };
+        let root = context.repository.as_ref().ok().map(|r| &r.workspace);
+        let folders = context.workspace.iter().chain(root).cloned().collect();
+        match self.records.read(port, wait, folders, questions) {
+            Past::Off => Ok(()),
+            Past::Unread => {
+                batch.unread = true;
+                Ok(())
+            }
+            Past::Read(records) => batch.add_records(records),
+        }
+    }
+
+    /// 찾은 것을 답보다 먼저 적는다. 적지 못해도 답은 한다. 다시 들을 때는 새로 찾은 것이 있을 때만 적는다.
+    fn note_records(
+        &self,
+        context: &ListenContext,
+        history: &[Said],
+        batch: &Batch,
+        at: i64,
+    ) -> bool {
+        let Some((text, pieces)) = batch.records.as_ref().and_then(Records::note) else {
+            return false;
+        };
+        let mut shown = history.iter().filter(|s| {
+            s.number > batch.messages[0].number
+                && s.workspace == context.workspace
+                && records::is_note(s)
+        });
+        if shown.any(|s| pieces.iter().all(|piece| s.read_pieces.contains(piece))) {
+            return false;
+        }
+        let mut said = reply(context, vec![], text, at);
+        said.read_pieces = pieces;
+        let written = self.ledger.say(&said);
+        if let Err(error) = &written {
+            tracing::warn!(%error, "akra could not show the records that it found");
+        }
+        written.is_ok()
     }
 
     fn notice(
@@ -366,6 +495,8 @@ impl ListenService {
             more: more + works.len() - cards.len(),
             cards,
             messages: vec![],
+            records: None,
+            unread: false,
         };
         for m in pending {
             if !batch.messages.is_empty() && card::missing(&batch.cards, &links, m) {
@@ -375,6 +506,7 @@ impl ListenService {
                 number: m.number,
                 text: m.text.clone(),
                 work_id: m.work_id.clone(),
+                picked: None,
             });
             if batch.input()?.chars().count() > MAX_INPUT {
                 if batch.messages.len() > 1 {
@@ -401,9 +533,11 @@ impl ListenService {
         context: &ListenContext,
         batch: &mut Batch,
         turn: &Turn,
+        wait: Duration,
         at: i64,
     ) -> Result<bool> {
         let known = |id: &str| batch.cards.iter().any(|c| c.id == id);
+        let records = batch.records.as_ref();
         let messages = || {
             batch
                 .messages
@@ -415,7 +549,11 @@ impl ListenService {
             || (messages().any(|m| m.work_id.is_some())
                 && !matches!(turn.action, Action::Talk | Action::Reply))
             || (!turn.work_id.is_empty() && !known(&turn.work_id))
-            || turn.cites.iter().any(|id| !known(id))
+            || turn
+                .cites
+                .iter()
+                .any(|id| !known(id) && !records.is_some_and(|r| r.gave(id)))
+            || records.is_some_and(|r| r.refuses(turn))
             || messages().any(|m| m.work_id.as_ref().is_some_and(|id| *id != turn.work_id))
         {
             return Ok(false);
@@ -435,9 +573,10 @@ impl ListenService {
             said.work_id = Some(id.clone());
         }
         if matches!(turn.action, Action::Reply | Action::Talk) {
-            if turn.cites.is_empty() && matches!(turn.action, Action::Reply) {
-                said.text.push_str(" (출처 없음)");
+            if let Some(records) = records.filter(|_| turn.more.asks) {
+                said.project_candidates = records.candidates(&turn.heard);
             }
+            self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
             return Ok(true);
         }
@@ -446,18 +585,29 @@ impl ListenService {
         }) {
             return Ok(false);
         }
+        // 일을 만들지 못하는 까닭이다. 이번에 정한 말은 그래도 남긴다.
+        let elsewhere = records.and_then(|r| r.target(turn)).filter(|p| !p.now);
+        let guidance = match (elsewhere, &context.repository) {
+            (Some(project), _) => Some(format!(
+                "지금은 열어 둔 저장소의 일만 시작할 수 있습니다. ‘{}’의 일은 그 프로젝트의 폴더를 연 뒤 다시 말씀해 주세요.",
+                project.name
+            )),
+            (None, Err(issue)) if turn.work_id.is_empty() => Some(issue.guidance().to_owned()),
+            _ => None,
+        };
+        if let Some(guidance) = guidance.filter(|_| matches!(turn.action, Action::Plan)) {
+            said.text = guidance;
+            self.cite(context, batch, turn, &mut said, wait, at);
+            self.ledger.say(&said)?;
+            return Ok(true);
+        }
         let goal = messages()
-            .map(|m| m.text.as_str())
+            .map(Message::speech)
             .collect::<Vec<_>>()
             .join("\n");
         let mut work = if turn.work_id.is_empty() {
             if !matches!(turn.action, Action::Plan) {
                 return Ok(false);
-            }
-            if let Err(issue) = context.repository {
-                return self
-                    .notice(context, turn.heard.clone(), issue.guidance(), at)
-                    .map(|_| true);
             }
             Work {
                 id: format!("said-{}", turn.heard[0]),
@@ -554,6 +704,7 @@ impl ListenService {
                 findings: vec![],
             });
         }
+        self.cite(context, batch, turn, &mut said, wait, at);
         self.ledger.save(
             &mut work,
             WorkChange {
@@ -566,6 +717,32 @@ impl ListenService {
             card.revision = work.revision;
         }
         Ok(true)
+    }
+
+    /// 답이 읽은 것과, 읽지 못했거나 적지 못한 것을 답에 남긴다.
+    fn cite(
+        &self,
+        context: &ListenContext,
+        batch: &Batch,
+        turn: &Turn,
+        said: &mut Said,
+        wait: Duration,
+        at: i64,
+    ) {
+        let mut notice = String::new();
+        if let (Some(port), Some(records)) = (&context.past, &batch.records) {
+            let kept = self.records.keep(port, wait, records, turn, at);
+            said.read_pieces = kept.read;
+            notice = kept.notice;
+        }
+        let sourced = batch.cards.iter().any(|c| turn.cites.contains(&c.id));
+        if matches!(turn.action, Action::Reply) && !sourced && said.read_pieces.is_empty() {
+            said.text.push_str(" (출처 없음)");
+        }
+        said.text.push_str(&notice);
+        if batch.unread {
+            said.text.push_str(records::UNREAD);
+        }
     }
 }
 

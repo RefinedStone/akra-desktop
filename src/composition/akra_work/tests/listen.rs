@@ -6,6 +6,7 @@ use crate::application::port::inbound::akra_work_host_port::{
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::domain::akra_work::Speaker;
 use crate::domain::akra_work::engine::EngineSettings;
+use crate::test_utils::project_context::FakeProjectContext;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -61,11 +62,13 @@ impl AkraWorkBotPort for Bot {
                     let id = m["text"].as_str().unwrap().strip_prefix("일 ")?;
                     Some(id.to_owned())
                 });
-                Ok(
-                    json!({"turns":[{"reply":reply,"heard":heard,"cites":[],"action":action,
-                    "workId":work.unwrap_or_default(),"answers":[]}]})
-                    .to_string(),
-                )
+                let mut turn = json!({"reply":reply,"heard":heard,"cites":[],"action":action,
+                    "workId":work.unwrap_or_default(),"answers":[]});
+                if data.get("records").is_some() {
+                    turn["project"] = json!("");
+                    turn["keep"] = json!([]);
+                }
+                Ok(json!({ "turns": [turn] }).to_string())
             }
             Answer::Offline => bail!("offline"),
             Answer::Crash => panic!("the bot adapter stops"),
@@ -206,6 +209,33 @@ async fn speech_returns_at_once_and_later_speech_goes_together_in_the_next_call(
         .await
         .unwrap();
     assert_eq!(talk.calls(), 2, "nothing is owed");
+}
+
+#[tokio::test]
+async fn the_connected_past_is_shown_before_the_model_answers_and_off_changes_nothing() {
+    let talk = Talk::new();
+    let past = Arc::new(FakeProjectContext::from_fixture());
+    let host = talk.world.host();
+    assert!(host.connect_project_context(past.clone()).is_ok());
+    talk.say("결제를 왜 그렇게 정했지?", Some(FOLDER)).await;
+    let (instructions, off) = talk.asked(1).await;
+    assert!(off.get("records").is_none() && instructions.contains("아는 것은 cards뿐이다"));
+    talk.answer(Answer::Turn("talk", "모릅니다"));
+    talk.until(|read| read.listening.is_none()).await;
+
+    past.state.lock().unwrap().status.enabled = true;
+    talk.say("결제를 왜 그렇게 정했지?", Some(FOLDER)).await;
+    let (_, on) = talk.asked(2).await;
+    assert_eq!(on["records"]["pieces"][0]["id"], "k1");
+    // 모델은 아직 답하지 않았고, 말은 답을 기다린다.
+    let early = talk.read().await;
+    assert_eq!(early.listening, Some(Listening::Now));
+    let found = early.said.last().unwrap();
+    assert!(found.answers.is_empty() && found.text.ends_with("아직 답이 아닙니다."));
+    assert!(!found.read_pieces.is_empty());
+    talk.answer(Answer::Turn("talk", "들었습니다"));
+    let heard = talk.until(|read| read.listening.is_none()).await;
+    assert_eq!(*replies(&heard).last().unwrap(), ("들었습니다", &[3][..]));
 }
 
 #[tokio::test]

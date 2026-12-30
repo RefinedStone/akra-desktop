@@ -204,6 +204,7 @@ impl AkraWorkHost {
             workspace,
             repository,
             budget: self.work_budget(),
+            past: self.project_context().cloned(),
         }
     }
 }
