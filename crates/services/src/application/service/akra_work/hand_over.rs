@@ -1,7 +1,7 @@
 //! 일 조각 하나를 dot 에서 Codex 로 넘기고 그 끝을 읽고, 걸린 것을 고치게 한다 (plan 65 D2 §6 "넘기기", C5, #4450).
 //! 언제 넘기고 보고 고칠지는 부르는 쪽이 정한다. 같은 것을 여러 번 불러도 시도 하나, 예산 하나이다. dot 과 kernel 의
 //! 답을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
-use super::dot_throw::{DotThrowService, FollowUp};
+use super::dot_throw::{BorrowError, DotThrowService, FollowUp, Materials, protected_text};
 use crate::application::port::outbound::akra_work_kernel_port::{
     AkraWorkHandOver, AkraWorkKernelPort, HandOverOutcome, KernelWork,
 };
@@ -24,7 +24,7 @@ pub struct HandOverService<'a> {
     pub cancel: &'a std::sync::atomic::AtomicBool,
     pub settings: &'a dyn EngineSettingsPort,
     pub kernel: &'a dyn AkraWorkKernelPort,
-    /// 같은 `ledger` 로 만든 것이다. 그만하라는 말에만 쓴다.
+    /// 같은 `ledger` 로 만든 것이다. 같은 맥락에서 빌리고 그만하라는 말을 보낸다.
     pub dots: &'a DotThrowService,
 }
 
@@ -51,6 +51,7 @@ pub enum HandOverError {
     Undecided,
     /// 제목에 잠긴 결정의 글이 있다. 제목은 PR 의 제목이 된다.
     LockedTitle,
+    Context(BorrowError),
     /// 조각의 지금 시도가 넘길 수 있는 dot 의 시도도, 지금 버전의 할 일을 넘긴 Codex 의 시도도 아니다. 고치기이면 검토한
     /// 커밋의 PR 이 이어진 열린 Codex 의 시도가 아니다.
     OtherAttempt,
@@ -67,6 +68,7 @@ impl std::fmt::Display for HandOverError {
             Self::BudgetSpent => "akra_budget_spent",
             Self::WorkEnded => "akra_work_ended",
             Self::Undecided => "akra_decision_open",
+            Self::Context(_) => "akra_context_not_lent",
             Self::LockedTitle => "akra_locked_text",
             Self::OtherAttempt => "akra_attempt_not_movable",
             Self::Missing(what) => return write!(formatter, "akra_{what}_missing"),
@@ -206,7 +208,7 @@ impl HandOverService<'_> {
             }
             // 보낼 것을 만들 수 없으면 적지 않는다.
             current.repository()?;
-            current.task()?;
+            let (task, materials) = self.task(&current, &attempt, false)?;
             let change = WorkChange {
                 attempts: &changed,
                 ..WorkChange::default()
@@ -215,7 +217,7 @@ impl HandOverService<'_> {
                 Err(AkraWorkStoreError::Stale) => continue,
                 saved => saved?,
             }
-            return self.send(&current, &attempt);
+            return self.send_task(&current, &attempt, &task, &materials);
         }
         Err(AkraWorkStoreError::Stale.into())
     }
@@ -254,9 +256,32 @@ impl HandOverService<'_> {
         }
     }
 
-    /// 장부에 적은 시도를 kernel 에 보낸다. 예산은 적을 때 이미 썼다.
+    /// 장부에 적을 때와 같은 자료로 보낼 글을 만든다.
+    fn task(
+        &self,
+        current: &Current,
+        attempt: &Attempt,
+        resend: bool,
+    ) -> Result<(String, Materials), HandOverError> {
+        let materials = self
+            .dots
+            .materials(&current.work, current.chunk(), &attempt.id, None, resend)
+            .map_err(HandOverError::Context)?;
+        Ok((current.task(&materials)?, materials))
+    }
+
     fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
-        let task = current.task()?;
+        let (task, materials) = self.task(current, attempt, true)?;
+        self.send_task(current, attempt, &task, &materials)
+    }
+
+    fn send_task(
+        &self,
+        current: &Current,
+        attempt: &Attempt,
+        task: &str,
+        materials: &Materials,
+    ) -> Result<HandOver, HandOverError> {
         let chunk = current.chunk();
         self.check_codex_on()?;
         // Reserving an attempt and dispatching it are separate operations.
@@ -271,12 +296,15 @@ impl HandOverService<'_> {
         if self.cancel.load(std::sync::atomic::Ordering::Acquire) {
             return Err(HandOverError::WorkEnded);
         }
+        materials
+            .verify(self.dots)
+            .map_err(HandOverError::Context)?;
         let outcome = self.kernel.hand_over(AkraWorkHandOver {
             attempt_id: &attempt.id,
             cancel: self.cancel,
             repository: current.repository()?,
             title: &chunk.title,
-            task: &task,
+            task,
             start_commit_sha: current.start_commit(),
         });
         match outcome {
@@ -546,8 +574,8 @@ impl Current {
         Some(&linked.pull.head_sha)
     }
 
-    /// Codex 가 읽을 할 일이다. 잠긴 결정은 dot 에게만 숨긴다: Codex 는 지켜야 하므로 읽고, 밖에 옮겨 적지 않는다.
-    fn task(&self) -> Result<String, HandOverError> {
+    /// 빌린 결정의 본문은 보내기 전에 적은 자료에서만 읽는다.
+    fn task(&self, materials: &Materials) -> Result<String, HandOverError> {
         let chunk = self.chunk();
         let locked = self.work.decisions.iter().filter(|it| it.locked);
         let in_title = locked
@@ -572,6 +600,13 @@ impl Current {
             if index == 0 {
                 task.push_str("\n\n지킬 결정:");
             }
+            if let Some(line) = materials
+                .decision(decision)
+                .map_err(HandOverError::Context)?
+            {
+                task.push_str(&format!("\n- {line}"));
+                continue;
+            }
             task.push_str(&format!("\n- {}: {answer}", decision.ask));
             if decision.locked {
                 task.push_str(
@@ -587,6 +622,13 @@ impl Current {
                 task.push_str(&format!(" 앞에서 걸린 것: {note}"));
             }
         }
+        if materials.enabled()
+            && (protected_text(&chunk.title, &self.work.decisions)
+                || protected_text(&task, &self.work.decisions))
+        {
+            return Err(HandOverError::Context(BorrowError::Required));
+        }
+        task.push_str(&materials.data());
         Ok(task)
     }
 }
