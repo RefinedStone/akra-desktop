@@ -1,4 +1,4 @@
-/** V2 맥락 계약. Rust project_context_port.rs 와 같은 본보기 JSON 을 쓴다. 화면/저장은 아직 없다. */
+/** V2 맥락 계약. Rust project_context_port.rs 와 같은 본보기 JSON 을 쓴다. */
 export const PROJECT_METHODS = {
   status: "akra/project/status",
   configure: "akra/project/configure",

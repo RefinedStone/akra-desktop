@@ -2,7 +2,7 @@ import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
 import { afterEach, expect, it, vi } from "vitest";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type ReadResult } from "../../shared/akraWork";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, useAkraSurface } from "./akraSurface";
+import { AkraWriteNotSent, answerQuestion, pickProject, restoreDraft, sendDraft, setDraft, useAkraSurface } from "./akraSurface";
 import { connectAkra } from "./gatewaySource";
 
 const { deciding, feature } = JSON.parse(raw).methods.read.results as { deciding: ReadResult; feature: ReadResult };
@@ -388,4 +388,28 @@ it("stops only the displayed revision, refreshes after a lost reply and never re
   await expect(source.stop(target)).rejects.toThrow();
   expect(g.writes).toEqual([target]);
   expect(g.calls.filter(m => m === methods.stop)).toHaveLength(1);
+});
+
+it("a picked project keeps the text in the input, also when it is sent again", async () => {
+  const g = setup();
+  g.start();
+  await vi.waitFor(() => expect(state().source).not.toBeNull());
+  setDraft("쓰던 글");
+  const pick = { text: "샘플 프로젝트", workspace: "/fixture", projectId: "p-example" };
+  await pickProject(state().source!, pick);
+  expect([g.writes, state().draft, state().sending]).toEqual([[pick], "쓰던 글", false]);
+
+  // 결과를 모르면 단추로는 다시 보내지 않는다. "다시 보내기" 가 고른 프로젝트까지 그대로 보낸다.
+  g.api.write = async () => { throw new Error("lost"); };
+  await pickProject(state().source!, pick);
+  await vi.waitFor(() => expect(state().resends.say?.submitted?.params).toEqual(pick));
+  await pickProject(state().source!, pick);
+  expect(g.writes).toHaveLength(2);
+  g.api.write = async () => ({ number: 2 });
+  await sendDraft(state().source!, null, state().resends.say!.id);
+  expect([g.writes[2], state().draft, state().savedDraft, state().sendFailed]).toEqual([pick, "쓰던 글", "", null]);
+
+  g.api.write = async () => { throw new JsonRpcError(-32602, "refused"); };
+  await pickProject(state().source!, pick);
+  expect([state().draft, state().savedDraft, state().sendFailed]).toEqual(["쓰던 글", "", "rejected"]);
 });

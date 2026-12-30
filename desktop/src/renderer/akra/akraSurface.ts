@@ -1,6 +1,9 @@
 import { create } from "zustand";
 
 import type { AnswerParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
+import type { Piece } from "../../shared/projectContext";
+import type { ContextSource } from "./contextSource";
+import { contextFailure, type ContextFailure, projectOf } from "./contextView";
 
 /** B7's UI seam. C7 supplies the live source; no production source is installed here. */
 /** Reject with AkraWriteNotSent only after proving no write was dispatched. Other failures are unknown.
@@ -15,6 +18,8 @@ export interface AkraSurfaceSource {
   listen(): Promise<void>;
   /** Open only the already identified room. Never create a room or send a message. */
   openRoom(room: NonNullable<WorkView["dotRoom"]>): Promise<void>;
+  /** Project context of the same Gateway. Without it, or while it is off, the screen is the one without context. */
+  readonly context?: ContextSource;
 }
 /** A definitive pre-dispatch rejection, never a transport timeout or lost acknowledgement. */
 export class AkraWriteNotSent extends Error {}
@@ -22,8 +27,17 @@ export class AkraWriteNotSent extends Error {}
 /** An offer is valid only for the outstanding row seen by the completed read. */
 export interface Resend {
   id: string;
-  submitted?: { params: SayParams; revision: number };
+  submitted?: { params: SayParams; revision: number | null };
   optionId?: string;
+}
+
+/** 사람이 고치는 중인 맥락 하나이다. `failure` 는 마지막 저장이 되지 않은 까닭이다. */
+export interface PieceEdit {
+  readonly piece: Piece;
+  readonly ask: string;
+  readonly text: string;
+  readonly saving: boolean;
+  readonly failure: ContextFailure | null;
 }
 
 export const useAkraSurface = create<{
@@ -37,7 +51,9 @@ export const useAkraSurface = create<{
   answers: Readonly<Record<string, "pending" | "sent" | "rejected" | "unknown">>;
   resends: Readonly<Record<string, Resend>>;
   folds: Readonly<Record<string, boolean>>;
-}>(() => ({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {} }));
+  /** 저장하지 않은 고치기이다. source 를 바꿀 때 비우지 않는다: 다시 접속하거나 목록에서 사라져도 쓴 글은 남는다. */
+  edits: Readonly<Record<string, PieceEdit>>;
+}>(() => ({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, edits: {} }));
 
 let bindingGeneration = 0;
 
@@ -98,8 +114,20 @@ export async function sendDraft(source: AkraSurfaceSource, workspace: string | n
   if (!canSubmit(state.sendFailed === "unknown", state.resends.say, resendId)) return;
   const original = resendId ? state.resends.say?.submitted : undefined;
   const params = original?.params ?? { text: state.draft, workspace };
-  const revision = original?.revision ?? state.draftRevision;
   if (!params.text.trim()) return;
+  await submit(source, params, original ? original.revision : state.draftRevision, resendId);
+}
+
+/** 후보의 단추로 프로젝트를 고른다. 입력하던 글은 보낸 것이 아니므로 지우지 않는다. */
+export async function pickProject(source: AkraSurfaceSource, params: Required<SayParams>): Promise<void> {
+  const state = useAkraSurface.getState();
+  if (state.source !== source || state.sending || state.sendFailed === "unknown") return;
+  await submit(source, params, null);
+}
+
+/** `revision` 은 보낸 글을 쓴 입력창의 판이다. 입력창에서 보내지 않았으면 null 이다. */
+async function submit(source: AkraSurfaceSource, params: SayParams, revision: number | null, resendId?: string): Promise<void> {
+  const state = useAkraSurface.getState();
   const generation = bindingGeneration;
   const isCurrent = () => bindingGeneration === generation && useAkraSurface.getState().source === source;
   useAkraSurface.setState({ sending: true, sendFailed: null });
@@ -113,7 +141,7 @@ export async function sendDraft(source: AkraSurfaceSource, workspace: string | n
     const rejected = error instanceof AkraWriteNotSent;
     useAkraSurface.setState(current => ({
       sending: false, sendFailed: rejected ? "rejected" : "unknown",
-      savedDraft: rejected && resendId && current.draft !== params.text ? params.text : current.savedDraft,
+      savedDraft: rejected && resendId && revision !== null && current.draft !== params.text ? params.text : current.savedDraft,
     }));
   }
 }
@@ -129,4 +157,43 @@ export async function answerQuestion(source: AkraSurfaceSource, key: string, par
   record("pending");
   try { await source.answer(params, resendId); record("sent"); }
   catch (error) { record(error instanceof AkraWriteNotSent ? "rejected" : "unknown"); }
+}
+
+export const pieceKey = ({ projectId, id }: Pick<Piece, "projectId" | "id">): string => JSON.stringify([projectId, id]);
+
+function changeEdit(key: string, change: Partial<PieceEdit>): void {
+  useAkraSurface.setState(({ edits }) => edits[key] ? { edits: { ...edits, [key]: { ...edits[key], ...change } } } : {});
+}
+
+export function startEdit(piece: Piece): void {
+  useAkraSurface.setState(({ edits }) => ({ edits: { ...edits, [pieceKey(piece)]: { piece, ask: piece.ask ?? "", text: piece.text, saving: false, failure: null } } }));
+}
+
+export function typeEdit(key: string, written: Partial<Pick<PieceEdit, "ask" | "text">>): void {
+  changeEdit(key, written);
+}
+
+export function endEdit(key: string): void {
+  useAkraSurface.setState(({ edits: { [key]: _ended, ...edits } }) => ({ edits }));
+}
+
+/** 되지 않으면 쓴 글과 까닭이 남는다. 다시 저장하면 그때의 목록에 있는 판으로 보낸다. */
+export async function saveEdit(source: ContextSource, key: string): Promise<void> {
+  const edit = useAkraSurface.getState().edits[key];
+  if (!edit || edit.saving) return;
+  const { id: pieceId, projectId, kind } = edit.piece;
+  const project = projectOf(source.getSnapshot(), projectId);
+  if (!project) return changeEdit(key, { failure: source.getSnapshot() ? "akra.context.failed.missing" : "akra.context.failed.off" });
+  const ask = kind === "decision" ? edit.ask.trim() : null, text = edit.text.trim();
+  changeEdit(key, { saving: true, failure: null });
+  try {
+    await source.edit({ piece: { pieceId, projectId }, ask, text, expectedGeneration: project.generation });
+    endEdit(key);
+  } catch (error) {
+    const failure = contextFailure(error);
+    const now = source.getSnapshot()?.pieces.find(({ piece }) => pieceKey(piece) === key)?.piece;
+    // 답은 못 받았지만 다시 읽은 목록에 쓴 글이 있으면 저장된 것이다.
+    if (failure === "akra.context.failed.unknown" && now?.text === text && now.ask === ask) endEdit(key);
+    else changeEdit(key, { saving: false, failure });
+  }
 }
