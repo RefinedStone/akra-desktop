@@ -401,6 +401,22 @@ fn a_lend_keeps_the_text_of_that_time_and_is_written_once() {
     assert_eq!(store.lends(&reference(&piece)).unwrap().len(), 2);
 }
 
+/// SQLite 는 쪽을 나누거나 합칠 때 옮긴 줄의 앞 사본을 가끔 남긴다. `secure_delete` 는 그 사본을 지우지 않는다.
+/// 같은 모양을 늘 만들려고 그 설정을 끄고 줄의 사본을 넣었다가 뺀다.
+fn leave_copies(store: &SqliteProjectContextStore) {
+    change_file(
+        store,
+        "PRAGMA secure_delete = OFF;
+         INSERT INTO projects SELECT 'x'||id,payload FROM projects;
+         DELETE FROM projects WHERE id LIKE 'x%';
+         INSERT INTO pieces SELECT 'x'||project_id,id,payload FROM pieces;
+         DELETE FROM pieces WHERE project_id LIKE 'x%';
+         INSERT INTO lends SELECT 'x'||attempt_id,project_id,piece_id,payload FROM lends;
+         DELETE FROM lends WHERE attempt_id LIKE 'x%';
+         PRAGMA secure_delete = ON;",
+    );
+}
+
 #[test]
 fn a_forgotten_project_does_not_come_back() {
     let home = Home::new();
@@ -413,6 +429,7 @@ fn a_forgotten_project_does_not_come_back() {
         let new = decision(&piece.project_id, "2", "뒤의 글");
         store.save_piece(&new, Some(&reference(piece)), 0).unwrap();
     }
+    leave_copies(&store);
     let before = everything(&store);
     let texts = ["이름-a", "별명-a", "저장소-a", "/폴더/a", "앞의 글-a"];
     for text in texts {
@@ -461,6 +478,26 @@ fn a_forgotten_project_does_not_come_back() {
     for text in texts {
         assert!(!home.holds(text), "{text}");
     }
+}
+
+#[test]
+fn the_text_of_a_deleted_or_edited_piece_leaves_the_file() {
+    let home = Home::new();
+    let store = home.enabled();
+    let piece = decision("a", "1", "지울 글");
+    let edited = decision("a", "1", "고친 글");
+    let writes: [&dyn Fn() -> StoreResult<()>; 2] =
+        [&|| store.save_piece(&edited, None, 0), &|| {
+            store.delete_piece(&reference(&piece), 0)
+        }];
+    for write in writes {
+        store.save_piece(&piece, None, 0).unwrap();
+        leave_copies(&store);
+        assert!(home.holds("지울 글"));
+        write().unwrap();
+        assert!(!home.holds("지울 글"));
+    }
+    assert_eq!(store.pieces(&ids(&["a"])).unwrap(), []);
 }
 
 #[test]

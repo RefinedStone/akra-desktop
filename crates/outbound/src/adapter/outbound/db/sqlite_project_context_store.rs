@@ -178,7 +178,7 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
                 "DELETE FROM pieces WHERE project_id=?1 AND id=?2",
                 [&reference.project_id, &reference.piece_id],
             )?;
-            Ok(())
+            rewrite(tx, "pieces")
         })
     }
 
@@ -235,6 +235,7 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
                     &format!("DELETE FROM {table} WHERE {column}=?1"),
                     [project_id],
                 )?;
+                rewrite(tx, table)?;
             }
             Ok(forgotten)
         })
@@ -405,7 +406,11 @@ fn write_piece(
                 .is_none_or(|stored| stored.covered_by.is_none()),
         ProjectContextStoreError::Stale
     );
-    put_piece(tx, piece)
+    put_piece(tx, piece)?;
+    if stored.is_some() {
+        rewrite(tx, "pieces")?;
+    }
+    Ok(())
 }
 
 fn write_lends(
@@ -441,6 +446,17 @@ fn write_lends(
         );
     }
     Ok(())
+}
+
+/// 지우거나 고친 뒤에 남은 줄을 새로 적는다. SQLite 가 쪽을 나누거나 합칠 때 옮긴 줄의 앞 사본이 남을 수 있고,
+/// `secure_delete` 는 그것을 지우지 않는다. 표를 통째로 비우면 그 쪽은 모두 0 이 된다. 옮기는 표는 메모리에만 있다.
+fn rewrite(tx: &Transaction<'_>, table: &str) -> Result<()> {
+    Ok(tx.execute_batch(&format!(
+        "CREATE TEMP TABLE kept AS SELECT * FROM {table} ORDER BY rowid;
+         DELETE FROM {table};
+         INSERT INTO {table} SELECT * FROM kept ORDER BY rowid;
+         DROP TABLE kept;"
+    ))?)
 }
 
 /// 장부에 적을 글이다. 적는 것은 모두 여기를 지나므로 비밀로 보이는 글을 여기서 거절한다.
