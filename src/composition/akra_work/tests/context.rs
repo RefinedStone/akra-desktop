@@ -7,6 +7,7 @@ use crate::application::port::inbound::project_context_port::{
     EditPieceRequest, ProjectContextError, ProjectContextPort,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamReadiness;
 use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
 use crate::domain::akra_work::Said;
 use crate::domain::akra_work::engine::EngineSettings;
@@ -80,18 +81,22 @@ impl AkraWorkBotPort for Bot {
 async fn answer(world: &World, text: &str, workspace: &str) -> Said {
     let params = json!({"text": text, "workspace": workspace});
     let said: SayResponse = ask(world.host(), WORK_SAY_METHOD, params).await.unwrap();
+    answered(world, said.number).await
+}
+
+async fn answered(world: &World, number: u64) -> Said {
     for _ in 0..2000 {
         let read: ReadResponse = ask(world.host(), WORK_READ_METHOD, json!({"after": 0}))
             .await
             .unwrap();
         let answer = read.said.into_iter();
-        let mut answer = answer.filter(|it| it.answers.contains(&said.number));
+        let mut answer = answer.filter(|it| it.answers.contains(&number));
         if let Some(answer) = answer.next() {
             return answer;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    panic!("not answered: {text}");
+    panic!("not answered: {number}");
 }
 
 /// 물음, 출처가 있는 답, 남은 조각, 다시 물었을 때의 조각까지이다. 봇만 가짜이다.
@@ -127,6 +132,32 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
 
     let again = answer(&world, "환불 좌석은 어떻게 했지?", &folder).await;
     assert_eq!(refs(&again), [decided, talk_item("talk-seat", 0)]);
+}
+
+/// 다시 켜진 Gateway 는 Codex 보다 먼저 듣는다. 그 사이에도 답은 기록에서 나온다.
+#[tokio::test]
+async fn a_question_left_by_the_last_run_is_answered_from_the_past_while_codex_starts() {
+    let mut context = ContextWorld::new();
+    context.turn_on();
+    context.collected(3);
+    let folder = context.folder("sample-booking");
+    let mut world = World::new();
+    world.settings.save(&EngineSettings::default()).unwrap();
+    let params = json!({"text": "좌석은 몇 개로 했지?", "workspace": folder});
+    let _: SayResponse = ask(world.host(), WORK_SAY_METHOD, params).await.unwrap();
+
+    context.restart_before_codex();
+    world.context = Some(context.context());
+    world.restart();
+    let settings = world.settings.clone();
+    world.host().start_listening(Arc::new(Bot), settings);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let ready = GatewayUpstreamReadiness::Ready;
+    context.codex.readiness.send_replace(ready);
+
+    let seat = answered(&world, 1).await;
+    assert_eq!(seat.text, "답입니다");
+    assert_eq!(seat.read_pieces[0].source_ref, talk_item("talk-seat", 0));
 }
 
 /// 만드는 봇에 보낸 글의 조각과 적어 둔 빌림이 같고, 조각을 고친 뒤에도 그때의 글이 남는다. dot 만 가짜이다.
