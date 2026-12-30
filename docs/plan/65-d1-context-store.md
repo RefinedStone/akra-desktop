@@ -33,7 +33,7 @@ plan 22 의 장부는 본문을 저장하지 않는다고 약속한다. 그래�
 - 처음 목록은 저절로 만든다: Codex 와 Claude 대화의 작업 폴더를 저장소로 묶고, 폴더 이름을 이름으로 쓴다. 저장소에 아무것도 쓰지 않는다.
 - 저장소 식별자가 아직 없는 폴더는 경로로 적는다. 나중에 식별자가 생기면 합친다.
 - 사람은 이름과 별명을 고치고, 둘을 합치고, 잠근다. 말로도 할 수 있다 ("이건 앞으로 키캡이라고 불러").
-- 원격 호스트와 클라우드 대화는 V1 에 넣지 않는다.
+- 원격 호스트와 클라우드 대화는 V2 에 넣지 않는다.
 
 ## 4. 저장
 
@@ -49,6 +49,7 @@ plan 22 의 장부는 본문을 저장하지 않는다고 약속한다. 그래�
 | 칸 | 뜻 |
 | --- | --- |
 | `id`, `project_id`, `kind` | 종류는 `decision`, `fact`, `method`, `state` |
+| `ask` | 결정 조각의 물음. 다른 종류에는 없다 |
 | `text` | 200자까지의 한 문장 |
 | `source_kind`, `source_ref` | `said` (사람의 말), `talk` (대화와 아이템), `commit`, `pull_request`, `file` (커밋과 줄), `document`, `web` |
 | `source_version`, `seen_at` | 본 때의 버전과 시각 |
@@ -154,3 +155,11 @@ find(허용한 프로젝트, 말, 지금 프로젝트, 검색어) -> 프로젝�
 ## 사용자 화면
 
 화면 없음: 화면은 [plan 65](65-borrowed-context.md#사용자-화면) 에 있다.
+
+### M1 계약 (#4560)
+
+공통 값은 `domain/project_context.rs`, 입구는 `project_context_port.rs` 이다. 구현은 아직 없다.
+기본은 꺼짐이다. 꺼져 있어도 `akra/project/status` 와 `akra/project/configure` 에 답한다. 다른 알려진 method 는
+`project_context_disabled` 로 거절한다. port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
+공유 본보기는 `tests/fixtures/project_context_contract_v1.json` 이다. 정본의 세대 (`generation`) 를 잊을 때 증가시키고,
+쓰기와 색인 checkpoint 에서 비교한다. `ReadPiece` 와 `Lend` 는 그때의 글과 출처를 보존한다.

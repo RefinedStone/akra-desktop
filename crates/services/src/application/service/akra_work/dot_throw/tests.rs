@@ -1113,3 +1113,41 @@ fn another_write_after_the_send_does_not_lose_the_receipt() {
     assert_eq!(world.store.attempt("a-1"), attempt);
     assert_eq!(world.store.works().unwrap()[0].goal, "다른 쓰기");
 }
+
+#[test]
+fn empty_context_connection_preserves_every_outbound_byte() {
+    let world = World::new();
+    assert!(world.service.project_context().is_none());
+    world.throw().unwrap();
+    let expected = concat!(
+        "sample-booking 저장소에서 할 일 하나를 부탁합니다.\n\n",
+        "쪽 나누기\n목록 API 와 화면에 쪽 나누기를 더한다.\n\n지킬 결정:\n- 한 쪽의 크기: 20개",
+        "\n\n직접 만들고 시험한 뒤 develop 브랜치로 PR 을 올려 주세요. ",
+        "CI 가 실패하면 고쳐 주세요. 합치지는 마세요. ",
+        "작업 브랜치의 이름은 `akra/2f8fe63a6224` 로 해 주세요.",
+        "\n\nCodex 를 부르지 말고 자체 서브에이전트로 해 주세요."
+    );
+    assert_eq!(world.dots.received()[0].as_bytes(), expected.as_bytes());
+}
+
+#[test]
+fn context_connection_is_optional_single_assignment_and_does_not_enable_it() {
+    use crate::application::port::inbound::project_context_port::ProjectContextPort;
+    use akra_ports::test_utils::project_context::FakeProjectContext;
+    let world = World::new();
+    let context = Arc::new(FakeProjectContext::from_fixture());
+    assert!(
+        world
+            .service
+            .connect_project_context(context.clone())
+            .is_ok()
+    );
+    assert!(
+        world
+            .service
+            .connect_project_context(context.clone())
+            .is_err()
+    );
+    assert!(!context.status().unwrap().enabled);
+    assert!(world.service.project_context().is_some());
+}

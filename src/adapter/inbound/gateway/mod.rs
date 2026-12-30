@@ -613,3 +613,5 @@ fn ensure_endpoint_path_fits(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+mod project_context;
