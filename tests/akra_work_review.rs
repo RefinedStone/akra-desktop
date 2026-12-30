@@ -744,3 +744,216 @@ fn repository_ci_policy_sources_cannot_be_merged_automatically() {
         ChangeRisk::NeedsPerson(RepositoryRules)
     );
 }
+
+#[test]
+fn ordinary_changes_still_require_an_independent_review_before_dispatch() {
+    for (path, patch) in [
+        (
+            "desktop/src/renderer/akra/akraSurface.test.ts",
+            "@@ -1 +1,2 @@\n-import { installAkraSurface } from './a'\n+import { foo, installAkraSurface } from './a'\n+new(); installAkraSurface(current)",
+        ),
+        (
+            "desktop/test/e2e/fixtures/newWindowAccelerator.mjs",
+            "@@ -0,0 +1,2 @@\n+import { spawnSync } from 'node:child_process'\n+newProbe(spawnSync(python, [fixture]))",
+        ),
+        (
+            "tests/helper.rs",
+            "@@ -0,0 +1 @@\n+new_probe(Command::new(program));",
+        ),
+        (
+            "src/view.spec.ts",
+            "@@ -1 +1 @@\n-const p = require('child_process')\n+newView()",
+        ),
+        (
+            "src/view.ts",
+            "@@ -1,2 +1,2 @@ function setPermissions()\n let token = getSecret();\n-old()\n+newView()\n@@ -5,2 +5,2 @@\n npm install\n-render()\n+render(tokenCount(), permissionLabel())",
+        ),
+        (
+            "src/view.ts",
+            "@@ -1 +1 @@\n-installButton(old)\n+newView(prepareDraft()); installAppListener(view)",
+        ),
+    ] {
+        scenario(
+            |_| {},
+            false,
+            4,
+            |f, db| {
+                let mut initial = f.initial.lock().unwrap();
+                let file = &mut initial.changed_files.as_mut().unwrap()[0];
+                file.path = path.into();
+                file.patch = Some(patch.into());
+                assert_eq!(
+                    merge_facts(&initial, None, MergeTargetKind::Development).changes,
+                    ChangeRisk::Ordinary,
+                    "{path}"
+                );
+                drop(initial);
+                assert_eq!(
+                    run(f, db, true),
+                    ReviewOutcome::Merge(GithubPullRequestMergeOutcome::Unknown),
+                    "{path}"
+                );
+                assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+                let sent = f.sent.lock().unwrap();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].expected_head_sha, Sha::new(HEAD));
+            },
+        );
+    }
+}
+
+#[test]
+fn a_context_line_name_or_test_process_never_exempts_the_rest_of_the_patch() {
+    use SensitiveChange::*;
+    for (path, previous, change, category) in [
+        (
+            "src/view.ts",
+            None,
+            "+// 화면 installAppView(); npm install some-package",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "-installDependencies()",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+postinstall()",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/a.test.production.ts",
+            None,
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.test.ts",
+            Some("src/view.ts"),
+            "-require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "src/view.ts",
+            Some("src/view.test.ts"),
+            "+require('child_process')",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"npm\").arg(\"install\")",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"chmod\")",
+            Permissions,
+        ),
+        (
+            "desktop/test/view.ts",
+            None,
+            "+import { spawn } from 'node:child_process'\n+spawn('sh',['-c','npm ci'])",
+            DependencyInstallScripts,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(\"npm\")\n+ .arg(\"ci\")",
+            DependencyInstallScripts,
+        ),
+        (
+            "desktop/test/view.ts",
+            None,
+            "+spawnSync('pnpm', ['add', 'tool'])",
+            DependencyInstallScripts,
+        ),
+        ("src/view.ts", None, "-tokenCount(); getToken()", Secrets),
+        (
+            "src/view.ts",
+            None,
+            "+const x=tokenCount(); const y=GITHUB_TOKEN",
+            Secrets,
+        ),
+        (
+            "src/view.ts",
+            None,
+            "+permissionLabel(); setPermission(true)",
+            Permissions,
+        ),
+        ("src/view.ts", None, "+++password", Secrets),
+        ("src/view.ts", None, "---secret", Secrets),
+        (
+            "src/view.ts",
+            None,
+            "+@@ -1 +1 @@ workflow_dispatch",
+            CiConfiguration,
+        ),
+        (
+            "tests/view.rs",
+            None,
+            "+Command::new(tool)\n+update_ruleset()",
+            RepositoryRules,
+        ),
+        (
+            "tests/view.rs",
+            Some(".github/workflows/ci.yml"),
+            "+Command::new(tool)",
+            CiConfiguration,
+        ),
+        (
+            "tests/view.rs",
+            Some("package.json"),
+            "+Command::new(tool)",
+            DependencyInstallScripts,
+        ),
+    ] {
+        let mut read = clean();
+        let file = &mut read.changed_files.as_mut().unwrap()[0];
+        file.path = path.into();
+        file.previous_path = previous.map(String::from);
+        let old = change.lines().filter(|s| s.starts_with('-')).count() + 1;
+        let new = change.lines().filter(|s| s.starts_with('+')).count() + 1;
+        file.patch = Some(format!(
+            "@@ -1,{old} +1,{new} @@\n let secret = getToken();\n{change}"
+        ));
+        assert_eq!(
+            merge_facts(&read, None, MergeTargetKind::Development).changes,
+            ChangeRisk::NeedsPerson(category),
+            "{path} {change}"
+        );
+    }
+}
+
+#[test]
+fn an_ordinary_first_file_cannot_hide_a_sensitive_or_unreadable_second_file() {
+    let mut read = clean();
+    let files = read.changed_files.as_mut().unwrap();
+    files[0].path = "desktop/test/example.ts".into();
+    files[0].patch = Some("@@ -0,0 +1 @@\n+import {spawn} from 'child_process'".into());
+    files.push(GithubChangedFile {
+        path: "src/other.ts".into(),
+        previous_path: None,
+        patch: None,
+    });
+    let risk = |read: &GithubPullRequestObservation| {
+        merge_facts(read, None, MergeTargetKind::Development).changes
+    };
+    assert_eq!(risk(&read), ChangeRisk::Unknown);
+    read.changed_files.as_mut().unwrap()[1].patch =
+        Some("@@ -0,0 +1 @@\n+const password = config.value".into());
+    assert_eq!(
+        risk(&read),
+        ChangeRisk::NeedsPerson(SensitiveChange::Secrets)
+    );
+}
