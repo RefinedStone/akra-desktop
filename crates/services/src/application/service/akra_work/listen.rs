@@ -5,8 +5,8 @@ mod decisions;
 mod records;
 mod repository;
 
-pub(super) use decisions::change_decision;
 use decisions::{Choice, change_decisions};
+pub(super) use decisions::{DELEGATED, change_decision};
 use records::{Past, Question, Records};
 pub use repository::RepositoryIssue;
 

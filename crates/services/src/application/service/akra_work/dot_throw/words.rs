@@ -16,6 +16,14 @@ const MAX_CHARS: usize = 2_000;
 pub(in super::super) struct Words {
     pub last_id: String,
     pub texts: Vec<String>,
+    /// `texts` 와 같지만 우리 말에 단 답장만이다. 방에는 다른 일의 말도 섞인다.
+    pub replies: Vec<String>,
+}
+
+struct Word {
+    id: String,
+    text: String,
+    is_reply: bool,
 }
 
 impl DotThrowService {
@@ -45,7 +53,7 @@ impl DotThrowService {
             .filter_map(|it| it.sent.as_ref())
             .map(|sent| sent.message_id.as_str())
             .collect();
-        let mut words: Vec<(String, String)> = Vec::new();
+        let mut words: Vec<Word> = Vec::new();
         let mut after = since.unwrap_or(&sent.message_id).to_owned();
         for _ in 0..MAX_PAGES {
             let page = self.dots.room_messages_after(&thrown.room_id, &after)?;
@@ -59,7 +67,11 @@ impl DotThrowService {
                     && !it.text.trim().is_empty()
                     && ours.is_none_or(|id| sent_ids.contains(id))
             });
-            words.extend(said.map(|it| (it.id, it.text)));
+            words.extend(said.map(|it| Word {
+                is_reply: it.reply_to.is_some(),
+                id: it.id,
+                text: it.text,
+            }));
             match page.next_after {
                 Some(next) if next != after => after = next,
                 Some(_) => bail!("akra_room_unread"),
@@ -70,16 +82,24 @@ impl DotThrowService {
     }
 }
 
-fn newest(words: Vec<(String, String)>) -> Option<Words> {
-    let last_id = words.last()?.0.clone();
-    let from = words.len().saturating_sub(MAX_WORDS);
+fn newest(words: Vec<Word>) -> Option<Words> {
+    let last_id = words.last()?.id.clone();
     // 긴 보고의 물음은 끝에 있다.
     let end = |text: &String| {
         let count = text.chars().count();
         text.chars().skip(count.saturating_sub(MAX_CHARS)).collect()
     };
-    let texts = words[from..].iter().map(|(_, text)| end(text)).collect();
-    Some(Words { last_id, texts })
+    let newest = |only_replies: bool| {
+        let words = words.iter().rev().filter(|it| it.is_reply || !only_replies);
+        let mut texts: Vec<String> = words.take(MAX_WORDS).map(|it| end(&it.text)).collect();
+        texts.reverse();
+        texts
+    };
+    Some(Words {
+        last_id,
+        texts: newest(false),
+        replies: newest(true),
+    })
 }
 
 /// A room membership list alone does not identify the configured dot. Check the dot-to-room binding.
