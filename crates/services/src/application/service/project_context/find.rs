@@ -1,1 +1,276 @@
-//! M7 (#4566): 허용 목록에서 찾기와 빌려주기.
+//! M7. 허용 목록을 먼저 정하고 같은 범위에서만 후보와 읽을 글을 고른다.
+use super::pieces::{ProjectContextService, refused, storage};
+use crate::application::port::inbound::project_context_port::*;
+use crate::application::port::outbound::project_context_store_port::ProjectGeneration;
+use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch};
+use crate::domain::project_context::{rules, *};
+use std::collections::BTreeSet;
+
+const CARD_CHARS: usize = 500;
+const EXCERPT_CHARS: usize = 400;
+
+fn allowed<'a>(
+    projects: &'a [Project],
+    current: Option<&str>,
+    granted: &[String],
+    recipient: ContextRecipient,
+) -> rules::AllowedProjects<'a> {
+    // 밖으로 보낼 때는 지금 프로젝트라는 예외가 없다.
+    let local = match recipient {
+        ContextRecipient::Local => current,
+        ContextRecipient::Dot => None,
+    };
+    rules::may_lend(projects, local, granted)
+}
+
+pub(super) fn find(
+    service: &ProjectContextService,
+    request: FindRequest,
+) -> ContextResult<FindResponse> {
+    let projects = service.store.projects().map_err(storage)?;
+    let scope = allowed(
+        &projects,
+        request.current_project.as_deref(),
+        &request.granted_projects,
+        ContextRecipient::Local,
+    );
+    let ids = scope.ids();
+    if ids.is_empty() {
+        return Ok(FindResponse {
+            has_locked: scope.has_locked,
+            ..Default::default()
+        });
+    }
+    let mut ranked = rules::rank(&scope, &request.query, &[]);
+    let pieces = service.store.pieces(&ids).map_err(storage)?;
+    let terms = search_terms(&request, &projects, &ranked);
+    let mut excerpts = Vec::new();
+    if !terms.is_empty() && !answered(&ranked, &pieces, &terms) {
+        let mut search = TalkSearch {
+            allowed_projects: ids,
+            terms: terms.clone(),
+            limit: rules::MAX_EXCERPTS,
+            excerpt_chars: EXCERPT_CHARS,
+        };
+        let mut hits = service.index.find(&search).map_err(storage)?;
+        let scores: Vec<_> = hits
+            .iter()
+            .map(|hit| (hit.excerpt.project_id.as_str(), hit.score))
+            .collect();
+        ranked = rules::rank(&scope, &request.query, &scores);
+        if !answered(&ranked, &pieces, &terms) {
+            // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
+            if hits.len() >= search.limit
+                && hits.iter().any(|h| !ranked.contains(&h.excerpt.project_id))
+            {
+                search.allowed_projects.retain(|id| ranked.contains(id));
+                hits = service.index.find(&search).map_err(storage)?;
+            }
+            excerpts = ranked_excerpts(hits, &ranked);
+        }
+    }
+    let mut selected: Vec<_> = pieces
+        .into_iter()
+        .filter(|piece| {
+            ranked.contains(&piece.project_id)
+                && piece.covered_by.is_none()
+                && (piece.pinned || piece.kind == PieceKind::State || matches_terms(piece, &terms))
+        })
+        .collect();
+    // 같은 우선순위에서는 후보의 순서를 지킨다.
+    selected.sort_by_key(|piece| {
+        ranked
+            .candidates()
+            .iter()
+            .position(|c| c.project_id == piece.project_id)
+    });
+    response(service, ranked, &selected, &excerpts, scope.has_locked)
+}
+
+fn search_terms(
+    request: &FindRequest,
+    projects: &[Project],
+    ranked: &rules::RankedProjects,
+) -> Vec<String> {
+    let mut terms: Vec<_> = request
+        .terms
+        .iter()
+        .map(|term| term.trim())
+        .filter(|term| !term.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if terms.is_empty() {
+        let query = request.query.trim().to_lowercase();
+        let name_only = projects.iter().filter(|p| ranked.contains(&p.id)).any(|p| {
+            std::iter::once(&p.name)
+                .chain(&p.aliases)
+                .any(|name| name.trim().to_lowercase() == query)
+        });
+        if !name_only {
+            terms.extend(query.split_whitespace().map(str::to_owned));
+        }
+    }
+    terms
+}
+
+fn matches_terms(piece: &Piece, terms: &[String]) -> bool {
+    let text = piece.text.to_lowercase();
+    let ask = piece.ask.as_deref().unwrap_or_default().to_lowercase();
+    terms.is_empty()
+        || terms
+            .iter()
+            .any(|term| text.contains(term) || ask.contains(term))
+}
+
+fn answered(ranked: &rules::RankedProjects, pieces: &[Piece], terms: &[String]) -> bool {
+    rules::rank_pieces(ranked, pieces)
+        .into_iter()
+        .any(|piece| matches_terms(piece, terms))
+}
+
+fn ranked_excerpts(mut hits: Vec<TalkMatch>, ranked: &rules::RankedProjects) -> Vec<TalkExcerpt> {
+    hits.retain(|hit| ranked.contains(&hit.excerpt.project_id) && hit.score.is_finite());
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    hits.into_iter().map(|hit| hit.excerpt).collect()
+}
+
+fn card(candidate: &ProjectCandidate, pieces: &[&Piece]) -> String {
+    let mut text: String = candidate.name.chars().take(CARD_CHARS).collect();
+    let mut remaining = CARD_CHARS - text.chars().count();
+    for piece in pieces
+        .iter()
+        .filter(|piece| piece.project_id == candidate.project_id)
+    {
+        // 상태는 확인 표시가 있는 조각으로만 보낸다.
+        if piece.kind == PieceKind::State {
+            continue;
+        }
+        let length = 3 + piece.text.chars().count();
+        if length > remaining {
+            break;
+        }
+        text.push_str("\n- ");
+        text.push_str(&piece.text);
+        remaining -= length;
+    }
+    text
+}
+
+fn response(
+    service: &ProjectContextService,
+    ranked: rules::RankedProjects,
+    pieces: &[Piece],
+    excerpts: &[TalkExcerpt],
+    has_locked: bool,
+) -> ContextResult<FindResponse> {
+    let order = rules::rank_pieces(&ranked, pieces);
+    let texts: Vec<_> = ranked
+        .candidates()
+        .iter()
+        .map(|c| card(c, &order))
+        .collect();
+    let cards: Vec<_> = ranked
+        .candidates()
+        .iter()
+        .zip(&texts)
+        .map(|(c, text)| rules::ProjectCard {
+            project_id: &c.project_id,
+            text,
+        })
+        .collect();
+    let limited = rules::limit_context(&ranked, &cards, pieces, excerpts);
+    let now = (service.inputs.now_ms)();
+    let mut read = Vec::new();
+    for piece in limited.pieces {
+        read.push(snapshot(service, piece, now)?);
+    }
+    let cards = limited
+        .cards
+        .into_iter()
+        .map(|c| ProjectCard {
+            project_id: c.project_id.to_owned(),
+            text: c.text.to_owned(),
+        })
+        .collect();
+    Ok(FindResponse {
+        cards,
+        pieces: read,
+        excerpts: limited.excerpts.into_iter().cloned().collect(),
+        omitted: limited.omitted,
+        has_locked,
+        candidates: ranked.into_candidates(),
+    })
+}
+
+fn snapshot(service: &ProjectContextService, piece: &Piece, now: i64) -> ContextResult<ReadPiece> {
+    Ok(ReadPiece {
+        status: service.freshness(piece, now)?,
+        ..ReadPiece::from(piece)
+    })
+}
+
+pub(super) fn lend(
+    service: &ProjectContextService,
+    request: LendRequest,
+) -> ContextResult<LendResponse> {
+    let projects = service.store.projects().map_err(storage)?;
+    let scope = allowed(
+        &projects,
+        request.current_project.as_deref(),
+        &request.granted_projects,
+        request.recipient,
+    );
+    let mut seen = BTreeSet::new();
+    let references: Vec<_> = request
+        .pieces
+        .iter()
+        .filter(|r| scope.contains(&r.project_id) && seen.insert((&r.project_id, &r.piece_id)))
+        .collect();
+    if references.is_empty() {
+        return Ok(LendResponse::default());
+    }
+
+    let saved = service
+        .store
+        .attempt_lends(std::slice::from_ref(&request.attempt_id))
+        .map_err(storage)?;
+    if saved.iter().any(|lend| lend.work_id != request.work_id) {
+        return Err(refused("attempt_work_mismatch"));
+    }
+    let now = (service.inputs.now_ms)();
+    let mut lends = Vec::new();
+    let mut fresh = Vec::new();
+    for reference in references {
+        // 같은 시도의 재전송은 그때 적은 글을 돌려준다. 수정한 뒤의 글과 섞지 않는다.
+        if let Some(prior) = saved.iter().find(|l| {
+            l.piece.project_id == reference.project_id && l.piece.piece_id == reference.piece_id
+        }) {
+            lends.push(prior.clone());
+            continue;
+        }
+        let piece = service.active(reference)?;
+        let lend = Lend {
+            work_id: request.work_id.clone(),
+            attempt_id: request.attempt_id.clone(),
+            piece: snapshot(service, &piece, now)?,
+            at: now,
+        };
+        fresh.push(lend.clone());
+        lends.push(lend);
+    }
+    if !fresh.is_empty() {
+        let generations: Vec<_> = projects
+            .iter()
+            .filter(|p| fresh.iter().any(|l| l.piece.project_id == p.id))
+            .map(|p| ProjectGeneration {
+                project_id: p.id.clone(),
+                generation: p.generation,
+            })
+            .collect();
+        service
+            .store
+            .save_lends(&fresh, &generations)
+            .map_err(storage)?;
+    }
+    Ok(LendResponse { lends })
+}
