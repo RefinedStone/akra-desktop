@@ -16,7 +16,7 @@ const KEYCAP: &str = "p-keycap";
 const SECRET: &str = "p-secret";
 /// 2027-01-15 이다.
 const SEEN: i64 = 1_800_000_000_000;
-/// 그 대화를 한 날이다: 2026-12-18.
+/// 그 대화를 한 때이다: 2026-12-18T08:00:00Z.
 const SAID: i64 = SEEN - 28 * 86_400_000;
 
 fn project(id: &str, name: &str, path: &str) -> ListedProject {
@@ -249,33 +249,30 @@ fn a_past_decision_of_another_project_is_answered_once_with_the_text_it_read() {
     });
 }
 
-/// 앞뒤의 결정은 말한 날로 가린다. 모르면 읽은 날을 그렇다고 알린다.
+/// 앞뒤의 결정은 말한 때로 가린다. 같은 날에도 바뀔 수 있다. 모르면 읽은 날을 그렇다고 알린다.
 #[test]
-fn the_bot_gets_the_day_of_the_talk_or_else_the_day_it_was_read() {
+fn the_bot_gets_the_time_of_the_talk_or_else_the_day_it_was_read() {
     setup(|db, bot| {
         let dated = ReadPiece {
-            said_at: Some(SAID - 86_400_000),
+            said_at: Some(SAID - 3 * 3_600_000),
             ..piece("piece-1", KEYCAP, "각인은 레이저로 한다")
         };
         let undated = piece("piece-2", KEYCAP, "상자는 종이로 한다");
         let talk = excerpt(KEYCAP, "각인은 염료 승화로 바꿨다");
         say(&db, "키캡 각인은?");
         *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", json!([]))])];
-        hear(
-            &db,
-            &bot,
-            knows(found(&[KEYCAP], vec![dated, undated], vec![talk])),
-        )
-        .unwrap();
+        let past = knows(found(&[KEYCAP], vec![dated, undated], vec![talk]));
+        hear(&db, &bot, past).unwrap();
         let inputs = bot.inputs.lock().unwrap();
         let given = &inputs[0]["records"];
-        let day = |it: &Value| (it["said"].clone(), it["seen"].clone());
-        assert_eq!(day(&given["pieces"][0]), (json!("2026-12-17"), Value::Null));
-        assert_eq!(day(&given["pieces"][1]), (Value::Null, json!("2027-01-15")));
+        let when = |it: &Value| (it["said"].clone(), it["seen"].clone());
+        let said = |time: &str| (json!(format!("2026-12-18T{time}Z")), Value::Null);
+        assert_eq!(when(&given["pieces"][0]), said("05:00:00"));
         assert_eq!(
-            day(&given["excerpts"][0]),
-            (json!("2026-12-18"), Value::Null)
+            when(&given["pieces"][1]),
+            (Value::Null, json!("2027-01-15"))
         );
+        assert_eq!(when(&given["excerpts"][0]), said("08:00:00"));
     });
 }
 

@@ -30,7 +30,7 @@ let pieces = [
   piece("k-pay", "keycap", "method", "주문서를 먼저 저장하고, 결제가 끝나면 확정한다", "pull_request", "fixture:41", day(1, 4)),
   { ...piece("k-page", "keycap", "state", "상품 페이지는 검토 중", "talk", talk("turn:5", "missing-thread"), day(1, 5)), status: "needsReview" },
   piece("m-now", "mallang", "state", "예약 페이지까지 됨. 결제는 없음", "talk", talk("turn:gone"), day(1, 6)),
-  piece("m-size", "mallang", "decision", "한 번에 8명까지 받는다", "said", "1", day(1, 7), { ask: "한 번에 몇 명" }),
+  piece("m-size", "mallang", "decision", "한 번에 8명까지 받는다", "said", "1", day(1, 7), { ask: "한 번에 몇 명", saidAt: day(1, 5) }),
   piece("m-change", "mallang", "fact", "예약은 하루 전까지 바꿀 수 있다. <b>굵게</b>", "said", "404", day(1, 8)),
   piece("l-push", "lunch", "method", `${LOCKED}은 하루 전에 한 번만 알린다`, "document", "fixture:doc", day(1, 9)),
 ];
@@ -187,6 +187,8 @@ try {
   const from = (text) => reads.getByTestId("akra-piece").filter({ hasText: text }).getByTestId("akra-source").innerText();
   assert.equal(await from("염료 승화"), "1월 2일 대화");
   assert.equal(await from("상품 페이지"), "1월 5일에 읽은 대화");
+  // 목록의 순서도 말한 날이다. 1월 7일에 읽은 1월 5일의 말이 1월 6일에 읽은 대화보다 뒤이다.
+  assert.deepEqual(await context.getByTestId("akra-source").allInnerTexts(), ["1월 8일에 한 말", "1월 6일에 읽은 대화", "1월 5일에 한 말"]);
   passed("a talk shows the day it was held, or else the day it was read");
 
   // 원본: 내 말은 이 대화에서, 지난 대화는 그 턴에서 연다. 없으면 없다고 한다.

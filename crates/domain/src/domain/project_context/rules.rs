@@ -207,11 +207,8 @@ pub fn rank_pieces<'a>(projects: &RankedProjects, pieces: &'a [Piece]) -> Vec<&'
         .collect();
     current.sort_by_key(|piece| {
         let state = piece.kind == PieceKind::State;
-        (
-            !piece.pinned,
-            !state,
-            Reverse(if state { piece.at() } else { 0 }),
-        )
+        let at = piece.said_at.unwrap_or(piece.seen_at);
+        (!piece.pinned, !state, Reverse(if state { at } else { 0 }))
     });
     current
 }
@@ -299,7 +296,12 @@ pub fn cover(current: &Piece, proposed: &Piece) -> Cover {
     if new < old || (new == Strength::Pinned && old == Strength::Pinned) {
         return Cover::Ask;
     }
-    if new > old || proposed.at() > current.at() {
+    // 앞뒤는 말한 때로 가린다. 한쪽이라도 모르면 둘 다 읽은 때로 견준다: 말한 때와 읽은 때는 견줄 수 없다.
+    let later = match (current.said_at, proposed.said_at) {
+        (Some(then), Some(now)) => now > then,
+        _ => proposed.seen_at > current.seen_at,
+    };
+    if new > old || later {
         Cover::Replace
     } else {
         Cover::Keep

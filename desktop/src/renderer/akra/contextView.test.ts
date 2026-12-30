@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { Said } from "../../shared/akraWork";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { canPick, charCount, contextFailure, pieceAt, saidNumber, talkedProjects, talkPlace } from "./contextView";
+import { canPick, charCount, contextFailure, dayOf, pieceAt, saidNumber, talkedProjects, talkPlace } from "./contextView";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
@@ -35,6 +35,12 @@ it("follows the project of the latest line that has one", () => {
 
 it("puts talks in the order they were held, and falls back to the day they were read", () => {
   expect([{ seenAt: 9, saidAt: 2 }, { seenAt: 3 }, { seenAt: 9, saidAt: 0 }].map(pieceAt)).toEqual([2, 3, 0]);
+});
+
+it("names the day of this computer, with the year when it is not this year", () => {
+  const newYear = new Date(2026, 0, 1), day = (...at: [number, number, number, number, number]) => dayOf(new Date(...at).getTime(), newYear);
+  expect([day(2026, 0, 1, 0, 0), day(2026, 0, 1, 23, 59)]).toEqual(["1월 1일", "1월 1일"]);
+  expect(day(2025, 11, 31, 23, 59)).toBe("2025년 12월 31일");
 });
 
 it("says why a change did not happen without repeating the Gateway text", () => {

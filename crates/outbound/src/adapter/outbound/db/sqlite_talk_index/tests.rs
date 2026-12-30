@@ -592,6 +592,23 @@ fn an_index_without_talk_dates_keeps_its_words_and_is_read_again() {
     assert_eq!((excerpt.said_at, excerpt.seen_at), (Some(50), 100));
 }
 
+/// 같은 점수의 말이 상한보다 많으면 나중에 한 말이 남는다. 때를 모르는 말은 읽은 때로 본다.
+#[test]
+fn of_equally_good_words_the_latest_ones_are_within_the_limit() {
+    let home = Home::new();
+    let index = home.open();
+    for at in 0..15 {
+        let mut said = talk("orchard", &format!("{at:02}"), "결제는 카드로 한다");
+        said.said_at = (at != 7).then_some(1_000 + at);
+        said.seen_at = if at == 7 { 2_000 } else { 9_000 };
+        put(&index, &said);
+    }
+    let found = find(&index, &["orchard"], "결제");
+    let found: Vec<_> = found.iter().map(|it| it.excerpt.item_id.as_str()).collect();
+    let latest = ["07", "14", "13", "12", "11", "10", "09", "08", "06", "05"];
+    assert_eq!(found, latest);
+}
+
 #[test]
 fn unknown_schema_version_is_not_repaired_or_rebuilt() {
     let home = Home::new();

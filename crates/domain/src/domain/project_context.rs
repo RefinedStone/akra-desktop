@@ -90,13 +90,6 @@ pub struct Piece {
     pub pinned: bool,
 }
 
-impl Piece {
-    /// 앞뒤를 가리는 때이다. 말한 때를 모르면 읽은 때이다.
-    pub fn at(&self) -> i64 {
-        self.said_at.unwrap_or(self.seen_at)
-    }
-}
-
 /// 결정이 빌린 조각의 식별자이다. 출처 문구와 별개로 둔다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

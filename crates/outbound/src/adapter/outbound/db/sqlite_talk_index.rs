@@ -420,16 +420,16 @@ fn scoped_corpus(tx: &Transaction<'_>, allowed: &BTreeSet<String>) -> Result<Con
     scoped.execute_batch(
         r#"PRAGMA temp_store=MEMORY; BEGIN;
          CREATE VIRTUAL TABLE scoped_fts USING fts5(tokens, project_id UNINDEXED,
-             provider UNINDEXED, source_id UNINDEXED, item_id UNINDEXED,
+             provider UNINDEXED, source_id UNINDEXED, item_id UNINDEXED, at UNINDEXED,
              tokenize="unicode61 tokenchars '_'" );"#,
     )?;
     let allowed = serde_json::to_string(allowed)?;
     let mut select = tx.prepare(
-        "SELECT talks.id,talk_fts.tokens,talks.project_id,talks.provider,talks.source_id,talks.item_id FROM talks JOIN talk_fts ON talk_fts.rowid=talks.id
+        "SELECT talks.id,talk_fts.tokens,talks.project_id,talks.provider,talks.source_id,talks.item_id,COALESCE(talks.said_at,talks.seen_at) FROM talks JOIN talk_fts ON talk_fts.rowid=talks.id
          WHERE talks.project_id IN (SELECT value FROM json_each(?1)) ORDER BY talks.id",
     )?;
     let mut rows = select.query([allowed])?;
-    let mut insert = scoped.prepare("INSERT INTO scoped_fts(rowid,tokens,project_id,provider,source_id,item_id) VALUES (?1,?2,?3,?4,?5,?6)")?;
+    let mut insert = scoped.prepare("INSERT INTO scoped_fts(rowid,tokens,project_id,provider,source_id,item_id,at) VALUES (?1,?2,?3,?4,?5,?6,?7)")?;
     while let Some(row) = rows.next()? {
         insert.execute(params![
             row.get::<_, i64>(0)?,
@@ -437,7 +437,8 @@ fn scoped_corpus(tx: &Transaction<'_>, allowed: &BTreeSet<String>) -> Result<Con
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?
+            row.get::<_, String>(5)?,
+            row.get::<_, i64>(6)?
         ])?;
     }
     drop(insert);
@@ -459,10 +460,10 @@ fn search(
         .map(|term| format!("\"{term}\""))
         .collect::<Vec<_>>()
         .join(" OR ");
-    // Apply the limit only after ranking and stable semantic-identity tie-breaking.
+    // Apply the limit only after ranking and tie-breaking: the latest words first, then the stable semantic identity.
     let mut ranked = scoped.prepare(
         "SELECT rowid,-bm25(scoped_fts) FROM scoped_fts WHERE scoped_fts MATCH ?1
-         ORDER BY bm25(scoped_fts),project_id,provider,source_id,item_id LIMIT ?2",
+         ORDER BY bm25(scoped_fts),at DESC,project_id,provider,source_id,item_id LIMIT ?2",
     )?;
     let mut matches = ranked.query(params![query, request.limit.min(i64::MAX as usize) as i64])?;
     let mut result = Vec::new();
