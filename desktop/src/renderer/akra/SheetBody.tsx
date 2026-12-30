@@ -25,7 +25,7 @@ function ListItem({ value, work }: { value: unknown; work: Work }) {
     if (!chunk) return <li><Fallback value={null} /></li>;
     return <li data-tone={CHUNK_TONE[chunk.state]}>
       <span className="akra-grow"><span>{chunk.title}</span>{chunk.note && <span className="akra-note">{chunk.note}</span>}</span>
-      <span className="akra-state">{t(CHUNK_LABEL[chunk.state])}</span>
+      <span className="akra-state">{t(CHUNK_LABEL[chunk.state])}{chunk.pull && ` · ${t("akra.chunk.pull", { number: chunk.pull.number })}`}</span>
     </li>;
   }
   if (row?.kind !== "text") return <li><Fallback value={row} /></li>;

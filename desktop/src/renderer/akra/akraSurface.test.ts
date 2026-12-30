@@ -3,7 +3,7 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ReadResult } from "../../shared/akraWork";
+import type { Chunk, ReadResult } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
 import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
@@ -104,6 +104,20 @@ describe("Akra sheet contract", () => {
     expect(html).toContain("You can keep talking while work continues.");
     const deciding = renderToStaticMarkup(createElement(AkraWorkspace, { source: source(samples.deciding!), workspace: null }));
     expect(deciding).toContain("Researching"); expect(deciding).toContain("Please decide");
+  });
+
+  it.each(["ko", "en"] as const)("shows only the referenced chunk's linked PR beside its state in %s", (language) => {
+    setLanguage(language);
+    const work = structuredClone(samples.feature!.works[0]!.work);
+    const linked = { ...work.chunks[0]!, pull: { ...work.chunks[0]!.pull!, number: 123 } };
+    const candidate = { ...work.chunks[1]!, pull: null, candidates: [{ pull: { ...linked.pull, number: 999 } }] };
+    const body = { kind: "list", rows: [{ kind: "chunk", chunkId: linked.id }, { kind: "chunk", chunkId: candidate.id }] };
+    const render = (chunks: readonly Chunk[] = [linked, candidate]) => renderToStaticMarkup(createElement(SheetBody, { body, work: { ...work, chunks } }));
+    const html = render();
+    expect(html).toContain('<span class="akra-state">' + (language === "ko" ? "합침" : "Merged") + ' · PR #123</span>');
+    expect(html).not.toMatch(/PR #999|PR #42|<a\b|href=|role="link"|tabindex=/);
+    expect((html.match(/PR #/g) ?? [])).toHaveLength(1);
+    expect(render([{ ...linked, attemptId: "new-attempt", pull: null }, candidate])).not.toContain("PR #");
   });
 
   it("is off by default and old cleanup cannot remove a newer binding", () => {
