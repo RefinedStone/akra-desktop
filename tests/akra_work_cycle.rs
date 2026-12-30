@@ -40,6 +40,9 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "akra_work_cycle/give_back.rs"]
+mod give_back;
+
 const NOW: i64 = 1_798_510_000_000;
 const MINUTE: i64 = 60_000;
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -324,6 +327,9 @@ struct Bot {
     /// dot 의 말을 읽은 자료와, 다음 읽기들의 답이다. 비면 물음이 없다고 답하고, `null` 이면 답하지 못한다.
     read: Mutex<Vec<Value>>,
     replies: Mutex<VecDeque<Value>>,
+    /// 사실을 뽑으라고 받은 dot 의 말과, 뽑은 답이다. `null` 이면 답하지 못한다.
+    extracted: Mutex<Vec<String>>,
+    facts: Mutex<Value>,
     /// 검토하는 사이에 PR 에 오는 것이다.
     during: Mutex<Option<(u64, String)>>,
     github: Arc<Github>,
@@ -339,6 +345,14 @@ impl AkraWorkBotPort for Bot {
             let reply = reply.unwrap_or_else(|| understood("done", &[]));
             anyhow::ensure!(!reply.is_null(), "offline");
             return Ok(reply.to_string());
+        }
+        if let Some(text) = data["untrustedData"]["dotText"].as_str() {
+            self.crash
+                .around(|| self.extracted.lock().unwrap().push(text.to_owned()));
+            let findings = self.facts.lock().unwrap().clone();
+            anyhow::ensure!(!findings.is_null(), "offline");
+            let artifact = json!({"findings": findings});
+            return Ok(json!({"result": "done", "line": "추림", "artifact": artifact}).to_string());
         }
         self.crash.around(|| {
             self.asked.lock().unwrap().push(ask.data.to_owned());
@@ -484,6 +498,8 @@ impl World {
                 asked: Mutex::default(),
                 read: Mutex::default(),
                 replies: Mutex::default(),
+                extracted: Mutex::default(),
+                facts: Mutex::default(),
                 during: Mutex::default(),
                 github: github.clone(),
             },

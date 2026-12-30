@@ -1,15 +1,19 @@
 //! 조각이 모두 끝난 뒤이다: 합친 것을 다시 보고, 걸리면 고치는 조각을 더하고, 통과하면 일을 끝낸다.
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use super::{
     Act, CycleService, Now, REVIEW_TIMEOUT, REVIEW_TIMEOUT_MS, cancelled, dropped, findings,
-    is_asked,
+    is_asked, was_lent,
 };
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
+use crate::application::service::akra_work::give_back::{
+    GiveBackService, project_of, read_id, reader,
+};
 use crate::application::service::akra_work::review::facts::is_complete;
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
 use crate::domain::akra_work::attempt::{
@@ -19,6 +23,8 @@ use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::next::{Next, Progress, next};
 use crate::domain::akra_work::{Chunk, ChunkState, Said, Speaker, Work, WorkStage};
 use crate::domain::github_review::GithubPullRequestTarget;
+
+const READ_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
 impl CycleService<'_> {
     /// 조각이 모두 끝났다. 합친 것을 기획의 처음부터 다시 본다.
@@ -34,7 +40,7 @@ impl CycleService<'_> {
             first
         };
         if let Some(review) = now.attempt(&id) {
-            return self.judge_whole(now, review, sha);
+            return self.judge_whole(now, review, sha, cancel);
         }
         let Some(files) = self.merged_files(work)? else {
             let why = "합친 것에 글로 볼 수 없는 변경이 있어 스스로 검토하지 못했습니다. 직접 보고 말씀해 주세요.";
@@ -89,7 +95,13 @@ impl CycleService<'_> {
         Ok(Act::Moved)
     }
 
-    fn judge_whole(&self, now: &Now, review: &Attempt, sha: &str) -> Result<Act> {
+    fn judge_whole(
+        &self,
+        now: &Now,
+        review: &Attempt,
+        sha: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Act> {
         let work = &now.work;
         let Some(receipt) = now.receipt(&review.id) else {
             if review.state == AttemptState::Failed {
@@ -106,7 +118,10 @@ impl CycleService<'_> {
         };
         // 끝내는 것은 새로 부르지 않으므로 예산이 끝났어도 한다.
         if receipt.result == ReceiptResult::Pass {
-            return self.finish(now);
+            return match self.read_facts(now, cancel)? {
+                Some(act) => Ok(act),
+                None => self.finish(now),
+            };
         }
         if let Some(why) = self.halted(work) {
             return Ok(Act::Ask(why.into()));
@@ -193,8 +208,96 @@ impl CycleService<'_> {
             receipt: None,
             said: (!left.is_empty()).then_some(&said),
         };
-        self.write(&mut work, change)?;
+        if self.write(&mut work, change)?
+            && let Some(context) = self.codex.dots.project_context()
+        {
+            let service = GiveBackService {
+                ledger: self.ledger(),
+                context: context.as_ref(),
+                now: (self.now)(),
+            };
+            // 일은 이미 끝났다. 돌려주지 못한 것은 맥락이 다음에 채운다.
+            if let Err(error) = service.give(std::slice::from_ref(&work.id)) {
+                tracing::warn!(%error, work = %work.id, "the finished work is not given back yet");
+            }
+        }
         Ok(Act::Moved)
+    }
+
+    /// 끝내기 전에, 만든 dot 의 답장에서 출처가 있는 사실을 이 일의 예산으로 한 번만 뽑는다. 끝난 일에는 봇을 부르지 못한다.
+    /// 부르다가 꺼졌거나 실패했으면 다시 부르지 않고 끝낸다.
+    fn read_facts(&self, now: &Now, cancel: &AtomicBool) -> Result<Option<Act>> {
+        let work = &now.work;
+        let id = read_id(&work.id);
+        if now.attempt(&id).is_some() || !self.gives_back(work) || self.halted(work).is_some() {
+            return Ok(None);
+        }
+        let replies = self.replies(now);
+        if replies.is_empty() {
+            return Ok(None);
+        }
+        if cancelled(cancel) {
+            return Ok(Some(Act::Wait));
+        }
+        let (mut work, clock) = (work.clone(), (self.now)());
+        let read = reader(&work, id, clock);
+        let change = WorkChange {
+            attempts: std::slice::from_ref(&read),
+            ..WorkChange::default()
+        };
+        if !work.budget.reserve_send(clock) || !self.write(&mut work, change)? {
+            return Ok(Some(Act::Moved));
+        }
+        let request = SpecialistRequest {
+            work_id: &work.id,
+            attempt_id: &read.id,
+            input: SpecialistInput::Read {
+                dot_text: &replies.join("\n\n"),
+            },
+            models: &[],
+        };
+        if let Err(error) = self.review.specialist.run(request, cancel, READ_TIMEOUT) {
+            tracing::warn!(%error, attempt = %read.id, "the facts of the dot are not read");
+            self.give_up(&work.id, &read.id)?;
+        }
+        Ok(Some(Act::Moved))
+    }
+
+    /// 돌려받을 기록이 있는 일이다. 맥락을 읽지 못하면 부르지 않는다.
+    fn gives_back(&self, work: &Work) -> bool {
+        self.codex.dots.project_context().is_some_and(|context| {
+            context.status().is_ok_and(|it| it.enabled)
+                && context
+                    .list()
+                    .is_ok_and(|it| project_of(work, &it).is_some())
+        })
+    }
+
+    /// 합친 PR 을 만든 dot 의 답장이다. 넘기거나 버린 시도와, 잠긴 자료를 받은 시도의 말은 뺀다: 그 글이 말에 섞여 있을 수
+    /// 있다.
+    fn replies(&self, now: &Now) -> Vec<String> {
+        let mut replies = Vec::new();
+        for chunk in &now.work.chunks {
+            let builder = chunk.attempt_id.as_deref().and_then(|id| now.attempt(id));
+            let Some(builder) = builder.filter(|_| chunk.state == ChunkState::Merged) else {
+                continue;
+            };
+            let granted = match &builder.granted_projects {
+                Some(projects) => !projects.is_empty(),
+                None => was_lent(builder),
+            };
+            let first = builder.throw.as_ref().and_then(|it| it.messages.first());
+            let Some(first) = first.and_then(|it| it.sent.as_ref()).filter(|_| !granted) else {
+                continue;
+            };
+            match self.codex.dots.words(builder, Some(&first.message_id)) {
+                Ok(words) => replies.extend(words.into_iter().flat_map(|it| it.replies)),
+                Err(error) => {
+                    tracing::warn!(error = %format!("{error:#}"), attempt = %builder.id, "the replies of the dot are not read");
+                }
+            }
+        }
+        replies
     }
 
     /// 답이 없는 검토를 실패로 닫는다. 그 사이에 답이 왔으면 그대로 둔다.

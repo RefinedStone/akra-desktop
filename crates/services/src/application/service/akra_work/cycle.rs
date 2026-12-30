@@ -927,7 +927,7 @@ impl Now {
     }
 
     /// 마지막으로 합친 커밋이다.
-    fn merged_sha(&self) -> Option<&str> {
+    pub(super) fn merged_sha(&self) -> Option<&str> {
         self.receipts.iter().rev().find_map(|receipt| {
             let builder = self.attempt(&receipt.attempt_id)?;
             match &receipt.target {

@@ -11,6 +11,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::HashSet;
 
+/// 답이 아니라 이번 일에만 주는 맡김이다. 다음 일의 지난 결정으로 쓰지 않는다.
+pub(in super::super) const DELEGATED: &str =
+    "기존 설정과 권한, 예산 한도를 지키며 만드는 봇이 정합니다.";
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Choice {
@@ -129,7 +133,7 @@ impl ListenService {
             .filter(|d| open(&work, d))
             .map(|d| Choice {
                 decision_id: d.id.clone(),
-                answer: "기존 설정과 권한, 예산 한도를 지키며 만드는 봇이 정합니다.".into(),
+                answer: DELEGATED.into(),
             })
             .collect();
         let mut said = reply(
