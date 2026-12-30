@@ -41,7 +41,7 @@ pub(super) fn prepare(
     };
     let (role, data) = match input {
         Plan { facts, returned } => (
-            "기획한다. check와 화면에 보일 글 묶음 sheet를 만든다. 기존 결정은 유지하고 새 결정이나 미답 질문의 답만 낸다. 답은 facts의 source를 인용하고 by는 research로 한다. 모르면 answer, source, check를 빈 문자열로 두고 by를 정한다. 저장소의 코드에서 알 수 있으면 research, 원하는 것, 돈, 공개 범위처럼 사람만 정할 수 있으면 person이다. person에는 options에 짧은 선택지를 4개까지 넣고, 나머지의 options는 비운다. returned는 앞의 기획을 돌려보낸 까닭이다: 거기서 모자란다고 한 것을 새 결정으로 더한다. 조사할 것은 facts, 사람이 정하면 person, 정할 것이 없으면 small, 끝났으면 ready이다.",
+            "기획한다. check와 화면에 보일 글 묶음 sheet를 만든다. sheet는 6개까지이고, 지금 중요한 3개까지만 펼치고(folded false) 나머지는 접는다. 기존 결정은 유지하고 새 결정이나 미답 질문의 답만 낸다. 답은 facts의 source를 인용하고 by는 research로 한다. 모르면 answer, source, check를 빈 문자열로 두고 by를 정한다. 저장소의 코드에서 알 수 있으면 research, 원하는 것, 돈, 공개 범위처럼 사람만 정할 수 있으면 person이다. person에는 options에 짧은 선택지를 4개까지 넣고, 나머지의 options는 비운다. returned는 앞의 기획을 돌려보낸 까닭이다: 거기서 모자란다고 한 것을 새 결정으로 더한다. 조사할 것은 facts, 사람이 정하면 person, 정할 것이 없으면 small, 끝났으면 ready이다.",
             json!({"goal":goal,"check":check,"decisions":decisions,"facts":facts,"returned":returned}),
         ),
         Explore { paths } => (

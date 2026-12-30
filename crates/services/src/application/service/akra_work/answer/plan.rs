@@ -12,6 +12,7 @@ use serde::Deserialize;
 pub(super) struct Plan {
     check: String,
     decisions: Vec<Proposal>,
+    #[schemars(length(max = MAX_SHEET_PARTS))]
     sheet: Vec<Section>,
 }
 
@@ -67,7 +68,6 @@ impl Plan {
     ) -> Result<()> {
         ensure!(
             self.sheet.len() <= MAX_SHEET_PARTS
-                && self.sheet.iter().filter(|s| !s.folded).count() <= MAX_OPEN_SHEET_PARTS
                 && self.sheet.iter().all(|s| !s.text.trim().is_empty()),
             "akra_invalid_sheet"
         );
@@ -76,22 +76,33 @@ impl Plan {
             .checked_add(1)
             .context("akra_revision_overflow")?;
         work.check = nonempty(self.check).or_else(|| work.check.take());
+        // 많이 펼친 것은 기획의 잘못이 아니다. 버리지 않고 뒤의 것을 접는다.
+        let mut open = 0;
         work.sheet = self
             .sheet
             .into_iter()
             .enumerate()
-            .map(|(i, section)| SheetPart {
-                id: format!("{id}/part/{i}"),
-                title: nonempty(section.title),
-                folded: section.folded,
-                body: SheetBody::Text { text: section.text },
+            .map(|(i, section)| {
+                open += usize::from(!section.folded);
+                SheetPart {
+                    id: format!("{id}/part/{i}"),
+                    title: nonempty(section.title),
+                    folded: section.folded || open > MAX_OPEN_SHEET_PARTS,
+                    body: SheetBody::Text { text: section.text },
+                }
             })
             .collect();
         for (i, proposal) in self.decisions.into_iter().enumerate() {
             let by = proposal.by;
             let ask = proposal.ask.trim().to_owned();
             let answer = nonempty(proposal.answer);
-            let source = nonempty(proposal.source);
+            // 봇은 한 답의 근거로 파일 여럿을 줄마다 적기도 한다.
+            let sources: Vec<&str> = proposal.source.lines().map(str::trim).collect();
+            let sources = sources.into_iter().filter(|it| !it.is_empty());
+            let sourced = sources
+                .clone()
+                .all(|it| facts.iter().any(|fact| fact.source == it));
+            let source = nonempty(sources.collect::<Vec<_>>().join(", "));
             let check = nonempty(proposal.check);
             ensure!(
                 !ask.is_empty() && by != DecidedBy::Past,
@@ -99,11 +110,7 @@ impl Plan {
             );
             if answer.is_some() {
                 ensure!(
-                    by == DecidedBy::Research
-                        && check.is_some()
-                        && facts
-                            .iter()
-                            .any(|fact| Some(&fact.source) == source.as_ref()),
+                    by == DecidedBy::Research && check.is_some() && source.is_some() && sourced,
                     "akra_missing_source"
                 );
             } else {
@@ -119,8 +126,18 @@ impl Plan {
                 "akra_invalid_options"
             );
             if let Some(d) = work.decisions.iter_mut().find(|d| d.ask == ask) {
+                if answer.is_none() {
+                    // 정한 것이나 아직 모르는 것을 다시 적었다. 사람에게 돌린 것만 새 말이다.
+                    if d.answer.is_none() && asks_person && d.by == DecidedBy::Research {
+                        d.by = by;
+                        d.revision = revision;
+                        let asked = question(&d.id, &ask, proposal.options);
+                        work.questions.push(asked);
+                    }
+                    continue;
+                }
                 ensure!(
-                    !d.locked && d.answer.is_none() && d.by == by && answer.is_some(),
+                    !d.locked && d.answer.is_none() && d.by == by,
                     "akra_decision_conflict"
                 );
                 d.answer = answer;
