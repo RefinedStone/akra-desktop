@@ -1,5 +1,5 @@
 import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -301,4 +301,22 @@ it.each([
   restoreDraft();
   expect(useAkraSurface.getState()).toMatchObject({ draft: original, savedDraft: draft, sendFailed: null });
   expect(say).toHaveBeenCalledTimes(1);
+});
+
+
+it.each([
+  { original: "same", draft: "\n\nsame\n\n", showOriginal: true },
+  { original: "\n\nsame\n\n", draft: "\n\nsame\n\n", showOriginal: false },
+])("compares the resend notice with the raw draft: %j", ({ original, draft, showOriginal }) => {
+  const current = source(samples.question!);
+  installAkraSurface(current); setDraft(draft);
+  useAkraSurface.setState({ sendFailed: "unknown", resends: { say: {
+    id: "resend", submitted: { params: { text: original, workspace: null }, revision: 0 },
+  } } });
+  // The server renderer normally uses the store's initial snapshot. Read the current fixture instead.
+  const snapshot = vi.spyOn(React, "useSyncExternalStore").mockImplementation((_subscribe, getSnapshot) => getSnapshot());
+  try {
+    const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: current, workspace: null }));
+    expect(html.includes("다시 보낼 글은")).toBe(showOriginal);
+  } finally { snapshot.mockRestore(); }
 });
