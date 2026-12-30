@@ -938,19 +938,19 @@ Run `bash scripts/check_native_pr.sh` for broad native changes.
 
 | 후속 이슈 | 계약과 미리 등록한 자리 |
 | --- | --- |
-| M2 #4561 | `ProjectContextStorePort`, `sqlite_project_context_store.rs` |
+| M2 #4561 | `ProjectContextStorePort` (`add_projects` 는 없는 프로젝트만, `configure` 는 잠금을 더하기만), `sqlite_project_context_store.rs` |
 | M3 #4562 | `TalkIndexPort`, `IndexedTalk/TalkCheckpoint`, 높을수록 좋은 `TalkMatch.score`, `sqlite_talk_index.rs` |
 | M4 #4563 | `Project/Piece/PieceAuthor`, `project_context/rules.rs` |
 | M5 #4564 | `ProjectPlace`, `TalkSourcePort` (Codex 의 말), `ProjectPlacesPort` 와 `project_places.rs` (폴더에서 프로젝트) |
 | M21 #4585 | `TalkProvider::Claude`, 기존 `claude_cli/host/`; 원본 port 는 별도 워커 |
-| M16 #4586 | `ReadProgress/TalkCheckpoint/ForgottenProject`, `set_reading`, `ProjectContextStorePort::save_progress`, `project_context/collect.rs` |
+| M16 #4586 | `ListedProject`, `ProjectPlacesPort`, `ReadProgress/TalkCheckpoint/ForgottenProject`, `set_reading`, `ProjectContextStorePort::add_projects/save_progress`, `project_context/collect.rs` |
 | M17 #4587 | `PROJECT_METHODS` 와 요청/응답, `gateway/project_context.rs`, `cli/project.rs`. CLI 는 `grantedProjects` 를 비우고 폴더의 프로젝트를 `currentProject` 로 보낸다 |
 | M9 #4568 | `FindRequest.grantedProjects`, `FindResponse/ProjectCard/ReadPiece/ProjectCandidate`, `PutPieceRequest.covers` 와 `AskPerson`, 고른 프로젝트 `Said.projectId`, `AkraWorkHost` 연결 자리 |
 | M10 #4569 | `Piece.ask/Decision.borrowed`, `AkraWorkHost` 연결 자리 |
 | M11 #4570 | `LendRequest.grantedProjects/LendResponse`, `DotThrowService` 연결 자리, `WorkView.bots` 채우기 (`host/conversation.rs`) |
 | M19 #4588 | `PutPieceRequest.covers` 와 `AskPerson`, `LookService` 연결 자리, `akra_work/give_back.rs` |
 | M6 #4565 | `projectContext.ts`, `Said.readPieces/projectCandidates`, `SayParams.projectId`, 구조 보기의 `WorkView.bots` 와 `akra/project/lends`, 기존 `renderer/akra/` |
-| M15 #4589 | `ContextStatus/ReadProgress/ConfigureRequest/SetReadingRequest/LockRequest/ForgetRequest/ClearIndexRequest`, 단계마다의 본보기 `progressByPhase`, Desktop 빈 파일 |
+| M15 #4589 | `ListedProject`, `project_context_stale`, `ContextStatus/ReadProgress/ConfigureRequest/SetReadingRequest/LockRequest/ForgetRequest/ClearIndexRequest`, 단계마다의 본보기 `progressByPhase`, Desktop 빈 파일 |
 | M7 #4566 | `ProjectContextPort`, `project_context/find.rs` 와 `pieces.rs`. M4 의 규칙으로 허용 목록을 계산하는 한 곳 |
 
 봇 시험은 `akra_ports::test_utils::project_context::FakeProjectContext` 하나를 쓴다.
@@ -960,5 +960,6 @@ test-support 에서만 존재하며, 정한 결과와 빌림·넣은 조각을 �
 `ReadPiece.kind/status` 는 읽은 종류와 출처의 확인 상태를 함께 남긴다. 상태는 `unchecked/current/needsReview/checking/sourceMissing` 이다.
 단순한 `Piece` 변환은 `unchecked` 이며, 낡음 판정·원본 확인·재확인 동작은 M4/M7/M19 에 남긴다.
 
-목록도 `ListedPiece { piece, status }` 로 같은 상태를 전달한다. 정본 `Piece` 에는 조회 시점의 상태를 저장하지 않는다.
+목록도 `ListedPiece { piece, status }` 로 같은 상태를 전달한다. 프로젝트는 `ListedProject { project, talks }` 로 대화 수를 함께 준다.
+정본 `Piece` 와 `Project` 에는 조회 시점의 값을 저장하지 않는다.
 낡음 예시는 `state` 조각으로만 둔다. `decision` 은 낡음 판정 대상이 아니다 (D1 §8).
