@@ -378,6 +378,40 @@ fn a_plan_that_opens_too_much_is_kept_and_the_rest_is_folded() {
 }
 
 #[test]
+fn a_plan_keeps_six_sheet_parts_and_refuses_seven() {
+    let sheet = |parts: usize| {
+        let mut plan = plan("person", json!([person("어디", &[])]));
+        let part = json!({"title": "", "text": "글", "folded": true});
+        plan["artifact"]["sheet"] = vec![part; parts].into();
+        plan
+    };
+    let world = World::new([sheet(7), sheet(6)]);
+    world.run();
+    assert_eq!(world.attempts(), [(Plan, Failed), (Plan, Passed)]);
+    assert_eq!(world.work().sheet.len(), 6);
+}
+
+#[test]
+fn a_repeated_decision_neither_changes_an_answer_nor_asks_again() {
+    let first = found("취소", "남는다", "app/reserve.rs");
+    let again = |decision| plan("facts", json!([decision, research("환불")]));
+    let world = World::new([
+        plan("facts", json!([person("어디", &["홈"]), research("취소")])),
+        pick(&["app/reserve.rs"]),
+        plan("facts", json!([first, research("환불")])),
+        pick(&["app/review.rs"]),
+        again(found("취소", "지운다", "app/review.rs")),
+        again(research("취소")),
+    ]);
+    world.run();
+    let work = world.work();
+    let states: Vec<_> = world.attempts().into_iter().map(|(_, it)| it).collect();
+    assert_eq!(states, [Passed, Passed, Passed, Passed, Failed, Passed]);
+    assert_eq!(work.decisions[1].answer.as_deref(), Some("남는다"));
+    assert_eq!(work.decisions.len(), 3);
+}
+
+#[test]
 fn a_plan_may_cite_two_files_and_repeat_what_is_still_open() {
     let two = "app/reserve.rs\napp/review.rs";
     let world = World::new([
@@ -407,7 +441,8 @@ fn a_plan_may_cite_two_files_and_repeat_what_is_still_open() {
     );
     let asked: Vec<_> = work.questions.iter().map(|it| it.text.as_str()).collect();
     assert_eq!(asked, ["어디", "환불"]);
-    assert_eq!(work.questions[1].options.len(), 2);
+    let options: Vec<_> = work.questions.iter().map(|it| it.options.len()).collect();
+    assert_eq!(options, [1, 2]);
     assert_eq!(work.decisions[2].by, DecidedBy::Person);
 }
 

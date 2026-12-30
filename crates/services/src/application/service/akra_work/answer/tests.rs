@@ -44,8 +44,9 @@ fn the_plan_bot_is_told_how_many_sheet_parts_fit() {
         facts: &[],
         returned: &[],
     };
-    let schema = schema(&input).to_string();
-    assert!(schema.contains(r#""maxItems":6"#), "{schema}");
+    let schema = schema(&input);
+    let sheet = &schema["$defs"]["Plan"]["properties"]["sheet"];
+    assert_eq!(sheet["maxItems"], 6, "{schema}");
 }
 
 #[test]
