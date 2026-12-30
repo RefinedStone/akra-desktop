@@ -60,7 +60,7 @@ async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access
     let free: SayResponse = ask(
         host,
         WORK_SAY_METHOD,
-        json!({"text":"샘플 프로젝트", "workspace":null, "projectId":"p-example"}),
+        json!({"text":"샘플 프로젝트", "workspace":null, "projectId":"p-example", "questionNumber":7}),
     )
     .await
     .unwrap();
@@ -77,9 +77,9 @@ async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access
     let picked: Vec<_> = snapshot
         .said
         .iter()
-        .map(|said| said.project_id.as_deref())
+        .map(|said| (said.project_id.as_deref(), said.question_number))
         .collect();
-    assert_eq!(picked, [None, Some("p-example")]);
+    assert_eq!(picked, [(None, None), (Some("p-example"), Some(7))]);
     assert!(
         snapshot
             .said

@@ -45,6 +45,7 @@ it("refuses a wrong scalar, a missing or unknown field, an unknown value and a p
   expect(typeErrors([
     refused("SayResult", { number: "1" }),
     refused("SayParams", { ...contract.projectContext.say, projectId: null }),
+    refused("SayParams", { ...contract.projectContext.say, questionNumber: "2" }),
     refused("CalledBot", { ...contract.projectContext.bots[0], role: "unknown" }),
     refused("CalledBot", { ...contract.projectContext.bots[0], state: "unknown" }),
     refused("Work", noGoal),

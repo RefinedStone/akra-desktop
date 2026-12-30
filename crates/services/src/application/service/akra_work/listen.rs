@@ -780,6 +780,7 @@ fn reply(context: &ListenContext, answers: Vec<u64>, text: String, at: i64) -> S
         read_pieces: Vec::new(),
         project_candidates: Vec::new(),
         project_id: None,
+        question_number: None,
         number: 0,
         who: Speaker::Akra,
         text,

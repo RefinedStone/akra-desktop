@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { Said } from "../../shared/akraWork";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { canPick, charCount, contextFailure, isUnclearPick, saidNumber, talkedProjects, talkPlace } from "./contextView";
+import { canPick, charCount, contextFailure, saidNumber, talkedProjects, talkPlace } from "./contextView";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
@@ -20,18 +20,10 @@ it("closes a question after a pick or a newer question with the same project in 
   expect(canPick([line(1, { who: "me", projectId: "a" }), ask, line(3, { who: "me" })], ask)).toBe(true);
   expect(canPick([ask, line(3, { who: "me", projectId: "b" })], ask)).toBe(false);
   expect(canPick([ask, line(3, { projectCandidates: offer("b", "c") })], ask)).toBe(false);
+  // 번호가 있으면 그 물음에만 답한 말이다. 다른 창에서 앞의 물음에 답했을 수 있다.
+  expect([1, 2].map((questionNumber) => canPick([ask, line(3, { who: "me", projectId: "b", questionNumber })], ask))).toEqual([true, false]);
   // 다른 폴더의 말과 다른 후보는 이 물음의 답이 아니다.
   expect(canPick([ask, line(3, { who: "me", projectId: "a", workspace: "/other" }), line(4, { who: "me", projectId: "c" }), line(5, { projectCandidates: offer("c", "d") })], ask)).toBe(true);
-});
-
-it("knows which pick the Gateway cannot match to one question", () => {
-  const [first, second] = [line(1, { projectCandidates: offer("a", "b") }), line(5, { projectCandidates: offer("a", "c") })];
-  const unclear = (...between: Said[]) => ["a", "c"].map((id) => isUnclearPick([first, ...between, second], second, id));
-  // 글로 답한 물음도 고르지 않은 물음이다. 앞에 없던 후보는 고를 수 있다.
-  expect(unclear(line(2, { who: "me" }))).toEqual([true, false]);
-  expect(unclear(line(2, { who: "me", projectId: "b" }))).toEqual([false, false]);
-  expect(unclear(line(2, { who: "me", projectId: "b", workspace: "/other" }))).toEqual([true, false]);
-  expect(isUnclearPick([{ ...first, workspace: "/other" }, second], second, "a")).toBe(false);
 });
 
 it("follows the project of the latest line that has one", () => {

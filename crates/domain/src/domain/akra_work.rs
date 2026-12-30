@@ -188,6 +188,9 @@ pub struct Said {
     /// 사람이 후보의 단추로 고른 프로젝트이다. 듣기는 요청이 아니라 장부를 읽으므로 말과 함께 남긴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// 그 단추로 물은 말의 번호이다. 옛 장부의 고른 말에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_number: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

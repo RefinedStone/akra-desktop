@@ -28,7 +28,7 @@ WebSocket Gateway, including close, reopen, notification and reconnection.
 
 `source.context` reads `akra/project/*` of the same Gateway. It is read when
 the screen opens, when a line with context arrives, when the window gets the
-focus, and after `akra/project/changed`, which the Gateway does not send yet.
+focus, and after `akra/project/changed`.
 While it is off or unsupported its snapshot is null, and the screen is the one
 without context. Only an edit that could not be saved because of that is shown.
 
@@ -39,11 +39,11 @@ without context. Only an edit that could not be saved because of that is shown.
   shown or saved.
 - A source `codex:<thread>:["turn","item"]` opens the conversation at that turn.
   A `said` source moves to that line. Other sources show only what they are.
-- A picked project is sent with `projectId` and never clears the input. The
-  contract has no question number, so `canPick` closes a question as soon as a
-  later pick or a newer question has one of its projects in the same folder.
-  The Gateway refuses a pick that fits more than one unpicked question, so
-  `isUnclearPick` disables that button and asks for the name in words.
+- A picked project is sent with `projectId` and the number of its question
+  (`questionNumber`), and never clears the input. `canPick` closes a question
+  after its pick or after a newer question in the same folder that offers one of
+  its projects. An older pick has no number: it answers each question before it
+  that offers its project.
 - A locked project is never named and its context text is not shown.
 - Bots and engines appear only in the structure view.
 

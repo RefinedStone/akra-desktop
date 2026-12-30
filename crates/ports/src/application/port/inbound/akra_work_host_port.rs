@@ -69,6 +69,9 @@ pub struct SayRequest {
     /// 보내지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// 그 단추로 물은 말의 번호 (`Said::number`) 이다. 단추로 고른 말에만 보낸다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_number: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +369,7 @@ mod tests {
             text: "말".into(),
             workspace: None,
             project_id: None,
+            question_number: None,
         };
         assert_eq!(
             serde_json::to_string(&say).unwrap(),

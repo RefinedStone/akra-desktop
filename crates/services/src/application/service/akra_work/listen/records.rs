@@ -183,8 +183,8 @@ impl Question {
     }
 }
 
-/// 단추의 말에는 프로젝트만 있고 물음의 번호가 없다. 그래서 같은 폴더에서 그 후보를 보인 물음이 하나뿐일 때만 그것으로
-/// 본다. 여럿이면 아직 고르지 않은 것이 하나뿐이어야 한다.
+/// 번호가 가리키는 말이 같은 폴더에서 그 후보를 보인 물음이어야 한다. 옛 말에는 번호가 없다. 그때는 그 후보를 보인 물음이
+/// 하나뿐일 때만 그것으로 본다. 여럿이면 아직 고르지 않은 것이 하나뿐이어야 한다.
 fn ask_of<'a>(history: &'a [Said], said: &Said, project: &str) -> Option<&'a Said> {
     let offers = |ask: &Said, project: &str| {
         let mut candidates = ask.project_candidates.iter();
@@ -194,6 +194,10 @@ fn ask_of<'a>(history: &'a [Said], said: &Said, project: &str) -> Option<&'a Sai
         .iter()
         .filter(|it| it.number < said.number && it.workspace == said.workspace)
         .collect();
+    if let Some(number) = said.question_number {
+        let mut before = before.into_iter();
+        return before.find(|it| it.number == number && offers(it, project));
+    }
     let chosen = |ask: &Said| {
         before.iter().any(|pick| {
             let project = pick.project_id.as_deref();

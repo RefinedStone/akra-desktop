@@ -1347,7 +1347,8 @@
     "say": {
       "text": "샘플 프로젝트",
       "workspace": null,
-      "projectId": "p-example"
+      "projectId": "p-example",
+      "questionNumber": 2
     },
     "picked": {
       "number": 3,
@@ -1357,7 +1358,8 @@
       "workId": null,
       "workspace": null,
       "answers": [],
-      "projectId": "p-example"
+      "projectId": "p-example",
+      "questionNumber": 2
     },
     "decision": {
       "id": "d-who",

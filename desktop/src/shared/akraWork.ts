@@ -39,6 +39,8 @@ export interface SayParams {
   readonly workspace: string | null;
   /** 후보의 단추로 고른 프로젝트이다. `text` 는 그 단추의 글이다. */
   readonly projectId?: string;
+  /** 그 단추로 물은 말의 번호이다. */
+  readonly questionNumber?: number;
 }
 export interface StopParams { readonly workId: string; readonly revision: number }
 export interface StopResult { readonly workId: string }
@@ -69,6 +71,8 @@ export interface Said {
   readonly projectCandidates?: readonly ProjectCandidate[];
   /** 사람이 후보의 단추로 고른 프로젝트이다. */
   readonly projectId?: string;
+  /** 그 단추로 물은 말의 번호이다. 예전에 고른 말에는 없다. */
+  readonly questionNumber?: number;
 }
 export interface WorkView {
   readonly work: Work;

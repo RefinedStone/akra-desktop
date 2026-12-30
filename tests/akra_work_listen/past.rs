@@ -123,10 +123,15 @@ fn kept(kind: &str, ask: &str, text: &str, source: &str, covers: &str) -> Value 
 }
 
 fn pick(db: &SqliteAkraWorkStore, text: &str, project: &str) {
+    pick_of(db, text, project, None);
+}
+
+fn pick_of(db: &SqliteAkraWorkStore, text: &str, project: &str, question_number: Option<u64>) {
     db.say(&Said {
         read_pieces: vec![],
         project_candidates: vec![],
         project_id: Some(project.into()),
+        question_number,
         number: 0,
         who: Speaker::Me,
         text: text.into(),
@@ -580,7 +585,7 @@ fn a_single_candidate_is_not_asked() {
     });
 }
 
-/// 단추의 말에는 물음의 번호가 없다. 어느 물음인지 모르면 짐작하지 않는다.
+/// 옛 장부와 옛 화면의 고른 말에는 물음의 번호가 없다. 어느 물음인지 모르면 짐작하지 않는다.
 #[test]
 fn a_choice_without_a_single_open_question_starts_nothing() {
     let unknown = "고르신 프로젝트와 처음의 말을 찾지 못했습니다. 처음의 말을 다시 해 주세요.";
@@ -617,6 +622,46 @@ fn a_choice_without_a_single_open_question_starts_nothing() {
         other.workspace = Some("/work/other".into());
         db.say(&other).unwrap();
         pick(&db, "말랭이 체험", HERE);
+        hear();
+        assert_eq!(db.works().unwrap()[0].goal, "색을 바꿔 줘");
+    });
+}
+
+/// 같은 후보를 보인 물음이 여럿이어도 번호의 물음으로 답한다. 번호가 있으면 다른 물음으로 짐작하지 않는다.
+#[test]
+fn a_choice_with_its_question_number_answers_that_question() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        let ask = |number| json!([told(&[number], "ask", &[], "", json!([]))]);
+        *bot.outputs.lock().unwrap() = vec![
+            ask(1),
+            ask(3),
+            json!([told(&[14], "plan", &[], "p1", json!([]))]),
+        ];
+        let hear = || hear(&db, &bot, past.clone()).unwrap();
+        for text in ["단추 글자를 키워 줘", "색을 바꿔 줘"] {
+            say(&db, text);
+            hear();
+        }
+        let mut other = akra(&db).0.remove(1);
+        other.workspace = Some("/work/other".into());
+        assert_eq!(db.say(&other).unwrap(), 5);
+        // 다른 폴더의 물음, 그 후보를 보이지 않은 물음, 물음이 아닌 말, 아직 없는 말이다.
+        for (project, number) in [(HERE, 5), (SECRET, 4), (HERE, 1), (HERE, 99)] {
+            pick_of(&db, "말랭이 체험", project, Some(number));
+            hear();
+            let told = db.said(0).unwrap().pop().unwrap();
+            assert!(
+                told.text.contains("처음의 말을 찾지 못했습니다"),
+                "{number}"
+            );
+        }
+        assert!(db.works().unwrap().is_empty());
+        assert_eq!(bot.requests.lock().unwrap().len(), 2);
+
+        // 다른 폴더의 말 하나와 고른 말 넷, 그 답 넷 뒤이다.
+        pick_of(&db, "말랭이 체험", HERE, Some(4));
+        assert_eq!(db.said(0).unwrap().len(), 14);
         hear();
         assert_eq!(db.works().unwrap()[0].goal, "색을 바꿔 줘");
     });

@@ -176,6 +176,7 @@ impl CycleService<'_> {
             read_pieces: Vec::new(),
             project_candidates: Vec::new(),
             project_id: None,
+            question_number: None,
             number: 0,
             who: Speaker::Akra,
             text: format!(
