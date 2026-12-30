@@ -9,6 +9,7 @@ pub const PROJECT_READING_METHOD: &str = "akra/project/reading";
 pub const PROJECT_LIST_METHOD: &str = "akra/project/list";
 pub const PROJECT_FIND_METHOD: &str = "akra/project/find";
 pub const PROJECT_LEND_METHOD: &str = "akra/project/lend";
+pub const PROJECT_LENDS_METHOD: &str = "akra/project/lends";
 pub const PROJECT_PIECE_PUT_METHOD: &str = "akra/project/piece/put";
 pub const PROJECT_PIECE_EDIT_METHOD: &str = "akra/project/piece/edit";
 pub const PROJECT_PIECE_PIN_METHOD: &str = "akra/project/piece/pin";
@@ -26,6 +27,7 @@ pub const PROJECT_METHODS: &[&str] = &[
     PROJECT_LIST_METHOD,
     PROJECT_FIND_METHOD,
     PROJECT_LEND_METHOD,
+    PROJECT_LENDS_METHOD,
     PROJECT_PIECE_PUT_METHOD,
     PROJECT_PIECE_EDIT_METHOD,
     PROJECT_PIECE_PIN_METHOD,
@@ -51,6 +53,8 @@ pub fn available_when_disabled(method: &str) -> bool {
 pub enum ProjectContextError {
     Disabled,
     Stale,
+    /// 새 조각이 `PutPieceRequest::covers` 를 저절로 덮을 수 없다. 넣지 않았다. 부르는 쪽이 두 글을 보이고 사람에게 묻는다.
+    AskPerson,
     Refused(String),
     Storage(String),
 }
@@ -59,6 +63,7 @@ impl std::fmt::Display for ProjectContextError {
         match self {
             Self::Disabled => f.write_str(PROJECT_DISABLED_CODE),
             Self::Stale => f.write_str("project_context_stale"),
+            Self::AskPerson => f.write_str("project_context_ask_person"),
             Self::Refused(reason) | Self::Storage(reason) => f.write_str(reason),
         }
     }
@@ -76,9 +81,15 @@ pub trait ProjectContextPort: Send + Sync {
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus>;
     /// 꺼져 있으면 프로젝트만 주고 조각은 비운다. 사람이 켜기 전에 잠글 프로젝트를 고른다.
     fn list(&self) -> ContextResult<ListResponse>;
+    /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
+    /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다.
+    /// 허락이 필요한데 없는 조각은 빼고 돌려준다. 부르는 쪽은 빠진 조각을 보고 사람에게 묻는다. dot 에게는 잠긴
+    /// `current_project` 도 허락이 필요하다.
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse>;
+    /// 이미 적은 빌림을 읽기만 한다. 구조 보기가 `WorkView::bots` 의 시도로 묻는다.
+    fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse>;
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;
@@ -119,14 +130,17 @@ pub struct FindRequest {
     pub query: String,
     pub terms: Vec<String>,
     pub current_project: Option<String>,
-    /// 신뢰하는 호출자가 정한 허용 목록. 빈 목록은 아무것도 허용하지 않는다.
-    pub allowed_projects: Vec<String>,
+    /// 사람이 이번에 허락한 잠긴 프로젝트. 전체 허용 목록이 아니다. 비어 있으면 잠기지 않은 프로젝트와
+    /// `current_project` 만 쓴다.
+    pub granted_projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FindResponse {
     pub candidates: Vec<ProjectCandidate>,
+    /// 후보의 카드이다. 듣는 봇의 입력에 조각과 함께 넣는다. 글자 수의 상한과 `omitted` 는 카드도 센다.
+    pub cards: Vec<ProjectCard>,
     pub pieces: Vec<ReadPiece>,
     pub excerpts: Vec<TalkExcerpt>,
     pub omitted: u64,
@@ -149,8 +163,8 @@ pub struct LendRequest {
     pub current_project: Option<String>,
     pub recipient: ContextRecipient,
     pub pieces: Vec<PieceRef>,
-    /// 신뢰하는 호출자가 이번 보내기에 받은 허락. 저장한 잠금 자체를 풀지 않는다.
-    pub allowed_projects: Vec<String>,
+    /// `FindRequest::granted_projects` 와 같은 뜻이다. 이번 보내기에만 쓰고 저장한 잠금을 풀지 않는다.
+    pub granted_projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,8 +175,16 @@ pub struct LendResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LendsRequest {
+    pub attempt_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PutPieceRequest {
     pub piece: Piece,
+    /// 같은 프로젝트에서 이 조각이 덮는다고 제안한 앞 조각의 id 이다. 덮어도 되는지는 M7 이 M4 의 규칙으로 정한다.
+    pub covers: Option<String>,
     pub expected_generation: u64,
 }
 

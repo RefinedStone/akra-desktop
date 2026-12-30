@@ -105,9 +105,21 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
         let mut state = self.enabled()?;
+        // 허락의 뜻만 흉내 낸다. 운영의 규칙은 M4 의 것이다.
+        let needs_grant = |id: &String| {
+            let own = request.recipient == ContextRecipient::Local
+                && request.current_project.as_ref() == Some(id);
+            let locked = state
+                .listed
+                .projects
+                .iter()
+                .any(|p| p.id == *id && p.locked);
+            locked && !own && !request.granted_projects.contains(id)
+        };
         let lends: ContextResult<Vec<_>> = request
             .pieces
             .iter()
+            .filter(|reference| !needs_grant(&reference.project_id))
             .map(|reference| {
                 let piece = state
                     .listed
@@ -130,6 +142,11 @@ impl ProjectContextPort for FakeProjectContext {
         state.lends.extend(lends.clone());
         Ok(LendResponse { lends })
     }
+    fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
+        let mut lends = self.enabled()?.lends.clone();
+        lends.retain(|lend| attempt_ids.contains(&lend.attempt_id));
+        Ok(LendResponse { lends })
+    }
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         let mut state = self.enabled()?;
         let project = state
@@ -140,6 +157,15 @@ impl ProjectContextPort for FakeProjectContext {
             .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
         if project.generation != request.expected_generation {
             return Err(ProjectContextError::Stale);
+        }
+        // 고정한 조각을 덮으려면 묻는다는 것만 흉내 낸다. 힘의 순서는 M4 의 것이다.
+        let pinned = |listed: &ListedPiece| {
+            listed.piece.pinned
+                && listed.piece.project_id == request.piece.project_id
+                && request.covers.as_ref() == Some(&listed.piece.id)
+        };
+        if state.listed.pieces.iter().any(pinned) {
+            return Err(ProjectContextError::AskPerson);
         }
         state.puts.push(request.clone());
         state.listed.pieces.push(ListedPiece {
@@ -222,6 +248,8 @@ impl ProjectContextPort for FakeProjectContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ContextRecipient::{Dot, Local};
+
     #[test]
     fn off_until_configured_and_records_immutable_lends_and_puts() {
         let fake = FakeProjectContext::from_fixture();
@@ -246,24 +274,108 @@ mod tests {
                 current_project: Some(piece.project_id.clone()),
                 recipient: ContextRecipient::Local,
                 pieces: vec![reference.clone()],
-                allowed_projects: vec![piece.project_id.clone()],
+                granted_projects: vec![],
             })
             .unwrap();
         fake.edit_piece(EditPieceRequest {
-            piece: reference,
+            piece: reference.clone(),
             text: "바뀐 샘플".into(),
             ask: piece.ask.clone(),
             expected_generation: 0,
         })
         .unwrap();
-        assert_eq!(fake.state.lock().unwrap().lends, lent.lends);
+        assert_eq!(fake.lends(&["fixture-attempt".into()]).unwrap(), lent);
+        assert!(fake.lends(&["other".into()]).unwrap().lends.is_empty());
         assert_eq!(lent.lends[0].piece.text, piece.text);
         piece.id = "piece-2".into();
-        fake.put_piece(PutPieceRequest {
-            piece: piece.clone(),
+        let put = PutPieceRequest {
+            piece,
+            covers: Some(reference.piece_id.clone()),
+            expected_generation: 0,
+        };
+        let pin = |pinned| {
+            fake.pin_piece(PinPieceRequest {
+                piece: reference.clone(),
+                pinned,
+                expected_generation: 0,
+            })
+            .unwrap()
+        };
+        pin(true);
+        assert_eq!(
+            fake.put_piece(put.clone()),
+            Err(ProjectContextError::AskPerson)
+        );
+        assert!(fake.state.lock().unwrap().puts.is_empty());
+        pin(false);
+        fake.put_piece(put.clone()).unwrap();
+        assert_eq!(fake.state.lock().unwrap().puts, [put]);
+    }
+
+    #[test]
+    fn an_empty_grant_leaves_out_only_the_locked_pieces_that_need_one() {
+        let fake = FakeProjectContext::from_fixture();
+        fake.configure(ConfigureRequest {
+            enabled: true,
+            locked_projects: vec![],
+        })
+        .unwrap();
+        let project = "p-example".to_string();
+        let lent = |recipient, current: Option<&String>, granted: &[String]| {
+            let request = LendRequest {
+                work_id: "fixture-work".into(),
+                attempt_id: "fixture-attempt".into(),
+                current_project: current.cloned(),
+                recipient,
+                pieces: vec![PieceRef {
+                    piece_id: "piece-1".into(),
+                    project_id: project.clone(),
+                }],
+                granted_projects: granted.to_vec(),
+            };
+            fake.lend(request).unwrap().lends.len()
+        };
+        assert_eq!(lent(Dot, None, &[]), 1);
+        fake.lock(LockRequest {
+            project_id: project.clone(),
+            locked: true,
             expected_generation: 0,
         })
         .unwrap();
-        assert_eq!(fake.state.lock().unwrap().puts[0].piece, piece);
+        assert_eq!(lent(Local, None, &[]), 0);
+        assert_eq!(lent(Local, Some(&project), &[]), 1);
+        assert_eq!(lent(Dot, Some(&project), &[]), 0);
+        assert_eq!(lent(Dot, Some(&project), std::slice::from_ref(&project)), 1);
+    }
+
+    #[test]
+    fn reading_starts_when_turned_on_and_stays_stopped_until_asked() {
+        let fake = FakeProjectContext::from_fixture();
+        fake.state.lock().unwrap().status.progress.total_talks = 2;
+        let turn = |enabled| {
+            let locked_projects = vec![];
+            fake.configure(ConfigureRequest {
+                enabled,
+                locked_projects,
+            })
+            .unwrap()
+            .progress
+        };
+        assert!(turn(true).reading);
+        fake.state.lock().unwrap().status.progress.read_talks = 1;
+        assert!(!fake.set_reading(false).unwrap().progress.reading);
+        turn(false);
+        assert!(!turn(true).reading);
+        assert!(fake.set_reading(true).unwrap().progress.reading);
+        let cleared = fake
+            .clear_index(ClearIndexRequest { project_id: None })
+            .unwrap();
+        assert_eq!(
+            cleared.progress,
+            ReadProgress {
+                total_talks: 2,
+                ..Default::default()
+            }
+        );
     }
 }

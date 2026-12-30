@@ -26,6 +26,7 @@ pub trait ProjectContextStorePort: Send + Sync {
     fn projects(&self) -> StoreResult<Vec<Project>>;
     fn project(&self, id: &str) -> StoreResult<Option<Project>>;
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
+    /// `allowed_projects` 는 `TalkSearch` 의 것과 같다: 비어 있으면 결과도 비어 있다.
     fn pieces(&self, allowed_projects: &[String]) -> StoreResult<Vec<Piece>>;
     fn piece(&self, reference: &PieceRef) -> StoreResult<Option<Piece>>;
     /// 덮인 앞 조각과 새 조각은 같은 거래로 남긴다. expected_generation 이 다르면 쓰지 않는다.
@@ -39,6 +40,7 @@ pub trait ProjectContextStorePort: Send + Sync {
     /// 같은 attempt 와 piece 는 한 번만 기록한다. 모든 세대를 한 거래에서 견준다.
     fn save_lends(&self, lends: &[Lend], generations: &[ProjectGeneration]) -> StoreResult<()>;
     fn lends(&self, reference: &PieceRef) -> StoreResult<Vec<Lend>>;
+    fn attempt_lends(&self, attempt_ids: &[String]) -> StoreResult<Vec<Lend>>;
     /// 이름, 조각, 말, 빌림은 지우고 원본 id 와 증가한 세대만 남긴다.
     fn forget(
         &self,

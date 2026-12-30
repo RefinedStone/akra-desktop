@@ -6,6 +6,7 @@ export const PROJECT_METHODS = {
   list: "akra/project/list",
   find: "akra/project/find",
   lend: "akra/project/lend",
+  lends: "akra/project/lends",
   putPiece: "akra/project/piece/put",
   editPiece: "akra/project/piece/edit",
   pinPiece: "akra/project/piece/pin",
@@ -66,6 +67,7 @@ export interface ReadPiece extends PieceRef {
   readonly seenAt: number;
 }
 export interface ProjectCandidate { readonly projectId: string; readonly name: string }
+export interface ProjectCard { readonly projectId: string; readonly text: string }
 export interface Lend {
   readonly workId: string;
   readonly attemptId: string;
@@ -89,10 +91,12 @@ export interface FindContextParams {
   readonly query: string;
   readonly terms: readonly string[];
   readonly currentProject: string | null;
-  readonly allowedProjects: readonly string[];
+  /** 사람이 이번에 허락한 잠긴 프로젝트이다. 비어 있으면 허락이 없다. */
+  readonly grantedProjects: readonly string[];
 }
 export interface FindContextResult {
   readonly candidates: readonly ProjectCandidate[];
+  readonly cards: readonly ProjectCard[];
   readonly pieces: readonly ReadPiece[];
   readonly excerpts: readonly TalkExcerpt[];
   readonly omitted: number;
@@ -104,10 +108,13 @@ export interface LendParams {
   readonly currentProject: string | null;
   readonly recipient: (typeof CONTEXT_RECIPIENTS)[number];
   readonly pieces: readonly PieceRef[];
-  readonly allowedProjects: readonly string[];
+  readonly grantedProjects: readonly string[];
 }
+/** `lend` 와 `lends` 의 답이다. */
 export interface LendResult { readonly lends: readonly Lend[] }
-export interface PutPieceParams { readonly piece: Piece; readonly expectedGeneration: number }
+/** 구조 보기가 `WorkView.bots` 의 시도로 묻는다. */
+export interface LendsParams { readonly attemptIds: readonly string[] }
+export interface PutPieceParams { readonly piece: Piece; readonly covers: string | null; readonly expectedGeneration: number }
 export interface EditPieceParams { readonly piece: PieceRef; readonly ask: string | null; readonly text: string; readonly expectedGeneration: number }
 export interface PinPieceParams { readonly piece: PieceRef; readonly pinned: boolean; readonly expectedGeneration: number }
 export interface DeletePieceParams { readonly piece: PieceRef; readonly expectedGeneration: number }
