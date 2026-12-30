@@ -536,21 +536,35 @@ fn an_unclear_project_is_asked_with_buttons_and_the_choice_answers_the_first_que
 }
 
 #[test]
-fn a_single_candidate_or_a_project_never_offered_asks_nothing() {
+fn a_single_candidate_is_not_asked() {
     setup(|db, bot| {
         let past = knows(found(&[KEYCAP], vec![], vec![]));
         say(&db, "단추는?");
-        pick(&db, "비밀 상점", SECRET);
-        *bot.outputs.lock().unwrap() = vec![json!([told(&[1, 2], "ask", &[], "", json!([]))])];
-        hear(&db, &bot, past.clone()).unwrap();
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "ask", &[], "", json!([]))])];
+        hear(&db, &bot, past).unwrap();
         assert!(akra(&db).0[0].project_candidates.is_empty());
-        // 단추로 보인 적이 없으면 지금 프로젝트로 쓰지 않는다: 지금 프로젝트는 잠겨 있어도 보인다.
-        let finds = &past.state.lock().unwrap().finds;
-        let current: Vec<_> = finds
-            .iter()
-            .map(|it| it.current_project.as_deref())
-            .collect();
-        assert_eq!(current, [Some(HERE), Some(HERE)]);
+    });
+}
+
+/// 지금 프로젝트는 잠겨 있어도 보인다. 그래서 보인 단추만 지금 프로젝트로 쓴다.
+#[test]
+fn a_project_that_was_not_among_the_buttons_is_not_picked() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        say(&db, "단추는?");
+        *bot.outputs.lock().unwrap() = vec![
+            json!([told(&[1], "ask", &[], "", json!([]))]),
+            json!([told(&[3], "talk", &[], "", json!([]))]),
+        ];
+        hear(&db, &bot, past.clone()).unwrap();
+        assert_eq!(akra(&db).0[0].project_candidates.len(), 2);
+        pick(&db, "비밀 상점", SECRET);
+        hear(&db, &bot, past.clone()).unwrap();
+        let find = &past.state.lock().unwrap().finds[1];
+        assert_eq!(find.current_project.as_deref(), Some(HERE));
+        assert_eq!(find.query, "비밀 상점");
+        let input = &bot.inputs.lock().unwrap()[1];
+        assert!(input["messages"][0].get("picked").is_none());
     });
 }
 
