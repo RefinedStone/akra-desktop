@@ -439,6 +439,10 @@ impl CycleService<'_> {
                     "저장소가 합치기를 막았습니다",
                 )))
             }
+            ReviewOutcome::CheckPatch(found) => {
+                tracing::info!(?found, number, "the pull request needs a person");
+                Ok(Act::Ask(blocked_line(number, &found.reason())))
+            }
             ReviewOutcome::Blocked(decision) => self.blocked(built, &decision),
             ReviewOutcome::Next(Next::RetryFresh(_)) => Ok(Act::Moved),
             // 검토하는 사이에 장부가 바뀌었다.
@@ -1031,11 +1035,13 @@ fn blocked_line(number: u64, why: &str) -> String {
 
 fn sensitive(change: SensitiveChange) -> &'static str {
     match change {
-        SensitiveChange::CiConfiguration => "CI 설정을 바꿉니다",
-        SensitiveChange::RepositoryRules => "저장소의 규칙을 바꿉니다",
-        SensitiveChange::Permissions => "권한을 바꿉니다",
-        SensitiveChange::Secrets => "비밀을 다룹니다",
-        SensitiveChange::DependencyInstallScripts => "설치할 때 도는 스크립트를 바꿉니다",
+        SensitiveChange::CiConfiguration => "CI 설정과 관련된 파일 경로가 있습니다",
+        SensitiveChange::RepositoryRules => "저장소 규칙과 관련된 파일 경로가 있습니다",
+        SensitiveChange::Permissions => "권한과 관련된 파일 경로가 있습니다",
+        SensitiveChange::Secrets => "비밀 정보와 관련된 파일 경로가 있습니다",
+        SensitiveChange::DependencyInstallScripts => {
+            "설치 또는 의존성과 관련된 파일 경로가 있습니다"
+        }
     }
 }
 

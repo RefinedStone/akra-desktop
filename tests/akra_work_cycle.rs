@@ -2180,3 +2180,71 @@ fn a_late_whole_review_error_keeps_the_stopped_attempt_dropped() {
         .unwrap();
     assert_eq!(review.state, AttemptState::Dropped);
 }
+
+#[test]
+fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed() {
+    for (path, patch, marker, expected) in [
+        (
+            "desktop/src/renderer/akra/akraSurface.test.ts",
+            "@@ -1 +1 @@\n-installAkraSurface(before)\n+installAkraSurface(after)",
+            "install",
+            "이름 일부",
+        ),
+        (
+            "desktop/test/e2e/fixtures/newWindowAccelerator.mjs",
+            "@@ -0,0 +1 @@\n+import { spawn } from 'node:child_process'",
+            "child_process",
+            "시험 코드",
+        ),
+        (
+            "src/view.rs",
+            "@@ -1,2 +1,2 @@\n let token = private_value;\n-old()\n+new()",
+            "token",
+            "문맥",
+        ),
+        (
+            "src/view.rs",
+            "@@ -1,2 +1,2 @@\n let token = private_value;\n-old()\n+token = private_value",
+            "token",
+            "추가하거나 삭제한 줄",
+        ),
+        (
+            "src/view.rs",
+            "@@ -1 +1 @@\n-npm install private_value\n+ok",
+            "install",
+            "추가하거나 삭제한 줄",
+        ),
+        (
+            "src/view.rs",
+            "@@ -1 +1 @@ fn GetToken()\n-old\n+new",
+            "token",
+            "문맥",
+        ),
+        (
+            "src/view.rs",
+            "private_value permission",
+            "permission",
+            "변경 내역",
+        ),
+    ] {
+        let world = World::one();
+        world.run();
+        world.dot_done("c-1", 40);
+        world.github.edit(40, |read| {
+            let file = &mut read.changed_files.as_mut().unwrap()[0];
+            file.path = path.to_owned();
+            file.patch = Some(patch.into());
+        });
+        let budget = world.work().budget;
+        assert_eq!(world.run(), Step::AskPerson);
+        assert_eq!(world.asked(), 0);
+        assert!(world.merges().is_empty());
+        assert_eq!(world.work().budget, budget);
+        let why = &world.questions()[0];
+        assert!(why.contains(expected), "{why}");
+        assert!(why.contains(&format!("`{marker}`")), "{why}");
+        assert!(why.contains("PR #40"));
+        assert!(!why.contains("설치할 때 도는 스크립트를 바꿉니다"));
+        assert!(!why.contains("private_value") && !why.contains(path));
+    }
+}

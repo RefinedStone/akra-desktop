@@ -1,4 +1,5 @@
 //! Only complete provider observations produce positive merge evidence.
+use super::risk_patch::{PatchMatch, first_signal};
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
 use crate::application::port::outbound::github_pull_request_port::{
     GithubChangedFile, GithubListedPullRequest, GithubPullRequest,
@@ -8,7 +9,7 @@ use crate::domain::akra_work::attempt::PullRef;
 use crate::domain::akra_work::pull_facts::{PullFacts, PullState};
 use crate::domain::akra_work::pull_merge::{
     ApplicableCiCommit, ChangeRisk, GateState, MergeFacts, MergeTargetKind, PullReview,
-    RequiredCheck, RequiredCheckStatus, RequiredChecks, SensitiveChange,
+    RequiredCheck, RequiredCheckStatus, RequiredChecks,
 };
 
 pub fn pull_facts(read: &Observation) -> PullFacts {
@@ -53,6 +54,20 @@ pub fn merge_facts(
     review: Option<PullReview>,
     target_kind: MergeTargetKind,
 ) -> MergeFacts {
+    merge_facts_with_match(read, review, target_kind).0
+}
+
+/// Capture the evidence alongside the facts from this exact observation.
+/// The domain still receives only the risk category.
+pub(super) fn merge_facts_with_match(
+    read: &Observation,
+    review: Option<PullReview>,
+    target_kind: MergeTargetKind,
+) -> (MergeFacts, Option<PatchMatch>) {
+    let (changes, patch) = read
+        .changed_files
+        .as_deref()
+        .map_or((ChangeRisk::Unknown, None), change_risk);
     let required_checks = read
         .required_checks
         .as_ref()
@@ -87,7 +102,7 @@ pub fn merge_facts(
         },
         Err(_) => ApplicableCiCommit::Unknown,
     };
-    MergeFacts {
+    let facts = MergeFacts {
         observed_pull: pull_facts(read).pull,
         observed_base_branch: read.pull_request.base_branch.clone(),
         target_kind,
@@ -95,10 +110,7 @@ pub fn merge_facts(
         current_base_sha: read.base_sha.as_ref().map(|s| s.as_str().into()),
         applicable_ci,
         required_checks,
-        changes: read
-            .changed_files
-            .as_deref()
-            .map_or(ChangeRisk::Unknown, change_risk),
+        changes,
         repository_rules: match read.mergeable_state.as_str() {
             "clean" | "unstable" | "has_hooks" => GateState::Satisfied,
             "blocked" | "dirty" | "behind" | "draft" => GateState::Blocked,
@@ -109,7 +121,8 @@ pub fn merge_facts(
             Some(false) => GateState::Blocked,
             None => GateState::Unknown,
         },
-    }
+    };
+    (facts, patch)
 }
 
 /// Every changed file has readable text. A binary, cut, or missing patch is not evidence.
@@ -123,77 +136,10 @@ pub(in crate::application::service::akra_work) fn is_complete(files: &[GithubCha
 
 // The provider proves patch completeness; ordinary code then goes through the
 // independent review and CI. Sensitive paths/content still require a person.
-fn change_risk(files: &[GithubChangedFile]) -> ChangeRisk {
-    use SensitiveChange::*;
-    for file in files {
-        for path in std::iter::once(&file.path).chain(file.previous_path.iter()) {
-            if let Some(reason) = super::risk_paths::sensitive_path(path) {
-                return ChangeRisk::NeedsPerson(reason);
-            }
-        }
-        let Some(patch) = file.patch.as_deref() else {
-            continue;
-        };
-        let text = patch.to_lowercase();
-        for (reason, markers) in [
-            (
-                DependencyInstallScripts,
-                &[
-                    "install",
-                    "prepare",
-                    "prepublish",
-                    "node-gyp",
-                    "child_process",
-                    "command::new",
-                    "lifecycle",
-                ][..],
-            ),
-            (
-                Secrets,
-                &[
-                    "secret",
-                    "password",
-                    "token",
-                    "credential",
-                    "private key",
-                    "api_key",
-                    "apikey",
-                ],
-            ),
-            (
-                Permissions,
-                &[
-                    "permission",
-                    "chmod",
-                    "chown",
-                    "sudo",
-                    "privilege",
-                    "authorization",
-                    "allow_write",
-                ],
-            ),
-            (
-                RepositoryRules,
-                &["codeowners", "branch protection", "ruleset", "bypass"],
-            ),
-            (
-                CiConfiguration,
-                &[
-                    "github.workflow",
-                    "github_actions",
-                    "runs-on:",
-                    "workflow_dispatch",
-                ],
-            ),
-        ] {
-            if markers.iter().any(|m| text.contains(m)) {
-                return ChangeRisk::NeedsPerson(reason);
-            }
-        }
-    }
-    if is_complete(files) {
-        ChangeRisk::Ordinary
-    } else {
-        ChangeRisk::Unknown
+fn change_risk(files: &[GithubChangedFile]) -> (ChangeRisk, Option<PatchMatch>) {
+    match first_signal(files) {
+        Some(signal) => (ChangeRisk::NeedsPerson(signal.category), signal.patch),
+        None if is_complete(files) => (ChangeRisk::Ordinary, None),
+        None => (ChangeRisk::Unknown, None),
     }
 }
