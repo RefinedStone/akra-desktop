@@ -53,10 +53,8 @@ const resize = async (width, height) => {
 };
 const dark = (on) => page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, on ? "dark" : "light");
 async function launch(language = "ko") {
-  const { HOME, AKRA_HOME, CODEX_HOME, CLAUDE_CONFIG_DIR } = world.env;
-  const env = { ...process.env, HOME, AKRA_HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, AKRA_DESKTOP_USER_DATA: HOME,
-    AKRA_GATEWAY_ENDPOINT: world.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_LANGUAGE: language };
-  delete env.ELECTRON_RUN_AS_NODE;
+  // Gateway 와 같이 이 셸의 값을 물려주지 않는다: 다른 개발 서버의 화면을 열 수도 있다.
+  const env = { ...world.env, AKRA_DESKTOP_USER_DATA: world.env.HOME, AKRA_GATEWAY_ENDPOINT: world.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_LANGUAGE: language };
   app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, "--force-device-scale-factor=1"], env });
   page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
@@ -65,6 +63,11 @@ async function launch(language = "ko") {
   await drawAlways(app);
   await resize(1280, 800);
   await at("akra-open").click({ timeout: 60_000 });
+}
+async function quit() {
+  const closing = app;
+  app = undefined;
+  if (closing) await closeApp(closing);
 }
 const settings = async () => { await at("settings-open").click(); await at("settings-nav-chat").click(); await at("context-state").waitFor(); };
 const closeSettings = async () => { await page.keyboard.press("Escape"); await at("settings").waitFor({ state: "hidden" }); };
@@ -319,7 +322,7 @@ try {
   await (await hearing()).reply({ reply: "종이 상자입니다.", action: "talk" });
   assert.equal((await lines()).filter((line) => line.startsWith("종이 상자입니다.")).length, 1);
   const answered = await kept();
-  await closeApp(app);
+  await quit();
   await launch();
   await back(answered);
   await openEngrave();
@@ -383,7 +386,7 @@ try {
   passed("turning it off returns to the first screen and keeps what was saved");
 
   // 영어 화면이다.
-  await closeApp(app);
+  await quit();
   await launch("en");
   await settings();
   await shot("26-en-off");
@@ -405,9 +408,10 @@ try {
   assert.deepEqual(errors, []);
   await hidden.assertHidden("end");
 } catch (error) {
-  console.log(world.log().slice(-3000));
+  // 아래의 정리도 실패하면 그 오류가 이것을 가린다.
+  console.error(error, world.log().slice(-3000));
   throw error;
 } finally {
-  if (app) await closeApp(app);
-  await world.close();
+  // 창이 이미 죽었어도 Gateway 와 버리는 홈은 지운다.
+  try { await quit(); } finally { await world.close(); }
 }

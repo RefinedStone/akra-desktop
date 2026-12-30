@@ -118,15 +118,20 @@ export function createWorld({ gateway, codex }) {
       socketOf.on("message", (data) => {
         const { id, method, result, error } = JSON.parse(data);
         if (method === "akra/project/changed") notices.push(performance.now());
-        waiting.get(id)?.(error ? Promise.reject(new Error(error.message)) : result);
+        waiting.get(id)?.(error ? new Error(error.message) : null, result);
       });
       await new Promise((done, fail) => { socketOf.once("open", done); socketOf.once("error", fail); });
+      const lost = () => { for (const settle of [...waiting.values()]) settle(new Error("the second connection closed")); };
+      socketOf.on("error", lost).on("close", lost);
+      let last = 0;
       return {
         notices,
-        ask: (method, params = {}) => new Promise((done) => {
-          const id = waiting.size + 1;
-          waiting.set(id, done);
-          socketOf.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+        ask: (method, params = {}) => new Promise((done, fail) => {
+          const id = last += 1;
+          const settle = (error, result) => { clearTimeout(timer); waiting.delete(id); if (error) fail(error); else done(result); };
+          const timer = setTimeout(() => settle(new Error(`${method} did not answer`)), 30_000);
+          waiting.set(id, settle);
+          socketOf.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }), (error) => error && settle(error));
         }),
         close: () => socketOf.close(),
       };
@@ -139,7 +144,6 @@ export function createWorld({ gateway, codex }) {
       }
       throw new Error(`the bot was not called ${number} times:\n${log.slice(-3000)}`);
     },
-    calls: () => readdirSync(at("bot")).filter((name) => name.endsWith(".in.json")).length,
     answer(number, turns) {
       writeFileSync(at("bot", `${number}.part.json`), JSON.stringify({ turns }));
       renameSync(at("bot", `${number}.part.json`), at("bot", `${number}.out.json`));
