@@ -120,6 +120,62 @@ fn direct_mentions_win_and_repeat_mentions_do_not_fill_the_three_places() {
 }
 
 #[test]
+fn a_substring_in_another_word_does_not_displace_current_and_scored_projects() {
+    let mut all = ["a", "b", "c"].map(|id| project(id, false));
+    all[0].name = "API".into();
+    all[0].aliases = vec!["숲".into(), "art".into()];
+    let allowed = may_lend(&all, Some("b"), &[]);
+    let scores = [("c", 3.0)];
+    for query in [
+        "capital",
+        "api2",
+        "my_api",
+        "api_key",
+        "api-server",
+        "party",
+        "울창한 숲길",
+        "솔숲",
+    ] {
+        assert_eq!(ids(&rank(&allowed, query, &scores)), ["b", "c"], "{query}");
+    }
+    for query in [
+        "capital API의 결정",
+        "(api)",
+        "ART는?",
+        "숲에서 정한 일",
+        "숲길과 숲",
+    ] {
+        assert_eq!(ids(&rank(&allowed, query, &scores)), ["a"], "{query}");
+    }
+}
+
+#[test]
+fn nested_names_and_aliases_leave_room_for_the_actual_mentions() {
+    let names = ["app", "app-api", "app-api-server", "app-api-server-prod"];
+    let mut all = ["01", "02", "03", "04"].map(|id| project(id, false));
+    for (project, name) in all.iter_mut().zip(names) {
+        project.name = name.into();
+        project.aliases = vec![name.replace('-', " ")];
+    }
+    let allowed = may_lend(&all, Some("04"), &[]);
+    for query in ["app-api-server-prod 상태", "app api server prod의 상태"] {
+        assert_eq!(ids(&rank(&allowed, query, &[])), ["04"], "{query}");
+    }
+    let query = "app api server prod와 app, app-api의 상태";
+    assert_eq!(ids(&rank(&allowed, query, &[])), ["04", "01", "02"]);
+}
+
+#[test]
+fn an_alias_inside_a_longer_name_is_only_chosen_if_named_separately() {
+    let mut all = [project("a", false), project("b", false)];
+    all[0].name = "푸른 숲".into();
+    all[1].aliases = vec!["숲".into()];
+    let allowed = may_lend(&all, None, &[]);
+    assert_eq!(ids(&rank(&allowed, "푸른 숲의 결정", &[])), ["a"]);
+    assert_eq!(ids(&rank(&allowed, "푸른 숲과 숲", &[])), ["a", "b"]);
+}
+
+#[test]
 fn fallback_takes_current_then_two_distinct_best_scores_with_stable_ties() {
     let all = ["c", "d", "b", "a"].map(|id| project(id, false));
     let allowed = may_lend(&all, Some("d"), &[]);
