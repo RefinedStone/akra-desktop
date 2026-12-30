@@ -4,8 +4,8 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use super::issue_snapshot::{ensure_node_id, run_gh_api};
-use super::review_poller::is_repository_full_name;
+use super::issue_snapshot::ensure_node_id;
+use super::review_poller::{GithubReviewPollerAdapter, is_repository_full_name};
 
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct GithubRepository {
@@ -18,7 +18,7 @@ pub struct GithubRepository {
 
 pub fn read_repository(working_directory: &Path, full_name: &str) -> Result<GithubRepository> {
     read_with(full_name, |arguments| {
-        run_gh_api(working_directory, arguments)
+        GithubReviewPollerAdapter::work_repository(working_directory, arguments)
     })
 }
 

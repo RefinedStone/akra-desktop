@@ -167,6 +167,7 @@ fn local_credential_constructor_falls_back_to_gh_auth_token() {
         "gh",
         r#"#!/bin/sh
 set -eu
+test "$*" = "auth token --hostname github.com"
 printf 'gh-local-token\n'
 "#,
     );

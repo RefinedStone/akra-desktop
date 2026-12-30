@@ -28,6 +28,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
+mod work_login;
+
 const GITHUB_API_BASE_URL: &str = "https://api.github.com";
 const GITHUB_API_VERSION: &str = "2022-11-28";
 const MAX_GITHUB_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -124,13 +126,19 @@ impl GithubReviewPollerAdapter {
         명령을 실행할 수 있고 credential file은 별도 owner/symlink 검증 없이는 신뢰할 수 없으므로 둘 다 사용하지 않는다. 찾은 token은
         즉시 bearer token으로 변환하며 이후 HTTP code는 token source나 raw credential URL을 알지 못한다.
         */
-        let mut adapter =
-            Self::new_for_workspace(Self::read_local_github_token(repo_root)?, repo_root);
+        Ok(Self::with_local_login(
+            repo_root,
+            Self::read_local_github_token(repo_root)?,
+        ))
+    }
+
+    fn with_local_login(repo_root: &Path, token: String) -> Self {
+        let mut adapter = Self::new_for_workspace(token, repo_root);
         adapter.write_login = repo_root
             .to_str()
             .and_then(super::automation::configured_github_write_login)
             .and_then(|login| login.into_string().ok());
-        Ok(adapter)
+        adapter
     }
 
     /*
@@ -354,8 +362,12 @@ impl GithubReviewPollerAdapter {
             true,
         )?;
         command
-            .arg("auth")
-            .arg("token")
+            .args([
+                "auth",
+                "token",
+                "--hostname",
+                super::resource_version::GITHUB_HOSTNAME,
+            ])
             .current_dir(crate::trusted_executable::neutral_user_config_directory(
                 repo_root,
             ))
