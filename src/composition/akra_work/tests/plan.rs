@@ -55,9 +55,14 @@ impl AkraWorkBotPort for Bot {
             self.note("listen");
             let numbers: Vec<_> = messages.iter().map(|it| it["number"].clone()).collect();
             let [action, work, decision, answer] = self.heard.lock().unwrap().clone();
+            let answers = if decision.is_empty() {
+                json!([])
+            } else {
+                json!([{"decisionId": decision, "answer": answer}])
+            };
             return Ok(
                 json!({"turns": [{"reply": "알겠습니다", "heard": numbers, "cites": [],
-                "action": action, "workId": work, "decisionId": decision, "answer": answer}]})
+                "action": action, "workId": work, "answers": answers}]})
                 .to_string(),
             );
         }
@@ -229,6 +234,29 @@ async fn one_sentence_becomes_chunks_and_the_first_is_thrown_only_when_the_cycle
         assert_eq!(told.count(), 1);
         world.assert_nothing_went_out();
     }
+}
+
+#[tokio::test]
+async fn delegation_resumes_the_existing_plan_at_split_without_another_listen_or_plan() {
+    let world = World::cycling(vec![]);
+    let bot = Arc::new(Bot::default());
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say(&world, "예약한 사람이 후기를 쓰게 해 줘").await;
+    soon(|| bot.calls("plan") == 2 && !world.host().has_pending_work()).await;
+    let before = planned(&world).unwrap();
+    assert_eq!(before.questions.len(), 1);
+    say(&world, "만드는 봇이 정한다").await;
+    soon(|| world.dots.sends() == 1).await;
+    let work = planned(&world).unwrap();
+    assert_eq!(work.id, before.id);
+    assert_eq!(work.goal, before.goal);
+    assert!(work.questions.is_empty());
+    assert_eq!(
+        (bot.calls("listen"), bot.calls("plan"), bot.calls("split")),
+        (1, 2, 1)
+    );
+    assert!(world.last_said().1.contains("만드는 봇이 정합니다"));
 }
 
 /// 시안의 "아, 사진은 빼자" 이다. 기획하는 동안 뺀 것은 조각이 되지 않고, 맡는 쪽은 새 답만 듣는다.
