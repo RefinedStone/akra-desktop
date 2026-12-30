@@ -16,15 +16,25 @@ use tokio::sync::watch;
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
 use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
+use crate::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
+use crate::adapter::outbound::git::history::GitHistoryAdapter;
+use crate::adapter::outbound::github::resource_version::GithubResourceVersionAdapter;
+use crate::adapter::outbound::github::review_poller::GithubReviewPollerAdapter;
 use crate::adapter::outbound::project_places::ProjectPlacesAdapter;
 use crate::application::port::inbound::project_context_port::*;
 use crate::application::port::inbound::turn_activity_port::{
     TurnActivityObserverPort, TurnActivityPort,
 };
+use crate::application::port::inbound::work_context_port::{
+    ContextResource, ContextScope, ContextScopeRequest, WorkContextPort,
+};
+use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::AkraWorkStorePort;
+use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::gateway_upstream_port::{
     GatewayUpstreamPort, GatewayUpstreamReadiness,
 };
+use crate::application::port::outbound::git_history_port::GitHistoryPort;
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort, StoreResult,
 };
@@ -38,9 +48,11 @@ use crate::application::service::project_context::pieces::{
 };
 use crate::application::service::turn_activity::TurnActivityRegistry;
 use crate::domain::akra_work::Speaker;
+use crate::domain::git_graph::is_git_commit_id;
 use crate::domain::kernel_event::TurnEndOutcome;
 use crate::domain::pr_creation_offer::ObservedCommand;
 use crate::domain::project_context::*;
+use crate::domain::work_context::ExternalResourceRef;
 
 type Idle = Box<dyn Fn() -> bool + Send + Sync>;
 
@@ -48,11 +60,13 @@ type Idle = Box<dyn Fn() -> bool + Send + Sync>;
 pub(crate) fn build(
     upstream: Arc<dyn GatewayUpstreamPort>,
     turns: Arc<TurnActivityRegistry>,
+    work_context: Arc<dyn WorkContextPort>,
 ) -> Result<Arc<ProjectContext>> {
     let mut readiness = upstream.readiness();
     let ready = readiness.clone();
+    let home = crate::configuration::akra_home_dir()?;
     let context = ProjectContext::new(
-        &crate::configuration::akra_home_dir()?,
+        &home,
         Arc::new(AppServerThreadTranscript::new(upstream)),
         readiness.clone(),
         // app-server 가 다시 켜지는 동안 읽으면 남은 대화가 모두 "읽지 못한 대화" 가 된다.
@@ -60,6 +74,13 @@ pub(crate) fn build(
             *ready.borrow() == GatewayUpstreamReadiness::Ready && turns.running_folders().is_empty()
         }),
     );
+    let _ = context.sources.outside.set(Outside {
+        github: Arc::new(GithubResourceVersionAdapter::new(home)),
+        documents: Box::new(move |cwd| {
+            let scope = ContextScope::Repository;
+            work_context.scope_resources(&ContextScopeRequest { cwd, scope })
+        }),
+    });
     let events = context.events.clone();
     let runtime = tokio::runtime::Handle::current();
     start_worker(move || {
@@ -147,6 +168,7 @@ impl ProjectContext {
                 collect,
                 codex,
                 said: OnceLock::new(),
+                outside: OnceLock::new(),
             }),
             readiness,
             events,
@@ -275,8 +297,12 @@ impl ProjectContextPort for ProjectContext {
         self.service()?.lends(attempt_ids)
     }
 
-    fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
-        self.then_announce(self.service()?.put_piece(request))
+    fn put_piece(&self, mut request: PutPieceRequest) -> ContextResult<Piece> {
+        let service = self.service()?;
+        if service.status()?.enabled && self.sources.settle(&mut request.piece).is_none() {
+            return Err(ProjectContextError::Refused("source_missing".into()));
+        }
+        self.then_announce(service.put_piece(request))
     }
 
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
@@ -427,31 +453,139 @@ impl TalkIndexPort for TalkIndex {
     }
 }
 
-/// 조각의 출처 하나를 원본에서 확인한다. 확인하지 못한 것은 없는 것이다.
+/// 이 컴퓨터의 git 과 대화 밖에 있는 출처이다. 꽂지 않으면 PR 과 문서는 확인하지 못한다.
+struct Outside {
+    /// PR 의 `updated_at` 을 GitHub 에 묻는다. 새 조각을 넣을 때만 부른다.
+    github: Arc<dyn ExternalResourceVersionPort>,
+    /// 그 폴더의 저장소에 이은 문서이다. 문서의 장부 (plan 22) 만 읽는다.
+    documents: Box<LinkedDocuments>,
+}
+
+type LinkedDocuments = dyn Fn(String) -> Result<Vec<ContextResource>> + Send + Sync;
+
+/// 조각의 출처 하나를 원본에서 확인한다. 확인하지 못한 것은 없는 것이다. 주소의 모양은 D1 의 "출처의 주소" 에 있다.
 struct Sources {
     store: Arc<dyn ProjectContextStorePort>,
     index: Arc<dyn TalkIndexPort>,
     collect: Arc<ProjectContextCollectService>,
     codex: Arc<dyn TalkSourcePort>,
     said: OnceLock<Arc<dyn AkraWorkStorePort>>,
+    outside: OnceLock<Outside>,
 }
 
 impl Sources {
+    /// 목록과 찾기도 부르므로 네트워크를 쓰지 않는다. 버전이 없으면 이레 뒤에 다시 볼 것이 된다.
     fn read(&self, project_id: &str, kind: SourceKind, source_ref: &str) -> Option<Source> {
+        let mut version = None;
         let text = match kind {
-            SourceKind::Talk => self.talk(project_id, source_ref)?,
-            SourceKind::Said => self.said(source_ref)?,
-            // 조각을 돌려받는 일 (#4588) 이 이것들을 처음 쓴다.
-            SourceKind::Commit
-            | SourceKind::PullRequest
-            | SourceKind::File
-            | SourceKind::Document
-            | SourceKind::Web => return None,
+            SourceKind::Talk => Some(self.talk(project_id, source_ref)?),
+            SourceKind::Said => Some(self.said(source_ref)?),
+            SourceKind::File => Some(self.file(project_id, source_ref)?.1),
+            SourceKind::Commit => {
+                self.commit(project_id, source_ref)?;
+                None
+            }
+            SourceKind::PullRequest => {
+                self.pull(project_id, source_ref)?;
+                None
+            }
+            SourceKind::Document => {
+                version = self.document(project_id, source_ref)?.current_version;
+                None
+            }
+            SourceKind::Web => return None,
         };
-        // 끝난 말은 바뀌지 않으므로 버전이 없다.
-        Some(Source {
-            text: Some(text),
-            version: None,
+        Some(Source { text, version })
+    }
+
+    /// 새 조각을 넣기 전에 한 번 한다: 파일은 그때의 커밋으로 고정하고, PR 은 GitHub 에 있는지 묻는다. 찾기의 상태를 잡기
+    /// 전이므로 GitHub 이 늦어도 목록과 찾기는 답한다.
+    fn settle(&self, piece: &mut Piece) -> Option<()> {
+        match piece.source_kind {
+            SourceKind::File => {
+                piece.source_ref = self.file(&piece.project_id, &piece.source_ref)?.0;
+            }
+            SourceKind::PullRequest => {
+                let pull = self.pull(&piece.project_id, &piece.source_ref)?;
+                let version = self.outside.get()?.github.current_version(&pull);
+                piece.source_version = Some(version.ok()?);
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    fn folders(&self, project_id: &str) -> Option<Vec<String>> {
+        let places = self.store.project(project_id).ok()??.places.into_iter();
+        let folders = places.map(|place| match place {
+            ProjectPlace::Repository { workspace, .. } => workspace,
+            ProjectPlace::Folder { path } => path,
+        });
+        Some(folders.collect())
+    }
+
+    /// 커밋을 고정한 주소와, 그 줄의 글이다. 커밋의 자리에는 `origin/<브랜치>` 도 온다.
+    fn file(&self, project_id: &str, source_ref: &str) -> Option<(String, String)> {
+        let (revision, place) = source_ref.split_once(':')?;
+        let lined = place.rsplit_once(':');
+        let lined = lined.and_then(|(path, lines)| Some((path, line_range(lines)?)));
+        let path = lined.as_ref().map_or(place, |(path, _)| path);
+        let read = |folder: String| {
+            let read = GitAkraWorkCodeAdapter.read_at(&folder, revision, path);
+            read.ok().flatten()
+        };
+        let mut files = self.folders(project_id)?.into_iter().filter_map(read);
+        let file = files.next()?;
+        // 저장소가 둘이고 둘 다에 있으면 어느 쪽인지 모른다.
+        if files.any(|other| other.commit != file.commit) {
+            return None;
+        }
+        let text = match lined {
+            Some((_, range)) => file.text.lines().collect::<Vec<_>>().get(range)?.join("\n"),
+            None => file.text,
+        };
+        Some((format!("{}:{place}", file.commit), text))
+    }
+
+    /// 온전한 커밋 id 이다. 이 컴퓨터에 받아 둔 것만 안다.
+    fn commit(&self, project_id: &str, sha: &str) -> Option<()> {
+        let known = |folder: &String| {
+            let read = GitHistoryAdapter.read_commit_detail(folder, sha);
+            read.is_ok_and(|commit| commit.is_some())
+        };
+        let found = is_git_commit_id(sha) && self.folders(project_id)?.iter().any(known);
+        found.then_some(())
+    }
+
+    /// `<소유자>/<저장소>#<번호>` 이다. 이 프로젝트의 GitHub 저장소인지만 본다.
+    fn pull(&self, project_id: &str, key: &str) -> Option<ExternalResourceRef> {
+        let (repository, number) = key.split_once('#')?;
+        number.parse::<u64>().ok().filter(|number| *number > 0)?;
+        let ours = |folder: &String| {
+            GithubReviewPollerAdapter::review_repository(Path::new(folder))
+                .is_ok_and(|name| name.eq_ignore_ascii_case(repository))
+        };
+        let ours = self.folders(project_id)?.iter().any(ours);
+        ours.then(|| ExternalResourceRef {
+            kind: "github".into(),
+            key: key.into(),
+            url: format!("https://github.com/{repository}/pull/{number}"),
+            title_hint: None,
+        })
+    }
+
+    /// `<서비스>:<문서>` 이다. 사람이나 봇이 그 저장소에 이은 문서만 안다.
+    fn document(&self, project_id: &str, address: &str) -> Option<ContextResource> {
+        let (kind, key) = address.split_once(':')?;
+        let documents = &self.outside.get()?.documents;
+        let places = self.store.project(project_id).ok()??.places;
+        places.into_iter().find_map(|place| {
+            // 저장소 식별자가 없는 폴더는 이은 문서도 없다. 물으면 식별자가 새로 생긴다.
+            let ProjectPlace::Repository { workspace, .. } = place else {
+                return None;
+            };
+            let mut linked = documents(workspace).ok()?.into_iter();
+            linked.find(|it| it.kind == kind && it.key == key)
         })
     }
 
@@ -493,6 +627,13 @@ impl Sources {
             .find(|said| said.number == number && said.who == Speaker::Me)
             .map(|said| said.text)
     }
+}
+
+/// `12` 나 `12-15` 이다. 줄은 1 부터 센다.
+fn line_range(lines: &str) -> Option<std::ops::Range<usize>> {
+    let (first, last) = lines.split_once('-').unwrap_or((lines, lines));
+    let (first, last): (usize, usize) = (first.parse().ok()?, last.parse().ok()?);
+    (first > 0 && first <= last).then(|| first - 1..last)
 }
 
 struct ObservedTurns {

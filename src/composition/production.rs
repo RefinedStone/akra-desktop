@@ -689,7 +689,11 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
-    let project_context = super::project_context::build(upstream.clone(), turn_activity.clone())?;
+    let project_context = super::project_context::build(
+        upstream.clone(),
+        turn_activity.clone(),
+        work_context.clone(),
+    )?;
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
     // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.

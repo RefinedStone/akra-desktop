@@ -11,6 +11,8 @@ use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, ThreadTextFragment,
 };
 
+mod sources;
+
 const LONG: Duration = Duration::from_secs(20);
 /// 읽기가 멈춰 있어도 답해야 하는 요청의 시간이다.
 const PROMPT: Duration = Duration::from_secs(5);
