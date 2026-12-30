@@ -941,7 +941,7 @@ Run `bash scripts/check_native_pr.sh` for broad native changes.
 | M2 #4561 | `ProjectContextStorePort`, `sqlite_project_context_store.rs` |
 | M3 #4562 | `TalkIndexPort`, `IndexedTalk/TalkCheckpoint`, 높을수록 좋은 `TalkMatch.score`, `sqlite_talk_index.rs` |
 | M4 #4563 | `Project/Piece/PieceAuthor`, `project_context/rules.rs` |
-| M5 #4564 | `ProjectPlace`, `project_places.rs`; 원본 port 는 별도 워커 |
+| M5 #4564 | `ProjectPlace`, `TalkSourcePort` (Codex 의 말), `ProjectPlacesPort` 와 `project_places.rs` (폴더에서 프로젝트) |
 | M21 #4585 | `TalkProvider::Claude`, 기존 `claude_cli/host/`; 원본 port 는 별도 워커 |
 | M16 #4586 | `ReadProgress/TalkCheckpoint/ForgottenProject`, `set_reading`, `ProjectContextStorePort::save_progress`, `project_context/collect.rs` |
 | M17 #4587 | `PROJECT_METHODS` 와 요청/응답, `gateway/project_context.rs`, `cli/project.rs`. CLI 는 `grantedProjects` 를 비우고 폴더의 프로젝트를 `currentProject` 로 보낸다 |

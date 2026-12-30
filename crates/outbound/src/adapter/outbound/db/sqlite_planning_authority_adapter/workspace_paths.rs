@@ -134,6 +134,18 @@ impl SqlitePlanningAuthorityAdapter {
         }))
     }
 
+    /// `repository_identity` 와 같은 값을 git 을 실행하지 않고 읽는다. 식별자가 아직 없으면 `None` 이고, 만들지 않는다.
+    pub(crate) fn existing_repository_identity(
+        canonical_common_dir: &Path,
+    ) -> Result<Option<String>> {
+        validate_repository_metadata_directory(canonical_common_dir)?;
+        Ok(
+            read_repository_incarnation_marker(canonical_common_dir)?.map(|incarnation| {
+                format!("{REPOSITORY_INCARNATION_MARKER_HEADER}:{}", incarnation.id)
+            }),
+        )
+    }
+
     /// 기존 marker만 읽는다. 상세 조회가 repository incarnation이나 store를 만들지 않는다.
     pub fn resolve_authority_location_for_read(
         workspace_dir: &str,
