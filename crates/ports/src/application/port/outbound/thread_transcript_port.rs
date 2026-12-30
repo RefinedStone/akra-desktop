@@ -43,3 +43,35 @@ pub trait ThreadTranscriptPort: Send + Sync {
         anyhow::bail!("completed turn evidence is unavailable")
     }
 }
+
+/// 읽을 수 있는 대화 하나이다. 폴더를 저장소나 프로젝트로 묶지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Talk {
+    pub id: String,
+    /// 원본에 적힌 작업 폴더이다. 지금은 없는 폴더일 수 있다.
+    pub cwd: String,
+    /// 마지막으로 바뀐 때이다 (Unix 초).
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TalkPage {
+    /// 오래된 것부터이다. `source` 는 `user` 와 `agent` 뿐이다. 말이 없는 구간이면 비어 있다.
+    pub fragments: Vec<ThreadTextFragment>,
+    /// 여기까지 읽었다. 받은 그대로 저장했다가 다음에 넘긴다. 뜻은 구현만 안다. `None` 이면 다음에 처음부터 읽는다.
+    pub position: Option<String>,
+    /// 지금 더 읽을 것이 남았다.
+    pub more: bool,
+}
+
+/// 대화의 원본에서 사람과 AI 의 말만 읽는다 (plan 65-D1 §5). 원본마다 구현이 하나이다. 읽기만 하고 모델을 부르지 않는다.
+pub trait TalkSourcePort: Send + Sync {
+    /// 최근에 바뀐 대화부터 모두 준다. 보관한 대화와 AI 가 다른 AI 에게 시킨 대화는 없다.
+    fn talks(&self) -> Result<Vec<Talk>>;
+
+    /// `position` 뒤의 말을 오래된 것부터 읽는다. `None` 이면 처음부터이다. 한 번에 읽는 양에는 상한이 있다. `more` 가
+    /// 거짓이 될 때까지 이어서 부른다. 끝까지 읽은 뒤에 같은 자리로 부르면 그 뒤에 생긴 말만 온다.
+    ///
+    /// 자리의 아이템이 원본에서 없어졌으면 (대화를 되돌렸을 때) 처음부터 다시 준다. 그때 같은 말은 `item_id` 가 같다.
+    fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage>;
+}

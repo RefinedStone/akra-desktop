@@ -1,0 +1,371 @@
+use std::sync::{Arc, Mutex};
+
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::*;
+use crate::application::port::outbound::gateway_upstream_port::{
+    GatewayUpstreamSnapshot, GatewayUpstreamStream,
+};
+
+/// 지어낸 app-server 이다. 아이템은 `(턴, 아이템)` 의 차례대로 있고, cursor 는 `<세대>:<다음 자리>` 이다.
+#[derive(Default)]
+struct History {
+    entries: Vec<Value>,
+    /// 바꾸면 전에 준 cursor 를 모두 거절한다.
+    cursor_generation: u32,
+    /// 아이템 쪽을 하나 줄 때마다 끝에 더하는 아이템이다.
+    arriving: Vec<Value>,
+    talk_pages: Vec<Value>,
+    requests: Vec<Value>,
+}
+
+impl History {
+    fn answer(&mut self, method: &str, params: &Value) -> std::result::Result<Value, String> {
+        self.requests
+            .push(json!({ "method": method, "params": params }));
+        let cursor = params["cursor"].as_str();
+        match method {
+            "initialize" => Ok(json!({})),
+            "thread/items/list" => {
+                assert_eq!(params["sortDirection"], "asc");
+                let start = match cursor.map(|cursor| cursor.split_once(':').unwrap()) {
+                    None => 0,
+                    Some((generation, start))
+                        if generation == self.cursor_generation.to_string() =>
+                    {
+                        start.parse::<usize>().unwrap()
+                    }
+                    Some(_) => return Err("invalid cursor".into()),
+                };
+                let end =
+                    (start + params["limit"].as_u64().unwrap() as usize).min(self.entries.len());
+                let data = self.entries[start.min(end)..end].to_vec();
+                let next =
+                    (end < self.entries.len()).then(|| format!("{}:{end}", self.cursor_generation));
+                if !self.arriving.is_empty() {
+                    let arrived = self.arriving.remove(0);
+                    self.entries.push(arrived);
+                }
+                Ok(json!({ "data": data, "nextCursor": next }))
+            }
+            "thread/list" => {
+                let index = cursor.map_or(0, |cursor| cursor.parse::<usize>().unwrap());
+                Ok(self.talk_pages[index].clone())
+            }
+            other => panic!("unexpected method: {other}"),
+        }
+    }
+
+    fn item_requests(&self) -> usize {
+        self.requests
+            .iter()
+            .filter(|request| request["method"] == "thread/items/list")
+            .count()
+    }
+}
+
+struct FakeUpstream(Arc<Mutex<History>>);
+
+impl GatewayUpstreamPort for FakeUpstream {
+    fn open_session(&self) -> Result<Box<dyn GatewayUpstreamStream>> {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let history = self.0.clone();
+        tokio::spawn(async move {
+            let mut socket = tokio_tungstenite::accept_async(server).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let call: Value = serde_json::from_str(text.as_str()).unwrap();
+                if call.get("id").is_none() {
+                    continue;
+                }
+                let answer = history
+                    .lock()
+                    .unwrap()
+                    .answer(call["method"].as_str().unwrap(), &call["params"]);
+                let response = match answer {
+                    Ok(result) => json!({ "jsonrpc": "2.0", "id": call["id"], "result": result }),
+                    Err(message) => {
+                        json!({ "jsonrpc": "2.0", "id": call["id"], "error": { "message": message } })
+                    }
+                };
+                let _ = socket.send(Message::text(response.to_string())).await;
+            }
+        });
+        Ok(Box::new(client))
+    }
+    fn snapshot(&self) -> GatewayUpstreamSnapshot {
+        unreachable!()
+    }
+    fn generation(&self) -> tokio::sync::watch::Receiver<u64> {
+        tokio::sync::watch::channel(0).1
+    }
+    fn shutdown(&self) {}
+}
+
+fn source(history: History) -> (AppServerThreadTranscript, Arc<Mutex<History>>) {
+    let history = Arc::new(Mutex::new(history));
+    let upstream = Arc::new(FakeUpstream(history.clone()));
+    (AppServerThreadTranscript::new(upstream), history)
+}
+
+fn user(item: &str, text: &str) -> Value {
+    json!({ "turnId": "turn", "item": {
+        "type": "userMessage", "id": item, "content": [{ "type": "text", "text": text }]
+    } })
+}
+
+/// 셋 중 하나는 도구이다. 나머지는 사람과 AI 의 말이다.
+fn entry(index: usize) -> Value {
+    let id = format!("i{index}");
+    match index % 3 {
+        0 => user(&id, &format!("물음 {index}")),
+        1 => {
+            json!({ "turnId": "turn", "item": { "type": "agentMessage", "id": id, "text": format!("답 {index}") } })
+        }
+        _ => {
+            json!({ "turnId": "turn", "item": { "type": "commandExecution", "id": id, "command": "ls", "aggregatedOutput": "출력" } })
+        }
+    }
+}
+
+fn spoken_ids(range: std::ops::Range<usize>) -> Vec<String> {
+    range
+        .filter(|index| index % 3 != 2)
+        .map(|index| format!("i{index}"))
+        .collect()
+}
+
+/// 자리를 글로만 넘기며 끝까지 읽는다. 부를 때마다 새 연결이므로 멈췄다가 다시 켠 것과 같다.
+fn read_on(
+    source: &AppServerThreadTranscript,
+    position: &mut Option<String>,
+    mut between_calls: impl FnMut(),
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    loop {
+        let page = source.talk_after("t", position.as_deref()).unwrap();
+        ids.extend(page.fragments.into_iter().map(|said| said.item_id));
+        *position = page.position;
+        if !page.more {
+            return ids;
+        }
+        between_calls();
+    }
+}
+
+#[test]
+fn a_talk_longer_than_one_call_is_read_to_the_end_while_it_grows() {
+    let (source, history) = source(History {
+        entries: (0..12_030).map(entry).collect(),
+        arriving: (12_030..12_100).map(entry).collect(),
+        ..Default::default()
+    });
+    let first = source.talk_after("t", None).unwrap();
+    assert!(first.more);
+    assert_eq!(history.lock().unwrap().item_requests(), MAX_PAGES);
+    assert_eq!(first.fragments[0].text, "물음 0");
+    assert_eq!(first.fragments[0].source, "user");
+    assert_eq!(first.fragments[1].source, "agent");
+
+    let mut ids: Vec<_> = first
+        .fragments
+        .into_iter()
+        .map(|said| said.item_id)
+        .collect();
+    let mut position = first.position;
+    ids.extend(read_on(&source, &mut position, || {}));
+    assert_eq!(ids, spoken_ids(0..12_100));
+
+    // 끝까지 읽은 자리로 다시 부르면 그 뒤의 말만 온다.
+    assert!(read_on(&source, &mut position, || {}).is_empty());
+    let grown = (12_100..12_350).map(entry);
+    history.lock().unwrap().entries.extend(grown);
+    let before = history.lock().unwrap().item_requests();
+    let new = read_on(&source, &mut position, || {});
+    assert_eq!(new, spoken_ids(12_100..12_350));
+    assert!(history.lock().unwrap().item_requests() - before <= 4);
+}
+
+#[test]
+fn a_refused_cursor_is_replaced_by_the_last_read_item() {
+    let (source, history) = source(History {
+        entries: (0..16_000).map(entry).collect(),
+        ..Default::default()
+    });
+    let mut position = None;
+    // 부를 때마다 전의 cursor 가 통하지 않는다. 아이템을 찾는 일이 한 번의 상한을 넘으면 다음에 이어서 찾는다.
+    let mut calls = 0;
+    let ids = read_on(&source, &mut position, || {
+        calls += 1;
+        if calls <= 2 {
+            history.lock().unwrap().cursor_generation += 1;
+        }
+    });
+    assert_eq!(ids, spoken_ids(0..16_000));
+}
+
+#[test]
+fn a_reverted_talk_is_read_again_from_the_start() {
+    let (source, history) = source(History {
+        entries: (0..350).map(entry).collect(),
+        ..Default::default()
+    });
+    let mut position = None;
+    assert_eq!(read_on(&source, &mut position, || {}), spoken_ids(0..350));
+    {
+        let mut history = history.lock().unwrap();
+        history.entries.truncate(340);
+        history.entries.push(user("new", "다시"));
+    }
+    let mut expected = spoken_ids(0..340);
+    expected.push("new".into());
+    assert_eq!(read_on(&source, &mut position, || {}), expected);
+    assert!(read_on(&source, &mut position, || {}).is_empty());
+
+    let unreadable = source.talk_after("t", Some("다른 모양")).unwrap();
+    assert_eq!(unreadable.fragments[0].item_id, "i0");
+}
+
+#[test]
+fn the_same_item_id_in_another_turn_is_not_the_last_read_item() {
+    let (source, history) = source(History {
+        entries: vec![user("same", "하나")],
+        ..Default::default()
+    });
+    let position = source.talk_after("t", None).unwrap().position;
+    let mut other = user("same", "둘");
+    other["turnId"] = json!("turn-2");
+    {
+        let mut history = history.lock().unwrap();
+        history.entries.insert(0, other);
+        history.entries.push(user("last", "셋"));
+    }
+    let page = source.talk_after("t", position.as_deref()).unwrap();
+    assert_eq!(page.fragments.len(), 1);
+    assert_eq!(page.fragments[0].text, "셋");
+}
+
+#[test]
+fn only_the_words_of_the_person_and_the_model_are_given() {
+    let item = |item: Value| json!({ "turnId": "turn", "item": item });
+    let (source, _) = source(History {
+        entries: vec![
+            item(
+                json!({ "type": "reasoning", "id": "a", "summary": ["빼는 글"], "content": ["빼는 글"] }),
+            ),
+            item(
+                json!({ "type": "commandExecution", "id": "b", "command": "빼는 글", "aggregatedOutput": "빼는 글" }),
+            ),
+            item(
+                json!({ "type": "mcpToolCall", "id": "c", "arguments": { "q": "빼는 글" }, "result": { "content": "빼는 글" } }),
+            ),
+            item(
+                json!({ "type": "functionCallOutput", "id": "d", "name": "automation_run", "output": "빼는 글" }),
+            ),
+            item(json!({ "type": "hookPrompt", "id": "e", "fragments": [{ "text": "빼는 글" }] })),
+            item(json!({ "type": "contextCompaction", "id": "f" })),
+            item(json!({ "type": "collabAgentToolCall", "id": "g", "prompt": "빼는 글" })),
+            item(
+                json!({ "type": "fileChange", "id": "h", "changes": [{ "path": "x", "diff": "빼는 글" }] }),
+            ),
+            item(json!({ "type": "아직 모르는 종류", "id": "i", "text": "빼는 글" })),
+            user(
+                "j",
+                "<heartbeat><instructions>빼는 글</instructions></heartbeat>",
+            ),
+            item(json!({ "type": "userMessage", "id": "k", "content": [
+                { "type": "text", "text": "문서를 보고 고쳐 주세요" },
+                { "type": "image", "url": "data:빼는 글" },
+                { "type": "text", "text": format!("{CONTEXT_LABEL}[{{\"kind\":\"빼는 글\"}}]") }
+            ] })),
+            item(json!({ "type": "agentMessage", "id": "l", "text": "고쳤습니다" })),
+            item(json!({ "type": "plan", "id": "m", "text": "계획" })),
+        ],
+        ..Default::default()
+    });
+    let page = source.talk_after("t", None).unwrap();
+    let said: Vec<_> = page
+        .fragments
+        .iter()
+        .map(|said| {
+            (
+                said.item_id.as_str(),
+                said.source.as_str(),
+                said.text.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("k", "user", "문서를 보고 고쳐 주세요"),
+            ("l", "agent", "고쳤습니다"),
+            ("m", "agent", "계획"),
+        ]
+    );
+}
+
+/// 값은 Desktop 의 `appRequest.test.ts` 와 같은 모양이다.
+#[test]
+fn text_that_an_app_put_around_the_request_is_removed() {
+    let files = "\n# Files mentioned by the user:\n\n## 표.txt: C:/dev/표.txt\n\n## My request:\n표를 고치세요\n\n## My request:\n이 제목은 사람이 썼다";
+    let browser = "\n<in-app-browser-context source=\"ambient-ui-state\">\n## My request:\n- 탭이 하나이다\n</in-app-browser-context>\n\n## My request for Codex:\n단추를 옮기세요";
+    let words = "표를 고치세요\n\n## My request:\n이 제목은 사람이 썼다";
+    assert_eq!(own_words(files).unwrap(), words);
+    assert_eq!(
+        own_words(&files.replace("mentioned", "pasted")).unwrap(),
+        words
+    );
+    assert_eq!(
+        own_words(&files.replace('\n', "\r\n")).unwrap(),
+        words.replace('\n', "\r\n")
+    );
+    assert_eq!(own_words(browser).unwrap(), "단추를 옮기세요");
+    let both = format!(
+        "{}{}",
+        browser.split("## My request for").next().unwrap(),
+        files.trim()
+    );
+    assert_eq!(own_words(&both).unwrap(), words);
+
+    let quoted = json!({ "instruction": "이 줄을 고치세요", "quotedContext": [
+        { "filePath": "a.rs", "selected": "빼는 글", "feedback": "이름이 길다" }, { "filePath": "b.rs", "feedback": "" }
+    ] });
+    let quoted = serde_json::to_string_pretty(&quoted).unwrap();
+    assert_eq!(own_words(&quoted).unwrap(), "이 줄을 고치세요\n이름이 길다");
+
+    for text in [
+        "## My request:\n그대로",
+        "# Files mentioned by the user:\n뒤에 제목이 없다",
+        "설명: <heartbeat> 는 무엇입니까?",
+        &browser.replace("</in-app-browser-context>", ""),
+        "{\n  \"instruction\": \"사람이 쓴 JSON\"\n}",
+    ] {
+        assert_eq!(own_words(text).unwrap(), text);
+    }
+}
+
+#[test]
+fn every_page_of_talks_is_listed_with_the_latest_change_first() {
+    let thread = |id: &str, updated: i64| json!({ "id": id, "cwd": format!("/work/{id}"), "updatedAt": updated, "preview": "" });
+    let (source, history) = source(History {
+        talk_pages: vec![
+            json!({ "data": [thread("c", 10), thread("b", 30)], "nextCursor": "1" }),
+            json!({ "data": [], "nextCursor": "2" }),
+            json!({ "data": [thread("a", 20)], "nextCursor": null }),
+        ],
+        ..Default::default()
+    });
+    let talks = source.talks().unwrap();
+    let ids: Vec<_> = talks.iter().map(|talk| talk.id.as_str()).collect();
+    assert_eq!(ids, ["b", "a", "c"]);
+    assert_eq!(talks[0].cwd, "/work/b");
+    assert_eq!(talks[0].updated_at, 30);
+    assert_eq!(
+        history.lock().unwrap().requests[1]["params"]["modelProviders"],
+        json!([])
+    );
+
+    history.lock().unwrap().talk_pages[2]["nextCursor"] = json!("1");
+    assert!(source.talks().is_err());
+}
