@@ -1912,6 +1912,8 @@ Collection and search do not call a model.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
   the Gateway and conversations continue. Archived conversations and `codex exec` runs are not in the list.
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
+  Text that another app, or a turn after its last client left, adds to a conversation that was already read is
+  collected when a client opens that conversation again or when the Gateway starts again.
 
 ## Recovery and Limits
 
