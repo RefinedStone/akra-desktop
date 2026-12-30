@@ -104,8 +104,8 @@ pub(super) fn prepare(
                 .filter(|d| chunk.keeps.contains(&d.id))
                 .collect();
             ensure!(kept.len() == chunk.keeps.len(), "akra_missing_decision");
-            if materials.is_some() {
-                let decisions = review_decisions(kept.into_iter());
+            if let Some(locked) = &materials {
+                let decisions = review_decisions(kept.into_iter(), locked);
                 (
                     REVIEW,
                     json!({"goal":goal,"check":check,"task":chunk.task,"decisions":decisions,"pull":pull,"diff":diff}),
@@ -131,13 +131,13 @@ pub(super) fn prepare(
                 work.stage == WorkStage::Checking && !sha.trim().is_empty(),
                 "akra_not_checking"
             );
-            if materials.is_some() {
+            if let Some(locked) = &materials {
                 let kept = decisions.iter().filter(|d| {
                     work.chunks
                         .iter()
                         .any(|c| c.state == ChunkState::Merged && c.keeps.contains(&d.id))
                 });
-                let decisions = review_decisions(kept);
+                let decisions = review_decisions(kept, locked);
                 (
                     REVIEW,
                     json!({"goal":goal,"check":check,"decisions":decisions,"sha":sha,"diff":diff}),
@@ -190,11 +190,16 @@ pub(super) fn prepare(
     })
 }
 
-/// 지킬 답만 준다. 만든 봇의 자료나 그 출처를 검토의 근거로 삼지 않는다.
+/// 지킬 답만 준다. 만든 봇의 자료나 그 출처를 검토의 근거로 삼지 않는다. 지금 잠긴 프로젝트의 답은 뺀다.
 fn review_decisions<'a>(
     kept: impl Iterator<Item = &'a crate::domain::akra_work::Decision>,
+    locked: &[String],
 ) -> Vec<serde_json::Value> {
-    kept.filter(|d| !d.locked)
+    let is_locked = |d: &crate::domain::akra_work::Decision| {
+        let answer = d.answer.as_ref().filter(|_| past_piece(d).is_some());
+        d.locked || answer.is_some_and(|answer| locked.contains(answer))
+    };
+    kept.filter(|d| !is_locked(d))
         .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer,"check":d.check}))
         .collect()
 }

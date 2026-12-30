@@ -19,7 +19,7 @@ const SAVE_TRIES: usize = 8;
 /// 넘긴 시도의 id 는 앞의 시도의 id (없으면 조각의 id 와 버전) 에 이것을 붙인 것이다. 다시 켜져도 같은 시도를 찾는다.
 const CODEX: &str = "/codex";
 /// 원문을 일 장부에 복제하지 않고도 재시작 후 빌림 기록이 필요한 시도를 알아본다.
-const CODEX_LENT: &str = "/codex-lent";
+pub(super) const CODEX_LENT: &str = "/codex-lent";
 
 fn prior_id(id: &str) -> Option<&str> {
     id.strip_suffix(CODEX_LENT)
@@ -110,6 +110,7 @@ struct Fix<'a> {
 }
 
 /// 진행 중인 일의 한 조각을 장부에서 한 번 읽은 것이다.
+#[derive(Clone)]
 struct Current {
     work: Work,
     chunk: usize,
@@ -283,20 +284,34 @@ impl HandOverService<'_> {
     }
 
     fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
-        let materials = if attempt.id.ends_with(CODEX_LENT) {
-            let saved = self
-                .dots
-                .materials(&current.work, current.chunk(), &attempt.id, None, true)
-                .map_err(HandOverError::Context)?;
-            if saved.is_empty() {
-                return Err(HandOverError::Context(BorrowError::Unavailable));
-            }
-            saved
-        } else {
-            Materials::default()
-        };
+        if !attempt.id.ends_with(CODEX_LENT) {
+            let materials = Materials::default();
+            let task = current.task(&materials)?;
+            return self.send_task(current, attempt, &task, &materials);
+        }
+        let materials = self
+            .dots
+            .materials(&current.work, current.chunk(), &attempt.id, None, true)
+            .map_err(HandOverError::Context)?;
+        if materials.is_empty() {
+            return Err(HandOverError::Context(BorrowError::Unavailable));
+        }
         let task = current.task(&materials)?;
-        self.send_task(current, attempt, &task, &materials)
+        // 다시 보낼 때 받은 허락도 보내기 전에 적는다. 옛 장부의 시도는 앞의 허락을 모르므로 모르는 채로 둔다.
+        let (mut current, mut attempt) = (current.clone(), attempt.clone());
+        if let Some(known) = &mut attempt.granted_projects {
+            let mut granted = materials.granted_projects().unwrap_or_default();
+            granted.retain(|project| !known.contains(project));
+            if !granted.is_empty() {
+                known.append(&mut granted);
+                let change = WorkChange {
+                    attempts: std::slice::from_ref(&attempt),
+                    ..WorkChange::default()
+                };
+                self.ledger.save(&mut current.work, change)?;
+            }
+        }
+        self.send_task(&current, &attempt, &task, &materials)
     }
 
     fn send_task(
@@ -582,7 +597,7 @@ impl Current {
             linked: None,
             observation: None,
             findings: Vec::new(),
-            granted_projects: Vec::new(),
+            granted_projects: None,
         };
         Ok((attempt, changed))
     }

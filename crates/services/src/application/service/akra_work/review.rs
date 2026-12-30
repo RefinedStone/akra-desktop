@@ -378,7 +378,7 @@ impl ReviewService<'_> {
             state: AttemptState::Sending,
             throw: None,
             candidates: vec![],
-            granted_projects: vec![],
+            granted_projects: None,
             linked: None,
             observation: None,
             findings: vec![],

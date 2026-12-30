@@ -204,7 +204,7 @@ fn say_plan(db: &SqliteAkraWorkStore, work: &mut Work, id: &str) {
         state: AttemptState::Sending,
         throw: None,
         candidates: vec![],
-        granted_projects: vec![],
+        granted_projects: None,
         linked: None,
         findings: vec![],
         observation: None,
