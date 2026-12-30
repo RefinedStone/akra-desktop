@@ -294,8 +294,10 @@ fn what_was_said_later_is_newer_even_when_it_was_read_first() {
     let (new, old, unknown) = (read(900, Some(500)), read(901, Some(300)), read(400, None));
     assert_eq!(cover(&new, &old), Cover::Keep);
     assert_eq!(cover(&old, &new), Cover::Replace);
-    assert_eq!(cover(&unknown, &new), Cover::Replace);
-    assert_eq!(cover(&unknown, &old), Cover::Keep);
+    // 한쪽의 말한 때를 모르면 둘 다 읽은 때로 견준다. 말한 때와 읽은 때를 섞어 견주지 않는다.
+    let legacy = read(700, None);
+    assert_eq!(cover(&legacy, &new), Cover::Replace);
+    assert_eq!(cover(&new, &legacy), Cover::Keep);
 
     let projects = [project("a", false)];
     let ranked = rank(&may_lend(&projects, Some("a"), &[]), "", &[]);
