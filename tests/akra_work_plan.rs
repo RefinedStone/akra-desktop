@@ -1150,3 +1150,31 @@ fn even_an_omitted_research_item_uses_the_prepared_plain_question() {
     assert!(!work.questions[0].text.contains("internal"));
     assert_eq!(world.calls()[1]["ask"][0], "internal::find_reservation_id");
 }
+
+#[test]
+fn fresh_ledgers_do_not_ask_one_dot_for_the_same_branch() {
+    use akra_domain::domain::akra_work::pull_link::work_branch;
+    for small in [true, false] {
+        let first = || {
+            let world = if small {
+                World::new([plan("small", json!([]))])
+            } else {
+                decided([split(&[("쓰기", &[ID_0]), ("사진", &[ID_1])])])
+            };
+            world.run();
+            let work = world.work();
+            assert_eq!(work.stage, WorkStage::Doing);
+            let first = &work.chunks[0];
+            if !small {
+                assert_eq!(work.chunks[1].needs, [first.id.clone()]);
+            }
+            let reopened = SqliteAkraWorkStore::open(&world.home).unwrap();
+            assert_eq!(
+                reopened.work(&work.id).unwrap().unwrap().chunks,
+                work.chunks
+            );
+            work_branch(&format!("{}/{}/dot", first.id, first.revision))
+        };
+        assert_ne!(first(), first(), "small={small}");
+    }
+}

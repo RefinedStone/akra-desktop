@@ -267,7 +267,7 @@ impl PlanService<'_> {
         }
         let title = work.goal.lines().next().unwrap_or_default();
         work.chunks.push(Chunk {
-            id: format!("{}/chunk/0", plan.id),
+            id: super::answer::split::new_chunk_id(&plan.id, 0),
             title: title.chars().take(TITLE_MAX_CHARS).collect(),
             task: work.goal.clone(),
             needs: Vec::new(),
