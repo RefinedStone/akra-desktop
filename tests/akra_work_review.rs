@@ -757,6 +757,14 @@ fn ordinary_changes_still_require_an_independent_review_before_dispatch() {
             "@@ -0,0 +1,2 @@\n+import { spawnSync } from 'node:child_process'\n+newProbe(spawnSync(python, [fixture]))",
         ),
         (
+            "src/view.ts",
+            "@@ -1,4 +1,4 @@\n function render() {\n   const token = readToken(\"(\");\n-  oldView();\n+newView();\n }",
+        ),
+        (
+            "tests/helper.rs",
+            "@@ -1 +1 @@\n-Command::new(\"npm\").arg(\"test\");\n+new_cmd.add()",
+        ),
+        (
             "tests/helper.rs",
             "@@ -0,0 +1 @@\n+new_probe(Command::new(program));",
         ),

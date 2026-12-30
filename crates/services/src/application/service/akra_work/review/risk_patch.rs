@@ -18,6 +18,7 @@ pub struct PatchMatch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Location {
+    Continued,
     Joined,
     Changed,
     Patch,
@@ -27,6 +28,11 @@ impl PatchMatch {
     pub(in super::super) fn reason(self) -> String {
         let marker = self.marker;
         match self.location {
+            Location::Continued => {
+                format!(
+                    "바뀐 줄과 이어진 선언이나 호출에서 확인이 필요한 표현(`{marker}`)을 찾았습니다"
+                )
+            }
             Location::Joined => {
                 format!("바뀐 줄에서 다른 글자와 이어진 표현(`{marker}`)을 찾았습니다")
             }
@@ -66,56 +72,124 @@ fn patch_signal(file: &GithubChangedFile, patch: &str) -> Option<Signal> {
     // The adapter has already checked the hunk ranges, +/- counts and completeness.
     // Keep scanning unstructured input conservatively. A leading +/- belongs to
     // the diff, so even +++ and --- inside a hunk are changes.
-    let mut in_hunk = false;
-    let mut manager = None;
-    for line in patch.lines() {
-        if line.starts_with("@@ -") && line.contains(" @@") {
-            in_hunk = true;
-            continue;
-        }
-        if in_hunk && line.starts_with(' ') {
-            continue;
-        }
-        let changed = line.starts_with(['+', '-']);
-        if changed && let Some(marker) = package_install(line, &mut manager) {
-            return Some(Signal {
-                category: SensitiveChange::DependencyInstallScripts,
-                patch: Some(PatchMatch {
-                    marker,
-                    location: Location::Changed,
-                }),
-            });
-        }
-        if let Some(signal) = line_signal(line, changed, source && in_hunk, test && in_hunk) {
-            return Some(signal);
+    // Read the before and after sides separately: never connect a removed
+    // executable to newly added arguments, or carry context across hunks.
+    for side in ['-', '+'] {
+        let mut in_hunk = false;
+        let mut statement = Statement::default();
+        for line in patch.lines() {
+            if line.starts_with("@@ -") && line.contains(" @@") {
+                in_hunk = true;
+                statement = Statement::default();
+                continue;
+            }
+            if !in_hunk {
+                if let Some(signal) = line_signal(line, line.starts_with(['+', '-']), false, false)
+                {
+                    return Some(signal);
+                }
+            } else if line.starts_with([side, ' '])
+                && let Some(signal) = statement.read(line, line.starts_with(side), source, test)
+            {
+                return Some(signal);
+            }
         }
     }
     None
 }
 
-// A test helper can pass the executable and arguments separately, including
-// across added lines. Keep installation shortcuts gated even there.
-fn package_install(line: &str, manager: &mut Option<&'static str>) -> Option<&'static str> {
-    let lower = line.to_ascii_lowercase();
-    for word in lower
-        .split(|c: char| !name_char(c))
-        .filter(|word| !word.is_empty())
-    {
-        if matches!(word, "arg" | "args") {
-            continue;
+// A context line is evidence only when the change is part of the same
+// declaration, argument list or method chain. Track only static markers.
+#[derive(Default)]
+struct Statement {
+    changed: bool,
+    signal: Option<Signal>,
+    manager: Option<&'static str>,
+    open: usize,
+    continued: bool,
+    indent: Option<usize>,
+}
+
+impl Statement {
+    fn read(&mut self, line: &str, changed: bool, source: bool, test: bool) -> Option<Signal> {
+        let body = &line[1..];
+        let code = body.trim();
+        let indent = body.len() - body.trim_start().len();
+        if self.open == 0
+            && !self.continued
+            && !code.starts_with('.')
+            && self.indent.is_none_or(|parent| indent <= parent)
+        {
+            *self = Self::default();
         }
-        if manager.is_some() && matches!(word, "ci" | "i" | "add") {
-            return *manager;
+        self.changed |= changed;
+        // An unchanged name still gets the same source/test exceptions.
+        let found = line_signal(line, true, source, test).or_else(|| self.package_install(code));
+        if let Some(mut signal) = found {
+            if changed {
+                return Some(signal);
+            }
+            if let Some(patch) = signal.patch.as_mut() {
+                patch.location = Location::Continued;
+            }
+            self.signal = Some(signal);
         }
-        *manager = match word {
-            "npm" => Some("npm"),
-            "yarn" => Some("yarn"),
-            "pnpm" => Some("pnpm"),
-            "bun" => Some("bun"),
-            _ => None,
-        };
+        if self.changed && self.signal.is_some() {
+            return self.signal;
+        }
+        if code.ends_with(':') {
+            self.indent.get_or_insert(indent);
+        }
+        self.continued = code.ends_with(['=', '\\']) || code.ends_with("=>");
+        // A surrounding function or test block does not join its statements.
+        let mut quote = None;
+        let mut escaped = false;
+        for (i, byte) in code.bytes().enumerate() {
+            if quote.is_some() {
+                if !escaped && quote == Some(byte) {
+                    quote = None;
+                }
+                escaped = !escaped && byte == b'\\';
+                continue;
+            }
+            match byte {
+                b'/' if code[i..].starts_with("//") => break,
+                b'"' | b'\'' | b'`' => quote = Some(byte),
+                b'(' | b'[' => self.open += 1,
+                b'{' if self.open > 0 || code[..i].trim_end().ends_with(['=', ':']) => {
+                    self.open += 1
+                }
+                b')' | b']' | b'}' => self.open = self.open.saturating_sub(1),
+                _ => {}
+            }
+        }
+        None
     }
-    None
+
+    // The executable, flags, their values and the verb may be spread across
+    // several arguments. A new statement forgets the previous executable.
+    fn package_install(&mut self, code: &str) -> Option<Signal> {
+        let lower = code.to_ascii_lowercase();
+        for word in lower.split(|c: char| !name_char(c)) {
+            match word {
+                "npm" => self.manager = Some("npm"),
+                "yarn" => self.manager = Some("yarn"),
+                "pnpm" => self.manager = Some("pnpm"),
+                "bun" => self.manager = Some("bun"),
+                "ci" | "i" | "add" if self.manager.is_some() => {
+                    return Some(Signal {
+                        category: SensitiveChange::DependencyInstallScripts,
+                        patch: Some(PatchMatch {
+                            marker: self.manager?,
+                            location: Location::Continued,
+                        }),
+                    });
+                }
+                _ => {}
+            }
+        }
+        None
+    }
 }
 
 fn line_signal(line: &str, changed: bool, source: bool, test: bool) -> Option<Signal> {
@@ -213,7 +287,7 @@ fn ordinary_function(left: &str, marker: &str, right: &str) -> bool {
     let suffix = right.split(|c| !name_char(c)).next().unwrap_or_default();
     let tail = right[suffix.len()..].trim_start();
     let import = left
-        .trim_start_matches(['+', '-'])
+        .trim_start_matches(['+', '-', ' '])
         .trim_start()
         .starts_with("import ")
         && tail.starts_with([',', '}']);
