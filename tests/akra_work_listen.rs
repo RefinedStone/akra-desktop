@@ -537,6 +537,130 @@ fn a_named_pr_outranks_other_cards_and_reports_only_the_linked_ledger_state() {
     });
 }
 
+fn closed(id: &str, number: u64, stage: WorkStage) -> Work {
+    let mut w = work();
+    w.id = id.into();
+    w.stage = stage;
+    w.chunks.truncate(1);
+    w.chunks[0].pull.as_mut().unwrap().number = number;
+    w.questions.clear();
+    w
+}
+
+fn previous(db: &SqliteAkraWorkStore, id: Option<&str>) {
+    db.say(&Said {
+        number: 0,
+        who: Speaker::Akra,
+        text: "기획했습니다".into(),
+        at: 1,
+        work_id: id.map(str::to_owned),
+        workspace: Some("/work/sample-booking".into()),
+        answers: vec![],
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_follow_up_question_can_see_only_the_previous_finished_work() {
+    setup(|db, bot| {
+        let mut last = closed("w-last", 103, WorkStage::Done);
+        let mut other = closed("w-other", 104, WorkStage::Done);
+        db.save(&mut last, WorkChange::default()).unwrap();
+        db.save(&mut other, WorkChange::default()).unwrap();
+        previous(&db, Some("w-last"));
+        say(&db, "어디까지 진행됐나요?");
+        let mut response = turn(&[2], "reply");
+        response["workId"] = json!("w-last");
+        response["cites"] = json!(["w-last"]);
+        *bot.outputs.lock().unwrap() = vec![json!([response])];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let cards = inputs[0]["cards"].as_array().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["id"], "w-last");
+        assert_eq!(cards[0]["closed"], "done");
+        assert_eq!(cards[0]["chunks"][0]["state"], "merged");
+        assert_eq!(cards[0]["chunks"][0]["pr"], 103);
+        assert_eq!(cards[0]["decisions"], json!([]));
+        assert_eq!(cards[0]["receipt"], "");
+        assert_eq!(db.said(2).unwrap()[0].work_id.as_deref(), Some("w-last"));
+        assert_eq!(db.work("w-last").unwrap(), Some(last));
+        assert!(db.attempts(None).unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_finished_card_cannot_reopen_work_or_supply_a_decision() {
+    for stage in [WorkStage::Done, WorkStage::Stopped] {
+        setup(|db, bot| {
+            let mut finished = closed("w-last", 103, stage);
+            db.save(&mut finished, WorkChange::default()).unwrap();
+            say(&db, "PR #103을 다시 할까요?");
+            say(&db, "#103의 결정을 바꾸면요?");
+            say(&db, "PR #103은 어떻게 됐나요?");
+            let mut restart = turn(&[1], "plan");
+            restart["workId"] = json!("w-last");
+            let mut change = turn(&[2], "decide");
+            change["workId"] = json!("w-last");
+            change["answers"] = json!([{"decisionId": "d-store", "answer":"따로"}]);
+            let mut cited = turn(&[3], "plan");
+            cited["cites"] = json!(["w-last"]);
+            *bot.outputs.lock().unwrap() = vec![json!([restart, change, cited])];
+            run(&db, &bot).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs[0]["cards"][0]["closed"], json!(stage));
+            assert_eq!(inputs[0]["cards"][0]["chunks"][0]["pr"], 103);
+            assert_eq!(db.works().unwrap(), [finished]);
+            assert!(db.attempts(None).unwrap().is_empty());
+        });
+    }
+}
+
+#[test]
+fn an_active_work_or_a_new_request_keeps_unaddressed_history_out_of_the_cards() {
+    for active in [false, true] {
+        setup(|db, bot| {
+            let mut finished = closed("w-old", 108, WorkStage::Done);
+            db.save(&mut finished, WorkChange::default()).unwrap();
+            previous(&db, Some("w-old"));
+            if active {
+                db.save(&mut work(), WorkChange::default()).unwrap();
+                say(&db, "완료했나요?");
+            } else {
+                say(&db, "새 업무를 적어 주세요");
+            }
+            *bot.outputs.lock().unwrap() = vec![json!([turn(&[2], "talk")])];
+            run(&db, &bot).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(
+                inputs[0]["cards"].as_array().unwrap().len(),
+                usize::from(active)
+            );
+            assert!(!inputs[0].to_string().contains("w-old"));
+        });
+    }
+}
+
+#[test]
+fn finished_history_requires_the_same_repository_and_a_current_reference() {
+    setup(|db, bot| {
+        let mut older = closed("w-old", 108, WorkStage::Done);
+        db.save(&mut older, WorkChange::default()).unwrap();
+        let mut foreign = closed("w-foreign", 109, WorkStage::Done);
+        foreign.repository.as_mut().unwrap().workspace = "/other".into();
+        db.save(&mut foreign, WorkChange::default()).unwrap();
+        previous(&db, Some("w-old"));
+        previous(&db, None);
+        say(&db, "저번에는 어땠나요?");
+        say(&db, "PR #109의 상태를 알려 주세요");
+        *bot.outputs.lock().unwrap() = vec![json!([turn(&[3, 4], "talk")])];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        assert_eq!(inputs[0]["cards"], json!([]));
+        assert_eq!(inputs[0]["more"], 0);
+    });
+}
+
 #[test]
 fn a_card_does_not_report_a_link_from_a_different_repository() {
     setup(|db, bot| {

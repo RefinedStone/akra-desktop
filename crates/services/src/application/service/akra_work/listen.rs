@@ -85,6 +85,8 @@ enum Action {
 #[derive(Serialize)]
 struct Card {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed: Option<WorkStage>,
     goal: String,
     bot: Option<Role>,
     receipt: String,
@@ -133,14 +135,17 @@ impl ListenService {
 
     /// 아직 답하지 않은 사람의 말이다. 장부에서 읽으므로 다시 켜져도 같다.
     pub fn owed(&self) -> Result<Vec<Said>> {
-        let mut said = self.ledger.said(0)?;
+        Ok(Self::unanswered(self.ledger.said(0)?))
+    }
+
+    fn unanswered(mut said: Vec<Said>) -> Vec<Said> {
         let answered: HashSet<_> = said
             .iter()
             .filter(|s| s.who == Speaker::Akra)
             .flat_map(|s| s.answers.iter().copied())
             .collect();
         said.retain(|s| s.who == Speaker::Me && !answered.contains(&s.number));
-        Ok(said)
+        said
     }
 
     /// Called on a worker. Concurrent wakes queue behind this drain and
@@ -157,7 +162,15 @@ impl ListenService {
         let mut missed = self.missed.lock().unwrap_or_else(PoisonError::into_inner);
         let mut conflicts = 0;
         'listen: while !cancel.load(Ordering::Relaxed) {
-            let owed = self.owed()?;
+            let history = self.ledger.said(0)?;
+            // Only a direct follow-up can refer to the preceding answer. Never
+            // search backwards past an intervening answer without a work id.
+            let previous = history
+                .iter()
+                .rev()
+                .find(|s| s.who == Speaker::Akra && s.workspace == context.workspace)
+                .and_then(|s| s.work_id.clone());
+            let owed = Self::unanswered(history);
             let mut pending = owed
                 .iter()
                 .filter(|s| s.workspace == context.workspace)
@@ -175,6 +188,7 @@ impl ListenService {
             // Keep an explicit delegation separate from neighboring requests.
             let mut batch = self.batch(
                 context,
+                previous.as_deref(),
                 pending.take_while(|s| decisions::delegation(s).is_none()),
             )?;
             let data = batch.input()?;
@@ -191,9 +205,12 @@ impl ListenService {
             if !self.settings.try_load()?.allows(Engine::Codex, None) {
                 break;
             }
+            let instructions = batch.cards.iter().any(|c| c.closed.is_some()).then(|| {
+                format!("{INSTRUCTIONS} closed가 있는 카드는 완료(done) 또는 중단(stopped)한 일이다. 장부에 적힌 상태와 연결된 PR을 답하는 데만 쓴다. plan이나 decide의 대상으로 쓰지 않는다.")
+            });
             let output = self.bot.read(
                 AkraWorkBotRequest {
-                    instructions: INSTRUCTIONS,
+                    instructions: instructions.as_deref().unwrap_or(INSTRUCTIONS),
                     data: &data,
                     output_schema: output_schema::<Answer>(),
                     model: None,
@@ -279,27 +296,29 @@ impl ListenService {
         Ok(())
     }
 
+    fn scoped_works(&self, context: &ListenContext) -> Result<Vec<Work>> {
+        let Ok(repo) = &context.repository else {
+            return Ok(Vec::new());
+        };
+        let mut works = self.ledger.works()?;
+        works.retain(|work| work.repository.as_ref() == Some(repo));
+        Ok(works)
+    }
+
     fn active_works(&self, context: &ListenContext) -> Result<Vec<Work>> {
-        Ok(self
-            .ledger
-            .works()?
-            .into_iter()
-            .filter(|w| {
-                context
-                    .repository
-                    .as_ref()
-                    .is_ok_and(|repo| w.repository.as_ref() == Some(repo))
-                    && !matches!(w.stage, WorkStage::Done | WorkStage::Stopped)
-            })
-            .collect())
+        let mut works = self.scoped_works(context)?;
+        works.retain(|work| !card::closed(work));
+        Ok(works)
     }
 
     fn batch<'a>(
         &self,
         context: &ListenContext,
+        previous: Option<&str>,
         pending: impl Iterator<Item = &'a Said> + Clone,
     ) -> Result<Batch> {
-        let mut works = self.active_works(context)?;
+        let mut works = self.scoped_works(context)?;
+        card::select(&mut works, previous, pending.clone());
         // Select explicitly addressed work in speech order. When there are
         // more targets than cards the next batch starts at the first overflow.
         let links = card::prioritize(&mut works, pending.clone());
@@ -307,24 +326,31 @@ impl ListenService {
         works.truncate(10);
         let mut cards = vec![];
         for work in &works {
-            let latest = self.ledger.receipts(&work.id)?.pop().map(|r| r.line);
-            let running = self
-                .ledger
-                .attempts(Some(&work.id))?
-                .into_iter()
-                .rev()
-                .find(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
-                .map(|a| a.role);
+            let closed = card::closed(work);
             let mut card = Card {
                 id: work.id.clone(),
+                closed: closed.then_some(work.stage),
                 goal: cut(&work.goal, 70),
-                bot: running,
-                receipt: cut(&latest.unwrap_or_default(), 60),
+                bot: None,
+                receipt: String::new(),
                 decisions: vec![],
                 chunks: vec![],
-                omitted: work.decisions.iter().filter(|d| !d.locked).count(),
+                omitted: 0,
                 revision: work.revision,
             };
+            if !closed {
+                if let Some(latest) = self.ledger.receipts(&work.id)?.pop() {
+                    card.receipt = cut(&latest.line, 60);
+                }
+                card.bot = self
+                    .ledger
+                    .attempts(Some(&work.id))?
+                    .into_iter()
+                    .rev()
+                    .find(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
+                    .map(|a| a.role);
+                card.omitted = work.decisions.iter().filter(|d| !d.locked).count();
+            }
             let speech = pending
                 .clone()
                 .filter(|s| s.work_id.as_ref().is_none_or(|id| id == &work.id))
@@ -404,6 +430,11 @@ impl ListenService {
             }
             self.ledger.say(&said)?;
             return Ok(true);
+        }
+        if batch.cards.iter().any(|card| {
+            card.closed.is_some() && (card.id == turn.work_id || turn.cites.contains(&card.id))
+        }) {
+            return Ok(false);
         }
         let goal = messages()
             .map(|m| m.text.as_str())

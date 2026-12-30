@@ -1,7 +1,7 @@
 //! Only the ledger's current links belong on a card. Never use a candidate,
 //! the builder's explanation or a fresh GitHub request to answer a question.
 use super::{Card, cut};
-use crate::domain::akra_work::{Chunk, ChunkState, Decision, Said, Work};
+use crate::domain::akra_work::{Chunk, ChunkState, Decision, Said, Work, WorkStage};
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,37 @@ pub(super) struct Progress {
 fn linked(work: &Work, chunk: &Chunk) -> Option<u64> {
     let pull = chunk.pull.as_ref()?;
     (pull.repository_id == work.repository.as_ref()?.id).then_some(pull.number)
+}
+
+pub(super) fn closed(work: &Work) -> bool {
+    matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
+}
+
+/// History stays out of normal listening. A linked number can select a
+/// finished work. An unaddressed follow-up question can use the last reply
+/// when there is no active work to which it might refer.
+pub(super) fn select<'a>(
+    works: &mut Vec<Work>,
+    previous: Option<&str>,
+    mut pending: impl Iterator<Item = &'a Said> + Clone,
+) {
+    let named: HashSet<_> = pending.clone().flat_map(|m| references(&m.text)).collect();
+    let recent = previous.filter(|_| {
+        works.iter().all(closed)
+            && pending.next().is_some_and(|m| {
+                m.work_id.is_none()
+                    && references(&m.text).is_empty()
+                    && m.text.trim_end().ends_with(['?', '？'])
+            })
+    });
+    works.retain(|work| {
+        !closed(work)
+            || recent == Some(work.id.as_str())
+            || work.chunks.iter().any(|c| {
+                c.state != ChunkState::Dropped
+                    && linked(work, c).is_some_and(|n| named.contains(&n))
+            })
+    });
 }
 
 pub(super) fn prioritize<'a>(
@@ -128,6 +159,10 @@ impl Card {
             }
         };
         chunks.sort_by_key(rank_chunk);
+        if self.closed.is_some() {
+            self.add_chunks(work, &chunks)?;
+            return Ok(true);
+        }
         let mut choices: Vec<_> = work.decisions.iter().filter(|d| !d.locked).collect();
         let rank = |d: &&Decision| {
             if super::decisions::named(speech, d) {
