@@ -554,10 +554,15 @@ fn a_project_that_was_not_among_the_buttons_is_not_picked() {
         say(&db, "단추는?");
         *bot.outputs.lock().unwrap() = vec![
             json!([told(&[1], "ask", &[], "", json!([]))]),
-            json!([told(&[3], "talk", &[], "", json!([]))]),
+            json!([told(&[4], "talk", &[], "", json!([]))]),
         ];
         hear(&db, &bot, past.clone()).unwrap();
-        assert_eq!(akra(&db).0[0].project_candidates.len(), 2);
+        let mut other = akra(&db).0.remove(0);
+        assert_eq!(other.project_candidates.len(), 2);
+        // 다른 폴더에서 보인 단추도 아니다.
+        other.workspace = Some("/work/other".into());
+        other.project_candidates = vec![candidate(SECRET)];
+        db.say(&other).unwrap();
         pick(&db, "비밀 상점", SECRET);
         hear(&db, &bot, past.clone()).unwrap();
         let find = &past.state.lock().unwrap().finds[1];
