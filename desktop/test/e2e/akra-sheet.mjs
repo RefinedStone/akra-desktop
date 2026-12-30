@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { build } from "vite";
 import { observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+import { commitComposition } from "./fixtures/imeCommit.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const output = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(desktop, "test-results/akra-sheet");
@@ -53,6 +54,59 @@ try {
     await hidden.captureViewport({ path: join(output, stage + ".png"), stage });
     passed("shared A1 " + stage + " fixture and capture");
   }
+
+  await open("feature");
+  const input = page.getByTestId("akra-input");
+  const raw = "  첫 줄  \n\n\t들여쓴 둘째 줄\n마지막 줄  \n";
+  await input.focus();
+  // Chromium's paste-like text insertion, without changing the person's OS clipboard.
+  await page.keyboard.insertText(raw);
+  assert.equal(await input.inputValue(), raw, "multiline paste preserves blank lines, tabs and edge spaces");
+  await input.press("Enter");
+  await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 1);
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[0].params.text, raw);
+  await page.waitForFunction(() => document.querySelector('[data-testid="akra-input"]').value === "");
+  assert.equal(await page.getByTestId("akra-talk").locator(".akra-me").last().textContent(), raw);
+  passed("multiline insertion and Enter send preserve the complete raw text exactly once");
+
+  await input.fill("앞뒤");
+  await input.evaluate(node => node.setSelectionRange(1, 1));
+  await input.press("Shift+Enter");
+  assert.equal(await input.inputValue(), "앞\n뒤");
+  assert.equal(await input.evaluate(node => node.selectionStart), 2);
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  passed("Shift+Enter inserts a native newline at the cursor without sending");
+
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
+  await input.fill("설정대로");
+  await input.press("End");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "설정대로\n");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  assert.deepEqual(await commitComposition(input), { composingDown: true, trailingDown: true });
+  await input.press("ControlOrMeta+Enter");
+  await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 2);
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[1].params.text, "설정대로\n");
+  await page.getByTestId("settings-open").click();
+  await page.getByTestId("settings-send-key").getByRole("button").first().click();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
+  passed("shared send-key setting controls Enter and Control/Command+Enter");
+
+  await hidden.window.evaluate(window => window.setSize(1600, 900));
+  await input.fill("너비에 따라 줄이 바뀌는 글 ".repeat(10));
+  await page.waitForTimeout(100);
+  const wideHeight = await input.evaluate(node => node.clientHeight);
+  await hidden.window.evaluate(window => window.setSize(1000, 900));
+  await page.waitForFunction(wide => document.querySelector('[data-testid="akra-input"]').clientHeight > wide, wideHeight);
+  assert.ok(await input.evaluate(node => node.offsetHeight <= 220));
+  await input.fill("짧은 글");
+  await page.waitForFunction(() => document.querySelector('[data-testid="akra-input"]').offsetHeight <= 40);
+  await hidden.window.evaluate(window => window.setSize(1280, 800));
+  passed("content and width resize the textarea; a shorter draft shrinks it");
 
   await open("feature");
   const decisions = page.getByTestId("akra-part-decisions").getByRole("button");
@@ -170,16 +224,16 @@ try {
   await page.getByTestId("akra-input").fill("keyboard message");
   await page.keyboard.press("Tab");
   assert.equal(await page.getByTestId("akra-send").evaluate((node) => node === document.activeElement), true);
-  const composing = await page.getByTestId("akra-input").evaluate((node) => {
-    const event = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
-    node.dispatchEvent(event); return event.defaultPrevented;
-  });
-  assert.equal(composing, true);
+  for (const code of ["Enter", "NumpadEnter"]) {
+    assert.deepEqual(await commitComposition(page.getByTestId("akra-input"), code, {}, 3),
+      { composingDown: true, trailingDown: false });
+  }
+  assert.equal(await page.getByTestId("akra-input").inputValue(), "keyboard message");
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 0);
   await page.getByTestId("akra-input").press("Enter");
   await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 1);
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[0].params.text, "keyboard message");
-  passed("Tab/Space/Enter work, and composing Enter cannot submit");
+  passed("IME commit/repeated Enter never sends; after keyup a fresh Enter sends exactly once");
 
   await open("feature");
   await page.evaluate(() => {
@@ -223,7 +277,24 @@ try {
   await page.evaluate(() => window.__akraSheetFixture.zoom(1.5));
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".main-view")).zoom === "1.5");
   assert.equal(await page.locator(".main-view").evaluate((node) => getComputedStyle(node).zoom), "1.5");
-  await page.getByTestId("akra-input").fill("좁은 화면");
+  const longText = Array.from({ length: 40 }, (_, i) => "긴 글 " + i).join("\n");
+  await page.getByTestId("akra-input").fill(longText);
+  await page.waitForFunction(() => document.querySelector('[data-testid="akra-input"]').offsetHeight === 220);
+  const overflow = await page.getByTestId("akra-input").evaluate(node => ({
+    height: node.offsetHeight, client: node.clientHeight, content: node.scrollHeight, overflow: getComputedStyle(node).overflowY,
+  }));
+  assert.equal(overflow.height, 220);
+  assert.ok(overflow.content > overflow.client);
+  assert.equal(overflow.overflow, "auto");
+  await page.getByTestId("akra-input").press("ControlOrMeta+End");
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-testid="akra-input"]');
+    return node.scrollTop + node.clientHeight >= node.scrollHeight - 2;
+  });
+  assert.equal(await page.getByTestId("akra-input").evaluate(node => node.selectionStart), longText.length);
+  await page.keyboard.insertText(" 마지막");
+  assert.equal(await page.getByTestId("akra-input").inputValue(), longText + " 마지막");
+  passed("long draft caps at 220px and its last line remains reachable and editable");
   await hidden.captureViewport({ path: join(output, "research-150.png"), stage: "150-percent narrow window" });
   const visible = await page.getByTestId("akra-send").evaluate((node) => {
     const r = node.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;

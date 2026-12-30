@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
 import type { Question, ReadResult, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
+import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
+import { useCompositionCommit } from "../conversation/useCompositionCommit";
+import { useSettings } from "../session/settingsStore";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
+const MAX_INPUT_HEIGHT_PX = 220;
 const STAGE_LABEL = { deciding: "akra.stage.deciding", doing: "akra.stage.doing", checking: "akra.stage.checking", done: "akra.stage.done", stopped: "akra.stage.stopped" } as const;
 
 function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
@@ -92,6 +96,33 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
   const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const ime = useCompositionCommit();
+  const sendKey = useSettings(state => state.sendKey);
+  // Composer처럼 내용에 맞추되, 긴 글은 입력창 안에서 스크롤한다.
+  const fit = useCallback(() => {
+    const node = input.current;
+    if (!node) return;
+    node.style.height = "auto";
+    const border = node.offsetHeight - node.clientHeight;
+    node.style.height = `${Math.min(node.scrollHeight + border, MAX_INPUT_HEIGHT_PX)}px`;
+  }, []);
+  useLayoutEffect(fit, [draft, fit]);
+  useEffect(() => {
+    const node = input.current;
+    if (!node) return;
+    // 높이 변경은 다시 재지 않는다. 창·패널 폭이 바뀔 때만 다음 프레임에서 맞춘다.
+    let width = -1;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(node);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [fit]);
   const talk = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const questions = work?.work.questions;
@@ -113,9 +144,16 @@ export function AkraWorkspace({ source, workspace, picker }: {
         {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source} />)}
       </div>
       <form className="akra-composer" onSubmit={(event) => void submit(event)}>
-        <div className="akra-line"><input value={draft} onChange={(event) => setDraft(event.target.value)}
+        <div className="akra-line akra-entry"><textarea ref={input} rows={1} value={draft} onChange={(event) => setDraft(event.target.value)}
           aria-label={t("akra.sayTo")} placeholder={t("akra.placeholder")} data-testid="akra-input"
-          onKeyDown={(event) => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault(); }} />
+          {...ime.props}
+          onKeyDown={(event) => {
+            if (ime.isCommitKey(event, isNewLineKey(event, sendKey))) return;
+            if (isSendKey(event, sendKey)) {
+              event.preventDefault();
+              if (!event.repeat) event.currentTarget.form?.requestSubmit();
+            }
+          }} />
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, workspace, offer.id)}>{t("akra.resend")}</button>
             : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
