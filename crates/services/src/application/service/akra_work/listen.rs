@@ -161,18 +161,20 @@ impl ListenService {
                 .filter(|s| s.workspace == context.workspace)
                 .peekable();
             let Some(first) = pending.peek() else { break };
-            if decisions::delegates(first) {
+            if let Some(target) = decisions::delegation(first) {
                 if !self.settings.try_load()?.allows(Engine::Codex, None) {
                     break;
                 }
-                self.delegate(context, first.number, now())?;
+                self.delegate(context, first.number, target, &now)?;
                 missed.remove(&first.number);
                 answered();
                 continue;
             }
             // Keep an explicit delegation separate from neighboring requests.
-            let mut batch =
-                self.batch(context, pending.take_while(|s| !decisions::delegates(s)))?;
+            let mut batch = self.batch(
+                context,
+                pending.take_while(|s| decisions::delegation(s).is_none()),
+            )?;
             let data = batch.input()?;
             if data.chars().count() > MAX_INPUT {
                 self.notice(
@@ -458,6 +460,10 @@ impl ListenService {
                         .any(|d| d.id == a.decision_id && !d.locked)
             }) {
                 return Ok(false);
+            }
+            if !decisions::complete(&work, card, &goal, &seen) {
+                return self.notice(context, turn.heard.clone(),
+                    "모든 답을 확인하지 못해 하나도 바꾸지 않았습니다. 물음별로 답을 고르거나 나누어 말씀해 주세요.", at).map(|_| true);
             }
             changes = change_decisions(&mut work, &turn.answers, self.ledger.as_ref())?;
         } else {

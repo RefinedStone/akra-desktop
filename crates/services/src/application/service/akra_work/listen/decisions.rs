@@ -28,29 +28,82 @@ pub(super) fn open(work: &Work, d: &Decision) -> bool {
             .any(|q| q.decision_id.as_ref() == Some(&d.id))
 }
 
-pub(super) fn delegates(said: &Said) -> bool {
-    said.work_id.is_none()
-        && matches!(
-            said.text
-                .trim()
-                .trim_end_matches(['.', '!', '。'])
-                .trim_end(),
-            "만드는 봇이 정한다"
-                | "만드는 봇이 정해"
-                | "만드는 봇이 정해 주세요"
-                | "모두 만드는 봇이 정한다"
-                | "전부 만드는 봇이 정한다"
-        )
+/// An empty target is an unqualified delegation. Only accept a whole utterance
+/// so a reply like "가격은 1천 원, 색은 만드는 봇이 정한다" stays a mixed answer.
+pub(super) fn delegation(said: &Said) -> Option<&str> {
+    if said.work_id.is_some() {
+        return None;
+    }
+    let text = said
+        .text
+        .trim()
+        .trim_end_matches(['.', '!', '。'])
+        .trim_end();
+    let prefix = [
+        "만드는 봇이 정한다",
+        "만드는 봇이 정해",
+        "만드는 봇이 정해 주세요",
+    ]
+    .into_iter()
+    .find_map(|ending| text.strip_suffix(ending))?
+    .trim_end();
+    let prefix = prefix
+        .strip_suffix("모두")
+        .or_else(|| prefix.strip_suffix("전부"))
+        .unwrap_or(prefix)
+        .trim_end();
+    if prefix.is_empty() {
+        return Some("");
+    }
+    ["의 물음은", "의 질문은", "의 열린 물음은", "의 열린 질문은"]
+        .into_iter()
+        .find_map(|suffix| prefix.strip_suffix(suffix))
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+}
+
+fn mentions(text: &str, term: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    !term.is_empty()
+        && text
+            .match_indices(term)
+            .any(|(i, _)| !text[..i].ends_with(part) && !text[i + term.len()..].starts_with(part))
+}
+
+pub(super) fn named(text: &str, d: &Decision) -> bool {
+    mentions(text, &d.id) || mentions(text, &d.ask)
+}
+
+/// A response can include just some of the questions. Never accept only some
+/// of the ones explicitly named, or silently drop a question lost to the cap.
+pub(super) fn complete(
+    work: &Work,
+    card: &super::Card,
+    text: &str,
+    answers: &HashSet<&String>,
+) -> bool {
+    work.decisions.iter().filter(|d| !d.locked).all(|d| {
+        (!named(text, d) || answers.contains(&d.id))
+            && (!open(work, d) || card.decisions.iter().any(|(id, _, _)| id == &d.id))
+    })
 }
 
 impl ListenService {
     /// Read all open questions, including those omitted from a bounded card.
     /// No model gets to select a work, infer consent or reopen the plan here.
-    pub(super) fn delegate(&self, context: &ListenContext, number: u64, at: i64) -> Result<()> {
+    pub(super) fn delegate(
+        &self,
+        context: &ListenContext,
+        number: u64,
+        target: &str,
+        now: impl Fn() -> i64,
+    ) -> Result<()> {
         let mut candidates = self
             .active_works(context)?
             .into_iter()
+            .filter(|w| target.is_empty() || w.id == target || w.goal.trim() == target)
             .filter(|w| w.decisions.iter().any(|d| open(w, d)));
+        let at = now();
         let Some(mut work) = candidates.next() else {
             return self.notice(
                 context,
@@ -63,7 +116,7 @@ impl ListenService {
             return self.notice(
                 context,
                 vec![number],
-                "여러 일에 물음이 남아 있습니다. 어느 일의 물음인지 함께 말씀해 주세요.",
+                &format!("여러 일에 물음이 남아 있습니다. 어느 일인지 ‘{}의 물음은 모두 만드는 봇이 정한다’처럼 말씀해 주세요.", work.id),
                 at,
             );
         }
