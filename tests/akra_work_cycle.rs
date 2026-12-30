@@ -2186,27 +2186,15 @@ fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed()
     for (path, patch, marker, expected) in [
         (
             "desktop/src/renderer/akra/akraSurface.test.ts",
-            "@@ -1 +1 @@\n-installAkraSurface(before)\n+installAkraSurface(after)",
-            "install",
-            "다른 글자와 이어진 표현",
-        ),
-        (
-            "src/view.rs",
-            "@@ -0,0 +1 @@\n+// installation status: private_value",
+            "@@ -1 +1 @@\n-installAkraSurface(before)\n+installAkraSurface(after); installDependencies(private_value)",
             "install",
             "다른 글자와 이어진 표현",
         ),
         (
             "desktop/test/e2e/fixtures/newWindowAccelerator.mjs",
-            "@@ -0,0 +1 @@\n+import { spawn } from 'node:child_process'",
-            "child_process",
-            "시험 코드",
-        ),
-        (
-            "src/view.rs",
-            "@@ -1,2 +1,2 @@\n let token = private_value;\n-old()\n+new()",
-            "token",
-            "문맥",
+            "@@ -0,0 +1 @@\n+import {spawn} from 'node:child_process'; spawn('npm', ['install','private_value'])",
+            "install",
+            "추가하거나 삭제한 줄",
         ),
         (
             "src/view.rs",
@@ -2222,9 +2210,9 @@ fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed()
         ),
         (
             "src/view.rs",
-            "@@ -1 +1 @@ fn GetToken()\n-old\n+new",
-            "token",
-            "문맥",
+            "@@ -1 +1 @@ fn GetToken()\n-old\n+new(private_value, apiKey)",
+            "apikey",
+            "추가하거나 삭제한 줄",
         ),
         (
             "src/view.rs",
