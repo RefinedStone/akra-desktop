@@ -1887,7 +1887,8 @@ The Gateway records the external documents that a thread mentions, without a mod
 ## Project Context
 
 The Gateway can keep and search what past Codex conversations decided, for each project on this computer
-([plan 65 D1](../plan/65-d1-context-store.md)). It is off by default. There is no Desktop screen for it yet.
+([plan 65 D1](../plan/65-d1-context-store.md)). It is off by default. In Desktop, **설정 → 대화와 AI → 프로젝트 맥락**
+turns it on and off, pauses the reading, locks and forgets a project, and deletes the searchable copy.
 Collection and search do not call a model.
 
 - Switch: `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
