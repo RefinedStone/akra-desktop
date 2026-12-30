@@ -32,6 +32,19 @@ impl Fixture {
         assert!(output.status.success(), "{args:?} {output:?}");
     }
 
+    fn head(&self) -> String {
+        let mut command = crate::test_utils::git_command();
+        let command = command.arg("-C").arg(&self.root);
+        let output = command.args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    fn read_at(&self, revision: &str, path: &str) -> Option<PinnedFile> {
+        let folder = &self.repository.workspace;
+        let read = GitAkraWorkCodeAdapter.read_at(folder, revision, path);
+        read.unwrap()
+    }
+
     fn write(&self, path: &str, bytes: &[u8]) {
         let path = self.root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -116,4 +129,61 @@ fn a_folder_that_is_not_the_repository_is_an_error_and_not_an_empty_repository()
     fixture.commit();
     fixture.repository.workspace.push_str("/app");
     assert!(GitAkraWorkCodeAdapter.paths(&fixture.repository).is_err());
+}
+
+/// 조각의 출처이다. 뒤에 코드가 바뀌어도 그때의 커밋에서 같은 글을 읽는다.
+#[test]
+fn a_file_is_read_at_the_named_commit_and_the_branch_tells_which_one() {
+    let fixture = Fixture::new();
+    fixture.write("app/a.rs", b"then\n");
+    fixture.commit();
+    let then = fixture.head();
+    fixture.git(&["update-ref", "refs/remotes/origin/feat/one", "HEAD"]);
+    fixture.write("app/a.rs", b"now\n");
+    fixture.commit();
+    let read = Some(PinnedFile {
+        commit: then.clone(),
+        text: "then\n".into(),
+    });
+    assert_eq!(fixture.read_at("origin/feat/one", "app/a.rs"), read);
+    assert_eq!(fixture.read_at(&then, "app/a.rs"), read);
+    assert_eq!(fixture.read_at(&then, "app/gone.rs"), None);
+}
+
+#[test]
+fn nothing_outside_the_commit_and_no_loose_revision_is_read() {
+    let fixture = Fixture::new();
+    fixture.write("app/a.rs", b"a\n");
+    fixture.write(".env", b"A=1\n");
+    fixture.write("app/big.rs", &vec![b'a'; MAX_FILE_BYTES + 1]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc/hosts", fixture.root.join("app/link")).unwrap();
+    fixture.commit();
+    let head = fixture.head();
+    for path in [
+        "../outside.rs",
+        "/etc/hosts",
+        "app/../app/a.rs",
+        "app/link",
+        "app/big.rs",
+        ".env",
+        "app",
+        "",
+    ] {
+        assert_eq!(fixture.read_at(&head, path), None, "{path}");
+    }
+    let unknown = "0".repeat(40);
+    for revision in [
+        "HEAD",
+        "main",
+        &head[..12],
+        &unknown,
+        "origin/none",
+        "origin/",
+        "--all",
+    ] {
+        let folder = &fixture.repository.workspace;
+        let read = GitAkraWorkCodeAdapter.read_at(folder, revision, "app/a.rs");
+        assert!(read.is_err(), "{revision}");
+    }
 }

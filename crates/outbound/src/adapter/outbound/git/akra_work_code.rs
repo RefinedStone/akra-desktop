@@ -4,11 +4,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, ensure};
 
 use super::issue_assessment_evidence::{checked_workspace, current_head, git, oid_line, read_path};
-use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
+use crate::application::port::outbound::akra_work_code_port::{
+    AkraWorkCodePort, CodeFile, PinnedFile,
+};
 use crate::application::port::outbound::issue_assessment_evidence_port::{
     IssueAssessmentEvidenceEntry as Entry, IssueAssessmentEvidenceError as Error,
 };
 use crate::domain::akra_work::WorkRepository;
+use crate::domain::git_graph::is_git_commit_id;
 use crate::domain::issue_automation::policy::BUILTIN_ISSUE_PROTECTION_PATHS;
 use crate::domain::issue_automation::triage::matches_glob;
 use crate::domain::issue_masking::IssueTextField;
@@ -34,6 +37,26 @@ struct Source {
 }
 
 impl Source {
+    /// 커밋 하나를 정확히 고른다. 짧은 id 나 `HEAD` 처럼 뒤에 다른 것을 가리킬 이름은 받지 않는다.
+    fn at(workspace: &str, revision: &str) -> Result<Self> {
+        let name = match revision.strip_prefix("origin/") {
+            Some(branch) => format!("refs/remotes/origin/{branch}"),
+            None => {
+                ensure!(is_git_commit_id(revision), "akra_code_revision_refused");
+                revision.to_owned()
+            }
+        };
+        let workspace = checked_workspace(workspace)?;
+        let name = format!("{name}^{{commit}}");
+        let line = git(
+            &workspace,
+            &["rev-parse", "--verify", "--quiet", &name],
+            128,
+        )?;
+        let commit = oid_line(&line)?;
+        Ok(Self { workspace, commit })
+    }
+
     /// 사람이 다른 브랜치를 보고 있어도 만들 곳은 개발 브랜치이다. 받아 둔 것이 없을 때만 지금 커밋을 읽는다.
     fn open(repository: &WorkRepository) -> Result<Self> {
         let workspace = checked_workspace(&repository.workspace)?;
@@ -96,6 +119,13 @@ impl AkraWorkCodePort for GitAkraWorkCodeAdapter {
             }
         }
         Ok(files)
+    }
+
+    fn read_at(&self, workspace: &str, revision: &str, path: &str) -> Result<Option<PinnedFile>> {
+        let source = Source::at(workspace, revision)?;
+        let text = shareable(path).then(|| source.text(path)).transpose()?;
+        let commit = source.commit;
+        Ok(text.flatten().map(|text| PinnedFile { commit, text }))
     }
 }
 
