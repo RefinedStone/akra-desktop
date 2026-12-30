@@ -1,7 +1,9 @@
 //! One linked PR, one isolated review, then a fresh B2 decision. No polling,
 //! dot sends or automatic recovery of a merge with an unknown outcome.
 pub mod facts;
+mod risk_patch;
 mod risk_paths;
+pub use risk_patch::PatchMatch;
 
 use super::{SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_store_port::{EngineSettingsPort, WorkChange};
@@ -22,7 +24,7 @@ use crate::domain::akra_work::pull_merge::{
 use crate::domain::akra_work::{Work, WorkStage};
 use crate::domain::github_review::{GithubCommitSha, GithubPullRequestTarget};
 use anyhow::{Context, Result, ensure};
-use facts::{is_complete, merge_facts, pull_facts};
+use facts::{is_complete, merge_facts_with_match, pull_facts};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -68,7 +70,17 @@ pub struct ReviewRequest<'a> {
 pub enum ReviewOutcome {
     Next(Next),
     Blocked(Decision),
+    CheckPatch(PatchMatch),
     Merge(Outcome),
+}
+
+impl ReviewOutcome {
+    fn blocked(decision: Decision, patch: Option<PatchMatch>) -> Self {
+        match (decision, patch) {
+            (Decision::NeedsPerson(_), Some(found)) => Self::CheckPatch(found),
+            (decision, _) => Self::Blocked(decision),
+        }
+    }
 }
 
 struct ReviewExecution<'a> {
@@ -103,7 +115,7 @@ impl Current {
         read: &Observation,
         kind: MergeTargetKind,
         review: Option<PullReview>,
-    ) -> Decision {
+    ) -> (Decision, Option<PatchMatch>) {
         let assignments: Vec<_> = self
             .attempts
             .iter()
@@ -114,15 +126,17 @@ impl Current {
                 })
             })
             .collect();
-        decide_pull_merge(
+        let (facts, patch) = merge_facts_with_match(read, review, kind);
+        let decision = decide_pull_merge(
             &PullContext {
                 work: &self.work,
                 attempt: &self.builder,
                 pull: &pull_facts(read),
                 assignments: PullAssignments::Complete(&assignments),
             },
-            &merge_facts(read, review, kind),
-        )
+            &facts,
+        );
+        (decision, patch)
     }
 }
 
@@ -193,17 +207,17 @@ impl ReviewService<'_> {
         }
         let read = self.github.read(request.target)?;
         let kind = self.policy.kind(&read.pull_request.base_branch);
-        let preflight = current.decision(&read, kind, None);
+        let (preflight, patch) = current.decision(&read, kind, None);
         // B2 checks ownership, provenance, draft and target before review.
         if preflight != Decision::Rejected(PullMergeRejection::ReviewUnknown) {
-            return Ok(ReviewOutcome::Blocked(preflight));
+            return Ok(ReviewOutcome::blocked(preflight, patch));
         }
         let pull = pull_facts(&read).pull;
         ensure!(request.target.number == pull.number, "akra_pull_changed");
         // Done was a durable observation, not perpetual proof. Revalidate all
         // material facts before reserving a new model read (never use this
         // simulated pass as merge authorization).
-        let ready = current.decision(
+        let (ready, patch) = current.decision(
             &read,
             kind,
             Some(PullReview {
@@ -212,7 +226,7 @@ impl ReviewService<'_> {
             }),
         );
         if !matches!(ready, Decision::Allowed(_)) {
-            return Ok(ReviewOutcome::Blocked(ready));
+            return Ok(ReviewOutcome::blocked(ready, patch));
         }
         let files = read.changed_files.as_ref().map_err(Clone::clone)?;
         if !is_complete(files) {
@@ -481,7 +495,7 @@ impl ReviewService<'_> {
         let Next::CheckMerge(pull) = action else {
             return Ok(ReviewOutcome::Next(action));
         };
-        let decision = current.decision(
+        let (decision, patch) = current.decision(
             fresh,
             self.policy.kind(&fresh.pull_request.base_branch),
             Some(PullReview {
@@ -490,7 +504,7 @@ impl ReviewService<'_> {
             }),
         );
         let Decision::Allowed(permit) = decision else {
-            return Ok(ReviewOutcome::Blocked(decision));
+            return Ok(ReviewOutcome::blocked(decision, patch));
         };
         if !self.allowed(&current.work, now(), cancel, &authority) {
             return Ok(ReviewOutcome::Next(Next::AskPerson));
