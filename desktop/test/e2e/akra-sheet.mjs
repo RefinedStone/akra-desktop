@@ -58,7 +58,7 @@ try {
 
   await open("feature");
   const input = page.getByTestId("akra-input");
-  const raw = "  첫 줄  \n\n\t들여쓴 둘째 줄\n마지막 줄  \n";
+  const raw = "\n\n  첫 줄  \n\n\t들여쓴 둘째 줄\n마지막 줄  \n\n";
   await input.focus();
   // Chromium's paste-like text insertion, without changing the person's OS clipboard.
   await page.keyboard.insertText(raw);
@@ -70,6 +70,14 @@ try {
   assert.equal(await page.getByTestId("akra-talk").locator(".akra-me").last().textContent(), raw);
   passed("multiline insertion and Enter send preserve the complete raw text exactly once");
 
+  const blank = " \t\n \n\t  ";
+  await input.fill(blank);
+  assert.equal(await page.getByTestId("akra-send").isDisabled(), true);
+  await input.press("Enter");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  assert.equal(await input.inputValue(), blank);
+  passed("whitespace-only Enter neither sends nor changes the draft");
+
   await input.fill("앞뒤");
   await input.evaluate(node => node.setSelectionRange(1, 1));
   await input.press("Shift+Enter");
@@ -80,22 +88,27 @@ try {
 
   await page.getByTestId("settings-open").click();
   await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  await page.getByTestId("settings-row-send-key").getByText("Enter 는 줄을 바꿉니다.").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
-  await input.fill("설정대로");
-  await input.press("End");
-  await input.press("Enter");
-  assert.equal(await input.inputValue(), "설정대로\n");
-  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
-  assert.deepEqual(await commitComposition(input), { composingDown: true, trailingDown: true });
+  await input.fill("수정 키는 보내지 않음");
   await input.press("ControlOrMeta+Enter");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  await input.fill("설정과 달라도");
+  await input.press("End");
+  await input.press("Shift+Enter");
+  assert.equal(await input.inputValue(), "설정과 달라도\n");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  assert.deepEqual(await commitComposition(input, "Enter", {}, 3), { composingDown: true, trailingDown: false });
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  await input.press("Enter");
   await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 2);
-  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[1].params.text, "설정대로\n");
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[1].params.text, "설정과 달라도\n");
   await page.getByTestId("settings-open").click();
   await page.getByTestId("settings-send-key").getByRole("button").first().click();
   await page.keyboard.press("Escape");
   await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
-  passed("shared send-key setting controls Enter and Control/Command+Enter");
+  passed("Akra keeps Enter-send and Shift+Enter-newline even when the global send key is Control/Command+Enter");
 
   await hidden.window.evaluate(window => window.setSize(1600, 900));
   await input.fill("너비에 따라 줄이 바뀌는 글 ".repeat(10));
