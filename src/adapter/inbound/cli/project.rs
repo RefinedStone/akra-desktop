@@ -1,7 +1,7 @@
 //! 실행한 폴더만 현재 프로젝트로 보낸다. 잠금 판단은 Gateway 뒤의 find 가 한다.
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -41,25 +41,55 @@ pub(super) fn run(args: &[OsString], stdout: &mut impl Write) -> Result<i32> {
     let cwd = std::path::PathBuf::from(crate::trusted_executable::windows_process_argument_path(
         &cwd,
     )?);
+    let primary = linked_worktree_primary(&cwd);
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(find(query, &cwd))?;
+        .block_on(find(query, &cwd, primary.as_deref()))?;
     serde_json::to_writer(&mut *stdout, &result)?;
     writeln!(stdout)?;
     Ok(0)
 }
 
-// M5 가 저장한 실제 경로와 정확히 일치하는 자리만 인정한다. 다른 프로젝트의
-// 폴더를 열거나, 같은 경로를 가리키는 두 프로젝트 중 하나를 임의로 고르지 않는다.
-fn current_project(cwd: &Path, projects: &[ListedProject]) -> Option<String> {
+// M5 는 같은 저장소의 worktree 를 대표 checkout 으로 묶는다. .git 포인터를
+// 복사한 폴더와 하위 폴더를 제외하려고 Git 의 등록 목록에서 실행 폴더도 확인한다.
+fn linked_worktree_primary(cwd: &Path) -> Option<PathBuf> {
+    if !cwd.join(".git").symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut command = crate::git_subprocess::command(["worktree", "list", "--porcelain", "-z"]);
+    command.current_dir(cwd);
+    let output = crate::subprocess::command_output_with_timeout(
+        &mut command,
+        "git worktree list",
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut roots = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .split('\0')
+        .filter_map(|field| field.strip_prefix("worktree ").map(Path::new));
+    let primary = roots.next()?;
+    roots.any(|root| root == cwd).then(|| primary.to_owned())
+}
+
+// 다른 프로젝트의 폴더를 열지 않고, 여러 프로젝트가 일치하면 어느 쪽도 고르지 않는다.
+fn current_project(
+    cwd: &Path,
+    primary: Option<&Path>,
+    projects: &[ListedProject],
+) -> Option<String> {
     let mut matches = projects.iter().filter(|entry| {
         entry.project.places.iter().any(|place| {
             let root = match place {
                 ProjectPlace::Repository { workspace, .. } => workspace,
                 ProjectPlace::Folder { path } => path,
             };
-            Path::new(root) == cwd
+            let root = Path::new(root);
+            root == cwd || Some(root) == primary
         })
     });
     let current = matches.next()?;
@@ -71,7 +101,7 @@ struct Projects {
     projects: Vec<ListedProject>,
 }
 
-async fn find(query: &str, cwd: &Path) -> Result<FindResponse> {
+async fn find(query: &str, cwd: &Path, primary: Option<&Path>) -> Result<FindResponse> {
     // 이미 떠 있는 로컬 Gateway 의 같은 연결에서만 목록을 읽고 찾는다.
     let endpoint = crate::gateway_endpoint::client_endpoint()?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -90,7 +120,7 @@ async fn find(query: &str, cwd: &Path) -> Result<FindResponse> {
         let params = FindRequest {
             query: query.to_owned(),
             terms: Vec::new(),
-            current_project: current_project(cwd, &list.projects),
+            current_project: current_project(cwd, primary, &list.projects),
             granted_projects: Vec::new(),
         };
         request(&mut socket, 2, PROJECT_FIND_METHOD, json!(params)).await

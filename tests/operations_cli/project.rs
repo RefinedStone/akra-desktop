@@ -15,8 +15,7 @@ use tokio_tungstenite::{
 
 use super::{Operations, listen};
 
-async fn search(folder: &str, ambiguous: bool) -> Value {
-    let op = tokio::task::spawn_blocking(Operations::new).await.unwrap();
+async fn search(op: &Operations, folder: &str, ambiguous: bool) -> Value {
     let profile = op.0.join("p");
     let cwd = op.0.join(folder);
     std::fs::create_dir_all(&cwd).unwrap();
@@ -92,12 +91,59 @@ async fn search(folder: &str, ambiguous: bool) -> Value {
 
 #[tokio::test]
 async fn locked_text_is_only_returned_from_an_unambiguous_project_folder() {
+    let op = tokio::task::spawn_blocking(Operations::new).await.unwrap();
     for folder in ["r", "notes"] {
-        let shown = search(folder, false).await;
+        let shown = search(&op, folder, false).await;
         assert_eq!(shown["excerpts"][0]["text"], "샘플은 로컬에 둔다.");
     }
     for (folder, ambiguous) in [("r-copy", false), ("notes/other", false), ("r", true)] {
-        let hidden = search(folder, ambiguous).await;
+        let hidden = search(&op, folder, ambiguous).await;
+        assert_eq!(
+            hidden,
+            json!(FindResponse {
+                has_locked: true,
+                ..Default::default()
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_registered_worktree_roots_share_the_primary_checkout() {
+    let op = tokio::task::spawn_blocking(|| {
+        let op = Operations::new();
+        op.git(&[
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "user.name=fixture",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "seed",
+        ]);
+        op.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            "../linked tree",
+            "HEAD",
+        ]);
+        std::fs::create_dir(op.0.join("copy")).unwrap();
+        std::fs::copy(op.0.join("linked tree/.git"), op.0.join("copy/.git")).unwrap();
+        op
+    })
+    .await
+    .unwrap();
+    let shown = search(&op, "linked tree", false).await;
+    assert_eq!(shown["excerpts"][0]["text"], "샘플은 로컬에 둔다.");
+    for (folder, ambiguous) in [
+        ("copy", false),
+        ("linked tree/child", false),
+        ("linked tree", true),
+    ] {
+        let hidden = search(&op, folder, ambiguous).await;
         assert_eq!(
             hidden,
             json!(FindResponse {
