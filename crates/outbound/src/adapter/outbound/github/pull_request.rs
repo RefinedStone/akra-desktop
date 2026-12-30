@@ -155,6 +155,14 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
         &self,
         request: &GithubPullRequestMergeRequest,
     ) -> Reading<GithubPullRequestMergeOutcome> {
+        self.merge_if(request, &|| true)
+    }
+
+    fn merge_if(
+        &self,
+        request: &GithubPullRequestMergeRequest,
+        allowed: &dyn Fn() -> bool,
+    ) -> Reading<GithubPullRequestMergeOutcome> {
         ensure_commit_sha(request.expected_head_sha.as_str(), "expected head")?;
         let current = self.pull(&request.target)?;
         if let Some((repo, sha)) = &request.expected_base
@@ -177,7 +185,11 @@ impl GithubPullRequestPort for GithubPullRequestAdapter {
             "sha": request.expected_head_sha.as_str(),
             "merge_method": merge_method(request.method),
         });
-        match self.writer.send_merge(&endpoint, &body.to_string()) {
+        let body = body.to_string();
+        if !allowed() {
+            return Ok(GithubPullRequestMergeOutcome::BlockedByRules);
+        }
+        match self.writer.send_merge(&endpoint, &body) {
             Ok((200, Ok(response))) => match confirmed_merge_sha(&response.body) {
                 Some(merge_sha) => Ok(GithubPullRequestMergeOutcome::Merged { merge_sha }),
                 None => Ok(self.outcome_of_lost_response(request)),

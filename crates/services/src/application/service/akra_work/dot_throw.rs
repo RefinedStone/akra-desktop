@@ -330,7 +330,10 @@ impl DotThrowService {
         throw.messages.push(ThrowMessage {
             request_id,
             kind,
-            text: checked(follow_up_text(title, say), &work.decisions)?,
+            text: checked(
+                follow_up_text(title, say, &work.project, attempt_id),
+                &work.decisions,
+            )?,
             sent: None,
             not_sent: false,
         });
@@ -883,8 +886,8 @@ fn first_text(work: &Work, chunk: &Chunk, attempt_id: &str) -> Result<String, Do
     checked(text, &work.decisions)
 }
 
-/// 방은 하나이고 여러 일이 섞이므로 어느 일인지 제목으로 말한다.
-fn follow_up_text(title: &str, say: FollowUp<'_>) -> String {
+/// 같은 방에 제목이 같은 일도 있다. 중단은 처음 보낸 저장소와 작업 브랜치로 구별한다.
+fn follow_up_text(title: &str, say: FollowUp<'_>, project: &str, attempt_id: &str) -> String {
     match say {
         FollowUp::Nudge { ask, .. } => {
             format!("앞에 부탁한 \"{title}\" 일입니다. {}", ask.trim())
@@ -895,7 +898,8 @@ fn follow_up_text(title: &str, say: FollowUp<'_>) -> String {
         ),
         FollowUp::Stop => {
             format!(
-                "앞에 부탁한 \"{title}\" 일은 이제 그만하셔도 됩니다. 더 올리지 않으셔도 됩니다."
+                "{project} 저장소의 `{}` 브랜치로 부탁한 \"{title}\" 일은 이제 그만하셔도 됩니다. 더 올리지 않으셔도 됩니다.",
+                work_branch(attempt_id)
             )
         }
     }

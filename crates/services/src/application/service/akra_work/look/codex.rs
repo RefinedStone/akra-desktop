@@ -59,6 +59,7 @@ impl LookService {
     ) -> Result<Option<Receipt>> {
         let chunk_id = attempt.chunk_id.as_deref().context("akra_chunk_missing")?;
         let kernel = HandOverService {
+            cancel: &std::sync::atomic::AtomicBool::new(false),
             ledger: self.store.as_ref(),
             settings: handed.settings.as_ref(),
             kernel: handed.kernel.as_ref(),

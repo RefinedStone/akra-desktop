@@ -72,7 +72,12 @@ impl AkraWorkKernelPort for AkraWorkKernelAdapter {
             start_commit_sha: request.start_commit_sha.map(str::to_owned),
         };
         let sent = (self.connect)(&request.repository.workspace).and_then(|kernel| {
-            kernel.command(command.kind(), serde_json::to_value(&command)?, None)
+            let payload = serde_json::to_value(&command)?;
+            anyhow::ensure!(
+                !request.cancel.load(std::sync::atomic::Ordering::Acquire),
+                "akra_work_stopped"
+            );
+            kernel.command(command.kind(), payload, None)
         });
         let answer = match sent {
             Ok(answer) => answer,

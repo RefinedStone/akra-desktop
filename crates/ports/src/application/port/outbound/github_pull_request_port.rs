@@ -27,6 +27,19 @@ pub trait GithubPullRequestPort: Send + Sync {
         &self,
         request: &GithubPullRequestMergeRequest,
     ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError>;
+
+    /// 사전 조회가 있는 어댑터는 조회와 계정 확인 뒤 쓰기 직전에 다시 확인한다.
+    fn merge_if(
+        &self,
+        request: &GithubPullRequestMergeRequest,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<GithubPullRequestMergeOutcome, GithubPrValidationError> {
+        if allowed() {
+            self.merge(request)
+        } else {
+            Ok(GithubPullRequestMergeOutcome::BlockedByRules)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

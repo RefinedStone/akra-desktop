@@ -35,6 +35,7 @@ struct FakeGithub {
     sent: Mutex<Vec<(String, Value)>>,
     gets: Mutex<Vec<String>>,
     wrong_identity: bool,
+    pause_get: Option<Arc<std::sync::Barrier>>,
 }
 
 impl FakeGithub {
@@ -75,6 +76,10 @@ fn answer(body: Value) -> GithubValidationApiResponse {
 
 impl GithubValidationApi for FakeGithub {
     fn get(&self, endpoint: &str) -> Reading<GithubValidationApiResponse> {
+        if let Some(pause) = &self.pause_get {
+            pause.wait();
+            pause.wait();
+        }
         self.gets.lock().unwrap().push(endpoint.to_string());
         let mut answers = self.answers.lock().unwrap();
         let queue = answers
@@ -1058,4 +1063,29 @@ fn actual_base_tip_must_bracket_files_and_required_checks() {
         assert!(first < files && files < last);
         assert_eq!(fake.sent(), 0);
     }
+}
+
+#[test]
+fn a_stop_while_reading_the_pull_prevents_the_merge_write() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let waiting = Arc::new(std::sync::Barrier::new(2));
+    let (port, api) = FakeGithub {
+        pause_get: Some(waiting.clone()),
+        ..Default::default()
+    }
+    .on(PULL, [open()])
+    .port();
+    let stopped = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let pending =
+            scope.spawn(|| port.merge_if(&request(), &|| !stopped.load(Ordering::Acquire)));
+        waiting.wait();
+        stopped.store(true, Ordering::Release);
+        waiting.wait();
+        assert_eq!(
+            pending.join().unwrap().unwrap(),
+            GithubPullRequestMergeOutcome::BlockedByRules
+        );
+    });
+    assert_eq!(api.sent(), 0);
 }

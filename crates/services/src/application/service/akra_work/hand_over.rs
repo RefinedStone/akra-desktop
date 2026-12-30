@@ -21,6 +21,7 @@ const CODEX: &str = "/codex";
 
 pub struct HandOverService<'a> {
     pub ledger: &'a dyn AkraWorkStorePort,
+    pub cancel: &'a std::sync::atomic::AtomicBool,
     pub settings: &'a dyn EngineSettingsPort,
     pub kernel: &'a dyn AkraWorkKernelPort,
     /// 같은 `ledger` 로 만든 것이다. 그만하라는 말에만 쓴다.
@@ -258,8 +259,21 @@ impl HandOverService<'_> {
         let task = current.task()?;
         let chunk = current.chunk();
         self.check_codex_on()?;
+        // Reserving an attempt and dispatching it are separate operations.
+        // A stop, changed decision or a new owner can land between them.
+        let latest = self.current(&current.work.id, &chunk.id)?;
+        if latest.work.version != current.work.version
+            || latest.handed()? != Some(attempt)
+            || latest.chunk() != chunk
+        {
+            return Err(AkraWorkStoreError::Stale.into());
+        }
+        if self.cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(HandOverError::WorkEnded);
+        }
         let outcome = self.kernel.hand_over(AkraWorkHandOver {
             attempt_id: &attempt.id,
+            cancel: self.cancel,
             repository: current.repository()?,
             title: &chunk.title,
             task: &task,

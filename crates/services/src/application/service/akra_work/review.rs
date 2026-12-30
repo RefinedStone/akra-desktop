@@ -516,17 +516,32 @@ impl ReviewService<'_> {
         if latest.stage == WorkStage::Stopped {
             return Ok(ReviewOutcome::Next(Next::Ignore));
         }
+        let still_current = || {
+            let active = self
+                .specialist
+                .ledger
+                .work(request.work_id)
+                .is_ok_and(|work| {
+                    work.is_some_and(|w| {
+                        w.version == current.work.version && w.stage == WorkStage::Doing
+                    })
+                });
+            active && !cancel.load(Ordering::Acquire)
+        };
         let result = if allowed && !cancel.load(Ordering::Acquire) {
-            Some(self.github.merge(&GithubPullRequestMergeRequest {
-                target: request.target.clone(),
-                expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
-                expected_base_branch: permit.base_branch,
-                expected_base: Some((
-                    permit.pull.repository_id,
-                    GithubCommitSha::new(permit.base_sha),
-                )),
-                method: GithubMergeMethod::Rebase,
-            }))
+            Some(self.github.merge_if(
+                &GithubPullRequestMergeRequest {
+                    target: request.target.clone(),
+                    expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),
+                    expected_base_branch: permit.base_branch,
+                    expected_base: Some((
+                        permit.pull.repository_id,
+                        GithubCommitSha::new(permit.base_sha),
+                    )),
+                    method: GithubMergeMethod::Rebase,
+                },
+                &still_current,
+            ))
         } else {
             None
         };
@@ -538,6 +553,15 @@ impl ReviewService<'_> {
                 | Outcome::Merged { .. }
                 | Outcome::AlreadyMerged { .. }))
         ) {
+            if cancel.load(Ordering::Acquire)
+                && self
+                    .specialist
+                    .ledger
+                    .work(request.work_id)?
+                    .is_some_and(|w| w.stage == WorkStage::Stopped)
+            {
+                return Ok(ReviewOutcome::Next(Next::Ignore));
+            }
             review.state = AttemptState::Passed;
             self.specialist.ledger.save(
                 &mut current.work,

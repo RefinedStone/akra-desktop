@@ -216,6 +216,7 @@ impl AkraWorkHost {
                 policy: &policy,
             },
             codex: HandOverService {
+                cancel: execution,
                 ledger: self.store.as_ref(),
                 settings: connection.settings.as_ref(),
                 kernel: connection.kernel.as_ref(),

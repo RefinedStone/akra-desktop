@@ -110,6 +110,7 @@ async fn one_attempt_stays_one_task_through_lost_replies_and_restarts() {
     tokio::task::spawn_blocking(move || {
         let hand_over = |adapter: &AkraWorkKernelAdapter, repository: &WorkRepository, attempt| {
             adapter.hand_over(AkraWorkHandOver {
+                cancel: &std::sync::atomic::AtomicBool::new(false),
                 attempt_id: attempt,
                 repository,
                 title: "Add the export button",

@@ -69,6 +69,7 @@ fn repository() -> WorkRepository {
 
 fn hand_over(kernel: &FakeKernel, start_commit_sha: Option<&str>) -> HandOverOutcome {
     kernel.adapter().hand_over(AkraWorkHandOver {
+        cancel: &std::sync::atomic::AtomicBool::new(false),
         attempt_id: ATTEMPT,
         repository: &repository(),
         title: "Add the button",
@@ -238,4 +239,27 @@ fn a_look_gives_the_state_or_an_error_but_never_a_guess() {
             "{label}"
         );
     }
+}
+
+#[test]
+fn stopping_while_connecting_sends_no_command() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = stop.clone();
+    let kernel = FakeKernel::default();
+    let connected = kernel.clone();
+    let adapter = AkraWorkKernelAdapter::connected_by(Box::new(move |_| {
+        stop.store(true, Ordering::Release);
+        Ok(Box::new(connected.clone()))
+    }));
+    let result = adapter.hand_over(AkraWorkHandOver {
+        cancel: &cancel,
+        attempt_id: ATTEMPT,
+        repository: &repository(),
+        title: "Stop",
+        task: "This command cannot go out",
+        start_commit_sha: None,
+    });
+    assert!(matches!(result, HandOverOutcome::Unknown { .. }));
+    assert!(kernel.sent.lock().unwrap().is_empty());
 }
