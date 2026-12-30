@@ -487,6 +487,25 @@ fn the_same_answer_to_another_question_is_another_decision() {
 }
 
 #[test]
+fn a_covered_piece_or_another_project_does_not_hold_back_the_same_piece() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", false), project("b", false)],
+        ..enabled()
+    });
+    s.put_piece(put(piece("a", "1", "파란 꽃"))).unwrap();
+    let mut change = put(piece("a", "2", "노란 꽃"));
+    change.covers = Some("1".into());
+    change.piece.seen_at = NOW;
+    s.put_piece(change).unwrap();
+    // 처음 답으로 되돌린다. 덮인 옛 조각이 아니라 새 조각이 남는다.
+    let back = piece("a", "3", "파란 꽃");
+    assert_eq!(s.put_piece(put(back.clone())).unwrap(), back);
+    let other = piece("b", "4", "파란 꽃");
+    assert_eq!(s.put_piece(put(other.clone())).unwrap(), other);
+    assert_eq!(f.0.lock().unwrap().pieces.len(), 4);
+}
+
+#[test]
 fn weak_or_pinned_conflicts_ask_and_a_valid_cover_preserves_the_previous_record() {
     let old = Piece {
         author: PieceAuthor::Person {},
