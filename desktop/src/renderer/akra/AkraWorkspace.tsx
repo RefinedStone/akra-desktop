@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 
-import type { Question, ReadResult, WorkView } from "../../shared/akraWork";
+import type { Question, ReadResult, Said, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
+import type { ListContextResult } from "../../shared/projectContext";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { useSettings } from "../session/settingsStore";
 import { MOD_KEY } from "../session/modifierKey";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } from "./AkraContext";
+import { projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
 
@@ -42,7 +45,7 @@ function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource 
     </div>;
 }
 
-function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
+function Sheet({ view, source, context, children }: { view: WorkView; source: AkraSurfaceSource; context: ListContextResult | null; children?: ReactNode }) {
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -58,7 +61,7 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
       <div className="akra-line"><h2 className="akra-goal akra-grow">{work.goal}</h2>
         {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
       </div>
-      <p className="akra-dim">{work.project}</p>
+      <p className="akra-dim">{workProjectName(context, work)}</p>
       <div className="akra-line">
         <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{stageLabel(view)}</p>
         <StopWork key={JSON.stringify([work.id, work.revision])} view={view} source={source} />
@@ -74,6 +77,7 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
           <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} work={work} /></div>
         </section>;
       })}
+      {children}
     </div>
   </section>;
 }
@@ -114,6 +118,19 @@ function Choice({ workId, question, source }: { workId: string; question: Questi
   </div>;
 }
 
+/** 말 하나이다. 맥락이 켜져 있을 때만 읽은 맥락과 고를 프로젝트가 붙는다. */
+function Line({ line, said, context, source, open }: { line: Said; said: readonly Said[]; context: ListContextResult | null; source: AkraSurfaceSource; open: OpenSource }) {
+  const text = <p className={line.who === "me" ? "akra-me" : "akra-reply"} data-said={line.number}>{line.text}</p>;
+  if (!context) return text;
+  return <>
+    {line.projectCandidates?.length ? <Candidates ask={line} said={said} context={context} source={source}>{text}</Candidates> : text}
+    {!!line.readPieces?.length && <ReadContext pieces={line.readPieces} context={context} open={open} />}
+  </>;
+}
+
+const noContext = () => null;
+const noChanges = () => () => undefined;
+
 export function AkraWorkspace({ source, workspace, picker }: {
   source: AkraSurfaceSource;
   /** 새 일은 이 폴더의 저장소에 적힌다. 없으면 Akra 는 일을 받지 못한다. */
@@ -133,6 +150,15 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
   const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
+  const context = useSyncExternalStore(source.context?.subscribe ?? noChanges, source.context?.getSnapshot ?? noContext, source.context?.getSnapshot ?? noContext);
+  // 답이 새 맥락을 남기므로, 화면을 열 때와 맥락이 있는 말이 올 때 목록을 다시 읽는다.
+  const contextLine = snapshot.said.findLast((line) => line.readPieces?.length || line.projectCandidates?.length || line.projectId)?.number;
+  useEffect(() => { void source.context?.refresh(); }, [source.context, contextLine]);
+  const [structure, setStructure] = useState(false);
+  const map = structure && context !== null;
+  // 고치는 중이면 그 프로젝트에 머문다. 새 답이 와도 쓰던 글이 화면에서 사라지지 않는다.
+  const editing = useAkraSurface((state) => Object.values(state.edits)[0]?.piece.projectId);
+  const contextProject = editing ?? talkedProjects(snapshot.said).find((id) => projectOf(context, id));
   const talk = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -165,27 +191,41 @@ export function AkraWorkspace({ source, workspace, picker }: {
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [fit]);
   const questions = work?.work.questions;
-  useEffect(() => { if (following.current) talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [snapshot.said, questions]);
+  useEffect(() => { if (following.current) talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [snapshot.said, questions, context]);
+  const openSource: OpenSource = async ({ sourceKind, sourceRef }) => {
+    if (sourceKind === "talk") {
+      const place = talkPlace(sourceRef);
+      return place !== null && source.context !== undefined && source.context.openTalk(place);
+    }
+    const line = talk.current?.querySelector<HTMLElement>(`[data-said="${saidNumber(sourceRef)}"]`);
+    if (!line) return false;
+    line.tabIndex = -1;
+    line.focus({ preventScroll: true });
+    line.scrollIntoView({ block: "center" });
+    return true;
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void sendDraft(source, workspace);
   };
-  return <section className={sheet ? "akra-workspace" : "akra-workspace akra-alone"} data-testid="akra-workspace">
+  const pieces = contextProject !== undefined && source.context && <ContextList projectId={contextProject} context={context} source={source.context} open={openSource} />;
+  return <section className={map ? "akra-workspace akra-map" : sheet || pieces ? "akra-workspace" : "akra-workspace akra-alone"} data-testid="akra-workspace">
     <section className="akra-column akra-talk" aria-label={t("akra.conversation")}>
       <div className="akra-head"><h2>{t("akra.name")}</h2>
         <div className="home-pickers" data-testid="akra-project">{picker}</div>
+        {context && <button type="button" aria-pressed={map} onClick={() => setStructure(!map)} data-testid="akra-map-toggle">{t(map ? "akra.map.close" : "akra.map.open")}</button>}
       </div>
       {(chosen || choices.some(view => view !== latest)) &&
         <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
           value={chosen?.work.id ?? ""} onChange={event => setSelected(event.target.value)}>
           <option value="">{t("akra.latest")}</option>
-          {choices.map(view => <option key={view.work.id} value={view.work.id}>{view.work.project} · {view.work.goal} · {stageLabel(view)}</option>)}
+          {choices.map(view => <option key={view.work.id} value={view.work.id}>{workProjectName(context, view.work)} · {view.work.goal} · {stageLabel(view)}</option>)}
         </select>}
       <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
         {!snapshot.said.length && <p className="akra-dim">{t("akra.empty")}</p>}
-        {snapshot.said.map((line) => <p key={line.number} className={line.who === "me" ? "akra-me" : "akra-reply"}>{line.text}</p>)}
+        {snapshot.said.map((line) => <Line key={line.number} line={line} said={snapshot.said} context={context} source={source} open={openSource} />)}
         {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source} />)}
       </div>
       <form className="akra-composer" onSubmit={(event) => void submit(event)}>
@@ -213,6 +253,8 @@ export function AkraWorkspace({ source, workspace, picker }: {
         </div>}
       </form>
     </section>
-    {sheet && <Sheet key={sheet.work.id} view={sheet} source={source} />}
+    {map && source.context ? <ContextMap said={snapshot.said} works={snapshot.works} context={context} source={source.context} />
+      : sheet ? <Sheet key={sheet.work.id} view={sheet} source={source} context={context}>{pieces}</Sheet>
+      : pieces && <section className="akra-column akra-sheet" aria-label={t("akra.context.title")}><div className="akra-scroll">{pieces}</div></section>}
   </section>;
 }
