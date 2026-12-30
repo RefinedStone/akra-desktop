@@ -3,7 +3,7 @@ use super::*;
 
 const A_FILE: &str = "하나\n환불은 전액이다\n셋\n";
 
-/// 아는 것은 12번뿐이다. 물은 수를 센다.
+/// 아는 것은 7번과 12번이다. 물은 수를 센다.
 #[derive(Default)]
 struct Github {
     asked: AtomicUsize,
@@ -17,8 +17,8 @@ impl ExternalResourceVersionPort for Github {
 
     fn current_version(&self, resource: &ExternalResourceRef) -> Result<String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        let known = resource.key == "acme/widgets#12" && !self.down.load(Ordering::SeqCst);
-        anyhow::ensure!(known, "unknown");
+        let known = ["acme/widgets#7", "acme/widgets#12"].contains(&&*resource.key);
+        anyhow::ensure!(known && !self.down.load(Ordering::SeqCst), "unknown");
         Ok("2026-12-30T00:00:00Z".into())
     }
 }
@@ -48,33 +48,37 @@ fn repository(folder: &str, remote: &str) -> String {
 }
 
 fn outside(world: &World, github: &Arc<Github>) {
-    // 문서의 장부는 이 폴더에 이은 문서 하나만 안다.
-    let linked = world.folder("sample-booking");
-    let linked = std::fs::canonicalize(linked).unwrap();
-    let documents = move |cwd: String| {
-        let known = Path::new(&cwd) == linked;
-        let document = ContextResource {
-            kind: "github".into(),
-            key: "acme/widgets#7".into(),
-            url: "https://github.com/acme/widgets/issues/7".into(),
+    // 문서의 장부는 이 폴더에 이은 것만 안다. 9번은 이은 뒤에 없어졌고, 노션은 물을 곳이 없다.
+    let documents = |cwd: String| {
+        let known = cwd.ends_with("sample-booking");
+        let linked = [
+            ("github", "acme/widgets#7"),
+            ("github", "acme/widgets#9"),
+            ("notion", "a-page"),
+        ];
+        let linked = linked.into_iter().filter(|_| known);
+        let document = |(kind, key): (&str, &str)| ContextResource {
+            kind: kind.into(),
+            key: key.into(),
+            url: format!("https://example.invalid/{key}"),
             title: String::new(),
             source: "user".into(),
             first_seen_at: String::new(),
             changed: false,
             version_checked_at: None,
             confirmed_version: None,
-            current_version: Some("7".into()),
+            current_version: None,
         };
-        Ok(known.then_some(document).into_iter().collect())
+        Ok(linked.map(document).collect())
     };
     let outside = Outside {
-        github: github.clone(),
+        versions: vec![github.clone()],
         documents: Box::new(documents),
     };
     assert!(world.context().sources.outside.set(outside).is_ok());
 }
 
-/// 저장소 둘이 있는 프로젝트의 세계이다. 앞의 것에만 저장소 식별자가 있다.
+/// 예약 앱만 저장소이다. 메모는 저장소가 아닌 폴더이다.
 fn opened() -> (World, Arc<Github>, String) {
     let world = World::new();
     let booking = world.folder("sample-booking");
@@ -154,34 +158,40 @@ fn a_source_is_opened_only_in_its_own_project_and_a_file_keeps_its_commit() {
         (PullRequest, "acme/widgets#0".into()),
         (PullRequest, "acme/other#12".into()),
         (Document, "github:acme/widgets#8".into()),
+        (Document, "github:acme/widgets#9".into()),
+        (Document, "notion:a-page".into()),
         (Web, "https://example.invalid/guide".into()),
     ] {
         assert_eq!(put(&booking, kind, &source_ref), missing(), "{source_ref}");
     }
 }
 
-/// GitHub 에는 넣을 때 한 번만 묻는다. 끊겨 있어도 목록과 찾기에서 기록이 사라지지 않는다.
+/// 밖에는 넣을 때 한 번만 묻는다. 끊겨 있어도 목록과 찾기에서 기록이 사라지지 않는다.
 #[test]
-fn listing_and_finding_never_ask_github_and_keep_the_records_without_a_network() {
-    let (world, github, _) = opened();
-    let booking = world.project("sample-booking");
-    let text = "환불 화면의 PR 을 합쳤다";
-    let put = |text: &str| {
-        let request = piece(&booking, SourceKind::PullRequest, "acme/widgets#12", text);
-        world.context().put_piece(state(request))
-    };
-    let kept = put(text).unwrap();
-    assert_eq!(kept.source_version.as_deref(), Some("2026-12-30T00:00:00Z"));
-    github.down.store(true, Ordering::SeqCst);
-    assert_eq!(
-        put("다른 말이다"),
-        Err(ProjectContextError::Refused("source_missing".into()))
-    );
-    let asked = github.asked.load(Ordering::SeqCst);
-    let listed = world.context().list().unwrap().pieces;
-    assert_eq!((listed.len(), listed[0].status), (1, PieceStatus::Current));
-    assert_eq!(world.context().find(find("환불")).unwrap().pieces.len(), 1);
-    assert_eq!(github.asked.load(Ordering::SeqCst), asked);
+fn listing_and_finding_ask_nobody_and_keep_the_records_without_a_network() {
+    for (kind, source_ref) in [
+        (SourceKind::PullRequest, "acme/widgets#12"),
+        (SourceKind::Document, "github:acme/widgets#7"),
+    ] {
+        let (world, github, _) = opened();
+        let booking = world.project("sample-booking");
+        let put = |text: &str| {
+            let request = piece(&booking, kind, source_ref, text);
+            world.context().put_piece(state(request))
+        };
+        let kept = put("환불 화면을 합쳤다").unwrap();
+        assert_eq!(kept.source_version.as_deref(), Some("2026-12-30T00:00:00Z"));
+        github.down.store(true, Ordering::SeqCst);
+        assert_eq!(
+            put("다른 말이다"),
+            Err(ProjectContextError::Refused("source_missing".into()))
+        );
+        let asked = github.asked.load(Ordering::SeqCst);
+        let listed = world.context().list().unwrap().pieces;
+        assert_eq!((listed.len(), listed[0].status), (1, PieceStatus::Current));
+        assert_eq!(world.context().find(find("환불")).unwrap().pieces.len(), 1);
+        assert_eq!(github.asked.load(Ordering::SeqCst), asked);
+    }
 }
 
 /// 꺼져 있으면 저장소도 GitHub 도 보지 않는다.

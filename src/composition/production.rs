@@ -74,6 +74,7 @@ use crate::application::port::outbound::app_server_prompt_log_port::{
 use crate::application::port::outbound::chats_port::ChatsPort;
 use crate::application::port::outbound::conversation_thread_turn_options_port::ConversationThreadTurnOptionsPort;
 use crate::application::port::outbound::dots_port::DotsPort;
+use crate::application::port::outbound::external_resource_version_port::ExternalResourceVersionPort;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPort;
 use crate::application::port::outbound::github_automation_port::GithubAutomationPort;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrValidationPort;
@@ -651,19 +652,24 @@ pub(crate) fn build_gateway_backend(
             .with_write_approvals(write_approvals),
     );
     let upstream: Arc<dyn GatewayUpstreamPort> = Arc::new(upstream);
+    let versions: Vec<Arc<dyn ExternalResourceVersionPort>> = vec![
+        Arc::new(GithubResourceVersionAdapter::new(
+            crate::configuration::akra_home_dir()?,
+        )),
+        providers.work.clone(),
+        Arc::new(
+            crate::application::service::provider_work::LinearResourceVersionProvider(
+                providers.work.clone(),
+            ),
+        ),
+        Arc::new(NotionResourceVersionAdapter::new(hub)),
+    ];
     let work_context: Arc<dyn WorkContextPort> = Arc::new(
         WorkContextService::new(
             Arc::new(AppServerThreadTranscript::new(upstream.clone())),
             Arc::new(SqliteWorkContextStore::from_environment()?),
         )
-        .with_version_providers(vec![
-            Arc::new(GithubResourceVersionAdapter::new(
-                crate::configuration::akra_home_dir()?,
-            )),
-            providers.work.clone(),
-            Arc::new(crate::application::service::provider_work::LinearResourceVersionProvider(providers.work.clone())),
-            Arc::new(NotionResourceVersionAdapter::new(hub)),
-        ])
+        .with_version_providers(versions.clone())
         .with_repository_identity(Arc::new(
             crate::adapter::outbound::db::planning_repository_identity::PlanningRepositoryIdentityAdapter,
         ))
@@ -693,6 +699,7 @@ pub(crate) fn build_gateway_backend(
         upstream.clone(),
         turn_activity.clone(),
         work_context.clone(),
+        versions,
     )?;
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
