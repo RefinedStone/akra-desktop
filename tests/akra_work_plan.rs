@@ -1138,7 +1138,7 @@ fn a_large_repository_offers_a_bounded_list_and_rejects_unoffered_paths() {
 #[test]
 fn even_an_omitted_research_item_uses_the_prepared_plain_question() {
     let mut lookup = research("internal::find_reservation_id");
-    lookup["personAsk"] = json!("취소한 사람에게도 후기를 허용할까요?");
+    lookup["personAsk"] = json!("취소한 사람의 후기 작성");
     let world = World::new([
         plan("facts", json!([lookup])),
         pick(&[]),
@@ -1180,6 +1180,22 @@ fn an_unanswered_lookup_does_not_ask_the_person_to_find_the_answer() {
         assert_eq!(work.decisions[0].research_ask.as_deref(), Some(key));
         assert!(work.decisions[0].answer.is_none());
         assert_eq!(world.calls().len(), 3);
+
+        world.then(split(&[("이전 예약", &[ID_0])]));
+        let answer = &q.options[0].label;
+        decide(&world.db, &q.text, answer);
+        world.run();
+        let saved = world.work();
+        assert!(saved.questions.is_empty());
+        assert_eq!(saved.decisions.len(), 1);
+        assert_eq!(saved.decisions[0].id, work.decisions[0].id);
+        assert_eq!(saved.decisions[0].research_ask.as_deref(), Some(key));
+        assert_eq!(saved.decisions[0].answer.as_ref(), Some(answer));
+        assert_eq!(saved.chunks.len(), 1);
+        let calls = world.calls();
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[3]["decisions"][0]["ask"], q.text);
+        assert_eq!(calls[3]["decisions"][0]["answer"], *answer);
     }
 }
 
@@ -1187,14 +1203,21 @@ fn an_unanswered_lookup_does_not_ask_the_person_to_find_the_answer() {
 fn an_old_or_malformed_topic_is_kept_only_for_research() {
     let mut first = research("billing::read_config");
     first["personAsk"] = json!("현재 결제는 어떤 코드를 호출하나요?");
+    let mut korean = research("refund::read_policy");
+    korean["personAsk"] = json!("현재 환불 규칙은 무엇일까요?");
+    let mut english = research("history::load");
+    english["personAsk"] = json!("Should the current policy be verified?");
     let world = World::new([
-        plan("facts", json!([first, research("app/user.rs")])),
+        plan(
+            "facts",
+            json!([first, research("app/user.rs"), korean, english]),
+        ),
         pick(&[]),
         plan("person", json!([])),
     ]);
     world.run();
     let work = world.work();
-    assert_eq!(work.questions.len(), 2);
+    assert_eq!(work.questions.len(), 4);
     for (i, q) in work.questions.iter().enumerate() {
         assert!(q.text.contains(&format!("항목 {}", i + 1)));
         assert!(!q.text.contains("코드") && !q.text.contains(".rs"));

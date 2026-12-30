@@ -54,11 +54,7 @@ pub(in super::super) fn unresolved_question(decision: &mut Decision, position: u
     let topic = decision.ask.trim();
     let label = topic.chars().count() <= 48
         && !topic.contains(['`', '_', '/', '\\', ':', '(', ')', '\n', '\r']);
-    // Older planners supplied a ready-to-ask choice instead of a topic.
-    let choice = topic.ends_with("까요?") || (topic.starts_with("Should ") && topic.ends_with('?'));
-    let lead = if label && choice && decision.research_ask.is_some() {
-        topic.to_string()
-    } else if label && !topic.contains(['?', '？']) {
+    let lead = if label && !topic.contains(['?', '？']) {
         format!("‘{topic}’에서 원하는 동작이 따로 있나요?")
     } else {
         format!(
