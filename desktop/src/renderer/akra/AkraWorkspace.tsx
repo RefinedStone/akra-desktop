@@ -153,7 +153,13 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const context = useSyncExternalStore(source.context?.subscribe ?? noChanges, source.context?.getSnapshot ?? noContext, source.context?.getSnapshot ?? noContext);
   // 답이 새 맥락을 남기므로, 화면을 열 때와 맥락이 있는 말이 올 때 목록을 다시 읽는다.
   const contextLine = snapshot.said.findLast((line) => line.readPieces?.length || line.projectCandidates?.length || line.projectId)?.number;
-  useEffect(() => { void source.context?.refresh(); }, [source.context, contextLine]);
+  // Gateway 는 바뀐 것을 아직 알리지 않는다. 다른 창에서 고치거나 잠그고 돌아올 때도 다시 읽는다.
+  useEffect(() => {
+    const read = () => void source.context?.refresh();
+    read();
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, [source.context, contextLine]);
   const [structure, setStructure] = useState(false);
   const map = structure && context !== null;
   // 고치는 중이면 그 프로젝트에 머문다. 새 답이 와도 쓰던 글이 화면에서 사라지지 않는다.
