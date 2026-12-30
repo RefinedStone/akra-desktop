@@ -181,11 +181,8 @@ impl ProjectContextPort for FakeProjectContext {
         let mut state = self.enabled()?;
         let project_id = &request.piece.project_id;
         find_project(&mut state, project_id, request.expected_generation)?;
-        let same = |piece: &&Piece| {
-            piece.project_id == *project_id
-                && piece.covered_by.is_none()
-                && piece.text == request.piece.text
-        };
+        let same =
+            |piece: &&Piece| piece.covered_by.is_none() && rules::same_piece(piece, &request.piece);
         if let Some(piece) = state.listed.pieces.iter().map(|p| &p.piece).find(same) {
             return Ok(piece.clone());
         }
@@ -329,8 +326,11 @@ mod tests {
         fake.put_piece(put.clone()).unwrap();
         let mut again = put.clone();
         again.piece.id = "piece-3".into();
-        assert_eq!(fake.put_piece(again).unwrap(), put.piece);
-        assert_eq!(fake.state.lock().unwrap().puts, [put]);
+        assert_eq!(fake.put_piece(again.clone()).unwrap(), put.piece);
+        assert_eq!(fake.state.lock().unwrap().puts, std::slice::from_ref(&put));
+        again.piece.ask = Some("다른 물음은?".into());
+        assert_eq!(fake.put_piece(again.clone()).unwrap(), again.piece);
+        assert_eq!(fake.state.lock().unwrap().puts, [put, again]);
     }
 
     #[test]

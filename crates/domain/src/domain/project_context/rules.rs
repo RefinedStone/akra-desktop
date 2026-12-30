@@ -265,6 +265,15 @@ fn strength(piece: &Piece) -> Strength {
     }
 }
 
+/// 같은 프로젝트에서 종류, 물음, 글이 모두 같으면 같은 조각이다. 결정은 물음과 답을 나누어 적으므로 글만 견주면 답이 "네" 인
+/// 다른 결정을 버린다.
+pub fn same_piece(one: &Piece, other: &Piece) -> bool {
+    one.project_id == other.project_id
+        && one.kind == other.kind
+        && one.ask == other.ask
+        && one.text == other.text
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cover {
     Duplicate,
@@ -282,7 +291,7 @@ pub fn cover(current: &Piece, proposed: &Piece) -> Cover {
     {
         return Cover::Keep;
     }
-    if current.text == proposed.text {
+    if same_piece(current, proposed) {
         return Cover::Duplicate;
     }
     let old = strength(current);

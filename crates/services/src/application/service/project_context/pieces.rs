@@ -247,9 +247,10 @@ impl ProjectContextPort for ProjectContextService {
             .store
             .pieces(std::slice::from_ref(&piece.project_id))
             .map_err(storage)?;
-        if let Some(same) = current.into_iter().find(|p| {
-            p.project_id == piece.project_id && p.covered_by.is_none() && p.text == piece.text
-        }) {
+        if let Some(same) = current
+            .into_iter()
+            .find(|p| p.covered_by.is_none() && rules::same_piece(p, &piece))
+        {
             return Ok(same);
         }
         // save_piece는 고치기에도 쓰인다. 새 조각이 같은 ID로 덮기 판정을 건너뛰면 안 된다.

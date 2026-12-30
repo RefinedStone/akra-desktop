@@ -281,6 +281,31 @@ fn all_sixteen_strength_pairs_obey_precedence_and_pins_require_a_person() {
 }
 
 #[test]
+fn the_same_answer_to_another_question_follows_the_strength_order() {
+    let decision = |author, ask: &str| Piece {
+        kind: PieceKind::Decision,
+        ask: Some(ask.into()),
+        author,
+        ..piece("a", "네")
+    };
+    let old = decision(PieceAuthor::Person {}, "꽃을 심나요?");
+    let mut new = decision(PieceAuthor::Akra {}, "나무를 심나요?");
+    new.seen_at += 1;
+    assert_eq!(cover(&old, &new), Cover::Ask);
+    new.author = PieceAuthor::Person {};
+    assert_eq!(cover(&old, &new), Cover::Replace);
+    new.ask = old.ask.clone();
+    assert_eq!(cover(&old, &new), Cover::Duplicate);
+    let fact = piece("a", "네");
+    let method = Piece {
+        kind: PieceKind::Method,
+        seen_at: fact.seen_at + 1,
+        ..fact.clone()
+    };
+    assert_eq!(cover(&fact, &method), Cover::Replace);
+}
+
+#[test]
 fn duplicate_or_unrelated_pieces_cannot_replace_the_current_piece() {
     let old = piece("a", "기존");
     assert_eq!(cover(&old, &old), Cover::Duplicate);
