@@ -1,5 +1,5 @@
 //! M5 (#4564): 원본 대화의 작업 폴더로 프로젝트 목록 만들기.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -8,22 +8,33 @@ use sha2::{Digest, Sha256};
 
 use super::db::SqlitePlanningAuthorityAdapter;
 use crate::application::port::outbound::project_places_port::{FoundProject, ProjectPlacesPort};
+use crate::application::port::outbound::thread_transcript_port::Talk;
+use crate::domain::project_context::repository_address::RepositoryAddress;
 use crate::domain::project_context::{Project, ProjectPlace};
 
 /// 폴더가 많으면 git 을 실행하는 시간이 길다. 그래서 git 의 파일을 직접 읽는다.
 pub struct ProjectPlacesAdapter;
 
 impl ProjectPlacesPort for ProjectPlacesAdapter {
-    fn projects(&self, folders: &[String]) -> Vec<FoundProject> {
-        let mut found: Vec<(FoundProject, bool)> = Vec::new();
-        let mut seen = HashSet::new();
-        for folder in folders {
-            if folder.is_empty() || !seen.insert(folder) {
-                continue;
+    fn projects(&self, talks: &[Talk]) -> Vec<FoundProject> {
+        let folders = folders(talks);
+        let mut repositories: HashMap<&RepositoryAddress, Vec<&Located>> = HashMap::new();
+        for folder in &folders {
+            if folder.located.kind == Kind::Repository {
+                for address in &folder.addresses {
+                    let known = repositories.entry(address).or_default();
+                    known.push(&folder.located);
+                }
             }
-            let located = locate(Path::new(folder));
+        }
+        let mut found: Vec<(FoundProject, bool)> = Vec::new();
+        for folder in &folders {
+            let gone = folder.located.kind == Kind::Gone;
+            let joined = gone.then(|| only_repository(&folder.addresses, &repositories));
+            let located = joined.flatten().unwrap_or(&folder.located);
+            let place = located.place.clone();
             // 잊은 프로젝트도 id 는 남는다. 그래서 경로를 그대로 쓰지 않는다.
-            let id = format!("project-{:x}", Sha256::digest(located.key));
+            let id = format!("project-{:x}", Sha256::digest(&located.key));
             let index = found.iter().position(|(known, _)| known.project.id == id);
             let index = index.unwrap_or_else(|| {
                 let project = Project {
@@ -39,23 +50,61 @@ impl ProjectPlacesPort for ProjectPlacesAdapter {
                 found.len() - 1
             });
             let (known, stand_in) = &mut found[index];
-            known.folders.push(folder.clone());
+            known.folders.push(folder.cwd.to_owned());
             let project = &mut known.project;
             // 대표 checkout 을 알게 되면 대신 적은 git 폴더를 지운다. 폴더의 순서가 답을 바꾸지 않는다.
             if *stand_in && !located.stand_in {
                 project.places.clear();
             }
             if project.places.is_empty() {
-                project.name = name(&located.place);
-                project.places.push(located.place);
+                project.name = name(&place);
+                project.places.push(place);
                 *stand_in = located.stand_in;
-            } else if !located.stand_in && !project.places.contains(&located.place) {
+            } else if !located.stand_in && !project.places.contains(&place) {
                 // 통째로 복사한 저장소는 식별자가 같고 경로가 다르다.
-                project.places.push(located.place);
+                project.places.push(place);
             }
         }
         found.into_iter().map(|(found, _)| found).collect()
     }
+}
+
+struct Folder<'a> {
+    cwd: &'a str,
+    located: Located,
+    /// 이 폴더의 대화에 적힌 원격 주소이다. 주소를 바꾼 저장소이면 여럿이다.
+    addresses: HashSet<&'a RepositoryAddress>,
+}
+
+/// 처음 나온 순서의 폴더이다.
+fn folders(talks: &[Talk]) -> Vec<Folder<'_>> {
+    let mut folders: Vec<Folder<'_>> = Vec::new();
+    let mut known = HashMap::new();
+    for talk in talks.iter().filter(|talk| !talk.cwd.is_empty()) {
+        let index = *known.entry(&*talk.cwd).or_insert_with(|| {
+            folders.push(Folder {
+                cwd: &talk.cwd,
+                located: locate(Path::new(&talk.cwd)),
+                addresses: HashSet::new(),
+            });
+            folders.len() - 1
+        });
+        folders[index].addresses.extend(&talk.repository);
+    }
+    folders
+}
+
+/// 주소가 같은 저장소의 프로젝트가 꼭 하나이면 그 자리이다.
+fn only_repository<'a>(
+    addresses: &HashSet<&RepositoryAddress>,
+    repositories: &HashMap<&RepositoryAddress, Vec<&'a Located>>,
+) -> Option<&'a Located> {
+    let mut same = addresses
+        .iter()
+        .filter_map(|address| repositories.get(address))
+        .flatten();
+    let first = same.next()?;
+    same.all(|other| other.key == first.key).then_some(first)
 }
 
 fn path_of(place: &ProjectPlace) -> &str {
@@ -81,6 +130,17 @@ struct Located {
     /// 대표 checkout 을 알 수 없어 공통 git 폴더를 적었다. bare 저장소이거나, git 폴더를 따로 둔 저장소의 worktree 이다.
     /// git 은 뒤의 것의 대표 checkout 을 기록하지 않는다.
     stand_in: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// 읽을 수 있는 저장소의 안이다. 폴더 자체는 없어졌을 수 있다.
+    Repository,
+    /// 저장소가 아니거나 읽지 못했다.
+    Folder,
+    /// 폴더가 없고, 남은 상위 폴더도 저장소가 아니다.
+    Gone,
 }
 
 fn locate(folder: &Path) -> Located {
@@ -90,7 +150,15 @@ fn locate(folder: &Path) -> Located {
     }
     let folder = real(folder);
     let Some(top) = folder.ancestors().find(|folder| is_top(folder)) else {
-        return folder_place(&folder, &folder);
+        let kind = if is_missing(&folder) {
+            Kind::Gone
+        } else {
+            Kind::Folder
+        };
+        return Located {
+            kind,
+            ..folder_place(&folder, &folder)
+        };
     };
     let top = real(top);
     let Some((checkout, common_dir)) = repository(&top) else {
@@ -106,11 +174,13 @@ fn locate(folder: &Path) -> Located {
                 workspace: text(&checkout),
             },
             stand_in: false,
+            kind: Kind::Repository,
         },
         _ => folder_place(&main_folder(&common_dir), &checkout),
     };
     Located {
         stand_in: checkout == common_dir,
+        kind: Kind::Repository,
         ..located
     }
 }
@@ -120,6 +190,7 @@ fn folder_place(key: &Path, path: &Path) -> Located {
         key: text(key),
         place: ProjectPlace::Folder { path: text(path) },
         stand_in: false,
+        kind: Kind::Folder,
     }
 }
 
