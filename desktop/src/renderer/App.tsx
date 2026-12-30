@@ -54,7 +54,7 @@ import { returnToBase, useReturnBase } from "./conversation/returnToBase";
 import { pullRequestBadgeClass } from "./conversation/BranchCommits";
 import { deliveryProgress } from "./conversation/deliveryProgress";
 import { Composer, type ComposerActions } from "./conversation/Composer";
-import { ConversationView, ImplementPlanContext, type ForkFrom } from "./conversation/ConversationView";
+import { ConversationView, ImplementPlanContext, openNextAtTurn, type ForkFrom } from "./conversation/ConversationView";
 import { changeImages, hasImages, type ImageAttachment, imagesRead, MAX_IMAGES, reattachImages, useImageDrafts } from "./conversation/imageAttachments";
 import { isTurnInProgress, type Transcript } from "./conversation/transcript";
 import { useWorkingTree, type WorkingTree, workingTreeCounts, WorkingTreePanel } from "./conversation/WorkingTreePanel";
@@ -752,6 +752,19 @@ export function App() {
       return dock?.workRoom ? { dotId: dock.dotId, roomId: dock.workRoom } : null;
     };
     created.onAkraRoom = (dotId, roomId) => showDot("local", dotId, roomId);
+    created.onAkraTalk = async ({ provider, threadId, turnId }) => {
+      const claude = provider === "claude";
+      const owner = claude ? remoteSessions.current.get(CLAUDE_HOST) : created;
+      if (!owner) throw new Error("Claude host is not connected");
+      const revision = useUiStore.getState().navigationRevision;
+      if (!await owner.hasThread(threadId)) return false;
+      // 묻는 동안 사람이 다른 화면으로 갔으면 그 화면을 빼앗지 않는다.
+      if (useUiStore.getState().navigationRevision !== revision) return true;
+      if (turnId) openNextAtTurn(threadId, turnId);
+      if (claude) openRemoteThread(CLAUDE_HOST, threadId);
+      else openThread(threadId);
+      return true;
+    };
     created.agentUi = { enabled: () => useSettings.getState().agentUi };
     created.history = () => experimentalConnection(window.akra.remote, CLIENT_VERSION);
     const unsubscribe = created.onVersionProviderReady(() => setDocumentsRefresh((value) => value + 1));
