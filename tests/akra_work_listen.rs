@@ -41,6 +41,10 @@ impl AkraWorkBotPort for Bot {
         _: Duration,
     ) -> anyhow::Result<String> {
         assert_eq!(r.output_schema["additionalProperties"], false);
+        let fields = &r.output_schema["$defs"]["Turn"]["properties"];
+        assert_eq!(fields["reply"]["minLength"], 1);
+        assert_eq!(fields["reply"]["pattern"], r"\S");
+        assert_eq!(fields["heard"]["minItems"], 1);
         assert!(r.data.chars().count() <= 6000);
         let data: Value = serde_json::from_str(r.data)?;
         let cards = data["cards"].as_array().unwrap();
@@ -281,6 +285,39 @@ fn unknown_work_locked_decisions_and_unbounded_text_cannot_start_work() {
         assert!(db.attempts(None).unwrap().is_empty());
         assert_eq!(db.said(3).unwrap().len(), 3);
     });
+}
+
+#[test]
+fn invalid_first_turn_never_creates_work_and_a_retry_starts_just_one_plan() {
+    for bad in ["", "   ", "unknown", "choice", "claim"] {
+        setup(|db, bot| {
+            let mut first = turn(&[1], "plan");
+            match bad {
+                "unknown" => first["workId"] = json!("missing-work"),
+                "claim" => first["cites"] = json!(["missing-source"]),
+                "choice" => first["answers"] = json!([{"decisionId":"missing","answer":"예"}]),
+                blank => first["reply"] = json!(blank),
+            }
+            let goal = "도움말 단추의 제목을 바꿔 주세요.";
+            say(&db, goal);
+            *bot.outputs.lock().unwrap() = vec![json!([first])];
+            run(&db, &bot).unwrap();
+            assert!(db.works().unwrap().is_empty());
+            assert!(db.attempts(None).unwrap().is_empty());
+            let replies = db.said(1).unwrap();
+            assert_eq!(replies.len(), 1);
+            assert!(replies[0].text.contains("새 일을 시작하지 않았습니다"));
+            assert_eq!(replies[0].answers, [1]);
+
+            say(&db, goal);
+            *bot.outputs.lock().unwrap() = vec![json!([turn(&[3], "plan")])];
+            run(&db, &bot).unwrap();
+            assert_eq!(db.works().unwrap().len(), 1);
+            assert_eq!(db.works().unwrap()[0].goal, goal);
+            assert_eq!(db.attempts(None).unwrap().len(), 1);
+            assert_eq!(bot.inputs.lock().unwrap().len(), 2);
+        });
+    }
 }
 
 #[test]
