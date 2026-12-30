@@ -71,7 +71,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   { id: "zoom-in", title: t("commands.zoomIn"), accelerator: "CmdOrCtrl+Plus", keyLabel: "+" },
   { id: "zoom-out", title: t("commands.zoomOut"), accelerator: "CmdOrCtrl+-", keyLabel: "−" },
   { id: "zoom-reset", title: t("commands.zoomReset"), accelerator: "CmdOrCtrl+0", keyLabel: "0" },
-  { id: "new-window", title: t("commands.newWindow"), accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
+  { id: "new-window", title: t("commands.newWindow"), paletteIcon: "popOut", accelerator: "CmdOrCtrl+Shift+N", keyLabel: "⇧N" },
   { id: "next-attention", title: t("commands.nextToSee"), paletteIcon: "message", keys: ["KeyY"], keyLabel: "Y", words: t("commands.nextToSeeWords") },
   { id: "fleet", title: t("commands.fleet"), paletteIcon: "grid", words: t("commands.fleetWords") },
   { id: "review", title: t("commands.review"), paletteIcon: "diff", keyLabel: "\\", words: t("commands.reviewWords") },
@@ -98,7 +98,7 @@ export const PALETTE_ORDER: readonly CommandId[] = [
 ];
 
 /** 팔레트에서 글을 쳐야 나오는 명령이다. 처음 목록을 늘리지 않는다. */
-export const PALETTE_SEARCHED: readonly CommandId[] = ["shortcuts", "diagnostics", "sidebar", "right-panel"];
+export const PALETTE_SEARCHED: readonly CommandId[] = ["shortcuts", "diagnostics", "sidebar", "right-panel", "new-window"];
 
 /** 팔레트와 입력창의 / 명령이 같이 쓰는 찾기이다. `needle` 은 소문자이다. */
 export function commandMatches(spec: CommandSpec, needle: string): boolean {
