@@ -2,11 +2,11 @@
 //! 켜기 전에는 `$AKRA_HOME/context/` 를 만들지 않고 대화의 본문을 읽지 않는다. Claude 의 말은 아직 없다 (#4585).
 //!
 //! 잠금은 찾기 (M7) 의 상태, 모으기 (M16) 의 상태, 색인, 장부의 순서로만 잡는다. 모으기, 원본의 확인, 사건은 찾기를
-//! 부르지 않는다.
+//! 부르지 않는다. 끝난 일을 돌려받는 것 (M19) 은 모으는 스레드에서 하지만 모으기의 잠금 밖이다.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -40,6 +40,7 @@ use crate::application::port::outbound::project_context_store_port::{
 };
 use crate::application::port::outbound::talk_index_port::{TalkIndexPort, TalkMatch, TalkSearch};
 use crate::application::port::outbound::thread_transcript_port::TalkSourcePort;
+use crate::application::service::akra_work::give_back::GiveBackService;
 use crate::application::service::project_context::collect::{
     CollectionInputs, CollectionSource, CollectionStep, ProjectContextCollectService,
 };
@@ -106,10 +107,15 @@ const READING_NOTICE_GAP: Duration = Duration::from_secs(5);
 /// Codex 가 뜨는 동안 목록이 기다리는 시간이다. 듣기도 기록을 이만큼만 기다린다.
 const CODEX_START_WAIT: Duration = Duration::from_secs(5);
 
+/// 턴이 끝났을 때 남은 일을 다시 돌려받는 간격이다. 남은 일이 있으면 목록을 읽고, 출처가 PR 이면 GitHub 에 묻는다.
+const GIVE_BACK_GAP: Duration = Duration::from_secs(60 * 60);
+
 /// 모으기를 깨우는 일이다. 주기적으로 묻지 않는다.
 enum Event {
     /// 켜짐, 읽기 상태, 한가함이 바뀌었을 수 있다.
     Changed,
+    /// 목록에 새 대화가 있을 수 있다. 화면은 조각이 늘 때마다 목록을 읽으므로 돌려받기는 깨우지 않는다.
+    Listed,
     TurnFinished(String),
 }
 
@@ -155,30 +161,60 @@ impl ProjectContext {
         let _ = events.send(Event::Changed);
         let changes = watch::Sender::default();
         let (collecting, progress, announced) = (collect.clone(), store.clone(), changes.clone());
-        start_worker(move || {
-            let progress = || progress.status().ok().map(|status| status.progress);
-            collect_talks(&collecting, &received, progress, &announced);
-        });
-        Arc::new(Self {
-            service: OnceLock::new(),
-            collect: collect.clone(),
-            sources: Arc::new(Sources {
-                store,
-                index,
-                collect,
-                codex,
-                said: OnceLock::new(),
-                outside: OnceLock::new(),
-            }),
-            readiness,
-            events,
-            changes,
+        Arc::new_cyclic(|context: &Weak<Self>| {
+            let context = context.clone();
+            start_worker(move || {
+                let progress = || progress.status().ok().map(|status| status.progress);
+                let give_back = || {
+                    if let Some(context) = context.upgrade() {
+                        context.give_back();
+                    }
+                };
+                collect_talks(&collecting, &received, progress, &announced, give_back);
+            });
+            Self {
+                service: OnceLock::new(),
+                collect: collect.clone(),
+                sources: Arc::new(Sources {
+                    store,
+                    index,
+                    collect,
+                    codex,
+                    said: OnceLock::new(),
+                    outside: OnceLock::new(),
+                }),
+                readiness,
+                events,
+                changes,
+            }
         })
     }
 
-    /// 사람의 말을 출처로 확인할 장부이다. 던지기가 꺼져 있으면 없다.
+    /// 사람의 말을 출처로 확인하고, 끝난 일을 돌려받을 장부이다. 던지기가 꺼져 있으면 없다.
     pub(crate) fn connect_said(&self, ledger: Arc<dyn AkraWorkStorePort>) {
         let _ = self.sources.said.set(ledger);
+        let _ = self.events.send(Event::Changed);
+    }
+
+    /// 켜기 전에 끝난 일과, 적다가 멈춘 일을 채운다. 다 채운 일은 다시 보지 않는다.
+    fn give_back(&self) {
+        let Some(ledger) = self.sources.said.get() else {
+            return;
+        };
+        let service = GiveBackService {
+            ledger: ledger.as_ref(),
+            context: self,
+            now: now_ms(),
+        };
+        let give = || {
+            if !self.status()?.enabled {
+                return Ok(());
+            }
+            service.give(&service.waiting()?)
+        };
+        if let Err(error) = give() {
+            tracing::warn!(%error, "finished works are given back after the next event");
+        }
     }
 
     /// Gateway 가 이미 보는 턴의 기록을 그대로 넘기고, 그 끝으로 모으기를 깨운다.
@@ -247,8 +283,8 @@ impl ProjectContext {
     }
 
     /// 요청이 끝난 뒤에 부른다. 거절된 요청도 읽던 쪽을 멈췄을 수 있다.
-    fn then_collect<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
-        let _ = self.events.send(Event::Changed);
+    fn then_collect<T>(&self, event: Event, answer: ContextResult<T>) -> ContextResult<T> {
+        let _ = self.events.send(event);
         answer
     }
 
@@ -271,18 +307,20 @@ impl ProjectContextPort for ProjectContext {
         let service = self.service()?;
         // 바꾸는 동안에는 새 쪽을 읽거나 찾은 프로젝트를 적지 않는다.
         let change = || service.configure(request);
-        self.then_announce(self.then_collect(self.collect.with_configuration_change(change)))
+        let answer = self.collect.with_configuration_change(change);
+        self.then_announce(self.then_collect(Event::Changed, answer))
     }
 
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
-        self.then_announce(self.then_collect(self.service()?.set_reading(reading)))
+        let answer = self.service()?.set_reading(reading);
+        self.then_announce(self.then_collect(Event::Changed, answer))
     }
 
     /// 목록을 만들다가 찾은 새 대화도 읽는다.
     fn list(&self) -> ContextResult<ListResponse> {
         let service = self.service()?;
         self.wait_for_codex();
-        self.then_collect(service.list())
+        self.then_collect(Event::Listed, service.list())
     }
 
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
@@ -343,20 +381,32 @@ fn collect_talks(
     events: &Receiver<Event>,
     progress: impl Fn() -> Option<ReadProgress>,
     changes: &watch::Sender<()>,
+    give_back: impl Fn(),
 ) {
     let mut more = false;
     let (mut announced, mut announced_at) = (progress(), Instant::now());
+    let mut gave_at = None::<Instant>;
     loop {
         let first = if more { None } else { events.recv().ok() };
         if !more && first.is_none() {
             return;
         }
+        let mut gives = false;
         for event in first.into_iter().chain(events.try_iter()) {
+            gives |= match &event {
+                Event::Changed => true,
+                Event::Listed => false,
+                Event::TurnFinished(_) => gave_at.is_none_or(|at| at.elapsed() >= GIVE_BACK_GAP),
+            };
             if let Event::TurnFinished(id) = event
                 && let Err(error) = collect.turn_finished(TalkProvider::Codex, &id)
             {
                 tracing::warn!(%error, "a finished turn is not collected");
             }
+        }
+        if gives {
+            give_back();
+            gave_at = Some(Instant::now());
         }
         more = match collect.step() {
             Ok(CollectionStep::Read | CollectionStep::Failed | CollectionStep::Continue) => true,
