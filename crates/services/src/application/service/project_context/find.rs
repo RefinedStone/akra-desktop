@@ -41,50 +41,48 @@ pub(super) fn find(
             ..Default::default()
         });
     }
-    let mut ranked = rules::rank(&scope, &request.query, &[]);
-    let pieces = service.store.pieces(&ids).map_err(storage)?;
-    let terms = search_terms(&request, &projects, &ranked);
-    let mut excerpts = Vec::new();
-    if !terms.is_empty() && !answered(&ranked, &pieces, &terms) {
-        let mut search = TalkSearch {
-            allowed_projects: ids,
-            terms: terms.clone(),
-            limit: rules::MAX_EXCERPTS,
-            excerpt_chars: EXCERPT_CHARS,
-        };
-        let mut hits = service.index.find(&search).map_err(storage)?;
-        let scores: Vec<_> = hits
-            .iter()
-            .map(|hit| (hit.excerpt.project_id.as_str(), hit.score))
-            .collect();
-        ranked = rules::rank(&scope, &request.query, &scores);
-        if !answered(&ranked, &pieces, &terms) {
-            // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
-            if hits.len() >= search.limit
-                && hits.iter().any(|h| !ranked.contains(&h.excerpt.project_id))
-            {
-                search.allowed_projects.retain(|id| ranked.contains(id));
-                hits = service.index.find(&search).map_err(storage)?;
-            }
-            excerpts = ranked_excerpts(hits, &ranked);
-        }
-    }
-    let mut selected: Vec<_> = pieces
-        .into_iter()
-        .filter(|piece| {
-            ranked.contains(&piece.project_id)
-                && piece.covered_by.is_none()
-                && (piece.pinned || piece.kind == PieceKind::State || matches_terms(piece, &terms))
-        })
-        .collect();
-    // 같은 우선순위에서는 후보의 순서를 지킨다.
-    selected.sort_by_key(|piece| {
-        ranked
-            .candidates()
-            .iter()
-            .position(|c| c.project_id == piece.project_id)
+    let initial = rules::rank(&scope, &request.query, &[]);
+    let terms = search_terms(&request, &projects, &initial);
+    let mut pieces = service.store.pieces(&ids).map_err(storage)?;
+    pieces.retain(|piece| {
+        scope.contains(&piece.project_id)
+            && piece.covered_by.is_none()
+            && (piece.pinned || piece.kind == PieceKind::State || matches_terms(piece, &terms))
     });
-    response(service, ranked, &selected, &excerpts, scope.has_locked)
+    let first = Selection::new(initial, pieces);
+    if terms.is_empty() || first.answered(&terms) {
+        return first.response(service, &[], scope.has_locked);
+    }
+
+    let mut search = TalkSearch {
+        allowed_projects: ids,
+        terms,
+        limit: rules::MAX_EXCERPTS,
+        excerpt_chars: EXCERPT_CHARS,
+    };
+    let mut hits = service.index.find(&search).map_err(storage)?;
+    let scores: Vec<_> = hits
+        .iter()
+        .map(|hit| (hit.excerpt.project_id.as_str(), hit.score))
+        .collect();
+    let ranked = rules::rank(&scope, &request.query, &scores);
+    let selected = Selection::new(ranked, first.pieces);
+    if selected.answered(&search.terms) {
+        return selected.response(service, &[], scope.has_locked);
+    }
+    // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
+    if hits.len() >= search.limit
+        && hits
+            .iter()
+            .any(|h| !selected.ranked.contains(&h.excerpt.project_id))
+    {
+        search
+            .allowed_projects
+            .retain(|id| selected.ranked.contains(id));
+        hits = service.index.find(&search).map_err(storage)?;
+    }
+    let excerpts = ranked_excerpts(hits, &selected.ranked);
+    selected.response(service, &excerpts, scope.has_locked)
 }
 
 fn search_terms(
@@ -122,12 +120,6 @@ fn matches_terms(piece: &Piece, terms: &[String]) -> bool {
             .any(|term| text.contains(term) || ask.contains(term))
 }
 
-fn answered(ranked: &rules::RankedProjects, pieces: &[Piece], terms: &[String]) -> bool {
-    rules::rank_pieces(ranked, pieces)
-        .into_iter()
-        .any(|piece| matches_terms(piece, terms))
-}
-
 fn ranked_excerpts(mut hits: Vec<TalkMatch>, ranked: &rules::RankedProjects) -> Vec<TalkExcerpt> {
     hits.retain(|hit| ranked.contains(&hit.excerpt.project_id) && hit.score.is_finite());
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -156,50 +148,86 @@ fn card(candidate: &ProjectCandidate, pieces: &[&Piece]) -> String {
     text
 }
 
-fn response(
-    service: &ProjectContextService,
+struct Selection {
     ranked: rules::RankedProjects,
-    pieces: &[Piece],
-    excerpts: &[TalkExcerpt],
-    has_locked: bool,
-) -> ContextResult<FindResponse> {
-    let order = rules::rank_pieces(&ranked, pieces);
-    let texts: Vec<_> = ranked
-        .candidates()
-        .iter()
-        .map(|c| card(c, &order))
-        .collect();
-    let cards: Vec<_> = ranked
-        .candidates()
-        .iter()
-        .zip(&texts)
-        .map(|(c, text)| rules::ProjectCard {
-            project_id: &c.project_id,
-            text,
-        })
-        .collect();
-    let limited = rules::limit_context(&ranked, &cards, pieces, excerpts);
-    let now = (service.inputs.now_ms)();
-    let mut read = Vec::new();
-    for piece in limited.pieces {
-        read.push(snapshot(service, piece, now)?);
+    pieces: Vec<Piece>,
+    cards: Vec<ProjectCard>,
+}
+
+impl Selection {
+    fn new(ranked: rules::RankedProjects, mut pieces: Vec<Piece>) -> Self {
+        // 같은 우선순위에서는 후보의 순서를 지킨다.
+        pieces.sort_by_key(|piece| {
+            ranked
+                .candidates()
+                .iter()
+                .position(|c| c.project_id == piece.project_id)
+        });
+        let order = rules::rank_pieces(&ranked, &pieces);
+        let cards = ranked
+            .candidates()
+            .iter()
+            .map(|candidate| ProjectCard {
+                project_id: candidate.project_id.clone(),
+                text: card(candidate, &order),
+            })
+            .collect();
+        Self {
+            ranked,
+            pieces,
+            cards,
+        }
     }
-    let cards = limited
-        .cards
-        .into_iter()
-        .map(|c| ProjectCard {
-            project_id: c.project_id.to_owned(),
-            text: c.text.to_owned(),
+
+    fn limited<'a>(&'a self, excerpts: &'a [TalkExcerpt]) -> rules::LimitedContext<'a> {
+        let cards: Vec<_> = self
+            .cards
+            .iter()
+            .map(|c| rules::ProjectCard {
+                project_id: &c.project_id,
+                text: &c.text,
+            })
+            .collect();
+        rules::limit_context(&self.ranked, &cards, &self.pieces, excerpts)
+    }
+
+    fn answered(&self, terms: &[String]) -> bool {
+        // 실제로 돌려줄 조각에 검색어가 있어야 한다. 상한 밖의 글은 답이 될 수 없다.
+        self.limited(&[])
+            .pieces
+            .iter()
+            .any(|piece| matches_terms(piece, terms))
+    }
+
+    fn response(
+        &self,
+        service: &ProjectContextService,
+        excerpts: &[TalkExcerpt],
+        has_locked: bool,
+    ) -> ContextResult<FindResponse> {
+        let limited = self.limited(excerpts);
+        let now = (service.inputs.now_ms)();
+        let mut read = Vec::new();
+        for piece in limited.pieces {
+            read.push(snapshot(service, piece, now)?);
+        }
+        let cards = limited
+            .cards
+            .into_iter()
+            .map(|c| ProjectCard {
+                project_id: c.project_id.to_owned(),
+                text: c.text.to_owned(),
+            })
+            .collect();
+        Ok(FindResponse {
+            cards,
+            pieces: read,
+            excerpts: limited.excerpts.into_iter().cloned().collect(),
+            omitted: limited.omitted,
+            has_locked,
+            candidates: self.ranked.candidates().to_vec(),
         })
-        .collect();
-    Ok(FindResponse {
-        cards,
-        pieces: read,
-        excerpts: limited.excerpts.into_iter().cloned().collect(),
-        omitted: limited.omitted,
-        has_locked,
-        candidates: ranked.into_candidates(),
-    })
+    }
 }
 
 fn snapshot(service: &ProjectContextService, piece: &Piece, now: i64) -> ContextResult<ReadPiece> {
