@@ -157,7 +157,9 @@ impl ProjectContextStorePort for Fake {
             return Err(ProjectContextStoreError::Stale);
         }
         for project in projects {
-            if !data.projects.iter().any(|p| p.id == project.id) {
+            if !data.projects.iter().any(|p| p.id == project.id)
+                && !data.forgotten.iter().any(|p| p.project_id == project.id)
+            {
                 data.projects.push(project.clone());
             }
         }
