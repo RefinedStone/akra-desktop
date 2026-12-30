@@ -2188,7 +2188,13 @@ fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed()
             "desktop/src/renderer/akra/akraSurface.test.ts",
             "@@ -1 +1 @@\n-installAkraSurface(before)\n+installAkraSurface(after)",
             "install",
-            "이름 일부",
+            "다른 글자와 이어진 표현",
+        ),
+        (
+            "src/view.rs",
+            "@@ -0,0 +1 @@\n+// installation status: private_value",
+            "install",
+            "다른 글자와 이어진 표현",
         ),
         (
             "desktop/test/e2e/fixtures/newWindowAccelerator.mjs",
@@ -2236,7 +2242,17 @@ fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed()
             file.patch = Some(patch.into());
         });
         let budget = world.work().budget;
-        assert_eq!(world.run(), Step::AskPerson);
+        let log = world.home.join("cycle.log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
+            .finish();
+        let step = tracing::subscriber::with_default(subscriber, || world.run());
+        assert_eq!(step, Step::AskPerson);
+        let logged = std::fs::read_to_string(log).unwrap();
+        assert!(logged.contains("the pull request needs a person"));
+        assert!(!logged.contains("private_value") && !logged.contains(path));
+        assert!(!logged.contains(patch) && !logged.contains("installAkraSurface"));
         assert_eq!(world.asked(), 0);
         assert!(world.merges().is_empty());
         assert_eq!(world.work().budget, budget);

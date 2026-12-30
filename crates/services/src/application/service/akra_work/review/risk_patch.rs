@@ -19,7 +19,7 @@ pub struct PatchMatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Location {
     Context,
-    Identifier,
+    Joined,
     TestProcess,
     Changed,
     Patch,
@@ -32,8 +32,8 @@ impl PatchMatch {
             Location::Context => {
                 format!("바뀐 줄 주변의 문맥에서 확인이 필요한 표현(`{marker}`)을 찾았습니다")
             }
-            Location::Identifier => {
-                format!("바뀐 줄에서 확인이 필요한 표현(`{marker}`)이 이름 일부로 쓰였습니다")
+            Location::Joined => {
+                format!("바뀐 줄에서 다른 글자와 이어진 표현(`{marker}`)을 찾았습니다")
             }
             Location::TestProcess => {
                 format!("시험 코드에서 외부 프로세스 관련 표현(`{marker}`)을 찾았습니다")
@@ -49,7 +49,7 @@ impl PatchMatch {
 }
 
 // Report the same first match used for the decision. The kind of line is
-// descriptive only. Even context, identifiers and test code require a person.
+// descriptive only. Even context, word fragments and test code require a person.
 pub(super) fn first_signal(files: &[GithubChangedFile]) -> Option<Signal> {
     for file in files {
         for path in std::iter::once(&file.path).chain(file.previous_path.iter()) {
@@ -138,9 +138,9 @@ fn first_marker(text: &str) -> Option<(SensitiveChange, &'static str)> {
 }
 
 fn location(path: &str, patch: &str, marker: &str) -> Location {
-    let within_name = |c: char| c.is_alphanumeric() || c == '_';
+    let word_char = |c: char| c.is_alphanumeric() || c == '_';
     let mut context = false;
-    let mut identifier = false;
+    let mut joined = false;
     let mut in_hunk = false;
     for line in patch.lines() {
         in_hunk |= line.starts_with("@@ ");
@@ -155,9 +155,9 @@ fn location(path: &str, patch: &str, marker: &str) -> Location {
             return Location::Patch;
         }
         if line.match_indices(marker).all(|(at, _)| {
-            line[..at].ends_with(within_name) || line[at + marker.len()..].starts_with(within_name)
+            line[..at].ends_with(word_char) || line[at + marker.len()..].starts_with(word_char)
         }) {
-            identifier = true;
+            joined = true;
             continue;
         }
         let testing = path.starts_with("tests/")
@@ -170,8 +170,8 @@ fn location(path: &str, patch: &str, marker: &str) -> Location {
         }
         return Location::Changed;
     }
-    if identifier {
-        Location::Identifier
+    if joined {
+        Location::Joined
     } else if context {
         Location::Context
     } else {
