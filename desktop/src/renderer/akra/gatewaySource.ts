@@ -1,6 +1,7 @@
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
+import { connectContext, type ContextSource } from "./contextSource";
 
 type Room = NonNullable<WorkView["dotRoom"]>;
 type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
@@ -9,7 +10,7 @@ export interface AkraSessionDraft {
   text: string;
   savedDraft?: string;
   revision: number;
-  submitted?: { id: string; revision: number; params: SayParams };
+  submitted?: { id: string; revision: number | null; params: SayParams };
 }
 type Pending = { key: string; after: number; fingerprint: string; id: string };
 class UnconfirmedWrite extends Error {}
@@ -81,7 +82,7 @@ async function observed(row: Pending, snapshot: ReadResult): Promise<number> {
 /** One local, initialized Gateway connection. Subscribe before the first
  * read, serialize reads, and coalesce notifications received in flight. */
 export function connectAkra(client: Client, open: (room: Room) => Promise<void>, storage: Journal = localStorage,
-  sessionDraft?: AkraSessionDraft): () => void {
+  sessionDraft?: AkraSessionDraft, openTalk: ContextSource["openTalk"] = async () => false): () => void {
   const draft: AkraSessionDraft = sessionDraft ?? { text: "", revision: 0 };
   let snapshot: ReadResult = { said: [], works: [] };
   let disposed = false, reading = false, dirty = false;
@@ -214,7 +215,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     return work?.questions.find(q => q.id === params.questionId)?.options.find(option => option.id === params.optionId);
   }
 
-  async function dispatch(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, revision: number, resendId?: string) {
+  async function dispatch(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, revision: number | null, resendId?: string) {
     let row: Pending;
     try {
       row = { key, after: after(), id: crypto.randomUUID(), fingerprint: await fingerprint(text, scope) };
@@ -264,7 +265,9 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
 
   async function write(key: string, params: SayParams | AnswerParams, text: string, scope: string | null, resendId?: string) {
     // A reconnect in another window must not replace a still-running RPC.
-    const revision = resendId && draft.submitted?.id === resendId ? draft.submitted.revision : useAkraSurface.getState().draftRevision;
+    // A picked project did not come from the input, so no input revision matches it and the draft stays.
+    const revision = resendId && draft.submitted?.id === resendId ? draft.submitted.revision
+      : "projectId" in params ? null : useAkraSurface.getState().draftRevision;
     const send = () => dispatch(key, params, text, scope, revision, resendId);
     try {
       if (!globalThis.navigator?.locks) return await send();
@@ -278,7 +281,9 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
   }
 
+  const context = connectContext(client, openTalk);
   const source: AkraSurfaceSource = {
+    context,
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     say: (params, resendId) => write("say", params, params.text, params.workspace, resendId),
@@ -328,6 +333,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     }
     disposed = true;
     unsubscribe();
+    context.dispose();
     uninstall?.();
     listeners.clear();
   }
