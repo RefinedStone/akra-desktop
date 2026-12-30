@@ -7,8 +7,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use futures_util::stream::{self, BoxStream};
+use tokio::sync::watch;
 
 use crate::adapter::outbound::app_server::thread_transcript::AppServerThreadTranscript;
 use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
@@ -75,6 +78,9 @@ fn start_worker(work: impl FnOnce() + Send + 'static) {
     );
 }
 
+/// 읽는 동안 알리는 간격이다. 화면은 알림마다 목록을 다시 읽고, 목록은 대화를 모두 훑는다.
+const READING_NOTICE_GAP: Duration = Duration::from_secs(5);
+
 /// 모으기를 깨우는 일이다. 주기적으로 묻지 않는다.
 enum Event {
     /// 켜짐, 읽기 상태, 한가함이 바뀌었을 수 있다.
@@ -88,6 +94,7 @@ pub(crate) struct ProjectContext {
     collect: Arc<ProjectContextCollectService>,
     sources: Arc<Sources>,
     events: Sender<Event>,
+    changes: watch::Sender<()>,
 }
 
 impl ProjectContext {
@@ -114,8 +121,12 @@ impl ProjectContext {
         let (events, received) = channel();
         // 켜 둔 채로 끝난 Gateway 는 여기서 이어 읽는다.
         let _ = events.send(Event::Changed);
-        let collecting = collect.clone();
-        start_worker(move || collect_talks(&collecting, &received));
+        let changes = watch::Sender::default();
+        let (collecting, progress, announced) = (collect.clone(), store.clone(), changes.clone());
+        start_worker(move || {
+            let progress = || progress.status().ok().map(|status| status.progress);
+            collect_talks(&collecting, &received, progress, &announced);
+        });
         Arc::new(Self {
             service: OnceLock::new(),
             collect: collect.clone(),
@@ -127,6 +138,7 @@ impl ProjectContext {
                 said: OnceLock::new(),
             }),
             events,
+            changes,
         })
     }
 
@@ -186,6 +198,14 @@ impl ProjectContext {
         let _ = self.events.send(Event::Changed);
         answer
     }
+
+    /// 거절된 요청은 알리지 않는다. 목록은 바꾸지 않으므로 알리지 않는다: 화면이 알림을 받고 목록을 읽는다.
+    fn then_announce<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
+        if answer.is_ok() {
+            self.changes.send_replace(());
+        }
+        answer
+    }
 }
 
 impl ProjectContextPort for ProjectContext {
@@ -197,11 +217,11 @@ impl ProjectContextPort for ProjectContext {
         let service = self.service()?;
         // 바꾸는 동안에는 새 쪽을 읽거나 찾은 프로젝트를 적지 않는다.
         let change = || service.configure(request);
-        self.then_collect(self.collect.with_configuration_change(change))
+        self.then_announce(self.then_collect(self.collect.with_configuration_change(change)))
     }
 
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
-        self.then_collect(self.service()?.set_reading(reading))
+        self.then_announce(self.then_collect(self.service()?.set_reading(reading)))
     }
 
     /// 목록을 만들다가 찾은 새 대화도 읽는다.
@@ -222,37 +242,50 @@ impl ProjectContextPort for ProjectContext {
     }
 
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
-        self.service()?.put_piece(request)
+        self.then_announce(self.service()?.put_piece(request))
     }
 
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
-        self.service()?.edit_piece(request)
+        self.then_announce(self.service()?.edit_piece(request))
     }
 
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece> {
-        self.service()?.pin_piece(request)
+        self.then_announce(self.service()?.pin_piece(request))
     }
 
     fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty> {
-        self.service()?.delete_piece(request)
+        self.then_announce(self.service()?.delete_piece(request))
     }
 
     fn lock(&self, request: LockRequest) -> ContextResult<Project> {
-        self.service()?.lock(request)
+        self.then_announce(self.service()?.lock(request))
     }
 
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
-        self.service()?.forget(request)
+        self.then_announce(self.service()?.forget(request))
     }
 
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus> {
-        self.service()?.clear_index(request)
+        self.then_announce(self.service()?.clear_index(request))
+    }
+
+    fn changes(&self) -> BoxStream<'static, ()> {
+        Box::pin(stream::unfold(
+            self.changes.subscribe(),
+            |mut changes| async move { Some((changes.changed().await.ok()?, changes)) },
+        ))
     }
 }
 
-/// 바로 이을 것이 없으면 다음 일을 기다린다. 보내는 쪽이 모두 사라지면 끝난다.
-fn collect_talks(collect: &ProjectContextCollectService, events: &Receiver<Event>) {
+/// 바로 이을 것이 없으면 다음 일을 기다린다. 보내는 쪽이 모두 사라지면 끝난다. 읽은 만큼이 바뀌었으면 알린다.
+fn collect_talks(
+    collect: &ProjectContextCollectService,
+    events: &Receiver<Event>,
+    progress: impl Fn() -> Option<ReadProgress>,
+    changes: &watch::Sender<()>,
+) {
     let mut more = false;
+    let (mut announced, mut announced_at) = (progress(), Instant::now());
     loop {
         let first = if more { None } else { events.recv().ok() };
         if !more && first.is_none() {
@@ -274,6 +307,14 @@ fn collect_talks(collect: &ProjectContextCollectService, events: &Receiver<Event
                 false
             }
         };
+        if more && announced_at.elapsed() < READING_NOTICE_GAP {
+            continue;
+        }
+        let now = progress();
+        if now != announced {
+            (announced, announced_at) = (now, Instant::now());
+            changes.send_replace(());
+        }
     }
 }
 

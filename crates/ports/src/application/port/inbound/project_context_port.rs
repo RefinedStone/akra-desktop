@@ -1,6 +1,7 @@
 //! V2 공통 입구와 Gateway wire 계약 (#4560). M17 이 로컬 요청에 연결한다.
 //! 꺼짐은 미지원과 다르다. 상태, 켜기, 프로젝트 목록은 꺼져 있어도 받아야 한다.
 use crate::domain::project_context::*;
+use futures_util::stream::{self, BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 
 pub const PROJECT_STATUS_METHOD: &str = "akra/project/status";
@@ -17,6 +18,7 @@ pub const PROJECT_PIECE_DELETE_METHOD: &str = "akra/project/piece/delete";
 pub const PROJECT_LOCK_METHOD: &str = "akra/project/lock";
 pub const PROJECT_FORGET_METHOD: &str = "akra/project/forget";
 pub const PROJECT_CLEAR_INDEX_METHOD: &str = "akra/project/index/clear";
+/// 알림이다. params 는 `{}` 이다. 설정, 목록, 읽은 만큼이 바뀌었으므로 다시 읽는다. 로컬 접속에만 보낸다.
 pub const PROJECT_CHANGED_NOTIFICATION: &str = "akra/project/changed";
 pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
 
@@ -103,6 +105,10 @@ pub trait ProjectContextPort: Send + Sync {
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
     /// 지운 뒤에는 `Stopped` 이다. 지운 말을 저절로 다시 읽지 않는다. 전체 수는 그대로 둔다.
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
+    /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 내용은 없다. 조립한 맥락만 알린다.
+    fn changes(&self) -> BoxStream<'static, ()> {
+        stream::pending().boxed()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

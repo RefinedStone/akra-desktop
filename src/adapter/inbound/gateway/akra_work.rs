@@ -1,8 +1,5 @@
 //! Akra 대화 장부와 dot 시도를 Gateway 의 일 호스트에 보낸다.
 //! 호스트가 없으면 모르는 method 이고, 대화나 dot 방의 글은 녹화하지 않는다.
-mod changes;
-pub(super) use changes::WorkChanges;
-
 use std::sync::Arc;
 
 use serde::Deserialize;

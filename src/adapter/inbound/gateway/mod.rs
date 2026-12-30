@@ -7,6 +7,7 @@
 
 mod akra_work;
 mod auxiliary_sources;
+mod change_notices;
 mod chat_page_driver;
 mod chats;
 mod confirmation;

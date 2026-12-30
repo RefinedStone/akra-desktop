@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 
+use super::change_notices::ChangeNotices;
 use super::chats::{CHATS_METHOD_PREFIX, spawn_request as spawn_chats_request};
 use super::context::{
     CONTEXT_METHOD_PREFIX, remote_host_response as remote_context_response,
@@ -39,12 +40,16 @@ use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
 use super::router::{
     ClientTextRoute, refuse_kernel_on_remote_host, respond_to_akra_request, route_client_text,
 };
-use crate::application::port::inbound::akra_work_host_port::AkraWorkHostPort;
+use crate::application::port::inbound::akra_work_host_port::{
+    AkraWorkHostPort, WORK_CHANGED_NOTIFICATION,
+};
 use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
 use crate::application::port::inbound::issue_handoff_port::IssueHandoffPort;
-use crate::application::port::inbound::project_context_port::ProjectContextPort;
+use crate::application::port::inbound::project_context_port::{
+    PROJECT_CHANGED_NOTIFICATION, ProjectContextPort,
+};
 use crate::application::port::inbound::turn_activity_port::TurnActivityPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -259,8 +264,7 @@ where
     }
     // 클라이언트로 가는 메시지는 upstream 응답과 `akra/*` 응답 두 곳에서 오므로 쓰기 작업 하나로 모은다.
     let (outbox, writer) = start_client_writer(client_sink);
-    let work_changes =
-        super::akra_work::WorkChanges::start(services.akra_work.as_deref(), outbox.clone());
+    let notices = change_notices(&services, is_local, &outbox);
     // Lives as long as this connection. The outbox can stay open longer, for the flush.
     let connection = Arc::new(());
     let goals = services
@@ -1006,10 +1010,25 @@ where
     if let Some(kernel_requests) = kernel_requests {
         kernel_requests.stop().await;
     }
-    drop(work_changes);
+    drop(notices);
     finish_client_writer(end, outbox, writer).await;
     tracing::debug!(?end, "gateway session ended");
     Ok(())
+}
+
+/// 프로젝트 맥락은 로컬 접속만 묻고 듣는다.
+fn change_notices(
+    services: &GatewayServices,
+    is_local: bool,
+    outbox: &mpsc::Sender<Message>,
+) -> [Option<ChangeNotices>; 2] {
+    let start = |changes, method| ChangeNotices::start(changes, method, outbox.clone());
+    let work = services.akra_work.as_ref();
+    let context = services.project_context.as_ref().filter(|_| is_local);
+    [
+        work.map(|work| start(work.changes(), WORK_CHANGED_NOTIFICATION)),
+        context.map(|context| start(context.changes(), PROJECT_CHANGED_NOTIFICATION)),
+    ]
 }
 
 /// The listener authenticates the local user and isolates the authority profile.
@@ -1024,8 +1043,7 @@ where
 {
     let (sink, mut stream) = websocket.split();
     let (outbox, writer) = start_client_writer(sink);
-    let work_changes =
-        super::akra_work::WorkChanges::start(services.akra_work.as_deref(), outbox.clone());
+    let notices = change_notices(&services, true, &outbox);
     let driver = services.delegations.desktop.connection(outbox.clone());
     let kernel = KernelRequests::start(kernels, outbox.clone(), None, services.delegations.clone());
     while let Some(Ok(message)) = stream.next().await {
@@ -1188,7 +1206,7 @@ where
     }
     drop(driver);
     kernel.stop().await;
-    drop(work_changes);
+    drop(notices);
     finish_client_writer(SessionEnd::ClientClosed, outbox, writer).await;
     Ok(())
 }
