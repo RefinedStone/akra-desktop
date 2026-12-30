@@ -96,6 +96,8 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const sending = useAkraSurface((state) => state.sending);
   const failed = useAkraSurface((state) => state.sendFailed);
   const offer = useAkraSurface(state => failed === "unknown" ? state.resends.say : undefined);
+  const talk = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const ime = useCompositionCommit();
   const sendKey = useSettings(state => state.sendKey);
@@ -106,6 +108,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
     node.style.height = "auto";
     const border = node.offsetHeight - node.clientHeight;
     node.style.height = `${Math.min(node.scrollHeight + border, MAX_INPUT_HEIGHT_PX)}px`;
+    if (following.current) talk.current?.scrollTo({ top: talk.current.scrollHeight });
   }, []);
   useLayoutEffect(fit, [draft, fit]);
   useEffect(() => {
@@ -123,8 +126,6 @@ export function AkraWorkspace({ source, workspace, picker }: {
     observer.observe(node);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [fit]);
-  const talk = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
   const questions = work?.work.questions;
   useEffect(() => { if (following.current) talk.current?.scrollTo({ top: talk.current.scrollHeight }); }, [snapshot.said, questions]);
   const submit = (event: FormEvent) => {

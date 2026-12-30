@@ -247,6 +247,16 @@ try {
     f.publish({ ...state, works: state.works.map((view) => ({ ...view, work: { ...view.work, questions: [{ id: "new-question", decisionId: null, text: "A new question", options: [{ id: "yes", label: "Yes" }] }] } })) });
   });
   await page.waitForFunction(() => { const node = document.querySelector('[data-testid="akra-talk"]'); return node.scrollHeight - node.scrollTop - node.clientHeight < 48; });
+  await page.getByTestId("akra-input").fill(Array.from({ length: 20 }, (_, i) => "입력 " + i).join("\n"));
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-testid="akra-talk"]');
+    return node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+  });
+  await page.getByTestId("akra-input").fill("");
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-testid="akra-talk"]');
+    return node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+  });
   await page.getByTestId("akra-talk").evaluate((node) => { node.scrollTop = 0; node.dispatchEvent(new Event("scroll")); });
   await page.evaluate(() => {
     const f = window.__akraSheetFixture, state = f.source.getSnapshot();
@@ -254,7 +264,9 @@ try {
   });
   await page.getByText("An updated question").waitFor();
   assert.equal(await page.getByTestId("akra-talk").evaluate((node) => node.scrollTop), 0);
-  passed("question-only updates follow the bottom but never steal the reader's scroll");
+  await page.getByTestId("akra-input").fill(Array.from({ length: 20 }, (_, i) => "다시 입력 " + i).join("\n"));
+  assert.equal(await page.getByTestId("akra-talk").evaluate(node => node.scrollTop), 0);
+  passed("question updates and composer resize follow the bottom without stealing the reader's scroll");
 
   await open("research", "en");
   assert.equal(await page.getByTestId("akra-input").getAttribute("aria-label"), "Talk to Akra");
@@ -287,15 +299,33 @@ try {
   assert.equal(overflow.height, 220);
   assert.ok(overflow.content > overflow.client);
   assert.equal(overflow.overflow, "auto");
+  await page.getByTestId("akra-input").press("ControlOrMeta+Home");
+  for (let line = 0; line < 20; line += 1) await page.getByTestId("akra-input").press("ArrowDown");
+  await page.getByTestId("akra-input").press("Home");
+  const middle = await page.getByTestId("akra-input").evaluate(node => ({
+    cursor: node.selectionStart, scroll: node.scrollTop, lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
+  }));
+  assert.equal(middle.cursor, longText.indexOf("긴 글 20"));
+  assert.ok(middle.scroll > 0);
+  await page.keyboard.insertText("중간 ");
+  const edited = longText.slice(0, middle.cursor) + "중간 " + longText.slice(middle.cursor);
+  assert.equal(await page.getByTestId("akra-input").inputValue(), edited);
+  assert.equal(await page.getByTestId("akra-input").evaluate(node => node.selectionStart), middle.cursor + 3);
+  assert.ok(await page.getByTestId("akra-input").evaluate((node, before) =>
+    Math.abs(node.scrollTop - before.scroll) <= before.lineHeight * 2, middle), "editing a middle line keeps the reading position");
   await page.getByTestId("akra-input").press("ControlOrMeta+End");
   await page.waitForFunction(() => {
     const node = document.querySelector('[data-testid="akra-input"]');
-    return node.scrollTop + node.clientHeight >= node.scrollHeight - 2;
+    return node.scrollTop + node.clientHeight >= node.scrollHeight - Number.parseFloat(getComputedStyle(node).paddingBottom) - 2;
   });
-  assert.equal(await page.getByTestId("akra-input").evaluate(node => node.selectionStart), longText.length);
+  assert.equal(await page.getByTestId("akra-input").evaluate(node => node.selectionStart), edited.length);
   await page.keyboard.insertText(" 마지막");
-  assert.equal(await page.getByTestId("akra-input").inputValue(), longText + " 마지막");
-  passed("long draft caps at 220px and its last line remains reachable and editable");
+  assert.equal(await page.getByTestId("akra-input").inputValue(), edited + " 마지막");
+  await page.waitForFunction(() => {
+    const node = document.querySelector('[data-testid="akra-input"]');
+    return node.scrollTop + node.clientHeight >= node.scrollHeight - Number.parseFloat(getComputedStyle(node).paddingBottom) - 2;
+  });
+  passed("220px long draft preserves middle-line caret/scroll and keeps its last edited line visible");
   await hidden.captureViewport({ path: join(output, "research-150.png"), stage: "150-percent narrow window" });
   const visible = await page.getByTestId("akra-send").evaluate((node) => {
     const r = node.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
