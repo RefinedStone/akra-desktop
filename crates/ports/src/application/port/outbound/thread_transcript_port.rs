@@ -57,6 +57,7 @@ pub struct Talk {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TalkPage {
     /// 오래된 것부터이다. `source` 는 `user` 와 `agent` 뿐이다. 말이 없는 구간이면 비어 있다.
+    /// `item_id` 는 이 대화 안에서 하나뿐이다. 원본의 id 그대로가 아닐 수 있고, 뜻은 구현만 안다.
     pub fragments: Vec<ThreadTextFragment>,
     /// 여기까지 읽었다. 받은 그대로 저장했다가 다음에 넘긴다. 뜻은 구현만 안다. `None` 이면 다음에 처음부터 읽는다.
     pub position: Option<String>,

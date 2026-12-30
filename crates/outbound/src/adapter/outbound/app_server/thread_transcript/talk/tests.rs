@@ -128,10 +128,14 @@ fn entry(index: usize) -> Value {
     }
 }
 
+fn id_in(turn: &str, item: &str) -> String {
+    format!(r#"["{turn}","{item}"]"#)
+}
+
 fn spoken_ids(range: std::ops::Range<usize>) -> Vec<String> {
     range
         .filter(|index| index % 3 != 2)
-        .map(|index| format!("i{index}"))
+        .map(|index| id_in("turn", &format!("i{index}")))
         .collect()
 }
 
@@ -218,31 +222,37 @@ fn a_reverted_talk_is_read_again_from_the_start() {
         history.entries.push(user("new", "다시"));
     }
     let mut expected = spoken_ids(0..340);
-    expected.push("new".into());
+    expected.push(id_in("turn", "new"));
     assert_eq!(read_on(&source, &mut position, || {}), expected);
     assert!(read_on(&source, &mut position, || {}).is_empty());
 
     let unreadable = source.talk_after("t", Some("다른 모양")).unwrap();
-    assert_eq!(unreadable.fragments[0].item_id, "i0");
+    assert_eq!(unreadable.fragments[0].item_id, id_in("turn", "i0"));
 }
 
 #[test]
-fn the_same_item_id_in_another_turn_is_not_the_last_read_item() {
+fn the_same_item_id_in_two_turns_is_two_words() {
+    let in_turn = |turn: &str, text: &str| {
+        let mut entry = user("same", text);
+        entry["turnId"] = json!(turn);
+        entry
+    };
     let (source, history) = source(History {
-        entries: vec![user("same", "하나")],
+        entries: vec![in_turn("a", "하나"), in_turn("b", "둘")],
         ..Default::default()
     });
-    let position = source.talk_after("t", None).unwrap().position;
-    let mut other = user("same", "둘");
-    other["turnId"] = json!("turn-2");
-    {
-        let mut history = history.lock().unwrap();
-        history.entries.insert(0, other);
-        history.entries.push(user("last", "셋"));
-    }
-    let page = source.talk_after("t", position.as_deref()).unwrap();
-    assert_eq!(page.fragments.len(), 1);
-    assert_eq!(page.fragments[0].text, "셋");
+    let page = source.talk_after("t", None).unwrap();
+    let ids: Vec<_> = page.fragments.iter().map(|said| &said.item_id).collect();
+    assert_eq!(ids, [&id_in("a", "same"), &id_in("b", "same")]);
+    // 두 id 를 이은 글이 같아도 다른 아이템이다.
+    assert_ne!(
+        item_id(&json!({ "turnId": "a,b", "item": { "id": "c" } })).unwrap(),
+        item_id(&json!({ "turnId": "a", "item": { "id": "b,c" } })).unwrap()
+    );
+    history.lock().unwrap().entries.push(in_turn("c", "셋"));
+    let next = source.talk_after("t", page.position.as_deref()).unwrap();
+    assert_eq!(next.fragments.len(), 1);
+    assert_eq!(next.fragments[0].item_id, id_in("c", "same"));
 }
 
 #[test]
@@ -298,9 +308,9 @@ fn only_the_words_of_the_person_and_the_model_are_given() {
     assert_eq!(
         said,
         [
-            ("k", "user", "문서를 보고 고쳐 주세요"),
-            ("l", "agent", "고쳤습니다"),
-            ("m", "agent", "계획"),
+            (r#"["turn","k"]"#, "user", "문서를 보고 고쳐 주세요"),
+            (r#"["turn","l"]"#, "agent", "고쳤습니다"),
+            (r#"["turn","m"]"#, "agent", "계획"),
         ]
     );
 }
@@ -328,21 +338,73 @@ fn text_that_an_app_put_around_the_request_is_removed() {
     );
     assert_eq!(own_words(&both).unwrap(), words);
 
-    let quoted = json!({ "instruction": "이 줄을 고치세요", "quotedContext": [
-        { "filePath": "a.rs", "selected": "빼는 글", "feedback": "이름이 길다" }, { "filePath": "b.rs", "feedback": "" }
-    ] });
-    let quoted = serde_json::to_string_pretty(&quoted).unwrap();
-    assert_eq!(own_words(&quoted).unwrap(), "이 줄을 고치세요\n이름이 길다");
-
     for text in [
         "## My request:\n그대로",
         "# Files mentioned by the user:\n뒤에 제목이 없다",
         "설명: <heartbeat> 는 무엇입니까?",
         &browser.replace("</in-app-browser-context>", ""),
-        "{\n  \"instruction\": \"사람이 쓴 JSON\"\n}",
     ] {
         assert_eq!(own_words(text).unwrap(), text);
     }
+}
+
+/// 값은 Desktop 의 `fileMessage` 가 쓰는 모양이다.
+#[test]
+fn only_a_message_with_every_field_of_an_attachment_is_cut() {
+    let file = json!({
+        "filePath": "a.rs", "sourceKind": "worktree_file", "side": "new", "startLine": 1, "endLine": 2,
+        "before": "", "selected": "빼는 글", "after": "", "diffExcerpt": "", "feedback": "이름이 길다",
+        "partial": false, "useOriginal": false, "manifestId": "m"
+    });
+    let viewing = json!({ "kind": "browser", "url": "https://example.invalid", "title": null });
+    let words = |message: &Value| {
+        let text = serde_json::to_string_pretty(message).unwrap();
+        let words = own_words(&text).unwrap();
+        (words != text).then_some(words)
+    };
+    let attached =
+        json!({ "instruction": "이 줄을 고치세요", "quotedContext": [file], "viewing": viewing });
+    assert_eq!(words(&attached).unwrap(), "이 줄을 고치세요\n이름이 길다");
+    for viewing in [
+        json!({ "kind": "commit", "cwd": "/w", "commit": "c" }),
+        json!({ "kind": "issue", "provider": "p", "repositoryId": "r", "issueId": "i", "number": 3 }),
+    ] {
+        let looked = json!({ "instruction": "이것", "viewing": viewing });
+        assert_eq!(words(&looked).unwrap(), "이것");
+    }
+
+    // 칸이 없거나, 종류가 다르거나, 모르는 칸이 있으면 사람이 쓴 JSON 이다. 한 글자도 빼지 않는다.
+    for key in file
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| *key != "manifestId")
+    {
+        let mut missing = attached.clone();
+        missing["quotedContext"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert_eq!(words(&missing), None, "{key}");
+        let mut other_type = attached.clone();
+        other_type["quotedContext"][0][key] = json!([]);
+        assert_eq!(words(&other_type), None, "{key}");
+    }
+    for (key, value) in [
+        ("note", json!("사람이 쓴 칸")),
+        ("instruction", json!(1)),
+        ("quotedContext", json!("글")),
+        ("viewing", json!({ "kind": "모르는 자리" })),
+        (
+            "viewing",
+            json!({ "kind": "browser", "url": "https://example.invalid" }),
+        ),
+    ] {
+        let mut changed = attached.clone();
+        changed[key] = value;
+        assert_eq!(words(&changed), None, "{key}");
+    }
+    assert_eq!(words(&json!({ "instruction": "사람이 쓴 JSON" })), None);
 }
 
 #[test]
