@@ -760,6 +760,118 @@ fn a_match_beyond_the_character_limit_does_not_skip_search() {
 }
 
 #[test]
+fn ten_hits_from_one_project_do_not_hide_the_next_best_project() {
+    for leader in ["a", "b"] {
+        let mut data = enabled();
+        data.projects
+            .extend([project("b", false), project("c", false), project("d", true)]);
+        data.hits = vec![hit(leader, 8.0, "물결"); 10];
+        data.hits
+            .extend([hit("b", 5.0, "파도"), hit("c", 3.0, "바람")]);
+        let (s, f) = service(data);
+        let result = s.find(query("바다")).unwrap();
+        assert_eq!(
+            result
+                .candidates
+                .iter()
+                .map(|c| c.project_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(result.excerpts.len(), 10);
+        let data = f.0.lock().unwrap();
+        assert!(
+            data.searches
+                .iter()
+                .all(|search| search.allowed_projects == ["a", "b", "c"])
+        );
+        assert!(
+            data.searches
+                .iter()
+                .any(|search| search.limit > 10 && search.excerpt_chars == 0)
+        );
+    }
+}
+
+#[test]
+fn retry_checks_new_locks_and_rejects_a_different_work_for_the_same_attempt() {
+    let (s, f) = service(Data {
+        pieces: vec![piece("a", "1", "노란 꽃")],
+        ..enabled()
+    });
+    let mut request = LendRequest {
+        current_project: None,
+        ..loan()
+    };
+    let first = s.lend(request.clone()).unwrap();
+    s.lock(LockRequest {
+        project_id: "a".into(),
+        expected_generation: 3,
+        locked: true,
+    })
+    .unwrap();
+    assert!(s.lend(request.clone()).unwrap().lends.is_empty());
+    request.granted_projects = vec!["a".into()];
+    assert_eq!(s.lend(request.clone()).unwrap(), first);
+    request.work_id = "다른 일".into();
+    assert_eq!(s.lend(request), Err(refused("attempt_work_mismatch")));
+    assert_eq!(f.0.lock().unwrap().lends, first.lends);
+}
+
+#[test]
+fn forget_preserves_provider_qualified_keys_without_merging_two_providers() {
+    let (s, _) = service(Data {
+        source_ids: vec!["codex:t:1".into()],
+        originals: vec!["claude:t:1".into(), "codex:t:1".into()],
+        ..enabled()
+    });
+    let forgotten = s
+        .forget(ForgetRequest {
+            project_id: "a".into(),
+            expected_generation: 3,
+        })
+        .unwrap();
+    assert_eq!(forgotten.source_ids, ["claude:t:1", "codex:t:1"]);
+}
+
+#[test]
+fn clearing_can_be_retried_after_stop_delete_or_count_failure() {
+    for stage in ["stop", "clear", "count"] {
+        let mut data = enabled();
+        data.status.progress.read_talks = 1;
+        data.status.progress.total_talks = 2;
+        data.hits.push(hit("a", 1.0, "기록"));
+        data.fail_clear_at = Some(stage);
+        let (s, f) = service(data);
+        let request = ClearIndexRequest { project_id: None };
+        assert_eq!(
+            s.clear_index(request.clone()),
+            Err(ProjectContextError::Stale)
+        );
+        {
+            let mut data = f.0.lock().unwrap();
+            assert_eq!(data.status.progress.read_talks, 1);
+            assert_eq!(
+                data.status.progress.state == ReadState::Reading,
+                stage == "stop"
+            );
+            assert_eq!(data.hits.is_empty(), stage == "count");
+            data.fail_clear_at = None;
+        }
+        let status = s.clear_index(request).unwrap();
+        assert_eq!(
+            status.progress,
+            ReadProgress {
+                state: ReadState::Stopped,
+                total_talks: 2,
+                ..Default::default()
+            }
+        );
+        assert!(f.0.lock().unwrap().hits.is_empty());
+    }
+}
+
+#[test]
 fn list_keeps_the_collectors_counts_and_enabling_only_adds_locks() {
     let (s, f) = service(Data {
         projects: vec![project("a", true)],

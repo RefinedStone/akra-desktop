@@ -61,11 +61,7 @@ pub(super) fn find(
         excerpt_chars: EXCERPT_CHARS,
     };
     let mut hits = service.index.find(&search).map_err(storage)?;
-    let scores: Vec<_> = hits
-        .iter()
-        .map(|hit| (hit.excerpt.project_id.as_str(), hit.score))
-        .collect();
-    let ranked = rules::rank(&scope, &request.query, &scores);
+    let ranked = rank_hits(service, &scope, &request, &search, &hits)?;
     let selected = Selection::new(ranked, first.pieces);
     if selected.answered(&search.terms) {
         return selected.response(service, &[], scope.has_locked);
@@ -83,6 +79,47 @@ pub(super) fn find(
     }
     let excerpts = ranked_excerpts(hits, &selected.ranked);
     selected.response(service, &excerpts, scope.has_locked)
+}
+
+/// 토막 열 개를 한 프로젝트가 차지해도 그 다음 후보의 점수를 본다.
+/// BM25를 서로 견줄 수 있도록 허용 목록과 검색어는 그대로 두고, 추가 조회는
+/// 토막 본문 없이 순위에 필요한 결과 수만 늘린다.
+fn rank_hits(
+    service: &ProjectContextService,
+    scope: &rules::AllowedProjects<'_>,
+    request: &FindRequest,
+    search: &TalkSearch,
+    first: &[TalkMatch],
+) -> ContextResult<rules::RankedProjects> {
+    let current = request
+        .current_project
+        .as_deref()
+        .filter(|id| scope.contains(id));
+    let slots = (2 + usize::from(current.is_some())).min(search.allowed_projects.len());
+    let mut probe = TalkSearch {
+        excerpt_chars: 0,
+        ..search.clone()
+    };
+    let mut more;
+    let mut hits = first;
+    loop {
+        let scores: Vec<_> = hits
+            .iter()
+            .map(|hit| (hit.excerpt.project_id.as_str(), hit.score))
+            .collect();
+        let ranked = rules::rank(scope, &request.query, &scores);
+        // 빈자리가 있는데도 점수를 받은 프로젝트가 후보에서 빠졌으면
+        // M4가 명시한 이름·별명만 고른 것이다.
+        if hits.len() < probe.limit
+            || ranked.candidates().len() >= slots
+            || scores.iter().any(|(id, _)| !ranked.contains(id))
+        {
+            return Ok(ranked);
+        }
+        probe.limit = probe.limit.saturating_mul(2);
+        more = service.index.find(&probe).map_err(storage)?;
+        hits = &more;
+    }
 }
 
 fn search_terms(
