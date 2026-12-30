@@ -48,7 +48,9 @@ without context. Only an edit that could not be saved because of that is shown.
 - Bots and engines appear only in the structure view.
 
 `test/e2e/akra-context.mjs` checks this in the production window against the
-fake Gateway.
+fake Gateway. `test/e2e/akra-context-gateway.mjs` uses a real Gateway, a real
+ledger, synthetic Codex conversations and a fake bot. Run it by hand: it needs
+`AKRA_GATEWAY_BIN` and `AKRA_CODEX_ENTRY`.
 
 ## Source contract for C7
 

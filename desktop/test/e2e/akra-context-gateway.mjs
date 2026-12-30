@@ -1,0 +1,413 @@
+// 화면 시험: 프로젝트 맥락을 실제 Gateway 에 이어 켜기부터 끄기까지 쓴다 (plan 65 V2, #4571). 버리는 홈, 지어낸 대화, 가짜 봇이다.
+// `akra-context.mjs` 는 CI 에서 도는 가짜 Gateway 의 시험이다. 이것은 빌드한 Gateway 와 Codex CLI 가 있어야 해서 따로 있다.
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+
+import { _electron as electron } from "playwright-core";
+
+import { closeApp } from "./fixtures/closeApp.mjs";
+import { createWorld } from "./fixtures/contextWorld.mjs";
+import { drawAlways, observeHiddenWindow } from "./fixtures/hiddenWindow.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const output = process.env.AKRA_E2E_ARTIFACT_DIR ?? join(root, "test-results/akra-context-gateway");
+await mkdir(output, { recursive: true });
+const world = createWorld({ gateway: process.env.AKRA_GATEWAY_BIN, codex: process.env.AKRA_CODEX_ENTRY });
+
+const MANY = 500;
+const ENGRAVE = "각인은 염료 승화로 합니다. 레이저는 표면이 녹아 번졌습니다.", LASER = "각인은 레이저로만 합니다.";
+const REFUND = "체험 사흘 전까지 전액 환불로 정했습니다.";
+const LUNCH = "급식 알림은 하루 전에 한 번만 보내기로 했습니다.";
+const INSIDE = /봇|조각|토막|장부|색인|영수증|Codex|Claude|\bdot\b|thread|turn:|repo-/;
+
+let app, page, hidden;
+const errors = [];
+const passed = (name) => console.log("PASS " + name);
+const at = (id) => page.getByTestId(id);
+const until = async (condition, what, ms = 20_000) => {
+  for (const end = performance.now() + ms; !await condition();) {
+    assert.ok(performance.now() < end, what);
+    await page.waitForTimeout(50);
+  }
+};
+/** 숨긴 창은 바뀐 것이 없으면 프레임을 만들지 않는다. 보이지 않는 점 하나를 계속 그리게 하고 찍는다. */
+const shot = async (name) => {
+  // 설정 창은 길다. 맥락의 자리를 찍는다.
+  if (await at("context-settings").isVisible()) await at("context-settings").evaluate((box) => box.scrollIntoView({ block: "center" }));
+  await page.evaluate(() => {
+    const dot = Object.assign(document.createElement("i"), { id: "test-paint" });
+    dot.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px";
+    (document.querySelector("dialog[open]") ?? document.body).append(dot);
+    dot.animate([{ background: "#7771" }, { background: "#7772" }], { duration: 100, iterations: Infinity });
+  });
+  await page.waitForTimeout(200);
+  await hidden.captureViewport({ path: join(output, `${name}.png`), stage: name });
+  await page.evaluate(() => document.getElementById("test-paint").remove());
+};
+const resize = async (width, height) => {
+  await hidden.window.evaluate((window, size) => window.setSize(...size), [width, height]);
+  await page.waitForFunction((width) => Math.abs(innerWidth - width) < 20, width);
+};
+const dark = (on) => page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, on ? "dark" : "light");
+async function launch(language = "ko") {
+  const { HOME, AKRA_HOME, CODEX_HOME, CLAUDE_CONFIG_DIR } = world.env;
+  const env = { ...process.env, HOME, AKRA_HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, AKRA_DESKTOP_USER_DATA: HOME,
+    AKRA_GATEWAY_ENDPOINT: world.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_LANGUAGE: language };
+  delete env.ELECTRON_RUN_AS_NODE;
+  app = await electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [root, "--force-device-scale-factor=1"], env });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(20_000);
+  page.on("pageerror", (error) => errors.push(String(error)));
+  hidden = await observeHiddenWindow(app, page);
+  await drawAlways(app);
+  await resize(1280, 800);
+  await at("akra-open").click({ timeout: 60_000 });
+}
+const settings = async () => { await at("settings-open").click(); await at("settings-nav-chat").click(); await at("context-state").waitFor(); };
+const closeSettings = async () => { await page.keyboard.press("Escape"); await at("settings").waitFor({ state: "hidden" }); };
+const context = () => at("akra-context");
+const row = (text) => context().getByTestId("akra-piece").filter({ hasText: text });
+const tool = async (text, name) => { await row(text).hover(); await row(text).getByTestId(`akra-piece-${name}`).click(); };
+const project = (name) => at("context-project").filter({ hasText: name });
+const lines = () => page.locator("[data-said]").allInnerTexts();
+const reads = () => at("akra-read").evaluateAll((all) => all.map((each) => each.textContent));
+const talkedOf = (name) => until(async () => (await context().locator("h3").innerText()).startsWith(name), `the sheet shows ${name}`);
+const noContext = async () => assert.doesNotMatch(await at("akra-workspace").evaluate((box) => box.outerHTML), /akra-(read|candidates|map|context|piece)|구조 보기|맥락/);
+/** 기본 화면에 안쪽의 이름이 없고, 좌우로 넘치는 것이 없다. */
+const plain = async (id = "akra-workspace") => {
+  assert.doesNotMatch(await at(id).innerText(), id === "akra-workspace" ? INSIDE : /봇|조각|토막|장부|색인|영수증|thread|turn:|repo-/);
+  assert.deepEqual(await at(id).evaluate((box) => {
+    const edge = box.getBoundingClientRect();
+    return [...box.querySelectorAll("*")].filter((node) => {
+      const each = node.getBoundingClientRect();
+      return each.width > 0 && (each.left < edge.left - 1 || each.right > edge.right + 1);
+    }).map((node) => node.outerHTML.slice(0, 120));
+  }), []);
+};
+
+let asked = 0;
+/** 말하고, 봇이 받은 것을 돌려준다. 봇은 `reply` 를 부를 때까지 답하지 않는다. */
+async function ask(text) {
+  await at("akra-input").fill(text);
+  await at("akra-send").click();
+  return hearing();
+}
+async function hearing() {
+  const number = asked += 1, heard = await world.heard(number);
+  return { heard, async reply(turn) {
+    const count = (await lines()).length;
+    world.answer(number, [{ heard: heard.messages.map((each) => each.number), cites: [], action: "reply", workId: "", answers: [], ...(heard.records && { project: "", keep: [] }), ...turn }]);
+    await until(async () => (await lines()).slice(count).some((line) => line.startsWith(turn.reply)), `the answer “${turn.reply}”`);
+  } };
+}
+/** 지난 대화의 글로 답하고, 그 글을 결정으로 남긴다. */
+async function answerFrom({ heard, reply }, text, question, answer) {
+  const { id, project } = heard.records.excerpts.find((each) => each.text === text);
+  await reply({ reply: answer, cites: [id], project, keep: [{ kind: "decision", ask: question, text, source: id, covers: "" }] });
+}
+
+/** `field` 에 `ms` 동안 글자를 하나씩 친다. 누른 때부터 그 글자를 그린 프레임까지와, 프레임 사이의 가장 긴 시간을 잰다. */
+async function typing(field, ms) {
+  await at(field).fill("");
+  await at(field).focus();
+  await page.evaluate(() => {
+    const seen = globalThis.testTyping = { keys: [], gap: 0, last: performance.now(), on: true };
+    const frame = (now) => { seen.gap = Math.max(seen.gap, now - seen.last); seen.last = now; if (seen.on) requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+    seen.press = ({ timeStamp }) => requestAnimationFrame(() => requestAnimationFrame(() => seen.keys.push(performance.now() - timeStamp)));
+    document.addEventListener("keydown", seen.press, true);
+  });
+  for (const end = performance.now() + ms; performance.now() < end;) { await page.keyboard.press("a"); await page.waitForTimeout(80); }
+  const { keys, gap } = await page.evaluate(() => { const seen = globalThis.testTyping; seen.on = false; document.removeEventListener("keydown", seen.press, true); return { keys: seen.keys, gap: seen.gap }; });
+  await at(field).fill("");
+  keys.sort((a, b) => a - b);
+  return { keys: keys.length, middle: Math.round(keys[Math.floor(keys.length / 2)]), slowest: Math.round(keys.at(-1)), longestFrame: Math.round(gap) };
+}
+
+try {
+  const [keycap, booking, lunch, parcel] = ["키캡 가게", "체험 예약", "급식 알림", "묶음 발송"].map((name) => world.repository(name));
+  world.talk(keycap, ["각인 방식은 어떻게 할까?", ENGRAVE, ...Array.from({ length: 60 }, (_, index) => index % 2 ? `포장 상자 ${index}번은 그대로 둡니다.` : `포장 상자 ${index + 1}번도 필요한가?`)], 12);
+  world.talk(keycap, ["배송 상자는 무엇으로 할까?", "배송 상자는 종이 상자로 합니다."], 9);
+  world.talk(booking, ["환불 규정은 어떻게 할까?", REFUND, "좌석 수는?", "좌석은 여덟 개로 합니다."], 6);
+  world.talk(lunch, ["급식은 언제 알릴까?", LUNCH], 3);
+  // 찾기가 아니라 양을 보는 대화이다. 뒤의 물음과 같은 말을 쓰지 않는다.
+  for (let talk = 1; talk <= MANY; talk += 1) {
+    world.talk(parcel, Array.from({ length: 20 }, (_, index) => index % 2 ? `${talk}호 상자의 ${index}째 물건은 창고 왼쪽 칸에 둡니다. `.repeat(8) : `${talk}호 상자의 ${index + 1}째 물건은 어디에 둘까?`), 20 + talk / 10);
+  }
+  assert.equal(world.migrate(), MANY + 4);
+  await world.start();
+  await launch();
+
+  // 꺼져 있으면 맥락이 없던 때의 화면이고, 파일도 봇이 받는 기록도 없다.
+  const off = await ask("각인 방식은 어떻게 하기로 했지?");
+  assert.equal(off.heard.records, undefined);
+  await off.reply({ reply: "지금은 모릅니다.", action: "talk" });
+  await noContext();
+  await plain();
+  assert.ok(!existsSync(world.at("akra", "context")), "nothing is stored while it is off");
+  await shot("01-off");
+  await settings();
+  await plain("context-settings");
+  await shot("02-settings-off");
+  await dark(true);
+  await shot("03-settings-off-dark");
+  await dark(false);
+  assert.ok(!existsSync(world.at("akra", "context")));
+  passed("off keeps the screen as it is and stores nothing");
+
+  // 잠글 프로젝트를 고르고 켠다. 좁은 창에서도 고를 수 있다.
+  await at("context-begin").click();
+  await at("context-all").waitFor();
+  await page.getByRole("checkbox", { name: /급식 알림/ }).check();
+  await plain("context-settings");
+  await shot("04-choose");
+  await resize(800, 600);
+  await plain("context-settings");
+  await shot("05-choose-narrow");
+  await dark(true);
+  await shot("06-choose-narrow-dark");
+  await dark(false);
+  await resize(1280, 800);
+  await closeSettings();
+  const quiet = await typing("akra-input", 5_000);
+  await settings();
+  await at("context-begin").click();
+  await page.getByRole("checkbox", { name: /급식 알림/ }).check();
+  const other = await world.second();
+  const turnedOn = performance.now();
+  await at("context-turn-on").click();
+  await at("context-reading").waitFor();
+  assert.match(await project("급식 알림").innerText(), /잠금 풀기/);
+  await shot("07-reading");
+  await plain("context-settings");
+  await closeSettings();
+
+  // 읽는 동안 Gateway 는 바뀌었다고 5초에 한 번까지 알리고, 두 화면은 그때마다 목록을 다시 읽는다. 그동안 글을 치고 묻는다.
+  const whileReading = await typing("akra-input", 16_000);
+  const readingAt = performance.now();
+  const early = await ask("오늘은 무엇부터 할까?");
+  const heardWhileReading = Math.round(performance.now() - readingAt);
+  await early.reply({ reply: "정한 순서가 없습니다.", action: "talk" });
+  await settings();
+  const partly = await at("context-count").innerText();
+  const inSettings = await typing("context-search", 12_000);
+  assert.notEqual(await at("context-count").innerText(), partly, "the settings window follows the reading by itself");
+  const listAt = performance.now();
+  await other.ask("akra/project/list");
+  const listMs = Math.round(performance.now() - listAt);
+  await until(async () => await at("context-reading").getAttribute("data-phase") === "done", "every conversation is read", 600_000);
+  const readInMs = Math.round(performance.now() - turnedOn);
+  // 켠 요청의 알림은 바로 온다. 그 뒤의 것이 읽은 만큼의 알림이다.
+  const gaps = other.notices.slice(1).map((each, index) => Math.round(each - other.notices[index]));
+  console.log("MEASURED", JSON.stringify({ talks: MANY + 4, quiet, whileReading, inSettings, heardWhileReading, listMs, partly, readInMs, gaps }));
+  assert.ok(gaps.length >= 3, "the Gateway tells that more was read");
+  assert.equal(await at("context-count").innerText(), `대화 ${MANY + 4}개 중 ${MANY + 4}개 읽음`);
+  assert.equal(await at("context-failed").count(), 0);
+  for (const each of [whileReading, inSettings]) assert.ok(each.slowest < 1_000 && each.longestFrame < 1_000, "the screen does not stop while conversations are read");
+  await shot("08-read");
+  await closeSettings();
+  passed("turning it on reads every conversation without stopping the screen");
+
+  // 코드가 찾은 것이 먼저, 답이 다음이다. 잠긴 프로젝트의 글은 봇에 가지 않는다.
+  const first = await ask("각인 방식은 어떻게 하기로 했지?");
+  await until(async () => (await lines()).at(-1).startsWith("찾은 지난 기록은"), "what the code found comes before the answer");
+  await until(async () => await at("akra-note").innerText() === "Akra가 듣는 중입니다…", "Akra still listens");
+  await shot("09-found-first");
+  await answerFrom(first, ENGRAVE, "각인 방식", "염료 승화로 하기로 했습니다.");
+  await talkedOf("키캡 가게 맥락");
+  await row(ENGRAVE).waitFor();
+  await plain();
+  await shot("10-answer");
+  const second = await ask("체험 환불은 언제까지 되지? 급식 알림은?");
+  assert.equal(second.heard.records.locked, true);
+  for (const { heard } of [first, second]) assert.doesNotMatch(JSON.stringify(heard.records), /급식/);
+  await answerFrom(second, REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.");
+  await talkedOf("체험 예약 맥락");
+  await row(REFUND).waitFor();
+  assert.equal(await row(ENGRAVE).count(), 0);
+  await shot("11-other-project");
+  passed("the found text comes first, the answer follows, and the sheet follows the project");
+
+  // 원본은 지난 대화의 그 자리에서 열린다. 뒤에 물음이 30개 더 있다.
+  const openEngrave = async () => {
+    await at("akra-read").first().evaluate((node) => { node.open = true; });
+    await at("akra-read").first().getByTestId("akra-source").click();
+    await page.waitForFunction(() => {
+      const view = document.querySelector("[data-testid=conversation]"), turn = document.querySelector('[data-turn-id="turn-0"]');
+      return view && turn?.innerText.includes("각인은 염료 승화로") && Math.abs(turn.getBoundingClientRect().top - view.getBoundingClientRect().top) < 40;
+    });
+  };
+  await openEngrave();
+  await shot("12-source");
+  await at("akra-open").click();
+  passed("a source opens the conversation at its place");
+
+  // 고친 글은 다음 답부터 쓰인다. 앞의 답은 그때 읽은 글이다.
+  await (await ask("키캡 가게 각인 이야기를 다시 해 줘")).reply({ reply: "네.", action: "talk" });
+  await talkedOf("키캡 가게 맥락");
+  await tool(ENGRAVE, "edit");
+  await at("akra-edit-text").fill(LASER);
+  await shot("13-edit");
+  await at("akra-edit-save").click();
+  await row(LASER).waitFor();
+  const third = await ask("키캡 각인 방식은 지금 어떻지?");
+  const [piece] = third.heard.records.pieces;
+  assert.deepEqual(third.heard.records.pieces.map((each) => each.text), [LASER]);
+  await third.reply({ reply: "레이저로만 합니다.", cites: [piece.id], project: piece.project });
+  await until(async () => (await reads()).at(-1).includes(LASER), "the new answer read the new text");
+  assert.ok((await reads())[0].includes(ENGRAVE) && !(await reads())[0].includes(LASER), "the earlier answer keeps the text it read");
+  // 다른 접속에서 바꾼 것은 이 창이 알림을 듣고 다시 읽는다.
+  const { pieces, projects } = await other.ask("akra/project/list");
+  const { id: pieceId, projectId } = pieces.find((each) => each.piece.text === LASER).piece;
+  await other.ask("akra/project/piece/pin", { piece: { pieceId, projectId }, expectedGeneration: projects.find((each) => each.project.id === projectId).project.generation, pinned: true });
+  await until(async () => (await row(LASER).innerText()).includes("고정 해제"), "the screen follows a change of another client", 5_000);
+  await tool(LASER, "delete");
+  await shot("14-delete");
+  await at("confirm").getByRole("button", { name: "지우기" }).click();
+  await row(LASER).waitFor({ state: "detached" });
+  const fourth = await ask("키캡 각인 방식은 정했나?");
+  assert.deepEqual(fourth.heard.records.pieces, []);
+  await fourth.reply({ reply: "정한 것이 없습니다.", action: "talk" });
+  assert.ok((await reads()).at(-1).includes(LASER));
+  await plain();
+  await shot("15-deleted");
+  passed("an edit and a deletion count from the next answer on");
+
+  // 어느 프로젝트인지 두 번 물어도 새 물음의 단추를 누를 수 있다. 고른 말은 그 물음의 답이다.
+  const unsure = [];
+  for (const text of ["각인과 환불은 어디에 적었지?", "환불과 각인을 정한 곳은?"]) {
+    unsure.push(text);
+    await (await ask(text)).reply({ reply: `어느 프로젝트인가요? (${unsure.length})`, action: "ask" });
+  }
+  const [older, newer] = [at("akra-candidates").first(), at("akra-candidates").last()];
+  await until(async () => await newer.getByRole("button", { name: "체험 예약" }).isEnabled(), "the newest question is open");
+  assert.ok(await older.getByRole("button", { name: "체험 예약" }).isDisabled(), "a newer question closes the older one");
+  await plain();
+  await shot("16-question");
+  await newer.getByRole("button", { name: "체험 예약" }).click();
+  const picked = await hearing();
+  assert.equal(picked.heard.messages[0].picked.question, unsure[1]);
+  assert.doesNotMatch(JSON.stringify(picked.heard.records), /키캡/);
+  await picked.reply({ reply: "체험 예약에서 사흘 전으로 정했습니다.", action: "talk" });
+  assert.ok(await newer.getByRole("button", { name: "키캡 가게" }).isDisabled(), "an answered question is closed");
+  passed("a picked project answers the newest question");
+
+  // 연결이 끊기거나, 답하던 Gateway 가 죽거나, 앱을 다시 켜도 앞의 대화와 출처가 그대로이다.
+  const kept = async () => ({ lines: await lines(), reads: await reads() });
+  const back = async (before) => {
+    await at("akra-open").click({ timeout: 60_000 });
+    await until(async () => (await reads()).length === before.reads.length, "the context is back");
+    const now = await kept();
+    assert.deepEqual({ ...now, lines: now.lines.slice(0, before.lines.length) }, before);
+  };
+  const before = await kept();
+  other.close();
+  world.disconnect();
+  await at("akra-open").waitFor({ state: "hidden" });
+  await back(before);
+  await at("akra-input").fill("배송 상자는 무엇이지?");
+  await at("akra-send").click();
+  await world.heard(asked += 1);
+  const waiting = await kept();
+  await world.stop("SIGKILL");
+  await at("akra-open").waitFor({ state: "hidden" });
+  await world.start();
+  await back(waiting);
+  await (await hearing()).reply({ reply: "종이 상자입니다.", action: "talk" });
+  assert.equal((await lines()).filter((line) => line.startsWith("종이 상자입니다.")).length, 1);
+  const answered = await kept();
+  await closeApp(app);
+  await launch();
+  await back(answered);
+  await openEngrave();
+  await at("akra-open").click();
+  await shot("17-restarted");
+  passed("a lost connection, a killed Gateway and a new window keep the talk and its sources");
+
+  // 잠그면 그 프로젝트의 글이 화면과 봇에서 사라진다.
+  await settings();
+  await project("체험 예약").getByRole("button", { name: /잠그기/ }).click();
+  await project("체험 예약").getByRole("button", { name: /잠금 풀기/ }).waitFor();
+  await shot("18-locked");
+  await closeSettings();
+  await until(async () => (await reads()).some((each) => each.includes("잠긴 프로젝트의 맥락입니다.")), "the locked text is covered");
+  assert.ok(!(await page.content()).includes(REFUND), "a locked text is not on the page");
+  await shot("19-after-lock");
+  const fifth = await ask("체험 환불은 며칠 전까지였지?");
+  assert.equal(fifth.heard.records.locked, true);
+  assert.doesNotMatch(JSON.stringify(fifth.heard.records), /체험|환불/);
+  await fifth.reply({ reply: "잠긴 프로젝트가 있어 그 안은 보지 않았습니다.", action: "talk" });
+  passed("a locked project leaves the screen and the bot");
+
+  // 잊으면 저장한 글이 지워지고 다시 찾지 못한다.
+  assert.ok(world.stored("염료 승화"));
+  await settings();
+  await project("키캡 가게").getByRole("button", { name: /잊기/ }).click();
+  await shot("20-forget");
+  await dark(true);
+  await shot("21-forget-dark");
+  await dark(false);
+  await at("confirm").getByRole("button", { name: "프로젝트 잊기" }).click();
+  await at("context-note").waitFor();
+  assert.equal(await project("키캡 가게").count(), 0);
+  // 다시 켠 Gateway 는 다 읽은 대화의 끝도 한 번씩 다시 확인한다.
+  console.log("AFTER RESTART", await at("context-reading").getAttribute("data-phase"), await at("context-count").innerText());
+  await until(async () => await at("context-count").innerText() === `대화 ${MANY + 2}개 중 ${MANY + 2}개 읽음`, "the count follows the forgotten project", 600_000);
+  await shot("22-forgot");
+  await closeSettings();
+  assert.ok(!world.stored("염료 승화"), "no file of the context has the forgotten text");
+  const sixth = await ask("키캡 각인 방식은 어떻게 하기로 했지?");
+  assert.doesNotMatch(JSON.stringify(sixth.heard.records), /각인|키캡/);
+  await sixth.reply({ reply: "모릅니다.", action: "talk" });
+  passed("a forgotten project is deleted and is not found again");
+
+  // 끄면 처음 화면이다. 저장한 것과 잠금은 남는다.
+  await settings();
+  await at("context-turn-off").click();
+  await shot("23-turn-off");
+  await at("confirm").getByRole("button", { name: "맥락 끄기" }).click();
+  await at("context-begin").waitFor();
+  await dark(true);
+  await shot("24-turned-off-dark");
+  await dark(false);
+  await closeSettings();
+  await noContext();
+  const last = await ask("각인 방식은?");
+  assert.equal(last.heard.records, undefined);
+  await last.reply({ reply: "모르겠습니다.", action: "talk" });
+  assert.ok(world.stored(REFUND));
+  await shot("25-off-again");
+  passed("turning it off returns to the first screen and keeps what was saved");
+
+  // 영어 화면이다.
+  await closeApp(app);
+  await launch("en");
+  await settings();
+  await shot("26-en-off");
+  await at("context-begin").click();
+  await at("context-all").waitFor();
+  await shot("27-en-choose");
+  await at("context-turn-on").click();
+  await at("context-reading").waitFor();
+  await shot("28-en-on");
+  assert.doesNotMatch((await at("context-settings").innerText()).replaceAll(/급식 알림|체험 예약|묶음 발송/g, ""), /[가-힣]/);
+  await project("묶음 발송").getByRole("button", { name: /Forget/ }).click();
+  await shot("29-en-forget");
+  await page.keyboard.press("Escape");
+  await closeSettings();
+  await at("akra-read").first().waitFor();
+  await shot("30-en-akra");
+  passed("the same screens work in English");
+
+  assert.deepEqual(errors, []);
+  await hidden.assertHidden("end");
+} catch (error) {
+  console.log(world.log().slice(-3000));
+  throw error;
+} finally {
+  if (app) await closeApp(app);
+  await world.close();
+}
