@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Icon } from "../../../src/renderer/design/icons";
 import type { VariantProps } from "../../../src/renderer/scenario/scenarioBridge";
 import { Batch, ForgetButton, Name, useSearch } from "../projects";
-import { Controls, LOCK, Notice, Reading, Screen, SetupActions, SOURCE, useSettings, type Settings } from "../shared";
+import { Controls, LOCK, neighbor, Notice, Reading, Screen, SetupActions, SOURCE, useSettings, type Settings } from "../shared";
 
 function List({ data }: { data: Settings }) {
   const { locked, setup, state: { projects } } = data;
@@ -26,17 +26,23 @@ function List({ data }: { data: Settings }) {
       {!rows.length && <li className="cs-empty">{query ? "일치하는 프로젝트가 없어요." : "프로젝트가 없어요."}</li>}
       {rows.map(project => {
         const checked = locked.has(project.id);
-        const change = () => data.change([project]);
+        const change = (control: HTMLElement) => {
+          if (onlyLocked) {
+            const next = neighbor(control) ?? control.closest(".cs-list")?.querySelector<HTMLInputElement>("input[type=search]");
+            next?.focus();
+          }
+          data.change([project]);
+        };
         const id = `cs-lock-${project.id}`;
         return <li className="cs-row" key={project.id} data-locked={checked}>
           {setup ? <label className="cs-line">
-            <input type="checkbox" checked={checked} onChange={change} aria-label={`${project.name} 잠그기`} data-testid={id} />
+            <input type="checkbox" checked={checked} onChange={event => change(event.currentTarget)} aria-label={`${project.name} 잠그기`} data-testid={id} />
             <Name project={project} />
             {checked && <strong className="cs-line"><Icon name="lock" />잠김</strong>}
           </label> : <>
             <Icon name={checked ? "lock" : "folder"} />
             <Name project={project} />
-            <button aria-label={`${project.name} ${checked ? "잠금 풀기" : "잠그기"}`} onClick={change} data-testid={id}>{checked ? "잠금 풀기" : "잠그기"}</button>
+            <button aria-label={`${project.name} ${checked ? "잠금 풀기" : "잠그기"}`} onClick={event => change(event.currentTarget)} data-testid={id}>{checked ? "잠금 풀기" : "잠그기"}</button>
             <ForgetButton data={data} project={project} />
           </>}
         </li>;

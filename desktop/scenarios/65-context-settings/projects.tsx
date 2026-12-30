@@ -20,7 +20,7 @@ export function useSearch(projects: Project[]) {
 
 export function ForgetButton({ data, project }: { data: Settings; project: Project }) {
   return <button className="cs-quiet cs-forget" aria-label={`${project.name} 프로젝트 잊기`} data-testid={`cs-forget-${project.id}`}
-    onClick={() => data.ask({ kind: "forget", project })}>잊기</button>;
+    onClick={event => data.ask({ kind: "forget", project, trigger: event.currentTarget })}>잊기</button>;
 }
 
 export function Name({ project }: { project: Project }) {
