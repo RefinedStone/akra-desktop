@@ -1,5 +1,5 @@
 //! Real local ledger, a scripted reader and no network or model.
-use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Role};
+use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, Role};
 use akra_domain::domain::akra_work::engine::EngineSettings;
 use akra_domain::domain::akra_work::{ChunkState, Said, Speaker, Work, WorkStage};
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
@@ -466,7 +466,14 @@ fn closed(id: &str, number: u64, stage: WorkStage) -> Work {
     w.id = id.into();
     w.stage = stage;
     w.chunks.truncate(1);
-    w.chunks[0].pull.as_mut().unwrap().number = number;
+    let chunk = &mut w.chunks[0];
+    chunk.pull.as_mut().unwrap().number = number;
+    if stage == WorkStage::Stopped {
+        // stop_work keeps the link on the unmerged chunk, dropping its attempt.
+        chunk.state = ChunkState::Dropped;
+        chunk.attempt_id = None;
+        chunk.note = Some("이 일을 그만두었습니다.".into());
+    }
     w.questions.clear();
     w
 }
@@ -489,7 +496,25 @@ fn a_follow_up_question_can_see_only_the_previous_finished_work() {
     setup(|db, bot| {
         let mut last = closed("w-last", 103, WorkStage::Done);
         let mut other = closed("w-other", 104, WorkStage::Done);
-        db.save(&mut last, WorkChange::default()).unwrap();
+        let mut attempt: Attempt =
+            serde_json::from_value(fixture()["ledger"]["attempts"][0].clone()).unwrap();
+        attempt.work_id.clone_from(&last.id);
+        // Even a stale attempt still marked as running must stay off the card.
+        let mut stale = attempt.clone();
+        stale.id = "old-attempt".into();
+        stale.state = AttemptState::Sending;
+        let history = [attempt, stale];
+        let receipt: Receipt =
+            serde_json::from_value(fixture()["ledger"]["receipts"][0].clone()).unwrap();
+        db.save(
+            &mut last,
+            WorkChange {
+                attempts: &history,
+                receipt: Some(&receipt),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         db.save(&mut other, WorkChange::default()).unwrap();
         previous(&db, Some("w-last"));
         say(&db, "어디까지 진행됐나요?");
@@ -508,9 +533,68 @@ fn a_follow_up_question_can_see_only_the_previous_finished_work() {
         assert_eq!(cards[0]["decisions"], json!([]));
         assert_eq!(cards[0]["receipt"], "");
         assert_eq!(db.said(2).unwrap()[0].work_id.as_deref(), Some("w-last"));
+        assert_eq!(cards[0]["bot"], Value::Null);
+        assert!(!inputs[0].to_string().contains(&receipt.line));
         assert_eq!(db.work("w-last").unwrap(), Some(last));
-        assert!(db.attempts(None).unwrap().is_empty());
+        assert_eq!(db.receipts("w-last").unwrap(), [receipt]);
+        assert_eq!(db.attempts(None).unwrap(), history);
     });
+}
+
+#[test]
+fn a_single_finished_citation_survives_into_the_next_question() {
+    for stage in [WorkStage::Done, WorkStage::Stopped] {
+        setup(|db, bot| {
+            let mut finished = closed("w-last", 103, stage);
+            let mut other = closed("w-other", 104, WorkStage::Done);
+            db.save(&mut finished, WorkChange::default()).unwrap();
+            db.save(&mut other, WorkChange::default()).unwrap();
+            say(&db, "PR #103은 어떻게 됐나요?");
+            let mut response = turn(&[1], "reply");
+            response["cites"] = json!(["w-last"]);
+            *bot.outputs.lock().unwrap() = vec![json!([response]), json!([turn(&[3], "talk")])];
+            run(&db, &bot).unwrap();
+            say(&db, "그럼 끝났나요?");
+            run(&db, &bot).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 2);
+            for input in inputs.iter() {
+                let cards = input["cards"].as_array().unwrap();
+                assert_eq!(cards.len(), 1);
+                assert_eq!(cards[0]["id"], "w-last");
+                assert_eq!(cards[0]["closed"], json!(stage));
+                assert_eq!(
+                    cards[0]["chunks"][0]["state"],
+                    json!(finished.chunks[0].state)
+                );
+                assert_eq!(cards[0]["chunks"][0]["pr"], 103);
+            }
+            assert_eq!(db.said(1).unwrap()[0].work_id.as_deref(), Some("w-last"));
+            assert_eq!(db.work("w-last").unwrap(), Some(finished));
+            assert!(db.attempts(None).unwrap().is_empty());
+        });
+    }
+}
+
+#[test]
+fn a_talk_or_multiple_citations_do_not_infer_a_finished_target() {
+    for (action, cites) in [("talk", json!(["w-1"])), ("reply", json!(["w-1", "w-2"]))] {
+        setup(|db, bot| {
+            for n in [1, 2] {
+                let mut w = closed(&format!("w-{n}"), n, WorkStage::Done);
+                db.save(&mut w, WorkChange::default()).unwrap();
+            }
+            say(&db, "#1, #2의 상태는?");
+            let mut response = turn(&[1], action);
+            response["cites"] = cites;
+            *bot.outputs.lock().unwrap() = vec![json!([response]), json!([turn(&[3], "talk")])];
+            run(&db, &bot).unwrap();
+            assert_eq!(db.said(1).unwrap()[0].work_id, None);
+            say(&db, "끝났나요?");
+            run(&db, &bot).unwrap();
+            assert_eq!(bot.inputs.lock().unwrap()[1]["cards"], json!([]));
+        });
+    }
 }
 
 #[test]

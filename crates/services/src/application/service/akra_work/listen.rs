@@ -204,7 +204,7 @@ impl ListenService {
                 break;
             }
             let instructions = batch.cards.iter().any(|c| c.closed.is_some()).then(|| {
-                format!("{INSTRUCTIONS} closed가 있는 카드는 완료(done) 또는 중단(stopped)한 일이다. 장부에 적힌 상태와 연결된 PR을 답하는 데만 쓴다. plan이나 decide의 대상으로 쓰지 않는다.")
+                format!("{INSTRUCTIONS} closed가 있는 카드는 완료(done) 또는 중단(stopped)한 일이다. 장부에 적힌 상태와 연결된 PR을 답하는 데만 쓴다. dropped는 조각을 뺐다는 뜻이며 PR 자체가 닫혔다는 뜻은 아니다. plan이나 decide의 대상으로 쓰지 않는다.")
             });
             let output = self.bot.read(
                 AkraWorkBotRequest {
@@ -417,6 +417,16 @@ impl ListenService {
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
         if !turn.work_id.is_empty() {
             said.work_id = Some(turn.work_id.clone());
+        } else if matches!(turn.action, Action::Reply)
+            && let [id] = turn.cites.as_slice()
+            && batch
+                .cards
+                .iter()
+                .any(|card| card.id == *id && card.closed.is_some())
+        {
+            // Persist the single verified source for the direct follow-up.
+            // Never choose between citations or infer a target for small talk.
+            said.work_id = Some(id.clone());
         }
         if matches!(turn.action, Action::Reply | Action::Talk) {
             if turn.cites.is_empty() && matches!(turn.action, Action::Reply) {

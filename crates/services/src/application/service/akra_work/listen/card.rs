@@ -21,6 +21,15 @@ fn linked(work: &Work, chunk: &Chunk) -> Option<u64> {
     (pull.repository_id == work.repository.as_ref()?.id).then_some(pull.number)
 }
 
+// Stopping keeps linked PRs as history. Never bring back retired,
+// unlinked chunks or treat a stopped PR as merged or closed on GitHub.
+fn visible_chunks(work: &Work) -> impl Iterator<Item = &Chunk> {
+    work.chunks.iter().filter(|c| {
+        c.state != ChunkState::Dropped
+            || (work.stage == WorkStage::Stopped && linked(work, c).is_some())
+    })
+}
+
 pub(super) fn closed(work: &Work) -> bool {
     matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
 }
@@ -45,10 +54,7 @@ pub(super) fn select<'a>(
     works.retain(|work| {
         !closed(work)
             || recent == Some(work.id.as_str())
-            || work.chunks.iter().any(|c| {
-                c.state != ChunkState::Dropped
-                    && linked(work, c).is_some_and(|n| named.contains(&n))
-            })
+            || visible_chunks(work).any(|c| linked(work, c).is_some_and(|n| named.contains(&n)))
     });
 }
 
@@ -58,11 +64,7 @@ pub(super) fn prioritize<'a>(
 ) -> HashSet<u64> {
     let mut links = HashMap::new();
     for work in works.iter() {
-        for chunk in work
-            .chunks
-            .iter()
-            .filter(|c| c.state != ChunkState::Dropped)
-        {
+        for chunk in visible_chunks(work) {
             if let Some(n) = linked(work, chunk) {
                 links.insert(n, work.id.clone());
             }
@@ -137,11 +139,7 @@ impl Card {
             return Ok(false);
         }
         let references = references(speech);
-        let mut chunks: Vec<_> = work
-            .chunks
-            .iter()
-            .filter(|c| c.state != ChunkState::Dropped)
-            .collect();
+        let mut chunks: Vec<_> = visible_chunks(work).collect();
         let rank_chunk = |c: &&Chunk| {
             if let Some(order) =
                 linked(work, c).and_then(|n| references.iter().position(|r| *r == n))
