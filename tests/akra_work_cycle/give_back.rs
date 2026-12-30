@@ -395,6 +395,7 @@ fn a_lent_piece_that_the_dot_repeats_is_not_a_new_fact() {
             source_ref: "1".into(),
             source_version: None,
             seen_at: NOW,
+            said_at: None,
         },
         at: NOW,
     }];
@@ -439,6 +440,7 @@ fn the_words_of_a_dot_that_saw_locked_material_are_never_read() {
                 source_ref: "1".into(),
                 source_version: None,
                 seen_at: NOW,
+                said_at: None,
             },
             at: NOW,
         }];
