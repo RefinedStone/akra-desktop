@@ -65,7 +65,8 @@ fn find_piece<'a>(
         .listed
         .pieces
         .iter_mut()
-        .find(|p| p.id == reference.piece_id && p.project_id == reference.project_id)
+        .find(|p| p.piece.id == reference.piece_id && p.piece.project_id == reference.project_id)
+        .map(|listed| &mut listed.piece)
         .ok_or_else(|| ProjectContextError::Refused("fixture_piece_missing".into()))
 }
 
@@ -101,12 +102,15 @@ impl ProjectContextPort for FakeProjectContext {
                     .listed
                     .pieces
                     .iter()
-                    .find(|p| p.id == reference.piece_id && p.project_id == reference.project_id)
+                    .find(|p| {
+                        p.piece.id == reference.piece_id
+                            && p.piece.project_id == reference.project_id
+                    })
                     .ok_or_else(|| ProjectContextError::Refused("fixture_piece_missing".into()))?;
                 Ok(Lend {
                     work_id: request.work_id.clone(),
                     attempt_id: request.attempt_id.clone(),
-                    piece: ReadPiece::from(piece),
+                    piece: ReadPiece::from(&piece.piece),
                     at: state.now,
                 })
             })
@@ -127,7 +131,10 @@ impl ProjectContextPort for FakeProjectContext {
             return Err(ProjectContextError::Stale);
         }
         state.puts.push(request.clone());
-        state.listed.pieces.push(request.piece.clone());
+        state.listed.pieces.push(ListedPiece {
+            piece: request.piece.clone(),
+            status: PieceStatus::Unchecked,
+        });
         Ok(request.piece)
     }
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
@@ -146,10 +153,9 @@ impl ProjectContextPort for FakeProjectContext {
     fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty> {
         let mut state = self.enabled()?;
         find_piece(&mut state, &request.piece, request.expected_generation)?;
-        state
-            .listed
-            .pieces
-            .retain(|p| p.id != request.piece.piece_id || p.project_id != request.piece.project_id);
+        state.listed.pieces.retain(|p| {
+            p.piece.id != request.piece.piece_id || p.piece.project_id != request.piece.project_id
+        });
         Ok(Empty {})
     }
     fn lock(&self, request: LockRequest) -> ContextResult<Project> {
@@ -182,7 +188,7 @@ impl ProjectContextPort for FakeProjectContext {
         state
             .listed
             .pieces
-            .retain(|p| p.project_id != request.project_id);
+            .retain(|p| p.piece.project_id != request.project_id);
         state
             .lends
             .retain(|lend| lend.piece.project_id != request.project_id);
@@ -212,7 +218,7 @@ mod tests {
             locked_projects: vec![],
         })
         .unwrap();
-        let mut piece = fake.list().unwrap().pieces.remove(0);
+        let mut piece = fake.list().unwrap().pieces.remove(0).piece;
         let reference = PieceRef {
             piece_id: piece.id.clone(),
             project_id: piece.project_id.clone(),

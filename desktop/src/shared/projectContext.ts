@@ -52,6 +52,7 @@ export interface Piece {
   readonly coveredBy: string | null;
   readonly pinned: boolean;
 }
+export interface ListedPiece { readonly piece: Piece; readonly status: PieceStatus }
 export interface PieceRef { readonly pieceId: string; readonly projectId: string }
 export interface ReadPiece extends PieceRef {
   readonly kind: PieceKind;
@@ -72,7 +73,7 @@ export interface Lend {
 }
 export interface ContextStatus { readonly enabled: boolean; readonly readTalks: number; readonly totalTalks: number }
 export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
-export interface ListContextResult { readonly projects: readonly Project[]; readonly pieces: readonly Piece[] }
+export interface ListContextResult { readonly projects: readonly Project[]; readonly pieces: readonly ListedPiece[] }
 export interface FindContextParams {
   readonly query: string;
   readonly terms: readonly string[];

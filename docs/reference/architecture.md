@@ -958,3 +958,6 @@ test-support 에서만 존재하며, 정한 결과와 빌림·넣은 조각을 �
 
 `ReadPiece.kind/status` 는 읽은 종류와 출처의 확인 상태를 함께 남긴다. 상태는 `unchecked/current/needsReview/checking/sourceMissing` 이다.
 단순한 `Piece` 변환은 `unchecked` 이며, 낡음 판정·원본 확인·재확인 동작은 M4/M7/M19 에 남긴다.
+
+목록도 `ListedPiece { piece, status }` 로 같은 상태를 전달한다. 정본 `Piece` 에는 조회 시점의 상태를 저장하지 않는다.
+낡음 예시는 `state` 조각으로만 둔다. `decision` 은 낡음 판정 대상이 아니다 (D1 §8).

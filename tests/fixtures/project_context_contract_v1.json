@@ -49,20 +49,42 @@
         ],
         "pieces": [
           {
-            "id": "piece-1",
-            "projectId": "p-example",
-            "kind": "decision",
-            "ask": "샘플 저장 위치는?",
-            "text": "샘플은 로컬에 둔다.",
-            "sourceKind": "talk",
-            "sourceRef": "codex:thread-example:item-1",
-            "sourceVersion": "v1",
-            "seenAt": 1800000000000,
-            "author": {
-              "kind": "person"
+            "piece": {
+              "id": "piece-1",
+              "projectId": "p-example",
+              "kind": "decision",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000,
+              "author": {
+                "kind": "person"
+              },
+              "coveredBy": null,
+              "pinned": false
             },
-            "coveredBy": null,
-            "pinned": false
+            "status": "current"
+          },
+          {
+            "piece": {
+              "id": "piece-state",
+              "projectId": "p-example",
+              "kind": "state",
+              "ask": null,
+              "text": "샘플 파일의 현재 상태를 확인했다.",
+              "sourceKind": "file",
+              "sourceRef": "fixture:commit-example:sample.txt:1",
+              "sourceVersion": "file-v1",
+              "seenAt": 1800000000000,
+              "author": {
+                "kind": "akra"
+              },
+              "coveredBy": null,
+              "pinned": false
+            },
+            "status": "needsReview"
           }
         ]
       }
@@ -89,16 +111,16 @@
         ],
         "pieces": [
           {
-            "pieceId": "piece-1",
+            "pieceId": "piece-state",
             "projectId": "p-example",
-            "ask": "샘플 저장 위치는?",
-            "text": "샘플은 로컬에 둔다.",
-            "sourceKind": "talk",
-            "sourceRef": "codex:thread-example:item-1",
-            "sourceVersion": "v1",
-            "seenAt": 1800000000000,
-            "kind": "decision",
-            "status": "needsReview"
+            "kind": "state",
+            "status": "needsReview",
+            "ask": null,
+            "text": "샘플 파일의 현재 상태를 확인했다.",
+            "sourceKind": "file",
+            "sourceRef": "fixture:commit-example:sample.txt:1",
+            "sourceVersion": "file-v1",
+            "seenAt": 1800000000000
           }
         ],
         "excerpts": [
@@ -396,63 +418,160 @@
   ],
   "readPiecesByStatus": [
     {
-      "pieceId": "piece-1",
+      "pieceId": "piece-state",
       "projectId": "p-example",
-      "ask": "샘플 저장 위치는?",
-      "text": "샘플은 로컬에 둔다.",
-      "sourceKind": "talk",
-      "sourceRef": "codex:thread-example:item-1",
-      "sourceVersion": "v1",
-      "seenAt": 1800000000000,
-      "kind": "decision",
+      "kind": "state",
+      "status": "unchecked",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "current",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "needsReview",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "checking",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    },
+    {
+      "pieceId": "piece-state",
+      "projectId": "p-example",
+      "kind": "state",
+      "status": "sourceMissing",
+      "ask": null,
+      "text": "샘플 파일의 현재 상태를 확인했다.",
+      "sourceKind": "file",
+      "sourceRef": "fixture:commit-example:sample.txt:1",
+      "sourceVersion": "file-v1",
+      "seenAt": 1800000000000
+    }
+  ],
+  "listedPiecesByStatus": [
+    {
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
       "status": "unchecked"
     },
     {
-      "pieceId": "piece-1",
-      "projectId": "p-example",
-      "ask": "샘플 저장 위치는?",
-      "text": "샘플은 로컬에 둔다.",
-      "sourceKind": "talk",
-      "sourceRef": "codex:thread-example:item-1",
-      "sourceVersion": "v1",
-      "seenAt": 1800000000000,
-      "kind": "decision",
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
       "status": "current"
     },
     {
-      "pieceId": "piece-1",
-      "projectId": "p-example",
-      "ask": "샘플 저장 위치는?",
-      "text": "샘플은 로컬에 둔다.",
-      "sourceKind": "talk",
-      "sourceRef": "codex:thread-example:item-1",
-      "sourceVersion": "v1",
-      "seenAt": 1800000000000,
-      "kind": "decision",
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
       "status": "needsReview"
     },
     {
-      "pieceId": "piece-1",
-      "projectId": "p-example",
-      "ask": "샘플 저장 위치는?",
-      "text": "샘플은 로컬에 둔다.",
-      "sourceKind": "talk",
-      "sourceRef": "codex:thread-example:item-1",
-      "sourceVersion": "v1",
-      "seenAt": 1800000000000,
-      "kind": "decision",
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
       "status": "checking"
     },
     {
-      "pieceId": "piece-1",
-      "projectId": "p-example",
-      "ask": "샘플 저장 위치는?",
-      "text": "샘플은 로컬에 둔다.",
-      "sourceKind": "talk",
-      "sourceRef": "codex:thread-example:item-1",
-      "sourceVersion": "v1",
-      "seenAt": 1800000000000,
-      "kind": "decision",
+      "piece": {
+        "id": "piece-state",
+        "projectId": "p-example",
+        "kind": "state",
+        "ask": null,
+        "text": "샘플 파일의 현재 상태를 확인했다.",
+        "sourceKind": "file",
+        "sourceRef": "fixture:commit-example:sample.txt:1",
+        "sourceVersion": "file-v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "akra"
+        },
+        "coveredBy": null,
+        "pinned": false
+      },
       "status": "sourceMissing"
     }
   ]
