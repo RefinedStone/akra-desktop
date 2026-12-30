@@ -103,6 +103,33 @@ fn new_head_replaces_old_receipt_target_and_does_not_reuse_old_ci() {
 }
 
 #[test]
+fn a_commit_that_must_be_fixed_is_watched_until_the_new_one_comes() {
+    let f = Fixture::new();
+    f.own_pull(42);
+    assert_eq!(f.look().result, ReceiptResult::Done);
+    assert_eq!(f.attempt().state, AttemptState::Passed);
+    let old = "a".repeat(40);
+    let say = FollowUp::Fix {
+        key: &old,
+        seen: "PR #42, 검토: 취소한 사람도 쓴다",
+    };
+    f.thrower().follow_up("work", "attempt", say).unwrap();
+    // dot 의 다른 말이 먼저 깨운다. 커밋은 아직 그대로이고 그 CI 는 통과한 것이다.
+    f.wake(LookWake::Idle);
+    assert_eq!(f.attempt().state, AttemptState::Looking);
+    let new = GithubCommitSha::new("b".repeat(40));
+    {
+        let mut pulls = f.github.pulls.lock().unwrap();
+        pulls[0].pull_request.head_sha = new.clone();
+        pulls[0].required_checks.as_mut().unwrap().sha = new.clone();
+    }
+    // 사람이 말하지 않아도 새 커밋을 본다.
+    assert_eq!(f.wake(LookWake::Idle).result, ReceiptResult::Done);
+    assert_eq!(f.attempt().state, AttemptState::Passed);
+    assert_eq!(f.attempt().linked.unwrap().pull.head_sha, new.as_str());
+}
+
+#[test]
 fn same_service_clock_after_a_fast_pc_and_markdown_reply_still_link() {
     let f = Fixture::new();
     f.store.data.lock().unwrap().attempts[0].started_at += 120_000;
