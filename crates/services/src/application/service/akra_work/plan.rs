@@ -180,10 +180,10 @@ impl PlanService<'_> {
         if open.clone().any(looked) {
             // 찾아 보고도 답하지 못한 것은 사람에게 묻는다. 같은 것을 다시 찾지 않는다.
             let mut work = now.work.clone();
-            let unknown = work.decisions.iter_mut();
-            for decision in unknown.filter(|it| researching(it) && looked(it)) {
+            let unknown = work.decisions.iter_mut().enumerate();
+            for (position, decision) in unknown.filter(|(_, it)| researching(it) && looked(it)) {
                 decision.by = DecidedBy::Person;
-                let asked = super::answer::plan::unresolved_question(decision);
+                let asked = super::answer::plan::unresolved_question(decision, position);
                 work.questions.push(asked);
             }
             return self.save(&mut work, &[]);

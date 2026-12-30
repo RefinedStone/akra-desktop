@@ -48,11 +48,28 @@ fn nonempty(value: String) -> Option<String> {
 /// The code could not establish an answer. Ask for the desired outcome,
 /// not for a fact about the implementation. This is also the fallback for
 /// older ledgers and a planner that simply omits the unresolved item.
-pub(in super::super) fn unresolved_question(decision: &Decision) -> Question {
-    let text = format!(
-        "‘{}’에 대해 원하는 동작을 알려 주세요. 따로 원하는 동작이 없으면 기존 설정을 지키면서 세부 구현을 맡길 수 있어요.",
-        decision.ask
-    );
+pub(in super::super) fn unresolved_question(decision: &mut Decision, position: usize) -> Question {
+    // Only the topic prepared for display belongs in the fallback. Never
+    // quote an investigation question or a code lookup inside another question.
+    let topic = decision.ask.trim();
+    let label = topic.chars().count() <= 48
+        && !topic.contains(['`', '_', '/', '\\', ':', '(', ')', '\n', '\r']);
+    // Older planners supplied a ready-to-ask choice instead of a topic.
+    let choice = topic.ends_with("까요?") || (topic.starts_with("Should ") && topic.ends_with('?'));
+    let lead = if label && choice && decision.research_ask.is_some() {
+        topic.to_string()
+    } else if label && !topic.contains(['?', '？']) {
+        format!("‘{topic}’에서 원하는 동작이 따로 있나요?")
+    } else {
+        format!(
+            "확인하지 못한 항목 {}에서 꼭 바꾸고 싶은 동작이 있나요?",
+            position + 1
+        )
+    };
+    let text =
+        format!("{lead} 따로 정하지 않으면 기존 설정과 동작을 지키며 세부 구현만 맡길 수 있어요.");
+    let original = std::mem::replace(&mut decision.ask, text.clone());
+    decision.research_ask.get_or_insert(original);
     question(
         &decision.id,
         &text,
@@ -143,28 +160,34 @@ impl Plan {
                     && (asks_person || proposal.options.is_empty()),
                 "akra_invalid_options"
             );
+            let options: Vec<_> = proposal
+                .options
+                .into_iter()
+                .filter(|label| !label.trim().is_empty())
+                .collect();
             let person_ask = nonempty(proposal.person_ask).context("akra_missing_person_ask")?;
             // A reworded question still has one identity. Neither the sheet
             // nor a later split, review or hand-off should pair the short
             // answer with a different (internal) research question.
-            if let Some(d) = work
+            if let Some((position, d)) = work
                 .decisions
                 .iter_mut()
-                .find(|d| d.research_ask.as_ref().unwrap_or(&d.ask) == &ask)
+                .enumerate()
+                .find(|(_, d)| d.research_ask.as_ref().unwrap_or(&d.ask) == &ask)
             {
                 if answer.is_none() {
                     // 정한 것이나 아직 모르는 것을 다시 적었다. 사람에게 돌린 것만 새 말이다.
                     if d.answer.is_none() && asks_person && d.by == DecidedBy::Research {
-                        if d.ask != person_ask {
+                        if !options.is_empty() && d.ask != person_ask {
                             d.research_ask = Some(ask.clone());
                             d.ask.clone_from(&person_ask);
                         }
                         d.by = by;
                         d.revision = revision;
-                        let asked = if proposal.options.is_empty() && person_ask == ask {
-                            unresolved_question(d)
+                        let asked = if options.is_empty() {
+                            unresolved_question(d, position)
                         } else {
-                            question(&d.id, &person_ask, proposal.options)
+                            question(&d.id, &person_ask, options)
                         };
                         work.questions.push(asked);
                     }
@@ -182,7 +205,7 @@ impl Plan {
                 let decision_id = format!("{id}/decision/{i}");
                 if asks_person {
                     work.questions
-                        .push(question(&decision_id, &person_ask, proposal.options));
+                        .push(question(&decision_id, &person_ask, options));
                 }
                 work.decisions.push(Decision {
                     id: decision_id,
