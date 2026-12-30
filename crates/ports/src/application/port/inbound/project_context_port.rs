@@ -93,7 +93,8 @@ pub trait ProjectContextPort: Send + Sync {
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse>;
     /// 이미 적은 빌림을 읽기만 한다. 구조 보기가 `WorkView::bots` 의 시도로 묻는다.
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse>;
-    /// 그 프로젝트의 지금 조각에 같은 글이 있으면 넣지 않고 있던 조각을 돌려준다. 오류가 아니다.
+    /// 그 프로젝트의 지금 조각에 종류, 물음, 글이 모두 같은 것이 있으면 넣지 않고 있던 조각을 돌려준다. 오류가 아니다. 하나라도
+    /// 다르면 새 조각이다 (`rules::same_piece`).
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;

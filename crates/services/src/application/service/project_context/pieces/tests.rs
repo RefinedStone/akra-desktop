@@ -449,6 +449,44 @@ fn invalid_quotes_missing_sources_and_reused_ids_cannot_create_or_overwrite_piec
 }
 
 #[test]
+fn the_same_answer_to_another_question_is_another_decision() {
+    let (s, f) = service(enabled());
+    let decision = |id: &str, ask: &str| Piece {
+        kind: PieceKind::Decision,
+        ask: Some(ask.into()),
+        author: PieceAuthor::Person {},
+        ..piece("a", id, "파란 꽃")
+    };
+    let first = s.put_piece(put(decision("1", "뜰에 심을 것은?"))).unwrap();
+    let second = s.put_piece(put(decision("2", "길에 심을 것은?"))).unwrap();
+    let fact = s.put_piece(put(piece("a", "3", "파란 꽃"))).unwrap();
+    assert_eq!([&*second.id, &*fact.id], ["2", "3"]);
+    let again = decision("4", "뜰에 심을 것은?");
+    assert_eq!(s.put_piece(put(again)).unwrap(), first);
+    let kept = [first, second, fact];
+    assert_eq!(f.0.lock().unwrap().pieces, kept);
+
+    // 덮는 대상과 글이 같아도 물음이 다르면 힘의 규칙이 정한다.
+    let mut weaker = put(Piece {
+        author: PieceAuthor::Akra {},
+        seen_at: NOW,
+        ..decision("5", "창가에 심을 것은?")
+    });
+    weaker.covers = Some("1".into());
+    assert_eq!(
+        s.put_piece(weaker.clone()),
+        Err(ProjectContextError::AskPerson)
+    );
+    assert_eq!(f.0.lock().unwrap().pieces, kept);
+    weaker.piece.author = PieceAuthor::Person {};
+    s.put_piece(weaker).unwrap();
+    assert_eq!(
+        f.0.lock().unwrap().pieces[0].covered_by.as_deref(),
+        Some("5")
+    );
+}
+
+#[test]
 fn weak_or_pinned_conflicts_ask_and_a_valid_cover_preserves_the_previous_record() {
     let old = Piece {
         author: PieceAuthor::Person {},
