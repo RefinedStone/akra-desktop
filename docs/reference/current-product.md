@@ -1909,6 +1909,9 @@ Collection and search do not call a model.
   piece of a locked project.
 - Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
   A review also stops when a piece of a locked project was given and its record cannot be checked.
+- `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
+  has no content: the client reads the status and the list again. While conversations are read, it comes at most once
+  every five seconds.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;

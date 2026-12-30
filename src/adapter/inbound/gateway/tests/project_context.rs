@@ -359,6 +359,57 @@ async fn a_blocked_source_does_not_block_the_gateway_while_collecting_or_listing
     }
 }
 
+/// 조립한 맥락이다. 바꾼 접속과 다른 로컬 접속이 모두 듣고, 원격 접속과 녹화에는 가지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_is_announced_to_local_connections_only() {
+    let world = World::new();
+    let services = || GatewayServices {
+        project_context: Some(world.context()),
+        ..Default::default()
+    };
+    let folder = KernelTestFolder::new("project-changed");
+    let recorder = Arc::new(GatewayRecorder::create(&folder.path).unwrap());
+    let hosts = GatewayHosts::new(EchoUpstream::new(true), vec![]);
+    let mut remote = connect_with_services("/host/cloud", services()).await;
+    let mut control = connect_with_services("/host/akra-control", services()).await;
+    let mut local = connect_with_recorder("/", services(), hosts, Some(recorder)).await;
+    // 답을 받았으면 접속이 듣고 있다.
+    for socket in [&mut remote, &mut control, &mut local] {
+        kernel_request(socket, "ready", PROJECT_STATUS_METHOD, json!({})).await;
+    }
+    let recorded = json!({"id":"recorded","method":"thread/list","params":{}});
+    local
+        .send(Message::text(recorded.to_string()))
+        .await
+        .unwrap();
+    assert!(next_text(&mut local).await.contains("recorded"));
+    world.turn_on();
+    for socket in [&mut control, &mut local] {
+        let changed = |value: &Value| value["method"] == CONTRACT["changed"]["method"];
+        let mut notice = next_json_matching(socket, changed).await;
+        notice.as_object_mut().unwrap().remove("jsonrpc");
+        assert_eq!(notice, CONTRACT["changed"]);
+    }
+    world.collected(3);
+    let request = json!({"jsonrpc":"2.0","id":"last","method":PROJECT_STATUS_METHOD,"params":{}});
+    remote
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
+    let next: Value = serde_json::from_str(&next_text(&mut remote).await).unwrap();
+    assert_eq!(next["id"], "last", "{next}");
+    drop(local);
+    let recording: String = std::fs::read_dir(&folder.path)
+        .unwrap()
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert!(recording.contains("recorded"), "{recording}");
+    assert!(
+        !recording.contains(PROJECT_CHANGED_NOTIFICATION),
+        "{recording}"
+    );
+}
+
 async fn prompt(socket: &mut WebSocketStream<DuplexStream>, method: &str, params: Value) -> Value {
     let request = kernel_request(socket, "prompt", method, params);
     tokio::time::timeout(Duration::from_secs(5), request)

@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
+
 use super::*;
 use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, ThreadTextFragment,
@@ -456,6 +458,136 @@ fn the_next_start_finishes_a_forget_that_stopped_before_the_index() {
     world.start();
     assert!(world.texts("환불").is_empty());
     assert!(!world.stored(REFUND));
+}
+
+/// 화면은 알림을 받으면 상태와 목록을 읽는다. 그 읽기가 다시 알림을 만들면 끝나지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_change_is_announced_and_reading_the_list_is_not() {
+    let world = World::new();
+    let context = world.context();
+    let mut changes = context.changes();
+    context.list().unwrap();
+    quiet(&mut changes).await;
+    world.turn_on();
+    changed(&mut changes).await;
+    world.collected(3);
+    settled(&mut changes).await;
+
+    let booking = world.project("sample-booking");
+    let source = talk_item("talk-refund", 1);
+    let request = piece(&booking, SourceKind::Talk, &source, REFUND);
+    let kept = context.put_piece(request).unwrap();
+    changed(&mut changes).await;
+    let reference = PieceRef {
+        piece_id: kept.id,
+        project_id: booking.id.clone(),
+    };
+    let expected_generation = booking.generation;
+    let pin = |expected_generation| {
+        context.pin_piece(PinPieceRequest {
+            piece: reference.clone(),
+            pinned: true,
+            expected_generation,
+        })
+    };
+    pin(expected_generation).unwrap();
+    changed(&mut changes).await;
+    // 거절된 요청과 읽기만 하는 요청이다.
+    pin(expected_generation + 1).unwrap_err();
+    context.status().unwrap();
+    context.list().unwrap();
+    context.find(find("환불")).unwrap();
+    quiet(&mut changes).await;
+    context
+        .edit_piece(EditPieceRequest {
+            piece: reference.clone(),
+            ask: Some("환불 규정".into()),
+            text: "환불은 이틀 전까지".into(),
+            expected_generation,
+        })
+        .unwrap();
+    changed(&mut changes).await;
+    // 고친 조각은 새 이름을 받을 수 있다.
+    for listed in context.list().unwrap().pieces {
+        let deleted = DeletePieceRequest {
+            piece: PieceRef {
+                piece_id: listed.piece.id,
+                project_id: listed.piece.project_id,
+            },
+            expected_generation,
+        };
+        context.delete_piece(deleted).unwrap();
+        changed(&mut changes).await;
+    }
+    let project_id = booking.id;
+    context
+        .lock(LockRequest {
+            project_id: project_id.clone(),
+            locked: true,
+            expected_generation,
+        })
+        .unwrap();
+    changed(&mut changes).await;
+    context
+        .forget(ForgetRequest {
+            project_id,
+            expected_generation,
+        })
+        .unwrap();
+    changed(&mut changes).await;
+    for reading in [false, true] {
+        context.set_reading(reading).unwrap();
+        changed(&mut changes).await;
+        settled(&mut changes).await;
+    }
+    let project_id = None;
+    context
+        .clear_index(ClearIndexRequest { project_id })
+        .unwrap();
+    changed(&mut changes).await;
+    context.configure(configure(false)).unwrap();
+    changed(&mut changes).await;
+}
+
+/// 새 말을 읽은 것도 알린다. 여러 쪽을 이어 읽는 동안에는 쪽마다 알리지 않는다.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_that_are_read_together_are_announced_together() {
+    let world = World::new();
+    for talk in 0..30 {
+        world.say(&format!("talk-{talk}"), "sample-booking", &["말"; 5]);
+    }
+    let mut changes = world.context().changes();
+    let started = Instant::now();
+    world.turn_on();
+    world.collected(33);
+    let mut notices = 0;
+    while tokio::time::timeout(Duration::from_millis(300), changes.next())
+        .await
+        .is_ok()
+    {
+        notices += 1;
+    }
+    assert!(world.codex.reads.lock().unwrap().len() > 90);
+    // 켠 것, 간격마다 하나, 다 읽은 것이다.
+    let most = 3 + started.elapsed().as_secs() / READING_NOTICE_GAP.as_secs();
+    assert!((1..=most).contains(&notices), "{notices} > {most}");
+}
+
+async fn changed(changes: &mut BoxStream<'static, ()>) {
+    let change = tokio::time::timeout(LONG, changes.next());
+    change.await.expect("a change is announced").unwrap();
+}
+
+/// 모으기가 뒤따라 알리는 것까지 받는다.
+async fn settled(changes: &mut BoxStream<'static, ()>) {
+    let gap = Duration::from_millis(300);
+    while tokio::time::timeout(gap, changes.next()).await.is_ok() {}
+}
+
+async fn quiet(changes: &mut BoxStream<'static, ()>) {
+    let gap = Duration::from_millis(300);
+    let change = tokio::time::timeout(gap, changes.next()).await;
+    assert!(change.is_err(), "nothing changed");
 }
 
 #[test]
