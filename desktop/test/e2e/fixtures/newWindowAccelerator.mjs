@@ -1,9 +1,7 @@
 // Run through the private Win32 desktop fixture, never on the user's input desktop.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
@@ -28,11 +26,11 @@ function verifyPrivateDesktop() {
 
 verifyPrivateDesktop();
 const desktopDir = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
-let root;
+const root = process.env.AKRA_E2E_ACCELERATOR_ROOT;
+assert.ok(root, "The private desktop runner must own the app data directory");
 let gateway;
 let app;
 try {
-  root = await mkdtemp(join(tmpdir(), "akra-accelerator-"));
   gateway = await startFakeGateway(uniqueTestEndpoint(), [BASIC_RECORDING]);
   const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint,
     AKRA_DESKTOP_USER_DATA: join(root, "user-data"), AKRA_HOME: root };
@@ -74,10 +72,6 @@ try {
   try {
     if (app) await closeApp(app);
   } finally {
-    try {
-      await gateway?.close();
-    } finally {
-      if (root) await rm(root, { recursive: true, force: true, maxRetries: 5 });
-    }
+    await gateway?.close();
   }
 }

@@ -155,6 +155,7 @@ private_name = "akra-accelerator-" + uuid.uuid4().hex
 output_dir = desktop_root / "test-results" / private_name
 output_dir.mkdir(parents=True)
 log = output_dir / "output.log"
+app_data = output_dir / "app-data"
 fixture = Path(__file__).with_suffix(".mjs")
 node = shutil.which("node")
 if not node:
@@ -174,14 +175,16 @@ started = False
 assigned = False
 observed = False
 exit_code = win.DWORD(1)
-environment_names = ("AKRA_E2E_PRIVATE_DESKTOP", "AKRA_E2E_DESKTOP_PYTHON")
+environment_names = ("AKRA_E2E_PRIVATE_DESKTOP", "AKRA_E2E_DESKTOP_PYTHON", "AKRA_E2E_ACCELERATOR_ROOT")
 previous = {key: os.environ.get(key) for key in environment_names}
 try:
     if object_name(private) == original_name:
         raise RuntimeError("The test desktop must not be the input desktop")
+    app_data.mkdir()
     job = owned_process_job()
     os.environ["AKRA_E2E_PRIVATE_DESKTOP"] = private_name
     os.environ["AKRA_E2E_DESKTOP_PYTHON"] = sys.executable
+    os.environ["AKRA_E2E_ACCELERATOR_ROOT"] = str(app_data)
     with open(log, "wb", buffering=0) as output, open(os.devnull, "rb", buffering=0) as null:
         for file in (output, null):
             os.set_handle_inheritable(msvcrt.get_osfhandle(file.fileno()), True)
@@ -251,6 +254,18 @@ finally:
             time.sleep(0.05)
         if cleanup_error is None:
             print("PASS owned private-desktop windows released")
+            # The runner owns this fresh directory, even when Node exits before its finally.
+            if app_data.resolve().parent != output_dir.resolve():
+                raise RuntimeError("Refusing to remove app data outside this run")
+            deadline = time.monotonic() + 5
+            while app_data.exists():
+                try:
+                    shutil.rmtree(app_data)
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.05)
+            print("PASS owned app data released")
     finally:
         if process.hThread:
             kernel.CloseHandle(process.hThread)
