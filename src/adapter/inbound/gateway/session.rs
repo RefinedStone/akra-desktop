@@ -340,14 +340,14 @@ where
                         }
                         continue;
                     }
-                    match route_client_text(text.as_str()) {
-                        ClientTextRoute::Forward if project_context::malformed_frame(&text) => {
-                            let error =
-                                control_error(Value::Null, -32600, "invalid project request");
-                            if outbox.send(Message::text(error)).await.is_err() {
-                                return SessionEnd::ClientClosed;
-                            }
+                    if project_context::malformed_frame(&text) {
+                        let error = control_error(Value::Null, -32600, "invalid project request");
+                        if outbox.send(Message::text(error)).await.is_err() {
+                            return SessionEnd::ClientClosed;
                         }
+                        continue;
+                    }
+                    match route_client_text(text.as_str()) {
                         ClientTextRoute::Forward => {
                             if let Some((id, response)) = super::delegation::response(text.as_str())
                             {
@@ -1035,6 +1035,13 @@ where
             }
             continue;
         };
+        if project_context::malformed_frame(&text) {
+            let error = control_error(Value::Null, -32600, "invalid project request");
+            if outbox.send(Message::text(error)).await.is_err() {
+                break;
+            }
+            continue;
+        }
         let reply = match route_client_text(&text) {
             ClientTextRoute::AkraRequest { id, method }
                 if method.starts_with(project_context::PREFIX) =>

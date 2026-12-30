@@ -244,11 +244,16 @@ async fn recording_omits_requests_replies_and_rejected_frames() {
     assert_eq!(invalid["error"]["code"], -32602);
     for frame in [
         r#"{"id":1,"method":"akra/project/find","method":"thread/list","params":{"query":"private-input"}}"#,
+        r#"{"id":1,"id":2,"method":"akra/project/find","params":{"query":"private-input"}}"#,
         r#"[{"id":1,"method":"akra\/project\/find","params":{"query":"private-input"}}]"#,
+        r#"[{"method":"akra/project/find","params":{"query":"private-input"}},"akra/gateway/info"]"#,
+        r#"[{"method":"akra\u002fproject\u002ffind","params":{"query":"private-input"}},"akra/gateway/info"]"#,
     ] {
         socket.send(Message::text(frame)).await.unwrap();
         let reply: Value = serde_json::from_str(&next_text(&mut socket).await).unwrap();
         assert_eq!(reply["error"]["code"], -32600);
+        assert_eq!(reply["id"], Value::Null);
+        assert!(!reply.to_string().contains("private-input"));
     }
     kernel_request(&mut socket, "recorded", "akra/gateway/info", json!({})).await;
     let recording: String = std::fs::read_dir(&folder.path)
@@ -279,6 +284,16 @@ async fn a_blocked_find_or_list_does_not_block_the_same_connection() {
                 .await
                 .unwrap()
                 .unwrap();
+            // 실제 서비스가 내부 상태를 잠가도 Gateway 자체의 응답은 독립적이어야 한다.
+            if path == "/" {
+                let info = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    kernel_request(&mut socket, "info", "akra/gateway/info", json!({})),
+                )
+                .await
+                .unwrap();
+                assert_eq!(info["result"]["host"], "local");
+            }
             let fast = tokio::time::timeout(
                 Duration::from_secs(5),
                 kernel_request(&mut socket, "fast", PROJECT_STATUS_METHOD, json!({})),
