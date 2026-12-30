@@ -213,32 +213,7 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
         expected_generation: u64,
         source_ids: &[String],
     ) -> StoreResult<ForgottenProject> {
-        self.write(|tx| {
-            ensure_generation(tx, project_id, expected_generation)?;
-            let forgotten = ForgottenProject {
-                project_id: project_id.into(),
-                generation: expected_generation
-                    .checked_add(1)
-                    .context("맥락 장부의 세대를 더 올릴 수 없습니다")?,
-                source_ids: source_ids.to_vec(),
-            };
-            tx.execute(
-                "INSERT INTO forgotten(project_id,payload) VALUES(?1,?2)",
-                [project_id, &payload(&forgotten)?],
-            )?;
-            for (table, column) in [
-                ("lends", "project_id"),
-                ("pieces", "project_id"),
-                ("projects", "id"),
-            ] {
-                tx.execute(
-                    &format!("DELETE FROM {table} WHERE {column}=?1"),
-                    [project_id],
-                )?;
-                rewrite(tx, table)?;
-            }
-            Ok(forgotten)
-        })
+        self.write(|tx| write_forgotten(tx, project_id, expected_generation, source_ids))
     }
 
     fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>> {
@@ -446,6 +421,38 @@ fn write_lends(
         );
     }
     Ok(())
+}
+
+fn write_forgotten(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    expected_generation: u64,
+    source_ids: &[String],
+) -> Result<ForgottenProject> {
+    ensure_generation(tx, project_id, expected_generation)?;
+    let forgotten = ForgottenProject {
+        project_id: project_id.into(),
+        generation: expected_generation
+            .checked_add(1)
+            .context("맥락 장부의 세대를 더 올릴 수 없습니다")?,
+        source_ids: source_ids.to_vec(),
+    };
+    tx.execute(
+        "INSERT INTO forgotten(project_id,payload) VALUES(?1,?2)",
+        [project_id, &payload(&forgotten)?],
+    )?;
+    for (table, column) in [
+        ("lends", "project_id"),
+        ("pieces", "project_id"),
+        ("projects", "id"),
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE {column}=?1"),
+            [project_id],
+        )?;
+        rewrite(tx, table)?;
+    }
+    Ok(forgotten)
 }
 
 /// 지우거나 고친 뒤에 남은 줄을 새로 적는다. SQLite 가 쪽을 나누거나 합칠 때 옮긴 줄의 앞 사본이 남을 수 있고,
