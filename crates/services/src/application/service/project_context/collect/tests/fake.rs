@@ -34,6 +34,7 @@ pub(super) struct Fake {
     pub data: Mutex<Data>,
     pub idle: AtomicBool,
     pub on_read: Mutex<Option<Hook>>,
+    pub on_list: Mutex<Option<Hook>>,
     pub on_add: Mutex<Option<Hook>>,
 }
 
@@ -44,14 +45,22 @@ pub(super) struct Reader {
 
 impl TalkSourcePort for Reader {
     fn talks(&self) -> anyhow::Result<Vec<Talk>> {
-        let mut d = self.fake.data.lock().unwrap();
-        d.lists += 1;
-        Ok(d.talks
-            .iter()
-            .filter(|(p, _)| *p == self.provider)
-            .map(|(_, t)| t.clone())
-            .collect())
+        let listed = {
+            let mut d = self.fake.data.lock().unwrap();
+            d.lists += 1;
+            d.talks
+                .iter()
+                .filter(|(p, _)| *p == self.provider)
+                .map(|(_, t)| t.clone())
+                .collect()
+        };
+        let hook = self.fake.on_list.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+        Ok(listed)
     }
+
     fn talk_after(&self, id: &str, position: Option<&str>) -> anyhow::Result<TalkPage> {
         let key = source_key(self.provider, id);
         let hook = self.fake.on_read.lock().unwrap().clone();

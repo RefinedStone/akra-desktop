@@ -32,6 +32,8 @@ pub enum CollectionStep {
     Waiting,
     Read,
     Failed,
+    /// Metadata changed during the step; schedule another step without waiting for an event.
+    Continue,
     Done,
 }
 
@@ -47,6 +49,7 @@ struct Entry {
 struct State {
     epoch: u64,
     shutdown: bool,
+    configuring: bool,
     entries: Option<Vec<Entry>>,
     failed: BTreeSet<String>,
     attempted: BTreeSet<String>,
@@ -60,6 +63,7 @@ struct State {
 
 /// One step reads at most one bounded page. Control calls never wait for a source read.
 /// The index commits text and its opaque cursor together. No timer, model or IO adapter lives here.
+/// M18 schedules another step after Read/Failed/Continue, and waits for a control/idle event after Waiting.
 pub struct ProjectContextCollectService {
     store: Arc<dyn ProjectContextStorePort>,
     index: Arc<dyn TalkIndexPort>,
@@ -101,26 +105,17 @@ impl ProjectContextCollectService {
     /// M7 calls this under its own lock. Only metadata is read, never talk_after.
     /// Existing ledger rows are never saved or overwritten by collection.
     pub fn list_projects(&self, enabled: bool) -> ContextResult<Vec<ListedProject>> {
-        let entries = self.inventory(enabled)?;
-        let mut listed: Vec<ListedProject> = Vec::new();
-        for entry in &entries {
-            if let Some(row) = listed
-                .iter_mut()
-                .find(|row| row.project.id == entry.project.id)
-            {
-                row.talks += 1;
-            } else {
-                listed.push(ListedProject {
-                    project: entry.project.clone(),
-                    talks: 1,
-                });
-            }
-        }
+        let epoch = self.state()?.epoch;
+        let mut entries = self.inventory()?;
         {
             let mut state = self.state()?;
+            if state.epoch != epoch {
+                return Err(ProjectContextError::Stale);
+            }
             let status = self.store.status().map_err(storage)?;
             self.hydrate(&mut state, &entries, status.progress);
-            if enabled && status.enabled {
+            if enabled && status.enabled && !state.shutdown && !state.configuring {
+                entries = self.publish(entries)?;
                 let mut progress = status.progress;
                 progress.total_talks = entries.len() as u64;
                 if progress.state == ReadState::Done
@@ -133,12 +128,26 @@ impl ProjectContextCollectService {
                 state.revision += 1;
             }
         }
+        let mut listed: Vec<ListedProject> = Vec::new();
+        for entry in entries {
+            if let Some(row) = listed
+                .iter_mut()
+                .find(|row| row.project.id == entry.project.id)
+            {
+                row.talks += 1;
+            } else {
+                listed.push(ListedProject {
+                    project: entry.project,
+                    talks: 1,
+                });
+            }
+        }
         Ok(listed)
     }
 
     /// Includes not-yet-indexed originals, using the same opaque provider-qualified keys as M3.
     pub fn source_ids(&self, project: &Project) -> ContextResult<Vec<String>> {
-        let entries = self.inventory(false)?;
+        let entries = self.inventory()?;
         Ok(entries
             .iter()
             .filter(|entry| entry.project.id == project.id)
@@ -160,12 +169,38 @@ impl ProjectContextCollectService {
         Ok(())
     }
 
-    /// M18 must call this synchronously when configuration changes, including OFF -> ON.
-    /// The store has no configuration revision; comparing only its final enabled bit cannot
-    /// reject a page that crossed an OFF/ON cycle. No persisted progress or cursor is changed.
+    /// Cancel a page and arrange one suffix catch-up on the next active step.
     pub fn interrupt(&self) -> ContextResult<()> {
-        self.state()?.epoch += 1;
+        let mut state = self.state()?;
+        state.epoch += 1;
+        state.catch_up = true;
+        state.refresh = true;
         Ok(())
+    }
+
+    /// M18 wraps the whole M7 configure call, not only a notification before it.
+    /// While the callback runs, no collection page or discovered-project commit can start.
+    /// The lock is released so M7 may reenter list_projects; M7 itself commits its preview
+    /// before enabling. Both success and refusal reopen scheduling with a fresh epoch.
+    pub fn with_configuration_change<T>(
+        &self,
+        change: impl FnOnce() -> ContextResult<T>,
+    ) -> ContextResult<T> {
+        {
+            let mut state = self.state()?;
+            if state.configuring {
+                return Err(ProjectContextError::Stale);
+            }
+            state.configuring = true;
+            state.epoch += 1;
+        }
+        let result = change();
+        let mut state = self.state()?;
+        state.configuring = false;
+        state.epoch += 1;
+        state.catch_up = true;
+        state.refresh = true;
+        result
     }
 
     /// Cancels an in-flight page without changing persisted reading/stopped/done intent.
@@ -178,7 +213,27 @@ impl ProjectContextCollectService {
 
     /// Wire to M7's ContextInputs.reading. A stopped collector does not restart on a new event.
     pub fn reading(&self, change: ReadingChange) -> ContextResult<ReadProgress> {
+        let (epoch, needs_snapshot) = {
+            let mut state = self.state()?;
+            state
+                .baseline
+                .get_or_insert(self.store.status().map_err(storage)?.progress);
+            let needed = match &change {
+                ReadingChange::Set(true) => !state.loaded,
+                ReadingChange::IndexCleared(_) => state.entries.is_none(),
+                ReadingChange::Set(false) => false,
+            };
+            (state.epoch, needed)
+        };
+        let snapshot = if needs_snapshot {
+            Some(self.inventory()?)
+        } else {
+            None
+        };
         let mut state = self.state()?;
+        if state.epoch != epoch || state.shutdown || state.configuring {
+            return Err(ProjectContextError::Stale);
+        }
         let status = self.store.status().map_err(storage)?;
         if !status.enabled {
             return Err(ProjectContextError::Disabled);
@@ -194,8 +249,11 @@ impl ProjectContextCollectService {
                 };
                 if reading {
                     if !state.loaded {
-                        let entries = self.inventory(false)?;
-                        self.hydrate(&mut state, &entries, status.progress);
+                        self.hydrate(
+                            &mut state,
+                            snapshot.as_deref().unwrap_or_default(),
+                            status.progress,
+                        );
                     }
                     state.attempted.clear();
                     state.refresh = true;
@@ -204,7 +262,7 @@ impl ProjectContextCollectService {
             ReadingChange::IndexCleared(project) => {
                 progress.state = ReadState::Stopped;
                 if state.entries.is_none() {
-                    let entries = self.inventory(false)?;
+                    let entries = snapshot.unwrap_or_default();
                     self.hydrate(&mut state, &entries, status.progress);
                     state.entries = Some(entries);
                 }
@@ -257,11 +315,12 @@ impl ProjectContextCollectService {
             (state.entries.is_none() || state.refresh, state.revision)
         };
         if refresh {
-            let entries = self.inventory(true)?;
+            let entries = self.inventory()?;
             let mut state = self.state()?;
             if state.epoch != epoch || !self.may_read(&state)? {
                 return Ok(CollectionStep::Waiting);
             }
+            let entries = self.publish(entries)?;
             let progress = self.store.status().map_err(storage)?.progress;
             self.hydrate(&mut state, &entries, progress);
             if state.catch_up {
@@ -299,6 +358,9 @@ impl ProjectContextCollectService {
                 })
                 .cloned();
             let Some(entry) = entry else {
+                if state.refresh {
+                    return Ok(CollectionStep::Continue);
+                }
                 self.save_progress(&state, ReadState::Done)?;
                 return Ok(CollectionStep::Done);
             };
@@ -310,7 +372,7 @@ impl ProjectContextCollectService {
                     .as_mut()
                     .unwrap()
                     .retain(|e| self.key(e) != key);
-                return Ok(CollectionStep::Waiting);
+                return Ok(CollectionStep::Continue);
             }
             // Persist an assignment before the read, even when it fails or the process exits.
             let checkpoint = self.checkpoint(&entry, false);
@@ -331,8 +393,17 @@ impl ProjectContextCollectService {
             .reader
             .talk_after(&entry.talk.id, checkpoint.cursor.as_deref());
         let mut state = self.state()?;
-        if state.epoch != epoch || !self.may_read(&state)? || !self.current(&entry)? {
+        if state.epoch != epoch || !self.may_read(&state)? {
             return Ok(CollectionStep::Waiting);
+        }
+        if !self.current(&entry)? {
+            let key = self.key(&entry);
+            state
+                .entries
+                .as_mut()
+                .unwrap()
+                .retain(|e| self.key(e) != key);
+            return Ok(CollectionStep::Continue);
         }
         let page = match page {
             Ok(page) if !page.more || page.position != checkpoint.cursor => page,
@@ -378,11 +449,10 @@ impl ProjectContextCollectService {
         if state.loaded {
             return;
         }
-        // Once every talk was either read or failed, incomplete checkpoints identify
-        // failures even if listing adds a new talk or a stop changes the read state.
-        if baseline.failed_talks > 0
-            && baseline.read_talks + baseline.failed_talks == baseline.total_talks
-        {
+        // The port stores cursors, not per-source failures. After an interrupted run
+        // with known failures, an incomplete cursor might be failed or still in progress.
+        // Keep both for explicit retry instead of automatically rereading a failed source.
+        if baseline.failed_talks > 0 {
             for entry in entries {
                 if entry.checkpoint.as_ref().is_some_and(|c| !c.complete) {
                     let key = self.key(entry);
@@ -397,7 +467,7 @@ impl ProjectContextCollectService {
     }
 
     fn may_read(&self, state: &State) -> ContextResult<bool> {
-        if state.shutdown || !(self.inputs.idle)() {
+        if state.shutdown || state.configuring || !(self.inputs.idle)() {
             return Ok(false);
         }
         let status = self.store.status().map_err(storage)?;
@@ -503,7 +573,7 @@ impl ProjectContextCollectService {
             .collect()
     }
 
-    fn inventory(&self, enabled: bool) -> ContextResult<Vec<Entry>> {
+    fn inventory(&self) -> ContextResult<Vec<Entry>> {
         let mut talks = Vec::new();
         let mut seen = BTreeSet::new();
         for (source, reader) in self.sources.iter().enumerate() {
@@ -560,48 +630,47 @@ impl ProjectContextCollectService {
                 checkpoint,
             });
         }
-        if enabled && self.store.status().map_err(storage)?.enabled {
-            // One invalid project must not roll back unrelated insertions.
-            let mut rejected = BTreeSet::new();
-            let mut added = BTreeSet::new();
-            for entry in &entries {
-                if saved.iter().any(|p| p.id == entry.project.id)
-                    || !added.insert(entry.project.id.clone())
-                {
-                    continue;
-                }
-                if !self.store.status().map_err(storage)?.enabled {
-                    break;
-                }
-                match self
-                    .store
-                    .add_projects(std::slice::from_ref(&entry.project))
-                {
-                    Ok(()) => {}
-                    Err(
-                        ProjectContextStoreError::SecretInText | ProjectContextStoreError::Stale,
-                    ) => {
-                        rejected.insert(entry.project.id.clone());
-                    }
-                    Err(error) => return Err(storage(error)),
-                }
+        Ok(entries)
+    }
+
+    /// Caller holds the control gate after checking its snapshot epoch and enabled state.
+    fn publish(&self, mut entries: Vec<Entry>) -> ContextResult<Vec<Entry>> {
+        let saved = self.store.projects().map_err(storage)?;
+        // One invalid project must not roll back unrelated insertions.
+        let mut rejected = BTreeSet::new();
+        let mut added = BTreeSet::new();
+        for entry in &entries {
+            if saved.iter().any(|p| p.id == entry.project.id)
+                || !added.insert(entry.project.id.clone())
+            {
+                continue;
             }
-            // Reread the authoritative lock, name and generation after insertion/races.
-            let current = self.store.projects().map_err(storage)?;
-            let markers = self.store.forgotten().map_err(storage)?;
-            entries.retain_mut(|entry| {
-                if rejected.contains(&entry.project.id)
-                    || forgotten(&markers, &entry.project.id, &self.key(entry))
-                {
-                    return false;
+            match self
+                .store
+                .add_projects(std::slice::from_ref(&entry.project))
+            {
+                Ok(()) => {}
+                Err(ProjectContextStoreError::SecretInText | ProjectContextStoreError::Stale) => {
+                    rejected.insert(entry.project.id.clone());
                 }
-                let Some(project) = current.iter().find(|p| p.id == entry.project.id) else {
-                    return false;
-                };
-                entry.project = project.clone();
-                true
-            });
+                Err(error) => return Err(storage(error)),
+            }
         }
+        // Reread the authoritative lock, name and generation after insertion/races.
+        let current = self.store.projects().map_err(storage)?;
+        let markers = self.store.forgotten().map_err(storage)?;
+        entries.retain_mut(|entry| {
+            if rejected.contains(&entry.project.id)
+                || forgotten(&markers, &entry.project.id, &self.key(entry))
+            {
+                return false;
+            }
+            let Some(project) = current.iter().find(|p| p.id == entry.project.id) else {
+                return false;
+            };
+            entry.project = project.clone();
+            true
+        });
         Ok(entries)
     }
 }
