@@ -165,22 +165,27 @@ port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
 공유 본보기는 `tests/fixtures/project_context_contract_v1.json` 이다. 정본의 세대 (`generation`) 를 잊을 때 증가시키고,
 쓰기와 색인 checkpoint 에서 비교한다. `ReadPiece` 와 `Lend` 는 그때의 글과 출처를 보존한다.
 
-**읽기 상태.** `ContextStatus.progress` 는 `reading`, `readTalks`, `failedTalks`, `totalTalks` 이다. 단계의 이름은 보내지 않는다. 화면은 위에서부터 처음 맞는
-줄을 보인다. 단계마다의 본보기는 `progressByPhase` 이다.
+**읽기 상태.** `ContextStatus.progress` 는 `state`, `readTalks`, `failedTalks`, `totalTalks` 이다. `state` 는 셋이다.
+
+- `reading`: 읽을 것이 남아 이어 간다. 처음 값이다. 그래서 처음 켜면 읽는다.
+- `stopped`: 사람이 멈췄거나 색인을 지웠다. 사람이 다시 읽으라고 할 때까지 새 대화도 읽지 않는다. 모으기 (M16) 는 `totalTalks` 만 적는다.
+- `done`: 끝까지 읽었다. 새 대화가 생기면 모으기가 `totalTalks` 와 `reading` 을 함께 적는다.
+
+켜기, 끄기, Gateway 의 끝은 `progress` 를 바꾸지 않는다. 한 대화도 읽기 전에 멈춘 것과 색인을 지운 것도 다시 켠 뒤에 멈춰 있다. 화면의 단계는 이름으로 보내지 않는다. 화면은
+위에서부터 처음 맞는 줄을 보인다. 단계마다의 본보기는 `progressByPhase` 이다.
 
 | 화면 | 값 |
 | --- | --- |
 | 꺼짐 | `enabled` 가 거짓 |
 | 읽지 못한 대화를 다시 읽는 중 | `reading` 이고, `failedTalks` 가 0 이 아니고, 읽은 수와 읽지 못한 수의 합이 전체 수 |
 | 읽는 중 | `reading` |
-| 잠시 멈춤 | 읽은 수나 읽지 못한 수가 있고, 그 합이 전체 수보다 작다 |
+| 검색용 사본 없음 | `stopped` 이고, 읽은 수와 읽지 못한 수가 모두 0 |
+| 잠시 멈춤 | `stopped` 이고, 그 합이 전체 수보다 작다 |
 | 읽지 못한 대화 N개 | `failedTalks` 가 0 이 아니다 |
-| 검색용 사본 없음 | 읽은 수가 0 이고 전체 수가 0 이 아니다 |
 | 다 읽음 | 그 밖 |
 
 `akra/project/reading` 은 `{ "reading": false }` 로 멈추고 `{ "reading": true }` 로 읽는다. 읽을 때는 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 "이어서 읽기",
-"다시 시도", 사본을 지운 뒤의 "다시 읽기" 가 같은 요청이다. 색인을 지우면 읽기를 멈춘다. 읽은 수는 모으기 (M16) 만 적고, 그 쓰기는 켜짐을 바꾸지 못한다.
-다 읽은 뒤에 새 대화가 생기면 모으기가 `totalTalks` 와 `reading` 을 함께 적는다. 사람이 멈춘 동안에는 `reading` 을 바꾸지 않는다.
+"다시 시도", 사본을 지운 뒤의 "다시 읽기" 가 같은 요청이다. `progress` 는 모으기만 적고, 그 쓰기는 켜짐을 바꾸지 못한다.
 
 **구조 보기.** 지금 부른 봇은 `akra/work/read` 의 `WorkView.bots` 이다. 봇이 빌린 조각은 그 시도의 id 로 `akra/project/lends` 에 묻는다.
 

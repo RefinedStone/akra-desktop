@@ -16,17 +16,20 @@ export function projectContextReplies(first: ContextStatus = fixture.methods.sta
       if (typeof params.enabled !== "boolean" || !Array.isArray(params.lockedProjects)) {
         return { error: { code: -32602, message: "invalid fixture configuration" } };
       }
-      status = structuredClone(params.enabled ? fixture.methods.configure.result : fixture.methods.status.result);
+      status = { ...status, enabled: params.enabled };
       return { result: structuredClone(status) };
     }
     if (method === PROJECT_METHODS.list && !status.enabled) return { result: { ...structuredClone(fixture.methods.list.result), pieces: [] } };
     if (!status.enabled) return { error: structuredClone(fixture.disabled.error) };
     if (method === PROJECT_METHODS.setReading) {
       if (typeof params.reading !== "boolean") return { error: { code: -32602, message: "invalid fixture reading" } };
-      status = { ...status, progress: { ...status.progress, reading: params.reading } };
+      status = { ...status, progress: { ...status.progress, state: params.reading ? "reading" : "stopped" } };
       return { result: structuredClone(status) };
     }
-    if (method === PROJECT_METHODS.clearIndex) status = structuredClone(fixture.methods.clearIndex.result);
+    if (method === PROJECT_METHODS.clearIndex) {
+      status = { ...status, progress: { state: "stopped", readTalks: 0, failedTalks: 0, totalTalks: status.progress.totalTalks } };
+      return { result: structuredClone(status) };
+    }
     return { result: structuredClone(sample.result) };
   };
 }

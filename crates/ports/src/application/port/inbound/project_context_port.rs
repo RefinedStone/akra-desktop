@@ -74,7 +74,7 @@ pub type ContextResult<T> = Result<T, ProjectContextError>;
 pub trait ProjectContextPort: Send + Sync {
     fn status(&self) -> ContextResult<ContextStatus>;
     /// 기본은 꺼짐. 켜기와 초기 잠금은 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
-    /// 읽은 대화가 없으면 켤 때 읽기를 시작한다. 있으면 끄기 전의 `reading` 을 그대로 쓴다.
+    /// `progress` 는 바꾸지 않는다. 처음 값이 `Reading` 이므로 처음 켜면 읽고, 멈춘 것은 다시 켜도 멈춰 있다.
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus>;
     /// 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 이어 읽기, 읽지 못한 것만 다시
     /// 시도하기, 색인을 지운 뒤의 다시 읽기가 모두 이 요청이다.
@@ -96,7 +96,7 @@ pub trait ProjectContextPort: Send + Sync {
     fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty>;
     fn lock(&self, request: LockRequest) -> ContextResult<Project>;
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
-    /// 지운 뒤에는 읽기를 멈춘다. 지운 말을 저절로 다시 읽지 않는다.
+    /// 지운 뒤에는 `Stopped` 이다. 지운 말을 저절로 다시 읽지 않는다. 전체 수는 그대로 둔다.
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
 }
 
