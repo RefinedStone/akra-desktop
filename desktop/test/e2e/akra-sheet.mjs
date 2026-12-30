@@ -56,6 +56,68 @@ try {
     passed("shared A1 " + stage + " fixture and capture");
   }
 
+  for (const [language, labels] of Object.entries({
+    ko: { latest: "최근 대화", deciding: "정하는 중", doing: "하는 중", checking: "확인 중", done: "완료", stopped: "멈춤", pending: "아직 시작하지 않음" },
+    en: { latest: "Latest conversation", deciding: "Deciding", doing: "Doing", checking: "Checking", done: "Done", stopped: "Stopped", pending: "Not started yet" },
+  })) {
+    await open("feature", language);
+    assert.equal(await page.getByTestId("akra-work-select").count(), 0, "one latest work still needs no picker");
+    const latest = await page.evaluate(() => {
+      const f = window.__akraSheetFixture, state = structuredClone(f.source.getSnapshot());
+      const base = state.works[0];
+      const other = (id, stage, notStarted = false) => ({
+        ...structuredClone(base), notStarted,
+        work: { ...structuredClone(base.work), id, project: "Project", goal: id, stage },
+      });
+      state.works.push(other("picker", "deciding"), other("pending", "checking", true),
+        other("old-done", "done"), other("old-stopped", "stopped"));
+      f.publish(state);
+      return { id: base.work.id, title: base.work.project + " · " + base.work.goal };
+    });
+    const picker = page.getByTestId("akra-work-select");
+    await picker.waitFor();
+    assert.deepEqual(await picker.locator("option").allTextContents(), [
+      labels.latest, latest.title + " · " + labels.doing,
+      "Project · picker · " + labels.deciding, "Project · pending · " + labels.pending,
+    ]);
+    await picker.selectOption("pending");
+    assert.equal(await page.getByTestId("akra-stage").innerText(), labels.pending);
+    assert.equal(await page.getByTestId("akra-sheet").locator(".akra-goal").innerText(), "pending");
+    await hidden.captureViewport({ path: join(output, "work-picker-" + language + ".png"), stage: "work picker " + language });
+    await picker.selectOption("picker");
+    // A new latest conversation must not displace the person's explicit selection.
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, state = structuredClone(f.source.getSnapshot());
+      state.said.push({ ...state.said.at(-1), number: Math.max(...state.said.map(line => line.number)) + 1, workId: "pending" });
+      f.publish(state);
+    });
+    for (const stage of ["deciding", "doing", "checking", "done", "stopped"]) {
+      await page.evaluate(stage => {
+        const f = window.__akraSheetFixture, state = structuredClone(f.source.getSnapshot());
+        state.works.find(view => view.work.id === "picker").work.stage = stage;
+        f.publish(state);
+      }, stage);
+      await page.waitForFunction(label => document.querySelector('[data-testid="akra-stage"]').textContent === label, labels[stage]);
+      assert.equal(await picker.inputValue(), "picker", "even a finished/stopped selection stays selected");
+      assert.equal(await picker.locator('option[value="picker"]').textContent(), "Project · picker · " + labels[stage]);
+      assert.equal(await page.getByTestId("akra-sheet").locator(".akra-goal").innerText(), "picker");
+      assert.deepEqual(await picker.locator("option").evaluateAll(nodes => nodes.map(node => node.value)), ["", latest.id, "picker", "pending"]);
+    }
+    await picker.selectOption("");
+    assert.equal(await page.getByTestId("akra-stage").innerText(), labels.pending);
+    assert.equal(await page.getByTestId("akra-sheet").locator(".akra-goal").innerText(), "pending");
+    assert.deepEqual(await picker.locator("option").evaluateAll(nodes => nodes.map(node => node.value)), ["", latest.id, "pending"]);
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, state = structuredClone(f.source.getSnapshot());
+      state.said.push({ ...state.said.at(-1), number: Math.max(...state.said.map(line => line.number)) + 1, workId: null });
+      f.publish(state);
+    });
+    await page.getByTestId("akra-sheet").waitFor({ state: "detached" });
+    assert.equal(await picker.inputValue(), "");
+    assert.deepEqual(await page.evaluate(() => ({ calls: window.__akraSheetFixture.calls, rooms: window.__akraSheetFixture.rooms })), { calls: [], rooms: [] });
+    passed(language + " picker matches sheet stages, prioritizes not-started, preserves selection/filtering and latest conversation without writes");
+  }
+
   await open("feature");
   const chunkStates = page.getByTestId("akra-sheet").locator(".akra-list .akra-state");
   assert.deepEqual(await chunkStates.allTextContents(), ["합침 · PR #41", "고치는 중 · PR #42", "기다림", "뺌"]);
