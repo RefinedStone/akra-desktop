@@ -5,6 +5,7 @@ import { t } from "../../shared/i18n";
 import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { useSettings } from "../session/settingsStore";
+import { MOD_KEY } from "../session/modifierKey";
 import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import "./akra.css";
@@ -137,6 +138,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const input = useRef<HTMLTextAreaElement>(null);
   const ime = useCompositionCommit();
   const sendKey = useSettings((state) => state.sendKey);
+  const sendShortcut = sendKey === "enter" ? "Enter" : MOD_KEY === "⌘" ? "⌘+Enter" : "Ctrl+Enter";
   // Composer처럼 내용에 맞추되, 긴 글은 입력창 안에서 스크롤한다.
   const fit = useCallback(() => {
     const node = input.current;
@@ -199,7 +201,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
           }} />
           {offer ? <button type="button" className="primary" disabled={!offer.submitted && !draft.trim()}
             onClick={() => void sendDraft(source, workspace, offer.id)}>{t("akra.resend")}</button>
-            : <button type="submit" className="primary" disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
+            : <button type="submit" className="primary" title={t("akra.sendShortcut", { key: sendShortcut })} disabled={!draft.trim() || sending || failed === "unknown"} data-testid="akra-send">{t(sending ? "akra.sending" : "akra.say")}</button>}</div>
         <Note snapshot={snapshot} source={source} />
         {offer ? <p role="alert" className="akra-resend">{t("akra.notDelivered")} {offer.submitted
           ? offer.submitted.params.text !== draft && t("akra.previousMessage", { text: offer.submitted.params.text })

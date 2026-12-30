@@ -21,8 +21,7 @@ export type Theme = "light" | "dark";
 export type SettingsGroupId = "screen" | "chat" | "connect" | "notify" | "extensions";
 export type Overlay = "palette" | "shortcuts" | "settings" | "diagnostics" | "new-features";
 
-/** 단축키 표시에 쓰는 보조 키 이름이다. macOS 는 ⌘, 나머지는 Ctrl 이다. */
-export const MOD_KEY = navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl+";
+export { MOD_KEY } from "./modifierKey";
 /** 터미널 출력에서 찾는 키이다. Ctrl+F 는 셸의 것이다. */
 export const TERMINAL_FIND_KEYS = navigator.userAgent.includes("Mac") ? "⌘F" : "Ctrl+⇧F";
 export const ON_WINDOWS = navigator.userAgent.includes("Windows");

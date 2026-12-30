@@ -16,7 +16,7 @@ await mkdir(output, { recursive: true });
 await build({ configFile: join(desktop, "scenario.vite.config.mts"), logLevel: "warn" });
 const temporary = await mkdtemp(join(tmpdir(), "akra-sheet-"));
 const base = pathToFileURL(join(desktop, "scenario-out/build/scenario.html")).href;
-const url = (stage, language = "ko") => base + "?scenario=65-akra-sheet&stage=" + stage + "&language=" + language;
+const url = (stage, language = "ko", platform = "native") => base + "?scenario=65-akra-sheet&stage=" + stage + "&language=" + language + "&testPlatform=" + platform;
 const env = { ...process.env, AKRA_SCENARIO_USER_DATA: temporary, AKRA_SCENARIO_URL: url("off") };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await electron.launch({
@@ -27,6 +27,13 @@ const results = [];
 const passed = (name) => { results.push(name); console.log("PASS " + name); };
 try {
   const page = await app.firstWindow();
+  await page.addInitScript(() => {
+    // Exercise the existing user-agent based modifier label, not a native macOS keyboard.
+    const platform = new URL(location.href).searchParams.get("testPlatform");
+    if (["Mac", "Windows", "Linux"].includes(platform)) {
+      Object.defineProperty(navigator, "userAgent", { value: platform, configurable: true });
+    }
+  });
   await drawAlways(app);
   const hidden = await observeHiddenWindow(app, page);
   const errors = [];
@@ -35,8 +42,8 @@ try {
     await page.waitForFunction(() => window.__akraScenario?.steps.status === "done");
     await page.getByTestId("new-folder-thread").waitFor({ state: "visible" });
   };
-  const open = async (stage, language = "ko") => {
-    await page.goto(url(stage, language)); await ready();
+  const open = async (stage, language = "ko", platform = "native") => {
+    await page.goto(url(stage, language, platform)); await ready();
     if (stage !== "off") await page.getByTestId("akra-workspace").waitFor();
   };
   await ready();
@@ -166,6 +173,8 @@ try {
 
   await open("feature");
   const input = page.getByTestId("akra-input");
+  assert.equal(await page.getByTestId("akra-send").getAttribute("title"), "말하기 (Enter)");
+  assert.ok(await page.getByTestId("akra-send").isDisabled());
   const raw = "\n\n  첫 줄  \n\n\t들여쓴 둘째 줄\n마지막 줄  \n\n";
   await input.focus();
   // Chromium's paste-like text insertion, without changing the person's OS clipboard.
@@ -195,7 +204,11 @@ try {
   passed("Shift+Enter inserts a native newline at the cursor without sending");
 
   await page.getByTestId("settings-open").click();
+  // Deliberately leave the save unanswered: both the hint and the input must follow the optimistic setting.
+  await page.evaluate(() => { window.akra.settings.set = () => new Promise(() => {}); });
   await page.getByTestId("settings-send-key").getByRole("button").last().click();
+  await page.waitForFunction(expected => document.querySelector('[data-testid="akra-send"]').title === expected,
+    process.platform === "darwin" ? "말하기 (⌘+Enter)" : "말하기 (Ctrl+Enter)");
   await page.getByTestId("settings-row-send-key").getByText("Enter 는 줄을 바꿉니다.").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
@@ -211,6 +224,7 @@ try {
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[1].params.text, "설정을 따른다\n");
   await page.getByTestId("settings-open").click();
   await page.getByTestId("settings-send-key").getByRole("button").first().click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="akra-send"]').title === "말하기 (Enter)");
   await page.keyboard.press("Escape");
   await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
   passed("Akra follows the global send key: with Control/Command+Enter, a plain Enter is a new line");
@@ -281,6 +295,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-testid="akra-send"]').disabled);
   assert.equal(await page.getByTestId("akra-input").inputValue(), "보내는 동안 다음 말");
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
+  assert.equal(await page.getByTestId("akra-send").getAttribute("title"), "말하기 (Enter)");
   passed("sending does not disable typing or erase a newer draft");
 
   await page.evaluate(() => window.__akraSheetFixture.hold());
@@ -499,6 +514,26 @@ try {
   assert.ok(after.left > before.left, "horizontal scroll moved");
   assert.ok(after.right <= after.regionRight + 1 && after.lastLeft >= after.regionLeft - 1, "last column is reachable within table viewport");
   passed("150-percent table overflows, scrolls horizontally, and exposes its last column");
+  for (const [platform, key] of [["Windows", "Ctrl+Enter"], ["Linux", "Ctrl+Enter"], ["Mac", "⌘+Enter"]]) {
+    await open("feature", "en", platform);
+    const send = page.getByTestId("akra-send");
+    assert.equal(await send.getAttribute("title"), "Send (Enter)");
+    await page.getByTestId("akra-input").fill("shortcut fixture");
+    await send.hover();
+    assert.equal(await send.innerText(), "Send");
+    await page.getByTestId("settings-open").click();
+    await page.getByTestId("settings-send-key").getByRole("button").last().click();
+    await page.waitForFunction(expected => document.querySelector('[data-testid="akra-send"]').title === expected, "Send (" + key + ")");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.settings-modal[open]").waitFor({ state: "detached" });
+    await send.hover();
+    assert.equal(await send.getAttribute("title"), "Send (" + key + ")");
+    assert.deepEqual(await page.evaluate(() => window.__akraSheetFixture.calls), []);
+    await page.getByTestId("akra-input").press(platform === "Mac" ? "Meta+Enter" : "Control+Enter");
+    await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 1);
+    assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls))[0].params.text, "shortcut fixture");
+    passed(platform + " user-agent fixture displays the matching shortcut; keyboard sends once (not native OS proof)");
+  }
   await hidden.assertHidden("complete");
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__akraScenario.missing), []);
