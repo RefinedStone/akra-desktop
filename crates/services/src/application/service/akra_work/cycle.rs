@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::dot_throw::{BorrowError, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded};
+use super::dot_throw::{
+    BorrowError, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded, locked_texts,
+};
 use super::hand_over::{HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
@@ -89,7 +91,10 @@ impl From<BorrowError> for Act {
         match error {
             BorrowError::Ask(question) => Self::Permission(question),
             BorrowError::Required => {
-                Self::Ask("지켜야 할 결정을 보낼 수 없어 맡기지 않았습니다.".into())
+                Self::Ask("지켜야 할 결정이 잠긴 프로젝트의 것이라 맡기지 않았으니, 직접 하시거나 그 결정 없이 새로 말씀해 주세요.".into())
+            }
+            BorrowError::LockedText => {
+                Self::Ask("할 일에 잠긴 프로젝트의 글이 들어 있어 맡기지 않았으니, 그 프로젝트의 잠금을 풀거나 그 글을 빼고 다시 말씀해 주세요.".into())
             }
             BorrowError::Unavailable => {
                 Self::Ask("보낼 자료를 확인하거나 기록하지 못해 맡기지 않았습니다.".into())
@@ -123,61 +128,60 @@ struct ReviewContext {
     work_id: String,
     port: Option<Arc<dyn ProjectContextPort>>,
     builders: Vec<String>,
-    borrowed: Vec<String>,
+    /// 사람이 잠긴 자료를 허락해서 보낸 시도와 그 프로젝트이다.
+    granted: Vec<(String, String)>,
 }
 
 impl ReviewContext {
     fn new(now: &Now, port: Option<Arc<dyn ProjectContextPort>>) -> Self {
         let mut builders = Vec::new();
-        let mut borrowed = Vec::new();
+        let mut granted = Vec::new();
         // 고치거나 넘긴 뒤에도 앞 시도의 코드가 남는다. 닫힌 시도까지 전부 본다.
         for attempt in now.attempts.iter().filter(|a| a.role == Role::Build) {
             builders.push(attempt.id.clone());
-            if attempt.id.ends_with(super::hand_over::CODEX_LENT)
-                || attempt
-                    .throw
-                    .as_ref()
-                    .and_then(|t| t.messages.first())
-                    .is_some_and(|m| m.text.contains(super::dot_throw::DATA_HEADER))
-            {
-                borrowed.push(attempt.id.clone());
-            }
+            let projects = attempt.granted_projects.iter().cloned();
+            granted.extend(projects.map(|project| (attempt.id.clone(), project)));
         }
         Self {
             work_id: now.work.id.clone(),
             port,
             builders,
-            borrowed,
+            granted,
         }
     }
 
-    fn materials(&self) -> Result<Option<Vec<String>>> {
-        if let Some(port) = &self.port
-            && port.status()?.enabled
-        {
-            let lends = port.lends(&self.builders)?.lends;
-            anyhow::ensure!(
-                self.borrowed
-                    .iter()
-                    .all(|id| lends.iter().any(|l| &l.attempt_id == id)),
-                super::prompt::ProtectedInput
-            );
-            return Ok(Some(lends.into_iter().map(|l| l.piece.text).collect()));
-        }
-        // 껐거나 재시작하여 기록을 확인할 수 없으면 빌린 글이 없는 척하지 않는다.
-        anyhow::ensure!(self.borrowed.is_empty(), super::prompt::ProtectedInput);
-        Ok(None)
+    /// 검토에 넘어가면 안 되는 글이다. 꺼져 있으면 없다.
+    fn locked_texts(&self) -> Result<Option<Vec<String>>> {
+        let port = match self.port.as_deref() {
+            Some(port) if port.status()?.enabled => Some(port),
+            _ => None,
+        };
+        let lends = match port {
+            Some(port) => port.lends(&self.builders)?.lends,
+            None => Vec::new(),
+        };
+        // 껐거나 잊어서 기록을 확인할 수 없으면, 허락해서 보낸 잠긴 글이 없는 척하지 않는다.
+        let recorded = |(attempt, project): &(String, String)| {
+            let mut lends = lends.iter();
+            lends.any(|it| it.attempt_id == *attempt && it.piece.project_id == *project)
+        };
+        anyhow::ensure!(
+            self.granted.iter().all(recorded),
+            super::prompt::ProtectedInput
+        );
+        Ok(port.map(|port| locked_texts(port, lends)).transpose()?)
     }
 }
 
+/// 있으면 맥락을 쓰는 일의 검토이다: 만든 봇의 설명과 빌린 조각을 빼고, 여기 있는 잠긴 글이 들어가면 멈춘다.
 pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
-    let materials = REVIEW_CONTEXT
+    let locked = REVIEW_CONTEXT
         .try_with(|ctx| {
             anyhow::ensure!(ctx.work_id == work.id, super::prompt::ProtectedInput);
-            ctx.materials()
+            ctx.locked_texts()
         })
         .unwrap_or(Ok(None))?;
-    Ok(materials.or_else(|| {
+    Ok(locked.or_else(|| {
         work.decisions
             .iter()
             .any(|d| d.borrowed.is_some())
@@ -299,6 +303,7 @@ impl CycleService<'_> {
     fn handed(&self, outcome: Result<HandOver, HandOverError>) -> Result<Act> {
         match outcome {
             Err(HandOverError::Context(error)) => Ok(error.into()),
+            Err(HandOverError::LockedTitle) => Ok(BorrowError::LockedText.into()),
             Ok(HandOver::Going(_)) => Ok(Act::Moved),
             Ok(HandOver::Unknown { detail }) => {
                 tracing::warn!(%detail, "the kernel may not have the work yet");
@@ -516,7 +521,7 @@ impl CycleService<'_> {
             unchanged,
         ) {
             Err(error) if error.is::<super::prompt::ProtectedInput>() => {
-                return Ok(Act::Ask("빌린 자료가 검토에 넘어갈 수 있어 멈췄습니다. 변경 내용과 맥락 설정을 확인해 주세요.".into()));
+                return Ok(Act::Ask("변경에 잠긴 프로젝트의 글이 들어 있거나 들어 있는지 확인할 수 없어 검토를 멈췄으니, 변경에서 그 글을 빼거나 맥락을 켜 주세요.".into()));
             }
             result => result?,
         };

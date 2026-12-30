@@ -727,6 +727,7 @@ impl ListenService {
                 state: AttemptState::Sending,
                 throw: None,
                 candidates: vec![],
+                granted_projects: vec![],
                 linked: None,
                 observation: None,
                 findings: vec![],

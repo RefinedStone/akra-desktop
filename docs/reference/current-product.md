@@ -1907,6 +1907,8 @@ Collection and search do not call a model.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
   It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
   piece of a locked project.
+- Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
+  A review also stops when a piece of a locked project was given and its record cannot be checked.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;

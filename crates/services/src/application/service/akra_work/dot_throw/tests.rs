@@ -899,9 +899,14 @@ fn locked_text_and_secrets_are_never_sent_or_written() {
     let locked = refused_throw(|work| work.decisions[0].locked = true);
     assert!(matches!(locked, DotThrowError::LockedText));
     // 지킬 결정은 아니지만 할 일에 잠긴 답, 출처, 확인 방법이 들어 있다.
-    for part in ["다섯 장", "키캡 기획 3쪽", "여섯째 장은 거절된다"] {
+    for part in [
+        "사진은 다섯 장까지",
+        "키캡 기획 3쪽",
+        "여섯째 장은 거절된다",
+    ] {
         let leaked = refused_throw(|work| {
             work.decisions[1].locked = true;
+            work.decisions[1].answer = Some("사진은 다섯 장까지".into());
             work.decisions[1].source = Some("키캡 기획 3쪽".into());
             work.decisions[1].check = Some("여섯째 장은 거절된다".into());
             work.chunks[0].task = format!("사진: {part}");
@@ -915,9 +920,10 @@ fn locked_text_and_secrets_are_never_sent_or_written() {
 
     // 나중의 말도 같다.
     let world = World::thrown(MessageKind::Fix);
-    world
-        .store
-        .edit_work(|work| work.decisions[1].locked = true);
+    world.store.edit_work(|work| {
+        work.decisions[1].locked = true;
+        work.decisions[1].answer = Some("사진은 다섯 장까지".into());
+    });
     let secret = format!("CI 기록: password={}", "b2".repeat(8));
     for (seen, expected) in [
         ("사진은 다섯 장까지입니다", "akra_locked_text"),
