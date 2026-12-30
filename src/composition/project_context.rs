@@ -54,6 +54,7 @@ pub(crate) fn build(
     let context = ProjectContext::new(
         &crate::configuration::akra_home_dir()?,
         Arc::new(AppServerThreadTranscript::new(upstream)),
+        readiness.clone(),
         // app-server 가 다시 켜지는 동안 읽으면 남은 대화가 모두 "읽지 못한 대화" 가 된다.
         Box::new(move || {
             *ready.borrow() == GatewayUpstreamReadiness::Ready && turns.running_folders().is_empty()
@@ -81,6 +82,9 @@ fn start_worker(work: impl FnOnce() + Send + 'static) {
 /// 읽는 동안 알리는 간격이다. 화면은 알림마다 목록을 다시 읽고, 목록은 대화를 모두 훑는다.
 const READING_NOTICE_GAP: Duration = Duration::from_secs(5);
 
+/// Codex 가 뜨는 동안 목록이 기다리는 시간이다. 듣기도 기록을 이만큼만 기다린다.
+const CODEX_START_WAIT: Duration = Duration::from_secs(5);
+
 /// 모으기를 깨우는 일이다. 주기적으로 묻지 않는다.
 enum Event {
     /// 켜짐, 읽기 상태, 한가함이 바뀌었을 수 있다.
@@ -93,12 +97,19 @@ pub(crate) struct ProjectContext {
     service: OnceLock<ProjectContextService>,
     collect: Arc<ProjectContextCollectService>,
     sources: Arc<Sources>,
+    /// Codex 의 상태이다. 대화의 목록은 Codex 가 준다.
+    readiness: watch::Receiver<GatewayUpstreamReadiness>,
     events: Sender<Event>,
     changes: watch::Sender<()>,
 }
 
 impl ProjectContext {
-    fn new(home: &Path, codex: Arc<dyn TalkSourcePort>, idle: Idle) -> Arc<Self> {
+    fn new(
+        home: &Path,
+        codex: Arc<dyn TalkSourcePort>,
+        readiness: watch::Receiver<GatewayUpstreamReadiness>,
+        idle: Idle,
+    ) -> Arc<Self> {
         let store = Arc::new(SqliteProjectContextStore::new(home));
         let index = Arc::new(TalkIndex {
             home: home.to_owned(),
@@ -137,6 +148,7 @@ impl ProjectContext {
                 codex,
                 said: OnceLock::new(),
             }),
+            readiness,
             events,
             changes,
         })
@@ -193,6 +205,25 @@ impl ProjectContext {
         }))
     }
 
+    /// 다시 켜진 Gateway 는 Codex 가 뜨기 전에 듣기 시작하고, 대화의 목록은 Codex 가 준다. 찾기의 상태를 잡기 전에
+    /// 부른다: 잡고 기다리면 다른 요청이 모두 멈춘다.
+    fn wait_for_codex(&self) {
+        let starting = GatewayUpstreamReadiness::Starting;
+        let mut readiness = self.readiness.clone();
+        if *readiness.borrow() != starting {
+            return;
+        }
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        if let Ok(runtime) = runtime.enable_time().build() {
+            // 뜨지 못했거나 늦으면 목록이 오류로 답한다.
+            let _ = runtime.block_on(async {
+                let started = readiness.wait_for(|it| *it != starting);
+                let started = tokio::time::timeout(CODEX_START_WAIT, started).await;
+                started.map(drop)
+            });
+        }
+    }
+
     /// 요청이 끝난 뒤에 부른다. 거절된 요청도 읽던 쪽을 멈췄을 수 있다.
     fn then_collect<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
         let _ = self.events.send(Event::Changed);
@@ -227,7 +258,9 @@ impl ProjectContextPort for ProjectContext {
 
     /// 목록을 만들다가 찾은 새 대화도 읽는다.
     fn list(&self) -> ContextResult<ListResponse> {
-        self.then_collect(self.service()?.list())
+        let service = self.service()?;
+        self.wait_for_codex();
+        self.then_collect(service.list())
     }
 
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {

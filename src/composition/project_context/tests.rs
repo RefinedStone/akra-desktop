@@ -49,8 +49,9 @@ fn pass(gate: &Gate) {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Codex {
+    /// 뜨기 전에는 진짜처럼 거절한다.
+    pub(crate) readiness: watch::Sender<GatewayUpstreamReadiness>,
     talks: Mutex<Vec<Recorded>>,
     pub(crate) listing: Gate,
     pub(crate) reading: Gate,
@@ -60,11 +61,29 @@ pub(crate) struct Codex {
     down: AtomicBool,
 }
 
+impl Default for Codex {
+    fn default() -> Self {
+        Self {
+            readiness: watch::Sender::new(GatewayUpstreamReadiness::Ready),
+            talks: Mutex::default(),
+            listing: Gate::default(),
+            reading: Gate::default(),
+            lists: AtomicUsize::default(),
+            reads: Mutex::default(),
+            down: AtomicBool::default(),
+        }
+    }
+}
+
 impl TalkSourcePort for Codex {
     fn talks(&self) -> Result<Vec<Talk>> {
         self.lists.fetch_add(1, Ordering::SeqCst);
         pass(&self.listing);
-        anyhow::ensure!(!self.down.load(Ordering::SeqCst), "the source is down");
+        let ready = *self.readiness.borrow() == GatewayUpstreamReadiness::Ready;
+        anyhow::ensure!(
+            ready && !self.down.load(Ordering::SeqCst),
+            "the source is down"
+        );
         let talks = self.talks.lock().unwrap();
         Ok(talks.iter().map(|it| it.talk.clone()).collect())
     }
@@ -162,12 +181,22 @@ impl World {
         self.context = Some(ProjectContext::new(
             &self.home.0,
             self.codex.clone(),
+            self.codex.readiness.subscribe(),
             Box::new(move || turns.running_folders().is_empty()),
         ));
     }
 
     fn stop(&mut self) {
         self.context.take().unwrap().shutdown();
+    }
+
+    /// Gateway 만 다시 켜졌다. Codex 는 아직 뜨는 중이다.
+    pub(crate) fn restart_before_codex(&mut self) {
+        self.stop();
+        self.codex
+            .readiness
+            .send_replace(GatewayUpstreamReadiness::Starting);
+        self.start();
     }
 
     pub(crate) fn context(&self) -> Arc<ProjectContext> {
@@ -645,6 +674,34 @@ fn a_slow_page_blocks_no_request_and_is_thrown_away_after_turning_off() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(world.codex.reads.lock().unwrap().len(), 1);
     assert!(!world.stored("화분에") && !world.stored(REFUND));
+}
+
+#[test]
+fn a_list_waits_for_codex_to_start_and_no_other_request_waits_for_the_list() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    world.restart_before_codex();
+    let context = world.context();
+    let listing = std::thread::spawn({
+        let context = context.clone();
+        move || context.list()
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let started = Instant::now();
+    assert!(context.status().unwrap().enabled);
+    assert_eq!(context.find(find("좌석")).unwrap().excerpts.len(), 1);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!listing.is_finished());
+    let readiness = &world.codex.readiness;
+    readiness.send_replace(GatewayUpstreamReadiness::Ready);
+    assert_eq!(listing.join().unwrap().unwrap().projects.len(), 2);
+
+    // 뜨지 못한 것은 기다리지 않는다.
+    readiness.send_replace(GatewayUpstreamReadiness::Unavailable);
+    let started = Instant::now();
+    storage_error(context.list());
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 #[test]
