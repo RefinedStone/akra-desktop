@@ -77,6 +77,7 @@ where
             inspect::run(rest, stdout)
         }
         [command, rest @ ..] if command == OsStr::new("context") => context::run(rest, stdout),
+        [command, rest @ ..] if command == OsStr::new("project") => project::run(rest, stdout),
         [command, rest @ ..] if command == OsStr::new("web-runtime") => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -137,6 +138,7 @@ where
             writeln!(stdout, "Usage: akra describe --json")?;
             writeln!(stdout, "{}", extensions::USAGE)?;
             writeln!(stdout, "{}", context::USAGE)?;
+            writeln!(stdout, "{}", project::USAGE)?;
             writeln!(stdout, "{}", inspect::USAGE)?;
             writeln!(stdout, "{}", super::desktop_runtime_bridge::USAGE)?;
             writeln!(stdout, "{GATEWAY_USAGE}")?;

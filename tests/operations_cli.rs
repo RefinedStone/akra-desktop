@@ -599,3 +599,6 @@ fn prepare_scoped_handoff(op: Operations) -> (Operations, [&'static str; 5]) {
     );
     (op, args)
 }
+
+#[path = "operations_cli/project.rs"]
+mod project;

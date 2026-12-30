@@ -1,0 +1,294 @@
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::time::Duration;
+
+use futures_util::SinkExt;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio_tungstenite::tungstenite::Message;
+
+use super::super::{recorder::GatewayRecorder, session::GatewayServices};
+use super::{
+    EchoUpstream, GatewayHosts, KernelTestFolder, connect_with_recorder, connect_with_services,
+    kernel_request, next_json_matching, next_text,
+};
+use crate::application::port::inbound::project_context_port::*;
+use crate::domain::project_context::{ContextStatus, ForgottenProject, Piece, Project};
+
+static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/project_context_contract_v1.json"
+    )))
+    .unwrap()
+});
+const LOCAL: [&str; 2] = ["/", "/host/akra-control"];
+
+#[derive(Default)]
+struct Probe {
+    disabled: std::sync::atomic::AtomicBool,
+    calls: Mutex<Vec<(&'static str, Value)>>,
+    failure: Mutex<Option<ProjectContextError>>,
+    pause: Mutex<Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl Probe {
+    fn services(self: &Arc<Self>) -> GatewayServices {
+        GatewayServices {
+            project_context: Some(self.clone()),
+            ..Default::default()
+        }
+    }
+
+    fn call<T: DeserializeOwned>(
+        &self,
+        key: &'static str,
+        params: impl Serialize,
+    ) -> ContextResult<T> {
+        self.calls.lock().unwrap().push((key, json!(params)));
+        if let Some(error) = self.failure.lock().unwrap().take() {
+            return Err(error);
+        }
+        let pause = self.pause.lock().unwrap().take();
+        if let Some((started, release)) = pause {
+            started.send(()).unwrap();
+            release.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        Ok(serde_json::from_value(CONTRACT["methods"][key]["result"].clone()).unwrap())
+    }
+}
+
+macro_rules! forward {
+    ($method:ident, $key:literal, $request:ty, $response:ty) => {
+        fn $method(&self, request: $request) -> ContextResult<$response> {
+            self.call($key, request)
+        }
+    };
+}
+
+impl ProjectContextPort for Probe {
+    fn status(&self) -> ContextResult<ContextStatus> {
+        self.calls.lock().unwrap().push(("status", json!({})));
+        Ok(ContextStatus {
+            enabled: !self.disabled.load(std::sync::atomic::Ordering::Relaxed),
+            ..Default::default()
+        })
+    }
+
+    fn list(&self) -> ContextResult<ListResponse> {
+        self.call("list", Empty {})
+    }
+
+    fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
+        self.call("setReading", SetReadingRequest { reading })
+    }
+
+    fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
+        self.call("lends", json!({"attemptIds":attempt_ids}))
+    }
+
+    forward!(configure, "configure", ConfigureRequest, ContextStatus);
+    forward!(find, "find", FindRequest, FindResponse);
+    forward!(lend, "lend", LendRequest, LendResponse);
+    forward!(put_piece, "putPiece", PutPieceRequest, Piece);
+    forward!(edit_piece, "editPiece", EditPieceRequest, Piece);
+    forward!(pin_piece, "pinPiece", PinPieceRequest, Piece);
+    forward!(delete_piece, "deletePiece", DeletePieceRequest, Empty);
+    forward!(lock, "lock", LockRequest, Project);
+    forward!(forget, "forget", ForgetRequest, ForgottenProject);
+    forward!(clear_index, "clearIndex", ClearIndexRequest, ContextStatus);
+}
+
+#[tokio::test]
+async fn both_local_routes_match_every_contract_request_and_response() {
+    let methods = CONTRACT["methods"].as_object().unwrap();
+    assert_eq!(methods.len(), PROJECT_METHODS.len());
+    for path in LOCAL {
+        let probe = Arc::new(Probe::default());
+        let mut socket = connect_with_services(path, probe.services()).await;
+        for (key, example) in methods {
+            let method = example["method"].as_str().unwrap();
+            probe.disabled.store(
+                method == PROJECT_STATUS_METHOD,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let params = example["params"].clone();
+            let reply = kernel_request(&mut socket, key, method, params.clone()).await;
+            assert_eq!(reply["result"], example["result"], "{path} {key}: {reply}");
+            let mut calls = probe.calls.lock().unwrap();
+            assert_eq!(calls.pop(), Some((key.as_str(), params)), "{key}");
+            assert!(calls.drain(..).all(|(name, _)| name == "status"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn disabled_lists_only_folders_and_refuses_all_other_work() {
+    let probe = Arc::new(Probe {
+        disabled: true.into(),
+        ..Default::default()
+    });
+    let mut socket = connect_with_services("/", probe.services()).await;
+    for (key, example) in CONTRACT["methods"].as_object().unwrap() {
+        let method = example["method"].as_str().unwrap();
+        let reply = kernel_request(&mut socket, key, method, example["params"].clone()).await;
+        match method {
+            PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD => {
+                assert_eq!(reply["result"], example["result"])
+            }
+            PROJECT_LIST_METHOD => {
+                assert!(!example["result"]["pieces"].as_array().unwrap().is_empty());
+                assert_eq!(reply["result"]["projects"], example["result"]["projects"]);
+                assert_eq!(reply["result"]["pieces"], json!([]));
+            }
+            _ => assert_eq!(reply["error"], CONTRACT["disabled"]["error"], "{key}"),
+        }
+    }
+    assert!(
+        probe
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(key, _)| matches!(*key, "status" | "configure" | "list"))
+    );
+}
+
+#[tokio::test]
+async fn remote_never_reaches_the_port_and_missing_port_is_unknown() {
+    let probe = Arc::new(Probe::default());
+    for (path, services) in [
+        ("/host/cloud", probe.services()),
+        ("/", GatewayServices::default()),
+        ("/host/akra-control", GatewayServices::default()),
+    ] {
+        let mut socket = connect_with_services(path, services).await;
+        for (key, example) in CONTRACT["methods"].as_object().unwrap() {
+            let method = example["method"].as_str().unwrap();
+            let reply = kernel_request(&mut socket, key, method, example["params"].clone()).await;
+            assert_eq!(reply["error"]["code"], -32601, "{path} {key}");
+            assert!(reply.get("result").is_none());
+        }
+    }
+    assert!(probe.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rejects_invalid_params_and_preserves_contract_errors() {
+    let probe = Arc::new(Probe::default());
+    let mut socket = connect_with_services("/", probe.services()).await;
+    let reply = kernel_request(
+        &mut socket,
+        "bad",
+        PROJECT_CONFIGURE_METHOD,
+        json!({"enabled":true}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], -32602);
+    assert!(probe.calls.lock().unwrap().is_empty());
+    let put = &CONTRACT["methods"]["putPiece"];
+    for (error, expected) in [
+        (
+            ProjectContextError::Stale,
+            CONTRACT["stale"]["error"].clone(),
+        ),
+        (
+            ProjectContextError::Storage("private-error-text".into()),
+            json!({"code":-32603,"message":"project storage error"}),
+        ),
+        (
+            ProjectContextError::AskPerson,
+            json!({"code":-32000,"message":"project_context_ask_person"}),
+        ),
+    ] {
+        *probe.failure.lock().unwrap() = Some(error);
+        let reply = kernel_request(
+            &mut socket,
+            "put",
+            PROJECT_PIECE_PUT_METHOD,
+            put["params"].clone(),
+        )
+        .await;
+        assert_eq!(reply["error"], expected);
+    }
+}
+
+#[tokio::test]
+async fn recording_omits_requests_replies_and_rejected_frames() {
+    let folder = KernelTestFolder::new("project-recording");
+    let recorder = Arc::new(GatewayRecorder::create(&folder.path).unwrap());
+    let probe = Arc::new(Probe::default());
+    let mut socket = connect_with_recorder(
+        "/",
+        probe.services(),
+        GatewayHosts::new(EchoUpstream::new(true), vec![]),
+        Some(recorder),
+    )
+    .await;
+    let find = &CONTRACT["methods"]["find"];
+    let reply = kernel_request(
+        &mut socket,
+        "private-find",
+        PROJECT_FIND_METHOD,
+        find["params"].clone(),
+    )
+    .await;
+    assert_eq!(reply["result"], find["result"]);
+    let invalid = kernel_request(
+        &mut socket,
+        "private-error",
+        PROJECT_FIND_METHOD,
+        json!({"query":"private-input"}),
+    )
+    .await;
+    assert_eq!(invalid["error"]["code"], -32602);
+    for frame in [
+        r#"{"id":1,"method":"akra/project/find","method":"thread/list","params":{"query":"private-input"}}"#,
+        r#"[{"id":1,"method":"akra\/project\/find","params":{"query":"private-input"}}]"#,
+    ] {
+        socket.send(Message::text(frame)).await.unwrap();
+        let reply: Value = serde_json::from_str(&next_text(&mut socket).await).unwrap();
+        assert_eq!(reply["error"]["code"], -32600);
+    }
+    kernel_request(&mut socket, "recorded", "akra/gateway/info", json!({})).await;
+    let recording: String = std::fs::read_dir(&folder.path)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(recording.lines().count(), 2, "{recording}");
+    for line in recording.lines() {
+        assert!(line.contains("recorded"));
+    }
+    assert!(!recording.contains(find["params"]["query"].as_str().unwrap()));
+    assert!(!recording.contains(find["result"]["excerpts"][0]["text"].as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn a_blocked_find_or_list_does_not_block_the_same_connection() {
+    for path in LOCAL {
+        for key in ["find", "list"] {
+            let probe = Arc::new(Probe::default());
+            let (started, running) = oneshot::channel();
+            let (release, wait) = mpsc::channel();
+            *probe.pause.lock().unwrap() = Some((started, wait));
+            let mut socket = connect_with_services(path, probe.services()).await;
+            let example = &CONTRACT["methods"][key];
+            let slow = json!({"id":"slow","method":example["method"],"params":example["params"]});
+            socket.send(Message::text(slow.to_string())).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), running)
+                .await
+                .unwrap()
+                .unwrap();
+            let fast = tokio::time::timeout(
+                Duration::from_secs(5),
+                kernel_request(&mut socket, "fast", PROJECT_STATUS_METHOD, json!({})),
+            )
+            .await
+            .unwrap();
+            assert_eq!(fast["result"]["enabled"], true);
+            release.send(()).unwrap();
+            let done = next_json_matching(&mut socket, |value| value["id"] == "slow").await;
+            assert_eq!(done["result"], example["result"]);
+        }
+    }
+}
