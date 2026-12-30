@@ -1903,8 +1903,10 @@ Collection and search do not call a model.
   changes or lists projects; it does not poll. A Gateway stop does not wait for a read. Claude conversations are
   not read.
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
-  unless it is the current project or the request grants it. When it is on, Akra also uses the search to answer
-  what the user says to it, and keeps decisions with their source.
+  unless it is the current project or the request grants it.
+- When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
+  It gives matching pieces to the bots that build a work, records what each attempt read, and asks before it gives a
+  piece of a locked project.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
