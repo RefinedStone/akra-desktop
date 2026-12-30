@@ -26,7 +26,7 @@ const projects = [["keycap", "키캡", 63], ["mallang", "말랭이 체험", 18],
 const piece = (id, projectId, kind, text, sourceKind, sourceRef, seenAt, extra = {}) =>
   ({ piece: { id, projectId, kind, ask: null, text, sourceKind, sourceRef, sourceVersion: null, seenAt, author: { kind: "akra" }, coveredBy: null, pinned: false, ...extra }, status: "current" });
 let pieces = [
-  piece("k-engrave", "keycap", "decision", "각인은 염료 승화로 한다. 레이저는 표면이 녹아 번졌다", "talk", talk("turn:5"), day(1, 3), { ask: "각인 방식" }),
+  piece("k-engrave", "keycap", "decision", "각인은 염료 승화로 한다. 레이저는 표면이 녹아 번졌다", "talk", talk("turn:5"), day(1, 3), { ask: "각인 방식", saidAt: day(1, 2) }),
   piece("k-pay", "keycap", "method", "주문서를 먼저 저장하고, 결제가 끝나면 확정한다", "pull_request", "fixture:41", day(1, 4)),
   { ...piece("k-page", "keycap", "state", "상품 페이지는 검토 중", "talk", talk("turn:5", "missing-thread"), day(1, 5)), status: "needsReview" },
   piece("m-now", "mallang", "state", "예약 페이지까지 됨. 결제는 없음", "talk", talk("turn:gone"), day(1, 6)),
@@ -182,6 +182,12 @@ try {
   await fits();
   await shot("sheet-wide-light");
   passed("an answer shows what it read, and the list follows the project of the talk");
+
+  // 대화는 말한 날을 보인다. 그날을 모르면 읽은 날이라고 한다.
+  const from = (text) => reads.getByTestId("akra-piece").filter({ hasText: text }).getByTestId("akra-source").innerText();
+  assert.equal(await from("염료 승화"), "1월 2일 대화");
+  assert.equal(await from("상품 페이지"), "1월 5일에 읽은 대화");
+  passed("a talk shows the day it was held, or else the day it was read");
 
   // 원본: 내 말은 이 대화에서, 지난 대화는 그 턴에서 연다. 없으면 없다고 한다.
   await row("한 번에 8명").getByTestId("akra-source").click();
