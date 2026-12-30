@@ -336,7 +336,7 @@ fn put_is_idempotent_updates_fts_and_atomically_advances_checkpoint() {
     record.speaker = TalkSpeaker::Agent;
     let mut next = checkpoint(&record);
     next.cursor = Some("cursor-2".into());
-    index.put(&[record.clone()], &next).unwrap();
+    index.put(std::slice::from_ref(&record), &next).unwrap();
     assert!(find(&index, &["orchard"], "결제").is_empty());
     assert_eq!(find(&index, &["orchard"], "배송").len(), 1);
     assert_eq!(
@@ -408,7 +408,7 @@ fn forget_survives_restart_and_cache_clear_and_rejects_late_sources() {
     }
     let reopened = home.open();
     assert!(matches!(
-        reopened.put(&[record.clone()], &checkpoint(&record)),
+        reopened.put(std::slice::from_ref(&record), &checkpoint(&record)),
         Err(StoreError::Stale)
     ));
     for source in [&record.source_id, &"never-indexed".to_string()] {
@@ -554,7 +554,7 @@ fn independent_connections_share_forget_fence() {
         })
         .unwrap();
     assert!(matches!(
-        writer.put(&[record.clone()], &checkpoint(&record)),
+        writer.put(std::slice::from_ref(&record), &checkpoint(&record)),
         Err(StoreError::Stale)
     ));
     assert!(find(&writer, &["orchard"], "결제").is_empty());
