@@ -54,7 +54,12 @@ try {
     const click = item.click;
     item.click = (...args) => { globalThis.newWindowClicks += 1; return click(...args); };
   });
-  const [opened] = await Promise.all([app.waitForEvent("window"), first.evaluate(() => window.akra.newWindow())]);
+  // 사람이 명령 팔레트를 열고 새 창을 검색한 다음 결과를 고르는 경로이다.
+  await first.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  const palette = first.getByTestId("palette");
+  await palette.getByRole("textbox").fill("새 창");
+  const [opened] = await Promise.all([app.waitForEvent("window"), palette.getByRole("button", { name: /^새 창/ }).click()]);
+  await palette.waitFor({ state: "detached" });
   const second = await ready(opened);
   const expectWindows = async (count, clicks) => {
     // IPC와 새 창 로딩을 마친 뒤에도 중복 창이 뒤늦게 생기지 않는다.
@@ -65,7 +70,7 @@ try {
     })), { count, clicks, visible: false });
   };
   await expectWindows(2, 1);
-  console.log("PASS renderer request calls the existing menu once and opens one hidden window");
+  console.log("PASS palette search and selection calls the existing menu once and opens one hidden window");
 
   // 두 창에서 하나씩 표시한다. 두 창 모두 둘을 보인다.
   await mark(first, "one");
@@ -123,7 +128,7 @@ try {
     item.click();
     return item.accelerator;
   });
-  await ready(await fromMenu);
+  const third = await ready(await fromMenu);
   assert.equal(accelerator, "CmdOrCtrl+Shift+N");
   await expectWindows(3, 2);
   console.log("PASS existing application menu opens exactly one window");
@@ -139,6 +144,45 @@ try {
   assert.equal(shortcut.prevented, false);
   await expectWindows(3, 2);
   console.log("PASS CmdOrCtrl+Shift+N stays menu-owned without a duplicate renderer request (physical shortcut not exercised)");
+
+  const [fromIpc] = await Promise.all([app.waitForEvent("window"), first.evaluate(() => window.akra.newWindow())]);
+  await ready(fromIpc);
+  await expectWindows(4, 3);
+  console.log("PASS direct renderer IPC also opens exactly one window");
+
+  // main 의 거부 경계: 실제 child frame, 등록되지 않은 창, owner 없는 WebContents, 앱을 떠난 등록 창이다.
+  await first.evaluate(() => { const frame = document.createElement("iframe"); frame.id = "new-window-subframe"; document.body.append(frame); });
+  const firstId = await (await app.browserWindow(first)).evaluate(window => window.id);
+  const thirdId = await (await app.browserWindow(third)).evaluate(window => window.id);
+  const denied = await app.evaluate(async ({ BrowserWindow, WebContentsView, ipcMain }, { firstId, thirdId }) => {
+    const first = BrowserWindow.fromId(firstId);
+    const child = first.webContents.mainFrame.frames[0];
+    if (!child) throw new Error("child frame is missing");
+    const counts = [];
+    const request = (sender, senderFrame) => {
+      ipcMain.emit("akra:new-window", { sender, senderFrame });
+      counts.push(globalThis.newWindowClicks);
+    };
+    request(first.webContents, child);
+    const other = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const detached = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      await other.loadURL("about:blank");
+      request(other.webContents, other.webContents.mainFrame);
+      if (BrowserWindow.fromWebContents(detached.webContents)) throw new Error("detached contents acquired an owner");
+      request(detached.webContents, detached.webContents.mainFrame);
+      const third = BrowserWindow.fromId(thirdId);
+      await third.loadURL("about:blank");
+      request(third.webContents, third.webContents.mainFrame);
+    } finally {
+      other.destroy();
+      detached.webContents.close();
+    }
+    return counts;
+  }, { firstId, thirdId });
+  assert.deepEqual(denied, [3, 3, 3, 3]);
+  await expectWindows(4, 3);
+  console.log("PASS subframe, non-main window, ownerless contents and non-app URL cannot invoke the menu");
 } finally {
   await closeApp(app);
   await gateway.close();

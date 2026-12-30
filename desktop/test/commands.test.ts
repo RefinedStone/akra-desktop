@@ -34,6 +34,14 @@ describe("command table (#2840)", () => {
     }
   });
 
+  it("offers new-window in palette searches without changing its native accelerator", () => {
+    expect(PALETTE_SEARCHED).toContain("new-window");
+    expect(PALETTE_ORDER).not.toContain("new-window");
+    expect(command("new-window")).toMatchObject({ paletteIcon: "popOut", accelerator: "CmdOrCtrl+Shift+N" });
+    expect(commandMatches(command("new-window"), "새 창")).toBe(true);
+    expect(commandMatches(command("new-window"), "new-window")).toBe(true);
+  });
+
   it("finds a command by its id, its name, and the words people use", () => {
     const found = (needle: string) => PALETTE_ORDER.filter((id) => commandMatches(command(id), needle));
     expect(found("다크")).toEqual(["theme"]);
