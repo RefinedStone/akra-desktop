@@ -85,12 +85,23 @@ fn projects(folders: &[&str]) -> Vec<FoundProject> {
     ProjectPlacesAdapter.projects(&folders.iter().map(|f| f.to_string()).collect::<Vec<_>>())
 }
 
-fn real(path: &str) -> String {
-    text(&fs::canonicalize(path).unwrap())
+fn shown(path: &str) -> String {
+    text(&real(Path::new(path)))
 }
 
 fn folder_at(path: &str) -> Vec<ProjectPlace> {
     vec![ProjectPlace::Folder { path: path.into() }]
+}
+
+fn paths(found: &FoundProject) -> Vec<&str> {
+    found.project.places.iter().map(path_of).collect()
+}
+
+/// Akra 가 저장소를 열 때처럼 식별자를 만든다.
+fn identify(repository: &str) -> String {
+    SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(repository)
+        .unwrap()
+        .repository_identity
 }
 
 #[test]
@@ -110,7 +121,7 @@ fn worktrees_and_subfolders_are_one_project_and_nothing_is_written() {
     let without_identity = projects(&folders);
     assert_eq!(without_identity.len(), 2);
     assert_eq!(without_identity[0].project.name, "sample-app");
-    assert_eq!(without_identity[0].project.places, folder_at(&real(&main)));
+    assert_eq!(without_identity[0].project.places, folder_at(&shown(&main)));
     assert_eq!(without_identity[0].folders, owned);
     assert_eq!(without_identity[1].folders, [&*other]);
     assert_eq!(projects(&folders), without_identity);
@@ -127,7 +138,7 @@ fn worktrees_and_subfolders_are_one_project_and_nothing_is_written() {
         with_identity[0].project.places,
         [ProjectPlace::Repository {
             repository_id: identity,
-            workspace: real(&main),
+            workspace: shown(&main),
         }]
     );
     assert_eq!(with_identity[0].folders, owned);
@@ -136,7 +147,7 @@ fn worktrees_and_subfolders_are_one_project_and_nothing_is_written() {
 }
 
 #[test]
-fn worktrees_without_a_main_checkout_are_one_project() {
+fn a_bare_repository_and_its_worktrees_are_one_project() {
     let fixture = Fixture::new();
     fixture.repository("source");
     fixture.git("", &["clone", "--quiet", "--bare", "source", "app.git"]);
@@ -144,27 +155,101 @@ fn worktrees_without_a_main_checkout_are_one_project() {
     fs::write(fixture.0.join("tool/.git"), "gitdir: ./.bare\n").unwrap();
     let app = ["app-first", "app-second"].map(|name| fixture.worktree("app.git", name));
     let tool = ["tool/first", "tool/second"].map(|name| fixture.worktree("tool", name));
-    let folders = [
-        &*app[0],
-        &app[1],
-        &tool[0],
-        &tool[1],
-        &fixture.folder("tool"),
-    ];
+    let [app_git, tool_folder] = ["app.git", "tool"].map(|name| fixture.folder(name));
+    let folders = [&app[0], &app[1], &app_git, &tool[0], &tool[1], &tool_folder].map(|f| &**f);
 
-    let found = projects(&folders);
-    let names = found.iter().map(|found| &*found.project.name);
-    assert_eq!(names.collect::<Vec<_>>(), ["app", "tool"]);
-    assert_eq!(found[0].folders, folders[..2]);
-    assert_eq!(found[1].folders, folders[2..]);
-    assert_eq!(found[1].project.places, folder_at(&real(folders[4])));
+    for identified in [false, true] {
+        if identified {
+            for worktree in [&app[0], &tool[0]] {
+                identify(worktree);
+            }
+        }
+        let found = projects(&folders);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert_eq!(found[0].project.name, "app");
+        assert_eq!(found[1].project.name, "tool");
+        assert_eq!(found[0].folders, folders[..3]);
+        assert_eq!(found[1].folders, folders[3..]);
+        assert_eq!(paths(&found[0]), [shown(&app_git)]);
+        assert_eq!(paths(&found[1]), [shown(&tool_folder)]);
+    }
+}
+
+#[test]
+fn a_known_main_checkout_replaces_a_separate_git_folder_in_any_order() {
+    let fixture = Fixture::new();
+    let main = fixture.folder("app");
+    fixture.git(
+        "app",
+        &["init", "--quiet", "--separate-git-dir=../metadata"],
+    );
+    fixture.git(
+        "app",
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let linked = fixture.worktree("app", "linked");
+
+    for identified in [false, true] {
+        if identified {
+            identify(&main);
+        }
+        let main_first = projects(&[&main, &linked]).remove(0).project;
+        let linked_first = projects(&[&linked, &main]);
+        assert_eq!(linked_first.len(), 1);
+        assert_eq!(linked_first[0].project, main_first);
+        assert_eq!(main_first.name, "app");
+        assert_eq!(paths(&linked_first[0]), [shown(&main)]);
+        // git 도 worktree 만 보고는 대표 checkout 을 모른다. id 는 같다.
+        let alone = projects(&[&linked]).remove(0);
+        assert_eq!(alone.project.id, main_first.id);
+        assert_eq!(paths(&alone), [shown(&fixture.folder("metadata"))]);
+    }
+}
+
+#[test]
+fn a_broken_repository_is_not_part_of_the_repository_around_it() {
+    let fixture = Fixture::new();
+    let outer = fixture.repository("outer");
+    // git 도 빈 `.git` 폴더는 지나간다.
+    fixture.folder("outer/docs/.git");
+    let docs = fixture.folder("outer/docs");
+    let broken = fixture.folder("outer/broken");
+    fs::write(format!("{broken}/.git"), "gitdir: /gone/worktrees/x\n").unwrap();
+    let inside = fixture.folder("outer/broken/docs");
+
+    let found = projects(&[&outer, &docs, &inside, &broken]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found[0].folders, [&*outer, &docs]);
+    assert_eq!(found[1].folders, [&*inside, &broken]);
+    assert_eq!(found[1].project.places, folder_at(&shown(&broken)));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_without_permission_is_not_part_of_the_repository_around_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let outer = fixture.repository("outer");
+    let locked = fixture.repository("outer/locked");
+    // 읽을 수 있으면 자리가 `Repository` 가 된다. 그래서 권한이 막지 않으면 이 시험은 실패한다.
+    identify(&locked);
+    for denied in [format!("{locked}/.git"), locked.clone()] {
+        let permit = |mode| {
+            fs::set_permissions(&denied, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        permit(0o000);
+        let found = projects(&[&outer, &locked]);
+        permit(0o700);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert_eq!(found[1].project.places, folder_at(&shown(&locked)));
+    }
 }
 
 #[test]
 fn a_copied_repository_keeps_both_paths_in_one_project() {
     let fixture = Fixture::new();
     let main = fixture.repository("sample-app");
-    SqlitePlanningAuthorityAdapter::resolve_authority_location_from_workspace(&main).unwrap();
+    identify(&main);
     let copy = fixture.repository("copy");
     fs::copy(
         format!("{main}/.git/akra-repository-id"),
@@ -178,7 +263,7 @@ fn a_copied_repository_keeps_both_paths_in_one_project() {
 }
 
 #[test]
-fn a_folder_that_is_not_a_readable_repository_is_its_own_project() {
+fn a_folder_outside_a_repository_is_its_own_project() {
     let fixture = Fixture::new();
     let plain = fixture.folder("notes");
     let inside = fixture.folder("notes/2026");
@@ -191,26 +276,13 @@ fn a_folder_that_is_not_a_readable_repository_is_its_own_project() {
         "gitdir: ../gone/.git/worktrees/orphan\n",
     )
     .unwrap();
-    let locked = fixture.repository("locked");
-    #[cfg(unix)]
-    let permissions = |mode| {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
-    };
-    #[cfg(unix)]
-    permissions(0o000);
     // 이 시험은 `crates/outbound` 에서 돈다. 상대 경로를 읽으면 이 저장소가 나온다.
-    let folders = [
-        &*plain, &inside, &missing, &empty_git, &orphan, &locked, "src", "",
-    ];
+    let folders = [&*plain, &inside, &missing, &empty_git, &orphan, "src", ""];
     let found = projects(&folders);
-    #[cfg(unix)]
-    permissions(0o700);
-
-    assert_eq!(found.len(), 7, "{found:#?}");
+    assert_eq!(found.len(), 6, "{found:#?}");
     for (found, folder) in found.iter().zip(folders) {
         assert_eq!(found.folders, [folder]);
-        let path = fs::canonicalize(folder).map_or_else(|_| folder.into(), |path| text(&path));
+        let path = shown(folder);
         let expected = if folder == "src" { folder } else { &path };
         assert_eq!(found.project.places, folder_at(expected));
         assert_eq!(
