@@ -19,6 +19,7 @@ use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamPo
 use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, TalkSourcePort, ThreadTextFragment,
 };
+use crate::domain::project_context::repository_address::RepositoryAddress;
 use crate::domain::work_context::turn_delivery::CONTEXT_LABEL;
 
 const CLIENT: &str = "akra-talk-source";
@@ -82,6 +83,9 @@ async fn read_talks(upstream: &dyn GatewayUpstreamPort) -> Result<Vec<Talk>> {
             talks.push(Talk {
                 id: text_of(&thread["id"]).context("a talk has no id")?,
                 cwd: text_of(&thread["cwd"]).context("a talk has no working directory")?,
+                repository: thread["gitInfo"]["originUrl"]
+                    .as_str()
+                    .and_then(RepositoryAddress::parse),
                 updated_at: thread["updatedAt"]
                     .as_i64()
                     .context("a talk has no update time")?,
