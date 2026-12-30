@@ -1,6 +1,6 @@
 # 65. 모든 프로젝트를 아우르는 Akra: 생각은 전문 봇이 하고 Akra 는 부른다
 
-상태: **구현 중**. 개념, 시안 (C), 주인을 정했다. V1 은 [#4435](https://github.com/RefinedStone/akra-desktop/issues/4435) 에서 만든다. dot 에게 던지고 보기 (C1, C2) 는 돈다. 조각을 끝까지 가져가는 순환 (C4, #4449) 은 Gateway 에 있지만 기본은 꺼짐이다. 기획과 쪼개기 (C6, #4451) 는 말 한마디를 조각까지 만들고, 순환이 꺼져 있으면 거기서 멈춘다. V0 측정은 정확도가 통과했고 속도가 통과하지 못했다 (§2.6). 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-29 (Asia/Seoul) · 기준 커밋: `52884cf9d` (origin/dev) ·
+상태: **구현 중**. 개념, 시안 (C), 주인을 정했다. V1 은 [#4435](https://github.com/RefinedStone/akra-desktop/issues/4435) 에서 만든다. dot 에게 던지고 보기 (C1, C2) 는 돈다. 조각을 끝까지 가져가는 순환 (C4, #4449) 은 Gateway 에 있지만 기본은 꺼짐이다. 기획과 쪼개기 (C6, #4451) 는 말 한마디를 조각까지 만들고, 순환이 꺼져 있으면 거기서 멈춘다. V1 의 판정 (C8, #4453) 은 통과하지 못했다: 정할 것은 45% 를 덮었고, 작은 기능 셋 가운데 둘이 끝났다 ([기록](../validation/akra-v1-verdict.md)). 그래서 순환의 기본은 계속 꺼짐이다. V0 측정은 정확도가 통과했고 속도가 통과하지 못했다 (§2.6). 현재 제품 동작을 설명하지 않는다. · 기준일: 2026-12-30 (Asia/Seoul) · 기준 커밋: `0596cf3e6` (origin/dev) ·
 관련: [D1 맥락 저장소](65-d1-context-store.md), [plan 22 작업 컨텍스트](22-akra-work-context.md), [plan 29 위임 실행](29-akra-delegated-execution.md),
 [plan 40 목표 실행](40-goal-orchestration.md), [plan 41 목표 재평가](41-goal-reconciliation.md), [plan 43 dot 위임](43-dot-delegation-backend.md)
 
