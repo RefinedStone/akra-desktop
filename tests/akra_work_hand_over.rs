@@ -58,6 +58,7 @@ fn write_head(ledger: &dyn AkraWorkStorePort, head: &str) {
 struct Ledger {
     db: SqliteAkraWorkStore,
     other_write: Mutex<Option<fn(&SqliteAkraWorkStore)>>,
+    stop_after_reservation: std::sync::atomic::AtomicBool,
 }
 
 impl AkraWorkStorePort for Ledger {
@@ -92,7 +93,26 @@ impl AkraWorkStorePort for Ledger {
         if let Some(write) = self.other_write.lock().unwrap().take() {
             write(&self.db);
         }
-        self.db.save(work, change)
+        self.db.save(work, change)?;
+        if self.stop_after_reservation.swap(false, SeqCst) {
+            let mut stopped = self.db.work(&work.id)?.unwrap();
+            let mut reserved = self
+                .db
+                .attempts(Some(&work.id))?
+                .into_iter()
+                .find(|a| a.engine == Engine::Codex && a.state == AttemptState::Sending)
+                .unwrap();
+            reserved.state = AttemptState::Dropped;
+            stopped.stage = WorkStage::Stopped;
+            self.db.save(
+                &mut stopped,
+                WorkChange {
+                    attempts: &[reserved],
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -275,6 +295,7 @@ impl World {
         let ledger = Ledger {
             db: SqliteAkraWorkStore::open(&home).unwrap(),
             other_write: Mutex::default(),
+            stop_after_reservation: Default::default(),
         };
         let change = WorkChange {
             attempts: &[dot],
@@ -314,6 +335,7 @@ impl World {
             Box::new(move || clock.load(SeqCst)),
         );
         call(&HandOverService {
+            cancel: &std::sync::atomic::AtomicBool::new(false),
             ledger: &*self.ledger,
             settings: &*self.settings,
             kernel: &self.kernel,
@@ -956,4 +978,32 @@ fn only_an_open_codex_attempt_with_a_pull_is_fixed() {
     let spent = World::linked();
     spent.edit(CODEX_ID, |work, _| work.budget.sends_left = 0);
     refuse(spent, CODEX_ID, |e| matches!(e, HandOverError::BudgetSpent));
+}
+
+#[test]
+fn stopping_after_a_reservation_prevents_both_new_and_fix_dispatches() {
+    for fix in [false, true] {
+        let world = if fix {
+            World::linked()
+        } else {
+            World::new(|_, _| {})
+        };
+        let calls = world.calls();
+        world.ledger.stop_after_reservation.store(true, SeqCst);
+        let result = if fix {
+            world.fix(CODEX_ID)
+        } else {
+            world.start("c-write")
+        };
+        assert!(
+            matches!(result, Err(HandOverError::WorkEnded)),
+            "{result:?}"
+        );
+        assert_eq!(world.calls(), calls);
+        assert_eq!(world.work().stage, WorkStage::Stopped);
+        assert_eq!(
+            world.attempt(if fix { FIX_ID } else { CODEX_ID }).state,
+            AttemptState::Dropped
+        );
+    }
 }

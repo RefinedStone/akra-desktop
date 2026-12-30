@@ -202,6 +202,9 @@ impl CycleService<'_> {
             .attempt(review_id)
             .context("akra_attempt_missing")?
             .clone();
+        if !super::is_open(review.state) || now.work.stage == WorkStage::Stopped {
+            return Ok(());
+        }
         review.state = AttemptState::Failed;
         let change = WorkChange {
             attempts: &[review],

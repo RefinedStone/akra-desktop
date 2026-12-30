@@ -274,6 +274,7 @@ impl World {
     /// PR 이 이어질 때까지 순환이 부르는 것이다.
     fn cycle_looks(&self) -> Result<HandOver, HandOverError> {
         let service = HandOverService {
+            cancel: &std::sync::atomic::AtomicBool::new(false),
             ledger: self.ledger.as_ref(),
             settings: &Settings,
             kernel: self.outside.as_ref(),

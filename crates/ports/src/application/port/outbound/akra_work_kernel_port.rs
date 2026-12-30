@@ -11,6 +11,8 @@ use crate::domain::handed_work::HandedWorkFailure;
 pub struct AkraWorkHandOver<'a> {
     /// `Attempt::id` 이다. 같은 id 는 몇 번 보내도 작업 하나, 실행 하나이다.
     pub attempt_id: &'a str,
+    /// kernel 에 연결한 뒤 명령을 보내기 직전에도 확인한다.
+    pub cancel: &'a std::sync::atomic::AtomicBool,
     /// `base_branch` 는 그 저장소 kernel 의 통합 브랜치이어야 한다.
     pub repository: &'a WorkRepository,
     pub title: &'a str,

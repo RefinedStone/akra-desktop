@@ -297,6 +297,7 @@ impl GithubPullRequestPort for Github {
 
 struct Bot {
     crash: Arc<Crash>,
+    stop_in_review: Mutex<Option<Arc<Ledger>>>,
     /// 다음 검토들의 답이다. 비면 통과이다.
     answers: Mutex<VecDeque<&'static str>>,
     asked: Mutex<Vec<String>>,
@@ -325,6 +326,27 @@ impl AkraWorkBotPort for Bot {
                 self.github.push(number, &sha);
             }
         });
+        if let Some(ledger) = self.stop_in_review.lock().unwrap().take() {
+            let mut work = ledger.db.work("w-1")?.unwrap();
+            assert_eq!(work.stage, WorkStage::Checking);
+            work.stage = WorkStage::Stopped;
+            let mut active = ledger
+                .db
+                .attempts(Some(&work.id))?
+                .into_iter()
+                .rev()
+                .find(|it| it.role == Role::Review && it.chunk_id.is_none())
+                .unwrap();
+            active.state = AttemptState::Dropped;
+            ledger.db.save(
+                &mut work,
+                WorkChange {
+                    attempts: &[active],
+                    ..Default::default()
+                },
+            )?;
+            bail!("the cancelled review returned late");
+        }
         let result = self.answers.lock().unwrap().pop_front().unwrap_or("pass");
         let findings = if result == "pass" {
             json!([])
@@ -435,6 +457,7 @@ impl World {
             },
             bot: Bot {
                 crash: crash.clone(),
+                stop_in_review: Mutex::default(),
                 answers: Mutex::default(),
                 asked: Mutex::default(),
                 read: Mutex::default(),
@@ -486,6 +509,7 @@ impl World {
                 policy: &policy,
             },
             codex: HandOverService {
+                cancel: &std::sync::atomic::AtomicBool::new(cancel),
                 ledger: &*self.ledger,
                 settings: &*self.settings,
                 kernel: &self.kernel,
@@ -2119,4 +2143,24 @@ fn a_restart_while_a_question_is_handled_never_reads_answers_or_plans_twice() {
             }
         }
     }
+}
+
+#[test]
+fn a_late_whole_review_error_keeps_the_stopped_attempt_dropped() {
+    let world = World::one();
+    world.run();
+    world.dot_done("c-1", 40);
+    while world.work().stage != WorkStage::Checking {
+        world.step();
+    }
+    *world.bot.stop_in_review.lock().unwrap() = Some(world.ledger.clone());
+    assert_eq!(world.run(), Step::Idle);
+    assert_eq!(world.work().stage, WorkStage::Stopped);
+    let review = world
+        .attempts()
+        .into_iter()
+        .rev()
+        .find(|it| it.role == Role::Review && it.chunk_id.is_none())
+        .unwrap();
+    assert_eq!(review.state, AttemptState::Dropped);
 }

@@ -452,6 +452,10 @@ async fn stopping_a_sent_throw_closes_the_attempt_and_notifies_the_same_dot_only
     let thrown = world.throw("thrown").await.unwrap();
     let before = db.work("thrown").unwrap().unwrap();
     world.clock.fetch_add(MINUTE, Ordering::SeqCst);
+    let neighbor = world.throw("same-title").await.unwrap();
+    let other = db.work("same-title").unwrap().unwrap();
+    assert_eq!(before.chunks[0].title, other.chunks[0].title);
+    world.clock.fetch_add(MINUTE, Ordering::SeqCst);
     for _ in 0..2 {
         ask::<Value>(
             world.host(),
@@ -481,6 +485,46 @@ async fn stopping_a_sent_throw_closes_the_attempt_and_notifies_the_same_dot_only
         })
     })
     .await;
-    assert_eq!(world.dots.sends(), 2);
+    assert_eq!(world.dots.sends(), 3);
+    let messages = world.dots.room.lock().unwrap();
+    let stopped_text = &messages[2].text;
+    let branch = crate::domain::akra_work::pull_link::work_branch;
+    assert!(stopped_text.contains(&before.project));
+    assert!(stopped_text.contains(&branch(&thrown.attempt.id)));
+    assert!(!stopped_text.contains(&branch(&neighbor.attempt.id)));
+    assert_eq!(db.work("same-title").unwrap().unwrap(), other);
+    assert_eq!(
+        db.attempts(Some("same-title")).unwrap(),
+        vec![neighbor.attempt]
+    );
     assert_eq!(db.work("thrown").unwrap().unwrap().budget, before.budget);
+}
+
+#[tokio::test]
+async fn stopping_keeps_the_already_merged_chunk_and_unmerged_pull_reference() {
+    let world = World::new();
+    let db = ledger(&world);
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    let mut work: Work = serde_json::from_value(
+        fixture["methods"]["read"]["results"]["feature"]["works"][0]["work"].clone(),
+    )
+    .unwrap();
+    work.version = 0;
+    assert_eq!(work.chunks[0].state, ChunkState::Merged);
+    assert!(work.chunks[1].pull.is_some());
+    db.save(&mut work, WorkChange::default()).unwrap();
+    ask::<Value>(
+        world.host(),
+        WORK_STOP_METHOD,
+        json!({"workId":work.id,"revision":work.revision}),
+    )
+    .await
+    .unwrap();
+    let after = db.work(&work.id).unwrap().unwrap();
+    assert_eq!(after.chunks[0], work.chunks[0]);
+    assert_eq!(after.chunks[1].state, ChunkState::Dropped);
+    assert_eq!(after.chunks[1].pull, work.chunks[1].pull);
 }
