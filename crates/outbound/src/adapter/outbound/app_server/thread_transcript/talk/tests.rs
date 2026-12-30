@@ -418,11 +418,22 @@ fn every_page_of_talks_is_listed_with_the_latest_change_first() {
         ],
         ..Default::default()
     });
+    history.lock().unwrap().talk_pages[0]["data"][1]["gitInfo"] = json!({
+        "sha": null, "branch": "main", "originUrl": "https://made-up-user:made-up-password@code.example.invalid/team/sample.git"
+    });
+    history.lock().unwrap().talk_pages[0]["data"][0]["gitInfo"] = json!({ "originUrl": null });
     let talks = source.talks().unwrap();
     let ids: Vec<_> = talks.iter().map(|talk| talk.id.as_str()).collect();
     assert_eq!(ids, ["b", "a", "c"]);
     assert_eq!(talks[0].cwd, "/work/b");
     assert_eq!(talks[0].updated_at, 30);
+    assert_eq!(
+        talks[0].repository,
+        RepositoryAddress::parse("git@code.example.invalid:team/sample.git")
+    );
+    assert!(talks[0].repository.is_some());
+    assert!(talks[1..].iter().all(|talk| talk.repository.is_none()));
+    assert!(!format!("{talks:?}").contains("made-up"));
     assert_eq!(
         history.lock().unwrap().requests[1]["params"]["modelProviders"],
         json!([])

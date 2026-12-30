@@ -1,3 +1,4 @@
+use crate::domain::project_context::repository_address::RepositoryAddress;
 use crate::domain::work_context::path_observation::ObservedFileChange;
 use anyhow::Result;
 
@@ -50,6 +51,8 @@ pub struct Talk {
     pub id: String,
     /// 원본에 적힌 작업 폴더이다. 지금은 없는 폴더일 수 있다.
     pub cwd: String,
+    /// 그 폴더의 저장소가 쓰던 원격 주소로 원본에 적힌 것이다. Claude 의 원본에는 없다.
+    pub repository: Option<RepositoryAddress>,
     /// 마지막으로 바뀐 때이다 (Unix 초).
     pub updated_at: i64,
 }
