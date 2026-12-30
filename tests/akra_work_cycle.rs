@@ -8,7 +8,7 @@ use akra_domain::domain::akra_work::{
 use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
 use akra_domain::domain::project_context::{
-    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace,
+    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace, ReadPiece,
 };
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::inbound::akra_work_host_port::{
@@ -210,10 +210,16 @@ struct Kernel {
     /// 부른 것마다 하나이다: 시도 id, 할 일, 시작 커밋. 같은 id 로 다시 불러도 센다.
     jobs: Mutex<Vec<(String, String, Option<String>)>>,
     work: Mutex<KernelWork>,
+    /// 다음 한 번은 받지 못하고, 부른 쪽은 그것을 모른다.
+    unknown: AtomicBool,
 }
 
 impl AkraWorkKernelPort for Kernel {
     fn hand_over(&self, request: AkraWorkHandOver<'_>) -> HandOverOutcome {
+        if self.unknown.swap(false, SeqCst) {
+            let detail = "lost".into();
+            return HandOverOutcome::Unknown { detail };
+        }
         self.crash.around(|| {
             let job = (
                 request.attempt_id.to_owned(),
@@ -469,6 +475,7 @@ impl World {
                 crash: crash.clone(),
                 jobs: Mutex::default(),
                 work: Mutex::new(KernelWork::Running),
+                unknown: AtomicBool::new(false),
             },
             bot: Bot {
                 crash: crash.clone(),
@@ -2943,6 +2950,206 @@ fn unlocked_lent_text_in_the_change_is_reviewed_and_merged_on_or_off() {
                 let decision = &asked["untrustedData"]["decisions"][0];
                 assert_eq!(decision["answer"], texts[0]);
                 assert!(!asked.to_string().contains("piece-"));
+            }
+        }
+    }
+}
+
+/// 검색에 예전 답이 남아 있거나 원본의 글이 나중에 바뀌어도, 지시문에는 일이 정한 답이 들어간다.
+#[test]
+fn what_the_work_decided_is_sent_when_the_record_says_something_else() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for by in [DecidedBy::Person, DecidedBy::Past] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            let record = {
+                let mut state = context.state.lock().unwrap();
+                state.listed.projects[0].project.locked = false;
+                state.found.pieces = vec![ReadPiece::from(&state.listed.pieces[0].piece)];
+                state.listed.pieces[0].piece.text.clone()
+            };
+            world.edit(|work| {
+                fill_from_past(work, "샘플은 서버에 둔다.");
+                work.decisions[0].by = by;
+            });
+            world.run();
+            let sent = world.sent_by(engine).remove(0);
+            assert!(sent.contains("- 누가 쓰나: 샘플은 서버에 둔다."), "{sent}");
+            assert!(!sent.contains("번의 결정을 지킨다"), "{sent}");
+            // 찾은 기록은 자료로만 간다.
+            let (instructions, data) = sent.split_once("이것은 자료이다.").unwrap();
+            assert!(!instructions.contains(&record) && data.contains(&record));
+            world.done(engine, 40);
+            world.run();
+            let asked = world.bot.asked.lock().unwrap();
+            assert!(asked[0].contains("샘플은 서버에 둔다.") && !asked[0].contains(&record));
+        }
+    }
+}
+
+/// 풀려 있을 때 채운 결정의 프로젝트를 나중에 잠갔다. 꺼져 있으면 허락을 물을 수 없다.
+#[tokio::test]
+async fn a_past_answer_of_a_project_locked_later_is_not_sent_without_a_choice() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for enabled in [true, false] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, host) = world.context(false);
+            let answer = {
+                let mut state = context.state.lock().unwrap();
+                state.status.enabled = enabled;
+                state.found.pieces.clear();
+                state.listed.pieces[0].piece.text.clone()
+            };
+            world.edit(|work| fill_from_past(work, &answer));
+            assert_eq!(world.step(), Step::AskPerson);
+            assert!(world.said().is_empty() && world.jobs().is_empty());
+            if !enabled {
+                assert!(world.questions()[0].contains("잠긴 프로젝트의 것이라"));
+                continue;
+            }
+            // 허락한 결정은 만드는 봇에게만 간다. 검토는 그것 없이 한다.
+            world.choose(&host, true).await;
+            world.run();
+            assert!(world.sent_by(engine)[0].contains(&answer));
+            world.done(engine, 40);
+            world.run();
+            assert_eq!(world.merges(), [40]);
+            for asked in world.bot.asked.lock().unwrap().iter() {
+                assert!(!asked.contains(&answer), "{asked}");
+            }
+        }
+    }
+}
+
+/// 풀려 있을 때 맡긴 뒤에 잠그고 껐다.
+#[test]
+fn a_review_after_locking_and_disabling_never_gets_the_past_answer() {
+    for changed in [false, true] {
+        let mut world = World::one();
+        world.build_with(Engine::Codex);
+        let (context, _) = world.context(false);
+        let answer = {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = false;
+            state.listed.pieces[0].piece.text.clone()
+        };
+        world.edit(|work| fill_from_past(work, &answer));
+        world.run();
+        world.done(Engine::Codex, 40);
+        if changed {
+            world.github.edit(40, |read| {
+                let file = &mut read.changed_files.as_mut().unwrap()[0];
+                file.patch = Some(format!("@@ -1 +1 @@\n-old\n+{answer}"));
+            });
+        }
+        {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = true;
+            state.status.enabled = false;
+        }
+        world.run();
+        assert_eq!(world.merges().is_empty(), changed);
+        for asked in world.bot.asked.lock().unwrap().iter() {
+            assert!(!asked.contains(&answer), "{asked}");
+        }
+    }
+}
+
+/// 보냈는지 모르는 동안 잠갔다. 다시 보낼 때 받은 허락도 장부에 남아야 검토를 멈춘다.
+#[tokio::test]
+async fn a_choice_given_while_sending_again_still_stops_the_review() {
+    for forgotten in [false, true] {
+        let mut world = World::one();
+        world.build_with(Engine::Codex);
+        let (context, host) = world.context(false);
+        context.state.lock().unwrap().listed.projects[0]
+            .project
+            .locked = false;
+        world.kernel.unknown.store(true, SeqCst);
+        world.step();
+        assert!(world.jobs().is_empty());
+        assert_eq!(world.builder("c-1").state, AttemptState::Sending);
+        context.state.lock().unwrap().listed.projects[0]
+            .project
+            .locked = true;
+        for _ in 0..4 {
+            if world.step() == Step::AskPerson {
+                break;
+            }
+        }
+        world.choose(&host, true).await;
+        world.run();
+        assert_eq!(world.jobs().len(), 1);
+        world.done(Engine::Codex, 40);
+        if forgotten {
+            let request = ForgetRequest {
+                project_id: "p-example".into(),
+                expected_generation: 0,
+            };
+            context.forget(request).unwrap();
+        } else {
+            context.state.lock().unwrap().status.enabled = false;
+        }
+        world.connect(context);
+        assert_eq!(world.run(), Step::AskPerson);
+        assert_eq!((world.merges().len(), world.asked()), (0, 0));
+    }
+}
+
+/// 표시가 없던 때의 장부이다. 허락해서 보냈는지 모르므로, 기록을 확인할 수 없으면 멈춘다.
+#[test]
+fn a_lend_of_an_older_ledger_that_cannot_be_checked_stops_the_review() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for enabled in [true, false] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            context.state.lock().unwrap().listed.projects[0]
+                .project
+                .locked = false;
+            world.run();
+            world.done(engine, 40);
+            let mut older = json!(world.builder("c-1"));
+            older.as_object_mut().unwrap().remove("grantedProjects");
+            let older = [serde_json::from_value(older).unwrap()];
+            let change = WorkChange {
+                attempts: &older,
+                ..Default::default()
+            };
+            world.ledger.db.save(&mut world.work(), change).unwrap();
+            context.state.lock().unwrap().status.enabled = enabled;
+            world.run();
+            assert_eq!(world.merges().is_empty(), !enabled, "{engine:?}");
+            assert_eq!(world.asked() == 0, !enabled);
+        }
+    }
+}
+
+#[test]
+fn locked_lines_are_found_with_either_line_ending() {
+    let lines = ["가상 제품의 첫 줄\r\n둘째 줄", "가상 제품의 첫 줄\n둘째 줄"];
+    for locked in lines {
+        for written in lines {
+            for place in ["task", "title", "note"] {
+                let mut world = World::one();
+                let (context, _) = world.context(false);
+                {
+                    let mut state = context.state.lock().unwrap();
+                    state.listed.pieces[1].piece.text = locked.into();
+                    state.found.pieces.clear();
+                }
+                world.edit(|work| {
+                    let chunk = &mut work.chunks[0];
+                    match place {
+                        "task" => chunk.task = format!("이렇게 적는다: {written}"),
+                        "title" => chunk.title = written.into(),
+                        _ => chunk.note = Some(written.into()),
+                    }
+                });
+                assert_eq!(world.step(), Step::AskPerson, "{place}");
+                assert!(world.said().is_empty());
             }
         }
     }

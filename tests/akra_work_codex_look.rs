@@ -219,7 +219,7 @@ impl World {
             state: AttemptState::Thrown,
             throw: None,
             candidates: vec![],
-            granted_projects: vec![],
+            granted_projects: None,
             linked: None,
             findings: vec![],
             observation: None,

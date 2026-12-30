@@ -11,9 +11,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 
 use super::dot_throw::{
-    BorrowError, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded, locked_texts,
+    BorrowError, DATA_HEADER, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded, locked_past,
+    locked_texts, past_piece,
 };
-use super::hand_over::{HandOver, HandOverError, HandOverService};
+use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
@@ -34,7 +35,9 @@ use crate::domain::akra_work::pull_facts::PullContextRejection;
 use crate::domain::akra_work::pull_merge::{
     PullMergeDecision, PullMergeRejection, RequiredCheckStatus, SensitiveChange,
 };
-use crate::domain::akra_work::{Chunk, ChunkState, Question, QuestionOption, Work, WorkStage};
+use crate::domain::akra_work::{
+    Chunk, ChunkState, Decision, Question, QuestionOption, Work, WorkStage,
+};
 use crate::domain::github_review::GithubPullRequestTarget;
 
 /// 같은 PR 을 고치게 하는 횟수이다 (D2 §6).
@@ -128,8 +131,10 @@ struct ReviewContext {
     work_id: String,
     port: Option<Arc<dyn ProjectContextPort>>,
     builders: Vec<String>,
-    /// 사람이 잠긴 자료를 허락해서 보낸 시도와 그 프로젝트이다.
-    granted: Vec<(String, String)>,
+    /// 사람이 잠긴 자료를 허락해서 보낸 시도와 그 프로젝트이다. 옛 장부의 시도이면 허락했는지, 어느 것인지 모른다.
+    granted: Vec<(String, Option<String>)>,
+    /// 지난 답을 그대로 쓰는 결정이다.
+    past: Vec<Decision>,
 }
 
 impl ReviewContext {
@@ -139,38 +144,62 @@ impl ReviewContext {
         // 고치거나 넘긴 뒤에도 앞 시도의 코드가 남는다. 닫힌 시도까지 전부 본다.
         for attempt in now.attempts.iter().filter(|a| a.role == Role::Build) {
             builders.push(attempt.id.clone());
-            let projects = attempt.granted_projects.iter().cloned();
-            granted.extend(projects.map(|project| (attempt.id.clone(), project)));
+            match &attempt.granted_projects {
+                Some(projects) => {
+                    let projects = projects.iter().cloned();
+                    granted.extend(projects.map(|project| (attempt.id.clone(), Some(project))));
+                }
+                None if was_lent(attempt) => granted.push((attempt.id.clone(), None)),
+                None => {}
+            }
         }
+        let decisions = now.work.decisions.iter();
         Self {
             work_id: now.work.id.clone(),
             port,
             builders,
             granted,
+            past: decisions
+                .filter(|decision| past_piece(decision).is_some())
+                .cloned()
+                .collect(),
         }
     }
 
-    /// 검토에 넘어가면 안 되는 글이다. 꺼져 있으면 없다.
+    /// 검토에 넘어가면 안 되는 글이다. 맥락을 쓰지 않는 일이면 없다.
     fn locked_texts(&self) -> Result<Option<Vec<String>>> {
-        let port = match self.port.as_deref() {
-            Some(port) if port.status()?.enabled => Some(port),
-            _ => None,
-        };
+        let port = self.port.as_deref();
+        let enabled = port.map_or(Ok(false), |port| port.status().map(|it| it.enabled))?;
         let lends = match port {
-            Some(port) => port.lends(&self.builders)?.lends,
-            None => Vec::new(),
+            Some(port) if enabled => port.lends(&self.builders)?.lends,
+            _ => Vec::new(),
         };
         // 껐거나 잊어서 기록을 확인할 수 없으면, 허락해서 보낸 잠긴 글이 없는 척하지 않는다.
-        let recorded = |(attempt, project): &(String, String)| {
-            let mut lends = lends.iter();
-            lends.any(|it| it.attempt_id == *attempt && it.piece.project_id == *project)
+        let recorded = |(attempt, project): &(String, Option<String>)| {
+            let mut lends = lends.iter().filter(|it| it.attempt_id == *attempt);
+            lends.any(|it| project.as_ref().is_none_or(|id| *id == it.piece.project_id))
         };
         anyhow::ensure!(
             self.granted.iter().all(recorded),
             super::prompt::ProtectedInput
         );
-        Ok(port.map(|port| locked_texts(port, lends)).transpose()?)
+        let Some(port) = port.filter(|_| enabled || !self.past.is_empty()) else {
+            return Ok(None);
+        };
+        let mut texts = locked_texts(port, lends)?;
+        let past = locked_past(port, self.past.iter())?;
+        texts.extend(
+            past.into_iter()
+                .filter_map(|decision| decision.answer.clone()),
+        );
+        Ok(Some(texts))
     }
+}
+
+/// 자료를 붙여 보낸 시도이다. 표시 (`granted_projects`) 가 없는 옛 장부에서 알아본다.
+fn was_lent(attempt: &Attempt) -> bool {
+    let first = attempt.throw.as_ref().and_then(|it| it.messages.first());
+    attempt.id.ends_with(CODEX_LENT) || first.is_some_and(|it| it.text.contains(DATA_HEADER))
 }
 
 /// 있으면 맥락을 쓰는 일의 검토이다: 만든 봇의 설명과 빌린 조각을 빼고, 여기 있는 잠긴 글이 들어가면 멈춘다.
