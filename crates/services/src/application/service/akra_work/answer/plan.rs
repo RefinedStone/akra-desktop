@@ -162,15 +162,11 @@ impl Plan {
                 });
             }
         }
-        let missing = |by| {
-            work.decisions
-                .iter()
-                .any(|d| d.answer.is_none() && d.by == by)
-        };
         ensure!(
             match result {
-                ReceiptResult::Facts => missing(DecidedBy::Research),
-                ReceiptResult::Person => missing(DecidedBy::Person),
+                // 누가 답할지는 결정이 안다. 찾지 못해 사람에게 돌린 것을 봇은 아직 조사할 것이라고 하기도 한다.
+                ReceiptResult::Facts | ReceiptResult::Person =>
+                    work.decisions.iter().any(|d| d.answer.is_none()),
                 ReceiptResult::Small => work.decisions.is_empty(),
                 ReceiptResult::Ready =>
                     work.check.is_some() && work.decisions.iter().all(|d| d.answer.is_some()),
