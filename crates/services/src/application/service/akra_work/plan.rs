@@ -6,10 +6,11 @@ mod paths;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use anyhow::{Context, Result};
 
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
-use super::{SpecialistInput, SpecialistRequest, SpecialistService};
+use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStorePort, EngineSettingsPort, WorkChange,
@@ -45,6 +46,16 @@ impl PlanService<'_> {
     /// 일마다 한 곳에서만 부른다: 답이 없는 `Thrown` 시도는 부르던 것이 꺼진 것으로 본다. 몇 번 불러도, 중간에 꺼져도 같은
     /// 시도를 두 번 부르지 않는다.
     pub fn step(&self, work_id: &str, cancel: &AtomicBool) -> Result<Step> {
+        self.step_with_context(work_id, cancel, None)
+    }
+
+    /// M1 의 빈 자리는 예전 요청의 bytes 를 바꾸지 않는다. 허락과 빌림은 M7 에 맡긴다.
+    pub fn step_with_context(
+        &self,
+        work_id: &str,
+        cancel: &AtomicBool,
+        context: Option<&dyn ProjectContextPort>,
+    ) -> Result<Step> {
         let now = read(self.ledger(), work_id)?;
         // 읽지 못한 설정으로 부르지 않는다. 꺼진 것과 다르므로 다시 부르게 알린다.
         let codex_on = self.settings.try_load()?.allows(Engine::Codex, None);
@@ -56,7 +67,7 @@ impl PlanService<'_> {
             return Ok(Step::Idle);
         };
         match last.state {
-            AttemptState::Sending => self.call(&now, last, cancel),
+            AttemptState::Sending => self.call(&now, last, cancel, context),
             AttemptState::Passed if last.role == Role::Explore => {
                 self.reserve(&now, None, Role::Plan)
             }
@@ -73,7 +84,13 @@ impl PlanService<'_> {
     }
 
     /// 예산을 센 시도 하나를 부른다. 답은 `SpecialistService` 가 영수증과 함께 적는다.
-    fn call(&self, now: &Now, attempt: &Attempt, cancel: &AtomicBool) -> Result<Step> {
+    fn call(
+        &self,
+        now: &Now,
+        attempt: &Attempt,
+        cancel: &AtomicBool,
+        context: Option<&dyn ProjectContextPort>,
+    ) -> Result<Step> {
         let mut work = now.work.clone();
         // 예약한 뒤에 꺼졌다가 마감이 지나 켜질 수 있다. 횟수는 예약할 때 이미 셌으므로 시각만 본다.
         if (self.now)() >= work.budget.until {
@@ -90,6 +107,7 @@ impl PlanService<'_> {
             return self.save(&mut work, &[attempt]);
         }
         let (facts, unread, paths, code);
+        let past;
         let returned = now.returned(&work.id);
         let input = match attempt.role {
             Role::Explore => {
@@ -111,10 +129,20 @@ impl PlanService<'_> {
             _ => {
                 facts = self.facts(now)?;
                 unread = now.unread(&facts);
-                SpecialistInput::Plan {
-                    facts: &facts,
-                    unread: &unread,
-                    returned: &returned,
+                past = PastContext::prepare(context, &work, attempt)?;
+                if let Some(past) = past.as_ref() {
+                    SpecialistInput::PlanWithContext {
+                        facts: &facts,
+                        unread: &unread,
+                        returned: &returned,
+                        past,
+                    }
+                } else {
+                    SpecialistInput::Plan {
+                        facts: &facts,
+                        unread: &unread,
+                        returned: &returned,
+                    }
                 }
             }
         };

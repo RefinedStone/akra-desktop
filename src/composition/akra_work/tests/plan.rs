@@ -19,6 +19,7 @@ const LEFT_OUT: &str = "받지 않는다";
 struct Bot {
     called: Mutex<Vec<&'static str>>,
     small: bool,
+    past_context: bool,
     /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
     returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
@@ -68,7 +69,25 @@ impl AkraWorkBotPort for Bot {
             );
         }
         let data = &data["untrustedData"];
-        let answer = if data.get("files").is_some() {
+        let answer = if self.past_context && data.get("pastQuestions").is_some() {
+            self.note("plan");
+            let question = &data["pastQuestions"][0];
+            let answer = &question["answers"][0]["piece"];
+            let existing = data["decisions"].as_array().unwrap().first();
+            let (decisions, link) = if let Some(existing) = existing {
+                (
+                    json!([]),
+                    json!({"number":0, "decision":existing["id"], "why":"", "pieceId":"", "projectId":""}),
+                )
+            } else {
+                (
+                    json!([{"ask":"저장 위치", "personAsk":"샘플 저장 위치는?", "answer":answer["text"],
+                    "by":"past", "source":answer["sourceRef"], "check":"샘플 저장 위치 확인", "options":[]}]),
+                    json!({"number":0, "decision":"저장 위치", "why":"", "pieceId":answer["pieceId"], "projectId":answer["projectId"]}),
+                )
+            };
+            json!({"result":"ready","line":"기획","artifact":{"plan":{"check":"샘플 저장 위치 확인","decisions":decisions,"sheet":[]}, "coverage":[link]}})
+        } else if data.get("files").is_some() {
             self.note("explore");
             json!({"result": "done", "line": "고름", "artifact": {"paths": ["app/reserve.rs"]}})
         } else if data.get("code").is_some() {
@@ -609,3 +628,235 @@ async fn stopping_during_planning_cancels_that_call_and_it_cannot_restart() {
     assert_eq!(bot.calls("plan"), 1);
     assert_eq!(world.dots.sends(), 0);
 }
+
+#[tokio::test]
+async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_answer_to_dot() {
+    use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
+    for locked in [false, true] {
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = true;
+        world.stop().await;
+        world.restart();
+        let context = Arc::new(PlanFixtureContext::from_fixture());
+        {
+            let mut state = context.state.lock().unwrap();
+            state.status.enabled = true;
+            state.listed.pieces.truncate(1);
+            let project = &mut state.listed.projects[0].project;
+            project.locked = locked;
+            project.places = vec![ProjectPlace::Repository {
+                repository_id: "repo-sample-1".into(),
+                workspace: FOLDER.into(),
+            }];
+            let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
+            piece.status = PieceStatus::Current;
+            state.found.pieces = vec![piece];
+        }
+        assert!(
+            world
+                .host()
+                .connect_project_context(context.clone())
+                .is_ok()
+        );
+        let bot = Arc::new(Bot {
+            past_context: true,
+            ..Default::default()
+        });
+        bot.will_hear(["plan", "", "", ""]);
+        open(&world, &bot);
+        say(&world, "샘플 저장 화면을 만들어 주세요").await;
+        soon(|| {
+            if locked {
+                !world.kernel.jobs.lock().unwrap().is_empty()
+            } else {
+                world.dots.sends() == 1
+            }
+        })
+        .await;
+        let work = planned(&world).unwrap();
+        assert_eq!(bot.calls("plan"), 1);
+        assert_eq!(bot.calls("split"), 1);
+        assert!(work.questions.is_empty());
+        assert_eq!(
+            work.decisions[0].by,
+            crate::domain::akra_work::DecidedBy::Past
+        );
+        assert_eq!(work.decisions[0].locked, locked);
+        assert_eq!(context.state.lock().unwrap().lends.len(), 1);
+        if locked {
+            assert_eq!(world.dots.sends(), 0);
+            assert_eq!(world.kernel.jobs.lock().unwrap().len(), 1);
+        } else {
+            assert!(world.last_said().1.contains("샘플은 로컬에 둔다."));
+        }
+        world.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_past() {
+    use crate::domain::project_context::{PieceStatus, ReadPiece};
+    let mut world = World::cycling(vec![]);
+    world.cycle_on = false;
+    world.stop().await;
+    world.restart();
+    let context = Arc::new(PlanFixtureContext::from_fixture());
+    {
+        let mut state = context.state.lock().unwrap();
+        state.status.enabled = true;
+        state.listed.pieces.truncate(1);
+        let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
+        piece.status = PieceStatus::Current;
+        state.found.pieces = vec![piece];
+    }
+    assert!(world.host().connect_project_context(context).is_ok());
+    let bot = Arc::new(Bot {
+        past_context: true,
+        ..Default::default()
+    });
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say(&world, "샘플 저장 화면을 만들어 주세요").await;
+    soon(|| planned(&world).is_some_and(|work| work.stage == WorkStage::Doing)).await;
+    let work = planned(&world).unwrap();
+    let before = work.decisions[0].borrowed.clone();
+    bot.will_hear([
+        "decide",
+        &work.id,
+        &work.decisions[0].id,
+        "샘플은 서버에 둔다.",
+    ]);
+    say(&world, "샘플 저장 위치는 서버로 바꿔 주세요").await;
+    soon(|| {
+        planned(&world)
+            .is_some_and(|work| work.decisions[0].by == crate::domain::akra_work::DecidedBy::Person)
+    })
+    .await;
+    let work = planned(&world).unwrap();
+    assert_eq!(work.decisions[0].borrowed, before);
+    assert_eq!(
+        work.decisions[0].answer.as_deref(),
+        Some("샘플은 서버에 둔다.")
+    );
+    world.assert_nothing_went_out();
+    world.stop().await;
+}
+
+/// Root 는 layer crate 를 직접 이름 짓지 않는다. 서비스 시험은 M1 가짜 port 를 쓰고, 이 입구 시험은
+/// 같은 계약 본보기의 읽기/빌리기만 제공한다. 쓰기와 실제 원본 읽기는 의도적으로 연결하지 않는다.
+mod fixture_context {
+    use crate::application::port::inbound::project_context_port::*;
+    use crate::domain::project_context::*;
+    use std::sync::Mutex;
+
+    pub(super) struct State {
+        pub status: ContextStatus,
+        pub listed: ListResponse,
+        pub found: FindResponse,
+        pub lends: Vec<Lend>,
+    }
+    pub(super) struct PlanFixtureContext {
+        pub state: Mutex<State>,
+    }
+
+    impl PlanFixtureContext {
+        pub fn from_fixture() -> Self {
+            let fixture: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../tests/fixtures/project_context_contract_v1.json"
+            ))
+            .unwrap();
+            Self {
+                state: Mutex::new(State {
+                    status: ContextStatus::default(),
+                    listed: serde_json::from_value(fixture["methods"]["list"]["result"].clone())
+                        .unwrap(),
+                    found: FindResponse::default(),
+                    lends: Vec::new(),
+                }),
+            }
+        }
+    }
+
+    impl ProjectContextPort for PlanFixtureContext {
+        fn status(&self) -> ContextResult<ContextStatus> {
+            Ok(self.state.lock().unwrap().status)
+        }
+        fn list(&self) -> ContextResult<ListResponse> {
+            Ok(self.state.lock().unwrap().listed.clone())
+        }
+        fn find(&self, _: FindRequest) -> ContextResult<FindResponse> {
+            Ok(self.state.lock().unwrap().found.clone())
+        }
+        fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
+            assert_eq!(request.recipient, ContextRecipient::Local);
+            assert!(request.granted_projects.is_empty());
+            let mut state = self.state.lock().unwrap();
+            let lends: Vec<_> = request
+                .pieces
+                .iter()
+                .map(|reference| {
+                    let piece = state
+                        .found
+                        .pieces
+                        .iter()
+                        .find(|piece| {
+                            piece.piece_id == reference.piece_id
+                                && piece.project_id == reference.project_id
+                        })
+                        .unwrap();
+                    let project = state
+                        .listed
+                        .projects
+                        .iter()
+                        .find(|listed| listed.project.id == piece.project_id)
+                        .unwrap();
+                    assert!(
+                        !project.project.locked
+                            || request.current_project.as_ref() == Some(&project.project.id)
+                    );
+                    Lend {
+                        work_id: request.work_id.clone(),
+                        attempt_id: request.attempt_id.clone(),
+                        piece: piece.clone(),
+                        at: 1_800_000_000_001,
+                    }
+                })
+                .collect();
+            state.lends.extend(lends.clone());
+            Ok(LendResponse { lends })
+        }
+        fn lends(&self, _: &[String]) -> ContextResult<LendResponse> {
+            Ok(LendResponse {
+                lends: self.state.lock().unwrap().lends.clone(),
+            })
+        }
+        fn configure(&self, _: ConfigureRequest) -> ContextResult<ContextStatus> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn set_reading(&self, _: bool) -> ContextResult<ContextStatus> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn put_piece(&self, _: PutPieceRequest) -> ContextResult<Piece> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn edit_piece(&self, _: EditPieceRequest) -> ContextResult<Piece> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn pin_piece(&self, _: PinPieceRequest) -> ContextResult<Piece> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn delete_piece(&self, _: DeletePieceRequest) -> ContextResult<Empty> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn lock(&self, _: LockRequest) -> ContextResult<Project> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn forget(&self, _: ForgetRequest) -> ContextResult<ForgottenProject> {
+            Err(ProjectContextError::Disabled)
+        }
+        fn clear_index(&self, _: ClearIndexRequest) -> ContextResult<ContextStatus> {
+            Err(ProjectContextError::Disabled)
+        }
+    }
+}
+use fixture_context::PlanFixtureContext;

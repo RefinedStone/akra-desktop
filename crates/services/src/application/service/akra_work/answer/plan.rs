@@ -1,11 +1,14 @@
+use super::super::{PastAnswer, PastContext};
 use crate::domain::akra_work::attempt::{Finding, ReceiptResult};
 use crate::domain::akra_work::sheet::{
     MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
 };
 use crate::domain::akra_work::{DecidedBy, Decision, Question, QuestionOption, Work};
+use crate::domain::project_context::PieceRef;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +100,17 @@ impl Plan {
         result: ReceiptResult,
         facts: &[Finding],
     ) -> Result<()> {
+        self.apply_with_past(work, id, result, facts, &[])
+    }
+
+    fn apply_with_past(
+        self,
+        work: &mut Work,
+        id: &str,
+        result: ReceiptResult,
+        facts: &[Finding],
+        borrowed: &[(String, PastAnswer)],
+    ) -> Result<()> {
         ensure!(
             self.sheet.len() <= MAX_SHEET_PARTS
                 && self.sheet.iter().all(|s| !s.text.trim().is_empty()),
@@ -127,21 +141,45 @@ impl Plan {
             let by = proposal.by;
             let ask = proposal.ask.trim().to_owned();
             let answer = nonempty(proposal.answer);
+            let past = borrowed
+                .iter()
+                .find(|(name, _)| name == &ask)
+                .map(|(_, answer)| answer);
+            let reference = past.map(|answer| PieceRef {
+                piece_id: answer.piece.piece_id.clone(),
+                project_id: answer.piece.project_id.clone(),
+            });
+            let locked = past.is_some_and(|answer| answer.locked);
+            if by == DecidedBy::Past {
+                let past = past.context("akra_unoffered_past")?;
+                ensure!(
+                    answer.as_ref() == Some(&past.piece.text)
+                        && proposal.source == past.piece.source_ref,
+                    "akra_past_mismatch"
+                );
+            }
             // 봇은 한 답의 근거로 파일 여럿을 줄마다 적기도 한다.
             let sources: Vec<&str> = proposal.source.lines().map(str::trim).collect();
             let sources = sources.into_iter().filter(|it| !it.is_empty());
             let sourced = sources
                 .clone()
                 .all(|it| facts.iter().any(|fact| fact.source == it));
-            let source = nonempty(sources.collect::<Vec<_>>().join(", "));
+            let source = if let Some(past) = past {
+                Some(past.piece.source_ref.clone())
+            } else {
+                nonempty(sources.collect::<Vec<_>>().join(", "))
+            };
             let check = nonempty(proposal.check);
             ensure!(
-                !ask.is_empty() && by != DecidedBy::Past,
+                !ask.is_empty() && (by != DecidedBy::Past || past.is_some()),
                 "akra_invalid_decision"
             );
             if answer.is_some() {
                 ensure!(
-                    by == DecidedBy::Research && check.is_some() && source.is_some() && sourced,
+                    ((by == DecidedBy::Research && sourced)
+                        || (by == DecidedBy::Past && past.is_some()))
+                        && check.is_some()
+                        && source.is_some(),
                     "akra_missing_source"
                 );
             } else {
@@ -190,9 +228,16 @@ impl Plan {
                     continue;
                 }
                 ensure!(
-                    !d.locked && d.answer.is_none() && d.by == by,
+                    !d.locked && d.answer.is_none() && (d.by == by || by == DecidedBy::Past),
                     "akra_decision_conflict"
                 );
+                if by == DecidedBy::Past {
+                    d.by = by;
+                    d.borrowed = reference;
+                    d.locked = locked;
+                    work.questions
+                        .retain(|question| question.decision_id.as_ref() != Some(&d.id));
+                }
                 d.answer = answer;
                 d.source = source;
                 d.check = check;
@@ -204,7 +249,7 @@ impl Plan {
                         .push(question(&decision_id, &person_ask, options));
                 }
                 work.decisions.push(Decision {
-                    borrowed: None,
+                    borrowed: reference,
                     id: decision_id,
                     research_ask: (ask != person_ask).then_some(ask),
                     ask: person_ask,
@@ -213,7 +258,7 @@ impl Plan {
                     source,
                     check,
                     revision,
-                    locked: false,
+                    locked,
                 });
             }
         }
@@ -231,5 +276,216 @@ impl Plan {
         );
         work.revision = revision;
         Ok(())
+    }
+}
+
+/// 기존 모양은 그대로 두고, 실제 지난 물음을 줄 때만 더한 계약이다.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ContextPlan {
+    plan: Plan,
+    coverage: Vec<Coverage>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Coverage {
+    number: usize,
+    decision: String,
+    why: String,
+    piece_id: String,
+    project_id: String,
+}
+
+impl ContextPlan {
+    pub(super) fn apply(
+        mut self,
+        work: &mut Work,
+        id: &str,
+        result: ReceiptResult,
+        facts: &[Finding],
+        past: &PastContext<'_>,
+    ) -> Result<Vec<Finding>> {
+        ensure!(
+            self.plan.sheet.len() < MAX_SHEET_PARTS,
+            "akra_past_sheet_full"
+        );
+        let mut seen = BTreeSet::new();
+        let mut borrowed = Vec::new();
+        let mut skipped = Vec::new();
+        let mut findings = Vec::new();
+        let mut found = 0;
+        let mut asks = BTreeSet::new();
+        ensure!(
+            self.plan
+                .decisions
+                .iter()
+                .all(|proposal| asks.insert(proposal.ask.trim().to_owned())),
+            "akra_duplicate_decision"
+        );
+        for coverage in &self.coverage {
+            let question = past
+                .questions
+                .get(coverage.number)
+                .context("akra_unknown_past_question")?;
+            ensure!(seen.insert(coverage.number), "akra_duplicate_past_question");
+            if coverage.decision.is_empty() {
+                ensure!(
+                    !coverage.why.trim().is_empty()
+                        && coverage.why.chars().count() <= 200
+                        && !coverage.why.contains(['\r', '\n'])
+                        && coverage.piece_id.is_empty()
+                        && coverage.project_id.is_empty(),
+                    "akra_invalid_past_skip"
+                );
+                skipped.push(format!("{}: {}", question.ask, coverage.why));
+            } else {
+                ensure!(coverage.why.is_empty(), "akra_invalid_past_coverage");
+                let proposal = self
+                    .plan
+                    .decisions
+                    .iter_mut()
+                    .find(|proposal| proposal.ask.trim() == coverage.decision);
+                if let Some(proposal) = proposal {
+                    let conflicting = question
+                        .answers
+                        .iter()
+                        .any(|answer| answer.piece.text != question.answers[0].piece.text);
+                    let existing = work.decisions.iter().find(|decision| {
+                        decision.research_ask.as_ref().unwrap_or(&decision.ask) == &proposal.ask
+                    });
+                    let person_decided = existing.is_some_and(|decision| {
+                        decision.by == DecidedBy::Person && decision.answer.is_some()
+                    });
+                    ensure!(
+                        !conflicting
+                            || person_decided
+                            || (proposal.by == DecidedBy::Person && proposal.answer.is_empty()),
+                        "akra_conflicting_past"
+                    );
+                    if proposal.by == DecidedBy::Past {
+                        let answer = question
+                            .answers
+                            .iter()
+                            .find(|answer| {
+                                answer.piece.piece_id == coverage.piece_id
+                                    && answer.piece.project_id == coverage.project_id
+                            })
+                            .context("akra_unoffered_past")?;
+                        ensure!(
+                            !borrowed.iter().any(|(ask, _)| ask == &proposal.ask),
+                            "akra_duplicate_past_borrow"
+                        );
+                        borrowed.push((proposal.ask.clone(), answer.clone()));
+                    } else {
+                        ensure!(
+                            coverage.piece_id.is_empty() && coverage.project_id.is_empty(),
+                            "akra_invalid_past_reference"
+                        );
+                        if proposal.by == DecidedBy::Person && proposal.answer.is_empty() {
+                            let mut options = Vec::new();
+                            for label in question
+                                .answers
+                                .iter()
+                                .map(|answer| &answer.piece.text)
+                                .chain(&proposal.options)
+                            {
+                                if !options.contains(label) && options.len() < MAX_OPTIONS {
+                                    options.push(label.clone());
+                                }
+                            }
+                            proposal.options = options;
+                        }
+                    }
+                    found += usize::from(existing.is_none());
+                } else {
+                    ensure!(
+                        coverage.piece_id.is_empty()
+                            && coverage.project_id.is_empty()
+                            && work
+                                .decisions
+                                .iter()
+                                .any(|decision| decision.id == coverage.decision),
+                        "akra_unknown_past_decision"
+                    );
+                }
+            }
+            findings.push(Finding {
+                id: format!("{id}/past/{}", coverage.number),
+                text: if coverage.decision.is_empty() {
+                    coverage.why.clone()
+                } else {
+                    coverage.decision.clone()
+                },
+                source: question
+                    .answers
+                    .iter()
+                    .map(|answer| format!("{}/{}", answer.piece.project_id, answer.piece.piece_id))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        }
+        ensure!(
+            seen.len() == past.questions.len(),
+            "akra_missing_past_question"
+        );
+        // Past 를 말하면서 coverage 에 없는 조각을 고를 수 없다.
+        ensure!(
+            self.plan
+                .decisions
+                .iter()
+                .filter(|proposal| proposal.by == DecidedBy::Past)
+                .all(|proposal| borrowed.iter().any(|(ask, _)| ask == &proposal.ask)),
+            "akra_unoffered_past"
+        );
+        self.plan
+            .apply_with_past(work, id, result, facts, &borrowed)?;
+        let filled = work
+            .decisions
+            .iter()
+            .filter(|decision| decision.borrowed.is_some() && decision.by == DecidedBy::Past)
+            .count();
+        let corrected = work
+            .decisions
+            .iter()
+            .filter(|decision| decision.borrowed.is_some() && decision.by == DecidedBy::Person)
+            .count();
+        let mut text = format!(
+            "지난 결정: 채움 {filled}개 · 고침 {corrected}개 · 찾은 물음 {found}개 · 이번에는 아님 {}개",
+            skipped.len()
+        );
+        if !skipped.is_empty() {
+            text.push('\n');
+            text.push_str(&skipped.join("\n"));
+        }
+        work.sheet.push(SheetPart {
+            id: format!("{id}/past-summary"),
+            title: Some("지난 기획에서 확인한 물음".into()),
+            folded: true,
+            body: SheetBody::Text { text },
+        });
+        Ok(findings)
+    }
+}
+
+#[cfg(test)]
+mod context_schema_tests {
+    use super::*;
+    #[test]
+    fn contextual_plan_schema_passes_the_same_strict_builder_as_every_bot_request() {
+        // output_schema 의 strict validator 를 실제 새 모양에 적용한다.
+        let schema = super::super::contract::<ContextPlan>(&["ready", "person", "facts", "small"]);
+        let output = serde_json::json!({"result":"small","line":"기획","artifact":{
+            "plan":{"check":"확인","decisions":[],"sheet":[]},"coverage":[]}});
+        assert!(jsonschema::is_valid(&schema, &output));
+        let mut missing = output.clone();
+        missing["artifact"]
+            .as_object_mut()
+            .unwrap()
+            .remove("coverage");
+        assert!(!jsonschema::is_valid(&schema, &missing));
+        let mut extra = output;
+        extra["artifact"]["grant"] = serde_json::json!(true);
+        assert!(!jsonschema::is_valid(&schema, &extra));
     }
 }
