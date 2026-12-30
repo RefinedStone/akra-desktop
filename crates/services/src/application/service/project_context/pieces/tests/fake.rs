@@ -20,6 +20,7 @@ pub(super) struct Data {
     pub discovered: Vec<Project>,
     pub forgotten: Vec<ForgottenProject>,
     pub fail_forget: bool,
+    pub fail_clear_at: Option<&'static str>,
     pub version: Option<String>,
     pub source_ids: Vec<String>,
     pub originals: Vec<String>,
@@ -77,6 +78,13 @@ pub(super) fn service(data: Data) -> (ProjectContextService, Arc<Fake>) {
         }),
         reading: Box::new(move |change| {
             let mut data = collection.call("reading");
+            if matches!(
+                (&change, data.fail_clear_at),
+                (ReadingChange::Set(false), Some("stop"))
+                    | (ReadingChange::IndexCleared(_), Some("count"))
+            ) {
+                return Err(ProjectContextError::Stale);
+            }
             let progress = &mut data.status.progress;
             match change {
                 ReadingChange::Set(true) => progress.state = ReadState::Reading,
@@ -289,6 +297,9 @@ impl TalkIndexPort for Fake {
     fn clear(&self, id: Option<&str>) -> StoreResult<()> {
         let mut data = self.call("clear");
         assert_eq!(data.status.progress.state, ReadState::Stopped);
+        if data.fail_clear_at == Some("clear") {
+            return Err(ProjectContextStoreError::Stale);
+        }
         data.hits
             .retain(|h| id.is_some_and(|id| id != h.excerpt.project_id));
         data.source_ids.clear();
