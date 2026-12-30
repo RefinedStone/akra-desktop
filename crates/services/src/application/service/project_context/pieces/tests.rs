@@ -726,6 +726,40 @@ fn enabling_requires_every_chosen_id_and_registration_before_atomic_configuratio
 }
 
 #[test]
+fn a_match_after_ten_pins_does_not_suppress_the_only_relevant_excerpt() {
+    let mut data = enabled();
+    data.pieces = (0..10)
+        .map(|i| Piece {
+            pinned: true,
+            ..piece("a", &i.to_string(), &"비".repeat(100))
+        })
+        .collect();
+    data.pieces.push(piece("a", "뒤", "소나기"));
+    data.hits.push(hit("a", 1.0, "소나기는 잠깐 내린다"));
+    let (s, f) = service(data);
+    let result = s.find(query("소나기")).unwrap();
+    assert_eq!(result.pieces.len(), 10);
+    assert_eq!(result.omitted, 1);
+    assert_eq!(result.excerpts.len(), 1);
+    assert_eq!(f.0.lock().unwrap().searches.len(), 1);
+}
+
+#[test]
+fn a_match_beyond_the_character_limit_does_not_skip_search() {
+    let mut data = enabled();
+    data.pieces = vec![Piece {
+        kind: PieceKind::Decision,
+        ask: Some("물음".repeat(3000)),
+        ..piece("a", "1", "소나기")
+    }];
+    let (s, f) = service(data);
+    let result = s.find(query("소나기")).unwrap();
+    assert_eq!(result.omitted, 1);
+    assert!(result.pieces.is_empty());
+    assert_eq!(f.0.lock().unwrap().searches.len(), 1);
+}
+
+#[test]
 fn list_keeps_the_collectors_counts_and_enabling_only_adds_locks() {
     let (s, f) = service(Data {
         projects: vec![project("a", true)],
