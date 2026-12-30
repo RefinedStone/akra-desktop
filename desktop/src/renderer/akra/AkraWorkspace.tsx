@@ -12,6 +12,10 @@ import "./akra.css";
 const MAX_INPUT_HEIGHT_PX = 220;
 const STAGE_LABEL = { deciding: "akra.stage.deciding", doing: "akra.stage.doing", checking: "akra.stage.checking", done: "akra.stage.done", stopped: "akra.stage.stopped" } as const;
 
+function stageLabel(view: WorkView): string {
+  return t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[view.work.stage]);
+}
+
 function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
   const [state, setState] = useState<"idle" | "confirm" | "pending" | "failed">("idle");
   const { work } = view;
@@ -55,7 +59,7 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
       </div>
       <p className="akra-dim">{work.project}</p>
       <div className="akra-line">
-        <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[work.stage])}</p>
+        <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{stageLabel(view)}</p>
         <StopWork key={JSON.stringify([work.id, work.revision])} view={view} source={source} />
       </div>
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
@@ -173,7 +177,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
         <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
           value={chosen?.work.id ?? ""} onChange={event => setSelected(event.target.value)}>
           <option value="">{t("akra.latest")}</option>
-          {choices.map(({ work }) => <option key={work.id} value={work.id}>{work.project} · {work.goal}</option>)}
+          {choices.map(view => <option key={view.work.id} value={view.work.id}>{view.work.project} · {view.work.goal} · {stageLabel(view)}</option>)}
         </select>}
       <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;

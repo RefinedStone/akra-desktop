@@ -61,6 +61,45 @@ describe("Akra sheet contract", () => {
     expect(html).toMatch(/data-testid="akra-stage"[^>]*>아직 시작하지 않음</);
   });
 
+  it.each([
+    { language: "ko", latest: "최근 대화", stages: ["정하는 중", "하는 중", "확인 중"], notStarted: "아직 시작하지 않음" },
+    { language: "en", latest: "Latest conversation", stages: ["Deciding", "Doing", "Checking"], notStarted: "Not started yet" },
+  ] as const)("uses the sheet's stage and not-started priority in the $language work picker", ({ language, latest, stages, notStarted }) => {
+    setLanguage(language);
+    const snapshot = samples.feature!;
+    const base = snapshot.works[0]!;
+    for (const [index, stage] of (["deciding", "doing", "checking"] as const).entries()) {
+      for (const pending of [undefined, false, true]) {
+        const view = { ...base, notStarted: pending, work: { ...base.work, stage } };
+        const neighbor = { ...base, work: { ...base.work, id: "neighbor" } };
+        const html = renderToStaticMarkup(createElement(AkraWorkspace, {
+          source: source({ ...snapshot, works: [view, neighbor] }), workspace: null,
+        }));
+        const label = pending ? notStarted : stages[index];
+        expect(html).toContain('<option value="" selected="">' + latest + '</option>');
+        expect(html).toContain('<option value="' + view.work.id + '">' + view.work.project + " · " + view.work.goal + " · " + label + '</option>');
+        expect(html).toMatch(new RegExp('data-testid="akra-stage"[^>]*>' + label + '<'));
+      }
+    }
+  });
+
+  it("keeps the work picker's visibility and terminal-work filtering unchanged", () => {
+    const snapshot = samples.feature!;
+    const base = snapshot.works[0]!;
+    const render = (works: ReadResult["works"]) => renderToStaticMarkup(createElement(AkraWorkspace, {
+      source: source({ ...snapshot, works }), workspace: null,
+    }));
+    expect(render([base])).not.toContain('data-testid="akra-work-select"');
+    const html = render([
+      base,
+      { ...base, work: { ...base.work, id: "active", stage: "checking" } },
+      { ...base, work: { ...base.work, id: "finished", stage: "done" } },
+      { ...base, work: { ...base.work, id: "halted", stage: "stopped" } },
+    ]);
+    expect(html).toContain('<option value="active">');
+    expect(html).not.toMatch(/<option value="(?:finished|halted)">/);
+  });
+
   it("does not reopen an old sheet after a short question, even when old works remain", () => {
     expect(activeWork({ ...samples.question!, works: samples.feature!.works })).toBeNull();
     const unordered = { ...samples.feature!, said: [...samples.feature!.said].reverse() };
