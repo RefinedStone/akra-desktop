@@ -234,8 +234,9 @@ impl TalkIndexPort for SqliteTalkIndex {
     fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>> {
         self.transact(TransactionBehavior::Deferred, |tx| {
             let mut statement = tx.prepare(
-                "SELECT source_id FROM talks WHERE project_id=?1
-                 UNION SELECT source_id FROM checkpoints WHERE project_id=?1 ORDER BY source_id",
+                "SELECT provider || ':' || source_id AS source_key FROM talks WHERE project_id=?1
+                 UNION SELECT provider || ':' || source_id FROM checkpoints WHERE project_id=?1
+                 ORDER BY source_key",
             )?;
             Ok(statement
                 .query_map([project_id], |row| row.get(0))?
@@ -255,8 +256,11 @@ impl TalkIndexPort for SqliteTalkIndex {
             // A retried forget must not delete talks collected after that event.
             if applied == Some(forgotten.generation) { return Ok(()); }
             tx.execute(
-                "INSERT OR IGNORE INTO forgotten_sources SELECT source_id FROM talks WHERE project_id=?1
-                 UNION SELECT source_id FROM checkpoints WHERE project_id=?1", [&forgotten.project_id],
+                "INSERT OR IGNORE INTO forgotten_sources
+                 SELECT provider || ':' || source_id FROM talks WHERE project_id=?1 AND generation<?2
+                 UNION SELECT provider || ':' || source_id FROM checkpoints
+                 WHERE project_id=?1 AND generation<?2",
+                params![forgotten.project_id, forgotten.generation],
             )?;
             for source in &forgotten.source_ids {
                 check_metadata(source)?;
@@ -268,7 +272,15 @@ impl TalkIndexPort for SqliteTalkIndex {
                  forgotten_generation=excluded.forgotten_generation",
                 params![forgotten.project_id, forgotten.generation],
             )?;
-            clear_rows(tx, Some(&forgotten.project_id))
+            // A replay after rebuilding may follow a fresh current-generation page. Preserve it,
+            // but remove explicitly forgotten sources even if they were associated elsewhere.
+            for table in ["talks", "checkpoints"] {
+                tx.execute(&format!(
+                    "DELETE FROM {table} WHERE (project_id=?1 AND generation<?2)
+                     OR provider || ':' || source_id IN (SELECT source_id FROM forgotten_sources)"
+                ), params![forgotten.project_id, forgotten.generation])?;
+            }
+            Ok(())
         })
     }
 
@@ -305,7 +317,7 @@ fn validate_checkpoint(tx: &Transaction<'_>, checkpoint: &TalkCheckpoint) -> Res
     }
     let blocked: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM forgotten_sources WHERE source_id=?1)",
-        [&checkpoint.source_id],
+        [source_key(checkpoint.provider, &checkpoint.source_id)],
         |row| row.get(0),
     )?;
     ensure!(!blocked, StoreError::Stale);
@@ -371,6 +383,11 @@ fn clear_rows(tx: &Transaction<'_>, project: Option<&str>) -> Result<()> {
     )?;
     // Generations and forgotten source IDs survive a cache clear.
     Ok(())
+}
+
+// M1's forgotten.sourceIds are opaque provider-qualified keys, unlike checkpoint.sourceId.
+fn source_key(provider: TalkProvider, source: &str) -> String {
+    format!("{}:{source}", provider_key(provider))
 }
 
 fn provider_key(provider: TalkProvider) -> &'static str {
