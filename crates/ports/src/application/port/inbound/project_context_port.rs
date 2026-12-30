@@ -86,7 +86,8 @@ pub trait ProjectContextPort: Send + Sync {
     /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
-    /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다.
+    /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다. 겹친 조각은 한 번만 답한다. 같은 시도에 이미
+    /// 빌려준 조각은 그 뒤에 고쳤어도 처음 적은 것을 돌려준다.
     /// 허락이 필요한데 없는 조각은 빼고 돌려준다. 부르는 쪽은 빠진 조각을 보고 사람에게 묻는다. dot 에게는 잠긴
     /// `current_project` 도 허락이 필요하다.
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse>;
