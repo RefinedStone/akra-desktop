@@ -262,7 +262,12 @@ fn what_a_person_decided_names_the_words_that_decided_it() {
             .puts
             .iter()
             .filter(|it| it.piece.source_kind == SourceKind::Said)
-            .all(|it| it.piece.seen_at == NOW + 7)
+            .all(|it| it.piece.seen_at == NOW + 7 && it.piece.said_at == Some(NOW + 7))
+    );
+    // 파일과 커밋은 사람이 말한 것이 아니다.
+    let mut others = state.puts.iter();
+    assert!(
+        others.all(|it| it.piece.source_kind == SourceKind::Said || it.piece.said_at.is_none())
     );
 }
 

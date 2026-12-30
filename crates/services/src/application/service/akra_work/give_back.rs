@@ -173,25 +173,26 @@ impl GiveBackService<'_> {
             if protected_text(&format!("{}\n{answer}", decision.ask), &work.decisions) {
                 return None;
             }
-            let (author, sources, seen_at) = match decision.by {
+            let (author, sources, seen_at, said_at) = match decision.by {
                 // 어느 조각을 빌렸는지 모른다.
                 DecidedBy::Past => return None,
                 DecidedBy::Person => {
                     let said = spoken.of(decision)?;
                     let source = (SourceKind::Said, said.number.to_string());
-                    (PieceAuthor::Person {}, vec![source], said.at)
+                    (PieceAuthor::Person {}, vec![source], said.at, Some(said.at))
                 }
                 DecidedBy::Research => {
                     let branch = &work.repository.as_ref()?.base_branch;
                     let paths = decision.source.iter().flat_map(|it| it.split(", "));
                     let files = paths.map(|it| (SourceKind::File, format!("origin/{branch}:{it}")));
-                    (bot(work), files.collect(), self.now)
+                    (bot(work), files.collect(), self.now, None)
                 }
             };
             let piece = Piece {
                 kind: PieceKind::Decision,
                 ask: Some(decision.ask.clone()),
                 seen_at,
+                said_at,
                 author,
                 ..blank(work, project, &decision.id, answer)
             };
