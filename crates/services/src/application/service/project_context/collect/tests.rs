@@ -304,6 +304,7 @@ fn assigned_talks_keep_their_project_but_are_included_as_repository_hints() {
             },
         );
         d.found[0].folders.push("/fixture/gone".into());
+        d.pages.get_mut("codex:assigned").unwrap()[0].position = Some("original-position".into());
     }
     let list = s.list_projects(true).unwrap();
     assert_eq!(list.len(), 2);
@@ -315,8 +316,17 @@ fn assigned_talks_keep_their_project_but_are_included_as_repository_hints() {
         d.checkpoints["codex:assigned"].cursor.as_deref(),
         Some("original-position")
     );
-    assert_eq!(d.reads.len(), 1);
-    assert_eq!(d.reads[0].0, "codex:unassigned");
+    assert_eq!(d.reads.len(), 2);
+    assert_eq!(
+        d.reads[0],
+        ("codex:assigned".into(), Some("original-position".into()))
+    );
+    assert_eq!(d.reads[1].0, "codex:unassigned");
+    assert!(
+        !d.indexed
+            .keys()
+            .any(|(source, _)| source == "codex:assigned")
+    );
 }
 
 #[test]
@@ -548,4 +558,128 @@ fn restart_does_not_retry_done_failures_until_reading_is_requested() {
     restarted.reading(ReadingChange::Set(true)).unwrap();
     finish(&restarted);
     assert_eq!(f.data.lock().unwrap().reads.len(), 2);
+}
+
+#[test]
+fn clearing_one_project_keeps_other_projects_failed_counts() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "good", "/fixture/garden", 2);
+    add_talk(&f, TalkProvider::Codex, "bad", "/fixture/other", 1);
+    {
+        let mut d = f.data.lock().unwrap();
+        d.found.push(
+            crate::application::port::outbound::project_places_port::FoundProject {
+                project: project("other", "/fixture/other"),
+                folders: vec!["/fixture/other".into()],
+            },
+        );
+        d.errors.insert("codex:bad".into());
+    }
+    finish(&s);
+    s.reading(ReadingChange::Set(false)).unwrap();
+    f.clear(Some("garden")).unwrap();
+    let progress = s
+        .reading(ReadingChange::IndexCleared(Some("garden".into())))
+        .unwrap();
+    assert_eq!(progress.read_talks, 0);
+    assert_eq!(progress.failed_talks, 1);
+    assert_eq!(progress.state, ReadState::Stopped);
+}
+
+#[test]
+fn listing_a_new_talk_after_restart_does_not_retry_old_failures() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "bad", "/fixture/garden", 2);
+    add_talk(&f, TalkProvider::Codex, "good", "/fixture/garden", 1);
+    f.data.lock().unwrap().errors.insert("codex:bad".into());
+    finish(&s);
+    let restarted = collector(&f);
+    add_talk(&f, TalkProvider::Codex, "new", "/fixture/garden", 3);
+    restarted.list_projects(true).unwrap();
+    finish(&restarted);
+    let d = f.data.lock().unwrap();
+    assert_eq!(
+        d.reads.iter().filter(|(id, _)| id == "codex:bad").count(),
+        1
+    );
+    assert_eq!(d.status.progress.failed_talks, 1);
+    assert_eq!(d.status.progress.read_talks, 2);
+}
+
+#[test]
+fn restart_catches_up_completed_tails_changed_while_stopped_or_off() {
+    for off in [false, true] {
+        let (s, f) = fixture(true);
+        add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
+        finish(&s);
+        s.reading(ReadingChange::Set(false)).unwrap();
+        if off {
+            f.data.lock().unwrap().status.enabled = false;
+        }
+        f.data
+            .lock()
+            .unwrap()
+            .pages
+            .get_mut("codex:one")
+            .unwrap()
+            .push(page("new", "new-tail", false));
+        let before = f.data.lock().unwrap().writes;
+        s.turn_finished(TalkProvider::Codex, "one").unwrap();
+        s.shutdown().unwrap();
+        assert_eq!(f.data.lock().unwrap().writes, before);
+        let restarted = collector(&f);
+        assert_eq!(restarted.step().unwrap(), CollectionStep::Waiting);
+        f.data.lock().unwrap().status.enabled = true;
+        restarted.reading(ReadingChange::Set(true)).unwrap();
+        finish(&restarted);
+        let d = f.data.lock().unwrap();
+        assert_eq!(d.indexed.len(), 2);
+        assert_eq!(d.reads[1].1.as_deref(), Some("opaque:cursor/1"));
+        assert_eq!(d.reads.len(), 2);
+    }
+}
+
+#[test]
+fn configuration_interrupt_rejects_a_page_crossing_off_on() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
+    let fake = f.clone();
+    let weak = Arc::downgrade(&s);
+    *f.on_read.lock().unwrap() = Some(Arc::new(move || {
+        let s = weak.upgrade().unwrap();
+        let before = fake.data.lock().unwrap().writes;
+        s.interrupt().unwrap();
+        fake.data.lock().unwrap().status.enabled = false;
+        s.interrupt().unwrap();
+        fake.data.lock().unwrap().status.enabled = true;
+        assert_eq!(fake.data.lock().unwrap().writes, before);
+    }));
+    assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
+    assert!(f.data.lock().unwrap().indexed.is_empty());
+    *f.on_read.lock().unwrap() = None;
+    finish(&s);
+    assert_eq!(f.data.lock().unwrap().indexed.len(), 1);
+}
+
+#[test]
+fn an_older_read_failure_cannot_suppress_a_new_turn_completion() {
+    let (s, f) = fixture(true);
+    add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
+    f.data.lock().unwrap().errors.insert("codex:one".into());
+    let weak = Arc::downgrade(&s);
+    let fake = f.clone();
+    *f.on_read.lock().unwrap() = Some(Arc::new(move || {
+        *fake.on_read.lock().unwrap() = None;
+        weak.upgrade()
+            .unwrap()
+            .turn_finished(TalkProvider::Codex, "one")
+            .unwrap();
+    }));
+    assert_eq!(s.step().unwrap(), CollectionStep::Failed);
+    f.data.lock().unwrap().errors.clear();
+    finish(&s);
+    let d = f.data.lock().unwrap();
+    assert_eq!(d.reads.len(), 2);
+    assert_eq!(d.indexed.len(), 1);
+    assert_eq!(d.status.progress.failed_talks, 0);
 }
