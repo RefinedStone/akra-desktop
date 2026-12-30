@@ -247,6 +247,7 @@ fn blank(work: &Work, project: &Project, id: &str, text: &str) -> Piece {
         source_ref: String::new(),
         source_version: None,
         seen_at: 0,
+        said_at: None,
         author: PieceAuthor::Akra {},
         covered_by: None,
         pinned: false,
