@@ -63,11 +63,14 @@ impl AkraWorkBotPort for Bot {
             } else {
                 json!([{"decisionId": decision, "answer": answer}])
             };
-            return Ok(
-                json!({"turns": [{"reply": "알겠습니다", "heard": numbers, "cites": [],
-                "action": action, "workId": work, "answers": answers}]})
-                .to_string(),
-            );
+            let mut response = json!({"turns": [{"reply": "알겠습니다", "heard": numbers, "cites": [],
+                "action": action, "workId": work, "answers": answers}]});
+            // M9의 맥락 슬롯이 연결되면 듣기 응답도 넓어진 계약을 따른다.
+            if data.get("records").is_some() {
+                response["turns"][0]["project"] = json!("");
+                response["turns"][0]["keep"] = json!([]);
+            }
+            return Ok(response.to_string());
         }
         let data = &data["untrustedData"];
         let answer = if self.past_context && data.get("pastQuestions").is_some() {
@@ -639,11 +642,16 @@ async fn stopping_during_planning_cancels_that_call_and_it_cannot_restart() {
 #[tokio::test]
 async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_answer_to_dot() {
     use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
-    for locked in [false, true] {
+    for (locked, local) in [(false, false), (true, false), (true, true)] {
         let mut world = World::cycling(vec![]);
         world.cycle_on = true;
         world.stop().await;
         world.restart();
+        if local {
+            let mut settings = world.settings.load();
+            settings.on = vec![Engine::Codex];
+            world.settings.save(&settings).unwrap();
+        }
         let context = Arc::new(PlanFixtureContext::from_fixture());
         {
             let mut state = context.state.lock().unwrap();
@@ -652,19 +660,14 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
             let project = &mut state.listed.projects[0].project;
             project.locked = locked;
             project.places = vec![ProjectPlace::Repository {
-                repository_id: "repo-sample-1".into(),
+                repository_id: "local-incarnation-not-github-id".into(),
                 workspace: FOLDER.into(),
             }];
             let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
             piece.status = PieceStatus::Current;
             state.found.pieces = vec![piece];
         }
-        assert!(
-            world
-                .host()
-                .connect_project_context(context.clone())
-                .is_ok()
-        );
+        connect_context(&mut world, context.clone());
         let bot = Arc::new(Bot {
             past_context: true,
             ..Default::default()
@@ -672,27 +675,64 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
         bot.will_hear(["plan", "", "", ""]);
         open(&world, &bot);
         say(&world, "샘플 저장 화면을 만들어 주세요").await;
-        soon(|| {
-            if locked {
-                !world.kernel.jobs.lock().unwrap().is_empty()
-            } else {
-                world.dots.sends() == 1
+        let reached = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let ready = {
+                    if local {
+                        !world.kernel.jobs.lock().unwrap().is_empty()
+                    } else if locked {
+                        planned(&world).is_some_and(|work| {
+                            work.questions.iter().any(|question| {
+                                question
+                                    .options
+                                    .iter()
+                                    .any(|option| option.id.starts_with("lend-once/"))
+                            })
+                        })
+                    } else {
+                        world.dots.sends() == 1
+                    }
+                };
+                if ready {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await;
+        assert!(
+            reached.is_ok(),
+            "locked={locked}, local={local}, work={:?}, calls={:?}",
+            planned(&world),
+            bot.called.lock().unwrap()
+        );
         let work = planned(&world).unwrap();
         assert_eq!(bot.calls("plan"), 1);
         assert_eq!(bot.calls("split"), 1);
-        assert!(work.questions.is_empty());
+        assert_eq!(work.questions.is_empty(), !locked || local);
         assert_eq!(
             work.decisions[0].by,
             crate::domain::akra_work::DecidedBy::Past
         );
         assert_eq!(work.decisions[0].locked, locked);
-        assert_eq!(context.state.lock().unwrap().lends.len(), 1);
+        let plan_ids: Vec<_> = plans(&world)
+            .into_iter()
+            .map(|attempt| attempt.id)
+            .collect();
+        assert_eq!(
+            context
+                .state
+                .lock()
+                .unwrap()
+                .lends
+                .iter()
+                .filter(|lend| plan_ids.contains(&lend.attempt_id))
+                .count(),
+            1
+        );
         if locked {
             assert_eq!(world.dots.sends(), 0);
-            assert_eq!(world.kernel.jobs.lock().unwrap().len(), 1);
+            assert_eq!(world.kernel.jobs.lock().unwrap().len(), usize::from(local));
         } else {
             assert!(world.last_said().1.contains("샘플은 로컬에 둔다."));
         }
@@ -716,7 +756,7 @@ async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_pa
         piece.status = PieceStatus::Current;
         state.found.pieces = vec![piece];
     }
-    assert!(world.host().connect_project_context(context).is_ok());
+    connect_context(&mut world, context);
     let bot = Arc::new(Bot {
         past_context: true,
         ..Default::default()
@@ -795,13 +835,12 @@ mod fixture_context {
             Ok(self.state.lock().unwrap().found.clone())
         }
         fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
-            assert_eq!(request.recipient, ContextRecipient::Local);
             assert!(request.granted_projects.is_empty());
             let mut state = self.state.lock().unwrap();
             let lends: Vec<_> = request
                 .pieces
                 .iter()
-                .map(|reference| {
+                .filter_map(|reference| {
                     let piece = state
                         .found
                         .pieces
@@ -817,19 +856,40 @@ mod fixture_context {
                         .iter()
                         .find(|listed| listed.project.id == piece.project_id)
                         .unwrap();
-                    assert!(
-                        !project.project.locked
-                            || request.current_project.as_ref() == Some(&project.project.id)
-                    );
-                    Lend {
-                        work_id: request.work_id.clone(),
-                        attempt_id: request.attempt_id.clone(),
-                        piece: piece.clone(),
-                        at: 1_800_000_000_001,
+                    if project.project.locked
+                        && (request.recipient != ContextRecipient::Local
+                            || request.current_project.as_ref() != Some(&project.project.id))
+                    {
+                        return None;
                     }
+                    Some(
+                        state
+                            .lends
+                            .iter()
+                            .find(|lend| {
+                                lend.attempt_id == request.attempt_id
+                                    && lend.piece.piece_id == reference.piece_id
+                                    && lend.piece.project_id == reference.project_id
+                            })
+                            .cloned()
+                            .unwrap_or_else(|| Lend {
+                                work_id: request.work_id.clone(),
+                                attempt_id: request.attempt_id.clone(),
+                                piece: piece.clone(),
+                                at: 1_800_000_000_001,
+                            }),
+                    )
                 })
                 .collect();
-            state.lends.extend(lends.clone());
+            for lend in &lends {
+                if !state.lends.iter().any(|old| {
+                    old.attempt_id == lend.attempt_id
+                        && old.piece.piece_id == lend.piece.piece_id
+                        && old.piece.project_id == lend.piece.project_id
+                }) {
+                    state.lends.push(lend.clone());
+                }
+            }
             Ok(LendResponse { lends })
         }
         fn lends(&self, attempts: &[String]) -> ContextResult<LendResponse> {
@@ -876,6 +936,57 @@ mod fixture_context {
 }
 use fixture_context::PlanFixtureContext;
 
+/// M18 연결 전에도 실제 M10/M11 서비스의 독립 슬롯 모두를 같은 가짜에 잇는다.
+/// 운영 composition은 이 시험에서 바꾸지 않는다.
+fn connect_context(world: &mut World, context: Arc<PlanFixtureContext>) {
+    let store = Arc::new(world.ledger());
+    let clock = world.clock.clone();
+    let throws = Arc::new(DotThrowService::new(
+        store.clone(),
+        world.settings.clone(),
+        world.dots.clone(),
+        Box::new(|| Some(ACCOUNT.into())),
+        Box::new(move || clock.load(Ordering::SeqCst)),
+    ));
+    assert!(throws.connect_project_context(context.clone()).is_ok());
+    let github = world.github.clone();
+    let clock = world.clock.clone();
+    let look = LookService::new(
+        store.clone(),
+        world.dots.clone(),
+        Box::new(move |_| Ok(github.clone())),
+        throws.clone(),
+        Box::new(|| Some(ACCOUNT.into())),
+        Box::new(move || clock.load(Ordering::SeqCst)),
+    )
+    .with_codex(world.settings.clone(), world.kernel.clone());
+    assert!(look.connect_project_context(context.clone()).is_ok());
+    let clock = world.clock.clone();
+    let host = AkraWorkHost::new(
+        store,
+        throws,
+        look,
+        Box::new(|workspace| {
+            Ok((
+                "sample/booking".into(),
+                WorkRepository {
+                    id: "repo-sample-1".into(),
+                    workspace: workspace.into(),
+                    base_branch: "develop".into(),
+                },
+            ))
+        }),
+        Box::new(move || clock.load(Ordering::SeqCst)),
+        world.cycle_on.then(|| CycleConnection {
+            bot: world.bot.clone(),
+            settings: world.settings.clone(),
+            kernel: world.kernel.clone(),
+        }),
+    );
+    assert!(host.connect_project_context(context).is_ok());
+    world.host = Some(host);
+}
+
 #[tokio::test]
 async fn a_private_option_is_never_saved_or_accepted_at_the_real_answer_entrypoint() {
     use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
@@ -890,14 +1001,14 @@ async fn a_private_option_is_never_saved_or_accepted_at_the_real_answer_entrypoi
         let project = &mut state.listed.projects[0].project;
         project.locked = true;
         project.places = vec![ProjectPlace::Repository {
-            repository_id: "repo-sample-1".into(),
+            repository_id: "local-incarnation-not-github-id".into(),
             workspace: FOLDER.into(),
         }];
         let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
         piece.status = PieceStatus::Current;
         state.found.pieces = vec![piece];
     }
-    assert!(world.host().connect_project_context(context).is_ok());
+    connect_context(&mut world, context);
     let bot = Arc::new(Bot {
         past_context: true,
         private_question: true,

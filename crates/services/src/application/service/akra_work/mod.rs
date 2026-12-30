@@ -270,9 +270,19 @@ impl<'a> PastContext<'a> {
             .into_iter()
             .map(|it| it.project)
             .collect();
-        let current = work.repository.as_ref().and_then(|repository| projects.iter().find(|project| {
-            project.places.iter().any(|place| matches!(place, ProjectPlace::Repository { repository_id, .. } if repository_id == &repository.id))
-        })).map(|project| project.id.clone());
+        // WorkRepository.id는 GitHub id이고 프로젝트의 repository_id는 로컬 incarnation이다.
+        // 같은 workspace에 정확히 하나만 대응할 때만 현재 프로젝트의 로컬 사용을 허용한다.
+        let current = work.repository.as_ref().and_then(|repository| {
+            let root = &repository.workspace;
+            let mut matches = projects.iter().filter(|project| {
+                project.places.iter().any(|place| match place {
+                    ProjectPlace::Repository { workspace, .. } => workspace == root,
+                    ProjectPlace::Folder { path } => path == root,
+                })
+            });
+            let project = matches.next()?;
+            (!root.is_empty() && matches.next().is_none()).then(|| project.id.clone())
+        });
         let found = port.find(FindRequest {
             query: work.goal.clone(),
             terms: work
