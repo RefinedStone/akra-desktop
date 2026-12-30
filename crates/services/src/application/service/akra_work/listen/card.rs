@@ -1,9 +1,10 @@
 //! Only the ledger's current links belong on a card. Never use a candidate,
 //! the builder's explanation or a fresh GitHub request to answer a question.
 use super::{Card, cut};
-use crate::domain::akra_work::{Chunk, ChunkState, Decision, Work};
+use crate::domain::akra_work::{Chunk, ChunkState, Decision, Said, Work};
 use anyhow::Result;
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 const LIMIT: usize = 300;
 const PROGRESS_ROOM: usize = 85;
@@ -20,13 +21,62 @@ fn linked(work: &Work, chunk: &Chunk) -> Option<u64> {
     (pull.repository_id == work.repository.as_ref()?.id).then_some(pull.number)
 }
 
-pub(super) fn mentioned(work: &Work, numbers: &[u64]) -> bool {
-    work.chunks.iter().any(|c| {
-        c.state != ChunkState::Dropped && linked(work, c).is_some_and(|n| numbers.contains(&n))
-    })
+pub(super) fn prioritize<'a>(
+    works: &mut [Work],
+    pending: impl Iterator<Item = &'a Said>,
+) -> HashSet<u64> {
+    let mut links = HashMap::new();
+    for work in works.iter() {
+        for chunk in work
+            .chunks
+            .iter()
+            .filter(|c| c.state != ChunkState::Dropped)
+        {
+            if let Some(n) = linked(work, chunk) {
+                links.insert(n, work.id.clone());
+            }
+        }
+    }
+    let mut priority = Vec::new();
+    for message in pending {
+        let named = references(&message.text);
+        let targets = message
+            .work_id
+            .iter()
+            .chain(named.iter().filter_map(|n| links.get(n)));
+        for id in targets {
+            if !priority.contains(id) {
+                priority.push(id.clone());
+            }
+        }
+        if priority.len() >= 10 {
+            break;
+        }
+    }
+    works.sort_by_key(|w| {
+        priority
+            .iter()
+            .position(|id| id == &w.id)
+            .unwrap_or(usize::MAX)
+    });
+    links.into_keys().collect()
 }
 
-pub(super) fn references(speech: &str) -> Vec<u64> {
+pub(super) fn missing(cards: &[Card], known: &HashSet<u64>, message: &Said) -> bool {
+    message
+        .work_id
+        .as_ref()
+        .is_some_and(|id| !cards.iter().any(|c| c.id == *id))
+        || references(&message.text).iter().any(|n| {
+            known.contains(n)
+                && !cards
+                    .iter()
+                    .flat_map(|c| &c.chunks)
+                    .any(|c| c.pr == Some(*n))
+        })
+}
+
+fn references(speech: &str) -> Vec<u64> {
     speech
         .split('#')
         .skip(1)
@@ -62,17 +112,19 @@ impl Card {
             .filter(|c| c.state != ChunkState::Dropped)
             .collect();
         let rank_chunk = |c: &&Chunk| {
-            if linked(work, c).is_some_and(|n| references.contains(&n)) {
-                0
+            if let Some(order) =
+                linked(work, c).and_then(|n| references.iter().position(|r| *r == n))
+            {
+                (0, order)
             } else if matches!(
                 c.state,
                 ChunkState::Building | ChunkState::Checking | ChunkState::Fixing
             ) {
-                1
+                (1, 0)
             } else if c.state == ChunkState::Merged {
-                2
+                (2, 0)
             } else {
-                3
+                (3, 0)
             }
         };
         chunks.sort_by_key(rank_chunk);
@@ -97,7 +149,7 @@ impl Card {
         choices.sort_by_key(rank);
         // Put explicitly addressed PRs ahead of questions. Keep one current
         // chunk visible without displacing all the editable decisions.
-        let explicit = chunks.partition_point(|c| rank_chunk(c) == 0);
+        let explicit = chunks.partition_point(|c| rank_chunk(c).0 == 0);
         let first = choices.partition_point(|d| rank(d) <= 2);
         self.add_chunks(work, &chunks[..explicit])?;
         self.add_decisions(&choices[..first])?;
