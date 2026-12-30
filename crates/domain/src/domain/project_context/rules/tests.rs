@@ -1,0 +1,450 @@
+use super::*;
+use crate::domain::project_context::{SourceKind, TalkProvider};
+
+fn project(id: &str, locked: bool) -> Project {
+    Project {
+        id: id.into(),
+        name: format!("별숲-{id}"),
+        aliases: vec![format!("달빛-{id}")],
+        places: vec![],
+        locked,
+        generation: 1,
+    }
+}
+
+fn piece(project: &str, text: &str) -> Piece {
+    Piece {
+        id: format!("piece-{text}"),
+        project_id: project.into(),
+        kind: PieceKind::Fact,
+        ask: None,
+        text: text.into(),
+        source_kind: SourceKind::Talk,
+        source_ref: "story/item".into(),
+        source_version: None,
+        seen_at: 100,
+        author: PieceAuthor::Bot {
+            work_id: "test-work".into(),
+        },
+        covered_by: None,
+        pinned: false,
+    }
+}
+
+fn excerpt(project: &str, text: &str) -> TalkExcerpt {
+    TalkExcerpt {
+        project_id: project.into(),
+        provider: TalkProvider::Codex,
+        source_id: "story".into(),
+        item_id: "item".into(),
+        text: text.into(),
+        source_version: None,
+        seen_at: 100,
+    }
+}
+
+fn ids(ranked: &RankedProjects) -> Vec<&str> {
+    ranked
+        .candidates()
+        .iter()
+        .map(|p| p.project_id.as_str())
+        .collect()
+}
+
+#[test]
+fn grants_add_to_open_and_current_projects_for_one_request_only() {
+    let all = [project("a", false), project("b", true), project("c", true)];
+    let local = may_lend(&all, Some("b"), &[]);
+    assert_eq!(local.ids(), ["a", "b"]);
+    assert!(local.has_locked);
+    assert!(!local.contains("c"));
+    let with_grant = may_lend(&all, Some("b"), &["c".into(), "c".into(), "unknown".into()]);
+    assert_eq!(with_grant.ids(), ["a", "b", "c"]);
+    assert!(!with_grant.has_locked);
+    assert_eq!(may_lend(&all, None, &[]).ids(), ["a"]);
+    assert_eq!(
+        may_lend(&all, Some("unknown"), &["b".into()]).ids(),
+        ["a", "b"]
+    );
+}
+
+#[test]
+fn denied_names_aliases_scores_and_text_never_enter_results_or_omission_counts() {
+    let all = [project("hidden", true), project("a", false)];
+    let allowed = may_lend(&all, None, &[]);
+    let query = "별숲-hidden 달빛-hidden";
+    let ranked = rank(&allowed, query, &[("hidden", 999.0), ("unknown", 100.0)]);
+    assert!(allowed.has_locked);
+    assert!(ranked.candidates().is_empty());
+    let ranked = rank(&allowed, query, &[("hidden", 999.0), ("a", 0.1)]);
+    assert_eq!(ids(&ranked), ["a"]);
+    let cards = [ProjectCard {
+        project_id: "hidden",
+        text: "카드",
+    }];
+    let pieces = [Piece {
+        pinned: true,
+        ..piece("hidden", "결정")
+    }];
+    let excerpts = [excerpt("hidden", "토막")];
+    assert!(rank_pieces(&ranked, &pieces).is_empty());
+    assert_eq!(
+        limit_context(&ranked, &cards, &pieces, &excerpts),
+        LimitedContext::default()
+    );
+    let only_locked = may_lend(&all[..1], None, &[]);
+    assert!(only_locked.has_locked && only_locked.ids().is_empty());
+    assert!(
+        rank(&only_locked, query, &[("hidden", 99.0)])
+            .into_candidates()
+            .is_empty()
+    );
+}
+
+#[test]
+fn direct_mentions_win_and_repeat_mentions_do_not_fill_the_three_places() {
+    let mut all = ["a", "b", "c", "d"].map(|id| project(id, false));
+    all[3].aliases.push("  ".into());
+    let allowed = may_lend(&all, Some("b"), &[]);
+    let scores = [("d", 7.0), ("c", 1.0)];
+    assert_eq!(ids(&rank(&allowed, "달빛-A의 결정", &scores)), ["a"]);
+    assert_eq!(
+        ids(&rank(
+            &allowed,
+            "별숲-c 달빛-c 달빛-b 별숲-a 별숲-d",
+            &scores
+        )),
+        ["c", "b", "a"]
+    );
+    assert_eq!(ids(&rank(&allowed, "", &[])), ["b"]);
+}
+
+#[test]
+fn fallback_takes_current_then_two_distinct_best_scores_with_stable_ties() {
+    let all = ["c", "d", "b", "a"].map(|id| project(id, false));
+    let allowed = may_lend(&all, Some("d"), &[]);
+    let mut scores = [
+        ("b", 2.0),
+        ("a", 2.0),
+        ("d", 8.0),
+        ("c", 1.0),
+        ("c", 3.0),
+        ("b", f64::NAN),
+        ("a", f64::INFINITY),
+    ];
+    let first = rank(&allowed, "어디였지?", &scores);
+    assert_eq!(ids(&first), ["d", "c", "a"]);
+    scores.reverse();
+    assert_eq!(rank(&allowed, "어디였지?", &scores), first);
+    assert_eq!(
+        ids(&rank(&may_lend(&all, None, &[]), "", &scores)),
+        ["d", "c"]
+    );
+}
+
+#[test]
+fn only_current_pieces_of_candidates_are_ranked_pins_then_latest_states() {
+    let all = [project("a", false), project("b", false)];
+    let ranked = rank(&may_lend(&all, Some("a"), &[]), "", &[]);
+    let pieces = [
+        piece("a", "먼저 찾음"),
+        Piece {
+            kind: PieceKind::State,
+            seen_at: 1,
+            ..piece("a", "어제")
+        },
+        Piece {
+            pinned: true,
+            ..piece("b", "후보 밖")
+        },
+        Piece {
+            pinned: true,
+            covered_by: Some("next".into()),
+            ..piece("a", "덮임")
+        },
+        Piece {
+            kind: PieceKind::State,
+            seen_at: 2,
+            ..piece("a", "오늘")
+        },
+        Piece {
+            pinned: true,
+            ..piece("a", "고정")
+        },
+        piece("a", "나중에 찾음"),
+    ];
+    let ordered = rank_pieces(&ranked, &pieces);
+    assert_eq!(
+        ordered,
+        [&pieces[5], &pieces[4], &pieces[1], &pieces[0], &pieces[6]]
+    );
+}
+
+fn by_strength(text: &str) -> [Piece; 4] {
+    let base = piece("a", text);
+    [
+        base.clone(),
+        Piece {
+            author: PieceAuthor::Akra {},
+            ..base.clone()
+        },
+        Piece {
+            author: PieceAuthor::Person {},
+            ..base.clone()
+        },
+        Piece {
+            pinned: true,
+            ..base
+        },
+    ]
+}
+
+#[test]
+fn all_sixteen_strength_pairs_obey_precedence_and_pins_require_a_person() {
+    use Cover::{Ask, Replace};
+    // 행은 현재, 열은 새 조각이다. 제안, 확인, 결정, 고정 순이다.
+    let expected = [
+        [Replace, Replace, Replace, Replace],
+        [Ask, Replace, Replace, Replace],
+        [Ask, Ask, Replace, Replace],
+        [Ask, Ask, Ask, Ask],
+    ];
+    for (row, old) in by_strength("기존").iter().enumerate() {
+        for (col, mut new) in by_strength("변경").into_iter().enumerate() {
+            new.seen_at = old.seen_at + 1;
+            assert_eq!(cover(old, &new), expected[row][col], "{row}/{col}");
+            new.seen_at = old.seen_at - 1;
+            let older = if row == col && !old.pinned {
+                Cover::Keep
+            } else {
+                expected[row][col]
+            };
+            assert_eq!(cover(old, &new), older, "older {row}/{col}");
+        }
+    }
+}
+
+#[test]
+fn duplicate_or_unrelated_pieces_cannot_replace_the_current_piece() {
+    let old = piece("a", "기존");
+    assert_eq!(cover(&old, &old), Cover::Duplicate);
+    let mut new = piece("a", "다른 글");
+    assert_eq!(cover(&old, &new), Cover::Keep);
+    new.pinned = true;
+    new.project_id = "b".into();
+    assert_eq!(cover(&old, &new), Cover::Keep);
+    new.project_id = "a".into();
+    new.covered_by = Some("other".into());
+    assert_eq!(cover(&old, &new), Cover::Keep);
+    assert_eq!(cover(&new, &old), Cover::Keep);
+}
+
+#[test]
+fn a_decision_needs_a_question_and_every_piece_needs_a_source_and_one_short_text() {
+    let mut p = piece("a", &"봄".repeat(200));
+    assert_eq!(validate_piece(&p), Ok(()));
+    p.kind = PieceKind::Decision;
+    for ask in [None, Some(" ".into())] {
+        p.ask = ask;
+        assert_eq!(validate_piece(&p), Err(InvalidPiece::MissingQuestion));
+    }
+    p.ask = Some("어떤 계절인가요?".into());
+    assert_eq!(validate_piece(&p), Ok(()));
+    p.kind = PieceKind::State;
+    assert_eq!(validate_piece(&p), Err(InvalidPiece::UnexpectedQuestion));
+    p.ask = None;
+    p.text.push('날');
+    assert_eq!(validate_piece(&p), Err(InvalidPiece::TextTooLong));
+    p.text = " ".into();
+    assert_eq!(validate_piece(&p), Err(InvalidPiece::EmptyText));
+    p.text = "새싹".into();
+    p.source_ref = " ".into();
+    assert_eq!(validate_piece(&p), Err(InvalidPiece::MissingSource));
+}
+
+#[test]
+fn a_known_version_wins_over_age_and_only_states_age() {
+    use PieceStatus::{Current, NeedsReview};
+    let mut p = Piece {
+        kind: PieceKind::State,
+        source_version: Some("v1".into()),
+        ..piece("a", "작업 중")
+    };
+    assert_eq!(freshness(&p, Some("v1"), i64::MAX), Current);
+    assert_eq!(freshness(&p, Some("v2"), p.seen_at), NeedsReview);
+    for kind in [PieceKind::Decision, PieceKind::Fact, PieceKind::Method] {
+        p.kind = kind;
+        assert_eq!(freshness(&p, Some("v2"), i64::MAX), Current);
+        assert_eq!(freshness(&p, None, i64::MAX), Current);
+    }
+}
+
+#[test]
+fn unknown_version_expires_at_seven_days_in_milliseconds_without_overflow() {
+    use PieceStatus::{Current, NeedsReview};
+    let mut p = Piece {
+        kind: PieceKind::State,
+        ..piece("a", "작업 중")
+    };
+    let deadline = p.seen_at + 604_800_000;
+    for (stored, observed) in [
+        (None, None),
+        (None, Some("v2")),
+        (Some("v1"), None),
+        (Some(" "), Some("v2")),
+    ] {
+        p.source_version = stored.map(str::to_owned);
+        assert_eq!(freshness(&p, observed, deadline - 1), Current);
+        assert_eq!(freshness(&p, observed, deadline), NeedsReview);
+        assert_eq!(freshness(&p, observed, i64::MIN), Current);
+    }
+    p.seen_at = i64::MIN;
+    assert_eq!(freshness(&p, None, i64::MAX), NeedsReview);
+}
+
+#[test]
+fn conflicting_lock_values_cannot_reopen_a_denied_id() {
+    let mut all = [project("a", true), project("a", false)];
+    for _ in 0..2 {
+        let allowed = may_lend(&all, None, &[]);
+        assert!(allowed.has_locked);
+        assert!(allowed.ids().is_empty());
+        all.reverse();
+    }
+}
+
+fn rendered_length(result: &LimitedContext<'_>) -> usize {
+    let mut lines: Vec<_> = result.cards.iter().map(|card| card.text).collect();
+    for piece in &result.pieces {
+        if let Some(ask) = piece.ask.as_deref() {
+            lines.push(ask);
+        }
+        lines.push(&piece.text);
+    }
+    lines.extend(result.excerpts.iter().map(|item| item.text.as_str()));
+    lines.join("\n").chars().count()
+}
+
+#[test]
+fn one_or_three_hundred_projects_share_one_budget_in_candidate_order() {
+    let card_text = "봄".repeat(500);
+    for (count, card_count, excerpt_count, length) in [(1, 1, 8, 5718), (300, 3, 6, 5918)] {
+        let all: Vec<_> = (0..count)
+            .map(|i| project(&format!("p{i:03}"), false))
+            .collect();
+        let allowed = may_lend(&all, Some("p000"), &[]);
+        let scores: Vec<_> = all
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.as_str(), i as f64))
+            .collect();
+        let ranked = rank(&allowed, "", &scores);
+        let cards: Vec<_> = all
+            .iter()
+            .rev()
+            .map(|p| ProjectCard {
+                project_id: &p.id,
+                text: &card_text,
+            })
+            .collect();
+        let pieces: Vec<_> = (0..12)
+            .map(|i| {
+                piece(
+                    &ranked.candidates()[i % card_count].project_id,
+                    &"잎".repeat(200),
+                )
+            })
+            .collect();
+        let excerpts: Vec<_> = (0..12)
+            .map(|i| {
+                excerpt(
+                    &ranked.candidates()[i % card_count].project_id,
+                    &"꽃".repeat(400),
+                )
+            })
+            .collect();
+        let result = limit_context(&ranked, &cards, &pieces, &excerpts);
+        assert_eq!(result.cards.len(), card_count);
+        assert_eq!(
+            result
+                .cards
+                .iter()
+                .map(|c| c.project_id)
+                .collect::<Vec<_>>(),
+            ids(&ranked)
+        );
+        assert_eq!(result.pieces.len(), 10);
+        assert_eq!(result.excerpts.len(), excerpt_count);
+        assert_eq!(result.omitted, (2 + 12 - excerpt_count) as u64);
+        assert_eq!(rendered_length(&result), length);
+        assert!(length <= 6_000);
+    }
+}
+
+#[test]
+fn count_limits_are_independent_and_only_count_eligible_omissions() {
+    let all = [project("a", false), project("b", false)];
+    let ranked = rank(&may_lend(&all, Some("a"), &[]), "", &[]);
+    let mut pieces: Vec<_> = (0..11).map(|i| piece("a", &i.to_string())).collect();
+    pieces.push(Piece {
+        pinned: true,
+        ..piece("a", "고정")
+    });
+    pieces.push(Piece {
+        covered_by: Some("next".into()),
+        ..piece("a", "과거")
+    });
+    let mut excerpts: Vec<_> = (0..13).map(|i| excerpt("a", &i.to_string())).collect();
+    excerpts.push(excerpt("b", "후보 밖"));
+    let result = limit_context(&ranked, &[], &pieces, &excerpts);
+    assert_eq!(result.pieces.len(), 10);
+    assert_eq!(result.pieces[0].text, "고정");
+    assert_eq!(result.pieces[9].text, "8");
+    assert_eq!(result.excerpts.len(), 10);
+    assert_eq!(result.excerpts[9].text, "9");
+    assert_eq!(result.omitted, 5);
+}
+
+#[test]
+fn questions_and_separators_count_and_shorter_items_cannot_fill_a_gap() {
+    let all = [project("a", false)];
+    let ranked = rank(&may_lend(&all, Some("a"), &[]), "", &[]);
+    let pieces = [Piece {
+        kind: PieceKind::Decision,
+        ask: Some("왜?".into()),
+        ..piece("a", "🌱")
+    }];
+    let excerpts = [excerpt("a", "끝")];
+    for (size, kept, omitted, length) in [(5995, 1, 1, 6000), (5996, 0, 2, 5996), (6001, 0, 3, 0)] {
+        let text = "글".repeat(size);
+        let cards = [ProjectCard {
+            project_id: "a",
+            text: &text,
+        }];
+        let result = limit_context(&ranked, &cards, &pieces, &excerpts);
+        assert_eq!(result.pieces.len(), kept);
+        assert!(result.excerpts.is_empty());
+        assert_eq!(result.omitted, omitted);
+        assert_eq!(rendered_length(&result), length);
+    }
+}
+
+#[test]
+fn even_an_empty_first_card_needs_a_line_separator() {
+    let all = [project("a", false), project("b", false)];
+    let ranked = rank(&may_lend(&all, Some("a"), &[]), "", &[("b", 1.0)]);
+    let text = "글".repeat(6000);
+    let cards = [
+        ProjectCard {
+            project_id: "a",
+            text: "",
+        },
+        ProjectCard {
+            project_id: "b",
+            text: &text,
+        },
+    ];
+    let result = limit_context(&ranked, &cards, &[], &[]);
+    assert_eq!(result.cards, [cards[0]]);
+    assert_eq!(result.omitted, 1);
+}
