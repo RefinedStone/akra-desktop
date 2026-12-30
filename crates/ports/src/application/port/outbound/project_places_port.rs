@@ -1,0 +1,23 @@
+//! 대화의 작업 폴더로 프로젝트의 첫 목록을 만드는 경계이다 (plan 65-D1 §3).
+use crate::domain::project_context::Project;
+
+/// 폴더에서 찾은 프로젝트 하나이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundProject {
+    /// 폴더만 보고 만든 첫 값이다. 저장소가 그대로이면 `id` 는 다시 불러도 같다. 식별자가 생기면 `id` 는 바뀌고 자리의 경로는
+    /// 그대로이다. 사람이 고친 것은 모르므로, 자리가 같은 프로젝트가 장부에 있으면 장부의 것을 쓴다.
+    pub project: Project,
+    /// 이 프로젝트에 속하는 폴더이다. 받은 글 그대로라서 대화의 `cwd` 로 찾을 수 있다.
+    pub folders: Vec<String>,
+}
+
+/// 원본이 Codex 인지 Claude 인지 모른다. 읽기만 하고, 저장소 식별자를 만들지 않는다.
+pub trait ProjectPlacesPort: Send + Sync {
+    /// 처음 나온 폴더의 순서대로 준다. 받은 폴더는 꼭 한 프로젝트에 속한다. 빈 글만 빠진다.
+    ///
+    /// - 같은 저장소의 worktree 와 하위 폴더는 한 프로젝트이다. 자리는 대표 checkout 이다.
+    /// - 저장소가 아니거나 읽지 못한 폴더는 그 경로가 자리이다. 없어진 폴더는 남은 상위 폴더의 저장소에 속한다.
+    ///
+    /// 폴더가 없어지면 답이 달라질 수 있다. 이미 프로젝트를 정한 대화의 폴더는 다시 묻지 않는다.
+    fn projects(&self, folders: &[String]) -> Vec<FoundProject>;
+}
