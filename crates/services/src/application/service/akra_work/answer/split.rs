@@ -40,6 +40,13 @@ pub(in super::super) fn owed(work: &Work) -> Vec<String> {
     owed.map(|decision| decision.id.clone()).collect()
 }
 
+/// Local speech and plan numbers repeat in fresh ledgers sharing the same
+/// dot room. Persist the nonce with the chunk, before deriving the remote
+/// request id and PR branch. Every subsequent attempt reads that stored id.
+pub(in super::super) fn new_chunk_id(plan_id: &str, index: usize) -> String {
+    format!("{plan_id}/chunk/{index}-{:032x}", rand::random::<u128>())
+}
+
 impl Split {
     pub(super) fn apply(
         self,
@@ -105,7 +112,7 @@ impl Split {
                 model: task.model,
                 effort: task.effort,
             };
-            let key = format!("{id}/chunk/{}", ids.len());
+            let key = new_chunk_id(id, ids.len());
             ids.push(key.clone());
             work.chunks.push(Chunk {
                 id: key,

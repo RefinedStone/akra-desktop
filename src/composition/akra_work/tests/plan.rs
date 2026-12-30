@@ -18,6 +18,7 @@ const LEFT_OUT: &str = "받지 않는다";
 #[derive(Default)]
 struct Bot {
     called: Mutex<Vec<&'static str>>,
+    small: bool,
     /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
     returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
@@ -101,7 +102,9 @@ impl AkraWorkBotPort for Bot {
                 anyhow::ensure!(!cancel.load(Ordering::SeqCst), "interrupted");
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let (result, decisions) = if data["facts"].as_array().unwrap().is_empty() {
+            let (result, decisions) = if self.small {
+                ("small", json!([]))
+            } else if data["facts"].as_array().unwrap().is_empty() {
                 let decisions = json!([
                     {"ask": "review_placement", "answer": "", "by": "person", "personAsk": "어디에 보일까요?", "source": "",
                         "check": "", "options": ["상품 화면", "따로"]},
@@ -233,6 +236,58 @@ async fn one_sentence_becomes_chunks_and_the_first_is_thrown_only_when_the_cycle
         let told = told.filter(|it| it.text.contains("시작하지 않았습니다"));
         assert_eq!(told.count(), 1);
         world.assert_nothing_went_out();
+    }
+}
+
+#[tokio::test]
+async fn fresh_ledgers_send_distinct_requests_and_branches_to_the_same_dot() {
+    async fn first(small: bool) -> (String, String) {
+        let mut world = World::cycling(vec![]);
+        let bot = Arc::new(Bot {
+            small,
+            ..Bot::default()
+        });
+        bot.will_hear(["plan", "", "", ""]);
+        open(&world, &bot);
+        say(&world, "예약한 사람이 후기를 쓰게 해 줘").await;
+        if !small {
+            soon(|| bot.calls("plan") == 2 && !world.host().has_pending_work()).await;
+            say(&world, "만드는 봇이 정한다").await;
+        }
+        world.wait_for_watch().await;
+        let request = world.dots.sends.lock().unwrap()[0].clone();
+        let before = planned(&world).unwrap();
+        if !small {
+            assert_eq!(before.chunks[1].needs, [before.chunks[0].id.clone()]);
+        }
+        let id = before.chunks[0].attempt_id.as_deref().unwrap();
+        let branch = crate::domain::akra_work::pull_link::work_branch(id);
+        assert!(world.last_said().1.contains(&branch));
+
+        world.reopen().await;
+        world.wait_for_watch().await;
+        let after = planned(&world).unwrap();
+        assert_eq!(before.chunks, after.chunks);
+        assert_eq!(before.budget.sends_left, after.budget.sends_left);
+        let attempts = world.ledger().attempts(None).unwrap();
+        let mut throws = attempts.iter().filter(|a| a.throw.is_some());
+        let sent = throws.next().unwrap();
+        assert!(throws.next().is_none());
+        assert_eq!(sent.id, id);
+        assert_eq!(
+            crate::domain::akra_work::pull_link::asked_branch(sent),
+            Some(branch.clone())
+        );
+        assert_eq!(sent.throw.as_ref().unwrap().messages[0].request_id, request);
+        assert_eq!(world.dots.sends(), 1);
+        (request, branch)
+    }
+
+    for small in [true, false] {
+        let (request, branch) = first(small).await;
+        let (other_request, other_branch) = first(small).await;
+        assert_ne!(request, other_request);
+        assert_ne!(branch, other_branch);
     }
 }
 
