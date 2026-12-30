@@ -731,8 +731,15 @@ const FIT_WAITS = 20;
 interface ThreadViewMemory {
   position: ReadingPlace | null;
   lastSeenTurnId: string | null;
+  /** 읽던 자리가 아니라 사람이 찾아온 자리이다. 끝난 답보다 먼저이고, 이전 턴을 끝까지 읽어서 찾는다. */
+  sought?: boolean;
 }
 const threadViewMemory = new Map<string, ThreadViewMemory>();
+
+/** 다음에 이 대화를 열 때 그 턴에서 시작한다. 대화를 열기 바로 전에 부른다. */
+export function openNextAtTurn(threadId: string, turnId: string): void {
+  threadViewMemory.set(threadId, { position: { turnId, block: null, text: "", top: 0 }, lastSeenTurnId: null, sought: true });
+}
 
 /** 스레드마다 새로 만든다. 스크롤 자리와 "이전 턴" 읽기의 상태(읽는 중, 오류)가 다른 스레드로 넘어가지 않는다. */
 /** 분기의 경계인 턴과, 새 대화의 초안이다. */
@@ -947,19 +954,23 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     // 명령 창에서 찾은 자리로 갈 때는 보던 자리를 되살리지 않는다.
     if (!restored.current && findRequest === null && turns.length > 0 && restoreRequestedAt.current !== turns[0]?.id) {
       // 새 내용이 있으면 그 앞에서, 아니면 보던 자리에서 시작한다. 둘 다 없으면 맨 아래이다.
-      const startTurn = dividerTurnId ?? (showAnswer ? null : remembered.current?.position?.turnId) ?? null;
-      const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), restorePages.current);
+      const sought = remembered.current?.sought ?? false;
+      const startTurn = dividerTurnId ?? (showAnswer && !sought ? null : remembered.current?.position?.turnId) ?? null;
+      const step = restoreStep(turns.map((turn) => turn.id), startTurn, Boolean(transcript?.olderTurnsCursor), sought ? 0 : restorePages.current);
       if (step.kind === "loadOlder") {
         // 보던 턴이 아직 읽히지 않았다. 한 페이지 더 읽고, 붙은 뒤 다시 고른다. 그동안은 맨 아래를 보인다.
         const firstTurnId = turns[0]?.id ?? null;
         restorePages.current += 1;
         restoreRequestedAt.current = firstTurnId;
         const giveUpIfUnchanged = () => {
-          if (conversationStore.getState().transcript?.turns[0]?.id === firstTurnId) restored.current = true;
+          if (conversationStore.getState().transcript?.turns[0]?.id !== firstTurnId) return;
+          restored.current = true;
+          if (sought) toast(t("akra.context.openFailed"));
         };
         void onLoadOlder().then(giveUpIfUnchanged, giveUpIfUnchanged);
       } else {
         restored.current = true;
+        if (sought && step.kind === "bottom") toast(t("akra.context.sourceMissing"));
       }
       if (step.kind === "scroll") {
         followBottom.current = false;
@@ -1215,7 +1226,7 @@ function ThreadConversation({ threadId, onLoadOlder, onReopen, onReadWhole, onDr
     opened.current = true;
     if (!showAnswer) return;
     conversationStore.setState({ showAnswer: false });
-    if (!startsAtDivider && !useUiStore.getState().findOpen && turns.at(-1)?.status === "completed") revealAnswer();
+    if (!startsAtDivider && !remembered.current?.sought && !useUiStore.getState().findOpen && turns.at(-1)?.status === "completed") revealAnswer();
   }, [hasTurns, showAnswer]);
   // 찾는 글을 바꾸면 처음 찾은 턴으로 간다.
   useEffect(() => {

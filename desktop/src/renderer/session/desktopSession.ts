@@ -1,3 +1,4 @@
+import type { ContextSource } from "../akra/contextSource";
 import { connectAkra, type AkraSessionDraft } from "../akra/gatewaySource";
 import { EngineSettingsController } from "../views/engineSettings";
 import { t } from "../../shared/i18n";
@@ -320,6 +321,8 @@ export class DesktopSession {
   /** Installed only by the main local window after initialization. */
   onAkraRoom?: (dotId: string, roomId: string) => void;
   activeAkraRoom?: () => { dotId: string; roomId: string } | null;
+  /** 맥락의 원본인 대화를 그 자리에서 연다. 그 대화가 없으면 거짓이다. */
+  onAkraTalk?: ContextSource["openTalk"];
   private akraEndpoint = "";
   private akraHome = "";
   private akraDraft: AkraSessionDraft = { text: "", revision: 0 };
@@ -1843,7 +1846,7 @@ export class DesktopSession {
     this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
       await verify(dotId, roomId);
       this.onAkraRoom?.(dotId, roomId);
-    }, localStorage, this.akraDraft);
+    }, localStorage, this.akraDraft, async (place) => await this.onAkraTalk?.(place) ?? false);
     const active = this.activeAkraRoom?.();
     if (active) {
       void verify(active.dotId, active.roomId).then(() => {
@@ -2130,6 +2133,11 @@ export class DesktopSession {
       if (error instanceof JsonRpcError && error.code === -32600) return null;
       throw error;
     }
+  }
+
+  /** 그 대화가 있는지 묻는다. 답을 받지 못하면 던진다. */
+  async hasThread(threadId: string): Promise<boolean> {
+    return await this.readUnlisted(threadId) !== null;
   }
 
   /**
