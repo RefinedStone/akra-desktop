@@ -2252,3 +2252,69 @@ fn a_marker_explains_the_pause_without_claiming_that_an_install_script_changed()
         assert!(!why.contains("private_value") && !why.contains(path));
     }
 }
+
+#[test]
+fn changing_only_sensitive_arguments_or_values_still_stops_before_review_or_merge() {
+    for (path, patch, marker) in [
+        (
+            "tests/tool.rs",
+            "@@ -1,2 +1,3 @@\n Command::new(\"npm\")\n+    .arg(\"ci\")\n     .status()?;",
+            "npm",
+        ),
+        (
+            "tests/tool.rs",
+            "@@ -0,0 +1 @@\n+Command::new(\"npm\").args([\"--prefix\", \"desktop\", \"ci\"]).status()?;",
+            "npm",
+        ),
+        (
+            "tests/tool.rs",
+            "@@ -1,3 +1,2 @@\n Command::new(\"npm\")\n-    .args([\"--prefix\", \"desktop\", \"ci\"])\n     .status()?;",
+            "npm",
+        ),
+        (
+            "desktop/test/tool.ts",
+            "@@ -1,3 +1,3 @@\n spawnSync('pnpm', [\n-  'test',\n+  'add', 'tool',\n ]);",
+            "pnpm",
+        ),
+        (
+            "src/script.sh",
+            "@@ -0,0 +1 @@\n+npm --prefix desktop ci",
+            "npm",
+        ),
+        (
+            "src/code.ts",
+            "@@ -1,2 +1,2 @@\n const token =\n-    before;\n+    after;",
+            "token",
+        ),
+        (
+            "src/code.rs",
+            "@@ -1,3 +1,3 @@\n set_permissions(\n-  false,\n+  true,\n );",
+            "permission",
+        ),
+        (
+            "src/code.yml",
+            "@@ -1,2 +1,2 @@\n permissions:\n-  contents: read\n+  contents: write",
+            "permission",
+        ),
+        (
+            "src/code.ts",
+            "@@ -1,3 +1,3 @@\n configureRuleset({\n-  enabled: true,\n+  enabled: false,\n });",
+            "ruleset",
+        ),
+    ] {
+        let world = World::one();
+        world.run();
+        world.dot_done("c-1", 40);
+        world.github.edit(40, |read| {
+            let file = &mut read.changed_files.as_mut().unwrap()[0];
+            file.path = path.into();
+            file.patch = Some(patch.into());
+        });
+        let budget = world.work().budget;
+        assert_eq!(world.run(), Step::AskPerson, "{patch}");
+        assert_eq!(world.asked(), 0);
+        assert!(world.merges().is_empty());
+        assert_eq!(world.work().budget, budget);
+        assert!(world.questions()[0].contains(&format!("`{marker}`")));
+    }
+}

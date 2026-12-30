@@ -449,7 +449,7 @@ async fn a_question_about_one_chunk_does_not_stop_an_independent_one() {
     minutes(5).await;
     assert_eq!(world.merged(), [(42, "a".repeat(40))]);
     assert_eq!(world.questions().len(), 1);
-    assert!(world.questions()[0].contains("PR #41: CI 설정을 바꿉니다"));
+    assert!(world.questions()[0].contains("PR #41: CI 설정과 관련된 파일 경로가 있습니다"));
 }
 
 /// 닫지 않으면 열린 던지기의 세 자리 가운데 하나를 계속 쓴다.
