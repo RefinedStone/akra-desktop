@@ -5,14 +5,13 @@ import "./settings.css";
 
 type Action = { kind: "forget"; project: Project } | { kind: "clear" } | { kind: "off" };
 
-// 같은 페이지에서 설정을 다시 열면 적용한 값만 남는다. 띠에서 단계나 시안을 바꾸면 페이지가 새로 열린다.
+// 같은 페이지에서 설정을 다시 열면 적용한 값만 남는다. 띠에서 단계를 바꾸면 페이지가 새로 열린다.
 let saved: { state: State; previous: Phase | null } | undefined;
 
 export function useSettings(stage: string) {
   const [state, set] = useState(() => saved?.state ?? stateAt(stage));
   const [action, ask] = useState<Action | null>(null);
   const [draft, choose] = useState(() => state.locked);
-  const [manage, showManage] = useState(false);
   const [previous, save] = useState<Phase | null>(saved?.previous ?? null);
   const setup = state.phase === "setup";
   const locked = setup ? draft : state.locked;
@@ -42,7 +41,6 @@ export function useSettings(stage: string) {
     if (action.kind === "off") {
       save(state.phase);
       set({ ...state, phase: "off", notice: "" });
-      showManage(false);
     }
     ask(null);
   }
@@ -52,7 +50,7 @@ export function useSettings(stage: string) {
     set({ ...state, phase, locked: draft, notice: "" });
   }
 
-  return { state, setup, locked, count, action, ask, confirm, change, start, manage, showManage,
+  return { state, setup, locked, count, action, ask, confirm, change, start,
     begin: () => { choose(state.locked); set({ ...state, phase: "setup" }); },
     cancel: () => set({ ...state, phase: "off" }),
     returning: !!previous,
@@ -65,10 +63,10 @@ export type Settings = ReturnType<typeof useSettings>;
 export const SOURCE = "Codex와 사용 중인 Claude Code의 대화를 읽고, 이 컴퓨터에만 검색용 사본을 저장해요.";
 export const LOCK = "잠근 프로젝트도 읽지만, 다른 프로젝트에서 쓰기 전에는 매번 물어봐요.";
 
-export function Screen({ data, wide, children }: { data: Settings; wide?: boolean; children: ReactNode }) {
+export function Screen({ data, children }: { data: Settings; children: ReactNode }) {
   const off = data.state.phase === "off";
   return <div className="cs-root">
-    <div className={wide && !data.action ? "cs-page" : "cs-page cs-single"}>
+    <div className="cs-page">
       <div className="cs-heading"><h2>프로젝트 맥락</h2><span>{off || data.setup ? "꺼짐" : "켜짐"}</span></div>
       {data.action && <Confirm data={data} />}
       {/* 확인을 취소해도 찾던 이름과 목록의 스크롤 위치를 유지한다. */}
