@@ -84,29 +84,10 @@ impl RankedProjects {
 /// 없으면 현재 프로젝트와 색인 점수가 높은 두 곳이다. 같은 프로젝트의 여러
 /// 검색 결과 중 가장 높은 유한 점수를 쓰며, 동점은 ID 순으로 고정한다.
 pub fn rank(allowed: &AllowedProjects<'_>, query: &str, scores: &[(&str, f64)]) -> RankedProjects {
-    let query = query.to_lowercase();
-    let mut named = Vec::new();
-    for project in allowed.projects.values() {
-        let position = std::iter::once(&project.name)
-            .chain(&project.aliases)
-            .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .filter_map(|name| query.find(&name.to_lowercase()))
-            .min();
-        if let Some(position) = position {
-            named.push((position, project.id.as_str()));
-        }
+    let mut ids = named_projects(allowed, &query.to_lowercase());
+    if ids.is_empty() {
+        ids = by_score(allowed, scores);
     }
-    let ids = if named.is_empty() {
-        by_score(allowed, scores)
-    } else {
-        named.sort_unstable();
-        named
-            .into_iter()
-            .take(MAX_PROJECTS)
-            .map(|(_, id)| id)
-            .collect()
-    };
     RankedProjects(
         ids.into_iter()
             .map(|id| {
@@ -118,6 +99,83 @@ pub fn rank(allowed: &AllowedProjects<'_>, query: &str, scores: &[(&str, f64)]) 
             })
             .collect(),
     )
+}
+
+fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str> {
+    let mut mentions = Vec::new();
+    for project in allowed.projects.values() {
+        for name in std::iter::once(&project.name).chain(&project.aliases) {
+            let name = name.trim().to_lowercase();
+            if name.is_empty() {
+                continue;
+            }
+            for (start, matched) in query.match_indices(&name) {
+                let end = start + matched.len();
+                if is_mention(&query[..start], matched, &query[end..]) {
+                    mentions.push((start, Reverse(end), project.id.as_str()));
+                }
+            }
+        }
+    }
+
+    // 앞에서부터 같은 자리의 가장 긴 이름만 쓴다. 그 안의 짧은 이름은
+    // 뒤에 따로 언급되면 후보가 된다. 구간이 완전히 같으면 ID 순이다.
+    mentions.sort_unstable();
+    let mut span = 0..0;
+    let mut ids = Vec::new();
+    for (start, Reverse(end), id) in mentions {
+        if start >= span.end {
+            span = start..end;
+        }
+        if span == (start..end) && !ids.contains(&id) {
+            ids.push(id);
+            if ids.len() == MAX_PROJECTS {
+                break;
+            }
+        }
+    }
+    ids
+}
+
+/// 다른 낱말 안에 든 이름은 건너뛴다. 이름 바로 뒤에 붙은 조사는
+/// 그 뒤에서 낱말이 끝날 때만 인정한다.
+fn is_mention(before: &str, name: &str, after: &str) -> bool {
+    const PARTICLES: &[&str] = &[
+        "은",
+        "는",
+        "이",
+        "가",
+        "을",
+        "를",
+        "의",
+        "에",
+        "에서",
+        "에는",
+        "에서는",
+        "로",
+        "으로",
+        "와",
+        "과",
+        "랑",
+        "이랑",
+        "도",
+        "만",
+        "부터",
+        "까지",
+        "보다",
+        "처럼",
+    ];
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    if name.starts_with(word) && before.ends_with(word) {
+        return false;
+    }
+    if !name.ends_with(word) || !after.starts_with(word) {
+        return true;
+    }
+    after
+        .split(|c| !word(c))
+        .next()
+        .is_some_and(|suffix| PARTICLES.contains(&suffix))
 }
 
 fn by_score<'a>(allowed: &AllowedProjects<'a>, scores: &[(&str, f64)]) -> Vec<&'a str> {
