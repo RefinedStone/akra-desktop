@@ -205,7 +205,7 @@ fn forget_during_read_discards_late_page_and_survives_empty_index_restart() {
             source_ids: vec!["codex:one".into()],
         });
     }));
-    assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
+    assert_eq!(s.step().unwrap(), CollectionStep::Continue);
     *f.on_read.lock().unwrap() = None;
     {
         let mut d = f.data.lock().unwrap();
@@ -526,9 +526,11 @@ fn m7_public_entry_can_preview_enable_with_lock_collect_and_forget() {
     );
     assert_eq!(m7.list().unwrap().projects[0].talks, 1);
     assert_eq!(f.data.lock().unwrap().writes, 0);
-    m7.configure(ConfigureRequest {
-        enabled: true,
-        locked_projects: vec!["garden".into()],
+    s.with_configuration_change(|| {
+        m7.configure(ConfigureRequest {
+            enabled: true,
+            locked_projects: vec!["garden".into()],
+        })
     })
     .unwrap();
     finish(&s);
@@ -683,3 +685,5 @@ fn an_older_read_failure_cannot_suppress_a_new_turn_completion() {
     assert_eq!(d.indexed.len(), 1);
     assert_eq!(d.status.progress.failed_talks, 0);
 }
+
+mod lifecycle;
