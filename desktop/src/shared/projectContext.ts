@@ -75,9 +75,12 @@ export interface Lend {
   readonly at: number;
 }
 export interface ContextStatus { readonly enabled: boolean; readonly progress: ReadProgress }
+export const READ_STATES = ["reading", "stopped", "done"] as const;
+export type ReadState = (typeof READ_STATES)[number];
 /** 화면의 단계는 이 값으로 안다. 표는 D1 의 M1 계약, 단계마다의 본보기는 `progressByPhase` 이다. */
 export interface ReadProgress {
-  readonly reading: boolean;
+  /** 켜기와 끄기는 바꾸지 않는다. 사람이 멈추거나 색인을 지우면 `stopped`, 끝까지 읽으면 `done` 이다. */
+  readonly state: ReadState;
   readonly readTalks: number;
   /** 열지 못한 대화이다. `readTalks` 에 들지 않고, 다시 읽어서 열릴 때까지 남는다. */
   readonly failedTalks: number;

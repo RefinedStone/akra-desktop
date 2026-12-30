@@ -77,7 +77,6 @@ impl ProjectContextPort for FakeProjectContext {
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let mut state = self.state.lock().unwrap();
         state.status.enabled = request.enabled;
-        state.status.progress.reading |= request.enabled && state.status.progress.read_talks == 0;
         for project in &mut state.listed.projects {
             if request.locked_projects.contains(&project.id) {
                 project.locked = true;
@@ -87,7 +86,11 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
         let mut state = self.enabled()?;
-        state.status.progress.reading = reading;
+        state.status.progress.state = if reading {
+            ReadState::Reading
+        } else {
+            ReadState::Stopped
+        };
         Ok(state.status)
     }
     fn list(&self) -> ContextResult<ListResponse> {
@@ -238,6 +241,7 @@ impl ProjectContextPort for FakeProjectContext {
     fn clear_index(&self, _request: ClearIndexRequest) -> ContextResult<ContextStatus> {
         let mut state = self.enabled()?;
         state.status.progress = ReadProgress {
+            state: ReadState::Stopped,
             total_talks: state.status.progress.total_talks,
             ..Default::default()
         };
@@ -349,33 +353,45 @@ mod tests {
     }
 
     #[test]
-    fn reading_starts_when_turned_on_and_stays_stopped_until_asked() {
+    fn only_a_reading_request_or_a_clear_changes_the_reading_state() {
         let fake = FakeProjectContext::from_fixture();
-        fake.state.lock().unwrap().status.progress.total_talks = 2;
-        let turn = |enabled| {
-            let locked_projects = vec![];
-            fake.configure(ConfigureRequest {
-                enabled,
-                locked_projects,
-            })
-            .unwrap()
-            .progress
-        };
-        assert!(turn(true).reading);
-        fake.state.lock().unwrap().status.progress.read_talks = 1;
-        assert!(!fake.set_reading(false).unwrap().progress.reading);
-        turn(false);
-        assert!(!turn(true).reading);
-        assert!(fake.set_reading(true).unwrap().progress.reading);
-        let cleared = fake
-            .clear_index(ClearIndexRequest { project_id: None })
-            .unwrap();
-        assert_eq!(
-            cleared.progress,
-            ReadProgress {
-                total_talks: 2,
-                ..Default::default()
+        let restart = || {
+            for enabled in [false, true] {
+                let locked_projects = vec![];
+                fake.configure(ConfigureRequest {
+                    enabled,
+                    locked_projects,
+                })
+                .unwrap();
             }
+            fake.status().unwrap().progress
+        };
+        assert_eq!(restart().state, ReadState::Reading);
+        // 한 대화도 읽기 전에 멈췄다.
+        let stopped = fake.set_reading(false).unwrap().progress;
+        assert_eq!((stopped.state, stopped.read_talks), (ReadState::Stopped, 0));
+        assert_eq!(restart(), stopped);
+        assert_eq!(
+            fake.set_reading(true).unwrap().progress.state,
+            ReadState::Reading
         );
+
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/project_context_contract_v1.json"
+        ))
+        .unwrap();
+        for sample in fixture["progressByPhase"].as_object().unwrap().values() {
+            let progress: ReadProgress = serde_json::from_value(sample.clone()).unwrap();
+            fake.state.lock().unwrap().status.progress = progress;
+            assert_eq!(restart(), progress);
+            let cleared = ReadProgress {
+                state: ReadState::Stopped,
+                total_talks: progress.total_talks,
+                ..Default::default()
+            };
+            fake.clear_index(ClearIndexRequest { project_id: None })
+                .unwrap();
+            assert_eq!(restart(), cleared);
+        }
     }
 }

@@ -6,7 +6,7 @@
       "result": {
         "enabled": false,
         "progress": {
-          "reading": false,
+          "state": "reading",
           "readTalks": 0,
           "failedTalks": 0,
           "totalTalks": 0
@@ -22,10 +22,10 @@
       "result": {
         "enabled": true,
         "progress": {
-          "reading": true,
-          "readTalks": 1,
+          "state": "reading",
+          "readTalks": 0,
           "failedTalks": 0,
-          "totalTalks": 2
+          "totalTalks": 0
         }
       }
     },
@@ -37,10 +37,10 @@
       "result": {
         "enabled": true,
         "progress": {
-          "reading": false,
-          "readTalks": 1,
+          "state": "stopped",
+          "readTalks": 0,
           "failedTalks": 0,
-          "totalTalks": 2
+          "totalTalks": 0
         }
       }
     },
@@ -386,10 +386,10 @@
       "result": {
         "enabled": true,
         "progress": {
-          "reading": false,
+          "state": "stopped",
           "readTalks": 0,
           "failedTalks": 0,
-          "totalTalks": 2
+          "totalTalks": 0
         }
       }
     }
@@ -443,6 +443,11 @@
       "needsReview",
       "checking",
       "sourceMissing"
+    ],
+    "readState": [
+      "reading",
+      "stopped",
+      "done"
     ]
   },
   "indexedTalk": {
@@ -637,37 +642,37 @@
   ],
   "progressByPhase": {
     "reading": {
-      "reading": true,
+      "state": "reading",
       "readTalks": 1,
       "failedTalks": 0,
       "totalTalks": 3
     },
     "retrying": {
-      "reading": true,
+      "state": "reading",
       "readTalks": 2,
       "failedTalks": 1,
       "totalTalks": 3
     },
     "paused": {
-      "reading": false,
+      "state": "stopped",
       "readTalks": 1,
       "failedTalks": 0,
       "totalTalks": 3
     },
     "failed": {
-      "reading": false,
+      "state": "done",
       "readTalks": 2,
       "failedTalks": 1,
       "totalTalks": 3
     },
     "done": {
-      "reading": false,
+      "state": "done",
       "readTalks": 3,
       "failedTalks": 0,
       "totalTalks": 3
     },
     "cleared": {
-      "reading": false,
+      "state": "stopped",
       "readTalks": 0,
       "failedTalks": 0,
       "totalTalks": 3

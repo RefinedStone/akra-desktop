@@ -182,6 +182,7 @@ fn every_listed_enum_and_author_shape_round_trips_and_rejects_unknown_values() {
     values::<ContextRecipient>(&fixture["values"]["recipient"]);
     values::<TalkProvider>(&fixture["values"]["provider"]);
     values::<TalkSpeaker>(&fixture["values"]["speaker"]);
+    values::<ReadState>(&fixture["values"]["readState"]);
     values::<PieceAuthor>(&fixture["authors"]);
     closed::<Vec<ReadPiece>>(&fixture["readPiecesByStatus"]);
     closed::<Vec<ListedPiece>>(&fixture["listedPiecesByStatus"]);

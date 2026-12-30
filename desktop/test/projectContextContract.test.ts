@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus } from "../src/shared/projectContext";
+import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, READ_STATES, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus, type ReadProgress } from "../src/shared/projectContext";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "./fake-gateway/fakeGateway";
 import { contractTypeErrors } from "./fixtures/contractTypes";
 
@@ -46,6 +46,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     bad("PieceAuthor", { kind: "bot" }),
     bad("ListedPiece", { ...contract.listedPiecesByStatus[0], status: "unknown" }),
     bad("ContextStatus", { ...contract.methods.status.result, enabled: "yes" }),
+    bad("ReadProgress", { ...contract.progressByPhase.done, state: "unknown" }),
   );
   expect(contractTypeErrors("projectContext", lines)).toBe("");
 });
@@ -53,8 +54,8 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
 it("names every method, closed value and OFF response from the common fixture", () => {
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
   expect(contract.changed).toEqual({ method: PROJECT_CHANGED, params: {} });
-  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS });
-  expect(contract.methods.status.result).toEqual({ enabled: false, progress: { reading: false, readTalks: 0, failedTalks: 0, totalTalks: 0 } });
+  expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS, readState: READ_STATES });
+  expect(contract.methods.status.result).toEqual({ enabled: false, progress: { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 } });
 });
 
 async function withGateway(projectContext: boolean | ContextStatus, run: (request: (method: string, params?: object) => Promise<Record<string, unknown>>) => Promise<void>, host?: string) {
@@ -101,14 +102,23 @@ it("serves OFF status and configure through the real Desktop transport, then rep
   });
 });
 
-it("keeps the reading state that a request changed, from any phase the screen starts in", async () => {
-  const { failed, retrying } = contract.progressByPhase;
-  await withGateway({ enabled: true, progress: failed }, async request => {
-    expect((await request(PROJECT_METHODS.setReading, { reading: true })).result).toEqual({ enabled: true, progress: retrying });
-    expect((await request(PROJECT_METHODS.status)).result).toEqual({ enabled: true, progress: retrying });
-    await request(PROJECT_METHODS.clearIndex, { projectId: null });
-    expect((await request(PROJECT_METHODS.status)).result).toEqual(contract.methods.clearIndex.result);
-  });
+it("changes the reading state only on a reading request or a clear, from every phase", async () => {
+  const phases: Record<string, ReadProgress> = { first: contract.methods.status.result.progress, ...contract.progressByPhase };
+  for (const progress of Object.values(phases)) {
+    await withGateway({ enabled: true, progress }, async request => {
+      const restart = async () => {
+        for (const enabled of [false, true]) await request(PROJECT_METHODS.configure, { enabled, lockedProjects: [] });
+        return (await request(PROJECT_METHODS.status)).result;
+      };
+      expect(await restart()).toEqual({ enabled: true, progress });
+      for (const [reading, state] of [[true, "reading"], [false, "stopped"]] as const) {
+        await request(PROJECT_METHODS.setReading, { reading });
+        expect(await restart()).toEqual({ enabled: true, progress: { ...progress, state } });
+      }
+      await request(PROJECT_METHODS.clearIndex, { projectId: null });
+      expect(await restart()).toEqual({ enabled: true, progress: { state: "stopped", readTalks: 0, failedTalks: 0, totalTalks: progress.totalTalks } });
+    });
+  }
 });
 
 it("distinguishes absent and remote support from disabled support", async () => {
