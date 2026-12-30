@@ -92,6 +92,8 @@ it("serves OFF status and configure through the real Desktop transport, then rep
       expect((await request(method)).error).toEqual(contract.disabled.error);
     }
     expect((await request(PROJECT_METHODS.list)).result).toEqual({ ...contract.methods.list.result, pieces: [] });
+    expect((await request(PROJECT_METHODS.configure, { enabled: true, lockedProjects: ["p-unknown"] })).error).toEqual(contract.stale.error);
+    expect((await request(PROJECT_METHODS.status)).result).toEqual(contract.methods.status.result);
     expect((await request(PROJECT_METHODS.configure, contract.methods.configure.params)).result).toEqual(contract.methods.configure.result);
     for (const [name, sample] of Object.entries(contract.methods) as Array<[string, { method: string; params: object; result: unknown }]>) {
       if (name === "status" || name === "configure") continue;

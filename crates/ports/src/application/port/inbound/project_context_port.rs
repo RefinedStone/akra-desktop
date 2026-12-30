@@ -74,12 +74,14 @@ pub type ContextResult<T> = Result<T, ProjectContextError>;
 pub trait ProjectContextPort: Send + Sync {
     fn status(&self) -> ContextResult<ContextStatus>;
     /// 기본은 꺼짐. 켜기와 초기 잠금은 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
+    /// 목록에 없는 id 가 `locked_projects` 에 있으면 `Stale` 이고 아무것도 바꾸지 않는다. 조용히 버리면 사람은 잠근 줄 안다.
     /// `progress` 는 바꾸지 않는다. 처음 값이 `Reading` 이므로 처음 켜면 읽고, 멈춘 것은 다시 켜도 멈춰 있다.
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus>;
     /// 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 이어 읽기, 읽지 못한 것만 다시
     /// 시도하기, 색인을 지운 뒤의 다시 읽기가 모두 이 요청이다.
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus>;
-    /// 꺼져 있으면 프로젝트만 주고 조각은 비운다. 사람이 켜기 전에 잠글 프로젝트를 고른다.
+    /// 프로젝트는 M16 이 만들고 M7 은 전한다. 꺼져 있으면 폴더만 읽어 만들고 저장하지 않으며, 조각은 비운다. 사람이 켜기
+    /// 전에 잠글 프로젝트를 고른다.
     fn list(&self) -> ContextResult<ListResponse>;
     /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
@@ -90,6 +92,7 @@ pub trait ProjectContextPort: Send + Sync {
     fn lend(&self, request: LendRequest) -> ContextResult<LendResponse>;
     /// 이미 적은 빌림을 읽기만 한다. 구조 보기가 `WorkView::bots` 의 시도로 묻는다.
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse>;
+    /// 그 프로젝트의 지금 조각에 같은 글이 있으면 넣지 않고 있던 조각을 돌려준다. 오류가 아니다.
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;
@@ -108,6 +111,7 @@ pub struct Empty {}
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigureRequest {
     pub enabled: bool,
+    /// 더할 잠금이다. 여기에 없는 프로젝트의 잠금을 풀지 않는다. 풀기는 `lock` 만 한다.
     pub locked_projects: Vec<String>,
 }
 
@@ -120,7 +124,7 @@ pub struct SetReadingRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListResponse {
-    pub projects: Vec<Project>,
+    pub projects: Vec<ListedProject>,
     pub pieces: Vec<ListedPiece>,
 }
 

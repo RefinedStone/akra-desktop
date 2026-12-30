@@ -122,6 +122,10 @@ fn disabled_is_not_unsupported_and_never_defaults_on() {
         ProjectContextError::Disabled.to_string(),
         fixture["disabled"]["error"]["message"]
     );
+    assert_eq!(
+        ProjectContextError::Stale.to_string(),
+        fixture["stale"]["error"]["message"]
+    );
     assert!(
         PROJECT_METHODS
             .iter()

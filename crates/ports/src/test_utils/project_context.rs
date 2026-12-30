@@ -47,20 +47,30 @@ impl FakeProjectContext {
     }
 }
 
+fn find_project<'a>(
+    state: &'a mut FakeContextState,
+    id: &str,
+    generation: u64,
+) -> ContextResult<&'a mut Project> {
+    let project = state
+        .listed
+        .projects
+        .iter_mut()
+        .map(|listed| &mut listed.project)
+        .find(|p| p.id == id)
+        .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
+    if project.generation != generation {
+        return Err(ProjectContextError::Stale);
+    }
+    Ok(project)
+}
+
 fn find_piece<'a>(
     state: &'a mut FakeContextState,
     reference: &PieceRef,
     generation: u64,
 ) -> ContextResult<&'a mut Piece> {
-    let project = state
-        .listed
-        .projects
-        .iter()
-        .find(|p| p.id == reference.project_id)
-        .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
-    if project.generation != generation {
-        return Err(ProjectContextError::Stale);
-    }
+    find_project(state, &reference.project_id, generation)?;
     state
         .listed
         .pieces
@@ -76,11 +86,13 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let mut state = self.state.lock().unwrap();
+        let known = |id: &String| state.listed.projects.iter().any(|p| p.project.id == *id);
+        if !request.locked_projects.iter().all(known) {
+            return Err(ProjectContextError::Stale);
+        }
         state.status.enabled = request.enabled;
-        for project in &mut state.listed.projects {
-            if request.locked_projects.contains(&project.id) {
-                project.locked = true;
-            }
+        for ListedProject { project, .. } in &mut state.listed.projects {
+            project.locked |= request.locked_projects.contains(&project.id);
         }
         Ok(state.status)
     }
@@ -116,7 +128,7 @@ impl ProjectContextPort for FakeProjectContext {
                 .listed
                 .projects
                 .iter()
-                .any(|p| p.id == *id && p.locked);
+                .any(|p| p.project.id == *id && p.project.locked);
             locked && !own && !request.granted_projects.contains(id)
         };
         let lends: ContextResult<Vec<_>> = request
@@ -124,6 +136,14 @@ impl ProjectContextPort for FakeProjectContext {
             .iter()
             .filter(|reference| !needs_grant(&reference.project_id))
             .map(|reference| {
+                // 같은 시도와 조각은 처음 적은 글 그대로이다.
+                if let Some(lent) = state.lends.iter().find(|lent| {
+                    lent.attempt_id == request.attempt_id
+                        && lent.piece.piece_id == reference.piece_id
+                        && lent.piece.project_id == reference.project_id
+                }) {
+                    return Ok(lent.clone());
+                }
                 let piece = state
                     .listed
                     .pieces
@@ -142,7 +162,11 @@ impl ProjectContextPort for FakeProjectContext {
             })
             .collect();
         let lends = lends?;
-        state.lends.extend(lends.clone());
+        for lend in &lends {
+            if !state.lends.contains(lend) {
+                state.lends.push(lend.clone());
+            }
+        }
         Ok(LendResponse { lends })
     }
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
@@ -152,19 +176,20 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
         let mut state = self.enabled()?;
-        let project = state
-            .listed
-            .projects
-            .iter()
-            .find(|p| p.id == request.piece.project_id)
-            .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
-        if project.generation != request.expected_generation {
-            return Err(ProjectContextError::Stale);
+        let project_id = &request.piece.project_id;
+        find_project(&mut state, project_id, request.expected_generation)?;
+        let same = |piece: &&Piece| {
+            piece.project_id == *project_id
+                && piece.covered_by.is_none()
+                && piece.text == request.piece.text
+        };
+        if let Some(piece) = state.listed.pieces.iter().map(|p| &p.piece).find(same) {
+            return Ok(piece.clone());
         }
         // 고정한 조각을 덮으려면 묻는다는 것만 흉내 낸다. 힘의 순서는 M4 의 것이다.
         let pinned = |listed: &ListedPiece| {
             listed.piece.pinned
-                && listed.piece.project_id == request.piece.project_id
+                && listed.piece.project_id == *project_id
                 && request.covers.as_ref() == Some(&listed.piece.id)
         };
         if state.listed.pieces.iter().any(pinned) {
@@ -200,29 +225,13 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn lock(&self, request: LockRequest) -> ContextResult<Project> {
         let mut state = self.enabled()?;
-        let project = state
-            .listed
-            .projects
-            .iter_mut()
-            .find(|p| p.id == request.project_id)
-            .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
-        if project.generation != request.expected_generation {
-            return Err(ProjectContextError::Stale);
-        }
+        let project = find_project(&mut state, &request.project_id, request.expected_generation)?;
         project.locked = request.locked;
         Ok(project.clone())
     }
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
         let mut state = self.enabled()?;
-        let project = state
-            .listed
-            .projects
-            .iter_mut()
-            .find(|p| p.id == request.project_id)
-            .ok_or_else(|| ProjectContextError::Refused("fixture_project_missing".into()))?;
-        if project.generation != request.expected_generation {
-            return Err(ProjectContextError::Stale);
-        }
+        let project = find_project(&mut state, &request.project_id, request.expected_generation)?;
         project.generation += 1;
         let generation = project.generation;
         state
@@ -271,16 +280,15 @@ mod tests {
             piece_id: piece.id.clone(),
             project_id: piece.project_id.clone(),
         };
-        let lent = fake
-            .lend(LendRequest {
-                work_id: "fixture-work".into(),
-                attempt_id: "fixture-attempt".into(),
-                current_project: Some(piece.project_id.clone()),
-                recipient: ContextRecipient::Local,
-                pieces: vec![reference.clone()],
-                granted_projects: vec![],
-            })
-            .unwrap();
+        let request = LendRequest {
+            work_id: "fixture-work".into(),
+            attempt_id: "fixture-attempt".into(),
+            current_project: Some(piece.project_id.clone()),
+            recipient: ContextRecipient::Local,
+            pieces: vec![reference.clone(), reference.clone()],
+            granted_projects: vec![],
+        };
+        fake.lend(request.clone()).unwrap();
         fake.edit_piece(EditPieceRequest {
             piece: reference.clone(),
             text: "바뀐 샘플".into(),
@@ -288,7 +296,9 @@ mod tests {
             expected_generation: 0,
         })
         .unwrap();
-        assert_eq!(fake.lends(&["fixture-attempt".into()]).unwrap(), lent);
+        fake.lend(request).unwrap();
+        let lent = fake.lends(&["fixture-attempt".into()]).unwrap();
+        assert_eq!(lent.lends.len(), 1);
         assert!(fake.lends(&["other".into()]).unwrap().lends.is_empty());
         assert_eq!(lent.lends[0].piece.text, piece.text);
         piece.id = "piece-2".into();
@@ -313,7 +323,32 @@ mod tests {
         assert!(fake.state.lock().unwrap().puts.is_empty());
         pin(false);
         fake.put_piece(put.clone()).unwrap();
+        let mut again = put.clone();
+        again.piece.id = "piece-3".into();
+        assert_eq!(fake.put_piece(again).unwrap(), put.piece);
         assert_eq!(fake.state.lock().unwrap().puts, [put]);
+    }
+
+    #[test]
+    fn turning_on_only_adds_locks_and_refuses_an_unknown_project_whole() {
+        let fake = FakeProjectContext::from_fixture();
+        let known = fake.list().unwrap().projects[0].project.id.clone();
+        let turn_on = |locked_projects: &[&str]| {
+            fake.configure(ConfigureRequest {
+                enabled: true,
+                locked_projects: locked_projects.iter().map(|id| id.to_string()).collect(),
+            })
+        };
+        let before = fake.list().unwrap();
+        assert_eq!(
+            turn_on(&[&known, "p-unknown"]),
+            Err(ProjectContextError::Stale)
+        );
+        assert!(!fake.status().unwrap().enabled);
+        assert_eq!(fake.list().unwrap(), before);
+        turn_on(&[&known]).unwrap();
+        turn_on(&[]).unwrap();
+        assert!(fake.list().unwrap().projects[0].project.locked);
     }
 
     #[test]

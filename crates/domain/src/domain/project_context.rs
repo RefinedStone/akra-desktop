@@ -105,6 +105,14 @@ pub enum PieceStatus {
     SourceMissing,
 }
 
+/// 목록의 프로젝트와 그 프로젝트의 대화 수이다. 수는 원본에서 센 조회 값이며 정본 Project 에 저장하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListedProject {
+    pub project: Project,
+    pub talks: u64,
+}
+
 /// 목록의 조각과 출처 확인 상태이다. 상태는 조회 값이며 정본 Piece 에 저장하지 않는다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
