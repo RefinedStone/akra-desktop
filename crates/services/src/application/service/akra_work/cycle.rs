@@ -4,15 +4,17 @@
 mod question;
 mod whole;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::dot_throw::{DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded};
+use super::dot_throw::{BorrowError, DotThrowError, FollowUp, MIN_GAP_MS, fix_recorded};
 use super::hand_over::{HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
@@ -79,6 +81,21 @@ enum Act {
     Moved,
     Again(i64),
     Ask(String),
+    Permission(Box<Question>),
+}
+
+impl From<BorrowError> for Act {
+    fn from(error: BorrowError) -> Self {
+        match error {
+            BorrowError::Ask(question) => Self::Permission(question),
+            BorrowError::Required => {
+                Self::Ask("지켜야 할 결정을 보낼 수 없어 맡기지 않았습니다.".into())
+            }
+            BorrowError::Unavailable => {
+                Self::Ask("보낼 자료를 확인하거나 기록하지 못해 맡기지 않았습니다.".into())
+            }
+        }
+    }
 }
 
 /// 장부의 한 판이다.
@@ -96,6 +113,36 @@ struct Built<'a> {
     pull: &'a PullRef,
 }
 
+// 검토의 키를 만들 때와 실제 요청을 만들 때 같은 보호 규칙을 쓴다. 동기 step 안에서만
+// 해당 일의 맥락을 볼 수 있다. 다른 순환이나 기획, 다음 실행으로 허락을 이어 주지 않는다.
+tokio::task_local! {
+    static REVIEW_CONTEXT: (String, Option<Arc<dyn ProjectContextPort>>);
+}
+
+pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
+    let context = REVIEW_CONTEXT
+        .try_with(|(id, context)| context.clone().filter(|_| id == &work.id))
+        .ok()
+        .flatten();
+    if let Some(port) = context
+        && port.status()?.enabled
+    {
+        let ids: Vec<_> = work
+            .chunks
+            .iter()
+            .filter_map(|c| c.attempt_id.clone())
+            .collect();
+        let lends = port.lends(&ids)?.lends;
+        return Ok(Some(lends.into_iter().map(|l| l.piece.text).collect()));
+    }
+    // 이미 빌린 결정을 가진 일은 설정을 끈 뒤에도 그 사본을 검토에 넘기지 않는다.
+    Ok(work
+        .decisions
+        .iter()
+        .any(|d| d.borrowed.is_some())
+        .then(Vec::new))
+}
+
 impl CycleService<'_> {
     /// 장부를 읽고 다음 하나만 한다. 몇 번 불러도, 중간에 꺼져도 같은 일을 두 번 하지 않는다. `Err` 이면 장부나 밖을 읽지
     /// 못한 것이고, 적은 것은 그대로이다.
@@ -104,7 +151,11 @@ impl CycleService<'_> {
         if !self.review.policy.enabled || cancelled(cancel) || thrown_by_person(&now.work) {
             return Ok(Step::Idle);
         }
-        match now.work.stage {
+        let context = (
+            work_id.to_owned(),
+            self.codex.dots.project_context().cloned(),
+        );
+        REVIEW_CONTEXT.sync_scope(context, || match now.work.stage {
             // `PlanService` 가 한다.
             WorkStage::Deciding => Ok(Step::Idle),
             WorkStage::Done | WorkStage::Stopped => {
@@ -115,7 +166,7 @@ impl CycleService<'_> {
                 self.answer(work_id, WHOLE, act, cancel)
             }
             WorkStage::Doing => self.build(&now, cancel),
-        }
+        })
     }
 
     /// 조각마다 다음을 보고 처음 한 것에서 멈춘다. 묻거나 기다리는 조각은 다른 조각을 막지 않는다.
@@ -178,6 +229,7 @@ impl CycleService<'_> {
         // 결정이 바뀌면 같은 조각이 새 버전으로 다시 온다.
         let attempt_id = format!("{}/{}/dot", chunk.id, chunk.revision);
         match self.codex.dots.throw(&work.id, &chunk.id, &attempt_id) {
+            Err(DotThrowError::Context(error)) => Ok(error.into()),
             Ok(thrown) if !thrown.state.is_closed() => Ok(Act::Moved),
             Err(DotThrowError::TooSoon { ready_at }) => Ok(Act::Again(ready_at)),
             Err(DotThrowError::TooManyOpen) => Ok(Act::Again((self.now)() + MIN_GAP_MS)),
@@ -207,6 +259,7 @@ impl CycleService<'_> {
 
     fn handed(&self, outcome: Result<HandOver, HandOverError>) -> Result<Act> {
         match outcome {
+            Err(HandOverError::Context(error)) => Ok(error.into()),
             Ok(HandOver::Going(_)) => Ok(Act::Moved),
             Ok(HandOver::Unknown { detail }) => {
                 tracing::warn!(%detail, "the kernel may not have the work yet");
@@ -718,21 +771,41 @@ impl CycleService<'_> {
 
     /// 물을 것이면 한 번 적고, 아니면 까닭이 없어진 물음을 지운다.
     fn answer(&self, work_id: &str, about: &str, act: Act, cancel: &AtomicBool) -> Result<Step> {
-        let step = match &act {
-            Act::Wait => Step::Idle,
-            Act::Moved => Step::Moved,
-            Act::Again(at) => Step::Again { at: *at },
-            Act::Ask(_) if cancelled(cancel) => return Ok(Step::Idle),
-            Act::Ask(_) => Step::AskPerson,
-        };
-        let text = match act {
-            Act::Ask(text) => Some(text),
-            _ => None,
+        let (step, text) = match act {
+            Act::Wait => (Step::Idle, None),
+            Act::Moved => (Step::Moved, None),
+            Act::Again(at) => (Step::Again { at }, None),
+            Act::Ask(_) | Act::Permission(_) if cancelled(cancel) => return Ok(Step::Idle),
+            Act::Ask(text) => (Step::AskPerson, Some(text)),
+            Act::Permission(question) => return self.ask_permission(work_id, about, *question),
         };
         Ok(match set_question(self.ledger(), work_id, about, text)? {
             Asked::Before if step == Step::AskPerson => Step::Idle,
             Asked::Before | Asked::Written => step,
             Asked::Stale => Step::Moved,
+        })
+    }
+
+    /// 묻기 전에 읽은 판과 다르면 새로 읽는다. 같은 물음을 거듭 적으면 사람이 고른 답이 늦어질 수 있다.
+    fn ask_permission(&self, work_id: &str, about: &str, question: Question) -> Result<Step> {
+        let mut work = self.ledger().work(work_id)?.context("akra_work_missing")?;
+        if question.id != format!("{work_id}/cycle/{about}/{}", work.version) {
+            return Ok(Step::Moved);
+        }
+        let same = |q: &Question| is_asked(q, work_id, Some(about));
+        if work
+            .questions
+            .iter()
+            .any(|q| same(q) && q.options == question.options && q.text == question.text)
+        {
+            return Ok(Step::Idle);
+        }
+        work.questions.retain(|q| !same(q));
+        work.questions.push(question);
+        Ok(if self.write(&mut work, WorkChange::default())? {
+            Step::AskPerson
+        } else {
+            Step::Moved
         })
     }
 

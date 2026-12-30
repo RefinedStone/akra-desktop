@@ -43,6 +43,12 @@ pub(super) fn prepare(
             "akra_plan_changed"
         );
     }
+    let materials = match input {
+        ReviewPull { .. } | ReviewIntegrated { .. } | DotAsks { .. } => {
+            super::cycle::review_materials(work)?
+        }
+        _ => None,
+    };
     let goal = &work.goal;
     let check = &work.check;
     let decisions = &work.decisions;
@@ -97,28 +103,50 @@ pub(super) fn prepare(
                 .filter(|d| chunk.keeps.contains(&d.id))
                 .collect();
             ensure!(kept.len() == chunk.keeps.len(), "akra_missing_decision");
-            let remaining = work
-                .chunks
-                .iter()
-                .filter(|c| {
-                    c.id != chunk.id && !matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
-                })
-                .map(|c| json!({"title":c.title,"task":c.task}))
-                .collect::<Vec<_>>();
-            (
-                REVIEW,
-                json!({"goal":goal,"check":check,"task":chunk.task,"remaining":remaining,"decisions":kept,"pull":pull,"body":body,"diff":diff}),
-            )
+            if materials.is_some() {
+                let decisions = review_decisions(kept.into_iter());
+                (
+                    REVIEW,
+                    json!({"goal":goal,"check":check,"task":chunk.task,"decisions":decisions,"pull":pull,"diff":diff}),
+                )
+            } else {
+                let remaining = work
+                    .chunks
+                    .iter()
+                    .filter(|c| {
+                        c.id != chunk.id
+                            && !matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
+                    })
+                    .map(|c| json!({"title":c.title,"task":c.task}))
+                    .collect::<Vec<_>>();
+                (
+                    REVIEW,
+                    json!({"goal":goal,"check":check,"task":chunk.task,"remaining":remaining,"decisions":kept,"pull":pull,"body":body,"diff":diff}),
+                )
+            }
         }
         ReviewIntegrated { sha, diff } => {
             ensure!(
                 work.stage == WorkStage::Checking && !sha.trim().is_empty(),
                 "akra_not_checking"
             );
-            (
-                REVIEW,
-                json!({"goal":goal,"check":check,"decisions":decisions,"sha":sha,"diff":diff}),
-            )
+            if materials.is_some() {
+                let kept = decisions.iter().filter(|d| {
+                    work.chunks
+                        .iter()
+                        .any(|c| c.state == ChunkState::Merged && c.keeps.contains(&d.id))
+                });
+                let decisions = review_decisions(kept);
+                (
+                    REVIEW,
+                    json!({"goal":goal,"check":check,"decisions":decisions,"sha":sha,"diff":diff}),
+                )
+            } else {
+                (
+                    REVIEW,
+                    json!({"goal":goal,"check":check,"decisions":decisions,"sha":sha,"diff":diff}),
+                )
+            }
         }
         Read { dot_text } => (
             "dot의 답에서 출처가 있는 사실만 추린다. 같은 줄에서 원문 그대로 text와 출처 주소 또는 파일 위치 source를 인용한다. 출처 없는 말은 빼고 빈칸을 채우지 않는다.",
@@ -132,6 +160,7 @@ pub(super) fn prepare(
                 .context("akra_chunk_missing")?;
             ensure!(chunk.revision == attempt.revision, "akra_plan_changed");
             let decided: Vec<_> = told(work)
+                .filter(|d| d.borrowed.is_none())
                 .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer}))
                 .collect();
             (
@@ -140,7 +169,13 @@ pub(super) fn prepare(
             )
         }
     };
-    let extra = if matches!(input, ReviewPull { .. }) {
+    if let Some(texts) = &materials {
+        // dot 이 인용해 돌려준 글이나 diff 안에 다시 들어간 자료도 다른 봇에게 보내지 않는다.
+        ensure!(safe_input(&data, work, texts), "akra_locked_text");
+    }
+    let extra = if matches!(input, ReviewPull { .. }) && materials.is_some() {
+        " 이번 task와 지킬 결정에 한해 검토한다. 이번 변경이 만든 결함과 기존 설정을 깨뜨린 동작은 반드시 지적한다. PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."
+    } else if matches!(input, ReviewPull { .. }) {
         " 이번 task와 지킬 결정에 한해 검토한다. remaining은 다른 조각이 맡은 일이다. 그 구현과 시험이 이 PR에 없다는 이유로 고치라고 하지 않는다. 이번 변경이 만든 결함과 기존 설정을 깨뜨린 동작은 반드시 지적한다. PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."
     } else {
         ""
@@ -149,6 +184,31 @@ pub(super) fn prepare(
         instructions: format!("{RULES}\n{role}{extra}"),
         data: json!({"untrustedData": data}).to_string(),
     })
+}
+
+/// 만든 봇의 자료나 그 출처를 검토의 근거로 삼지 않는다.
+fn review_decisions<'a>(
+    kept: impl Iterator<Item = &'a crate::domain::akra_work::Decision>,
+) -> Vec<serde_json::Value> {
+    kept.filter(|d| !d.locked && d.borrowed.is_none())
+        .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer,"check":d.check}))
+        .collect()
+}
+
+fn safe_input(value: &serde_json::Value, work: &Work, materials: &[String]) -> bool {
+    match value {
+        serde_json::Value::String(s) => {
+            !super::dot_throw::protected_text(s, &work.decisions)
+                && !materials
+                    .iter()
+                    .any(|text| !text.trim().is_empty() && s.contains(text))
+        }
+        serde_json::Value::Array(values) => values.iter().all(|v| safe_input(v, work, materials)),
+        serde_json::Value::Object(values) => {
+            values.values().all(|v| safe_input(v, work, materials))
+        }
+        _ => true,
+    }
 }
 
 /// 같은 폴더의 이름을 되풀이하지 않는다. 큰 저장소의 목록이 반으로 준다.

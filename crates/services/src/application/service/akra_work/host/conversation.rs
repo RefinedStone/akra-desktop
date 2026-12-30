@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use super::{AkraWorkHost, refused};
 use crate::application::port::inbound::akra_work_host_port::{
-    AkraWorkRequestError, AnswerRequest, DotRoom, ReadRequest, ReadResponse, SayRequest,
+    AkraWorkRequestError, AnswerRequest, CalledBot, DotRoom, ReadRequest, ReadResponse, SayRequest,
     SayResponse, StopRequest, StopResponse, WorkView,
 };
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
 use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
 use crate::application::service::akra_work::dot_throw::FollowUp;
 use crate::application::service::akra_work::listen::change_decision;
+use crate::domain::akra_work::attempt::AttemptState;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
 use serde::de::DeserializeOwned;
@@ -121,6 +122,7 @@ impl AkraWorkHost {
             .store
             .save_and_say(&mut work, &attempts, &said)
             .map_err(store_error)?;
+        self.throws.remember_choice(&work, &question, &option.id);
         self.changes.send_replace(());
         Ok(SayResponse { number })
     }
@@ -166,6 +168,7 @@ impl AkraWorkHost {
                 },
             )
             .map_err(store_error)?;
+        self.throws.clear_choices(&work.id);
         self.cycles.stop_work(&work.id);
         self.changes.send_replace(());
         // The ledger is final even when a remote stop cannot be delivered.
@@ -222,11 +225,26 @@ impl AkraWorkHost {
                     }
                     _ => false,
                 };
+                let bots = attempts
+                    .iter()
+                    .filter(|a| {
+                        a.work_id == work.id
+                            && !a.state.is_closed()
+                            && a.state != AttemptState::Passed
+                    })
+                    .map(|a| CalledBot {
+                        attempt_id: a.id.clone(),
+                        chunk_id: a.chunk_id.clone(),
+                        role: a.role,
+                        engine: a.engine,
+                        state: a.state,
+                    })
+                    .collect();
                 WorkView {
                     work,
                     dot_room,
                     not_started,
-                    bots: Vec::new(),
+                    bots,
                 }
             })
             .collect();
