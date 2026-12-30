@@ -152,6 +152,7 @@ impl Question {
         let picked = said.project_id.as_ref().and_then(|project| {
             let asked = history.iter().rev().find(|earlier| {
                 earlier.number < said.number
+                    && earlier.workspace == said.workspace
                     && earlier
                         .project_candidates
                         .iter()
