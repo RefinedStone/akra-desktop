@@ -84,10 +84,10 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "akra/work/read") return { result: { answering: true, works, said: said.filter((each) => each.number > params.after) } };
     assert.equal(method, "akra/work/say");
     says.push(params);
-    // Gateway 의 `ask_of` 와 같다: 고른 말은 아직 고르지 않은 물음 하나에만 맞는다.
-    if (params.projectId) assert.equal(said.filter((ask) => ask.projectCandidates && !said.some((pick) => pick.number > ask.number && pick.projectId)).length, 1);
+    // Gateway 의 `ask_of` 와 같다: 번호의 물음이 그 후보를 보였다.
+    if (params.projectId) assert.ok(said.find((ask) => ask.number === params.questionNumber).projectCandidates.some((each) => each.projectId === params.projectId));
     const number = said.at(-1).number + 1;
-    said = [...said, line(number, "me", params.text, { workspace: params.workspace, projectId: params.projectId })];
+    said = [...said, line(number, "me", params.text, { workspace: params.workspace, projectId: params.projectId, questionNumber: params.questionNumber })];
     setTimeout(() => gateway.sendAppServerNotification("akra/work/changed", {}), 0);
     return { result: { number } };
   },
@@ -221,7 +221,7 @@ try {
   await shot("question-wide-light");
   await newer.getByTestId("akra-project-keycap").click();
   await page.locator('[data-said="11"]').waitFor();
-  assert.deepEqual(says, [{ text: "키캡", workspace: "/fixture/talk", projectId: "keycap" }]);
+  assert.deepEqual(says, [{ text: "키캡", workspace: "/fixture/talk", projectId: "keycap", questionNumber: 10 }]);
   assert.ok(await newer.getByTestId("akra-project-mallang").isDisabled(), "an answered question is closed");
   assert.equal(await at("akra-input").inputValue(), "쓰던 초안");
   await context.getByText(/^키캡 맥락/).waitFor();
@@ -324,15 +324,19 @@ try {
   await plain(/봇|토막|장부|색인|영수증|Codex|Claude|thread|turn:|repo-/);
   passed("a narrow window and both themes stay usable");
 
-  // 고르지 않은 물음이 겹치면 Gateway 가 받지 않는다. 누르게 하지 않고 글로 답하게 한다.
+  // 고르지 않은 물음이 겹쳐도 새 물음의 단추는 누를 수 있다. 앞의 물음은 끝났다.
   await resize(1280, 800);
   said = [...said, line(15, "akra", "어느 쪽인가요?", { projectCandidates: candidates }), line(16, "akra", "어느 프로젝트를 말하나요?", { projectCandidates: candidates.slice(0, 2) })];
   changed("work");
-  await at("akra-candidates").last().getByText("누를 수 없는 프로젝트는 아래에 이름을 적어 주세요.").waitFor();
-  assert.deepEqual(await at("akra-candidates").getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.disabled)), Array(8).fill(true));
-  assert.equal(says.length, 1);
-  await shot("unclear-wide-light");
-  passed("a pick that the Gateway cannot match is not offered");
+  await page.locator('[data-said="16"]').waitFor();
+  const closed = () => at("akra-candidates").getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.disabled));
+  assert.deepEqual(await closed(), [...Array(6).fill(true), false, false]);
+  await shot("two-questions-wide-light");
+  await at("akra-candidates").last().getByTestId("akra-project-mallang").click();
+  await page.locator('[data-said="17"]').waitFor();
+  assert.deepEqual(says.at(-1), { text: "말랭이 체험", workspace: "/fixture/talk", projectId: "mallang", questionNumber: 16 });
+  assert.deepEqual(await closed(), Array(8).fill(true));
+  passed("a pick answers its own question also when another question is open");
 
   // 다른 창에서 잠갔다. Gateway 가 알리지 않아도 이 창으로 돌아오면 고치던 글을 숨기고, 풀면 그대로 보인다.
   const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));

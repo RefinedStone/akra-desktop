@@ -65,7 +65,6 @@ export const akra = {
   "akra.context.locked": "Locked project",
   "akra.context.lockedPiece": "Context from a locked project.",
   "akra.context.hasLocked": "There are locked projects.",
-  "akra.context.typeProject": "For a project that you cannot press, type its name below.",
   "akra.context.kind.decision": "Decision",
   "akra.context.kind.fact": "Fact",
   "akra.context.kind.method": "Method",

@@ -396,7 +396,7 @@ it("a picked project keeps the text in the input, also when it is sent again", a
   g.start();
   await vi.waitFor(() => expect(state().source).not.toBeNull());
   setDraft("쓰던 글");
-  const pick = { text: "샘플 프로젝트", workspace: "/fixture", projectId: "p-example" };
+  const pick = { text: "샘플 프로젝트", workspace: "/fixture", projectId: "p-example", questionNumber: 6 };
   await pickProject(state().source!, pick);
   expect([g.writes, state().draft, state().sending]).toEqual([[pick], "쓰던 글", false]);
 

@@ -65,7 +65,6 @@ export const akra = {
   "akra.context.locked": "잠긴 프로젝트",
   "akra.context.lockedPiece": "잠긴 프로젝트의 맥락입니다.",
   "akra.context.hasLocked": "잠긴 프로젝트가 있습니다.",
-  "akra.context.typeProject": "누를 수 없는 프로젝트는 아래에 이름을 적어 주세요.",
   "akra.context.kind.decision": "결정",
   "akra.context.kind.fact": "사실",
   "akra.context.kind.method": "방법",
