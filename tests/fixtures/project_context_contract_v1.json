@@ -85,6 +85,7 @@
               "sourceRef": "codex:thread-example:item-1",
               "sourceVersion": "v1",
               "seenAt": 1800000000000,
+              "saidAt": 1790000000000,
               "author": {
                 "kind": "person"
               },
@@ -161,7 +162,8 @@
             "itemId": "item-1",
             "text": "샘플은 로컬에 둔다.",
             "sourceVersion": "v1",
-            "seenAt": 1800000000000
+            "seenAt": 1800000000000,
+            "saidAt": 1790000000000
           }
         ],
         "omitted": 0,
@@ -247,6 +249,7 @@
           "sourceRef": "codex:thread-example:item-1",
           "sourceVersion": "v1",
           "seenAt": 1800000000000,
+          "saidAt": 1790000000000,
           "author": {
             "kind": "person"
           },
@@ -266,6 +269,7 @@
         "sourceRef": "codex:thread-example:item-1",
         "sourceVersion": "v1",
         "seenAt": 1800000000000,
+        "saidAt": 1790000000000,
         "author": {
           "kind": "person"
         },
@@ -467,6 +471,7 @@
     "text": "샘플은 로컬에 둔다.",
     "sourceVersion": "v1",
     "seenAt": 1800000000000,
+    "saidAt": 1790000000000,
     "generation": 0,
     "speaker": "user"
   },

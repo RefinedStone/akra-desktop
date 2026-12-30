@@ -23,7 +23,7 @@ const FILES: DatabaseFiles = DatabaseFiles::new(
     "talk-index.sqlite-wal",
     "talk-index.sqlite-shm",
 );
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SCHEMA: &str = r#"
 CREATE TABLE generations (project_id TEXT PRIMARY KEY NOT NULL, generation INTEGER NOT NULL, forgotten_generation INTEGER);
 CREATE TABLE forgotten_sources (source_id TEXT PRIMARY KEY NOT NULL);
@@ -35,7 +35,7 @@ CREATE TABLE checkpoints (
 CREATE TABLE talks (
     id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, generation INTEGER NOT NULL,
     provider TEXT NOT NULL, source_id TEXT NOT NULL, item_id TEXT NOT NULL,
-    text TEXT NOT NULL, source_version TEXT, seen_at INTEGER NOT NULL,
+    text TEXT NOT NULL, source_version TEXT, seen_at INTEGER NOT NULL, said_at INTEGER,
     UNIQUE (provider, source_id, item_id)
 );
 CREATE INDEX talks_project ON talks(project_id);
@@ -44,6 +44,9 @@ CREATE TRIGGER talks_delete AFTER DELETE ON talks BEGIN
     DELETE FROM talk_fts WHERE rowid=old.id;
 END;
 "#;
+/// Version 1 had no talk time. Its words stay searchable; every talk is read once more from the start to fill the time in.
+const ADD_SAID_AT: &str =
+    "ALTER TABLE talks ADD COLUMN said_at INTEGER; UPDATE checkpoints SET cursor=NULL;";
 
 pub struct SqliteTalkIndex {
     database: Mutex<PrivateConnection>,
@@ -72,6 +75,9 @@ impl SqliteTalkIndex {
             )?;
             ensure!(tables == 0, "unrecognized talk index schema");
             tx.execute_batch(SCHEMA)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        } else if version == 1 {
+            tx.execute_batch(ADD_SAID_AT)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         } else {
             ensure!(version == SCHEMA_VERSION, "unsupported talk index version");
@@ -355,14 +361,15 @@ fn put_talk(tx: &Transaction<'_>, talk: &IndexedTalk) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" ");
     let id: i64 = tx.query_row(
-        "INSERT INTO talks(project_id,generation,provider,source_id,item_id,text,source_version,seen_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+        "INSERT INTO talks(project_id,generation,provider,source_id,item_id,text,source_version,seen_at,said_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
          ON CONFLICT(provider,source_id,item_id) DO UPDATE SET text=excluded.text,
-             source_version=excluded.source_version,seen_at=excluded.seen_at
+             source_version=excluded.source_version,seen_at=excluded.seen_at,
+             said_at=excluded.said_at
          WHERE talks.project_id=excluded.project_id AND talks.generation=excluded.generation
          RETURNING id",
         params![talk.project_id, talk.generation, provider_key(talk.provider), talk.source_id,
-            talk.item_id, text, talk.source_version, talk.seen_at], |row| row.get(0),
+            talk.item_id, text, talk.source_version, talk.seen_at, talk.said_at], |row| row.get(0),
     ).optional()?.ok_or(StoreError::Stale)?;
     tx.execute("DELETE FROM talk_fts WHERE rowid=?1", [id])?;
     tx.execute(
@@ -464,10 +471,10 @@ fn search(
         let score: f64 = row.get(1)?;
         ensure!(score.is_finite(), "non-finite talk index score");
         let mut excerpt = tx.query_row(
-            "SELECT project_id,provider,source_id,item_id,text,source_version,seen_at FROM talks WHERE id=?1",
+            "SELECT project_id,provider,source_id,item_id,text,source_version,seen_at,said_at FROM talks WHERE id=?1",
             [id], |row| Ok(TalkExcerpt { project_id: row.get(0)?,
                 provider: read_provider(&row.get::<_, String>(1)?)?, source_id: row.get(2)?,
-                item_id: row.get(3)?, text: row.get(4)?, source_version: row.get(5)?, seen_at: row.get(6)? }),
+                item_id: row.get(3)?, text: row.get(4)?, source_version: row.get(5)?, seen_at: row.get(6)?, said_at: row.get(7)? }),
         )?;
         excerpt.text = densest_excerpt(&excerpt.text, terms, request.excerpt_chars.min(400));
         result.push(TalkMatch { excerpt, score });

@@ -16,6 +16,8 @@ const KEYCAP: &str = "p-keycap";
 const SECRET: &str = "p-secret";
 /// 2027-01-15 이다.
 const SEEN: i64 = 1_800_000_000_000;
+/// 그 대화를 한 날이다: 2026-12-18.
+const SAID: i64 = SEEN - 28 * 86_400_000;
 
 fn project(id: &str, name: &str, path: &str) -> ListedProject {
     ListedProject {
@@ -59,6 +61,7 @@ fn piece(id: &str, project: &str, text: &str) -> ReadPiece {
         source_ref: "codex:sample-talk:item-1".into(),
         source_version: None,
         seen_at: SEEN,
+        said_at: None,
     }
 }
 
@@ -71,6 +74,7 @@ fn excerpt(project: &str, text: &str) -> TalkExcerpt {
         text: text.into(),
         source_version: Some("v1".into()),
         seen_at: SEEN,
+        said_at: Some(SAID),
     }
 }
 
@@ -245,6 +249,36 @@ fn a_past_decision_of_another_project_is_answered_once_with_the_text_it_read() {
     });
 }
 
+/// 앞뒤의 결정은 말한 날로 가린다. 모르면 읽은 날을 그렇다고 알린다.
+#[test]
+fn the_bot_gets_the_day_of_the_talk_or_else_the_day_it_was_read() {
+    setup(|db, bot| {
+        let dated = ReadPiece {
+            said_at: Some(SAID - 86_400_000),
+            ..piece("piece-1", KEYCAP, "각인은 레이저로 한다")
+        };
+        let undated = piece("piece-2", KEYCAP, "상자는 종이로 한다");
+        let talk = excerpt(KEYCAP, "각인은 염료 승화로 바꿨다");
+        say(&db, "키캡 각인은?");
+        *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "", json!([]))])];
+        hear(
+            &db,
+            &bot,
+            knows(found(&[KEYCAP], vec![dated, undated], vec![talk])),
+        )
+        .unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let given = &inputs[0]["records"];
+        let day = |it: &Value| (it["said"].clone(), it["seen"].clone());
+        assert_eq!(day(&given["pieces"][0]), (json!("2026-12-17"), Value::Null));
+        assert_eq!(day(&given["pieces"][1]), (Value::Null, json!("2027-01-15")));
+        assert_eq!(
+            day(&given["excerpts"][0]),
+            (json!("2026-12-18"), Value::Null)
+        );
+    });
+}
+
 #[test]
 fn a_quote_is_a_source_only_after_the_port_keeps_it() {
     let quote = "레이저는 표면이 녹아 번졌다";
@@ -282,8 +316,8 @@ fn a_quote_is_a_source_only_after_the_port_keeps_it() {
             assert_eq!(put.source_kind, SourceKind::Talk);
             assert_eq!(put.source_ref, "codex:sample-talk:item-7");
             assert_eq!(
-                (put.source_version.as_deref(), put.seen_at),
-                (Some("v1"), SEEN)
+                (put.source_version.as_deref(), put.seen_at, put.said_at),
+                (Some("v1"), SEEN, Some(SAID))
             );
             assert_eq!(put.author, PieceAuthor::Akra {});
         });
@@ -798,6 +832,7 @@ fn a_quote_that_is_already_kept_points_to_the_kept_piece() {
             source_ref: "codex:earlier-talk:item-2".into(),
             source_version: None,
             seen_at: SEEN - 1,
+            said_at: None,
             author: PieceAuthor::Akra {},
             covered_by: None,
             pinned: false,
@@ -896,6 +931,8 @@ fn what_the_person_decided_is_kept_with_its_question_and_the_number_of_the_speec
                 (put.piece.source_kind, put.piece.source_ref.as_str()),
                 (SourceKind::Said, "1")
             );
+            // 답한 때가 아니라 사람이 말한 때이다.
+            assert_eq!(put.piece.said_at, Some(1));
             // 사람이 앞의 것을 고정했다.
             let mut pinned = put.piece;
             pinned.id = "piece-old".into();
@@ -1068,6 +1105,7 @@ fn real(
                     text,
                     source_version: None,
                     seen_at: SEEN,
+                    said_at: None,
                 }],
                 &TalkCheckpoint {
                     project_id: (*project).into(),

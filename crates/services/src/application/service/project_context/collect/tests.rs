@@ -45,6 +45,11 @@ fn three_hundred_talks_pause_at_a_turn_and_resume_recent_first() {
     finish(&s);
     let d = f.data.lock().unwrap();
     assert_eq!(d.indexed.len(), 300);
+    assert!(
+        d.indexed
+            .values()
+            .all(|it| it.said_at == Some(fake::SAID) && it.seen_at != fake::SAID)
+    );
     assert_eq!(d.reads.len(), 300);
     assert_eq!(
         d.status.progress,
@@ -374,6 +379,7 @@ fn only_user_and_agent_fragments_cross_the_index_boundary() {
                     item_id: (*source).into(),
                     source: (*source).into(),
                     text: "지어낸 말".into(),
+                    said_at: None,
                 }
             })
             .collect();

@@ -34,6 +34,7 @@ fn talk(project: &str, id: &str, text: &str) -> IndexedTalk {
         text: text.into(),
         source_version: Some("synthetic-v1".into()),
         seen_at: 100,
+        said_at: None,
     }
 }
 fn checkpoint(talk: &IndexedTalk) -> TalkCheckpoint {
@@ -561,6 +562,34 @@ fn independent_connections_share_forget_fence() {
         Err(StoreError::Stale)
     ));
     assert!(find(&writer, &["orchard"], "결제").is_empty());
+}
+
+/// 앞의 판이 만든 색인이다. 찾을 수 있는 글과 프로젝트의 배정은 남기고, 때를 채우려고 처음부터 한 번 더 읽는다.
+#[test]
+fn an_index_without_talk_dates_keeps_its_words_and_is_read_again() {
+    let home = Home::new();
+    let mut old = talk("orchard", "one", "결제는 카드로 한다");
+    put(&home.open(), &old);
+    let file = Connection::open(home.file()).unwrap();
+    file.execute_batch("ALTER TABLE talks DROP COLUMN said_at; PRAGMA user_version=1;")
+        .unwrap();
+    drop(file);
+
+    let index = home.open();
+    assert_eq!(find(&index, &["orchard"], "결제")[0].excerpt.said_at, None);
+    let read = index.checkpoint(old.provider, &old.source_id).unwrap();
+    let again = TalkCheckpoint {
+        cursor: None,
+        ..checkpoint(&old)
+    };
+    assert_eq!(read, Some(again));
+    old.said_at = Some(50);
+    put(&index, &old);
+    drop(index);
+    let found = find(&home.open(), &["orchard"], "결제");
+    assert_eq!(found.len(), 1);
+    let excerpt = &found[0].excerpt;
+    assert_eq!((excerpt.said_at, excerpt.seen_at), (Some(50), 100));
 }
 
 #[test]

@@ -246,6 +246,7 @@ pub fn fragment(source: &str, text: &str) -> ThreadTextFragment {
         item_id: String::new(),
         source: source.to_string(),
         text: text.to_string(),
+        said_at: None,
     }
 }
 

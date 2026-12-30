@@ -14,6 +14,8 @@ pub struct ThreadTextFragment {
     /// 누가 쓴 글인지이다: `user`, `agent`, `tool`.
     pub source: String,
     pub text: String,
+    /// 그 말을 한 때이다 (Unix 밀리초). 원본에 없으면 없다. `TalkSourcePort` 만 채운다.
+    pub said_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

@@ -86,6 +86,7 @@ fn decision(project_id: &str, id: &str, text: &str) -> Piece {
         source_ref: format!("codex:대화-{id}:말"),
         source_version: Some("v1".into()),
         seen_at: 1_800_000_000_000,
+        said_at: None,
         author: PieceAuthor::Bot {
             work_id: "일-1".into(),
         },
@@ -119,6 +120,30 @@ fn generation(project_id: &str, generation: u64) -> ProjectGeneration {
 
 fn ids(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| (*id).into()).collect()
+}
+
+/// 앞의 판이 적은 조각에는 말한 때의 칸이 없다.
+#[test]
+fn a_piece_written_before_talk_dates_is_read_and_can_be_changed() {
+    let home = Home::new();
+    let store = home.enabled();
+    let old = decision("a", "앞", "상자는 종이로 한다");
+    store.save_piece(&old, None, 0).unwrap();
+    let ledger = rusqlite::Connection::open(home.ledger()).unwrap();
+    let payload: String = ledger
+        .query_row("SELECT payload FROM pieces", [], |row| row.get(0))
+        .unwrap();
+    assert!(!payload.contains("saidAt"), "{payload}");
+    let dated = Piece {
+        said_at: Some(1_790_000_000_000),
+        ..decision("a", "뒤", "상자는 천으로 한다")
+    };
+    store.save_piece(&dated, Some(&reference(&old)), 0).unwrap();
+    let covered = Piece {
+        covered_by: Some(dated.id.clone()),
+        ..old
+    };
+    assert_eq!(home.open().pieces(&ids(&["a"])).unwrap(), [covered, dated]);
 }
 
 /// 장부에 있는 모두이다.

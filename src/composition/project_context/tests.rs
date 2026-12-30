@@ -14,6 +14,8 @@ use crate::application::port::outbound::thread_transcript_port::{
 const LONG: Duration = Duration::from_secs(20);
 /// 읽기가 멈춰 있어도 답해야 하는 요청의 시간이다.
 const PROMPT: Duration = Duration::from_secs(5);
+/// 지어낸 대화를 한 때이다.
+const SAID: i64 = 1_700_000_000_000;
 const SECRET: &str = "ghp_abcdefghijklmnopqrstuvwxyz012345";
 const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
 
@@ -110,6 +112,7 @@ impl TalkSourcePort for Codex {
                 item_id,
                 source,
                 text,
+                said_at: Some(SAID),
             }
         });
         Ok(TalkPage {
@@ -314,6 +317,7 @@ pub(crate) fn piece(
             source_ref: source_ref.to_owned(),
             source_version: None,
             seen_at: now_ms(),
+            said_at: None,
             author: PieceAuthor::Akra {},
             covered_by: None,
             pinned: false,
@@ -662,6 +666,38 @@ async fn quiet(changes: &mut BoxStream<'static, ()>) {
     let gap = Duration::from_millis(300);
     let change = tokio::time::timeout(gap, changes.next()).await;
     assert!(change.is_err(), "nothing changed");
+}
+
+/// 말한 때가 없던 판의 색인이다. 다시 켜면 다 읽은 대화를 처음부터 한 번 더 읽어 때를 채운다. 새 말이 없어도 읽는다.
+#[test]
+fn an_index_from_before_talk_dates_learns_them_after_a_restart() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let dates = |world: &World| -> Vec<_> {
+        let found = world.context().find(find("환불")).unwrap().excerpts;
+        found.iter().map(|it| it.said_at).collect()
+    };
+    let known = dates(&world);
+    assert!(!known.is_empty() && known.iter().all(|it| *it == Some(SAID)));
+
+    world.stop();
+    let index = rusqlite::Connection::open(world.files().join("talk-index.sqlite")).unwrap();
+    index
+        .execute_batch("ALTER TABLE talks DROP COLUMN said_at; PRAGMA user_version=1;")
+        .unwrap();
+    drop(index);
+    let (held, release) = hold(&world.codex.reading);
+    world.start();
+    held.recv_timeout(LONG).unwrap();
+    // 다시 읽는 동안에도 찾을 수 있다.
+    assert_eq!(dates(&world), vec![None; known.len()]);
+    drop(release);
+    let deadline = Instant::now() + LONG;
+    while dates(&world) != known {
+        assert!(Instant::now() < deadline, "{:?}", dates(&world));
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

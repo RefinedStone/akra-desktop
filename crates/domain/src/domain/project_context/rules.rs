@@ -210,7 +210,7 @@ pub fn rank_pieces<'a>(projects: &RankedProjects, pieces: &'a [Piece]) -> Vec<&'
         (
             !piece.pinned,
             !state,
-            Reverse(if state { piece.seen_at } else { 0 }),
+            Reverse(if state { piece.at() } else { 0 }),
         )
     });
     current
@@ -299,7 +299,7 @@ pub fn cover(current: &Piece, proposed: &Piece) -> Cover {
     if new < old || (new == Strength::Pinned && old == Strength::Pinned) {
         return Cover::Ask;
     }
-    if new > old || proposed.seen_at > current.seen_at {
+    if new > old || proposed.at() > current.at() {
         Cover::Replace
     } else {
         Cover::Keep

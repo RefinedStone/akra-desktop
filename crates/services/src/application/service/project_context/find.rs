@@ -159,7 +159,9 @@ fn matches_terms(piece: &Piece, terms: &[String]) -> bool {
 
 fn ranked_excerpts(mut hits: Vec<TalkMatch>, ranked: &rules::RankedProjects) -> Vec<TalkExcerpt> {
     hits.retain(|hit| ranked.contains(&hit.excerpt.project_id) && hit.score.is_finite());
-    hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    // 점수가 같으면 나중에 한 말이 먼저이다.
+    let at = |hit: &TalkMatch| hit.excerpt.said_at.unwrap_or(hit.excerpt.seen_at);
+    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(at(b).cmp(&at(a))));
     hits.into_iter().map(|hit| hit.excerpt).collect()
 }
 

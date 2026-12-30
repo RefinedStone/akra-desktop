@@ -273,12 +273,16 @@ pub(super) fn project(id: &str, path: &str) -> Project {
     }
 }
 
+/// 지어낸 말을 한 때이다.
+pub(super) const SAID: i64 = 86_400_000;
+
 pub(super) fn page(item: &str, cursor: &str, more: bool) -> TalkPage {
     TalkPage {
         fragments: vec![ThreadTextFragment {
             item_id: item.into(),
             source: "user".into(),
             text: "지어낸 꽃밭 기록".into(),
+            said_at: Some(SAID),
         }],
         position: Some(cursor.into()),
         more,

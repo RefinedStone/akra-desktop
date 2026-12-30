@@ -255,6 +255,29 @@ fn the_same_item_id_in_two_turns_is_two_words() {
     assert_eq!(next.fragments[0].item_id, id_in("c", "same"));
 }
 
+/// 시각은 Codex 가 적은 아이템에만 있다. 없는 것을 다른 시각으로 채우지 않는다.
+#[test]
+fn words_carry_the_time_that_the_source_recorded() {
+    let at = |item: &str, completed: Value, started: Value| {
+        let mut entry = user(item, "말");
+        entry["completedAtMs"] = completed;
+        entry["startedAtMs"] = started;
+        entry
+    };
+    let (source, _) = source(History {
+        entries: vec![
+            at("both", json!(2_000), json!(1_000)),
+            at("started", Value::Null, json!(1_500)),
+            at("none", Value::Null, Value::Null),
+            user("old-server", "말"),
+        ],
+        ..Default::default()
+    });
+    let page = source.talk_after("t", None).unwrap();
+    let times: Vec<_> = page.fragments.iter().map(|said| said.said_at).collect();
+    assert_eq!(times, [Some(2_000), Some(1_500), None, None]);
+}
+
 #[test]
 fn only_the_words_of_the_person_and_the_model_are_given() {
     let item = |item: Value| json!({ "turnId": "turn", "item": item });
