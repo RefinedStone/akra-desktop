@@ -1,11 +1,11 @@
 // 화면 시험: 두 창이 같은 목록을 쓴다. 한 창이 붙인 읽지 않음 표시, 고정한 도구, 켠 호스트를 다른 창이 바로 보이고, 자기 것을
 // 적을 때 지우지 않는다. 모델은 부르지 않는다 (가짜 Gateway).
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { _electron as electron } from "playwright-core";
 
@@ -58,7 +58,10 @@ try {
   await first.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
   const palette = first.getByTestId("palette");
   await palette.getByRole("textbox").fill("새 창");
-  const [opened] = await Promise.all([app.waitForEvent("window"), palette.getByRole("button", { name: /^새 창/ }).click()]);
+  const newWindowResult = palette.getByRole("button", { name: /^새 창/ });
+  await newWindowResult.waitFor();
+  assert.equal(await newWindowResult.count(), 1);
+  const [opened] = await Promise.all([app.waitForEvent("window"), newWindowResult.click()]);
   await palette.waitFor({ state: "detached" });
   const second = await ready(opened);
   const expectWindows = async (count, clicks) => {
@@ -145,16 +148,28 @@ try {
   await expectWindows(3, 2);
   console.log("PASS CmdOrCtrl+Shift+N stays menu-owned without a duplicate renderer request (physical shortcut not exercised)");
 
+  await first.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await palette.getByRole("textbox").fill("new window");
+  await newWindowResult.waitFor();
+  assert.equal(await newWindowResult.count(), 1);
+  const [fromEnglish] = await Promise.all([app.waitForEvent("window"), newWindowResult.click()]);
+  await ready(fromEnglish);
+  await palette.waitFor({ state: "detached" });
+  await expectWindows(4, 3);
+  console.log("PASS English new window search finds the same command once and opens exactly one window");
+
   const [fromIpc] = await Promise.all([app.waitForEvent("window"), first.evaluate(() => window.akra.newWindow())]);
   await ready(fromIpc);
-  await expectWindows(4, 3);
+  await expectWindows(5, 4);
   console.log("PASS direct renderer IPC also opens exactly one window");
 
   // main 의 거부 경계: 실제 child frame, 등록되지 않은 창, owner 없는 WebContents, 앱을 떠난 등록 창이다.
   await first.evaluate(() => { const frame = document.createElement("iframe"); frame.id = "new-window-subframe"; document.body.append(frame); });
   const firstId = await (await app.browserWindow(first)).evaluate(window => window.id);
   const thirdId = await (await app.browserWindow(third)).evaluate(window => window.id);
-  const denied = await app.evaluate(async ({ BrowserWindow, WebContentsView, ipcMain }, { firstId, thirdId }) => {
+  const otherFile = join(root, "not-the-app.html");
+  await writeFile(otherFile, "<!doctype html><title>Not the app renderer</title>");
+  const denied = await app.evaluate(async ({ BrowserWindow, WebContentsView, ipcMain }, { firstId, thirdId, otherUrl }) => {
     const first = BrowserWindow.fromId(firstId);
     const child = first.webContents.mainFrame.frames[0];
     if (!child) throw new Error("child frame is missing");
@@ -174,15 +189,17 @@ try {
       const third = BrowserWindow.fromId(thirdId);
       await third.loadURL("about:blank");
       request(third.webContents, third.webContents.mainFrame);
+      await third.loadURL(otherUrl);
+      request(third.webContents, third.webContents.mainFrame);
     } finally {
       other.destroy();
       detached.webContents.close();
     }
     return counts;
-  }, { firstId, thirdId });
-  assert.deepEqual(denied, [3, 3, 3, 3]);
-  await expectWindows(4, 3);
-  console.log("PASS subframe, non-main window, ownerless contents and non-app URL cannot invoke the menu");
+  }, { firstId, thirdId, otherUrl: pathToFileURL(otherFile).href });
+  assert.deepEqual(denied, [4, 4, 4, 4, 4]);
+  await expectWindows(5, 4);
+  console.log("PASS subframe, non-main window, ownerless contents, non-app URL and another local file cannot invoke the menu");
 } finally {
   await closeApp(app);
   await gateway.close();
