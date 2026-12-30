@@ -283,13 +283,30 @@ try {
   assert.equal(sent("index/clear").length, 0);
   await at("context-clear").click();
   await answerConfirm(true);
-  await at("context-reading").getByText("검색용 사본 없음").waitFor();
+  await at("context-reading").getByText("읽은 대화 없음").waitFor();
   await at("context-note").getByText("정한 내용은 남아 있습니다").waitFor();
-  assert.deepEqual([sent("index/clear"), await at("context-clear").isDisabled()], [[{ projectId: null }], true]);
+  assert.deepEqual(sent("index/clear"), [{ projectId: null }]);
   await shot("ko-wide-light-7-copy-deleted");
   await at("context-read").filter({ hasText: "다시 읽기" }).click();
   await at("context-reading").getByText("읽는 중", { exact: true }).waitFor();
   passed("deleting only the searchable copy says that decisions stay");
+
+  // 첫 대화를 읽다가 멈추거나 열지 못하면 읽은 수는 0이지만 읽던 데까지의 사본이 있다. 그때도 지울 수 있다.
+  progress = { ...progress, state: "done", readTalks: 0, failedTalks: progress.totalTalks };
+  gateway.sendAppServerNotification("akra/project/changed", {});
+  await at("context-read").filter({ hasText: "다시 시도" }).waitFor();
+  assert.equal(await at("context-clear").isEnabled(), true);
+  progress = { ...progress, state: "reading", failedTalks: 0 };
+  gateway.sendAppServerNotification("akra/project/changed", {});
+  await at("context-read").filter({ hasText: "잠시 멈추기" }).click();
+  await at("context-read").filter({ hasText: "다시 읽기" }).waitFor();
+  assert.match(await at("context-count").innerText(), / 0개 읽음/);
+  await at("context-clear").click();
+  await answerConfirm(true);
+  await until(() => sent("index/clear").length === 2, "a partly read conversation can be deleted");
+  await at("context-read").filter({ hasText: "다시 읽기" }).click();
+  await at("context-read").filter({ hasText: "잠시 멈추기" }).waitFor();
+  passed("a copy of a partly read conversation can be deleted too");
 
   // 창을 닫은 뒤나 접속이 바뀐 뒤에 온 답은 새 화면을 바꾸지 않는다.
   release = holdReplies();

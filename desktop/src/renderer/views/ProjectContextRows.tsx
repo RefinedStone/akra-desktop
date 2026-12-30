@@ -60,11 +60,11 @@ function Panel({ source, view }: { source: ContextSettings; view: ContextView })
     const control = (event.target as Element).closest("button, input");
     if (control) pressed.current = { control, next: neighbor(control) };
   };
-  const { status: { enabled, progress }, picks, note, doing } = view;
+  const { status: { enabled }, picks, note, doing } = view;
   const busy = doing !== null || undefined;
   const waiting = doing === "turnOff" ? t("projectContext.turningOff") : doing === "forget" ? t("projectContext.forgetting") : doing === "clear" ? t("projectContext.clearing") : null;
   const turnOff = async () => { if (!busy && await askConfirm(t("projectContext.offConfirm"), t("projectContext.turnOff"))) void source.turnOff(); };
-  const clear = async () => { if (!busy && await askConfirm(t("projectContext.clearConfirm", { count: progress.readTalks }), t("projectContext.clearAction"))) void source.clear(); };
+  const clear = async () => { if (!busy && await askConfirm(t("projectContext.clearConfirm"), t("projectContext.clearAction"))) void source.clear(); };
   return <div className="context-settings" ref={box} onClickCapture={remember} data-testid="context-settings">
     {view.unread && <div className="context-bar" role="alert">
       <span>{t("projectContext.unread")}</span>
@@ -84,7 +84,8 @@ function Panel({ source, view }: { source: ContextSettings; view: ContextView })
       </button>
     </div>}
     {enabled && <div className="context-bar context-end">
-      <button type="button" aria-disabled={busy} disabled={progress.readTalks === 0} onClick={() => void clear()} data-testid="context-clear"><Icon name="trash" size={14} />{t("projectContext.clear")}</button>
+      {/* 끝까지 읽은 대화가 0개라도 읽던 대화의 사본은 있을 수 있다. 늘 지울 수 있다. */}
+      <button type="button" aria-disabled={busy} onClick={() => void clear()} data-testid="context-clear"><Icon name="trash" size={14} />{t("projectContext.clear")}</button>
       <button type="button" aria-disabled={busy} onClick={() => void turnOff()} data-testid="context-turn-off">{t("projectContext.turnOff")}</button>
     </div>}
   </div>;
@@ -105,7 +106,7 @@ const PHASES = {
   retrying: { label: "projectContext.reading", button: "projectContext.pause" },
   paused: { label: "projectContext.paused", button: "projectContext.resume" },
   failed: { label: "projectContext.partly", button: "common.retry" },
-  cleared: { label: "projectContext.noCopy", button: "projectContext.readAgain" },
+  cleared: { label: "projectContext.noneRead", button: "projectContext.readAgain" },
   done: { label: "projectContext.done", button: null },
 } as const;
 
