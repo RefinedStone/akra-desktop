@@ -114,6 +114,7 @@ impl ThreadTranscriptPort for TestTranscript {
                 item_id: String::new(),
                 source: "user".into(),
                 text,
+                said_at: None,
             }],
             changes: changes
                 .into_iter()

@@ -27,6 +27,7 @@ fn piece(project: &str, id: &str, text: &str) -> Piece {
         source_ref: format!("{project}/대화/한마디"),
         source_version: Some("v1".into()),
         seen_at: NOW - 1,
+        said_at: None,
         author: PieceAuthor::Bot {
             work_id: "햇살".into(),
         },
@@ -46,6 +47,7 @@ fn hit(project: &str, score: f64, text: &str) -> TalkMatch {
             text: text.into(),
             source_version: None,
             seen_at: NOW - 10,
+            said_at: None,
         },
     }
 }

@@ -568,6 +568,7 @@ impl ProjectContextCollectService {
                     text: fragment.text.clone(),
                     source_version: None,
                     seen_at: now,
+                    said_at: fragment.said_at,
                 })
             })
             .collect()

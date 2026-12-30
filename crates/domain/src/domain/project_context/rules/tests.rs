@@ -23,6 +23,7 @@ fn piece(project: &str, text: &str) -> Piece {
         source_ref: "story/item".into(),
         source_version: None,
         seen_at: 100,
+        said_at: None,
         author: PieceAuthor::Bot {
             work_id: "test-work".into(),
         },
@@ -40,6 +41,7 @@ fn excerpt(project: &str, text: &str) -> TalkExcerpt {
         text: text.into(),
         source_version: None,
         seen_at: 100,
+        said_at: None,
     }
 }
 
@@ -278,6 +280,30 @@ fn all_sixteen_strength_pairs_obey_precedence_and_pins_require_a_person() {
             assert_eq!(cover(old, &new), older, "older {row}/{col}");
         }
     }
+}
+
+/// 처음 켜면 옛 대화도 새 대화도 오늘 읽는다. 앞뒤는 말한 때로 가린다.
+#[test]
+fn what_was_said_later_is_newer_even_when_it_was_read_first() {
+    let read = |seen_at, said_at| Piece {
+        kind: PieceKind::State,
+        seen_at,
+        said_at,
+        ..piece("a", &format!("{seen_at}"))
+    };
+    let (new, old, unknown) = (read(900, Some(500)), read(901, Some(300)), read(400, None));
+    assert_eq!(cover(&new, &old), Cover::Keep);
+    assert_eq!(cover(&old, &new), Cover::Replace);
+    assert_eq!(cover(&unknown, &new), Cover::Replace);
+    assert_eq!(cover(&unknown, &old), Cover::Keep);
+
+    let projects = [project("a", false)];
+    let ranked = rank(&may_lend(&projects, Some("a"), &[]), "", &[]);
+    let pieces = [old, unknown, new];
+    assert_eq!(
+        rank_pieces(&ranked, &pieces),
+        [&pieces[2], &pieces[1], &pieces[0]]
+    );
 }
 
 #[test]

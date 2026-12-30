@@ -49,7 +49,10 @@ export interface Piece {
   readonly sourceKind: SourceKind;
   readonly sourceRef: string;
   readonly sourceVersion: string | null;
+  /** Akra 가 읽은 때이다. */
   readonly seenAt: number;
+  /** 그 말을 한 때이다. 원본에 때가 없으면 없다. */
+  readonly saidAt?: number;
   readonly author: PieceAuthor;
   readonly coveredBy: string | null;
   readonly pinned: boolean;
@@ -65,7 +68,10 @@ export interface ReadPiece extends PieceRef {
   readonly sourceKind: SourceKind;
   readonly sourceRef: string;
   readonly sourceVersion: string | null;
+  /** Akra 가 읽은 때이다. */
   readonly seenAt: number;
+  /** 그 말을 한 때이다. 원본에 때가 없으면 없다. */
+  readonly saidAt?: number;
 }
 export interface ProjectCandidate { readonly projectId: string; readonly name: string }
 export interface ProjectCard { readonly projectId: string; readonly text: string }
@@ -135,7 +141,10 @@ export interface TalkExcerpt {
   readonly itemId: string;
   readonly text: string;
   readonly sourceVersion: string | null;
+  /** Akra 가 읽은 때이다. */
   readonly seenAt: number;
+  /** 그 말을 한 때이다. 원본에 때가 없으면 없다. */
+  readonly saidAt?: number;
 }
 export interface IndexedTalk extends TalkExcerpt { readonly generation: number; readonly speaker: (typeof TALK_SPEAKERS)[number] }
 export interface TalkCheckpoint {

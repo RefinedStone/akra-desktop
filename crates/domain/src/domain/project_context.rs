@@ -80,10 +80,21 @@ pub struct Piece {
     /// 대화는 원본의 대화와 아이템을 함께 가리킨다. 본문 자체가 아니다.
     pub source_ref: String,
     pub source_version: Option<String>,
+    /// Akra 가 읽은 때이다.
     pub seen_at: i64,
+    /// 그 말을 한 때이다. 원본이 주지 않으면 없다: 읽은 때로 채우지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_at: Option<i64>,
     pub author: PieceAuthor,
     pub covered_by: Option<String>,
     pub pinned: bool,
+}
+
+impl Piece {
+    /// 앞뒤를 가리는 때이다. 말한 때를 모르면 읽은 때이다.
+    pub fn at(&self) -> i64 {
+        self.said_at.unwrap_or(self.seen_at)
+    }
 }
 
 /// 결정이 빌린 조각의 식별자이다. 출처 문구와 별개로 둔다.
@@ -135,7 +146,11 @@ pub struct ReadPiece {
     pub source_kind: SourceKind,
     pub source_ref: String,
     pub source_version: Option<String>,
+    /// Akra 가 읽은 때이다.
     pub seen_at: i64,
+    /// 그 말을 한 때이다. 원본이 주지 않으면 없다: 읽은 때로 채우지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_at: Option<i64>,
 }
 
 impl From<&Piece> for ReadPiece {
@@ -151,6 +166,7 @@ impl From<&Piece> for ReadPiece {
             source_ref: piece.source_ref.clone(),
             source_version: piece.source_version.clone(),
             seen_at: piece.seen_at,
+            said_at: piece.said_at,
         }
     }
 }
@@ -246,7 +262,11 @@ pub struct IndexedTalk {
     pub speaker: TalkSpeaker,
     pub text: String,
     pub source_version: Option<String>,
+    /// Akra 가 읽은 때이다.
     pub seen_at: i64,
+    /// 그 말을 한 때이다. 원본이 주지 않으면 없다: 읽은 때로 채우지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,7 +278,11 @@ pub struct TalkExcerpt {
     pub item_id: String,
     pub text: String,
     pub source_version: Option<String>,
+    /// Akra 가 읽은 때이다.
     pub seen_at: i64,
+    /// 그 말을 한 때이다. 원본이 주지 않으면 없다: 읽은 때로 채우지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

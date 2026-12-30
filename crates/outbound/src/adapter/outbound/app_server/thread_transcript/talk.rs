@@ -144,7 +144,7 @@ async fn read_talk_after(
         fragments.extend(
             std::iter::zip(entries, &ids)
                 .skip(already_given)
-                .filter_map(|(entry, id)| said(&entry["item"], id)),
+                .filter_map(|(entry, id)| said(entry, id)),
         );
 
         match (&mut place, ids.last()) {
@@ -182,9 +182,13 @@ async fn read_talk_after(
 }
 
 /// 사람이나 AI 가 한 말이면 준다. 추론, 압축 표시, hook 의 글은 아이템의 종류로 빠진다.
-fn said(item: &Value, id: &str) -> Option<ThreadTextFragment> {
+fn said(entry: &Value, id: &str) -> Option<ThreadTextFragment> {
+    let item = &entry["item"];
     let mut fragment = fragment_from_item(item)?;
     fragment.item_id = id.to_owned();
+    // Codex 가 적은 때이다. 적지 않은 옛 아이템은 null 이다.
+    let recorded = |field: &str| entry[field].as_i64();
+    fragment.said_at = recorded("completedAtMs").or_else(|| recorded("startedAtMs"));
     match fragment.source.as_str() {
         "user" => {
             fragment.text = item["content"]

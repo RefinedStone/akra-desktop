@@ -445,6 +445,7 @@ fn fragment_from_item(item: &Value) -> Option<ThreadTextFragment> {
         item_id: text_field("id").unwrap_or_default(),
         source: source.to_string(),
         text,
+        said_at: None,
     })
 }
 
@@ -549,12 +550,14 @@ mod tests {
                 ThreadTextFragment {
                     item_id: "i2".into(),
                     source: "user".into(),
-                    text: "fix it".into()
+                    text: "fix it".into(),
+                    said_at: None,
                 },
                 ThreadTextFragment {
                     item_id: "i3".into(),
                     source: "agent".into(),
-                    text: "done https://github.com/a/b/pull/1".into()
+                    text: "done https://github.com/a/b/pull/1".into(),
+                    said_at: None,
                 },
             ]
         );
