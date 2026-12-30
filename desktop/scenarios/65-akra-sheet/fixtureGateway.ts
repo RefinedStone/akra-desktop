@@ -34,6 +34,14 @@ export function createFixtureGateway(initial: string) {
         ...view, work: { ...view.work, questions: view.work.questions.filter((question) => question.id !== params.questionId) },
       } : view) });
     },
+    stop: async (params) => {
+      calls.push({ method: AKRA_WORK_METHODS.stop, params });
+      await held;
+      if (fail) throw new Error("fixture");
+      publish({ ...snapshot, works: snapshot.works.map(view => view.work.id === params.workId ? {
+        ...view, notStarted: false, work: { ...view.work, stage: "stopped", questions: [] },
+      } : view) });
+    },
     listen: async () => {},
     openRoom: async (room) => { rooms.push(room); },
   };

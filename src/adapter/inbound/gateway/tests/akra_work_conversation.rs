@@ -3,6 +3,7 @@ use super::*;
 use crate::adapter::inbound::gateway::session::GatewayServices;
 use crate::application::port::inbound::akra_work_host_port::{
     WORK_ANSWER_METHOD, WORK_CHANGED_NOTIFICATION, WORK_READ_METHOD, WORK_SAY_METHOD,
+    WORK_STOP_METHOD,
 };
 use crate::composition::akra_work::AkraWorkTestWorld;
 use crate::domain::akra_work::Work;
@@ -252,4 +253,39 @@ async fn a_committed_answer_is_recovered_without_reading_its_rpc_reply() {
     )
     .await;
     assert_eq!(stable["result"], *result);
+}
+
+#[tokio::test]
+async fn stopping_a_work_notifies_other_connections_without_a_turn() {
+    let world = AkraWorkTestWorld::new();
+    let revision = seed_question(&world);
+    let services = GatewayServices {
+        akra_work: Some(world.host()),
+        ..Default::default()
+    };
+    let mut client = connect_with_services("/", services.clone()).await;
+    let mut observer = connect_with_services("/", services).await;
+    kernel_request(
+        &mut observer,
+        "initial",
+        WORK_READ_METHOD,
+        json!({"after":0}),
+    )
+    .await;
+    let result = kernel_request(
+        &mut client,
+        "stop",
+        WORK_STOP_METHOD,
+        json!({"workId":"w-1","revision":revision}),
+    )
+    .await;
+    assert_eq!(result["result"], json!({"workId":"w-1"}));
+    next_json_matching(&mut observer, |v| v["method"] == WORK_CHANGED_NOTIFICATION).await;
+    let snapshot =
+        kernel_request(&mut observer, "again", WORK_READ_METHOD, json!({"after":0})).await;
+    assert_eq!(snapshot["result"]["works"][0]["work"]["stage"], "stopped");
+    assert_eq!(
+        snapshot["result"]["works"][0]["work"]["questions"],
+        json!([])
+    );
 }

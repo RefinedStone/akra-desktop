@@ -56,6 +56,8 @@ struct Cycle {
     busy: bool,
     /// 지금 부르는 기획을 멈추는 표시이다. 부를 때마다 새것이다: 껐다가 바로 켜도 앞의 것은 멈춘 채이다.
     cancel: Arc<AtomicBool>,
+    /// 설정 변경은 기획만, 한 일을 그만둘 때에는 그 일의 검토까지 멈춘다.
+    execution: Arc<AtomicBool>,
 }
 
 impl Cycles {
@@ -77,19 +79,31 @@ impl Cycles {
             wake,
             busy: true,
             cancel: Arc::default(),
+            execution: Arc::default(),
         };
         cycles.insert(work_id.into(), cycle);
         Some(woken)
     }
 
     /// 설정을 읽기 전에 부른다. 그 뒤에 바뀐 설정은 이 표시로 온다.
-    fn begin(&self, work_id: &str) -> Arc<AtomicBool> {
+    fn begin(&self, work_id: &str) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+        let execution = Arc::<AtomicBool>::default();
         let cancel = Arc::<AtomicBool>::default();
         let mut cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(cycle) = cycles.get_mut(work_id) {
             cycle.cancel = cancel.clone();
+            cycle.execution = execution.clone();
         }
-        cancel
+        (cancel, execution)
+    }
+
+    pub(super) fn stop_work(&self, work_id: &str) {
+        let cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cycle) = cycles.get(work_id) {
+            cycle.cancel.store(true, Ordering::Release);
+            cycle.execution.store(true, Ordering::Release);
+            cycle.wake.send_replace(());
+        }
     }
 
     /// 앞의 설정으로 부르던 기획을 멈춘다. 만들기와 검토는 멈추지 않는다: 다음 호출이 설정을 다시 읽는다.
@@ -161,7 +175,12 @@ impl AkraWorkHost {
     }
 
     /// 다음 하나를 하고, 예산이 끝나는 시각도 준다. 네트워크와 모델을 기다린다.
-    fn step(&self, work_id: &str, cancel: &AtomicBool) -> Result<(Step, Option<i64>)> {
+    fn step(
+        &self,
+        work_id: &str,
+        cancel: &AtomicBool,
+        execution: &AtomicBool,
+    ) -> Result<(Step, Option<i64>)> {
         let read = || self.store.work(work_id)?.context("akra_work_missing");
         let before = read()?;
         let attempts = self.store.attempts(Some(work_id))?;
@@ -205,7 +224,7 @@ impl AkraWorkHost {
             now: self.now.as_ref(),
             unchanged: &|builder| self.unchanged(&work, builder),
         };
-        let step = service.step(work_id, &AtomicBool::new(false));
+        let step = service.step(work_id, execution);
         // 오류 앞에 적은 것도 있을 수 있다.
         let latest = read()?;
         if latest.version != before.version {
@@ -291,10 +310,10 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
         let Some(owner) = host.upgrade() else { return };
         woken.mark_unchanged();
         let (worker, id) = (owner.clone(), work_id.clone());
-        let stop = StopOnDrop(owner.cycles.begin(&work_id));
-        let cancel = stop.0.clone();
+        let (cancel, execution) = owner.cycles.begin(&work_id);
+        let stop = (StopOnDrop(cancel.clone()), StopOnDrop(execution.clone()));
         let stepped = tokio::task::spawn_blocking(move || {
-            let stepped = worker.step(&id, &cancel);
+            let stepped = worker.step(&id, &cancel, &execution);
             match &stepped {
                 Ok(_) => failures = 0,
                 Err(error) => {

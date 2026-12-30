@@ -12,6 +12,31 @@ import "./akra.css";
 const MAX_INPUT_HEIGHT_PX = 220;
 const STAGE_LABEL = { deciding: "akra.stage.deciding", doing: "akra.stage.doing", checking: "akra.stage.checking", done: "akra.stage.done", stopped: "akra.stage.stopped" } as const;
 
+function StopWork({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
+  const [state, setState] = useState<"idle" | "confirm" | "pending" | "failed">("idle");
+  const { work } = view;
+  if (work.stage === "stopped" || work.stage === "done") return null;
+  const stop = async () => {
+    setState("pending");
+    try {
+      await source.stop({ workId: work.id, revision: work.revision });
+      setState("idle");
+    } catch { setState("failed"); }
+  };
+  return state === "idle" ?
+    <button type="button" className="akra-link" data-testid="akra-stop" onClick={() => setState("confirm")}>{t("akra.stop")}</button> :
+    <div className="akra-choice">
+      <p>{t("akra.stopHint")}</p>
+      {state === "failed" && <p role="alert">{t("akra.stopFailed")}</p>}
+      <div className="akra-options">
+        <button type="button" disabled={state === "pending"} onClick={() => setState("idle")} data-testid="akra-stop-cancel">{t("akra.stopCancel")}</button>
+        <button type="button" disabled={state === "pending"} onClick={() => void stop()} data-testid="akra-stop-confirm">
+          {t(state === "pending" ? "akra.stopping" : "akra.stopConfirm")}
+        </button>
+      </div>
+    </div>;
+}
+
 function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) {
   const folds = useAkraSurface((state) => state.folds);
   const [opening, setOpening] = useState(false);
@@ -29,7 +54,10 @@ function Sheet({ view, source }: { view: WorkView; source: AkraSurfaceSource }) 
         {dotRoom && <button type="button" className="akra-link" disabled={opening} onClick={() => void openRoom()} data-testid="akra-open-room">{t("akra.openRoom")}</button>}
       </div>
       <p className="akra-dim">{work.project}</p>
-      <p className="akra-state" data-testid="akra-stage" role="status">{t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[work.stage])}</p>
+      <div className="akra-line">
+        <p className="akra-state akra-grow" data-testid="akra-stage" role="status">{t(view.notStarted ? "akra.stage.notStarted" : STAGE_LABEL[work.stage])}</p>
+        <StopWork key={JSON.stringify([work.id, work.revision])} view={view} source={source} />
+      </div>
       {failed && <p role="alert">{t("akra.roomFailed")}</p>}
       {work.sheet.map((part) => {
         const open = folds[foldKey(work.id, part.id)] ?? !part.folded;
@@ -89,7 +117,11 @@ export function AkraWorkspace({ source, workspace, picker }: {
   picker?: ReactNode;
 }) {
   const snapshot = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
-  const work = activeWork(snapshot);
+  const [selected, setSelected] = useState("");
+  const latest = activeWork(snapshot);
+  const chosen = snapshot.works.find(view => view.work.id === selected);
+  const work = chosen ?? latest;
+  const choices = snapshot.works.filter(view => view === chosen || (view.work.stage !== "done" && view.work.stage !== "stopped"));
   const sheet = work;
   const draft = useAkraSurface((state) => state.draft);
   const savedDraft = useAkraSurface(state => state.savedDraft);
@@ -137,6 +169,12 @@ export function AkraWorkspace({ source, workspace, picker }: {
       <div className="akra-head"><h2>{t("akra.name")}</h2>
         <div className="home-pickers" data-testid="akra-project">{picker}</div>
       </div>
+      {(chosen || choices.some(view => view !== latest)) &&
+        <select className="akra-work-select" aria-label={t("akra.selectWork")} data-testid="akra-work-select"
+          value={chosen?.work.id ?? ""} onChange={event => setSelected(event.target.value)}>
+          <option value="">{t("akra.latest")}</option>
+          {choices.map(({ work }) => <option key={work.id} value={work.id}>{work.project} · {work.goal}</option>)}
+        </select>}
       <div className="akra-scroll akra-said" ref={talk} data-testid="akra-talk" onScroll={(event) => {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>

@@ -368,3 +368,24 @@ it("keeps both the rejected resend and the newer draft without sending either au
   expect(state().savedDraft).toBe("B");
   expect(g.writes).toEqual([{ text: "A", workspace: "/original" }, { text: "A", workspace: "/original" }]);
 });
+
+it("stops only the displayed revision, refreshes after a lost reply and never replays it", async () => {
+  const g = setup();
+  const work = deciding.works[0]!.work;
+  const target = { workId: work.id, revision: work.revision };
+  g.api.read = async () => deciding;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot().works).toHaveLength(1));
+  const source = state().source!;
+  await expect(source.stop({ ...target, revision: work.revision + 1 })).rejects.toThrow();
+  expect(g.writes).toHaveLength(0);
+  g.api.write = async () => {
+    g.api.read = async () => ({ said: [], works: [{ ...deciding.works[0]!, work: { ...work, stage: "stopped", questions: [] } }] });
+    throw new Error("ack lost");
+  };
+  await expect(source.stop(target)).rejects.toThrow();
+  await vi.waitFor(() => expect(source.getSnapshot().works[0]?.work.stage).toBe("stopped"));
+  await expect(source.stop(target)).rejects.toThrow();
+  expect(g.writes).toEqual([target]);
+  expect(g.calls.filter(m => m === methods.stop)).toHaveLength(1);
+});

@@ -1,4 +1,4 @@
-import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type WorkView } from "../../shared/akraWork";
+import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, LISTENING, type AnswerParams, type ReadResult, type Said, type SayParams, type SayResult, type StopResult, type WorkView } from "../../shared/akraWork";
 import { isDefiniteRejection, JsonRpcError, type JsonRpcClient } from "../rpc/jsonRpcClient";
 import { AkraWriteNotSent, installAkraSurface, useAkraSurface, type AkraSurfaceSource, type Resend } from "./akraSurface";
 
@@ -286,6 +286,19 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
       const choice = currentChoice(params);
       if (!choice) throw new AkraWriteNotSent();
       return write(JSON.stringify([params.workId, params.questionId]), params, choice.label, params.workId, resendId);
+    },
+    async stop(params) {
+      const target = snapshot.works.find(view => view.work.id === params.workId)?.work;
+      if (!isCurrent() || !target || target.revision !== params.revision ||
+          target.stage === "done" || target.stage === "stopped") throw new AkraWriteNotSent();
+      // Stopping a revision is idempotent. Never replay a lost request on
+      // reconnect or use a newer revision without showing it to the person.
+      try {
+        const result = await client.requestBounded<StopResult>(methods.stop, params, waitMs);
+        if (result.workId !== params.workId) throw new Error("Unknown stop result");
+      } finally {
+        if (isCurrent()) await refresh();
+      }
     },
     async listen() {
       await client.requestBounded(methods.listen, {}, waitMs);

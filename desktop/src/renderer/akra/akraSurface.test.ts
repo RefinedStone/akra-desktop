@@ -12,7 +12,7 @@ import { AkraWorkspace } from "./AkraWorkspace";
 const fixture = JSON.parse(raw);
 const samples = fixture.methods.read.results as Record<string, ReadResult>;
 function source(snapshot: ReadResult): AkraSurfaceSource {
-  return { getSnapshot: () => snapshot, subscribe: () => () => {}, say: async () => {}, answer: async () => {}, listen: async () => {}, openRoom: async () => {} };
+  return { getSnapshot: () => snapshot, subscribe: () => () => {}, say: async () => {}, answer: async () => {}, listen: async () => {}, stop: async () => {}, openRoom: async () => {} };
 }
 afterEach(() => { setLanguage("ko"); useAkraSurface.setState({ source: null, openedAt: null, draft: "", sending: false, sendFailed: null, answers: {}, folds: {} }); });
 

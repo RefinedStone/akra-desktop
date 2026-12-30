@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { AnswerParams, ReadResult, SayParams, WorkView } from "../../shared/akraWork";
+import type { AnswerParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
 
 /** B7's UI seam. C7 supplies the live source; no production source is installed here. */
 /** Reject with AkraWriteNotSent only after proving no write was dispatched. Other failures are unknown.
@@ -9,6 +9,7 @@ export interface AkraSurfaceSource {
   getSnapshot(): ReadResult;
   subscribe(changed: () => void): () => void;
   say(params: SayParams, resendId?: string): Promise<void>;
+  stop(params: StopParams): Promise<void>;
   answer(params: AnswerParams, resendId?: string): Promise<void>;
   /** Hear the saved words again after a failure. It writes nothing and does not wait for the reply. */
   listen(): Promise<void>;

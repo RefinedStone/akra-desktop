@@ -6,13 +6,14 @@ use std::sync::Arc;
 use super::{AkraWorkHost, refused};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, AnswerRequest, DotRoom, ReadRequest, ReadResponse, SayRequest,
-    SayResponse, WorkView,
+    SayResponse, StopRequest, StopResponse, WorkView,
 };
-use crate::application::port::outbound::akra_work_store_port::AkraWorkStoreError;
-use crate::application::service::akra_work::cycle::{MORE, thrown_by_person};
+use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
+use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
+use crate::application::service::akra_work::dot_throw::FollowUp;
 use crate::application::service::akra_work::listen::change_decision;
 use crate::domain::akra_work::engine::Engine;
-use crate::domain::akra_work::{Said, Speaker, WorkStage};
+use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -109,6 +110,68 @@ impl AkraWorkHost {
             .map_err(store_error)?;
         self.changes.send_replace(());
         Ok(SayResponse { number })
+    }
+
+    /// Stop the named revision and release its attempts in one versioned
+    /// write. Retain merged chunks and PR links as history. A lost reply can
+    /// be retried without notifying a remote builder twice.
+    pub(super) fn stop_work(
+        self: &Arc<Self>,
+        request: StopRequest,
+    ) -> Result<StopResponse, AkraWorkRequestError> {
+        let mut work = self
+            .store
+            .work(&request.work_id)
+            .map_err(store_error)?
+            .ok_or_else(|| invalid("akra_work_missing"))?;
+        if work.revision != request.revision || work.stage == WorkStage::Done {
+            return Err(invalid("akra_work_changed"));
+        }
+        let response = StopResponse {
+            work_id: work.id.clone(),
+        };
+        if work.stage == WorkStage::Stopped {
+            return Ok(response);
+        }
+        let attempts = self.store.attempts(Some(&work.id)).map_err(store_error)?;
+        let closed = dropped(&attempts);
+        work.stage = WorkStage::Stopped;
+        work.questions.clear();
+        for chunk in &mut work.chunks {
+            if !matches!(chunk.state, ChunkState::Merged | ChunkState::Dropped) {
+                chunk.state = ChunkState::Dropped;
+                chunk.attempt_id = None;
+                chunk.note = Some("이 일을 그만두었습니다.".into());
+            }
+        }
+        self.store
+            .save(
+                &mut work,
+                WorkChange {
+                    attempts: &closed,
+                    ..Default::default()
+                },
+            )
+            .map_err(store_error)?;
+        self.cycles.stop_work(&work.id);
+        self.changes.send_replace(());
+        // The ledger is final even when a remote stop cannot be delivered.
+        // Never wait for a network round trip before acknowledging the stop.
+        for attempt in closed
+            .into_iter()
+            .filter(|a| a.engine == Engine::Dot && a.throw.is_some())
+        {
+            let host = self.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(error) =
+                    host.throws
+                        .follow_up(&attempt.work_id, &attempt.id, FollowUp::Stop)
+                {
+                    tracing::warn!(%error, "could not notify the dot of a stopped work");
+                }
+            });
+        }
+        Ok(response)
     }
 
     pub(super) fn read(&self, request: ReadRequest) -> Result<ReadResponse, AkraWorkRequestError> {

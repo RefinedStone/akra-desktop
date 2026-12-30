@@ -198,6 +198,39 @@ try {
   passed("unknown send retains draft and locks resend across navigation");
 
   await open("deciding");
+  await page.evaluate(() => {
+    const f = window.__akraSheetFixture, state = f.source.getSnapshot();
+    const second = structuredClone(state.works[0]);
+    second.work.id = "other";
+    second.work.goal = "다른 일";
+    f.publish({ ...state, works: [...state.works, second] });
+  });
+  const select = page.getByTestId("akra-work-select");
+  await select.selectOption("other");
+  await page.getByTestId("akra-stop").click();
+  await page.getByTestId("akra-stop-cancel").click();
+  assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 0);
+  await page.getByTestId("akra-stop").click();
+  await select.selectOption("");
+  assert.equal(await page.getByTestId("akra-stop-confirm").count(), 0);
+  await select.selectOption("other");
+  await page.getByTestId("akra-stop").click();
+  await page.getByTestId("akra-stop-confirm").waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await hidden.captureViewport({ path: join(output, "stop.png"), stage: "stop" });
+  await page.getByTestId("akra-stop-confirm").click();
+  await page.getByTestId("akra-stage").filter({ hasText: "멈춤" }).waitFor();
+  assert.equal(await page.getByTestId("akra-stop").count(), 0);
+  assert.equal(await page.getByTestId("akra-pick-below").count(), 0);
+  await select.selectOption("");
+  await page.getByTestId("akra-pick-below").waitFor();
+  const sentStop = await page.evaluate(() => window.__akraSheetFixture.calls);
+  assert.equal(sentStop.length, 1);
+  assert.equal(sentStop[0].method, "akra/work/stop");
+  assert.equal(sentStop[0].params.workId, "other");
+  passed("stop confirmation is scoped to one work and leaves the neighbor active");
+
+  await open("deciding");
   assert.equal(await page.getByTestId("akra-open-room").count(), 0);
   await page.getByTestId("akra-pick-below").click();
   await page.waitForFunction(() => !document.querySelector('[data-testid="akra-choice"]'));

@@ -1,7 +1,8 @@
 //! The C7 contract against the real host and SQLite, with no model or account.
 use super::*;
 use crate::application::port::inbound::akra_work_host_port::{
-    AnswerRequest, ReadResponse, SayResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+    AnswerRequest, ReadResponse, SayResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD,
+    WORK_SAY_METHOD, WORK_STOP_METHOD,
 };
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStorePort, WorkChange};
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, LinkedBy, LinkedPull};
@@ -392,4 +393,94 @@ async fn answering_a_decision_retires_only_its_active_chunk_and_attempt() {
     }));
     assert!(attempts.contains(&unrelated_before));
     assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn stopping_one_work_is_durable_idempotent_and_does_not_stop_a_neighbor() {
+    let mut world = World::new();
+    let db = ledger(&world);
+    let mut work = deciding();
+    let mut other = deciding();
+    other.id = "other".into();
+    db.save(&mut work, WorkChange::default()).unwrap();
+    db.save(&mut other, WorkChange::default()).unwrap();
+    let host = world.host();
+    for params in [
+        json!({"workId":"unknown","revision":work.revision}),
+        json!({"workId":work.id,"revision":work.revision+1}),
+        json!({"workId":work.id}),
+    ] {
+        assert!(
+            ask::<Value>(host.clone(), WORK_STOP_METHOD, params)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(db.work(&work.id).unwrap().unwrap(), work);
+    let stop = json!({"workId":work.id,"revision":work.revision});
+    for _ in 0..2 {
+        let result = ask::<Value>(host.clone(), WORK_STOP_METHOD, stop.clone())
+            .await
+            .unwrap();
+        assert_eq!(result, json!({"workId":work.id}));
+    }
+    assert!(
+        ask::<Value>(
+            host.clone(),
+            WORK_ANSWER_METHOD,
+            selection(&work.id, "below")
+        )
+        .await
+        .is_err()
+    );
+    drop(host);
+    world.restart();
+    let stopped = ledger(&world).work(&work.id).unwrap().unwrap();
+    assert_eq!(stopped.stage, WorkStage::Stopped);
+    assert_eq!(stopped.version, work.version + 1);
+    assert!(stopped.questions.is_empty());
+    assert_eq!(stopped.budget, work.budget);
+    assert_eq!(ledger(&world).work(&other.id).unwrap().unwrap(), other);
+    assert!(read(&world, 0).await.said.is_empty());
+    assert_eq!(world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn stopping_a_sent_throw_closes_the_attempt_and_notifies_the_same_dot_only_once() {
+    let world = World::new();
+    let db = ledger(&world);
+    let thrown = world.throw("thrown").await.unwrap();
+    let before = db.work("thrown").unwrap().unwrap();
+    world.clock.fetch_add(MINUTE, Ordering::SeqCst);
+    for _ in 0..2 {
+        ask::<Value>(
+            world.host(),
+            WORK_STOP_METHOD,
+            json!({"workId":"thrown","revision":before.revision}),
+        )
+        .await
+        .unwrap();
+    }
+    let stopped = db.work("thrown").unwrap().unwrap();
+    assert_eq!(stopped.stage, WorkStage::Stopped);
+    assert_eq!(stopped.budget, before.budget);
+    assert!(
+        stopped
+            .chunks
+            .iter()
+            .all(|c| c.state == ChunkState::Dropped && c.attempt_id.is_none())
+    );
+    super::cycle::soon(|| {
+        db.attempts(Some("thrown")).unwrap().iter().any(|attempt| {
+            attempt.id == thrown.attempt.id
+                && attempt.state == AttemptState::Dropped
+                && attempt
+                    .throw
+                    .as_ref()
+                    .is_some_and(|t| t.messages.len() == 2 && t.messages[1].sent.is_some())
+        })
+    })
+    .await;
+    assert_eq!(world.dots.sends(), 2);
+    assert_eq!(db.work("thrown").unwrap().unwrap().budget, before.budget);
 }

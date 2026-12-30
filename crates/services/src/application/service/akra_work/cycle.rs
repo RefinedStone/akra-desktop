@@ -875,7 +875,9 @@ fn set_question(
     text: Option<String>,
 ) -> Result<Asked> {
     let mut work = ledger.work(work_id)?.context("akra_work_missing")?;
-    if !put_question(&mut work, about, text) {
+    if matches!(work.stage, WorkStage::Stopped | WorkStage::Done)
+        || !put_question(&mut work, about, text)
+    {
         return Ok(Asked::Before);
     }
     Ok(if save(ledger, &mut work, WorkChange::default())? {
@@ -969,7 +971,7 @@ fn is_open(state: AttemptState) -> bool {
     !state.is_closed() && state != AttemptState::Passed
 }
 
-fn dropped(attempts: &[Attempt]) -> Vec<Attempt> {
+pub(super) fn dropped(attempts: &[Attempt]) -> Vec<Attempt> {
     let mut open: Vec<Attempt> = attempts
         .iter()
         .filter(|it| is_open(it.state))

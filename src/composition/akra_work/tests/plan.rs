@@ -3,7 +3,7 @@
 use super::cycle::{minutes, soon, until};
 use super::*;
 use crate::application::port::inbound::akra_work_host_port::{
-    ReadResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+    ReadResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::application::port::outbound::akra_work_code_port::{AkraWorkCodePort, CodeFile};
@@ -526,4 +526,31 @@ async fn a_question_that_is_already_decided_does_not_reach_the_person() {
     until(|| world.is_done("w-1")).await;
     assert_eq!((world.dots.sends(), world.merged().len()), (2, 1));
     assert!(world.work_of("w-1").questions.is_empty());
+}
+
+#[tokio::test]
+async fn stopping_during_planning_cancels_that_call_and_it_cannot_restart() {
+    let world = World::cycling(vec![]);
+    let bot = Arc::new(Bot::default());
+    bot.will_hear(["plan", "", "", ""]);
+    bot.hold.store(true, Ordering::SeqCst);
+    open(&world, &bot);
+    say(&world, "후기를 만들어 줘").await;
+    soon(|| bot.calls("plan") == 1).await;
+    let work = planned(&world).unwrap();
+    ask::<Value>(
+        world.host(),
+        WORK_STOP_METHOD,
+        json!({"workId": work.id,"revision":work.revision}),
+    )
+    .await
+    .unwrap();
+    soon(|| !world.host().has_pending_work()).await;
+    bot.hold.store(false, Ordering::SeqCst);
+    world.host().engines_changed();
+    soon(|| !world.host().has_pending_work()).await;
+    assert_eq!(planned(&world).unwrap().stage, WorkStage::Stopped);
+    assert_eq!(plans(&world)[0].state, AttemptState::Dropped);
+    assert_eq!(bot.calls("plan"), 1);
+    assert_eq!(world.dots.sends(), 0);
 }
