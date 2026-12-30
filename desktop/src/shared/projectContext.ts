@@ -54,6 +54,7 @@ export interface Piece {
   readonly coveredBy: string | null;
   readonly pinned: boolean;
 }
+export interface ListedProject { readonly project: Project; readonly talks: number }
 export interface ListedPiece { readonly piece: Piece; readonly status: PieceStatus }
 export interface PieceRef { readonly pieceId: string; readonly projectId: string }
 export interface ReadPiece extends PieceRef {
@@ -88,8 +89,9 @@ export interface ReadProgress {
 }
 /** 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. */
 export interface SetReadingParams { readonly reading: boolean }
+/** `lockedProjects` 는 더할 잠금이다. 켜기는 잠금을 풀지 않는다. 목록에 없는 id 가 있으면 `project_context_stale` 이고 켜지 않는다. */
 export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
-export interface ListContextResult { readonly projects: readonly Project[]; readonly pieces: readonly ListedPiece[] }
+export interface ListContextResult { readonly projects: readonly ListedProject[]; readonly pieces: readonly ListedPiece[] }
 export interface FindContextParams {
   readonly query: string;
   readonly terms: readonly string[];

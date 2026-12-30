@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { ContextStatus } from "../../src/shared/projectContext.ts";
+import type { ContextStatus, ListContextResult } from "../../src/shared/projectContext.ts";
 import { PROJECT_METHODS } from "../../src/shared/projectContext.ts";
 import type { FakeKernelReply } from "./fakeGateway";
 
@@ -16,6 +16,8 @@ export function projectContextReplies(first: ContextStatus = fixture.methods.sta
       if (typeof params.enabled !== "boolean" || !Array.isArray(params.lockedProjects)) {
         return { error: { code: -32602, message: "invalid fixture configuration" } };
       }
+      const known = (fixture.methods.list.result as ListContextResult).projects.map(listed => listed.project.id);
+      if (!params.lockedProjects.every(id => known.includes(id))) return { error: structuredClone(fixture.stale.error) };
       status = { ...status, enabled: params.enabled };
       return { result: structuredClone(status) };
     }

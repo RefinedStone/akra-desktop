@@ -22,9 +22,12 @@ pub type StoreResult<T> = Result<T, ProjectContextStoreError>;
 pub trait ProjectContextStorePort: Send + Sync {
     /// 파일이 없으면 기본 OFF. 읽기 실패를 켜짐으로 해석하지 않는다.
     fn status(&self) -> StoreResult<ContextStatus>;
+    /// 잠금을 더하기만 한다. 장부에 없는 id 가 있으면 `Stale` 이고 아무것도 바꾸지 않는다. M7 이 `add_projects` 를 먼저 부른다.
     fn configure(&self, enabled: bool, locked_projects: &[String]) -> StoreResult<ContextStatus>;
     fn projects(&self) -> StoreResult<Vec<Project>>;
     fn project(&self, id: &str) -> StoreResult<Option<Project>>;
+    /// 장부에 없는 프로젝트만 넣고, 있는 행은 건드리지 않는다. 모으기 (M16) 의 늦은 쓰기가 사람이 방금 건 잠금을 풀지 못한다.
+    fn add_projects(&self, projects: &[Project]) -> StoreResult<()>;
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
     /// `allowed_projects` 는 `TalkSearch` 의 것과 같다: 비어 있으면 결과도 비어 있다.
     fn pieces(&self, allowed_projects: &[String]) -> StoreResult<Vec<Piece>>;

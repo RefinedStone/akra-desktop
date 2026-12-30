@@ -50,24 +50,27 @@
       "result": {
         "projects": [
           {
-            "id": "p-example",
-            "name": "샘플 프로젝트",
-            "aliases": [
-              "sample"
-            ],
-            "places": [
-              {
-                "kind": "repository",
-                "repositoryId": "repo-example",
-                "workspace": "C:/fixture/sample"
-              },
-              {
-                "kind": "folder",
-                "path": "C:/fixture/notes"
-              }
-            ],
-            "locked": false,
-            "generation": 0
+            "project": {
+              "id": "p-example",
+              "name": "샘플 프로젝트",
+              "aliases": [
+                "sample"
+              ],
+              "places": [
+                {
+                  "kind": "repository",
+                  "repositoryId": "repo-example",
+                  "workspace": "C:/fixture/sample"
+                },
+                {
+                  "kind": "folder",
+                  "path": "C:/fixture/notes"
+                }
+              ],
+              "locked": false,
+              "generation": 0
+            },
+            "talks": 3
           }
         ],
         "pieces": [
@@ -407,6 +410,12 @@
     "error": {
       "code": -32000,
       "message": "project_context_disabled"
+    }
+  },
+  "stale": {
+    "error": {
+      "code": -32000,
+      "message": "project_context_stale"
     }
   },
   "values": {
