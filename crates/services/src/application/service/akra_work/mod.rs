@@ -244,6 +244,7 @@ pub struct PastContext<'a> {
     port: &'a dyn ProjectContextPort,
     projects: Vec<Project>,
     pub questions: Vec<PastQuestion>,
+    pub complete: bool,
 }
 
 impl<'a> PastContext<'a> {
@@ -256,6 +257,13 @@ impl<'a> PastContext<'a> {
         if !port.status()?.enabled {
             return Ok(None);
         }
+        // Sending 에 이미 빌림이 있으면 저장과 claim 사이에 끊긴 것이다. 같은 id에 다른 자료를 섞지 않는다.
+        ensure!(
+            port.lends(std::slice::from_ref(&attempt.id))?
+                .lends
+                .is_empty(),
+            "akra_past_preclaim_snapshot"
+        );
         let projects: Vec<_> = port
             .list()?
             .projects
@@ -275,6 +283,7 @@ impl<'a> PastContext<'a> {
             current_project: current.clone(),
             granted_projects: Vec::new(),
         })?;
+        let complete = found.omitted == 0;
         let mut offered = found.pieces;
         offered.sort_by_key(|piece| Some(&piece.project_id) != current.as_ref());
         let mut questions: Vec<PastQuestion> = Vec::new();
@@ -394,6 +403,7 @@ impl<'a> PastContext<'a> {
             port,
             projects,
             questions: selected,
+            complete,
         };
         past.revalidate()?;
         Ok(Some(past))

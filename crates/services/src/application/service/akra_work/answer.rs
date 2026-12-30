@@ -126,6 +126,24 @@ pub(super) fn record(
         Split { .. } => {
             let split: split::Split = serde_json::from_value(artifact)?;
             touches = split.apply(work, &attempt.id, result, models)?;
+            // 쪼개기는 잠긴 결정도 읽는다. 어느 task/check로 옮겼는지 추측하지 않고 새 결과 전체를 로컬에 둔다.
+            let private: Vec<_> = work
+                .decisions
+                .iter()
+                .filter(|decision| decision.locked)
+                .map(|decision| decision.id.clone())
+                .collect();
+            for chunk in work
+                .chunks
+                .iter_mut()
+                .filter(|chunk| touches.contains(&chunk.id))
+            {
+                for id in &private {
+                    if !chunk.keeps.contains(id) {
+                        chunk.keeps.push(id.clone());
+                    }
+                }
+            }
             Some(ReceiptTarget::Plan {
                 revision: work.revision,
             })

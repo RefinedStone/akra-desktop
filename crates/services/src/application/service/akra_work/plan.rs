@@ -129,7 +129,13 @@ impl PlanService<'_> {
             _ => {
                 facts = self.facts(now)?;
                 unread = now.unread(&facts);
-                past = PastContext::prepare(context, &work, attempt)?;
+                past = match PastContext::prepare(context, &work, attempt) {
+                    Ok(past) => past,
+                    Err(error) => {
+                        tracing::warn!(%error, attempt = %attempt.id, "the plan context snapshot cannot be reused");
+                        return self.fail(now, attempt);
+                    }
+                };
                 if let Some(past) = past.as_ref() {
                     SpecialistInput::PlanWithContext {
                         facts: &facts,
@@ -148,6 +154,7 @@ impl PlanService<'_> {
         };
         // 설정이 저장할 때 목록에 있는지 본 것이다. 쪼개기에는 고른 것이 없다: 조각을 만들 모델은 봇이 정하지 않는다.
         let models: Vec<ModelChoice> = attempt.model.clone().into_iter().collect();
+        let contextual = matches!(&input, SpecialistInput::PlanWithContext { .. });
         let request = SpecialistRequest {
             work_id: &work.id,
             attempt_id: &attempt.id,
@@ -160,7 +167,21 @@ impl PlanService<'_> {
         let latest = read(self.ledger(), &work.id)?;
         let stored = latest.attempts.iter().find(|it| it.id == attempt.id);
         let stored = stored.context("akra_attempt_missing")?;
+        if error.to_string() == "akra_private_plan_needs_person" {
+            if latest.work.stage != WorkStage::Deciding
+                || stored.state != AttemptState::Thrown
+                || stored.revision != latest.work.revision
+            {
+                return Ok(Step::Moved);
+            }
+            let mut work = latest.work.clone();
+            put_question(&mut work, WHOLE, Some("잠긴 프로젝트의 내용이 필요한 선택이라 기획을 멈췄습니다. 잠긴 내용을 빼고 원하는 동작을 다시 말씀해 주세요.".into()));
+            return self.save(&mut work, &[closed(stored, AttemptState::Failed)]);
+        }
         match stored.state {
+            AttemptState::Sending if latest.work.version == work.version && contextual => {
+                self.fail(&latest, stored)
+            }
             AttemptState::Sending if latest.work.version == work.version => Err(error),
             AttemptState::Thrown if cancelled(cancel) => {
                 self.close(&latest.work, stored, AttemptState::Dropped)

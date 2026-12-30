@@ -20,6 +20,7 @@ struct Bot {
     called: Mutex<Vec<&'static str>>,
     small: bool,
     past_context: bool,
+    private_question: bool,
     /// 기획을 부를 때마다 받은, 돌려보낸 까닭이다.
     returned: Mutex<Vec<Value>>,
     /// 기획을 답하지 않고 멈추라는 말을 기다린다.
@@ -73,6 +74,12 @@ impl AkraWorkBotPort for Bot {
             self.note("plan");
             let question = &data["pastQuestions"][0];
             let answer = &question["answers"][0]["piece"];
+            if self.private_question {
+                return Ok(json!({"result":"person","line":"기획","artifact":{"plan":{
+                    "check":answer["text"],"sheet":[{"title":"요약","text":answer["text"],"folded":false}],
+                    "decisions":[{"ask":"저장 위치","personAsk":"어디에 저장할까요?","answer":"","by":"person","source":"","check":"","options":[answer["text"]]}]
+                },"coverage":[{"number":0,"decision":"저장 위치","why":"","pieceId":"","projectId":""}]}}).to_string());
+            }
             let existing = data["decisions"].as_array().unwrap().first();
             let (decisions, link) = if let Some(existing) = existing {
                 (
@@ -825,9 +832,17 @@ mod fixture_context {
             state.lends.extend(lends.clone());
             Ok(LendResponse { lends })
         }
-        fn lends(&self, _: &[String]) -> ContextResult<LendResponse> {
+        fn lends(&self, attempts: &[String]) -> ContextResult<LendResponse> {
             Ok(LendResponse {
-                lends: self.state.lock().unwrap().lends.clone(),
+                lends: self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .lends
+                    .iter()
+                    .filter(|lend| attempts.contains(&lend.attempt_id))
+                    .cloned()
+                    .collect(),
             })
         }
         fn configure(&self, _: ConfigureRequest) -> ContextResult<ContextStatus> {
@@ -860,3 +875,55 @@ mod fixture_context {
     }
 }
 use fixture_context::PlanFixtureContext;
+
+#[tokio::test]
+async fn a_private_option_is_never_saved_or_accepted_at_the_real_answer_entrypoint() {
+    use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
+    let mut world = World::cycling(vec![]);
+    world.stop().await;
+    world.restart();
+    let context = Arc::new(PlanFixtureContext::from_fixture());
+    {
+        let mut state = context.state.lock().unwrap();
+        state.status.enabled = true;
+        state.listed.pieces.truncate(1);
+        let project = &mut state.listed.projects[0].project;
+        project.locked = true;
+        project.places = vec![ProjectPlace::Repository {
+            repository_id: "repo-sample-1".into(),
+            workspace: FOLDER.into(),
+        }];
+        let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
+        piece.status = PieceStatus::Current;
+        state.found.pieces = vec![piece];
+    }
+    assert!(world.host().connect_project_context(context).is_ok());
+    let bot = Arc::new(Bot {
+        past_context: true,
+        private_question: true,
+        ..Default::default()
+    });
+    bot.will_hear(["plan", "", "", ""]);
+    open(&world, &bot);
+    say(&world, "샘플 저장 화면을 만들어 주세요").await;
+    soon(|| {
+        planned(&world).is_some_and(|work| !work.questions.is_empty())
+            && !world.host().has_pending_work()
+    })
+    .await;
+    let work = planned(&world).unwrap();
+    assert_eq!(bot.calls("plan"), 1);
+    assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
+    let question = &work.questions[0];
+    assert!(question.options.is_empty() && question.text.contains("잠긴 내용을 빼고"));
+    let chosen = json!({"workId":work.id,"questionId":question.id,"optionId":"plan-1/decision/0/question/0"});
+    let answer = ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen).await;
+    assert!(
+        answer.is_err(),
+        "the model's private option never became an answerable option"
+    );
+    assert_eq!(world.dots.sends(), 0);
+    assert!(world.kernel.jobs.lock().unwrap().is_empty());
+    assert!(planned(&world).unwrap().decisions.is_empty());
+    world.stop().await;
+}
