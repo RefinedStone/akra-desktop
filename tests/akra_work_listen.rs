@@ -726,3 +726,196 @@ fn the_listener_cannot_replan_or_change_a_button_answer() {
         });
     }
 }
+
+#[test]
+fn two_named_long_questions_fit_before_history_and_a_partial_reply_changes_neither() {
+    for complete in [false, true] {
+        setup(|db, bot| {
+            let mut w = asking(2);
+            w.goal = "새 예약 절차와 후기 화면을 만듭니다. ".repeat(5);
+            let a = "said-206/decision-101";
+            let b = "said-206/decision-102";
+            for (i, id) in [a, b].into_iter().enumerate() {
+                w.decisions[i + 2].id = id.into();
+                w.decisions[i + 2].ask = format!(
+                    "{}번째 예약의 후기는 예약을 확정한 손님에게만 보일까요? 아니면 누구에게나 보일까요?",
+                    i + 1
+                );
+                w.questions[i].decision_id = Some(id.into());
+            }
+            let attempt: Attempt =
+                serde_json::from_value(fixture()["ledger"]["attempts"][0].clone()).unwrap();
+            let mut receipt: akra_domain::domain::akra_work::attempt::Receipt =
+                serde_json::from_value(fixture()["ledger"]["receipts"][0].clone()).unwrap();
+            receipt.line = "이전 조사 결과입니다. ".repeat(6);
+            db.save(
+                &mut w,
+                WorkChange {
+                    attempts: &[attempt],
+                    receipt: Some(&receipt),
+                    said: None,
+                },
+            )
+            .unwrap();
+            say(&db, &format!("{a}는 예약자만, {b}는 누구나"));
+            let mut t = turn(&[1], "decide");
+            t["workId"] = json!(w.id);
+            t["answers"] = json!([{"decisionId":a,"answer":"예약자만"}]);
+            if complete {
+                t["answers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"decisionId":b,"answer":"누구나"}));
+            }
+            *bot.outputs.lock().unwrap() = vec![json!([t])];
+            run(&db, &bot).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            let card = &inputs[0]["cards"][0];
+            assert_eq!(card["decisions"][0][0], a);
+            assert_eq!(card["decisions"][1][0], b);
+            let after = db.work(&w.id).unwrap().unwrap();
+            if complete {
+                assert!(after.questions.is_empty());
+                assert_eq!(after.revision, w.revision + 1);
+            } else {
+                assert_eq!(after, w);
+                assert!(db.said(1).unwrap()[0].text.contains("하나도 바꾸지"));
+            }
+        });
+    }
+}
+
+#[test]
+fn an_overflowing_set_of_open_questions_cannot_be_partially_committed() {
+    setup(|db, bot| {
+        let mut w = asking(30);
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "첫 번째는 아래에, 마지막은 따로");
+        let mut t = turn(&[1], "decide");
+        t["workId"] = json!(w.id);
+        t["answers"] = json!([{"decisionId":"choice-0","answer":"아래에"}]);
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        assert_eq!(db.works().unwrap(), vec![w]);
+        assert!(db.said(1).unwrap()[0].text.contains("하나도 바꾸지"));
+    });
+}
+
+#[test]
+fn an_explicit_delegation_after_clarification_reaches_only_the_named_work() {
+    setup(|db, bot| {
+        let mut first = asking(23);
+        let mut second = asking(2);
+        second.id = "w-10".into();
+        db.save(&mut first, WorkChange::default()).unwrap();
+        db.save(&mut second, WorkChange::default()).unwrap();
+        say(&db, "만드는 봇이 정한다");
+        run(&db, &bot).unwrap();
+        say(&db, "w-1의 물음은 모두 만드는 봇이 정한다");
+        run(&db, &bot).unwrap();
+        assert!(db.work("w-1").unwrap().unwrap().questions.is_empty());
+        assert_eq!(db.work("w-10").unwrap().unwrap(), second);
+        assert_eq!(db.said(3).unwrap()[0].answers, vec![3]);
+        assert!(bot.inputs.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn changing_a_question_during_delegation_does_not_delegate_the_replacement() {
+    setup(|db, bot| {
+        let mut w = asking(3);
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "만드는 봇이 정한다");
+        let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
+        service
+            .drain(
+                &ListenContext {
+                    workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+                    repository: w.repository.clone(),
+                    project: w.project.clone(),
+                    budget: w.budget.clone(),
+                },
+                &AtomicBool::new(false),
+                Duration::from_secs(1),
+                || {
+                    let mut changed = db.work(&w.id).unwrap().unwrap();
+                    changed.questions[0].text = "다른 물음".into();
+                    changed.revision += 1;
+                    db.save(&mut changed, WorkChange::default()).unwrap();
+                    2
+                },
+                || (),
+            )
+            .unwrap();
+        run(&db, &bot).unwrap();
+        let after = db.work(&w.id).unwrap().unwrap();
+        assert_eq!(after.revision, w.revision + 1);
+        assert_eq!(after.decisions, w.decisions);
+        assert_eq!(after.questions[0].text, "다른 물음");
+        let replies = db.said(1).unwrap();
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].text.contains("바뀌었습니다"));
+        assert!(bot.inputs.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn only_the_union_of_changed_dependencies_is_retired_in_one_revision() {
+    setup(|db, bot| {
+        let mut w = work();
+        w.chunks.remove(0);
+        let mut active = vec![];
+        for (i, chunk) in w.chunks.iter_mut().enumerate() {
+            let mut attempt: Attempt =
+                serde_json::from_value(fixture()["ledger"]["attempts"][1].clone()).unwrap();
+            attempt.id = format!("building-{i}");
+            attempt.chunk_id = Some(chunk.id.clone());
+            attempt.role = Role::Build;
+            attempt.state = AttemptState::Thrown;
+            chunk.needs.clear();
+            chunk.attempt_id = Some(attempt.id.clone());
+            chunk.state = ChunkState::Building;
+            chunk.pull = None;
+            active.push(attempt);
+        }
+        let mut child = w.chunks[0].clone();
+        child.id = "c-dependent".into();
+        child.keeps.clear();
+        child.needs = vec![w.chunks[0].id.clone(), w.chunks[1].id.clone()];
+        child.attempt_id = None;
+        child.state = ChunkState::Waiting;
+        w.chunks.push(child);
+        db.save(
+            &mut w,
+            WorkChange {
+                attempts: &active,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        say(&db, "d-who 누구나, d-place 아래에, d-photo 그대로");
+        let mut t = turn(&[1], "decide");
+        t["workId"] = json!(w.id);
+        t["answers"] = json!([{"decisionId":"d-who","answer":"누구나"},
+            {"decisionId":"d-place","answer":"아래에"},{"decisionId":"d-photo","answer":"받지 않음"}]);
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        let after = db.work(&w.id).unwrap().unwrap();
+        assert_eq!(after.revision, w.revision + 1);
+        assert_eq!(after.chunks[2], w.chunks[2]);
+        assert_eq!(after.decisions[1], w.decisions[1]);
+        for i in [0, 1, 3] {
+            assert_eq!(after.chunks[i].state, ChunkState::Dropped);
+            assert_eq!(after.chunks[i].revision, after.revision);
+        }
+        let attempts = db.attempts(Some(&w.id)).unwrap();
+        assert!(attempts.contains(&active[2]));
+        assert_eq!(
+            attempts
+                .iter()
+                .filter(|a| a.state == AttemptState::Dropped)
+                .count(),
+            2
+        );
+    });
+}

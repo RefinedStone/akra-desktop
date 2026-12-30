@@ -130,9 +130,9 @@ impl Card {
         chunks.sort_by_key(rank_chunk);
         let mut choices: Vec<_> = work.decisions.iter().filter(|d| !d.locked).collect();
         let rank = |d: &&Decision| {
-            if speech.contains(&d.id) {
+            if super::decisions::named(speech, d) {
                 0
-            } else if speech.contains(&d.ask) {
+            } else if super::decisions::open(work, d) {
                 1
             } else if d.answer.is_none() {
                 2
@@ -152,10 +152,10 @@ impl Card {
         let explicit = chunks.partition_point(|c| rank_chunk(c).0 == 0);
         let first = choices.partition_point(|d| rank(d) <= 2);
         self.add_chunks(work, &chunks[..explicit])?;
-        self.add_decisions(work, &choices[..first])?;
+        self.add_decisions(work, &choices[..first], true)?;
         let shown = explicit.max(1).min(chunks.len());
         self.add_chunks(work, &chunks[explicit..shown])?;
-        self.add_decisions(work, &choices[first..])?;
+        self.add_decisions(work, &choices[first..], false)?;
         self.add_chunks(work, &chunks[shown..])?;
         Ok(true)
     }
@@ -177,7 +177,12 @@ impl Card {
         Ok(())
     }
 
-    fn add_decisions(&mut self, work: &Work, decisions: &[&Decision]) -> Result<()> {
+    fn add_decisions(
+        &mut self,
+        work: &Work,
+        decisions: &[&Decision],
+        priority: bool,
+    ) -> Result<()> {
         for d in decisions {
             self.decisions.push((
                 d.id.clone(),
@@ -185,6 +190,20 @@ impl Card {
                 super::decisions::open(work, d),
             ));
             self.omitted -= 1;
+            if priority && !self.fits()? {
+                // Keep a useful goal. Spend space on open questions before
+                // the last receipt, counting JSON escapes in the real input.
+                let mut excess = serde_json::to_string(&*self)?
+                    .chars()
+                    .count()
+                    .saturating_sub(LIMIT);
+                for (field, min) in [(&mut self.receipt, 0), (&mut self.goal, 12)] {
+                    let length = field.chars().count();
+                    let remove = excess.min(length.saturating_sub(min));
+                    *field = cut(field, length - remove);
+                    excess -= remove;
+                }
+            }
             if !self.fits()? {
                 self.decisions.pop();
                 self.omitted += 1;
