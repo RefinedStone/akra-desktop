@@ -198,6 +198,21 @@ it("keeps the last state after a failed read and says so", async () => {
   expect(g.view().unread).toBe(false);
 });
 
+it.each(["dispose", "unlink"] as const)("asks nothing more when the list arrives after %s", async (end) => {
+  const g = setup({ enabled: true, progress: progress("done", 9) });
+  await settle();
+  let arrive = () => {};
+  g.answer((method) => method === methods.list ? new Promise((resolve) => { arrive = () => resolve(undefined); }) : undefined);
+  void g.source.refresh();
+  await settle();
+  const before = g.view(), count = g.calls.length;
+  expect(g.calls.at(-1)!.method).toBe(methods.list);
+  if (end === "dispose") g.source.dispose(); else g.unlink();
+  arrive();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([g.view(), g.calls.length]).toEqual([before, count]);
+});
+
 it.each(["dispose", "unlink"] as const)("sends nothing and changes nothing after %s", async (end) => {
   const g = setup();
   await settle();

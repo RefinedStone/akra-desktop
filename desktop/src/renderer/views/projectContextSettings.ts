@@ -109,6 +109,7 @@ export function openContextSettings(link: ContextLink) {
       if (status.enabled || view?.picks) {
         projects = view?.projects ?? null;
         if (list || !projects || view?.picks) projects = (await request<ListContextResult>(methods.list, {})).projects;
+        if (late()) { dirty = true; return; }
         // 켜져 있으면 목록을 만들 때 전체 수와 읽기 상태도 바뀐다.
         if (list && status.enabled) status = statusOf(await request(methods.status, {}));
       }
