@@ -1,3 +1,4 @@
+import { projectContext } from "./projectContext";
 import { engineSettings } from "./engineSettings";
 import { akra } from "./akra";
 import { common } from "./common";
@@ -26,4 +27,4 @@ import { vaultRestore } from "./vaultRestore";
 import { views } from "./views";
 import { work } from "./work";
 
-export const ko = { ...akra, ...engineSettings, ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...hostText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };
+export const ko = { ...projectContext, ...akra, ...engineSettings, ...common, ...agentUi, ...app, ...browser, ...commands, ...conversation, ...design, ...extensions, ...git, ...goalText, ...hostText, ...kernel, ...kernelText, ...main, ...rpc, ...savedViews, ...session, ...shared, ...sidebar, ...skills, ...storage, ...terminal, ...vaultRestore, ...views, ...work };

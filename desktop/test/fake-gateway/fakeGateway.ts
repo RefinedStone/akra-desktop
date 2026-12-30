@@ -1,3 +1,4 @@
+import { projectContextReplies } from "./projectContext.ts";
 // 가짜 Gateway: Gateway 녹화 파일(JSONL, P1 §4.6)을 읽어 요청 method 에 맞는 응답을 재생한다.
 // unix 소켓이나 Windows named pipe 에서 WebSocket 을 받는다. 턴을 쓰지 않고 화면과 접속을 시험한다 (D-13).
 import { readFileSync } from "node:fs";
@@ -220,6 +221,8 @@ export async function startFakeGateway(
   recordingPaths: string | string[],
   options: {
     kernel?: FakeKernel;
+    /** V2 shared synthetic contract. Omitted means unsupported; starts OFF. */
+    projectContext?: boolean;
     work?(method: string, params: Record<string, unknown>): FakeKernelReply;
     onRequest?(method: string, params: Record<string, unknown>, host: string): void;
     /** Synthetic native-owner provider responses; never calls a real provider or credential store. */
@@ -271,6 +274,7 @@ export async function startFakeGateway(
     beforeDotSend?(): Promise<void> | undefined;
   } & FakeChatOptions = {},
 ): Promise<FakeGateway> {
+  const projectContext = options.projectContext ? projectContextReplies() : undefined;
   // 작업 컨텍스트의 바뀜 상태이다: `스레드 id\n문서 키`. 읽은 문서는 같은 버전으로 다시 바뀜이 되지 않는다.
   const changedDocuments = new Set<string>();
   const readDocuments = new Set<string>();
@@ -380,6 +384,13 @@ export async function startFakeGateway(
       options.onRequest?.(message.method, message.params ?? {}, host);
       if (message.method === "initialize" && (message.params as { capabilities?: { experimentalApi?: boolean } })?.capabilities?.experimentalApi) experimentalSockets.add(socket);
       const hasId = message.id !== undefined && message.id !== null;
+      if (hasId && message.method.startsWith("akra/project/")) {
+        const reply = !remote && projectContext
+          ? projectContext(message.method, message.params ?? {})
+          : { error: { code: -32601, message: "project fixture unsupported" } };
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply }));
+        return;
+      }
       if (hasId && !remote && options.work && message.method.startsWith("akra/work/")) {
         const reply = options.work(message.method, message.params ?? {});
         void Promise.resolve(reply.replyAfter).then(() => {

@@ -1,0 +1,120 @@
+/** V2 맥락 계약. Rust project_context_port.rs 와 같은 본보기 JSON 을 쓴다. 화면/저장은 아직 없다. */
+export const PROJECT_METHODS = {
+  status: "akra/project/status",
+  configure: "akra/project/configure",
+  list: "akra/project/list",
+  find: "akra/project/find",
+  lend: "akra/project/lend",
+  putPiece: "akra/project/piece/put",
+  editPiece: "akra/project/piece/edit",
+  pinPiece: "akra/project/piece/pin",
+  deletePiece: "akra/project/piece/delete",
+  lock: "akra/project/lock",
+  forget: "akra/project/forget",
+  clearIndex: "akra/project/index/clear",
+} as const;
+export const PROJECT_CHANGED = "akra/project/changed";
+export const PROJECT_DISABLED = "project_context_disabled";
+export const PIECE_KINDS = ["decision", "fact", "method", "state"] as const;
+export const SOURCE_KINDS = ["said", "talk", "commit", "pull_request", "file", "document", "web"] as const;
+export const CONTEXT_RECIPIENTS = ["local", "dot"] as const;
+export const TALK_PROVIDERS = ["codex", "claude"] as const;
+export const TALK_SPEAKERS = ["user", "agent"] as const;
+
+export type PieceKind = (typeof PIECE_KINDS)[number];
+export type SourceKind = (typeof SOURCE_KINDS)[number];
+export type TalkProvider = (typeof TALK_PROVIDERS)[number];
+export type ProjectPlace =
+  | { readonly kind: "repository"; readonly repositoryId: string; readonly workspace: string }
+  | { readonly kind: "folder"; readonly path: string };
+export interface Project {
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: readonly string[];
+  readonly places: readonly ProjectPlace[];
+  readonly locked: boolean;
+  readonly generation: number;
+}
+export type PieceAuthor = { readonly kind: "person" } | { readonly kind: "akra" } | { readonly kind: "bot"; readonly workId: string };
+export interface Piece {
+  readonly id: string;
+  readonly projectId: string;
+  readonly kind: PieceKind;
+  readonly ask: string | null;
+  readonly text: string;
+  readonly sourceKind: SourceKind;
+  readonly sourceRef: string;
+  readonly sourceVersion: string | null;
+  readonly seenAt: number;
+  readonly author: PieceAuthor;
+  readonly coveredBy: string | null;
+  readonly pinned: boolean;
+}
+export interface PieceRef { readonly pieceId: string; readonly projectId: string }
+export interface ReadPiece extends PieceRef {
+  readonly ask: string | null;
+  readonly text: string;
+  readonly sourceKind: SourceKind;
+  readonly sourceRef: string;
+  readonly sourceVersion: string | null;
+  readonly seenAt: number;
+}
+export interface ProjectCandidate { readonly projectId: string; readonly name: string }
+export interface Lend {
+  readonly workId: string;
+  readonly attemptId: string;
+  readonly piece: ReadPiece;
+  readonly at: number;
+}
+export interface ContextStatus { readonly enabled: boolean; readonly readTalks: number; readonly totalTalks: number }
+export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
+export interface ListContextResult { readonly projects: readonly Project[]; readonly pieces: readonly Piece[] }
+export interface FindContextParams {
+  readonly query: string;
+  readonly terms: readonly string[];
+  readonly currentProject: string | null;
+  readonly allowedProjects: readonly string[];
+}
+export interface FindContextResult {
+  readonly candidates: readonly ProjectCandidate[];
+  readonly pieces: readonly ReadPiece[];
+  readonly excerpts: readonly TalkExcerpt[];
+  readonly omitted: number;
+  readonly hasLocked: boolean;
+}
+export interface LendParams {
+  readonly workId: string;
+  readonly attemptId: string;
+  readonly currentProject: string | null;
+  readonly recipient: (typeof CONTEXT_RECIPIENTS)[number];
+  readonly pieces: readonly PieceRef[];
+  readonly allowedProjects: readonly string[];
+}
+export interface LendResult { readonly lends: readonly Lend[] }
+export interface PutPieceParams { readonly piece: Piece; readonly expectedGeneration: number }
+export interface EditPieceParams { readonly piece: PieceRef; readonly ask: string | null; readonly text: string; readonly expectedGeneration: number }
+export interface PinPieceParams { readonly piece: PieceRef; readonly pinned: boolean; readonly expectedGeneration: number }
+export interface DeletePieceParams { readonly piece: PieceRef; readonly expectedGeneration: number }
+export interface LockProjectParams { readonly projectId: string; readonly locked: boolean; readonly expectedGeneration: number }
+export interface ForgetProjectParams { readonly projectId: string; readonly expectedGeneration: number }
+export interface ForgottenProject { readonly projectId: string; readonly generation: number; readonly sourceIds: readonly string[] }
+export interface ClearIndexParams { readonly projectId: string | null }
+export type EmptyContext = Record<string, never>;
+export interface TalkExcerpt {
+  readonly projectId: string;
+  readonly provider: TalkProvider;
+  readonly sourceId: string;
+  readonly itemId: string;
+  readonly text: string;
+  readonly sourceVersion: string | null;
+  readonly seenAt: number;
+}
+export interface IndexedTalk extends TalkExcerpt { readonly generation: number; readonly speaker: (typeof TALK_SPEAKERS)[number] }
+export interface TalkCheckpoint {
+  readonly projectId: string;
+  readonly generation: number;
+  readonly provider: TalkProvider;
+  readonly sourceId: string;
+  readonly cursor: string | null;
+  readonly complete: boolean;
+}
