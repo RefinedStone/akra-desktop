@@ -4,13 +4,13 @@ use crate::application::port::inbound::akra_work_host_port::{
     ReadResponse, SayResponse, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::inbound::project_context_port::{
-    ProjectContextError, ProjectContextPort,
+    EditPieceRequest, ProjectContextError, ProjectContextPort,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
 use crate::domain::akra_work::Said;
 use crate::domain::akra_work::engine::EngineSettings;
-use crate::domain::project_context::SourceKind;
+use crate::domain::project_context::{PieceRef, SourceKind};
 use std::time::Duration;
 
 #[tokio::test]
@@ -127,4 +127,51 @@ async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_n
 
     let again = answer(&world, "환불 좌석은 어떻게 했지?", &folder).await;
     assert_eq!(refs(&again), [decided, talk_item("talk-seat", 0)]);
+}
+
+/// 만드는 봇에 보낸 글의 조각과 적어 둔 빌림이 같고, 조각을 고친 뒤에도 그때의 글이 남는다. dot 만 가짜이다.
+#[tokio::test(start_paused = true)]
+async fn the_bot_that_builds_gets_the_piece_and_the_ledger_keeps_what_it_read() {
+    const DECIDED: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
+    let context = ContextWorld::new();
+    context.turn_on();
+    context.collected(3);
+    let port = context.context();
+    let booking = context.project("sample-booking");
+    let source = talk_item("talk-refund", 1);
+    let put = piece(&booking, SourceKind::Talk, &source, DECIDED);
+    let kept = port.put_piece(put).unwrap();
+
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.chunks[0].task = "환불 안내를 화면에 보인다".into();
+    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking");
+    let mut world = World::cycling(vec![work]);
+    world.context = Some(port.clone());
+    world.restart();
+    world.start();
+    cycle::until(|| world.dots.sends() == 1).await;
+    let (_, sent) = world.last_said();
+    assert_eq!(sent.matches(DECIDED).count(), 1, "{sent}");
+    assert!(
+        sent.contains(&serde_json::to_string(&source).unwrap()),
+        "{sent}"
+    );
+
+    let edit = EditPieceRequest {
+        piece: PieceRef {
+            piece_id: kept.id,
+            project_id: booking.id,
+        },
+        ask: kept.ask,
+        text: "하루 전까지 환불한다".into(),
+        expected_generation: booking.generation,
+    };
+    port.edit_piece(edit).unwrap();
+    let attempts = world.ledger().attempts(Some("w-1")).unwrap();
+    let lends = port.lends(&[attempts[0].id.clone()]).unwrap().lends;
+    assert_eq!(lends.len(), 1);
+    assert_eq!(
+        (&*lends[0].work_id, &*lends[0].piece.text),
+        ("w-1", DECIDED)
+    );
 }
