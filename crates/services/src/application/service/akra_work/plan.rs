@@ -24,6 +24,8 @@ use crate::domain::akra_work::{
 
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const TITLE_MAX_CHARS: usize = 80;
+/// 사람이 한 번 시킨 기획이 코드를 찾아 보는 수이다. 봇은 못 찾은 것을 말만 바꾸어 끝없이 다시 묻기도 한다.
+const MAX_EXPLORES: usize = 3;
 const NOTHING_LEFT: &str =
     "결정이 바뀌어 만들 것이 남지 않았습니다. 그만둘지, 다른 것을 만들지 말씀해 주세요.";
 const TWICE: &str =
@@ -86,7 +88,7 @@ impl PlanService<'_> {
             attempt.revision = work.revision;
             return self.save(&mut work, &[attempt]);
         }
-        let (facts, paths, code);
+        let (facts, unread, paths, code);
         let returned = now.returned(&work.id);
         let input = match attempt.role {
             Role::Explore => {
@@ -106,8 +108,10 @@ impl PlanService<'_> {
             Role::Review => SpecialistInput::ReviewPlan,
             _ => {
                 facts = self.facts(now)?;
+                unread = now.unread(&facts);
                 SpecialistInput::Plan {
                     facts: &facts,
+                    unread: &unread,
                     returned: &returned,
                 }
             }
@@ -162,9 +166,13 @@ impl PlanService<'_> {
 
     /// 봇 하나가 끝났다. 사람을 기다리는 물음이 있어도 조사할 것이 있으면 이어서 조사한다. 정할 것이 남아 있으면 나누지 않는다.
     fn follow(&self, now: &Now, last: &Attempt) -> Result<Step> {
+        let round = now.round(&now.work.id).into_iter();
+        let explores = round.filter(|(it, _)| explored(it)).count();
         let looked = |decision: &Decision| {
             let mut explored = now.attempts.iter().filter(|it| explored(it));
-            now.work.repository.is_none() || explored.any(|it| it.revision >= decision.revision)
+            now.work.repository.is_none()
+                || explores >= MAX_EXPLORES
+                || explored.any(|it| it.revision >= decision.revision)
         };
         let mut open = now.work.decisions.iter().filter(|it| researching(it));
         if open.clone().any(looked) {
@@ -431,6 +439,16 @@ impl Now {
             }
         }
         round
+    }
+
+    /// 마지막 탐색이 골랐지만 읽지 못한 파일이다.
+    fn unread(&self, facts: &[Finding]) -> Vec<String> {
+        let last = self.attempts.iter().rev().find(|it| explored(it));
+        let picked = last.into_iter().flat_map(|it| &it.findings);
+        picked
+            .map(|it| it.source.clone())
+            .filter(|path| facts.iter().all(|fact| fact.source != *path))
+            .collect()
     }
 
     /// 맡은 봇의 물음이다. 그 뒤에 기획이나 쪼개기가 한 번 답하면 없다: 그다음의 까닭은 그 답에 있다.

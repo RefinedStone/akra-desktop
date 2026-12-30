@@ -64,7 +64,12 @@ impl AkraWorkCodePort for World {
         Ok(self.files.iter().map(|(path, _)| path.clone()).collect())
     }
     fn read(&self, _: &WorkRepository, paths: &[String]) -> Result<Vec<CodeFile>> {
-        let files = self.files.iter().filter(|(path, _)| paths.contains(path));
+        // 이름은 보이지만 내용은 주지 않는 파일이다. 비밀처럼 보이는 글이 든 파일이 그렇다.
+        let shared = self
+            .files
+            .iter()
+            .filter(|(path, _)| path != "app/hidden.rs");
+        let files = shared.filter(|(path, _)| paths.contains(path));
         let files = files.map(|(path, text)| CodeFile {
             path: path.clone(),
             text: text.clone(),
@@ -509,6 +514,41 @@ fn what_the_research_cannot_answer_is_asked_once() {
     assert_eq!(work.questions.len(), 1);
     assert_eq!(work.questions[0].text, "환불은 누가 하나");
     assert_eq!(work.decisions[0].by, DecidedBy::Person);
+}
+
+#[test]
+fn a_plan_is_told_which_picked_file_it_cannot_read() {
+    let mut world = World::new([
+        plan("facts", json!([research("로그인")])),
+        pick(&["app/reserve.rs", "app/hidden.rs"]),
+        plan("person", json!([])),
+    ]);
+    world.files.push(("app/hidden.rs".into(), String::new()));
+    world.run();
+    let calls = world.calls();
+    assert_eq!(calls[0]["unread"], json!([]));
+    assert_eq!(calls[2]["unread"], json!(["app/hidden.rs"]));
+    assert_eq!(calls[2]["facts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_plan_that_rewords_what_it_cannot_find_stops_after_three_looks() {
+    let again = |ask| {
+        [
+            plan("facts", json!([research(ask)])),
+            pick(&["app/reserve.rs"]),
+        ]
+    };
+    let asks = ["어디서 읽나", "누가 읽나", "언제 읽나"];
+    let mut story: Vec<_> = asks.into_iter().flat_map(again).collect();
+    story.push(plan("facts", json!([research("어떻게 읽나")])));
+    let world = World::new(story);
+    world.run();
+    let work = world.work();
+    let looks = world.attempts().iter().filter(|it| it.0 == Explore).count();
+    assert_eq!((looks, world.calls().len()), (3, 7));
+    assert_eq!(work.questions.len(), 4);
+    assert!(work.chunks.is_empty());
 }
 
 #[test]

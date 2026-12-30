@@ -42,6 +42,7 @@ fn line_ranges_and_quoted_windows_paths_are_matched_in_full() {
 fn the_plan_bot_is_told_how_many_sheet_parts_fit() {
     let input = SpecialistInput::Plan {
         facts: &[],
+        unread: &[],
         returned: &[],
     };
     let schema = schema(&input);
