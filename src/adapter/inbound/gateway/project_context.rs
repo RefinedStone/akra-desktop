@@ -10,29 +10,30 @@ use crate::application::port::inbound::project_context_port::*;
 
 pub(super) const PREFIX: &str = "akra/project/";
 
-/// 라우터가 전달하려는 프레임 중 중복 키, 일괄 요청 등으로 숨은 프로젝트 요청을 막는다.
-/// 다른 요청의 본문에 들어 있는 예시는 검사하지 않는다.
+/// Serde 는 배열도 구조체의 필드 순서로 읽는다. 라우터가 일괄 요청의 첫 항목을
+/// 일반 요청의 id 로 받아 녹화하기 전에 검사한다. 본문 속의 예시는 검사하지 않는다.
 pub(super) fn malformed_frame(text: &str) -> bool {
     if !text.contains(PREFIX) && !text.contains(r"\/") && !text.contains(r"\u") {
         return false;
     }
     #[derive(Deserialize)]
     struct Frame {
-        method: Option<Value>,
+        #[serde(rename = "id")]
+        _id: Option<serde::de::IgnoredAny>,
+        method: Option<String>,
     }
-    let private = |frame: Frame| {
-        frame
-            .method
-            .as_ref()
-            .and_then(Value::as_str)
-            .is_some_and(|name| name.starts_with(PREFIX))
-    };
     if text.trim_start().starts_with('[') {
-        serde_json::from_str::<Vec<Frame>>(text)
-            .map_or(true, |batch| batch.into_iter().any(private))
-    } else {
-        serde_json::from_str::<Frame>(text).map_or(true, private)
+        return serde_json::from_str::<Vec<Frame>>(text).map_or(true, |batch| {
+            batch.iter().any(|frame| {
+                frame
+                    .method
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with(PREFIX))
+            })
+        });
     }
+    // 중복 id 나 method 로 일반 전달 경로에 빠지는 요청도 거절한다.
+    serde_json::from_str::<Frame>(text).is_err()
 }
 
 /// 목록은 네트워크 폴더를 읽을 수 있다. 상태 확인을 포함해 동기 호출은 읽기 고리 밖에서 한다.
