@@ -1216,6 +1216,13 @@ Akra Desktop (`desktop/`) runs from source as a development build; it has no pac
   conversation and names the reason under it. After a send that the service did not refuse, but that failed, Desktop says that
   the result is unknown and that a second send can make a duplicate, and it reads the room again. When the room answers 30 messages, the chat says that older ones are not shown
   (`desktop/src/renderer/views/DotChat.tsx`).
+- For Akra work on Windows, a Gateway started by Desktop looks for `AKRA_GITHUB_TOKEN`, `GH_TOKEN`, then
+  `GITHUB_TOKEN`. It asks a trusted `gh auth token --hostname github.com` next. If no login is available it reads
+  only the active GitHub CLI entry `gh:github.com:` in Windows Credential Manager. This works even when the
+  Gateway cannot trust `APPDATA`. The Gateway keeps the folder checks, ignores repository credential helpers
+  and requires a matching account before a PR write. A rejected API request never switches accounts.
+  If the CLI is unavailable the repository lookup uses the same trusted curl transport as PR review.
+  A manually started Gateway keeps the existing login paths.
 - Throw to a dot (plan 65, #4446): `akra/dots/throw` with `{ id, workspace, task }` sends one task to the dot that the
   engine settings name, and answers `{ attempt, receipts }`. The work, the attempt, and the text are in
   `akra-work/akra-work.db` of the Akra home before the message leaves. The dot gets the GitHub repository of the folder

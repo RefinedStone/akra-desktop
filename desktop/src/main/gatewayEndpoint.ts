@@ -26,10 +26,12 @@ export interface GatewayLaunchOptions {
   resourcesDir?: string;
 }
 
-export function startGatewayDaemon(launch: GatewayLaunchContext): void {
+export function startGatewayDaemon(launch: GatewayLaunchContext, platform: NodeJS.Platform = process.platform): void {
   try {
     const child = spawn(launch.executable, [], {
-      env: launch.env, cwd: launch.cwd, detached: true, stdio: "ignore", windowsHide: true,
+      // The Windows daemon resolves its own login. No saved credential enters Electron.
+      env: platform === "win32" ? { ...launch.env, AKRA_DESKTOP_GATEWAY: "1" } : launch.env,
+      cwd: launch.cwd, detached: true, stdio: "ignore", windowsHide: true,
     });
     child.on("error", error => console.error(`akra-gateway could not start: ${error.message}`));
     child.unref();

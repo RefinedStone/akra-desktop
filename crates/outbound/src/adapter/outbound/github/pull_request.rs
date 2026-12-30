@@ -46,9 +46,7 @@ pub struct GithubPullRequestAdapter {
 
 impl GithubPullRequestAdapter {
     pub fn from_local_github_credentials(repo_root: &Path) -> Result<Self> {
-        let client = Arc::new(GithubReviewPollerAdapter::from_local_github_credentials(
-            repo_root,
-        )?);
+        let client = Arc::new(GithubReviewPollerAdapter::for_akra_work(repo_root)?);
         Ok(Self {
             reads: GithubPrValidationAdapter {
                 api: client.clone(),
