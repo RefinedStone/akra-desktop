@@ -82,7 +82,18 @@ impl Drop for Fixture {
 }
 
 fn projects(folders: &[&str]) -> Vec<FoundProject> {
-    ProjectPlacesAdapter.projects(&folders.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+    projects_of(&folders.iter().map(|f| (*f, None)).collect::<Vec<_>>())
+}
+
+/// 폴더와 원본에 적힌 원격 주소이다.
+fn projects_of(folders: &[(&str, Option<&str>)]) -> Vec<FoundProject> {
+    let talk = |(cwd, url): &(&str, Option<&str>)| Talk {
+        id: "talk".into(),
+        cwd: cwd.to_string(),
+        repository: url.map(|url| RepositoryAddress::parse(url).unwrap()),
+        updated_at: 0,
+    };
+    ProjectPlacesAdapter.projects(&folders.iter().map(talk).collect::<Vec<_>>())
 }
 
 fn shown(path: &str) -> String {
@@ -290,4 +301,93 @@ fn a_folder_outside_a_repository_is_its_own_project() {
             folder.rsplit(['/', '\\']).next()
         );
     }
+}
+
+const SSH: &str = "git@code.example.invalid:team/sample.git";
+const HTTPS: &str = "https://code.example.invalid/team/sample";
+const FORK: &str = "https://code.example.invalid/fork/sample";
+
+#[test]
+fn a_removed_worktree_outside_the_repository_joins_the_only_project_with_its_address() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let worktree = fixture.worktree("sample-app", "elsewhere/first");
+    let fork = fixture.repository("fork");
+    let talks = [
+        (&*worktree, Some(SSH)),
+        (&*fork, Some(FORK)),
+        (&*main, Some(HTTPS)),
+    ];
+    for identified in [false, true] {
+        if identified {
+            fixture.git(
+                "sample-app",
+                &["worktree", "add", "--quiet", "--detach", &worktree],
+            );
+            identify(&main);
+        }
+        let before = projects_of(&talks);
+        assert_eq!(before.len(), 2);
+        assert_eq!(before[0].folders, [&*worktree, &main]);
+        fixture.git("sample-app", &["worktree", "remove", "--force", &worktree]);
+        let files = fixture.files();
+        // 없어진 폴더의 대화가 먼저 나와도 이름, 자리, id 는 저장소의 것이다.
+        assert_eq!(projects_of(&talks), before);
+        assert_eq!(fixture.files(), files);
+    }
+}
+
+#[test]
+fn a_removed_folder_without_one_clear_repository_stays_alone() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let copy = fixture.repository("copy");
+    // 주소는 대화에 적힌 것만 본다. 저장소의 설정은 읽지 않는다.
+    fixture.git("sample-app", &["remote", "add", "origin", SSH]);
+    let notes = fixture.folder("notes");
+    let gone = ["gone-first", "gone-second"].map(|name| {
+        let path = fixture.0.join(name);
+        path.to_str().unwrap().to_owned()
+    });
+    let alone = |talks: &[(&str, Option<&str>)]| {
+        let found = projects_of(talks);
+        let folder = found.iter().find(|found| found.folders.contains(&gone[0]));
+        assert_eq!(folder.unwrap().folders, [&*gone[0]], "{found:#?}");
+    };
+    // 적힌 주소가 한쪽에 없다.
+    alone(&[(&main, None), (&gone[0], Some(SSH))]);
+    alone(&[(&main, Some(SSH)), (&gone[0], None)]);
+    // 같은 주소의 저장소가 둘이다. 두 저장소도 섞지 않는다.
+    let two = [
+        (&*main, Some(SSH)),
+        (&*copy, Some(HTTPS)),
+        (&*gone[0], Some(SSH)),
+    ];
+    alone(&two);
+    assert_eq!(projects_of(&two).len(), 3);
+    // 다른 저장소이다. 저장소가 아닌 폴더와 없어진 폴더끼리는 묶지 않는다.
+    alone(&[
+        (&main, Some(FORK)),
+        (&notes, Some(SSH)),
+        (&gone[0], Some(SSH)),
+        (&gone[1], Some(SSH)),
+    ]);
+    // 주소가 바뀐 적이 있어 저장소 둘과 이어진다.
+    alone(&[
+        (&main, Some(SSH)),
+        (&copy, Some(FORK)),
+        (&gone[0], Some(SSH)),
+        (&gone[0], Some(FORK)),
+    ]);
+}
+
+#[test]
+fn a_removed_folder_inside_a_repository_stays_there_whatever_its_address() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let copy = fixture.repository("copy");
+    let removed = format!("{main}/worktrees/removed");
+    let found = projects_of(&[(&main, None), (&copy, Some(SSH)), (&removed, Some(SSH))]);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].folders, [&*main, &removed]);
 }
