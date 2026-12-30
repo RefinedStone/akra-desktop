@@ -2,7 +2,7 @@
 
 2026-12-30 · [#4552](https://github.com/RefinedStone/akra-desktop/issues/4552) · 기준 코드 `7db927fb5`
 
-**실제 기획 점수는 아직 없다.** [첫 판정](akra-v1-verdict.md)에서 쓴 43·44·45는 다시 쓰지 않는다.
+[두 번째 판정과 실제 점수](akra-v1-replay-verdict.md)는 이 채점표를 고정한 뒤 기록했다. [첫 판정](akra-v1-verdict.md)에서 쓴 43·44·45는 다시 쓰지 않는다.
 기획의 질문을 고친 [#4555](https://github.com/RefinedStone/akra-desktop/pull/4555) 이후에 다른 기획 셋의 입력과 채점표를 고정했다.
 아래에서 확인한 것은 과거 코드의 분리와 탐색에 주는 파일 목록의 크기이다.
 [plan 65 §5.2](../plan/65-borrowed-context.md#52-v1-의-pr)의 실제 모델과 dot 사용에는 매번 사용자의 허락과 호출 상한이 필요하다.
