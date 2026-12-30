@@ -77,6 +77,7 @@ impl ProjectContextPort for FakeProjectContext {
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let mut state = self.state.lock().unwrap();
         state.status.enabled = request.enabled;
+        state.status.progress.reading |= request.enabled && state.status.progress.read_talks == 0;
         for project in &mut state.listed.projects {
             if request.locked_projects.contains(&project.id) {
                 project.locked = true;
@@ -84,8 +85,18 @@ impl ProjectContextPort for FakeProjectContext {
         }
         Ok(state.status)
     }
+    fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
+        let mut state = self.enabled()?;
+        state.status.progress.reading = reading;
+        Ok(state.status)
+    }
     fn list(&self) -> ContextResult<ListResponse> {
-        Ok(self.enabled()?.listed.clone())
+        let state = self.state.lock().unwrap();
+        let mut listed = state.listed.clone();
+        if !state.status.enabled {
+            listed.pieces.clear();
+        }
+        Ok(listed)
     }
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let mut state = self.enabled()?;
@@ -200,7 +211,10 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn clear_index(&self, _request: ClearIndexRequest) -> ContextResult<ContextStatus> {
         let mut state = self.enabled()?;
-        state.status.read_talks = 0;
+        state.status.progress = ReadProgress {
+            total_talks: state.status.progress.total_talks,
+            ..Default::default()
+        };
         Ok(state.status)
     }
 }
@@ -212,7 +226,9 @@ mod tests {
     fn off_until_configured_and_records_immutable_lends_and_puts() {
         let fake = FakeProjectContext::from_fixture();
         assert_eq!(fake.status().unwrap(), ContextStatus::default());
-        assert_eq!(fake.list(), Err(ProjectContextError::Disabled));
+        let off = fake.list().unwrap();
+        assert!(!off.projects.is_empty() && off.pieces.is_empty());
+        assert_eq!(fake.set_reading(true), Err(ProjectContextError::Disabled));
         fake.configure(ConfigureRequest {
             enabled: true,
             locked_projects: vec![],

@@ -1,10 +1,11 @@
 //! V2 공통 입구와 Gateway wire 계약 (#4560). M17 이 로컬 요청에 연결한다.
-//! 꺼짐은 미지원과 다르다. 상태와 켜기는 꺼져 있어도 받아야 한다.
+//! 꺼짐은 미지원과 다르다. 상태, 켜기, 프로젝트 목록은 꺼져 있어도 받아야 한다.
 use crate::domain::project_context::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROJECT_STATUS_METHOD: &str = "akra/project/status";
 pub const PROJECT_CONFIGURE_METHOD: &str = "akra/project/configure";
+pub const PROJECT_READING_METHOD: &str = "akra/project/reading";
 pub const PROJECT_LIST_METHOD: &str = "akra/project/list";
 pub const PROJECT_FIND_METHOD: &str = "akra/project/find";
 pub const PROJECT_LEND_METHOD: &str = "akra/project/lend";
@@ -21,6 +22,7 @@ pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
 pub const PROJECT_METHODS: &[&str] = &[
     PROJECT_STATUS_METHOD,
     PROJECT_CONFIGURE_METHOD,
+    PROJECT_READING_METHOD,
     PROJECT_LIST_METHOD,
     PROJECT_FIND_METHOD,
     PROJECT_LEND_METHOD,
@@ -39,7 +41,10 @@ pub fn is_project_method(method: &str) -> bool {
 
 /// M17 연결용 계약이다. false 는 미지원이 아니라 Disabled 로 거절한다.
 pub fn available_when_disabled(method: &str) -> bool {
-    matches!(method, PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD)
+    matches!(
+        method,
+        PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD | PROJECT_LIST_METHOD
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,7 +69,12 @@ pub type ContextResult<T> = Result<T, ProjectContextError>;
 pub trait ProjectContextPort: Send + Sync {
     fn status(&self) -> ContextResult<ContextStatus>;
     /// 기본은 꺼짐. 켜기와 초기 잠금은 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
+    /// 읽은 대화가 없으면 켤 때 읽기를 시작한다. 있으면 끄기 전의 `reading` 을 그대로 쓴다.
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus>;
+    /// 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 이어 읽기, 읽지 못한 것만 다시
+    /// 시도하기, 색인을 지운 뒤의 다시 읽기가 모두 이 요청이다.
+    fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus>;
+    /// 꺼져 있으면 프로젝트만 주고 조각은 비운다. 사람이 켜기 전에 잠글 프로젝트를 고른다.
     fn list(&self) -> ContextResult<ListResponse>;
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다.
@@ -75,6 +85,7 @@ pub trait ProjectContextPort: Send + Sync {
     fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty>;
     fn lock(&self, request: LockRequest) -> ContextResult<Project>;
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
+    /// 지운 뒤에는 읽기를 멈춘다. 지운 말을 저절로 다시 읽지 않는다.
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
 }
 
@@ -87,6 +98,12 @@ pub struct Empty {}
 pub struct ConfigureRequest {
     pub enabled: bool,
     pub locked_projects: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetReadingRequest {
+    pub reading: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

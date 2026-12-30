@@ -47,7 +47,8 @@ pub trait ProjectContextStorePort: Send + Sync {
         source_ids: &[String],
     ) -> StoreResult<ForgottenProject>;
     fn forgotten(&self) -> StoreResult<Vec<ForgottenProject>>;
-    fn save_progress(&self, read_talks: u64, total_talks: u64) -> StoreResult<()>;
+    /// 모으기 (M16) 만 부른다. 켜짐은 바꾸지 않는다: 끈 뒤에 늦게 온 쓰기가 다시 켜지 못한다.
+    fn save_progress(&self, progress: &ReadProgress) -> StoreResult<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

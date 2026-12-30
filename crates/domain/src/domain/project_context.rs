@@ -166,7 +166,19 @@ pub struct Lend {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextStatus {
     pub enabled: bool,
+    pub progress: ReadProgress,
+}
+
+/// 대화를 읽은 만큼이다. 화면의 단계는 이 값으로 알 수 있으므로 따로 두지 않는다 (D1 의 M1 계약).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadProgress {
+    /// 읽을 것이 남아 이어 간다. 사용자의 턴을 기다리는 동안에도 참이다. 사람이 멈췄거나 남은 것이 없으면 거짓이다.
+    /// 끄거나 Gateway 가 끝날 때는 바꾸지 않는다: 다시 켜면 이 값대로 이어 간다.
+    pub reading: bool,
     pub read_talks: u64,
+    /// 열지 못한 대화이다. `read_talks` 에 넣지 않는다. 다시 읽는 동안에도 열릴 때까지 남는다.
+    pub failed_talks: u64,
     pub total_talks: u64,
 }
 
