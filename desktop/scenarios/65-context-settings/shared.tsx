@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../src/renderer/design/icons";
 import { advance, forget, stateAt, toggle, total, type Phase, type Project, type State } from "./core";
 import "./settings.css";
 
-type Action = { kind: "forget"; project: Project } | { kind: "clear" } | { kind: "off" };
+type Action = { trigger: HTMLButtonElement } & (
+  { kind: "forget"; project: Project } | { kind: "clear" } | { kind: "off" }
+);
 
 // 같은 페이지에서 설정을 다시 열면 적용한 값만 남는다. 띠에서 단계를 바꾸면 페이지가 새로 열린다.
 let saved: { state: State; previous: Phase | null } | undefined;
@@ -61,16 +63,40 @@ export function useSettings(stage: string) {
 export type Settings = ReturnType<typeof useSettings>;
 
 export const SOURCE = "Codex와 사용 중인 Claude Code의 대화를 읽고, 이 컴퓨터에만 검색용 사본을 저장해요.";
-export const LOCK = "잠근 프로젝트도 읽지만, 다른 프로젝트에서 쓰기 전에는 매번 물어봐요.";
+export const LOCK = "잠근 프로젝트도 읽어요. 다른 프로젝트에서 쓸 때마다 물어봐요. 외부에 조사를 맡길 때는 같은 프로젝트라도 보내기 전에 매번 물어봐요.";
+
+// 잠금 해제나 잊기로 목록에서 사라질 행의 다음 단추를 찾는다. 마지막 행이면 앞 행을 쓴다.
+export function neighbor(control: HTMLElement) {
+  const row = control.closest("li");
+  return (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>("input, button");
+}
 
 export function Screen({ data, children }: { data: Settings; children: ReactNode }) {
   const off = data.state.phase === "off";
+  const content = useRef<HTMLDivElement>(null);
+  const back = useRef<{ action: Action; adjacent?: HTMLElement | null } | null>(null);
+  useLayoutEffect(() => {
+    if (data.action) {
+      back.current = { action: data.action, adjacent: neighbor(data.action.trigger) };
+      return;
+    }
+    if (!back.current) return;
+    const { action, adjacent } = back.current;
+    back.current = null;
+    if (action.trigger.isConnected && !action.trigger.disabled) action.trigger.focus();
+    else if (adjacent?.isConnected) adjacent.focus();
+    else {
+      // 남은 행이 없으면 검색으로, 사본을 지우거나 끄면 새로 나타난 단추로 간다.
+      const selector = action.kind === "forget" ? 'input[type="search"]' : "button:enabled";
+      content.current?.querySelector<HTMLElement>(selector)?.focus();
+    }
+  }, [data.action]);
   return <div className="cs-root">
     <div className="cs-page">
       <div className="cs-heading"><h2>프로젝트 맥락</h2><span>{off || data.setup ? "꺼짐" : "켜짐"}</span></div>
       {data.action && <Confirm data={data} />}
       {/* 확인을 취소해도 찾던 이름과 목록의 스크롤 위치를 유지한다. */}
-      <div className="cs-content" hidden={!!data.action}>{off ? <Intro data={data} /> : children}</div>
+      <div ref={content} className="cs-content" hidden={!!data.action}>{off ? <Intro data={data} /> : children}</div>
     </div>
   </div>;
 }
@@ -119,10 +145,10 @@ export function Reading({ data }: { data: Settings }) {
 
 export function Controls({ data }: { data: Settings }) {
   return <div className="cs-bar cs-bottom">
-    <button className="cs-quiet" disabled={!data.state.read} onClick={() => data.ask({ kind: "clear" })} data-testid="cs-clear">
+    <button className="cs-quiet" disabled={!data.state.read} onClick={event => data.ask({ kind: "clear", trigger: event.currentTarget })} data-testid="cs-clear">
       <Icon name="trash" />검색용 사본 지우기
     </button>
-    <button className="cs-quiet" onClick={() => data.ask({ kind: "off" })} data-testid="cs-off">맥락 끄기</button>
+    <button className="cs-quiet" onClick={event => data.ask({ kind: "off", trigger: event.currentTarget })} data-testid="cs-off">맥락 끄기</button>
   </div>;
 }
 
