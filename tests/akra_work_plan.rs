@@ -1150,3 +1150,55 @@ fn even_an_omitted_research_item_uses_the_prepared_plain_question() {
     assert!(!work.questions[0].text.contains("internal"));
     assert_eq!(world.calls()[1]["ask"][0], "internal::find_reservation_id");
 }
+
+#[test]
+fn an_unanswered_lookup_does_not_ask_the_person_to_find_the_answer() {
+    for repeated in [false, true] {
+        let key = "internal::load_policy";
+        let mut lookup = research(key);
+        lookup["personAsk"] = json!("이전 예약 내역");
+        let mut repeated_question = person(key, &[]);
+        repeated_question["personAsk"] = json!("저장소에서 현재 동작을 어떻게 확인하나요?");
+        let last = if repeated {
+            json!([repeated_question])
+        } else {
+            json!([])
+        };
+        let world = World::new([
+            plan("facts", json!([lookup])),
+            pick(&[]),
+            plan("person", last),
+        ]);
+        world.run();
+        let work = world.work();
+        assert_eq!(work.questions.len(), 1);
+        let q = &work.questions[0];
+        assert!(q.text.contains("이전 예약 내역"));
+        assert_eq!(q.text.matches('?').count(), 1);
+        assert!(!q.text.contains("internal") && !q.text.contains("저장소"));
+        assert_eq!(work.decisions[0].ask, q.text);
+        assert_eq!(work.decisions[0].research_ask.as_deref(), Some(key));
+        assert!(work.decisions[0].answer.is_none());
+        assert_eq!(world.calls().len(), 3);
+    }
+}
+
+#[test]
+fn an_old_or_malformed_topic_is_kept_only_for_research() {
+    let mut first = research("billing::read_config");
+    first["personAsk"] = json!("현재 결제는 어떤 코드를 호출하나요?");
+    let world = World::new([
+        plan("facts", json!([first, research("app/user.rs")])),
+        pick(&[]),
+        plan("person", json!([])),
+    ]);
+    world.run();
+    let work = world.work();
+    assert_eq!(work.questions.len(), 2);
+    for (i, q) in work.questions.iter().enumerate() {
+        assert!(q.text.contains(&format!("항목 {}", i + 1)));
+        assert!(!q.text.contains("코드") && !q.text.contains(".rs"));
+        assert_eq!(q.text, work.decisions[i].ask);
+        assert!(q.options[0].label.contains("기존 설정"));
+    }
+}
