@@ -17,6 +17,7 @@ export const commands = {
   "commands.zoomOut": "Zoom out of the focused area",
   "commands.zoomReset": "Reset the zoom of the focused area",
   "commands.newWindow": "New window",
+  "commands.newWindowWords": "새 창",
   "commands.nextToSee": "Next item that needs you or new answer",
   "commands.nextToSeeWords": "approval question answer waiting todo unread finished",
   "commands.fleet": "Open the overview",

@@ -14,6 +14,7 @@ export const commands = {
   "commands.zoomOut": "포커스한 영역 축소",
   "commands.zoomReset": "포커스한 영역 실제 크기",
   "commands.newWindow": "새 창",
+  "commands.newWindowWords": "new window",
   "commands.nextToSee": "다음 할 일이나 새 답",
   "commands.nextToSeeWords": "승인 질문 답변 대기 읽지 않음 끝난 대화",
   "commands.fleet": "현황판 열기",

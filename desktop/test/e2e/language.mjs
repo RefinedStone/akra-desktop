@@ -11,6 +11,7 @@ import { _electron as electron } from "playwright-core";
 import * as fake from "../fake-gateway/fakeGateway.ts";
 import { isolatedGitEnvironment } from "./fixtures/isolatedGit.ts";
 import { clickTool } from "./fixtures/toolMenu.mjs";
+import { closeApp } from "./fixtures/closeApp.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "akra-language-"));
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -18,6 +19,54 @@ const saved = [{ id: "view-1", threadId: "thread-1", sourceHost: "cloud", savedA
 
 const thread = { ...fake.loadReplayTable(fake.APPROVAL_THREAD_LIST_RECORDING).get("thread/list").result.data[0], id: "t1", name: "Task",
   cwd: "/work/shop", status: { type: "idle" }, updatedAt: Math.floor(Date.now() / 1000) };
+
+// Both start languages must accept both names without expanding the default palette.
+async function newWindowPalette(app, page, language) {
+  const title = language === "en" ? "New window" : "새 창";
+  const phase = language === "en" ? "Connected" : "연결됨";
+  const palette = page.getByTestId("palette");
+  const input = palette.getByRole("textbox");
+  const result = palette.getByRole("button", { name: new RegExp("^" + title) });
+  // Ignore the changing age of threads, but keep the displayed names, hints and order.
+  const names = () => palette.locator("button .palette-hint").evaluateAll(hints =>
+    hints.map(hint => [hint.previousElementSibling.textContent, hint.textContent]));
+  await app.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu().getMenuItemById("new-window");
+    if (!item) throw new Error("new-window menu is missing");
+    globalThis.languageNewWindowClicks = 0;
+    const click = item.click;
+    item.click = (...args) => { ++globalThis.languageNewWindowClicks; return click(...args); };
+  });
+  const counts = () => app.evaluate(({ BrowserWindow }) => ({
+    windows: BrowserWindow.getAllWindows().length,
+    clicks: globalThis.languageNewWindowClicks,
+    visible: BrowserWindow.getAllWindows().some(window => window.isVisible()),
+  }));
+  for (const [index, query] of ["새 창", "new window"].entries()) {
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+    await input.waitFor();
+    assert.equal(await input.inputValue(), "");
+    const baseline = await names();
+    assert.ok(baseline.length >= 19, "the existing palette commands must be present");
+    assert.equal(await result.count(), 0, "new-window is search-only");
+    await input.fill("   ");
+    assert.deepEqual(await names(), baseline, "whitespace must keep the empty-query list and order");
+    assert.equal(await result.count(), 0);
+    await input.fill("");
+    assert.deepEqual(await names(), baseline, "clearing the query restores the same list");
+    assert.deepEqual(await counts(), { windows: index + 1, clicks: index, visible: false });
+    await input.fill(query);
+    await result.waitFor({ timeout: 5000 });
+    assert.equal(await result.count(), 1, query);
+    const [opened] = await Promise.all([app.waitForEvent("window", { timeout: 10000 }), result.click()]);
+    await palette.waitFor({ state: "detached" });
+    await opened.getByTestId("connection-phase").filter({ hasText: phase }).waitFor({ timeout: 30000 });
+    assert.equal(await opened.evaluate(() => document.documentElement.lang), language);
+    await page.waitForTimeout(250);
+    assert.deepEqual(await counts(), { windows: index + 2, clicks: index + 1, visible: false });
+    console.log("PASS " + language + ": empty and whitespace palette unchanged; " + query + " selects one new window via one menu click");
+  }
+}
 
 async function shown(language) {
   const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APPROVAL_THREAD_LIST_RECORDING, fake.INTERRUPTED_TURN_RECORDING], {
@@ -32,6 +81,8 @@ async function shown(language) {
   try {
     const page = await app.firstWindow();
     await page.getByTestId("connection-phase").filter({ hasText: language ? "Connected" : "연결됨" }).waitFor({ timeout: 30_000 });
+    await page.getByTestId("thread-entry").first().waitFor();
+    await newWindowPalette(app, page, language ?? "ko");
     // 메뉴와, 여러 개 고르기 막대이다. 영어가 더 길다.
     await page.getByTestId("thread-entry").first().click({ button: "right" });
     const menu = await page.getByTestId("thread-menu").innerText();
@@ -64,13 +115,20 @@ async function shown(language) {
       toolHosts: await page.evaluate(() => window.akra.tunnel.toolHosts().then(() => "answered", (error) => error.message)),
     };
   } finally {
-    await app.close();
-    await gateway.close();
+    try {
+      await closeApp(app);
+    } finally {
+      await gateway.close();
+    }
   }
 }
 
 try {
-  const [korean, english] = await Promise.all([shown(undefined), shown("en")]);
+  // Wait for both apps and their cleanup even when a locale regression fails.
+  const [koResult, enResult] = await Promise.allSettled([shown(undefined), shown("en")]);
+  if (koResult.status === "rejected") throw koResult.reason;
+  if (enResult.status === "rejected") throw enResult.reason;
+  const [korean, english] = [koResult.value, enResult.value];
   assert.equal(korean.lang, "ko");
   // 한국어 사전은 개발 낱말을 틀렸다고 한다. AI 에게 쓰는 글과 검색칸은 검사하지 않는다.
   assert(korean.spelling.length > 0 && !korean.spelling.includes(true), String(korean.spelling));
@@ -95,5 +153,5 @@ try {
   assert.deepEqual([korean.toolHosts, english.toolHosts], ["answered", "answered"], "the language in the address does not change which window may ask");
   console.log("PASS Electron language: Korean by default, English with AKRA_DESKTOP_LANGUAGE, and the main window check accepts both");
 } finally {
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5 });
 }

@@ -35,15 +35,29 @@ describe("command table (#2840)", () => {
   });
 
   it("offers new-window in palette searches without changing its native accelerator", () => {
-    expect(PALETTE_SEARCHED).toContain("new-window");
-    expect(PALETTE_ORDER).not.toContain("new-window");
+    expect(PALETTE_SEARCHED.filter(id => id === "new-window")).toEqual(["new-window"]);
+    expect(PALETTE_ORDER).toEqual([
+      "new-thread", "fleet", "next-attention", "review", "graph", "graph-actions", "docs", "kernel", "issues", "work", "delegation", "saved-views", "browser", "tunnel", "skills", "terminal", "new-features", "theme", "settings",
+    ]);
     expect(command("new-window")).toMatchObject({ paletteIcon: "popOut", accelerator: "CmdOrCtrl+Shift+N" });
-    expect(commandMatches(command("new-window"), "새 창")).toBe(true);
     expect(commandMatches(command("new-window"), "new-window")).toBe(true);
-    for (const query of ["새 창", "new window"]) {
-      expect(PALETTE_SEARCHED.filter(id => commandMatches(command(id), query))).toEqual(["new-window"]);
-    }
   });
+
+  it.each([["ko", "새 창"], ["ko", "new window"], ["en", "새 창"], ["en", "new window"]] as const)(
+    "finds exactly one new-window command in %s with %s", async (language, query) => {
+      // 명령의 이름과 검색어는 시작 언어로 모듈을 읽을 때 정한다.
+      vi.resetModules();
+      const { setLanguage } = await import("../src/shared/i18n");
+      setLanguage(language);
+      try {
+        const localized = await import("../src/shared/commands");
+        const ids = [...localized.PALETTE_ORDER, ...localized.PALETTE_SEARCHED];
+        expect(ids.filter(id => localized.commandMatches(localized.command(id), query))).toEqual(["new-window"]);
+      } finally {
+        setLanguage("ko");
+      }
+    },
+  );
 
   it("finds a command by its id, its name, and the words people use", () => {
     const found = (needle: string) => PALETTE_ORDER.filter((id) => commandMatches(command(id), needle));
