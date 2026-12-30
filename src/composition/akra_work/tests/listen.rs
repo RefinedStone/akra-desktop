@@ -63,7 +63,7 @@ impl AkraWorkBotPort for Bot {
                 });
                 Ok(
                     json!({"turns":[{"reply":reply,"heard":heard,"cites":[],"action":action,
-                    "workId":work.unwrap_or_default(),"decisionId":"","answer":""}]})
+                    "workId":work.unwrap_or_default(),"answers":[]}]})
                     .to_string(),
                 )
             }

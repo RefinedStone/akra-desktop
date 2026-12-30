@@ -152,10 +152,10 @@ impl Card {
         let explicit = chunks.partition_point(|c| rank_chunk(c).0 == 0);
         let first = choices.partition_point(|d| rank(d) <= 2);
         self.add_chunks(work, &chunks[..explicit])?;
-        self.add_decisions(&choices[..first])?;
+        self.add_decisions(work, &choices[..first])?;
         let shown = explicit.max(1).min(chunks.len());
         self.add_chunks(work, &chunks[explicit..shown])?;
-        self.add_decisions(&choices[first..])?;
+        self.add_decisions(work, &choices[first..])?;
         self.add_chunks(work, &chunks[shown..])?;
         Ok(true)
     }
@@ -177,9 +177,13 @@ impl Card {
         Ok(())
     }
 
-    fn add_decisions(&mut self, decisions: &[&Decision]) -> Result<()> {
+    fn add_decisions(&mut self, work: &Work, decisions: &[&Decision]) -> Result<()> {
         for d in decisions {
-            self.decisions.push((d.id.clone(), cut(&d.ask, 32)));
+            self.decisions.push((
+                d.id.clone(),
+                cut(&d.ask, 32),
+                super::decisions::open(work, d),
+            ));
             self.omitted -= 1;
             if !self.fits()? {
                 self.decisions.pop();
