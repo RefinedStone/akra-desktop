@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 
 import { PROJECT_CHANGED, PROJECT_METHODS as methods, type ListContextResult } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { saveEdit, startEdit, typeEdit, pieceKey, useAkraSurface } from "./akraSurface";
+import { installAkraSurface, pieceKey, saveEdit, shownEdits, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { connectContext } from "./contextSource";
 
 const contract = JSON.parse(raw).methods;
@@ -89,5 +89,60 @@ it("keeps the written text when a save fails, and saves it with the generation o
   const before = g.calls.length;
   await saveEdit(g.source, key);
   expect([edits()?.text, edits()?.failure, g.calls.length]).toEqual(["다시 고친 글", "akra.context.failed.off", before]);
+  useAkraSurface.setState({ edits: {} });
+});
+
+it("hides an edit while its project is locked, saves nothing, and shows the same text again", async () => {
+  const g = setup();
+  const lock = (locked: boolean) => {
+    g.replies[methods.list] = () => ({ ...listed, projects: listed.projects.map((each) => ({ ...each, project: { ...each.project, locked } })) });
+    return g.source.refresh();
+  };
+  const shown = () => shownEdits(useAkraSurface.getState().edits, g.source.getSnapshot()).map((edit) => edit.text);
+  await lock(false);
+  startEdit(piece);
+  typeEdit(pieceKey(piece), { text: "쓰던 글" });
+  expect(shown()).toEqual(["쓰던 글"]);
+  await lock(true);
+  await saveEdit(g.source, pieceKey(piece));
+  expect([shown(), g.methods().includes(methods.editPiece)]).toEqual([[], false]);
+  await lock(false);
+  expect(shown()).toEqual(["쓰던 글"]);
+  // 꺼진 화면에는 보이지 않는다. 꺼져서 저장하지 못했을 때만 까닭과 함께 보인다.
+  g.replies[methods.status] = () => contract.status.result;
+  await g.source.refresh();
+  expect(shown()).toEqual([]);
+  await saveEdit(g.source, pieceKey(piece));
+  expect(shown()).toEqual(["쓰던 글"]);
+  useAkraSurface.setState({ edits: {} });
+});
+
+it("keeps an edit for the same owner only, also when its save ends after the owner changed", async () => {
+  const g = setup();
+  await g.source.refresh();
+  const install = (owner: object) => installAkraSurface({} as AkraSurfaceSource, undefined, owner);
+  const texts = () => Object.values(useAkraSurface.getState().edits).map((edit) => edit.text);
+  const [first, second] = [{}, {}];
+  install(first);
+  startEdit(piece);
+  typeEdit(pieceKey(piece), { text: "첫 계정의 글" });
+  install(first)();
+  expect(texts()).toEqual(["첫 계정의 글"]);
+  for (const end of [() => contract.editPiece.result, () => { throw new Error("timeout"); }]) {
+    install(first);
+    startEdit(piece);
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    g.replies[methods.editPiece] = async () => { await wait; return end(); };
+    const saving = saveEdit(g.source, pieceKey(piece));
+    install(second);
+    expect(texts()).toEqual([]);
+    startEdit(piece);
+    typeEdit(pieceKey(piece), { text: "둘째 계정의 글" });
+    release();
+    await saving;
+    expect(Object.values(useAkraSurface.getState().edits)).toMatchObject([{ text: "둘째 계정의 글", saving: false, failure: null }]);
+  }
+  install(second)();
   useAkraSurface.setState({ edits: {} });
 });

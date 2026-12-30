@@ -1,9 +1,10 @@
 import raw from "../../../../tests/fixtures/akra_work_contract_v1.json?raw";
 import { afterEach, expect, it, vi } from "vitest";
 import { AKRA_WORK_CHANGED, AKRA_WORK_METHODS as methods, type ReadResult } from "../../shared/akraWork";
+import type { Piece } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { AkraWriteNotSent, answerQuestion, pickProject, restoreDraft, sendDraft, setDraft, useAkraSurface } from "./akraSurface";
-import { connectAkra } from "./gatewaySource";
+import { AkraWriteNotSent, answerQuestion, pickProject, restoreDraft, sendDraft, setDraft, startEdit, useAkraSurface } from "./akraSurface";
+import { connectAkra, type AkraSessionDraft } from "./gatewaySource";
 
 const { deciding, feature } = JSON.parse(raw).methods.read.results as { deciding: ReadResult; feature: ReadResult };
 const empty = { said: [], works: [] };
@@ -412,4 +413,22 @@ it("a picked project keeps the text in the input, also when it is sent again", a
   g.api.write = async () => { throw new JsonRpcError(-32602, "refused"); };
   await pickProject(state().source!, pick);
   expect([state().draft, state().savedDraft, state().sendFailed]).toEqual(["쓰던 글", "", "rejected"]);
+});
+
+it("keeps an unsaved context edit over a reconnection, and drops it for another Gateway or account", async () => {
+  const g = setup();
+  const connect = async (draft: AkraSessionDraft) => {
+    const stop = g.start((client, open, storage) => connectAkra(client, open, storage, draft));
+    await vi.waitFor(() => expect(state().source).not.toBeNull());
+    return stop;
+  };
+  const same: AkraSessionDraft = { text: "", revision: 0 };
+  let stop = await connect(same);
+  startEdit({ id: "piece-1", projectId: "p-example", ask: null, text: "쓰던 글" } as Piece);
+  stop();
+  stop = await connect(same);
+  expect(Object.values(state().edits).map((edit) => edit.text)).toEqual(["쓰던 글"]);
+  stop();
+  await connect({ text: "", revision: 0 });
+  expect(state().edits).toEqual({});
 });
