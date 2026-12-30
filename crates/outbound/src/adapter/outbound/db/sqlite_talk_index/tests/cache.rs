@@ -102,3 +102,86 @@ fn cache_scope_is_a_set_and_forget_racing_with_find_cannot_restore_results() {
         assert_eq!(after[0].excerpt.project_id, "harbor");
     }
 }
+
+#[test]
+fn rebuilt_index_replays_forget_without_deleting_fresh_equal_generation_sources() {
+    let home = Home::new();
+    {
+        let index = home.open();
+        put(&index, &talk("orchard", "old", "결제"));
+        index
+            .forget(&ForgottenProject {
+                project_id: "orchard".into(),
+                generation: 1,
+                source_ids: vec!["codex:source-old".into()],
+            })
+            .unwrap();
+    }
+    std::fs::remove_file(home.file()).unwrap();
+    let rebuilt = home.open();
+    let mut fresh = talk("orchard", "fresh", "배송");
+    fresh.generation = 1;
+    put(&rebuilt, &fresh);
+    let mut old_reassociated = talk("elsewhere", "old", "결제");
+    old_reassociated.generation = 1;
+    put(&rebuilt, &old_reassociated);
+    // Authority replay can arrive after a fresh source's current-generation page.
+    rebuilt
+        .forget(&ForgottenProject {
+            project_id: "orchard".into(),
+            generation: 1,
+            source_ids: vec!["codex:source-old".into()],
+        })
+        .unwrap();
+    assert_eq!(find(&rebuilt, &["orchard"], "배송").len(), 1);
+    assert!(find(&rebuilt, &["elsewhere"], "결제").is_empty());
+    assert_eq!(
+        rebuilt
+            .checkpoint(fresh.provider, &fresh.source_id)
+            .unwrap(),
+        Some(checkpoint(&fresh))
+    );
+}
+
+#[test]
+fn pinned_reader_snapshot_precedes_writer_commit_then_cache_observes_clear() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let home = Home::new();
+    let reader = home.open();
+    let writer = home.open();
+    put(&writer, &talk("orchard", "one", "결제"));
+    assert_eq!(find(&reader, &["orchard"], "결제").len(), 1);
+    let (start, wait_start) = channel();
+    let (staged, wait_staged) = channel();
+    let pending = std::thread::spawn(move || {
+        wait_start.recv().unwrap();
+        writer
+            .transact(TransactionBehavior::Immediate, |tx| {
+                clear_rows(tx, None)?;
+                staged.send(()).unwrap();
+                // COMMIT cannot finish while reader's old snapshot holds its shared lock.
+                Ok(())
+            })
+            .unwrap();
+    });
+    reader
+        .transact(TransactionBehavior::Deferred, |tx| {
+            start.send(()).unwrap();
+            wait_staged.recv_timeout(Duration::from_secs(5)).unwrap();
+            let cache = reader.corpus.lock().unwrap();
+            let scoped = &cache.as_ref().unwrap().connection;
+            let terms = BTreeSet::from(["결제".to_string()]);
+            assert_eq!(
+                search(tx, scoped, &query(&["orchard"], "결제"), &terms)?.len(),
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    pending.join().unwrap();
+    // All post-commit checks use the real port, which must invalidate the old corpus.
+    for _ in 0..5 {
+        assert!(find(&reader, &["orchard"], "결제").is_empty());
+    }
+}

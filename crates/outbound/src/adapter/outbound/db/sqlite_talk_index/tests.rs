@@ -392,7 +392,7 @@ fn forget_survives_restart_and_cache_clear_and_rejects_late_sources() {
         let forgotten = ForgottenProject {
             project_id: "orchard".into(),
             generation: 1,
-            source_ids: vec!["never-indexed".into()],
+            source_ids: vec!["codex:never-indexed".into()],
         };
         index.forget(&forgotten).unwrap();
         index.forget(&forgotten).unwrap();
@@ -475,7 +475,10 @@ fn empty_batches_keep_progress_and_source_ids() {
             .unwrap(),
         Some(progress)
     );
-    assert_eq!(index.source_ids("orchard").unwrap(), vec![record.source_id]);
+    assert_eq!(
+        index.source_ids("orchard").unwrap(),
+        vec![source_key(record.provider, &record.source_id)]
+    );
 }
 
 #[test]
@@ -595,3 +598,4 @@ fn retrying_applied_forget_does_not_delete_new_generation_talks() {
 mod performance;
 
 mod cache;
+mod forgetting;
