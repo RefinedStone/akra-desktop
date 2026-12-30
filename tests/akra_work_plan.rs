@@ -1918,3 +1918,56 @@ fn existing_unanswered_person_options_gain_past_answers_without_reusing_option_i
         }
     }
 }
+
+#[test]
+fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
+    for mode in 0..4 {
+        let allowed = mode == 0 || mode == 3;
+        let world = with_context(if allowed {
+            borrowed_plan()
+        } else {
+            plan("small", json!([]))
+        });
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let project = &mut state.listed.projects[0].project;
+            project.locked = true;
+            project.places = vec![if mode == 3 {
+                ProjectPlace::Folder {
+                    path: "/sample".into(),
+                }
+            } else {
+                ProjectPlace::Repository {
+                    repository_id: if mode == 1 {
+                        "R_1"
+                    } else {
+                        "local-incarnation-not-github-id"
+                    }
+                    .into(),
+                    workspace: if mode == 1 { "/other" } else { "/sample" }.into(),
+                }
+            }];
+            if mode == 2 {
+                let mut other = state.listed.projects[0].clone();
+                other.project.id = "ambiguous-project".into();
+                state.listed.projects.push(other);
+            }
+        }
+        world.step().unwrap();
+        let state = world.context.as_ref().unwrap().state.lock().unwrap();
+        assert_eq!(
+            state.finds[0].current_project.as_deref(),
+            allowed.then_some("p-example"),
+            "mode={mode}"
+        );
+        assert_eq!(
+            world.work().decisions.len(),
+            usize::from(allowed),
+            "mode={mode}"
+        );
+        assert_eq!(state.lends.len(), usize::from(allowed), "mode={mode}");
+        if allowed {
+            assert!(world.work().decisions[0].locked);
+        }
+    }
+}
