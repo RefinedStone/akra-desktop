@@ -7,12 +7,12 @@ use anyhow::{Context, Result};
 
 use super::{
     Act, CycleService, Now, REVIEW_TIMEOUT, REVIEW_TIMEOUT_MS, cancelled, dropped, findings,
-    is_asked, was_lent,
+    is_asked,
 };
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::github_pr_validation_port::GithubPrMergeState;
 use crate::application::service::akra_work::give_back::{
-    GiveBackService, project_of, read_id, reader,
+    GiveBackService, may_read, project_of, read_id, reader,
 };
 use crate::application::service::akra_work::review::facts::is_complete;
 use crate::application::service::akra_work::{SpecialistInput, SpecialistRequest};
@@ -229,7 +229,7 @@ impl CycleService<'_> {
     fn read_facts(&self, now: &Now, cancel: &AtomicBool) -> Result<Option<Act>> {
         let work = &now.work;
         let id = read_id(&work.id);
-        if now.attempt(&id).is_some() || !self.gives_back(work) || self.halted(work).is_some() {
+        if now.attempt(&id).is_some() || self.halted(work).is_some() {
             return Ok(None);
         }
         let replies = self.replies(now);
@@ -263,41 +263,43 @@ impl CycleService<'_> {
         Ok(Some(Act::Moved))
     }
 
-    /// 돌려받을 기록이 있는 일이다. 맥락을 읽지 못하면 부르지 않는다.
-    fn gives_back(&self, work: &Work) -> bool {
-        self.codex.dots.project_context().is_some_and(|context| {
-            context.status().is_ok_and(|it| it.enabled)
-                && context
-                    .list()
-                    .is_ok_and(|it| project_of(work, &it).is_some())
-        })
-    }
-
-    /// 합친 PR 을 만든 dot 의 답장이다. 넘기거나 버린 시도와, 잠긴 자료를 받은 시도의 말은 뺀다: 그 글이 말에 섞여 있을 수
-    /// 있다.
+    /// 합친 PR 을 만든 dot 의 답장이다. 넘기거나 버린 시도의 말은 뺀다. 맥락이 꺼졌거나, 이 일의 프로젝트가 없거나, 맥락을 읽지
+    /// 못하면 비어 있다. 잠금은 방을 읽은 뒤에 본다: 읽는 사이에 잠갔을 수 있다.
     fn replies(&self, now: &Now) -> Vec<String> {
-        let mut replies = Vec::new();
-        for chunk in &now.work.chunks {
+        let work = &now.work;
+        let context = self.codex.dots.project_context();
+        let Some(context) = context.filter(|it| it.status().is_ok_and(|status| status.enabled))
+        else {
+            return Vec::new();
+        };
+        let mut said = Vec::new();
+        for chunk in &work.chunks {
             let builder = chunk.attempt_id.as_deref().and_then(|id| now.attempt(id));
             let Some(builder) = builder.filter(|_| chunk.state == ChunkState::Merged) else {
                 continue;
             };
-            let granted = match &builder.granted_projects {
-                Some(projects) => !projects.is_empty(),
-                None => was_lent(builder),
-            };
             let first = builder.throw.as_ref().and_then(|it| it.messages.first());
-            let Some(first) = first.and_then(|it| it.sent.as_ref()).filter(|_| !granted) else {
+            let Some(first) = first.and_then(|it| it.sent.as_ref()) else {
                 continue;
             };
             match self.codex.dots.words(builder, Some(&first.message_id)) {
-                Ok(words) => replies.extend(words.into_iter().flat_map(|it| it.replies)),
+                Ok(words) => said.extend(words.map(|it| (builder, it.replies))),
                 Err(error) => {
                     tracing::warn!(error = %format!("{error:#}"), attempt = %builder.id, "the replies of the dot are not read");
                 }
             }
         }
-        replies
+        if said.is_empty() {
+            return Vec::new();
+        }
+        let Ok(listed) = context.list() else {
+            return Vec::new();
+        };
+        let Some(own) = project_of(work, &listed) else {
+            return Vec::new();
+        };
+        said.retain(|(builder, _)| may_read(builder, work, own, &listed));
+        said.into_iter().flat_map(|(_, replies)| replies).collect()
     }
 
     /// 답이 없는 검토를 실패로 닫는다. 그 사이에 답이 왔으면 그대로 둔다.

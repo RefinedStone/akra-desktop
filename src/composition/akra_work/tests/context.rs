@@ -1,7 +1,7 @@
 //! 던지기의 호스트에 프로젝트의 맥락을 꽂은 뒤이다. 맥락의 장부와 말의 장부는 진짜이다.
 use super::*;
 use crate::application::port::inbound::akra_work_host_port::{
-    ReadResponse, SayResponse, WORK_READ_METHOD, WORK_SAY_METHOD,
+    ReadResponse, SayResponse, WORK_ANSWER_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::inbound::project_context_port::{
     DeletePieceRequest, EditPieceRequest, ProjectContextError, ProjectContextPort,
@@ -10,8 +10,11 @@ use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
 use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamReadiness;
 use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
+use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::EngineSettings;
-use crate::domain::akra_work::{DecidedBy, Said, Speaker, WorkStage};
+use crate::domain::akra_work::{
+    DecidedBy, Decision, Question, QuestionOption, Said, Speaker, WorkStage,
+};
 use crate::domain::project_context::{PieceAuthor, PieceRef, SourceKind};
 use std::time::Duration;
 
@@ -208,13 +211,8 @@ async fn the_bot_that_builds_gets_the_piece_and_the_ledger_keeps_what_it_read() 
     );
 }
 
-/// V2 전에 끝난 일은 켤 때 채운다. 그 뒤로는 사람이 지운 것도 되살아나지 않는다. 장부는 둘 다 진짜이다.
-#[test]
-fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
-    let context = ContextWorld::new();
-    let mut world = World::new();
-    let ledger = world.ledger();
-    let said = |who, text: &str, answers: Vec<u64>| Said {
+fn put_said(ledger: &impl AkraWorkStorePort, who: Speaker, text: &str, answers: Vec<u64>) -> u64 {
+    let said = Said {
         read_pieces: Vec::new(),
         project_candidates: Vec::new(),
         project_id: None,
@@ -227,55 +225,95 @@ fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
         workspace: None,
         answers,
     };
-    let refund = ledger
-        .say(&said(Speaker::Me, "환불은 전액으로 하자", Vec::new()))
-        .unwrap();
-    ledger
-        .say(&said(Speaker::Akra, "적었습니다", vec![refund]))
-        .unwrap();
+    ledger.say(&said).unwrap()
+}
+
+fn decision(sample: &Decision, id: &str, by: DecidedBy, answer: &str) -> Decision {
+    Decision {
+        id: id.into(),
+        ask: format!("{id} 의 물음"),
+        answer: Some(answer.into()),
+        by,
+        borrowed: None,
+        locked: false,
+        ..sample.clone()
+    }
+}
+
+/// 돌려받기의 표시이다. 일부만 돌려준 일에는 `partly` 가 있다.
+fn marks(world: &World) -> Vec<String> {
+    let attempts = world.ledger().attempts(None).unwrap().into_iter();
+    let mut marks: Vec<_> = attempts
+        .map(|it| it.id)
+        .filter(|id| id.contains("/given"))
+        .collect();
+    marks.sort();
+    marks
+}
+
+fn wait_for(what: &str, ready: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// 켜기 전에 끝난 일은 켤 때 채운다. 하나가 기다리는 사이에 사람이 지운 것은, 둘을 모두 껐다 켜도 돌아오지 않는다.
+/// 장부는 둘 다 진짜이다.
+#[test]
+fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
+    let mut context = ContextWorld::new();
+    let mut world = World::new();
+    let ledger = world.ledger();
+    let refund = put_said(&ledger, Speaker::Me, "환불은 전액으로 하자", Vec::new());
+    put_said(&ledger, Speaker::Akra, "적었습니다", vec![refund]);
     let mut work = cycle::work("w-1", &[("c-1", &[])]);
     work.stage = WorkStage::Done;
     work.repository.as_mut().unwrap().workspace = context.folder("sample-booking");
-    let mut decision = work.decisions[0].clone();
-    decision.ask = "환불은 얼마인가?".into();
-    decision.answer = Some("전액 환불한다".into());
-    (decision.by, decision.borrowed, decision.locked) = (DecidedBy::Person, None, false);
-    let refund_id = decision.id.clone();
-    work.decisions = vec![decision];
+    let sample = work.decisions[0].clone();
+    let refund_answer = decision(&sample, "d-refund", DecidedBy::Person, "전액 환불한다");
+    let mut unread = decision(&sample, "d-code", DecidedBy::Research, "이미 있다");
+    unread.source = Some("src/none.rs".into());
+    work.decisions = vec![refund_answer.clone(), unread];
     ledger.save(&mut work, WorkChange::default()).unwrap();
+    // 기다리는 시간은 일의 마지막 시도부터 센다.
+    let last = Attempt {
+        id: "c-1/1".into(),
+        work_id: "w-1".into(),
+        started_at: chrono::Utc::now().timestamp_millis(),
+        ..cycle::attempt()
+    };
+    let change = WorkChange {
+        attempts: &[last],
+        ..WorkChange::default()
+    };
+    ledger.save(&mut work, change).unwrap();
     // 그만둔 일도 있다.
-    let mut stopped = work.clone();
-    (stopped.id, stopped.version, stopped.stage) = ("w-2".into(), 0, WorkStage::Stopped);
+    let another = |id: &str, stage| {
+        let mut another = work.clone();
+        (another.id, another.version, another.stage) = (id.into(), 0, stage);
+        another.decisions = vec![refund_answer.clone()];
+        another
+    };
+    let mut stopped = another("w-2", WorkStage::Stopped);
     ledger.save(&mut stopped, WorkChange::default()).unwrap();
 
     world.context = Some(context.context());
     world.restart();
-    let port = context.context();
-    let given = |world: &World| {
-        let mut attempts = world.ledger().attempts(None).unwrap();
-        attempts.retain(|it| it.id.ends_with("/given"));
-        attempts
-            .into_iter()
-            .map(|it| it.work_id)
-            .collect::<Vec<_>>()
-    };
-    assert!(given(&world).is_empty() && !context.files().exists());
+    assert!(marks(&world).is_empty() && !context.files().exists());
     context.turn_on();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while given(&world).is_empty() {
-        assert!(std::time::Instant::now() < deadline, "not given back");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(given(&world), ["w-1"]);
+    wait_for("the first work", || marks(&world) == ["w-1/given/partly"]);
+    let port = context.context();
     let pieces = port.list().unwrap().pieces;
     let [listed] = &pieces[..] else {
         panic!("{pieces:?}")
     };
     let kept = &listed.piece;
-    assert_eq!(kept.id, format!("w-1/given/{refund_id}"));
+    assert_eq!(kept.id, "w-1/given/d-refund");
     assert_eq!(
         (kept.ask.as_deref(), &*kept.text),
-        (Some("환불은 얼마인가?"), "전액 환불한다")
+        (Some("d-refund 의 물음"), "전액 환불한다")
     );
     assert_eq!(
         (&kept.author, kept.source_kind, &*kept.source_ref),
@@ -295,12 +333,91 @@ fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
         expected_generation: booking.generation,
     })
     .unwrap();
-    // 읽기를 켜고 끄는 것도 모으기를 깨운다.
-    for reading in [false, true] {
-        port.set_reading(reading).unwrap();
+    // 뒤에 끝난 일이 채워졌으면 앞의 일도 다시 본 것이다.
+    let mut later = another("w-3", WorkStage::Done);
+    later.decisions.clear();
+    ledger.save(&mut later, WorkChange::default()).unwrap();
+    drop(port);
+    context.restart();
+    world.context = Some(context.context());
+    world.restart();
+    let after = ["w-1/given/partly", "w-3/given"];
+    wait_for("the later work", || marks(&world) == after);
+    assert!(context.context().list().unwrap().pieces.is_empty());
+}
+
+/// 말마다 알았다고만 답한다. 단추로 고른 말에는 그 일의 답으로 적는다.
+struct Confirms;
+
+impl AkraWorkBotPort for Confirms {
+    fn read(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        _cancel: &AtomicBool,
+        _timeout: Duration,
+    ) -> Result<String> {
+        let data: Value = serde_json::from_str(request.data)?;
+        let messages = data["messages"].as_array().unwrap().iter();
+        let turns = messages.map(|said| {
+            json!({"reply": "네, 적었습니다", "heard": [said["number"]], "cites": [], "action": "talk",
+                "workId": said["workId"].as_str().unwrap_or_default(), "answers": []})
+        });
+        Ok(json!({"turns": turns.collect::<Vec<_>>()}).to_string())
     }
-    context.collected(3);
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(port.list().unwrap().pieces.is_empty());
-    assert_eq!(given(&world), ["w-1"]);
+}
+
+/// 같은 글의 단추를 두 물음에 눌렀고, 듣는 봇이 둘 다 확인했다. 결정마다 자기 단추의 말이 출처이다.
+#[tokio::test]
+async fn two_equal_choices_keep_their_own_words_after_the_listener_confirms_them() {
+    let context = ContextWorld::new();
+    let folder = context.folder("sample-booking");
+    let mut work = cycle::work("w-1", &[]);
+    work.stage = WorkStage::Deciding;
+    work.repository.as_mut().unwrap().workspace = folder.clone();
+    let sample = work.decisions[0].clone();
+    work.decisions = ["d-one", "d-two"]
+        .map(|id| decision(&sample, id, DecidedBy::Research, "아직 모른다"))
+        .into();
+    let question = |id: &str| Question {
+        id: format!("q-{id}"),
+        decision_id: Some(id.into()),
+        text: format!("{id} 을 할까요?"),
+        options: vec![QuestionOption {
+            id: "yes".into(),
+            label: "네".into(),
+        }],
+    };
+    work.questions = vec![question("d-one"), question("d-two")];
+    let mut world = World::cycling(vec![work]);
+    world.context = Some(context.context());
+    world.restart();
+    let settings = world.settings.clone();
+    world.host().start_listening(Arc::new(Confirms), settings);
+    let mut picked = Vec::new();
+    for id in ["q-d-one", "q-d-two"] {
+        let params = json!({"workId": "w-1", "questionId": id, "optionId": "yes"});
+        let said: SayResponse = ask(world.host(), WORK_ANSWER_METHOD, params).await.unwrap();
+        picked.push(said.number.to_string());
+    }
+    // 새 말이 오면 듣는 봇이 밀린 단추의 말에도 답한다.
+    answer(&world, "지금 어때?", &folder).await;
+    let confirmed = world.ledger().said(0).unwrap().into_iter();
+    let confirmed = confirmed.filter(|it| it.who == Speaker::Akra && it.work_id.is_some());
+    assert_eq!(confirmed.count(), 2);
+
+    let mut work = world.work_of("w-1");
+    work.stage = WorkStage::Done;
+    world
+        .ledger()
+        .save(&mut work, WorkChange::default())
+        .unwrap();
+    context.turn_on();
+    wait_for("the work", || marks(&world) == ["w-1/given"]);
+    let mut pieces = context.context().list().unwrap().pieces;
+    pieces.sort_by(|one, two| one.piece.id.cmp(&two.piece.id));
+    let sources = pieces
+        .into_iter()
+        .map(|it| (it.piece.id, it.piece.source_ref));
+    let ids = ["w-1/given/d-one", "w-1/given/d-two"].map(str::to_owned);
+    assert!(sources.eq(ids.into_iter().zip(picked)));
 }

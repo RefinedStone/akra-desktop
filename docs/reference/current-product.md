@@ -1911,11 +1911,12 @@ Collection and search do not call a model.
 - When a work is done, its decisions go into the project with the question, the answer, who decided, and the source.
   Just before the end, one bot call from the budget of that work reads the replies of the dot that built it, for facts
   with a source that opens. Not given back: stopped works, borrowed or locked answers, words of a replaced attempt,
-  and a fact without a source. Works that ended before the switch was on give back their decisions when it is turned on.
+  words of a dot that got text of a project that is now locked or forgotten, and a fact without a source. Works that ended before the switch was on give back their decisions when it is turned on.
   A failure does not change the work; the next start, or a later turn end (at most once an hour), tries again. A source
   that does not open is tried for 7 days.
 - Sources that can be opened: what the user said, a conversation item, a commit, a file at a commit, a pull request, and
-  a document linked to the repository. GitHub is asked only when a piece is added; the list and the search use no network.
+  a document linked to the repository. The service of a pull request or a document is asked only when a piece is added; the list and the search use no
+  network.
 - Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
   A review also stops when a piece of a locked project was given and its record cannot be checked.
 - `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
