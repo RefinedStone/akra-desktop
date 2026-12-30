@@ -15,6 +15,8 @@ use crate::domain::akra_work::{Said, Work};
 pub const WORK_SAY_METHOD: &str = "akra/work/say";
 /// `AnswerRequest` -> `SayResponse`. 고른 선택지도 대화의 말로 적는다.
 pub const WORK_ANSWER_METHOD: &str = "akra/work/answer";
+/// `StopRequest` -> `StopResponse`. 화면에서 확인한 일 하나를 끝낸다.
+pub const WORK_STOP_METHOD: &str = "akra/work/stop";
 /// `ReadRequest` -> `ReadResponse`. 화면이 받는 전부이다.
 pub const WORK_READ_METHOD: &str = "akra/work/read";
 /// `{}` -> `{}`. 답하지 못한 말을 다시 듣는다. 모델을 기다리지 않는다. 답할 말이 없으면 아무 일도 하지 않는다.
@@ -77,6 +79,19 @@ pub struct AnswerRequest {
     pub work_id: String,
     pub question_id: String,
     pub option_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StopRequest {
+    pub work_id: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StopResponse {
+    pub work_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +310,7 @@ mod tests {
     fn every_method_reads_and_writes_its_sample() {
         assert_method::<SayRequest, SayResponse>("say", WORK_SAY_METHOD);
         assert_method::<AnswerRequest, SayResponse>("answer", WORK_ANSWER_METHOD);
+        assert_method::<StopRequest, StopResponse>("stop", WORK_STOP_METHOD);
         assert_method::<ThrowRequest, ThrowRecord>("throw", DOTS_THROW_METHOD);
         assert_method::<LookRequest, ThrowRecord>("look", DOTS_LOOK_METHOD);
         assert_method::<UpdateEnginesRequest, EnginesResponse>(

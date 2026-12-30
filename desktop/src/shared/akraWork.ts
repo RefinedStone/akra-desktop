@@ -5,6 +5,7 @@
 export const AKRA_WORK_METHODS = {
   say: "akra/work/say",
   answer: "akra/work/answer",
+  stop: "akra/work/stop",
   read: "akra/work/read",
   listen: "akra/work/listen",
   throw: "akra/dots/throw",
@@ -29,6 +30,8 @@ export type RowMark = (typeof ROW_MARKS)[number];
 export type Engine = (typeof ENGINES)[number];
 
 export interface SayParams { readonly text: string; readonly workspace: string | null }
+export interface StopParams { readonly workId: string; readonly revision: number }
+export interface StopResult { readonly workId: string }
 export interface AnswerParams { readonly workId: string; readonly questionId: string; readonly optionId: string }
 /** `say` 와 `answer` 의 답이다. */
 export interface SayResult { readonly number: number }

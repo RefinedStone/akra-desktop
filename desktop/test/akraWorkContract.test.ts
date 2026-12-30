@@ -37,6 +37,7 @@ const refused = (type: string, value: unknown) => `// @ts-expect-error\n${typed(
 it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
     typed("SayParams", methods.say.params), typed("SayResult", methods.say.result),
+    typed("StopParams", methods.stop.params), typed("StopResult", methods.stop.result),
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),
     typed("ReadParams", methods.read.params), ...Object.values(reads).map((result) => typed("ReadResult", result)),
     typed("ReadResult", { said: [], works: [] }),

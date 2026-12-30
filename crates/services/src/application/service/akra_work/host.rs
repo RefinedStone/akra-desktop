@@ -25,7 +25,7 @@ use super::look::{LookService, LookWake};
 use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, AkraWorkRequestError, AnswerRequest, DOTS_LOOK_METHOD, DOTS_THROW_METHOD,
     DOTS_THROWS_METHOD, Listening, LookRequest, ThrowRecord, ThrowRequest, ThrowsResponse,
-    WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD,
+    WORK_ANSWER_METHOD, WORK_LISTEN_METHOD, WORK_READ_METHOD, WORK_SAY_METHOD, WORK_STOP_METHOD,
 };
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort,
@@ -251,6 +251,7 @@ impl AkraWorkHostPort for AkraWorkHost {
                     self.start_cycle(&work_id);
                     value(said)
                 }
+                WORK_STOP_METHOD => value(self.stop_work(conversation::parse(params)?)?),
                 WORK_READ_METHOD => value(self.read(conversation::parse(params)?)?),
                 WORK_LISTEN_METHOD => {
                     self.listen();

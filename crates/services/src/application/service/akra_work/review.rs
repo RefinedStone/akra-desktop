@@ -505,7 +505,18 @@ impl ReviewService<'_> {
                 ..Default::default()
             },
         )?;
-        let result = if self.allowed(&current.work, now(), cancel, &authority) {
+        // A person can stop the work while the merge reservation is being
+        // recorded. Do not use the pre-stop copy as dispatch authority.
+        let allowed = self.allowed(&current.work, now(), cancel, &authority);
+        let latest = self
+            .specialist
+            .ledger
+            .work(request.work_id)?
+            .context("akra_work_missing")?;
+        if latest.stage == WorkStage::Stopped {
+            return Ok(ReviewOutcome::Next(Next::Ignore));
+        }
+        let result = if allowed && !cancel.load(Ordering::Acquire) {
             Some(self.github.merge(&GithubPullRequestMergeRequest {
                 target: request.target.clone(),
                 expected_head_sha: GithubCommitSha::new(permit.pull.head_sha),

@@ -21,6 +21,16 @@
         "number": 3
       }
     },
+    "stop": {
+      "method": "akra/work/stop",
+      "params": {
+        "workId": "w-1",
+        "revision": 2
+      },
+      "result": {
+        "workId": "w-1"
+      }
+    },
     "read": {
       "method": "akra/work/read",
       "params": {
