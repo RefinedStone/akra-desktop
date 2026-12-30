@@ -5,11 +5,14 @@ use akra_domain::domain::akra_work::observation::{Observation, PendingNudge};
 use akra_domain::domain::akra_work::{Budget, Chunk, ChunkState, Decision, Said, Work, WorkStage};
 use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
-use akra_domain::domain::project_context::{PieceRef, ProjectPlace};
+use akra_domain::domain::project_context::{
+    ContextStatus, ForgottenProject, Piece, PieceRef, Project, ProjectPlace,
+};
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
 use akra_ports::application::port::inbound::akra_work_host_port::{
     AkraWorkHostPort, DOTS_THROW_METHOD, WORK_ANSWER_METHOD, WORK_READ_METHOD,
 };
+use akra_ports::application::port::inbound::project_context_port::*;
 use akra_ports::application::port::outbound::akra_work_bot_port::*;
 use akra_ports::application::port::outbound::akra_work_kernel_port::*;
 use akra_ports::application::port::outbound::akra_work_store_port::*;
@@ -55,6 +58,7 @@ struct Crash {
     seen: AtomicUsize,
     /// 읽기를 부르기 바로 앞에 다른 곳이 같은 일을 적는다.
     raced: AtomicBool,
+    race_build: AtomicBool,
 }
 
 impl Crash {
@@ -98,7 +102,13 @@ impl AkraWorkStorePort for Ledger {
     }
     fn save(&self, work: &mut Work, change: WorkChange<'_>) -> Result<(), AkraWorkStoreError> {
         let claims = |it: &Attempt| it.role == Role::Read && it.state == AttemptState::Thrown;
-        if change.attempts.iter().any(claims) && self.crash.raced.swap(false, SeqCst) {
+        let building = change
+            .attempts
+            .iter()
+            .any(|a| a.role == Role::Build && a.state == AttemptState::Sending);
+        if (building && self.crash.race_build.swap(false, SeqCst))
+            || (change.attempts.iter().any(claims) && self.crash.raced.swap(false, SeqCst))
+        {
             let mut other = self.db.work(&work.id)?.unwrap();
             self.db.save(&mut other, WorkChange::default())?;
         }
@@ -2343,10 +2353,15 @@ impl World {
                 }];
             }
         }
+        let host = self.connect(context.clone());
+        (context, host)
+    }
+
+    fn connect(&mut self, context: Arc<dyn ProjectContextPort>) -> Arc<AkraWorkHost> {
         let throws = Arc::new(self.throws());
-        assert!(throws.connect_project_context(context.clone()).is_ok());
+        assert!(throws.connect_project_context(context).is_ok());
         self.connected = Some(throws.clone());
-        (context, test_host(self, throws))
+        test_host(self, throws)
     }
 
     async fn choose(&self, host: &Arc<AkraWorkHost>, allow: bool) {
@@ -2580,7 +2595,7 @@ async fn a_dot_quote_cannot_pass_its_one_time_grant_to_the_question_reader() {
 }
 
 #[test]
-fn storage_failure_does_not_dispatch_to_either_builder() {
+fn missing_piece_does_not_dispatch_to_either_builder() {
     for engine in [Engine::Dot, Engine::Codex] {
         let mut world = World::one();
         let (context, _) = world.context(false);
@@ -2594,5 +2609,197 @@ fn storage_failure_does_not_dispatch_to_either_builder() {
         assert!(world.attempts().is_empty());
         assert!(world.jobs().is_empty() && world.said().is_empty());
         assert_eq!(world.work().budget.sends_left, 30);
+    }
+}
+
+// M1 가짜의 lend 경계에서만 저장 실패 또는 다른 쓰기를 끼워 넣는다.
+#[derive(Clone, Copy)]
+enum DuringLend {
+    Storage,
+    Edit,
+    Forget,
+    AfterSave,
+}
+
+struct InterruptedContext {
+    fake: Arc<FakeProjectContext>,
+    during: DuringLend,
+}
+
+impl ProjectContextPort for InterruptedContext {
+    fn lend(&self, request: LendRequest) -> ContextResult<LendResponse> {
+        if matches!(self.during, DuringLend::Storage) {
+            return Err(ProjectContextError::Storage("가짜 장부 오류".into()));
+        }
+        if request.granted_projects.is_empty() {
+            return self.fake.lend(request);
+        }
+        if matches!(self.during, DuringLend::Edit) {
+            self.fake.state.lock().unwrap().listed.pieces[1].piece.text =
+                "허락 뒤에 바뀐 글".into();
+        }
+        let recorded = self.fake.lend(request)?;
+        let mut state = self.fake.state.lock().unwrap();
+        match self.during {
+            DuringLend::Forget => state.listed.projects[0].project.generation += 1,
+            DuringLend::AfterSave => state.listed.pieces[1].piece.text = "저장 뒤에 바뀐 글".into(),
+            _ => {}
+        }
+        Ok(recorded)
+    }
+    fn status(&self) -> ContextResult<ContextStatus> {
+        self.fake.status()
+    }
+    fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
+        self.fake.configure(request)
+    }
+    fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus> {
+        self.fake.set_reading(reading)
+    }
+    fn list(&self) -> ContextResult<ListResponse> {
+        self.fake.list()
+    }
+    fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
+        self.fake.find(request)
+    }
+    fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
+        self.fake.lends(attempt_ids)
+    }
+    fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
+        self.fake.put_piece(request)
+    }
+    fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece> {
+        self.fake.edit_piece(request)
+    }
+    fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece> {
+        self.fake.pin_piece(request)
+    }
+    fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty> {
+        self.fake.delete_piece(request)
+    }
+    fn lock(&self, request: LockRequest) -> ContextResult<Project> {
+        self.fake.lock(request)
+    }
+    fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject> {
+        self.fake.forget(request)
+    }
+    fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus> {
+        self.fake.clear_index(request)
+    }
+}
+
+#[tokio::test]
+async fn an_edit_before_recording_or_a_new_generation_never_inherits_permission() {
+    for during in [DuringLend::Edit, DuringLend::Forget, DuringLend::AfterSave] {
+        let mut world = World::one();
+        let (fake, _) = world.context(true);
+        fake.state.lock().unwrap().listed.pieces[1].piece.text = "허락한 글".into();
+        let host = world.connect(Arc::new(InterruptedContext { fake, during }));
+        assert_eq!(world.step(), Step::AskPerson);
+        world.choose(&host, true).await;
+        if matches!(during, DuringLend::AfterSave) {
+            assert_eq!(world.step(), Step::Moved);
+            assert!(world.said()[0].contains("허락한 글"));
+            assert!(!world.said()[0].contains("저장 뒤에 바뀐 글"));
+        } else {
+            assert_eq!(world.step(), Step::AskPerson);
+            assert!(world.said().is_empty() && world.jobs().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_storage_error_before_lending_stops_both_engines() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let mut world = World::one();
+        world.settings.0.lock().unwrap().on = vec![engine];
+        let (fake, _) = world.context(true);
+        world.connect(Arc::new(InterruptedContext {
+            fake,
+            during: DuringLend::Storage,
+        }));
+        assert_eq!(world.step(), Step::AskPerson);
+        assert!(world.jobs().is_empty() && world.said().is_empty());
+        assert!(world.attempts().is_empty());
+        assert_eq!(world.work().budget.sends_left, 30);
+    }
+}
+
+#[tokio::test]
+async fn neither_a_restart_nor_a_stale_reservation_replays_permission() {
+    for restart in [true, false] {
+        let mut world = World::one();
+        let (context, host) = world.context(true);
+        assert_eq!(world.step(), Step::AskPerson);
+        world.choose(&host, true).await;
+        if restart {
+            world.connect(context);
+        } else {
+            world.crash.race_build.store(true, SeqCst);
+            assert_eq!(world.step(), Step::Moved);
+        }
+        assert_eq!(world.step(), Step::AskPerson);
+        assert!(world.said().is_empty() && world.jobs().is_empty());
+        assert_eq!(world.work().budget.sends_left, 30);
+    }
+}
+
+#[tokio::test]
+async fn after_restart_and_disable_prior_optional_lends_still_protect_the_review() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        let mut world = World::one();
+        world.settings.0.lock().unwrap().on = if engine == Engine::Dot {
+            vec![Engine::Dot, Engine::Codex]
+        } else {
+            vec![Engine::Codex]
+        };
+        let (context, host) = world.context(true);
+        if engine == Engine::Dot {
+            assert_eq!(world.step(), Step::AskPerson);
+            world.choose(&host, true).await;
+        }
+        world.run();
+        if engine == Engine::Dot {
+            world.dot_done("c-1", 40)
+        } else {
+            world.codex_done("c-1", 40)
+        }
+        assert_eq!(context.state.lock().unwrap().lends.len(), 1);
+        context.state.lock().unwrap().status.enabled = false;
+        world.connect(context);
+        assert_eq!(world.run(), Step::AskPerson);
+        assert!(world.merges().is_empty());
+        assert_eq!(world.asked(), 0);
+    }
+}
+
+#[test]
+fn a_fix_still_protects_escaped_and_multiline_text_from_the_previous_builder() {
+    for text in [
+        "자료 \"비공개\" 경로 \\샘플",
+        "가상 프로젝트 첫 줄\n자료 둘째 줄",
+    ] {
+        let mut world = World::one();
+        world.settings.0.lock().unwrap().on = vec![Engine::Codex];
+        let (context, _) = world.context(true);
+        context.state.lock().unwrap().listed.pieces[1].piece.text = text.into();
+        world.run();
+        world.codex_done("c-1", 40);
+        context.state.lock().unwrap().found.pieces.clear();
+        world.bot.answers.lock().unwrap().push_back("fix");
+        world.run();
+        assert_eq!(world.jobs().len(), 2);
+        world.codex_done("c-1", 41);
+        world.github.edit(41, |read| {
+            let file = &mut read.changed_files.as_mut().unwrap()[0];
+            file.patch = Some(format!(
+                "@@ -1 +1,{} @@\n-old\n+{}",
+                text.lines().count(),
+                text.replace('\n', "\n+")
+            ));
+        });
+        assert_eq!(world.run(), Step::AskPerson);
+        assert_eq!(world.asked(), 1);
+        assert!(world.merges().is_empty());
     }
 }

@@ -116,31 +116,73 @@ struct Built<'a> {
 // 검토의 키를 만들 때와 실제 요청을 만들 때 같은 보호 규칙을 쓴다. 동기 step 안에서만
 // 해당 일의 맥락을 볼 수 있다. 다른 순환이나 기획, 다음 실행으로 허락을 이어 주지 않는다.
 tokio::task_local! {
-    static REVIEW_CONTEXT: (String, Option<Arc<dyn ProjectContextPort>>);
+    static REVIEW_CONTEXT: ReviewContext;
+}
+
+struct ReviewContext {
+    work_id: String,
+    port: Option<Arc<dyn ProjectContextPort>>,
+    builders: Vec<String>,
+    borrowed: Vec<String>,
+}
+
+impl ReviewContext {
+    fn new(now: &Now, port: Option<Arc<dyn ProjectContextPort>>) -> Self {
+        let mut builders = Vec::new();
+        let mut borrowed = Vec::new();
+        // 고치거나 넘긴 뒤에도 앞 시도의 코드가 남는다. 닫힌 시도까지 전부 본다.
+        for attempt in now.attempts.iter().filter(|a| a.role == Role::Build) {
+            builders.push(attempt.id.clone());
+            if attempt.id.ends_with(super::hand_over::CODEX_LENT)
+                || attempt
+                    .throw
+                    .as_ref()
+                    .and_then(|t| t.messages.first())
+                    .is_some_and(|m| m.text.contains(super::dot_throw::DATA_HEADER))
+            {
+                borrowed.push(attempt.id.clone());
+            }
+        }
+        Self {
+            work_id: now.work.id.clone(),
+            port,
+            builders,
+            borrowed,
+        }
+    }
+
+    fn materials(&self) -> Result<Option<Vec<String>>> {
+        if let Some(port) = &self.port
+            && port.status()?.enabled
+        {
+            let lends = port.lends(&self.builders)?.lends;
+            anyhow::ensure!(
+                self.borrowed
+                    .iter()
+                    .all(|id| lends.iter().any(|l| &l.attempt_id == id)),
+                super::prompt::ProtectedInput
+            );
+            return Ok(Some(lends.into_iter().map(|l| l.piece.text).collect()));
+        }
+        // 껐거나 재시작하여 기록을 확인할 수 없으면 빌린 글이 없는 척하지 않는다.
+        anyhow::ensure!(self.borrowed.is_empty(), super::prompt::ProtectedInput);
+        Ok(None)
+    }
 }
 
 pub(super) fn review_materials(work: &Work) -> Result<Option<Vec<String>>> {
-    let context = REVIEW_CONTEXT
-        .try_with(|(id, context)| context.clone().filter(|_| id == &work.id))
-        .ok()
-        .flatten();
-    if let Some(port) = context
-        && port.status()?.enabled
-    {
-        let ids: Vec<_> = work
-            .chunks
+    let materials = REVIEW_CONTEXT
+        .try_with(|ctx| {
+            anyhow::ensure!(ctx.work_id == work.id, super::prompt::ProtectedInput);
+            ctx.materials()
+        })
+        .unwrap_or(Ok(None))?;
+    Ok(materials.or_else(|| {
+        work.decisions
             .iter()
-            .filter_map(|c| c.attempt_id.clone())
-            .collect();
-        let lends = port.lends(&ids)?.lends;
-        return Ok(Some(lends.into_iter().map(|l| l.piece.text).collect()));
-    }
-    // 이미 빌린 결정을 가진 일은 설정을 끈 뒤에도 그 사본을 검토에 넘기지 않는다.
-    Ok(work
-        .decisions
-        .iter()
-        .any(|d| d.borrowed.is_some())
-        .then(Vec::new))
+            .any(|d| d.borrowed.is_some())
+            .then(Vec::new)
+    }))
 }
 
 impl CycleService<'_> {
@@ -151,10 +193,7 @@ impl CycleService<'_> {
         if !self.review.policy.enabled || cancelled(cancel) || thrown_by_person(&now.work) {
             return Ok(Step::Idle);
         }
-        let context = (
-            work_id.to_owned(),
-            self.codex.dots.project_context().cloned(),
-        );
+        let context = ReviewContext::new(&now, self.codex.dots.project_context().cloned());
         REVIEW_CONTEXT.sync_scope(context, || match now.work.stage {
             // `PlanService` 가 한다.
             WorkStage::Deciding => Ok(Step::Idle),
@@ -469,9 +508,18 @@ impl CycleService<'_> {
             pull_fixes: built.fixes(),
         };
         let unchanged = || (self.unchanged)(Some(built.builder)).unwrap_or(false);
-        let reviewed =
-            self.review
-                .run_guarded(request, cancel, REVIEW_TIMEOUT, self.now, unchanged)?;
+        let reviewed = match self.review.run_guarded(
+            request,
+            cancel,
+            REVIEW_TIMEOUT,
+            self.now,
+            unchanged,
+        ) {
+            Err(error) if error.is::<super::prompt::ProtectedInput>() => {
+                return Ok(Act::Ask("빌린 자료가 검토에 넘어갈 수 있어 멈췄습니다. 변경 내용과 맥락 설정을 확인해 주세요.".into()));
+            }
+            result => result?,
+        };
         match reviewed {
             ReviewOutcome::Merge(Merge::Merged { merge_sha }) => {
                 self.merged(built, merge_sha.as_str())
