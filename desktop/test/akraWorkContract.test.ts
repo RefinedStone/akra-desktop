@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { contractTypeErrors } from "./fixtures/contractTypes";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -16,26 +15,15 @@ const reads = methods.read.results as Record<string, ReadResult>;
 const works = Object.values(reads).flatMap((result) => result.works);
 
 /** 본보기를 글자 그대로 타입에 넣는다. 그래서 틀린 값, 빠진 칸, 모르는 칸을 tsc 가 거절한다. */
-function typeErrors(lines: readonly string[]): string {
-  const directory = mkdtempSync(resolve(tmpdir(), "akra-work-types-"));
-  try {
-    writeFileSync(resolve(directory, "samples.ts"), [readFileSync(resolve(desktop, "src/shared/akraWork.ts"), "utf8"), ...lines].join("\n"));
-    writeFileSync(resolve(directory, "tsconfig.json"), JSON.stringify({
-      compilerOptions: { strict: true, noEmit: true, skipLibCheck: true, target: "ES2023", types: [] }, files: ["samples.ts"],
-    }));
-    const result = spawnSync(process.execPath, [resolve(desktop, "node_modules/typescript/bin/tsc"), "-p", directory, "--pretty", "false"], { cwd: directory, encoding: "utf8", timeout: 20_000 });
-    if (result.error) throw result.error;
-    return result.stdout + result.stderr;
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
+const typeErrors = (lines: readonly string[]) => contractTypeErrors("akraWork", lines);
+
 let count = 0;
 const typed = (type: string, value: unknown) => `const sample${count++}: ${type} = ${JSON.stringify(value)};`;
 const refused = (type: string, value: unknown) => `// @ts-expect-error\n${typed(type, value)}`;
 
 it("types every sample that the screen sends and reads", () => {
   expect(typeErrors([
+    typed("Said", contract.projectContext.said), typed("Decision", contract.projectContext.decision),
     typed("SayParams", methods.say.params), typed("SayResult", methods.say.result),
     typed("StopParams", methods.stop.params), typed("StopResult", methods.stop.result),
     typed("AnswerParams", methods.answer.params), typed("SayResult", methods.answer.result),

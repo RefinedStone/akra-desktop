@@ -1,3 +1,5 @@
+import type { PieceRef, ReadPiece, ProjectCandidate } from "./projectContext";
+
 /**
  * Akra 에게 맡긴 일의 Gateway 계약이다 (plan 65, #4436). 정본은 Rust 의 `akra_work_host_port.rs` 와 `domain/akra_work` 이고,
  * 두 쪽의 시험이 `tests/fixtures/akra_work_contract_v1.json` 을 함께 읽는다. 시각은 epoch 밀리초이다.
@@ -55,6 +57,8 @@ export interface Said {
   readonly workspace: string | null;
   /** Akra 의 말이 답하는 말의 번호이다. 비어 있으면 Akra 가 먼저 말했다. */
   readonly answers: readonly number[];
+  readonly readPieces?: readonly ReadPiece[];
+  readonly projectCandidates?: readonly ProjectCandidate[];
 }
 export interface WorkView {
   readonly work: Work;
@@ -82,6 +86,7 @@ export interface Decision {
   readonly id: string;
   readonly ask: string;
   readonly researchAsk?: string;
+  readonly borrowed?: PieceRef;
   /** 없으면 `research` 는 조사 중, `person` 은 사람을 기다린다. */
   readonly answer: string | null;
   readonly by: "past" | "research" | "person";
