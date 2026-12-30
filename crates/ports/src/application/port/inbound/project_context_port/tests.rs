@@ -142,6 +142,7 @@ fn old_work_records_omit_empty_context_and_new_records_preserve_snapshots() {
             closed::<Said>(sample);
             let said: Said = serde_json::from_value(sample.clone()).unwrap();
             assert!(said.read_pieces.is_empty() && said.project_candidates.is_empty());
+            assert!(said.project_id.is_none());
         }
         for view in result["works"].as_array().unwrap() {
             for sample in view["work"]["decisions"].as_array().unwrap() {
@@ -156,6 +157,7 @@ fn old_work_records_omit_empty_context_and_new_records_preserve_snapshots() {
         }
     }
     closed::<Said>(&fixture["projectContext"]["said"]);
+    closed::<Said>(&fixture["projectContext"]["picked"]);
     closed::<Decision>(&fixture["projectContext"]["decision"]);
 }
 

@@ -93,6 +93,7 @@ fn say(db: &SqliteAkraWorkStore, text: &str) {
     db.say(&Said {
         read_pieces: Vec::new(),
         project_candidates: Vec::new(),
+        project_id: None,
         number: 0,
         who: Speaker::Me,
         text: text.into(),
@@ -410,6 +411,7 @@ fn named_work_outranks_insertion_order_and_overflow_waits_for_the_next_batch() {
             db.say(&Said {
                 read_pieces: Vec::new(),
                 project_candidates: Vec::new(),
+                project_id: None,
                 number: 0,
                 who: Speaker::Me,
                 text: "확인".into(),
@@ -562,6 +564,7 @@ fn previous(db: &SqliteAkraWorkStore, id: Option<&str>) {
     db.say(&Said {
         read_pieces: Vec::new(),
         project_candidates: Vec::new(),
+        project_id: None,
         number: 0,
         who: Speaker::Akra,
         text: "기획했습니다".into(),
@@ -997,6 +1000,7 @@ fn the_listener_cannot_replan_or_change_a_button_answer() {
             db.say(&Said {
                 read_pieces: Vec::new(),
                 project_candidates: Vec::new(),
+                project_id: None,
                 number: 0,
                 who: Speaker::Me,
                 text: "기록한 선택".into(),

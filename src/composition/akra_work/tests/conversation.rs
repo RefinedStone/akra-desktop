@@ -60,7 +60,7 @@ async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access
     let free: SayResponse = ask(
         host,
         WORK_SAY_METHOD,
-        json!({"text":"짧은 질문", "workspace":null}),
+        json!({"text":"샘플 프로젝트", "workspace":null, "projectId":"p-example"}),
     )
     .await
     .unwrap();
@@ -74,6 +74,12 @@ async fn speech_is_exact_durable_and_independent_of_engines_or_repository_access
     );
     assert_eq!(snapshot.said[0].who, Speaker::Me);
     assert_eq!(snapshot.said[0].at, START);
+    let picked: Vec<_> = snapshot
+        .said
+        .iter()
+        .map(|said| said.project_id.as_deref())
+        .collect();
+    assert_eq!(picked, [None, Some("p-example")]);
     assert!(
         snapshot
             .said
@@ -290,6 +296,7 @@ async fn rejected_speech_and_invalid_cursor_do_not_notify_or_write() {
     for params in [
         json!({"text":" \n","workspace":null}),
         json!({"text":"hello","workspace":" "}),
+        json!({"text":"hello","workspace":null,"projectId":" "}),
         json!({"text":"hello","workspace":null,"workId":"unknown"}),
     ] {
         assert!(
