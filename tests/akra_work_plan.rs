@@ -1367,10 +1367,9 @@ fn forged_or_uncovered_past_answers_retry_once_then_use_the_existing_failure_que
     }
 }
 
-#[test]
-fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
+fn irrelevant_context(locked: bool) -> World {
     let count = 10;
-    let answer = contextual(
+    let mut answer = contextual(
         "small",
         json!([]),
         json!(
@@ -1379,9 +1378,20 @@ fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
                 .collect::<Vec<_>>()
         ),
     );
+    if locked {
+        // Even an irrelevant summary may repeat material the bot saw. Do not store it publicly.
+        answer["artifact"]["plan"]["check"] = json!("샘플은 로컬에 둔다.");
+        answer["artifact"]["plan"]["sheet"][0]["text"] = json!("샘플은 로컬에 둔다.");
+    }
     let world = with_context(answer);
     {
         let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let project = &mut state.listed.projects[0].project;
+        project.locked = locked;
+        project.places = vec![ProjectPlace::Repository {
+            repository_id: "R_1".into(),
+            workspace: "/sample".into(),
+        }];
         let template = state.listed.pieces[0].clone();
         state.listed.pieces.clear();
         state.found.pieces.clear();
@@ -1395,6 +1405,12 @@ fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
             state.found.pieces.push(read);
         }
     }
+    world
+}
+
+#[test]
+fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
+    let world = irrelevant_context(false);
     world.run();
     assert_eq!(world.calls().len(), 1);
     assert!(world.work().questions.is_empty());
@@ -1405,6 +1421,23 @@ fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
             .unwrap()
             .contains("이번에는 아님 10개")
     );
+}
+
+#[test]
+fn ten_irrelevant_locked_questions_fail_closed_without_saving_the_generated_summary() {
+    let world = irrelevant_context(true);
+    world.run();
+    assert_eq!(world.calls().len(), 1);
+    assert_eq!(
+        world.calls()[0]["pastQuestions"].as_array().unwrap().len(),
+        10
+    );
+    let work = world.work();
+    assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
+    assert_eq!(work.questions.len(), 1);
+    assert!(work.questions[0].options.is_empty());
+    assert!(work.questions[0].text.contains("잠긴 내용을 빼고"));
+    assert!(!work.questions[0].text.contains("샘플은 로컬"));
 }
 
 #[test]
