@@ -3,8 +3,10 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Chunk, ReadResult } from "../../shared/akraWork";
+import contextRaw from "../../../../tests/fixtures/project_context_contract_v1.json?raw";
+import type { Chunk, ReadResult, Said } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
+import type { ListContextResult } from "../../shared/projectContext";
 import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { SheetBody } from "./SheetBody";
 import { AkraWorkspace } from "./AkraWorkspace";
@@ -372,4 +374,44 @@ it.each([
     const html = renderToStaticMarkup(createElement(AkraWorkspace, { source: current, workspace: null }));
     expect(html.includes("다시 보낼 글은")).toBe(showOriginal);
   } finally { snapshot.mockRestore(); }
+});
+
+describe("project context", () => {
+  const listed = JSON.parse(contextRaw).methods.list.result as ListContextResult;
+  const { said, bots } = fixture.projectContext as { said: Said; bots: NonNullable<ReadResult["works"][number]["bots"]> };
+  const ask: Said = { ...said, readPieces: [], projectCandidates: [...said.projectCandidates!, { projectId: "p-other", name: "다른 프로젝트" }] };
+  const talk: ReadResult = { ...samples.question!, said: [...samples.question!.said, said, { ...ask, number: 9 }] };
+  function view(snapshot: ReadResult, context?: ListContextResult | null) {
+    const surface = source(snapshot);
+    return renderToStaticMarkup(createElement(AkraWorkspace, { workspace: null, source: context === undefined ? surface : { ...surface, context: {
+      getSnapshot: () => context, subscribe: () => () => {}, refresh: async () => {}, lends: async () => [], edit: async () => {}, pin: async () => {}, remove: async () => {}, openTalk: async () => true,
+    } } }));
+  }
+  const project = (locked: boolean): ListContextResult => ({ ...listed, projects: listed.projects.map((each) => ({ ...each, project: { ...each.project, locked } })) });
+
+  it("changes nothing while it is off, and adds only the structure button to a talk without read context", () => {
+    for (const snapshot of [talk, ...Object.values(samples)]) expect(view(snapshot, null)).toBe(view(snapshot));
+    const button = /<button type="button" aria-pressed="false" data-testid="akra-map-toggle">[^<]*<\/button>/;
+    for (const snapshot of Object.values(samples)) expect(view(snapshot, listed).replace(button, "")).toBe(view(snapshot));
+  });
+
+  it("shows what the answer read then, not the piece of now, without bots or engines", () => {
+    const then = { ...said.readPieces![0]!, text: "그때의 글", status: "current" as const, sourceKind: "talk" as const, sourceRef: "codex:thread-1:[]" };
+    const html = view({ ...talk, works: [{ ...samples.feature!.works[0]!, bots }], said: [{ ...said, readPieces: [then, { ...then, pieceId: "gone", projectId: "p-gone" }] }] }, listed);
+    const read = html.match(/data-testid="akra-read">.*?<\/details>/)![0];
+    expect(read).toContain("샘플 프로젝트 맥락 2개");
+    expect(read.match(/그때의 글/g)).toHaveLength(2);
+    expect(html).toContain("다시 봐야 함");
+    expect(html.replace(/<[^>]*>/g, " ")).not.toMatch(/봇|조각|토막|장부|색인|Codex|Claude|dot|p-example|p-gone|thread-1/);
+  });
+
+  it("never names a locked project, and offers only projects that can be picked", () => {
+    const open = view(talk, listed);
+    expect(open).toMatch(/data-testid="akra-project-p-example">샘플 프로젝트</);
+    expect(open).not.toContain("akra-project-p-other");
+    const html = view({ ...talk, works: samples.feature!.works.map((each) => ({ ...each, work: { ...each.work, project: "샘플 프로젝트" } })) }, project(true));
+    expect(html).toContain("잠긴 프로젝트 맥락 1개");
+    expect(html).toContain("잠긴 프로젝트가 있습니다.");
+    for (const secret of ["샘플 프로젝트", "샘플 파일의 현재 상태", "샘플은 로컬에", "sample.txt"]) expect(html).not.toContain(secret);
+  });
 });

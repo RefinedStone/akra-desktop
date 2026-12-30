@@ -10,7 +10,7 @@ const subscribeNone = () => () => undefined;
 const emptySettings = () => EMPTY_ENGINE_SETTINGS;
 const EMPTY_MODELS: ModelCatalog = { phase: "offline", models: [], error: null };
 const emptyModels = () => EMPTY_MODELS;
-const NAMES: Record<Engine, string> = { dot: "dot", codex: "Codex", claude: "Claude", tunnel: "Tunnel" };
+export const NAMES: Record<Engine, string> = { dot: "dot", codex: "Codex", claude: "Claude", tunnel: "Tunnel" };
 const HINTS = { dot: "engineSettings.dotHint", codex: "engineSettings.codexHint", claude: "engineSettings.claudeHint", tunnel: "engineSettings.tunnelHint" } as const satisfies Record<Engine, Key>;
 
 export function useEngineSettingsRows(source?: EngineSettingsController): SettingRow[] {

@@ -24,6 +24,28 @@ DotDock. It does not need remote sidebar discovery or a new delegation.
 `test/e2e/akra-gateway.mjs` runs the production window against a temporary
 WebSocket Gateway, including close, reopen, notification and reconnection.
 
+## Project context (V2)
+
+`source.context` reads `akra/project/*` of the same Gateway. It is read when
+the screen opens, when a line with context arrives, and after
+`akra/project/changed`. While it is off or unsupported its snapshot is null,
+and the screen is the one without context. Only an edit that was not saved
+stays, so its text is not lost.
+
+- An answer shows its own `readPieces`: the text it read then, not the list now.
+- The list follows the project of the latest line with context. It stays on the
+  project of an open edit. Edits survive navigation and reconnection.
+- A source `codex:<thread>:["turn","item"]` opens the conversation at that turn.
+  A `said` source moves to that line. Other sources show only what they are.
+- A picked project is sent with `projectId` and never clears the input. The
+  contract has no question number, so `canPick` closes a question as soon as a
+  later pick or a newer question has one of its projects in the same folder.
+- A locked project is never named and its context text is not shown.
+- Bots and engines appear only in the structure view.
+
+`test/e2e/akra-context.mjs` checks this in the production window against the
+fake Gateway.
+
 ## Source contract for C7
 
 - `getSnapshot` returns a stable immutable **complete** UI snapshot. Merge A1
