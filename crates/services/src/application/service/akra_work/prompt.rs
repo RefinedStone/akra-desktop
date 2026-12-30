@@ -85,9 +85,17 @@ pub(super) fn prepare(
                 .filter(|d| chunk.keeps.contains(&d.id))
                 .collect();
             ensure!(kept.len() == chunk.keeps.len(), "akra_missing_decision");
+            let remaining = work
+                .chunks
+                .iter()
+                .filter(|c| {
+                    c.id != chunk.id && !matches!(c.state, ChunkState::Merged | ChunkState::Dropped)
+                })
+                .map(|c| json!({"title":c.title,"task":c.task}))
+                .collect::<Vec<_>>();
             (
                 REVIEW,
-                json!({"goal":goal,"check":check,"task":chunk.task,"decisions":kept,"pull":pull,"body":body,"diff":diff}),
+                json!({"goal":goal,"check":check,"task":chunk.task,"remaining":remaining,"decisions":kept,"pull":pull,"body":body,"diff":diff}),
             )
         }
         ReviewIntegrated { sha, diff } => {
@@ -121,7 +129,7 @@ pub(super) fn prepare(
         }
     };
     let extra = if matches!(input, ReviewPull { .. }) {
-        " PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."
+        " 이번 task와 지킬 결정에 한해 검토한다. remaining은 다른 조각이 맡은 일이다. 그 구현과 시험이 이 PR에 없다는 이유로 고치라고 하지 않는다. 이번 변경이 만든 결함과 기존 설정을 깨뜨린 동작은 반드시 지적한다. PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."
     } else {
         ""
     };

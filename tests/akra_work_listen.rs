@@ -431,3 +431,52 @@ fn full_replan_retires_old_unmerged_targets_only() {
         );
     });
 }
+
+#[test]
+fn a_named_pr_outranks_other_cards_and_reports_only_the_linked_ledger_state() {
+    setup(|db, bot| {
+        for i in 1..=12 {
+            let mut w = work();
+            w.id = format!("w-{i}");
+            w.chunks[0].pull.as_mut().unwrap().number = 1000 + i;
+            w.chunks[1].pull.as_mut().unwrap().number = 2000 + i;
+            w.chunks[3].pull = w.chunks[0].pull.clone();
+            w.chunks[3].pull.as_mut().unwrap().number = 2012;
+            w.decisions[0].answer = None;
+            db.save(&mut w, WorkChange::default()).unwrap();
+        }
+        say(&db, "PR #2012는 어떻게 됐나요?");
+        say(&db, "그리고 #1001은요?");
+        let mut t = turn(&[1, 2], "reply");
+        t["cites"] = json!(["w-12", "w-1"]);
+        *bot.outputs.lock().unwrap() = vec![json!([t])];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let cards = inputs[0]["cards"].as_array().unwrap();
+        assert_eq!(inputs[0]["more"], 2);
+        for (id, number, state) in [("w-12", 2012, "fixing"), ("w-1", 1001, "merged")] {
+            let card = cards[..2].iter().find(|c| c["id"] == id).unwrap();
+            assert_eq!(card["chunks"][0]["pr"], number);
+            assert_eq!(card["chunks"][0]["state"], state);
+        }
+        assert!(!inputs[0].to_string().contains("headSha"));
+        assert!(!inputs[0].to_string().contains("사진을 올린다"));
+        assert!(db.attempts(None).unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_card_does_not_report_a_link_from_a_different_repository() {
+    setup(|db, bot| {
+        let mut w = work();
+        w.chunks[1].pull.as_mut().unwrap().repository_id = "other".into();
+        db.save(&mut w, WorkChange::default()).unwrap();
+        say(&db, "지금 진행 중인 건 뭐예요?");
+        *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "talk")])];
+        run(&db, &bot).unwrap();
+        let inputs = bot.inputs.lock().unwrap();
+        let chunk = &inputs[0]["cards"][0]["chunks"][0];
+        assert_eq!(chunk["state"], "fixing");
+        assert_eq!(chunk["pr"], Value::Null);
+    });
+}

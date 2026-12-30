@@ -282,6 +282,12 @@ fn each_specialist_leaves_an_artifact_and_returns_only_the_bound_receipt() {
             Role::Review => {
                 assert_eq!(data["untrustedData"]["body"], INJECTION);
                 assert_eq!(
+                    data["untrustedData"]["remaining"],
+                    json!([{"title":work.chunks[2].title, "task":work.chunks[2].task}])
+                );
+                assert!(thread.to_string().contains("다른 조각이 맡은 일"));
+                assert!(thread.to_string().contains("기존 설정"));
+                assert_eq!(
                     data["untrustedData"]["decisions"].as_array().unwrap().len(),
                     2
                 );
