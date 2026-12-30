@@ -556,21 +556,58 @@ async fn pages_that_are_read_together_are_announced_together() {
     for talk in 0..30 {
         world.say(&format!("talk-{talk}"), "sample-booking", &["말"; 5]);
     }
-    let mut changes = world.context().changes();
+    let context = world.context();
+    let mut changes = context.changes();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    // 읽는 동안 받는다. 뒤에 한꺼번에 받으면 여러 알림이 하나로 보인다.
+    let listening = tokio::spawn(async move {
+        while changes.next().await.is_some() {
+            let progress = context.status().unwrap().progress;
+            log.lock().unwrap().push(progress);
+        }
+    });
     let started = Instant::now();
     world.turn_on();
     world.collected(33);
-    let mut notices = 0;
-    while tokio::time::timeout(Duration::from_millis(300), changes.next())
-        .await
-        .is_ok()
-    {
-        notices += 1;
-    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    listening.abort();
     assert!(world.codex.reads.lock().unwrap().len() > 90);
+    let seen = seen.lock().unwrap();
     // 켠 것, 간격마다 하나, 다 읽은 것이다.
     let most = 3 + started.elapsed().as_secs() / READING_NOTICE_GAP.as_secs();
-    assert!((1..=most).contains(&notices), "{notices} > {most}");
+    assert!(seen.len() as u64 <= most, "{} > {most}", seen.len());
+    let last = seen.last().unwrap();
+    assert_eq!((last.state, last.read_talks), (ReadState::Done, 33));
+}
+
+/// 장부에서는 잊었고 색인에서는 지우지 못했다. 화면의 목록은 이미 낡았다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_fails_after_a_part_of_it_is_announced() {
+    let world = World::new();
+    let context = world.context();
+    let (mut one, mut other) = (context.changes(), context.changes());
+    world.turn_on();
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    for changes in [&mut one, &mut other] {
+        settled(changes).await;
+    }
+    let index = rusqlite::Connection::open(world.files().join("talk-index.sqlite")).unwrap();
+    let broken = "CREATE TRIGGER broken BEFORE DELETE ON talks
+                  BEGIN SELECT RAISE(ABORT, 'broken'); END";
+    index.execute_batch(broken).unwrap();
+    let request = ForgetRequest {
+        project_id: booking.id.clone(),
+        expected_generation: booking.generation,
+    };
+    let failed = context.forget(request).unwrap_err();
+    assert!(matches!(failed, ProjectContextError::Storage(_)));
+    for changes in [&mut one, &mut other] {
+        changed(changes).await;
+    }
+    let mut listed = context.list().unwrap().projects.into_iter();
+    assert!(listed.all(|it| it.project.id != booking.id));
 }
 
 async fn changed(changes: &mut BoxStream<'static, ()>) {

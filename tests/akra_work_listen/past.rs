@@ -667,6 +667,49 @@ fn a_choice_with_its_question_number_answers_that_question() {
     });
 }
 
+/// 두 창에서 같은 물음을 함께 고르거나, 늦게 다시 고르거나, 다른 후보로 고쳐 골랐다. 번호가 붙은 말은 그 물음만 닫는다.
+#[test]
+fn a_question_is_answered_once_and_an_old_choice_finds_the_question_that_is_left() {
+    setup(|db, bot| {
+        let past = knows(found(&[HERE, KEYCAP], vec![], vec![]));
+        let next = |heard: u64, action: &str, project: &str| {
+            let output = json!([told(&[heard], action, &[], project, json!([]))]);
+            bot.outputs.lock().unwrap().push(output);
+        };
+        let hear = || hear(&db, &bot, past.clone()).unwrap();
+        let refused = || {
+            let (told, _) = akra(&db);
+            told.iter()
+                .filter(|it| it.text.contains("처음의 말을 찾지 못했습니다"))
+                .count()
+        };
+        for (text, number) in [("단추 글자를 키워 줘", 1), ("색을 바꿔 줘", 3)] {
+            say(&db, text);
+            next(number, "ask", "");
+            hear();
+        }
+        pick_of(&db, "말랭이 체험", HERE, Some(4));
+        pick_of(&db, "말랭이 체험", HERE, Some(4));
+        next(5, "plan", "p1");
+        hear();
+        assert_eq!((db.works().unwrap().len(), refused()), (1, 1));
+        for project in [HERE, KEYCAP] {
+            pick_of(&db, "늦은 단추", project, Some(4));
+            hear();
+        }
+        assert_eq!((db.works().unwrap().len(), refused()), (1, 3));
+        assert_eq!(bot.requests.lock().unwrap().len(), 3);
+
+        pick(&db, "말랭이 체험", HERE);
+        next(db.said(0).unwrap().last().unwrap().number, "plan", "p1");
+        hear();
+        let goals: Vec<_> = db.works().unwrap().into_iter().map(|it| it.goal).collect();
+        assert!(goals.contains(&"색을 바꿔 줘".into()), "{goals:?}");
+        assert!(goals.contains(&"단추 글자를 키워 줘".into()), "{goals:?}");
+        assert_eq!((goals.len(), refused()), (2, 3));
+    });
+}
+
 #[test]
 fn another_project_never_changes_a_decision_of_the_open_repository() {
     for picked in [false, true] {

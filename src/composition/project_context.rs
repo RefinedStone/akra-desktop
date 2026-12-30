@@ -199,9 +199,10 @@ impl ProjectContext {
         answer
     }
 
-    /// 거절된 요청은 알리지 않는다. 목록은 바꾸지 않으므로 알리지 않는다: 화면이 알림을 받고 목록을 읽는다.
+    /// 거절된 요청은 알리지 않는다. 저장하다가 실패한 요청은 일부를 이미 바꿨을 수 있으므로 알린다. 목록은 바꾸지 않으므로
+    /// 알리지 않는다: 화면이 알림을 받고 목록을 읽는다.
     fn then_announce<T>(&self, answer: ContextResult<T>) -> ContextResult<T> {
-        if answer.is_ok() {
+        if matches!(answer, Ok(_) | Err(ProjectContextError::Storage(_))) {
             self.changes.send_replace(());
         }
         answer
