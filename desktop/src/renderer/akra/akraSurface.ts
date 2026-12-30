@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { AnswerParams, ReadResult, SayParams, StopParams, WorkView } from "../../shared/akraWork";
-import type { Piece } from "../../shared/projectContext";
+import type { ListContextResult, Piece } from "../../shared/projectContext";
 import type { ContextSource } from "./contextSource";
 import { contextFailure, type ContextFailure, projectOf } from "./contextView";
 
@@ -51,16 +51,19 @@ export const useAkraSurface = create<{
   answers: Readonly<Record<string, "pending" | "sent" | "rejected" | "unknown">>;
   resends: Readonly<Record<string, Resend>>;
   folds: Readonly<Record<string, boolean>>;
-  /** 저장하지 않은 고치기이다. source 를 바꿀 때 비우지 않는다: 다시 접속하거나 목록에서 사라져도 쓴 글은 남는다. */
+  /** 저장하지 않은 고치기이다. 같은 `editOwner` 로 다시 접속하거나 목록에서 사라져도 쓴 글은 남는다. */
   edits: Readonly<Record<string, PieceEdit>>;
-}>(() => ({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, edits: {} }));
+  /** 고치기의 주인이다. 다른 Gateway 나 계정에 접속하면 바뀌고, 그때 고치기를 버린다. */
+  editOwner: object | null;
+}>(() => ({ source: null, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, edits: {}, editOwner: null }));
 
 let bindingGeneration = 0;
 
 /** Explicit opt-in, off by default. Disposal cannot remove a newer binding, even of the same source. */
 export function installAkraSurface(source: AkraSurfaceSource,
-  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "savedDraft" | "draftRevision" | "resends">): () => void {
+  recovered?: Pick<ReturnType<typeof useAkraSurface.getState>, "answers" | "sendFailed" | "draft" | "savedDraft" | "draftRevision" | "resends">, editOwner: object = source): () => void {
   const generation = ++bindingGeneration;
+  if (useAkraSurface.getState().editOwner !== editOwner) useAkraSurface.setState({ edits: {}, editOwner });
   useAkraSurface.setState({ source, openedAt: null, draft: "", savedDraft: "", draftRevision: 0, sending: false, sendFailed: null, answers: {}, resends: {}, folds: {}, ...recovered });
   return () => {
     if (bindingGeneration === generation && useAkraSurface.getState().source === source) {
@@ -161,6 +164,11 @@ export async function answerQuestion(source: AkraSurfaceSource, key: string, par
 
 export const pieceKey = ({ projectId, id }: Pick<Piece, "projectId" | "id">): string => JSON.stringify([projectId, id]);
 
+/** 화면에 보일 고치기이다. 잠긴 프로젝트의 것은 남겨 두고 보이지 않는다. 꺼졌으면 그 때문에 저장하지 못한 것만 보인다. */
+export function shownEdits(edits: Readonly<Record<string, PieceEdit>>, context: ListContextResult | null): PieceEdit[] {
+  return Object.values(edits).filter(({ piece, failure }) => context ? !projectOf(context, piece.projectId)?.locked : failure === "akra.context.failed.off");
+}
+
 function changeEdit(key: string, change: Partial<PieceEdit>): void {
   useAkraSurface.setState(({ edits }) => edits[key] ? { edits: { ...edits, [key]: { ...edits[key], ...change } } } : {});
 }
@@ -179,17 +187,19 @@ export function endEdit(key: string): void {
 
 /** 되지 않으면 쓴 글과 까닭이 남는다. 다시 저장하면 그때의 목록에 있는 판으로 보낸다. */
 export async function saveEdit(source: ContextSource, key: string): Promise<void> {
-  const edit = useAkraSurface.getState().edits[key];
+  const { edits: { [key]: edit }, editOwner } = useAkraSurface.getState();
   if (!edit || edit.saving) return;
   const { id: pieceId, projectId, kind } = edit.piece;
   const project = projectOf(source.getSnapshot(), projectId);
+  if (project?.locked) return;
   if (!project) return changeEdit(key, { failure: source.getSnapshot() ? "akra.context.failed.missing" : "akra.context.failed.off" });
   const ask = kind === "decision" ? edit.ask.trim() : null, text = edit.text.trim();
   changeEdit(key, { saving: true, failure: null });
   try {
     await source.edit({ piece: { pieceId, projectId }, ask, text, expectedGeneration: project.generation });
-    endEdit(key);
+    if (useAkraSurface.getState().editOwner === editOwner) endEdit(key);
   } catch (error) {
+    if (useAkraSurface.getState().editOwner !== editOwner) return;
     const failure = contextFailure(error);
     const now = source.getSnapshot()?.pieces.find(({ piece }) => pieceKey(piece) === key)?.piece;
     // 답은 못 받았지만 다시 읽은 목록에 쓴 글이 있으면 저장된 것이다.

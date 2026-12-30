@@ -7,7 +7,7 @@ import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { useSettings } from "../session/settingsStore";
 import { MOD_KEY } from "../session/modifierKey";
-import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, shownEdits, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } from "./AkraContext";
 import { projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { SheetBody } from "./SheetBody";
@@ -163,8 +163,8 @@ export function AkraWorkspace({ source, workspace, picker }: {
   const [structure, setStructure] = useState(false);
   const map = structure && context !== null;
   // 고치는 중이면 그 프로젝트에 머문다. 새 답이 와도 쓰던 글이 화면에서 사라지지 않는다.
-  const editing = useAkraSurface((state) => Object.values(state.edits)[0]?.piece.projectId);
-  const contextProject = editing ?? talkedProjects(snapshot.said).find((id) => projectOf(context, id));
+  const edits = useAkraSurface((state) => state.edits);
+  const contextProject = shownEdits(edits, context)[0]?.piece.projectId ?? talkedProjects(snapshot.said).find((id) => projectOf(context, id));
   const talk = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);

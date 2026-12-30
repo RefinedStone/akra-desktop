@@ -47,7 +47,7 @@ let said = [
   line(4, "akra", "각인 방식은 정했고 결제도 됩니다. 상품 페이지는 검토 중이었습니다.", { readPieces: read("k-engrave", "k-pay", "k-page") }),
   line(5, "me", "버튼 색 바꿔 줘"),
   line(6, "akra", "어느 프로젝트의 버튼인가요?", { projectCandidates: candidates }),
-  line(7, "me", "말랭이 체험은?"),
+  line(7, "me", "말랭이 체험", { projectId: "mallang" }),
   line(8, "akra", "예약 페이지까지 됐습니다. 결제가 없어서 아직 돈을 받을 수 없습니다.", { readPieces: read("m-now", "m-size", "l-push") }),
 ];
 let works = [], enabled = false, refuse, says = [], unknownThread = false;
@@ -84,6 +84,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     if (method === "akra/work/read") return { result: { answering: true, works, said: said.filter((each) => each.number > params.after) } };
     assert.equal(method, "akra/work/say");
     says.push(params);
+    // Gateway 의 `ask_of` 와 같다: 고른 말은 아직 고르지 않은 물음 하나에만 맞는다.
+    if (params.projectId) assert.equal(said.filter((ask) => ask.projectCandidates && !said.some((pick) => pick.number > ask.number && pick.projectId)).length, 1);
     const number = said.at(-1).number + 1;
     said = [...said, line(number, "me", params.text, { workspace: params.workspace, projectId: params.projectId })];
     setTimeout(() => gateway.sendAppServerNotification("akra/work/changed", {}), 0);
@@ -212,7 +214,7 @@ try {
   changed("work");
   await page.waitForFunction(() => document.querySelectorAll("[data-testid=akra-candidates]").length === 2);
   const [older, newer] = [at("akra-candidates").first(), at("akra-candidates").last()];
-  assert.ok(await older.getByTestId("akra-project-keycap").isDisabled(), "a newer question with the same project closes the older one");
+  assert.ok(await older.getByTestId("akra-project-keycap").isDisabled(), "a question that has a pick stays closed");
   assert.deepEqual(await newer.getByRole("button").allInnerTexts(), ["키캡", "말랭이 체험"]);
   await newer.getByText("잠긴 프로젝트가 있습니다.").waitFor();
   await plain();
@@ -227,6 +229,7 @@ try {
 
   // 고치기가 되지 않아도 쓴 글이 남는다. 새 답이 다른 프로젝트로 가도 남는다.
   await tool("염료 승화", "edit");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.testid), "akra-edit-text");
   const field = at("akra-edit-text"), failed = at("akra-edit-failed"), save = at("akra-edit-save");
   await field.fill("각인은 염료 승화로만 한다");
   projects[0].project.generation = 2;
@@ -321,8 +324,36 @@ try {
   await plain(/봇|토막|장부|색인|영수증|Codex|Claude|thread|turn:|repo-/);
   passed("a narrow window and both themes stay usable");
 
-  // 끄면 저절로 사라진다. 다시 접속해도 고치던 글은 남는다.
+  // 고르지 않은 물음이 겹치면 Gateway 가 받지 않는다. 누르게 하지 않고 글로 답하게 한다.
   await resize(1280, 800);
+  said = [...said, line(15, "akra", "어느 쪽인가요?", { projectCandidates: candidates }), line(16, "akra", "어느 프로젝트를 말하나요?", { projectCandidates: candidates.slice(0, 2) })];
+  changed("work");
+  await at("akra-candidates").last().getByText("누를 수 없는 프로젝트는 아래에 이름을 적어 주세요.").waitFor();
+  assert.deepEqual(await at("akra-candidates").getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.disabled)), Array(8).fill(true));
+  assert.equal(says.length, 1);
+  await shot("unclear-wide-light");
+  passed("a pick that the Gateway cannot match is not offered");
+
+  // 다른 창에서 잠갔다. Gateway 가 알리지 않아도 이 창으로 돌아오면 고치던 글을 숨기고, 풀면 그대로 보인다.
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await tool("한 번에 8명", "edit");
+  await field.fill("잠그기 전에 쓰던 글");
+  projects[1].project.locked = true;
+  await back();
+  await at("akra-edit").waitFor({ state: "detached" });
+  const hiddenText = await page.content();
+  for (const secret of ["잠그기 전에 쓰던 글", "말랭이 체험 맥락"]) assert.ok(!hiddenText.includes(secret), secret);
+  await context.getByText("잠긴 프로젝트가 있습니다.").waitFor();
+  await at("akra-input").focus();
+  projects[1].project.locked = false;
+  await back();
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "잠그기 전에 쓰던 글");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.testid), "akra-input", "the returned field takes no focus");
+  await at("akra-edit-cancel").click();
+  passed("locking hides an open edit and keeps its text");
+
+  // 끄면 저절로 사라진다. 다시 접속해도 고치던 글은 남는다.
   await tool("한 번에 8명", "edit");
   await field.fill("한 번에 10명까지 받는다");
   gateway.disconnectClients();

@@ -8,7 +8,7 @@ import type { Lend, ListContextResult, ListedPiece, Piece, PieceKind, PieceStatu
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { askConfirm } from "../design/askConfirm";
 import { NAMES as ENGINE_NAMES } from "../views/EngineSettingsRows";
-import { endEdit, pickProject, pieceKey, saveEdit, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource, type PieceEdit } from "./akraSurface";
+import { endEdit, pickProject, pieceKey, saveEdit, shownEdits, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource, type PieceEdit } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
 import { canPick, charCount, contextFailure, type ContextFailure, dayOf, isUnclearPick, MAX_PIECE_CHARS, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
@@ -93,7 +93,8 @@ function EditPiece({ edit, source }: { edit: PieceEdit; source: ContextSource })
   const key = pieceKey(edit.piece);
   const first = useRef<HTMLTextAreaElement>(null);
   const ime = useCompositionCommit();
-  useEffect(() => first.current?.focus(), []);
+  // 잠금이 풀리거나 다시 접속해서 돌아온 칸은, 다른 칸에 쓰는 사람의 초점을 빼앗지 않는다.
+  useEffect(() => { if (document.activeElement === document.body) first.current?.focus(); }, []);
   const decision = edit.piece.kind === "decision";
   const count = charCount(edit.text.trim());
   const save = (event: FormEvent) => { event.preventDefault(); void saveEdit(source, key); };
@@ -134,13 +135,13 @@ function ListedRow({ listed: { piece, status }, generation, source, open }: { li
   </PieceRow>;
 }
 
-/** 한 프로젝트의 맥락 목록이다. 꺼졌을 때는 저장하지 못한 고치기만 남는다. */
+/** 한 프로젝트의 맥락 목록이다. */
 export function ContextList({ projectId, context, source, open }: { projectId: string; context: ListContextResult | null; source: ContextSource; open: OpenSource }) {
   const edits = useAkraSurface((state) => state.edits);
   const listed = context?.projects.find(({ project }) => project.id === projectId);
   const pieces = listed && !listed.project.locked ? context!.pieces.filter(({ piece }) => piece.projectId === projectId).sort((a, b) => b.piece.seenAt - a.piece.seenAt) : [];
   // 고치는 동안 목록에서 사라진 것이다. 쓴 글은 남긴다.
-  const lost = Object.values(edits).filter(({ piece }) => piece.projectId === projectId && !pieces.some((each) => pieceKey(each.piece) === pieceKey(piece)));
+  const lost = shownEdits(edits, context).filter(({ piece }) => piece.projectId === projectId && !pieces.some((each) => pieceKey(each.piece) === pieceKey(piece)));
   const rows: ListedPiece[] = [...lost.map(({ piece }) => ({ piece, status: "current" as const })), ...pieces];
   return <section className="akra-context" data-testid="akra-context">
     <h3>{listed && !listed.project.locked ? t("akra.context.of", { project: listed.project.name }) : t("akra.context.title")}

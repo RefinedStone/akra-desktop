@@ -6,6 +6,7 @@ import { connectContext, type ContextSource } from "./contextSource";
 type Room = NonNullable<WorkView["dotRoom"]>;
 type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
 type Journal = Pick<Storage, "getItem" | "setItem">;
+/** 한 Gateway 와 계정에서 쓰던 글이다. 그것이 바뀌면 DesktopSession 이 새 객체를 준다. */
 export interface AkraSessionDraft {
   text: string;
   savedDraft?: string;
@@ -188,7 +189,7 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
             draft: draft.text, savedDraft: draft.savedDraft ?? "", draftRevision: draft.revision, resends,
             sendFailed: locks.some(row => row.key === "say") ? "unknown" : null,
             answers: Object.fromEntries(locks.filter(row => row.key !== "say").map(row => [row.key, "unknown" as const])),
-          });
+          }, draft);
         } else if (isCurrent()) {
           useAkraSurface.setState(state => ({
             resends,
