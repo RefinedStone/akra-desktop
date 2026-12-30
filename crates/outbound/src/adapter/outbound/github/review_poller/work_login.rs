@@ -9,56 +9,89 @@ use super::{
 };
 use crate::{subprocess, trusted_executable};
 use anyhow::{Result, ensure};
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
-fn desktop_gateway() -> bool {
-    cfg!(windows) && std::env::var_os("AKRA_DESKTOP_GATEWAY").as_deref() == Some("1".as_ref())
+struct WorkLogin<'a> {
+    root: &'a Path,
+    gh: Option<PathBuf>,
+    token: String,
 }
 
 impl GithubReviewPollerAdapter {
     pub(in super::super) fn for_akra_work(root: &Path) -> Result<Self> {
-        if !desktop_gateway() {
-            return Self::from_local_github_credentials(root);
+        match WorkLogin::desktop(root)? {
+            None => Self::from_local_github_credentials(root),
+            Some(login) => Ok(login.client()),
         }
-        let gh = trusted_executable::resolve_native_from_current_path("gh", root).ok();
-        let token = Self::work_token(root, gh.as_deref())?;
-        Ok(Self::with_local_login(root, token))
     }
 
-    fn work_token(root: &Path, gh: Option<&Path>) -> Result<String> {
-        ensure!(
-            std::env::var_os(LEGACY_CREDENTIAL_SCAN_ENV).is_none(),
-            "AKRA_GITHUB_LEGACY_CREDENTIAL_SCAN is no longer supported"
-        );
-        choose_token(
-            Self::read_token_from_environment(),
-            || match gh {
-                Some(program) => Self::read_gh_auth_token_with_program(
+    pub(in super::super) fn work_repository(root: &Path, arguments: &[String]) -> Result<Vec<u8>> {
+        match WorkLogin::desktop(root)? {
+            None => super::super::issue_snapshot::run_gh_api(root, arguments),
+            Some(login) => login.repository(arguments),
+        }
+    }
+}
+
+impl<'a> WorkLogin<'a> {
+    fn desktop(root: &'a Path) -> Result<Option<Self>> {
+        Self::if_started(
+            root,
+            cfg!(windows),
+            std::env::var_os("AKRA_DESKTOP_GATEWAY").as_deref(),
+            || {
+                ensure!(
+                    std::env::var_os(LEGACY_CREDENTIAL_SCAN_ENV).is_none(),
+                    "AKRA_GITHUB_LEGACY_CREDENTIAL_SCAN is no longer supported"
+                );
+                let gh = trusted_executable::resolve_native_from_current_path("gh", root).ok();
+                Ok((gh, GithubReviewPollerAdapter::read_token_from_environment()))
+            },
+            active_login,
+        )
+    }
+
+    fn if_started(
+        root: &'a Path,
+        windows: bool,
+        marker: Option<&OsStr>,
+        sources: impl FnOnce() -> Result<(Option<PathBuf>, Option<String>)>,
+        stored: impl FnOnce(&str) -> Option<Vec<u8>>,
+    ) -> Result<Option<Self>> {
+        if !windows || marker != Some(OsStr::new("1")) {
+            return Ok(None);
+        }
+        let (gh, explicit) = sources()?;
+        let token = choose_token(
+            explicit,
+            || match &gh {
+                Some(program) => GithubReviewPollerAdapter::read_gh_auth_token_with_program(
                     root,
                     program,
                     subprocess::configured_subprocess_timeout(),
                 ),
                 None => Ok(None),
             },
-            active_login,
-        )
+            stored,
+        )?;
+        Ok(Some(Self { root, gh, token }))
     }
 
-    pub(in super::super) fn work_repository(root: &Path, arguments: &[String]) -> Result<Vec<u8>> {
-        if !desktop_gateway() {
-            return super::super::issue_snapshot::run_gh_api(root, arguments);
-        }
-        let gh = trusted_executable::resolve_native_from_current_path("gh", root).ok();
-        let token = Self::work_token(root, gh.as_deref())?;
-        if let Some(gh) = gh {
-            let mut command = gh_api_command(root, &gh)?;
-            command.env("GH_TOKEN", token);
+    fn client(self) -> GithubReviewPollerAdapter {
+        GithubReviewPollerAdapter::with_local_login(self.root, self.token)
+    }
+
+    fn repository(self, arguments: &[String]) -> Result<Vec<u8>> {
+        if let Some(gh) = &self.gh {
+            let mut command = gh_api_command(self.root, gh)?;
+            command.env("GH_TOKEN", self.token);
             return run_gh_command(command, arguments);
         }
 
         // No trusted CLI. Reuse the bounded, non-redirecting PR transport.
         // The caller supplies the single validated repos/owner/name endpoint.
-        let client = Self::new_for_workspace(token, root);
+        let client = GithubReviewPollerAdapter::new_for_workspace(self.token, self.root);
         if client.curl_resolution_error.is_some() {
             return Err(GithubApiAccessError::CliUnavailable.into());
         }
@@ -215,5 +248,119 @@ mod tests {
             );
             assert!(!format!("{error:#}").contains("private"));
         }
+    }
+}
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+
+    #[test]
+    fn only_a_started_windows_daemon_loads_the_active_login_for_the_work_client() {
+        let root = crate::test_utils::platform_safe_temp_dir();
+        let started = Some(OsStr::new("1"));
+        for (windows, flag) in [
+            (false, started),
+            (true, None),
+            (true, Some(OsStr::new("0"))),
+        ] {
+            assert!(
+                WorkLogin::if_started(&root, windows, flag, || panic!(), |_| panic!())
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let work = |credential| {
+            WorkLogin::if_started(
+                &root,
+                true,
+                started,
+                || Ok((None, None)),
+                |key| {
+                    assert_eq!(key, ACTIVE_TARGET);
+                    credential
+                },
+            )
+        };
+        let missing = work(None).err().unwrap();
+        assert_eq!(
+            missing.downcast_ref::<GithubApiAccessError>(),
+            Some(&GithubApiAccessError::LoginRequired)
+        );
+        let login = work(Some(b"sample".to_vec())).unwrap().unwrap();
+        assert_eq!(login.client().token, "sample");
+        let explicit = WorkLogin::if_started(
+            &root,
+            true,
+            started,
+            || Ok((None, Some("selected".into()))),
+            |_| panic!(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(explicit.client().token, "selected");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repository_and_pull_client_use_the_same_login_and_refuse_another_writer() {
+        use super::super::super::repository::read_with;
+        use crate::test_utils::write_executable_script;
+        use std::fs;
+
+        let root = crate::test_utils::platform_safe_temp_dir()
+            .join(format!("work-login-{:x}", rand::random::<u64>()));
+        fs::create_dir(&root).unwrap();
+        let gh = write_executable_script(
+            &root,
+            "gh",
+            r#"#!/bin/sh
+set -eu
+case "$*" in
+  "auth token --hostname github.com") exit 1 ;;
+  "api --hostname github.com repos/sample/widgets")
+    test "$GH_TOKEN" = "sample"
+    printf '%s' '{"node_id":"R_sample","full_name":"sample/widgets","default_branch":"dev"}'
+    ;;
+  *) exit 2 ;;
+esac
+"#,
+        );
+        let login = || {
+            WorkLogin::if_started(
+                &root,
+                true,
+                Some(OsStr::new("1")),
+                || Ok((Some(gh.clone()), None)),
+                |key| {
+                    assert_eq!(key, ACTIVE_TARGET);
+                    Some(b"sample".to_vec())
+                },
+            )
+            .map(|result| result.unwrap())
+        };
+        let repo = read_with("sample/widgets", |args| login()?.repository(args)).unwrap();
+        assert_eq!(repo.id, "R_sample");
+        assert_eq!(repo.default_branch, "dev");
+        let curl = write_executable_script(
+            &root,
+            "curl",
+            r#"#!/bin/sh
+set -eu
+grep -q 'Authorization: Bearer sample' || exit 1
+case "$*" in
+  *" https://api.github.com/user") printf '{"login":"expected"}' ;;
+  *) exit 2 ;;
+esac
+"#,
+        );
+        let mut client = login().unwrap().client();
+        client.curl_path = curl.display().to_string();
+        client.curl_resolution_error = None;
+        client.write_login = Some("other".into());
+        assert!(client.ensure_write_identity().is_err());
+        client.write_login = Some("expected".into());
+        client.ensure_write_identity().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }

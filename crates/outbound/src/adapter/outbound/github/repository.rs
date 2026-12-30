@@ -35,7 +35,7 @@ pub fn read_repository_with_fixture(
     })
 }
 
-fn read_with(
+pub(super) fn read_with(
     full_name: &str,
     read: impl FnOnce(&[String]) -> Result<Vec<u8>>,
 ) -> Result<GithubRepository> {
