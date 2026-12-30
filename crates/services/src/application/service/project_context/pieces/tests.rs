@@ -892,3 +892,36 @@ fn list_keeps_the_collectors_counts_and_enabling_only_adds_locks() {
     assert_eq!(after.projects[1].talks, 8);
     assert_eq!(f.0.lock().unwrap().projects.len(), 2);
 }
+
+#[test]
+fn a_forgotten_project_from_an_old_listing_cannot_be_silently_enabled_or_written() {
+    let (s, f) = service(enabled());
+    s.forget(ForgetRequest {
+        project_id: "a".into(),
+        expected_generation: 3,
+    })
+    .unwrap();
+    s.configure(ConfigureRequest {
+        enabled: false,
+        locked_projects: vec![],
+    })
+    .unwrap();
+    // 목록에서 고른 뒤 잊기가 끝나, 오래된 목록을 등록해도 장부가 넣지 않는 경우다.
+    f.0.lock().unwrap().discovered.push(project("a", false));
+    let turn_on = ConfigureRequest {
+        enabled: true,
+        locked_projects: vec!["a".into()],
+    };
+    assert_eq!(s.configure(turn_on), Err(ProjectContextError::Stale));
+    assert!(!s.status().unwrap().enabled);
+    s.configure(ConfigureRequest {
+        enabled: true,
+        locked_projects: vec![],
+    })
+    .unwrap();
+    assert_eq!(
+        s.put_piece(put(piece("a", "2", "노란 꽃"))),
+        Err(ProjectContextError::Stale)
+    );
+    assert!(f.0.lock().unwrap().projects.is_empty());
+}
