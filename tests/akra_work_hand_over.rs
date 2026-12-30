@@ -458,7 +458,7 @@ impl World {
 
 fn going(handed: Result<HandOver, HandOverError>) -> Attempt {
     match handed.unwrap() {
-        HandOver::Going(attempt) => attempt,
+        HandOver::Going(attempt) => *attempt,
         other => panic!("{other:?}"),
     }
 }
@@ -699,7 +699,11 @@ fn a_refused_hand_over_writes_nothing_and_calls_nobody() {
             |e| matches!(e, HandOverError::Undecided),
         ),
         (
-            |w, _| w.chunks[1].title = "별점 없이 쓰는 화면".into(),
+            |w, _| {
+                let locked = w.decisions.iter_mut().find(|it| it.locked).unwrap();
+                locked.answer = Some("별점은 넣지 않는다".into());
+                w.chunks[1].title = "별점은 넣지 않는다: 쓰는 화면".into();
+            },
             |e| matches!(e, HandOverError::LockedTitle),
         ),
     ];

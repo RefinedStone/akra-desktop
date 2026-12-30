@@ -19,7 +19,7 @@ const SAVE_TRIES: usize = 8;
 /// 넘긴 시도의 id 는 앞의 시도의 id (없으면 조각의 id 와 버전) 에 이것을 붙인 것이다. 다시 켜져도 같은 시도를 찾는다.
 const CODEX: &str = "/codex";
 /// 원문을 일 장부에 복제하지 않고도 재시작 후 빌림 기록이 필요한 시도를 알아본다.
-pub(super) const CODEX_LENT: &str = "/codex-lent";
+const CODEX_LENT: &str = "/codex-lent";
 
 fn prior_id(id: &str) -> Option<&str> {
     id.strip_suffix(CODEX_LENT)
@@ -38,7 +38,7 @@ pub struct HandOverService<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandOver {
     /// Codex 의 시도이다. PR 이 열렸으면 `linked` 가 있다. 그 뒤의 새 커밋은 부르는 쪽이 GitHub 에서 읽어 적는다.
-    Going(Attempt),
+    Going(Box<Attempt>),
     /// kernel 이 받았는지 모른다. `observe` 가 아닌 메서드를 다시 부르면 같은 id 로 이어 간다.
     Unknown { detail: String },
     /// Codex 의 시도가 실패로 닫혔다. 까닭은 영수증에 있다. 다시 부르면 같은 영수증이다.
@@ -181,7 +181,7 @@ impl HandOverService<'_> {
             return self.failed(handed);
         }
         if handed.linked.is_some() {
-            return Ok(HandOver::Going(handed.clone()));
+            return Ok(HandOver::Going(Box::new(handed.clone())));
         }
         self.send(&current, handed)
     }
@@ -203,7 +203,7 @@ impl HandOverService<'_> {
                 return match handed.state {
                     AttemptState::Sending => self.send(&current, handed),
                     AttemptState::Failed => self.failed(handed),
-                    _ => Ok(HandOver::Going(handed.clone())),
+                    _ => Ok(HandOver::Going(Box::new(handed.clone()))),
                 };
             }
             self.check_codex_on()?;
@@ -226,6 +226,7 @@ impl HandOverService<'_> {
                 .dots
                 .materials(&current.work, current.chunk(), &with_lend, None, false)
                 .map_err(HandOverError::Context)?;
+            attempt.granted_projects = materials.granted_projects();
             if !materials.is_empty() {
                 attempt.id = with_lend;
                 current.chunk_mut().attempt_id = Some(attempt.id.clone());
@@ -258,7 +259,7 @@ impl HandOverService<'_> {
         }
         // kernel 은 PR 을 열 때의 커밋만 안다. 이은 뒤에는 물을 것이 없다.
         if handed.linked.is_some() {
-            return Ok(HandOver::Going(handed.clone()));
+            return Ok(HandOver::Going(Box::new(handed.clone())));
         }
         let seen = self
             .kernel
@@ -270,7 +271,9 @@ impl HandOverService<'_> {
             KernelWork::NotKnown => Ok(HandOver::Unknown {
                 detail: "the kernel does not know the attempt".into(),
             }),
-            KernelWork::Waiting | KernelWork::Running => Ok(HandOver::Going(handed.clone())),
+            KernelWork::Waiting | KernelWork::Running => {
+                Ok(HandOver::Going(Box::new(handed.clone())))
+            }
             KernelWork::Pull(pull) => self.record(work_id, chunk_id, handed, Seen::Pull(&pull)),
             KernelWork::Failed(failure) => {
                 let line = Seen::Failed(failure_line(failure));
@@ -365,10 +368,10 @@ impl HandOverService<'_> {
                 Seen::Accepted if attempt.state == AttemptState::Sending => {
                     attempt.state = AttemptState::Thrown;
                 }
-                Seen::Accepted => return Ok(HandOver::Going(attempt)),
+                Seen::Accepted => return Ok(HandOver::Going(Box::new(attempt))),
                 // 묻는 사이에 이었으면 늦은 답이다. 그 뒤에 적은 새 커밋을 덮거나 시도를 닫지 않는다.
                 Seen::Pull(_) | Seen::Failed(_) if attempt.linked.is_some() => {
-                    return Ok(HandOver::Going(attempt));
+                    return Ok(HandOver::Going(Box::new(attempt)));
                 }
                 Seen::Pull(pull) => {
                     attempt.state = AttemptState::Looking;
@@ -405,7 +408,7 @@ impl HandOverService<'_> {
                 Err(AkraWorkStoreError::Stale) => continue,
                 saved => saved?,
             }
-            return Ok(receipt.map_or(HandOver::Going(attempt), HandOver::Failed));
+            return Ok(receipt.map_or(HandOver::Going(Box::new(attempt)), HandOver::Failed));
         }
         Err(AkraWorkStoreError::Stale.into())
     }
@@ -579,6 +582,7 @@ impl Current {
             linked: None,
             observation: None,
             findings: Vec::new(),
+            granted_projects: Vec::new(),
         };
         Ok((attempt, changed))
     }
@@ -595,19 +599,7 @@ impl Current {
     /// 빌린 결정의 본문은 보내기 전에 적은 자료에서만 읽는다.
     fn task(&self, materials: &Materials) -> Result<String, HandOverError> {
         let chunk = self.chunk();
-        let locked = self.work.decisions.iter().filter(|it| it.locked);
-        let in_title = locked
-            .flat_map(|it| {
-                [
-                    Some(&it.ask),
-                    it.answer.as_ref(),
-                    it.source.as_ref(),
-                    it.check.as_ref(),
-                ]
-            })
-            .flatten()
-            .any(|text| !text.trim().is_empty() && chunk.title.contains(text.trim()));
-        if in_title {
+        if protected_text(&chunk.title, &self.work.decisions) {
             return Err(HandOverError::LockedTitle);
         }
         let mut task = chunk.task.trim().to_owned();
@@ -640,11 +632,8 @@ impl Current {
                 task.push_str(&format!(" 앞에서 걸린 것: {note}"));
             }
         }
-        if materials.enabled()
-            && (protected_text(&chunk.title, &self.work.decisions)
-                || protected_text(&task, &self.work.decisions))
-        {
-            return Err(HandOverError::Context(BorrowError::Required));
+        if materials.enabled() && protected_text(&task, &self.work.decisions) {
+            return Err(HandOverError::Context(BorrowError::LockedText));
         }
         task.push_str(&materials.data());
         Ok(task)

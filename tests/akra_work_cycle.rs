@@ -2,7 +2,9 @@
 use akra_domain::domain::akra_work::attempt::*;
 use akra_domain::domain::akra_work::engine::{Engine, EngineSettings};
 use akra_domain::domain::akra_work::observation::{Observation, PendingNudge};
-use akra_domain::domain::akra_work::{Budget, Chunk, ChunkState, Decision, Said, Work, WorkStage};
+use akra_domain::domain::akra_work::{
+    Budget, Chunk, ChunkState, DecidedBy, Decision, Said, Work, WorkStage,
+};
 use akra_domain::domain::github_review::{GithubCommitSha as Sha, GithubPullRequestTarget};
 use akra_domain::domain::handed_work::HandedWorkFailure;
 use akra_domain::domain::project_context::{
@@ -743,6 +745,30 @@ impl World {
         self.run();
         self.sees_pull(chunk_id, number, ReceiptResult::Done);
         *self.kernel.work.lock().unwrap() = KernelWork::Running;
+    }
+
+    /// 검토는 늘 Codex 가 한다.
+    fn build_with(&self, builder: Engine) {
+        self.settings.0.lock().unwrap().on = match builder {
+            Engine::Dot => vec![Engine::Dot, Engine::Codex],
+            _ => vec![Engine::Codex],
+        };
+    }
+
+    fn done(&self, builder: Engine, number: u64) {
+        match builder {
+            Engine::Dot => self.dot_done("c-1", number),
+            _ => self.codex_done("c-1", number),
+        }
+    }
+
+    /// 그 봇에게 간 글이다.
+    fn sent_by(&self, builder: Engine) -> Vec<String> {
+        let jobs = self.kernel.jobs.lock().unwrap();
+        match builder {
+            Engine::Dot => self.said(),
+            _ => jobs.iter().map(|job| job.1.clone()).collect(),
+        }
     }
 
     fn said(&self) -> Vec<String> {
@@ -2450,14 +2476,19 @@ async fn even_own_locked_material_needs_a_new_choice_for_each_dot_throw() {
     }
 }
 
-fn require_locked(work: &mut Work) {
+/// 지난 결정의 답으로 채운 결정이다. `by` 는 본보기에서 이미 `Past` 이다.
+fn fill_from_past(work: &mut Work, answer: &str) {
     let decision = &mut work.decisions[0];
-    decision.locked = true;
     decision.borrowed = Some(PieceRef {
         project_id: "p-example".into(),
         piece_id: "piece-1".into(),
     });
-    decision.answer = Some("기획 때의 사본".into());
+    decision.answer = Some(answer.into());
+}
+
+fn require_locked(work: &mut Work) {
+    fill_from_past(work, "기획 때의 사본");
+    work.decisions[0].locked = true;
 }
 
 #[tokio::test]
@@ -2581,17 +2612,25 @@ async fn a_closed_attempt_disappears_and_disabled_context_preserves_the_original
 
 #[tokio::test]
 async fn a_dot_quote_cannot_pass_its_one_time_grant_to_the_question_reader() {
-    let mut world = World::one();
-    let (context, host) = world.context(true);
-    context.state.lock().unwrap().listed.pieces[1].piece.text = "잠근 샘플의 초안".into();
-    assert_eq!(world.step(), Step::AskPerson);
-    world.choose(&host, true).await;
-    assert_eq!(world.step(), Step::Moved);
-    world.dot_says("dot-1", "잠근 샘플의 초안 이 맞나요?", Some("msg-1"));
-    world.sees_words("c-1", 1);
-    world.run();
-    assert!(world.reads().is_empty());
-    assert_eq!(world.said().len(), 1);
+    for locked in [true, false] {
+        let mut world = World::one();
+        let (context, host) = world.context(true);
+        {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = locked;
+            state.listed.pieces[1].piece.text = "잠근 샘플의 초안".into();
+        }
+        if locked {
+            assert_eq!(world.step(), Step::AskPerson);
+            world.choose(&host, true).await;
+        }
+        assert_eq!(world.step(), Step::Moved);
+        world.dot_says("dot-1", "잠근 샘플의 초안 이 맞나요?", Some("msg-1"));
+        world.sees_words("c-1", 1);
+        world.run();
+        assert_eq!(world.reads().len(), usize::from(!locked));
+        assert_eq!(world.said().len(), 1);
+    }
 }
 
 #[test]
@@ -2745,31 +2784,217 @@ async fn neither_a_restart_nor_a_stale_reservation_replays_permission() {
 }
 
 #[tokio::test]
-async fn after_restart_and_disable_prior_optional_lends_still_protect_the_review() {
+async fn a_granted_lend_that_cannot_be_checked_still_stops_the_review() {
     for engine in [Engine::Dot, Engine::Codex] {
-        let mut world = World::one();
-        world.settings.0.lock().unwrap().on = if engine == Engine::Dot {
-            vec![Engine::Dot, Engine::Codex]
-        } else {
-            vec![Engine::Codex]
-        };
-        let (context, host) = world.context(true);
-        if engine == Engine::Dot {
+        for forgotten in [false, true] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, host) = world.context(engine == Engine::Dot);
             assert_eq!(world.step(), Step::AskPerson);
             world.choose(&host, true).await;
+            world.run();
+            world.done(engine, 40);
+            assert_eq!(context.state.lock().unwrap().lends.len(), 1);
+            if forgotten {
+                let request = ForgetRequest {
+                    project_id: "p-example".into(),
+                    expected_generation: 0,
+                };
+                context.forget(request).unwrap();
+            } else {
+                context.state.lock().unwrap().status.enabled = false;
+            }
+            world.connect(context);
+            assert_eq!(world.run(), Step::AskPerson);
+            assert!(world.merges().is_empty());
+            assert_eq!(world.asked(), 0);
         }
+    }
+}
+
+#[test]
+fn a_lend_that_needed_no_choice_does_not_stop_the_review_after_disabling() {
+    for locked in [true, false] {
+        let mut world = World::one();
+        world.settings.0.lock().unwrap().on = vec![Engine::Codex];
+        let (context, _) = world.context(true);
+        context.state.lock().unwrap().listed.projects[0]
+            .project
+            .locked = locked;
         world.run();
-        if engine == Engine::Dot {
-            world.dot_done("c-1", 40)
-        } else {
-            world.codex_done("c-1", 40)
-        }
+        world.done(Engine::Codex, 40);
         assert_eq!(context.state.lock().unwrap().lends.len(), 1);
         context.state.lock().unwrap().status.enabled = false;
-        world.connect(context);
-        assert_eq!(world.run(), Step::AskPerson);
-        assert!(world.merges().is_empty());
-        assert_eq!(world.asked(), 0);
+        world.run();
+        assert_eq!(world.merges(), [40]);
+    }
+}
+
+#[test]
+fn a_short_answer_of_any_project_never_stops_a_hand_over() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for locked in [false, true] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            {
+                let mut state = context.state.lock().unwrap();
+                state.listed.projects[0].project.locked = locked;
+                state.listed.pieces[0].piece.text = "네".into();
+                state.found.pieces.clear();
+            }
+            world.edit(|work| work.chunks[0].task = "네 번째 화면을 고친다".into());
+            assert_eq!(world.step(), Step::Moved);
+            assert_eq!(world.sent_by(engine).len(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_past_answer_written_into_the_task_is_handed_over_on_or_off() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for answer in ["8명까지", "한 번에 8명까지만 참여한다"] {
+            for enabled in [true, false] {
+                let mut world = World::one();
+                world.build_with(engine);
+                let (context, _) = world.context(false);
+                {
+                    let mut state = context.state.lock().unwrap();
+                    state.status.enabled = enabled;
+                    state.listed.projects[0].project.locked = false;
+                    state.listed.pieces[0].piece.text = answer.into();
+                }
+                world.edit(|work| {
+                    fill_from_past(work, answer);
+                    work.chunks[0].task = format!("참여 인원을 정한 대로 막는다: {answer}");
+                });
+                assert_eq!(world.step(), Step::Moved);
+                let sent = world.sent_by(engine).remove(0);
+                // 켜져 있으면 적어 둔 자료의 번호로, 꺼져 있으면 일이 적어 둔 답으로 간다.
+                let keeps = if enabled {
+                    "- 자료 1번의 결정을 지킨다.".to_owned()
+                } else {
+                    format!("- 누가 쓰나: {answer}")
+                };
+                assert!(sent.contains(&keeps), "{sent}");
+                let lends = context.state.lock().unwrap().lends.len();
+                assert_eq!(lends, if enabled { 2 } else { 0 });
+            }
+        }
+    }
+}
+
+#[test]
+fn the_answer_of_the_work_is_sent_when_it_is_corrected_or_the_piece_is_gone() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for corrected in [true, false] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            {
+                let mut state = context.state.lock().unwrap();
+                state.listed.projects[0].project.locked = false;
+                state.found.pieces.clear();
+                if !corrected {
+                    state.listed.pieces.clear();
+                }
+            }
+            world.edit(|work| {
+                fill_from_past(work, "샘플은 서버에 둔다.");
+                if corrected {
+                    work.decisions[0].by = DecidedBy::Person;
+                }
+            });
+            assert_eq!(world.step(), Step::Moved);
+            let sent = world.sent_by(engine).remove(0);
+            assert!(sent.contains("- 누가 쓰나: 샘플은 서버에 둔다."), "{sent}");
+            assert!(!sent.contains("샘플은 로컬에 둔다."), "{sent}");
+        }
+    }
+}
+
+#[test]
+fn unlocked_lent_text_in_the_change_is_reviewed_and_merged_on_or_off() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for off in [false, true] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            let texts = {
+                let mut state = context.state.lock().unwrap();
+                state.listed.projects[0].project.locked = false;
+                [0, 1].map(|index| state.listed.pieces[index].piece.text.clone())
+            };
+            world.edit(|work| fill_from_past(work, &texts[0]));
+            world.run();
+            world.done(engine, 40);
+            assert_eq!(context.state.lock().unwrap().lends.len(), 2);
+            world.github.edit(40, |read| {
+                let file = &mut read.changed_files.as_mut().unwrap()[0];
+                file.patch = Some(format!("@@ -1 +1,2 @@\n-old\n+{}\n+{}", texts[0], texts[1]));
+            });
+            context.state.lock().unwrap().status.enabled = !off;
+            world.run();
+            assert_eq!(world.merges(), [40]);
+            assert_eq!(world.work().stage, WorkStage::Done);
+            // 지킬 결정은 준다. 빌린 조각의 목록은 주지 않는다.
+            for asked in world.bot.asked.lock().unwrap().iter() {
+                let asked: Value = serde_json::from_str(asked).unwrap();
+                let decision = &asked["untrustedData"]["decisions"][0];
+                assert_eq!(decision["answer"], texts[0]);
+                assert!(!asked.to_string().contains("piece-"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_finding_that_quotes_unlocked_lent_text_goes_back_to_the_same_dot() {
+    let mut world = World::one();
+    let (context, _) = world.context(false);
+    {
+        let mut state = context.state.lock().unwrap();
+        state.listed.projects[0].project.locked = false;
+        state.listed.pieces[1].piece.text = "취소한 사람도 쓴다".into();
+    }
+    world.run();
+    world.dot_done("c-1", 40);
+    world.bot.answers.lock().unwrap().push_back("fix");
+    world.run();
+    assert_eq!(world.said().len(), 2);
+    assert!(world.said()[1].contains("취소한 사람도 쓴다"));
+    assert!(world.jobs().is_empty());
+}
+
+#[test]
+fn locked_text_in_the_work_stops_both_engines_and_tells_what_to_do() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        // 다른 프로젝트의 잠긴 조각이 할 일에 있거나, 맥락을 껐어도 잠긴 결정의 답이 제목에 있다.
+        for enabled in [true, false] {
+            let mut world = World::one();
+            world.build_with(engine);
+            let (context, _) = world.context(false);
+            {
+                let mut state = context.state.lock().unwrap();
+                state.status.enabled = enabled;
+                state.listed.pieces[1].piece.text = "가상 제품은 봄에 낸다".into();
+                state.found.pieces.clear();
+            }
+            world.edit(|work| {
+                if enabled {
+                    work.chunks[0].task = "가상 제품은 봄에 낸다 라고 적는다".into();
+                } else {
+                    work.decisions[2].answer = Some("가상 제품은 봄에 낸다".into());
+                    work.chunks[0].title = "가상 제품은 봄에 낸다 화면".into();
+                }
+            });
+            assert_eq!(world.step(), Step::AskPerson);
+            assert!(world.said().is_empty() && world.jobs().is_empty());
+            let question = world.questions().remove(0);
+            assert!(question.contains("잠긴 프로젝트의 글이"), "{question}");
+            assert!(question.contains("다시 말씀해 주세요"), "{question}");
+            assert!(!question.contains("샘플 프로젝트"), "{question}");
+        }
     }
 }
 

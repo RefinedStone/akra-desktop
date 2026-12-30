@@ -1,5 +1,6 @@
 use super::SpecialistInput;
 use super::answer::{split::owed, told};
+use super::dot_throw::{contains_text, past_piece, protected_text};
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::engine::ModelChoice;
 use crate::domain::akra_work::{ChunkState, DecidedBy, Work, WorkStage};
@@ -160,7 +161,7 @@ pub(super) fn prepare(
                 .context("akra_chunk_missing")?;
             ensure!(chunk.revision == attempt.revision, "akra_plan_changed");
             let decided: Vec<_> = told(work)
-                .filter(|d| d.borrowed.is_none())
+                .filter(|d| past_piece(d).is_none())
                 .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer}))
                 .collect();
             (
@@ -170,7 +171,7 @@ pub(super) fn prepare(
         }
     };
     if let Some(texts) = &materials {
-        // dot 이 인용해 돌려준 글이나 diff 안에 다시 들어간 자료도 다른 봇에게 보내지 않는다.
+        // dot 이 인용해 돌려준 글이나 diff 안에 다시 들어간 잠긴 글도 다른 봇에게 보내지 않는다.
         ensure!(safe_input(&data, work, texts), ProtectedInput);
         if let ReviewPull { diff, .. } | ReviewIntegrated { diff, .. } = input {
             ensure!(safe_diff(diff, work, texts), ProtectedInput);
@@ -189,11 +190,11 @@ pub(super) fn prepare(
     })
 }
 
-/// 만든 봇의 자료나 그 출처를 검토의 근거로 삼지 않는다.
+/// 지킬 답만 준다. 만든 봇의 자료나 그 출처를 검토의 근거로 삼지 않는다.
 fn review_decisions<'a>(
     kept: impl Iterator<Item = &'a crate::domain::akra_work::Decision>,
 ) -> Vec<serde_json::Value> {
-    kept.filter(|d| !d.locked && d.borrowed.is_none())
+    kept.filter(|d| !d.locked)
         .map(|d| json!({"id":d.id,"ask":d.ask,"answer":d.answer,"check":d.check}))
         .collect()
 }
@@ -208,22 +209,19 @@ impl std::fmt::Display for ProtectedInput {
 }
 impl std::error::Error for ProtectedInput {}
 
-fn safe_text(s: &str, work: &Work, materials: &[String]) -> bool {
-    !super::dot_throw::protected_text(s, &work.decisions)
-        && !materials
-            .iter()
-            .any(|text| !text.trim().is_empty() && s.contains(&text.replace("\r\n", "\n")))
+fn safe_text(s: &str, work: &Work, locked: &[String]) -> bool {
+    !protected_text(s, &work.decisions) && !locked.iter().any(|text| contains_text(s, text))
 }
 
 /// PR 과 통합 검토가 넘긴 파일 목록은 JSON 문자열이다. 파일 이름과 패치를 풀고
 /// 줄 앞의 diff 표식을 뗀 양쪽 파일도 검사한다. 검토에는 원본 diff 만 보낸다.
-fn safe_diff(diff: &str, work: &Work, materials: &[String]) -> bool {
+fn safe_diff(diff: &str, work: &Work, locked: &[String]) -> bool {
     type FilePatch = (String, Option<String>, Option<String>);
     let Ok(files) = serde_json::from_str::<Vec<FilePatch>>(diff) else {
         return false;
     };
     files.into_iter().all(|(path, previous, patch)| {
-        let safe = |s: &str| safe_text(s, work, materials);
+        let safe = |s: &str| safe_text(s, work, locked);
         if !safe(&path) || !previous.as_deref().is_none_or(safe) {
             return false;
         }
@@ -241,13 +239,11 @@ fn safe_diff(diff: &str, work: &Work, materials: &[String]) -> bool {
     })
 }
 
-fn safe_input(value: &serde_json::Value, work: &Work, materials: &[String]) -> bool {
+fn safe_input(value: &serde_json::Value, work: &Work, locked: &[String]) -> bool {
     match value {
-        serde_json::Value::String(s) => safe_text(s, work, materials),
-        serde_json::Value::Array(values) => values.iter().all(|v| safe_input(v, work, materials)),
-        serde_json::Value::Object(values) => {
-            values.values().all(|v| safe_input(v, work, materials))
-        }
+        serde_json::Value::String(s) => safe_text(s, work, locked),
+        serde_json::Value::Array(values) => values.iter().all(|v| safe_input(v, work, locked)),
+        serde_json::Value::Object(values) => values.values().all(|v| safe_input(v, work, locked)),
         _ => true,
     }
 }

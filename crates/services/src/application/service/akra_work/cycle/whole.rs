@@ -63,6 +63,7 @@ impl CycleService<'_> {
             state: AttemptState::Sending,
             throw: None,
             candidates: Vec::new(),
+            granted_projects: Vec::new(),
             linked: None,
             findings: Vec::new(),
             observation: None,

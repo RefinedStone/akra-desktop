@@ -46,6 +46,9 @@ pub struct Attempt {
     /// Durable observation cursor and consumed deadlines. Older ledgers have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<Box<super::observation::Observation>>,
+    /// 사람이 이번만 허락해 자료를 함께 보낸 잠긴 프로젝트이다. 그 기록을 확인할 수 없으면 검토하지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_projects: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
