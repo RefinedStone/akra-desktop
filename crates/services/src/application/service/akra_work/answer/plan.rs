@@ -8,7 +8,7 @@ use crate::domain::project_context::PieceRef;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -338,6 +338,7 @@ impl ContextPlan {
         let mut borrowed = Vec::new();
         let mut skipped = Vec::new();
         let mut findings = Vec::new();
+        let mut previous_options: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut found = 0;
         let mut asks = BTreeSet::new();
         ensure!(
@@ -435,6 +436,26 @@ impl ContextPlan {
                     );
                 }
             }
+            if !private
+                && let Some(decision) = work.decisions.iter().find(|decision| {
+                    !decision.locked
+                        && decision.by == DecidedBy::Person
+                        && decision.answer.is_none()
+                        && (decision.id == coverage.decision
+                            || decision.research_ask.as_ref().unwrap_or(&decision.ask)
+                                == &coverage.decision)
+                })
+            {
+                previous_options
+                    .entry(decision.id.clone())
+                    .or_default()
+                    .extend(
+                        question
+                            .answers
+                            .iter()
+                            .map(|answer| answer.piece.text.clone()),
+                    );
+            }
             findings.push(Finding {
                 id: format!("{id}/past/{}", coverage.number),
                 text: if coverage.decision.is_empty() {
@@ -469,6 +490,46 @@ impl ContextPlan {
         );
         self.plan
             .apply_with_past(work, id, result, facts, &borrowed)?;
+        for (decision_id, labels) in previous_options {
+            if !work.decisions.iter().any(|decision| {
+                decision.id == decision_id
+                    && !decision.locked
+                    && decision.by == DecidedBy::Person
+                    && decision.answer.is_none()
+            }) {
+                continue;
+            }
+            if let Some(question) = work
+                .questions
+                .iter_mut()
+                .find(|question| question.decision_id.as_ref() == Some(&decision_id))
+            {
+                let mut options: Vec<QuestionOption> = Vec::new();
+                for label in labels
+                    .iter()
+                    .chain(question.options.iter().map(|option| &option.label))
+                {
+                    if options.len() == MAX_OPTIONS
+                        || options.iter().any(|option| &option.label == label)
+                    {
+                        continue;
+                    }
+                    // 표시 중이던 선택 id를 다른 답에 재사용하지 않는다. 상한으로 빠진 선택은 거절된다.
+                    options.push(
+                        question
+                            .options
+                            .iter()
+                            .find(|option| &option.label == label)
+                            .cloned()
+                            .unwrap_or_else(|| QuestionOption {
+                                id: format!("{id}/past-option/{decision_id}/{}", options.len()),
+                                label: label.clone(),
+                            }),
+                    );
+                }
+                question.options = options;
+            }
+        }
         if private {
             // 전체 응답은 잠긴 맥락을 보았다. 모델이 공개 조각의 물음/check에 옮긴 경우도 외부로 보내지 않는다.
             for decision in work
