@@ -27,6 +27,7 @@ pub(crate) mod operation_inspection;
 pub(crate) mod planning_task_list;
 mod pr_review;
 pub(crate) mod production;
+pub(crate) mod project_context;
 pub(crate) mod provider_credentials;
 pub(crate) mod repository_extensions;
 pub(crate) mod repository_kernel;

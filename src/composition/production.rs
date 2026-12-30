@@ -492,6 +492,8 @@ pub(crate) struct GatewayBackend {
     /// Gateway 가 넘기는 턴의 기록이다. git 작업 엔진이 읽는다 (#2850).
     pub(crate) turn_activity:
         Arc<dyn crate::application::port::inbound::turn_activity_port::TurnActivityPort>,
+    /// 프로젝트의 맥락이다 (plan 65-D1). 늘 있고, 켜기 전에는 아무것도 적지 않는다.
+    pub(crate) project_context: Arc<super::project_context::ProjectContext>,
     pub(crate) conversation_workspaces:
         Arc<dyn crate::application::port::inbound::conversation_workspace_port::ConversationWorkspacePort>,
     /// 이슈 인계의 공유본이다 (#2428).
@@ -687,6 +689,7 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
+    let project_context = super::project_context::build(upstream.clone(), turn_activity.clone())?;
     let dots = build_dots()?;
     let delegations = build_delegations(dots.clone());
     // 던지기는 보내기 직전에 같은 설정을 읽는다: 설정에서 dot 을 끄면 다음 말부터 가지 않는다.
@@ -695,9 +698,9 @@ pub(crate) fn build_gateway_backend(
             super::akra_work::work_directory(&crate::configuration::akra_home_dir()?),
         ),
     );
-    let akra_work = dots
-        .clone()
-        .and_then(|dots| super::akra_work::build_host(dots, engine_settings_store.clone()));
+    let akra_work = dots.clone().and_then(|dots| {
+        super::akra_work::build_host(dots, engine_settings_store.clone(), project_context.clone())
+    });
     let listening = akra_work.clone();
     let engine_settings = Arc::new(crate::application::service::engine_settings::EngineSettingsService::new(
         engine_settings_store,
@@ -740,7 +743,8 @@ pub(crate) fn build_gateway_backend(
         providers: providers.clone(),
         git_graph: build_git_graph(),
         git_operations: build_git_operations(turn_activity.clone(), git_runtime_dir),
-        turn_activity,
+        turn_activity: project_context.observe_turns(turn_activity),
+        project_context,
         conversation_workspaces: crate::composition::conversation_workspace::build(),
         issue_handoff: Arc::new(
             crate::application::service::issue_handoff::IssueHandoffService::new(

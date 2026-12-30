@@ -1,0 +1,130 @@
+//! 던지기의 호스트에 프로젝트의 맥락을 꽂은 뒤이다. 맥락의 장부와 말의 장부는 진짜이다.
+use super::*;
+use crate::application::port::inbound::akra_work_host_port::{
+    ReadResponse, SayResponse, WORK_READ_METHOD, WORK_SAY_METHOD,
+};
+use crate::application::port::inbound::project_context_port::{
+    ProjectContextError, ProjectContextPort,
+};
+use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
+use crate::domain::akra_work::Said;
+use crate::domain::akra_work::engine::EngineSettings;
+use crate::domain::project_context::SourceKind;
+use std::time::Duration;
+
+#[tokio::test]
+async fn the_host_holds_the_context_and_its_ledger_proves_what_a_person_said() {
+    let context = ContextWorld::new();
+    let mut world = World::new();
+    assert!(world.host().project_context().is_none());
+    world.context = Some(context.context());
+    world.restart();
+    let connected = world.host().project_context().unwrap().clone();
+    // 꺼져 있으면 꽂은 것만으로 파일이 생기지 않는다.
+    assert!(!connected.status().unwrap().enabled);
+    assert!(!context.files().exists());
+
+    context.turn_on();
+    context.collected(3);
+    let params = json!({"text": "환불은 전액으로 합니다", "workspace": null});
+    let said: SayResponse = ask(world.host(), WORK_SAY_METHOD, params).await.unwrap();
+    let booking = context.project("sample-booking");
+    let put = |source_ref: String| {
+        let request = piece(&booking, SourceKind::Said, &source_ref, "환불은 전액이다");
+        connected.put_piece(request).map(|piece| piece.source_ref)
+    };
+    let missing = || Err(ProjectContextError::Refused("source_missing".into()));
+    assert_eq!(put((said.number + 1).to_string()), missing());
+    assert_eq!(put("0".to_owned()), missing());
+    assert_eq!(put(said.number.to_string()), Ok(said.number.to_string()));
+}
+
+/// 받은 조각으로 답한다. 조각이 없으면 받은 토막을 인용하고 그 문장을 남긴다. 사람이 정한 말도 남긴다.
+struct Bot;
+
+impl AkraWorkBotPort for Bot {
+    fn read(
+        &self,
+        request: AkraWorkBotRequest<'_>,
+        _cancel: &AtomicBool,
+        _timeout: Duration,
+    ) -> Result<String> {
+        let data: Value = serde_json::from_str(request.data)?;
+        let said = data["messages"].as_array().unwrap().last().unwrap();
+        let ids = |given: &str| -> Vec<Value> {
+            let given = data["records"][given].as_array().unwrap();
+            given.iter().map(|it| it["id"].clone()).collect()
+        };
+        let keep = |ask: &str, text: &Value, source: String| json!([{"kind":"decision","ask":ask,"text":text,"source":source,"covers":""}]);
+        let excerpt = &data["records"]["excerpts"][0];
+        let (cites, keep) = if said["text"].as_str().unwrap().ends_with("정하자") {
+            let text = json!("환불은 전액으로 한다");
+            (vec![], keep("환불", &text, said["number"].to_string()))
+        } else if excerpt.is_object() {
+            let id = excerpt["id"].as_str().unwrap().to_owned();
+            (vec![json!(id)], keep("좌석", &excerpt["text"], id))
+        } else {
+            (ids("pieces"), json!([]))
+        };
+        let action = if cites.is_empty() { "talk" } else { "reply" };
+        Ok(
+            json!({"turns":[{"reply":"답입니다","heard":[said["number"]],"cites":cites,
+            "action":action,"workId":"","answers":[],"project":"","keep":keep}]})
+            .to_string(),
+        )
+    }
+}
+
+/// 이 말에 답할 때까지 기다린다.
+async fn answer(world: &World, text: &str, workspace: &str) -> Said {
+    let params = json!({"text": text, "workspace": workspace});
+    let said: SayResponse = ask(world.host(), WORK_SAY_METHOD, params).await.unwrap();
+    for _ in 0..2000 {
+        let read: ReadResponse = ask(world.host(), WORK_READ_METHOD, json!({"after": 0}))
+            .await
+            .unwrap();
+        let answer = read.said.into_iter();
+        let mut answer = answer.filter(|it| it.answers.contains(&said.number));
+        if let Some(answer) = answer.next() {
+            return answer;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("not answered: {text}");
+}
+
+/// 물음, 출처가 있는 답, 남은 조각, 다시 물었을 때의 조각까지이다. 봇만 가짜이다.
+#[tokio::test]
+async fn a_question_is_answered_from_the_past_and_what_was_decided_answers_the_next_one() {
+    let context = ContextWorld::new();
+    context.turn_on();
+    context.collected(3);
+    let mut world = World::new();
+    world.settings.save(&EngineSettings::default()).unwrap();
+    world.context = Some(context.context());
+    world.restart();
+    let settings = world.settings.clone();
+    world.host().start_listening(Arc::new(Bot), settings);
+    let folder = context.folder("sample-booking");
+    let refs = |said: &Said| {
+        let read = said.read_pieces.iter();
+        let mut refs: Vec<_> = read.map(|it| it.source_ref.clone()).collect();
+        refs.sort_unstable();
+        refs
+    };
+
+    let seat = answer(&world, "좌석은 몇 개로 했지?", &folder).await;
+    assert_eq!(seat.text, "답입니다");
+    assert_eq!(refs(&seat), [talk_item("talk-seat", 0)]);
+    assert_eq!(seat.read_pieces[0].text, "좌석은 여덟 개로 합니다");
+
+    let refund = answer(&world, "환불은 전액으로 정하자", &folder).await;
+    let decided = refund.answers[0].to_string();
+    let pieces = context.context().list().unwrap().pieces;
+    let decided_piece = pieces.iter().find(|it| it.piece.source_ref == decided);
+    assert_eq!(decided_piece.unwrap().piece.text, "환불은 전액으로 한다");
+
+    let again = answer(&world, "환불 좌석은 어떻게 했지?", &folder).await;
+    assert_eq!(refs(&again), [decided, talk_item("talk-seat", 0)]);
+}

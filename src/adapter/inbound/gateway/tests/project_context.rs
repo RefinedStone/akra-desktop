@@ -4,7 +4,9 @@ use std::time::Duration;
 use futures_util::SinkExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio::io::DuplexStream;
 use tokio::sync::oneshot;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::super::{recorder::GatewayRecorder, session::GatewayServices};
@@ -13,6 +15,7 @@ use super::{
     kernel_request, next_json_matching, next_text,
 };
 use crate::application::port::inbound::project_context_port::*;
+use crate::composition::project_context::tests::{World, hold};
 use crate::domain::project_context::{ContextStatus, ForgottenProject, Piece, Project};
 
 static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
@@ -306,4 +309,59 @@ async fn a_blocked_find_or_list_does_not_block_the_same_connection() {
             assert_eq!(done["result"], example["result"]);
         }
     }
+}
+
+/// 조립한 맥락이다. 원본의 읽기가 멈춰 있어도 Gateway 는 새 요청에 답한다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_source_does_not_block_the_gateway_while_collecting_or_listing() {
+    let world = World::new();
+    let services = GatewayServices {
+        project_context: Some(world.context()),
+        ..Default::default()
+    };
+    let mut socket = connect_with_services("/", services).await;
+    let (held, release) = hold(&world.codex.reading);
+    let on = json!({"enabled":true,"lockedProjects":[]});
+    let on = prompt(&mut socket, PROJECT_CONFIGURE_METHOD, on).await;
+    assert_eq!(on["result"]["enabled"], true, "{on}");
+    held.recv_timeout(Duration::from_secs(10)).unwrap();
+    let query = json!({"query":"환불","terms":[],"currentProject":null,"grantedProjects":[]});
+    for (method, params) in [
+        ("akra/gateway/info", json!({})),
+        (PROJECT_STATUS_METHOD, json!({})),
+        (PROJECT_LIST_METHOD, json!({})),
+        (PROJECT_FIND_METHOD, query),
+    ] {
+        let reply = prompt(&mut socket, method, params).await;
+        assert!(reply["result"].is_object(), "{method}: {reply}");
+    }
+    drop(release);
+    world.collected(3);
+
+    // 목록은 찾기의 상태를 잠근 채 원본을 읽는다. 상태는 목록 뒤에 답하고, 나머지는 바로 답한다.
+    let (held, release) = hold(&world.codex.listing);
+    for (id, method) in [
+        ("list", PROJECT_LIST_METHOD),
+        ("status", PROJECT_STATUS_METHOD),
+    ] {
+        let slow = json!({"id":id,"method":method,"params":{}});
+        socket.send(Message::text(slow.to_string())).await.unwrap();
+        if id == "list" {
+            held.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+    }
+    let info = prompt(&mut socket, "akra/gateway/info", json!({})).await;
+    assert_eq!(info["result"]["host"], "local");
+    drop(release);
+    for _ in 0..2 {
+        let reply: Value = serde_json::from_str(&next_text(&mut socket).await).unwrap();
+        assert!(reply["result"].is_object(), "{reply}");
+    }
+}
+
+async fn prompt(socket: &mut WebSocketStream<DuplexStream>, method: &str, params: Value) -> Value {
+    let request = kernel_request(socket, "prompt", method, params);
+    tokio::time::timeout(Duration::from_secs(5), request)
+        .await
+        .unwrap()
 }

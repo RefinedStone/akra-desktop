@@ -257,6 +257,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         git_graph,
         git_operations,
         turn_activity,
+        project_context,
         conversation_workspaces,
         issue_handoff,
         dots,
@@ -292,7 +293,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
-            project_context: None,
+            project_context: Some(project_context.clone()),
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),
@@ -314,6 +315,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
         idle_interval(),
     )
     .await;
+    let _ = tokio::task::spawn_blocking(move || project_context.shutdown()).await;
     let _ = tokio::task::spawn_blocking(move || stopping_credentials.shutdown()).await;
     migration.shutdown().await;
     finish_gateway(hosts, kernels, mcp_hub, instance_lock, stop).await;

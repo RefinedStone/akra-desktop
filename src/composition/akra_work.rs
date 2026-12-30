@@ -27,6 +27,8 @@ use crate::configuration::{
 };
 use crate::domain::akra_work::WorkRepository;
 
+use super::project_context::ProjectContext;
+
 type AccountReader = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type RepositoryReader = Box<dyn Fn(&str) -> Result<(String, WorkRepository)> + Send + Sync>;
@@ -54,6 +56,7 @@ fn cycle_enabled(home: &Path) -> bool {
 pub(crate) fn build_host(
     dots: Arc<dyn DotsPort>,
     settings: Arc<dyn EngineSettingsPort>,
+    context: Arc<ProjectContext>,
 ) -> Option<Arc<dyn AkraWorkHostPort>> {
     let opened = crate::configuration::akra_home_dir().and_then(|home| {
         let github_home = home.clone();
@@ -81,6 +84,7 @@ pub(crate) fn build_host(
             },
             Box::new(move |workspace| read_repository(&github_home, workspace)),
             Arc::new(|| chrono::Utc::now().timestamp_millis()),
+            Some(context),
         )
     });
     let host = match opened {
@@ -107,6 +111,8 @@ pub(crate) fn build_host(
     Some(host)
 }
 
+/// `context` 는 시작하기 전에 꽂는다. 꺼져 있으면 듣기, 던지기, 관찰은 지금과 같다.
+#[allow(clippy::too_many_arguments)]
 fn open_host(
     home: &Path,
     dots: Arc<dyn DotsPort>,
@@ -115,6 +121,7 @@ fn open_host(
     pulls: PullConnections,
     repository: RepositoryReader,
     now: Clock,
+    context: Option<Arc<ProjectContext>>,
 ) -> Result<Arc<AkraWorkHost>> {
     let store = Arc::new(SqliteAkraWorkStore::open(&work_directory(home))?);
     let clock = now.clone();
@@ -136,7 +143,12 @@ fn open_host(
         Box::new(move || look_clock()),
     )
     .with_codex(settings.clone(), pulls.kernel.clone());
-    Ok(AkraWorkHost::new(
+    if let Some(context) = &context {
+        context.connect_said(store.clone());
+        let _ = throws.connect_project_context(context.clone());
+        let _ = look.connect_project_context(context.clone());
+    }
+    let host = AkraWorkHost::new(
         store,
         throws,
         look,
@@ -147,7 +159,11 @@ fn open_host(
             settings,
             kernel: pulls.kernel,
         }),
-    ))
+    );
+    if let Some(context) = context {
+        let _ = host.connect_project_context(context);
+    }
+    Ok(host)
 }
 
 /// 이 폴더가 속한 GitHub 저장소이다. dot 은 이 PC 의 폴더를 보지 못하므로 저장소의 온전한 이름을 준다.
