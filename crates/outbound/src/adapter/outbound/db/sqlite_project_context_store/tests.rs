@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Barrier;
 
 use super::*;
 use crate::domain::project_context::{
@@ -559,11 +560,30 @@ fn text_that_looks_like_a_secret_is_not_in_the_file() {
     store.save_piece(&ordinary, None, 0).unwrap();
 }
 
+/// 쪽은 파일에 적혔지만 거래는 끝나지 않은 때의 두 파일이다. 원래의 장부에서는 거래가 끝난다.
+fn stopped_halfway(
+    home: &Home,
+    store: &SqliteProjectContextStore,
+    operation: impl FnOnce(&Transaction<'_>) -> Result<()>,
+) -> Home {
+    let stopped = Home::new();
+    drop(stopped.enabled());
+    store
+        .write(|tx| {
+            operation(tx)?;
+            tx.cache_flush()?;
+            for name in [LEDGER, JOURNAL] {
+                fs::copy(home.file(name), stopped.file(name))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    stopped
+}
+
 #[test]
 fn a_write_that_stopped_halfway_leaves_pieces_and_lends_as_they_were() {
     let home = Home::new();
-    let crashed = Home::new();
-    drop(crashed.enabled());
     let store = home.enabled();
     let old = decision("a", "앞", "앞의 결정");
     store.save_piece(&old, None, 0).unwrap();
@@ -573,23 +593,15 @@ fn a_write_that_stopped_halfway_leaves_pieces_and_lends_as_they_were() {
     let before = everything(&store);
 
     let new = decision("a", "뒤", "반쯤 적은 결정");
-    store
-        .write(|tx| {
-            write_piece(tx, &new, Some(&reference(&old)), 0)?;
-            write_lends(tx, &[lend("시도-2", &new)], &[generation("a", 0)])?;
-            // 쪽은 파일에 적혔지만 거래는 끝나지 않은 때의 두 파일이다.
-            tx.cache_flush()?;
-            for name in [LEDGER, JOURNAL] {
-                fs::copy(home.file(name), crashed.file(name))?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    assert!(crashed.holds("반쯤 적은 결정"));
+    let stopped = stopped_halfway(&home, &store, |tx| {
+        write_piece(tx, &new, Some(&reference(&old)), 0)?;
+        write_lends(tx, &[lend("시도-2", &new)], &[generation("a", 0)])
+    });
+    assert!(stopped.holds("반쯤 적은 결정"));
 
-    let recovered = crashed.open();
+    let recovered = stopped.open();
     assert_eq!(everything(&recovered), before);
-    assert!(!crashed.holds("반쯤 적은 결정"));
+    assert!(!stopped.holds("반쯤 적은 결정"));
     let after = everything(&store);
     assert_eq!((after.pieces.len(), after.lends.len()), (2, 2));
     // 멈춘 일을 다시 하면 한 번에 적은 것과 같다.
@@ -600,6 +612,107 @@ fn a_write_that_stopped_halfway_leaves_pieces_and_lends_as_they_were() {
         .save_lends(&[lend("시도-2", &new)], &[generation("a", 0)])
         .unwrap();
     assert_eq!(everything(&recovered), after);
+}
+
+#[test]
+fn a_forget_that_stopped_halfway_forgets_nothing_until_it_is_done_again() {
+    let home = Home::new();
+    let store = home.enabled();
+    for id in ["a", "b"] {
+        let piece = decision(id, "1", &format!("글-{id}"));
+        store.save_piece(&piece, None, 0).unwrap();
+        store
+            .save_lends(&[lend("시도", &piece)], &[generation(id, 0)])
+            .unwrap();
+    }
+    let before = everything(&store);
+    let sources = ids(&["codex:대화-1"]);
+    let stopped = stopped_halfway(&home, &store, |tx| {
+        write_forgotten(tx, "a", 0, &sources).map(|_| ())
+    });
+    // 장부에서는 이미 지워졌고, 되돌릴 쪽은 journal 에 있다.
+    let half = fs::read(stopped.file(LEDGER)).unwrap();
+    assert!(!String::from_utf8_lossy(&half).contains("글-a"));
+
+    let recovered = stopped.open();
+    assert_eq!(everything(&recovered), before);
+    recovered.forget("a", 0, &sources).unwrap();
+    assert_eq!(everything(&recovered), everything(&store));
+    assert!(!stopped.holds("글-a"));
+}
+
+fn race(left: impl FnOnce() + Send, right: impl FnOnce() + Send) {
+    let start = Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            left();
+        });
+        start.wait();
+        right();
+    });
+}
+
+#[test]
+fn two_connections_end_the_same_whichever_writes_first() {
+    let progress = ReadProgress {
+        read_talks: 3,
+        total_talks: 9,
+        ..ReadProgress::default()
+    };
+    let late = decision("a", "1", "늦은 글");
+    let written_or_stale = |result: StoreResult<()>| {
+        assert!(
+            matches!(result, Ok(()) | Err(ProjectContextStoreError::Stale)),
+            "{result:?}"
+        );
+    };
+    for _ in 0..20 {
+        let home = Home::new();
+        let (person, worker) = (home.enabled(), home.open());
+        assert!(worker.status().unwrap().enabled);
+        race(
+            || {
+                person.forget("a", 0, &[]).unwrap();
+            },
+            || {
+                written_or_stale(worker.save_piece(&late, None, 0));
+                written_or_stale(worker.save_lends(&[lend("시도", &late)], &[generation("a", 0)]));
+            },
+        );
+        race(
+            || {
+                person.configure(false, &ids(&["b"])).unwrap();
+            },
+            || {
+                worker.save_progress(&progress).unwrap();
+                worker.add_projects(&["a", "b", "c"].map(project)).unwrap();
+            },
+        );
+        assert_eq!(
+            everything(&home.open()),
+            Everything {
+                status: ContextStatus {
+                    enabled: false,
+                    progress
+                },
+                projects: vec![
+                    Project {
+                        locked: true,
+                        ..project("b")
+                    },
+                    project("c")
+                ],
+                pieces: vec![],
+                lends: vec![],
+                forgotten: vec![ForgottenProject {
+                    project_id: "a".into(),
+                    generation: 1,
+                    source_ids: vec![],
+                }],
+            }
+        );
+    }
 }
 
 fn change_file(store: &SqliteProjectContextStore, sql: &str) {
