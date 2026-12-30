@@ -1,0 +1,665 @@
+//! 꽂은 것이 함께 움직이는지 본다. 장부, 색인, 폴더, 턴의 기록은 진짜이고 Codex 의 대화만 지어낸 것이다. 모델을 부르지
+//! 않는다.
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::application::port::outbound::thread_transcript_port::{
+    Talk, TalkPage, ThreadTextFragment,
+};
+
+const LONG: Duration = Duration::from_secs(20);
+/// 읽기가 멈춰 있어도 답해야 하는 요청의 시간이다.
+const PROMPT: Duration = Duration::from_secs(5);
+const SECRET: &str = "ghp_abcdefghijklmnopqrstuvwxyz012345";
+const REFUND: &str = "체험 사흘 전까지 전액 환불로 정했습니다";
+
+struct Home(PathBuf);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Recorded {
+    talk: Talk,
+    /// 아이템의 id, 말한 쪽, 글이다.
+    items: Vec<[String; 3]>,
+}
+
+type Gate = Mutex<Option<(Sender<()>, Receiver<()>)>>;
+
+/// 다음 한 번을 붙잡는다. 앞의 것은 붙잡혔을 때 알리고, 뒤의 것을 버리면 풀린다.
+pub(crate) fn hold(gate: &Gate) -> (Receiver<()>, Sender<()>) {
+    let (started, held) = channel();
+    let (release, wait) = channel();
+    *gate.lock().unwrap() = Some((started, wait));
+    (held, release)
+}
+
+fn pass(gate: &Gate) {
+    let held = gate.lock().unwrap().take();
+    if let Some((started, wait)) = held {
+        let _ = started.send(());
+        let _ = wait.recv_timeout(LONG);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Codex {
+    talks: Mutex<Vec<Recorded>>,
+    pub(crate) listing: Gate,
+    pub(crate) reading: Gate,
+    lists: AtomicUsize,
+    /// 본문을 읽은 대화이다. 읽은 순서대로이다.
+    reads: Mutex<Vec<String>>,
+    down: AtomicBool,
+}
+
+impl TalkSourcePort for Codex {
+    fn talks(&self) -> Result<Vec<Talk>> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        pass(&self.listing);
+        anyhow::ensure!(!self.down.load(Ordering::SeqCst), "the source is down");
+        let talks = self.talks.lock().unwrap();
+        Ok(talks.iter().map(|it| it.talk.clone()).collect())
+    }
+
+    /// 한 쪽에 두 아이템이다. 자리는 읽은 수이다.
+    fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage> {
+        self.reads.lock().unwrap().push(talk_id.to_owned());
+        pass(&self.reading);
+        anyhow::ensure!(!self.down.load(Ordering::SeqCst), "the source is down");
+        let talks = self.talks.lock().unwrap();
+        let items = &talks.iter().find(|it| it.talk.id == talk_id).unwrap().items;
+        let from: usize = position.map_or(0, |it| it.parse().unwrap());
+        let to = items.len().min(from + 2);
+        let fragments = items[from..to].iter().map(|[item_id, source, text]| {
+            let (item_id, source, text) = (item_id.clone(), source.clone(), text.clone());
+            ThreadTextFragment {
+                item_id,
+                source,
+                text,
+            }
+        });
+        Ok(TalkPage {
+            fragments: fragments.collect(),
+            position: Some(to.to_string()),
+            more: to < items.len(),
+        })
+    }
+}
+
+pub(crate) struct World {
+    context: Option<Arc<ProjectContext>>,
+    pub(crate) codex: Arc<Codex>,
+    turns: Arc<TurnActivityRegistry>,
+    home: Home,
+}
+
+impl World {
+    /// 예약 앱의 대화 둘과 메모의 대화 하나가 있다.
+    pub(crate) fn new() -> Self {
+        let name = format!("akra-context-{:032x}", rand::random::<u128>());
+        let home = Home(crate::test_utils::platform_safe_temp_dir().join(name));
+        std::fs::create_dir(&home.0).unwrap();
+        let mut world = Self {
+            context: None,
+            codex: Arc::default(),
+            turns: Arc::default(),
+            home,
+        };
+        let refund = ["환불 규정은 어떻게 정했지?", REFUND, "좋습니다"];
+        world.say("talk-refund", "sample-booking", &refund);
+        world.say("talk-seat", "sample-booking", &["좌석은 여덟 개로 합니다"]);
+        world.say(
+            "talk-memo",
+            "sample-memo",
+            &["화분에 물 주기는 월요일입니다"],
+        );
+        world.start();
+        world
+    }
+
+    pub(crate) fn folder(&self, project: &str) -> String {
+        let folder = self.home.0.join("work").join(project);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_str().unwrap().to_owned()
+    }
+
+    /// 사람과 AI 가 번갈아 말한다.
+    fn say(&self, talk_id: &str, project: &str, texts: &[&str]) {
+        let cwd = self.folder(project);
+        let mut talks = self.codex.talks.lock().unwrap();
+        let updated_at = talks.len() as i64;
+        let index = talks.iter().position(|it| it.talk.id == talk_id);
+        let index = index.unwrap_or_else(|| {
+            let id = talk_id.to_owned();
+            let talk = Talk {
+                id,
+                cwd,
+                repository: None,
+                updated_at,
+            };
+            let items = Vec::new();
+            talks.push(Recorded { talk, items });
+            talks.len() - 1
+        });
+        let items = &mut talks[index].items;
+        for text in texts {
+            let who = ["user", "agent"][items.len() % 2];
+            items.push([item(items.len()), who.into(), text.to_string()]);
+        }
+    }
+
+    /// Gateway 가 켜졌다. 파일과 원본만 남는다.
+    fn start(&mut self) {
+        let turns = self.turns.clone();
+        self.context = Some(ProjectContext::new(
+            &self.home.0,
+            self.codex.clone(),
+            Box::new(move || turns.running_folders().is_empty()),
+        ));
+    }
+
+    fn stop(&mut self) {
+        self.context.take().unwrap().shutdown();
+    }
+
+    pub(crate) fn context(&self) -> Arc<ProjectContext> {
+        self.context.clone().unwrap()
+    }
+
+    pub(crate) fn turn_on(&self) {
+        let status = self.context().configure(configure(true)).unwrap();
+        assert!(status.enabled);
+    }
+
+    /// 읽을 수 있는 것을 모두 읽었다.
+    pub(crate) fn collected(&self, talks: u64) {
+        let deadline = Instant::now() + LONG;
+        loop {
+            let progress = self.context().status().unwrap().progress;
+            if progress.state == ReadState::Done && progress.read_talks == talks {
+                return;
+            }
+            assert!(Instant::now() < deadline, "not collected: {progress:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn project(&self, name: &str) -> Project {
+        let projects = self.context().list().unwrap().projects;
+        let listed = projects.into_iter().find(|it| it.project.name == name);
+        listed.unwrap().project
+    }
+
+    fn texts(&self, query: &str) -> Vec<String> {
+        let found = self.context().find(find(query)).unwrap();
+        found.excerpts.into_iter().map(|it| it.text).collect()
+    }
+
+    fn reads(&self, talk_id: &str) -> usize {
+        let reads = self.codex.reads.lock().unwrap();
+        reads.iter().filter(|it| *it == talk_id).count()
+    }
+
+    pub(crate) fn files(&self) -> PathBuf {
+        self.home.0.join("context")
+    }
+
+    /// 장부와 색인의 모든 파일에 이 글이 있는지이다.
+    fn stored(&self, text: &str) -> bool {
+        std::fs::read_dir(self.files()).unwrap().any(|file| {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            bytes.windows(text.len()).any(|it| it == text.as_bytes())
+        })
+    }
+}
+
+/// 원본의 아이템 id 는 `["turn","item"]` 이고 그 안에도 `:` 이 있을 수 있다.
+fn item(number: usize) -> String {
+    format!(r#"["turn:{number}","item-{number}"]"#)
+}
+
+/// 듣기 (`listen/records.rs`) 가 조각에 적는 출처의 모양이다.
+pub(crate) fn talk_item(talk_id: &str, number: usize) -> String {
+    format!("codex:{talk_id}:{}", item(number))
+}
+
+fn configure(enabled: bool) -> ConfigureRequest {
+    ConfigureRequest {
+        enabled,
+        locked_projects: Vec::new(),
+    }
+}
+
+fn find(query: &str) -> FindRequest {
+    FindRequest {
+        query: query.to_owned(),
+        terms: Vec::new(),
+        current_project: None,
+        granted_projects: Vec::new(),
+    }
+}
+
+pub(crate) fn piece(
+    project: &Project,
+    kind: SourceKind,
+    source_ref: &str,
+    text: &str,
+) -> PutPieceRequest {
+    PutPieceRequest {
+        piece: Piece {
+            id: format!("piece-{:032x}", rand::random::<u128>()),
+            project_id: project.id.clone(),
+            kind: PieceKind::Decision,
+            ask: Some("환불 규정".to_owned()),
+            text: text.to_owned(),
+            source_kind: kind,
+            source_ref: source_ref.to_owned(),
+            source_version: None,
+            seen_at: now_ms(),
+            author: PieceAuthor::Akra {},
+            covered_by: None,
+            pinned: false,
+        },
+        covers: None,
+        expected_generation: project.generation,
+    }
+}
+
+fn storage_error<T: std::fmt::Debug>(answer: ContextResult<T>) {
+    let error = answer.unwrap_err();
+    assert!(matches!(error, ProjectContextError::Storage(_)), "{error}");
+}
+
+#[test]
+fn from_turning_on_to_forgetting_and_turning_off() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    assert!(world.texts("환불").iter().any(|it| it == REFUND));
+
+    let booking = world.project("sample-booking");
+    let request = piece(
+        &booking,
+        SourceKind::Talk,
+        &talk_item("talk-refund", 1),
+        REFUND,
+    );
+    world.context().put_piece(request).unwrap();
+    // 조각이 답이면 대화의 토막은 붙이지 않는다. 좌석은 조각이 없다.
+    assert_eq!(world.context().find(find("환불")).unwrap().pieces.len(), 1);
+    assert_eq!(world.texts("좌석").len(), 1);
+
+    let lock = |locked| LockRequest {
+        project_id: booking.id.clone(),
+        locked,
+        expected_generation: booking.generation,
+    };
+    world.context().lock(lock(true)).unwrap();
+    for query in ["환불", "좌석"] {
+        let locked = world.context().find(find(query)).unwrap();
+        assert!(locked.has_locked && locked.pieces.is_empty() && locked.excerpts.is_empty());
+    }
+    world.context().lock(lock(false)).unwrap();
+    assert_eq!(world.texts("좌석").len(), 1);
+
+    let request = ForgetRequest {
+        project_id: booking.id.clone(),
+        expected_generation: booking.generation,
+    };
+    let forgotten = world.context().forget(request).unwrap();
+    assert_eq!(
+        forgotten.source_ids,
+        ["codex:talk-refund", "codex:talk-seat"]
+    );
+    let found = world.context().find(find("환불 좌석")).unwrap();
+    assert!(found.pieces.is_empty() && found.excerpts.is_empty() && !found.has_locked);
+    assert!(!world.stored(REFUND));
+    let reads = world.reads("talk-refund");
+
+    // 껐다 켜고, 잊은 대화에서 말하고, Gateway 를 다시 켜도 돌아오지 않는다.
+    let off = world.context().configure(configure(false)).unwrap();
+    assert!(!off.enabled);
+    assert_eq!(
+        world.context().find(find("환불")),
+        Err(ProjectContextError::Disabled)
+    );
+    world.say("talk-refund", "sample-booking", &["환불을 다시 말합니다"]);
+    world.stop();
+    world.start();
+    assert!(!world.context().status().unwrap().enabled);
+    world.turn_on();
+    world.collected(1);
+    assert!(world.texts("환불").is_empty());
+    assert_eq!(world.texts("화분").len(), 1);
+    assert_eq!(world.reads("talk-refund"), reads);
+    assert!(!world.stored(REFUND) && !world.stored("환불을 다시 말합니다"));
+}
+
+#[test]
+fn turned_off_it_lists_folders_but_writes_no_file_and_reads_no_talk() {
+    let world = World::new();
+    let context = world.context();
+    let watched = context.observe_turns(world.turns.clone());
+    let watched = watched.observe_connection();
+    watched.thread_snapshot("talk-refund", &world.folder("sample-booking"), Some(true));
+    watched.turn_running("talk-refund", false);
+    drop(watched);
+    let listed = context.list().unwrap();
+    let names = listed
+        .projects
+        .iter()
+        .map(|it| (&*it.project.name, it.talks));
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        [("sample-memo", 1), ("sample-booking", 2)]
+    );
+    assert_eq!(context.status().unwrap(), ContextStatus::default());
+    assert!(!context.configure(configure(false)).unwrap().enabled);
+    assert_eq!(
+        context.set_reading(true),
+        Err(ProjectContextError::Disabled)
+    );
+    // 던지기와 관찰은 켜짐을 묻지 않고 찾는다.
+    assert_eq!(
+        context.find(find("환불")),
+        Err(ProjectContextError::Disabled)
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!world.files().exists());
+    assert!(world.codex.reads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn secrets_reach_neither_file_and_a_rebuilt_index_gives_the_same_answers() {
+    let mut world = World::new();
+    let said = format!("배포 token={SECRET} 은 금요일에 바꿉니다");
+    world.say("talk-refund", "sample-booking", &["배포는요?", &said]);
+    world.turn_on();
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    let request = piece(
+        &booking,
+        SourceKind::Talk,
+        &talk_item("talk-refund", 1),
+        REFUND,
+    );
+    world.context().put_piece(request).unwrap();
+    let request = piece(
+        &booking,
+        SourceKind::Talk,
+        &talk_item("talk-refund", 4),
+        &said,
+    );
+    let refused = world.context().put_piece(request);
+    assert_eq!(
+        refused,
+        Err(ProjectContextError::Refused("secret_in_text".into()))
+    );
+    let answers = |world: &World| {
+        ["환불", "배포 금요일", "좌석", "화분"].map(|query| {
+            let mut found = world.context().find(find(query)).unwrap();
+            // 다시 읽은 때이다.
+            found.excerpts.iter_mut().for_each(|it| it.seen_at = 0);
+            found
+        })
+    };
+    let before = answers(&world);
+    assert!(before[1].excerpts[0].text.contains("금요일"));
+    assert_eq!(before[0].pieces.len(), 1);
+    assert!(!world.stored(SECRET));
+
+    world.stop();
+    for file in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(world.files().join(format!("talk-index.sqlite{file}")));
+    }
+    world.start();
+    let deadline = Instant::now() + LONG;
+    while answers(&world) != before {
+        assert!(Instant::now() < deadline, "{:?}", answers(&world));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!world.stored(SECRET));
+}
+
+/// 장부만 잊고 색인을 지우기 전에 Gateway 가 멈췄다. 색인만 다시 만든 때에도 같은 표식을 쓴다.
+#[test]
+fn the_next_start_finishes_a_forget_that_stopped_before_the_index() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    world.stop();
+    let sources = ["codex:talk-refund".to_owned(), "codex:talk-seat".to_owned()];
+    SqliteProjectContextStore::new(&world.home.0)
+        .forget(&booking.id, booking.generation, &sources)
+        .unwrap();
+    assert!(world.stored(REFUND));
+    world.start();
+    assert!(world.texts("환불").is_empty());
+    assert!(!world.stored(REFUND));
+}
+
+#[test]
+fn a_slow_page_blocks_no_request_and_is_thrown_away_after_turning_off() {
+    let world = World::new();
+    let (held, release) = hold(&world.codex.reading);
+    world.turn_on();
+    held.recv_timeout(LONG).unwrap();
+    let context = world.context();
+    let started = Instant::now();
+    assert!(context.status().unwrap().enabled);
+    assert!(context.find(find("환불")).unwrap().excerpts.is_empty());
+    assert_eq!(context.list().unwrap().projects.len(), 2);
+    assert!(!context.configure(configure(false)).unwrap().enabled);
+    context.shutdown();
+    assert!(started.elapsed() < PROMPT, "{:?}", started.elapsed());
+    drop(release);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(world.codex.reads.lock().unwrap().len(), 1);
+    assert!(!world.stored("화분에") && !world.stored(REFUND));
+}
+
+#[test]
+fn a_running_turn_holds_reading_until_it_ends_or_its_connection_does() {
+    let world = World::new();
+    let watched = world.context().observe_turns(world.turns.clone());
+    let folder = world.folder("sample-booking");
+    let first = watched.clone().observe_connection();
+    first.thread_snapshot("talk-refund", &folder, Some(true));
+    world.turn_on();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(world.codex.reads.lock().unwrap().is_empty());
+    first.turn_running("talk-refund", false);
+    world.collected(3);
+
+    // 끝까지 읽은 대화에 말이 더해졌다. 턴의 끝이 그 뒤만 읽게 한다.
+    first.turn_running("talk-refund", true);
+    let added = "단체 환불은 따로 정합니다";
+    world.say("talk-refund", "sample-booking", &[added]);
+    first.turn_running("talk-refund", false);
+    let deadline = Instant::now() + LONG;
+    while !world.texts("단체 환불").iter().any(|it| it == added) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // 턴의 끝을 보지 못한 채 접속이 사라져도 멈춰 있지 않는다.
+    let second = watched.observe_connection();
+    second.thread_snapshot("talk-seat", &folder, Some(true));
+    world.say("talk-new", "sample-memo", &["새 화분을 샀습니다"]);
+    world.context().list().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(world.reads("talk-new"), 0);
+    drop(second);
+    world.collected(4);
+}
+
+#[test]
+fn a_failing_source_is_not_retried_until_something_happens() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    world.codex.down.store(true, Ordering::SeqCst);
+    let watched = world.context().observe_turns(world.turns.clone());
+    let watched = watched.observe_connection();
+    let lists = world.codex.lists.load(Ordering::SeqCst);
+    world.say("talk-seat", "sample-booking", &["좌석을 열 개로 늘립니다"]);
+    watched.turn_running("talk-seat", false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(world.codex.lists.load(Ordering::SeqCst), lists + 1);
+    storage_error(world.context().list());
+    assert!(world.context().status().unwrap().enabled);
+    world.codex.down.store(false, Ordering::SeqCst);
+    watched.turn_running("talk-refund", false);
+    let deadline = Instant::now() + LONG;
+    while !world.texts("열 개로").iter().any(|it| it.contains("열 개")) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_unreadable_ledger_or_index_is_an_error_and_not_off_or_empty() {
+    let mut world = World::new();
+    world.turn_on();
+    world.collected(3);
+    world.stop();
+    let damage = |name: &str| {
+        for file in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(world.files().join(format!("{name}{file}")));
+        }
+        let file = world.files().join(name);
+        let good = std::fs::read(&file).unwrap();
+        std::fs::write(&file, vec![7; 8192]).unwrap();
+        (file, good)
+    };
+    let index = damage("talk-index.sqlite");
+    let ledger = damage("context.sqlite");
+    world.start();
+    storage_error(world.context().status());
+    storage_error(world.context().list());
+    storage_error(world.context().configure(configure(true)));
+    storage_error(world.context().configure(configure(false)));
+    // 장부를 고치면 다시 켜지 않아도 답한다. 색인은 아직 열지 못한다.
+    std::fs::write(ledger.0, ledger.1).unwrap();
+    assert!(world.context().status().unwrap().enabled);
+    storage_error(world.context().list());
+    storage_error(world.context().find(find("환불")));
+    std::fs::write(index.0, index.1).unwrap();
+    assert_eq!(world.context().list().unwrap().projects.len(), 2);
+}
+
+#[test]
+fn a_quote_is_checked_in_the_one_original_item_of_its_project() {
+    let world = World::new();
+    world.turn_on();
+    world.collected(3);
+    let booking = world.project("sample-booking");
+    let memo = world.project("sample-memo");
+    let put = |project: &Project, source_ref: &str, text: &str| {
+        let request = piece(project, SourceKind::Talk, source_ref, text);
+        world.context().put_piece(request).map(|_| ())
+    };
+    let refused = |reason: &str| Err(ProjectContextError::Refused(reason.into()));
+    let right = &*talk_item("talk-refund", 1);
+    assert_eq!(put(&booking, right, "전액 환불"), Ok(()));
+    assert_eq!(
+        put(&booking, &talk_item("talk-refund", 0), "전액 환불"),
+        refused("quote_missing")
+    );
+    for (project, source_ref) in [
+        (&booking, talk_item("talk-refund", 9)),
+        (&booking, talk_item("talk-unknown", 1)),
+        (&booking, right.replace("codex", "claude")),
+        (&booking, "talk-refund".to_owned()),
+        (&memo, right.to_owned()),
+    ] {
+        assert_eq!(
+            put(project, &source_ref, "사흘 전까지"),
+            refused("source_missing"),
+            "{source_ref}"
+        );
+    }
+    let request = piece(&booking, SourceKind::File, "README.md", "전액 환불");
+    assert_eq!(
+        world.context().put_piece(request).map(|_| ()),
+        refused("source_missing")
+    );
+    world.codex.down.store(true, Ordering::SeqCst);
+    assert_eq!(
+        put(&booking, right, "사흘 전까지"),
+        refused("source_missing")
+    );
+    world.codex.down.store(false, Ordering::SeqCst);
+    let request = ClearIndexRequest { project_id: None };
+    world.context().clear_index(request).unwrap();
+    assert_eq!(put(&booking, right, "사흘 전까지"), Ok(()));
+    assert_eq!(put(&memo, right, "사흘 전까지"), refused("source_missing"));
+}
+
+/// 찾기의 잠금과 모으기의 잠금을 거꾸로 잡는 길이 있으면 여기서 멈춘다.
+#[test]
+fn requests_turns_and_collection_together_never_deadlock() {
+    let world = World::new();
+    world.turn_on();
+    let booking = world.project("sample-booking");
+    let memo = world.project("sample-memo");
+    let (done, finished) = channel::<()>();
+    type Work = Box<dyn Fn(&ProjectContext, usize) + Send>;
+    let run = |work: Work| {
+        let (context, done) = (world.context(), done.clone());
+        std::thread::spawn(move || {
+            (0..40).for_each(|turn| work(&context, turn));
+            drop(done);
+        });
+    };
+    run(Box::new(|context, turn| {
+        let _ = context.configure(configure(turn % 4 != 0));
+    }));
+    run(Box::new(|context, _| {
+        let _ = (context.list(), context.status());
+    }));
+    run(Box::new(move |context, turn| {
+        let _ = context.find(find("환불"));
+        let quote = &talk_item("talk-refund", 1);
+        let _ = context.put_piece(piece(&booking, SourceKind::Talk, quote, REFUND));
+        let _ = context.set_reading(turn % 3 != 0);
+    }));
+    run(Box::new(move |context, turn| {
+        let project_id = memo.id.clone();
+        if turn == 20 {
+            let expected_generation = memo.generation;
+            let _ = context.forget(ForgetRequest {
+                project_id,
+                expected_generation,
+            });
+        } else if turn % 10 == 0 {
+            let project_id = Some(project_id);
+            let _ = context.clear_index(ClearIndexRequest { project_id });
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }));
+    let turns = world.turns.clone();
+    run(Box::new(move |context, turn| {
+        let watched = context.observe_turns(turns.clone()).observe_connection();
+        watched.thread_snapshot("talk-seat", "/work/sample", Some(turn % 2 == 0));
+        watched.turn_running("talk-refund", false);
+    }));
+    drop(done);
+    let ended = finished.recv_timeout(Duration::from_secs(60));
+    assert_eq!(ended, Err(RecvTimeoutError::Disconnected), "deadlock");
+    world.turn_on();
+    world.context().set_reading(true).unwrap();
+    let deadline = Instant::now() + LONG;
+    // 환불은 조각이 답한다.
+    while world.texts("좌석").is_empty() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

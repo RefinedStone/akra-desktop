@@ -203,6 +203,7 @@ impl Drop for Home {
     }
 }
 
+mod context;
 mod conversation;
 mod cycle;
 mod listen;
@@ -224,6 +225,7 @@ pub(crate) struct World {
     bot: Arc<FakeReviewBot>,
     kernel: Arc<FakeKernel>,
     cycle_on: bool,
+    context: Option<Arc<ProjectContext>>,
     host: Option<Arc<AkraWorkHost>>,
     home: Home,
 }
@@ -257,6 +259,7 @@ impl World {
             bot: Arc::default(),
             kernel: Arc::default(),
             cycle_on: false,
+            context: None,
             host: None,
             home,
         };
@@ -377,6 +380,7 @@ impl World {
                 Ok(("sample/booking".to_owned(), repository))
             }),
             Arc::new(move || clock.load(Ordering::SeqCst)),
+            self.context.clone(),
         );
         self.host = Some(host.unwrap());
     }
