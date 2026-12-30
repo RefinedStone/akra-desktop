@@ -151,7 +151,7 @@ async fn a_question_left_by_the_last_run_is_answered_from_the_past_while_codex_s
     world.restart();
     let settings = world.settings.clone();
     world.host().start_listening(Arc::new(Bot), settings);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    cycle::soon(|| context.codex.a_list_waits()).await;
     let ready = GatewayUpstreamReadiness::Ready;
     context.codex.readiness.send_replace(ready);
 

@@ -75,6 +75,13 @@ impl Default for Codex {
     }
 }
 
+impl Codex {
+    /// 목록 하나가 기다린다. 기다리는 쪽은 신호를 받는 자리를 하나 더 가진다.
+    pub(crate) fn a_list_waits(&self) -> bool {
+        self.readiness.receiver_count() > 1
+    }
+}
+
 impl TalkSourcePort for Codex {
     fn talks(&self) -> Result<Vec<Talk>> {
         self.lists.fetch_add(1, Ordering::SeqCst);
@@ -197,6 +204,7 @@ impl World {
             .readiness
             .send_replace(GatewayUpstreamReadiness::Starting);
         self.start();
+        assert!(!self.codex.a_list_waits());
     }
 
     pub(crate) fn context(&self) -> Arc<ProjectContext> {
@@ -681,24 +689,46 @@ fn a_list_waits_for_codex_to_start_and_no_other_request_waits_for_the_list() {
     let mut world = World::new();
     world.turn_on();
     world.collected(3);
+    let booking = world.project("sample-booking");
     world.restart_before_codex();
     let context = world.context();
-    let listing = std::thread::spawn({
+    let readiness = &world.codex.readiness;
+    let waiting_list = || {
         let context = context.clone();
-        move || context.list()
-    });
-    std::thread::sleep(Duration::from_millis(100));
+        let listing = std::thread::spawn(move || context.list());
+        let deadline = Instant::now() + LONG;
+        while !world.codex.a_list_waits() {
+            assert!(Instant::now() < deadline && !listing.is_finished());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        listing
+    };
+    let listing = waiting_list();
     let started = Instant::now();
     assert!(context.status().unwrap().enabled);
     assert_eq!(context.find(find("좌석")).unwrap().excerpts.len(), 1);
+    let lock = LockRequest {
+        project_id: booking.id.clone(),
+        locked: true,
+        expected_generation: booking.generation,
+    };
+    context.lock(lock).unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(!listing.is_finished());
-    let readiness = &world.codex.readiness;
     readiness.send_replace(GatewayUpstreamReadiness::Ready);
-    assert_eq!(listing.join().unwrap().unwrap().projects.len(), 2);
+    // 기다리는 동안 잠근 것까지 담은 목록이다.
+    let projects = listing.join().unwrap().unwrap().projects;
+    assert_eq!(projects.len(), 2);
+    let listed = projects.iter().find(|it| it.project.id == booking.id);
+    assert!(listed.unwrap().project.locked);
 
-    // 뜨지 못한 것은 기다리지 않는다.
+    // 뜨지 못하면 기다리던 목록이 바로 끝나고, 그 뒤의 목록은 기다리지 않는다.
+    readiness.send_replace(GatewayUpstreamReadiness::Starting);
+    let listing = waiting_list();
+    let started = Instant::now();
     readiness.send_replace(GatewayUpstreamReadiness::Unavailable);
+    storage_error(listing.join().unwrap());
+    assert!(started.elapsed() < Duration::from_secs(1));
     let started = Instant::now();
     storage_error(context.list());
     assert!(started.elapsed() < Duration::from_secs(1));
