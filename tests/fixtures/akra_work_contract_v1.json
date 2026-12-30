@@ -1291,5 +1291,50 @@
         "revision": 1
       }
     ]
+  },
+  "projectContext": {
+    "said": {
+      "number": 2,
+      "who": "akra",
+      "text": "11월 3일입니다. 첫날에 41개가 팔렸습니다.",
+      "at": 1798506120000,
+      "workId": null,
+      "workspace": null,
+      "answers": [
+        1
+      ],
+      "readPieces": [
+        {
+          "pieceId": "piece-1",
+          "projectId": "p-example",
+          "ask": "샘플 저장 위치는?",
+          "text": "샘플은 로컬에 둔다.",
+          "sourceKind": "talk",
+          "sourceRef": "codex:thread-example:item-1",
+          "sourceVersion": "v1",
+          "seenAt": 1800000000000
+        }
+      ],
+      "projectCandidates": [
+        {
+          "projectId": "p-example",
+          "name": "샘플 프로젝트"
+        }
+      ]
+    },
+    "decision": {
+      "id": "d-who",
+      "ask": "누가 쓰나",
+      "answer": "체험을 마친 사람만",
+      "by": "past",
+      "source": "키캡 후기",
+      "check": "취소한 예약으로 쓰면 거절한다",
+      "revision": 1,
+      "locked": false,
+      "borrowed": {
+        "pieceId": "piece-1",
+        "projectId": "p-example"
+      }
+    }
   }
 }

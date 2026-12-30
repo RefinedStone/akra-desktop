@@ -1,0 +1,374 @@
+{
+  "methods": {
+    "status": {
+      "method": "akra/project/status",
+      "params": {},
+      "result": {
+        "enabled": false,
+        "readTalks": 0,
+        "totalTalks": 0
+      }
+    },
+    "configure": {
+      "method": "akra/project/configure",
+      "params": {
+        "enabled": true,
+        "lockedProjects": []
+      },
+      "result": {
+        "enabled": true,
+        "readTalks": 1,
+        "totalTalks": 2
+      }
+    },
+    "list": {
+      "method": "akra/project/list",
+      "params": {},
+      "result": {
+        "projects": [
+          {
+            "id": "p-example",
+            "name": "샘플 프로젝트",
+            "aliases": [
+              "sample"
+            ],
+            "places": [
+              {
+                "kind": "repository",
+                "repositoryId": "repo-example",
+                "workspace": "C:/fixture/sample"
+              },
+              {
+                "kind": "folder",
+                "path": "C:/fixture/notes"
+              }
+            ],
+            "locked": false,
+            "generation": 0
+          }
+        ],
+        "pieces": [
+          {
+            "id": "piece-1",
+            "projectId": "p-example",
+            "kind": "decision",
+            "ask": "샘플 저장 위치는?",
+            "text": "샘플은 로컬에 둔다.",
+            "sourceKind": "talk",
+            "sourceRef": "codex:thread-example:item-1",
+            "sourceVersion": "v1",
+            "seenAt": 1800000000000,
+            "author": {
+              "kind": "person"
+            },
+            "coveredBy": null,
+            "pinned": false
+          }
+        ]
+      }
+    },
+    "find": {
+      "method": "akra/project/find",
+      "params": {
+        "query": "샘플 저장",
+        "terms": [
+          "샘플",
+          "저장"
+        ],
+        "currentProject": "p-example",
+        "allowedProjects": [
+          "p-example"
+        ]
+      },
+      "result": {
+        "candidates": [
+          {
+            "projectId": "p-example",
+            "name": "샘플 프로젝트"
+          }
+        ],
+        "pieces": [
+          {
+            "pieceId": "piece-1",
+            "projectId": "p-example",
+            "ask": "샘플 저장 위치는?",
+            "text": "샘플은 로컬에 둔다.",
+            "sourceKind": "talk",
+            "sourceRef": "codex:thread-example:item-1",
+            "sourceVersion": "v1",
+            "seenAt": 1800000000000
+          }
+        ],
+        "excerpts": [
+          {
+            "projectId": "p-example",
+            "provider": "codex",
+            "sourceId": "thread-example",
+            "itemId": "item-1",
+            "text": "샘플은 로컬에 둔다.",
+            "sourceVersion": "v1",
+            "seenAt": 1800000000000
+          }
+        ],
+        "omitted": 0,
+        "hasLocked": false
+      }
+    },
+    "lend": {
+      "method": "akra/project/lend",
+      "params": {
+        "workId": "work-example",
+        "attemptId": "attempt-example",
+        "currentProject": "p-example",
+        "recipient": "local",
+        "pieces": [
+          {
+            "pieceId": "piece-1",
+            "projectId": "p-example"
+          }
+        ],
+        "allowedProjects": [
+          "p-example"
+        ]
+      },
+      "result": {
+        "lends": [
+          {
+            "workId": "work-example",
+            "attemptId": "attempt-example",
+            "piece": {
+              "pieceId": "piece-1",
+              "projectId": "p-example",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000
+            },
+            "at": 1800000000001
+          }
+        ]
+      }
+    },
+    "putPiece": {
+      "method": "akra/project/piece/put",
+      "params": {
+        "piece": {
+          "id": "piece-1",
+          "projectId": "p-example",
+          "kind": "decision",
+          "ask": "샘플 저장 위치는?",
+          "text": "샘플은 로컬에 둔다.",
+          "sourceKind": "talk",
+          "sourceRef": "codex:thread-example:item-1",
+          "sourceVersion": "v1",
+          "seenAt": 1800000000000,
+          "author": {
+            "kind": "person"
+          },
+          "coveredBy": null,
+          "pinned": false
+        },
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": false
+      }
+    },
+    "editPiece": {
+      "method": "akra/project/piece/edit",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": false
+      }
+    },
+    "pinPiece": {
+      "method": "akra/project/piece/pin",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "pinned": true,
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "piece-1",
+        "projectId": "p-example",
+        "kind": "decision",
+        "ask": "샘플 저장 위치는?",
+        "text": "샘플은 로컬에 둔다.",
+        "sourceKind": "talk",
+        "sourceRef": "codex:thread-example:item-1",
+        "sourceVersion": "v1",
+        "seenAt": 1800000000000,
+        "author": {
+          "kind": "person"
+        },
+        "coveredBy": null,
+        "pinned": true
+      }
+    },
+    "deletePiece": {
+      "method": "akra/project/piece/delete",
+      "params": {
+        "piece": {
+          "pieceId": "piece-1",
+          "projectId": "p-example"
+        },
+        "expectedGeneration": 0
+      },
+      "result": {}
+    },
+    "lock": {
+      "method": "akra/project/lock",
+      "params": {
+        "projectId": "p-example",
+        "locked": true,
+        "expectedGeneration": 0
+      },
+      "result": {
+        "id": "p-example",
+        "name": "샘플 프로젝트",
+        "aliases": [
+          "sample"
+        ],
+        "places": [
+          {
+            "kind": "repository",
+            "repositoryId": "repo-example",
+            "workspace": "C:/fixture/sample"
+          },
+          {
+            "kind": "folder",
+            "path": "C:/fixture/notes"
+          }
+        ],
+        "locked": true,
+        "generation": 0
+      }
+    },
+    "forget": {
+      "method": "akra/project/forget",
+      "params": {
+        "projectId": "p-example",
+        "expectedGeneration": 0
+      },
+      "result": {
+        "projectId": "p-example",
+        "generation": 1,
+        "sourceIds": [
+          "codex:thread-example"
+        ]
+      }
+    },
+    "clearIndex": {
+      "method": "akra/project/index/clear",
+      "params": {
+        "projectId": null
+      },
+      "result": {
+        "enabled": true,
+        "readTalks": 0,
+        "totalTalks": 0
+      }
+    }
+  },
+  "changed": {
+    "method": "akra/project/changed",
+    "params": {}
+  },
+  "disabled": {
+    "allowedMethods": [
+      "akra/project/status",
+      "akra/project/configure"
+    ],
+    "error": {
+      "code": -32000,
+      "message": "project_context_disabled"
+    }
+  },
+  "values": {
+    "pieceKind": [
+      "decision",
+      "fact",
+      "method",
+      "state"
+    ],
+    "sourceKind": [
+      "said",
+      "talk",
+      "commit",
+      "pull_request",
+      "file",
+      "document",
+      "web"
+    ],
+    "recipient": [
+      "local",
+      "dot"
+    ],
+    "provider": [
+      "codex",
+      "claude"
+    ],
+    "speaker": [
+      "user",
+      "agent"
+    ]
+  },
+  "indexedTalk": {
+    "projectId": "p-example",
+    "provider": "codex",
+    "sourceId": "thread-example",
+    "itemId": "item-1",
+    "text": "샘플은 로컬에 둔다.",
+    "sourceVersion": "v1",
+    "seenAt": 1800000000000,
+    "generation": 0,
+    "speaker": "user"
+  },
+  "checkpoint": {
+    "projectId": "p-example",
+    "generation": 0,
+    "provider": "codex",
+    "sourceId": "thread-example",
+    "cursor": "opaque-next",
+    "complete": false
+  }
+}

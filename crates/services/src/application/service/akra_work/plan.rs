@@ -293,6 +293,8 @@ impl PlanService<'_> {
             .filter(|chunk| chunk.state == ChunkState::Waiting)
             .count();
         let said = Said {
+            read_pieces: Vec::new(),
+            project_candidates: Vec::new(),
             number: 0,
             who: Speaker::Akra,
             text: format!(

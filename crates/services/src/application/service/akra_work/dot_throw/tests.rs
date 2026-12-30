@@ -450,6 +450,7 @@ fn service(
 
 fn decision(id: &str, ask: &str, answer: Option<&str>) -> Decision {
     Decision {
+        borrowed: None,
         id: id.into(),
         ask: ask.into(),
         research_ask: None,

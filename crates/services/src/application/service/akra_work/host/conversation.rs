@@ -38,6 +38,8 @@ impl AkraWorkHost {
         // Keep the exact text and scope. C7 uses both as durable evidence when
         // a committed request loses its response; normalization breaks that.
         let said = Said {
+            read_pieces: Vec::new(),
+            project_candidates: Vec::new(),
             number: 0,
             who: Speaker::Me,
             text: request.text,
@@ -79,6 +81,8 @@ impl AkraWorkHost {
             return Err(invalid("akra_option_missing"));
         }
         let said = Said {
+            read_pieces: Vec::new(),
+            project_candidates: Vec::new(),
             number: 0,
             who: Speaker::Me,
             text: option.label.clone(),

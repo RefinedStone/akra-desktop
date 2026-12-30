@@ -1,0 +1,153 @@
+use super::*;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+fn contract() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../../../../tests/fixtures/project_context_contract_v1.json"
+    ))
+    .unwrap()
+}
+
+fn closed<T: DeserializeOwned + Serialize>(sample: &Value) {
+    let value: T = serde_json::from_value(sample.clone()).unwrap();
+    assert_eq!(serde_json::to_value(value).unwrap(), *sample);
+    for broken in broken_copies(sample) {
+        assert!(
+            serde_json::from_value::<T>(broken.clone()).is_err(),
+            "{broken}"
+        );
+    }
+}
+
+fn broken_copies(value: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    match value {
+        Value::Object(fields) => {
+            let mut unknown = fields.clone();
+            unknown.insert("unknown".into(), Value::Null);
+            out.push(Value::Object(unknown));
+            for (key, field) in fields {
+                let closed = ["kind", "sourceKind", "recipient", "provider", "speaker"]
+                    .contains(&key.as_str());
+                let broken = if closed {
+                    vec![Value::String("unknown".into())]
+                } else {
+                    broken_copies(field)
+                };
+                for item in broken {
+                    let mut copy = fields.clone();
+                    copy.insert(key.clone(), item);
+                    out.push(Value::Object(copy));
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                for broken in broken_copies(item) {
+                    let mut copy = items.clone();
+                    copy[index] = broken;
+                    out.push(Value::Array(copy));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn method<P: DeserializeOwned + Serialize, R: DeserializeOwned + Serialize>(
+    name: &str,
+    method: &str,
+) {
+    let fixture = contract();
+    let sample = &fixture["methods"][name];
+    assert_eq!(sample["method"], method);
+    closed::<P>(&sample["params"]);
+    closed::<R>(&sample["result"]);
+}
+
+#[test]
+fn methods_round_trip_and_reject_unknown_fields_and_values() {
+    method::<Empty, ContextStatus>("status", PROJECT_STATUS_METHOD);
+    method::<ConfigureRequest, ContextStatus>("configure", PROJECT_CONFIGURE_METHOD);
+    method::<Empty, ListResponse>("list", PROJECT_LIST_METHOD);
+    method::<FindRequest, FindResponse>("find", PROJECT_FIND_METHOD);
+    method::<LendRequest, LendResponse>("lend", PROJECT_LEND_METHOD);
+    method::<PutPieceRequest, Piece>("putPiece", PROJECT_PIECE_PUT_METHOD);
+    method::<EditPieceRequest, Piece>("editPiece", PROJECT_PIECE_EDIT_METHOD);
+    method::<PinPieceRequest, Piece>("pinPiece", PROJECT_PIECE_PIN_METHOD);
+    method::<DeletePieceRequest, Empty>("deletePiece", PROJECT_PIECE_DELETE_METHOD);
+    method::<LockRequest, Project>("lock", PROJECT_LOCK_METHOD);
+    method::<ForgetRequest, ForgottenProject>("forget", PROJECT_FORGET_METHOD);
+    method::<ClearIndexRequest, ContextStatus>("clearIndex", PROJECT_CLEAR_INDEX_METHOD);
+    let fixture = contract();
+    closed::<IndexedTalk>(&fixture["indexedTalk"]);
+    closed::<TalkCheckpoint>(&fixture["checkpoint"]);
+    assert_eq!(
+        fixture["methods"].as_object().unwrap().len(),
+        PROJECT_METHODS.len()
+    );
+}
+
+#[test]
+fn disabled_is_not_unsupported_and_never_defaults_on() {
+    let fixture = contract();
+    assert_eq!(
+        serde_json::to_value(ContextStatus::default()).unwrap(),
+        fixture["methods"]["status"]["result"]
+    );
+    let allowed: Vec<_> = PROJECT_METHODS
+        .iter()
+        .copied()
+        .filter(|m| available_when_disabled(m))
+        .collect();
+    assert_eq!(
+        serde_json::to_value(allowed).unwrap(),
+        fixture["disabled"]["allowedMethods"]
+    );
+    assert_eq!(
+        ProjectContextError::Disabled.to_string(),
+        fixture["disabled"]["error"]["message"]
+    );
+    assert!(
+        PROJECT_METHODS
+            .iter()
+            .all(|method| is_project_method(method))
+    );
+    assert!(!is_project_method("akra/context/status"));
+    assert!(!available_when_disabled("akra/project/unknown"));
+}
+
+#[test]
+fn old_work_records_omit_empty_context_and_new_records_preserve_snapshots() {
+    use crate::domain::akra_work::{Decision, Said};
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../../tests/fixtures/akra_work_contract_v1.json"
+    ))
+    .unwrap();
+    for result in fixture["methods"]["read"]["results"]
+        .as_object()
+        .unwrap()
+        .values()
+    {
+        for sample in result["said"].as_array().unwrap() {
+            closed::<Said>(sample);
+            let said: Said = serde_json::from_value(sample.clone()).unwrap();
+            assert!(said.read_pieces.is_empty() && said.project_candidates.is_empty());
+        }
+        for view in result["works"].as_array().unwrap() {
+            for sample in view["work"]["decisions"].as_array().unwrap() {
+                closed::<Decision>(sample);
+                assert!(
+                    serde_json::from_value::<Decision>(sample.clone())
+                        .unwrap()
+                        .borrowed
+                        .is_none()
+                );
+            }
+        }
+    }
+    closed::<Said>(&fixture["projectContext"]["said"]);
+    closed::<Decision>(&fixture["projectContext"]["decision"]);
+}

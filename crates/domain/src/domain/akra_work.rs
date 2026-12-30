@@ -79,6 +79,9 @@ pub struct Decision {
     /// 조사할 때 쓴 말이 다르면 다음 기획이 같은 결정을 찾을 때만 쓴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research_ask: Option<String>,
+    /// V2 에서 빌린 결정이다. 없으면 예전 장부와 같은 값이다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub borrowed: Option<crate::domain::project_context::PieceRef>,
     /// 없으면 아직 정하지 않았다: `research` 는 조사 중, `person` 은 사람을 기다린다.
     pub answer: Option<String>,
     pub by: DecidedBy,
@@ -177,6 +180,11 @@ pub struct Said {
     pub workspace: Option<String>,
     /// Akra 의 말이 답하는 말의 번호이다. 비어 있으면 Akra 가 먼저 말했다. 사람의 말에는 늘 비어 있다.
     pub answers: Vec<u64>,
+    /// 답할 때 읽은 조각의 스냅샷이다. 지금 조각을 다시 조회하지 않는다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_pieces: Vec<crate::domain::project_context::ReadPiece>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_candidates: Vec<crate::domain::project_context::ProjectCandidate>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

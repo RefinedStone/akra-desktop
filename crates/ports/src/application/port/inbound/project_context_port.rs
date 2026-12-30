@@ -1,0 +1,198 @@
+//! V2 공통 입구와 Gateway wire 계약 (#4560). M17 이 로컬 요청에 연결한다.
+//! 꺼짐은 미지원과 다르다. 상태와 켜기는 꺼져 있어도 받아야 한다.
+use crate::domain::project_context::*;
+use serde::{Deserialize, Serialize};
+
+pub const PROJECT_STATUS_METHOD: &str = "akra/project/status";
+pub const PROJECT_CONFIGURE_METHOD: &str = "akra/project/configure";
+pub const PROJECT_LIST_METHOD: &str = "akra/project/list";
+pub const PROJECT_FIND_METHOD: &str = "akra/project/find";
+pub const PROJECT_LEND_METHOD: &str = "akra/project/lend";
+pub const PROJECT_PIECE_PUT_METHOD: &str = "akra/project/piece/put";
+pub const PROJECT_PIECE_EDIT_METHOD: &str = "akra/project/piece/edit";
+pub const PROJECT_PIECE_PIN_METHOD: &str = "akra/project/piece/pin";
+pub const PROJECT_PIECE_DELETE_METHOD: &str = "akra/project/piece/delete";
+pub const PROJECT_LOCK_METHOD: &str = "akra/project/lock";
+pub const PROJECT_FORGET_METHOD: &str = "akra/project/forget";
+pub const PROJECT_CLEAR_INDEX_METHOD: &str = "akra/project/index/clear";
+pub const PROJECT_CHANGED_NOTIFICATION: &str = "akra/project/changed";
+pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
+
+pub const PROJECT_METHODS: &[&str] = &[
+    PROJECT_STATUS_METHOD,
+    PROJECT_CONFIGURE_METHOD,
+    PROJECT_LIST_METHOD,
+    PROJECT_FIND_METHOD,
+    PROJECT_LEND_METHOD,
+    PROJECT_PIECE_PUT_METHOD,
+    PROJECT_PIECE_EDIT_METHOD,
+    PROJECT_PIECE_PIN_METHOD,
+    PROJECT_PIECE_DELETE_METHOD,
+    PROJECT_LOCK_METHOD,
+    PROJECT_FORGET_METHOD,
+    PROJECT_CLEAR_INDEX_METHOD,
+];
+
+pub fn is_project_method(method: &str) -> bool {
+    PROJECT_METHODS.contains(&method)
+}
+
+/// M17 연결용 계약이다. false 는 미지원이 아니라 Disabled 로 거절한다.
+pub fn available_when_disabled(method: &str) -> bool {
+    matches!(method, PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectContextError {
+    Disabled,
+    Stale,
+    Refused(String),
+    Storage(String),
+}
+impl std::fmt::Display for ProjectContextError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Disabled => f.write_str(PROJECT_DISABLED_CODE),
+            Self::Stale => f.write_str("project_context_stale"),
+            Self::Refused(reason) | Self::Storage(reason) => f.write_str(reason),
+        }
+    }
+}
+impl std::error::Error for ProjectContextError {}
+pub type ContextResult<T> = Result<T, ProjectContextError>;
+
+pub trait ProjectContextPort: Send + Sync {
+    fn status(&self) -> ContextResult<ContextStatus>;
+    /// 기본은 꺼짐. 켜기와 초기 잠금은 한 번에 적용하며 실패하면 읽기를 시작하지 않는다.
+    fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus>;
+    fn list(&self) -> ContextResult<ListResponse>;
+    fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
+    /// 보낼 글의 스냅샷을 먼저 적고 돌려준다. 적지 못하면 보내지 않는다.
+    fn lend(&self, request: LendRequest) -> ContextResult<LendResponse>;
+    fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
+    fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
+    fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;
+    fn delete_piece(&self, request: DeletePieceRequest) -> ContextResult<Empty>;
+    fn lock(&self, request: LockRequest) -> ContextResult<Project>;
+    fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
+    fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Empty {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigureRequest {
+    pub enabled: bool,
+    pub locked_projects: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListResponse {
+    pub projects: Vec<Project>,
+    pub pieces: Vec<Piece>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindRequest {
+    pub query: String,
+    pub terms: Vec<String>,
+    pub current_project: Option<String>,
+    /// 신뢰하는 호출자가 정한 허용 목록. 빈 목록은 아무것도 허용하지 않는다.
+    pub allowed_projects: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindResponse {
+    pub candidates: Vec<ProjectCandidate>,
+    pub pieces: Vec<ReadPiece>,
+    pub excerpts: Vec<TalkExcerpt>,
+    pub omitted: u64,
+    /// 잠긴 프로젝트의 이름이나 내용 대신 존재만 알린다.
+    pub has_locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContextRecipient {
+    Local,
+    Dot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LendRequest {
+    pub work_id: String,
+    pub attempt_id: String,
+    pub current_project: Option<String>,
+    pub recipient: ContextRecipient,
+    pub pieces: Vec<PieceRef>,
+    /// 신뢰하는 호출자가 이번 보내기에 받은 허락. 저장한 잠금 자체를 풀지 않는다.
+    pub allowed_projects: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LendResponse {
+    pub lends: Vec<Lend>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PutPieceRequest {
+    pub piece: Piece,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditPieceRequest {
+    pub piece: PieceRef,
+    pub ask: Option<String>,
+    pub text: String,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PinPieceRequest {
+    pub piece: PieceRef,
+    pub pinned: bool,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeletePieceRequest {
+    pub piece: PieceRef,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LockRequest {
+    pub project_id: String,
+    pub locked: bool,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetRequest {
+    pub project_id: String,
+    pub expected_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClearIndexRequest {
+    pub project_id: Option<String>,
+}
+
+#[cfg(test)]
+mod tests;
