@@ -171,7 +171,10 @@ pub(super) fn prepare(
     };
     if let Some(texts) = &materials {
         // dot 이 인용해 돌려준 글이나 diff 안에 다시 들어간 자료도 다른 봇에게 보내지 않는다.
-        ensure!(safe_input(&data, work, texts), "akra_locked_text");
+        ensure!(safe_input(&data, work, texts), ProtectedInput);
+        if let ReviewPull { diff, .. } | ReviewIntegrated { diff, .. } = input {
+            ensure!(safe_diff(diff, work, texts), ProtectedInput);
+        }
     }
     let extra = if matches!(input, ReviewPull { .. }) && materials.is_some() {
         " 이번 task와 지킬 결정에 한해 검토한다. 이번 변경이 만든 결함과 기존 설정을 깨뜨린 동작은 반드시 지적한다. PR이 너무 크거나 남은 조각을 바꿔야 하면 근거와 함께 resplit을 낸다."
@@ -195,14 +198,52 @@ fn review_decisions<'a>(
         .collect()
 }
 
+#[derive(Debug)]
+pub(super) struct ProtectedInput;
+
+impl std::fmt::Display for ProtectedInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("akra_locked_text")
+    }
+}
+impl std::error::Error for ProtectedInput {}
+
+fn safe_text(s: &str, work: &Work, materials: &[String]) -> bool {
+    !super::dot_throw::protected_text(s, &work.decisions)
+        && !materials
+            .iter()
+            .any(|text| !text.trim().is_empty() && s.contains(&text.replace("\r\n", "\n")))
+}
+
+/// PR 과 통합 검토가 넘긴 파일 목록은 JSON 문자열이다. 파일 이름과 패치를 풀고
+/// 줄 앞의 diff 표식을 뗀 양쪽 파일도 검사한다. 검토에는 원본 diff 만 보낸다.
+fn safe_diff(diff: &str, work: &Work, materials: &[String]) -> bool {
+    type FilePatch = (String, Option<String>, Option<String>);
+    let Ok(files) = serde_json::from_str::<Vec<FilePatch>>(diff) else {
+        return false;
+    };
+    files.into_iter().all(|(path, previous, patch)| {
+        let safe = |s: &str| safe_text(s, work, materials);
+        if !safe(&path) || !previous.as_deref().is_none_or(safe) {
+            return false;
+        }
+        let Some(patch) = patch else { return true };
+        if !safe(&patch) {
+            return false;
+        }
+        ['+', '-'].into_iter().all(|side| {
+            let lines = patch
+                .lines()
+                .filter_map(|line| line.strip_prefix(side).or_else(|| line.strip_prefix(' ')))
+                .collect::<Vec<_>>();
+            safe(&lines.join("\n"))
+        })
+    })
+}
+
 fn safe_input(value: &serde_json::Value, work: &Work, materials: &[String]) -> bool {
     match value {
-        serde_json::Value::String(s) => {
-            !super::dot_throw::protected_text(s, &work.decisions)
-                && !materials
-                    .iter()
-                    .any(|text| !text.trim().is_empty() && s.contains(text))
-        }
+        serde_json::Value::String(s) => safe_text(s, work, materials),
         serde_json::Value::Array(values) => values.iter().all(|v| safe_input(v, work, materials)),
         serde_json::Value::Object(values) => {
             values.values().all(|v| safe_input(v, work, materials))

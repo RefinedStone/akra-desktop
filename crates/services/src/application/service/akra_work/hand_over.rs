@@ -18,6 +18,13 @@ use crate::domain::handed_work::HandedWorkFailure;
 const SAVE_TRIES: usize = 8;
 /// 넘긴 시도의 id 는 앞의 시도의 id (없으면 조각의 id 와 버전) 에 이것을 붙인 것이다. 다시 켜져도 같은 시도를 찾는다.
 const CODEX: &str = "/codex";
+/// 원문을 일 장부에 복제하지 않고도 재시작 후 빌림 기록이 필요한 시도를 알아본다.
+pub(super) const CODEX_LENT: &str = "/codex-lent";
+
+fn prior_id(id: &str) -> Option<&str> {
+    id.strip_suffix(CODEX_LENT)
+        .or_else(|| id.strip_suffix(CODEX))
+}
 
 pub struct HandOverService<'a> {
     pub ledger: &'a dyn AkraWorkStorePort,
@@ -200,7 +207,7 @@ impl HandOverService<'_> {
                 };
             }
             self.check_codex_on()?;
-            let (attempt, changed) = current.reserve(now)?;
+            let (mut attempt, mut changed) = current.reserve(now)?;
             if let Some(fix) = fix {
                 let chunk = current.chunk_mut();
                 chunk.state = ChunkState::Fixing;
@@ -208,7 +215,23 @@ impl HandOverService<'_> {
             }
             // 보낼 것을 만들 수 없으면 적지 않는다.
             current.repository()?;
-            let (task, materials) = self.task(&current, &attempt, false)?;
+            let with_lend = format!(
+                "{}{CODEX_LENT}",
+                prior_id(&attempt.id).ok_or(HandOverError::OtherAttempt)?
+            );
+            if current.find(&with_lend).is_some() {
+                return Err(HandOverError::OtherAttempt);
+            }
+            let materials = self
+                .dots
+                .materials(&current.work, current.chunk(), &with_lend, None, false)
+                .map_err(HandOverError::Context)?;
+            if !materials.is_empty() {
+                attempt.id = with_lend;
+                current.chunk_mut().attempt_id = Some(attempt.id.clone());
+            }
+            changed.push(attempt.clone());
+            let task = current.task(&materials)?;
             let change = WorkChange {
                 attempts: &changed,
                 ..WorkChange::default()
@@ -256,22 +279,20 @@ impl HandOverService<'_> {
         }
     }
 
-    /// 장부에 적을 때와 같은 자료로 보낼 글을 만든다.
-    fn task(
-        &self,
-        current: &Current,
-        attempt: &Attempt,
-        resend: bool,
-    ) -> Result<(String, Materials), HandOverError> {
-        let materials = self
-            .dots
-            .materials(&current.work, current.chunk(), &attempt.id, None, resend)
-            .map_err(HandOverError::Context)?;
-        Ok((current.task(&materials)?, materials))
-    }
-
     fn send(&self, current: &Current, attempt: &Attempt) -> Result<HandOver, HandOverError> {
-        let (task, materials) = self.task(current, attempt, true)?;
+        let materials = if attempt.id.ends_with(CODEX_LENT) {
+            let saved = self
+                .dots
+                .materials(&current.work, current.chunk(), &attempt.id, None, true)
+                .map_err(HandOverError::Context)?;
+            if saved.is_empty() {
+                return Err(HandOverError::Context(BorrowError::Unavailable));
+            }
+            saved
+        } else {
+            Materials::default()
+        };
+        let task = current.task(&materials)?;
         self.send_task(current, attempt, &task, &materials)
     }
 
@@ -502,9 +523,7 @@ impl Current {
     fn fixing(&self, reviewed: &str, pull: &PullRef) -> Result<Option<&Attempt>, HandOverError> {
         let handed = self.handed()?.ok_or(HandOverError::OtherAttempt)?;
         let by_codex = |it: &Attempt| it.engine == Engine::Codex;
-        if handed.id.strip_suffix(CODEX) == Some(reviewed)
-            && self.find(reviewed).is_some_and(by_codex)
-        {
+        if prior_id(&handed.id) == Some(reviewed) && self.find(reviewed).is_some_and(by_codex) {
             return Ok(Some(handed));
         }
         let linked = handed.linked.as_ref().map(|linked| &linked.pull);
@@ -561,7 +580,6 @@ impl Current {
             observation: None,
             findings: Vec::new(),
         };
-        changed.push(attempt.clone());
         Ok((attempt, changed))
     }
 
@@ -569,7 +587,7 @@ impl Current {
     /// 다시 보내도 같다.
     fn start_commit(&self) -> Option<&str> {
         let id = self.chunk().attempt_id.as_deref()?;
-        let previous = self.find(id.strip_suffix(CODEX).unwrap_or(id))?;
+        let previous = self.find(prior_id(id).unwrap_or(id))?;
         let linked = previous.linked.as_ref()?;
         Some(&linked.pull.head_sha)
     }
