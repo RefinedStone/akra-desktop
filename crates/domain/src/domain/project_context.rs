@@ -153,6 +153,14 @@ pub struct ProjectCandidate {
     pub name: String,
 }
 
+/// 조각으로 만든 프로젝트 한 장이다. 정본이 아니므로 저장하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectCard {
+    pub project_id: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lend {

@@ -121,15 +121,19 @@
           "저장"
         ],
         "currentProject": "p-example",
-        "allowedProjects": [
-          "p-example"
-        ]
+        "grantedProjects": []
       },
       "result": {
         "candidates": [
           {
             "projectId": "p-example",
             "name": "샘플 프로젝트"
+          }
+        ],
+        "cards": [
+          {
+            "projectId": "p-example",
+            "text": "샘플 프로젝트\n- 샘플은 로컬에 둔다."
           }
         ],
         "pieces": [
@@ -174,8 +178,35 @@
             "projectId": "p-example"
           }
         ],
-        "allowedProjects": [
-          "p-example"
+        "grantedProjects": []
+      },
+      "result": {
+        "lends": [
+          {
+            "workId": "work-example",
+            "attemptId": "attempt-example",
+            "piece": {
+              "pieceId": "piece-1",
+              "projectId": "p-example",
+              "ask": "샘플 저장 위치는?",
+              "text": "샘플은 로컬에 둔다.",
+              "sourceKind": "talk",
+              "sourceRef": "codex:thread-example:item-1",
+              "sourceVersion": "v1",
+              "seenAt": 1800000000000,
+              "kind": "decision",
+              "status": "unchecked"
+            },
+            "at": 1800000000001
+          }
+        ]
+      }
+    },
+    "lends": {
+      "method": "akra/project/lends",
+      "params": {
+        "attemptIds": [
+          "attempt-example"
         ]
       },
       "result": {
@@ -219,6 +250,7 @@
           "coveredBy": null,
           "pinned": false
         },
+        "covers": "piece-0",
         "expectedGeneration": 0
       },
       "result": {

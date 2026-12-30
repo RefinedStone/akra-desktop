@@ -8,7 +8,7 @@ import { contractTypeErrors } from "./fixtures/contractTypes";
 const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/project_context_contract_v1.json", import.meta.url), "utf8"));
 const types: Record<keyof typeof PROJECT_METHODS, readonly [string, string]> = {
   status: ["EmptyContext", "ContextStatus"], configure: ["ConfigureParams", "ContextStatus"],
-  setReading: ["SetReadingParams", "ContextStatus"],
+  setReading: ["SetReadingParams", "ContextStatus"], lends: ["LendsParams", "LendResult"],
   list: ["EmptyContext", "ListContextResult"], find: ["FindContextParams", "FindContextResult"],
   lend: ["LendParams", "LendResult"], putPiece: ["PutPieceParams", "Piece"],
   editPiece: ["EditPieceParams", "Piece"], pinPiece: ["PinPieceParams", "Piece"],

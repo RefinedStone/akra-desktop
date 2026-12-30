@@ -82,6 +82,7 @@ fn methods_round_trip_and_reject_unknown_fields_and_values() {
     method::<Empty, ListResponse>("list", PROJECT_LIST_METHOD);
     method::<FindRequest, FindResponse>("find", PROJECT_FIND_METHOD);
     method::<LendRequest, LendResponse>("lend", PROJECT_LEND_METHOD);
+    method::<LendsRequest, LendResponse>("lends", PROJECT_LENDS_METHOD);
     method::<PutPieceRequest, Piece>("putPiece", PROJECT_PIECE_PUT_METHOD);
     method::<EditPieceRequest, Piece>("editPiece", PROJECT_PIECE_EDIT_METHOD);
     method::<PinPieceRequest, Piece>("pinPiece", PROJECT_PIECE_PIN_METHOD);

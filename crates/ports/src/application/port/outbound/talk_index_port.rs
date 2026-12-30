@@ -20,6 +20,7 @@ pub trait TalkIndexPort: Send + Sync {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TalkSearch {
+    /// 잠금까지 계산한 전체 허용 목록이다. 비어 있으면 결과도 비어 있다. 요청의 `granted_projects` 와 뜻이 다르다.
     pub allowed_projects: Vec<String>,
     pub terms: Vec<String>,
     pub limit: usize,
@@ -28,5 +29,6 @@ pub struct TalkSearch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TalkMatch {
     pub excerpt: TalkExcerpt,
+    /// 높을수록 좋은 유한한 값이다. 낮을수록 좋은 색인 점수는 여기에 담기 전에 뒤집는다.
     pub score: f64,
 }
