@@ -406,8 +406,11 @@ describe("project context", () => {
   });
 
   it("never names a locked project, and offers only projects that can be picked", () => {
-    const open = view(talk, listed);
+    const open = view({ ...talk, said: [ask] }, listed);
     expect(open).toMatch(/data-testid="akra-project-p-example">샘플 프로젝트</);
+    // 고르지 않은 물음이 둘이면 Gateway 는 어느 것의 답인지 모른다. 글로 답하게 한다.
+    expect(open).not.toContain("이름을 적어 주세요");
+    expect(view(talk, listed)).toMatch(/disabled="" data-testid="akra-project-p-example">.*이름을 적어 주세요/);
     expect(open).not.toContain("akra-project-p-other");
     const html = view({ ...talk, works: samples.feature!.works.map((each) => ({ ...each, work: { ...each.work, project: "샘플 프로젝트" } })) }, project(true));
     expect(html).toContain("잠긴 프로젝트 맥락 1개");
