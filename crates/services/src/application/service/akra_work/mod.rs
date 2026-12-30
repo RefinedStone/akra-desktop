@@ -15,14 +15,22 @@ pub mod review;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use crate::application::port::inbound::project_context_port::{
+    ContextRecipient, FindRequest, LendRequest, ProjectContextPort,
+};
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
-use crate::domain::akra_work::WorkStage;
-use crate::domain::akra_work::attempt::{AttemptState, Finding, PullRef, Receipt, Role};
+use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, PullRef, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
+use crate::domain::akra_work::{Work, WorkStage};
+use crate::domain::project_context::{
+    PieceKind, PieceRef, PieceStatus, Project, ProjectPlace, ReadPiece,
+    rules::{MAX_CONTEXT_CHARS, MAX_PIECES},
+};
 use anyhow::{Context, Result, ensure};
+use serde::Serialize;
 
 pub enum SpecialistInput<'a> {
     /// `unread` 는 탐색이 골랐지만 줄 수 없는 파일이다. `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
@@ -30,6 +38,13 @@ pub enum SpecialistInput<'a> {
         facts: &'a [Finding],
         unread: &'a [String],
         returned: &'a [String],
+    },
+    /// 같은 기획 호출에서 빌린 결정의 물음도 빠짐없이 대조한다.
+    PlanWithContext {
+        facts: &'a [Finding],
+        unread: &'a [String],
+        returned: &'a [String],
+        past: &'a PastContext<'a>,
     },
     /// `paths` 는 읽어도 되는 파일이다. 물음에 답할 파일을 고른다. 내용은 코드가 읽는다.
     Explore {
@@ -61,7 +76,7 @@ pub enum SpecialistInput<'a> {
 impl SpecialistInput<'_> {
     fn role(&self) -> Role {
         match self {
-            Self::Plan { .. } => Role::Plan,
+            Self::Plan { .. } | Self::PlanWithContext { .. } => Role::Plan,
             Self::Explore { .. } => Role::Explore,
             Self::Split { .. } => Role::Split,
             Self::ReviewPlan | Self::ReviewPull { .. } | Self::ReviewIntegrated { .. } => {
@@ -122,6 +137,9 @@ impl SpecialistService<'_> {
                     .any(|r| r.attempt_id == attempt_id),
             "akra_attempt_not_pending"
         );
+        if let SpecialistInput::PlanWithContext { past, .. } = &input {
+            past.revalidate()?;
+        }
         let prompt = prompt::prepare(&work, &attempt, &input, models)?;
         let schema = answer::schema(&input);
         attempt.model = attempt.model.filter(|m| models.contains(m));
@@ -133,6 +151,9 @@ impl SpecialistService<'_> {
                 ..WorkChange::default()
             },
         )?;
+        if let SpecialistInput::PlanWithContext { past, .. } = &input {
+            past.revalidate()?;
+        }
         let output = self.bot.read(
             AkraWorkBotRequest {
                 instructions: &prompt.instructions,
@@ -175,6 +196,9 @@ impl SpecialistService<'_> {
                     return Err(AkraWorkStoreError::Stale.into());
                 }
             }
+            if let SpecialistInput::PlanWithContext { past, .. } = &input {
+                past.revalidate()?;
+            }
             let mut completed = attempt.clone();
             let receipt =
                 answer::record(&mut work, &mut completed, &input, models, &schema, &output)?;
@@ -198,3 +222,222 @@ impl SpecialistService<'_> {
 }
 
 pub mod give_back;
+
+/// 보낼 때의 원문이다. 조각의 수정으로 이미 보낸 답을 다시 만들지 않는다.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastAnswer {
+    pub piece: ReadPiece,
+    pub project: String,
+    pub locked: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PastQuestion {
+    pub number: usize,
+    pub ask: String,
+    pub answers: Vec<PastAnswer>,
+}
+
+/// 봇의 출력을 적기 전에도 세대와 잠금을 확인한다. 잊거나 끈 뒤 돌아온 답은 버린다.
+pub struct PastContext<'a> {
+    port: &'a dyn ProjectContextPort,
+    projects: Vec<Project>,
+    pub questions: Vec<PastQuestion>,
+}
+
+impl<'a> PastContext<'a> {
+    fn prepare(
+        port: Option<&'a dyn ProjectContextPort>,
+        work: &Work,
+        attempt: &Attempt,
+    ) -> Result<Option<Self>> {
+        let Some(port) = port else { return Ok(None) };
+        if !port.status()?.enabled {
+            return Ok(None);
+        }
+        let projects: Vec<_> = port
+            .list()?
+            .projects
+            .into_iter()
+            .map(|it| it.project)
+            .collect();
+        let current = work.repository.as_ref().and_then(|repository| projects.iter().find(|project| {
+            project.places.iter().any(|place| matches!(place, ProjectPlace::Repository { repository_id, .. } if repository_id == &repository.id))
+        })).map(|project| project.id.clone());
+        let found = port.find(FindRequest {
+            query: work.goal.clone(),
+            terms: work
+                .decisions
+                .iter()
+                .map(|decision| decision.ask.clone())
+                .collect(),
+            current_project: current.clone(),
+            granted_projects: Vec::new(),
+        })?;
+        let mut offered = found.pieces;
+        offered.sort_by_key(|piece| Some(&piece.project_id) != current.as_ref());
+        let mut questions: Vec<PastQuestion> = Vec::new();
+        for piece in offered {
+            let Some(project) = projects
+                .iter()
+                .find(|project| project.id == piece.project_id)
+            else {
+                continue;
+            };
+            // M7 이 걸러 준 결과만 쓴다. 가짜 port 의 잘못된 목록도 잠금을 우회하지 못한다.
+            if project.locked && Some(&project.id) != current.as_ref() {
+                continue;
+            }
+            if piece.kind != PieceKind::Decision || piece.status != PieceStatus::Current {
+                continue;
+            }
+            let Some(ask) = piece.ask.as_ref().filter(|ask| !ask.trim().is_empty()) else {
+                continue;
+            };
+            if piece.text.trim().is_empty() || piece.source_ref.trim().is_empty() {
+                continue;
+            }
+            if questions
+                .iter()
+                .flat_map(|question| &question.answers)
+                .any(|answer| {
+                    answer.piece.project_id == piece.project_id
+                        && answer.piece.piece_id == piece.piece_id
+                })
+            {
+                continue;
+            }
+            let key = question_key(ask);
+            let number = questions
+                .iter()
+                .position(|question| question_key(&question.ask) == key);
+            let number = number.unwrap_or(questions.len());
+            if number == questions.len() {
+                questions.push(PastQuestion {
+                    number,
+                    ask: ask.clone(),
+                    answers: Vec::new(),
+                });
+            }
+            questions[number].answers.push(PastAnswer {
+                piece,
+                project: project.name.clone(),
+                locked: project.locked,
+            });
+        }
+        // 같은 물음의 다른 답은 통째로 고른다. 상한 때문에 한 답만 남겨 충돌이 사라지면 안 된다.
+        let mut selected = Vec::new();
+        let mut count = 0;
+        for mut question in questions {
+            question.number = selected.len();
+            let size = question.answers.len();
+            let mut candidate = selected.clone();
+            candidate.push(question);
+            if count + size <= MAX_PIECES
+                && serde_json::to_string(&candidate)?.chars().count() <= MAX_CONTEXT_CHARS
+            {
+                selected = candidate;
+                count += size;
+            }
+        }
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let pieces = selected
+            .iter()
+            .flat_map(|question| &question.answers)
+            .map(|answer| PieceRef {
+                piece_id: answer.piece.piece_id.clone(),
+                project_id: answer.piece.project_id.clone(),
+            })
+            .collect();
+        let lent = port
+            .lend(LendRequest {
+                work_id: work.id.clone(),
+                attempt_id: attempt.id.clone(),
+                current_project: current,
+                recipient: ContextRecipient::Local,
+                pieces,
+                granted_projects: Vec::new(),
+            })?
+            .lends;
+        for answer in selected
+            .iter_mut()
+            .flat_map(|question| &mut question.answers)
+        {
+            let saved = lent
+                .iter()
+                .find(|lend| {
+                    lend.work_id == work.id
+                        && lend.attempt_id == attempt.id
+                        && lend.piece.project_id == answer.piece.project_id
+                        && lend.piece.piece_id == answer.piece.piece_id
+                })
+                .context("akra_past_not_lent")?;
+            let mut snapshot = saved.piece.clone();
+            // 가짜 port 는 출처를 다시 검사하지 않는다. 다른 필드는 모두 그때 찾은 것과 같아야 한다.
+            snapshot.status = answer.piece.status;
+            ensure!(snapshot == answer.piece, "akra_past_changed");
+            answer.piece = saved.piece.clone();
+        }
+        let projects = projects
+            .into_iter()
+            .filter(|project| {
+                selected
+                    .iter()
+                    .flat_map(|question| &question.answers)
+                    .any(|answer| answer.piece.project_id == project.id)
+            })
+            .collect();
+        let past = Self {
+            port,
+            projects,
+            questions: selected,
+        };
+        past.revalidate()?;
+        Ok(Some(past))
+    }
+
+    pub(super) fn revalidate(&self) -> Result<()> {
+        ensure!(self.port.status()?.enabled, "akra_past_changed");
+        let listed = self.port.list()?;
+        for before in &self.projects {
+            ensure!(
+                listed.projects.iter().any(|after| after.project == *before),
+                "akra_past_changed"
+            );
+        }
+        for answer in self.questions.iter().flat_map(|question| &question.answers) {
+            let piece = &answer.piece;
+            ensure!(
+                listed.pieces.iter().any(|listed| {
+                    let current = &listed.piece;
+                    current.id == piece.piece_id
+                        && current.project_id == piece.project_id
+                        && current.covered_by.is_none()
+                        && listed.status == PieceStatus::Current
+                        && current.ask == piece.ask
+                        && current.text == piece.text
+                        && current.source_ref == piece.source_ref
+                        && current.source_version == piece.source_version
+                        && current.seen_at == piece.seen_at
+                        && current.source_kind == piece.source_kind
+                        && current.kind == piece.kind
+                }),
+                "akra_past_changed"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// 띄어쓰기·대소문자·끝 물음표만 다른 물음은 하나이다. 의미가 다른 것을 추측으로 합치지 않는다.
+fn question_key(ask: &str) -> String {
+    ask.trim()
+        .trim_end_matches(['?', '？'])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}

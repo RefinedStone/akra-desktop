@@ -60,6 +60,12 @@ pub(super) fn schema(input: &SpecialistInput<'_>) -> Value {
     use SpecialistInput::*;
     match input {
         Plan { .. } => contract::<plan::Plan>(&["ready", "person", "facts", "small"]),
+        PlanWithContext { .. } => {
+            let mut schema = contract::<plan::ContextPlan>(&["ready", "person", "facts", "small"]);
+            schema["$defs"]["Plan"]["properties"]["sheet"]["maxItems"] =
+                json!(crate::domain::akra_work::sheet::MAX_SHEET_PARTS - 1);
+            schema
+        }
         Explore { .. } => contract::<Picked>(&["done"]),
         Split { .. } => contract::<split::Split>(&["ready", "gap"]),
         ReviewPull { .. } => contract::<Evidence>(&["pass", "fix", "resplit"]),
@@ -100,6 +106,13 @@ pub(super) fn record(
         Plan { facts, .. } => {
             let plan: plan::Plan = serde_json::from_value(artifact)?;
             plan.apply(work, &attempt.id, result, facts)?;
+            Some(ReceiptTarget::Plan {
+                revision: work.revision,
+            })
+        }
+        PlanWithContext { facts, past, .. } => {
+            let plan: plan::ContextPlan = serde_json::from_value(artifact)?;
+            attempt.findings = plan.apply(work, &attempt.id, result, facts, past)?;
             Some(ReceiptTarget::Plan {
                 revision: work.revision,
             })

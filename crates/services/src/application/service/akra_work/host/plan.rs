@@ -51,7 +51,8 @@ impl AkraWorkHost {
             building: self.cycle.is_some(),
             now: self.now.as_ref(),
         };
-        let step = service.step(work_id, cancel);
+        let step =
+            service.step_with_context(work_id, cancel, self.project_context().map(AsRef::as_ref));
         // 실패해도 앞에 적은 것이 있을 수 있다.
         if !matches!(step, Ok(Step::Idle)) {
             self.changes.send_replace(());
