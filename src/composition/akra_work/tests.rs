@@ -326,6 +326,19 @@ impl World {
             },
             Box::new(move |workspace| {
                 repository_reads.fetch_add(1, Ordering::SeqCst);
+                match workspace {
+                    "/work/not-git" => return Err(RepositoryIssue::NotGit.into()),
+                    "/work/no-remote" => return Err(RepositoryIssue::NotGitHub.into()),
+                    "/work/no-base" => return Err(RepositoryIssue::BranchUnreadable.into()),
+                    #[cfg(unix)]
+                    "/work/gh-process" => {
+                        return listen::read_fixture_repository(
+                            workspace,
+                            repository_down.load(Ordering::SeqCst),
+                        );
+                    }
+                    _ => {}
+                }
                 if workspace == "/work/login-needed" {
                     return Err(repository_issue(
                         anyhow::Error::new(GithubApiAccessError::LoginRequired)

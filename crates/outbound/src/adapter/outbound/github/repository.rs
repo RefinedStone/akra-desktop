@@ -17,12 +17,34 @@ pub struct GithubRepository {
 }
 
 pub fn read_repository(working_directory: &Path, full_name: &str) -> Result<GithubRepository> {
+    read_with(full_name, |arguments| {
+        run_gh_api(working_directory, arguments)
+    })
+}
+
+/// Keep the actual REST process, error context and parser in host tests.
+/// The fixture does not discover credentials or modify the process PATH.
+#[cfg(all(unix, feature = "test-support"))]
+pub fn read_repository_with_fixture(
+    full_name: &str,
+    mut command: std::process::Command,
+) -> Result<GithubRepository> {
+    command.env_clear().stdin(std::process::Stdio::null());
+    read_with(full_name, |arguments| {
+        super::issue_snapshot::run_gh_command(command, arguments)
+    })
+}
+
+fn read_with(
+    full_name: &str,
+    read: impl FnOnce(&[String]) -> Result<Vec<u8>>,
+) -> Result<GithubRepository> {
     ensure!(
         is_repository_full_name(full_name),
         "the GitHub repository name is not valid"
     );
-    let output = run_gh_api(working_directory, &[format!("repos/{full_name}")])
-        .context("gh could not read the repository")?;
+    let output =
+        read(&[format!("repos/{full_name}")]).context("gh could not read the repository")?;
     parse(&output)
 }
 

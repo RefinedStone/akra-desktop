@@ -395,6 +395,9 @@ async fn no_folder_no_login_missing_cli_and_an_unreachable_repository_give_disti
         (Some("/work/login-needed"), "gh auth status"),
         (Some("/work/cli-missing"), "GitHub CLI(gh)"),
         (Some("/work/unreachable"), "네트워크 연결"),
+        (Some("/work/not-git"), "Git 저장소를 찾지"),
+        (Some("/work/no-remote"), "원격 저장소 주소"),
+        (Some("/work/no-base"), "브랜치를 확인"),
     ]
     .into_iter()
     .enumerate()
@@ -415,5 +418,77 @@ async fn no_folder_no_login_missing_cli_and_an_unreachable_repository_give_disti
             assert_eq!(talk.world.repository_reads.load(Ordering::SeqCst), reads);
         }
     }
+    assert_eq!(talk.world.dots.sends(), 0);
+}
+
+#[cfg(unix)]
+pub(super) fn read_fixture_repository(
+    workspace: &str,
+    down: bool,
+) -> Result<(String, WorkRepository)> {
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args([
+        "-c",
+        if down {
+            r#"echo 'private-provider-detail' >&2; exit 4"#
+        } else {
+            r#"[ "$1" = repos/sample/booking ] || exit 1
+        echo '{"node_id":"R_sample","full_name":"sample/booking","default_branch":"develop"}'"#
+        },
+        "gh",
+    ]);
+    let repo = repository::read_repository_with_fixture("sample/booking", command)
+        .map_err(repository_issue)?;
+    Ok((
+        repo.full_name,
+        WorkRepository {
+            id: repo.id,
+            workspace: workspace.into(),
+            base_branch: repo.default_branch,
+        },
+    ))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_login_reaches_the_listener_and_the_same_folder_can_recover() {
+    let talk = Talk::new();
+    let folder = Some("/work/gh-process");
+    talk.world.repository_down.store(true, Ordering::SeqCst);
+    talk.say("만들어 주세요", folder).await;
+    talk.answer(Answer::Turn("plan", "시작합니다"));
+    let state = talk.until(|read| read.said.len() == 2).await;
+    assert!(state.works.is_empty());
+    assert!(state.said[1].text.contains("gh auth status"));
+    assert!(!state.said[1].text.contains("private-provider-detail"));
+    assert!(
+        !talk
+            .asked(1)
+            .await
+            .1
+            .to_string()
+            .contains("private-provider-detail")
+    );
+    assert_eq!(talk.world.dots.sends(), 0);
+
+    talk.world.repository_down.store(false, Ordering::SeqCst);
+    talk.say("만들어 주세요", folder).await;
+    talk.answer(Answer::Turn("plan", "시작합니다"));
+    let state = talk.until(|read| read.said.len() == 4).await;
+    assert_eq!(state.works.len(), 1);
+    assert_eq!(talk.asked(2).await.1["project"], "sample/booking");
+    assert_eq!(talk.world.dots.sends(), 0);
+}
+
+#[tokio::test]
+async fn delegation_without_a_readable_login_never_sends_or_creates_work() {
+    let talk = Talk::new();
+    talk.say("만드는 봇이 정한다", Some("/work/login-needed"))
+        .await;
+    let state = talk.until(|read| read.said.len() == 2).await;
+    assert!(state.works.is_empty());
+    assert!(state.said[1].text.contains("gh auth status"));
+    assert!(!state.said[1].text.contains("private-provider-detail"));
+    assert_eq!(talk.calls(), 0);
     assert_eq!(talk.world.dots.sends(), 0);
 }

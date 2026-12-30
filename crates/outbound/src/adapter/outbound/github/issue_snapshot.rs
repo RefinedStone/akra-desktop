@@ -4,6 +4,7 @@
 //! 안정 ID 는 GraphQL 의 node ID 이다. 답의 종류, 이슈 ID, 저장소 ID 가 요청과 다르면 (PR, 옮겨진 이슈) 오류이다.
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -194,7 +195,10 @@ fn api_failure(code: Option<i32>, stderr: &[u8]) -> anyhow::Error {
 pub(super) fn run_gh_api(working_directory: &Path, arguments: &[String]) -> Result<Vec<u8>> {
     let gh = crate::trusted_executable::resolve_native_from_current_path("gh", working_directory)
         .map_err(|_| GithubApiAccessError::CliUnavailable)?;
-    let mut command = gh_api_command(working_directory, &gh)?;
+    run_gh_command(gh_api_command(working_directory, &gh)?, arguments)
+}
+
+pub(super) fn run_gh_command(mut command: Command, arguments: &[String]) -> Result<Vec<u8>> {
     let label = "gh api issue snapshot";
     let output = match graphql_input(arguments)? {
         Some(input) => {
@@ -207,8 +211,19 @@ pub(super) fn run_gh_api(working_directory: &Path, arguments: &[String]) -> Resu
             )
         }
         None => {
-            command.args(arguments);
-            subprocess::command_output_with_timeout(&mut command, label, SNAPSHOT_REQUEST_TIMEOUT)
+            // The repository lookup is REST. Distinguish an OS refusal to
+            // start gh from a failure to finish an already running request.
+            command
+                .args(arguments)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = subprocess::spawn(&mut command)
+                .map_err(|_| GithubApiAccessError::CliUnavailable)?;
+            akra_native::subprocess::wait_with_output_timeout(
+                child,
+                label,
+                SNAPSHOT_REQUEST_TIMEOUT,
+            )
         }
     }
     .context("gh did not answer")?;
@@ -608,6 +623,18 @@ mod tests {
 #[cfg(test)]
 mod access_tests {
     use super::*;
+
+    #[test]
+    fn a_rest_command_that_cannot_start_is_not_a_network_error() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        // An ordinary file cannot be a working directory, even as root.
+        command.current_dir(std::env::current_exe().unwrap());
+        let err = run_gh_command(command, &["repos/sample/booking".into()]).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<GithubApiAccessError>(),
+            Some(&GithubApiAccessError::CliUnavailable)
+        );
+    }
 
     #[test]
     fn auth_errors_are_typed_and_do_not_disclose_the_server_response() {
