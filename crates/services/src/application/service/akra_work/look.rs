@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 
-use super::dot_throw::{DotThrowError, DotThrowService, FollowUp, nudge_recorded};
+use super::dot_throw::{DotThrowError, DotThrowService, FollowUp, fix_recorded, nudge_recorded};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
@@ -342,7 +342,12 @@ impl LookService {
             state.pending_nudge = None;
         }
         attempt.observation = Some(state);
-        attempt.state = if receipt.result == ReceiptResult::Done {
+        // 고쳐 달라고 한 커밋의 CI 는 통과해도 끝이 아니다. 끝난 시도는 다시 보지 않으므로 dot 이 올릴 새 커밋을 놓친다.
+        let told_to_fix = attempt
+            .linked
+            .as_ref()
+            .is_some_and(|linked| fix_recorded(&attempt, &linked.pull.head_sha));
+        attempt.state = if receipt.result == ReceiptResult::Done && !told_to_fix {
             AttemptState::Passed
         } else {
             AttemptState::Looking
