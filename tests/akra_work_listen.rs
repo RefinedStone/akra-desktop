@@ -321,6 +321,45 @@ fn invalid_first_turn_never_creates_work_and_a_retry_starts_just_one_plan() {
 }
 
 #[test]
+fn unrecognized_first_turn_retries_once_and_only_new_speech_can_start_work() {
+    let mut missing = turn(&[1], "plan");
+    missing.as_object_mut().unwrap().remove("reply");
+    let mut wrong_type = turn(&[1], "plan");
+    wrong_type["heard"] = json!("1");
+    for invalid in [
+        turn(&[], "plan"),
+        turn(&[2, 1], "plan"),
+        missing,
+        wrong_type,
+    ] {
+        setup(|db, bot| {
+            say(&db, "처음 요청");
+            *bot.outputs.lock().unwrap() = vec![json!([invalid]), json!([invalid])];
+            run(&db, &bot).unwrap();
+            run(&db, &bot).unwrap();
+            assert!(db.works().unwrap().is_empty());
+            assert!(db.attempts(None).unwrap().is_empty());
+            let replies = db.said(1).unwrap();
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0].text, "아직 듣지 못함");
+            assert_eq!(replies[0].answers, [1]);
+            assert_eq!(bot.inputs.lock().unwrap().len(), 2);
+
+            say(&db, "다른 도움말을 추가해 주세요");
+            *bot.outputs.lock().unwrap() = vec![json!([turn(&[3], "plan")])];
+            run(&db, &bot).unwrap();
+            let inputs = bot.inputs.lock().unwrap();
+            assert_eq!(inputs.len(), 3);
+            assert_eq!(inputs[2]["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(inputs[2]["messages"][0]["number"], 3);
+            assert_eq!(db.works().unwrap().len(), 1);
+            assert_eq!(db.works().unwrap()[0].goal, "다른 도움말을 추가해 주세요");
+            assert_eq!(db.attempts(None).unwrap().len(), 1);
+        });
+    }
+}
+
+#[test]
 fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
     setup(|db, bot| {
         say(&db, "한 번");
