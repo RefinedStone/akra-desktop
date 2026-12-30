@@ -1,7 +1,7 @@
 // 맥락 화면이 보이는 것을 정하는 순수 함수이다. 화면 모듈을 가져오지 않는다 (node 시험용).
 import type { Said, Work } from "../../shared/akraWork";
 import { locale, t, type Key } from "../../shared/i18n";
-import { PROJECT_DISABLED, TALK_PROVIDERS, type ListContextResult, type Project, type TalkProvider } from "../../shared/projectContext";
+import { PROJECT_DISABLED, TALK_PROVIDERS, type ListContextResult, type Piece, type Project, type TalkProvider } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 
 /** 원본인 지난 대화의 자리이다. 말의 이름에 턴이 없으면 `turnId` 가 null 이고 대화만 연다. */
@@ -60,6 +60,9 @@ export function projectOfWork(context: ListContextResult | null, { repository, p
 export function workProjectName(context: ListContextResult | null, work: Work): string {
   return projectOfWork(context, work)?.locked ? t("akra.context.locked") : work.project;
 }
+
+/** 앞뒤를 가리는 때이다. 말한 때를 모르면 읽은 때이다. */
+export const pieceAt = ({ saidAt, seenAt }: Pick<Piece, "saidAt" | "seenAt">): number => saidAt ?? seenAt;
 
 export function dayOf(ms: number, now = new Date()): string {
   const at = new Date(ms);

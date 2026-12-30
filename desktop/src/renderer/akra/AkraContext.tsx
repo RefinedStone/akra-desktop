@@ -10,7 +10,7 @@ import { askConfirm } from "../design/askConfirm";
 import { NAMES as ENGINE_NAMES } from "../views/EngineSettingsRows";
 import { endEdit, pickProject, pieceKey, saveEdit, shownEdits, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource, type PieceEdit } from "./akraSurface";
 import type { ContextSource } from "./contextSource";
-import { canPick, charCount, contextFailure, type ContextFailure, dayOf, MAX_PIECE_CHARS, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
+import { canPick, charCount, contextFailure, type ContextFailure, dayOf, MAX_PIECE_CHARS, pieceAt, projectName, projectOf, projectOfWork, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 
 const KIND: Record<PieceKind, Extract<Key, `akra.context.kind.${string}`>> = { decision: "akra.context.kind.decision", fact: "akra.context.kind.fact", method: "akra.context.kind.method", state: "akra.context.kind.state" };
 /** 할 말이 있는 상태만 보인다. */
@@ -28,7 +28,8 @@ export type OpenSource = (piece: Pick<Piece, "sourceKind" | "sourceRef">) => Pro
 
 function Source({ piece, status, open }: { piece: Piece | ReadPiece; status: PieceStatus; open: OpenSource }) {
   const [state, setState] = useState<"idle" | "opening" | "missing" | "failed">("idle");
-  const label = t(FROM[piece.sourceKind], { date: dayOf(piece.seenAt) });
+  // 말한 날을 모르는 대화는 읽은 날을 그렇다고 적는다.
+  const label = t(piece.sourceKind === "talk" && piece.saidAt === undefined ? "akra.context.from.talkRead" : FROM[piece.sourceKind], { date: dayOf(pieceAt(piece)) });
   if (state === "missing" || status === "sourceMissing") return <span role="status" data-testid="akra-source-missing">{label} · {t("akra.context.sourceMissing")}</span>;
   // 다른 원본의 이름은 아직 모양이 정해지지 않았다. 무엇에서 왔는지만 보인다.
   const known = piece.sourceKind === "talk" ? talkPlace(piece.sourceRef) : piece.sourceKind === "said" ? saidNumber(piece.sourceRef) : null;
@@ -137,7 +138,7 @@ function ListedRow({ listed: { piece, status }, generation, source, open }: { li
 export function ContextList({ projectId, context, source, open }: { projectId: string; context: ListContextResult | null; source: ContextSource; open: OpenSource }) {
   const edits = useAkraSurface((state) => state.edits);
   const listed = context?.projects.find(({ project }) => project.id === projectId);
-  const pieces = listed && !listed.project.locked ? context!.pieces.filter(({ piece }) => piece.projectId === projectId).sort((a, b) => b.piece.seenAt - a.piece.seenAt) : [];
+  const pieces = listed && !listed.project.locked ? context!.pieces.filter(({ piece }) => piece.projectId === projectId).sort((a, b) => pieceAt(b.piece) - pieceAt(a.piece)) : [];
   // 고치는 동안 목록에서 사라진 것이다. 쓴 글은 남긴다.
   const lost = shownEdits(edits, context).filter(({ piece }) => piece.projectId === projectId && !pieces.some((each) => pieceKey(each.piece) === pieceKey(piece)));
   const rows: ListedPiece[] = [...lost.map(({ piece }) => ({ piece, status: "current" as const })), ...pieces];

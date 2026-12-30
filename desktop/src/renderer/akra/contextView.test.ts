@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { Said } from "../../shared/akraWork";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
-import { canPick, charCount, contextFailure, saidNumber, talkedProjects, talkPlace } from "./contextView";
+import { canPick, charCount, contextFailure, pieceAt, saidNumber, talkedProjects, talkPlace } from "./contextView";
 
 const line = (number: number, extra: Partial<Said>): Said => ({ number, who: "akra", text: "", at: 0, workId: null, workspace: "/fixture", answers: [], ...extra });
 const offer = (...ids: string[]) => ids.map((projectId) => ({ projectId, name: projectId }));
@@ -31,6 +31,10 @@ it("follows the project of the latest line that has one", () => {
   expect(talkedProjects([line(1, { readPieces: [piece("a")] }), line(2, { readPieces: [piece("b"), piece("a")] }), line(3, {})])).toEqual(["b", "a"]);
   expect(talkedProjects([line(1, { readPieces: [piece("b")] }), line(2, { who: "me", projectId: "a" })])).toEqual(["a", "b"]);
   expect(talkedProjects([line(1, {})])).toEqual([]);
+});
+
+it("puts talks in the order they were held, and falls back to the day they were read", () => {
+  expect([{ seenAt: 9, saidAt: 2 }, { seenAt: 3 }, { seenAt: 9, saidAt: 0 }].map(pieceAt)).toEqual([2, 3, 0]);
 });
 
 it("says why a change did not happen without repeating the Gateway text", () => {
