@@ -652,7 +652,8 @@ pub(super) fn is_note(said: &Said) -> bool {
     said.who == Speaker::Akra && said.answers.is_empty() && said.text.starts_with(FOUND)
 }
 
-/// 자리가 바로 그 폴더일 때만 지금 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위 폴더로 짐작하지 않는다.
+/// 자리가 바로 그 폴더이고 그런 프로젝트가 하나뿐일 때만 지금 프로젝트이다. 지금 프로젝트는 잠겨 있어도 보이므로 상위
+/// 폴더로 짐작하거나 여럿 가운데 고르지 않는다.
 fn project_of(projects: &[ListedProject], folders: &[String]) -> Option<String> {
     let here = |place: &ProjectPlace| {
         let (ProjectPlace::Repository {
@@ -665,7 +666,8 @@ fn project_of(projects: &[ListedProject], folders: &[String]) -> Option<String> 
     };
     let mut projects = projects.iter().map(|listed| &listed.project);
     let project = projects.find(|project| project.places.iter().any(here))?;
-    Some(project.id.clone())
+    let only = !projects.any(|project| project.places.iter().any(here));
+    only.then(|| project.id.clone())
 }
 
 /// 첫째 것들부터 번갈아 놓는다. 자리가 모자라도 말마다 앞의 것이 남는다.
