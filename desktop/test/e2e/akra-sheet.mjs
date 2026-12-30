@@ -57,6 +57,52 @@ try {
   }
 
   await open("feature");
+  const chunkStates = page.getByTestId("akra-sheet").locator(".akra-list .akra-state");
+  assert.deepEqual(await chunkStates.allTextContents(), ["합침 · PR #41", "고치는 중 · PR #42", "기다림", "뺌"]);
+  const requests = [];
+  const collectRequest = (request) => requests.push(request.url());
+  page.on("request", collectRequest);
+  const beforePull = await page.evaluate(() => ({
+    calls: window.__akraSheetFixture.calls, rooms: window.__akraSheetFixture.rooms,
+  }));
+  await page.evaluate(() => {
+    const f = window.__akraSheetFixture, snapshot = structuredClone(f.source.getSnapshot());
+    const [linked, candidate] = snapshot.works[0].work.chunks;
+    linked.pull.number = 123;
+    candidate.candidates = [{ pull: { ...candidate.pull, number: 999 } }];
+    candidate.pull = null;
+    f.publish(snapshot);
+  });
+  await chunkStates.filter({ hasText: "PR #123" }).waitFor();
+  assert.deepEqual(await chunkStates.allTextContents(), ["합침 · PR #123", "고치는 중", "기다림", "뺌"]);
+  const linkedState = chunkStates.filter({ hasText: "PR #123" });
+  assert.equal(await linkedState.evaluate(node => node.tagName), "SPAN");
+  assert.equal(await linkedState.evaluate(node => node.closest("a, button, [role=link], [tabindex]") === null), true);
+  assert.equal(await page.getByTestId("akra-sheet").locator("a, [role=link]").count(), 0);
+  await linkedState.click();
+  await page.evaluate(() => {
+    const f = window.__akraSheetFixture, snapshot = structuredClone(f.source.getSnapshot());
+    const chunk = snapshot.works[0].work.chunks[0];
+    chunk.attemptId = "replacement-attempt";
+    chunk.pull = null;
+    f.publish(snapshot);
+  });
+  await page.waitForFunction(() => !document.querySelector('[data-testid="akra-sheet"]').textContent.includes("PR #"));
+  assert.deepEqual(await chunkStates.allTextContents(), ["합침", "고치는 중", "기다림", "뺌"]);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await page.evaluate(() => ({
+    calls: window.__akraSheetFixture.calls, rooms: window.__akraSheetFixture.rooms,
+  })), beforePull);
+  page.off("request", collectRequest);
+  assert.deepEqual(requests, [], "rendering and clicking the PR text adds no requests");
+  assert.deepEqual(await app.evaluate(() => globalThis.__scenarioCounts),
+    { ipc: 0, blockedRequests: [], blockedNavigations: [], deniedWindows: [] });
+  passed("linked PR is plain text beside the state; candidates and cleared links stay absent with no requests");
+  await open("feature", "en");
+  assert.deepEqual(await chunkStates.allTextContents(), ["Merged · PR #41", "Fixing · PR #42", "Waiting", "Removed"]);
+  passed("linked PR labels preserve English chunk states");
+
+  await open("feature");
   const input = page.getByTestId("akra-input");
   const raw = "\n\n  첫 줄  \n\n\t들여쓴 둘째 줄\n마지막 줄  \n\n";
   await input.focus();

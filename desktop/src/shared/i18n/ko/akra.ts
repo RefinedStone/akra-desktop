@@ -44,6 +44,7 @@ export const akra = {
   "akra.unsupported": "이 부품은 아직 표시할 수 없습니다.",
   "akra.decide": "정해 주세요",
   "akra.researching": "조사 중",
+  "akra.chunk.pull": "PR #{number}",
   "akra.chunk.waiting": "기다림",
   "akra.chunk.building": "만드는 중",
   "akra.chunk.checking": "확인 중",
