@@ -150,6 +150,7 @@ impl Ledger {
         let input = match self.attempt.role {
             Role::Plan => SpecialistInput::Plan {
                 facts: &[],
+                unread: &[],
                 returned: &[],
             },
             Role::Split => SpecialistInput::Split {
@@ -533,6 +534,7 @@ fn unrelated_writes_keep_both_the_new_ledger_and_the_single_paid_answer() {
             },
             Role::Plan => SpecialistInput::Plan {
                 facts: &[],
+                unread: &[],
                 returned: &[],
             },
             Role::Split => SpecialistInput::Split {
@@ -570,6 +572,7 @@ fn plan_writers_never_overwrite_a_new_revision() {
         let input = if role == Role::Plan {
             SpecialistInput::Plan {
                 facts: &[],
+                unread: &[],
                 returned: &[],
             }
         } else {
@@ -603,6 +606,7 @@ fn repeated_cas_conflicts_never_duplicate_the_artifact_or_retry_a_storage_failur
             let input = if role == Role::Plan {
                 SpecialistInput::Plan {
                     facts: &[],
+                    unread: &[],
                     returned: &[],
                 }
             } else {
