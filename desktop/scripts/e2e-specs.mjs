@@ -1,6 +1,5 @@
 // 기본 E2E 목록은 발견된 파일에서 만들며 수동 시험만 명시적으로 제외한다.
 export const MANUAL_E2E_SPECS = new Map([
-  ["context-settings.mjs", "M15 placeholder; no implemented screen test yet"],
   ["browserAutomation.mjs", "opens a visible Electron window (show: true)"],
   ["agentUi.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],
   ["agent-composer.mjs", "needs AKRA_GATEWAY_BIN to point to a built native gateway (the broker)"],

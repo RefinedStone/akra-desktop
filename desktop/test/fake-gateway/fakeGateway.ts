@@ -391,7 +391,8 @@ export async function startFakeGateway(
         const reply = !remote && projectContext
           ? options.projectReply?.(message.method, message.params ?? {}) ?? projectContext(message.method, message.params ?? {})
           : { error: { code: -32601, message: "project fixture unsupported" } };
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply }));
+        const { replyAfter, ...answer } = reply;
+        void Promise.resolve(replyAfter).then(() => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...answer })); });
         return;
       }
       if (hasId && !remote && options.work && message.method.startsWith("akra/work/")) {

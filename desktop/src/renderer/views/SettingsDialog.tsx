@@ -24,6 +24,7 @@ import { useZoomFactor, zoomTargetLabel } from "./useZoom";
 import { typedFilter } from "../design/typedFilter";
 import { useEngineSettingsRows } from "./EngineSettingsRows";
 import type { EngineSettingsController } from "./engineSettings";
+import { useProjectContextRows } from "./ProjectContextRows";
 import { Slot } from "../slots";
 import { delegatedChatSettingsText, useDelegatedChatSettings } from "./useDelegatedChatSettings";
 
@@ -538,7 +539,7 @@ export function SettingsDialog({ extensions, localExtensions, chooseFolder, read
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
-  const entries = [...settingsRows(settings, theme, readAuxiliaryUsage), ...useEngineSettingsRows(engineSettings)];
+  const entries = [...settingsRows(settings, theme, readAuxiliaryUsage), ...useEngineSettingsRows(engineSettings), ...useProjectContextRows()];
   // 원격 호스트의 제한된 쓰기이다 (plan 37 A2). 기본은 꺼짐이고 Dots 와 따로 켠다. Dots 클라우드 호스트는 늘 읽기 전용이다.
   const remoteHosts = useDesktopStore(remoteHostKey);
   const writeHosts = useUiStore((state) => state.remoteWriteHosts);

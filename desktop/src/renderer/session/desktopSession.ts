@@ -1,6 +1,7 @@
 import type { ContextSource } from "../akra/contextSource";
 import { connectAkra, type AkraSessionDraft } from "../akra/gatewaySource";
 import { EngineSettingsController } from "../views/engineSettings";
+import { linkContextSettings } from "../views/projectContextSettings";
 import { t } from "../../shared/i18n";
 import { parseGoalReadiness, type Goal, type GoalCommand, type GoalPublication, type GoalPublish, type GoalReadiness } from "./goalControl";
 import { displayGoals, parseGoalSnapshot } from "./goalSnapshot";
@@ -1843,10 +1844,12 @@ export class DesktopSession {
       }
       this.store.setDots(dots);
     };
-    this.stopAkra = connectAkra(this.client, async ({ dotId, roomId }) => {
+    const stopWork = connectAkra(this.client, async ({ dotId, roomId }) => {
       await verify(dotId, roomId);
       this.onAkraRoom?.(dotId, roomId);
     }, localStorage, this.akraDraft, async (place) => await this.onAkraTalk?.(place) ?? false);
+    const unlinkContext = linkContextSettings(this.client);
+    this.stopAkra = () => { stopWork(); unlinkContext(); };
     const active = this.activeAkraRoom?.();
     if (active) {
       void verify(active.dotId, active.roomId).then(() => {
