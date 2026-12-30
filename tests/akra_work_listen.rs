@@ -3,6 +3,7 @@ use akra_domain::domain::akra_work::attempt::{Attempt, AttemptState, Receipt, Ro
 use akra_domain::domain::akra_work::engine::EngineSettings;
 use akra_domain::domain::akra_work::{ChunkState, Said, Speaker, Work, WorkStage};
 use akra_outbound::adapter::outbound::db::sqlite_akra_work_store::SqliteAkraWorkStore;
+use akra_ports::application::port::inbound::project_context_port::ProjectContextPort;
 use akra_ports::application::port::outbound::akra_work_bot_port::{
     AkraWorkBotPort, AkraWorkBotRequest,
 };
@@ -14,8 +15,15 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use std::time::Duration;
 
+#[path = "akra_work_listen/past.rs"]
+mod past;
+
 #[derive(Default)]
 struct Bot {
+    /// 받은 것 그대로이다: 지시, 자료, 답의 모양.
+    requests: Mutex<Vec<String>>,
+    /// 모델이 답하는 동안 다른 곳에서 일어나는 일이다.
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     inputs: Mutex<Vec<Value>>,
     outputs: Mutex<Vec<Value>>,
     revise: Mutex<Option<Arc<SqliteAkraWorkStore>>>,
@@ -40,6 +48,10 @@ impl AkraWorkBotPort for Bot {
         _: &AtomicBool,
         _: Duration,
     ) -> anyhow::Result<String> {
+        self.requests.lock().unwrap().push(format!(
+            "{}\n{}\n{}",
+            r.instructions, r.data, r.output_schema
+        ));
         assert_eq!(r.output_schema["additionalProperties"], false);
         let fields = &r.output_schema["$defs"]["Turn"]["properties"];
         assert_eq!(fields["reply"]["minLength"], 1);
@@ -58,6 +70,9 @@ impl AkraWorkBotPort for Bot {
         if let Some(ledger) = self.append.lock().unwrap().take() {
             say(&ledger, "둘");
             say(&ledger, "셋");
+        }
+        if let Some(during) = self.during.lock().unwrap().take() {
+            during();
         }
         let next = self.outputs.lock().unwrap().remove(0);
         anyhow::ensure!(!next.is_null(), "offline");
@@ -105,15 +120,20 @@ fn say(db: &SqliteAkraWorkStore, text: &str) {
     .unwrap();
 }
 
-fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
+fn context(past: Option<Arc<dyn ProjectContextPort>>) -> ListenContext {
     let w = work();
+    ListenContext {
+        workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
+        repository: Ok(w.repository.unwrap()),
+        project: w.project,
+        budget: w.budget,
+        past,
+    }
+}
+
+fn run(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Bot>) -> anyhow::Result<()> {
     ListenService::new(db.clone(), bot.clone(), bot.clone()).drain(
-        &ListenContext {
-            workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
-            repository: Ok(w.repository.unwrap()),
-            project: w.project,
-            budget: w.budget,
-        },
+        &context(None),
         &AtomicBool::new(false),
         Duration::from_secs(1),
         || 2,
@@ -367,13 +387,7 @@ fn concurrent_wakes_claim_one_turn_and_no_plan_outside_budget() {
     setup(|db, bot| {
         say(&db, "한 번");
         *bot.outputs.lock().unwrap() = vec![json!([turn(&[1], "plan")])];
-        let w = work();
-        let mut context = ListenContext {
-            workspace: w.repository.as_ref().map(|r| r.workspace.clone()),
-            repository: Ok(w.repository.unwrap()),
-            project: w.project,
-            budget: w.budget,
-        };
+        let mut context = context(None);
         context.budget.sends_left = 0;
         let service = ListenService::new(db.clone(), bot.clone(), bot.clone());
         std::thread::scope(|s| {
@@ -1130,6 +1144,7 @@ fn changing_a_question_during_delegation_does_not_delegate_the_replacement() {
                     repository: Ok(w.repository.clone().unwrap()),
                     project: w.project.clone(),
                     budget: w.budget.clone(),
+                    past: None,
                 },
                 &AtomicBool::new(false),
                 Duration::from_secs(1),

@@ -108,6 +108,30 @@ mod tests {
     }
 
     #[test]
+    fn strict_accepts_what_the_listener_asks_with_and_without_the_past_records() {
+        let schemas = [false, true].map(super::super::listen::answer_schema);
+        for schema in &schemas {
+            assert_eq!(problem(schema), None);
+        }
+        let [plain, wider] = schemas.map(|schema| schema["$defs"].clone());
+        assert_eq!(
+            wider["Action"]["enum"],
+            json!(["reply", "talk", "ask", "decide", "plan"])
+        );
+        let keep = &wider["Keep"]["properties"];
+        assert_eq!(
+            (&keep["text"]["minLength"], &keep["text"]["maxLength"]),
+            (&json!(1), &json!(200))
+        );
+        // 확인한 코드만 상태를 적는다.
+        assert_eq!(wider["Kind"]["enum"], json!(["decision", "fact", "method"]));
+        // 기록이 없을 때의 모양에 더하기만 한다.
+        for (name, value) in plain["Turn"]["properties"].as_object().unwrap() {
+            assert_eq!(&wider["Turn"]["properties"][name], value, "{name}");
+        }
+    }
+
+    #[test]
     fn what_strict_refuses_is_found_at_any_depth() {
         let object = |properties: Value, required: Value| {
             json!({"type": "object", "additionalProperties": false,
