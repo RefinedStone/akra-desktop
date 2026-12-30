@@ -1,0 +1,748 @@
+use super::*;
+use crate::application::port::outbound::talk_index_port::TalkMatch;
+mod fake;
+use fake::*;
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn project(id: &str, locked: bool) -> Project {
+    Project {
+        id: id.into(),
+        name: format!("별밭-{id}"),
+        aliases: vec![format!("꽃길-{id}")],
+        places: vec![],
+        locked,
+        generation: 3,
+    }
+}
+
+fn piece(project: &str, id: &str, text: &str) -> Piece {
+    Piece {
+        project_id: project.into(),
+        id: id.into(),
+        text: text.into(),
+        kind: PieceKind::Fact,
+        ask: None,
+        source_kind: SourceKind::Talk,
+        source_ref: format!("{project}/대화/한마디"),
+        source_version: Some("v1".into()),
+        seen_at: NOW - 1,
+        author: PieceAuthor::Bot {
+            work_id: "햇살".into(),
+        },
+        covered_by: None,
+        pinned: false,
+    }
+}
+
+fn hit(project: &str, score: f64, text: &str) -> TalkMatch {
+    TalkMatch {
+        score,
+        excerpt: TalkExcerpt {
+            project_id: project.into(),
+            provider: TalkProvider::Codex,
+            source_id: "대화".into(),
+            item_id: "한마디".into(),
+            text: text.into(),
+            source_version: None,
+            seen_at: NOW - 10,
+        },
+    }
+}
+
+fn enabled() -> Data {
+    Data {
+        status: ContextStatus {
+            enabled: true,
+            ..Default::default()
+        },
+        projects: vec![project("a", false)],
+        ..Default::default()
+    }
+}
+
+fn query(text: &str) -> FindRequest {
+    FindRequest {
+        query: text.into(),
+        terms: vec![],
+        current_project: Some("a".into()),
+        granted_projects: vec![],
+    }
+}
+
+fn reference(id: &str, piece: &str) -> PieceRef {
+    PieceRef {
+        project_id: id.into(),
+        piece_id: piece.into(),
+    }
+}
+
+fn loan() -> LendRequest {
+    LendRequest {
+        work_id: "일".into(),
+        attempt_id: "시도".into(),
+        current_project: Some("a".into()),
+        recipient: ContextRecipient::Local,
+        pieces: vec![reference("a", "1")],
+        granted_projects: vec![],
+    }
+}
+
+fn put(piece: Piece) -> PutPieceRequest {
+    PutPieceRequest {
+        piece,
+        covers: None,
+        expected_generation: 3,
+    }
+}
+
+#[test]
+fn off_only_previews_projects_and_never_opens_the_store_or_index() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", false)],
+        ..Default::default()
+    });
+    let disabled = ProjectContextError::Disabled;
+    assert!(!s.status().unwrap().enabled);
+    assert_eq!(
+        s.list().unwrap(),
+        ListResponse {
+            projects: vec![ListedProject {
+                project: project("a", false),
+                talks: 7
+            }],
+            pieces: vec![]
+        }
+    );
+    assert_eq!(s.find(query("꽃")).unwrap_err(), disabled);
+    assert_eq!(s.lend(loan()).unwrap_err(), disabled);
+    assert_eq!(s.lends(&[]).unwrap_err(), disabled);
+    assert_eq!(
+        s.put_piece(put(piece("a", "1", "꽃"))).unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.edit_piece(EditPieceRequest {
+            piece: reference("a", "1"),
+            ask: None,
+            text: "새싹".into(),
+            expected_generation: 3
+        })
+        .unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.pin_piece(PinPieceRequest {
+            piece: reference("a", "1"),
+            pinned: true,
+            expected_generation: 3
+        })
+        .unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.delete_piece(DeletePieceRequest {
+            piece: reference("a", "1"),
+            expected_generation: 3
+        })
+        .unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.lock(LockRequest {
+            project_id: "a".into(),
+            locked: true,
+            expected_generation: 3
+        })
+        .unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.forget(ForgetRequest {
+            project_id: "a".into(),
+            expected_generation: 3
+        })
+        .unwrap_err(),
+        disabled
+    );
+    assert_eq!(
+        s.clear_index(ClearIndexRequest { project_id: None })
+            .unwrap_err(),
+        disabled
+    );
+    assert_eq!(s.set_reading(true).unwrap_err(), disabled);
+    assert!(f.0.lock().unwrap().calls.is_empty());
+}
+
+#[test]
+fn configure_publishes_only_committed_locks_and_keeps_collection_progress() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", false)],
+        fail_save: true,
+        ..Default::default()
+    });
+    let turn_on = ConfigureRequest {
+        enabled: true,
+        locked_projects: vec!["a".into()],
+    };
+    assert_eq!(
+        s.configure(turn_on.clone()),
+        Err(ProjectContextError::Stale)
+    );
+    assert!(!s.status().unwrap().enabled);
+    f.0.lock().unwrap().fail_save = false;
+    assert!(s.configure(turn_on.clone()).unwrap().enabled);
+    assert!(s.list().unwrap().projects[0].project.locked);
+    s.set_reading(false).unwrap();
+    s.configure(ConfigureRequest {
+        enabled: false,
+        locked_projects: vec![],
+    })
+    .unwrap();
+    assert_eq!(s.find(query("꽃")), Err(ProjectContextError::Disabled));
+    assert_eq!(
+        s.configure(turn_on).unwrap().progress.state,
+        ReadState::Stopped
+    );
+}
+
+#[test]
+fn locked_answers_do_not_reach_either_search_and_grants_are_not_saved() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", false), project("b", true)],
+        pieces: vec![piece("b", "1", "달맞이꽃")],
+        hits: vec![hit("b", 9.0, "달맞이꽃")],
+        ..enabled()
+    });
+    let mut q = query("꽃길-b의 달맞이꽃");
+    q.current_project = None;
+    q.terms = vec!["달맞이꽃".into()];
+    let denied = FindResponse {
+        has_locked: true,
+        ..Default::default()
+    };
+    assert_eq!(s.find(q.clone()).unwrap(), denied);
+    {
+        let data = f.0.lock().unwrap();
+        assert_eq!(data.reads[0], ["a"]);
+        assert_eq!(data.searches[0].allowed_projects, ["a"]);
+        assert_eq!(data.searches[0].limit, 10);
+        assert_eq!(data.searches[0].excerpt_chars, 400);
+    }
+    let found = s
+        .find(FindRequest {
+            granted_projects: vec!["b".into()],
+            ..q.clone()
+        })
+        .unwrap();
+    assert_eq!(found.pieces[0].text, "달맞이꽃");
+    assert_eq!(found.cards[0].text, "별밭-b\n- 달맞이꽃");
+    assert!(!found.has_locked);
+    assert_eq!(s.find(q).unwrap(), denied);
+    assert_eq!(f.0.lock().unwrap().searches.len(), 2);
+}
+
+#[test]
+fn an_empty_scope_stops_before_reading_pieces_or_searching() {
+    let (s, f) = service(Data {
+        projects: vec![project("b", true)],
+        ..enabled()
+    });
+    let result = s.find(query("별밭-b")).unwrap();
+    assert_eq!(
+        result,
+        FindResponse {
+            has_locked: true,
+            ..Default::default()
+        }
+    );
+    assert_eq!(f.0.lock().unwrap().calls, ["projects"]);
+}
+
+#[test]
+fn matching_decision_question_avoids_the_index_but_unrelated_pins_do_not() {
+    let (s, f) = service(Data {
+        pieces: vec![
+            Piece {
+                kind: PieceKind::Decision,
+                ask: Some("무슨 계절?".into()),
+                ..piece("a", "1", "봄")
+            },
+            Piece {
+                pinned: true,
+                ..piece("a", "2", "바람")
+            },
+            Piece {
+                covered_by: Some("2".into()),
+                ..piece("a", "3", "우산")
+            },
+        ],
+        hits: vec![hit("a", 1.0, "우산은 파랗다")],
+        ..enabled()
+    });
+    let found = s.find(query("계절")).unwrap();
+    assert_eq!(found.pieces[0].piece_id, "2");
+    assert_eq!(found.pieces[1].text, "봄");
+    assert!(f.0.lock().unwrap().searches.is_empty());
+    let other = s.find(query("우산")).unwrap();
+    assert_eq!(other.pieces.len(), 1);
+    assert_eq!(other.excerpts[0].text, "우산은 파랗다");
+    assert_eq!(f.0.lock().unwrap().searches.len(), 1);
+}
+
+#[test]
+fn current_and_best_two_scores_lead_to_a_second_piece_check_before_using_excerpts() {
+    let (s, _) = service(Data {
+        projects: ["a", "b", "c", "d"].map(|id| project(id, false)).to_vec(),
+        pieces: vec![piece("c", "1", "물결")],
+        hits: vec![
+            hit("b", 2.0, "모래"),
+            hit("d", 1.0, "조개"),
+            hit("c", 3.0, "바다"),
+        ],
+        ..enabled()
+    });
+    let result = s.find(query("물결")).unwrap();
+    assert_eq!(
+        result
+            .candidates
+            .iter()
+            .map(|c| c.project_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "c", "b"]
+    );
+    assert_eq!(result.pieces[0].text, "물결");
+    assert!(result.excerpts.is_empty());
+}
+
+#[test]
+fn three_hundred_projects_share_the_rendered_budget_including_questions() {
+    let mut data = enabled();
+    data.projects
+        .extend((1..300).map(|n| project(&n.to_string(), false)));
+    data.pieces = (0..12)
+        .map(|i| Piece {
+            pinned: true,
+            kind: PieceKind::Decision,
+            ask: Some("왜?".repeat(50)),
+            ..piece("a", &i.to_string(), &"🌱".repeat(200))
+        })
+        .collect();
+    data.hits = (0..10)
+        .map(|i| {
+            hit(
+                if i % 2 == 0 { "1" } else { "2" },
+                i as f64,
+                &"가".repeat(400),
+            )
+        })
+        .collect();
+    let (s, f) = service(data);
+    let result = s.find(query("산책")).unwrap();
+    assert_eq!(f.0.lock().unwrap().searches[0].allowed_projects.len(), 300);
+    assert_eq!(result.candidates.len(), 3);
+    assert_eq!(result.pieces.len(), 10);
+    let mut lines: Vec<_> = result.cards.iter().map(|c| c.text.as_str()).collect();
+    for p in &result.pieces {
+        lines.push(p.ask.as_deref().unwrap());
+        lines.push(&p.text);
+    }
+    lines.extend(result.excerpts.iter().map(|e| e.text.as_str()));
+    let chars = lines.join("\n").chars().count();
+    assert!(chars <= 6000 && chars + 401 > 6000);
+    assert_eq!(result.omitted, 2 + 10 - result.excerpts.len() as u64);
+    assert!(result.cards.iter().all(|c| c.text.chars().count() <= 500));
+}
+
+#[test]
+fn a_locked_current_project_needs_a_grant_for_an_external_recipient_only() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", true), project("b", false)],
+        pieces: vec![piece("a", "1", "꽃"), piece("b", "2", "꽃밭")],
+        ..enabled()
+    });
+    assert_eq!(s.find(query("꽃")).unwrap().pieces[0].text, "꽃");
+    let local = s.lend(loan()).unwrap();
+    assert_eq!(local.lends.len(), 1);
+    let mut external = LendRequest {
+        recipient: ContextRecipient::Dot,
+        ..loan()
+    };
+    assert!(s.lend(external.clone()).unwrap().lends.is_empty());
+    external.attempt_id = "둘".into();
+    external
+        .pieces
+        .extend([reference("b", "2"), reference("b", "2")]);
+    let ordinary = s.lend(external.clone()).unwrap();
+    assert_eq!(ordinary.lends.len(), 1);
+    assert_eq!(ordinary.lends[0].piece.project_id, "b");
+    external.granted_projects = vec!["a".into()];
+    assert_eq!(s.lend(external).unwrap().lends.len(), 2);
+    assert_eq!(f.0.lock().unwrap().lends.len(), 3);
+}
+
+#[test]
+fn lending_saves_before_return_and_retry_keeps_the_original_after_an_edit() {
+    let (s, f) = service(Data {
+        pieces: vec![piece("a", "1", "원래 글")],
+        fail_save: true,
+        ..enabled()
+    });
+    assert_eq!(s.lend(loan()), Err(ProjectContextError::Stale));
+    assert!(s.lends(&["시도".into()]).unwrap().lends.is_empty());
+    f.0.lock().unwrap().fail_save = false;
+    let first = s.lend(loan()).unwrap();
+    assert_eq!(first.lends[0].piece.text, "원래 글");
+    assert_eq!(first.lends[0].at, NOW);
+    assert_eq!(first.lends[0].work_id, "일");
+    assert_eq!(f.0.lock().unwrap().generations[0].generation, 3);
+    let edit = s
+        .edit_piece(EditPieceRequest {
+            piece: reference("a", "1"),
+            text: "바꾼 글".into(),
+            ask: None,
+            expected_generation: 3,
+        })
+        .unwrap();
+    assert_eq!(edit.author, PieceAuthor::Person {});
+    assert_eq!(s.lends(&["시도".into()]).unwrap(), first);
+    assert_eq!(s.lend(loan()).unwrap(), first);
+    let second = s
+        .lend(LendRequest {
+            attempt_id: "새 시도".into(),
+            ..loan()
+        })
+        .unwrap();
+    assert_eq!(second.lends[0].piece.text, "바꾼 글");
+    assert_eq!(f.0.lock().unwrap().lends.len(), 2);
+}
+
+#[test]
+fn invalid_quotes_missing_sources_and_reused_ids_cannot_create_or_overwrite_pieces() {
+    let (s, f) = service(enabled());
+    for source_ref in ["", "미상", "b/대화/한마디"] {
+        let invalid = Piece {
+            source_ref: source_ref.into(),
+            ..piece("a", "1", "파란 꽃")
+        };
+        assert!(matches!(
+            s.put_piece(put(invalid)),
+            Err(ProjectContextError::Refused(_))
+        ));
+    }
+    assert_eq!(
+        s.put_piece(put(piece("a", "1", "파란꽃"))),
+        Err(refused("quote_missing"))
+    );
+    let first = s.put_piece(put(piece("a", "1", "파란 꽃"))).unwrap();
+    assert_eq!(s.put_piece(put(piece("a", "2", "파란 꽃"))).unwrap(), first);
+    assert_eq!(
+        s.put_piece(put(piece("a", "1", "노란 꽃"))),
+        Err(refused("piece_id_in_use"))
+    );
+    assert_eq!(f.0.lock().unwrap().pieces, [first]);
+    f.0.lock().unwrap().fail_save = true;
+    assert_eq!(
+        s.put_piece(put(piece("a", "3", "노란 꽃"))),
+        Err(refused("secret_in_text"))
+    );
+}
+
+#[test]
+fn weak_or_pinned_conflicts_ask_and_a_valid_cover_preserves_the_previous_record() {
+    let old = Piece {
+        author: PieceAuthor::Person {},
+        ..piece("a", "1", "파란 꽃")
+    };
+    let (s, f) = service(Data {
+        pieces: vec![old.clone()],
+        ..enabled()
+    });
+    let mut change = put(piece("a", "2", "노란 꽃"));
+    change.covers = Some("1".into());
+    change.piece.seen_at = NOW;
+    assert_eq!(
+        s.put_piece(change.clone()),
+        Err(ProjectContextError::AskPerson)
+    );
+    let pin = PinPieceRequest {
+        piece: reference("a", "1"),
+        pinned: true,
+        expected_generation: 3,
+    };
+    s.pin_piece(pin.clone()).unwrap();
+    change.piece.pinned = true;
+    assert_eq!(
+        s.put_piece(change.clone()),
+        Err(ProjectContextError::AskPerson)
+    );
+    s.pin_piece(PinPieceRequest {
+        pinned: false,
+        ..pin
+    })
+    .unwrap();
+    assert_eq!(f.0.lock().unwrap().pieces, [old]);
+    change.piece.pinned = false;
+    change.piece.author = PieceAuthor::Person {};
+    let saved = s.put_piece(change).unwrap();
+    assert_eq!(
+        f.0.lock().unwrap().pieces[0].covered_by.as_deref(),
+        Some("2")
+    );
+    let listed = s.list().unwrap();
+    assert_eq!(listed.pieces.len(), 1);
+    assert_eq!(listed.pieces[0].piece, saved);
+    assert_eq!(s.lend(loan()), Err(refused("piece_missing")));
+    s.delete_piece(DeletePieceRequest {
+        piece: reference("a", "2"),
+        expected_generation: 3,
+    })
+    .unwrap();
+    assert!(s.list().unwrap().pieces.is_empty());
+}
+
+#[test]
+fn finds_listings_and_lends_check_state_versions_and_expiry_at_read_time() {
+    let state = Piece {
+        kind: PieceKind::State,
+        ..piece("a", "1", "꽃")
+    };
+    let old = Piece {
+        id: "2".into(),
+        source_version: None,
+        seen_at: NOW - 604_800_000,
+        ..state.clone()
+    };
+    let missing = Piece {
+        id: "3".into(),
+        source_ref: "없는 자리".into(),
+        ..state.clone()
+    };
+    let (s, f) = service(Data {
+        pieces: vec![state, old, missing],
+        version: Some("v1".into()),
+        ..enabled()
+    });
+    let listed = s.list().unwrap();
+    assert_eq!(listed.pieces[0].status, PieceStatus::Current);
+    assert_eq!(listed.pieces[1].status, PieceStatus::NeedsReview);
+    assert_eq!(listed.pieces[2].status, PieceStatus::SourceMissing);
+    f.0.lock().unwrap().version = Some("v2".into());
+    let found = s.find(query("꽃")).unwrap();
+    assert_eq!(found.pieces[0].status, PieceStatus::NeedsReview);
+    assert!(!found.cards[0].text.contains("꽃"));
+    assert_eq!(
+        s.lend(loan()).unwrap().lends[0].piece.status,
+        PieceStatus::NeedsReview
+    );
+}
+
+#[test]
+fn locking_takes_effect_before_the_next_find_and_stale_unlocks_fail() {
+    let (s, _) = service(Data {
+        pieces: vec![piece("a", "1", "꽃")],
+        ..enabled()
+    });
+    let request = LockRequest {
+        project_id: "a".into(),
+        locked: true,
+        expected_generation: 3,
+    };
+    s.lock(request.clone()).unwrap();
+    let q = FindRequest {
+        current_project: None,
+        ..query("별밭-a")
+    };
+    assert!(s.find(q.clone()).unwrap().has_locked);
+    assert_eq!(
+        s.lock(LockRequest {
+            locked: false,
+            expected_generation: 2,
+            ..request.clone()
+        }),
+        Err(ProjectContextError::Stale)
+    );
+    assert!(s.find(q.clone()).unwrap().has_locked);
+    s.lock(LockRequest {
+        locked: false,
+        ..request
+    })
+    .unwrap();
+    assert!(!s.find(q).unwrap().has_locked);
+}
+
+#[test]
+fn clearing_stops_collection_preserves_total_and_keeps_pieces_and_lends() {
+    let mut data = enabled();
+    data.status.progress = ReadProgress {
+        state: ReadState::Reading,
+        read_talks: 5,
+        failed_talks: 1,
+        total_talks: 10,
+    };
+    data.pieces.push(piece("a", "1", "꽃"));
+    data.hits.push(hit("a", 1.0, "기록"));
+    let (s, f) = service(data);
+    let old = s.lend(loan()).unwrap();
+    let status = s
+        .clear_index(ClearIndexRequest { project_id: None })
+        .unwrap();
+    assert_eq!(
+        status.progress,
+        ReadProgress {
+            state: ReadState::Stopped,
+            total_talks: 10,
+            ..Default::default()
+        }
+    );
+    assert_eq!(s.status().unwrap(), status);
+    assert!(f.0.lock().unwrap().hits.is_empty());
+    assert_eq!(s.lends(&["시도".into()]).unwrap(), old);
+    assert_eq!(s.list().unwrap().pieces.len(), 1);
+}
+
+#[test]
+fn forgetting_removes_history_and_rejects_a_late_write() {
+    let (s, f) = service(Data {
+        pieces: vec![piece("a", "1", "꽃")],
+        hits: vec![hit("a", 1.0, "꽃")],
+        source_ids: vec!["대화".into()],
+        ..enabled()
+    });
+    s.lend(loan()).unwrap();
+    let marker = s
+        .forget(ForgetRequest {
+            project_id: "a".into(),
+            expected_generation: 3,
+        })
+        .unwrap();
+    assert_eq!(marker.source_ids, ["대화"]);
+    assert_eq!(marker.generation, 4);
+    assert!(f.0.lock().unwrap().hits.is_empty());
+    assert!(s.lends(&["시도".into()]).unwrap().lends.is_empty());
+    assert_eq!(
+        s.put_piece(put(piece("a", "2", "노란 꽃"))),
+        Err(ProjectContextError::Stale)
+    );
+}
+
+#[test]
+fn an_interrupted_forget_can_finish_without_incrementing_the_generation_again() {
+    let (s, f) = service(Data {
+        fail_forget: true,
+        hits: vec![hit("a", 1.0, "꽃")],
+        source_ids: vec!["대화".into()],
+        ..enabled()
+    });
+    let request = ForgetRequest {
+        project_id: "a".into(),
+        expected_generation: 3,
+    };
+    assert!(s.forget(request.clone()).is_err());
+    f.0.lock().unwrap().fail_forget = false;
+    let marker = s.forget(request).unwrap();
+    assert_eq!(marker.generation, 4);
+    let data = f.0.lock().unwrap();
+    assert!(data.hits.is_empty());
+    assert_eq!(data.forgotten, [marker]);
+}
+
+#[test]
+fn the_selected_project_is_not_crowded_out_by_ten_unrelated_index_hits() {
+    let mut data = enabled();
+    data.projects.push(project("b", false));
+    data.hits = vec![hit("b", 9.0, "우산"); 10];
+    data.hits.push(hit("a", 0.5, "작은 우산"));
+    let (s, _) = service(data);
+    let q = FindRequest {
+        terms: vec!["우산".into()],
+        ..query("별밭-a의 우산")
+    };
+    let found = s.find(q).unwrap();
+    assert_eq!(found.excerpts.len(), 1);
+    assert_eq!(found.excerpts[0].text, "작은 우산");
+}
+
+#[test]
+fn a_query_naming_only_a_project_reads_its_pieces_without_an_index() {
+    let (s, f) = service(Data {
+        pieces: vec![piece("a", "1", "봄에 핀다")],
+        ..enabled()
+    });
+    let found = s.find(query("꽃길-a")).unwrap();
+    assert_eq!(found.pieces.len(), 1);
+    assert!(f.0.lock().unwrap().searches.is_empty());
+}
+
+#[test]
+fn forget_still_has_original_ids_after_clearing_or_before_the_first_read() {
+    let (s, _) = service(Data {
+        source_ids: vec!["이미 읽음".into()],
+        originals: vec!["이미 읽음".into(), "읽기 전".into()],
+        ..enabled()
+    });
+    s.clear_index(ClearIndexRequest { project_id: None })
+        .unwrap();
+    let forgotten = s
+        .forget(ForgetRequest {
+            project_id: "a".into(),
+            expected_generation: 3,
+        })
+        .unwrap();
+    assert_eq!(forgotten.source_ids, ["이미 읽음", "읽기 전"]);
+}
+
+#[test]
+fn enabling_requires_every_chosen_id_and_registration_before_atomic_configuration() {
+    let (s, f) = service(Data {
+        discovered: vec![project("a", false)],
+        fail_add: true,
+        ..Default::default()
+    });
+    let request = ConfigureRequest {
+        enabled: true,
+        locked_projects: vec!["a".into()],
+    };
+    assert_eq!(s.list().unwrap().projects.len(), 1);
+    let stale = ConfigureRequest {
+        enabled: true,
+        locked_projects: vec!["a".into(), "missing".into()],
+    };
+    assert_eq!(s.configure(stale), Err(ProjectContextError::Stale));
+    assert!(f.0.lock().unwrap().calls.is_empty());
+    assert_eq!(
+        s.configure(request.clone()),
+        Err(ProjectContextError::Stale)
+    );
+    assert!(!s.status().unwrap().enabled);
+    assert_eq!(f.0.lock().unwrap().calls, ["add_projects"]);
+    f.0.lock().unwrap().fail_add = false;
+    assert!(s.configure(request).unwrap().enabled);
+    assert_eq!(
+        f.0.lock().unwrap().calls,
+        ["add_projects", "add_projects", "configure"]
+    );
+    assert!(s.list().unwrap().projects[0].project.locked);
+}
+
+#[test]
+fn list_keeps_the_collectors_counts_and_enabling_only_adds_locks() {
+    let (s, f) = service(Data {
+        projects: vec![project("a", true)],
+        discovered: vec![project("a", false), project("b", false)],
+        ..Default::default()
+    });
+    let before = s.list().unwrap();
+    assert_eq!(before.projects[0].talks, 7);
+    assert_eq!(before.projects[1].talks, 8);
+    s.configure(ConfigureRequest {
+        enabled: true,
+        locked_projects: vec!["b".into()],
+    })
+    .unwrap();
+    let after = s.list().unwrap();
+    assert!(after.projects.iter().all(|entry| entry.project.locked));
+    assert_eq!(after.projects[0].talks, 7);
+    assert_eq!(after.projects[1].talks, 8);
+    assert_eq!(f.0.lock().unwrap().projects.len(), 2);
+}
