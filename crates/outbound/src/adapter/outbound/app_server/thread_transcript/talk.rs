@@ -23,28 +23,24 @@ use crate::domain::work_context::turn_delivery::CONTEXT_LABEL;
 
 const CLIENT: &str = "akra-talk-source";
 
-/// 마지막으로 읽은 아이템이다. 아이템의 id 는 턴 안에서만 하나라고 약속되어 있어서 턴도 적는다.
+/// 마지막으로 읽은 아이템이다.
 #[derive(Clone, Serialize, Deserialize)]
 struct Place {
-    turn: String,
     item: String,
     /// 그 아이템이 든 쪽을 연 cursor 이다. 첫 쪽이면 없다.
     cursor: Option<String>,
 }
 
-impl Place {
-    fn of(entry: &Value, cursor: Option<String>) -> Result<Self> {
-        Ok(Self {
-            turn: text_of(&entry["turnId"]).context("a talk item has no turn")?,
-            item: text_of(&entry["item"]["id"]).context("a talk item has no id")?,
-            cursor,
-        })
-    }
-
-    fn is_at(&self, entry: &Value) -> bool {
-        entry["turnId"].as_str() == Some(&self.turn)
-            && entry["item"]["id"].as_str() == Some(&self.item)
-    }
+/// 대화 안에서 하나뿐인 id 이다. Codex 는 아이템의 id 가 턴 안에서만 하나라고 약속하므로 턴의 id 를 함께 적는다.
+/// 두 id 의 경계가 섞이지 않게 JSON 배열로 적는다.
+fn item_id(entry: &Value) -> Result<String> {
+    let turn = entry["turnId"]
+        .as_str()
+        .context("a talk item has no turn")?;
+    let item = entry["item"]["id"]
+        .as_str()
+        .context("a talk item has no id")?;
+    Ok(json!([turn, item]).to_string())
 }
 
 impl TalkSourcePort for AppServerThreadTranscript {
@@ -129,9 +125,10 @@ async fn read_talk_after(
             page => page?,
         };
         let entries = page["data"].as_array().context("invalid talk item list")?;
+        let ids = entries.iter().map(item_id).collect::<Result<Vec<_>>>()?;
         let known = sought
             .as_ref()
-            .and_then(|known| entries.iter().position(|entry| known.is_at(entry)));
+            .and_then(|known| ids.iter().position(|id| *id == known.item));
         let already_given = match known {
             Some(index) => index + 1,
             None if sought.is_some() => entries.len(),
@@ -140,12 +137,21 @@ async fn read_talk_after(
         if known.is_some() {
             sought = None;
         }
-        fragments.extend(entries[already_given..].iter().filter_map(said));
+        fragments.extend(
+            std::iter::zip(entries, &ids)
+                .skip(already_given)
+                .filter_map(|(entry, id)| said(&entry["item"], id)),
+        );
 
-        match (&mut place, entries.last()) {
+        match (&mut place, ids.last()) {
             // 찾는 중에 상한에 닿으면 다음에 이 쪽부터 찾는다.
             (Some(place), _) if sought.is_some() => place.cursor = cursor.clone(),
-            (_, Some(last)) => place = Some(Place::of(last, cursor.clone())?),
+            (_, Some(last)) => {
+                place = Some(Place {
+                    item: last.clone(),
+                    cursor: cursor.clone(),
+                })
+            }
             _ => {}
         }
         let next = text_of(&page["nextCursor"]);
@@ -172,9 +178,9 @@ async fn read_talk_after(
 }
 
 /// 사람이나 AI 가 한 말이면 준다. 추론, 압축 표시, hook 의 글은 아이템의 종류로 빠진다.
-fn said(entry: &Value) -> Option<ThreadTextFragment> {
-    let item = &entry["item"];
+fn said(item: &Value, id: &str) -> Option<ThreadTextFragment> {
     let mut fragment = fragment_from_item(item)?;
+    fragment.item_id = id.to_owned();
     match fragment.source.as_str() {
         "user" => {
             fragment.text = item["content"]
@@ -236,26 +242,77 @@ fn is_request_heading(line: &str) -> bool {
 }
 
 /// Akra Desktop 이 파일이나 보던 자리를 붙인 메시지이다. 사람이 쓴 지시와 줄에 단 의견만 남긴다.
+/// 칸이 하나라도 다르면 사람이 쓴 JSON 으로 보고 `None` 을 준다.
 fn file_message_words(text: &str) -> Option<String> {
     if !text.starts_with("{\n  \"instruction\": ") {
         return None;
     }
-    let message: Value = serde_json::from_str(text).ok()?;
-    let quoted = message.get("quotedContext").and_then(Value::as_array);
-    if quoted.is_none() && message.get("viewing").is_none() {
+    let message: FileMessage = serde_json::from_str(text).ok()?;
+    if message.quoted_context.is_empty() && message.viewing.is_none() {
         return None;
     }
-    let notes = quoted
-        .into_iter()
-        .flatten()
-        .filter_map(|file| file["feedback"].as_str());
+    let notes = message.quoted_context.into_iter().map(|file| file.feedback);
     Some(
-        std::iter::once(message["instruction"].as_str()?)
+        std::iter::once(message.instruction)
             .chain(notes)
             .filter(|words| !words.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+/// 모양은 Desktop 의 `parseFileMessage` 가 확인하는 것과 같다. 읽지 않는 칸은 모양을 확인하는 데만 쓴다.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FileMessage {
+    instruction: String,
+    #[serde(default)]
+    quoted_context: Vec<QuotedFile>,
+    viewing: Option<Viewing>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct QuotedFile {
+    file_path: String,
+    source_kind: String,
+    side: String,
+    start_line: i64,
+    end_line: i64,
+    before: String,
+    selected: String,
+    after: String,
+    diff_excerpt: String,
+    feedback: String,
+    partial: bool,
+    use_original: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[allow(dead_code)]
+enum Viewing {
+    Commit {
+        cwd: String,
+        commit: String,
+    },
+    Browser {
+        url: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        title: Option<String>,
+    },
+    Issue {
+        provider: String,
+        repository_id: String,
+        issue_id: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        number: Option<serde_json::Number>,
+    },
 }
 
 #[cfg(test)]
