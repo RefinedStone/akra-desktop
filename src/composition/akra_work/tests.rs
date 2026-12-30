@@ -326,6 +326,18 @@ impl World {
             },
             Box::new(move |workspace| {
                 repository_reads.fetch_add(1, Ordering::SeqCst);
+                if workspace == "/work/login-needed" {
+                    return Err(repository_issue(
+                        anyhow::Error::new(GithubApiAccessError::LoginRequired)
+                            .context("private-provider-detail"),
+                    )
+                    .into());
+                }
+                if workspace == "/work/cli-missing" {
+                    return Err(
+                        repository_issue(GithubApiAccessError::CliUnavailable.into()).into(),
+                    );
+                }
                 if repository_down.load(Ordering::SeqCst) {
                     bail!("akra_repository_unreadable");
                 }

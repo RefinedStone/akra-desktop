@@ -385,3 +385,35 @@ async fn speech_without_a_readable_repository_is_answered_but_no_work_is_noted()
     let (_, data) = talk.asked(2).await;
     assert_eq!(data["project"], "notes");
 }
+
+#[tokio::test]
+async fn no_folder_no_login_missing_cli_and_an_unreachable_repository_give_distinct_next_steps() {
+    let talk = Talk::new();
+    let reads = talk.world.repository_reads.load(Ordering::SeqCst);
+    for (i, (folder, guidance)) in [
+        (None, "프로젝트 폴더를 선택"),
+        (Some("/work/login-needed"), "gh auth status"),
+        (Some("/work/cli-missing"), "GitHub CLI(gh)"),
+        (Some("/work/unreachable"), "네트워크 연결"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        talk.world.repository_down.store(true, Ordering::SeqCst);
+        talk.say("만들어 주세요", folder).await;
+        talk.answer(Answer::Turn("plan", "시작합니다"));
+        let state = talk.until(|read| read.said.len() == 2 * (i + 1)).await;
+        assert!(state.works.is_empty());
+        let reply = &state.said.last().unwrap().text;
+        assert!(reply.contains(guidance), "{reply}");
+        assert_eq!(reply.contains("AKRA_GITHUB_TOKEN"), i == 1);
+        assert!(!reply.contains("private-provider-detail"));
+        let (_, input) = talk.asked(i + 1).await;
+        assert!(!input.to_string().contains("private-provider-detail"));
+        assert_eq!(input["cards"], json!([]));
+        if i == 0 {
+            assert_eq!(talk.world.repository_reads.load(Ordering::SeqCst), reads);
+        }
+    }
+    assert_eq!(talk.world.dots.sends(), 0);
+}

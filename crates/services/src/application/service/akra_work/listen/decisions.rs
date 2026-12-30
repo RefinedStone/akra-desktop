@@ -98,6 +98,9 @@ impl ListenService {
         target: &str,
         now: impl Fn() -> i64,
     ) -> Result<()> {
+        if let Err(issue) = context.repository {
+            return self.notice(context, vec![number], issue.guidance(), now());
+        }
         let mut candidates = self
             .active_works(context)?
             .into_iter()
