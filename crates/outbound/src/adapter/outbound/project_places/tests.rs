@@ -390,4 +390,15 @@ fn a_removed_folder_inside_a_repository_stays_there_whatever_its_address() {
     let found = projects_of(&[(&main, None), (&copy, Some(SSH)), (&removed, Some(SSH))]);
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].folders, [&*main, &removed]);
+
+    // 그 폴더의 주소로 바깥 저장소를 찾지 않는다. 다른 저장소의 worktree 였을 수 있다.
+    let gone = fixture.0.join("gone").to_str().unwrap().to_owned();
+    let found = projects_of(&[
+        (&main, Some(FORK)),
+        (&removed, Some(SSH)),
+        (&copy, Some(SSH)),
+        (&gone, Some(SSH)),
+    ]);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].folders, [&*copy, &gone]);
 }

@@ -9,29 +9,43 @@ impl RepositoryAddress {
     /// 알 수 없는 모양과 이 컴퓨터의 경로는 `None` 이다. 틀리게 같다고 하면 남의 대화가 섞이므로 모르면 견주지 않는다.
     pub fn parse(url: &str) -> Option<Self> {
         let url = url.trim();
+        // query 에는 token 이 들어갈 수 있다.
+        if url.contains(['?', '#']) {
+            return None;
+        }
         let uri: Uri = if url.contains("://") {
             url.parse().ok()?
         } else {
-            // `git@host:path` 이다. host 가 한 글자이면 Windows 의 드라이브이다.
+            // `git@host:path` 이다. `:` 앞에 `/` 가 있으면 이 컴퓨터의 경로이고, path 가 `/` 로 시작하면 그 서버의 경로이다.
             let (host, path) = url.split_once(':')?;
-            if host.len() < 2 || host.contains(['/', '\\']) {
+            if host.contains('/') || path.starts_with('/') {
                 return None;
             }
-            let path = path.trim_start_matches('/');
             format!("ssh://{host}/{path}").parse().ok()?
         };
-        let usual_port = match uri.scheme_str()? {
+        let scheme = uri.scheme_str()?;
+        let usual_port = match scheme {
             "ssh" => 22,
             "https" => 443,
             "http" => 80,
             "git" => 9418,
             _ => return None,
         };
-        let host = uri.host()?.to_ascii_lowercase();
+        let authority = uri.authority()?.as_str();
+        let (user, server) = authority.rsplit_once('@').unwrap_or(("", authority));
+        // 다른 계정의 ssh 경로는 그 계정의 홈에서 시작할 수 있다. 저장소 서비스는 모두 `git` 을 쓴다.
+        if scheme == "ssh" && user.split(':').next() != Some("git") {
+            return None;
+        }
+        let (host, port) = match server.split_once(':') {
+            Some((host, port)) => (host, port.parse::<u16>().ok()?),
+            None => (server, usual_port),
+        };
+        let host = host.to_ascii_lowercase();
         let path = uri.path().trim_matches('/');
         let path = path.strip_suffix(".git").unwrap_or(path);
-        // 경로의 `@` 는 잘못 적은 비밀번호의 나머지일 수 있다. query 에도 token 이 들어간다.
-        if host.is_empty() || path.is_empty() || path.contains('@') || uri.query().is_some() {
+        // 경로의 `@` 는 잘못 적은 비밀번호의 나머지일 수 있다.
+        if host.is_empty() || path.is_empty() || path.contains('@') {
             return None;
         }
         let path = if host == "github.com" {
@@ -40,9 +54,11 @@ impl RepositoryAddress {
             path.to_owned()
         };
         // 다른 port 는 다른 서버일 수 있다.
-        let port = uri.port_u16().filter(|port| *port != usual_port);
-        let port = port.map(|port| format!(":{port}")).unwrap_or_default();
-        Some(Self(format!("{host}{port}/{path}")))
+        Some(Self(if port == usual_port {
+            format!("{host}/{path}")
+        } else {
+            format!("{host}:{port}/{path}")
+        }))
     }
 }
 
@@ -58,7 +74,7 @@ mod tests {
     fn one_repository_has_one_address_in_every_form_and_no_credential() {
         for url in [
             "git@code.example.invalid:team/Sample.git",
-            "code.example.invalid:/team/Sample",
+            "git@code.example.invalid:team/Sample",
             "ssh://git@code.example.invalid/team/Sample.git",
             "ssh://git@code.example.invalid:22/team/Sample",
             "https://code.example.invalid/team/Sample.git",
@@ -106,6 +122,17 @@ mod tests {
             "https://code.example.invalid",
             "https://code.example.invalid/.git",
             "https://code.example.invalid/sample?token=made-up",
+            "https://code.example.invalid/team/sample#part",
+            "git@code.example.invalid:team/sample#part",
+            "https://code.example.invalid:99999/team/sample",
+            "https://code.example.invalid:https/team/sample",
+            "https://code.example.invalid:/team/sample",
+            "git@code.example.invalid:/team/sample.git",
+            "made-up-user@code.example.invalid:team/sample.git",
+            "ssh://made-up-user@code.example.invalid/team/sample.git",
+            "ssh://code.example.invalid/team/sample.git",
+            "code.example.invalid:team/sample.git",
+            "git@code.example.invalid/team:sample",
             "https://made-up-user:made/up@code.example.invalid/team/sample",
             "https://made-up-user:12/up@code.example.invalid/team/sample",
             "made-up-user:made-up@code.example.invalid:team/sample",

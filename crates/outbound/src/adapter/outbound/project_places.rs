@@ -135,10 +135,11 @@ struct Located {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// 읽을 수 있는 저장소의 안이다. 폴더 자체는 없어졌을 수 있다.
+    /// 남아 있는 폴더이고, 읽을 수 있는 저장소의 안이다.
     Repository,
-    /// 저장소가 아니거나 읽지 못했다.
-    Folder,
+    /// 주소를 쓰지 않는 나머지이다. 저장소가 아닌 폴더, 읽지 못한 저장소, 저장소 안의 없어진 폴더이다. 마지막 것은 다른
+    /// 저장소의 worktree 였을 수 있어 그 주소가 바깥 저장소의 것이 아니다.
+    Other,
     /// 폴더가 없고, 남은 상위 폴더도 저장소가 아니다.
     Gone,
 }
@@ -153,7 +154,7 @@ fn locate(folder: &Path) -> Located {
         let kind = if is_missing(&folder) {
             Kind::Gone
         } else {
-            Kind::Folder
+            Kind::Other
         };
         return Located {
             kind,
@@ -180,7 +181,11 @@ fn locate(folder: &Path) -> Located {
     };
     Located {
         stand_in: checkout == common_dir,
-        kind: Kind::Repository,
+        kind: if is_missing(&folder) {
+            Kind::Other
+        } else {
+            Kind::Repository
+        },
         ..located
     }
 }
@@ -190,7 +195,7 @@ fn folder_place(key: &Path, path: &Path) -> Located {
         key: text(key),
         place: ProjectPlace::Folder { path: text(path) },
         stand_in: false,
-        kind: Kind::Folder,
+        kind: Kind::Other,
     }
 }
 
