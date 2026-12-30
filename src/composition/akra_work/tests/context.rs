@@ -4,14 +4,15 @@ use crate::application::port::inbound::akra_work_host_port::{
     ReadResponse, SayResponse, WORK_READ_METHOD, WORK_SAY_METHOD,
 };
 use crate::application::port::inbound::project_context_port::{
-    EditPieceRequest, ProjectContextError, ProjectContextPort,
+    DeletePieceRequest, EditPieceRequest, ProjectContextError, ProjectContextPort,
 };
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotRequest;
+use crate::application::port::outbound::akra_work_store_port::WorkChange;
 use crate::application::port::outbound::gateway_upstream_port::GatewayUpstreamReadiness;
 use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
-use crate::domain::akra_work::Said;
 use crate::domain::akra_work::engine::EngineSettings;
-use crate::domain::project_context::{PieceRef, SourceKind};
+use crate::domain::akra_work::{DecidedBy, Said, Speaker, WorkStage};
+use crate::domain::project_context::{PieceAuthor, PieceRef, SourceKind};
 use std::time::Duration;
 
 #[tokio::test]
@@ -205,4 +206,101 @@ async fn the_bot_that_builds_gets_the_piece_and_the_ledger_keeps_what_it_read() 
         (&*lends[0].work_id, &*lends[0].piece.text),
         ("w-1", DECIDED)
     );
+}
+
+/// V2 전에 끝난 일은 켤 때 채운다. 그 뒤로는 사람이 지운 것도 되살아나지 않는다. 장부는 둘 다 진짜이다.
+#[test]
+fn a_work_that_finished_before_the_context_was_on_is_given_back_once() {
+    let context = ContextWorld::new();
+    let mut world = World::new();
+    let ledger = world.ledger();
+    let said = |who, text: &str, answers: Vec<u64>| Said {
+        read_pieces: Vec::new(),
+        project_candidates: Vec::new(),
+        project_id: None,
+        question_number: None,
+        number: 0,
+        who,
+        text: text.into(),
+        at: START,
+        work_id: (who == Speaker::Akra).then(|| "w-1".to_owned()),
+        workspace: None,
+        answers,
+    };
+    let refund = ledger
+        .say(&said(Speaker::Me, "환불은 전액으로 하자", Vec::new()))
+        .unwrap();
+    ledger
+        .say(&said(Speaker::Akra, "적었습니다", vec![refund]))
+        .unwrap();
+    let mut work = cycle::work("w-1", &[("c-1", &[])]);
+    work.stage = WorkStage::Done;
+    work.repository.as_mut().unwrap().workspace = context.folder("sample-booking");
+    let mut decision = work.decisions[0].clone();
+    decision.ask = "환불은 얼마인가?".into();
+    decision.answer = Some("전액 환불한다".into());
+    (decision.by, decision.borrowed, decision.locked) = (DecidedBy::Person, None, false);
+    let refund_id = decision.id.clone();
+    work.decisions = vec![decision];
+    ledger.save(&mut work, WorkChange::default()).unwrap();
+    // 그만둔 일도 있다.
+    let mut stopped = work.clone();
+    (stopped.id, stopped.version, stopped.stage) = ("w-2".into(), 0, WorkStage::Stopped);
+    ledger.save(&mut stopped, WorkChange::default()).unwrap();
+
+    world.context = Some(context.context());
+    world.restart();
+    let port = context.context();
+    let given = |world: &World| {
+        let mut attempts = world.ledger().attempts(None).unwrap();
+        attempts.retain(|it| it.id.ends_with("/given"));
+        attempts
+            .into_iter()
+            .map(|it| it.work_id)
+            .collect::<Vec<_>>()
+    };
+    assert!(given(&world).is_empty() && !context.files().exists());
+    context.turn_on();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while given(&world).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "not given back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(given(&world), ["w-1"]);
+    let pieces = port.list().unwrap().pieces;
+    let [listed] = &pieces[..] else {
+        panic!("{pieces:?}")
+    };
+    let kept = &listed.piece;
+    assert_eq!(kept.id, format!("w-1/given/{refund_id}"));
+    assert_eq!(
+        (kept.ask.as_deref(), &*kept.text),
+        (Some("환불은 얼마인가?"), "전액 환불한다")
+    );
+    assert_eq!(
+        (&kept.author, kept.source_kind, &*kept.source_ref),
+        (
+            &PieceAuthor::Person {},
+            SourceKind::Said,
+            &*refund.to_string()
+        )
+    );
+
+    let booking = context.project("sample-booking");
+    port.delete_piece(DeletePieceRequest {
+        piece: PieceRef {
+            piece_id: kept.id.clone(),
+            project_id: booking.id,
+        },
+        expected_generation: booking.generation,
+    })
+    .unwrap();
+    // 읽기를 켜고 끄는 것도 모으기를 깨운다.
+    for reading in [false, true] {
+        port.set_reading(reading).unwrap();
+    }
+    context.collected(3);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(port.list().unwrap().pieces.is_empty());
+    assert_eq!(given(&world), ["w-1"]);
 }
