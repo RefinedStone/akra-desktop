@@ -1,1 +1,345 @@
-//! M4 (#4563): 허용 목록, 순위, 덮기, 낡음과 상한의 자리. 아직 동작은 없다.
+//! D1 §6–§8. M7은 먼저 `may_lend`의 ID로 장부와 색인을 제한하고, 그 결과를
+//! `rank`와 `limit_context`에 넘긴다. 허용되지 않은 프로젝트는 뺀 수에도 들어가지 않는다.
+use super::{Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, TalkExcerpt};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_PROJECTS: usize = 3;
+pub const MAX_PIECES: usize = 10;
+pub const MAX_EXCERPTS: usize = 10;
+pub const MAX_CONTEXT_CHARS: usize = 6_000;
+pub const MAX_PIECE_CHARS: usize = 200;
+const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// 이번 요청에만 유효하다. 잠금 탓에 빠진 프로젝트는 존재 여부만 알린다.
+#[derive(Debug)]
+pub struct AllowedProjects<'a> {
+    projects: BTreeMap<&'a str, &'a Project>,
+    current: Option<&'a str>,
+    pub has_locked: bool,
+}
+
+impl AllowedProjects<'_> {
+    /// 장부와 색인의 검색 조건이다. 계산한 결과가 비어 있으면 아무것도 찾지 않는다.
+    pub fn ids(&self) -> Vec<String> {
+        self.projects.keys().map(|id| (*id).to_owned()).collect()
+    }
+
+    pub fn contains(&self, project_id: &str) -> bool {
+        self.projects.contains_key(project_id)
+    }
+}
+
+/// `granted`는 이번에 추가로 허락한 ID다. 비어도 잠기지 않은 프로젝트는 포함한다.
+/// 외부 조사처럼 같은 프로젝트에도 허락이 필요하면 `current`에 None을 준다.
+pub fn may_lend<'a>(
+    projects: &'a [Project],
+    current: Option<&str>,
+    granted: &[String],
+) -> AllowedProjects<'a> {
+    let grants: BTreeSet<_> = granted.iter().map(String::as_str).collect();
+    // 같은 ID의 잠금 값이 엇갈려도 열린 쪽을 통해 그 ID의 글이 나오지 않게 한다.
+    let denied: BTreeSet<_> = projects
+        .iter()
+        .filter(|project| project.locked)
+        .map(|project| project.id.as_str())
+        .filter(|id| Some(*id) != current && !grants.contains(id))
+        .collect();
+    let projects: BTreeMap<_, _> = projects
+        .iter()
+        .filter(|project| !denied.contains(project.id.as_str()))
+        .map(|project| (project.id.as_str(), project))
+        .collect();
+    let current = current
+        .and_then(|id| projects.get(id))
+        .map(|p| p.id.as_str());
+    AllowedProjects {
+        projects,
+        current,
+        has_locked: !denied.is_empty(),
+    }
+}
+
+/// 후보를 만드는 길은 허용 목록을 받는 `rank` 하나다.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RankedProjects(Vec<ProjectCandidate>);
+
+impl RankedProjects {
+    pub fn candidates(&self) -> &[ProjectCandidate] {
+        &self.0
+    }
+
+    pub fn into_candidates(self) -> Vec<ProjectCandidate> {
+        self.0
+    }
+
+    pub fn contains(&self, project_id: &str) -> bool {
+        self.0
+            .iter()
+            .any(|candidate| candidate.project_id == project_id)
+    }
+}
+
+/// 말에 직접 나온 이름과 별명이 있으면 그 프로젝트만 언급 순서로 고른다.
+/// 없으면 현재 프로젝트와 색인 점수가 높은 두 곳이다. 같은 프로젝트의 여러
+/// 검색 결과 중 가장 높은 유한 점수를 쓰며, 동점은 ID 순으로 고정한다.
+pub fn rank(allowed: &AllowedProjects<'_>, query: &str, scores: &[(&str, f64)]) -> RankedProjects {
+    let query = query.to_lowercase();
+    let mut named = Vec::new();
+    for project in allowed.projects.values() {
+        let position = std::iter::once(&project.name)
+            .chain(&project.aliases)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| query.find(&name.to_lowercase()))
+            .min();
+        if let Some(position) = position {
+            named.push((position, project.id.as_str()));
+        }
+    }
+    let ids = if named.is_empty() {
+        by_score(allowed, scores)
+    } else {
+        named.sort_unstable();
+        named
+            .into_iter()
+            .take(MAX_PROJECTS)
+            .map(|(_, id)| id)
+            .collect()
+    };
+    RankedProjects(
+        ids.into_iter()
+            .map(|id| {
+                let project = allowed.projects[id];
+                ProjectCandidate {
+                    project_id: project.id.clone(),
+                    name: project.name.clone(),
+                }
+            })
+            .collect(),
+    )
+}
+
+fn by_score<'a>(allowed: &AllowedProjects<'a>, scores: &[(&str, f64)]) -> Vec<&'a str> {
+    let mut best = BTreeMap::new();
+    for &(id, score) in scores {
+        let Some(project) = allowed.projects.get(id) else {
+            continue;
+        };
+        if score.is_finite() && Some(id) != allowed.current {
+            let entry = best.entry(project.id.as_str()).or_insert(score);
+            *entry = entry.max(score);
+        }
+    }
+    let mut matches: Vec<_> = best.into_iter().collect();
+    matches.sort_by(|(a, x), (b, y)| y.total_cmp(x).then_with(|| a.cmp(b)));
+    allowed
+        .current
+        .into_iter()
+        .chain(matches.into_iter().take(2).map(|(id, _)| id))
+        .collect()
+}
+
+/// 후보의 현재 조각만 남긴다. 고정, 최근 상태, 나머지 순이다.
+/// 같은 우선순위에서는 호출자가 준 검색 순서를 보존한다. 개수 제한은 뺀 수를 셀 때 적용한다.
+pub fn rank_pieces<'a>(projects: &RankedProjects, pieces: &'a [Piece]) -> Vec<&'a Piece> {
+    let mut current: Vec<_> = pieces
+        .iter()
+        .filter(|piece| projects.contains(&piece.project_id) && piece.covered_by.is_none())
+        .collect();
+    current.sort_by_key(|piece| {
+        let state = piece.kind == PieceKind::State;
+        (
+            !piece.pinned,
+            !state,
+            Reverse(if state { piece.seen_at } else { 0 }),
+        )
+    });
+    current
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvalidPiece {
+    MissingSource,
+    EmptyText,
+    TextTooLong,
+    MissingQuestion,
+    UnexpectedQuestion,
+}
+
+/// 쓰기 전 값의 모양만 검사한다. 실제 원본과 인용의 대조는 M7이 맡는다.
+pub fn validate_piece(piece: &Piece) -> Result<(), InvalidPiece> {
+    if piece.source_ref.trim().is_empty() {
+        return Err(InvalidPiece::MissingSource);
+    }
+    if piece.text.trim().is_empty() {
+        return Err(InvalidPiece::EmptyText);
+    }
+    if piece.text.chars().count() > MAX_PIECE_CHARS {
+        return Err(InvalidPiece::TextTooLong);
+    }
+    if piece.kind == PieceKind::Decision {
+        if piece.ask.as_deref().is_none_or(|ask| ask.trim().is_empty()) {
+            return Err(InvalidPiece::MissingQuestion);
+        }
+    } else if piece.ask.is_some() {
+        return Err(InvalidPiece::UnexpectedQuestion);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Strength {
+    Suggested,
+    Verified,
+    Decided,
+    Pinned,
+}
+
+fn strength(piece: &Piece) -> Strength {
+    if piece.pinned {
+        return Strength::Pinned;
+    }
+    match piece.author {
+        PieceAuthor::Person {} => Strength::Decided,
+        PieceAuthor::Akra {} => Strength::Verified,
+        PieceAuthor::Bot { .. } => Strength::Suggested,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    Duplicate,
+    Keep,
+    Replace,
+    /// 둘을 함께 보여 주고 사람이 정하기 전까지 덮지 않는다.
+    Ask,
+}
+
+/// 덮기 대상으로 제안된 두 조각만 견준다. 비슷하다는 이유로 자동 병합하지 않는다.
+pub fn cover(current: &Piece, proposed: &Piece) -> Cover {
+    if current.project_id != proposed.project_id
+        || current.covered_by.is_some()
+        || proposed.covered_by.is_some()
+    {
+        return Cover::Keep;
+    }
+    if current.text == proposed.text {
+        return Cover::Duplicate;
+    }
+    let old = strength(current);
+    let new = strength(proposed);
+    if new < old || (new == Strength::Pinned && old == Strength::Pinned) {
+        return Cover::Ask;
+    }
+    if new > old || proposed.seen_at > current.seen_at {
+        Cover::Replace
+    } else {
+        Cover::Keep
+    }
+}
+
+/// 버전은 불투명하다. 어느 한쪽이라도 알 수 없을 때만 7일을 적용한다.
+/// 출처가 사라진 경우와 아직 확인하지 않은 경우는 호출자가 따로 표시한다.
+pub fn freshness(piece: &Piece, version: Option<&str>, now_ms: i64) -> PieceStatus {
+    if piece.kind != PieceKind::State {
+        return PieceStatus::Current;
+    }
+    let known = |value: &&str| !value.trim().is_empty();
+    let changed = match (
+        piece.source_version.as_deref().filter(known),
+        version.filter(known),
+    ) {
+        (Some(then), Some(now)) => then != now,
+        _ => now_ms.saturating_sub(piece.seen_at) >= WEEK_MS,
+    };
+    if changed {
+        PieceStatus::NeedsReview
+    } else {
+        PieceStatus::Current
+    }
+}
+
+/// 프로젝트마다 한 장이다. 이름 등 카드에 보일 글 전체를 text로 받는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectCard<'a> {
+    pub project_id: &'a str,
+    pub text: &'a str,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LimitedContext<'a> {
+    pub cards: Vec<ProjectCard<'a>>,
+    pub pieces: Vec<&'a Piece>,
+    pub excerpts: Vec<&'a TalkExcerpt>,
+    pub omitted: u64,
+}
+
+/// 카드 → 조각 → 토막을 한 줄씩 이은 글을 기준으로 센다. 결정의 물음도 한 줄이다.
+/// 종류별 개수를 먼저 제한하고, 6,000자를 넘기면 더 짧은 뒤 항목도 되살리지 않는다.
+pub fn limit_context<'a>(
+    projects: &RankedProjects,
+    cards: &[ProjectCard<'a>],
+    pieces: &'a [Piece],
+    excerpts: &'a [TalkExcerpt],
+) -> LimitedContext<'a> {
+    let mut result = LimitedContext::default();
+    let mut budget = Budget::default();
+    for candidate in projects.candidates() {
+        if let Some(card) = cards
+            .iter()
+            .find(|card| card.project_id == candidate.project_id)
+            && budget.accept(card.text.chars().count())
+        {
+            result.cards.push(*card);
+        }
+    }
+    for piece in rank_pieces(projects, pieces) {
+        if result.pieces.len() == MAX_PIECES {
+            budget.omitted += 1;
+            continue;
+        }
+        let question = piece
+            .ask
+            .as_deref()
+            .map_or(0, |ask| ask.chars().count() + 1);
+        if budget.accept(question + piece.text.chars().count()) {
+            result.pieces.push(piece);
+        }
+    }
+    for excerpt in excerpts
+        .iter()
+        .filter(|item| projects.contains(&item.project_id))
+    {
+        if result.excerpts.len() == MAX_EXCERPTS {
+            budget.omitted += 1;
+        } else if budget.accept(excerpt.text.chars().count()) {
+            result.excerpts.push(excerpt);
+        }
+    }
+    result.omitted = budget.omitted;
+    result
+}
+
+#[derive(Default)]
+struct Budget {
+    used: Option<usize>,
+    full: bool,
+    omitted: u64,
+}
+
+impl Budget {
+    fn accept(&mut self, chars: usize) -> bool {
+        let next = self.used.map_or(0, |used| used + 1) + chars;
+        if self.full || next > MAX_CONTEXT_CHARS {
+            self.full = true;
+            self.omitted += 1;
+            return false;
+        }
+        self.used = Some(next);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;
