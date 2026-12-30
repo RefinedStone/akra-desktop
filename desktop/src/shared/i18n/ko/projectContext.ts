@@ -49,7 +49,7 @@ export const projectContext = {
   "projectContext.alreadyLocked": "이미 잠김",
   "projectContext.forget": "잊기",
   "projectContext.forgetting": "잊는 중…",
-  "projectContext.forgetConfirm": "‘{name}’ 프로젝트를 잊을까요?\n\n지우는 것: 대화 {count}개에서 저장한 말과 검색용 사본, 정한 내용, 다른 일에 쓴 기록\n남는 것: 원본 대화와 파일\n\n이 프로젝트의 대화는 새 대화까지 다시 읽지 않습니다. 맥락을 껐다 켜도 같습니다. 지금은 되돌릴 수 없습니다.",
+  "projectContext.forgetConfirm": "‘{name}’ 프로젝트를 잊을까요?\n\n지우는 것: 대화 {count}개에서 저장한 말과 검색용 사본, 정한 내용, 다른 일에 쓴 기록\n남는 것: 원본 대화와 파일, Akra와 나눈 대화 (답이 읽은 글도 남습니다)\n\n이 프로젝트의 대화는 새 대화까지 다시 읽지 않습니다. 맥락을 껐다 켜도 같습니다. 지금은 되돌릴 수 없습니다.",
   "projectContext.forgetAction": "프로젝트 잊기",
   "projectContext.forgot": "‘{name}’의 맥락을 지웠습니다. 이 프로젝트의 대화는 다시 읽지 않습니다.",
   "projectContext.clear": "검색용 사본 지우기",

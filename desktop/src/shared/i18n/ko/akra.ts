@@ -72,7 +72,7 @@ export const akra = {
   "akra.context.needsReview": "다시 봐야 함",
   "akra.context.checking": "다시 보는 중",
   "akra.context.from.said": "{date}에 한 말",
-  "akra.context.from.talk": "{date} 대화",
+  "akra.context.from.talk": "{date}에 읽은 대화",
   "akra.context.from.commit": "{date} 커밋",
   "akra.context.from.pull": "{date} PR",
   "akra.context.from.file": "{date} 파일",

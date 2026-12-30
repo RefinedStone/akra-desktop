@@ -1914,7 +1914,7 @@ Collection and search do not call a model.
   has no content: the client reads the status and the list again. While conversations are read, it comes at most once
   every five seconds.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
-  also after the switch is turned off and on.
+  also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;
   the Gateway and conversations continue. Archived conversations and `codex exec` runs are not in the list.
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
