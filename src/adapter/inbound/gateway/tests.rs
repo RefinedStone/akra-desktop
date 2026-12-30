@@ -92,6 +92,7 @@ mod issue_flow;
 mod issue_intervention;
 #[cfg(any(unix, windows))]
 mod issue_shared_copy_flow;
+mod project_context;
 mod provider_credentials;
 mod repository_extensions;
 mod shared_repository_recovery;
@@ -1703,6 +1704,15 @@ async fn connect_to_hosts(
     services: super::session::GatewayServices,
     hosts: GatewayHosts,
 ) -> WebSocketStream<DuplexStream> {
+    connect_with_recorder(path, services, hosts, None).await
+}
+
+async fn connect_with_recorder(
+    path: &str,
+    services: super::session::GatewayServices,
+    hosts: GatewayHosts,
+    recorder: Option<Arc<super::recorder::GatewayRecorder>>,
+) -> WebSocketStream<DuplexStream> {
     let (client_side, gateway_side) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
     tokio::spawn(async move {
         let _ = run_session(
@@ -1710,7 +1720,7 @@ async fn connect_to_hosts(
             hosts,
             Arc::new(crate::composition::repository_kernel::RepositoryKernelRegistry::default()),
             services,
-            None,
+            recorder,
         )
         .await;
     });

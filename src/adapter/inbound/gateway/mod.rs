@@ -32,6 +32,7 @@ mod recorder;
 mod restart;
 mod router;
 mod session;
+pub(super) use session::websocket_config;
 mod storage_context;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -291,6 +292,7 @@ pub async fn run_with_args(args: Vec<String>) -> Result<()> {
             stop: None,
             mcp_hub: Some(mcp_hub.clone()),
             work_context: Some(work_context),
+            project_context: None,
             providers: Some(providers),
             auxiliary: None,
             configured_auxiliary: Some(Arc::default()),

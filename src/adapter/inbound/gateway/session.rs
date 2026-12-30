@@ -33,6 +33,7 @@ use super::mcp::{
     GatewayMcpHub, MCP_METHOD_PREFIX, MCP_WRITE_APPROVAL_SUBSCRIBE,
     spawn_request as spawn_mcp_request,
 };
+use super::project_context;
 use super::provider_credentials::{self, ProviderSession as CredentialSession};
 use super::recorder::{GatewayRecorder, RecordDirection, SessionRecording};
 use super::router::{
@@ -43,6 +44,7 @@ use crate::application::port::inbound::git_graph_port::GitGraphPort;
 use crate::application::port::inbound::git_operation_port::GitOperationPort;
 use crate::application::port::inbound::issue_draft_port::IssueDraftPort;
 use crate::application::port::inbound::issue_handoff_port::IssueHandoffPort;
+use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::inbound::turn_activity_port::TurnActivityPort;
 use crate::application::port::inbound::work_context_port::WorkContextPort;
 use crate::application::port::outbound::chats_port::ChatsPort;
@@ -69,7 +71,7 @@ pub(super) const CLIENT_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// shortcut: 고정 상한 256 MiB, 이보다 큰 스레드가 나오면 페이지 단위 읽기(excludeTurns, thread/items/list)로 바꾼다.
 const MAX_WEBSOCKET_MESSAGE_BYTES: usize = 256 << 20;
 
-pub(super) fn websocket_config() -> WebSocketConfig {
+pub(in crate::adapter::inbound) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_WEBSOCKET_MESSAGE_BYTES))
@@ -91,6 +93,7 @@ pub(super) struct GatewayServices {
     pub(super) providers: Option<crate::composition::provider_credentials::ProviderServices>,
     pub(super) mcp_hub: Option<Arc<GatewayMcpHub>>,
     pub(super) work_context: Option<Arc<dyn WorkContextPort>>,
+    pub(super) project_context: Option<Arc<dyn ProjectContextPort>>,
     /// 커밋 그래프이다 (plan 27). 이 기기의 저장소를 읽으므로 `local` 접속에만 답한다.
     pub(super) git_graph: Option<Arc<dyn GitGraphPort>>,
     /// git 작업 엔진이다 (plan 27 G3). `git_graph` 와 같은 `akra/git/*` 에서 답한다. `local` 접속에만 답한다.
@@ -338,6 +341,13 @@ where
                         continue;
                     }
                     match route_client_text(text.as_str()) {
+                        ClientTextRoute::Forward if project_context::malformed_frame(&text) => {
+                            let error =
+                                control_error(Value::Null, -32600, "invalid project request");
+                            if outbox.send(Message::text(error)).await.is_err() {
+                                return SessionEnd::ClientClosed;
+                            }
+                        }
                         ClientTextRoute::Forward => {
                             if let Some((id, response)) = super::delegation::response(text.as_str())
                             {
@@ -405,6 +415,18 @@ where
                             }
                         }
                         ClientTextRoute::AkraRequest { id, method } => {
+                            // 요청과 답에 대화 본문이 있다. 미지원이나 거절도 양쪽 녹화보다 먼저 처리한다.
+                            if method.starts_with(project_context::PREFIX) {
+                                project_context::spawn_request(
+                                    services.project_context.clone(),
+                                    is_local,
+                                    id,
+                                    method,
+                                    text,
+                                    outbox.clone(),
+                                );
+                                continue;
+                            }
                             if method == super::turn_context::PROPOSE {
                                 let revision = turn_context.invalidate_preview();
                                 if context_previews.is_empty() {
@@ -1014,6 +1036,19 @@ where
             continue;
         };
         let reply = match route_client_text(&text) {
+            ClientTextRoute::AkraRequest { id, method }
+                if method.starts_with(project_context::PREFIX) =>
+            {
+                project_context::spawn_request(
+                    services.project_context.clone(),
+                    true,
+                    id,
+                    method,
+                    text,
+                    outbox.clone(),
+                );
+                None
+            }
             ClientTextRoute::AkraRequest { id, method }
                 if method.starts_with(super::delegation::PREFIX) =>
             {
