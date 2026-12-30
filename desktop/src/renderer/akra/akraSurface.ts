@@ -96,9 +96,9 @@ export async function sendDraft(source: AkraSurfaceSource, workspace: string | n
   if (state.source !== source || state.sending) return;
   if (!canSubmit(state.sendFailed === "unknown", state.resends.say, resendId)) return;
   const original = resendId ? state.resends.say?.submitted : undefined;
-  const params = original?.params ?? { text: state.draft.trim(), workspace };
+  const params = original?.params ?? { text: state.draft, workspace };
   const revision = original?.revision ?? state.draftRevision;
-  if (!params.text) return;
+  if (!params.text.trim()) return;
   const generation = bindingGeneration;
   const isCurrent = () => bindingGeneration === generation && useAkraSurface.getState().source === source;
   useAkraSurface.setState({ sending: true, sendFailed: null });
@@ -112,7 +112,7 @@ export async function sendDraft(source: AkraSurfaceSource, workspace: string | n
     const rejected = error instanceof AkraWriteNotSent;
     useAkraSurface.setState(current => ({
       sending: false, sendFailed: rejected ? "rejected" : "unknown",
-      savedDraft: rejected && resendId && current.draft.trim() !== params.text ? params.text : current.savedDraft,
+      savedDraft: rejected && resendId && current.draft !== params.text ? params.text : current.savedDraft,
     }));
   }
 }
