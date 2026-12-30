@@ -310,6 +310,30 @@ impl ContextPlan {
             self.plan.sheet.len() < MAX_SHEET_PARTS,
             "akra_past_sheet_full"
         );
+        let private = past
+            .questions
+            .iter()
+            .flat_map(|question| &question.answers)
+            .any(|answer| answer.locked);
+        if private {
+            // 진행 중인 공개 작업에 새 비공개 생성물을 섞지 않는다. 그 범위의 전환은 별도 사용자 결정이다.
+            ensure!(
+                work.chunks.iter().all(|chunk| matches!(
+                    chunk.state,
+                    crate::domain::akra_work::ChunkState::Merged
+                        | crate::domain::akra_work::ChunkState::Dropped
+                )),
+                "akra_private_plan_needs_person"
+            );
+            ensure!(
+                self.plan
+                    .decisions
+                    .iter()
+                    .all(|proposal| proposal.by == DecidedBy::Past),
+                "akra_private_plan_needs_person"
+            );
+        }
+        let had_locked = work.decisions.iter().any(|decision| decision.locked);
         let mut seen = BTreeSet::new();
         let mut borrowed = Vec::new();
         let mut skipped = Vec::new();
@@ -347,10 +371,11 @@ impl ContextPlan {
                     .iter_mut()
                     .find(|proposal| proposal.ask.trim() == coverage.decision);
                 if let Some(proposal) = proposal {
-                    let conflicting = question
-                        .answers
-                        .iter()
-                        .any(|answer| answer.piece.text != question.answers[0].piece.text);
+                    let conflicting = !past.complete
+                        || question
+                            .answers
+                            .iter()
+                            .any(|answer| answer.piece.text != question.answers[0].piece.text);
                     let existing = work.decisions.iter().find(|decision| {
                         decision.research_ask.as_ref().unwrap_or(&decision.ask) == &proposal.ask
                     });
@@ -438,8 +463,22 @@ impl ContextPlan {
                 .all(|proposal| borrowed.iter().any(|(ask, _)| ask == &proposal.ask)),
             "akra_unoffered_past"
         );
+        ensure!(
+            !private || had_locked || borrowed.iter().any(|(_, answer)| answer.locked),
+            "akra_private_plan_needs_person"
+        );
         self.plan
             .apply_with_past(work, id, result, facts, &borrowed)?;
+        if private {
+            // 전체 응답은 잠긴 맥락을 보았다. 모델이 공개 조각의 물음/check에 옮긴 경우도 외부로 보내지 않는다.
+            for decision in work
+                .decisions
+                .iter_mut()
+                .filter(|decision| decision.revision == work.revision)
+            {
+                decision.locked = true;
+            }
+        }
         let filled = work
             .decisions
             .iter()

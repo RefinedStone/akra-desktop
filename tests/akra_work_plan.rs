@@ -1604,3 +1604,216 @@ fn conflicting_answers_cannot_be_automatically_filled_and_ids_are_project_scoped
         assert!(world.db.receipts("said-1").unwrap().is_empty());
     }
 }
+
+#[test]
+fn truncated_search_cannot_claim_that_the_hidden_eleventh_answer_agrees() {
+    let question = contextual(
+        "person",
+        json!([person("저장 위치", &["새로 정하기"])]),
+        json!([coverage(0, "저장 위치", "")]),
+    );
+    let world = with_context(borrowed_plan());
+    world.then(question);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        // M7 clipped a conflicting answer from the response. listed is not a second search.
+        let mut hidden = state.listed.pieces[0].clone();
+        hidden.piece.id = "hidden-eleventh".into();
+        hidden.piece.text = "샘플은 서버에 둔다.".into();
+        state.listed.pieces.push(hidden);
+        state.found.omitted = 1;
+    }
+    world.run();
+    assert_eq!(world.calls().len(), 2);
+    assert_eq!(world.calls()[0]["pastComplete"], false);
+    let work = world.work();
+    assert_eq!(work.decisions[0].by, DecidedBy::Person);
+    assert!(work.decisions[0].answer.is_none());
+    assert_eq!(work.questions.len(), 1);
+}
+
+#[test]
+fn a_saved_lend_before_the_claim_recovers_with_one_fresh_attempt_after_an_edit() {
+    use akra_domain::domain::project_context::Lend;
+    let mut answer = borrowed_plan();
+    answer["artifact"]["plan"]["decisions"][0]["answer"] = json!("샘플은 새 로컬에 둔다.");
+    let world = with_context(answer);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let old = state.found.pieces[0].clone();
+        state.lends.push(Lend {
+            work_id: "said-1".into(),
+            attempt_id: "plan-1".into(),
+            piece: old,
+            at: NOW,
+        });
+        let piece = &mut state.listed.pieces[0].piece;
+        piece.text = "샘플은 새 로컬에 둔다.".into();
+        piece.source_version = Some("v2".into());
+        let mut updated = ReadPiece::from(&*piece);
+        updated.status = PieceStatus::Current;
+        state.found.pieces = vec![updated];
+    }
+    assert_eq!(world.step().unwrap(), Step::Moved);
+    assert!(
+        world.calls().is_empty(),
+        "the stale saved snapshot was not sent"
+    );
+    assert_eq!(
+        world.attempts(),
+        [
+            (Role::Plan, AttemptState::Failed),
+            (Role::Plan, AttemptState::Sending)
+        ]
+    );
+    world.step().unwrap();
+    assert_eq!(world.calls().len(), 1);
+    assert_eq!(
+        world.work().decisions[0].answer.as_deref(),
+        Some("샘플은 새 로컬에 둔다.")
+    );
+    let state = world.context.as_ref().unwrap().state.lock().unwrap();
+    assert_eq!(state.lends.len(), 2);
+    assert_ne!(state.lends[0].attempt_id, state.lends[1].attempt_id);
+    assert_eq!(state.lends[0].piece.source_version.as_deref(), Some("v1"));
+    assert_eq!(state.lends[1].piece.source_version.as_deref(), Some("v2"));
+}
+
+#[test]
+fn locked_context_cannot_create_unlocked_person_or_research_fields() {
+    for by in ["person", "research"] {
+        let mut proposal = person("잠긴 원문을 옮긴 물음", &["샘플은 로컬에 둔다."]);
+        proposal["by"] = json!(by);
+        if by == "research" {
+            proposal["options"] = json!([]);
+        }
+        let mut answer = contextual(
+            "person",
+            json!([proposal]),
+            json!([coverage(0, "잠긴 원문을 옮긴 물음", "")]),
+        );
+        answer["artifact"]["plan"]["check"] = json!("샘플은 로컬에 둔다.");
+        answer["artifact"]["plan"]["sheet"][0]["text"] = json!("샘플은 로컬에 둔다.");
+        let world = with_context(answer);
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let project = &mut state.listed.projects[0].project;
+            project.locked = true;
+            project.places = vec![ProjectPlace::Repository {
+                repository_id: "R_1".into(),
+                workspace: "/sample".into(),
+            }];
+        }
+        world.run();
+        let work = world.work();
+        assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
+        assert_eq!(world.calls().len(), 1);
+        assert_eq!(work.questions.len(), 1);
+        assert!(work.questions[0].options.is_empty());
+        assert!(work.questions[0].text.contains("잠긴 내용을 빼고"));
+        assert!(!work.questions[0].text.contains("샘플은 로컬"));
+    }
+}
+
+#[test]
+fn every_new_chunk_from_a_private_plan_keeps_the_private_boundary_even_when_the_bot_omits_it() {
+    let world = with_context(borrowed_plan());
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let project = &mut state.listed.projects[0].project;
+        project.locked = true;
+        project.places = vec![ProjectPlace::Repository {
+            repository_id: "R_1".into(),
+            workspace: "/sample".into(),
+        }];
+    }
+    world.then(json!({"result":"ready","line":"나눔","artifact":{"chunks":[
+        {"title":"첫 작업","task":"만든다","needs":[],"after":[],"keeps":["plan-1/decision/0"],"expectedLines":40,"model":"","effort":""},
+        {"title":"다른 작업","task":"잠긴 정보의 표현을 바꾸어 옮긴 작업","needs":[0],"after":[],"keeps":[],"expectedLines":40,"model":"","effort":""}
+    ],"unneeded":[]}}));
+    world.run();
+    let work = world.work();
+    assert_eq!(work.stage, WorkStage::Doing);
+    assert_eq!(work.chunks.len(), 2);
+    assert!(
+        work.chunks
+            .iter()
+            .all(|chunk| chunk.keeps == ["plan-1/decision/0"])
+    );
+    assert_eq!(work.chunks[1].needs, [work.chunks[0].id.clone()]);
+}
+
+#[test]
+fn a_stale_preclaim_snapshot_cannot_retry_when_the_reserved_budget_is_spent() {
+    use akra_domain::domain::project_context::Lend;
+    let world = with_context(borrowed_plan());
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let mut old = state.found.pieces[0].clone();
+        old.text = "지난 원문".into();
+        state.lends.push(Lend {
+            work_id: "said-1".into(),
+            attempt_id: "plan-1".into(),
+            piece: old,
+            at: NOW,
+        });
+    }
+    let mut work = world.work();
+    work.budget.sends_left = 0;
+    world.db.save(&mut work, WorkChange::default()).unwrap();
+    world.step().unwrap();
+    assert!(world.calls().is_empty());
+    assert_eq!(world.attempts(), [(Role::Plan, AttemptState::Dropped)]);
+    assert_eq!(world.work().questions[0].options[0].id, "more");
+}
+
+#[test]
+fn all_decisions_generated_after_private_context_stay_private_even_when_their_cited_piece_is_public()
+ {
+    let mut answer = borrowed_plan();
+    let mut public = found("공개 선택", "공개 답", "fixture:public");
+    public["by"] = json!("past");
+    public["personAsk"] = json!("잠긴 맥락에서 옮긴 물음");
+    answer["artifact"]["plan"]["decisions"]
+        .as_array_mut()
+        .unwrap()
+        .push(public);
+    let mut link = coverage(1, "공개 선택", "");
+    link["projectId"] = json!("public-project");
+    link["pieceId"] = json!("public-piece");
+    answer["artifact"]["coverage"]
+        .as_array_mut()
+        .unwrap()
+        .push(link);
+    let world = with_context(answer);
+    {
+        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+        let mut public_project = state.listed.projects[0].clone();
+        public_project.project.id = "public-project".into();
+        state.listed.projects.push(public_project);
+        let project = &mut state.listed.projects[0].project;
+        project.locked = true;
+        project.places = vec![ProjectPlace::Repository {
+            repository_id: "R_1".into(),
+            workspace: "/sample".into(),
+        }];
+        let mut piece = state.listed.pieces[0].clone();
+        piece.piece.id = "public-piece".into();
+        piece.piece.project_id = "public-project".into();
+        piece.piece.ask = Some("공개 물음".into());
+        piece.piece.text = "공개 답".into();
+        piece.piece.source_ref = "fixture:public".into();
+        let mut read = ReadPiece::from(&piece.piece);
+        read.status = PieceStatus::Current;
+        state.listed.pieces.push(piece);
+        state.found.pieces.push(read);
+    }
+    world.step().unwrap();
+    let work = world.work();
+    assert_eq!(work.decisions.len(), 2);
+    assert!(work.decisions.iter().all(|decision| decision.locked));
+    assert_eq!(
+        work.decisions[1].borrowed.as_ref().unwrap().project_id,
+        "public-project"
+    );
+}
