@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, READ_STATES, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus, type ReadProgress } from "../src/shared/projectContext";
+import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, READ_STATES, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus, type ListContextResult, type ReadProgress } from "../src/shared/projectContext";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "./fake-gateway/fakeGateway";
 import { contractTypeErrors } from "./fixtures/contractTypes";
 
@@ -92,8 +92,6 @@ it("serves OFF status and configure through the real Desktop transport, then rep
       expect((await request(method)).error).toEqual(contract.disabled.error);
     }
     expect((await request(PROJECT_METHODS.list)).result).toEqual({ ...contract.methods.list.result, pieces: [] });
-    expect((await request(PROJECT_METHODS.configure, { enabled: true, lockedProjects: ["p-unknown"] })).error).toEqual(contract.stale.error);
-    expect((await request(PROJECT_METHODS.status)).result).toEqual(contract.methods.status.result);
     expect((await request(PROJECT_METHODS.configure, contract.methods.configure.params)).result).toEqual(contract.methods.configure.result);
     for (const [name, sample] of Object.entries(contract.methods) as Array<[string, { method: string; params: object; result: unknown }]>) {
       if (name === "status" || name === "configure") continue;
@@ -101,6 +99,22 @@ it("serves OFF status and configure through the real Desktop transport, then rep
     }
     await request(PROJECT_METHODS.configure, { enabled: false, lockedProjects: [] });
     expect((await request(PROJECT_METHODS.find, contract.methods.find.params)).error).toEqual(contract.disabled.error);
+  });
+});
+
+it("only adds locks when turned on, and changes nothing for an unknown project", async () => {
+  await withGateway(true, async request => {
+    const known = contract.methods.list.result.projects[0].project.id;
+    const turnOn = (lockedProjects: string[]) => request(PROJECT_METHODS.configure, { enabled: true, lockedProjects });
+    const locked = async () => ((await request(PROJECT_METHODS.list)).result as ListContextResult).projects.map(entry => entry.project.locked);
+    expect((await turnOn([known, "p-unknown"])).error).toEqual(contract.stale.error);
+    expect((await request(PROJECT_METHODS.status)).result).toEqual(contract.methods.status.result);
+    expect(await locked()).toEqual([false]);
+    await turnOn([known]);
+    await turnOn([]);
+    expect(await locked()).toEqual([true]);
+    await request(PROJECT_METHODS.lock, { projectId: known, locked: false, expectedGeneration: 0 });
+    expect(await locked()).toEqual([false]);
   });
 });
 

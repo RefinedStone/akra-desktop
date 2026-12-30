@@ -27,6 +27,7 @@ pub trait ProjectContextStorePort: Send + Sync {
     fn projects(&self) -> StoreResult<Vec<Project>>;
     fn project(&self, id: &str) -> StoreResult<Option<Project>>;
     /// 장부에 없는 프로젝트만 넣고, 있는 행은 건드리지 않는다. 모으기 (M16) 의 늦은 쓰기가 사람이 방금 건 잠금을 풀지 못한다.
+    /// 잊은 프로젝트도 넣지 않는다. 처음 세대로 다시 넣으면 잊기 전에 시작한 쓰기가 통과한다.
     fn add_projects(&self, projects: &[Project]) -> StoreResult<()>;
     fn save_project(&self, project: &Project, expected_generation: u64) -> StoreResult<()>;
     /// `allowed_projects` 는 `TalkSearch` 의 것과 같다: 비어 있으면 결과도 비어 있다.

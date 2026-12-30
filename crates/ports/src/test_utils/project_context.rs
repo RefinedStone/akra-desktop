@@ -134,8 +134,11 @@ impl ProjectContextPort for FakeProjectContext {
         let lends: ContextResult<Vec<_>> = request
             .pieces
             .iter()
-            .filter(|reference| !needs_grant(&reference.project_id))
-            .map(|reference| {
+            .enumerate()
+            .filter(|(index, reference)| {
+                !request.pieces[..*index].contains(reference) && !needs_grant(&reference.project_id)
+            })
+            .map(|(_, reference)| {
                 // 같은 시도와 조각은 처음 적은 글 그대로이다.
                 if let Some(lent) = state.lends.iter().find(|lent| {
                     lent.attempt_id == request.attempt_id
@@ -288,7 +291,9 @@ mod tests {
             pieces: vec![reference.clone(), reference.clone()],
             granted_projects: vec![],
         };
-        fake.lend(request.clone()).unwrap();
+        let first = fake.lend(request.clone()).unwrap();
+        assert_eq!(first.lends.len(), 1);
+        fake.state.lock().unwrap().now += 1;
         fake.edit_piece(EditPieceRequest {
             piece: reference.clone(),
             text: "바뀐 샘플".into(),
@@ -296,11 +301,10 @@ mod tests {
             expected_generation: 0,
         })
         .unwrap();
-        fake.lend(request).unwrap();
-        let lent = fake.lends(&["fixture-attempt".into()]).unwrap();
-        assert_eq!(lent.lends.len(), 1);
+        assert_eq!(fake.lend(request).unwrap(), first);
+        assert_eq!(fake.lends(&["fixture-attempt".into()]).unwrap(), first);
         assert!(fake.lends(&["other".into()]).unwrap().lends.is_empty());
-        assert_eq!(lent.lends[0].piece.text, piece.text);
+        assert_eq!(first.lends[0].piece.text, piece.text);
         piece.id = "piece-2".into();
         let put = PutPieceRequest {
             piece,
