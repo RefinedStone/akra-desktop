@@ -114,6 +114,59 @@ done
 추린 뒤에는 두 번째 호출의 `untrustedData.files`를 같은 방식으로 세었다. 셋 모두 24 KiB 이하다.
 경로 목록의 바이트만 쟀다. 이 결과로 파일 선택의 정확도, 실제 토큰 수나 기획 점수를 알 수는 없다.
 
+<details>
+<summary>같은 목록을 다시 세는 명령</summary>
+
+`7db927fb5`의 깨끗한 별도 체크아웃에서 위의 Bash 명령을 실행한 뒤, 같은 셸에서 이어서 실행한다.
+임시 시험에 기존 `World`를 복사해 쓰고 끝나면 이때 만든 시험만 지운다.
+
+```bash
+(
+  set -eu
+  name="akra_c8_paths_$$"
+  file="tests/$name.rs"
+  test ! -e "$file"
+  cp tests/akra_work_plan.rs "$file"
+  trap 'rm -f "$file"' EXIT
+  cat >>"$file" <<'RUST'
+#[test]
+fn c8_path_bytes() {
+    use akra_outbound::adapter::outbound::git::akra_work_code::GitAkraWorkCodeAdapter;
+    use std::collections::BTreeMap;
+    let root = std::path::PathBuf::from(std::env::var_os("AKRA_C8_FIXTURES").unwrap());
+    for name in ["46", "62", "64"] {
+        let workspace = root.join(name).canonicalize().unwrap().display().to_string();
+        let repo = WorkRepository { id: "R_sample".into(), workspace, base_branch: "dev".into() };
+        let paths = GitAkraWorkCodeAdapter.paths(&repo).unwrap();
+        let mut all = BTreeMap::<_, Vec<_>>::new();
+        for path in &paths {
+            let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+            all.entry(folder).or_default().push(file);
+        }
+        let mut world = World::new([
+            plan("facts", json!([research("관련 코드는 어디에 있나요?")])),
+            pick(&[]),
+            plan("person", json!([])),
+        ]);
+        world.files = paths.iter().map(|path| (path.clone(), String::new())).collect();
+        world.run();
+        let calls = world.calls();
+        let shown = &calls[1]["files"];
+        let bytes = shown.to_string().len();
+        let visible: usize = shown.as_object().unwrap().values().map(|files| files.as_array().unwrap().len()).sum();
+        println!("C8 {name}: paths={} groupedBefore={} offered={} offeredBytes={bytes}", paths.len(), serde_json::to_vec(&all).unwrap().len(), visible);
+        assert!(bytes <= 24 * 1024);
+        assert!(visible > 0 && visible < paths.len());
+        assert!(!shown.to_string().contains("akra-v1-verdict"));
+    }
+}
+RUST
+  AKRA_C8_FIXTURES="$samples" cargo test --locked --test "$name" c8_path_bytes -- --nocapture
+)
+```
+
+</details>
+
 ## 실제 실행 범위
 
 [승인한 범위](https://github.com/RefinedStone/akra-desktop/issues/4552#issuecomment-8208317351)는 기획 세 건에 건당 Codex 10회,
@@ -126,3 +179,20 @@ done
 - 작은 기능은 시작 전에 요청과 완료 조건을 고정한다. 세 기능의 완료 여부, PR, “다음”이라고 한 횟수, 그 밖의 개입, 검토에서 놓친 결함과 되돌린 조각을 따로 센다.
 - 듣기 입력의 처음과 끝, 최댓값을 적는다. 전체 읽기, 캐시로 읽기, 새로 읽기, 출력과 경과 시간을 같은 요청과 출발 코드의 Codex 대화 하나와 견준다.
   확인할 수 없는 수는 미상으로 남긴다. 검증 범위가 다르면 그 차이를 적는다.
+
+### 실행 전 정한 비교 방법
+
+- 첫 측정의 명시 항목은 20개 중 17개이고 이번에는 14개 중 8개다. 기획과 결정 구성이 달라 점수 차이를 같은 시험에서 얻은 개선 폭으로 해석하지 않는다.
+- 기획 세 건은 제품 `79340c394`로 실행한다. 위 임시 저장소에 원본 GitHub 저장소의 식별용 주소만 추가하고, 개발 브랜치를 `dev`로 고정한다. 실행 전후 두 참조를 다시 확인한다. 가져오기와 푸시는 하지 않는다.
+- 기능 세 건은 Windows 로그인과 위험 판단 수정이 모두 들어온 뒤 실행한다. 실행 전에 제품 SHA와 각 출발 SHA를 기록한다. 제품에는 호출 상한과 측정용 기록만 덧댄다. 모든 시험은 기본 모델과 기본 effort를 쓰고 실제 버전과 모델을 확인할 수 있는 범위에서 적는다.
+- 사람에게 묻기 전의 결정만 채점한다. 듣기, 기획, 탐색, 검토, 재시도와 인계의 Codex 턴을 합쳐 상한을 지킨다. dot의 후속 전송도 횟수에 포함한다.
+- 기능 1에서 최초와 마지막 듣기 호출의 전체 입력 토큰 차이를 센다. 허용 오차는 0이다. 완료한 뒤 남은 횟수가 있으면 “지금 이 일은 어떻게 됐나요?”라는 상태 확인을 한 번 보낸다. 이 호출은 완료 시간과 비용 비교에서 따로 표기한다. 두 값이 없으면 비교 불가로 남긴다.
+- 비교용 Codex는 기능 1과 같은 시작 커밋과 첫 요청으로 분리된 복제본에서 한 턴을 실행한다. 두 쪽 모두 구현과 관련 시험까지의 시간 및 토큰을 비교한다. PR 게시와 CI, 별도 검토, 머지는 Akra 쪽에서만 수행하고 합계도 따로 적는다. dot 비용이나 같은 단계의 기록을 얻지 못하면 임의로 환산하지 않는다. 비교할 근거가 없으면 우위로 판정하지 않는다.
+
+### 작은 기능의 첫 요청과 완료 조건
+
+1. Akra 화면의 한 장에서 일 조각에 연결된 PR 번호를 상태 옆에 ‘PR #123’처럼 보이게 해 주세요. 연결된 PR이 없으면 아무것도 더하지 마세요. 장부의 값만 표시하고 링크나 네트워크 요청은 만들지 마세요. 기존 동작과 설정을 유지하고 관련 시험까지 한 PR에 담아 주세요. 세부 구현은 만드는 봇이 정합니다.
+2. Akra 화면에서 일을 고르는 목록에 각 일의 현재 단계를 프로젝트와 제목 옆에 함께 보여 주세요. 한 장과 같은 번역과 ‘아직 시작하지 않음’ 표시를 쓰고 최근 대화 항목과 선택 동작은 그대로 두세요. 관련 시험까지 한 PR에 담아 주세요. 세부 구현은 만드는 봇이 정합니다.
+3. Akra 대화의 ‘말하기’ 단추에 마우스를 올리면 현재 보내기 단축키가 보이게 해 주세요. 보내기 키 설정과 운영체제를 따라 Enter, Ctrl+Enter 또는 ⌘+Enter를 표시하고, 설정을 바꾸면 바로 반영하세요. 입력·전송 동작과 다시 보내기 단추는 그대로 두고 관련 시험까지 한 PR에 담아 주세요. 세부 구현은 만드는 봇이 정합니다.
+
+각 항목에서 문장에 적힌 동작과 유지 조건을 시험으로 확인하고 해당 PR이 `dev`에 들어와야 완료로 센다.
