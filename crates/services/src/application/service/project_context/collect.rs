@@ -53,6 +53,9 @@ struct State {
     pending: BTreeMap<String, u64>,
     revision: u64,
     refresh: bool,
+    loaded: bool,
+    catch_up: bool,
+    baseline: Option<ReadProgress>,
 }
 
 /// One step reads at most one bounded page. Control calls never wait for a source read.
@@ -81,7 +84,10 @@ impl ProjectContextCollectService {
             places,
             sources,
             inputs,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                catch_up: true,
+                ..State::default()
+            }),
             worker: Mutex::new(()),
         }
     }
@@ -110,10 +116,11 @@ impl ProjectContextCollectService {
                 });
             }
         }
-        if enabled {
+        {
             let mut state = self.state()?;
             let status = self.store.status().map_err(storage)?;
-            if status.enabled {
+            self.hydrate(&mut state, &entries, status.progress);
+            if enabled && status.enabled {
                 let mut progress = status.progress;
                 progress.total_talks = entries.len() as u64;
                 if progress.state == ReadState::Done
@@ -153,6 +160,14 @@ impl ProjectContextCollectService {
         Ok(())
     }
 
+    /// M18 must call this synchronously when configuration changes, including OFF -> ON.
+    /// The store has no configuration revision; comparing only its final enabled bit cannot
+    /// reject a page that crossed an OFF/ON cycle. No persisted progress or cursor is changed.
+    pub fn interrupt(&self) -> ContextResult<()> {
+        self.state()?.epoch += 1;
+        Ok(())
+    }
+
     /// Cancels an in-flight page without changing persisted reading/stopped/done intent.
     pub fn shutdown(&self) -> ContextResult<()> {
         let mut state = self.state()?;
@@ -168,6 +183,7 @@ impl ProjectContextCollectService {
         if !status.enabled {
             return Err(ProjectContextError::Disabled);
         }
+        state.baseline.get_or_insert(status.progress);
         let mut progress = status.progress;
         match change {
             ReadingChange::Set(reading) => {
@@ -177,36 +193,41 @@ impl ProjectContextCollectService {
                     ReadState::Stopped
                 };
                 if reading {
+                    if !state.loaded {
+                        let entries = self.inventory(false)?;
+                        self.hydrate(&mut state, &entries, status.progress);
+                    }
                     state.attempted.clear();
                     state.refresh = true;
                 }
             }
             ReadingChange::IndexCleared(project) => {
                 progress.state = ReadState::Stopped;
-                if let Some(entries) = &mut state.entries {
-                    for entry in entries
-                        .iter_mut()
-                        .filter(|e| project.as_ref().is_none_or(|id| *id == e.project.id))
-                    {
-                        entry.checkpoint = None;
-                    }
-                    progress.read_talks = entries
-                        .iter()
-                        .filter(|e| e.checkpoint.as_ref().is_some_and(|c| c.complete))
-                        .count() as u64;
-                } else if project.is_none() {
-                    progress.read_talks = 0;
-                } else {
-                    // The clear may occur before the worker's first step.
-                    progress.read_talks = self
-                        .inventory(false)?
-                        .iter()
-                        .filter(|e| e.checkpoint.as_ref().is_some_and(|c| c.complete))
-                        .count() as u64;
+                if state.entries.is_none() {
+                    let entries = self.inventory(false)?;
+                    self.hydrate(&mut state, &entries, status.progress);
+                    state.entries = Some(entries);
                 }
-                state.failed.clear();
-                state.attempted.clear();
-                progress.failed_talks = 0;
+                let entries = state.entries.as_mut().unwrap();
+                let mut cleared = BTreeSet::new();
+                for entry in entries
+                    .iter_mut()
+                    .filter(|e| project.as_ref().is_none_or(|id| *id == e.project.id))
+                {
+                    entry.checkpoint = None;
+                    cleared.insert(self.key(entry));
+                }
+                progress.read_talks = entries
+                    .iter()
+                    .filter(|e| e.checkpoint.as_ref().is_some_and(|c| c.complete))
+                    .count() as u64;
+                state
+                    .failed
+                    .retain(|key| project.is_some() && !cleared.contains(key));
+                state
+                    .attempted
+                    .retain(|key| project.is_some() && !cleared.contains(key));
+                progress.failed_talks = state.failed.len() as u64;
                 state.refresh = true;
             }
         }
@@ -242,21 +263,20 @@ impl ProjectContextCollectService {
                 return Ok(CollectionStep::Waiting);
             }
             let progress = self.store.status().map_err(storage)?.progress;
-            if state.entries.is_none()
-                && progress.state == ReadState::Done
-                && progress.failed_talks > 0
-            {
-                // At Done, existing incomplete checkpoints are failed reads, not new talks.
-                // A process restart is not permission to retry them.
+            self.hydrate(&mut state, &entries, progress);
+            if state.catch_up {
+                // Events while OFF or before a process restart are not durable. Probe only
+                // the suffix of completed talks once, never their already-read text.
                 for entry in &entries {
-                    if entry.checkpoint.as_ref().is_some_and(|c| !c.complete) {
-                        let key = self.key(entry);
-                        state.failed.insert(key.clone());
-                        if !state.pending.contains_key(&key) {
-                            state.attempted.insert(key);
-                        }
+                    let key = self.key(entry);
+                    if entry.checkpoint.as_ref().is_some_and(|c| c.complete)
+                        && !state.failed.contains(&key)
+                    {
+                        let revision = state.revision;
+                        state.pending.entry(key).or_insert(revision);
                     }
                 }
+                state.catch_up = false;
             }
             state.entries = Some(entries);
             state.refresh = state.revision != revision;
@@ -295,7 +315,7 @@ impl ProjectContextCollectService {
             // Persist an assignment before the read, even when it fails or the process exits.
             let checkpoint = self.checkpoint(&entry, false);
             if let Err(error) = self.index.put(&[], &checkpoint) {
-                return self.failed(&mut state, &entry, error);
+                return self.failed(&mut state, &entry, pending, error);
             }
             self.save_progress(&state, ReadState::Reading)?;
             (entry, pending)
@@ -318,8 +338,11 @@ impl ProjectContextCollectService {
             Ok(page) if !page.more || page.position != checkpoint.cursor => page,
             Ok(_) | Err(_) => {
                 // Do not keep raw errors, which can contain source text or private paths.
-                state.failed.insert(self.key(&entry));
-                state.attempted.insert(self.key(&entry));
+                let key = self.key(&entry);
+                state.failed.insert(key.clone());
+                if state.pending.get(&key).copied() == pending {
+                    state.attempted.insert(key);
+                }
                 self.save_progress(&state, ReadState::Reading)?;
                 return Ok(CollectionStep::Failed);
             }
@@ -331,7 +354,7 @@ impl ProjectContextCollectService {
             ..checkpoint
         };
         if let Err(error) = self.index.put(&talks, &next) {
-            return self.failed(&mut state, &entry, error);
+            return self.failed(&mut state, &entry, pending, error);
         }
         let key = self.key(&entry);
         if let Some(saved) = state
@@ -348,6 +371,29 @@ impl ProjectContextCollectService {
         }
         self.save_progress(&state, ReadState::Reading)?;
         Ok(CollectionStep::Read)
+    }
+
+    fn hydrate(&self, state: &mut State, entries: &[Entry], progress: ReadProgress) {
+        let baseline = *state.baseline.get_or_insert(progress);
+        if state.loaded {
+            return;
+        }
+        // Once every talk was either read or failed, incomplete checkpoints identify
+        // failures even if listing adds a new talk or a stop changes the read state.
+        if baseline.failed_talks > 0
+            && baseline.read_talks + baseline.failed_talks == baseline.total_talks
+        {
+            for entry in entries {
+                if entry.checkpoint.as_ref().is_some_and(|c| !c.complete) {
+                    let key = self.key(entry);
+                    state.failed.insert(key.clone());
+                    if !state.pending.contains_key(&key) {
+                        state.attempted.insert(key);
+                    }
+                }
+            }
+        }
+        state.loaded = true;
     }
 
     fn may_read(&self, state: &State) -> ContextResult<bool> {
@@ -389,13 +435,17 @@ impl ProjectContextCollectService {
         &self,
         state: &mut State,
         entry: &Entry,
+        pending: Option<u64>,
         error: ProjectContextStoreError,
     ) -> ContextResult<CollectionStep> {
         if matches!(error, ProjectContextStoreError::Storage(_)) {
             return Err(storage(error));
         }
-        state.failed.insert(self.key(entry));
-        state.attempted.insert(self.key(entry));
+        let key = self.key(entry);
+        state.failed.insert(key.clone());
+        if state.pending.get(&key).copied() == pending {
+            state.attempted.insert(key);
+        }
         self.save_progress(state, ReadState::Reading)?;
         Ok(CollectionStep::Failed)
     }
