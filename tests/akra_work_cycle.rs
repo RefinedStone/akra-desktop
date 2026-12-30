@@ -801,8 +801,24 @@ fn a_passing_dot_pull_is_reviewed_merged_and_starts_the_next_chunk() {
     // 조각 셋의 검토와 합친 것의 검토이다. 조각이 끝나도 다음 조각의 검토에 주는 글은 늘지 않는다.
     let asked = world.bot.asked.lock().unwrap();
     assert_eq!(asked.len(), 4);
-    assert_eq!(asked[0].len(), asked[1].len());
-    assert_eq!(asked[1].len(), asked[2].len());
+    // 아직 다른 조각이 맡은 범위만 줄어든다. 끝난 조각의 기록은 다음 검토에 쌓이지 않는다.
+    let mut fixed = Vec::new();
+    for (i, input) in asked[..3].iter().enumerate() {
+        let mut data: Value = serde_json::from_str(input).unwrap();
+        let remaining = data["untrustedData"]["remaining"].take();
+        let expected: Vec<_> = work.chunks[i + 1..]
+            .iter()
+            .map(|c| json!({"title": c.title, "task": c.task}))
+            .collect();
+        assert_eq!(remaining, json!(expected));
+        fixed.push(data.to_string().len());
+    }
+    assert_eq!(fixed, [fixed[0]; 3]);
+    assert!(
+        asked[..3]
+            .windows(2)
+            .all(|pair| pair[0].len() > pair[1].len())
+    );
     // 합친 것의 검토는 마지막으로 합친 SHA 를 보고, 합친 파일을 모두 본다.
     assert!(asked[3].contains(&merge_sha(42)));
     assert!((40..43).all(|number| asked[3].contains(&format!("src/part-{number}.rs"))));
