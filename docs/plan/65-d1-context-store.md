@@ -165,6 +165,14 @@ port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
 공유 본보기는 `tests/fixtures/project_context_contract_v1.json` 이다. 정본의 세대 (`generation`) 를 잊을 때 증가시키고,
 쓰기와 색인 checkpoint 에서 비교한다. `ReadPiece` 와 `Lend` 는 그때의 글과 출처를 보존한다.
 
+**목록과 켜기.** 목록은 `ListedProject { project, talks }` 이다. `talks` 는 그 프로젝트의 대화 수이다. 목록은 모으기 (M16) 가 만들고 M7 은 전한다.
+
+- 찾은 프로젝트는 `id` 나 자리의 경로로 장부의 것과 맞춘다. 맞으면 장부의 id, 이름, 별명, 잠금을 쓴다. 폴더에 저장소 식별자가 생기면 찾은 `id` 가 바뀌므로 경로도 본다.
+- 꺼져 있을 때의 목록은 폴더만 읽어 그 자리에서 만들고 저장하지 않는다. 말은 읽지 않는다.
+- 장부에 없는 프로젝트만 `ProjectContextStorePort::add_projects` 로 넣는다. 있는 행은 건드리지 않는다. 그래서 모으기의 늦은 쓰기가 사람이 방금 건 잠금을 풀지 못한다.
+- `ConfigureRequest.lockedProjects` 는 더할 잠금이다. 켜기는 잠금을 풀지 않는다. 모르는 id 가 있으면 `Stale` 로 거절하고, 켜지 않고, 아무것도 바꾸지 않는다.
+  조용히 버리면 사람이 잠근 줄 아는 프로젝트가 열린다. 화면은 목록을 다시 읽어 보인다.
+
 **읽기 상태.** `ContextStatus.progress` 는 `state`, `readTalks`, `failedTalks`, `totalTalks` 이다. `state` 는 셋이다.
 
 - `reading`: 읽을 것이 남아 이어 간다. 처음 값이다. 그래서 처음 켜면 읽는다.
@@ -192,6 +200,8 @@ port 가 없는 Gateway 와 원격 연결의 거절은 M17 에서 잇는다.
 **허락.** `FindRequest` 와 `LendRequest` 의 `grantedProjects` 는 사람이 이번에 허락한 잠긴 프로젝트이다. §7 의 허용 목록이 아니다. 비어 있으면 허락이 없고,
 잠기지 않은 프로젝트와 지금 프로젝트만 쓴다. 부르는 쪽은 잠금을 계산하지 않는다. M7 이 M4 의 규칙으로 허용 목록을 한 곳에서 만들어 `TalkSearch` 와
 `ProjectContextStorePort::pieces` 의 `allowed_projects` 로 넘긴다. 이 목록이 비면 결과도 비어 있다. `lend` 는 허락이 필요한데 없는 조각을 빼고 답한다. 부르는 쪽은 빠진 조각을 보고 묻는다.
+
+**같은 글.** 그 프로젝트의 지금 조각에 같은 글이 있으면 `put_piece` 는 넣지 않고 있던 조각을 돌려준다. 오류가 아니다.
 
 **카드와 덮기.** 듣기 (M9) 는 잠금을 계산하지 않으므로 카드를 스스로 만들 수 없다. 그래서 `FindResponse.cards` 로 받는다. 모델이 덮는다고 제안한 앞 조각은
 `PutPieceRequest.covers` 로 온다. 힘이 모자라거나 둘 다 고정이면 `put_piece` 는 넣지 않고 `AskPerson` 으로 답한다. 부르는 쪽은 두 글을 이미 가지고 있으므로 그것을 보이고 묻는다.
