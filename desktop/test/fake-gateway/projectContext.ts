@@ -5,8 +5,8 @@ import type { FakeKernelReply } from "./fakeGateway";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../tests/fixtures/project_context_contract_v1.json", import.meta.url), "utf8"));
 /** Each fake Gateway owns isolated status; never reads a user project or settings file. */
-export function projectContextReplies(): (method: string, params: Record<string, unknown>) => FakeKernelReply {
-  let status: ContextStatus = structuredClone(fixture.methods.status.result);
+export function projectContextReplies(first: ContextStatus = fixture.methods.status.result): (method: string, params: Record<string, unknown>) => FakeKernelReply {
+  let status = structuredClone(first);
   const samples = new Map<string, { result: unknown }>(Object.values(fixture.methods as Record<string, { method: string; result: unknown }>).map(sample => [sample.method, sample]));
   return (method, params) => {
     const sample = samples.get(method);
@@ -19,7 +19,14 @@ export function projectContextReplies(): (method: string, params: Record<string,
       status = structuredClone(params.enabled ? fixture.methods.configure.result : fixture.methods.status.result);
       return { result: structuredClone(status) };
     }
+    if (method === PROJECT_METHODS.list && !status.enabled) return { result: { ...structuredClone(fixture.methods.list.result), pieces: [] } };
     if (!status.enabled) return { error: structuredClone(fixture.disabled.error) };
+    if (method === PROJECT_METHODS.setReading) {
+      if (typeof params.reading !== "boolean") return { error: { code: -32602, message: "invalid fixture reading" } };
+      status = { ...status, progress: { ...status.progress, reading: params.reading } };
+      return { result: structuredClone(status) };
+    }
+    if (method === PROJECT_METHODS.clearIndex) status = structuredClone(fixture.methods.clearIndex.result);
     return { result: structuredClone(sample.result) };
   };
 }

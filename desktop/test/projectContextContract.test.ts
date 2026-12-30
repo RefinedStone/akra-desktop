@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { GatewayConnection } from "../src/main/gatewayConnection";
-import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS } from "../src/shared/projectContext";
+import { CONTEXT_RECIPIENTS, PIECE_KINDS, PIECE_STATUSES, PROJECT_CHANGED, PROJECT_METHODS, SOURCE_KINDS, TALK_PROVIDERS, TALK_SPEAKERS, type ContextStatus } from "../src/shared/projectContext";
 import { BASIC_RECORDING, startFakeGateway, uniqueTestEndpoint } from "./fake-gateway/fakeGateway";
 import { contractTypeErrors } from "./fixtures/contractTypes";
 
 const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/project_context_contract_v1.json", import.meta.url), "utf8"));
 const types: Record<keyof typeof PROJECT_METHODS, readonly [string, string]> = {
   status: ["EmptyContext", "ContextStatus"], configure: ["ConfigureParams", "ContextStatus"],
+  setReading: ["SetReadingParams", "ContextStatus"],
   list: ["EmptyContext", "ListContextResult"], find: ["FindContextParams", "FindContextResult"],
   lend: ["LendParams", "LendResult"], putPiece: ["PutPieceParams", "Piece"],
   editPiece: ["EditPieceParams", "Piece"], pinPiece: ["PinPieceParams", "Piece"],
@@ -26,6 +27,7 @@ it("types the same request/response JSON as Rust and rejects unknown fields and 
     lines.push(bad(paramsType, { ...sample.params, unknown: null }), bad(resultType, { ...sample.result, unknown: null }));
   }
   lines.push(typed("IndexedTalk", contract.indexedTalk), typed("TalkCheckpoint", contract.checkpoint));
+  for (const progress of Object.values(contract.progressByPhase)) lines.push(typed("ReadProgress", progress));
   for (const author of contract.authors) lines.push(typed("PieceAuthor", author));
   for (const snapshot of contract.readPiecesByStatus) lines.push(typed("ReadPiece", snapshot));
   for (const listed of contract.listedPiecesByStatus) lines.push(typed("ListedPiece", listed));
@@ -52,10 +54,10 @@ it("names every method, closed value and OFF response from the common fixture", 
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
   expect(contract.changed).toEqual({ method: PROJECT_CHANGED, params: {} });
   expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS });
-  expect(contract.methods.status.result).toEqual({ enabled: false, readTalks: 0, totalTalks: 0 });
+  expect(contract.methods.status.result).toEqual({ enabled: false, progress: { reading: false, readTalks: 0, failedTalks: 0, totalTalks: 0 } });
 });
 
-async function withGateway(projectContext: boolean, run: (request: (method: string, params?: object) => Promise<Record<string, unknown>>) => Promise<void>, host?: string) {
+async function withGateway(projectContext: boolean | ContextStatus, run: (request: (method: string, params?: object) => Promise<Record<string, unknown>>) => Promise<void>, host?: string) {
   const gateway = await startFakeGateway(uniqueTestEndpoint(), BASIC_RECORDING, { projectContext, hosts: ["fixture-remote"] });
   const replies = new Map<number, Record<string, unknown>>();
   let online = false;
@@ -88,6 +90,7 @@ it("serves OFF status and configure through the real Desktop transport, then rep
     for (const method of Object.values(PROJECT_METHODS).filter(method => !contract.disabled.allowedMethods.includes(method))) {
       expect((await request(method)).error).toEqual(contract.disabled.error);
     }
+    expect((await request(PROJECT_METHODS.list)).result).toEqual({ ...contract.methods.list.result, pieces: [] });
     expect((await request(PROJECT_METHODS.configure, contract.methods.configure.params)).result).toEqual(contract.methods.configure.result);
     for (const [name, sample] of Object.entries(contract.methods) as Array<[string, { method: string; params: object; result: unknown }]>) {
       if (name === "status" || name === "configure") continue;
@@ -95,6 +98,16 @@ it("serves OFF status and configure through the real Desktop transport, then rep
     }
     await request(PROJECT_METHODS.configure, { enabled: false, lockedProjects: [] });
     expect((await request(PROJECT_METHODS.find, contract.methods.find.params)).error).toEqual(contract.disabled.error);
+  });
+});
+
+it("keeps the reading state that a request changed, from any phase the screen starts in", async () => {
+  const { failed, retrying } = contract.progressByPhase;
+  await withGateway({ enabled: true, progress: failed }, async request => {
+    expect((await request(PROJECT_METHODS.setReading, { reading: true })).result).toEqual({ enabled: true, progress: retrying });
+    expect((await request(PROJECT_METHODS.status)).result).toEqual({ enabled: true, progress: retrying });
+    await request(PROJECT_METHODS.clearIndex, { projectId: null });
+    expect((await request(PROJECT_METHODS.status)).result).toEqual(contract.methods.clearIndex.result);
   });
 });
 

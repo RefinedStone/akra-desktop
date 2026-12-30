@@ -78,6 +78,7 @@ fn method<P: DeserializeOwned + Serialize, R: DeserializeOwned + Serialize>(
 fn methods_round_trip_and_reject_unknown_fields_and_values() {
     method::<Empty, ContextStatus>("status", PROJECT_STATUS_METHOD);
     method::<ConfigureRequest, ContextStatus>("configure", PROJECT_CONFIGURE_METHOD);
+    method::<SetReadingRequest, ContextStatus>("setReading", PROJECT_READING_METHOD);
     method::<Empty, ListResponse>("list", PROJECT_LIST_METHOD);
     method::<FindRequest, FindResponse>("find", PROJECT_FIND_METHOD);
     method::<LendRequest, LendResponse>("lend", PROJECT_LEND_METHOD);
@@ -91,6 +92,9 @@ fn methods_round_trip_and_reject_unknown_fields_and_values() {
     let fixture = contract();
     closed::<IndexedTalk>(&fixture["indexedTalk"]);
     closed::<TalkCheckpoint>(&fixture["checkpoint"]);
+    for sample in fixture["progressByPhase"].as_object().unwrap().values() {
+        closed::<ReadProgress>(sample);
+    }
     assert_eq!(
         fixture["methods"].as_object().unwrap().len(),
         PROJECT_METHODS.len()

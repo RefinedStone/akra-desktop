@@ -5,8 +5,12 @@
       "params": {},
       "result": {
         "enabled": false,
-        "readTalks": 0,
-        "totalTalks": 0
+        "progress": {
+          "reading": false,
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        }
       }
     },
     "configure": {
@@ -17,8 +21,27 @@
       },
       "result": {
         "enabled": true,
-        "readTalks": 1,
-        "totalTalks": 2
+        "progress": {
+          "reading": true,
+          "readTalks": 1,
+          "failedTalks": 0,
+          "totalTalks": 2
+        }
+      }
+    },
+    "setReading": {
+      "method": "akra/project/reading",
+      "params": {
+        "reading": false
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "reading": false,
+          "readTalks": 1,
+          "failedTalks": 0,
+          "totalTalks": 2
+        }
       }
     },
     "list": {
@@ -330,8 +353,12 @@
       },
       "result": {
         "enabled": true,
-        "readTalks": 0,
-        "totalTalks": 0
+        "progress": {
+          "reading": false,
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 2
+        }
       }
     }
   },
@@ -342,7 +369,8 @@
   "disabled": {
     "allowedMethods": [
       "akra/project/status",
-      "akra/project/configure"
+      "akra/project/configure",
+      "akra/project/list"
     ],
     "error": {
       "code": -32000,
@@ -574,5 +602,43 @@
       },
       "status": "sourceMissing"
     }
-  ]
+  ],
+  "progressByPhase": {
+    "reading": {
+      "reading": true,
+      "readTalks": 1,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "retrying": {
+      "reading": true,
+      "readTalks": 2,
+      "failedTalks": 1,
+      "totalTalks": 3
+    },
+    "paused": {
+      "reading": false,
+      "readTalks": 1,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "failed": {
+      "reading": false,
+      "readTalks": 2,
+      "failedTalks": 1,
+      "totalTalks": 3
+    },
+    "done": {
+      "reading": false,
+      "readTalks": 3,
+      "failedTalks": 0,
+      "totalTalks": 3
+    },
+    "cleared": {
+      "reading": false,
+      "readTalks": 0,
+      "failedTalks": 0,
+      "totalTalks": 3
+    }
+  }
 }

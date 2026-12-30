@@ -2,6 +2,7 @@
 export const PROJECT_METHODS = {
   status: "akra/project/status",
   configure: "akra/project/configure",
+  setReading: "akra/project/reading",
   list: "akra/project/list",
   find: "akra/project/find",
   lend: "akra/project/lend",
@@ -71,7 +72,17 @@ export interface Lend {
   readonly piece: ReadPiece;
   readonly at: number;
 }
-export interface ContextStatus { readonly enabled: boolean; readonly readTalks: number; readonly totalTalks: number }
+export interface ContextStatus { readonly enabled: boolean; readonly progress: ReadProgress }
+/** 화면의 단계는 이 값으로 안다. 표는 D1 의 M1 계약, 단계마다의 본보기는 `progressByPhase` 이다. */
+export interface ReadProgress {
+  readonly reading: boolean;
+  readonly readTalks: number;
+  /** 열지 못한 대화이다. `readTalks` 에 들지 않고, 다시 읽어서 열릴 때까지 남는다. */
+  readonly failedTalks: number;
+  readonly totalTalks: number;
+}
+/** 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. */
+export interface SetReadingParams { readonly reading: boolean }
 export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
 export interface ListContextResult { readonly projects: readonly Project[]; readonly pieces: readonly ListedPiece[] }
 export interface FindContextParams {
