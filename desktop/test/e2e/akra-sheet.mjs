@@ -95,7 +95,8 @@ try {
   await input.press("End");
   await input.press("Enter");
   assert.equal(await input.inputValue(), "설정을 따른다\n");
-  await commitComposition(input, "Enter", {}, 3);
+  // The Enter after the syllable still makes the new line here, so nothing cancels it.
+  assert.deepEqual(await commitComposition(input, "Enter", {}, 3), { composingDown: true, trailingDown: true });
   assert.equal((await page.evaluate(() => window.__akraSheetFixture.calls)).length, 1);
   await input.press("ControlOrMeta+Enter");
   await page.waitForFunction(() => window.__akraSheetFixture.calls.length === 2);
