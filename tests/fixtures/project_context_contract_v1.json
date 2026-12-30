@@ -96,7 +96,9 @@
             "sourceKind": "talk",
             "sourceRef": "codex:thread-example:item-1",
             "sourceVersion": "v1",
-            "seenAt": 1800000000000
+            "seenAt": 1800000000000,
+            "kind": "decision",
+            "status": "needsReview"
           }
         ],
         "excerpts": [
@@ -144,7 +146,9 @@
               "sourceKind": "talk",
               "sourceRef": "codex:thread-example:item-1",
               "sourceVersion": "v1",
-              "seenAt": 1800000000000
+              "seenAt": 1800000000000,
+              "kind": "decision",
+              "status": "unchecked"
             },
             "at": 1800000000001
           }
@@ -350,6 +354,13 @@
     "speaker": [
       "user",
       "agent"
+    ],
+    "pieceStatus": [
+      "unchecked",
+      "current",
+      "needsReview",
+      "checking",
+      "sourceMissing"
     ]
   },
   "indexedTalk": {
@@ -370,5 +381,79 @@
     "sourceId": "thread-example",
     "cursor": "opaque-next",
     "complete": false
-  }
+  },
+  "authors": [
+    {
+      "kind": "person"
+    },
+    {
+      "kind": "akra"
+    },
+    {
+      "kind": "bot",
+      "workId": "work-example"
+    }
+  ],
+  "readPiecesByStatus": [
+    {
+      "pieceId": "piece-1",
+      "projectId": "p-example",
+      "ask": "샘플 저장 위치는?",
+      "text": "샘플은 로컬에 둔다.",
+      "sourceKind": "talk",
+      "sourceRef": "codex:thread-example:item-1",
+      "sourceVersion": "v1",
+      "seenAt": 1800000000000,
+      "kind": "decision",
+      "status": "unchecked"
+    },
+    {
+      "pieceId": "piece-1",
+      "projectId": "p-example",
+      "ask": "샘플 저장 위치는?",
+      "text": "샘플은 로컬에 둔다.",
+      "sourceKind": "talk",
+      "sourceRef": "codex:thread-example:item-1",
+      "sourceVersion": "v1",
+      "seenAt": 1800000000000,
+      "kind": "decision",
+      "status": "current"
+    },
+    {
+      "pieceId": "piece-1",
+      "projectId": "p-example",
+      "ask": "샘플 저장 위치는?",
+      "text": "샘플은 로컬에 둔다.",
+      "sourceKind": "talk",
+      "sourceRef": "codex:thread-example:item-1",
+      "sourceVersion": "v1",
+      "seenAt": 1800000000000,
+      "kind": "decision",
+      "status": "needsReview"
+    },
+    {
+      "pieceId": "piece-1",
+      "projectId": "p-example",
+      "ask": "샘플 저장 위치는?",
+      "text": "샘플은 로컬에 둔다.",
+      "sourceKind": "talk",
+      "sourceRef": "codex:thread-example:item-1",
+      "sourceVersion": "v1",
+      "seenAt": 1800000000000,
+      "kind": "decision",
+      "status": "checking"
+    },
+    {
+      "pieceId": "piece-1",
+      "projectId": "p-example",
+      "ask": "샘플 저장 위치는?",
+      "text": "샘플은 로컬에 둔다.",
+      "sourceKind": "talk",
+      "sourceRef": "codex:thread-example:item-1",
+      "sourceVersion": "v1",
+      "seenAt": 1800000000000,
+      "kind": "decision",
+      "status": "sourceMissing"
+    }
+  ]
 }

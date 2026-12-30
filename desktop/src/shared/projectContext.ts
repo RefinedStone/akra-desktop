@@ -16,12 +16,14 @@ export const PROJECT_METHODS = {
 export const PROJECT_CHANGED = "akra/project/changed";
 export const PROJECT_DISABLED = "project_context_disabled";
 export const PIECE_KINDS = ["decision", "fact", "method", "state"] as const;
+export const PIECE_STATUSES = ["unchecked", "current", "needsReview", "checking", "sourceMissing"] as const;
 export const SOURCE_KINDS = ["said", "talk", "commit", "pull_request", "file", "document", "web"] as const;
 export const CONTEXT_RECIPIENTS = ["local", "dot"] as const;
 export const TALK_PROVIDERS = ["codex", "claude"] as const;
 export const TALK_SPEAKERS = ["user", "agent"] as const;
 
 export type PieceKind = (typeof PIECE_KINDS)[number];
+export type PieceStatus = (typeof PIECE_STATUSES)[number];
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 export type TalkProvider = (typeof TALK_PROVIDERS)[number];
 export type ProjectPlace =
@@ -52,6 +54,8 @@ export interface Piece {
 }
 export interface PieceRef { readonly pieceId: string; readonly projectId: string }
 export interface ReadPiece extends PieceRef {
+  readonly kind: PieceKind;
+  readonly status: PieceStatus;
   readonly ask: string | null;
   readonly text: string;
   readonly sourceKind: SourceKind;
