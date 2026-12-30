@@ -412,6 +412,28 @@ fn a_plan_may_cite_two_files_and_repeat_what_is_still_open() {
 }
 
 #[test]
+fn a_plan_that_still_wants_to_research_what_a_person_was_asked_is_kept() {
+    let world = World::new([
+        plan("facts", json!([research("환불"), research("취소")])),
+        pick(&["app/reserve.rs"]),
+        plan(
+            "facts",
+            json!([found("취소", "남는다", "app/reserve.rs"), research("알림")]),
+        ),
+        pick(&["app/review.rs"]),
+        plan(
+            "facts",
+            json!([research("환불"), found("알림", "없다", "app/review.rs")]),
+        ),
+    ]);
+    world.run();
+    let work = world.work();
+    assert!(world.attempts().iter().all(|(_, state)| *state == Passed));
+    assert_eq!(work.questions.len(), 1);
+    assert_eq!(work.questions[0].text, "환불");
+}
+
+#[test]
 fn a_plan_that_cites_a_file_it_was_not_given_is_refused() {
     let made_up = "app/reserve.rs\napp/made_up.rs";
     let bad = plan("ready", json!([found("취소", "남는다", made_up)]));
