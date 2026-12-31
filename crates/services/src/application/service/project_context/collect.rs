@@ -786,8 +786,13 @@ impl ProjectContextCollectService {
                 .store
                 .add_projects(std::slice::from_ref(&entry.project))
             {
-                Ok(()) if entry.project.locked => (self.inputs.locked)(),
-                Ok(()) => {}
+                Ok(()) => {
+                    // A project that was forgotten after `entries` was made is not added.
+                    let gone = || matches!(self.store.project(&entry.project.id), Ok(None));
+                    if entry.project.locked && !gone() {
+                        (self.inputs.locked)();
+                    }
+                }
                 Err(ProjectContextStoreError::SecretInText | ProjectContextStoreError::Stale) => {
                     rejected.insert(entry.project.id.clone());
                 }
