@@ -24,7 +24,7 @@ export interface ContextSource {
   openTalk(place: TalkPlace): Promise<boolean>;
 }
 
-export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "onNotification">, openTalk: ContextSource["openTalk"]): ContextSource & { dispose(): void } {
+export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "onNotification">, openTalk: ContextSource["openTalk"]): ContextSource & { observeLocks(seen: number): void; dispose(): void } {
   let snapshot: KnownContext;
   let stopped = false, dirty = false;
   /** 이름을 가려야 할 수도 있는 알림의 수이다. */
@@ -78,18 +78,22 @@ export function connectContext(client: Pick<JsonRpcClient, "requestBounded" | "o
     try { await request(method, params); } finally { await refresh(); }
   }
 
+  // work/read로 잠금 변경을 먼저 알 수도 있다. 진행 중이던 목록의 답은 그때부터 버린다.
+  function observeLocks(seen?: number): void {
+    if (seen !== undefined && seen <= lockChanges) return;
+    lockChanges = seen ?? lockChanges;
+    changes += 1;
+    doubt();
+    if (listeners.size > 0 || reading) void refresh();
+  }
   const unsubscribe = client.onNotification((method, params) => {
     if (method !== PROJECT_CHANGED) return;
-    // 모으기가 나아간 알림은 보이던 것을 그대로 두고 뒤에서 읽는다. 수를 말하지 않는 옛 Gateway 이면 무엇이 바뀌었는지 모른다.
     const seen = (params as Partial<ProjectChanged> | undefined)?.lockChanges;
-    if (seen === undefined || seen !== lockChanges) {
-      lockChanges = seen ?? lockChanges;
-      changes += 1;
-      doubt();
-    }
-    if (listeners.size > 0 || reading) void refresh();
+    if (seen === undefined || seen > lockChanges) observeLocks(seen);
+    else if (listeners.size > 0 || reading) void refresh();
   });
   return {
+    observeLocks,
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     refresh,
