@@ -114,6 +114,46 @@ fn only_a_repository_that_is_neither_listed_nor_forgotten_is_new() {
     assert_eq!(world.new_folders(), [&*new, &*opened]);
 }
 
+/// 잊은 폴더에 저장소를 새로 만들어도 목록에 없다. 설정이 까닭을 보일 수 있게 그 폴더를 준다 (#4714).
+#[test]
+fn a_folder_that_is_left_out_because_it_was_forgotten_is_told() {
+    let world = World::new();
+    let shop = world.repository("sample-shop");
+    world.say("talk-old", "sample-shop", &["간판은 나무로 합니다"]);
+    let told = || {
+        let listed = world.context().list().unwrap();
+        let mut names = listed.projects.iter().map(|it| &*it.project.name);
+        assert_eq!(
+            names.any(|it| it == "sample-shop"),
+            listed.forgotten_folders.is_empty()
+        );
+        let folders = listed.forgotten_folders.iter();
+        folders.map(std::path::PathBuf::from).collect::<Vec<_>>()
+    };
+    world.turn_on();
+    world.collected(4);
+    world.lock("sample-booking");
+    assert_eq!(told(), [Path::new(""); 0]);
+
+    world.forget("sample-shop");
+    assert_eq!(told(), [Path::new(&shop)]);
+    std::fs::remove_dir_all(Path::new(&shop).join(".git")).unwrap();
+    world.repository("sample-shop");
+    identify(&shop);
+    world.say("talk-new", "sample-shop", &["간판은 돌로 합니다"]);
+    assert_eq!(told(), [Path::new(&shop)]);
+    // 저장소가 아닌 폴더도 같다.
+    world.forget("sample-memo");
+    assert_eq!(told(), [&world.folder("sample-memo"), &shop].map(Path::new));
+
+    world.context().configure(configure(false)).unwrap();
+    assert_eq!(told().len(), 2);
+    // 지운 폴더에는 까닭을 보일 것이 없다.
+    std::fs::remove_dir_all(&shop).unwrap();
+    let left = world.context().list().unwrap().forgotten_folders;
+    assert_eq!(left.len(), 1);
+}
+
 /// Claude Code 에서만 쓴 저장소는 처음 볼 때 스스로 잠긴다. 앞의 목록에서 새 것이라고 들은 화면에 잠금이 바뀌었다고 알린다.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_repository_that_is_locked_by_itself_is_announced_as_a_lock() {

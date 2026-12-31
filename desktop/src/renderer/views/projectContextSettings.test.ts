@@ -371,6 +371,17 @@ it("forgets, clears, pauses and turns off with one request each", async () => {
   expect(g.view().note!.text).toBe("맥락이 꺼져 있어서 바꾸지 않았습니다.");
 });
 
+it("reads the folders of forgotten projects with the list, and an old Gateway has none", async () => {
+  let forgottenFolders: string[] | undefined;
+  const g = setup({ enabled: true, progress: progress("done", 9) }, [project("a")], (method) => method === methods.list ? { projects: g.server.projects, pieces: [], forgottenFolders } : undefined);
+  await settle();
+  expect(g.view().forgotten).toEqual([]);
+  forgottenFolders = ["/fixture/b"];
+  g.notify();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(g.view().forgotten).toEqual(["/fixture/b"]);
+});
+
 it("asks only for the count while reading, and works with or without a notification", async () => {
   const g = setup({ enabled: true, progress: progress("reading", 4) });
   await settle();

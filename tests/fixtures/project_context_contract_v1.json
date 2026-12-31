@@ -135,6 +135,9 @@
         ],
         "newFolders": [
           "C:/fixture/new"
+        ],
+        "forgottenFolders": [
+          "C:/fixture/forgotten"
         ]
       }
     },

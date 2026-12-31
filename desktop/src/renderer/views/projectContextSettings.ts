@@ -64,6 +64,8 @@ export interface ContextView {
   readonly status: ContextStatus;
   /** 아직 읽지 않았으면 null 이다. */
   readonly projects: readonly ListedProject[] | null;
+  /** 잊은 프로젝트의 폴더이다. 목록과 함께 읽는다. */
+  readonly forgotten: readonly string[];
   /** 켜면서 잠그려고 고른 프로젝트이다. 고르는 중이 아니면 null 이다. 이미 잠긴 것은 들지 않는다. */
   readonly picks: ReadonlySet<string> | null;
   /** 답을 기다리는 일이다. 그동안 다른 일을 보내지 않는다. */
@@ -124,11 +126,11 @@ export function openContextSettings(link: ContextLink) {
     try {
       let status = statusOf(await request(methods.status, {}));
       if (late()) { dirty = true; return; }
-      if (!view) set({ status, projects: null, picks: null, doing: null, unread: false, note: null });
-      let projects: ContextView["projects"] = null;
+      if (!view) set({ status, projects: null, forgotten: [], picks: null, doing: null, unread: false, note: null });
+      let projects: ContextView["projects"] = null, forgotten = view!.forgotten;
       if (status.enabled || view?.picks) {
         projects = view?.projects ?? null;
-        if (list || !projects || view?.picks) projects = (await request<ListContextResult>(methods.list, {})).projects;
+        if (list || !projects || view?.picks) ({ projects, forgottenFolders: forgotten = [] } = await request<ListContextResult>(methods.list, {}));
         if (late()) { dirty = true; return; }
         // 켜져 있으면 목록을 만들 때 전체 수와 읽기 상태도 바뀐다.
         if (list && status.enabled) status = statusOf(await request(methods.status, {}));
@@ -141,7 +143,7 @@ export function openContextSettings(link: ContextLink) {
         // 다른 창에서 먼저 켰다. 고른 것이 잠긴 것처럼 보이지 않게 한다.
         if (status.enabled && picks.size > 0) note = failure("projectContext.failed.notLocked");
       }
-      set({ ...view!, status, projects, picks: status.enabled ? null : picks, unread: false, note });
+      set({ ...view!, status, projects, forgotten, picks: status.enabled ? null : picks, unread: false, note });
     } catch (error) {
       if (late()) { dirty = true; return; }
       if (view) set({ ...view, unread: true });

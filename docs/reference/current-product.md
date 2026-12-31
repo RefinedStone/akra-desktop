@@ -2014,6 +2014,8 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   Later conversations in that repository are not collected either: while the switch is on, Akra keeps their ids, so they
   stay out also when the folder is moved again or removed.
   A new repository in the folder of a forgotten project does not appear in the context. In another folder it appears.
+  The settings list each folder that is left out for this reason and still exists, and show the reason. Akra keeps no
+  path of a forgotten project: the folders come from the original conversations. There is no way to undo a forget yet.
 - Conversations of a removed worktree belong to the repository that has the remote address written in them, also when
   Git left files in the folder. A lock on the folder itself, or on a repository that it was part of, comes first. When
   two or more repositories on this computer have that address, Akra cannot tell which one it is: the folder is added as
