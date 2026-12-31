@@ -248,21 +248,19 @@ impl TalkIndexPort for SqliteTalkIndex {
         self.transact(TransactionBehavior::Deferred, |tx| {
             Ok(tx
                 .query_row(
-                    "SELECT project_id,generation,cursor,complete FROM checkpoints
-                 WHERE provider=?1 AND source_id=?2",
+                    &format!("{CHECKPOINTS} WHERE provider=?1 AND source_id=?2"),
                     params![provider_key(provider), source_id],
-                    |row| {
-                        Ok(TalkCheckpoint {
-                            project_id: row.get(0)?,
-                            generation: row.get(1)?,
-                            provider,
-                            source_id: source_id.into(),
-                            cursor: row.get(2)?,
-                            complete: row.get(3)?,
-                        })
-                    },
+                    read_checkpoint,
                 )
                 .optional()?)
+        })
+    }
+
+    fn checkpoints(&self) -> StoreResult<Vec<TalkCheckpoint>> {
+        self.transact(TransactionBehavior::Deferred, |tx| {
+            let mut select = tx.prepare(CHECKPOINTS)?;
+            let rows = select.query_map([], read_checkpoint)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
 
@@ -463,6 +461,20 @@ fn provider_key(provider: TalkProvider) -> &'static str {
         TalkProvider::Codex => "codex",
         TalkProvider::Claude => "claude",
     }
+}
+
+const CHECKPOINTS: &str =
+    "SELECT project_id,generation,provider,source_id,cursor,complete FROM checkpoints";
+
+fn read_checkpoint(row: &rusqlite::Row<'_>) -> rusqlite::Result<TalkCheckpoint> {
+    Ok(TalkCheckpoint {
+        project_id: row.get(0)?,
+        generation: row.get(1)?,
+        provider: read_provider(&row.get::<_, String>(2)?)?,
+        source_id: row.get(3)?,
+        cursor: row.get(4)?,
+        complete: row.get(5)?,
+    })
 }
 
 fn read_provider(value: &str) -> rusqlite::Result<TalkProvider> {

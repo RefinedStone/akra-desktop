@@ -659,11 +659,16 @@ impl ProjectContextCollectService {
         let found = self.places.projects(&all);
         let saved = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
+        let checkpoints = self.index.checkpoints().map_err(storage)?;
+        let mut checkpoints: BTreeMap<_, _> = checkpoints
+            .into_iter()
+            .map(|it| (source_key(it.provider, &it.source_id), it))
+            .collect();
         let mut entries = Vec::new();
         for (source, talk) in talks {
             let provider = self.sources[source].provider;
             let key = source_key(provider, &talk.id);
-            let checkpoint = self.index.checkpoint(provider, &talk.id).map_err(storage)?;
+            let checkpoint = checkpoints.remove(&key);
             let project = if let Some(checkpoint) = &checkpoint {
                 // Never reassign, including when the assigned project is now missing or forgotten.
                 saved

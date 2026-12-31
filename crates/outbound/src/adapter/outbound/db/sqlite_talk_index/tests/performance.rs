@@ -136,3 +136,31 @@ fn a_question_to_forty_thousand_lines_cost() {
         report(&format!("{label}: now, each after a write"), written);
     }
 }
+
+#[test]
+#[ignore = "synthetic 504-talk measurement; run explicitly with --ignored --nocapture"]
+fn checkpoint_read_cost() {
+    let home = Home::new();
+    let index = home.open();
+    let talks: Vec<_> = (0..504)
+        .map(|at| talk("synthetic", &format!("item-{at:03}"), "결제"))
+        .collect();
+    for talk in &talks {
+        put(&index, talk);
+    }
+    for _ in 0..3 {
+        let started = Instant::now();
+        for talk in &talks {
+            let read = index.checkpoint(talk.provider, &talk.source_id).unwrap();
+            assert!(read.is_some());
+        }
+        let each = started.elapsed();
+        let started = Instant::now();
+        assert_eq!(index.checkpoints().unwrap().len(), talks.len());
+        println!(
+            "talks={} each={each:?} all={:?}",
+            talks.len(),
+            started.elapsed()
+        );
+    }
+}

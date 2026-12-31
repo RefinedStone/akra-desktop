@@ -10,6 +10,8 @@ pub trait TalkIndexPort: Send + Sync {
         provider: TalkProvider,
         source_id: &str,
     ) -> StoreResult<Option<TalkCheckpoint>>;
+    /// 모든 대화의 checkpoint 이다. 한 때의 것을 한 번에 읽는다. 대화를 모두 볼 때는 `checkpoint` 를 대화마다 부르지 않는다.
+    fn checkpoints(&self) -> StoreResult<Vec<TalkCheckpoint>>;
     /// 허용 목록을 질의 조건에 적용한다. 목록 밖의 글은 점수 계산에도 들어가지 않는다.
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>>;
     /// 검색어마다 색인의 낱말로 나누고, 같은 범위에서 드문 만큼 무게를 준다. 조각을 토막과 같은 기준으로 견줄 때 쓴다.

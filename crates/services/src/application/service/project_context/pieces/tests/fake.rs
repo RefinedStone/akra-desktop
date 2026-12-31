@@ -282,6 +282,9 @@ impl TalkIndexPort for Fake {
     fn checkpoint(&self, _: TalkProvider, _: &str) -> StoreResult<Option<TalkCheckpoint>> {
         panic!("only M16 collects")
     }
+    fn checkpoints(&self) -> StoreResult<Vec<TalkCheckpoint>> {
+        panic!("only M16 collects")
+    }
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         let mut data = self.call("index");
         data.searches.push(request.clone());
