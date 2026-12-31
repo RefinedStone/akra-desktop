@@ -29,6 +29,7 @@ test("the world opens only folders below its throwaway root, never the user's ho
   refused(folder("user", "akra"));
   symlinkSync(folder("user", "akra"), join(root, "link"), "junction");
   refused(join(root, "link"));
-  if (process.platform !== "linux") refused(join(root, "USER", "AKRA"));
+  // 대소문자를 구분하지 않는 디스크에서는 같은 폴더이다. 구분하는 디스크의 다른 폴더도 거절한다.
+  refused(folder("USER", "AKRA"));
   assertThrowaway("AKRA_HOME", folder("user-2"), root);
 });
