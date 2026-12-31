@@ -79,7 +79,13 @@ impl LocalTextEmbedder {
         }
         if matches!(*state, State::Resting) {
             *state = State::Broken;
-            *state = State::Awake(Box::new(Awake::read(&self.folder)?));
+            let awake = Awake::read(&self.folder).inspect_err(|error| {
+                // A file that could not be opened now can be a good file at the next question.
+                if error.is::<std::io::Error>() {
+                    *state = State::Resting;
+                }
+            })?;
+            *state = State::Awake(Box::new(awake));
             rest_later(Arc::downgrade(&self.state));
         }
         let State::Awake(awake) = &mut *state else {
@@ -111,12 +117,15 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 fn rest_later(state: Weak<Mutex<State>>) {
     std::thread::spawn(move || {
+        let mut wait = REST;
         loop {
-            std::thread::sleep(REST);
+            std::thread::sleep(wait);
             let Some(state) = state.upgrade() else { return };
             let mut state = lock(&state);
             match &*state {
-                State::Awake(awake) if awake.used.elapsed() < REST => {}
+                State::Awake(awake) if awake.used.elapsed() < REST => {
+                    wait = REST - awake.used.elapsed();
+                }
                 State::Awake(_) => {
                     *state = State::Resting;
                     return;

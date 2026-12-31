@@ -6,6 +6,7 @@ use crate::application::port::outbound::talk_index_port::{
     TalkKey, TalkMatch, TalkSearch, TalkTerm,
 };
 use crate::domain::project_context::{rules, *};
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
 const CARD_CHARS: usize = 500;
@@ -31,13 +32,15 @@ pub(super) fn find(
     service: &ProjectContextService,
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
-    Ok(search(service, &request)?.0)
+    let meaning = LazyCell::new(|| meaning(service, &request.query));
+    Ok(search(service, &request, &meaning)?.0)
 }
 
 /// 답과, 글자 수를 세기 전에 고른 토막이다.
 fn search(
     service: &ProjectContextService,
     request: &FindRequest,
+    meaning: &LazyCell<Option<Vec<f32>>, impl FnOnce() -> Option<Vec<f32>>>,
 ) -> ContextResult<(FindResponse, Vec<TalkExcerpt>)> {
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
@@ -74,7 +77,7 @@ fn search(
     let mut search = TalkSearch {
         allowed_projects: ids,
         terms,
-        meaning: meaning(service, &request.query),
+        meaning: LazyCell::force(meaning).clone(),
         talks: None,
         limit: rules::MAX_EXCERPTS,
         excerpt_chars: EXCERPT_CHARS,
@@ -108,7 +111,8 @@ pub(super) fn find_more(
     service: &ProjectContextService,
     request: FindRequest,
 ) -> ContextResult<FindResponse> {
-    let (mut response, chosen) = search(service, &request)?;
+    let meaning = LazyCell::new(|| meaning(service, &request.query));
+    let (mut response, chosen) = search(service, &request, &meaning)?;
     let projects = service.store.projects().map_err(storage)?;
     let scope = allowed(
         &projects,
@@ -117,17 +121,19 @@ pub(super) fn find_more(
         ContextRecipient::Local,
     );
     let named = rules::rank(&scope, &request.query, &[]);
+    let allowed_projects = scope.ids();
+    let terms = search_terms(&request, &projects, &named);
+    if allowed_projects.is_empty() || terms.is_empty() {
+        return Ok(response);
+    }
     let mut search = TalkSearch {
-        allowed_projects: scope.ids(),
-        terms: search_terms(&request, &projects, &named),
-        meaning: meaning(service, &request.query),
+        allowed_projects,
+        terms,
+        meaning: LazyCell::force(&meaning).clone(),
         talks: None,
         limit: 0,
         excerpt_chars: EXCERPT_CHARS,
     };
-    if search.allowed_projects.is_empty() || search.terms.is_empty() {
-        return Ok(response);
-    }
     let mut talks: Vec<TalkKey> = Vec::new();
     for excerpt in &response.excerpts {
         let talk = TalkKey {

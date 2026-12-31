@@ -13,7 +13,7 @@ const START: i32 = 0;
 const END: i32 = 2;
 const UNKNOWN: i32 = 3;
 /// The model reads this many tokens, with the start and the end.
-const MOST: usize = 512;
+pub(super) const MOST: usize = 512;
 /// An unknown letter is worse than every known piece by this much.
 const UNKNOWN_PENALTY: f64 = 10.0;
 /// The mark before each word.
