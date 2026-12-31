@@ -33,7 +33,9 @@ export function linkContextSettings(client: Client): () => void {
 export async function stopClaudeTalks({ client }: ContextLink, ended: () => boolean): Promise<void> {
   while (!ended()) {
     try {
-      if ((await client.requestBounded<ContextStatus>(methods.status, {}, WAIT_MS))?.claudeTalks !== true) return;
+      const status = await client.requestBounded<ContextStatus>(methods.status, {}, WAIT_MS);
+      // 답을 기다리는 동안 다시 켰을 수 있다. 그 뒤의 새 동의를 거두지 않는다.
+      if (ended() || status?.claudeTalks !== true) return;
       await client.requestBounded(methods.setClaude, { read: false } satisfies SetClaudeParams, WAIT_MS);
       return;
     } catch (error) {
