@@ -115,8 +115,13 @@ async fn read_talk_after(
     let mut cursor = place.as_ref().and_then(|place| place.cursor.clone());
     let mut fragments = Vec::new();
     let mut more = true;
+    let mut saw_first_message = true;
     let mut websocket = connect_for(upstream, CLIENT, true).await?;
     for page_index in 0..MAX_PAGES {
+        // 저장한 자리에서 이어 읽으면 첫 글은 전에 보았다. 처음부터 읽을 때마다 다시 본다.
+        if cursor.is_none() {
+            saw_first_message = false;
+        }
         let params = json!({
             "threadId": talk_id, "limit": PAGE_LIMIT, "sortDirection": "asc", "deferImages": true, "cursor": cursor
         });
@@ -132,9 +137,15 @@ async fn read_talk_after(
         let entries = page["data"].as_array().context("invalid talk item list")?;
         // 목록의 `preview` 와 `threadSource` 로는 모른다. Codex 는 `preview` 에서 `## My request for Codex:` 앞을 지우고,
         // 갈라 낸 대화의 `threadSource` 를 비운다. 자리를 주지 않으므로 다음에도 첫 글부터 본다.
-        if entries.iter().any(is_handed_work) {
-            (fragments, place, more) = (Vec::new(), None, false);
-            break;
+        // 뒤의 글은 보지 않는다. 사람이 자신의 대화에 작업자의 글을 붙여 넣을 수 있다.
+        if !saw_first_message
+            && let Some(first) = entries.iter().find(|entry| is_message_of_user(entry))
+        {
+            if starts_with_handed_work(first) {
+                (fragments, place, more) = (Vec::new(), None, false);
+                break;
+            }
+            saw_first_message = true;
         }
         let ids = entries.iter().map(item_id).collect::<Result<Vec<_>>>()?;
         let known = sought
@@ -188,10 +199,15 @@ async fn read_talk_after(
     })
 }
 
-fn is_handed_work(entry: &Value) -> bool {
-    let parts = entry["item"]["content"].as_array().into_iter().flatten();
-    let mut texts = parts.filter_map(|part| part["text"].as_str());
-    entry["item"]["type"] == "userMessage" && texts.any(|text| text.starts_with(HANDED_WORK_MARK))
+fn is_message_of_user(entry: &Value) -> bool {
+    entry["item"]["type"] == "userMessage"
+}
+
+/// kernel 은 표지를 첫 조각의 맨 앞에 둔다. 다른 자리의 표지는 인용이다.
+fn starts_with_handed_work(message: &Value) -> bool {
+    message["item"]["content"][0]["text"]
+        .as_str()
+        .is_some_and(|text| text.starts_with(HANDED_WORK_MARK))
 }
 
 /// 사람이나 AI 가 한 말이면 준다. 추론, 압축 표시, hook 의 글은 아이템의 종류로 빠진다.
