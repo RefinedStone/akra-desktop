@@ -253,6 +253,22 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
         self.read(|tx| rows(tx, "SELECT payload FROM forgotten ORDER BY rowid", []))
     }
 
+    fn forget_talk(&self, project_id: &str, source_id: &str) -> StoreResult<()> {
+        self.write(|tx| {
+            let query = "SELECT payload FROM forgotten WHERE project_id=?1";
+            let marker: Option<ForgottenProject> = rows(tx, query, [project_id])?.pop();
+            let marker = marker.filter(|it| !it.source_ids.iter().any(|id| id == source_id));
+            if let Some(mut marker) = marker {
+                marker.source_ids.push(source_id.to_owned());
+                tx.execute(
+                    "UPDATE forgotten SET payload=?2 WHERE project_id=?1",
+                    [project_id, &payload(&marker)?],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     fn save_progress(&self, progress: &ReadProgress) -> StoreResult<()> {
         self.write(|tx| {
             let status = ContextStatus {

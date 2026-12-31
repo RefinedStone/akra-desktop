@@ -339,3 +339,33 @@ fn a_repository_and_its_copy_that_were_listed_apart_keep_their_own_locks() {
         }
     }
 }
+
+/// 잊은 저장소를 옮기고, 거기에서 말하고, 다시 옮기거나 지운다 (#4727). 가운데 폴더가 없어지면 그 식별자를 읽을 수 없다.
+#[test]
+fn a_forgotten_repository_that_is_moved_twice_does_not_come_back() {
+    for removes in [false, true] {
+        let world = World::new();
+        let shop = world.shop();
+        world.turn_on();
+        world.collected(4);
+        world.lock("shop");
+        until("an identity", || world.knows("shop"));
+        world.forget("shop");
+        world.moves(&shop);
+        world.say("talk-inside", "shop-moved/src", &[NEW]);
+        assert_eq!(world.shops(), []);
+        let moved = format!("{shop}-moved");
+        if removes {
+            std::fs::remove_dir_all(&moved).unwrap();
+        } else {
+            std::fs::rename(&moved, format!("{shop}-again")).unwrap();
+        }
+        assert_eq!(world.context().list().unwrap().projects.len(), 2);
+        world.collected(3);
+        assert!(!world.stored(NEW) && !world.stored("shop-moved"));
+        // 그 자리에 만든 다른 저장소는 나온다.
+        world.repository("shop-moved");
+        world.say("talk-other", "shop-moved", &[FONT]);
+        assert_eq!(world.shops(), [("shop-moved".into(), false, 1)]);
+    }
+}

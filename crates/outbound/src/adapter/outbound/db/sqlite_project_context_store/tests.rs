@@ -431,6 +431,26 @@ fn an_identity_that_comes_after_a_forget_is_forgotten_too() {
     assert!(store.projects().unwrap().is_empty());
 }
 
+/// 잊은 저장소에서 더 말했다 (#4727).
+#[test]
+fn a_talk_that_comes_after_a_forget_is_forgotten_once() {
+    let home = Home::new();
+    let store = home.open();
+    store.add_projects(&["a", "b"].map(project)).unwrap();
+    store.configure(true, &[], false).unwrap();
+    let forgotten = store.forget("a", 0, &ids(&["codex:대화-1"])).unwrap();
+    for id in ["codex:대화-1", "codex:대화-2", "codex:대화-2"] {
+        store.forget_talk("a", id).unwrap();
+        store.forget_talk("b", id).unwrap();
+    }
+    let both = ForgottenProject {
+        source_ids: ids(&["codex:대화-1", "codex:대화-2"]),
+        ..forgotten.clone()
+    };
+    let expected = [both, marker_of_the_repository(&forgotten)];
+    assert_eq!(home.open().forgotten().unwrap(), expected);
+}
+
 #[test]
 fn a_piece_without_a_source_is_refused() {
     let home = Home::new();
