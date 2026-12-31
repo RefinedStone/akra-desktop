@@ -82,4 +82,27 @@ pub trait TalkSourcePort: Send + Sync {
     ///
     /// 자리의 아이템이 원본에서 없어졌으면 (대화를 되돌렸을 때) 처음부터 다시 준다. 그때 같은 말은 `item_id` 가 같다.
     fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage>;
+
+    /// 말 하나의 지금 글이다. 원본에 없으면 `None` 이다. 바로 읽지 못하는 구현은 처음부터 한 쪽씩 읽다가 찾으면 멈춘다. 쪽마다
+    /// `go_on` 을 보고, 거짓이면 더 읽지 않고 오류로 끝낸다.
+    fn item_text(
+        &self,
+        talk_id: &str,
+        item_id: &str,
+        go_on: &dyn Fn() -> bool,
+    ) -> Result<Option<String>> {
+        let mut position = None;
+        loop {
+            anyhow::ensure!(go_on(), "the talk is not read any more");
+            let page = self.talk_after(talk_id, position.as_deref())?;
+            let item = page.fragments.into_iter().find(|it| it.item_id == item_id);
+            if let Some(item) = item {
+                return Ok(Some(item.text));
+            }
+            if !page.more || page.position == position {
+                return Ok(None);
+            }
+            position = page.position;
+        }
+    }
 }

@@ -49,6 +49,8 @@ pub struct ProjectContextService {
     // 많으면 몇 초가 걸린다.
     state: RwLock<ContextStatus>,
     order: ArrivalOrder,
+    /// 새 조각은 하나씩 적는다. 상태는 함께 잡으므로 찾기와 목록은 적기를 기다리지 않는다.
+    putting: Mutex<()>,
 }
 
 /// 상태의 잠금을 온 순서대로 얻게 한다. 표준 잠금은 기다리는 것들의 순서를 약속하지 않아서, 먼저 온 동의가 목록을
@@ -113,6 +115,7 @@ impl ProjectContextService {
             inputs,
             state: RwLock::new(initial),
             order: ArrivalOrder::default(),
+            putting: Mutex::default(),
         }
     }
 
@@ -186,10 +189,7 @@ impl ProjectContextService {
 
     /// 봇은 잠긴 이름을 가린 글을 인용한다. 원문의 그 자리를 적는다: 장부의 글은 가리지 않고, 줄 때마다 지금의 잠금으로
     /// 가린다. 되돌린 글이 상한을 넘으면 가린 채로 적는다.
-    fn verify(&self, piece: &mut Piece, names: &LockedNames) -> ContextResult<()> {
-        rules::validate_piece(piece).map_err(|_| refused("invalid_piece"))?;
-        let source = (self.inputs.source)(&piece.project_id, piece.source_kind, &piece.source_ref)?
-            .ok_or_else(|| refused("source_missing"))?;
+    fn verify(piece: &mut Piece, source: &Source, names: &LockedNames) -> ContextResult<()> {
         if piece.source_kind == SourceKind::Talk {
             let text = source.text.as_deref();
             let quoted = text.and_then(|text| names.quoted(text, &piece.text));
@@ -201,17 +201,19 @@ impl ProjectContextService {
         Ok(())
     }
 
-    fn put(&self, request: PutPieceRequest, names: &LockedNames) -> ContextResult<Piece> {
+    fn put(
+        &self,
+        request: PutPieceRequest,
+        source: &Source,
+        names: &LockedNames,
+    ) -> ContextResult<Piece> {
         let PutPieceRequest {
             mut piece,
             covers,
             expected_generation,
+            current_project: _,
         } = request;
-        self.project(&piece.project_id, expected_generation)?;
-        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
-            return Err(refused("invalid_piece"));
-        }
-        self.verify(&mut piece, names)?;
+        Self::verify(&mut piece, source, names)?;
         let current = self
             .store
             .pieces(std::slice::from_ref(&piece.project_id))
@@ -393,12 +395,34 @@ impl ProjectContextPort for ProjectContextService {
         Ok(LendResponse { lends })
     }
 
+    /// 원본은 상태를 놓고 읽는다: 긴 대화를 읽는 동안에도 찾기와 잠그기가 답한다. 적기 바로 앞에서 상태를 다시 본다.
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece> {
-        let _state = self.enabled()?;
+        let piece = &request.piece;
+        let look = || {
+            let state = self.readable()?;
+            let project = self.project(&piece.project_id, request.expected_generation)?;
+            if project.locked && request.current_project.as_ref() != Some(&project.id) {
+                return Err(ProjectContextError::Stale);
+            }
+            Ok(state)
+        };
+        let claude_before = look()?.claude_talks;
+        if piece.id.trim().is_empty() || piece.covered_by.is_some() {
+            return Err(refused("invalid_piece"));
+        }
+        rules::validate_piece(piece).map_err(|_| refused("invalid_piece"))?;
+        let source = (self.inputs.source)(&piece.project_id, piece.source_kind, &piece.source_ref)?
+            .ok_or_else(|| refused("source_missing"))?;
+        let _putting = self.putting.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = look()?;
+        // 읽는 사이에 Claude 의 동의를 거두었다.
+        if claude_before && !state.claude_talks {
+            return Err(ProjectContextError::Stale);
+        }
         let projects = self.store.projects().map_err(storage)?;
         // 봇은 이 프로젝트의 글을 받았으므로 그 이름은 가리지 않는다.
         let names = LockedNames::new(&projects, Some(&request.piece.project_id), &[]);
-        let mut piece = self.put(request, &names)?;
+        let mut piece = self.put(request, &source, &names)?;
         // 답은 화면과 일 장부에 출처로 남는다.
         names.hide_quote(&mut piece);
         Ok(piece)

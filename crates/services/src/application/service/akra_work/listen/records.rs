@@ -1,9 +1,10 @@
 //! 듣는 봇에게 지난 기록을 함께 준다 (plan 65 §4.4, #4568). 무엇을 찾고 무엇이 잠겼는지는 `ProjectContextPort` 가 정하고
 //! 여기서 계산하지 않는다. 봇은 준 것만 인용하고, port 가 받은 문장만 출처로 남는다.
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
@@ -34,6 +35,10 @@ pub(super) const PICK_UNKNOWN: &str =
 /// 늦은 저장은 뒤에 끝날 수 있다. 저장하지 못했다고 말하지 않는다.
 const UNSURE: &str = "\n이번에 정하신 것을 적어 두었는지 아직 확인하지 못했습니다.";
 const LOST: &str = "\n이번에 정하신 것 가운데 적어 두지 못한 것이 있습니다. 다시 말씀해 주세요.";
+/// 인용한 글을 원본에서 확인하지 못한 채 답했다. 끝나면 `Kept::later` 가 이어서 말한다.
+const CHECKING: &str = "\n답의 출처는 아직 확인하고 있습니다. 끝나면 이어서 알립니다.";
+const UNSOURCED: &str = "\n답의 출처를 적어 두지 못했습니다.";
+const LATER: &str = "앞의 답";
 const FOUND: &str = "찾은 지난 기록은";
 
 /// 기록을 함께 줄 때만 바꾸는 지시이다. 앞의 것은 `INSTRUCTIONS` 에 있는 글이다.
@@ -654,22 +659,115 @@ impl Records {
             covers: covers
                 .filter(|_| quoted.is_none())
                 .map(|it| it.read.piece_id.clone()),
+            current_project: self.now.clone(),
             expected_generation: *generation,
         })
     }
 }
 
 /// 답의 출처와, 남기지 못한 것을 사람에게 알리는 말이다.
+#[derive(Default)]
 pub(super) struct Kept {
     pub read: Vec<ReadPiece>,
     pub notice: String,
 }
 
+/// 적으라고 한 문장 하나이다.
+struct Asked {
+    /// 지난 대화의 문장이다. 아니면 사람이 이번에 정한 것이다.
+    quoted: bool,
+    text: String,
+    /// 바꾸려는 앞의 글이다.
+    old: String,
+}
+
+/// 답이 나갈 때까지 적지 못한 것이다. `puts` 는 `asked` 의 차례대로 온다.
+pub(super) struct Late {
+    asked: Vec<Asked>,
+    puts: Receiver<ContextResult<Piece>>,
+}
+
+impl Late {
+    pub(super) fn has_source(&self) -> bool {
+        self.asked.iter().any(|it| it.quoted)
+    }
+}
+
+impl Kept {
+    fn tell(&mut self, notice: &str) {
+        if !self.notice.contains(notice) {
+            self.notice.push_str(notice);
+        }
+    }
+
+    fn add(&mut self, asked: &Asked, put: ContextResult<Piece>) {
+        match put {
+            // 같은 글이 이미 있으면 port 는 있던 조각을 돌려준다. 사람이 여는 것은 그 조각이므로 출처도 그것의 것이다.
+            Ok(piece) if asked.quoted => {
+                let piece = ReadPiece::from(&piece);
+                if !self.read.iter().any(|it| same(it, &piece)) {
+                    self.read.push(piece);
+                }
+            }
+            Ok(_) => (),
+            Err(ProjectContextError::Storage(_)) if asked.quoted => self.tell(UNSOURCED),
+            Err(_) if asked.quoted => (),
+            Err(ProjectContextError::AskPerson) => self.notice.push_str(&format!(
+                "\n앞에 고정해 두신 ‘{}’와 이번의 ‘{}’가 다릅니다. 아직 바꾸지 않았습니다. 바꾸려면 앞의 것의 고정을 풀고 다시 말씀해 주세요.",
+                asked.old, asked.text,
+            )),
+            Err(_) => self.tell(LOST),
+        }
+    }
+
+    /// 늦게 끝난 것을 답의 뒤에 이어서 하는 말이다. 사람이 정한 것을 다 적었으면 할 말이 없다.
+    fn later(&self, has_source: bool) -> Option<String> {
+        let source = match (has_source, self.read.is_empty()) {
+            (true, false) => "의 출처를 확인했습니다.",
+            (true, true) => "의 출처를 확인하지 못했습니다.",
+            (false, _) if self.notice.is_empty() => return None,
+            (false, _) => "에 덧붙입니다.",
+        };
+        Some(format!("{LATER}{source}{}", self.notice))
+    }
+}
+
+/// 온 차례대로 적는 스레드 하나이다. 적기가 멈춰도 스레드는 늘지 않고, 뒤에 온 것도 잃지 않는다.
+///
+/// shortcut: 아직 적지 못한 것은 메모리에만 있다. 그동안 Gateway 가 꺼지면 잃는다. 자주 나면 장부에 적는다.
+struct Writer(Sender<Box<dyn FnOnce() + Send>>);
+
+impl Default for Writer {
+    fn default() -> Self {
+        let (send, jobs) = channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::spawn(move || {
+            for job in jobs {
+                let _ = catch_unwind(AssertUnwindSafe(job));
+            }
+        });
+        Self(send)
+    }
+}
+
 /// 맥락의 port 를 부르는 곳이다. 답이 없으면 (`None`) 그 부름이 끝났는지 모른다. 답이 늦으면 기다리지 않고, 그 부름이 끝날 때까지 새로 부르지 않는다: 멈춘 부름이 쌓이지
-/// 않는다.
+/// 않는다. 찾기만 그렇게 부른다. 적기는 `writer` 가 하므로 늦은 적기가 다음 말의 찾기를 막지 않는다.
 #[derive(Default)]
 pub(super) struct Reader {
     late: Mutex<Option<JoinHandle<()>>>,
+    writer: Writer,
+}
+
+/// 오류의 글에는 기록의 글이나 이름이 있을 수 있다. 종류만 적는다.
+fn warn<T>(answer: Option<&ContextResult<T>>) {
+    let kind = match answer {
+        Some(Ok(_) | Err(ProjectContextError::Disabled)) => return,
+        Some(Err(ProjectContextError::Stale)) => "stale",
+        Some(Err(ProjectContextError::AskPerson)) => "ask_person",
+        Some(Err(ProjectContextError::Refused(_))) => "refused",
+        Some(Err(ProjectContextError::Storage(_))) => "storage",
+        None => "no_answer",
+    };
+    tracing::warn!(kind, "the past records did not answer");
 }
 
 impl Reader {
@@ -697,16 +795,7 @@ impl Reader {
             }
             answer.ok()
         };
-        // 오류의 글에는 기록의 글이나 이름이 있을 수 있다. 종류만 적는다.
-        let kind = match &answer {
-            Some(Ok(_) | Err(ProjectContextError::Disabled)) => return answer,
-            Some(Err(ProjectContextError::Stale)) => "stale",
-            Some(Err(ProjectContextError::AskPerson)) => "ask_person",
-            Some(Err(ProjectContextError::Refused(_))) => "refused",
-            Some(Err(ProjectContextError::Storage(_))) => "storage",
-            None => "no_answer",
-        };
-        tracing::warn!(kind, "the past records did not answer");
+        warn(answer.as_ref());
         answer
     }
 
@@ -743,7 +832,8 @@ impl Reader {
         }
     }
 
-    /// 답의 출처를 모으고 남길 문장을 넣는다. 지난 대화의 문장은 답이 인용했고 port 가 받았을 때만 출처이다.
+    /// 답의 출처를 모으고 남길 문장을 넣는다. 지난 대화의 문장은 답이 인용했고 port 가 받았을 때만 출처이다. `wait` 안에 끝나지
+    /// 않은 것은 `Late` 로 준다. 버려도 적기는 이어진다.
     pub(super) fn keep(
         &self,
         port: &Arc<dyn ProjectContextPort>,
@@ -752,52 +842,89 @@ impl Reader {
         turn: &super::Turn,
         saw: &Projects,
         at: i64,
-    ) -> Kept {
+    ) -> (Kept, Option<Late>) {
         let cited = |id: &String| turn.cites.contains(id);
         let pieces = records.pieces.iter().filter(|it| cited(&it.id));
-        let mut read: Vec<_> = pieces.map(|it| it.read.clone()).collect();
-        let mut notice = String::new();
+        let mut kept = Kept {
+            read: pieces.map(|it| it.read.clone()).collect(),
+            notice: String::new(),
+        };
+        let (mut asked, mut requests) = (Vec::new(), Vec::new());
         // 어느 프로젝트인지 묻는 말에는 적을 자리가 없다.
         for keep in turn.more.keep.iter().filter(|_| !turn.more.asks) {
             let quoted = records.excerpts.iter().find(|it| it.id == keep.source);
             if quoted.is_some_and(|it| !cited(&it.id)) {
                 continue;
             }
-            let request = records.request(keep, quoted.map(|it| &it.from), turn, saw, at);
-            let put = match request {
-                Some(it) => self.call(port, wait, move |port| port.put_piece(it)),
-                None => Some(Err(ProjectContextError::Refused("not_given".into()))),
-            };
-            match put {
-                // 같은 글이 이미 있으면 port 는 있던 조각을 돌려준다. 사람이 여는 것은 그 조각이므로 출처도 그것의 것이다.
-                Some(Ok(piece)) if quoted.is_some() => {
-                    let piece = ReadPiece::from(&piece);
-                    if !read.iter().any(|it| same(it, &piece)) {
-                        read.push(piece);
+            requests.push(records.request(keep, quoted.map(|it| &it.from), turn, saw, at));
+            let old = records.pieces.iter().find(|it| it.id == keep.covers);
+            asked.push(Asked {
+                quoted: quoted.is_some(),
+                text: keep.text.trim().to_owned(),
+                old: old.map_or_else(String::new, |it| it.text.clone()),
+            });
+        }
+        let (send, puts) = channel();
+        let port = port.clone();
+        self.write(move || {
+            for request in requests {
+                let put = match request {
+                    Some(it) => port.put_piece(it),
+                    None => Err(ProjectContextError::Refused("not_given".into())),
+                };
+                warn(Some(&put));
+                let _ = send.send(put);
+            }
+        });
+        let until = Instant::now() + wait;
+        while !asked.is_empty() {
+            match puts.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(put) => kept.add(&asked.remove(0), put),
+                Err(_) => {
+                    warn::<()>(None);
+                    let late = Late { asked, puts };
+                    if late.has_source() {
+                        kept.tell(CHECKING);
                     }
+                    if late.asked.iter().any(|it| !it.quoted) {
+                        kept.tell(UNSURE);
+                    }
+                    return (kept, Some(late));
                 }
-                Some(Ok(_)) => (),
-                _ if quoted.is_some() => (),
-                Some(Err(ProjectContextError::AskPerson)) => {
-                    let old = records.pieces.iter().find(|it| it.id == keep.covers);
-                    notice.push_str(&format!(
-                        "\n앞에 고정해 두신 ‘{}’와 이번의 ‘{}’가 다릅니다. 아직 바꾸지 않았습니다. 바꾸려면 앞의 것의 고정을 풀고 다시 말씀해 주세요.",
-                        old.map_or("", |it| it.text.as_str()),
-                        keep.text.trim(),
-                    ));
-                }
-                None if !notice.contains(UNSURE) => notice.push_str(UNSURE),
-                Some(Err(_)) if !notice.contains(LOST) => notice.push_str(LOST),
-                _ => (),
             }
         }
-        Kept { read, notice }
+        (kept, None)
+    }
+
+    /// 늦은 것이 끝나면 답에 이어서 할 말을 준다. 답을 적은 뒤에 부른다. 적기가 끝난 뒤에 차례가 온다.
+    pub(super) fn finish(
+        &self,
+        late: Late,
+        say: impl FnOnce(Vec<ReadPiece>, String) + Send + 'static,
+    ) {
+        self.write(move || {
+            let mut kept = Kept::default();
+            for asked in &late.asked {
+                // 적다가 패닉하면 오지 않는다.
+                let stopped = |_| Err(ProjectContextError::Storage("stopped".into()));
+                kept.add(asked, late.puts.recv().unwrap_or_else(stopped));
+            }
+            if let Some(text) = kept.later(late.has_source()) {
+                say(kept.read, text);
+            }
+        });
+    }
+
+    fn write(&self, job: impl FnOnce() + Send + 'static) {
+        let _ = self.writer.0.send(Box::new(job));
     }
 }
 
-/// 찾은 것을 먼저 보인 말이다. 어느 말에도 답하지 않는다.
+/// 찾은 것을 먼저 보인 말이거나 늦은 출처를 이은 말이다. 어느 말에도 답하지 않는다.
 pub(super) fn is_note(said: &Said) -> bool {
-    said.who == Speaker::Akra && said.answers.is_empty() && said.text.starts_with(FOUND)
+    said.who == Speaker::Akra
+        && said.answers.is_empty()
+        && [FOUND, LATER].iter().any(|it| said.text.starts_with(it))
 }
 
 /// 첫째 것들부터 번갈아 놓는다. 자리가 모자라도 말마다 앞의 것이 남는다.

@@ -8,7 +8,7 @@ mod search;
 
 use decisions::{Choice, change_decisions};
 pub(super) use decisions::{DELEGATED, change_decision, is_option, is_said, own_words};
-use records::{Past, Question, Records};
+use records::{Late, Past, Question, Records};
 pub use repository::RepositoryIssue;
 
 use std::collections::HashSet;
@@ -62,6 +62,8 @@ pub struct ListenContext {
     pub budget: Budget,
     /// 지난 기록이다. 없거나 꺼져 있으면 보내는 글이 그대로이다.
     pub past: Option<Arc<dyn ProjectContextPort>>,
+    /// 듣기가 끝난 뒤에 이어서 한 말이 있다. 다른 스레드에서 부른다.
+    pub later: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -744,8 +746,9 @@ impl ListenService {
             if let Some(records) = records.filter(|_| turn.more.asks) {
                 said.project_candidates = records.candidates(&turn.heard);
             }
-            self.cite(context, batch, turn, &mut said, wait, at);
+            let late = self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
+            self.cite_later(context, said, late);
             return Ok(true);
         }
         if batch.cards.iter().any(|card| {
@@ -769,8 +772,9 @@ impl ListenService {
         };
         if let Some(guidance) = guidance {
             said.text = guidance;
-            self.cite(context, batch, turn, &mut said, wait, at);
+            let late = self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
+            self.cite_later(context, said, late);
             return Ok(true);
         }
         let goal = messages()
@@ -897,7 +901,7 @@ impl ListenService {
                 findings: vec![],
             });
         }
-        self.cite(context, batch, turn, &mut said, wait, at);
+        let late = self.cite(context, batch, turn, &mut said, wait, at);
         self.ledger.save(
             &mut work,
             WorkChange {
@@ -906,13 +910,14 @@ impl ListenService {
                 said: Some(&said),
             },
         )?;
+        self.cite_later(context, said, late);
         if let Some(card) = batch.cards.iter_mut().find(|c| c.id == work.id) {
             card.revision = work.revision;
         }
         Ok(true)
     }
 
-    /// 답이 읽은 것과, 읽지 못했거나 적지 못한 것을 답에 남긴다.
+    /// 답이 읽은 것과, 읽지 못했거나 적지 못한 것을 답에 남긴다. 아직 적고 있는 것을 돌려준다.
     fn cite(
         &self,
         context: &ListenContext,
@@ -921,19 +926,21 @@ impl ListenService {
         said: &mut Said,
         wait: Duration,
         at: i64,
-    ) {
-        let mut notice = String::new();
+    ) -> Option<Late> {
+        let (mut notice, mut late) = (String::new(), None);
         if let (Some(port), Some(records)) = (&context.past, &batch.records) {
             let mut saw = batch.saw();
             // 일의 카드는 지금 프로젝트의 글이다.
             if !batch.cards.is_empty() {
                 saw.extend(records.now.clone());
             }
-            let kept = (self.records).keep(port, wait, records, turn, &saw, at);
+            let kept;
+            (kept, late) = (self.records).keep(port, wait, records, turn, &saw, at);
             said.read_pieces = kept.read;
             notice = kept.notice;
         }
-        let sourced = batch.cards.iter().any(|c| turn.cites.contains(&c.id));
+        let sourced = batch.cards.iter().any(|c| turn.cites.contains(&c.id))
+            || late.as_ref().is_some_and(Late::has_source);
         if matches!(turn.action, Action::Reply) && !sourced && said.read_pieces.is_empty() {
             said.text.push_str(" (출처 없음)");
         }
@@ -941,6 +948,28 @@ impl ListenService {
         if batch.unread {
             said.text.push_str(records::UNREAD);
         }
+        late
+    }
+
+    /// 답을 붙잡지 않고, 늦게 적은 출처를 답의 다음 말로 붙인다. 화면은 앞에서 받은 말을 다시 읽지 않는다.
+    fn cite_later(&self, context: &ListenContext, answer: Said, late: Option<Late>) {
+        let Some(late) = late else {
+            return;
+        };
+        let (ledger, later) = (self.ledger.clone(), context.later.clone());
+        self.records.finish(late, move |read_pieces, text| {
+            let said = Said {
+                text,
+                read_pieces,
+                project_candidates: Vec::new(),
+                answers: Vec::new(),
+                ..answer
+            };
+            match ledger.say(&said) {
+                Ok(_) => later(),
+                Err(error) => tracing::warn!(%error, "akra could not show a late source"),
+            }
+        });
     }
 }
 

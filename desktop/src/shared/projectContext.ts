@@ -155,7 +155,7 @@ export interface LendParams {
 export interface LendResult { readonly lends: readonly Lend[] }
 /** 구조 보기가 `WorkView.bots` 의 시도로 묻는다. */
 export interface LendsParams { readonly attemptIds: readonly string[] }
-export interface PutPieceParams { readonly piece: Piece; readonly covers: string | null; readonly expectedGeneration: number }
+export interface PutPieceParams { readonly piece: Piece; readonly covers: string | null; readonly currentProject: string | null; readonly expectedGeneration: number }
 export interface EditPieceParams { readonly piece: PieceRef; readonly ask: string | null; readonly text: string; readonly expectedGeneration: number }
 export interface PinPieceParams { readonly piece: PieceRef; readonly pinned: boolean; readonly expectedGeneration: number }
 export interface DeletePieceParams { readonly piece: PieceRef; readonly expectedGeneration: number }

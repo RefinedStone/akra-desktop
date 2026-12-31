@@ -19,6 +19,8 @@ struct History {
     arriving: Vec<Value>,
     talk_pages: Vec<Value>,
     requests: Vec<Value>,
+    /// `thread/items/read` 가 없는 옛 Codex 이다.
+    old: bool,
 }
 
 impl History {
@@ -39,16 +41,27 @@ impl History {
                     }
                     Some(_) => return Err("invalid cursor".into()),
                 };
-                let end =
-                    (start + params["limit"].as_u64().unwrap() as usize).min(self.entries.len());
-                let data = self.entries[start.min(end)..end].to_vec();
+                let turn = &params["turnId"];
+                let in_turn = |entry: &&Value| turn.is_null() || entry["turnId"] == *turn;
+                let entries: Vec<_> = self.entries.iter().filter(in_turn).cloned().collect();
+                let end = (start + params["limit"].as_u64().unwrap() as usize).min(entries.len());
+                let data = entries[start.min(end)..end].to_vec();
                 let next =
-                    (end < self.entries.len()).then(|| format!("{}:{end}", self.cursor_generation));
+                    (end < entries.len()).then(|| format!("{}:{end}", self.cursor_generation));
                 if !self.arriving.is_empty() {
                     let arrived = self.arriving.remove(0);
                     self.entries.push(arrived);
                 }
                 Ok(json!({ "data": data, "nextCursor": next }))
+            }
+            "thread/items/read" if self.old => Err("unknown variant".into()),
+            "thread/items/read" => {
+                let wanted = |entry: &&Value| {
+                    let ids = params["itemIds"].as_array().unwrap();
+                    entry["turnId"] == params["turnId"] && ids.contains(&entry["item"]["id"])
+                };
+                let data: Vec<_> = self.entries.iter().filter(wanted).collect();
+                Ok(json!({ "data": data }))
             }
             "thread/list" => {
                 let index = cursor.map_or(0, |cursor| cursor.parse::<usize>().unwrap());
@@ -189,6 +202,61 @@ fn a_talk_longer_than_one_call_is_read_to_the_end_while_it_grows() {
     let new = read_on(&source, &mut position, || {});
     assert_eq!(new, spoken_ids(12_100..12_350));
     assert!(history.lock().unwrap().item_requests() - before <= 4);
+}
+
+/// 인용한 말 하나를 확인하려고 긴 대화의 앞을 모두 읽지 않는다.
+#[test]
+fn one_item_of_a_long_talk_is_read_without_the_pages_before_it() {
+    let in_turn = |turn: &str, index| {
+        let mut entry = entry(index);
+        entry["turnId"] = json!(turn);
+        entry
+    };
+    let early = (0..20_000).map(|index| in_turn("early", index));
+    let late = (0..300).map(|index| in_turn("late", index));
+    let entries: Vec<_> = early.chain(late).collect();
+    for old in [false, true] {
+        let (source, history) = source(History {
+            entries: entries.clone(),
+            old,
+            ..Default::default()
+        });
+        let read = |turn, item| {
+            let id = id_in(turn, item);
+            source.item_text("t", &id, &|| true).unwrap()
+        };
+        assert_eq!(read("late", "i150").as_deref(), Some("물음 150"));
+        // 첫 말을 보는 쪽 하나와, 옛 Codex 이면 그 턴의 쪽 둘이다.
+        let pages = history.lock().unwrap().item_requests();
+        assert_eq!(pages, if old { 3 } else { 1 });
+        assert_eq!(read("early", "i1").as_deref(), Some("답 1"));
+        // 도구의 출력과 없는 아이템이다.
+        assert_eq!((read("late", "i2"), read("late", "i300")), (None, None));
+    }
+}
+
+/// 사람의 말이 없는 대화를 끝까지 읽지 않는다.
+#[test]
+fn one_item_of_a_talk_without_a_person_is_read_up_to_that_item() {
+    let entries = (0..20_000).filter(|index| index % 3 != 0).map(entry);
+    let (source, history) = source(History {
+        entries: entries.collect(),
+        ..Default::default()
+    });
+    let read = source.item_text("t", &id_in("turn", "i400"), &|| true);
+    assert_eq!(read.unwrap().as_deref(), Some("답 400"));
+    assert_eq!(history.lock().unwrap().item_requests(), 3);
+}
+
+/// 맡긴 일의 대화에는 다른 프로젝트의 글이 있다. 뒤의 말을 바로 읽어도 주지 않는다.
+#[test]
+fn one_item_of_a_handed_work_is_not_given() {
+    let (source, _) = source(History {
+        entries: vec![user("a", HANDED_WORK_MARK), user("b", "뒤의 말")],
+        ..Default::default()
+    });
+    let read = source.item_text("t", &id_in("turn", "b"), &|| true);
+    assert_eq!(read.unwrap(), None);
 }
 
 #[test]

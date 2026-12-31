@@ -262,6 +262,8 @@ pub struct PutPieceRequest {
     pub piece: Piece,
     /// 같은 프로젝트에서 이 조각이 덮는다고 제안한 앞 조각의 id 이다. 덮어도 되는지는 M7 이 M4 의 규칙으로 정한다.
     pub covers: Option<String>,
+    /// 잠긴 프로젝트에는 그것이 지금 프로젝트일 때만 적는다. 글을 받은 뒤에 사람이 잠갔을 수 있다.
+    pub current_project: Option<String>,
     pub expected_generation: u64,
 }
 

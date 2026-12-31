@@ -163,6 +163,7 @@ impl GiveBackService<'_> {
                 ..found.piece.clone()
             };
             let put = self.context.put_piece(PutPieceRequest {
+                current_project: Some(piece.project_id.clone()),
                 piece,
                 covers: None,
                 expected_generation: generation,

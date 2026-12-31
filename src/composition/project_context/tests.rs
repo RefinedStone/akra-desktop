@@ -381,6 +381,7 @@ pub(crate) fn piece(
             pinned: false,
         },
         covers: None,
+        current_project: None,
         expected_generation: project.generation,
     }
 }
@@ -1150,6 +1151,61 @@ fn a_quote_is_checked_in_the_one_original_item_of_its_project() {
     world.context().clear_index(request).unwrap();
     assert_eq!(put(&booking, right, "사흘 전까지"), Ok(()));
     assert_eq!(put(&memo, right, "사흘 전까지"), refused("source_missing"));
+}
+
+/// 긴 대화에서 인용을 확인하는 동안에도 찾기와 잠그기가 답한다. 그 사이에 잠그거나 잊거나 끈 프로젝트에는 적지 않는다.
+#[test]
+fn a_quote_that_is_being_checked_holds_nothing_and_is_checked_again_before_it_is_kept() {
+    type Change = fn(&ProjectContext, &Project);
+    let changes: [(Change, Option<ProjectContextError>); 4] = [
+        (|_, _| (), None),
+        (
+            |context, project| {
+                let locked = context.lock(LockRequest {
+                    project_id: project.id.clone(),
+                    locked: true,
+                    expected_generation: project.generation,
+                });
+                assert!(locked.unwrap().locked);
+            },
+            Some(ProjectContextError::Stale),
+        ),
+        (
+            |context, project| {
+                let forgotten = context.forget(ForgetRequest {
+                    project_id: project.id.clone(),
+                    expected_generation: project.generation,
+                });
+                forgotten.unwrap();
+            },
+            Some(ProjectContextError::Stale),
+        ),
+        (
+            |context, _| assert!(!context.configure(configure(false)).unwrap().enabled),
+            Some(ProjectContextError::Disabled),
+        ),
+    ];
+    for (change, refused) in changes {
+        let world = World::new();
+        world.turn_on();
+        world.collected(3);
+        let booking = world.project("sample-booking");
+        let quote = talk_item("talk-refund", 1);
+        let request = piece(&booking, SourceKind::Talk, &quote, REFUND);
+        let (reading, release) = hold(&world.codex.reading);
+        let context = world.context();
+        let putting = std::thread::spawn(move || context.put_piece(request));
+        reading.recv_timeout(LONG).unwrap();
+        let asked = Instant::now();
+        assert_eq!(world.texts("좌석").len(), 1);
+        change(&world.context(), &booking);
+        assert!(asked.elapsed() < PROMPT);
+        drop(release);
+        assert_eq!(putting.join().unwrap().err(), refused);
+        let kept = if refused.is_some() { 0 } else { 1 };
+        world.turn_on();
+        assert_eq!(world.context().list().unwrap().pieces.len(), kept);
+    }
 }
 
 /// 찾기의 잠금과 모으기의 잠금을 거꾸로 잡는 길이 있으면 여기서 멈춘다.

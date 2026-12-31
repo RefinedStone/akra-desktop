@@ -946,7 +946,7 @@ Run `bash scripts/check_native_pr.sh` for broad native changes.
 | M21 #4585 | `TalkProvider::Claude`, 기존 `claude_cli/host/`; 원본 port 는 별도 워커 |
 | M16 #4586 | `ListedProject`, `ProjectPlacesPort`, `ReadProgress/TalkCheckpoint/ForgottenProject`, `set_reading`, `ProjectContextStorePort::add_projects/save_progress`, `project_context/collect.rs` |
 | M17 #4587 | `PROJECT_METHODS` 와 요청/응답, `gateway/project_context.rs`, `cli/project.rs`. CLI 는 `grantedProjects` 를 비우고 폴더의 프로젝트를 `currentProject` 로 보낸다 |
-| M9 #4568 | `FindRequest.grantedProjects`, `FindResponse/ProjectCard/ReadPiece/ProjectCandidate`, `PutPieceRequest.covers` 와 `AskPerson`, 고른 프로젝트 `Said.projectId`, `AkraWorkHost` 연결 자리 |
+| M9 #4568 | `FindRequest.grantedProjects`, `FindResponse/ProjectCard/ReadPiece/ProjectCandidate`, `PutPieceRequest.covers/currentProject` 와 `AskPerson`, 고른 프로젝트 `Said.projectId`, `AkraWorkHost` 연결 자리 |
 | M10 #4569 | `Piece.ask/Decision.borrowed`, `AkraWorkHost` 연결 자리 |
 | M11 #4570 | `LendRequest.grantedProjects/LendResponse`, `DotThrowService` 연결 자리, `WorkView.bots` 채우기 (`host/conversation.rs`) |
 | M19 #4588 | `PutPieceRequest.covers` 와 `AskPerson`, `LookService` 연결 자리, `akra_work/give_back.rs` |

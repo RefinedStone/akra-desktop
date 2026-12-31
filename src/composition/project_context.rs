@@ -886,18 +886,14 @@ impl Sources {
         if !belongs {
             return None;
         }
-        let mut position = None;
-        loop {
-            let page = reader.talk_after(talk_id, position.as_deref()).ok()?;
-            let item = page.fragments.into_iter().find(|it| it.item_id == item_id);
-            if let Some(item) = item {
-                return Some(item.text);
-            }
-            if !page.more || page.position == position {
-                return None;
-            }
-            position = page.position;
-        }
+        // 새 조각의 출처는 상태를 놓고 읽는다. 그 사이에 끄거나 동의를 거두면 다음 쪽을 열지 않는다.
+        let go_on = || {
+            let allowed = |it: ContextStatus| {
+                it.enabled && (provider == TalkProvider::Codex || it.claude_talks)
+            };
+            self.store.status().is_ok_and(allowed)
+        };
+        reader.item_text(talk_id, item_id, &go_on).ok()?
     }
 
     /// 사람의 말의 번호이다.

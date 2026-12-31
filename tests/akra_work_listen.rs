@@ -135,6 +135,7 @@ fn context(past: Option<Arc<dyn ProjectContextPort>>) -> ListenContext {
         project: w.project,
         budget: w.budget,
         past,
+        later: Arc::new(|| ()),
     }
 }
 
@@ -1155,6 +1156,7 @@ fn changing_a_question_during_delegation_does_not_delegate_the_replacement() {
                     project: w.project.clone(),
                     budget: w.budget.clone(),
                     past: None,
+                    later: Arc::new(|| ()),
                 },
                 &AtomicBool::new(false),
                 Duration::from_secs(1),
