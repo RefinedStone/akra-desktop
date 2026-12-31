@@ -1,6 +1,6 @@
 //! 대화의 작업 폴더로 프로젝트의 첫 목록을 만드는 경계이다 (plan 65-D1 §3).
 use super::thread_transcript_port::Talk;
-use crate::domain::project_context::Project;
+use crate::domain::project_context::{Project, ProjectPlace};
 
 /// 폴더에서 찾은 프로젝트 하나이다.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub struct FoundProject {
     pub project: Project,
     /// 이 프로젝트에 속하는 폴더이다. 받은 글 그대로라서 대화의 `cwd` 로 찾을 수 있다.
     pub folders: Vec<String>,
+    /// 저장소에 식별자가 없던 때의 id 이다. 그때 잊은 표식에는 이 id 가 있다.
+    pub old_ids: Vec<String>,
 }
 
 /// 폴더 하나의 저장소이다.
@@ -17,11 +19,11 @@ pub struct FoundProject {
 pub struct FoundRepository {
     /// 이 저장소의 프로젝트가 가질 수 있는 id 이다: 지금 것과, 식별자가 없던 때의 것이다.
     pub ids: Vec<String>,
-    /// 프로젝트의 자리와 같은 경로이다. 대표 checkout 이거나 공통 git 폴더이다.
-    pub place: String,
+    /// 목록이 이 저장소에 주는 자리이다. 대표 checkout 이거나 공통 git 폴더이다.
+    pub place: ProjectPlace,
 }
 
-/// 원본이 Codex 인지 Claude 인지 모른다. 읽기만 하고, 저장소 식별자를 만들지 않는다.
+/// 원본이 Codex 인지 Claude 인지 모른다. `identify` 가 아니면 읽기만 하고, 저장소 식별자를 만들지 않는다.
 pub trait ProjectPlacesPort: Send + Sync {
     /// 처음 나온 폴더의 순서대로 준다. 받은 폴더는 꼭 한 프로젝트에 속한다. 빈 글만 빠진다.
     ///
@@ -39,4 +41,8 @@ pub trait ProjectPlacesPort: Send + Sync {
     /// `folder` 가 시작인 저장소이다. worktree 이면 본래 저장소이다. 폴더가 없거나, 네트워크에 있거나, 저장소와 그 식별자를
     /// 읽지 못하면 없다.
     fn repository(&self, folder: &str) -> Option<FoundRepository>;
+
+    /// 사람이 잠근 저장소의 자리이다. 식별자가 없으면 Akra 가 저장소를 열 때와 같은 것을 만든다: 이 port 에서 쓰기는 이것뿐이다.
+    /// `repository` 가 모르는 폴더와, 만들지 못하는 저장소이면 없다.
+    fn identify(&self, folder: &str) -> Option<ProjectPlace>;
 }

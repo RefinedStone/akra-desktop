@@ -47,6 +47,8 @@ struct Entry {
     source: usize,
     talk: Talk,
     project: Project,
+    /// What the ledger does not know yet of the repository of `project`.
+    places: Vec<ProjectPlace>,
     checkpoint: Option<TalkCheckpoint>,
 }
 
@@ -187,13 +189,34 @@ impl ProjectContextCollectService {
             // The disk is read only for a folder that is not the place of a project.
             !is_place(folder)
                 && self.places.repository(folder).is_some_and(|found| {
+                    let mut places = known.iter().flat_map(|project| &project.places);
+                    let moved = places.any(|place| same_repository(place, &found.place));
                     let known = known.iter().map(|project| &project.id);
                     let mut taken = known.chain(markers.iter().map(|it| &it.project_id));
-                    !is_place(&found.place) && !taken.any(|id| found.ids.contains(id))
+                    let is_known = moved || is_place(place_path(&found.place));
+                    !is_known && !taken.any(|id| found.ids.contains(id))
                 })
         };
         let folders = folders.iter().filter(|folder| is_new(folder));
         Ok(folders.map(|folder| folder.to_string()).collect())
+    }
+
+    /// A person locked these projects. Each repository gets an identity, so that it stays locked when its folder is moved.
+    /// The lock itself is already saved: without an identity it holds for the path.
+    pub fn identify(&self, project_ids: &[String]) -> ContextResult<()> {
+        let mut projects = self.store.projects().map_err(storage)?;
+        projects.retain(|project| project.locked && project_ids.contains(&project.id));
+        for project in projects {
+            for place in &project.places {
+                if let ProjectPlace::Folder { path } = place
+                    && let Some(place) = self.places.identify(path)
+                {
+                    let added = self.store.add_place(&project.id, &place);
+                    added.map_err(storage)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Called after a person asked something, never while the answer waits. It finds talks from outside this Gateway,
@@ -726,6 +749,7 @@ impl ProjectContextCollectService {
             let provider = self.sources[source].provider;
             let key = source_key(provider, &talk.id);
             let checkpoint = checkpoints.remove(&key);
+            let here = found.iter().find(|it| it.folders.contains(&talk.cwd));
             let project = if let Some(checkpoint) = &checkpoint {
                 // Never reassign, including when the assigned project is now missing or forgotten.
                 saved
@@ -735,26 +759,25 @@ impl ProjectContextCollectService {
                     })
                     .cloned()
             } else {
-                found
-                    .iter()
-                    .find(|p| p.folders.contains(&talk.cwd))
-                    .map(|p| {
-                        saved
-                            .iter()
-                            .find(|old| old.id == p.project.id)
-                            .or_else(|| saved.iter().find(|old| same_place(old, &p.project)))
-                            .cloned()
-                            .unwrap_or_else(|| p.project.clone())
-                    })
+                here.and_then(|it| {
+                    let was_forgotten = || {
+                        let mut old_ids = it.old_ids.iter();
+                        old_ids.any(|id| forgotten(&markers, id, &key))
+                    };
+                    let known = known(&saved, &it.project).cloned();
+                    known.or_else(|| (!was_forgotten()).then(|| it.project.clone()))
+                })
             };
             let Some(project) = project else { continue };
             if forgotten(&markers, &project.id, &key) || has_secret(&project) {
                 continue;
             }
+            let places = here.map_or_else(Vec::new, |it| learned(&project, &it.project));
             entries.push(Entry {
                 source,
                 talk,
                 project,
+                places,
                 checkpoint,
             });
         }
@@ -799,6 +822,19 @@ impl ProjectContextCollectService {
                 Err(error) => return Err(storage(error)),
             }
         }
+        let mut added = Vec::new();
+        for entry in &entries {
+            for place in &entry.places {
+                if added.contains(&(&entry.project.id, place)) {
+                    continue;
+                }
+                added.push((&entry.project.id, place));
+                match self.store.add_place(&entry.project.id, place) {
+                    Ok(()) | Err(ProjectContextStoreError::SecretInText) => {}
+                    Err(error) => return Err(storage(error)),
+                }
+            }
+        }
         // Reread the authoritative lock, name and generation after insertion/races.
         let current = self.store.projects().map_err(storage)?;
         let markers = self.store.forgotten().map_err(storage)?;
@@ -839,10 +875,37 @@ fn place_path(place: &ProjectPlace) -> &str {
     }
 }
 
-fn same_place(a: &Project, b: &Project) -> bool {
-    a.places
-        .iter()
-        .any(|a| b.places.iter().any(|b| place_path(a) == place_path(b)))
+fn same_repository(a: &ProjectPlace, b: &ProjectPlace) -> bool {
+    use ProjectPlace::Repository;
+    matches!((a, b), (Repository { repository_id: a, .. }, Repository { repository_id: b, .. }) if a == b)
+}
+
+/// The project of the ledger that is this repository. A moved one has another path, and one that was saved before it had an
+/// identity has another id.
+fn known<'a>(saved: &'a [Project], found: &Project) -> Option<&'a Project> {
+    let with = |same: fn(&ProjectPlace, &ProjectPlace) -> bool| {
+        let is = |old: &&Project| {
+            let mut places = old.places.iter();
+            places.any(|a| found.places.iter().any(|b| same(a, b)))
+        };
+        saved.iter().find(is)
+    };
+    let same_id = saved.iter().find(|old| old.id == found.id);
+    let moved = same_id.or_else(|| with(same_repository));
+    moved.or_else(|| with(|a, b| place_path(a) == place_path(b)))
+}
+
+/// The identity of a repository that was known by its path only, or another path of a known identity. Another repository at a
+/// known path is not learned.
+fn learned(project: &Project, found: &Project) -> Vec<ProjectPlace> {
+    let tells_more = |place: &&ProjectPlace| {
+        !project.places.contains(place)
+            && project.places.iter().any(|own| match own {
+                ProjectPlace::Folder { path } => path == place_path(place),
+                ProjectPlace::Repository { .. } => same_repository(own, place),
+            })
+    };
+    found.places.iter().filter(tells_more).cloned().collect()
 }
 
 fn has_secret(project: &Project) -> bool {

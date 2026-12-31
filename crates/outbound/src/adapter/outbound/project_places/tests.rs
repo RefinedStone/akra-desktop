@@ -279,17 +279,45 @@ fn a_repository_is_found_with_the_ids_of_its_project_before_and_after_it_has_an_
     let fixture = Fixture::new();
     let main = fixture.repository("sample-app");
     let linked = fixture.worktree("sample-app", "linked");
-    let id = || projects(&[&main]).remove(0).project.id;
-    let before = id();
+    let listed = || projects(&[&main]).remove(0);
+    let before = listed();
     let found = ProjectPlacesAdapter.repository(&linked).unwrap();
-    assert_eq!(
-        (found.ids, found.place),
-        (vec![before.clone()], shown(&main))
-    );
+    assert_eq!(found.ids, [before.project.id.clone()]);
+    assert_eq!([found.place], *before.project.places);
+    assert!(before.old_ids.is_empty());
     identify(&main);
+    let after = listed();
+    assert_eq!(after.old_ids, [before.project.id.clone()]);
     let found = ProjectPlacesAdapter.repository(&linked).unwrap();
-    assert_eq!(found.ids, [id(), before]);
+    assert_eq!(found.ids, [after.project.id, before.project.id]);
+    assert_eq!([&found.place], [&after.project.places[0]]);
     assert_eq!(ProjectPlacesAdapter.repository(&main), Some(found));
+}
+
+/// 만드는 식별자는 Akra 가 저장소를 열 때와 같은 것이다. 다른 폴더에는 아무것도 적지 않는다.
+#[test]
+fn only_a_repository_with_a_checkout_gets_an_identity() {
+    let fixture = Fixture::new();
+    let main = fixture.repository("sample-app");
+    let linked = fixture.worktree("sample-app", "linked");
+    let place = ProjectPlacesAdapter.identify(&linked).unwrap();
+    let repository_id = identify(&main);
+    let workspace = shown(&main);
+    let expected = ProjectPlace::Repository {
+        repository_id,
+        workspace,
+    };
+    assert_eq!(place, expected);
+    assert_eq!(ProjectPlacesAdapter.identify(&main), Some(expected));
+
+    let plain = fixture.folder("plain");
+    let bare = fixture.folder("bare.git");
+    fixture.git("bare.git", &["init", "--quiet", "--bare"]);
+    let gone = format!("{plain}-gone");
+    for folder in [&plain, &bare, &gone] {
+        assert_eq!(ProjectPlacesAdapter.identify(folder), None, "{folder}");
+        assert!(!Path::new(folder).join("akra-repository-id").exists());
+    }
 }
 
 #[test]

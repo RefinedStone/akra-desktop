@@ -109,6 +109,10 @@ impl ProjectPlacesPort for Fake {
     fn repository(&self, _: &str) -> Option<FoundRepository> {
         None
     }
+
+    fn identify(&self, _: &str) -> Option<ProjectPlace> {
+        panic!("collection must never write to a repository");
+    }
 }
 
 impl ProjectContextStorePort for Fake {
@@ -170,6 +174,13 @@ impl ProjectContextStorePort for Fake {
                 d.projects.push(p.clone());
             }
         }
+        Ok(())
+    }
+    fn add_place(&self, id: &str, place: &ProjectPlace) -> StoreResult<()> {
+        let mut d = self.data.lock().unwrap();
+        d.writes += 1;
+        let project = d.projects.iter_mut().find(|p| p.id == id).unwrap();
+        project.places.push(place.clone());
         Ok(())
     }
     fn save_project(&self, _: &Project, _: u64) -> StoreResult<()> {
@@ -382,6 +393,7 @@ pub(super) fn fixture(enabled: bool) -> (Arc<ProjectContextCollectService>, Arc<
         d.found.push(FoundProject {
             project: project("garden", "/fixture/garden"),
             folders: vec!["/fixture/garden".into()],
+            old_ids: Vec::new(),
         });
     }
     (collector(&fake), fake)

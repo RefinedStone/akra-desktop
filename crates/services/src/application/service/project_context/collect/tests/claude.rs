@@ -24,6 +24,7 @@ fn found(fake: &Fake, id: &str) {
     let project = crate::application::port::outbound::project_places_port::FoundProject {
         project: project(id, &path),
         folders: vec![path],
+        old_ids: Vec::new(),
     };
     fake.data.lock().unwrap().found.push(project);
 }

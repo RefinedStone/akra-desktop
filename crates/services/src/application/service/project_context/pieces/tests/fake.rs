@@ -186,6 +186,9 @@ impl ProjectContextStorePort for Fake {
         }
         Ok(())
     }
+    fn add_place(&self, _: &str, _: &ProjectPlace) -> StoreResult<()> {
+        panic!("unused");
+    }
     fn save_project(&self, project: &Project, expected: u64) -> StoreResult<()> {
         let mut data = self.call("save_project");
         check(&data, &project.id, expected)?;
