@@ -445,25 +445,40 @@ async fn a_blocked_source_does_not_block_the_gateway_while_collecting_or_listing
     drop(release);
     world.collected(3);
 
-    // 목록은 찾기의 상태를 잠근 채 원본을 읽는다. 상태는 목록 뒤에 답하고, 나머지는 바로 답한다.
+    // 목록이 원본에서 멈춰 있어도 상태와 나머지는 답한다. 답의 순서는 정해져 있지 않다.
     let (held, release) = hold(&world.codex.listing);
     for (id, method) in [
         ("list", PROJECT_LIST_METHOD),
         ("status", PROJECT_STATUS_METHOD),
+        ("info", "akra/gateway/info"),
     ] {
-        let slow = json!({"id":id,"method":method,"params":{}});
-        socket.send(Message::text(slow.to_string())).await.unwrap();
+        let request = json!({"id":id,"method":method,"params":{}});
+        socket
+            .send(Message::text(request.to_string()))
+            .await
+            .unwrap();
         if id == "list" {
             held.recv_timeout(Duration::from_secs(10)).unwrap();
         }
     }
-    let info = prompt(&mut socket, "akra/gateway/info", json!({})).await;
-    assert_eq!(info["result"]["host"], "local");
+    let mut waiting = vec!["status", "info"];
+    let answers = async {
+        while !waiting.is_empty() {
+            let reply = next_json_matching(&mut socket, |value| !value["id"].is_null()).await;
+            assert!(reply["result"].is_object(), "{reply}");
+            assert!(waiting.iter().any(|id| reply["id"] == *id), "{reply}");
+            waiting.retain(|id| reply["id"] != *id);
+            if reply["id"] == "info" {
+                assert_eq!(reply["result"]["host"], "local");
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), answers)
+        .await
+        .unwrap();
     drop(release);
-    for _ in 0..2 {
-        let reply: Value = serde_json::from_str(&next_text(&mut socket).await).unwrap();
-        assert!(reply["result"].is_object(), "{reply}");
-    }
+    let list = next_json_matching(&mut socket, |value| value["id"] == "list").await;
+    assert!(list["result"].is_object(), "{list}");
 }
 
 /// 조립한 맥락이다. 바꾼 접속과 다른 로컬 접속이 모두 듣고, 원격 접속과 녹화에는 가지 않는다.
