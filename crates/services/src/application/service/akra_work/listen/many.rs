@@ -2,6 +2,8 @@
 //! 어떤 일이 생기는지, 어디에 생기는지와 무엇이 남았는지는 한 거래에서 정한다.
 mod apply;
 mod clauses;
+mod follow_up;
+pub(super) use follow_up::Question;
 mod input;
 mod pick;
 
@@ -69,6 +71,9 @@ struct Turn {
     cites: Vec<String>,
     applies_to: Vec<String>,
     keep: String,
+    #[serde(default)]
+    #[schemars(skip)]
+    continues: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -97,6 +102,7 @@ struct Hearing<'a> {
     store: &'a dyn ManyProjectStore,
     cancel: &'a AtomicBool,
     timeout: Duration,
+    question: Option<Question>,
 }
 
 struct Heard {
@@ -126,22 +132,29 @@ impl Hearing<'_> {
                 return Ok(None);
             };
             let data = serde_json::to_string(&input)?;
+            let instructions = input.instructions();
             ensure!(
-                data.chars().count() + INSTRUCTIONS.chars().count() <= MAX_INPUT,
+                data.chars().count() + instructions.chars().count() <= MAX_INPUT,
                 "akra_input_too_long"
             );
             if !self.allowed(listener)? || !self.store.reserve_listen(&self.numbers)? {
                 return Ok(None);
             }
             *calls += 1;
-            if !self.allowed(listener)? {
+            if input.before.as_ref().is_some_and(|b| {
+                !self
+                    .question
+                    .as_ref()
+                    .is_some_and(|q| q.may_send(b, self.env.context))
+            }) || !self.allowed(listener)?
+            {
                 return Ok(None);
             }
             let raw = listener.bot.read(
                 AkraWorkBotRequest {
-                    instructions: INSTRUCTIONS,
+                    instructions: &instructions,
                     data: &data,
-                    output_schema: schema(),
+                    output_schema: before::schema(schema(), input.before.is_some()),
                     model: None,
                 },
                 self.cancel,
@@ -227,6 +240,13 @@ impl ListenService {
         pending.truncate(8);
         let locks = env.projects.lock_changes();
         let known = env.context.known()?;
+        let question = self
+            .question
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|q| q.precedes(&snapshot, &known, &pending[0]))
+            .cloned();
         let mut clauses = Vec::new();
         let mut numbers = Vec::new();
         for said in pending {
@@ -244,7 +264,20 @@ impl ListenService {
                 clauses.push(clauses::whole(&said));
                 break;
             }
-            clauses.extend(clauses::split(&said, &known));
+            let mut parts = clauses::split(&said, &known);
+            // "네, 이대로 기획해 주세요"의 쉼표만 잇는다. 원래의 잠금과 폴더 판정을 그대로 둔다.
+            if question.is_some()
+                && numbers.len() == 1
+                && parts.len() > 1
+                && parts
+                    .iter()
+                    .all(|p| !p.protected && p.locked.is_none() && p.named.is_empty())
+                && follow_up::confirmation(&said.text)
+            {
+                parts.truncate(1);
+                parts[0].part.text = said.text.trim().to_owned();
+            }
+            clauses.extend(parts);
         }
         let hearing = Hearing {
             env,
@@ -255,6 +288,7 @@ impl ListenService {
             store,
             cancel,
             timeout,
+            question,
         };
         if size > MAX_INPUT || clauses.len() > 64 {
             let mut batch = hearing.unheard(&clauses);
@@ -321,7 +355,15 @@ impl ListenService {
         if cancel.load(Ordering::Acquire) {
             return Ok(false);
         }
-        store.commit(&batch, Default::default())?;
+        let saved = match store.commit(&batch, Default::default()) {
+            Err(AkraWorkStoreError::Stale) if hearing.acknowledge_choice(&mut batch)? => {
+                store.commit(&batch, Default::default())?
+            }
+            result => result?,
+        };
+        if let Some(number) = saved.numbers.first() {
+            hearing.remember(self, &clauses, &replies, &batch, *number);
+        }
         Ok(true)
     }
 }

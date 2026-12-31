@@ -108,6 +108,17 @@ impl AkraWorkBotPort for Splitter {
         assert!(!request.data.contains("never-send"));
         assert_eq!(request.output_schema["additionalProperties"], false);
         let input: Value = serde_json::from_str(request.data)?;
+        let supplied = input.get("before").is_some();
+        let turn = &request.output_schema["$defs"]["Turn"];
+        assert_eq!(turn["properties"].get("continues").is_some(), supplied);
+        assert_eq!(
+            turn["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("continues")),
+            supplied
+        );
+        assert_eq!(request.instructions.contains("continues"), supplied);
         let mut calls = self.calls.lock().unwrap();
         calls.push(input.clone());
         let response = (self.script)(&input, calls.len());
@@ -1008,3 +1019,6 @@ fn another_windows_answer_during_listening_rolls_back_the_whole_batch() {
         assert!(db.many().unwrap().pending_pieces().unwrap().is_empty());
     });
 }
+
+#[path = "many/follow_up.rs"]
+mod follow_up;

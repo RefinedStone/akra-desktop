@@ -56,6 +56,8 @@ pub struct ListenService {
     last_try: Mutex<HashSet<u64>>,
     /// 폴더마다 일 없이 한 마지막 답이다.
     told: Mutex<HashMap<Option<String>, Told>>,
+    /// 한 대화에서 아직 일로 만들지 않은 직전의 물음이다. 재시작하면 출처를 증명할 수 없어 잇지 않는다.
+    question: Mutex<Option<many::Question>>,
     records: records::Reader,
 }
 
@@ -276,6 +278,7 @@ impl ListenService {
             settings,
             last_try: Mutex::default(),
             told: Mutex::default(),
+            question: Mutex::default(),
             records: records::Reader::default(),
         }
     }

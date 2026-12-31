@@ -1,0 +1,557 @@
+//! #4757. 같은 Gateway의 다음 듣기에서만 바로 앞의 물음을 확인한다.
+use super::*;
+
+const WISH: &str = "파랑 후기에 별점을 남기고 싶은데 지금은 글만 됩니다.";
+const ASK: &str = "후기에 별점을 남기는 기능을 기획할까요?";
+const OTHER: &str = "노랑에 예약 달력을 추가해 줘.";
+
+fn first(input: &Value, n: usize) -> Value {
+    let mut answer = script(input, n);
+    for turn in answer["turns"].as_array_mut().unwrap() {
+        if turn["text"] == WISH {
+            turn["action"] = json!("talk");
+            turn["reply"] = json!(ASK);
+        }
+    }
+    answer
+}
+
+fn continue_plan(input: &Value, id: &str) -> Value {
+    let mut t = turn(&input["messages"][0], id, "plan");
+    t["continues"] = json!(true);
+    json!({"turns":[t], "search":[]})
+}
+
+fn hear_next(service: &ListenService, env: &ManyContext<'_>) {
+    assert!(
+        service
+            .hear_many(env, &AtomicBool::new(false), Duration::from_secs(1))
+            .unwrap()
+    );
+}
+
+fn service(db: &Arc<SqliteAkraWorkStore>, bot: &Arc<Splitter>) -> ListenService {
+    ListenService::new(db.clone(), bot.clone(), Arc::new(Bot::default()))
+}
+
+#[test]
+fn a_yes_keeps_only_the_questioned_clause_and_never_replays_a_sibling() {
+    for text in [
+        WISH.to_owned(),
+        format!("{OTHER} {WISH}"),
+        format!("{WISH} {OTHER}"),
+    ] {
+        setup(|db, _| {
+            let repos = Repos::default();
+            let context = catalog();
+            let env = env(&repos, &context);
+            let bot = Splitter::new(|input, n| {
+                if n == 1 {
+                    assert!(input.get("before").is_none());
+                    return first(input, n);
+                }
+                assert_eq!(input["before"], json!({"asked":WISH, "akra":ASK}));
+                assert_eq!(input["messages"].as_array().unwrap().len(), 1);
+                assert_eq!(input["messages"][0]["text"], "네");
+                assert_eq!(input["messages"][0]["number"], 3);
+                continue_plan(input, "p1")
+            });
+            let listener = service(&db, &bot);
+            say(&db, &text);
+            hear_next(&listener, &env);
+            say(&db, "네");
+            hear_next(&listener, &env);
+            assert!(
+                !listener
+                    .hear_many(&env, &AtomicBool::new(false), Duration::from_secs(1))
+                    .unwrap()
+            );
+            let state = db.many().unwrap().snapshot(0).unwrap();
+            assert_eq!(state.works.len(), if text == WISH { 1 } else { 2 });
+            let work = state
+                .works
+                .iter()
+                .find(|w| w.project == "sample/p1")
+                .unwrap();
+            assert!(work.goal.contains(WISH));
+            assert!(!work.goal.contains(ASK) && !work.goal.contains(OTHER));
+            assert_eq!(state.said.last().unwrap().answers, [3]);
+            assert!(state.parts.iter().all(|p| p.state.finished()));
+            assert_eq!(
+                state
+                    .parts
+                    .iter()
+                    .filter(
+                        |p| p.state == PartState::Assigned && p.work_id.as_ref() == Some(&work.id)
+                    )
+                    .count(),
+                1
+            );
+            if text != WISH {
+                assert_eq!(
+                    state
+                        .works
+                        .iter()
+                        .find(|w| w.project == "sample/p2")
+                        .unwrap()
+                        .goal,
+                    OTHER
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn unrelated_work_does_not_inherit_the_previous_goal() {
+    setup(|db, _| {
+        let (repos, context, bot) = (Repos::default(), catalog(), Splitter::new(first));
+        let env = env(&repos, &context);
+        let listener = service(&db, &bot);
+        say(&db, WISH);
+        hear_next(&listener, &env);
+        say(&db, OTHER);
+        hear_next(&listener, &env);
+        let works = db.works().unwrap();
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].goal, OTHER);
+        assert!(bot.calls.lock().unwrap()[1].get("before").is_none());
+    });
+}
+
+#[test]
+fn locked_forgotten_or_recreated_owners_cannot_supply_a_question() {
+    for how in ["lock", "forget", "replace"] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(|input, n| {
+                if n == 1 {
+                    return first(input, n);
+                }
+                assert!(input.get("before").is_none());
+                let text = input.to_string();
+                assert!(!text.contains("별점"));
+                script(input, n)
+            });
+            let listener = service(&db, &bot);
+            say(&db, WISH);
+            hear_next(&listener, &env);
+            {
+                let mut state = context.state.lock().unwrap();
+                match how {
+                    "lock" => state.listed.projects[0].project.locked = true,
+                    "forget" => {
+                        state.listed.projects.remove(0);
+                    }
+                    _ => state.listed.projects[0].project.generation += 1,
+                }
+            }
+            say(&db, "네");
+            hear_next(&listener, &env);
+            assert!(db.works().unwrap().is_empty());
+            if how != "replace" {
+                assert!(!bot.calls.lock().unwrap()[1].to_string().contains("파랑"));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_yes_can_only_accept_the_original_project_once() {
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                return first(input, n);
+            }
+            continue_plan(input, "p2")
+        });
+        let listener = service(&db, &bot);
+        say(&db, WISH);
+        hear_next(&listener, &env);
+        say(&db, "네");
+        hear_next(&listener, &env);
+        assert!(repos.reads.lock().unwrap().is_empty());
+        assert!(db.works().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_yes_with_a_comma_and_an_explicit_request_is_one_confirmation() {
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                return first(input, n);
+            }
+            assert_eq!(input["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(input["messages"][0]["text"], "네, 이대로 기획해 주세요.");
+            continue_plan(input, "p1")
+        });
+        let listener = service(&db, &bot);
+        say(&db, WISH);
+        hear_next(&listener, &env);
+        say(&db, "네, 이대로 기획해 주세요.");
+        hear_next(&listener, &env);
+        let snapshot = db.many().unwrap().snapshot(0).unwrap();
+        let w = &snapshot.works[0];
+        assert_eq!(w.goal, format!("{WISH}\n네, 이대로 기획해 주세요."));
+        let original = snapshot.parts.iter().find(|p| p.id.number == 1).unwrap();
+        assert_eq!((original.version, original.state), (2, PartState::Assigned));
+        assign(db.as_ref(), &env, &pick(original, 2, Some(w))).unwrap();
+        let after = db.many().unwrap().snapshot(0).unwrap();
+        assert!(
+            after
+                .works
+                .iter()
+                .any(|w| w.project == "sample/p2" && w.goal.contains(WISH))
+        );
+        assert_eq!(
+            after
+                .works
+                .iter()
+                .filter(|w| w.stage != WorkStage::Stopped)
+                .count(),
+            1
+        );
+    });
+}
+
+#[test]
+fn an_asked_change_replaces_the_choice_and_refuses_a_late_button() {
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                let mut answer = script(input, n);
+                answer["turns"][1]["action"] = json!("ask");
+                return answer;
+            }
+            assert_eq!(input["before"]["asked"], OTHER);
+            assert!(input["before"]["akra"].as_str().unwrap().contains("기획"));
+            continue_plan(input, "p2")
+        });
+        let listener = service(&db, &bot);
+        say(&db, &format!("파랑에 색을 추가해 줘. {OTHER}"));
+        hear_next(&listener, &env);
+        let before = db.many().unwrap().snapshot(0).unwrap();
+        let question = &before.parts[1];
+        assert_eq!(question.state, PartState::Asking);
+        say(&db, "네");
+        hear_next(&listener, &env);
+        let after = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(after.works.len(), 2);
+        assert_eq!(after.parts[0], before.parts[0]);
+        assert!(after.parts.iter().all(|p| p.state.finished()));
+        assert!(assign(db.as_ref(), &env, &pick(question, 2, None)).is_err());
+        assert_eq!(db.works().unwrap().len(), 2);
+    });
+}
+
+#[test]
+fn only_a_name_is_masked_but_a_locked_source_blocks_the_question() {
+    use akra_domain::domain::project_context::ProjectCard;
+    for with_card in [false, true] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            if with_card {
+                context.state.lock().unwrap().found.cards.push(ProjectCard {
+                    project_id: "p2".into(),
+                    text: "다홍색 별".into(),
+                });
+            }
+            let bot = Splitter::new(move |input, n| {
+                if n == 1 {
+                    let mut answer = first(input, n);
+                    answer["turns"][0]["reply"] = json!("노랑처럼 별점을 넣을까요?");
+                    return answer;
+                }
+                assert!(!input.to_string().contains("노랑"));
+                if with_card {
+                    assert!(input.get("before").is_none());
+                    script(input, n)
+                } else {
+                    assert_eq!(
+                        input["before"]["akra"],
+                        "(잠긴 프로젝트)처럼 별점을 넣을까요?"
+                    );
+                    continue_plan(input, "p1")
+                }
+            });
+            let listener = service(&db, &bot);
+            say(&db, WISH);
+            hear_next(&listener, &env);
+            context.state.lock().unwrap().listed.projects[1]
+                .project
+                .locked = true;
+            say(&db, "네");
+            hear_next(&listener, &env);
+            assert_eq!(db.works().unwrap().is_empty(), with_card);
+        });
+    }
+}
+
+#[test]
+fn a_lock_between_search_and_send_cancels_the_call() {
+    setup(|db, _| {
+        let (repos, context, bot) = (Repos::default(), catalog(), Splitter::new(first));
+        let env = env(&repos, &context);
+        let listener = service(&db, &bot);
+        say(&db, WISH);
+        hear_next(&listener, &env);
+        context.state.lock().unwrap().after =
+            Some(("find", |s| s.listed.projects[0].project.locked = true));
+        say(&db, "네");
+        hear_next(&listener, &env);
+        assert_eq!(bot.calls.lock().unwrap().len(), 1);
+        assert!(db.works().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn stale_or_ambiguous_confirmations_do_not_start_anything() {
+    for text in [
+        "아니요",
+        "기존 내용을 삭제해 줘.",
+        "‘네’라고 했대요.",
+        "네. 하지만 하지 마.",
+    ] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(|input, n| {
+                if n == 1 {
+                    return first(input, n);
+                }
+                let mut response = script(input, n);
+                response["turns"][0] = continue_plan(input, "p1")["turns"][0].clone();
+                response
+            });
+            let listener = service(&db, &bot);
+            say(&db, WISH);
+            hear_next(&listener, &env);
+            say(&db, text);
+            hear_next(&listener, &env);
+            assert!(db.works().unwrap().is_empty(), "{text}");
+        });
+    }
+}
+
+#[test]
+fn a_restart_or_an_intervening_turn_drops_the_pending_question() {
+    for restart in [true, false] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(|input, n| {
+                if n == 1 {
+                    return first(input, n);
+                }
+                if input["messages"][0]["text"] == "네" {
+                    assert!(input.get("before").is_none());
+                    return continue_plan(input, "p1");
+                }
+                script(input, n)
+            });
+            let mut listener = service(&db, &bot);
+            say(&db, WISH);
+            hear_next(&listener, &env);
+            if restart {
+                listener = service(&db, &bot);
+            } else {
+                say(&db, "안녕하세요");
+                hear_next(&listener, &env);
+            }
+            say(&db, "네");
+            hear_next(&listener, &env);
+            assert!(db.works().unwrap().is_empty());
+        });
+    }
+}
+
+#[test]
+fn a_matching_question_keeps_the_owner_on_both_passes_with_three_hundred_projects() {
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        context
+            .state
+            .lock()
+            .unwrap()
+            .listed
+            .projects
+            .extend((4..=300).map(|i| project(i, &format!("합성가게{i}"), false)));
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                let mut answer = first(input, n);
+                answer["turns"][0]["action"] = json!("ask");
+                answer["turns"][0]["project"] = json!("");
+                return answer;
+            }
+            assert_eq!(input["before"], json!({"asked":WISH,"akra":ASK}));
+            assert_eq!(input["projects"][0]["id"], "p1");
+            let mut response = continue_plan(input, "p1");
+            if n == 2 {
+                response["search"] = json!(["별점"]);
+            }
+            response
+        });
+        let listener = service(&db, &bot);
+        say(&db, WISH);
+        hear_next(&listener, &env);
+        say(&db, "네");
+        hear_next(&listener, &env);
+        assert_eq!(bot.calls.lock().unwrap().len(), 3);
+        assert_eq!(db.works().unwrap()[0].goal, format!("{WISH}\n네"));
+        assert_eq!(*repos.reads.lock().unwrap(), ["p1"]);
+    });
+}
+
+#[test]
+fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
+    for two in [false, true] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(move |input, n| {
+                if n > 1 {
+                    return continue_plan(input, "p1");
+                }
+                let mut response = script(input, n);
+                for t in response["turns"].as_array_mut().unwrap() {
+                    t["action"] = json!("talk");
+                    t["reply"] = if two {
+                        json!(ASK)
+                    } else {
+                        json!("진행 상황을 더 보여 드릴까요?")
+                    };
+                }
+                response
+            });
+            let listener = service(&db, &bot);
+            let text = if two {
+                format!("{WISH} 노랑에도 별점을 남기고 싶어요.")
+            } else {
+                "파랑 어디까지 됐어?".to_owned()
+            };
+            say(&db, &text);
+            hear_next(&listener, &env);
+            say(&db, "네");
+            hear_next(&listener, &env);
+            assert!(db.works().unwrap().is_empty());
+            assert!(repos.reads.lock().unwrap().is_empty());
+        });
+    }
+}
+
+#[test]
+fn a_manual_choice_during_the_call_wins_without_duplicating_the_work() {
+    setup(|db, _| {
+        let (repos, context) = (Arc::new(Repos::default()), catalog());
+        let env = env(&repos, &context);
+        let (store, projects, directory) = (db.clone(), repos.clone(), context.clone());
+        let bot = Splitter::new(move |input, n| {
+            if n == 1 {
+                let mut response = script(input, n);
+                response["turns"][0]["action"] = json!("ask");
+                return response;
+            }
+            let before = store.many().unwrap().snapshot(0).unwrap();
+            let choice = pick(&before.parts[0], 2, None);
+            assign(store.as_ref(), &super::env(&projects, &directory), &choice).unwrap();
+            continue_plan(input, "p2")
+        });
+        let listener = service(&db, &bot);
+        say(&db, OTHER);
+        hear_next(&listener, &env);
+        say(&db, "네");
+        hear_next(&listener, &env);
+        let snapshot = db.many().unwrap().snapshot(0).unwrap();
+        assert_eq!(snapshot.works.len(), 1);
+        assert_eq!(snapshot.works[0].goal, OTHER);
+        assert_eq!(snapshot.parts[0].version, 2);
+        assert_eq!(snapshot.parts[0].state, PartState::Assigned);
+        assert_eq!(
+            snapshot
+                .parts
+                .iter()
+                .filter(|p| p.state == PartState::Assigned)
+                .count(),
+            1
+        );
+        assert!(snapshot.parts.iter().any(|p| p.id.number == 3
+            && p.state == PartState::Answered
+            && p.work_id.as_ref() == Some(&snapshot.works[0].id)));
+    });
+}
+
+#[test]
+fn another_clarification_keeps_the_first_wish_and_only_the_joined_words() {
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        const EXTRA: &str = "사진도 남기고 싶어요.";
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                let mut reply = first(input, n);
+                reply["turns"][0]["reply"] = json!("별점만 남기면 될까요?");
+                return reply;
+            }
+            if n == 2 {
+                assert_eq!(input["before"]["asked"], WISH);
+                let mut response = continue_plan(input, "p1");
+                response["turns"][0]["action"] = json!("talk");
+                response["turns"][0]["reply"] = json!(ASK);
+                return response;
+            }
+            assert_eq!(input["before"]["asked"], format!("{WISH}\n{EXTRA}"));
+            assert_eq!(input["before"]["akra"], ASK);
+            continue_plan(input, "p1")
+        });
+        let listener = service(&db, &bot);
+        for text in [WISH, EXTRA, "네"] {
+            say(&db, text);
+            hear_next(&listener, &env);
+        }
+        let works = db.works().unwrap();
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].goal, format!("{WISH}\n{EXTRA}\n네"));
+    });
+}
+
+#[test]
+fn a_borrowed_source_is_rechecked_on_the_second_search_even_when_not_cited() {
+    use akra_domain::domain::project_context::ProjectCard;
+    setup(|db, _| {
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        context.state.lock().unwrap().found.cards.push(ProjectCard {
+            project_id: "p2".into(),
+            text: "표시는 보라색".into(),
+        });
+        let changed = context.clone();
+        let bot = Splitter::new(move |input, n| {
+            if n == 1 {
+                return first(input, n);
+            }
+            assert_eq!(n, 2);
+            assert_eq!(input["before"]["asked"], WISH);
+            changed.state.lock().unwrap().after = Some(("find", |s| {
+                s.listed.projects.remove(1);
+            }));
+            json!({"turns":[], "search":["색상"]})
+        });
+        let listener = service(&db, &bot);
+        for text in [WISH, "네"] {
+            say(&db, text);
+            hear_next(&listener, &env);
+        }
+        assert_eq!(bot.calls.lock().unwrap().len(), 2);
+        assert!(db.works().unwrap().is_empty());
+    });
+}

@@ -198,7 +198,7 @@ impl Hearing<'_> {
         // 원문 전체에서 금지나 조건을 빼면 남은 부탁의 뜻이 달라질 수 있다.
         for c in clauses {
             let text = &c.part.text;
-            let Some((t, _)) = heard(&c.part) else {
+            let Some((t, input)) = heard(&c.part) else {
                 if c.protected
                     || clauses::negative(text)
                     || clauses::conditional(text)
@@ -233,11 +233,7 @@ impl Hearing<'_> {
                 || (clauses::shared(text) != (t.action == Action::Common))
                 || (t.action == Action::Common && (!c.named.is_empty() || clauses::quoted(text)))
                 || (t.action == Action::Skip && !clauses::negative(text) && !clauses::quoted(text))
-                || (t.action == Action::Plan
-                    && (!t.work_id.is_empty()
-                        || !t.answers.is_empty()
-                        || !t.cites.is_empty()
-                        || !clauses::request(text)))
+                || (t.action == Action::Plan && !self.valid_plan(&c.part, t, input))
             {
                 reject.insert(t.number);
             }
@@ -340,9 +336,40 @@ impl Hearing<'_> {
         batch: &mut WorkBatch,
         spoken: &mut Said,
     ) -> Result<String> {
+        if turn.action == Action::Plan && turn.continues {
+            let question = self.question.as_ref().context("akra_work_changed")?;
+            let owner = self
+                .known
+                .iter()
+                .find(|p| key(p) == question.owner)
+                .context("akra_project_changed")?;
+            return question.plan(self.env, owner, part, conditions, batch);
+        }
         let project = self.target(clause, input, turn);
         let name = project.map(label).unwrap_or("프로젝트");
         part.project = project.map(key);
+        if matches!(turn.action, Action::Ask | Action::Talk)
+            && let [id] = clause.named.as_slice()
+            && (turn.project.is_empty() || turn.project == *id)
+            && let Some(owner) = self
+                .known
+                .iter()
+                .find(|p| !p.locked && p.id == *id && input.includes(id))
+        {
+            if turn.action == Action::Ask && clauses::request(&part.text) {
+                self.ask(part, clause, input);
+                return Ok(follow_up::confirm(owner));
+            }
+            // 프로젝트를 아는 상태에서 변경할지 물은 경우에는 기록을 고르는 단추를 만들지 않는다.
+            if follow_up::proposal(&turn.reply)
+                && !clauses::negative(&part.text)
+                && !clauses::quoted(&part.text)
+            {
+                part.project = Some(key(owner));
+                part.state = PartState::Answered;
+                return Ok(cut(&turn.reply, 300));
+            }
+        }
         if matches!(turn.action, Action::Ask | Action::Plan) && project.is_none() {
             return Ok(self.ask(part, clause, input));
         }
