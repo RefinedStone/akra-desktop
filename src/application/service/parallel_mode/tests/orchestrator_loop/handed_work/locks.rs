@@ -92,15 +92,17 @@ fn a_granted_project_may_be_locked_but_not_forgotten() {
     }
 }
 
-/// 거절된 일이 빈 자리를 모두 차지해도, 그 뒤에서 기다리던 일은 다음 때를 기다리지 않는다.
+/// 거절된 일이 빈 자리를 몇 번이고 모두 차지해도, 그 뒤에서 기다리던 일은 다음 때를 기다리지 않는다.
 #[test]
 fn work_behind_the_refused_ones_starts_at_once() {
     let (mut kernel, locks) = waiting("handed-behind", SEEN);
-    for attempt in ["attempt-2", "attempt-3"] {
-        kernel.hand_over(attempt, None).unwrap();
+    for number in 2..8 {
+        kernel
+            .hand_over(&format!("attempt-{number}"), None)
+            .unwrap();
     }
     kernel.seen.clear();
-    kernel.hand_over("attempt-4", None).unwrap();
+    kernel.hand_over("attempt-8", None).unwrap();
     lock(&*locks);
     assert!(sent(&kernel).is_some());
     assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
