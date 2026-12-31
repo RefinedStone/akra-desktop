@@ -1,6 +1,6 @@
 // 실제 Gateway 의 화면 시험(`akra-context-gateway.mjs`)이 사용자의 홈을 열지 않는지 본다. 그 시험은 손으로 돌리므로 이 검사만 여기서 돈다.
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { connect } from "node:net";
@@ -67,8 +67,10 @@ test("the request that opens the user's own extensions never reaches the Gateway
 
 test("the world is only below folders that the Gateway trusts", { skip: process.platform === "win32" }, () => {
   assertPrivate("/usr");
-  assert.throws(() => assertPrivate("/tmp"), /others can write to .*tmp/);
+  assert.throws(() => assertPrivate(realpathSync.native("/tmp")), /others can write to .*tmp/);
   if (process.platform === "darwin") return assertPrivate(privateBase());
   assert.throws(() => privateBase({}), /Set XDG_RUNTIME_DIR/);
   assert.throws(() => privateBase({ XDG_RUNTIME_DIR: "/tmp" }), /others can write/);
+  // 링크로 주어도 검사한 진짜 폴더를 쓴다.
+  assert.equal(privateBase({ XDG_RUNTIME_DIR: "/proc/self/root/usr" }), "/usr");
 });
