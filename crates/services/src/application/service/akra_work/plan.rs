@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
 use super::listen::retire;
-use super::unclean::{Locks, Unclean, clear_sheet, fresh, is_fresh, keep_answers};
+use super::unclean::{Locks, Unclean, clear_sheet, fresh, is_fresh, keep_answers, written};
 use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
@@ -107,6 +107,9 @@ impl PlanService<'_> {
         if unclean.saw(&attempt.id) {
             return self.start_over(now, attempt, &unclean);
         }
+        if let Some(attempt) = unclean.receives(&work, attempt) {
+            return self.save(&mut work, &[attempt]);
+        }
         // 아직 부르지 않았으므로 그 사이에 바뀐 문장과 결정을 그대로 받는다.
         if attempt.revision != work.revision {
             let mut attempt = attempt.clone();
@@ -196,7 +199,7 @@ impl PlanService<'_> {
     fn facts(&self, now: &Now) -> Result<Vec<Finding>> {
         let mut paths: Vec<String> = Vec::new();
         for explored in now.attempts.iter().rev().filter(|it| explored(it)) {
-            for found in &explored.findings {
+            for found in written(explored) {
                 if !paths.contains(&found.source) {
                     paths.push(found.source.clone());
                 }
@@ -565,7 +568,7 @@ impl Now {
     /// 마지막 탐색이 골랐지만 읽지 못한 파일이다.
     fn unread(&self, facts: &[Finding]) -> Vec<String> {
         let last = self.attempts.iter().rev().find(|it| explored(it));
-        let picked = last.into_iter().flat_map(|it| &it.findings);
+        let picked = last.into_iter().flat_map(written);
         picked
             .map(|it| it.source.clone())
             .filter(|path| facts.iter().all(|fact| fact.source != *path))
@@ -594,8 +597,7 @@ impl Now {
             match (attempt.role, receipt.result) {
                 (Role::Split, ReceiptResult::Gap) => return vec![receipt.line.clone()],
                 (Role::Review, ReceiptResult::Fix) => {
-                    let found = attempt.findings.iter();
-                    return found
+                    return written(attempt)
                         .map(|it| format!("{} ({})", it.text, it.source))
                         .collect();
                 }

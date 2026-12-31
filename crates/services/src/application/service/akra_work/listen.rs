@@ -7,7 +7,7 @@ mod repository;
 mod search;
 
 use decisions::{Choice, change_decisions};
-pub(super) use decisions::{DELEGATED, change_decision};
+pub(super) use decisions::{DELEGATED, change_decision, is_option};
 use records::{Past, Question, Records};
 pub use repository::RepositoryIssue;
 
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
-use super::unclean::Locks;
+use super::unclean::{Locks, Projects, heard};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -132,6 +132,9 @@ struct Card {
     /// 봇에게 보이지 않은 결정이다.
     #[serde(skip)]
     hidden: HashSet<String>,
+    /// 카드의 글을 쓴 봇이 본 프로젝트이다.
+    #[serde(skip)]
+    saw: Projects,
 }
 
 #[derive(Serialize)]
@@ -589,6 +592,7 @@ impl ListenService {
                 omitted: 0,
                 revision: work.revision,
                 hidden: hidden.cloned().collect(),
+                saw: unclean.shows().cloned().collect(),
             };
             if !closed {
                 if let Some(latest) = self.ledger.receipts(&work.id)?.pop()
@@ -793,8 +797,25 @@ impl ListenService {
                 return self.notice(context, turn.heard.clone(),
                     "모든 답을 확인하지 못해 하나도 바꾸지 않았습니다. 물음별로 답을 고르거나 나누어 말씀해 주세요.", at).map(|_| true);
             }
-            changes = change_decisions(&mut work, &turn.answers, self.ledger.as_ref())?;
+            let before = work.clone();
+            let cards = batch.cards.iter().flat_map(|card| &card.saw).cloned();
+            let records = records.into_iter().flat_map(Records::project_ids);
+            let saw = cards.chain(records).collect();
+            let mut answers = turn.answers.clone();
+            // 지금 프로젝트는 잠겨 있어도 듣는 봇이 본다. 그 봇의 글은 적자마자 가려져 같은 물음을 되풀이한다.
+            if Locks::new(context.past.as_deref()).hides(&saw) {
+                match decisions::as_said(&work, &mut answers, &goal) {
+                    Some(true) => said.text.push_str(decisions::AS_SAID),
+                    Some(false) => {}
+                    None => {
+                        self.notice(context, turn.heard.clone(), decisions::UNCLEAR, at)?;
+                        return Ok(true);
+                    }
+                }
+            }
+            changes = change_decisions(&mut work, &answers, self.ledger.as_ref())?;
             said.text.extend(decisions::left_hidden(&work, card));
+            changes.extend(heard(&before, &work, saw, &goal, turn.heard[0], at));
         } else {
             let settings = self.settings.load();
             if !settings.allows(Engine::Codex, None) || !work.budget.reserve_send(at) {
