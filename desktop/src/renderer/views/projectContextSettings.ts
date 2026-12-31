@@ -14,6 +14,8 @@ type Client = Pick<JsonRpcClient, "requestBounded" | "onNotification">;
 const WAIT_MS = 25_000;
 /** 읽는 동안에만 수를 다시 묻는 간격이다. Gateway 가 바뀐 것을 알리면 그것이 먼저이다. */
 const PROGRESS_MS = 5_000;
+/** 거두지 못한 동의를 다시 거두는 간격이다. */
+const STOP_AGAIN_MS = 10_000;
 /** 이어서 온 알림은 한 번만 읽는다. */
 const CHANGED_MS = 1_000;
 
@@ -27,13 +29,18 @@ export function linkContextSettings(client: Client): () => void {
   return () => { if (useContextLink.getState().link === link) useContextLink.setState({ link: null }); };
 }
 
-/** 동의한 적이 있으면 거둔다. 맥락을 켜거나 끄지 않는다. */
-export async function stopClaudeTalks({ client }: ContextLink): Promise<void> {
-  try {
-    if ((await client.requestBounded<ContextStatus>(methods.status, {}, WAIT_MS))?.claudeTalks !== true) return;
-    await client.requestBounded(methods.setClaude, { read: false } satisfies SetClaudeParams, WAIT_MS);
-  } catch {
-    // 맥락을 모르는 Gateway 이거나 접속이 끊겼다. 다음 접속에서 다시 한다.
+/** 동의한 적이 있으면 거둔다. 맥락을 켜거나 끄지 않는다. 되지 않으면 `ended` 가 참이 될 때까지 다시 한다. */
+export async function stopClaudeTalks({ client }: ContextLink, ended: () => boolean): Promise<void> {
+  while (!ended()) {
+    try {
+      if ((await client.requestBounded<ContextStatus>(methods.status, {}, WAIT_MS))?.claudeTalks !== true) return;
+      await client.requestBounded(methods.setClaude, { read: false } satisfies SetClaudeParams, WAIT_MS);
+      return;
+    } catch (error) {
+      // 맥락을 모르는 Gateway 이다.
+      if (error instanceof JsonRpcError && error.code === -32601) return;
+    }
+    await new Promise((done) => setTimeout(done, STOP_AGAIN_MS));
   }
 }
 
@@ -194,6 +201,8 @@ export function openContextSettings(link: ContextLink) {
     /** 잠글 프로젝트를 고르기 시작한다. 아직 아무것도 켜지 않는다. */
     begin() {
       if (!view || view.doing || view.status.enabled) return;
+      // 켜지 않고 창이 사라진 때의 답이다. 다시 묻기 전에는 그 기록의 목록도 읽지 않는다.
+      if (view.status.claudeTalks) return void write("claude", async () => ({ status: await askClaude(false), picks: new Set() }));
       set({ ...view, picks: new Set(), note: null });
       void refresh();
     },
@@ -241,9 +250,13 @@ export function openContextSettings(link: ContextLink) {
     /** 켜기 전에는 목록이 바뀌고, 켠 뒤에는 읽기도 시작하거나 멈춘다. */
     readClaude: (read: boolean) => write("claude", async () => {
       const status = await askClaude(read);
+      // 답을 기다리는 동안 설정을 닫았다.
+      if (stopped && read && !status.enabled) await askClaude(false);
       return { status, note: status.enabled && !read ? { failed: false, text: t("projectContext.claudeStopped") } : null };
     }),
+    /** 켜지 않고 닫으면 고르면서 한 동의도 거둔다. 거두지 못하면 `begin` 이 거둔다. */
     dispose() {
+      if (!closed() && view?.picks && view.status.claudeTalks && view.doing !== "turnOn") askClaude(false).catch(() => {});
       stopped = true;
       clearTimeout(progressTimer);
       clearTimeout(changedTimer);

@@ -149,6 +149,37 @@ fn an_answer_before_turning_on_shows_the_projects_first_and_reads_them_after() {
 }
 
 #[test]
+fn a_project_that_the_person_saw_and_left_open_stays_open() {
+    let world = world();
+    world.context().set_claude(true).unwrap();
+    let seen = listed(&world);
+    world.turn_on();
+    world.collected(5);
+    assert_eq!(listed(&world), seen);
+    assert!(seen.contains(&row("swim", false, 1)));
+}
+
+/// 기록을 읽는 쪽은 열지 못한 폴더를 알리지 않는다. 동의할 때 보이지 않은 프로젝트도 잠근 채로 들어온다.
+#[test]
+fn a_project_whose_records_could_not_be_opened_at_the_answer_is_locked_when_it_returns() {
+    let world = world();
+    world.turn_on();
+    world.collected(3);
+    let records = &world.claude.records;
+    let away = records.with_file_name("away");
+    let aside = world.home.0.join("aside");
+    std::fs::rename(records, &aside).unwrap();
+    std::fs::write(records, "a file where the folder was").unwrap();
+    world.context().set_claude(true).unwrap();
+    world.collected(3);
+    std::fs::remove_file(records).unwrap();
+    std::fs::rename(&aside, &away).unwrap();
+    listed(&world);
+    world.collected(5);
+    assert!(listed(&world).contains(&row("swim", true, 1)));
+}
+
+#[test]
 fn a_later_answer_locks_claude_only_projects_and_taking_it_back_keeps_them_listed() {
     let mut world = world();
     world.turn_on();

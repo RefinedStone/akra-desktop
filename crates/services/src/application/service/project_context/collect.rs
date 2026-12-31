@@ -65,6 +65,8 @@ struct State {
     loaded: bool,
     catch_up: bool,
     baseline: Option<ReadProgress>,
+    /// Claude 의 대화마다 앞에서 본 `updated_at` 과 그것을 본 때이다. 둘 다 초이다. 목록이 실패해도 남는다.
+    claude_seen: BTreeMap<String, (i64, i64)>,
 }
 
 /// One step reads at most one bounded page. Control calls never wait for a source read.
@@ -112,7 +114,7 @@ impl ProjectContextCollectService {
     /// Existing ledger rows are never saved or overwritten by collection.
     pub fn list_projects(&self, asked: ContextStatus) -> ContextResult<Vec<ListedProject>> {
         let epoch = self.state()?.epoch;
-        let mut entries = self.inventory(asked)?;
+        let mut entries = self.inventory(Some(asked))?;
         {
             let mut state = self.state()?;
             if state.epoch != epoch {
@@ -169,7 +171,7 @@ impl ProjectContextCollectService {
 
     /// Includes not-yet-indexed originals, using the same opaque provider-qualified keys as M3.
     pub fn source_ids(&self, project: &Project) -> ContextResult<Vec<String>> {
-        let entries = self.inventory(self.store.status().map_err(storage)?)?;
+        let entries = self.inventory(None)?;
         Ok(entries
             .iter()
             .filter(|entry| entry.project.id == project.id)
@@ -248,7 +250,7 @@ impl ProjectContextCollectService {
             (state.epoch, needed)
         };
         let snapshot = if needs_snapshot {
-            Some(self.inventory(self.store.status().map_err(storage)?)?)
+            Some(self.inventory(None)?)
         } else {
             None
         };
@@ -337,7 +339,8 @@ impl ProjectContextCollectService {
             (state.entries.is_none() || state.refresh, state.revision)
         };
         if refresh {
-            let entries = self.inventory(self.store.status().map_err(storage)?)?;
+            let looked_at = (self.inputs.now_ms)() / 1000;
+            let entries = self.inventory(None)?;
             let mut state = self.state()?;
             if state.epoch != epoch || !self.may_read(&state)? {
                 return Ok(CollectionStep::Waiting);
@@ -357,7 +360,7 @@ impl ProjectContextCollectService {
                 }
                 state.catch_up = false;
             }
-            self.grown_claude_talks(&mut state, &entries);
+            self.grown_claude_talks(&mut state, &entries, looked_at);
             state.entries = Some(entries);
             state.refresh = state.revision != revision;
         }
@@ -492,18 +495,20 @@ impl ProjectContextCollectService {
     }
 
     /// Claude Code 는 턴의 끝을 알리지 않는다. 앞의 목록 뒤에 바뀐 대화는 다음 목록에서 뒤를 읽는다.
-    fn grown_claude_talks(&self, state: &mut State, entries: &[Entry]) {
-        let before = state.entries.take().unwrap_or_default();
-        let before: BTreeMap<_, _> = before
-            .iter()
-            .map(|entry| (self.key(entry), entry.talk.updated_at))
-            .collect();
+    fn grown_claude_talks(&self, state: &mut State, entries: &[Entry], looked_at: i64) {
         for entry in entries.iter().filter(|entry| self.is_claude(entry)) {
             let key = self.key(entry);
-            if before
-                .get(&key)
-                .is_some_and(|at| *at != entry.talk.updated_at)
-            {
+            let updated_at = entry.talk.updated_at;
+            let seen = state
+                .claude_seen
+                .insert(key.clone(), (updated_at, looked_at));
+            let grown = match seen {
+                // 본 그 초에 바뀐 파일은 같은 초에 또 바뀌었을 수 있다.
+                Some((before, at)) => before != updated_at || before >= at,
+                // 시작한 뒤의 목록이 실패했다가 돌아왔다.
+                None => entry.complete() && !state.failed.contains(&key),
+            };
+            if grown {
                 state.attempted.remove(&key);
                 let revision = state.revision;
                 state.pending.entry(key).or_insert(revision);
@@ -623,21 +628,22 @@ impl ProjectContextCollectService {
             .collect()
     }
 
-    /// `asked.claude_talks` 가 아니면 Claude 의 기록을 열지 않는다.
-    fn inventory(&self, asked: ContextStatus) -> ContextResult<Vec<Entry>> {
+    /// 동의가 없으면 Claude 의 기록을 열지 않는다. `asked` 는 아직 장부에 적지 않은 사람의 답이고, 없으면 장부를 따른다.
+    fn inventory(&self, asked: Option<ContextStatus>) -> ContextResult<Vec<Entry>> {
+        let ledger = self.store.status().map_err(storage)?;
         // 동의가 아직 장부에 없다: 켜기 전이거나, 이미 켠 사람이 지금 동의한다.
-        let consenting = asked.claude_talks && !self.store.status().map_err(storage)?.claude_talks;
+        let consenting = asked.is_some_and(|it| it.claude_talks) && !ledger.claude_talks;
         let mut talks = Vec::new();
         let mut seen = BTreeSet::new();
         for (source, reader) in self.sources.iter().enumerate() {
             let claude = reader.provider == TalkProvider::Claude;
-            if claude && !asked.claude_talks {
+            // Codex 의 목록을 기다리는 동안 사람이 동의를 거두었을 수 있으므로 열기 바로 전에 본다.
+            if claude && !consenting && !self.store.status().map_err(storage)?.claude_talks {
                 continue;
             }
             let listed = match reader.reader.talks() {
                 Ok(listed) => listed,
-                // Codex 의 대화는 그대로 읽는다. 동의할 때는 잠글 것을 모르므로 거절한다: 빠진 프로젝트가 나중에 열린 채로
-                // 들어오면 안 된다.
+                // Codex 의 대화는 그대로 읽는다. 동의할 때는 보일 목록이 없으므로 거절한다.
                 Err(_) if claude && !consenting => continue,
                 Err(_) => return Err(ProjectContextError::Storage("collection_sources".into())),
             };
@@ -690,7 +696,8 @@ impl ProjectContextCollectService {
                 checkpoint,
             });
         }
-        if consenting && asked.enabled {
+        // 켠 뒤에 처음 보는 Claude Code 만의 프로젝트는 언제나 잠근 채로 더한다. 켜기 전에는 사람이 고른다.
+        if asked.unwrap_or(ledger).enabled {
             let codex = entries.iter().filter(|entry| !self.is_claude(entry));
             let mut known: BTreeSet<_> = codex.map(|entry| entry.project.id.clone()).collect();
             known.extend(saved.into_iter().map(|project| project.id));

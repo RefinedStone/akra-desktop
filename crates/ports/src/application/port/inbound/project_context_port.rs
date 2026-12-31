@@ -88,7 +88,7 @@ pub trait ProjectContextPort: Send + Sync {
     /// 시도하기, 색인을 지운 뒤의 다시 읽기가 모두 이 요청이다.
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus>;
     /// 이 PC 의 Claude Code 대화도 읽을지이다. 켜기 전에 답하면 목록에 그 프로젝트도 나오고, 글은 켠 뒤에 읽는다. 켠 뒤에
-    /// 답하면 Claude Code 에서만 온 프로젝트를 잠근 채로 더한다. 그만 읽어도 이미 읽은 것은 남는다.
+    /// 답하면 Claude Code 에서만 온 프로젝트를 잠근 채로 더한다. 나중에 처음 나온 것도 같다. 그만 읽어도 이미 읽은 것은 남는다.
     fn set_claude(&self, _read: bool) -> ContextResult<ContextStatus> {
         Err(ProjectContextError::Refused("claude_talks".into()))
     }

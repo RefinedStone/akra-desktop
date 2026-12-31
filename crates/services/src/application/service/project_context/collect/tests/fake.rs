@@ -6,7 +6,7 @@ use crate::application::port::outbound::project_places_port::FoundProject;
 use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch, TalkTerm};
 use crate::application::port::outbound::thread_transcript_port::ThreadTextFragment;
 use crate::domain::project_context::{ContextStatus, Lend, Piece, PieceRef};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
 
@@ -34,6 +34,8 @@ pub(super) struct Data {
 pub(super) struct Fake {
     pub data: Mutex<Data>,
     pub idle: AtomicBool,
+    /// 지난 시간의 초이다.
+    pub passed: AtomicI64,
     pub on_read: Mutex<Option<Hook>>,
     pub on_list: Mutex<Option<Hook>>,
     pub on_add: Mutex<Option<Hook>>,
@@ -327,6 +329,7 @@ pub(super) fn add_talk(
 
 pub(super) fn collector(fake: &Arc<Fake>) -> Arc<ProjectContextCollectService> {
     let idle = fake.clone();
+    let clock = fake.clone();
     Arc::new(ProjectContextCollectService::new(
         fake.clone(),
         fake.clone(),
@@ -349,7 +352,9 @@ pub(super) fn collector(fake: &Arc<Fake>) -> Arc<ProjectContextCollectService> {
         ],
         CollectionInputs {
             idle: Box::new(move || idle.idle.load(Ordering::SeqCst)),
-            now_ms: Box::new(|| 1_800_000_000_000),
+            now_ms: Box::new(move || {
+                1_800_000_000_000 + clock.passed.load(Ordering::SeqCst) * 1000
+            }),
         },
     ))
 }

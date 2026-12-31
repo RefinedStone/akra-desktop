@@ -15,13 +15,31 @@ fn two_projects(enabled: bool) -> (Arc<ProjectContextCollectService>, Arc<Fake>)
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     add_talk(&f, TalkProvider::Claude, "two", "/fixture/garden", 2);
     add_talk(&f, TalkProvider::Claude, "three", "/fixture/memo", 3);
-    f.data.lock().unwrap().found.push(
-        crate::application::port::outbound::project_places_port::FoundProject {
-            project: project("memo", "/fixture/memo"),
-            folders: vec!["/fixture/memo".into()],
-        },
-    );
+    found(&f, "memo");
     (s, f)
+}
+
+fn found(fake: &Fake, id: &str) {
+    let path = format!("/fixture/{id}");
+    let project = crate::application::port::outbound::project_places_port::FoundProject {
+        project: project(id, &path),
+        folders: vec![path],
+    };
+    fake.data.lock().unwrap().found.push(project);
+}
+
+/// 끝까지 읽은 Claude 의 대화에 말이 붙었다.
+fn grew(fake: &Fake, id: &str, seconds: i64) {
+    let mut d = fake.data.lock().unwrap();
+    let talk = d.talks.iter_mut().find(|(_, talk)| talk.id == id);
+    talk.unwrap().1.updated_at += seconds;
+    let pages = d.pages.get_mut(&format!("claude:{id}")).unwrap();
+    pages.push(page("added", "opaque:cursor/2", false));
+}
+
+fn has_added(fake: &Fake, id: &str) -> bool {
+    let key = (format!("claude:{id}"), "added".into());
+    fake.data.lock().unwrap().indexed.contains_key(&key)
 }
 
 /// 프로젝트의 id, 잠금, 대화 수이다.
@@ -114,6 +132,98 @@ fn a_late_consent_leaves_a_new_codex_project_open() {
     .unwrap();
 }
 
+/// "잠근 채로 더합니다" 는 동의한 순간의 프로젝트만의 약속이 아니다.
+#[test]
+fn a_claude_only_project_that_appears_after_the_consent_is_locked_too() {
+    for by_the_screen in [false, true] {
+        let (s, f) = two_projects(true);
+        consent(&f, true);
+        finish(&s);
+        add_talk(&f, TalkProvider::Claude, "four", "/fixture/pool", 4);
+        add_talk(&f, TalkProvider::Codex, "five", "/fixture/lake", 5);
+        found(&f, "pool");
+        found(&f, "lake");
+        if by_the_screen {
+            listed(&s, status(&f)).unwrap();
+        } else {
+            s.turn_finished(TalkProvider::Codex, "five").unwrap();
+        }
+        finish(&s);
+        let rows = listed(&s, status(&f)).unwrap();
+        assert!(rows.contains(&row("pool", true, 1)), "{rows:?}");
+        assert!(rows.contains(&row("lake", false, 1)), "{rows:?}");
+        // 사람이 푼 잠금은 다시 걸지 않는다.
+        let mut d = f.data.lock().unwrap();
+        d.projects.iter_mut().for_each(|p| p.locked = false);
+        drop(d);
+        finish(&s);
+        assert!(listed(&s, status(&f)).unwrap().iter().all(|row| !row.1));
+    }
+}
+
+/// Codex 의 목록은 오래 걸릴 수 있다. 그 사이에 거둔 동의로 기록 파일을 새로 열지 않는다.
+#[test]
+fn a_consent_taken_back_while_codex_is_listed_opens_no_record() {
+    let (s, f) = two_projects(true);
+    consent(&f, true);
+    let person = Arc::downgrade(&f);
+    *f.on_list.lock().unwrap() = Some(Arc::new(move || {
+        consent(&person.upgrade().unwrap(), false);
+    }));
+    s.step().unwrap();
+    consent(&f, true);
+    s.source_ids(&project("garden", "/fixture/garden")).unwrap();
+    let d = f.data.lock().unwrap();
+    assert_eq!(d.listed, [TalkProvider::Codex, TalkProvider::Codex]);
+}
+
+#[test]
+fn words_added_while_the_claude_list_failed_are_read_when_it_returns() {
+    let (s, f) = two_projects(true);
+    consent(&f, true);
+    finish(&s);
+    f.data.lock().unwrap().errors.insert("claude:".into());
+    listed(&s, status(&f)).unwrap();
+    finish(&s);
+    grew(&f, "two", 10);
+    f.data.lock().unwrap().errors.clear();
+    listed(&s, status(&f)).unwrap();
+    finish(&s);
+    assert!(has_added(&f, "two"));
+
+    // 다시 시작한 뒤의 첫 목록이 실패해도 같다.
+    f.data.lock().unwrap().errors.insert("claude:".into());
+    let restarted = collector(&f);
+    finish(&restarted);
+    grew(&f, "three", 10);
+    f.data.lock().unwrap().errors.clear();
+    listed(&restarted, status(&f)).unwrap();
+    finish(&restarted);
+    assert!(has_added(&f, "three"));
+}
+
+/// 목록의 시각은 초이다. 읽은 바로 그 초에 붙은 말은 시각이 같다.
+#[test]
+fn words_added_in_the_second_of_the_listing_are_read_after_the_next_one() {
+    let (s, f) = two_projects(true);
+    consent(&f, true);
+    let now = 1_800_000_000;
+    for (_, talk) in &mut f.data.lock().unwrap().talks {
+        talk.updated_at = now;
+    }
+    finish(&s);
+    grew(&f, "two", 0);
+    f.passed.store(5, Ordering::SeqCst);
+    listed(&s, status(&f)).unwrap();
+    finish(&s);
+    assert!(has_added(&f, "two"));
+    // 그 초가 지난 뒤에 본 것은 다시 묻지 않는다.
+    let reads = f.data.lock().unwrap().reads.len();
+    listed(&s, status(&f)).unwrap();
+    finish(&s);
+    assert_eq!(f.data.lock().unwrap().reads.len(), reads);
+}
+
 #[test]
 fn a_failing_claude_changes_neither_codex_reading_nor_its_counts() {
     let (s, f) = two_projects(true);
@@ -187,7 +297,7 @@ fn a_withdrawn_consent_keeps_what_was_read_until_it_is_forgotten() {
         s.with_configuration_change(|| f.configure(true, &[], false).map_err(storage))
             .unwrap();
         f.data.lock().unwrap().listed.clear();
-        let kept = [row("garden", false, 1), row("memo", false, 1)];
+        let kept = [row("garden", false, 1), row("memo", true, 1)];
         assert_eq!(listed(&s, status(&f)).unwrap(), kept);
         // 전체보다 많이 읽었다고 하지 않는다.
         let progress = status(&f).progress;
@@ -216,14 +326,7 @@ fn words_added_to_a_claude_talk_are_read_after_the_next_listing() {
     consent(&f, true);
     finish(&s);
     let reads = f.data.lock().unwrap().reads.len();
-    let restless = |id: &str| {
-        let mut d = f.data.lock().unwrap();
-        let talk = d.talks.iter_mut().find(|(_, talk)| talk.id == id);
-        talk.unwrap().1.updated_at += 10;
-        let pages = d.pages.get_mut(&format!("claude:{id}")).unwrap();
-        pages.push(page("added", "opaque:cursor/2", false));
-    };
-    restless("two");
+    grew(&f, "two", 10);
     assert_eq!(s.step().unwrap(), CollectionStep::Done);
     assert_eq!(f.data.lock().unwrap().reads.len(), reads);
     // 화면이 목록을 물었거나 Codex 의 턴이 끝났다.
@@ -232,8 +335,6 @@ fn words_added_to_a_claude_talk_are_read_after_the_next_listing() {
     let d = f.data.lock().unwrap();
     let cursor = Some("opaque:cursor/1".into());
     assert_eq!(d.reads[reads..], [("claude:two".into(), cursor)]);
-    assert!(
-        d.indexed
-            .contains_key(&("claude:two".into(), "added".into()))
-    );
+    drop(d);
+    assert!(has_added(&f, "two"));
 }
