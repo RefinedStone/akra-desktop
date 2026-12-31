@@ -188,7 +188,8 @@ pub struct Said {
     /// 사람이 후보의 단추로 고른 프로젝트이다. 듣기는 요청이 아니라 장부를 읽으므로 말과 함께 남긴다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
-    /// 그 단추로 물은 말의 번호이다. 옛 장부의 고른 말에는 없다.
+    /// 그 단추로 물은 말의 번호이다. 옛 장부의 고른 말에는 없다. Akra 의 말에 있으면 늦은 출처를 잇는 앞의 답의 번호이다: 화면은 그
+    /// 답의 바로 뒤에 두고, 일의 선택을 바꾸지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_number: Option<u64>,
 }

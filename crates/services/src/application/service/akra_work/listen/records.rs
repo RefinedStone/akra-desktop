@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::super::unclean::{Projects, shown_by};
+use super::super::unclean::{Projects, may_show, shown_by};
 use super::decisions::{Choice, own_words};
 use crate::application::port::inbound::project_context_port::{
     ContextResult, FindRequest, FindResponse, ProjectContextError, ProjectContextPort,
@@ -38,7 +38,6 @@ const LOST: &str = "\n이번에 정하신 것 가운데 적어 두지 못한 것
 /// 인용한 글을 원본에서 확인하지 못한 채 답했다. 끝나면 `Kept::later` 가 이어서 말한다.
 const CHECKING: &str = "\n답의 출처는 아직 확인하고 있습니다. 끝나면 이어서 알립니다.";
 const UNSOURCED: &str = "\n답의 출처를 적어 두지 못했습니다.";
-const LATER: &str = "앞의 답";
 const FOUND: &str = "찾은 지난 기록은";
 
 /// 기록을 함께 줄 때만 바꾸는 지시이다. 앞의 것은 `INSTRUCTIONS` 에 있는 글이다.
@@ -679,6 +678,8 @@ struct Asked {
     text: String,
     /// 바꾸려는 앞의 글이다.
     old: String,
+    /// `text` 와 `old` 를 쓴 봇이 본 프로젝트이다.
+    seen: Projects,
 }
 
 /// 답이 나갈 때까지 적지 못한 것이다. `puts` 는 `asked` 의 차례대로 온다.
@@ -728,7 +729,7 @@ impl Kept {
             (false, _) if self.notice.is_empty() => return None,
             (false, _) => "에 덧붙입니다.",
         };
-        Some(format!("{LATER}{source}{}", self.notice))
+        Some(format!("앞의 답{source}{}", self.notice))
     }
 }
 
@@ -856,9 +857,15 @@ impl Reader {
             if quoted.is_some_and(|it| !cited(&it.id)) {
                 continue;
             }
-            requests.push(records.request(keep, quoted.map(|it| &it.from), turn, saw, at));
             let old = records.pieces.iter().find(|it| it.id == keep.covers);
+            requests.push(records.request(keep, quoted.map(|it| &it.from), turn, saw, at));
+            let mut seen = saw.clone();
+            seen.extend(
+                old.iter()
+                    .flat_map(|it| shown_by(&it.read.project_id, &it.read.piece_id)),
+            );
             asked.push(Asked {
+                seen,
                 quoted: quoted.is_some(),
                 text: keep.text.trim().to_owned(),
                 old: old.map_or_else(String::new, |it| it.text.clone()),
@@ -899,15 +906,33 @@ impl Reader {
     /// 늦은 것이 끝나면 답에 이어서 할 말을 준다. 답을 적은 뒤에 부른다. 적기가 끝난 뒤에 차례가 온다.
     pub(super) fn finish(
         &self,
+        port: &Arc<dyn ProjectContextPort>,
+        now: Option<String>,
         late: Late,
         say: impl FnOnce(Vec<ReadPiece>, String) + Send + 'static,
     ) {
+        let port = port.clone();
         self.write(move || {
+            // 적다가 패닉하면 오지 않는다.
+            let stopped = |_| Err(ProjectContextError::Storage("stopped".into()));
+            let put = |_| late.puts.recv().unwrap_or_else(stopped);
+            let puts: Vec<_> = late.asked.iter().map(put).collect();
+            // 기다리는 사이에 잊거나 잠근 프로젝트의 글과, 그것을 본 봇이 쓴 글을 새로 말하지 않는다. 목록을 읽지 못하면 말하지
+            // 않는다.
+            let known = port.known().unwrap_or_default();
             let mut kept = Kept::default();
-            for asked in &late.asked {
-                // 적다가 패닉하면 오지 않는다.
-                let stopped = |_| Err(ProjectContextError::Storage("stopped".into()));
-                kept.add(asked, late.puts.recv().unwrap_or_else(stopped));
+            for (asked, put) in late.asked.iter().zip(puts) {
+                let told = match &put {
+                    Ok(it) if asked.quoted => shown_by(&it.project_id, &it.id).collect(),
+                    Err(ProjectContextError::AskPerson) => asked.seen.clone(),
+                    _ => Projects::new(),
+                };
+                let put = if !may_show(&known, told, now.as_ref()) {
+                    Err(ProjectContextError::Stale)
+                } else {
+                    put
+                };
+                kept.add(asked, put);
             }
             if let Some(text) = kept.later(late.has_source()) {
                 say(kept.read, text);
@@ -924,7 +949,7 @@ impl Reader {
 pub(super) fn is_note(said: &Said) -> bool {
     said.who == Speaker::Akra
         && said.answers.is_empty()
-        && [FOUND, LATER].iter().any(|it| said.text.starts_with(it))
+        && (said.question_number.is_some() || said.text.starts_with(FOUND))
 }
 
 /// 첫째 것들부터 번갈아 놓는다. 자리가 모자라도 말마다 앞의 것이 남는다.

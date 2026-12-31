@@ -73,7 +73,7 @@ export interface Said {
   readonly projectCandidates?: readonly ProjectCandidate[];
   /** 사람이 후보의 단추로 고른 프로젝트이다. */
   readonly projectId?: string;
-  /** 그 단추로 물은 말의 번호이다. 예전에 고른 말에는 없다. */
+  /** 그 단추로 물은 말의 번호이다. 예전에 고른 말에는 없다. Akra 의 말에 있으면 늦은 출처를 잇는 앞의 답의 번호이다. */
   readonly questionNumber?: number;
 }
 export interface WorkView {

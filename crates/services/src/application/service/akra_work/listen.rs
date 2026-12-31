@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::output_schema::output_schema;
-use super::unclean::{Locks, Projects, full_ids, heard, said_again};
+use super::unclean::{Locks, Projects, heard, may_show, said_again};
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -181,8 +181,7 @@ impl Batch {
         cards.chain(records).collect()
     }
 
-    /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 기록은 지금 프로젝트가 잠겨 있어도 주므로 잊었는지만 본다. 카드에는 잠긴
-    /// 것을 주지 않는다. 줄인 표시가 다른 프로젝트도 가리키면 그 잠금을 본다. 읽지 못하면 거짓이다.
+    /// 만들 때 보일 수 있던 것을 지금도 보일 수 있다. 카드에는 잠긴 것을 주지 않는다. 읽지 못하면 거짓이다.
     fn may_send(&self, port: Option<&dyn ProjectContextPort>) -> bool {
         if self.saw().is_empty() {
             return true;
@@ -193,10 +192,13 @@ impl Batch {
         };
         let now = self.records.as_ref().and_then(|it| it.now.as_ref());
         let records = self.records.iter().flat_map(Records::project_ids);
-        let records = full_ids(known.iter(), records.collect());
-        let (own, mut seen): (Vec<_>, Vec<_>) = records.into_iter().partition(|id| now == Some(id));
-        seen.extend(self.cards.iter().flat_map(|card| &card.saw).cloned());
-        may_send(known, &seen, &own)
+        let cards: Vec<_> = self
+            .cards
+            .iter()
+            .flat_map(|card| &card.saw)
+            .cloned()
+            .collect();
+        may_show(known, records.collect(), now) && may_send(known, &cards, &[])
     }
 
     fn input(&self) -> Result<String> {
@@ -748,7 +750,7 @@ impl ListenService {
             }
             let late = self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
-            self.cite_later(context, said, late);
+            self.cite_later(context, batch, said, late);
             return Ok(true);
         }
         if batch.cards.iter().any(|card| {
@@ -774,7 +776,7 @@ impl ListenService {
             said.text = guidance;
             let late = self.cite(context, batch, turn, &mut said, wait, at);
             self.ledger.say(&said)?;
-            self.cite_later(context, said, late);
+            self.cite_later(context, batch, said, late);
             return Ok(true);
         }
         let goal = messages()
@@ -910,7 +912,7 @@ impl ListenService {
                 said: Some(&said),
             },
         )?;
-        self.cite_later(context, said, late);
+        self.cite_later(context, batch, said, late);
         if let Some(card) = batch.cards.iter_mut().find(|c| c.id == work.id) {
             card.revision = work.revision;
         }
@@ -952,24 +954,33 @@ impl ListenService {
     }
 
     /// 답을 붙잡지 않고, 늦게 적은 출처를 답의 다음 말로 붙인다. 화면은 앞에서 받은 말을 다시 읽지 않는다.
-    fn cite_later(&self, context: &ListenContext, answer: Said, late: Option<Late>) {
-        let Some(late) = late else {
+    fn cite_later(&self, context: &ListenContext, batch: &Batch, answer: Said, late: Option<Late>) {
+        let (Some(late), Some(port)) = (late, &context.past) else {
             return;
         };
+        let now = batch.records.as_ref().and_then(|it| it.now.clone());
         let (ledger, later) = (self.ledger.clone(), context.later.clone());
-        self.records.finish(late, move |read_pieces, text| {
-            let said = Said {
+        let tell = move |read_pieces, text| {
+            let after = answer.answers.iter().copied().max().unwrap_or_default();
+            let is_it = |it: &Said| it.answers == answer.answers && it.text == answer.text;
+            // 그 사이에 다른 답이 나왔을 수 있다. 어느 답의 출처인지 번호로 적는다.
+            let number = ledger.said(after)?.into_iter().find(is_it);
+            ledger.say(&Said {
                 text,
                 read_pieces,
+                question_number: number.map(|it| it.number),
                 project_candidates: Vec::new(),
                 answers: Vec::new(),
                 ..answer
-            };
-            match ledger.say(&said) {
-                Ok(_) => later(),
-                Err(error) => tracing::warn!(%error, "akra could not show a late source"),
-            }
-        });
+            })
+        };
+        self.records
+            .finish(port, now, late, move |read_pieces, text| {
+                match tell(read_pieces, text) {
+                    Ok(_) => later(),
+                    Err(error) => tracing::warn!(%error, "akra could not show a late source"),
+                }
+            });
     }
 }
 

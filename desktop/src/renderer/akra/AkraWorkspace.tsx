@@ -8,7 +8,7 @@ import { isNewLineKey, isSendKey } from "../conversation/composerKeys";
 import { useCompositionCommit } from "../conversation/useCompositionCommit";
 import { useSettings } from "../session/settingsStore";
 import { MOD_KEY } from "../session/modifierKey";
-import { activeWork, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, shownEdits, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
+import { activeWork, answerQuestion, inTalkOrder, restoreDraft, sendDraft, setDraft, foldKey, setPartOpen, shownEdits, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { Candidates, ContextList, ContextMap, ReadContext, type OpenSource } from "./AkraContext";
 import { hidesText, type KnownContext, projectOf, saidNumber, talkedProjects, talkPlace, workProjectName } from "./contextView";
 import { SheetBody } from "./SheetBody";
@@ -237,7 +237,7 @@ export function AkraWorkspace({ source, workspace, picker }: {
         const node = event.currentTarget; following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
         {!snapshot.said.length && <p className="akra-dim">{t("akra.empty")}</p>}
-        {snapshot.said.map((line) => <Line key={line.number} line={line} said={snapshot.said} context={context} source={source} open={openSource} />)}
+        {inTalkOrder(snapshot.said).map((line) => <Line key={line.number} line={line} said={snapshot.said} context={context} source={source} open={openSource} />)}
         {work?.work.questions.map((question) => <Choice key={JSON.stringify([work.work.id, question.id])} workId={work.work.id} question={question} source={source}
           hidden={!!question.decisionId && hidesText(context, work, question.decisionId)} />)}
       </div>
