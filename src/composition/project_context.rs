@@ -37,7 +37,9 @@ use crate::application::port::outbound::git_history_port::GitHistoryPort;
 use crate::application::port::outbound::project_context_store_port::{
     ProjectContextStoreError, ProjectContextStorePort, StoreResult,
 };
-use crate::application::port::outbound::talk_index_port::{TalkIndexPort, TalkMatch, TalkSearch};
+use crate::application::port::outbound::talk_index_port::{
+    TalkIndexPort, TalkMatch, TalkSearch, TalkTerm,
+};
 use crate::application::port::outbound::thread_transcript_port::TalkSourcePort;
 use crate::application::service::akra_work::give_back::GiveBackService;
 use crate::application::service::project_context::collect::{
@@ -487,6 +489,10 @@ impl TalkIndexPort for TalkIndex {
 
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         self.if_exists(|index| index.find(request))
+    }
+
+    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>> {
+        self.if_exists(|index| index.weigh(allowed_projects, terms))
     }
 
     fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>> {

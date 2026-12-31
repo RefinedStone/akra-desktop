@@ -2,12 +2,14 @@
 use super::pieces::{ProjectContextService, refused, storage};
 use crate::application::port::inbound::project_context_port::*;
 use crate::application::port::outbound::project_context_store_port::ProjectGeneration;
-use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch};
+use crate::application::port::outbound::talk_index_port::{TalkMatch, TalkSearch, TalkTerm};
 use crate::domain::project_context::{rules, *};
 use std::collections::BTreeSet;
 
 const CARD_CHARS: usize = 500;
 const EXCERPT_CHARS: usize = 400;
+/// 대화에 있는 물음의 낱말 가운데 조각들이 이만큼의 무게를 담으면 원본의 토막을 찾지 않는다.
+const ANSWERS: f64 = 0.5;
 
 fn allowed<'a>(
     projects: &'a [Project],
@@ -43,14 +45,17 @@ pub(super) fn find(
     }
     let initial = rules::rank(&scope, &request.query, &[]);
     let terms = search_terms(&request, &projects, &initial);
+    let weights = Weights::new(service, &ids, &terms);
     let mut pieces = service.store.pieces(&ids).map_err(storage)?;
     pieces.retain(|piece| {
         scope.contains(&piece.project_id)
             && piece.covered_by.is_none()
-            && (piece.pinned || piece.kind == PieceKind::State || matches_terms(piece, &terms))
+            && (piece.pinned
+                || piece.kind == PieceKind::State
+                || weights.held_by(&words(piece)) > 0.0)
     });
-    let first = Selection::new(initial, pieces);
-    if terms.is_empty() || first.answered(&terms) {
+    let first = Selection::new(initial, pieces, &weights);
+    if terms.is_empty() || first.answered(&weights) {
         return first.response(service, &[], scope.has_locked);
     }
 
@@ -62,8 +67,8 @@ pub(super) fn find(
     };
     let mut hits = service.index.find(&search).map_err(storage)?;
     let ranked = rank_hits(service, &scope, &request, &search, &hits)?;
-    let selected = Selection::new(ranked, first.pieces);
-    if selected.answered(&search.terms) {
+    let selected = Selection::new(ranked, first.pieces, &weights);
+    if selected.answered(&weights) {
         return selected.response(service, &[], scope.has_locked);
     }
     // 전체 허용 목록으로 찾은 열 자리가 다른 프로젝트로 찼을 수 있다.
@@ -148,13 +153,48 @@ fn search_terms(
     terms
 }
 
-fn matches_terms(piece: &Piece, terms: &[String]) -> bool {
-    let text = piece.text.to_lowercase();
-    let ask = piece.ask.as_deref().unwrap_or_default().to_lowercase();
-    terms.is_empty()
-        || terms
-            .iter()
-            .any(|term| text.contains(term) || ask.contains(term))
+/// 물음의 낱말마다의 무게이다. 토막의 점수와 같은 무게이므로, 흔한 말투만 같은 조각은 거의 0이고 조사가 달라도 맞는다.
+struct Weights(Vec<TalkTerm>);
+
+impl Weights {
+    fn new(service: &ProjectContextService, allowed: &[String], terms: &[String]) -> Self {
+        if terms.is_empty() {
+            return Self(Vec::new());
+        }
+        let mut weighed = service.index.weigh(allowed, terms).unwrap_or_default();
+        if weighed.is_empty() {
+            // 색인이 없거나 읽지 못했거나 한 글자뿐인 말이다. 쓴 그대로 같은 무게로 본다. 조각은 색인이 없어도 답이 되고,
+            // 색인의 실패는 토막을 찾을 때 알린다.
+            let whole = |term: &String| TalkTerm {
+                text: term.clone(),
+                weight: 1.0,
+                in_talks: true,
+            };
+            weighed.extend(terms.iter().map(whole));
+        }
+        Self(weighed)
+    }
+
+    /// 이 글이 담은 무게의 몫이다. 찾는 말이 없으면 모든 글이 1이다.
+    fn held_by(&self, words: &str) -> f64 {
+        let all: f64 = self.0.iter().map(|term| term.weight).sum();
+        if all == 0.0 {
+            return 1.0;
+        }
+        let held = self.0.iter().filter(|term| words.contains(&term.text));
+        held.map(|term| term.weight).sum::<f64>() / all
+    }
+
+    /// 대화에서 더 찾을 것이 적다. 대화에 없는 낱말은 찾아도 나오지 않으므로 세지 않는다.
+    fn answered_by(&self, words: &str) -> bool {
+        let known = self.0.iter().filter(|term| term.in_talks).cloned();
+        Self(known.collect()).held_by(words) >= ANSWERS
+    }
+}
+
+fn words(piece: &Piece) -> String {
+    let ask = piece.ask.as_deref().unwrap_or_default();
+    format!("{ask}\n{}", piece.text).to_lowercase()
 }
 
 fn ranked_excerpts(mut hits: Vec<TalkMatch>, ranked: &rules::RankedProjects) -> Vec<TalkExcerpt> {
@@ -192,14 +232,16 @@ struct Selection {
 }
 
 impl Selection {
-    fn new(ranked: rules::RankedProjects, mut pieces: Vec<Piece>) -> Self {
-        // 같은 우선순위에서는 후보의 순서를 지킨다.
+    fn new(ranked: rules::RankedProjects, mut pieces: Vec<Piece>, weights: &Weights) -> Self {
+        // 물음에 가까운 조각이 먼저이고, 같으면 후보의 순서를 지킨다.
         pieces.sort_by_key(|piece| {
             ranked
                 .candidates()
                 .iter()
                 .position(|c| c.project_id == piece.project_id)
         });
+        let held = |piece: &Piece| weights.held_by(&words(piece));
+        pieces.sort_by(|a, b| held(b).total_cmp(&held(a)));
         let order = rules::rank_pieces(&ranked, &pieces);
         let cards = ranked
             .candidates()
@@ -228,12 +270,11 @@ impl Selection {
         rules::limit_context(&self.ranked, &cards, &self.pieces, excerpts)
     }
 
-    fn answered(&self, terms: &[String]) -> bool {
-        // 실제로 돌려줄 조각에 검색어가 있어야 한다. 상한 밖의 글은 답이 될 수 없다.
-        self.limited(&[])
-            .pieces
-            .iter()
-            .any(|piece| matches_terms(piece, terms))
+    fn answered(&self, weights: &Weights) -> bool {
+        // 실제로 돌려줄 조각이 답이어야 한다. 상한 밖의 글은 답이 될 수 없다. 두 가지를 함께 물었으면 조각도 둘이다.
+        let given = self.limited(&[]).pieces;
+        let given: Vec<_> = given.into_iter().map(words).collect();
+        !given.is_empty() && weights.answered_by(&given.join("\n"))
     }
 
     fn response(

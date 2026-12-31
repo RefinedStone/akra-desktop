@@ -187,6 +187,37 @@ fn synthetic_24_queries_keep_top_ten_recall_floor() {
     assert_eq!(hits, 24, "synthetic top-10 recall floor: 24/24");
 }
 
+/// 낱말 하나가 한 번이다. 두 글자씩 나눈 수나 되풀이한 수만큼 커지지 않는다.
+#[test]
+fn a_long_or_repeated_word_counts_once_and_a_manner_of_speech_is_light() {
+    let shares = shares(&["각인은 어떻게".into(), "각인은 SlotGuard에서".into()]);
+    let expected = [
+        ("각인", 0.5),
+        ("떻게", 0.5),
+        ("어떻", 0.5),
+        ("에서", 1.0),
+        ("인은", 0.5),
+        ("slotguard", 1.0),
+    ];
+    let expected = expected.map(|(term, share)| (term.to_owned(), share));
+    assert_eq!(shares, BTreeMap::from(expected));
+
+    let home = Home::new();
+    let index = home.open();
+    // 한 대화에서 열 번 말한 각인보다, 다섯 대화에서 한 번씩 말한 어떻게가 흔하다.
+    let texts = (0..10).map(|at| (0, at, "각인"));
+    let texts = texts.chain((0..5).map(|at| (at + 1, 0, "어떻게")));
+    for (source, item, text) in texts {
+        let mut talk = talk("orchard", &format!("item-{item}"), text);
+        talk.source_id = format!("source-{source}");
+        put(&index, &talk);
+    }
+    let terms = ["각인".into(), "어떻게".into()];
+    let weights = index.weigh(&["orchard".into()], &terms).unwrap();
+    let of = |text: &str| weights.iter().find(|it| it.text == text).unwrap().weight;
+    assert!(of("각인") > of("어떻") + of("떻게"), "{weights:?}");
+}
+
 #[test]
 fn excluded_documents_change_neither_ids_order_snippets_nor_numeric_scores() {
     let home = Home::new();
@@ -206,6 +237,11 @@ fn excluded_documents_change_neither_ids_order_snippets_nor_numeric_scores() {
     );
     let before = find(&index, &["allowed-a", "allowed-b"], "결제 checkout");
     assert_eq!(before.len(), 2);
+    let weigh = || {
+        let allowed = ["allowed-a", "allowed-b"].map(String::from);
+        index.weigh(&allowed, &["결제 checkout".into()]).unwrap()
+    };
+    let weights = weigh();
     for number in 0..30 {
         put(
             &index,
@@ -220,6 +256,7 @@ fn excluded_documents_change_neither_ids_order_snippets_nor_numeric_scores() {
         find(&index, &["allowed-a", "allowed-b"], "결제 checkout"),
         before
     );
+    assert_eq!(weigh(), weights);
     put(
         &index,
         &talk(
