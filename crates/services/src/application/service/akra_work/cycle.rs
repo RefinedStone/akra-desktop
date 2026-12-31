@@ -18,7 +18,9 @@ use super::hand_over::{CODEX_LENT, HandOver, HandOverError, HandOverService};
 use super::look::next_deadline;
 use super::review::{ReviewOutcome, ReviewRequest, ReviewService};
 use super::unclean::{Locks, Origins, Projects, Unclean, shown_by};
-use crate::application::port::inbound::project_context_port::ProjectContextPort;
+use crate::application::port::inbound::project_context_port::{
+    LendResponse, ProjectContextError, ProjectContextPort,
+};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
@@ -161,13 +163,19 @@ impl ReviewContext {
         let decisions = now.work.decisions.iter();
         let mut seen = Origins::of(&now.work, &now.attempts).into_all();
         // Codex 에게 빌려준 것은 시도가 아니라 맥락의 장부에 있다. 만든 코드에 그 글이 있을 수 있다.
-        let lends = port.as_ref().and_then(|port| port.lends(&builders).ok());
+        let lends = match &port {
+            Some(port) if !builders.is_empty() => port.lends(&builders),
+            _ => Ok(LendResponse::default()),
+        };
+        // 장부를 읽지 못한 것은 빌려준 것이 없는 것이 아니다.
+        let unread = matches!(&lends, Err(error) if *error != ProjectContextError::Disabled);
         for lend in lends.into_iter().flat_map(|it| it.lends) {
             seen.extend(shown_by(&lend.piece.project_id, &lend.piece.piece_id));
         }
         let locks = Locks::new(port.as_deref());
+        let read = !unread && (seen.is_empty() || locks.projects().is_ok());
         Self {
-            seen: (seen.is_empty() || locks.projects().is_ok()).then(|| locks.open(seen)),
+            seen: read.then(|| locks.open(seen)),
             work_id: now.work.id.clone(),
             port,
             attempts: now.attempts.clone(),
@@ -225,8 +233,9 @@ pub(super) fn seen() -> Result<(Projects, Option<Arc<dyn ProjectContextPort>>)> 
         .context("akra_project_locks_unread")
 }
 
-/// 지금 보일 수 없는 답을 본 봇의 글이다. 검토에서 뺀다.
+/// 지금 보일 수 없는 답을 본 봇의 글이다. 검토에서 뺀다. 시도를 적기 앞에서도 부르므로, 본 것을 다 읽지 못했으면 여기서 멈춘다.
 pub(super) fn unclean(work: &Work) -> Result<Unclean> {
+    seen()?;
     REVIEW_CONTEXT
         .try_with(|ctx| Ok(Locks::new(ctx.port.as_deref()).unclean(work, &ctx.attempts)?))
         .unwrap_or_else(|_| Ok(Unclean::default()))

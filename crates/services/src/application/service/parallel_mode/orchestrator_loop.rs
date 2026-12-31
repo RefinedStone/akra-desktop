@@ -347,10 +347,30 @@ pub struct ParallelModeDispatchExecutionContext<'a> {
     pub epoch_id: u64,
 }
 
+/// A blocked dispatch does not wake again by itself. When handed work was refused for good and nothing started, the work
+/// behind it takes the free slots now. Such a round ends at least one candidate, so the candidates bound the rounds.
 pub fn dispatch_parallel_queue_pool(
     service: &ParallelModeService,
     context: ParallelModeDispatchExecutionContext<'_>,
 ) -> ParallelModeDispatchOutcome {
+    let (first, mut refused_for_good) = dispatch_round(service, &context);
+    for _ in &first.candidate_task_ids {
+        if !refused_for_good {
+            break;
+        }
+        let (next, refused_again) = dispatch_round(service, &context);
+        if !next.launched_task_ids.is_empty() {
+            return next;
+        }
+        refused_for_good = refused_again;
+    }
+    first
+}
+
+fn dispatch_round(
+    service: &ParallelModeService,
+    context: &ParallelModeDispatchExecutionContext<'_>,
+) -> (ParallelModeDispatchOutcome, bool) {
     /*
      * Dispatch is the handoff bridge from planning queue to parallel worker.
      * The service chooses candidates, leases slots, assembles handoffs, and starts
@@ -369,7 +389,7 @@ pub fn dispatch_parallel_queue_pool(
         outcome.blocked_reason =
             Some("parallel automation epoch closed before dispatch".to_string());
         outcome.status_copy_input = outcome.status_detail();
-        return outcome;
+        return (outcome, false);
     }
 
     let dispatch_plan = match service.build_dispatch_plan(
@@ -389,7 +409,7 @@ pub fn dispatch_parallel_queue_pool(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return outcome;
+            return (outcome, false);
         }
     };
     outcome.idle_slot_count = dispatch_plan.idle_slot_count;
@@ -421,7 +441,7 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, false);
     }
     if dispatch_plan.candidates.is_empty() {
         let reason = if dispatch_plan.excluded_task_ids.is_empty() {
@@ -444,7 +464,7 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, false);
     }
 
     let mut launched_titles = Vec::new();
@@ -465,7 +485,7 @@ pub fn dispatch_parallel_queue_pool(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return outcome;
+            return (outcome, false);
         }
     };
     let mut used_agent_ids = active_parallel_agent_ids(service, workspace_directory);
@@ -590,14 +610,6 @@ pub fn dispatch_parallel_queue_pool(
     }
     let launched_count = launched_titles.len();
     if launched_count == 0 {
-        // Refused work leaves the queue but not this wake. A blocked dispatch does not wake again by itself, so the
-        // work behind it takes the free slots now. Each round ends at least one attempt.
-        if refused_for_good {
-            let next = dispatch_parallel_queue_pool(service, context);
-            if !next.launched_task_ids.is_empty() {
-                return next;
-            }
-        }
         outcome.blocked_reason = Some(format!(
             "worker launch blocked / {}",
             blocked_details.join(" | ")
@@ -613,7 +625,7 @@ pub fn dispatch_parallel_queue_pool(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return outcome;
+        return (outcome, refused_for_good);
     }
 
     let mut status = format!(
@@ -634,7 +646,7 @@ pub fn dispatch_parallel_queue_pool(
             "launched_count": outcome.launched_task_ids.len(),
         })
     });
-    outcome
+    (outcome, false)
 }
 
 fn active_parallel_agent_ids(

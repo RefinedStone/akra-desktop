@@ -565,6 +565,33 @@ fn locks_that_cannot_be_read_before_the_sending_stop_the_step_until_they_can() {
     }
 }
 
+/// 빌려준 것의 장부를 한 번 읽지 못했으면 빌려준 것이 없다고 보지 않는다. 읽을 때까지 검토를 부르지 않는다.
+#[test]
+fn lends_that_cannot_be_read_once_stop_the_review_until_they_can() {
+    let (answer, copy, _) = COPIES[3];
+    let (world, context) = World::planned(Engine::Dot, answer, copy);
+    world.run();
+    world.dot_says("dot-1", copy, Some("msg-1"));
+    world.sees_words(CHUNK, 1);
+    world.run();
+    world.dot_done(CHUNK, 40);
+    for _ in 0..12 {
+        {
+            let mut state = context.state.lock().unwrap();
+            state.fails = Some("lends");
+            state.after = Some(("lends", |state| state.fails = None));
+        }
+        let _ = world.step_of("w-1", false);
+    }
+    assert_eq!(world.asked(), 0);
+    {
+        let mut state = context.state.lock().unwrap();
+        (state.fails, state.after) = (None, None);
+    }
+    world.run();
+    assert!(world.asked() > 0);
+}
+
 /// 이번 한 번 허락한 뒤에 잊었다. 잊은 것은 허락보다 뒤의 뜻이므로 더 보내지 않는다.
 #[tokio::test]
 async fn a_project_that_was_granted_and_then_forgotten_is_not_sent_again() {

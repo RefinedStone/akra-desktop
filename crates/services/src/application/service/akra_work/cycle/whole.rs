@@ -33,8 +33,7 @@ impl CycleService<'_> {
         let work = &now.work;
         let sha = now.merged_sha().context("akra_merge_missing")?;
         // 잠그기 전의 검토는 지금 보일 수 없는 답을 보고 썼을 수 있다. 그 답을 빼고 다시 본다.
-        let context = self.codex.dots.project_context().map(AsRef::as_ref);
-        let unclean = Locks::new(context).unclean(work, &now.attempts)?;
+        let unclean = super::unclean(work)?;
         let without = unclean.without();
         let first = format!("{}/whole/{}/{sha}{without}", work.id, work.revision);
         let failed = |attempt: &Attempt| attempt.state == AttemptState::Failed;

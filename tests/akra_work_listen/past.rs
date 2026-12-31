@@ -1418,6 +1418,46 @@ fn a_project_locked_or_forgotten_after_the_search_is_left_out_before_the_bot_is_
     assert!(!unread.contains("records"), "{unread}");
 }
 
+/// 지금 프로젝트와 다른 프로젝트의 여덟 자가 같고, 열린 프로젝트의 조각이 그 여덟 자를 적었다. 지금 프로젝트만 잠겨도 된다.
+#[test]
+fn a_mark_that_also_names_the_current_project_does_not_hide_the_lock_of_the_other() {
+    fn lock(state: &mut FakeContextState, id: &str) {
+        let mut projects = state.listed.projects.iter_mut();
+        let project = projects.find(|it| it.project.id == id).unwrap();
+        project.project.locked = true;
+    }
+    let changes: [(fn(&mut FakeContextState), bool); 2] = [
+        (|state| lock(state, "here-12345678"), true),
+        (
+            |state| {
+                lock(state, "else-12345678");
+                state.found = FindResponse::default();
+            },
+            false,
+        ),
+    ];
+    for (change, shown) in changes {
+        setup(|db, bot| {
+            let written = piece("piece-1/saw/12345678", KEYCAP, "각인은 주문서가 먼저이다");
+            let past = knows(found(&[KEYCAP], vec![written], vec![]));
+            {
+                let mut state = past.state.lock().unwrap();
+                state.listed.projects[0].project.id = "here-12345678".into();
+                let other = project("else-12345678", "다른 가게", "/work/else");
+                state.listed.projects.push(other);
+                state.after = Some(("find", change));
+            }
+            say(&db, "각인은 어떻게 하지?");
+            let answer = told(&[1], "talk", &[], "", json!([]));
+            *bot.outputs.lock().unwrap() = vec![json!([answer])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let requests = bot.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].contains("주문서"), shown, "{}", requests[0]);
+        });
+    }
+}
+
 /// 새 폴더의 첫 말이다. 장부에 아직 없으면 지금 프로젝트가 없다. 위의 폴더나 찾은 프로젝트로 대신하지 않는다.
 #[test]
 fn a_folder_that_is_not_in_the_ledger_yet_is_not_taken_for_another_project() {
