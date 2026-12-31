@@ -26,6 +26,8 @@ struct Message {
     text: String,
     occurrence: u32,
     current: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +58,6 @@ pub(super) struct Record {
 pub(super) struct Input {
     messages: Vec<Message>,
     pub projects: Vec<ProjectInfo>,
-    pub previous: Option<String>,
     pub works: Vec<WorkInfo>,
     pub records: Vec<Record>,
 }
@@ -130,14 +131,15 @@ impl Hearing<'_> {
         let current = clauses
             .iter()
             .find_map(|c| c.current.as_ref().filter(|id| projects.contains_key(*id)));
-        let previous = self.previous().filter(|id| projects.contains_key(id));
+        let previous = clauses
+            .iter()
+            .filter_map(|c| c.previous.as_ref())
+            .filter(|id| projects.contains_key(*id));
         let mut extra = vec![];
         if let Some(id) = locked {
             extra.push(id.to_owned());
         }
-        if let Some(id) = &previous {
-            extra.push(id.clone());
-        }
+        extra.extend(previous.cloned());
         if let Some(id) = current {
             extra.push(id.clone());
         }
@@ -194,9 +196,12 @@ impl Hearing<'_> {
                     text: c.part.text.clone(),
                     occurrence: c.part.occurrence,
                     current: c.current.clone().filter(|id| ids.contains(id)),
+                    previous: c
+                        .previous
+                        .clone()
+                        .filter(|id| clauses::points(&c.part.text) && ids.contains(id)),
                 })
                 .collect(),
-            previous: previous.filter(|id| ids.contains(id)),
             projects: vec![],
             works: vec![],
             records: vec![],

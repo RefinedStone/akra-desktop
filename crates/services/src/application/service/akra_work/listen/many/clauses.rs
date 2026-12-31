@@ -8,6 +8,8 @@ use crate::domain::project_context::{
 #[derive(Debug, Clone)]
 pub(super) struct Clause {
     pub part: SpeechPart,
+    pub said_at: i64,
+    pub previous: Option<String>,
     pub named: Vec<String>,
     pub current: Option<String>,
     pub locked: Option<String>,
@@ -102,6 +104,24 @@ pub(super) fn shared(text: &str) -> bool {
 pub(super) fn negative(text: &str) -> bool {
     let lower = text.to_lowercase();
     [
+        "안 돼",
+        "안돼",
+        "안 됩",
+        "안됩",
+        "안 된다",
+        "안된다",
+        "안 되는",
+        "안되는",
+        "안 해",
+        "안해",
+        "절대로",
+        "말아 줘",
+        "말아줘",
+        "금한다",
+        "해서는 안",
+        "않도록",
+        "지 않",
+        "지않",
         "지는 마",
         "지는 말",
         "지 마",
@@ -122,6 +142,44 @@ pub(super) fn negative(text: &str) -> bool {
     ]
     .iter()
     .any(|word| lower.contains(word))
+}
+
+/// 다른 절에서 지켜야 할 선행 조건일 수 있다. 이번 절 전체에 담기지 않으면 대상부터 확인한다.
+pub(super) fn conditional(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "조건",
+        "만약",
+        "승인",
+        "허락",
+        "확인 후",
+        "한 뒤",
+        "은 뒤",
+        "된 뒤",
+        "뒤에",
+        "전에",
+        "전까",
+        "후에",
+        "이후",
+        "일 때",
+        "할 때",
+        "때만",
+        "경우",
+        "한해서",
+        "있으면",
+        "없으면",
+        "되면",
+        "해야만",
+        "if ",
+        "unless ",
+        "only ",
+        "after ",
+        "before ",
+        "until ",
+        "provided ",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
 }
 
 pub(super) fn quoted(text: &str) -> bool {
@@ -254,6 +312,8 @@ pub(super) fn points(text: &str) -> bool {
 pub(super) fn whole(said: &Said) -> Clause {
     Clause {
         part: crate::domain::akra_work::speech::legacy_part(said, None),
+        said_at: said.at,
+        previous: None,
         named: vec![],
         current: None,
         locked: None,
@@ -288,11 +348,33 @@ pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
         .map(|p| (&p.id, LockedNames::new([p], None, &[])))
         .collect();
     let named = |text: &str| {
-        rank(&allowed, text, &[])
+        // 찾기의 순위는 그대로 둔다. "여기에만"처럼 겹친 조사는 마지막 조사만
+        // 떼어 한 번 더 확인한다. 원래 이름과 다르게 잡히면 둘을 모두 남긴다.
+        let mut ids: Vec<_> = rank(&allowed, text, &[])
             .into_candidates()
             .into_iter()
             .map(|p| p.project_id)
-            .collect::<Vec<_>>()
+            .collect();
+        if text.contains("에만") || text.contains("에서만") || text.contains("로만") {
+            let words = text
+                .split_whitespace()
+                .map(|word| {
+                    if word.ends_with("에만") || word.ends_with("에서만") || word.ends_with("로만")
+                    {
+                        word.strip_suffix('만').unwrap_or(word)
+                    } else {
+                        word
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            for p in rank(&allowed, &words, &[]).into_candidates() {
+                if !ids.contains(&p.project_id) {
+                    ids.push(p.project_id);
+                }
+            }
+        }
+        ids
     };
     let mentioned = |text: &str| {
         !named(text).is_empty() || hidden.iter().any(|(_, mask)| mask.mask(text) != text)
@@ -356,6 +438,8 @@ pub(super) fn split(said: &Said, known: &[Project]) -> Vec<Clause> {
             };
             Clause {
                 part,
+                said_at: said.at,
+                previous: None,
                 named: ids,
                 locked,
                 current: current.clone(),
