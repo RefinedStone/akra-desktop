@@ -1,6 +1,8 @@
 //! Akra 의 일을 적는 Gateway 의 사용자 장부이다 (plan 65 §4.1, #4439). Akra 홈마다 파일 하나이다.
 //! 값은 JSON 한 칸에 둔다. 메시지만 따로 한 줄씩 두어 `request_id` 하나가 장부에서 한 줄이게 한다.
 //! 읽지 못하는 장부와 새 판의 장부는 오류이다. 빈 장부로 보거나 고쳐 쓰지 않는다.
+mod many;
+
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -11,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::application::port::outbound::akra_work_store_port::{
-    AkraWorkStoreError, AkraWorkStorePort, WorkChange,
+    AkraWorkStoreError, AkraWorkStorePort, ManyProjectStore, WorkChange,
 };
 use crate::domain::akra_work::attempt::{
     Attempt, MessageKind, RECEIPT_LINE_MAX_CHARS, Receipt, ThrowMessage,
@@ -95,21 +97,16 @@ impl SqliteAkraWorkStore {
 }
 
 impl AkraWorkStorePort for SqliteAkraWorkStore {
+    fn many(&self) -> Option<&dyn ManyProjectStore> {
+        Some(self)
+    }
+
     fn say(&self, said: &Said) -> Result<u64, AkraWorkStoreError> {
         self.write(|tx| write_said(tx, said))
     }
 
     fn said(&self, after: u64) -> Result<Vec<Said>, AkraWorkStoreError> {
-        self.read(|tx| {
-            tx.prepare("SELECT number,payload FROM said WHERE number>?1 ORDER BY number")?
-                .query_map([after], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
-                .map(|row| {
-                    let (number, payload) = row?;
-                    let said: Said = serde_json::from_str(&payload)?;
-                    Ok(Said { number, ..said })
-                })
-                .collect()
-        })
+        self.read(|tx| read_said(tx, after))
     }
 
     fn works(&self) -> Result<Vec<Work>, AkraWorkStoreError> {
@@ -181,16 +178,11 @@ impl SqliteAkraWorkStore {
         work: &mut Work,
         change: WorkChange<'_>,
     ) -> Result<Option<u64>, AkraWorkStoreError> {
-        let mut next = work.clone();
-        next.version += 1;
-        let number = self.write(|tx| {
-            let stored = read_work(tx, &work.id)?.map_or(0, |stored| stored.version);
-            ensure!(stored == work.version, AkraWorkStoreError::Stale);
-            tx.execute(
-                "INSERT INTO work(id,payload) VALUES(?1,?2)
-                 ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-                [&work.id, &payload(&next)?],
-            )?;
+        let (number, version) = self.write(|tx| {
+            let version = write_work(tx, work)?;
+            if work.project_id.is_some() {
+                many::check_places(tx, change.attempts, Default::default())?;
+            }
             // 이 변경의 앞에 닫혀 있던 시도만 거절한다. 시도를 닫는 변경은 그 까닭의 영수증을 함께 적는다.
             if let Some(receipt) = change.receipt {
                 let attempt = read_attempt(tx, &receipt.attempt_id)?;
@@ -205,11 +197,39 @@ impl SqliteAkraWorkStore {
             if let Some(receipt) = change.receipt {
                 write_receipt(tx, &work.id, receipt)?;
             }
-            change.said.map(|said| write_said(tx, said)).transpose()
+            let number = change.said.map(|said| write_said(tx, said)).transpose()?;
+            Ok((number, version))
         })?;
-        work.version = next.version;
+        work.version = version;
         Ok(number)
     }
+}
+
+fn write_work(tx: &Transaction<'_>, work: &Work) -> Result<u64> {
+    let previous = read_work(tx, &work.id)?;
+    ensure!(
+        previous.as_ref().map_or(0, |stored| stored.version) == work.version,
+        AkraWorkStoreError::Stale
+    );
+    if let Some(stored) = previous
+        && (stored.project_id.is_some() || work.project_id.is_some())
+    {
+        ensure!(
+            stored.project_id == work.project_id && stored.repository == work.repository,
+            AkraWorkStoreError::Stale
+        );
+    }
+    let mut next = work.clone();
+    next.version = work
+        .version
+        .checked_add(1)
+        .ok_or(AkraWorkStoreError::Stale)?;
+    tx.execute(
+        "INSERT INTO work(id,payload) VALUES(?1,?2)
+         ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+        [&work.id, &payload(&next)?],
+    )?;
+    Ok(next.version)
 }
 
 fn schema_version(tx: &Transaction<'_>) -> Result<i64> {
@@ -226,7 +246,14 @@ fn tables(tx: &Transaction<'_>) -> Result<Vec<String>> {
 fn ensure_known_schema(tx: &Transaction<'_>) -> Result<()> {
     let version = schema_version(tx)?;
     ensure!(
-        version == SCHEMA_VERSION && tables(tx)? == TABLES,
+        match version {
+            SCHEMA_VERSION => tables(tx)? == TABLES,
+            many::VERSION => tables(tx)?
+                .iter()
+                .map(String::as_str)
+                .eq(TABLES.into_iter().chain(many::TABLES)),
+            _ => false,
+        },
         "모르거나 손상된 일의 장부입니다 (schema {version}) · 읽거나 바꾸지 않습니다"
     );
     Ok(())
@@ -240,6 +267,17 @@ fn rows<T: DeserializeOwned>(
     tx.prepare(sql)?
         .query_map(params, |row| row.get::<_, String>(0))?
         .map(|payload| Ok(serde_json::from_str(&payload?)?))
+        .collect()
+}
+
+fn read_said(tx: &Transaction<'_>, after: u64) -> Result<Vec<Said>> {
+    tx.prepare("SELECT number,payload FROM said WHERE number>?1 ORDER BY number")?
+        .query_map([after], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+        .map(|row| {
+            let (number, payload) = row?;
+            let said: Said = serde_json::from_str(&payload)?;
+            Ok(Said { number, ..said })
+        })
         .collect()
 }
 
