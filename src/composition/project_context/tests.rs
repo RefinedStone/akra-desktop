@@ -1,5 +1,6 @@
 //! 꽂은 것이 함께 움직이는지 본다. 장부, 색인, 폴더, 턴의 기록은 진짜이고 Codex 의 대화만 지어낸 것이다. 모델을 부르지
 //! 않는다.
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -276,8 +277,14 @@ impl World {
     /// 장부와 색인의 모든 파일에 이 글이 있는지이다.
     fn stored(&self, text: &str) -> bool {
         std::fs::read_dir(self.files()).unwrap().any(|file| {
-            let bytes = std::fs::read(file.unwrap().path()).unwrap();
-            bytes.windows(text.len()).any(|it| it == text.as_bytes())
+            match std::fs::read(file.unwrap().path()) {
+                // 모으는 스레드가 적는 동안만 있는 저널이다. 목록을 읽은 뒤에 사라졌다.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                bytes => {
+                    let bytes = bytes.unwrap();
+                    bytes.windows(text.len()).any(|it| it == text.as_bytes())
+                }
+            }
         })
     }
 }
@@ -843,28 +850,28 @@ fn an_unreadable_ledger_or_index_is_an_error_and_not_off_or_empty() {
     world.turn_on();
     world.collected(3);
     world.stop();
-    let damage = |name: &str| {
-        for file in ["-wal", "-shm"] {
-            let _ = std::fs::remove_file(world.files().join(format!("{name}{file}")));
-        }
-        let file = world.files().join(name);
-        let good = std::fs::read(&file).unwrap();
-        std::fs::write(&file, vec![7; 8192]).unwrap();
-        (file, good)
+    // 파일의 표식만 제자리에서 덮는다. `fs::write` 는 파일을 먼저 비우고, 0바이트 파일은 새 장부이다: 그 틈에 읽은
+    // 모으는 스레드가 꺼진 장부를 적는다.
+    let files = world.files();
+    let mark = |name: &str, mark: [u8; 16]| {
+        let mut file = std::fs::OpenOptions::new();
+        let mut file = file.write(true).open(files.join(name)).unwrap();
+        file.write_all(&mark).unwrap();
     };
-    let index = damage("talk-index.sqlite");
-    let ledger = damage("context.sqlite");
+    const GOOD: [u8; 16] = *b"SQLite format 3\0";
+    mark("talk-index.sqlite", [7; 16]);
+    mark("context.sqlite", [7; 16]);
     world.start();
     storage_error(world.context().status());
     storage_error(world.context().list());
     storage_error(world.context().configure(configure(true)));
     storage_error(world.context().configure(configure(false)));
     // 장부를 고치면 다시 켜지 않아도 답한다. 색인은 아직 열지 못한다.
-    std::fs::write(ledger.0, ledger.1).unwrap();
+    mark("context.sqlite", GOOD);
     assert!(world.context().status().unwrap().enabled);
     storage_error(world.context().list());
     storage_error(world.context().find(find("환불")));
-    std::fs::write(index.0, index.1).unwrap();
+    mark("talk-index.sqlite", GOOD);
     assert_eq!(world.context().list().unwrap().projects.len(), 2);
 }
 
