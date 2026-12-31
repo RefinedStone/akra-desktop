@@ -15,7 +15,7 @@ impl Folder {
 
     fn git(&self, name: &str, args: &[&str]) {
         let output = crate::test_utils::git_command()
-            .current_dir(self.0.join(name))
+            .current_dir(&self.0)
             .args([
                 "-c",
                 "user.name=Fixture",
@@ -28,6 +28,8 @@ impl Folder {
                 "-c",
                 "core.longpaths=true",
             ])
+            .arg("-C")
+            .arg(name)
             .args(args)
             .output()
             .unwrap();
