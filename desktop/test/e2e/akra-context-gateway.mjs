@@ -232,6 +232,7 @@ try {
   await shot("10-answer");
   const second = await ask("체험 환불은 언제까지 되지? 급식 알림은?");
   assert.equal(second.heard.records.locked, true);
+  assert.equal(second.heard.before.akra, "염료 승화로 하기로 했습니다.");
   for (const { heard } of [first, second]) assert.doesNotMatch(JSON.stringify(heard.records), /급식/);
   await answerFrom(second, REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.");
   await talkedOf("체험 예약 맥락");
@@ -378,6 +379,12 @@ try {
   await project("체험 예약").getByRole("button", { name: /잠금 풀기/ }).click();
   await project("체험 예약").getByRole("button", { name: /잠그기/ }).waitFor();
   await closeSettings();
+  // #4752 뒤에는 두 번째 답을 쓸 때 첫 번째 답도 받았다. 잊은 쪽을 본 결정은
+  // 다시 빌릴 수 없다. 지금도 허용된 체험 대화 원문에서 확인한 새 결정을 쓴다.
+  const fresh = await ask("체험 환불 규정을 다시 확인해 줘.");
+  assert.ok(!fresh.heard.records.pieces.some(piece => piece.text === REFUND));
+  await answerFrom(fresh, REFUND, "환불 규정", "사흘 전까지 전액 환불입니다.");
+  await talkedOf("체험 예약 맥락");
   const guide = world.repository("안내문", "sample/guide");
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, guide);
   await at("akra-project").locator(".picker > button").click();
@@ -481,7 +488,7 @@ try {
   await at("context-turn-on").click();
   await at("context-reading").waitFor();
   await shot("33-en-on");
-  assert.doesNotMatch((await at("context-settings").innerText()).replaceAll(/급식 알림|체험 예약|묶음 발송/g, ""), /[가-힣]/);
+  assert.doesNotMatch((await at("context-settings").innerText()).replaceAll(/급식 알림|체험 예약|묶음 발송|키캡 가게/g, ""), /[가-힣]/);
   await project("묶음 발송").getByRole("button", { name: /Forget/ }).click();
   await shot("34-en-forget");
   await page.keyboard.press("Escape");
