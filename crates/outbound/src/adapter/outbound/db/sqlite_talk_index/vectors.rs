@@ -9,7 +9,8 @@ use anyhow::{Result, ensure};
 use rusqlite::TransactionBehavior;
 
 /// The version of the file stays the same: an older Akra ignores this table, and the triggers are in the file, so they
-/// also run when an older Akra deletes or changes a message. The vectors of another model need another table.
+/// also run when an older Akra deletes or changes a message. `talk_vector_model` has one row, the model that made
+/// every vector here.
 /// New vectors go to the end of the table. In the order of the messages a page could split in the middle, and then
 /// SQLite left bytes of 2 or 3 of 1,000 deleted vectors in the file, also with `secure_delete`.
 pub(super) const SCHEMA: &str = r#"
@@ -24,6 +25,7 @@ CREATE TRIGGER IF NOT EXISTS talk_vectors_change AFTER UPDATE OF text ON talks
 WHEN old.text<>new.text BEGIN
     DELETE FROM talk_vectors WHERE talk_id=old.id;
 END;
+CREATE TABLE IF NOT EXISTS talk_vector_model (mark TEXT NOT NULL);
 "#;
 
 /// Reciprocal rank fusion: only this many of each way count, and `RANK` makes the first ranks nearly equal. Both were
@@ -195,6 +197,22 @@ impl TalkVectorPort for SqliteTalkIndex {
                     insert.execute(params![talk.id, talk.text, window.start, vector])?;
                 }
             }
+            Ok(())
+        })
+    }
+
+    fn keep_vectors_of(&self, mark: &str) -> StoreResult<()> {
+        // Most calls change nothing, and an immediate transaction would drop the corpus in the memory.
+        let same = self.transact(TransactionBehavior::Deferred, |tx| {
+            let same = "SELECT EXISTS (SELECT 1 FROM talk_vector_model WHERE mark=?1)";
+            Ok(tx.query_row(same, [mark], |row| row.get(0))?)
+        })?;
+        if same {
+            return Ok(());
+        }
+        self.transact(TransactionBehavior::Immediate, |tx| {
+            tx.execute_batch("DELETE FROM talk_vectors; DELETE FROM talk_vector_model;")?;
+            tx.execute("INSERT INTO talk_vector_model(mark) VALUES (?1)", [mark])?;
             Ok(())
         })
     }

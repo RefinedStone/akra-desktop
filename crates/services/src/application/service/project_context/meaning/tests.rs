@@ -12,6 +12,7 @@ use crate::application::port::outbound::talk_index_port::TalkText;
 struct Fake {
     talks: Mutex<Vec<TalkText>>,
     made: Mutex<BTreeMap<i64, Vec<TalkWindow>>>,
+    mark: Mutex<String>,
     /// 모델이 받은 글이다.
     passages: Mutex<Vec<String>>,
     /// 있으면 모델이 글을 받을 때마다 알리고 기다린다.
@@ -50,6 +51,13 @@ impl TalkVectorPort for Fake {
         Ok(())
     }
 
+    fn keep_vectors_of(&self, mark: &str) -> StoreResult<()> {
+        if std::mem::replace(&mut *self.mark.lock().unwrap(), mark.to_owned()) != mark {
+            self.made.lock().unwrap().clear();
+        }
+        Ok(())
+    }
+
     fn count_vectors(&self) -> StoreResult<(u64, u64)> {
         Ok((self.made() as u64, self.talks.lock().unwrap().len() as u64))
     }
@@ -61,12 +69,16 @@ impl TalkVectorPort for Fake {
 }
 
 impl TextEmbedderPort for Fake {
+    fn mark(&self) -> &str {
+        "the model of now"
+    }
+
     fn has_model(&self) -> bool {
         !self.absent.load(Ordering::SeqCst)
     }
 
     fn question(&self, _text: &str) -> anyhow::Result<Option<Vec<f32>>> {
-        unreachable!()
+        Ok(Some(vec![self.made() as f32]))
     }
 
     fn passage(&self, text: &str) -> anyhow::Result<Option<Vec<f32>>> {
@@ -212,11 +224,32 @@ fn a_model_that_fails_is_tried_again_and_a_new_download_is_read_again() {
     assert_eq!(status(&service), (ModelState::Ready, 2, 2));
 }
 
+/// Akra 를 고친 판이 다른 모델을 쓴다. 앞 모델의 벡터는 물음과 견주기 전에 없어지고, 처음부터 다시 만든다.
+#[test]
+fn the_vectors_of_another_model_are_made_again() {
+    let old = || {
+        let (fake, service) = world(short(2));
+        service.step().unwrap();
+        *fake.mark.lock().unwrap() = "the model before".into();
+        assert_eq!(fake.made(), 2);
+        (fake, service)
+    };
+    let (_, service) = old();
+    assert_eq!(service.question("말").unwrap(), Some(vec![0.0]));
+    let (_, service) = old();
+    assert_eq!(status(&service), (ModelState::Making, 0, 2));
+    let (fake, service) = old();
+    assert!(!service.step().unwrap());
+    assert_eq!((fake.made(), fake.passages.lock().unwrap().len()), (2, 4));
+    assert_eq!(service.question("말").unwrap(), Some(vec![2.0]));
+}
+
 #[test]
 fn without_a_model_nothing_is_read() {
     let (fake, service) = world(short(2));
     fake.absent.store(true, Ordering::SeqCst);
     assert!(!service.step().unwrap());
     assert!(fake.passages.lock().unwrap().is_empty());
+    assert_eq!(service.question("말").unwrap(), None);
     assert_eq!(status(&service), (ModelState::Absent, 0, 0));
 }

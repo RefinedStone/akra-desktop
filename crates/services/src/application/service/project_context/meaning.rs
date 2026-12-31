@@ -53,7 +53,7 @@ impl TalkMeaningService {
         if self.stopped.load(Ordering::SeqCst) || !self.embedder.has_model() {
             return Ok(ModelStatus::default());
         }
-        let (made, total) = self.vectors.count_vectors().map_err(storage)?;
+        let (made, total) = self.vectors()?.count_vectors().map_err(storage)?;
         let state = if self.broken.load(Ordering::SeqCst) {
             ModelState::Broken
         } else if made < total {
@@ -62,6 +62,15 @@ impl TalkMeaningService {
             ModelState::Ready
         };
         Ok(ModelStatus { state, made, total })
+    }
+
+    /// 사람의 물음이다. 벡터를 만드는 중이어도 창 하나만 기다린다.
+    pub fn question(&self, text: &str) -> anyhow::Result<Option<Vec<f32>>> {
+        if self.stopped.load(Ordering::SeqCst) || !self.embedder.has_model() {
+            return Ok(None);
+        }
+        self.vectors()?;
+        self.embedder.question(text)
     }
 
     /// 거짓이면 벡터까지 지운 뒤에 돌아온다. 그 뒤에는 `use_model(true)` 까지 모델을 쓰지 않는다.
@@ -93,7 +102,8 @@ impl TalkMeaningService {
             return Ok(false);
         }
         let mut made = Vec::new();
-        for talk in self.vectors.without_vectors(BATCH).map_err(storage)? {
+        let vectors = self.vectors()?;
+        for talk in vectors.without_vectors(BATCH).map_err(storage)? {
             let Some(windows) = self.windows(&talk.text)? else {
                 break;
             };
@@ -101,7 +111,7 @@ impl TalkMeaningService {
         }
         // 사용자의 턴이 시작되어 멈췄어도 만든 것은 넣는다. 맥락을 껐으면 아무것도 적지 않는다.
         if !made.is_empty() && (self.enabled)().map_err(storage)? {
-            self.vectors.put_vectors(&made).map_err(storage)?;
+            vectors.put_vectors(&made).map_err(storage)?;
         }
         Ok(made.len() == BATCH)
     }
@@ -132,6 +142,13 @@ impl TalkMeaningService {
     fn may_go(&self) -> ContextResult<bool> {
         let wanted = !self.stopped.load(Ordering::SeqCst) && (self.idle)();
         Ok(wanted && (self.enabled)().map_err(storage)?)
+    }
+
+    /// 지금 모델의 벡터만 있는 색인이다. Akra 가 다른 모델로 바뀌었으면 앞의 것은 여기서 없어지고 처음부터 다시 만든다.
+    fn vectors(&self) -> ContextResult<&dyn TalkVectorPort> {
+        let kept = self.vectors.keep_vectors_of(self.embedder.mark());
+        kept.map_err(storage)?;
+        Ok(self.vectors.as_ref())
     }
 
     fn working(&self) -> MutexGuard<'_, ()> {

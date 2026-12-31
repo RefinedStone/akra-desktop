@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use rten::{Model, RunOptions, ThreadPool};
 use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::application::port::outbound::text_embedder_port::TextEmbedderPort;
@@ -19,27 +20,26 @@ use crate::application::port::outbound::text_embedder_port::TextEmbedderPort;
 mod tokens;
 use tokens::Tokenizer;
 
-/// The commit of `model.onnx` on Hugging Face. It is the name of the folder too.
-pub const COMMIT: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
-const MODEL: Expected = Expected {
-    name: "model.onnx",
-    bytes: 118_308_185,
-    sha256: "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
-};
-const TOKENIZER: Expected = Expected {
-    name: "tokenizer.json",
-    bytes: 17_082_730,
-    sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
-};
+/// The only place that names the model. Desktop downloads these files, and only these bytes are used here.
+const RELEASE: &str = include_str!("../../../../../assets/search-model.json");
 /// The person's own work comes first.
 const THREADS: usize = 2;
 /// The model leaves the memory after this time without a text. Reading it again takes less than half a second.
 const REST: Duration = Duration::from_secs(5 * 60);
 
+#[derive(Deserialize)]
+struct Release {
+    /// The commit of `model.onnx` on Hugging Face. It is the name of the folder too.
+    commit: String,
+    /// The model and its tokenizer.
+    files: [Expected; 2],
+}
+
+#[derive(Deserialize)]
 struct Expected {
-    name: &'static str,
+    name: String,
     bytes: u64,
-    sha256: &'static str,
+    sha256: String,
 }
 
 #[derive(Default)]
@@ -59,6 +59,8 @@ struct Awake {
 }
 
 pub struct LocalTextEmbedder {
+    files: [Expected; 2],
+    mark: String,
     folder: PathBuf,
     /// Desktop makes this file before it deletes the model.
     removing: PathBuf,
@@ -68,8 +70,14 @@ pub struct LocalTextEmbedder {
 impl LocalTextEmbedder {
     pub fn new(home: &Path) -> Self {
         let models = home.join("search-model");
+        let Release { commit, files } =
+            serde_json::from_str(RELEASE).expect("assets/search-model.json");
+        // The same commit can hold more than one model, so the commit alone does not name it.
+        let [model, tokenizer] = &files;
         Self {
-            folder: models.join(COMMIT),
+            mark: format!("{} {} {}", model.sha256, tokenizer.sha256, kernels()),
+            files,
+            folder: models.join(commit),
             removing: models.join("removing"),
             state: Arc::default(),
         }
@@ -83,7 +91,7 @@ impl LocalTextEmbedder {
         }
         if matches!(*state, State::Resting) {
             *state = State::Broken;
-            let awake = Awake::read(&self.folder).inspect_err(|error| {
+            let awake = Awake::read(&self.folder, &self.files).inspect_err(|error| {
                 // A file that could not be opened now can be a good file at the next question.
                 if error.is::<std::io::Error>() {
                     *state = State::Resting;
@@ -102,6 +110,10 @@ impl LocalTextEmbedder {
 
 /// The instructions of the model: a question and a text to find start with different words.
 impl TextEmbedderPort for LocalTextEmbedder {
+    fn mark(&self) -> &str {
+        &self.mark
+    }
+
     fn has_model(&self) -> bool {
         self.folder.exists() && matches!(self.removing.try_exists(), Ok(false))
     }
@@ -117,6 +129,15 @@ impl TextEmbedderPort for LocalTextEmbedder {
     fn release(&self) {
         *lock(&self.state) = State::Resting;
     }
+}
+
+/// The int8 sums of these kernels differ a little. An index that moves to another PC does not mix the two.
+fn kernels() -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx512vnni") {
+        return "x86_64-avx512vnni";
+    }
+    std::env::consts::ARCH
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -142,25 +163,22 @@ fn rest_later(state: Weak<Mutex<State>>) {
 
 /// The bytes that were checked are the bytes that are used.
 fn read(folder: &Path, expected: &Expected) -> Result<Vec<u8>> {
-    let file = folder.join(expected.name);
-    let bytes = std::fs::metadata(&file).context(expected.name)?.len();
-    ensure!(
-        bytes == expected.bytes,
-        "{} has a wrong size",
-        expected.name
-    );
-    let bytes = std::fs::read(&file).context(expected.name)?;
+    let name = &expected.name;
+    let file = folder.join(name);
+    let bytes = std::fs::metadata(&file).context(name.clone())?.len();
+    ensure!(bytes == expected.bytes, "{name} has a wrong size");
+    let bytes = std::fs::read(&file).context(name.clone())?;
     let sum: String = (Sha256::digest(&bytes).iter())
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    ensure!(sum == expected.sha256, "{} has wrong bytes", expected.name);
+    ensure!(sum == expected.sha256, "{name} has wrong bytes");
     Ok(bytes)
 }
 
 impl Awake {
-    fn read(folder: &Path) -> Result<Self> {
-        let tokenizer = Tokenizer::read(&read(folder, &TOKENIZER)?)?;
-        Self::new(Model::load(read(folder, &MODEL)?)?, tokenizer)
+    fn read(folder: &Path, [model, tokenizer]: &[Expected; 2]) -> Result<Self> {
+        let tokenizer = Tokenizer::read(&read(folder, tokenizer)?)?;
+        Self::new(Model::load(read(folder, model)?)?, tokenizer)
     }
 
     fn new(model: Model, tokenizer: Tokenizer) -> Result<Self> {
