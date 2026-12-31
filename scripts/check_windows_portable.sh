@@ -55,6 +55,7 @@ node scripts/run_native_rust_contracts.mjs --include-members --all-features --ta
   'filesystem::issue_creation_journal::' \
   'application::service::parallel_mode::tests::issue_automation_flow::' \
   'sqlite_issue_automation_restart_registry::tests::' \
+  'adapter::outbound::text_embedder::' \
   'application::service::issue_coordinator::tests::autonomy::' \
   'composition::issue_collection::restart_registry_tests::' \
   'composition::repository_kernel::restart_tests::' \

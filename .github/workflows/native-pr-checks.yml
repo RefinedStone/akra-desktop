@@ -712,6 +712,7 @@ jobs:
             'trusted_executable::tests::native_' \
             'private_sqlite::tests::' \
             'sqlite_issue_automation_restart_registry::tests::' \
+            'adapter::outbound::text_embedder::' \
             'application::service::issue_coordinator::tests::autonomy::' \
             'composition::issue_collection::restart_registry_tests::' \
             'composition::repository_kernel::restart_tests::' \

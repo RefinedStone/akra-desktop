@@ -158,6 +158,7 @@ test("portable native selectors cover host verification through the actual Windo
   for (const filter of [
     "task_evidence_artifact::tests::",
     "sqlite_planning_authority_adapter::tests::task_evidence::",
+    "adapter::outbound::text_embedder::",
     "parallel_worker_commit::tree_snapshot::tests::",
     "parallel_mode::tests::pool::lease::task_evidence::",
     "worker_evidence::",

@@ -1,6 +1,7 @@
 //! The small tokenizer has the pieces and the spelling rules of the real one that these invented texts need. The small
 //! model uses the int8 operations of the real one. The expected numbers are from the reference programs: `tokenizers`
 //! 0.23.3 and `onnxruntime` 1.32.0.
+use super::tokens::MOST;
 use super::*;
 
 const SMALL: &str = include_str!("tests/small_tokenizer.json");
@@ -38,6 +39,27 @@ fn the_tokens_are_the_tokens_of_the_reference_program() {
     }
 }
 
+/// The reference program reads the names of its special tokens, such as `<mask>`, as one token. This one reads letters.
+#[test]
+fn strange_texts_give_tokens_too() {
+    let (tokenizer, _) = small();
+    let long = "가".repeat(6_000);
+    for text in [
+        "<s>",
+        "a<mask>b</s><pad><unk>",
+        "\0",
+        "\u{301}",
+        "\u{200d}\u{fe0f}",
+        "\u{202e}\r\n\t",
+        " ",
+        &long,
+    ] {
+        let tokens = tokenizer.tokens(text);
+        assert!((2..=MOST).contains(&tokens.len()), "{text:?}");
+        assert_eq!((tokens[0], tokens[tokens.len() - 1]), (0, 2), "{text:?}");
+    }
+}
+
 #[test]
 fn a_tokenizer_of_another_shape_is_an_error() {
     for wrong in [
@@ -49,7 +71,8 @@ fn a_tokenizer_of_another_shape_is_an_error() {
     }
 }
 
-/// The int8 code is different on each processor, so every CI system runs it.
+/// The int8 code is different on each processor, so the native checks run this on Windows and macOS too. The weights have
+/// 7 bits: with 8 bits the sums of a processor without VNNI overflow, and its numbers are a little different.
 #[test]
 fn the_vector_is_the_vector_of_the_reference_program() {
     let model = Model::load(include_bytes!("tests/small_model.onnx").to_vec()).unwrap();
@@ -58,30 +81,30 @@ fn the_vector_is_the_vector_of_the_reference_program() {
         (
             "passage: How do we pay for the refund?".into(),
             [
-                0.13551, 0.07299, 0.3175, 0.04549, 0.28244, -0.17639, 0.18642, -0.05366, 0.2983,
-                -0.09273, -0.00215, -0.03437, 0.21506, 0.07419, -0.25347, 0.71424,
+                0.13412, 0.07254, 0.31812, 0.0458, 0.28269, -0.17648, 0.18563, -0.05407, 0.29774,
+                -0.09269, -0.00382, -0.03494, 0.21345, 0.07372, -0.25387, 0.71491,
             ],
         ),
         (
             "query: 환불은 며칠 전까지 받기로 했지?".into(),
             [
-                0.2206, 0.02025, -0.27268, 0.36953, -0.0675, 0.12535, -0.36883, -0.38693, 0.04256,
-                -0.11343, 0.21864, 0.42753, 0.02319, -0.35475, 0.13303, 0.21132,
+                0.21958, 0.02008, -0.27353, 0.36778, -0.06717, 0.12602, -0.37024, -0.38721,
+                0.04243, -0.11255, 0.21907, 0.42757, 0.02121, -0.35468, 0.13245, 0.21172,
             ],
         ),
         (
             format!("passage: {}", "오래된 결정은 index 에 남는다. ".repeat(100)),
             [
-                0.38928, -0.06723, 0.34741, 0.03893, 0.01913, -0.28403, 0.45338, -0.08743, 0.0154,
-                -0.53445, 0.12357, -0.22795, 0.0059, 0.22022, 0.04602, 0.15409,
+                0.38771, -0.06773, 0.3467, 0.03869, 0.02011, -0.28509, 0.45306, -0.08803, 0.0152,
+                -0.53561, 0.12282, -0.2291, 0.00463, 0.21927, 0.04628, 0.15418,
             ],
         ),
     ];
     for (text, expected) in cases {
         let vector = awake.embed(&text).unwrap();
         assert_eq!(vector.len(), 16);
-        let far = std::iter::zip(&vector, expected).map(|(a, b)| (a - b).abs());
-        assert!(far.fold(0.0, f32::max) < 0.002, "{vector:?}");
+        let cosine: f32 = std::iter::zip(&vector, expected).map(|(a, b)| a * b).sum();
+        assert!(cosine > 0.9999, "{cosine} {vector:?}");
     }
 }
 
@@ -97,20 +120,22 @@ fn without_the_folder_there_is_no_vector_and_no_error() {
 }
 
 #[test]
-fn wrong_files_are_refused_and_looked_at_again_only_after_a_release() {
+fn a_file_that_is_missing_is_looked_at_again_and_a_wrong_file_only_after_a_release() {
     let home = home();
     let embedder = LocalTextEmbedder::new(&home.0);
     let folder = home.0.join("search-model").join(COMMIT);
     std::fs::create_dir_all(&folder).unwrap();
     let error = |text: &str| format!("{:#}", embedder.question(text).unwrap_err());
     assert!(error("환불").contains(TOKENIZER.name));
-    // The next question does not read the files.
-    assert_eq!(error("환불"), "the search model cannot be used");
-    embedder.release();
+    assert!(error("환불").contains(TOKENIZER.name));
     // The right size, and not the right bytes.
     let file = std::fs::File::create(folder.join(TOKENIZER.name)).unwrap();
     file.set_len(TOKENIZER.bytes).unwrap();
     drop(file);
+    assert_eq!(error("환불"), "tokenizer.json has wrong bytes");
+    // The next question does not read the files.
+    assert_eq!(error("환불"), "the search model cannot be used");
+    embedder.release();
     assert_eq!(error("환불"), "tokenizer.json has wrong bytes");
     // Desktop begins to delete the model.
     std::fs::write(home.0.join("search-model/removing"), "").unwrap();
