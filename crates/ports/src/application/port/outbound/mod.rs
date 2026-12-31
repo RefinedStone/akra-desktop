@@ -177,3 +177,4 @@ pub mod project_context_store_port;
 pub mod project_places_port;
 
 pub mod talk_index_port;
+pub mod text_embedder_port;

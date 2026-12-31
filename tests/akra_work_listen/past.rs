@@ -1121,6 +1121,7 @@ fn real<const TALKS: usize>(
             }),
             source_ids: Box::new(|_| Ok(vec![])),
             reading: Box::new(|_| Ok(ReadProgress::default())),
+            meaning: Box::new(|_| Ok(None)),
             list_projects: Box::new(move |_| Ok(projects())),
         },
     ));

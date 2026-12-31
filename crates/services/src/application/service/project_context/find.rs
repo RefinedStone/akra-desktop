@@ -74,7 +74,7 @@ fn search(
     let mut search = TalkSearch {
         allowed_projects: ids,
         terms,
-        meaning: None,
+        meaning: meaning(service, &request.query),
         talks: None,
         limit: rules::MAX_EXCERPTS,
         excerpt_chars: EXCERPT_CHARS,
@@ -120,7 +120,7 @@ pub(super) fn find_more(
     let mut search = TalkSearch {
         allowed_projects: scope.ids(),
         terms: search_terms(&request, &projects, &named),
-        meaning: None,
+        meaning: meaning(service, &request.query),
         talks: None,
         limit: 0,
         excerpt_chars: EXCERPT_CHARS,
@@ -179,6 +179,14 @@ pub(super) fn find_more(
     }
     response.excerpts = found;
     Ok(response)
+}
+
+/// 글자에는 검색어를 쓰고 뜻에는 물은 말을 그대로 쓴다. 모델을 쓰지 못하면 글자만으로 찾는다.
+fn meaning(service: &ProjectContextService, query: &str) -> Option<Vec<f32>> {
+    (service.inputs.meaning)(query).unwrap_or_else(|error| {
+        tracing::warn!(error = %format!("{error:#}"), "the search model failed; the letters alone answer");
+        None
+    })
 }
 
 /// 토막 열 개를 한 프로젝트가 차지해도 그 다음 후보의 점수를 본다.

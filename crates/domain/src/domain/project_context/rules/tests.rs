@@ -582,3 +582,25 @@ fn even_an_empty_first_card_needs_a_line_separator() {
     assert_eq!(result.cards, [cards[0]]);
     assert_eq!(result.omitted, 1);
 }
+
+#[test]
+fn the_windows_of_a_message_overlap_and_the_last_one_ends_with_it() {
+    let text: String = (0..1_100u32)
+        .map(|at| char::from_u32(0xAC00 + at).unwrap())
+        .collect();
+    let part = |from, chars| -> String { text.chars().skip(from).take(chars).collect() };
+    let starts = |chars| -> Vec<usize> {
+        let windows = meaning_windows(&part(0, chars));
+        assert!(
+            windows
+                .iter()
+                .all(|(start, it)| *it == part(*start, chars.min(400)))
+        );
+        windows.into_iter().map(|(start, _)| start).collect()
+    };
+    assert_eq!(starts(1), [0]);
+    assert_eq!(starts(400), [0]);
+    assert_eq!(starts(401), [0, 1]);
+    assert_eq!(starts(600), [0, 200]);
+    assert_eq!(starts(1_100), [0, 200, 400, 600, 700]);
+}

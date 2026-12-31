@@ -24,6 +24,7 @@ pub struct Source {
 
 type ProjectSources = dyn Fn(&Project) -> ContextResult<Vec<String>> + Send + Sync;
 type ListProjects = dyn Fn(ContextStatus) -> ContextResult<Vec<ListedProject>> + Send + Sync;
+type Meaning = dyn Fn(&str) -> anyhow::Result<Option<Vec<f32>>> + Send + Sync;
 type ReadSource = dyn Fn(&str, SourceKind, &str) -> ContextResult<Option<Source>> + Send + Sync;
 
 /// M18이 원본 확인, 모으기와 연결한다. 원본 주소를 해석하거나 진행 수를 쓰지 않는다.
@@ -34,6 +35,8 @@ pub struct ContextInputs {
     /// 색인과 같은 제공자 접두사를 포함한다 (예: codex:t1, claude:t1).
     pub source_ids: Box<ProjectSources>,
     pub reading: Box<dyn Fn(ReadingChange) -> ContextResult<ReadProgress> + Send + Sync>,
+    /// 물은 말의 벡터이다 (#4664). 모델이 없으면 None 이고 글자만으로 찾는다.
+    pub meaning: Box<Meaning>,
     /// M16의 목록. 꺼져 있으면 작업 폴더만 보고 조각과 대화 본문은 읽지 않는다.
     pub list_projects: Box<ListProjects>,
 }
