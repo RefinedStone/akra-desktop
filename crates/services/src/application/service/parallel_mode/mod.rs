@@ -375,6 +375,7 @@ impl ParallelModeService {
 
     /// Akra 가 맡긴 일의 잠금을 읽는다. 없으면 다른 프로젝트를 본 일은 시작하지 않는다.
     pub fn with_project_context(mut self, store: Option<Arc<dyn ProjectContextStorePort>>) -> Self {
+        self.distributor_service.project_locks.clone_from(&store);
         self.project_context = store;
         self
     }
