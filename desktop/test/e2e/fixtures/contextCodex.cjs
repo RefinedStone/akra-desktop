@@ -21,7 +21,7 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const ANSWERS = {
   initialize: () => ({ userAgent: "codex-fixture", platformFamily: "unix", platformOs: "macos" }),
   "account/read": () => ({ account: { type: "chatgpt", email: "fixture@example.invalid", planType: "plus" } }),
-  "config/read": () => ({ config: { mcp_servers: {}, plugins: {}, hooks: null, features: off("features"), skills: off("skills"), web_search: "disabled", model_provider: "openai", chatgpt_base_url: "https://chatgpt.com/backend-api/", openai_base_url: null } }),
+  "config/read": () => ({ config: { instructions: null, model_instructions_file: null, mcp_servers: {}, plugins: {}, hooks: null, features: off("features"), skills: off("skills"), web_search: "disabled", model_provider: "openai", chatgpt_base_url: "https://chatgpt.com/backend-api/", openai_base_url: null } }),
   "thread/start": ({ cwd }) => ({ thread: { id: "bot", path: null }, cwd, modelProvider: "openai", approvalPolicy: "never", sandbox: { type: "readOnly", networkAccess: false }, instructionSources: [] }),
   "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
   "experimentalFeature/list": () => ({ data: Object.keys(off("features")).map((name) => ({ name, enabled: false })), nextCursor: null }),

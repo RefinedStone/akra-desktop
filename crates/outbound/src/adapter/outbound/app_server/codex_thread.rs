@@ -95,7 +95,7 @@ pub(crate) enum CodexThreadOutcome {
 pub(crate) struct CodexThreadRequest<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
-    /// 봇은 사용자의 전역 `AGENTS.md`, `instructions` 를 받지 않는다. 봇이 아니면 함께 간다.
+    /// 봇은 사용자의 전역 지시를 받지 않는다. 봇이 아니면 함께 간다.
     pub bot: bool,
     pub developer_instructions: &'a str,
     pub text: &'a str,
@@ -161,7 +161,15 @@ impl CodexThreadBackend {
             !subscription_available(&mut connection).map_err(anyhow::Error::msg)?,
             "fresh test profile unexpectedly authenticated"
         );
-        prepare_thread(&mut connection, &directory.cwd, &home, None, None, "")?;
+        prepare_thread(
+            &mut connection,
+            &directory.cwd,
+            &home,
+            None,
+            false,
+            None,
+            "",
+        )?;
         Ok(())
     }
 
@@ -169,8 +177,16 @@ impl CodexThreadBackend {
         let directory = IsolatedDirectory::create().map_err(|_| UNAVAILABLE)?;
         let (mut connection, _, home) = self.connect_authenticated(&directory)?;
         refuse_old_codex(&connection)?;
-        prepare_thread(&mut connection, &directory.cwd, &home, None, None, "")
-            .map_err(|_| UNAVAILABLE)?;
+        prepare_thread(
+            &mut connection,
+            &directory.cwd,
+            &home,
+            None,
+            false,
+            None,
+            "",
+        )
+        .map_err(|_| UNAVAILABLE)?;
         Ok(())
     }
 
@@ -392,8 +408,9 @@ impl CodexThreadBackend {
         outcome
     }
 
-    /// 봇에게는 Codex 가 그 모델에 쓰는 바탕글을 그대로 준다. 우리의 짧은 글로는 듣는 봇의 바른 답이 줄었다 (#4658). 어느 모델인지는
-    /// `thread/start` 가 답하므로, 기억한 글이 그 모델의 것이 아니면 한 번 더 시작한다. 글을 읽지 못해도 전역 지시는 가지 않는다.
+    /// 전역 지시가 있는 사람의 봇만 격리한다. 격리하면 봇의 답이 나빠지므로 (#4691), 없는 사람의 요청은 바꾸지 않는다.
+    /// 격리한 봇에게는 Codex 가 그 모델에 쓰는 바탕글을 그대로 준다. 어느 모델인지는 `thread/start` 가 답하므로, 기억한 글이 그
+    /// 모델의 것이 아니면 한 번 더 시작한다. 글을 읽지 못해도 전역 지시는 가지 않는다.
     fn start_thread(
         &self,
         connection: &mut AppServerConnection,
@@ -401,6 +418,7 @@ impl CodexThreadBackend {
         home: &Path,
         request: &CodexThreadRequest<'_>,
     ) -> Result<String> {
+        let isolate = request.bot && has_global_instructions(connection, &directory.cwd, home)?;
         let asked = (
             connection.user_agent.clone(),
             request.model.map(str::to_owned),
@@ -408,9 +426,17 @@ impl CodexThreadBackend {
         let mut start = |base: Option<String>| {
             let rules = request.developer_instructions;
             let (cwd, base) = (&directory.cwd, base.as_deref());
-            prepare_thread(connection, cwd, home, request.model, base, rules)
+            prepare_thread(
+                connection,
+                cwd,
+                home,
+                request.model,
+                request.bot,
+                base,
+                rules,
+            )
         };
-        if !request.bot {
+        if !isolate {
             return Ok(start(None)?.0);
         }
         let bases = || self.bases.lock().unwrap_or_else(PoisonError::into_inner);
@@ -470,7 +496,7 @@ impl CodexThreadBackend {
         // 옛 판은 아래의 확인도 넘지 못할 수 있다. 그때에도 할 일은 Codex 를 올리는 것이다.
         let old = refuse_old_codex(&connection).err();
         read_checked_config(&mut connection, &directory.cwd)
-            .and_then(|()| read_checked_features(&mut connection))
+            .and_then(|_| read_checked_features(&mut connection))
             .map_err(|reason| old.unwrap_or_else(|| reason.into()))?;
         Ok((connection, home))
     }
@@ -587,7 +613,7 @@ fn configured_mcp_overrides(home: &Path) -> Result<Vec<String>> {
 fn read_checked_config(
     connection: &mut AppServerConnection,
     cwd: &Path,
-) -> std::result::Result<(), &'static str> {
+) -> std::result::Result<Value, &'static str> {
     let effective = connection
         .isolated_request("config/read", json!({"cwd":cwd}))
         .map_err(|_| UNAVAILABLE)?;
@@ -609,7 +635,28 @@ fn read_checked_config(
     {
         return Err(CONFIG_INCOMPATIBLE);
     }
-    Ok(())
+    Ok(config.clone())
+}
+
+/// 봇에게 보내지 않을 사용자의 글이 있는가? Codex 는 정하지 않은 설정을 null 로 답한다. 그렇게 답하지 않으면 있다고 본다.
+fn has_global_instructions(
+    connection: &mut AppServerConnection,
+    cwd: &Path,
+    home: &Path,
+) -> Result<bool> {
+    let config = read_checked_config(connection, cwd).map_err(anyhow::Error::msg)?;
+    let set = |key| config.get(key) != Some(&Value::Null);
+    Ok(set("instructions") || set("model_instructions_file") || has_global_file(home))
+}
+
+/// 읽지 못한 파일은 있다고 본다.
+fn has_global_file(home: &Path) -> bool {
+    GLOBAL_INSTRUCTIONS
+        .iter()
+        .any(|name| match fs::read(home.join(name)) {
+            Ok(text) => !text.trim_ascii().is_empty(),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        })
 }
 
 /// `config/read` 는 적은 값을 준다. Codex 는 그 뒤에 다른 설정을 보고 끈 기능을 다시 켤 수 있어, 맞춘 뒤의 값도 묻는다.
@@ -639,6 +686,7 @@ fn prepare_thread(
     cwd: &Path,
     codex_home: &Path,
     model: Option<&str>,
+    bot: bool,
     base: Option<&str>,
     instructions: &str,
 ) -> Result<(String, Option<String>)> {
@@ -685,12 +733,13 @@ fn prepare_thread(
             && allowed_instruction_sources(&response["instructionSources"], codex_home),
         "app-server did not apply the isolated thread policy"
     );
-    // 새 판은 적용했다고 답한다. 옛 판은 버리므로, 읽은 전역 지시가 없을 때에만 보낸다.
+    // 전역 지시를 하나라도 읽은 thread 에는 봇의 글을 보내지 않는다. 없다고 본 바로 뒤에 생긴 파일도 여기서 막는다.
+    // 격리한 때에는 새 판은 적용했다고 답한다. 옛 판은 말없이 버린다.
     ensure!(
-        base.is_none()
-            || response["instructionSources"] == json!([])
-                && (response["isolatedDynamicTools"] == true
-                    || old_codex(&connection.user_agent, ISOLATING_CODEX).is_some()),
+        !bot || response["instructionSources"] == json!([])
+            && (base.is_none()
+                || response["isolatedDynamicTools"] == true
+                || old_codex(&connection.user_agent, ISOLATING_CODEX).is_some()),
         "codex_global_instructions"
     );
     let thread_id = response["thread"]["id"]
@@ -734,9 +783,7 @@ pub(crate) fn installed_old_codex() -> Option<String> {
 
 /// 봇은 전역 지시가 있으면 그것을 뺄 수 있는 판이어야 한다. 여기서 보면 시도를 쓰지 않고 쉰다.
 fn old_codex_for_bots(config: &AppServerConnectionConfig, home: &Path) -> Option<String> {
-    let global = GLOBAL_INSTRUCTIONS
-        .iter()
-        .any(|name| fs::read(home.join(name)).is_ok_and(|text| !text.trim_ascii().is_empty()));
+    let global = has_global_file(home);
     old_codex_of(config, if global { ISOLATING_CODEX } else { MIN_CODEX })
 }
 
