@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::super::project_context::read_apart;
 use super::super::session::CLIENT_CLOSE_FLUSH_TIMEOUT;
 use super::super::{
     GatewayListener, idle_interval, recorder::GatewayRecorder, serve, session::GatewayServices,
@@ -373,6 +374,34 @@ async fn a_stop_waits_for_a_write_but_not_for_a_read_of_a_client_that_left() {
         if reads {
             release.send(()).unwrap();
         }
+    }
+}
+
+/// 멈춘 읽기가 상한만큼 있으면 더 시작하지 않고 곧바로 거절한다. 하나가 끝나면 다시 읽는다.
+#[tokio::test]
+async fn reads_that_hang_do_not_add_threads_without_end() {
+    static PLACES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let hang = || {
+        let (release, wait) = mpsc::channel::<()>();
+        let read = move || {
+            let _ = wait.recv();
+            "read".to_owned()
+        };
+        (release, tokio::spawn(read_apart(&PLACES, read)))
+    };
+    let (first, second) = (hang(), hang());
+    while PLACES.available_permits() > 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(read_apart(&PLACES, || unreachable!()).await, None);
+    for (release, answer) in [first, second] {
+        release.send(()).unwrap();
+        assert_eq!(answer.await.unwrap().as_deref(), Some("read"));
+        while PLACES.available_permits() == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let again = read_apart(&PLACES, || "again".to_owned()).await;
+        assert_eq!(again.as_deref(), Some("again"));
     }
 }
 

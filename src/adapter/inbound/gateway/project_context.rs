@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::application::port::inbound::project_context_port::*;
@@ -45,10 +45,18 @@ fn only_reads(method: &str) -> bool {
     )
 }
 
-/// Tokio 의 블로킹 작업이 아니다: 그러면 프로세스의 끝이 느린 읽기를 기다린다. 핸들은 버린다.
-async fn read_apart(read: impl FnOnce() -> String + Send + 'static) -> Option<String> {
+/// 한꺼번에 도는 읽기의 상한이다. 멈춘 폴더를 기다리는 목록을 다시 물어도 스레드가 끝없이 늘지 않는다.
+static READS: Semaphore = Semaphore::const_new(64);
+
+/// Tokio 의 블로킹 작업이 아니다: 그러면 프로세스의 끝이 느린 읽기를 기다린다. 핸들은 버린다. 자리가 없으면 읽지 않는다.
+pub(super) async fn read_apart(
+    places: &'static Semaphore,
+    read: impl FnOnce() -> String + Send + 'static,
+) -> Option<String> {
+    let place = places.try_acquire().ok()?;
     let (answered, answer) = oneshot::channel();
     let work = move || {
+        let _place = place;
         let _ = answered.send(read());
     };
     // 스레드를 만들지 못했거나 읽다가 멈췄으면 보내는 쪽이 사라진다.
@@ -84,7 +92,7 @@ pub(super) fn spawn_request(
                 reply.to_string()
             };
             let reply = if reads {
-                read_apart(answer).await
+                read_apart(&READS, answer).await
             } else {
                 super::lifecycle::spawn_blocking(answer).await.ok()
             };
