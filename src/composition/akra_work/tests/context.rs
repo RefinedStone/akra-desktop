@@ -464,11 +464,15 @@ async fn startup_requires_the_complete_connection_only_for_enabled_many_projects
                     context.context(),
                 );
                 if context_on && many {
-                    // N4 가 연결하기 전에는 시작을 거절한다. 듣기나 순환을 먼저 깨우지 않는다.
-                    assert!(
-                        matches!(opened, Err(e) if e.to_string() == "akra_many_projects_not_connected")
+                    let missing = build_host(
+                        &world.home.0,
+                        None,
+                        world.settings.clone(),
+                        context.context(),
                     );
-                    continue;
+                    assert!(
+                        matches!(missing, Err(e) if e.to_string() == "akra_many_projects_not_connected")
+                    );
                 }
                 let host = opened.unwrap().unwrap();
                 let read = host

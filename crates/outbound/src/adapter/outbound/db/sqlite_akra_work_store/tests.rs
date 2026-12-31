@@ -4,6 +4,7 @@ use std::sync::Barrier;
 use super::*;
 
 mod conversation;
+mod many_projects;
 use crate::domain::akra_work::attempt::{
     AttemptState, Candidate, Finding, LinkedBy, LinkedPull, ReceiptResult, SentMessage,
 };
