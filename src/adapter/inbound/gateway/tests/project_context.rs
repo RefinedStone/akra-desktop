@@ -32,11 +32,17 @@ static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
 });
 const LOCAL: [&str; 2] = ["/", "/host/akra-control"];
 
+fn example_project() -> Project {
+    let listed = &CONTRACT["methods"]["list"]["result"]["projects"][0];
+    serde_json::from_value(listed["project"].clone()).unwrap()
+}
+
 #[derive(Default)]
 struct Probe {
     disabled: std::sync::atomic::AtomicBool,
     calls: Mutex<Vec<(&'static str, Value)>>,
     failure: Mutex<Option<ProjectContextError>>,
+    known: Mutex<Option<ContextResult<Vec<Project>>>>,
     pause: Mutex<Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
@@ -87,9 +93,10 @@ impl ProjectContextPort for Probe {
         self.call("list", Empty {})
     }
 
-    /// Gateway 는 이것을 밖에 열지 않는다.
+    /// Gateway 는 이것을 밖에 열지 않는다. `lends` 의 잠긴 이름을 가릴 때만 부른다.
     fn known(&self) -> ContextResult<Vec<Project>> {
-        unreachable!()
+        let known = self.known.lock().unwrap().take();
+        known.unwrap_or_else(|| Ok(vec![example_project()]))
     }
 
     /// 듣기만 부른다. Gateway 는 이것을 밖에 열지 않는다.
@@ -143,6 +150,38 @@ async fn both_local_routes_match_every_contract_request_and_response() {
             assert!(calls.drain(..).all(|(name, _)| name == "status"));
         }
     }
+}
+
+/// 빌려준 뒤에 잠갔을 수 있다. 무엇이 잠겼는지 읽지 못하면 가리지 못한 글을 보내지 않고 거절한다.
+#[tokio::test]
+async fn an_earlier_loan_hides_a_locked_name_and_is_refused_when_the_locks_cannot_be_read() {
+    let probe = Arc::new(Probe::default());
+    let mut socket = connect_with_services("/", probe.services()).await;
+    let lends = &CONTRACT["methods"]["lends"];
+    let text = lends["result"]["lends"][0]["piece"]["text"].as_str();
+    assert_eq!(text, Some("샘플은 로컬에 둔다."));
+    let locked = Project {
+        id: "p-locked".into(),
+        name: "샘플".into(),
+        locked: true,
+        ..example_project()
+    };
+    let unreadable = ProjectContextError::Storage("private-error-text".into());
+    let mut replies = vec![];
+    for known in [Ok(vec![locked]), Err(unreadable)] {
+        *probe.known.lock().unwrap() = Some(known);
+        let params = lends["params"].clone();
+        replies.push(kernel_request(&mut socket, "lends", PROJECT_LENDS_METHOD, params).await);
+        assert!(probe.known.lock().unwrap().is_none());
+    }
+    let shown = &replies[0]["result"]["lends"][0]["piece"];
+    assert_eq!(shown["text"], "(잠긴 프로젝트)은 로컬에 둔다.");
+    assert_eq!(shown["ask"], "(잠긴 프로젝트) 저장 위치는?");
+    assert_eq!(
+        replies[1]["error"],
+        json!({"code":-32603,"message":"project storage error"})
+    );
+    assert!(replies[1].get("result").is_none());
 }
 
 #[tokio::test]
