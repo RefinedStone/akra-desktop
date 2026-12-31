@@ -425,6 +425,8 @@ try {
   await summary.getByText("지금 보일 수 없는 지난 답입니다.").waitFor();
   await summary.getByText("가려진 물음").waitFor();
   await sheet.getByText("지금 보일 수 없는 지난 답을 보고 쓴 글이라 가렸습니다.").waitFor();
+  // 위의 셋은 잠금의 알림만으로 가려진다. 새 저장소의 이름은 목록을 다시 읽은 뒤에 돌아온다. 아래의 맥락도 그때 바뀐다.
+  await at("akra-sheet").getByText("sample/guide", { exact: true }).waitFor();
   assert.doesNotMatch(await at("akra-sheet").innerText(), /사흘|체험 예약|정한 것|환불은 언제까지/);
   await shot("26-locked-after");
   await lockLender(/잠금 풀기/, /잠그기/);

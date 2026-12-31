@@ -114,6 +114,39 @@ fn only_a_repository_that_is_neither_listed_nor_forgotten_is_new() {
     assert_eq!(world.new_folders(), [&*new, &*opened]);
 }
 
+/// Claude Code 에서만 쓴 저장소는 처음 볼 때 스스로 잠긴다. 앞의 목록에서 새 것이라고 들은 화면에 잠금이 바뀌었다고 알린다.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_repository_that_is_locked_by_itself_is_announced_as_a_lock() {
+    let world = World::new();
+    let first = world.repository("sample-first");
+    let second = world.repository("sample-second");
+    world.work_in(&[&first, &second]);
+    world.turn_on();
+    world.context().set_claude(true).unwrap();
+    world.collected(3);
+    assert_eq!(world.new_folders(), [&*first, &*second]);
+    let mut changes = world.context().changes();
+    settled(&mut changes).await;
+
+    // 한 창이 부른 목록이 찾는다. 다른 창도 알아야 한다.
+    world.claude.wrote("first", &first, "간판은 나무로 합니다");
+    assert_eq!(world.new_folders(), [&*second]);
+    while changed(&mut changes).await < 1 {}
+    // 모으기가 찾는다.
+    world.claude.wrote("second", &second, "간판은 돌로 합니다");
+    world.context().known().unwrap();
+    while changed(&mut changes).await < 2 {}
+    assert_eq!(world.new_folders(), [""; 0]);
+    assert!(world.project("sample-first").locked && world.project("sample-second").locked);
+    // 이미 아는 프로젝트는 다시 세지 않는다.
+    world.context().known().unwrap();
+    world.collected(5);
+    let gap = Duration::from_millis(300);
+    while let Ok(change) = tokio::time::timeout(gap, changes.next()).await {
+        assert_eq!(change.unwrap().lock_changes, 2);
+    }
+}
+
 #[test]
 fn a_new_repository_is_no_longer_new_after_its_first_talk() {
     let world = World::new();

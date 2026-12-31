@@ -365,6 +365,7 @@ pub(super) fn collector(fake: &Arc<Fake>) -> Arc<ProjectContextCollectService> {
             now_ms: Box::new(move || {
                 1_800_000_000_000 + clock.passed.load(Ordering::SeqCst) * 1000
             }),
+            locked: Box::new(|| {}),
         },
     ))
 }

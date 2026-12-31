@@ -182,6 +182,8 @@ impl ProjectContext {
                 Ok(status.enabled && status.progress.state != ReadState::Stopped)
             }),
         ));
+        let changes = watch::Sender::default();
+        let locks = changes.clone();
         let collect = Arc::new(ProjectContextCollectService::new(
             store.clone(),
             index.clone(),
@@ -190,12 +192,12 @@ impl ProjectContext {
             CollectionInputs {
                 idle: Box::new(move || idle()),
                 now_ms: Box::new(now_ms),
+                locked: Box::new(move || locks.send_modify(|count| *count += 1)),
             },
         ));
         let (events, received) = channel();
         // 켜 둔 채로 끝난 Gateway 는 여기서 이어 읽는다.
         let _ = events.send(Event::Changed);
-        let changes = watch::Sender::default();
         let (collecting, progress, announced) = (collect.clone(), store.clone(), changes.clone());
         let making = meaning.clone();
         Arc::new_cyclic(|context: &Weak<Self>| {

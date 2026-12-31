@@ -84,9 +84,17 @@ it("hides the name of a new repository as soon as it is locked or forgotten", as
     const seen: string[] = [];
     g.source.subscribe(() => seen.push(workProjectName(g.source.getSnapshot(), work)));
     await g.source.refresh();
-    g.replies[methods.list] = () => after;
+    const answers: ((answer: unknown) => void)[] = [];
+    g.replies[methods.list] = () => new Promise((done) => answers.push(done));
+    // 잠그기 전에 시작한 읽기의 답이 늦게 와도 그 답의 `newFolders` 로 이름이 돌아오지 않는다.
+    void g.source.refresh();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
     g.notify(PROJECT_CHANGED, { lockChanges: 1 });
     expect(seen).toEqual(["sample/new", "프로젝트 확인 중"]);
+    answers[0]!(listed);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(seen).toEqual(["sample/new", "프로젝트 확인 중"]);
+    answers[1]!(after);
     await vi.waitFor(() => expect(seen).toEqual(["sample/new", "프로젝트 확인 중", name]));
   }
 });

@@ -308,12 +308,26 @@ fn a_folder_that_does_not_surely_start_a_repository_is_not_found() {
             fs::write(path, "not an identity").unwrap();
         }
     }
+    // 본래 저장소를 읽지 못하는 worktree 이다. 그 저장소가 잠겼을 수 있다.
+    let cut = ["cut", "empty"].map(|name| fixture.worktree("sample-app", name));
+    let common_dir = |name: &str| format!("{main}/.git/worktrees/{name}/commondir");
+    fs::remove_file(common_dir("cut")).unwrap();
+    fs::write(common_dir("empty"), "").unwrap();
     // 뒤의 둘은 네트워크의 폴더이다. 묻지 않으므로 곧바로 답한다.
     let network = [
         "//fixture.invalid/share/app",
         r"\\fixture.invalid\share\app",
     ];
-    let folders = [&*gone, &inside, &broken, &unread, "sample-app", ""];
+    let folders = [
+        &*gone,
+        &inside,
+        &broken,
+        &unread,
+        &cut[0],
+        &cut[1],
+        "sample-app",
+        "",
+    ];
     let started = std::time::Instant::now();
     for folder in folders.iter().chain(&network) {
         assert_eq!(ProjectPlacesAdapter.repository(folder), None, "{folder}");
