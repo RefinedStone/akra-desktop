@@ -6,6 +6,7 @@
 //! 부르지 않는다. 끝난 일을 돌려받는 것 (M19) 은 모으는 스레드에서 하지만 모으기의 잠금 밖이다.
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -130,6 +131,8 @@ pub(crate) struct ProjectContext {
     sources: Arc<Sources>,
     /// Codex 의 상태이다. 대화의 목록은 Codex 가 준다.
     readiness: watch::Receiver<GatewayUpstreamReadiness>,
+    /// 끄기를 받은 수이다. 켜기는 기다리는 동안 이것이 늘었으면 켜지 않는다.
+    turned_off: AtomicU64,
     events: Sender<Event>,
     changes: watch::Sender<()>,
 }
@@ -195,6 +198,7 @@ impl ProjectContext {
                     outside: OnceLock::new(),
                 }),
                 readiness,
+                turned_off: AtomicU64::new(0),
                 events,
                 changes,
             }
@@ -316,12 +320,23 @@ impl ProjectContextPort for ProjectContext {
 
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let service = self.service()?;
+        let turns_on = request.enabled;
         // 끄기는 목록을 읽지 않으므로 Codex 가 없어도 곧바로 된다.
-        if request.enabled {
+        let before = if turns_on {
+            let before = self.turned_off.load(Ordering::SeqCst);
             self.wait_for_codex();
-        }
+            before
+        } else {
+            self.turned_off.fetch_add(1, Ordering::SeqCst)
+        };
         // 바꾸는 동안에는 새 쪽을 읽거나 찾은 프로젝트를 적지 않는다.
-        let change = || service.configure(request);
+        let change = || {
+            // 기다리는 동안 다른 창에서 껐다. 마지막에 한 것이 이긴다.
+            if turns_on && self.turned_off.load(Ordering::SeqCst) != before {
+                return Err(ProjectContextError::Stale);
+            }
+            service.configure(request)
+        };
         let answer = self.collect.with_configuration_change(change);
         self.then_announce(self.then_collect(Event::Changed, answer))
     }
@@ -333,11 +348,8 @@ impl ProjectContextPort for ProjectContext {
 
     fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
         let service = self.service()?;
-        // 켜기 전의 답과 거두기는 목록을 읽지 않는다.
-        if read && service.status()?.enabled {
-            self.wait_for_codex();
-        }
-        // 그만 읽을 때 읽던 쪽은 버린다.
+        // 켠 뒤의 동의는 목록을 읽지만 Codex 를 기다리지 않는다. 기다리는 동안에는 장부에 답이 없으므로, 그 사이에
+        // 그만두는 사람의 화면이 거둘 것을 보지 못한다. 그만 읽을 때 읽던 쪽은 버린다.
         let change = || service.set_claude(read);
         let answer = self.collect.with_configuration_change(change);
         self.then_announce(self.then_collect(Event::Changed, answer))
