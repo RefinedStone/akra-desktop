@@ -24,9 +24,9 @@ export function AssignButtons({ part, targets, previous, source }: {
     } catch { setState("failed"); }
   };
   return <>
-    <div className="akra-options">{choices.map((target, index) =>
+    <div className="akra-options">{choices.map(target =>
       <button key={projectKey(target.project)} type="button" disabled={state === "sending"}
-        onClick={() => void choose(target)}>{label(target)}{choices.some(c => c !== target && c.name === target.name) && " · " + (index + 1)}</button>)}</div>
+        onClick={() => void choose(target)}>{label(target)}</button>)}</div>
     {targets.length > choices.length && <p className="akra-dim">{t("akra.context.hasLocked")}</p>}
     {!choices.length && <p className="akra-dim">{t("akra.many.noCandidate")}</p>}
     {state === "failed" && <p role="alert">{t("akra.many.assignFailed")}</p>}
