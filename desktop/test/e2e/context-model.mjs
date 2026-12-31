@@ -22,7 +22,7 @@ const profile = await mkdtemp(join(tmpdir(), "akra-context-model-"));
 const HOST = "models.example.test", COMMIT = "c".repeat(40);
 const bodies = { "model.onnx": Buffer.alloc(3_000_000, "가짜 모델"), "tokenizer.json": Buffer.from("{}") };
 const receipt = join(profile, "search-model-test.json");
-await writeFile(receipt, JSON.stringify({ commit: COMMIT, spare: 0,
+await writeFile(receipt, JSON.stringify({ commit: COMMIT, spare: 0, pace: { stallMs: 60_000, retryWaitsMs: [50, 50] },
   files: Object.entries(bodies).map(([name, body]) => ({ name, source: `https://${HOST}/${name}`, bytes: body.length, sha256: createHash("sha256").update(body).digest("hex") })) }));
 const folder = join(profile, "search-model");
 const kept = async () => (await readdir(folder).catch(() => [])).sort();
@@ -130,6 +130,7 @@ try {
   serve = (_name, response) => { response.setHeader("content-length", bodies["model.onnx"].length); response.write("x".repeat(1000), () => response.destroy()); };
   await at("context-model-download").filter({ hasText: "다시 시도" }).click();
   await says("연결이 끊겨서 검색 모델을 받지 못했습니다.");
+  assert.equal(downloads.filter((name) => name === "model.onnx").length, 5, "it tries again by itself before it says so");
   assert.deepEqual([sent, await kept()], [[], []]);
   passed("a wrong or partial file is deleted and never offered to the Gateway");
 
