@@ -27,7 +27,7 @@ function setup() {
 it("asks nothing before the screen asks, and shows nothing while it is off or unsupported", async () => {
   const g = setup();
   g.notify(PROJECT_CHANGED);
-  expect(g.calls).toEqual([]);
+  expect([g.source.getSnapshot(), g.calls]).toEqual([undefined, []]);
   g.replies[methods.status] = () => contract.status.result;
   await g.source.refresh();
   expect([g.source.getSnapshot(), g.methods()]).toEqual([null, [methods.status]]);
@@ -67,6 +67,46 @@ it("keeps the list after a failed read but says that a lock could have changed, 
     expect(g.source.getSnapshot()).toBe(listed);
   }
   expect(changed).toHaveBeenCalledTimes(5);
+});
+
+it("knows that it is off only after an answer, and asks again by itself after a failure", async () => {
+  vi.useFakeTimers();
+  try {
+    const g = setup();
+    g.source.subscribe(() => {});
+    const fail = () => { throw new Error("timeout"); };
+    g.replies[methods.status] = fail;
+    await g.source.refresh();
+    expect(g.source.getSnapshot()).toBeUndefined();
+    g.replies[methods.status] = () => contract.status.result;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(g.source.getSnapshot()).toBeNull();
+    // 그 사이에 켜고 잠갔을 수 있다.
+    g.replies[methods.status] = fail;
+    await g.source.refresh();
+    expect(g.source.getSnapshot()).toBeUndefined();
+    g.source.dispose();
+    const asked = g.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(g.calls).toHaveLength(asked);
+  } finally { vi.useRealTimers(); }
+});
+
+it("does not trust what it read before a change that came while no screen listened", async () => {
+  const g = setup();
+  await g.source.refresh();
+  g.notify(PROJECT_CHANGED);
+  expect([g.source.getSnapshot(), g.calls.length]).toEqual([{ ...listed, stale: true }, 2]);
+  g.replies[methods.status] = () => contract.status.result;
+  await g.source.refresh();
+  expect(g.source.getSnapshot()).toBeNull();
+  g.notify(PROJECT_CHANGED);
+  expect(g.source.getSnapshot()).toBeUndefined();
+  // 읽는 중에 바뀌었다. 끝난 읽기는 바뀌기 전의 것일 수 있어서 한 번 더 읽는다.
+  const before = g.calls.length, reading = g.source.refresh();
+  g.notify(PROJECT_CHANGED);
+  await reading;
+  expect(g.calls).toHaveLength(before + 2);
 });
 
 it("keeps the written text when a save fails, and saves it with the generation of the new list", async () => {

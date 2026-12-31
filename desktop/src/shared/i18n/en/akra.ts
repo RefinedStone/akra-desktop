@@ -68,6 +68,7 @@ export const akra = {
   "akra.context.none": "No context collected yet.",
   "akra.context.locked": "a locked project",
   "akra.context.unknownProject": "an unknown project",
+  "akra.context.checkingProject": "Checking the project",
   "akra.context.lockedPiece": "Context from a locked project.",
   "akra.context.hasLocked": "There are locked projects.",
   "akra.context.kind.decision": "Decision",

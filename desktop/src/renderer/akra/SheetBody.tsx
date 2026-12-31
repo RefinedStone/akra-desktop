@@ -1,6 +1,6 @@
 import type { ChunkState, RowMark, WorkView } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
-import { type ContextSnapshot, hidesText } from "./contextView";
+import { hidesText, type KnownContext } from "./contextView";
 
 const CHUNK_LABEL = { waiting: "akra.chunk.waiting", building: "akra.chunk.building", checking: "akra.chunk.checking", fixing: "akra.chunk.fixing", merged: "akra.chunk.merged", dropped: "akra.chunk.dropped" } as const;
 const MARK_LABEL = { open: "akra.mark.open", yes: "akra.mark.yes", no: "akra.mark.no", attention: "akra.mark.attention" } as const;
@@ -19,7 +19,7 @@ function Fallback({ value }: { value: unknown }) {
   return <p className="akra-text">{text(object(value)?.text) || t("akra.unsupported")}</p>;
 }
 
-function ListItem({ value, view, context }: { value: unknown; view: WorkView; context: ContextSnapshot | null }) {
+function ListItem({ value, view, context }: { value: unknown; view: WorkView; context: KnownContext }) {
   const row = object(value);
   if (row?.kind === "chunk") {
     const chunk = view.work.chunks.find((each) => each.id === row.chunkId);
@@ -38,7 +38,7 @@ function ListItem({ value, view, context }: { value: unknown; view: WorkView; co
   </li>;
 }
 
-function FactItem({ value, view, context }: { value: unknown; view: WorkView; context: ContextSnapshot | null }) {
+function FactItem({ value, view, context }: { value: unknown; view: WorkView; context: KnownContext }) {
   const row = object(value);
   if (row?.kind === "decision") {
     const decision = view.work.decisions.find((each) => each.id === row.decisionId);
@@ -64,7 +64,7 @@ function FactItem({ value, view, context }: { value: unknown; view: WorkView; co
 }
 
 /** Common renderer: it knows four parts, never feature/research/bug categories. Strings stay text, not HTML. */
-export function SheetBody({ body, view, context, hidden = false }: { body: unknown; view: WorkView; context: ContextSnapshot | null; hidden?: boolean }) {
+export function SheetBody({ body, view, context, hidden = false }: { body: unknown; view: WorkView; context: KnownContext; hidden?: boolean }) {
   const part = object(body);
   if (hidden) {
     // 결정은 줄마다 보일 수 있는지 안다. 나머지는 봇이 쓴 글이다.

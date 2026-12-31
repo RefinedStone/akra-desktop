@@ -48,6 +48,8 @@ it("joins a work to the only project of its folder, and never by its name or rep
 
   expect(["C:/work/booking", "/notes", "/elsewhere", null].map((folder) => workProjectName(locked, work(folder)))).toEqual(["잠긴 프로젝트", "sample/booking", "알 수 없는 프로젝트", "알 수 없는 프로젝트"]);
   expect(workProjectName(null, work("C:/work/booking"))).toBe("sample/booking");
+  // 아직 읽지 못했거나 다시 읽지 못했으면, 그 사이에 잠갔을 수 있다.
+  expect([undefined, { ...locked, stale: true as const }].map((context) => workProjectName(context, work("/notes")))).toEqual(["프로젝트 확인 중", "프로젝트 확인 중"]);
 });
 
 it("puts talks in the order they were held, and falls back to the day they were read", () => {
