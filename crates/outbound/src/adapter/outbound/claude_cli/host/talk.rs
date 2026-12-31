@@ -24,6 +24,7 @@ use crate::adapter::outbound::app_server::thread_transcript::own_words;
 use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, TalkSourcePort, ThreadTextFragment,
 };
+use crate::domain::handed_work::HANDED_WORK_MARK;
 use crate::domain::parallel_agent_profile::{claude_session_id, claude_thread_id};
 
 /// 한 쪽에 담는 말의 수와, 그 쪽을 만들며 읽는 줄의 크기이다. 줄의 대부분은 도구의 결과이고 길다.
@@ -284,6 +285,7 @@ fn without_notes(text: &str) -> &str {
 }
 
 /// 사람의 첫 줄까지에서 폴더와 시작한 방법만 풀어 읽는다. 첫 줄이 없으면 대화가 아니다: 하위 에이전트의 옛 기록이 그렇다.
+/// 맡긴 일의 대화도 주지 않는다.
 fn read_head(path: &Path) -> io::Result<Option<Head>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -312,6 +314,14 @@ fn read_head(path: &Path) -> io::Result<Option<Head>> {
         cwd = cwd.or(line.cwd);
         entrypoint = entrypoint.or(line.entrypoint);
         if line.kind.as_deref() == Some("user") && !line.is_sidechain && !line.is_meta {
+            // 사람이 터미널에서 갈라 낸 작업자의 대화는 시작한 방법으로 알 수 없다.
+            let first = serde_json::from_slice(&bytes).unwrap_or_default();
+            if said(&first)
+                .iter()
+                .any(|text| text.starts_with(HANDED_WORK_MARK))
+            {
+                return Ok(None);
+            }
             return Ok(cwd.map(|cwd| Head {
                 cwd,
                 automated: entrypoint.as_deref().is_some_and(is_automated),

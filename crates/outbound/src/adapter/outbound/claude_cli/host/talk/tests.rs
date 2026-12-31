@@ -7,6 +7,7 @@ use super::super::super::new_uuid;
 use super::super::ClaudeGatewayUpstream;
 use super::super::store::{StoreRecord, ThreadRecord, TurnStatus};
 use super::*;
+use crate::domain::handed_work::HANDED_WORK_MARK;
 
 const AT: &str = "2026-01-01T00:00:00Z";
 const AT_MS: i64 = 1_767_225_600_000;
@@ -446,6 +447,9 @@ fn the_list_has_the_folders_of_what_a_person_talked_about() {
     );
     // Akra 의 작업자처럼 AI 가 시킨 것, Desktop 에서 사람이 Claude 와 한 것, 하위 에이전트의 옛 기록, 말이 없는 기록이다.
     write("worker", 4_000, &[automated(user("u1", "", "시킨 일"))]);
+    // 사람이 터미널에서 작업자의 대화를 갈라 내면 시작한 방법이 사람의 것으로 바뀐다. 첫 글은 그대로이다 (#4703).
+    let handed = user("u1", "", &format!("{HANDED_WORK_MARK}\n\n빌린 글"));
+    write("handed-fork", 4_000, &[handed, user("u2", "u1", "물음")]);
     write("desktop", 2_000, &[automated(user("u1", "", "물음"))]);
     write(
         "agent-1",

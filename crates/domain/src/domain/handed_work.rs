@@ -9,6 +9,10 @@ use super::planning::TaskStatus;
 /// 이 일의 work order 출처이다. 시도 id 가 work order id 이다.
 pub const HANDED_WORK_ORIGIN: &str = "akra_work";
 
+/// 맡긴 일을 받은 작업자의 첫 글은 이것으로 시작한다. 그 대화에는 다른 프로젝트에서 빌린 글이 있을 수 있으므로, 대화를
+/// 모으는 쪽은 이 표지가 있는 대화를 통째로 뺀다. 이미 만든 대화도 알아보아야 하므로 바꾸지 않는다.
+pub const HANDED_WORK_MARK: &str = "[akra-handed-work cf4d978c-49d8-46f7-90e0-4e600a8963a0]";
+
 /// 맡길 때 정해져 바뀌지 않는 것이다.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandedWorkTerms {

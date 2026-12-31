@@ -1999,6 +1999,10 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   Just after a Gateway start, the list and turning on wait for it at most 5 seconds; a request to turn off in that time
   wins. Turning context off does not need it.
   Archived conversations and `codex exec` runs are not in the list.
+  No text is read from the conversation of a Codex or Claude worker that builds a piece of an Akra work: that piece can
+  carry text of another project. The first text of that worker starts with a fixed mark, and a fork keeps it. A worker
+  that an older Akra started has no mark, so its conversation is read. Conversations of other parallel workers of Codex
+  are read.
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
   Text that another app, or a turn after its last client left, adds to a conversation that was already read is
   collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the

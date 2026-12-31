@@ -4,7 +4,7 @@ use crate::application::port::inbound::stored_command_port::StoredCommandRejecti
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
 use crate::application::service::handed_work::HandedWorkService;
 use crate::domain::handed_work::{
-    HandedWorkFailure, HandedWorkRequest, HandedWorkState, HandedWorkTerms,
+    HANDED_WORK_MARK, HandedWorkFailure, HandedWorkRequest, HandedWorkState, HandedWorkTerms,
 };
 use crate::domain::kernel_spec::ReasonCode;
 
@@ -160,6 +160,8 @@ fn an_attempt_handed_over_twice_is_one_task_and_one_run() {
     assert_eq!(launched, std::slice::from_ref(&task_id));
     assert!(worker.wait_for_captured_launch());
     let launch = worker.launches().remove(0);
+    // 대화를 모으는 쪽은 첫 글의 맨 앞만 보고 이 대화를 뺀다 (#4703).
+    assert!(launch.prompt.starts_with(HANDED_WORK_MARK));
     assert!(
         launch.prompt.contains("saves the list as CSV"),
         "{}",
