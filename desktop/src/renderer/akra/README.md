@@ -49,6 +49,9 @@ without context. Only an edit that could not be saved because of that is shown.
   repository id and name come from GitHub and never match the list. While the
   context is on, a work without such a project (also a linked worktree) shows
   "알 수 없는 프로젝트": its project can be locked.
+- The sheet shows a borrowed past answer only while its project is known to be
+  unlocked. It stays hidden when the project was locked or forgotten later, and
+  while there is no context list.
 - Bots and engines appear only in the structure view.
 
 `test/e2e/akra-context.mjs` checks this in the production window against the

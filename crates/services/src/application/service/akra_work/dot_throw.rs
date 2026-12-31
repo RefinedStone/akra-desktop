@@ -159,7 +159,7 @@ pub(super) struct Materials {
     pieces: Vec<ReadPiece>,
 }
 
-fn reference(piece: &ReadPiece) -> PieceRef {
+pub(super) fn reference(piece: &ReadPiece) -> PieceRef {
     PieceRef {
         project_id: piece.project_id.clone(),
         piece_id: piece.piece_id.clone(),
@@ -170,6 +170,12 @@ fn reference(piece: &ReadPiece) -> PieceRef {
 pub(super) fn past_piece(decision: &Decision) -> Option<&PieceRef> {
     let borrowed = decision.borrowed.as_ref();
     borrowed.filter(|_| decision.by != DecidedBy::Person)
+}
+
+/// 사람이 고치기 전의 답이다. 참고 자료로도, 그 답을 지키지 않는 조각에도 다시 주지 않는다.
+pub(super) fn corrected(work: &Work, piece: &PieceRef) -> bool {
+    let mut decisions = work.decisions.iter();
+    decisions.any(|d| d.by == DecidedBy::Person && d.borrowed.as_ref() == Some(piece))
 }
 
 fn is_locked(listed: &ListResponse, project_id: &str) -> bool {
@@ -381,13 +387,8 @@ impl DotThrowService {
                 current_project: current_project.clone(),
                 granted_projects: vec![],
             })?;
-            // 사람이 고치기 전의 답은 참고 자료로도 보내지 않는다. 이 조각이 지키지 않는 결정의 것도 같다.
-            let corrected = |piece: &PieceRef| {
-                let mut decisions = work.decisions.iter();
-                decisions.any(|d| d.by == DecidedBy::Person && d.borrowed.as_ref() == Some(piece))
-            };
             let found = found.pieces.iter().map(reference).chain(recorded);
-            pieces.extend(found.filter(|piece| !corrected(piece)));
+            pieces.extend(found.filter(|piece| !corrected(work, piece)));
         }
         let mut seen = BTreeSet::new();
         pieces.retain(|piece| seen.insert((piece.project_id.clone(), piece.piece_id.clone())));

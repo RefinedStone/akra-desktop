@@ -1,5 +1,7 @@
 import type { ChunkState, RowMark, Work } from "../../shared/akraWork";
 import { t } from "../../shared/i18n";
+import type { ListContextResult } from "../../shared/projectContext";
+import { projectOf } from "./contextView";
 
 const CHUNK_LABEL = { waiting: "akra.chunk.waiting", building: "akra.chunk.building", checking: "akra.chunk.checking", fixing: "akra.chunk.fixing", merged: "akra.chunk.merged", dropped: "akra.chunk.dropped" } as const;
 const MARK_LABEL = { open: "akra.mark.open", yes: "akra.mark.yes", no: "akra.mark.no", attention: "akra.mark.attention" } as const;
@@ -36,11 +38,15 @@ function ListItem({ value, work }: { value: unknown; work: Work }) {
   </li>;
 }
 
-function FactItem({ value, work }: { value: unknown; work: Work }) {
+function FactItem({ value, work, context }: { value: unknown; work: Work; context: ListContextResult | null }) {
   const row = object(value);
   if (row?.kind === "decision") {
     const decision = work.decisions.find((each) => each.id === row.decisionId);
     if (!decision) return <li><Fallback value={null} /></li>;
+    // 빌린 뒤에 그 프로젝트를 잠그거나 잊을 수 있다. 지금 풀려 있다고 아는 때만 답과 출처를 보인다.
+    if (decision.by === "past" && decision.borrowed && projectOf(context, decision.borrowed.projectId)?.locked !== false) return <li>
+      <span className="akra-fact-name">{decision.ask}</span><span className="akra-grow akra-dim">{t("akra.pastHidden")}</span>
+    </li>;
     return <li data-tone={decision.answer !== null ? "plain" : decision.by === "person" ? "warn" : "run"}>
       <span className="akra-fact-name">{decision.ask}</span>
       <span className="akra-grow">{decision.answer ?? t(decision.by === "person" ? "akra.decide" : "akra.researching")}</span>
@@ -57,12 +63,12 @@ function FactItem({ value, work }: { value: unknown; work: Work }) {
 }
 
 /** Common renderer: it knows four parts, never feature/research/bug categories. Strings stay text, not HTML. */
-export function SheetBody({ body, work }: { body: unknown; work: Work }) {
+export function SheetBody({ body, work, context }: { body: unknown; work: Work; context: ListContextResult | null }) {
   const part = object(body);
   switch (part?.kind) {
     case "text": return <p className="akra-text">{text(part.text)}</p>;
     case "list": return <ol className="akra-list">{rows(part.rows).map((row, index) => <ListItem key={index} value={row} work={work} />)}</ol>;
-    case "facts": return <ul className="akra-facts">{rows(part.rows).map((row, index) => <FactItem key={index} value={row} work={work} />)}</ul>;
+    case "facts": return <ul className="akra-facts">{rows(part.rows).map((row, index) => <FactItem key={index} value={row} work={work} context={context} />)}</ul>;
     case "table": return <div className="akra-table-scroll" tabIndex={0} role="region" aria-label={t("akra.table")}>
       <table className="akra-table"><thead><tr>{rows(part.columns).map((column, index) => <th key={index} scope="col">{text(column)}</th>)}</tr></thead>
         <tbody>{rows(part.rows).map((row, index) => <tr key={index}>{rows(row).map((cell, at) => <td key={at}>{text(cell)}</td>)}</tr>)}</tbody>

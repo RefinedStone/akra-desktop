@@ -74,7 +74,7 @@ function Sheet({ view, source, context, children }: { view: WorkView; source: Ak
             aria-controls={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}>
             <span aria-hidden="true">{open ? "▾" : "▸"}</span> {part.title ?? t("akra.details")}
           </button></h3>
-          <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} work={work} /></div>
+          <div hidden={!open} id={`akra-part-${encodeURIComponent(work.id)}-${encodeURIComponent(part.id)}`}><SheetBody body={part.body} work={work} context={context} /></div>
         </section>;
       })}
       {children}

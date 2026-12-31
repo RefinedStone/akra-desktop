@@ -9,7 +9,7 @@ use crate::application::port::inbound::akra_work_host_port::{
     SayResponse, StopRequest, StopResponse, WorkView,
 };
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
-use crate::application::service::akra_work::answer::plan::count_past;
+use crate::application::service::akra_work::answer::plan::show_past;
 use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
 use crate::application::service::akra_work::dot_throw::FollowUp;
 use crate::application::service::akra_work::listen::change_decision;
@@ -206,7 +206,7 @@ impl AkraWorkHost {
         let works = works
             .into_iter()
             .map(|mut work| {
-                count_past(&mut work);
+                show_past(&mut work);
                 let dot_room = attempts
                     .iter()
                     .rev()

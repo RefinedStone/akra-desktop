@@ -17,6 +17,17 @@ pub struct FakeContextState {
     pub lends: Vec<Lend>,
     pub puts: Vec<PutPieceRequest>,
     pub now: i64,
+    /// 이 이름의 읽기 (`status`, `lends`, `list`, `find`) 는 실패한다.
+    pub fails: Option<&'static str>,
+}
+
+impl FakeContextState {
+    fn reads(&self, name: &str) -> ContextResult<()> {
+        if self.fails == Some(name) {
+            return Err(ProjectContextError::Stale);
+        }
+        Ok(())
+    }
 }
 
 impl FakeProjectContext {
@@ -82,7 +93,9 @@ fn find_piece<'a>(
 
 impl ProjectContextPort for FakeProjectContext {
     fn status(&self) -> ContextResult<ContextStatus> {
-        Ok(self.state.lock().unwrap().status)
+        let state = self.state.lock().unwrap();
+        state.reads("status")?;
+        Ok(state.status)
     }
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let mut state = self.state.lock().unwrap();
@@ -113,6 +126,7 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn list(&self) -> ContextResult<ListResponse> {
         let state = self.state.lock().unwrap();
+        state.reads("list")?;
         let mut listed = state.listed.clone();
         if !state.status.enabled {
             listed.pieces.clear();
@@ -129,6 +143,7 @@ impl ProjectContextPort for FakeProjectContext {
     }
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse> {
         let mut state = self.enabled()?;
+        state.reads("find")?;
         state.finds.push(request);
         Ok(state.found.clone())
     }
@@ -187,7 +202,9 @@ impl ProjectContextPort for FakeProjectContext {
         Ok(LendResponse { lends })
     }
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
-        let mut lends = self.enabled()?.lends.clone();
+        let state = self.enabled()?;
+        state.reads("lends")?;
+        let mut lends = state.lends.clone();
         lends.retain(|lend| attempt_ids.contains(&lend.attempt_id));
         Ok(LendResponse { lends })
     }

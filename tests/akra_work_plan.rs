@@ -1286,7 +1286,9 @@ fn borrowed_plan() -> Value {
 
 #[test]
 fn absent_off_and_no_decisions_preserve_pre_change_outbound_bytes() {
-    for mode in 0..3 {
+    // 3 이후는 빌리기 전의 읽기가 실패한 것이다. 덤을 읽지 못해도 기획은 예전처럼 한다.
+    let failures = ["status", "lends", "list", "find"];
+    for mode in 0..3 + failures.len() {
         let mut world = World::new([plan("small", json!([]))]);
         if mode > 0 {
             let context = context();
@@ -1295,6 +1297,7 @@ fn absent_off_and_no_decisions_preserve_pre_change_outbound_bytes() {
             if mode == 2 {
                 state.found.pieces.clear();
             }
+            state.fails = mode.checked_sub(3).map(|at| failures[at]);
             drop(state);
             world.context = Some(context);
         }
@@ -1304,18 +1307,27 @@ fn absent_off_and_no_decisions_preserve_pre_change_outbound_bytes() {
             BEFORE_CONTEXT_OUTBOUND.as_bytes(),
             "mode={mode}"
         );
-        if mode == 1 {
-            let state = world.context.as_ref().unwrap().state.lock().unwrap();
-            assert!(state.finds.is_empty() && state.lends.is_empty());
+        assert_eq!(world.attempts()[0], (Role::Plan, Passed), "mode={mode}");
+        if let Some(context) = &world.context {
+            let state = context.state.lock().unwrap();
+            assert!(state.lends.is_empty(), "mode={mode}");
+            assert!(mode != 1 || state.finds.is_empty());
         }
     }
 }
 
 #[test]
 fn a_missing_question_becomes_a_past_decision_with_exact_snapshot_and_no_extra_call() {
-    let world = with_context(borrowed_plan());
+    let mut answer = borrowed_plan();
+    // 봇이 하지 말라는 말을 어기고 답을 글에 옮겨도, 글에는 결정을 가리키는 말만 남는다.
+    answer["artifact"]["plan"]["check"] = json!("확인: 샘플은 로컬에 둔다.");
+    answer["artifact"]["plan"]["sheet"][0]["text"] = json!("정한 것: 샘플은 로컬에 둔다.");
+    let world = with_context(answer);
     world.step().unwrap();
     let work = world.work();
+    assert_eq!(work.check.as_deref(), Some("확인: ‘저장 위치’의 답"));
+    let sheet = serde_json::to_string(&work.sheet).unwrap();
+    assert!(sheet.contains("정한 것: ‘저장 위치’의 답") && !sheet.contains("샘플은 로컬에"));
     let decision = &work.decisions[0];
     assert_eq!(decision.by, DecidedBy::Past);
     assert_eq!(decision.answer.as_deref(), Some("샘플은 로컬에 둔다."));
@@ -1332,8 +1344,6 @@ fn a_missing_question_becomes_a_past_decision_with_exact_snapshot_and_no_extra_c
     assert!(work.questions.is_empty());
     let summary = work.sheet.last().unwrap();
     assert!(summary.folded);
-    let summary = serde_json::to_string(summary).unwrap();
-    assert!(summary.contains(&decision.id) && !summary.contains("샘플은 로컬에 둔다."));
     let state = world.context.as_ref().unwrap().state.lock().unwrap();
     assert_eq!(state.lends.len(), 1);
     assert_eq!(state.lends[0].piece.source_version.as_deref(), Some("v1"));
@@ -1370,38 +1380,30 @@ fn forged_or_uncovered_past_answers_retry_once_then_use_the_existing_failure_que
     }
 }
 
-fn irrelevant_context(locked: bool) -> World {
-    let count = 10;
-    let mut answer = contextual(
+/// 관계없는 지난 물음 `count` 개이다. 한 번에 열 개까지 준다.
+fn irrelevant_context(count: usize) -> World {
+    let answer = contextual(
         "small",
         json!([]),
         json!(
-            (0..count)
-                .map(|i| coverage(i, "", "이번에는 아님: 저장을 바꾸지 않음"))
+            (0..count.min(10))
+                .map(|i| match i {
+                    0 => coverage(i, "", "‘관계없는 지난 물음 0’ 은 묻지 않음"),
+                    _ => coverage(i, "", "저장을 바꾸지 않음"),
+                })
                 .collect::<Vec<_>>()
         ),
     );
-    if locked {
-        // Even an irrelevant summary may repeat material the bot saw. Do not store it publicly.
-        answer["artifact"]["plan"]["check"] = json!("샘플은 로컬에 둔다.");
-        answer["artifact"]["plan"]["sheet"][0]["text"] = json!("샘플은 로컬에 둔다.");
-    }
     let world = with_context(answer);
     {
         let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
-        let project = &mut state.listed.projects[0].project;
-        project.locked = locked;
-        project.places = vec![ProjectPlace::Repository {
-            repository_id: "R_1".into(),
-            workspace: "/sample".into(),
-        }];
         let template = state.listed.pieces[0].clone();
         state.listed.pieces.clear();
         state.found.pieces.clear();
         for i in 0..count {
             let mut item = template.clone();
             item.piece.id = format!("p{i}");
-            item.piece.ask = Some(format!("물음 {i}"));
+            item.piece.ask = Some(format!("관계없는 지난 물음 {i}"));
             let mut read = ReadPiece::from(&item.piece);
             read.status = PieceStatus::Current;
             state.listed.pieces.push(item);
@@ -1413,34 +1415,21 @@ fn irrelevant_context(locked: bool) -> World {
 
 #[test]
 fn ten_irrelevant_questions_add_only_one_folded_summary_not_person_questions() {
-    let world = irrelevant_context(false);
-    world.run();
-    assert_eq!(world.calls().len(), 1);
-    assert!(world.work().questions.is_empty());
-    let work = world.work();
-    assert!(work.sheet.last().unwrap().folded);
-    assert!(
-        serde_json::to_string(work.sheet.last().unwrap())
-            .unwrap()
-            .contains("이번에는 아님 10개")
-    );
-}
-
-#[test]
-fn ten_irrelevant_locked_questions_fail_closed_without_saving_the_generated_summary() {
-    let world = irrelevant_context(true);
-    world.run();
-    assert_eq!(world.calls().len(), 1);
-    assert_eq!(
-        world.calls()[0]["pastQuestions"].as_array().unwrap().len(),
-        10
-    );
-    let work = world.work();
-    assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
-    assert_eq!(work.questions.len(), 1);
-    assert!(work.questions[0].options.is_empty());
-    assert!(work.questions[0].text.contains("잠긴 내용을 빼고"));
-    assert!(!work.questions[0].text.contains("샘플은 로컬"));
+    for count in [10, 11] {
+        let world = irrelevant_context(count);
+        world.run();
+        assert_eq!(world.calls().len(), 1);
+        assert!(world.work().questions.is_empty());
+        let work = world.work();
+        assert!(work.sheet.last().unwrap().folded);
+        let sheet = serde_json::to_string(&work.sheet).unwrap();
+        assert!(sheet.contains("이번에는 아님 10개") && sheet.contains("저장을 바꾸지 않음"));
+        // 나중에 그 프로젝트를 잠글 수 있다. 수와 까닭만 두고, 봇이 까닭에 옮긴 물음도 뺀다.
+        assert!(!sheet.contains("관계없는 지난 물음"), "{sheet}");
+        // 자리가 모자라 뺀 것이 있으면 봇과 사람이 안다.
+        assert_eq!(world.calls()[0]["pastComplete"], count == 10);
+        assert_eq!(sheet.contains("많아서 보지 못함 1개"), count == 11);
+    }
 }
 
 #[test]
@@ -1506,14 +1495,9 @@ fn context_changed_during_the_bot_turn_cannot_resurrect_a_forgotten_or_private_a
 }
 
 #[test]
-fn locked_other_projects_do_not_reach_the_bot_but_a_local_locked_project_stays_locked() {
+fn a_locked_project_does_not_reach_the_bot_even_as_the_current_project_and_its_plan_still_ends() {
     for current in [false, true] {
-        let answer = if current {
-            borrowed_plan()
-        } else {
-            plan("small", json!([]))
-        };
-        let world = with_context(answer);
+        let world = with_context(plan("person", json!([person("누가", &["다녀온 사람"])])));
         {
             let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
             let project = &mut state.listed.projects[0].project;
@@ -1526,30 +1510,21 @@ fn locked_other_projects_do_not_reach_the_bot_but_a_local_locked_project_stays_l
             }
         }
         world.step().unwrap();
-        if current {
-            let work = world.work();
-            assert!(work.decisions[0].locked);
-            // 새로 답을 보이는 접힌 자리에도 잠긴 답은 없다.
-            let summary = serde_json::to_string(work.sheet.last().unwrap()).unwrap();
-            assert!(summary.contains("past-summary") && !summary.contains(&work.decisions[0].id));
-            assert_eq!(world.calls().len(), 1);
-        } else {
-            assert_eq!(
-                world.outbound.lock().unwrap()[0].as_bytes(),
-                BEFORE_CONTEXT_OUTBOUND.as_bytes()
-            );
-            assert!(
-                world
-                    .context
-                    .as_ref()
-                    .unwrap()
-                    .state
-                    .lock()
-                    .unwrap()
-                    .lends
-                    .is_empty()
-            );
-        }
+        assert_eq!(
+            world.outbound.lock().unwrap()[0].as_bytes(),
+            BEFORE_CONTEXT_OUTBOUND.as_bytes()
+        );
+        world.run();
+        assert_eq!(world.work().questions[0].text, "누가");
+        decide(&world.db, "누가", "다녀온 사람");
+        world.then(split(&[("모두", &[ID_0])]));
+        world.run();
+        let work = world.work();
+        assert_eq!((work.stage, work.decisions.len()), (WorkStage::Doing, 1));
+        assert!(!work.decisions[0].locked);
+        let state = world.context.as_ref().unwrap().state.lock().unwrap();
+        assert_eq!(state.finds[0].current_project, None);
+        assert!(state.lends.is_empty());
     }
 }
 
@@ -1720,70 +1695,6 @@ fn a_saved_lend_before_the_claim_recovers_with_one_fresh_attempt_after_an_edit()
 }
 
 #[test]
-fn locked_context_cannot_create_unlocked_person_or_research_fields() {
-    for by in ["person", "research"] {
-        let mut proposal = person("잠긴 원문을 옮긴 물음", &["샘플은 로컬에 둔다."]);
-        proposal["by"] = json!(by);
-        if by == "research" {
-            proposal["options"] = json!([]);
-        }
-        let mut answer = contextual(
-            "person",
-            json!([proposal]),
-            json!([coverage(0, "잠긴 원문을 옮긴 물음", "")]),
-        );
-        answer["artifact"]["plan"]["check"] = json!("샘플은 로컬에 둔다.");
-        answer["artifact"]["plan"]["sheet"][0]["text"] = json!("샘플은 로컬에 둔다.");
-        let world = with_context(answer);
-        {
-            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
-            let project = &mut state.listed.projects[0].project;
-            project.locked = true;
-            project.places = vec![ProjectPlace::Repository {
-                repository_id: "R_1".into(),
-                workspace: "/sample".into(),
-            }];
-        }
-        world.run();
-        let work = world.work();
-        assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
-        assert_eq!(world.calls().len(), 1);
-        assert_eq!(work.questions.len(), 1);
-        assert!(work.questions[0].options.is_empty());
-        assert!(work.questions[0].text.contains("잠긴 내용을 빼고"));
-        assert!(!work.questions[0].text.contains("샘플은 로컬"));
-    }
-}
-
-#[test]
-fn every_new_chunk_from_a_private_plan_keeps_the_private_boundary_even_when_the_bot_omits_it() {
-    let world = with_context(borrowed_plan());
-    {
-        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
-        let project = &mut state.listed.projects[0].project;
-        project.locked = true;
-        project.places = vec![ProjectPlace::Repository {
-            repository_id: "R_1".into(),
-            workspace: "/sample".into(),
-        }];
-    }
-    world.then(json!({"result":"ready","line":"나눔","artifact":{"chunks":[
-        {"title":"첫 작업","task":"만든다","needs":[],"after":[],"keeps":["plan-1/decision/0"],"expectedLines":40,"model":"","effort":""},
-        {"title":"다른 작업","task":"잠긴 정보의 표현을 바꾸어 옮긴 작업","needs":[0],"after":[],"keeps":[],"expectedLines":40,"model":"","effort":""}
-    ],"unneeded":[]}}));
-    world.run();
-    let work = world.work();
-    assert_eq!(work.stage, WorkStage::Doing);
-    assert_eq!(work.chunks.len(), 2);
-    assert!(
-        work.chunks
-            .iter()
-            .all(|chunk| chunk.keeps == ["plan-1/decision/0"])
-    );
-    assert_eq!(work.chunks[1].needs, [work.chunks[0].id.clone()]);
-}
-
-#[test]
 fn a_stale_preclaim_snapshot_cannot_retry_when_the_reserved_budget_is_spent() {
     use akra_domain::domain::project_context::Lend;
     let world = with_context(borrowed_plan());
@@ -1805,57 +1716,6 @@ fn a_stale_preclaim_snapshot_cannot_retry_when_the_reserved_budget_is_spent() {
     assert!(world.calls().is_empty());
     assert_eq!(world.attempts(), [(Role::Plan, AttemptState::Dropped)]);
     assert_eq!(world.work().questions[0].options[0].id, "more");
-}
-
-#[test]
-fn all_decisions_generated_after_private_context_stay_private_even_when_their_cited_piece_is_public()
- {
-    let mut answer = borrowed_plan();
-    let mut public = found("공개 선택", "공개 답", "fixture:public");
-    public["by"] = json!("past");
-    public["personAsk"] = json!("잠긴 맥락에서 옮긴 물음");
-    answer["artifact"]["plan"]["decisions"]
-        .as_array_mut()
-        .unwrap()
-        .push(public);
-    let mut link = coverage(1, "공개 선택", "");
-    link["projectId"] = json!("public-project");
-    link["pieceId"] = json!("public-piece");
-    answer["artifact"]["coverage"]
-        .as_array_mut()
-        .unwrap()
-        .push(link);
-    let world = with_context(answer);
-    {
-        let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
-        let mut public_project = state.listed.projects[0].clone();
-        public_project.project.id = "public-project".into();
-        state.listed.projects.push(public_project);
-        let project = &mut state.listed.projects[0].project;
-        project.locked = true;
-        project.places = vec![ProjectPlace::Repository {
-            repository_id: "R_1".into(),
-            workspace: "/sample".into(),
-        }];
-        let mut piece = state.listed.pieces[0].clone();
-        piece.piece.id = "public-piece".into();
-        piece.piece.project_id = "public-project".into();
-        piece.piece.ask = Some("공개 물음".into());
-        piece.piece.text = "공개 답".into();
-        piece.piece.source_ref = "fixture:public".into();
-        let mut read = ReadPiece::from(&piece.piece);
-        read.status = PieceStatus::Current;
-        state.listed.pieces.push(piece);
-        state.found.pieces.push(read);
-    }
-    world.step().unwrap();
-    let work = world.work();
-    assert_eq!(work.decisions.len(), 2);
-    assert!(work.decisions.iter().all(|decision| decision.locked));
-    assert_eq!(
-        work.decisions[1].borrowed.as_ref().unwrap().project_id,
-        "public-project"
-    );
 }
 
 #[test]
@@ -1929,16 +1789,11 @@ fn existing_unanswered_person_options_gain_past_answers_without_reusing_option_i
 #[test]
 fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
     for mode in 0..4 {
-        let allowed = mode == 0 || mode == 3;
-        let world = with_context(if allowed {
-            borrowed_plan()
-        } else {
-            plan("small", json!([]))
-        });
+        let current = mode == 0 || mode == 3;
+        let world = with_context(borrowed_plan());
         {
             let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
             let project = &mut state.listed.projects[0].project;
-            project.locked = true;
             project.places = vec![if mode == 3 {
                 ProjectPlace::Folder {
                     path: "/sample".into(),
@@ -1964,17 +1819,114 @@ fn current_project_uses_a_unique_workspace_not_the_remote_repository_id() {
         let state = world.context.as_ref().unwrap().state.lock().unwrap();
         assert_eq!(
             state.finds[0].current_project.as_deref(),
-            allowed.then_some("p-example"),
+            current.then_some("p-example"),
             "mode={mode}"
         );
-        assert_eq!(
-            world.work().decisions.len(),
-            usize::from(allowed),
-            "mode={mode}"
-        );
-        assert_eq!(state.lends.len(), usize::from(allowed), "mode={mode}");
-        if allowed {
-            assert!(world.work().decisions[0].locked);
+        // 지금 프로젝트를 몰라도 잠기지 않은 다른 프로젝트의 답으로 빌린다.
+        assert_eq!(world.work().decisions[0].by, DecidedBy::Past);
+    }
+}
+
+const BORROWED: &str = "샘플은 로컬에 둔다.";
+
+/// 빌린 뒤의 봇도 답을 할 일과 까닭에 옮길 수 있다.
+#[test]
+fn a_borrowed_answer_is_hidden_from_later_bots_once_its_project_is_locked_or_forgotten() {
+    for kind in ["unlocked", "locked", "forgotten", "unreadable"] {
+        let world = with_context(borrowed_plan());
+        let mut chunks = split(&[("하나", &[ID_0]), ("둘", &[]), ("셋", &[]), ("넷", &[])]);
+        chunks["artifact"]["chunks"][0]["task"] = json!(format!("만들 것: {BORROWED}"));
+        world.then(chunks);
+        while world.calls().len() < 2 {
+            world.step().unwrap();
         }
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            match kind {
+                "locked" => state.listed.projects[0].project.locked = true,
+                "forgotten" => {
+                    state.listed.projects.clear();
+                    state.listed.pieces.clear();
+                    state.found.pieces.clear();
+                }
+                "unreadable" => state.fails = Some("list"),
+                _ => {}
+            }
+        }
+        // 검토가 답을 까닭에 옮겨 돌려보내고, 다시 기획하고 나눈다.
+        world.then(review(&[BORROWED]));
+        world.then(if kind == "unlocked" {
+            contextual("ready", json!([]), json!([coverage(0, ID_0, "")]))
+        } else {
+            plan("ready", json!([]))
+        });
+        world.then(split(&[("모두", &[ID_0])]));
+        world.run();
+        let roles: Vec<_> = world.attempts().iter().map(|it| it.0).collect();
+        assert_eq!(roles, [Plan, Split, Review, Plan, Split], "{kind}");
+        let later = world.outbound.lock().unwrap()[2..].concat();
+        for text in [BORROWED, "codex:thread-example:item-1", "piece-1"] {
+            assert_eq!(later.contains(text), kind == "unlocked", "{kind}: {text}");
+        }
+        // 정했다는 것은 안다. 장부의 답은 그대로이다.
+        assert_eq!(later.contains("이미 정했습니다"), kind != "unlocked");
+        let work = world.work();
+        assert_eq!(work.stage, WorkStage::Doing, "{kind}");
+        assert_eq!(work.decisions[0].answer.as_deref(), Some(BORROWED));
+    }
+}
+
+#[test]
+fn an_answer_corrected_by_the_person_is_not_offered_again_when_planning_again() {
+    let world = with_context(borrowed_plan());
+    world.step().unwrap();
+    decide(&world.db, "저장 위치", "샘플은 서버에 둔다.");
+    world.then(gap("모자란다"));
+    world.then(plan("ready", json!([])));
+    world.then(split(&[("모두", &[ID_0])]));
+    world.run();
+    assert_eq!(world.calls().len(), 4);
+    let later = world.outbound.lock().unwrap()[1..].concat();
+    assert!(!later.contains(BORROWED) && !later.contains("pastQuestions"));
+    let work = world.work();
+    assert_eq!((work.stage, work.decisions.len()), (WorkStage::Doing, 1));
+    assert_eq!(work.decisions[0].by, DecidedBy::Person);
+}
+
+#[test]
+fn two_past_questions_with_one_meaning_fill_one_decision_only_when_their_answers_agree() {
+    // 둘째 물음에도 조각을 적거나 비운다.
+    for (agrees, linked) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut answer = borrowed_plan();
+        let mut second = coverage(1, "저장 위치", "");
+        if linked {
+            second["pieceId"] = json!("piece-2");
+            second["projectId"] = json!("p-example");
+        }
+        let links = answer["artifact"]["coverage"].as_array_mut().unwrap();
+        // 순서와 상관없다.
+        links.insert(0, second);
+        let world = with_context(answer);
+        {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            let mut item = state.listed.pieces[0].clone();
+            item.piece.id = "piece-2".into();
+            item.piece.ask = Some("샘플을 어디에 두나요?".into());
+            if !agrees {
+                item.piece.text = "샘플은 서버에 둔다.".into();
+            }
+            let mut read = ReadPiece::from(&item.piece);
+            read.status = PieceStatus::Current;
+            state.listed.pieces.push(item);
+            state.found.pieces.push(read);
+        }
+        world.step().unwrap();
+        let work = world.work();
+        assert_eq!(
+            work.decisions.len(),
+            usize::from(agrees),
+            "{agrees} {linked}"
+        );
+        assert!(work.decisions.iter().all(|it| it.by == DecidedBy::Past));
     }
 }

@@ -45,6 +45,7 @@ export const akra = {
   "akra.unsupported": "This part cannot be displayed yet.",
   "akra.decide": "Please decide",
   "akra.researching": "Researching",
+  "akra.pastHidden": "This past answer cannot be shown now.",
   "akra.chunk.pull": "PR #{number}",
   "akra.chunk.waiting": "Waiting",
   "akra.chunk.building": "Building",

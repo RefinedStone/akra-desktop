@@ -1,10 +1,10 @@
-use super::super::{PastAnswer, PastContext};
+use super::super::dot_throw::{contains_text, reference};
+use super::super::{PastAnswer, PastContext, point_to};
 use crate::domain::akra_work::attempt::{Finding, ReceiptResult};
 use crate::domain::akra_work::sheet::{
     FactRow, MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
 };
 use crate::domain::akra_work::{DecidedBy, Decision, Question, QuestionOption, Work};
-use crate::domain::project_context::PieceRef;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -145,11 +145,7 @@ impl Plan {
                 .iter()
                 .find(|(name, _)| name == &ask)
                 .map(|(_, answer)| answer);
-            let reference = past.map(|answer| PieceRef {
-                piece_id: answer.piece.piece_id.clone(),
-                project_id: answer.piece.project_id.clone(),
-            });
-            let locked = past.is_some_and(|answer| answer.locked);
+            let reference = past.map(|answer| reference(&answer.piece));
             if by == DecidedBy::Past {
                 let past = past.context("akra_unoffered_past")?;
                 ensure!(
@@ -234,7 +230,6 @@ impl Plan {
                 if by == DecidedBy::Past {
                     d.by = by;
                     d.borrowed = reference;
-                    d.locked = locked;
                     work.questions
                         .retain(|question| question.decision_id.as_ref() != Some(&d.id));
                 }
@@ -258,7 +253,7 @@ impl Plan {
                     source,
                     check,
                     revision,
-                    locked,
+                    locked: false,
                 });
             }
         }
@@ -274,6 +269,19 @@ impl Plan {
             },
             "akra_incomplete_plan"
         );
+        // 빌린 답은 결정에만 둔다. 봇이 글에 그대로 옮긴 것은 결정을 가리키게 한다.
+        for decision in work.decisions.iter().filter(|it| it.borrowed.is_some()) {
+            let sheet = work
+                .sheet
+                .iter_mut()
+                .filter_map(|part| match &mut part.body {
+                    SheetBody::Text { text } => Some(text),
+                    _ => None,
+                });
+            for text in sheet.chain(&mut work.check) {
+                point_to(text, decision);
+            }
+        }
         work.revision = revision;
         Ok(())
     }
@@ -290,19 +298,37 @@ fn fact(name: &str, value: String, source: &str) -> FactRow {
     }
 }
 
-/// 채운 수와 고친 수는 장부에 적지 않고, 읽을 때마다 결정에서 센다.
-pub(in super::super) fn count_past(work: &mut Work) {
-    let count = |by| {
-        let borrowed = work.decisions.iter().filter(|it| it.borrowed.is_some());
-        borrowed.filter(|it| it.by == by).count()
-    };
+/// 빌린 결정과 채운 수, 고친 수는 한 장에 적어 두지 않고 읽을 때마다 결정에서 보인다. 다시 기획해 한 장이 바뀌어도 남는다.
+pub(in super::super) fn show_past(work: &mut Work) {
+    let borrowed = || work.decisions.iter().filter(|it| it.borrowed.is_some());
+    let count = |by| borrowed().filter(|it| it.by == by).count();
     let (filled, corrected) = (count(DecidedBy::Past), count(DecidedBy::Person));
+    let counts = format!("채움 {filled}개 · 고침 {corrected}개");
+    let mut rows = vec![fact("지난 결정", counts, "")];
+    rows.extend(borrowed().map(row));
     let mut parts = work.sheet.iter_mut();
-    if let Some(part) = parts.find(|part| part.id.ends_with(PAST_SUMMARY))
-        && let SheetBody::Facts { rows } = &mut part.body
-    {
-        let counts = format!("채움 {filled}개 · 고침 {corrected}개");
-        rows.insert(0, fact("지난 결정", counts, ""));
+    if let Some(part) = parts.find(|part| part.id.ends_with(PAST_SUMMARY)) {
+        if let SheetBody::Facts { rows: found } = &mut part.body {
+            found.splice(0..0, rows);
+        }
+    } else if rows.len() > 1 {
+        work.sheet.push(past_summary(&work.id, rows));
+    }
+}
+
+/// 답은 화면이 결정에서 읽는다. 글로 옮겨 적으면 사람이 고친 뒤에도 앞의 답이 남는다.
+fn row(decision: &Decision) -> FactRow {
+    FactRow::Decision {
+        decision_id: decision.id.clone(),
+    }
+}
+
+fn past_summary(id: &str, rows: Vec<FactRow>) -> SheetPart {
+    SheetPart {
+        id: format!("{id}{PAST_SUMMARY}"),
+        title: Some("지난 기획에서 확인한 물음".into()),
+        folded: true,
+        body: SheetBody::Facts { rows },
     }
 }
 
@@ -337,32 +363,8 @@ impl ContextPlan {
             self.plan.sheet.len() < MAX_SHEET_PARTS,
             "akra_past_sheet_full"
         );
-        let private = past
-            .questions
-            .iter()
-            .flat_map(|question| &question.answers)
-            .any(|answer| answer.locked);
-        if private {
-            // 진행 중인 공개 작업에 새 비공개 생성물을 섞지 않는다. 그 범위의 전환은 별도 사용자 결정이다.
-            ensure!(
-                work.chunks.iter().all(|chunk| matches!(
-                    chunk.state,
-                    crate::domain::akra_work::ChunkState::Merged
-                        | crate::domain::akra_work::ChunkState::Dropped
-                )),
-                "akra_private_plan_needs_person"
-            );
-            ensure!(
-                self.plan
-                    .decisions
-                    .iter()
-                    .all(|proposal| proposal.by == DecidedBy::Past),
-                "akra_private_plan_needs_person"
-            );
-        }
-        let had_locked = work.decisions.iter().any(|decision| decision.locked);
         let mut seen = BTreeSet::new();
-        let mut borrowed = Vec::new();
+        let mut borrowed: Vec<(String, PastAnswer)> = Vec::new();
         let mut skipped = Vec::new();
         let mut findings = Vec::new();
         let mut previous_options: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -375,7 +377,7 @@ impl ContextPlan {
                 .all(|proposal| asks.insert(proposal.ask.trim().to_owned())),
             "akra_duplicate_decision"
         );
-        for coverage in &self.coverage {
+        for coverage in &mut self.coverage {
             let question = past
                 .questions
                 .get(coverage.number)
@@ -390,7 +392,13 @@ impl ContextPlan {
                         && coverage.project_id.is_empty(),
                     "akra_invalid_past_skip"
                 );
-                skipped.push(fact(&question.ask, coverage.why.clone(), "이번에는 아님"));
+                // 그 프로젝트를 나중에 잠그거나 잊을 수 있으므로 물음을 적지 않는다. 봇이 까닭에 옮긴 것도 뺀다.
+                let texts = question.answers.iter().map(|answer| &answer.piece.text);
+                let mut texts = texts.chain([&question.ask]);
+                if texts.any(|text| contains_text(&coverage.why, text)) {
+                    coverage.why = "이번 일과 관계없는 물음입니다.".into();
+                }
+                skipped.push(fact("이번에는 아님", coverage.why.clone(), ""));
             } else {
                 ensure!(coverage.why.is_empty(), "akra_invalid_past_coverage");
                 let proposal = self
@@ -416,7 +424,8 @@ impl ContextPlan {
                             || (proposal.by == DecidedBy::Person && proposal.answer.is_empty()),
                         "akra_conflicting_past"
                     );
-                    if proposal.by == DecidedBy::Past {
+                    let linked = !coverage.piece_id.is_empty() || !coverage.project_id.is_empty();
+                    if proposal.by == DecidedBy::Past && linked {
                         let answer = question
                             .answers
                             .iter()
@@ -425,16 +434,12 @@ impl ContextPlan {
                                     && answer.piece.project_id == coverage.project_id
                             })
                             .context("akra_unoffered_past")?;
-                        ensure!(
-                            !borrowed.iter().any(|(ask, _)| ask == &proposal.ask),
-                            "akra_duplicate_past_borrow"
-                        );
-                        borrowed.push((proposal.ask.clone(), answer.clone()));
+                        // 뜻이 같은 물음 여럿이 한 결정에 해당하면 하나만 빌린다. 답이 같은지는 아래에서 본다.
+                        if !borrowed.iter().any(|(ask, _)| ask == &coverage.decision) {
+                            borrowed.push((coverage.decision.clone(), answer.clone()));
+                        }
                     } else {
-                        ensure!(
-                            coverage.piece_id.is_empty() && coverage.project_id.is_empty(),
-                            "akra_invalid_past_reference"
-                        );
+                        ensure!(!linked, "akra_invalid_past_reference");
                         if proposal.by == DecidedBy::Person && proposal.answer.is_empty() {
                             let mut options = Vec::new();
                             for label in question
@@ -463,16 +468,14 @@ impl ContextPlan {
                     );
                 }
             }
-            if !private
-                && let Some(decision) = work.decisions.iter().find(|decision| {
-                    !decision.locked
-                        && decision.by == DecidedBy::Person
-                        && decision.answer.is_none()
-                        && (decision.id == coverage.decision
-                            || decision.research_ask.as_ref().unwrap_or(&decision.ask)
-                                == &coverage.decision)
-                })
-            {
+            if let Some(decision) = work.decisions.iter().find(|decision| {
+                !decision.locked
+                    && decision.by == DecidedBy::Person
+                    && decision.answer.is_none()
+                    && (decision.id == coverage.decision
+                        || decision.research_ask.as_ref().unwrap_or(&decision.ask)
+                            == &coverage.decision)
+            }) {
                 previous_options
                     .entry(decision.id.clone())
                     .or_default()
@@ -508,13 +511,19 @@ impl ContextPlan {
                 .decisions
                 .iter()
                 .filter(|proposal| proposal.by == DecidedBy::Past)
-                .all(|proposal| borrowed.iter().any(|(ask, _)| ask == &proposal.ask)),
+                .all(|proposal| borrowed.iter().any(|(ask, _)| ask == proposal.ask.trim())),
             "akra_unoffered_past"
         );
-        ensure!(
-            !private || had_locked || borrowed.iter().any(|(_, answer)| answer.locked),
-            "akra_private_plan_needs_person"
-        );
+        let past_questions = &past.questions;
+        let same = |coverage: &Coverage| {
+            let mut borrowed = borrowed.iter();
+            let past = borrowed.find(|(ask, _)| ask == &coverage.decision);
+            past.is_none_or(|(_, past)| {
+                let mut answers = past_questions[coverage.number].answers.iter();
+                answers.all(|answer| answer.piece.text == past.piece.text)
+            })
+        };
+        ensure!(self.coverage.iter().all(same), "akra_conflicting_past");
         self.plan
             .apply_with_past(work, id, result, facts, &borrowed)?;
         for (decision_id, labels) in previous_options {
@@ -557,34 +566,20 @@ impl ContextPlan {
                 question.options = options;
             }
         }
-        if private {
-            // 전체 응답은 잠긴 맥락을 보았다. 모델이 공개 조각의 물음/check에 옮긴 경우도 외부로 보내지 않는다.
-            for decision in work
-                .decisions
-                .iter_mut()
-                .filter(|decision| decision.revision == work.revision)
-            {
-                decision.locked = true;
-            }
+        let mut found = format!("찾은 물음 {found}개 · 이번에는 아님 {}개", skipped.len());
+        if past.left_out > 0 {
+            found += &format!(" · 많아서 보지 못함 {}개", past.left_out);
         }
-        let found = format!("찾은 물음 {found}개 · 이번에는 아님 {}개", skipped.len());
         let mut rows = vec![fact("지난 물음", found, "")];
-        // 답은 화면이 결정에서 읽는다. 글로 옮겨 적으면 사람이 고친 뒤에도 앞의 답이 남는다. 잠긴 답은 수에만 든다.
+        // 빌린 결정은 `show_past` 가 보인다.
         let linked = work.decisions.iter().filter(|decision| {
             let name = decision.research_ask.as_ref().unwrap_or(&decision.ask);
             let mut links = self.coverage.iter().map(|it| &it.decision);
-            !decision.locked && links.any(|link| link == &decision.id || link == name)
+            decision.borrowed.is_none() && links.any(|link| link == &decision.id || link == name)
         });
-        rows.extend(linked.map(|decision| FactRow::Decision {
-            decision_id: decision.id.clone(),
-        }));
+        rows.extend(linked.map(row));
         rows.extend(skipped);
-        work.sheet.push(SheetPart {
-            id: format!("{id}{PAST_SUMMARY}"),
-            title: Some("지난 기획에서 확인한 물음".into()),
-            folded: true,
-            body: SheetBody::Facts { rows },
-        });
+        work.sheet.push(past_summary(id, rows));
         Ok(findings)
     }
 }
