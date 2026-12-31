@@ -177,6 +177,10 @@ pub struct SetClaudeRequest {
 pub struct ListResponse {
     pub projects: Vec<ListedProject>,
     pub pieces: Vec<ListedPiece>,
+    /// 일의 폴더 가운데 `projects` 의 저장소도 잊은 저장소도 아니라고 확인한 것이다. 확인하지 못한 폴더는 넣지 않는다: 잠긴
+    /// 저장소의 worktree 일 수 있다. 꺼져 있거나 옛 Gateway 이면 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_folders: Vec<String>,
 }
 
 impl ListResponse {

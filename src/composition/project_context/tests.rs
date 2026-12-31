@@ -14,6 +14,7 @@ use crate::application::port::outbound::thread_transcript_port::{
 
 mod claude;
 mod meaning;
+mod new_folders;
 mod ranking;
 mod sources;
 

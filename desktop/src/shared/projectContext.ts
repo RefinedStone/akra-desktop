@@ -117,7 +117,12 @@ export interface SetReadingParams { readonly reading: boolean }
 export interface SetClaudeParams { readonly read: boolean }
 /** `lockedProjects` 는 더할 잠금이다. 켜기는 잠금을 풀지 않는다. 목록에 없는 id 가 있으면 `project_context_stale` 이고 켜지 않는다. */
 export interface ConfigureParams { readonly enabled: boolean; readonly lockedProjects: readonly string[] }
-export interface ListContextResult { readonly projects: readonly ListedProject[]; readonly pieces: readonly ListedPiece[] }
+export interface ListContextResult {
+  readonly projects: readonly ListedProject[];
+  readonly pieces: readonly ListedPiece[];
+  /** 일의 폴더 가운데 목록의 저장소도 잊은 저장소도 아니라고 Gateway 가 확인한 것이다. 하나도 없거나 옛 Gateway 이면 없다. */
+  readonly newFolders?: readonly string[];
+}
 export interface FindContextParams {
   readonly query: string;
   readonly terms: readonly string[];

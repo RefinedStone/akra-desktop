@@ -59,6 +59,10 @@ it("joins a work to the only project of its folder, and never by its name or rep
   expect(workProjectName(null, work("C:/work/booking"))).toBe("sample/booking");
   // 아직 읽지 못했거나 다시 읽지 못했으면, 그 사이에 잠갔을 수 있다.
   expect([undefined, { ...locked, stale: true as const }].map((context) => workProjectName(context, work("/notes")))).toEqual(["프로젝트 확인 중", "프로젝트 확인 중"]);
+  // 새 저장소라고 Gateway 가 확인한 폴더만 이름이 보인다. 목록에 있는 폴더이면 목록을 따른다.
+  const fresh = { ...locked, newFolders: ["C:/work/new", "C:/work/booking"] };
+  expect(["C:\\work\\new", "C:/work/new/.worktrees/one", "/elsewhere", "C:/work/booking", null].map((folder) => workProjectName(fresh, work(folder)))).toEqual(["sample/booking", "알 수 없는 프로젝트", "알 수 없는 프로젝트", "잠긴 프로젝트", "알 수 없는 프로젝트"]);
+  expect(workProjectName({ ...fresh, stale: true }, work("C:/work/new"))).toBe("프로젝트 확인 중");
 });
 
 it("puts talks in the order they were held, and falls back to the day they were read", () => {

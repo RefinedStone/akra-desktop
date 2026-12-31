@@ -268,6 +268,26 @@ impl ProjectContext {
         }
     }
 
+    /// 목록을 만든 뒤에 부른다: 목록이 처음 본 프로젝트를 장부에 적는다. 확인하지 못하면 비우고, 화면은 그 이름을 가린다.
+    fn new_folders(&self, service: &ProjectContextService) -> Vec<String> {
+        let Some(ledger) = self.sources.said.get() else {
+            return Vec::new();
+        };
+        let look = || {
+            if !service.status()?.enabled {
+                return Ok(Vec::new());
+            }
+            let works = ledger.works()?;
+            let repositories = works.iter().filter_map(|work| work.repository.as_ref());
+            let folders = repositories.map(|it| it.workspace.as_str()).collect();
+            anyhow::Ok(self.collect.new_folders(&folders)?)
+        };
+        look().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the folders of new repositories are not known");
+            Vec::new()
+        })
+    }
+
     /// Gateway 가 이미 보는 턴의 기록을 그대로 넘기고, 그 끝으로 모으기를 깨운다.
     pub(crate) fn observe_turns(
         &self,
@@ -407,7 +427,11 @@ impl ProjectContextPort for ProjectContext {
     fn list(&self) -> ContextResult<ListResponse> {
         let service = self.service()?;
         self.wait_for_codex();
-        self.then_collect(Event::Listed, service.list())
+        let answer = service.list().map(|listed| ListResponse {
+            new_folders: self.new_folders(service),
+            ..listed
+        });
+        self.then_collect(Event::Listed, answer)
     }
 
     /// 장부만 읽으므로 Codex 를 기다리지 않는다.

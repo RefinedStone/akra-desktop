@@ -16,6 +16,7 @@ use crate::domain::project_context::{
     ReadProgress, ReadState, TalkCheckpoint, TalkProvider, TalkSpeaker,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Only explicitly configured providers are read. No provider is enabled implicitly.
@@ -169,6 +170,28 @@ impl ProjectContextCollectService {
             }
         }
         Ok(listed)
+    }
+
+    /// Those of `folders` that surely start a repository which is neither known nor forgotten. A linked worktree counts as
+    /// its main repository, which can be locked.
+    pub fn new_folders(&self, folders: &BTreeSet<&str>) -> ContextResult<Vec<String>> {
+        let known = self.store.projects().map_err(storage)?;
+        let markers = self.store.forgotten().map_err(storage)?;
+        let is_place = |path: &str| {
+            let mut places = known.iter().flat_map(|project| &project.places);
+            places.any(|place| Path::new(place_path(place)) == Path::new(path))
+        };
+        let is_new = |folder: &str| {
+            // The disk is read only for a folder that is not the place of a project.
+            !is_place(folder)
+                && self.places.repository(folder).is_some_and(|found| {
+                    let known = known.iter().map(|project| &project.id);
+                    let mut taken = known.chain(markers.iter().map(|it| &it.project_id));
+                    !is_place(&found.place) && !taken.any(|id| found.ids.contains(id))
+                })
+        };
+        let folders = folders.iter().filter(|folder| is_new(folder));
+        Ok(folders.map(|folder| folder.to_string()).collect())
     }
 
     /// Called after a person asked something, never while the answer waits. It finds talks from outside this Gateway,

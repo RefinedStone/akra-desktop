@@ -50,7 +50,7 @@ let said = [
   line(7, "me", "말랭이 체험", { projectId: "mallang" }),
   line(8, "akra", "예약 페이지까지 됐습니다. 결제가 없어서 아직 돈을 받을 수 없습니다.", { readPieces: read("m-now", "m-size", "l-push") }),
 ];
-let works = [], enabled = false, listFails = false, statusAfter, listAfter, refuse, says = [], unknownThread = false;
+let works = [], fresh = [], enabled = false, listFails = false, statusAfter, listAfter, refuse, says = [], unknownThread = false;
 const asked = [], turnPages = [];
 const lends = [["attempt-dev", ["k-pay", "m-now", "l-push"]], ["attempt-price", ["m-size"]]];
 const turns = Array.from({ length: 80 }, (_, index) => 80 - index).map((number) => ({
@@ -68,7 +68,10 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     asked.push({ method, params });
     if (method === "akra/project/status") return { result: { enabled, progress: { state: "done", readTalks: 122, failedTalks: 0, totalTalks: 122 } }, replyAfter: statusAfter };
     if (method === "akra/project/list" && listFails) return { error: { code: -32000, message: "fixture" } };
-    if (method === "akra/project/list") return { result: { projects: structuredClone(projects), pieces: enabled ? pieces : [] }, replyAfter: listAfter };
+    if (method === "akra/project/list") {
+      const newFolders = works.map((view) => view.work.repository?.workspace).filter((folder) => fresh.includes(folder));
+      return { result: { projects: structuredClone(projects), pieces: enabled ? pieces : [], ...(newFolders.length && { newFolders }) }, replyAfter: listAfter };
+    }
     if (method === "akra/project/lends") return { result: { lends: lends.filter(([id]) => params.attemptIds.includes(id))
       .flatMap(([attemptId, ids]) => read(...ids).map((lent) => ({ workId: "w-1", attemptId, piece: lent, at: day(1, 10) }))) } };
     if (!method.startsWith("akra/project/piece/")) return undefined;
@@ -499,6 +502,31 @@ try {
   await back();
   await at("akra-map-toggle").waitFor();
   passed("a work is named only after the first list says that its project is open, or that context is off");
+
+  // 지난 대화가 없는 새 저장소의 일이다. 목록에 없지만 Gateway 가 새 것이라고 하면 이름이 보인다. worktree 는 그렇게 말하지 않는다.
+  const inFolder = (folder) => { const view = structuredClone(planned); view.work.repository.workspace = folder; works = [view]; changed("work"); };
+  fresh = ["C:/fixture/new"];
+  inFolder("C:/fixture/new-worktree");
+  await named("알 수 없는 프로젝트");
+  inFolder("C:/fixture/new");
+  await named("sample/mallang");
+  await shot("name-new");
+  // 첫 대화가 생긴 뒤에 잠갔다. 화면은 목록을 다시 읽기 전에 이름을 가린다.
+  fresh = [];
+  projects.push({ project: { ...projects[1].project, id: "new", name: "새 가게", places: [{ kind: "folder", path: "C:\\fixture\\new" }], locked: true }, talks: 1 });
+  const answerLock = await holdList(async () => changed("project", { lockChanges: 3 }));
+  await named("프로젝트 확인 중");
+  listAfter = undefined;
+  answerLock();
+  await named("잠긴 프로젝트");
+  // 잊으면 목록에도 없고 새 것도 아니다.
+  projects.pop();
+  changed("project", { lockChanges: 4 });
+  await named("알 수 없는 프로젝트");
+  works = [planned];
+  changed("work");
+  await named("sample/mallang");
+  passed("a new repository is named although it is not on the list, until it is locked or forgotten");
 
   // 끄면 저절로 사라진다. 다시 접속해도 고치던 글은 남는다.
   await tool("한 번에 8명", "edit");

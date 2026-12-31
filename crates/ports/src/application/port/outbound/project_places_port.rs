@@ -12,6 +12,15 @@ pub struct FoundProject {
     pub folders: Vec<String>,
 }
 
+/// 폴더 하나의 저장소이다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundRepository {
+    /// 이 저장소의 프로젝트가 가질 수 있는 id 이다: 지금 것과, 식별자가 없던 때의 것이다.
+    pub ids: Vec<String>,
+    /// 프로젝트의 자리와 같은 경로이다. 대표 checkout 이거나 공통 git 폴더이다.
+    pub place: String,
+}
+
 /// 원본이 Codex 인지 Claude 인지 모른다. 읽기만 하고, 저장소 식별자를 만들지 않는다.
 pub trait ProjectPlacesPort: Send + Sync {
     /// 처음 나온 폴더의 순서대로 준다. 받은 폴더는 꼭 한 프로젝트에 속한다. 빈 글만 빠진다.
@@ -26,4 +35,8 @@ pub trait ProjectPlacesPort: Send + Sync {
     /// 주소는 한 번에 받은 대화끼리만 견준다. 그래서 프로젝트를 이미 정한 대화도 함께 넘긴다. 폴더가 없어지면 답이 달라질 수
     /// 있으므로, 그 대화에는 답을 쓰지 않고 정한 프로젝트를 그대로 쓴다.
     fn projects(&self, talks: &[Talk]) -> Vec<FoundProject>;
+
+    /// `folder` 가 시작인 저장소이다. worktree 이면 본래 저장소이다. 폴더가 없거나, 네트워크에 있거나, 저장소와 그 식별자를
+    /// 읽지 못하면 없다.
+    fn repository(&self, folder: &str) -> Option<FoundRepository>;
 }

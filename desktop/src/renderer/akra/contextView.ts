@@ -76,12 +76,16 @@ export function projectOfWork(context: ListContextResult | null, { repository }:
   return here.length === 1 ? here[0]!.project : undefined;
 }
 
-/** 일의 프로젝트 이름이다. 맥락이 꺼져 있다고 알면 일에 적힌 이름 그대로이고, 켜져 있으면 풀려 있다고 아는 때만 그 이름이다. */
+/** 일의 프로젝트 이름이다. 맥락이 꺼져 있다고 알면 일에 적힌 이름 그대로이고, 켜져 있으면 풀려 있다고 알거나 Gateway 가 새
+ * 저장소라고 확인한 때만 그 이름이다. 새 저장소는 목록에 없어서 잠근 적이 없다. */
 export function workProjectName(context: KnownContext, work: Work): string {
   if (context === null) return work.project;
   if (!context || context.stale) return t("akra.context.checkingProject");
   const project = projectOfWork(context, work);
-  return project ? project.locked ? t("akra.context.locked") : work.project : t("akra.context.unknownProject");
+  if (project) return project.locked ? t("akra.context.locked") : work.project;
+  const folder = work.repository?.workspace;
+  const isNew = !!folder && context.newFolders?.some((each) => samePath(each, folder));
+  return isNew ? work.project : t("akra.context.unknownProject");
 }
 
 /** 앞뒤를 가리는 때이다. 말한 때를 모르면 읽은 때이다. */

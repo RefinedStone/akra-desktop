@@ -1,10 +1,12 @@
 import raw from "../../../../tests/fixtures/project_context_contract_v1.json?raw";
 import { expect, it, vi } from "vitest";
 
+import type { Work } from "../../shared/akraWork";
 import { PROJECT_CHANGED, PROJECT_METHODS as methods, type ListContextResult } from "../../shared/projectContext";
 import { JsonRpcError } from "../rpc/jsonRpcClient";
 import { installAkraSurface, pieceKey, saveEdit, shownEdits, startEdit, typeEdit, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
 import { connectContext } from "./contextSource";
+import { workProjectName } from "./contextView";
 
 const contract = JSON.parse(raw).methods;
 const listed = contract.list.result as ListContextResult;
@@ -69,6 +71,24 @@ it("keeps the list after a failed read but says that a lock could have changed, 
     expect(g.source.getSnapshot()).toBe(listed);
   }
   expect(changed).toHaveBeenCalledTimes(5);
+});
+
+it("hides the name of a new repository as soon as it is locked or forgotten", async () => {
+  const folder = listed.newFolders![0]!, project = listed.projects[0]!;
+  const work = { project: "sample/new", repository: { id: "R_1", workspace: folder, baseBranch: "main" } } as Work;
+  // 첫 대화가 생겨 목록에 들어온 뒤에 잠그거나 잊는다. 그 사이에 화면이 목록을 다시 읽지 못했을 수도 있다.
+  const known = { ...project, project: { ...project.project, id: "p-new", places: [{ kind: "folder" as const, path: folder }] } };
+  const locked: ListContextResult = { projects: [{ ...known, project: { ...known.project, locked: true } }], pieces: [] };
+  for (const [after, name] of [[locked, "잠긴 프로젝트"], [{ projects: [], pieces: [] }, "알 수 없는 프로젝트"]] as const) {
+    const g = setup();
+    const seen: string[] = [];
+    g.source.subscribe(() => seen.push(workProjectName(g.source.getSnapshot(), work)));
+    await g.source.refresh();
+    g.replies[methods.list] = () => after;
+    g.notify(PROJECT_CHANGED, { lockChanges: 1 });
+    expect(seen).toEqual(["sample/new", "프로젝트 확인 중"]);
+    await vi.waitFor(() => expect(seen).toEqual(["sample/new", "프로젝트 확인 중", name]));
+  }
 });
 
 it("knows that it is off only after an answer, and asks again by itself after a failure", async () => {

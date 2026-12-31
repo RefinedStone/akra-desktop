@@ -48,7 +48,10 @@ without context. Only an edit that could not be saved because of that is shown.
 - A work belongs to the only project that has its folder as a place. Its
   repository id and name come from GitHub and never match the list. While the
   context is on, a work without such a project (also a linked worktree) shows
-  "알 수 없는 프로젝트": its project can be locked.
+  "알 수 없는 프로젝트": its project can be locked. Only a folder in `newFolders`
+  keeps its name: the Gateway checked that its repository is neither listed nor
+  forgotten, so it has no past conversation and was never locked. The list is
+  read again when a work comes from another folder.
 - `pastProjects` names, for each sheet part, chunk and decision, the projects
   that its writer saw in the context, used or not. A project that came with a
   piece is the last eight characters of its id. The text is shown only while

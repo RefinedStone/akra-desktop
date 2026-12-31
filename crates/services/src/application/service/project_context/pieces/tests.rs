@@ -116,7 +116,7 @@ fn off_only_previews_projects_and_never_opens_the_store_or_index() {
                 project: project("a", false),
                 talks: 7
             }],
-            pieces: vec![]
+            ..ListResponse::default()
         }
     );
     assert_eq!(s.find(query("꽃")).unwrap_err(), disabled);
