@@ -103,6 +103,8 @@ pub(super) fn record(
         "akra_invalid_receipt_line"
     );
     let before = work.clone();
+    // 부르기 전에 적은 것은 봇의 글이 아니다. 답을 적어도 남긴다.
+    let marks = std::mem::take(&mut attempt.findings);
     let mut touches: Vec<_> = attempt.chunk_id.iter().cloned().collect();
     let target = match input {
         Plan { facts, .. } => {
@@ -162,6 +164,7 @@ pub(super) fn record(
     attempt
         .findings
         .extend(rewritten(&before, work, &attempt.id));
+    attempt.findings.extend(marks);
     Ok(Receipt {
         attempt_id: attempt.id.clone(),
         result,
