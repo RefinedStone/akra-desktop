@@ -266,7 +266,7 @@ fn the_file_keeps_no_part_of_a_deleted_vector() {
     let home = Home::new();
     let index = home.open();
     for at in 0..900 {
-        let project = ["kept", "gone", "kept"][at % 3];
+        let project = ["kept", "gone", "gone-later"][at % 3];
         put(
             &index,
             &talk(project, &format!("message-{at}"), "결제 카드"),
@@ -290,24 +290,26 @@ fn the_file_keeps_no_part_of_a_deleted_vector() {
         let mut select = file
             .prepare(
                 "SELECT substr(vector,101,64) FROM talk_vectors JOIN talks ON talks.id=talk_id
-                 WHERE project_id='gone'",
+                 WHERE project_id<>'kept'",
             )
             .unwrap();
         let rows = select.query_map([], |row| row.get(0)).unwrap();
         rows.map(Result::unwrap).collect()
     };
-    assert_eq!(parts.len(), 600);
-    let forgotten = ForgottenProject {
-        project_id: "gone".into(),
-        generation: 1,
-        source_ids: vec![],
-    };
-    index.forget(&forgotten).unwrap();
+    assert_eq!(parts.len(), 1_200);
+    for project in ["gone", "gone-later"] {
+        let forgotten = ForgottenProject {
+            project_id: project.into(),
+            generation: 1,
+            source_ids: vec![],
+        };
+        index.forget(&forgotten).unwrap();
+    }
     drop(index);
     let bytes = std::fs::read(home.file()).unwrap();
     let places: std::collections::HashSet<_> = bytes.windows(64).collect();
     assert!(parts.iter().all(|it| !places.contains(it.as_slice())));
-    assert_eq!(count(&home), 1_200);
+    assert_eq!(count(&home), 600);
 }
 
 #[test]
