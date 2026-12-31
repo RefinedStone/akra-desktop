@@ -4,6 +4,7 @@ import { reportAttention } from "./attentionBadge";
 import { openEvidencePreview } from "./evidencePreview";
 // Electron main: Gateway 문자열 중계와 native UI를 소유한다. 확인 프로토콜은 별도 utility process에서 처리한다.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -65,6 +66,7 @@ import { findAnswerFiles, readAnswerDocument, readAnswerImage, resolveAnswerFile
 import { answerMediaUrl, MEDIA_SCHEME, serveAnswerMedia } from "./answerMedia";
 import { gitRoots, realFolders } from "./gitRoots";
 import { readFreeSpace } from "./freeSpace";
+import { SearchModel } from "./searchModel";
 import { executeGitFilePlan, planGitFileAction, readGitFileDiff, readGitStatus, resolveGitFile } from "./gitStatus";
 import { readGitDiffContext } from "./gitDiffContext";
 import { readGitHubSummary, readProject, readReviewPrompt } from "./githubService";
@@ -1396,6 +1398,23 @@ ipcMain.handle(IPC_CHANNELS.freeSpace, (_event, path: unknown) => readFreeSpace(
   homedir(), app.getPath("userData"), process.env.AKRA_HOME, process.env.CODEX_HOME, path,
 ]));
 
+// 검색 모델은 앱에 하나이다 (#4664). 창을 닫아도 이어서 받는다. 시험은 포장하지 않은 앱에서만 작은 파일로 바꾼다.
+let openedSearchModel: SearchModel | undefined;
+function searchModel(): SearchModel {
+  if (openedSearchModel) return openedSearchModel;
+  const release = app.isPackaged ? undefined : process.env.AKRA_DESKTOP_SEARCH_MODEL?.trim();
+  openedSearchModel = new SearchModel(join(resolveAkraHome(process.platform, process.env), "search-model"), (state) => {
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send(IPC_CHANNELS.searchModelChanged, state);
+  }, release ? JSON.parse(readFileSync(release, "utf8")) : undefined);
+  void openedSearchModel.clean();
+  return openedSearchModel;
+}
+ipcMain.handle(IPC_CHANNELS.searchModelGet, () => searchModel().get());
+ipcMain.on(IPC_CHANNELS.searchModelDownload, () => void searchModel().download());
+ipcMain.on(IPC_CHANNELS.searchModelStop, () => searchModel().stop());
+ipcMain.handle(IPC_CHANNELS.searchModelDiscard, () => searchModel().discard());
+ipcMain.handle(IPC_CHANNELS.searchModelRemove, () => searchModel().remove());
+
 ipcMain.handle(IPC_CHANNELS.folderExists, async (_event, path: unknown) =>
   typeof path === "string" && isAbsolute(path) && (await stat(path).catch(() => null))?.isDirectory() === true);
 
@@ -1569,6 +1588,7 @@ app.on("before-quit", event => {
   closingAgents = true;
   exitGuard.dispose();
   gatewayLaunchAbort.abort();
+  openedSearchModel?.stop();
   for (const service of issueConfirmations.values()) service.invalidate();
   issueConfirmations.clear();
   terminals.closeAll();

@@ -1919,6 +1919,15 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   - A failure of the Claude Code list or of a read does not stop the Codex conversations.
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
+- Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB, MIT) for a search by meaning. It asks
+  for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
+  that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`; the Gateway
+  does not have this request yet.
+  - Only the pinned commit is downloaded, over HTTPS. A file is used only when its size and SHA-256 match. The files go
+    to a temporary folder and appear at once as `$AKRA_HOME/search-model/<commit>/`. A stopped or failed download is
+    deleted and starts again from the beginning. It needs 335 MB of free disk space.
+  - To delete the model, Desktop writes `search-model/removing`, tells the Gateway to let the files go
+    (`akra/project/model { use: false }`), and then deletes them. After a restart it continues.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
   The answer takes the projects from the ledger and does not list the conversations to know them. Only the source of a
   piece of kind `state` is read again, and that can need the Codex server. New conversations are looked for behind the

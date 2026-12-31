@@ -46,6 +46,8 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
   work(method) { assert.equal(method, "akra/work/read"); return { result: { answering: true, works: [], said: [] } }; },
   projectReply(method, params) {
     const name = method.slice("akra/project/".length);
+    // 검색 모델은 `context-model.mjs` 가 본다. 여기서는 모르는 Gateway 이다.
+    if (name === "model") return { error: { code: -32601, message: "unknown gateway method" } };
     asked.push({ name, params });
     if (support === "unknown") return { error: { code: -32601, message: "unknown gateway method" } };
     if (support === "silent") return { result: {}, replyAfter: new Promise(() => {}) };

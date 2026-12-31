@@ -19,7 +19,7 @@ const STOP_AGAIN_MS = 10_000;
 /** 이어서 온 알림은 한 번만 읽는다. */
 const CHANGED_MS = 1_000;
 
-interface ContextLink { readonly client: Client }
+export interface ContextLink { readonly client: Client }
 /** 이 창의 로컬 Gateway 이다. 접속마다 새 객체이고, 접속하지 않았거나 원격이면 null 이다. */
 export const useContextLink = create<{ link: ContextLink | null }>(() => ({ link: null }));
 

@@ -16,6 +16,15 @@ export const PROJECT_METHODS = {
   forget: "akra/project/forget",
   clearIndex: "akra/project/index/clear",
 } as const;
+/**
+ * 받은 검색 모델을 쓰거나 놓는 요청이다 (#4664). `use` 가 없으면 묻기만 한다. `false` 의 답은 파일을 놓은 뒤에 온다.
+ * 본보기 JSON 에 아직 없어서 `PROJECT_METHODS` 밖에 둔다.
+ */
+export const PROJECT_MODEL = "akra/project/model";
+export interface ModelParams { readonly use?: boolean }
+export const MODEL_STATES = ["absent", "making", "ready", "broken"] as const;
+/** `making` 은 읽은 말을 뒤에서 정리하는 중이다. `made` 와 `total` 은 말의 수이다. */
+export interface ModelStatus { readonly state: (typeof MODEL_STATES)[number]; readonly made: number; readonly total: number }
 export const PROJECT_CHANGED = "akra/project/changed";
 export const PROJECT_DISABLED = "project_context_disabled";
 /** 대화의 목록을 읽지 못해서 켜거나 동의를 받지 않았다. */

@@ -9,7 +9,8 @@ import { askConfirm } from "../design/askConfirm";
 import { Icon } from "../design/icons";
 import { remoteHostKey, useDesktopStore } from "../session/desktopStore";
 import { storedRemoteWriteHosts, useUiStore } from "../session/uiStore";
-import { type ContextSettings, type ContextView, openContextSettings, phaseOf, stopClaudeTalks, useContextLink } from "./projectContextSettings";
+import { type ContextLink, type ContextSettings, type ContextView, openContextSettings, phaseOf, stopClaudeTalks, useContextLink } from "./projectContextSettings";
+import { SearchModel } from "./SearchModel";
 import type { SettingRow } from "./SettingsDialog";
 import "./projectContext.css";
 
@@ -56,7 +57,7 @@ export function useProjectContextRows(): SettingRow[] {
   return [{ id: "project-context", group: "chat", label: t("projectContext.title"), hint: view.status.claudeTalks ? t("projectContext.sourceBoth") : t("projectContext.source"), words: t("projectContext.words"),
     control: <>
       <span className="muted" data-testid="context-state">{view.unread ? t("projectContext.unsure") : view.status.enabled ? t("common.on") : t("common.off")}</span>
-      <Panel source={source} view={view} />
+      <Panel source={source} view={view} link={link} />
     </> }];
 }
 
@@ -66,7 +67,7 @@ function neighbor(control: Element): HTMLElement | null {
   return (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>("input:enabled, button:enabled") ?? null;
 }
 
-function Panel({ source, view }: { source: ContextSettings; view: ContextView }) {
+function Panel({ source, view, link }: { source: ContextSettings; view: ContextView; link: ContextLink }) {
   const box = useRef<HTMLDivElement>(null);
   const pressed = useRef<{ control: Element; next: HTMLElement | null } | null>(null);
   // 누른 단추가 사라지면 키보드가 옆 줄이나 이 자리의 첫 단추에서 이어진다. 사람이 옮긴 포커스는 가져오지 않는다.
@@ -96,6 +97,7 @@ function Panel({ source, view }: { source: ContextSettings; view: ContextView })
     {!enabled && picks && <strong>{t("projectContext.choose")}</strong>}
     {(enabled || picks) && <p className="context-note"><Icon name="lock" />{t("projectContext.lockHint")}</p>}
     {(enabled || picks) && <ClaudeTalks source={source} view={view} />}
+    {!picks && <SearchModel link={link} enabled={enabled} />}
     {waiting ? <p role="status">{waiting}</p> : note && <p role={note.failed ? "alert" : "status"} data-testid="context-note">{note.text}</p>}
     {(enabled || picks) && <Projects key={String(enabled)} source={source} view={view} />}
     {!enabled && picks && <div className="context-bar context-end">
