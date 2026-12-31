@@ -1166,6 +1166,53 @@ mod many {
         assert!(open[0].started_at - now < 10_000);
     }
 
+    #[tokio::test]
+    async fn a_review_frees_the_only_model_before_github_answers_the_merge() {
+        use std::sync::mpsc::channel;
+        let world = World::cycling(vec![project_work(1), project_work(2)]);
+        connect(&world);
+        cap(&world, 1, 2, 3);
+        let (reply, model) = channel();
+        *world.bot.during.lock().unwrap() = Some(Box::new(move || {
+            let _ = model.recv_timeout(Duration::from_secs(30));
+        }));
+        let (release, gate) = channel();
+        let (locked, waiting) = channel();
+        let github = world.github.clone();
+        let hold = std::thread::spawn(move || {
+            let _guard = github.merges.lock().unwrap();
+            locked.send(()).unwrap();
+            let _ = gate.recv_timeout(Duration::from_secs(30));
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        world.host().start_observing();
+        for (sends, number) in [(1, 41), (2, 42)] {
+            soon(|| world.dots.sends() == sends).await;
+            world.answer_with(number);
+            world.clock.fetch_add(MINUTE, Ordering::SeqCst);
+            world.say().await;
+        }
+        world.wait_for_watch().await;
+        let mut live = DotLiveState::connected("room-1");
+        live.finished_turn_started_at = Some(world.clock.load(Ordering::SeqCst));
+        world.live(live);
+        soon(|| {
+            world.reviews() == 1
+                && ["w-1", "w-2"]
+                    .iter()
+                    .any(|id| world.host().waiting_for_place(id))
+        })
+        .await;
+        assert_eq!(held(&world, Place::Codex).len(), 1);
+        reply.send(()).unwrap();
+        soon(|| world.reviews() == 2).await;
+        assert!(!hold.is_finished());
+        release.send(()).unwrap();
+        hold.join().unwrap();
+        soon(|| world.is_done("w-1") && world.is_done("w-2")).await;
+        assert_eq!(world.merged().len(), 2);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_lost_merge_response_is_not_replayed_when_the_review_place_is_reused() {
         let mut world = World::cycling(vec![project_work(1)]);

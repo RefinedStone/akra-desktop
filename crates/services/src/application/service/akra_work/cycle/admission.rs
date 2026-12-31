@@ -34,13 +34,29 @@ struct Line {
     waiting: BTreeMap<String, Waiting>,
 }
 
+struct Dispatch {
+    admission: Arc<Admission>,
+    wake: Box<dyn Fn(Vec<String>)>,
+}
+
 tokio::task_local! {
     // step은 한 blocking 작업에서 끝난다. 바깥에서 직접 호출하는 이전 서비스에는 이 문맥이 없다.
-    static CURRENT: Arc<Admission>;
+    static CURRENT: Dispatch;
 }
 
 pub(crate) fn active() -> bool {
     CURRENT.try_with(|_| ()).is_ok()
+}
+
+/// 같은 step에서 다음 원격 호출을 기다리기 전에, 방금 장부에 반영한 빈자리를 알린다.
+pub(crate) fn released(ledger: &dyn AkraWorkStorePort) -> StoreResult<()> {
+    CURRENT
+        .try_with(|dispatch| {
+            let ready = dispatch.admission.line().available(ledger)?;
+            (dispatch.wake)(ready);
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
 }
 
 impl Admission {
@@ -48,8 +64,18 @@ impl Admission {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn run<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> T {
-        CURRENT.sync_scope(self.clone(), f)
+    pub(crate) fn run<T>(
+        self: &Arc<Self>,
+        f: impl FnOnce() -> T,
+        wake: impl Fn(Vec<String>) + 'static,
+    ) -> T {
+        CURRENT.sync_scope(
+            Dispatch {
+                admission: self.clone(),
+                wake: Box::new(wake),
+            },
+            f,
+        )
     }
 
     pub(crate) fn set_limits(&self, mut limits: Limits) -> Vec<String> {
@@ -111,14 +137,7 @@ impl Admission {
         if !blocked {
             line.waiting.remove(id);
         }
-        if line.waiting.is_empty() {
-            return Ok(Vec::new());
-        }
-        let Some(store) = ledger.many() else {
-            return Ok(Vec::new());
-        };
-        let view = store.snapshot(u64::MAX)?;
-        Ok(line.ready(&view))
+        line.available(ledger)
     }
 
     fn reserve(
@@ -200,6 +219,17 @@ impl Admission {
 }
 
 impl Line {
+    fn available(&self, ledger: &dyn AkraWorkStorePort) -> StoreResult<Vec<String>> {
+        if self.waiting.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(store) = ledger.many() else {
+            return Ok(Vec::new());
+        };
+        let view = store.snapshot(u64::MAX)?;
+        Ok(self.ready(&view))
+    }
+
     fn ready(&self, view: &WorkSnapshot) -> Vec<String> {
         let owners: BTreeMap<_, _> = view.works.iter().map(|w| (&w.id, Owner::from(w))).collect();
         let occupied: Vec<_> = view
@@ -226,7 +256,7 @@ pub(crate) fn save(
     change: WorkChange<'_>,
 ) -> StoreResult<()> {
     if change.attempts.iter().any(|a| Place::held_by(a).is_some())
-        && let Ok(result) = CURRENT.try_with(|queue| queue.reserve(ledger, work, change))
+        && let Ok(result) = CURRENT.try_with(|d| d.admission.reserve(ledger, work, change))
     {
         return result;
     }

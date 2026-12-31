@@ -219,7 +219,7 @@ impl AkraWorkHost {
 
     /// 자리가 없으면 오류나 실패가 아니다. 장부에 적지 않고 마감과 자리 반환을 기다린다.
     fn scheduled(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         cancel: &AtomicBool,
         execution: &AtomicBool,
@@ -231,7 +231,8 @@ impl AkraWorkHost {
         let waited = queue.waiting(id);
         let run = || self.step(id, cancel, execution);
         let result = if self.many_projects().is_some() {
-            queue.run(run)
+            let owner = self.clone();
+            queue.run(run, move |ids| owner.cycles.wake_waiters(ids))
         } else {
             run()
         };
