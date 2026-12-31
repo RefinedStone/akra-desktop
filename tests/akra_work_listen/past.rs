@@ -6,6 +6,7 @@ use akra_outbound::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
 use akra_ports::application::port::inbound::project_context_port::*;
 use akra_ports::application::port::outbound::talk_index_port::TalkIndexPort;
 use akra_ports::test_utils::project_context::FakeProjectContext;
+use akra_services::application::service::akra_work::give_back::GiveBackService;
 use akra_services::application::service::project_context::pieces::{
     ContextInputs, ProjectContextService, Source,
 };
@@ -1408,15 +1409,16 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
     });
 }
 
-/// 사람의 말에 없는 답에만 그 봇이 본 프로젝트를 모두 남긴다. 인용했는지는 묻지 않는다 (#4637). 지금 프로젝트의 이름만 받았으면
+/// 사람의 말 전체와 같지 않은 답에는 그 봇이 본 프로젝트를 모두 남긴다. 인용했는지는 묻지 않는다 (#4637). 지금 프로젝트의 이름만 받았으면
 /// 본 것이 아니다.
 #[test]
-fn an_answer_that_is_not_in_the_words_of_the_person_keeps_what_the_bot_saw() {
+fn an_answer_that_is_not_the_words_of_the_person_keeps_what_the_bot_saw() {
     let answer = "각인은 염료 승화로 한다";
     for (speech, past, locked, marked) in [
         ("키캡처럼 해 줘", true, None, true),
         ("키캡처럼 해 줘", true, Some(SECRET), true),
         ("키캡처럼 해 줘", true, Some(HERE), true),
+        ("각인은 염료 승화로 한다는 뜻이 아니야", true, None, true),
         ("각인은 염료 승화로 한다", true, None, false),
         ("키캡처럼 해 줘", false, None, false),
     ] {
@@ -1459,6 +1461,120 @@ fn an_answer_that_is_not_in_the_words_of_the_person_keeps_what_the_bot_saw() {
             // 지난 글은 표시에 옮기지 않는다.
             assert!(!json!(mark.findings).to_string().contains("염료"));
         });
+    }
+}
+
+/// 듣는 봇이 다른 프로젝트에서 옮긴 답은 끝난 일의 기록으로 돌려주지 않으므로, 그 프로젝트를 잠그거나 잊은 뒤의 찾기에도 없다.
+/// 지금 프로젝트의 기록만 보고 적은 답은 돌려준다: 그 기록과 함께 잠긴다.
+/// 사람이 같은 답을 자기 말로 다시 하면 그 사람의 글이다: 잠근 뒤에도 보이고, 기록으로도 돌아간다. 실제 장부와 찾기이다.
+#[test]
+fn an_answer_that_a_bot_took_from_another_project_goes_back_only_after_the_person_says_it() {
+    const DYE: &str = "각인은 염료 승화로 한다";
+    const BOX: &str = "포장은 종이 상자에 담는다";
+    for (again, forget) in [(false, false), (false, true), (true, false), (true, true)] {
+        let bot = Arc::<Bot>::default();
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("listen-given-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&home).unwrap();
+        let talks = [
+            (HERE, "talk-1", "포장은 종이 상자가 싸다".to_owned()),
+            (KEYCAP, "talk-2", format!("키캡의 {DYE}")),
+        ];
+        let past = real(&home, projects, talks);
+        let lock = |locked| {
+            past.lock(LockRequest {
+                project_id: KEYCAP.into(),
+                locked,
+                expected_generation: 4,
+            })
+            .unwrap();
+        };
+        let ledger = home.join("ledger");
+        let db = Arc::new(SqliteAkraWorkStore::open(&ledger).unwrap());
+        let mut w = asking(2);
+        db.save(&mut w, WorkChange::default()).unwrap();
+        let ids: Vec<_> = w.questions.iter().map(|it| &it.decision_id).collect();
+        let hear_as = |db: &Arc<SqliteAkraWorkStore>, action: &str, answers: Value| {
+            let said = db.said(0).unwrap();
+            let mine = said.iter().rfind(|it| it.who == Speaker::Me);
+            let mut turn = told(&[mine.unwrap().number], action, &[], "", json!([]));
+            if action == "decide" {
+                turn["workId"] = json!(w.id);
+                turn["answers"] = answers;
+            }
+            *bot.outputs.lock().unwrap() = vec![json!([turn])];
+            hear_real(db, &bot, past.clone())
+        };
+        say(&db, "포장은 종이 상자에 담는다고 적어 줘");
+        let paper = json!([{"decisionId": ids[1], "answer": BOX}]);
+        hear_as(&db, "decide", paper).unwrap();
+        let dye = json!([{"decisionId": ids[0], "answer": DYE}]);
+        say(&db, "키캡 각인처럼 해 줘");
+        hear_as(&db, "decide", dye.clone()).unwrap();
+        assert!(bot.requests.lock().unwrap()[1].contains(DYE));
+        assert_eq!(db.attempts(None).unwrap().len(), 2);
+        if again {
+            let before = db.work(&w.id).unwrap().unwrap();
+            let marked = db.attempts(None).unwrap();
+            say(&db, DYE);
+            hear_as(&db, "decide", dye).unwrap();
+            // 표시를 지우는 것과 들었다는 말은 한 번에 적는다. 답이 같으므로 결정과 만들던 것은 그대로이다.
+            let after = db.work(&w.id).unwrap().unwrap();
+            assert_eq!(after.version, before.version + 1);
+            let left = db.attempts(None).unwrap();
+            let changed = left.iter().zip(&marked).filter(|(left, it)| left != it);
+            assert_eq!((left.len(), changed.count()), (2, 1));
+            assert_eq!(akra(&db).0.last().unwrap().work_id, Some(w.id.clone()));
+            assert_eq!(after.revision, before.revision);
+            assert_eq!(after.decisions, before.decisions);
+        }
+        // 다시 켜도 같다.
+        drop(db);
+        let db = Arc::new(SqliteAkraWorkStore::open(&ledger).unwrap());
+
+        lock(true);
+        say(&db, "포장은 어떻게 하기로 했지?");
+        hear_as(&db, "talk", json!([])).unwrap();
+        let card = bot.inputs.lock().unwrap().last().unwrap()["cards"][0].clone();
+        let shown = card["decisions"].as_array().unwrap().iter();
+        let shown: Vec<_> = shown.map(|it| it[0].as_str()).collect();
+        assert!(shown.contains(&ids[1].as_deref()), "{card}");
+        assert_eq!(shown.contains(&ids[0].as_deref()), again, "{card}");
+        lock(false);
+
+        let mut done = db.work(&w.id).unwrap().unwrap();
+        done.stage = WorkStage::Done;
+        db.save(&mut done, WorkChange::default()).unwrap();
+        let service = GiveBackService {
+            ledger: db.as_ref(),
+            context: past.as_ref(),
+            now: SEEN,
+        };
+        service.give(&service.waiting().unwrap()).unwrap();
+        if forget {
+            past.forget(ForgetRequest {
+                project_id: KEYCAP.into(),
+                expected_generation: 4,
+            })
+            .unwrap();
+        } else {
+            lock(true);
+        }
+        let find = |words: &str| {
+            let found = past.find(FindRequest {
+                query: words.into(),
+                terms: words.split(' ').map(str::to_owned).collect(),
+                current_project: Some(HERE.into()),
+                granted_projects: vec![],
+            });
+            json!(found.unwrap()).to_string()
+        };
+        assert!(find("포장 종이 상자").contains(BOX));
+        assert_eq!(find("각인 염료 승화").contains("승화"), again);
+        drop((past, db));
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
 

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::answer::plan::PAST_SUMMARY;
 use super::dot_throw::DATA_HEADER;
 use super::give_back::reader;
-use super::listen::is_option;
+use super::listen::{is_option, is_said};
 use crate::application::port::inbound::project_context_port::{
     ProjectContextError, ProjectContextPort,
 };
@@ -26,7 +26,7 @@ const WITHOUT: &str = "/without/";
 pub(super) const ASKS: &str = "/asks/";
 /// 앞의 봇이 적은 결정을 고쳐 적었다는 표시이다.
 const WROTE: &str = "/wrote/";
-/// 듣는 봇이 사람의 말에 없는 글을 답으로 적은 것이다. 본 프로젝트를 모두 적어 둔다.
+/// 듣는 봇이 사람의 말과 다른 글을 답으로 적은 것이다. 본 프로젝트를 모두 적어 둔다.
 const HEARD: &str = "heard/";
 const HIDDEN: &str = "이미 만들고 있거나 합쳤습니다. 잠기거나 잊은 프로젝트의 답을 보고 쓴 글이라 보이지 않습니다. 이 조각이 지킬 결정에도 보이지 않는 것이 있을 수 있습니다.";
 
@@ -63,6 +63,8 @@ pub(super) struct Origins {
     attempts: HashMap<String, Projects>,
     /// 뒤의 봇이 고쳐 적은 결정과, 검토하는 봇이 걸린 까닭을 적은 조각이다. 처음 적은 봇이 본 것에 더한다.
     rewritten: HashMap<String, Projects>,
+    /// 그 가운데 듣는 봇이 답을 적은 결정이다.
+    heard: HashMap<String, Projects>,
     /// 마지막 차례가 본 것이다. 확인 방법은 그 차례의 글이다.
     last: Projects,
     /// 만드는 봇은 장부에 글을 쓰지 않는다. 그 봇을 뺀 모두가 본 것이다.
@@ -141,6 +143,9 @@ impl Origins {
                 if heard && !now.any(|it| it.id == found.source && it.revision == attempt.revision)
                 {
                     continue;
+                }
+                if heard {
+                    origins.heard.insert(found.source.clone(), seen.clone());
                 }
                 let projects = origins.rewritten.entry(found.source.clone()).or_default();
                 projects.extend(seen.iter().cloned());
@@ -252,7 +257,7 @@ pub(super) fn rewritten(before: &Work, after: &Work, attempt_id: &str) -> Vec<Fi
     found.collect()
 }
 
-/// 듣는 봇이 적은 답이다. 사람의 말에 그대로 있는 답은 사람의 글이고, 보기를 고른 답은 물은 봇의 글이므로 남기지 않는다.
+/// 듣는 봇이 적은 답이다. 사람의 말 전체와 같은 답은 사람의 글이고, 보기를 고른 답은 물은 봇의 글이므로 남기지 않는다.
 pub(super) fn heard(
     before: &Work,
     after: &Work,
@@ -268,7 +273,7 @@ pub(super) fn heard(
         let mut decisions = after.decisions.iter().filter(|d| d.id == it.source);
         let answer = decisions.find_map(|d| d.answer.as_ref());
         answer.is_some_and(|answer| {
-            !speech.contains(answer.trim()) && !is_option(before, &it.source, answer)
+            !is_said(speech, answer) && !is_option(before, &it.source, answer)
         })
     });
     if saw.is_empty() || wrote.is_empty() {
@@ -277,6 +282,27 @@ pub(super) fn heard(
     attempt.findings = vec![sight(&attempt.id, saw)];
     attempt.findings.extend(wrote);
     Some(attempt)
+}
+
+/// 듣는 봇이 적은 답을 사람이 같은 글로 말했으면 이제 사람의 글이므로 앞의 표시를 지운다. 답이 같으므로 결정의 버전은 올리지 않는다:
+/// 올리면 그 답으로 만들던 조각을 버리고 다시 기획한다.
+pub(super) fn said_again(
+    before: &Work,
+    mut attempts: Vec<Attempt>,
+    said: &[(&str, &str)],
+) -> Vec<Attempt> {
+    let same = |id: &str| {
+        let answer = said.iter().find(|it| it.0 == id).map(|it| it.1);
+        let mut decisions = before.decisions.iter();
+        answer.is_some() && decisions.any(|it| it.id == id && it.answer.as_deref() == answer)
+    };
+    attempts.retain_mut(|attempt| {
+        let (count, wrote) = (attempt.findings.len(), format!("{}{WROTE}", attempt.id));
+        let findings = &mut attempt.findings;
+        findings.retain(|it| !(it.id.starts_with(&wrote) && same(&it.source)));
+        attempt.id.starts_with(HEARD) && attempt.findings.len() < count
+    });
+    attempts
 }
 
 /// 준 조각을 하나씩 적지 않는 때에 본 프로젝트만 적는다. `offered` 가 읽는다.
@@ -397,6 +423,12 @@ impl Unclean {
             attempt.findings.push(sight(&attempt.id, got));
             attempt
         })
+    }
+
+    /// 이 결정의 답은 `project_id` 가 아닌 프로젝트의 기록도 본 듣는 봇이 적었다. 지금 열려 있어도 그렇다.
+    pub(super) fn heard_elsewhere(&self, decision_id: &str, project_id: &str) -> bool {
+        let mut saw = self.origins.heard.get(decision_id).into_iter().flatten();
+        saw.any(|it| it != project_id)
     }
 
     /// 이 시도가 쓴 글을 보내면 안 된다.
