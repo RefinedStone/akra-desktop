@@ -914,6 +914,47 @@ mod many {
     }
 
     #[tokio::test]
+    async fn a_deferred_call_is_not_running_and_masking_a_title_keeps_the_original_speech() {
+        use crate::domain::akra_work::attempt::Role;
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let mut w = task(3);
+        w.goal = "예시3의 검색을 고쳐 줘.".into();
+        w.stage = WorkStage::Deciding;
+        record(&db, vec![w]);
+        let mut w = db.work("w-3").unwrap().unwrap();
+        let deferred = Attempt {
+            id: "plan-3".into(),
+            work_id: w.id.clone(),
+            chunk_id: None,
+            engine: Engine::Codex,
+            role: Role::Plan,
+            state: AttemptState::Deferred,
+            throw: None,
+            ..cycle::attempt()
+        };
+        db.save(
+            &mut w,
+            WorkChange {
+                attempts: &[deferred],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        port.state.lock().unwrap().listed.projects[2].project.locked = true;
+        let masked = read(&world, 0).await;
+        assert_eq!(masked.said[0].text, w.goal);
+        assert_eq!(
+            masked.works[0].work.goal,
+            "(잠긴 프로젝트)의 검색을 고쳐 줘."
+        );
+        assert!(masked.works[0].bots.is_empty());
+        port.state.lock().unwrap().listed.projects[2].project.locked = false;
+        assert_eq!(read(&world, 0).await.works[0].work.goal, w.goal);
+    }
+
+    #[tokio::test]
     async fn empty_v3_is_distinct_from_off_and_old_responses() {
         let world = World::new();
         let old = read(&world, 0).await;
@@ -942,7 +983,40 @@ mod many {
     async fn read_300_projects_twenty_works_and_old_throws_on_sqlite() {
         use crate::domain::akra_work::attempt::{MessageKind, Role, Throw, ThrowMessage};
         let world = World::new();
-        let (port, _) = connect(&world, 300);
+        use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
+        use crate::adapter::outbound::db::sqlite_talk_index::SqliteTalkIndex;
+        use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
+        use crate::application::service::project_context::pieces::{
+            ContextInputs, ProjectContextService,
+        };
+        use crate::domain::project_context::ReadProgress;
+        let store = Arc::new(SqliteProjectContextStore::new(&world.home.0));
+        let projects: Vec<_> = (1..=300)
+            .map(|i| Project {
+                id: key(i).id,
+                name: format!("예시{i}"),
+                aliases: vec![],
+                places: vec![],
+                generation: key(i).generation,
+                locked: false,
+            })
+            .collect();
+        store.add_projects(&projects).unwrap();
+        let status = store.configure(true, &[], false).unwrap();
+        let index = Arc::new(SqliteTalkIndex::open(&world.home.0).unwrap());
+        let inputs = ContextInputs {
+            now_ms: Box::new(|| START),
+            source: Box::new(|_, _, _| Ok(None)),
+            source_ids: Box::new(|_| Ok(vec![])),
+            reading: Box::new(|_| Ok(ReadProgress::default())),
+            meaning: Box::new(|_| panic!("read must not call a model")),
+            list_projects: Box::new(|_| panic!("read must not collect")),
+        };
+        let context = ProjectContextService::new(store, index, status, inputs);
+        let host = world.host();
+        assert!(host.connect_project_context(Arc::new(context)).is_ok());
+        host.connect_many_projects(true, Some(Arc::<Policy>::default()))
+            .unwrap();
         let db = ledger(&world);
         record(&db, (1..=20).map(task).collect());
         let mut history = WorkBatch {
@@ -1006,6 +1080,5 @@ mod many {
             "300 projects / 20 works / 1000 attempts / 3000 messages / RPC through JSON bytes (us) {times:?}"
         );
         assert!(times[4] < 100_000, "{times:?}");
-        assert!(port.state.lock().unwrap().finds.is_empty());
     }
 }

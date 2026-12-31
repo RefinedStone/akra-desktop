@@ -355,7 +355,10 @@ impl AkraWorkHost {
                 let past_projects = Origins::of(&work, own.iter().copied()).of_texts(&work);
                 let bots = own
                     .into_iter()
-                    .filter(|a| !a.state.is_closed() && a.state != AttemptState::Passed)
+                    .filter(|a| {
+                        !a.state.is_closed()
+                            && !matches!(a.state, AttemptState::Passed | AttemptState::Deferred)
+                    })
                     .map(|a| CalledBot {
                         attempt_id: a.id.clone(),
                         chunk_id: a.chunk_id.clone(),
@@ -716,7 +719,8 @@ impl<'a> Names<'a> {
         if key.is_some_and(|k| !self.present(k)) {
             work.project_id = None;
         }
-        // 사용자가 말한 목표와 같은 프로젝트에서 만든 내용은 그대로 둔다. 표시 속 이름만 바꾼다.
+        // 말과 조각의 원문은 그대로 둔다. 한 장과 물음의 표제에 쓰일 때만 이름을 가린다.
+        self.mask(&mut work.goal);
         self.optional(&mut work.check);
         for question in &mut work.questions {
             self.mask(&mut question.text);
