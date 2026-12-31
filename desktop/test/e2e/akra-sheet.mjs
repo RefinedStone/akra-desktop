@@ -271,7 +271,7 @@ try {
     work.sheet = [
       { id: "plan-1/part/0", title: "정한 것", folded: false, body: { kind: "text", text: `환불: ${answer}` } },
       { id: "plan-1/past-summary", title: "지난 기획에서 확인한 물음", folded: true, body: { kind: "facts", rows: [
-        row("지난 결정", counts), row("지난 물음", "찾은 물음 1개 · 이번에는 아님 1개"), { kind: "decision", decisionId: "refund" }, row("알림은 언제 보내나요?", "알림을 바꾸지 않는다", "이번에는 아님"),
+        row("지난 결정", counts), { kind: "decision", decisionId: "refund" }, row("지난 물음", "찾은 물음 1개 · 이번에는 아님 1개"), row("이번에는 아님", "알림을 바꾸지 않는다"),
       ] } },
     ];
     f.publish(snapshot);

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import contextRaw from "../../../../tests/fixtures/project_context_contract_v1.json?raw";
-import type { Chunk, ReadResult, Said } from "../../shared/akraWork";
+import type { Chunk, Decision, ReadResult, Said } from "../../shared/akraWork";
 import { setLanguage } from "../../shared/i18n";
 import type { ListContextResult } from "../../shared/projectContext";
 import { activeWork, AkraWriteNotSent, answerQuestion, restoreDraft, sendDraft, setDraft, foldKey, installAkraSurface, setPartOpen, useAkraSurface, type AkraSurfaceSource } from "./akraSurface";
@@ -126,7 +126,7 @@ describe("Akra sheet contract", () => {
 
   it("falls back to escaped text without exposing unknown payload internals", () => {
     const work = samples.feature!.works[0]!.work;
-    const render = (body: unknown) => renderToStaticMarkup(createElement(SheetBody, { body, work }));
+    const render = (body: unknown) => renderToStaticMarkup(createElement(SheetBody, { body, work, context: null }));
     const html = render({ kind: "future", text: "<script>not executable</script>", engine: "secret-engine", receipt: "private" });
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>");
@@ -153,7 +153,7 @@ describe("Akra sheet contract", () => {
     const linked = { ...work.chunks[0]!, pull: { ...work.chunks[0]!.pull!, number: 123 } };
     const candidate = { ...work.chunks[1]!, pull: null, candidates: [{ pull: { ...linked.pull, number: 999 } }] };
     const body = { kind: "list", rows: [{ kind: "chunk", chunkId: linked.id }, { kind: "chunk", chunkId: candidate.id }] };
-    const render = (chunks: readonly Chunk[] = [linked, candidate]) => renderToStaticMarkup(createElement(SheetBody, { body, work: { ...work, chunks } }));
+    const render = (chunks: readonly Chunk[] = [linked, candidate]) => renderToStaticMarkup(createElement(SheetBody, { body, work: { ...work, chunks }, context: null }));
     const html = render();
     expect(html).toContain('<span class="akra-state">' + (language === "ko" ? "합침" : "Merged") + ' · PR #123</span>');
     expect(html).not.toMatch(/PR #999|PR #42|<a\b|href=|role="link"|tabindex=/);
@@ -418,5 +418,23 @@ describe("project context", () => {
     expect(html).toContain("잠긴 프로젝트가 있습니다.");
     expect(html).toMatch(/<option value="w-1"[^>]*>잠긴 프로젝트 · /);
     for (const secret of ["샘플 프로젝트", "fixture/booking", "샘플 파일의 현재 상태", "샘플은 로컬에", "sample.txt"]) expect(html).not.toContain(secret);
+  });
+
+  it("shows a borrowed past answer only while its project is known to be unlocked", () => {
+    const sample = samples.feature!.works[0]!.work;
+    const past = { ...sample.decisions[0]!, id: "d-past", ask: "어디에 두나요?", answer: "빌린 답", source: "빌린 출처", by: "past" as const, borrowed: { pieceId: "piece-1", projectId: "p-example" } };
+    const sheet = (context: ListContextResult | null, decision: Decision = past) => renderToStaticMarkup(createElement(SheetBody, {
+      body: { kind: "facts", rows: [{ kind: "decision", decisionId: past.id }] }, work: { ...sample, decisions: [decision] }, context,
+    }));
+    expect(sheet(project(false))).toMatch(/어디에 두나요\?.*빌린 답.*빌린 출처/);
+    // 잠금, 잊음, 꺼짐과 아직 읽지 않음이다.
+    for (const context of [project(true), { ...listed, projects: [] }, null]) {
+      expect(sheet(context)).toMatch(/어디에 두나요\?.*지금 보일 수 없는 지난 답입니다\./);
+      expect(sheet(context)).not.toMatch(/빌린 답|빌린 출처/);
+      // 사람이 고친 답은 빌린 글이 아니다.
+      expect(sheet(context, { ...past, by: "person", answer: "고친 답" })).toContain("고친 답");
+    }
+    setLanguage("en");
+    expect(sheet(null)).toContain("This past answer cannot be shown now.");
   });
 });

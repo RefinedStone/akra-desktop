@@ -10,7 +10,8 @@ use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use anyhow::{Context, Result};
 
 use super::cycle::{Now, SPENT, Step, WHOLE, put_question, read, save};
-use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService};
+use super::dot_throw::{locked_past, past_piece};
+use super::{PastContext, SpecialistInput, SpecialistRequest, SpecialistService, point_to};
 use crate::application::port::outbound::akra_work_code_port::AkraWorkCodePort;
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStorePort, EngineSettingsPort, WorkChange,
@@ -108,7 +109,13 @@ impl PlanService<'_> {
         }
         let (facts, unread, paths, code);
         let past;
-        let returned = now.returned(&work.id);
+        let hidden = hidden(context, &work);
+        let mut returned = now.returned(&work.id);
+        for decision in work.decisions.iter().filter(|it| hidden.contains(&it.id)) {
+            returned
+                .iter_mut()
+                .for_each(|text| point_to(text, decision));
+        }
         let input = match attempt.role {
             Role::Explore => {
                 let repository = work.repository.as_ref();
@@ -161,23 +168,15 @@ impl PlanService<'_> {
             input,
             models: &models,
         };
-        let Err(error) = self.specialist.run(request, cancel, TIMEOUT) else {
+        let Err(error) = self
+            .specialist
+            .run_hiding(request, &hidden, cancel, TIMEOUT)
+        else {
             return Ok(Step::Moved);
         };
         let latest = read(self.ledger(), &work.id)?;
         let stored = latest.attempts.iter().find(|it| it.id == attempt.id);
         let stored = stored.context("akra_attempt_missing")?;
-        if error.to_string() == "akra_private_plan_needs_person" {
-            if latest.work.stage != WorkStage::Deciding
-                || stored.state != AttemptState::Thrown
-                || stored.revision != latest.work.revision
-            {
-                return Ok(Step::Moved);
-            }
-            let mut work = latest.work.clone();
-            put_question(&mut work, WHOLE, Some("잠긴 프로젝트의 내용이 필요한 선택이라 기획을 멈췄습니다. 잠긴 내용을 빼고 원하는 동작을 다시 말씀해 주세요.".into()));
-            return self.save(&mut work, &[closed(stored, AttemptState::Failed)]);
-        }
         match stored.state {
             AttemptState::Sending if latest.work.version == work.version && contextual => {
                 self.fail(&latest, stored)
@@ -453,6 +452,14 @@ impl PlanService<'_> {
     fn ledger(&self) -> &dyn AkraWorkStorePort {
         self.specialist.ledger
     }
+}
+
+/// 지금 잠갔거나 잊은 프로젝트에서 빌린 답이다. 채운 뒤에 잠글 수 있어 부를 때마다 본다. 알 수 없으면 모두 그렇다고 본다.
+fn hidden(context: Option<&dyn ProjectContextPort>, work: &Work) -> Vec<String> {
+    let past = || work.decisions.iter().filter(|it| past_piece(it).is_some());
+    let locked = context.and_then(|port| locked_past(port, past()).ok());
+    let hidden = locked.unwrap_or_else(|| past().collect());
+    hidden.into_iter().map(|it| it.id.clone()).collect()
 }
 
 /// 예산을 센 새 시도이다. 부르는 것은 `PlanService::step` 이다.

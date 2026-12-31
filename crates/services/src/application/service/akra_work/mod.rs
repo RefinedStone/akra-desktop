@@ -16,7 +16,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::application::port::inbound::project_context_port::{
-    ContextRecipient, FindRequest, LendRequest, ProjectContextPort,
+    ContextRecipient, FindRequest, FindResponse, LendRequest, ProjectContextError,
+    ProjectContextPort,
 };
 use crate::application::port::outbound::akra_work_bot_port::{AkraWorkBotPort, AkraWorkBotRequest};
 use crate::application::port::outbound::akra_work_store_port::{
@@ -24,13 +25,15 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::attempt::{Attempt, AttemptState, Finding, PullRef, Receipt, Role};
 use crate::domain::akra_work::engine::{Engine, ModelChoice};
-use crate::domain::akra_work::{Work, WorkStage};
+use crate::domain::akra_work::{Decision, Work, WorkStage};
 use crate::domain::project_context::{
-    PieceKind, PieceRef, PieceStatus, Project, ProjectPlace, ReadPiece,
+    PieceKind, PieceStatus, Project, ProjectPlace, ReadPiece,
     rules::{MAX_CONTEXT_CHARS, MAX_PIECES},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
+
+use dot_throw::{contains_text, corrected, reference};
 
 pub enum SpecialistInput<'a> {
     /// `unread` 는 탐색이 골랐지만 줄 수 없는 파일이다. `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
@@ -110,6 +113,17 @@ impl SpecialistService<'_> {
         cancellation: &AtomicBool,
         timeout: Duration,
     ) -> Result<Receipt> {
+        self.run_hiding(request, &[], cancellation, timeout)
+    }
+
+    /// `hidden` 은 글을 봇에게 보이지 않을 결정이다.
+    fn run_hiding(
+        &self,
+        request: SpecialistRequest<'_>,
+        hidden: &[String],
+        cancellation: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Receipt> {
         let SpecialistRequest {
             work_id,
             attempt_id,
@@ -140,7 +154,7 @@ impl SpecialistService<'_> {
         if let SpecialistInput::PlanWithContext { past, .. } = &input {
             past.revalidate()?;
         }
-        let prompt = prompt::prepare(&work, &attempt, &input, models)?;
+        let prompt = prompt::prepare(&without(&work, hidden), &attempt, &input, models)?;
         let schema = answer::schema(&input);
         attempt.model = attempt.model.filter(|m| models.contains(m));
         attempt.state = AttemptState::Thrown;
@@ -190,7 +204,7 @@ impl SpecialistService<'_> {
                         .receipts(work_id)?
                         .iter()
                         .any(|r| r.attempt_id == attempt_id)
-                    || !prompt::prepare(&work, &attempt, &input, models)
+                    || !prompt::prepare(&without(&work, hidden), &attempt, &input, models)
                         .is_ok_and(|current| attempt.role != Role::Review || current == prompt)
                 {
                     return Err(AkraWorkStoreError::Stale.into());
@@ -229,7 +243,6 @@ pub mod give_back;
 pub struct PastAnswer {
     pub piece: ReadPiece,
     pub project: String,
-    pub locked: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -245,6 +258,15 @@ pub struct PastContext<'a> {
     projects: Vec<Project>,
     pub questions: Vec<PastQuestion>,
     pub complete: bool,
+    /// 자리가 모자라 주지 않은 물음의 수이다.
+    pub left_out: usize,
+}
+
+/// 찾은 것과 그때의 프로젝트이다. 지금 프로젝트가 잠겼으면 `current` 가 없다.
+struct Looked {
+    projects: Vec<Project>,
+    current: Option<String>,
+    found: FindResponse,
 }
 
 impl<'a> PastContext<'a> {
@@ -254,6 +276,28 @@ impl<'a> PastContext<'a> {
         attempt: &Attempt,
     ) -> Result<Option<Self>> {
         let Some(port) = port else { return Ok(None) };
+        let Looked {
+            projects,
+            current,
+            found,
+        } = match Self::look(port, work, attempt) {
+            Ok(Some(looked)) => looked,
+            Ok(None) => return Ok(None),
+            // 아직 빌린 것이 없다. 덤을 읽지 못했다고 기획까지 멈추지 않는다.
+            Err(error) if error.is::<ProjectContextError>() => {
+                tracing::warn!(%error, attempt = %attempt.id, "planning without the past decisions");
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        Self::borrow(port, work, attempt, projects, current, found)
+    }
+
+    fn look(
+        port: &dyn ProjectContextPort,
+        work: &Work,
+        attempt: &Attempt,
+    ) -> Result<Option<Looked>> {
         if !port.status()?.enabled {
             return Ok(None);
         }
@@ -281,7 +325,9 @@ impl<'a> PastContext<'a> {
                 })
             });
             let project = matches.next()?;
-            (!root.is_empty() && matches.next().is_none()).then(|| project.id.clone())
+            // 잠긴 프로젝트의 결정은 그 프로젝트의 기획에도 주지 않는다.
+            (!root.is_empty() && matches.next().is_none() && !project.locked)
+                .then(|| project.id.clone())
         });
         let found = port.find(FindRequest {
             query: work.goal.clone(),
@@ -293,7 +339,21 @@ impl<'a> PastContext<'a> {
             current_project: current.clone(),
             granted_projects: Vec::new(),
         })?;
-        let complete = found.omitted == 0;
+        Ok(Some(Looked {
+            projects,
+            current,
+            found,
+        }))
+    }
+
+    fn borrow(
+        port: &'a dyn ProjectContextPort,
+        work: &Work,
+        attempt: &Attempt,
+        projects: Vec<Project>,
+        current: Option<String>,
+        found: FindResponse,
+    ) -> Result<Option<Self>> {
         let mut offered = found.pieces;
         offered.sort_by_key(|piece| Some(&piece.project_id) != current.as_ref());
         let mut questions: Vec<PastQuestion> = Vec::new();
@@ -305,7 +365,7 @@ impl<'a> PastContext<'a> {
                 continue;
             };
             // M7 이 걸러 준 결과만 쓴다. 가짜 port 의 잘못된 목록도 잠금을 우회하지 못한다.
-            if project.locked && Some(&project.id) != current.as_ref() {
+            if project.locked || corrected(work, &reference(&piece)) {
                 continue;
             }
             if piece.kind != PieceKind::Decision || piece.status != PieceStatus::Current {
@@ -342,10 +402,10 @@ impl<'a> PastContext<'a> {
             questions[number].answers.push(PastAnswer {
                 piece,
                 project: project.name.clone(),
-                locked: project.locked,
             });
         }
         // 같은 물음의 다른 답은 통째로 고른다. 상한 때문에 한 답만 남겨 충돌이 사라지면 안 된다.
+        let asked = questions.len();
         let mut selected = Vec::new();
         let mut count = 0;
         for mut question in questions {
@@ -366,10 +426,7 @@ impl<'a> PastContext<'a> {
         let pieces = selected
             .iter()
             .flat_map(|question| &question.answers)
-            .map(|answer| PieceRef {
-                piece_id: answer.piece.piece_id.clone(),
-                project_id: answer.piece.project_id.clone(),
-            })
+            .map(|answer| reference(&answer.piece))
             .collect();
         let lent = port
             .lend(LendRequest {
@@ -409,11 +466,13 @@ impl<'a> PastContext<'a> {
                     .any(|answer| answer.piece.project_id == project.id)
             })
             .collect();
+        let left_out = asked - selected.len();
         let past = Self {
             port,
             projects,
             questions: selected,
-            complete,
+            complete: found.omitted == 0 && left_out == 0,
+            left_out,
         };
         past.revalidate()?;
         Ok(Some(past))
@@ -450,6 +509,38 @@ impl<'a> PastContext<'a> {
         }
         Ok(())
     }
+}
+
+/// 글에 그대로 옮긴 답을 그 결정을 가리키는 말로 바꾼다. 답을 고치거나 잠근 뒤에 옮긴 글만 남지 않는다. 풀어 쓴 것과 짧은
+/// 것은 코드가 알아볼 수 없다.
+fn point_to(text: &mut String, decision: &Decision) {
+    let lf = |text: &str| text.replace("\r\n", "\n");
+    let answer = decision.answer.as_deref().map(str::trim);
+    if let Some(answer) = answer.filter(|answer| contains_text(text, answer)) {
+        *text = lf(text).replace(&lf(answer), &format!("‘{}’의 답", decision.ask));
+    }
+}
+
+const HIDDEN: &str = "이미 정했습니다. 잠기거나 잊은 프로젝트의 답이라 글은 보이지 않습니다. 다시 묻거나 바꾸지 않습니다.";
+
+/// 봇에게 보일 일이다. `hidden` 의 결정은 정했다는 것만 남긴다. 장부의 답은 그대로이다.
+fn without(work: &Work, hidden: &[String]) -> Work {
+    let mut work = work.clone();
+    for decision in &mut work.decisions {
+        if !hidden.contains(&decision.id) {
+            continue;
+        }
+        let chunks = work.chunks.iter_mut();
+        let written = chunks.flat_map(|chunk| [&mut chunk.title, &mut chunk.task]);
+        for text in written.chain(&mut work.check) {
+            point_to(text, decision);
+        }
+        decision.answer = Some(HIDDEN.into());
+        decision.source = None;
+        decision.check = None;
+        decision.borrowed = None;
+    }
+    work
 }
 
 /// 띄어쓰기·대소문자·끝 물음표만 다른 물음은 하나이다. 의미가 다른 것을 추측으로 합치지 않는다.

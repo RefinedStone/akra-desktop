@@ -20,7 +20,8 @@ struct Bot {
     called: Mutex<Vec<&'static str>>,
     small: bool,
     past_context: bool,
-    private_question: bool,
+    /// 나누는 사이에 사람이 지금 프로젝트를 잠근다.
+    locks_while_splitting: Option<Arc<PlanFixtureContext>>,
     /// 지난 답이 서로 다른 둘째 물음을 사람에게 묻는다.
     asks_second: bool,
     // 실제 맥락 장부를 이은 시험은 주제에 맞는 물음과 할 일을 만든다.
@@ -81,12 +82,6 @@ impl AkraWorkBotPort for Bot {
             self.note("plan");
             let question = &data["pastQuestions"][0];
             let answer = &question["answers"][0]["piece"];
-            if self.private_question {
-                return Ok(json!({"result":"person","line":"기획","artifact":{"plan":{
-                    "check":answer["text"],"sheet":[{"title":"요약","text":answer["text"],"folded":false}],
-                    "decisions":[{"ask":"저장 위치","personAsk":"어디에 저장할까요?","answer":"","by":"person","source":"","check":"","options":[answer["text"]]}]
-                },"coverage":[{"number":0,"decision":"저장 위치","why":"","pieceId":"","projectId":""}]}}).to_string());
-            }
             let (ask, _) = self.context_topic.unwrap_or(("저장 위치", "만든다"));
             let existing = data["decisions"].as_array().unwrap().first();
             let (mut decisions, link) = if let Some(existing) = existing {
@@ -121,6 +116,11 @@ impl AkraWorkBotPort for Bot {
             json!({"result": "done", "line": "고름", "artifact": {"paths": ["app/reserve.rs"]}})
         } else if data.get("code").is_some() {
             self.note("split");
+            if let Some(context) = &self.locks_while_splitting {
+                context.state.lock().unwrap().listed.projects[0]
+                    .project
+                    .locked = true;
+            }
             // 뺀 것은 조각이 되지 않고, 첫 조각이 지킬 것이 된다.
             let left_out = |id: &&Value| {
                 let mut decisions = data["decisions"].as_array().unwrap().iter();
@@ -666,7 +666,13 @@ async fn stopping_during_planning_cancels_that_call_and_it_cannot_restart() {
 #[tokio::test]
 async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_answer_to_dot() {
     use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
-    for (locked, local) in [(false, false), (true, false), (true, true)] {
+    // 잠그지 않음, 기획하기 전에 잠금, 답을 채운 뒤에 잠금이다.
+    for (locked, local) in [
+        ("never", false),
+        ("before", false),
+        ("after", false),
+        ("after", true),
+    ] {
         let mut world = World::cycling(vec![]);
         world.cycle_on = true;
         world.stop().await;
@@ -682,7 +688,7 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
             state.status.enabled = true;
             state.listed.pieces.truncate(1);
             let project = &mut state.listed.projects[0].project;
-            project.locked = locked;
+            project.locked = locked == "before";
             project.places = vec![ProjectPlace::Repository {
                 repository_id: "local-incarnation-not-github-id".into(),
                 workspace: FOLDER.into(),
@@ -694,17 +700,29 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
         connect_context(&mut world, context.clone());
         let bot = Arc::new(Bot {
             past_context: true,
+            locks_while_splitting: (locked == "after").then(|| context.clone()),
             ..Default::default()
         });
         bot.will_hear(["plan", "", "", ""]);
         open(&world, &bot);
         say(&world, "샘플 저장 화면을 만들어 주세요").await;
+        if locked == "before" {
+            // 지난 결정 없이 예전처럼 기획한다.
+            soon(|| planned(&world).is_some_and(|work| !work.questions.is_empty())).await;
+            let work = planned(&world).unwrap();
+            assert_eq!(work.questions[0].text, "어디에 보일까요?");
+            assert!(work.decisions.iter().all(|it| it.borrowed.is_none()));
+            assert!(context.state.lock().unwrap().lends.is_empty());
+            world.assert_nothing_went_out();
+            world.stop().await;
+            continue;
+        }
         let reached = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let ready = {
                     if local {
                         !world.kernel.jobs.lock().unwrap().is_empty()
-                    } else if locked {
+                    } else if locked == "after" {
                         planned(&world).is_some_and(|work| {
                             work.questions.iter().any(|question| {
                                 question
@@ -733,12 +751,11 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
         let work = planned(&world).unwrap();
         assert_eq!(bot.calls("plan"), 1);
         assert_eq!(bot.calls("split"), 1);
-        assert_eq!(work.questions.is_empty(), !locked || local);
+        assert_eq!(work.questions.is_empty(), locked == "never" || local);
         assert_eq!(
             work.decisions[0].by,
             crate::domain::akra_work::DecidedBy::Past
         );
-        assert_eq!(work.decisions[0].locked, locked);
         let plan_ids: Vec<_> = plans(&world)
             .into_iter()
             .map(|attempt| attempt.id)
@@ -754,7 +771,7 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
                 .count(),
             1
         );
-        if locked {
+        if locked == "after" {
             assert_eq!(world.dots.sends(), 0);
             assert_eq!(world.kernel.jobs.lock().unwrap().len(), usize::from(local));
         } else {
@@ -765,7 +782,7 @@ async fn the_real_say_entrypoint_plans_with_context_and_never_sends_a_locked_ans
 }
 
 #[tokio::test]
-async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_past() {
+async fn a_person_edits_a_borrowed_answer_even_after_its_project_was_locked() {
     use crate::domain::project_context::{PieceStatus, ReadPiece};
     let mut world = World::cycling(vec![]);
     world.cycle_on = false;
@@ -780,7 +797,7 @@ async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_pa
         piece.status = PieceStatus::Current;
         state.found.pieces = vec![piece];
     }
-    connect_context(&mut world, context);
+    connect_context(&mut world, context.clone());
     let bot = Arc::new(Bot {
         past_context: true,
         ..Default::default()
@@ -789,6 +806,9 @@ async fn a_person_edit_of_a_borrowed_answer_keeps_provenance_but_is_no_longer_pa
     open(&world, &bot);
     say(&world, "샘플 저장 화면을 만들어 주세요").await;
     soon(|| planned(&world).is_some_and(|work| work.stage == WorkStage::Doing)).await;
+    context.state.lock().unwrap().listed.projects[0]
+        .project
+        .locked = true;
     let work = planned(&world).unwrap();
     let before = work.decisions[0].borrowed.clone();
     bot.will_hear([
@@ -1379,56 +1399,4 @@ fn connect_context(world: &mut World, context: Arc<PlanFixtureContext>) {
     );
     assert!(host.connect_project_context(context).is_ok());
     world.host = Some(host);
-}
-
-#[tokio::test]
-async fn a_private_option_is_never_saved_or_accepted_at_the_real_answer_entrypoint() {
-    use crate::domain::project_context::{PieceStatus, ProjectPlace, ReadPiece};
-    let mut world = World::cycling(vec![]);
-    world.stop().await;
-    world.restart();
-    let context = Arc::new(PlanFixtureContext::from_fixture());
-    {
-        let mut state = context.state.lock().unwrap();
-        state.status.enabled = true;
-        state.listed.pieces.truncate(1);
-        let project = &mut state.listed.projects[0].project;
-        project.locked = true;
-        project.places = vec![ProjectPlace::Repository {
-            repository_id: "local-incarnation-not-github-id".into(),
-            workspace: FOLDER.into(),
-        }];
-        let mut piece = ReadPiece::from(&state.listed.pieces[0].piece);
-        piece.status = PieceStatus::Current;
-        state.found.pieces = vec![piece];
-    }
-    connect_context(&mut world, context);
-    let bot = Arc::new(Bot {
-        past_context: true,
-        private_question: true,
-        ..Default::default()
-    });
-    bot.will_hear(["plan", "", "", ""]);
-    open(&world, &bot);
-    say(&world, "샘플 저장 화면을 만들어 주세요").await;
-    soon(|| {
-        planned(&world).is_some_and(|work| !work.questions.is_empty())
-            && !world.host().has_pending_work()
-    })
-    .await;
-    let work = planned(&world).unwrap();
-    assert_eq!(bot.calls("plan"), 1);
-    assert!(work.decisions.is_empty() && work.sheet.is_empty() && work.check.is_none());
-    let question = &work.questions[0];
-    assert!(question.options.is_empty() && question.text.contains("잠긴 내용을 빼고"));
-    let chosen = json!({"workId":work.id,"questionId":question.id,"optionId":"plan-1/decision/0/question/0"});
-    let answer = ask::<Value>(world.host(), WORK_ANSWER_METHOD, chosen).await;
-    assert!(
-        answer.is_err(),
-        "the model's private option never became an answerable option"
-    );
-    assert_eq!(world.dots.sends(), 0);
-    assert!(world.kernel.jobs.lock().unwrap().is_empty());
-    assert!(planned(&world).unwrap().decisions.is_empty());
-    world.stop().await;
 }

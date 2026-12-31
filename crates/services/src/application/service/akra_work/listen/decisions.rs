@@ -1,12 +1,10 @@
 //! Apply one utterance as a single work revision. A delegation is scoped to
 //! outstanding questions, never to budget extensions or previously made choices.
-use super::super::dot_throw::contains_text;
 use super::{ListenContext, ListenService, reply, retire_chunks};
 use crate::application::port::outbound::akra_work_store_port::{
     AkraWorkStoreError, AkraWorkStorePort, WorkChange,
 };
 use crate::domain::akra_work::attempt::Attempt;
-use crate::domain::akra_work::sheet::SheetBody;
 use crate::domain::akra_work::{DecidedBy, Decision, Said, Work};
 use anyhow::{Context, Result};
 use schemars::JsonSchema;
@@ -216,20 +214,7 @@ pub(super) fn change_decisions(
             .iter()
             .find(|a| a.decision_id == decision.id)
             .context("akra_unknown_decision")?;
-        let before = decision.answer.replace(choice.answer.clone());
-        // 기획 봇이 확인 방법과 한 장에 그대로 옮긴 앞의 답도 고친다. 풀어 쓴 것은 코드가 알아볼 수 없다.
-        let sheet = work
-            .sheet
-            .iter_mut()
-            .filter_map(|part| match &mut part.body {
-                SheetBody::Text { text } => Some(text),
-                _ => None,
-            });
-        for text in sheet.chain(&mut work.check) {
-            if let Some(before) = before.as_ref().filter(|it| contains_text(text, it)) {
-                *text = text.replace(before.trim(), &choice.answer);
-            }
-        }
+        decision.answer = Some(choice.answer.clone());
         decision.revision = work.revision;
         decision.source = Some("방금 하신 말".into());
         decision.by = DecidedBy::Person;
