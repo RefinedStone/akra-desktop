@@ -233,6 +233,8 @@ fn a_bot_gets_the_base_text_of_the_model_that_answers() {
         let fixture = Fixture::new(scenario);
         let base = bot_base_sent(&fixture, &fixture.backend());
         assert!(base.starts_with(BOT_BASE), "{scenario}");
+        let starts = fixture.calls().matches("thread/start").count();
+        assert_eq!(starts, 1, "{scenario}");
     }
 }
 

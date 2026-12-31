@@ -423,6 +423,9 @@ impl CodexThreadBackend {
         let text = model
             .as_deref()
             .and_then(|model| self.codex_base(directory, home, model));
+        if text.is_none() && known_model.is_none() {
+            return Ok(thread); // 이미 짧은 글로 시작했다.
+        }
         let base = bot_base(text.as_deref());
         if let Some(read) = model.zip(text) {
             bases().insert(asked, read);
