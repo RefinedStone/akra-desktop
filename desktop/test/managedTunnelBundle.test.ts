@@ -88,17 +88,18 @@ test("a slow download continues while bytes arrive and stops when they do not", 
   const bytes = Buffer.concat(chunks);
   const receipt = { source: "https://releases.example.test/runtime.tar.gz", bytes: bytes.length,
     sha256: createHash("sha256").update(bytes).digest("hex") };
-  let body!: ReadableStreamDefaultController<Uint8Array>;
+  let body: ReadableStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } })));
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const download = async (name: string) => {
     const output = join(root, name);
+    body = undefined;
     const copy = copyVerifiedRelease(receipt, root, output);
     copy.catch(() => {});
     let sent = 0;
     const send = async (chunk: Buffer) => {
       while (!body) await new Promise(resolve => setImmediate(resolve));
-      body.enqueue(new Uint8Array(chunk));
+      body!.enqueue(new Uint8Array(chunk));
       sent += chunk.length;
       while ((await stat(output).catch(() => ({ size: 0 }))).size < sent) await new Promise(resolve => setImmediate(resolve));
     };
@@ -110,7 +111,7 @@ test("a slow download continues while bytes arrive and stops when they do not", 
     await slow.send(chunk);
     vi.advanceTimersByTime(60_000);
   }
-  body.close();
+  body!.close();
   await slow.copy;
   expect(await readFile(slow.output)).toEqual(bytes);
 

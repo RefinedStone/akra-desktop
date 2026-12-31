@@ -5,13 +5,15 @@ import { mkdir, mkdtemp, readdir, rename, rm, stat, statfs, writeFile } from "no
 import { join } from "node:path";
 
 import type { SearchModelFailure, SearchModelState } from "../shared/bridge";
-import { copyVerifiedRelease, ReleaseMismatch } from "./verifiedReleaseDownload";
+import { copyVerifiedRelease, type DownloadPace, ReleaseMismatch } from "./verifiedReleaseDownload";
 
 export interface SearchModelRelease {
   readonly commit: string;
   readonly files: readonly { readonly name: string; readonly source: string; readonly bytes: number; readonly sha256: string }[];
   /** 받은 뒤에도 남아야 하는 디스크의 바이트이다. Gateway 가 이 모델로 만드는 자료도 여기에 든다. */
   readonly spare: number;
+  /** 끊기거나 멈추면 받은 데서부터 이어 받는다. */
+  readonly pace: DownloadPace;
 }
 
 const COMMIT = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
@@ -25,6 +27,7 @@ export const SEARCH_MODEL: SearchModelRelease = {
     { name: "tokenizer.json", source: from("tokenizer.json"), bytes: 17_082_730, sha256: "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39" },
   ],
   spare: 200_000_000,
+  pace: { stallMs: 20_000, retryWaitsMs: [1_000, 2_000, 4_000, 8_000, 16_000] },
 };
 
 const STAGE = ".stage-";
@@ -72,7 +75,10 @@ export class SearchModel {
       await this.announce();
       await this.receive(run);
     } catch (error) {
-      if (!run.stop.signal.aborted) this.failure = failureOf(error);
+      if (!run.stop.signal.aborted) {
+        this.failure = failureOf(error);
+        console.warn("[akra] search model download failed", { failure: this.failure, received: run.received }, error);
+      }
     } finally {
       this.running = null;
       await this.announce();
@@ -87,20 +93,28 @@ export class SearchModel {
     const stage = await mkdtemp(join(this.root, STAGE));
     try {
       let told = 0;
-      const onBytes = (count: number) => {
-        run.received += count;
-        if (run.received - told < this.total / 100) return;
+      let before = 0;
+      const onBytes = (received: number) => {
+        run.received = before + received;
+        // 처음부터 다시 받으면 줄어든다.
+        if (Math.abs(run.received - told) < this.total / 100) return;
         told = run.received;
         void this.announce();
       };
       for (const { name, ...receipt } of this.release.files) {
-        await copyVerifiedRelease(receipt, stage, join(stage, name), { signal: run.stop.signal, onBytes });
+        await copyVerifiedRelease(receipt, stage, join(stage, name), { signal: run.stop.signal, pace: this.release.pace, onBytes });
+        before += receipt.bytes;
       }
       run.stop.signal.throwIfAborted();
-      // 폴더 없이 표시만 남았으면 새로 받은 모델이 지워진다.
+      try {
+        await rename(stage, this.folder);
+      } catch (error) {
+        // 다른 Akra 앱이 먼저 받았으면 그것을 쓴다. 그 앱에서 지우기로 한 표시도 그대로 둔다.
+        if (await exists(this.folder)) return;
+        throw error;
+      }
+      // 폴더 없이 남아 있던 표시이다. 두면 새로 받은 모델이 지워진다.
       await rm(this.removing, { force: true });
-      // 다른 Akra 앱이 먼저 받았으면 그것을 쓴다.
-      await rename(stage, this.folder).catch(async (error: unknown) => { if (!await exists(this.folder)) throw error; });
     } finally {
       await rm(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
     }
@@ -123,8 +137,9 @@ export class SearchModel {
     if ((await this.get()).state !== "removing") return;
     try {
       await rm(this.folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      await rm(this.removing, { force: true });
       this.failure = null;
+      // 폴더가 없으면 표시는 뜻이 없다. 남아도 다음 받기가 지운다.
+      await rm(this.removing, { force: true }).catch(() => undefined);
     } catch {
       this.failure = "files";
     }

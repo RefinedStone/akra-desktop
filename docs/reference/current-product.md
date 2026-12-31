@@ -1924,8 +1924,9 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`; the Gateway
   does not have this request yet.
   - Only the pinned commit is downloaded, over HTTPS. A file is used only when its size and SHA-256 match. The files go
-    to a temporary folder and appear at once as `$AKRA_HOME/search-model/<commit>/`. A stopped or failed download is
-    deleted and starts again from the beginning. It needs 335 MB of free disk space.
+    to a temporary folder and appear at once as `$AKRA_HOME/search-model/<commit>/`. When the
+    connection is lost, or sends nothing for 20 seconds, Desktop continues from the received bytes, up to 5 times. A stopped
+    or failed download is deleted. It needs 335 MB of free disk space.
   - To delete the model, Desktop writes `search-model/removing`, tells the Gateway to let the files go
     (`akra/project/model { use: false }`), and then deletes them. After a restart it continues.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
