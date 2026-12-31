@@ -199,6 +199,21 @@ pub(super) fn quoted(text: &str) -> bool {
         || text.contains(['"', '\'', '“', '”', '‘', '’', '「', '『', '`'])
 }
 
+pub(super) fn asks_status(lower: &str) -> bool {
+    [
+        "어디까지",
+        "됐어",
+        "진행 상황",
+        "어떻게 됐",
+        "정했",
+        "뭐였",
+        "what is",
+        "status of",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
 /// 질문과 인용은 후보를 골라도 실행할 일이 되지 않는다. 표지에 프로젝트 이름이
 /// 있는 것만으로는 부족하다. 불분명하면 새로 맡길 내용을 다시 묻는다.
 pub(super) fn request(text: &str) -> bool {
@@ -206,18 +221,7 @@ pub(super) fn request(text: &str) -> bool {
     !quoted(text)
         && !negative(text)
         && !shared(text)
-        && ![
-            "어디까지",
-            "됐어",
-            "진행 상황",
-            "어떻게 됐",
-            "정했",
-            "뭐였",
-            "what is",
-            "status of",
-        ]
-        .iter()
-        .any(|word| lower.contains(word))
+        && !asks_status(&lower)
         && [
             "해 줘",
             "써 줘",

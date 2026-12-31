@@ -70,12 +70,19 @@ impl Question {
         }) && before.may_send(Some(port))
     }
 
+    fn offers_change(&self) -> bool {
+        let original = &self.original.text;
+        !clauses::asks_status(&original.to_lowercase())
+            && (clauses::request(original) || !original.trim_end().ends_with(['?', '？']))
+            && proposal(&self.answer)
+    }
+
     pub(super) fn accepts(&self, turn: &Turn, input: &Input) -> bool {
         turn.continues
             && input.before.is_some()
             && self.owner.id == turn.project
             && input.includes(&turn.project)
-            && proposal(&self.answer)
+            && self.offers_change()
             && confirmation(&turn.text)
     }
 
@@ -124,7 +131,7 @@ pub(super) fn proposal(question: &str) -> bool {
             "기획해 드릴까",
             "기획해드릴까",
             "기획해도 될까",
-            "진행할까",
+            "기획을 진행할까",
             "기획해 볼까",
             "기획해볼까",
             "기획을 시작",
@@ -197,8 +204,37 @@ pub(super) fn confirmation(text: &str) -> bool {
     )
 }
 
+/// 확인할 말 앞뒤의 보류나 조건을 잘라 내지 않는다. 공통 조건은 goal에 들어가고,
+/// 다른 프로젝트를 명확히 지목한 절만 별개의 부탁으로 남길 수 있다.
+fn separate(clauses: &[Clause], part: &SpeechPart, owner: &str) -> bool {
+    clauses
+        .iter()
+        .filter(|c| c.part.id.number == part.id.number && c.part.id != part.id)
+        .all(|c| {
+            !c.protected
+                && (clauses::shared(&c.part.text)
+                    || matches!(c.named.as_slice(), [id] if id != owner))
+        })
+}
+
 impl Hearing<'_> {
-    pub(super) fn valid_plan(&self, part: &SpeechPart, turn: &Turn, input: &Input) -> bool {
+    /// 일 없이 되물은 것에 대한 "네"는 카드에 우연히 같은 보기가 있어도 그 결정의 답이 아니다.
+    pub(super) fn confirms_question(&self, part: &SpeechPart, turn: &Turn, input: &Input) -> bool {
+        turn.continues
+            || (input.before.is_some()
+                && part.id.number == self.numbers[0]
+                && part.id.order == 1
+                && confirmation(&turn.text)
+                && self.question.as_ref().is_some_and(Question::offers_change))
+    }
+
+    pub(super) fn valid_plan(
+        &self,
+        clauses: &[Clause],
+        part: &SpeechPart,
+        turn: &Turn,
+        input: &Input,
+    ) -> bool {
         if !turn.work_id.is_empty() || !turn.answers.is_empty() || !turn.cites.is_empty() {
             return false;
         }
@@ -207,6 +243,7 @@ impl Hearing<'_> {
         }
         part.id.number == self.numbers[0]
             && part.id.order == 1
+            && separate(clauses, part, &turn.project)
             && self
                 .question
                 .as_ref()
@@ -260,13 +297,14 @@ impl Hearing<'_> {
         input: &Input,
         part: &SpeechPart,
     ) -> Option<(&Project, Option<&Question>)> {
+        // 처음에 고르는 단추를 보인 경우(Asking)도 앞의 부탁으로 남긴다.
+        // 단추를 먼저 누른 경우에는 precedes에서 조각의 판이 달라져 이미 제외됐다.
         let (id, prior) = if turn.continues {
             let prior = self.question.as_ref()?;
             if input.before.is_none()
                 || part.id.number != self.numbers[0]
                 || part.id.order != 1
                 || part.state != PartState::Answered
-                || prior.original.state != PartState::Answered
                 || turn.action != Action::Talk
                 || clauses::request(&part.text)
                 || clauses::local(&part.text)
@@ -337,6 +375,9 @@ impl Hearing<'_> {
             return None;
         }
         let (owner, prior) = self.question_target(clause, turn, &heard.input, original)?;
+        if !separate(clauses, original, &owner.id) {
+            return None;
+        }
         let answer = asked_text(original, clause, turn, owner)?;
         let mut saw = heard.input.shown();
         saw.insert(owner.id.clone());

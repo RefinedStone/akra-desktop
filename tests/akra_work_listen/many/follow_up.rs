@@ -414,7 +414,16 @@ fn a_matching_question_keeps_the_owner_on_both_passes_with_three_hundred_project
 
 #[test]
 fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
-    for two in [false, true] {
+    for (text, reply) in [
+        ("파랑 어디까지 됐어?".to_owned(), "기록 검색을 진행할까요?"),
+        (
+            "파랑 어디까지 됐어?".to_owned(),
+            "진행 상황을 더 보여 드릴까요?",
+        ),
+        ("파랑 어디까지 됐어?".to_owned(), ASK),
+        (WISH.to_owned(), "기록 검색을 진행할까요?"),
+        (format!("{WISH} 노랑에도 별점을 남기고 싶어요."), ASK),
+    ] {
         setup(|db, _| {
             let (repos, context) = (Repos::default(), catalog());
             let env = env(&repos, &context);
@@ -425,20 +434,11 @@ fn a_yes_does_not_answer_two_questions_or_authorize_an_informational_reply() {
                 let mut response = script(input, n);
                 for t in response["turns"].as_array_mut().unwrap() {
                     t["action"] = json!("talk");
-                    t["reply"] = if two {
-                        json!(ASK)
-                    } else {
-                        json!("진행 상황을 더 보여 드릴까요?")
-                    };
+                    t["reply"] = json!(reply);
                 }
                 response
             });
             let listener = service(&db, &bot);
-            let text = if two {
-                format!("{WISH} 노랑에도 별점을 남기고 싶어요.")
-            } else {
-                "파랑 어디까지 됐어?".to_owned()
-            };
             say(&db, &text);
             hear_next(&listener, &env);
             say(&db, "네");
@@ -492,36 +492,46 @@ fn a_manual_choice_during_the_call_wins_without_duplicating_the_work() {
 
 #[test]
 fn another_clarification_keeps_the_first_wish_and_only_the_joined_words() {
-    setup(|db, _| {
-        let (repos, context) = (Repos::default(), catalog());
-        let env = env(&repos, &context);
-        const EXTRA: &str = "사진도 남기고 싶어요.";
-        let bot = Splitter::new(|input, n| {
-            if n == 1 {
-                let mut reply = first(input, n);
-                reply["turns"][0]["reply"] = json!("별점만 남기면 될까요?");
-                return reply;
+    for initial in [WISH, "파랑 후기에 별점을 추가해 줘."] {
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            const EXTRA: &str = "사진도 남기고 싶어요.";
+            let bot = Splitter::new(move |input, n| {
+                if n == 1 {
+                    let mut reply = first(input, n);
+                    if initial != WISH {
+                        reply["turns"][0]["action"] = json!("ask");
+                    }
+                    reply["turns"][0]["reply"] = json!("별점만 남기면 될까요?");
+                    return reply;
+                }
+                if n == 2 {
+                    assert_eq!(input["before"]["asked"], initial);
+                    let mut response = continue_plan(input, "p1");
+                    response["turns"][0]["action"] = json!("talk");
+                    response["turns"][0]["reply"] = json!(ASK);
+                    return response;
+                }
+                assert_eq!(input["before"]["asked"], format!("{initial}\n{EXTRA}"));
+                assert_eq!(input["before"]["akra"], ASK);
+                continue_plan(input, "p1")
+            });
+            let listener = service(&db, &bot);
+            for text in [initial, EXTRA, "네"] {
+                say(&db, text);
+                hear_next(&listener, &env);
             }
-            if n == 2 {
-                assert_eq!(input["before"]["asked"], WISH);
-                let mut response = continue_plan(input, "p1");
-                response["turns"][0]["action"] = json!("talk");
-                response["turns"][0]["reply"] = json!(ASK);
-                return response;
-            }
-            assert_eq!(input["before"]["asked"], format!("{WISH}\n{EXTRA}"));
-            assert_eq!(input["before"]["akra"], ASK);
-            continue_plan(input, "p1")
+            let works = db.works().unwrap();
+            assert_eq!(works.len(), 1);
+            assert_eq!(works[0].goal, format!("{initial}\n{EXTRA}\n네"));
+            let view = db.many().unwrap().snapshot(0).unwrap();
+            assert_eq!(view.parts[0].state, PartState::Assigned);
+            assert_eq!(view.parts[0].version, 2);
+            assert_eq!(view.parts[0].work_id.as_ref(), Some(&works[0].id));
+            assert_eq!(view.said.last().unwrap().answers, [5]);
         });
-        let listener = service(&db, &bot);
-        for text in [WISH, EXTRA, "네"] {
-            say(&db, text);
-            hear_next(&listener, &env);
-        }
-        let works = db.works().unwrap();
-        assert_eq!(works.len(), 1);
-        assert_eq!(works[0].goal, format!("{WISH}\n{EXTRA}\n네"));
-    });
+    }
 }
 
 #[test]
@@ -554,4 +564,93 @@ fn a_borrowed_source_is_rechecked_on_the_second_search_even_when_not_cited() {
         assert_eq!(bot.calls.lock().unwrap().len(), 2);
         assert!(db.works().unwrap().is_empty());
     });
+}
+
+#[test]
+fn a_yes_cannot_pick_an_identical_option_of_a_different_work() {
+    use akra_domain::domain::akra_work::QuestionOption;
+    setup(|db, _| {
+        let mut open = asking(1);
+        open.project_id = Some(ProjectKey {
+            id: "p2".into(),
+            generation: 4,
+        });
+        open.questions[0].options = vec![QuestionOption {
+            id: "ok".into(),
+            label: "네".into(),
+        }];
+        db.save(&mut open, WorkChange::default()).unwrap();
+        let (repos, context) = (Repos::default(), catalog());
+        let env = env(&repos, &context);
+        let bot = Splitter::new(|input, n| {
+            if n == 1 {
+                return first(input, n);
+            }
+            assert!(input.get("before").is_some());
+            let mut reply = continue_plan(input, "p2");
+            let turn = &mut reply["turns"][0];
+            turn["action"] = json!("decide");
+            turn["workId"] = input["works"][0]["card"]["id"].clone();
+            turn["answers"] = json!([{"decisionId":"choice-0","answer":"네"}]);
+            reply
+        });
+        let listener = service(&db, &bot);
+        for text in [WISH, "네"] {
+            say(&db, text);
+            hear_next(&listener, &env);
+        }
+        assert_eq!(db.works().unwrap()[0].questions.len(), 1);
+        assert!(repos.reads.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_condition_on_the_first_wish_or_a_qualification_after_yes_must_not_disappear() {
+    for (limit, action) in [
+        ("승인 전에는 시작하지 마.", "skip"),
+        ("배포는 하지 마.", "talk"),
+        ("배포는 하지 마.", "skip"),
+        ("승인 후에만.", "talk"),
+        ("", "talk"),
+    ] {
+        let conditional = !limit.is_empty();
+        setup(|db, _| {
+            let (repos, context) = (Repos::default(), catalog());
+            let env = env(&repos, &context);
+            let bot = Splitter::new(move |input, n| {
+                if n == 1 {
+                    let mut reply = first(input, n);
+                    if conditional {
+                        reply["turns"][1]["action"] = json!(action);
+                    }
+                    return reply;
+                }
+                let mut reply = script(input, n);
+                reply["turns"][0] = continue_plan(input, "p1")["turns"][0].clone();
+                if !conditional {
+                    reply["turns"][1]["action"] = json!("talk");
+                }
+                reply
+            });
+            let listener = service(&db, &bot);
+            let text = if conditional {
+                format!("{WISH} {limit}")
+            } else {
+                WISH.to_owned()
+            };
+            say(&db, &text);
+            hear_next(&listener, &env);
+            say(
+                &db,
+                if conditional {
+                    "네"
+                } else {
+                    "네. 잠깐 보류할게요."
+                },
+            );
+            hear_next(&listener, &env);
+            assert!(db.works().unwrap().is_empty(), "{text}");
+            assert!(repos.reads.lock().unwrap().is_empty());
+        });
+    }
 }
