@@ -1,5 +1,9 @@
-//! Runs the search model of #4664 on this computer: `intfloat/multilingual-e5-small`, int8, MIT. Nothing goes to the
-//! network here. Without the model folder there is no vector, and the letters alone answer.
+//! Runs the search model of #4664 on this computer: `intfloat/multilingual-e5-small` (MIT) in the int8 file of
+//! `Xenova/multilingual-e5-small`. Nothing goes to the network here. Without the model folder there is no vector, and the
+//! letters alone answer.
+//!
+//! The weights of this file have 7 bits. In a file with 8 bits the sums of an x86 processor without VNNI overflow: its
+//! vectors were different, and it found 52 of the 72 judged answers in place of 57.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -15,12 +19,12 @@ use crate::application::port::outbound::text_embedder_port::TextEmbedderPort;
 mod tokens;
 use tokens::Tokenizer;
 
-/// The commit of the model on Hugging Face. It is the name of the folder too.
-pub const COMMIT: &str = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
+/// The commit of `model.onnx` on Hugging Face. It is the name of the folder too.
+pub const COMMIT: &str = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
 const MODEL: Expected = Expected {
     name: "model.onnx",
-    bytes: 118_346_824,
-    sha256: "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+    bytes: 118_308_185,
+    sha256: "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
 };
 const TOKENIZER: Expected = Expected {
     name: "tokenizer.json",

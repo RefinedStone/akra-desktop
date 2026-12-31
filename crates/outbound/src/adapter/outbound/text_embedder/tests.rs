@@ -177,7 +177,9 @@ fn the_real_model_puts_the_same_meaning_together() {
     let right = near("취소하면 돈은 사흘 전까지 전액 돌려줍니다");
     let wrong = near("서버의 로그는 매일 자정에 새 파일로 나눈다");
     println!("near {right}, far {wrong}");
-    assert!(question.len() == 384 && right > wrong + 0.02);
+    assert_eq!(question.len(), 384);
+    // The numbers of an x86 processor with VNNI. Every processor has to give them.
+    assert!((right - 0.860954).abs() < 0.0005 && (wrong - 0.774512).abs() < 0.0005);
     embedder.release();
     let start = Instant::now();
     embedder.question("다시").unwrap().unwrap();
