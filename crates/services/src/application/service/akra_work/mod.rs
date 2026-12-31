@@ -29,13 +29,13 @@ use crate::domain::akra_work::engine::{Engine, ModelChoice};
 use crate::domain::akra_work::{Work, WorkStage};
 use crate::domain::project_context::{
     PieceKind, PieceStatus, Project, ReadPiece,
-    rules::{MAX_CONTEXT_CHARS, MAX_PIECES, project_at},
+    rules::{MAX_CONTEXT_CHARS, MAX_PIECES, is_project, project_at},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
-use dot_throw::{corrected, reference};
-use unclean::Unclean;
+use dot_throw::{as_given, corrected, reference};
+use unclean::{Unclean, shown_by};
 
 pub enum SpecialistInput<'a> {
     /// `unread` 는 탐색이 골랐지만 줄 수 없는 파일이다. `returned` 는 쪼개기나 검토가 이 기획을 돌려보낸 까닭이다.
@@ -243,8 +243,13 @@ pub mod give_back;
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PastAnswer {
+    #[serde(serialize_with = "given")]
     pub piece: ReadPiece,
     pub project: String,
+}
+
+fn given<S: serde::Serializer>(piece: &ReadPiece, to: S) -> Result<S::Ok, S::Error> {
+    as_given(piece).serialize(to)
 }
 
 #[derive(Clone, Serialize)]
@@ -458,7 +463,8 @@ impl<'a> PastContext<'a> {
                 selected
                     .iter()
                     .flat_map(|question| &question.answers)
-                    .any(|answer| answer.piece.project_id == project.id)
+                    .flat_map(|answer| shown_by(&answer.piece.project_id, &answer.piece.piece_id))
+                    .any(|seen| is_project(&seen, &project.id))
             })
             .collect();
         let left_out = asked - selected.len();

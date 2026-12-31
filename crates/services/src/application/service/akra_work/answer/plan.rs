@@ -6,6 +6,7 @@ use crate::domain::akra_work::sheet::{
     FactRow, MAX_OPEN_SHEET_PARTS, MAX_SHEET_PARTS, SheetBody, SheetPart,
 };
 use crate::domain::akra_work::{DecidedBy, Decision, Question, QuestionOption, Work};
+use crate::domain::project_context::rules::{seen_by_writer, unmarked};
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -420,10 +421,12 @@ impl ContextPlan {
                         let answer = question
                             .answers
                             .iter()
-                            .find(|answer| {
-                                answer.piece.piece_id == coverage.piece_id
+                            .filter(|answer| {
+                                unmarked(&answer.piece.piece_id) == coverage.piece_id
                                     && answer.piece.project_id == coverage.project_id
                             })
+                            // 표시만 다르면 봇은 가를 수 없다. 많이 본 쪽을 빌린 것으로 적는다.
+                            .max_by_key(|answer| seen_by_writer(&answer.piece.piece_id).count())
                             .context("akra_unoffered_past")?;
                         // 뜻이 같은 물음 여럿이 한 결정에 해당하면 하나만 빌린다. 답이 같은지는 아래에서 본다.
                         if !borrowed.iter().any(|(ask, _)| ask == &coverage.decision) {

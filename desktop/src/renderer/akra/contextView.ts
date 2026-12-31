@@ -52,8 +52,11 @@ export interface ContextSnapshot extends ListContextResult { readonly stale?: tr
 export type KnownContext = ContextSnapshot | null | undefined;
 
 /** 그 프로젝트가 지금 풀려 있다고 알지 못한다. 잠금, 잊음, 꺼짐, 아직 읽지 못함이다. */
-const mayBeLocked = (context: KnownContext, projectId: string): boolean =>
-  !!context?.stale || projectOf(context, projectId)?.locked !== false;
+const mayBeLocked = (context: KnownContext, projectId: string): boolean => {
+  // 조각에서 온 것은 id 의 끝 여덟 자이다 (`rules.rs` 의 `short_id`).
+  const named = context?.projects.filter(({ project: { id } }) => id === projectId || id.slice(-8) === projectId) ?? [];
+  return !!context?.stale || !named.length || named.some(({ project }) => project.locked);
+};
 
 /** 한 장의 부분, 조각, 결정의 `id` 이다. 보일 수 없는 프로젝트를 본 봇이 썼는가. 답으로 채우지 않았어도 글에는 적었을 수 있고, 봇은
  * 답을 풀어 쓰므로 글을 견주지 않는다. */

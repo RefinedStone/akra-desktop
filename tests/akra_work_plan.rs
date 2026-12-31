@@ -1345,6 +1345,47 @@ fn a_missing_question_becomes_a_past_decision_with_exact_snapshot_and_no_extra_c
     assert!(world.calls()[0]["pastQuestions"][0]["answers"][0]["piece"]["sourceVersion"] == "v1");
 }
 
+/// 다른 프로젝트를 본 봇이 쓴 지난 답이다. 봇에게는 표시를 뗀 id 를 주고, 돌아온 것은 표시가 있는 조각으로 적는다. 부르는 사이에 그
+/// 프로젝트를 잠갔으면 답을 버린다.
+#[test]
+fn the_mark_of_a_past_answer_is_not_sent_and_comes_back_to_the_decision() {
+    for locked in [false, true] {
+        let world = with_context(borrowed_plan());
+        let context = world.context.clone().unwrap();
+        {
+            let mut state = context.state.lock().unwrap();
+            let mut other = state.listed.projects[0].clone();
+            (other.project.id, other.project.places) = ("p-other".into(), vec![]);
+            state.listed.projects.push(other);
+            // 표시만 다른 같은 글도 있다. 본 것이 많은 쪽을 빌린 것으로 적는다.
+            let mut marked = state.listed.pieces[0].clone();
+            marked.piece.id = "piece-1/saw/p-other".into();
+            state.listed.pieces.insert(0, marked);
+            let mut marked = state.found.pieces[0].clone();
+            marked.piece_id = "piece-1/saw/p-other".into();
+            state.found.pieces.insert(0, marked);
+        }
+        world.during(move |_| {
+            context.state.lock().unwrap().listed.projects[1]
+                .project
+                .locked = locked;
+        });
+        world.step().unwrap();
+        let sent = world.calls()[0].clone();
+        assert_eq!(
+            sent["pastQuestions"][0]["answers"][0]["piece"]["pieceId"],
+            "piece-1"
+        );
+        assert!(!sent.to_string().contains("/saw/"));
+        let decisions = world.work().decisions;
+        assert_eq!(decisions.is_empty(), locked);
+        for decision in decisions {
+            let borrowed = decision.borrowed.unwrap();
+            assert_eq!(borrowed.piece_id, "piece-1/saw/p-other");
+        }
+    }
+}
+
 #[test]
 fn forged_or_uncovered_past_answers_retry_once_then_use_the_existing_failure_question() {
     for kind in 0..7 {

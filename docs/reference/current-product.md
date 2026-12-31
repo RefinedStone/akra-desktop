@@ -1973,6 +1973,12 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   Just before the end, one bot call from the budget of that work reads the replies of the dot that built it, for facts
   with a source that opens. Not given back: stopped works, borrowed or locked answers, words of a replaced attempt,
   words of a dot that got text of a project that is now locked or forgotten, and a fact without a source. Works that ended before the switch was on give back their decisions when it is turned on.
+- A bot can write a decision, a fact, or a kept text after it saw another project. Bots get such a text only while each
+  of those projects is open: a lock hides it, an unlock shows it again, and it stays hidden after one is forgotten. The
+  list in the settings still shows it, and an edit does not change this. An older Akra does not hide it. What the user
+  decided in their own words stays: Akra then keeps those words, and writes the task of the work or the number of the
+  message in the place of a question from such a bot. An answer picked with a button, or words that say nothing without
+  the question ("yes, that one"), is the text of the bot.
   A failure does not change the work; the next start, or a later turn end (at most once an hour), tries again. A source
   that does not open is tried for 7 days.
 - Sources that can be opened: what the user said, a conversation item, a commit, a file at a commit, a pull request, and

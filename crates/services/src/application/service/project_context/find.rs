@@ -68,7 +68,7 @@ fn select(
     let weights = Weights::new(service, &ids, &terms);
     let mut pieces = service.store.pieces(&ids).map_err(storage)?;
     pieces.retain(|piece| {
-        scope.contains(&piece.project_id)
+        scope.shows(&piece.project_id, &piece.id)
             && piece.covered_by.is_none()
             && (piece.pinned
                 || piece.kind == PieceKind::State
@@ -399,8 +399,9 @@ fn card(candidate: &ProjectCandidate, pieces: &[&Piece]) -> String {
         .iter()
         .filter(|piece| piece.project_id == candidate.project_id)
     {
-        // 상태는 확인 표시가 있는 조각으로만 보낸다.
-        if piece.kind == PieceKind::State {
+        // 상태는 확인 표시가 있는 조각으로만 보낸다. 다른 프로젝트를 본 봇의 글도 조각으로만 보낸다: 카드만 받은 봇은 그
+        // 프로젝트를 본 줄 모른다.
+        if piece.kind == PieceKind::State || rules::seen_by_writer(&piece.id).next().is_some() {
             continue;
         }
         let length = 3 + piece.text.chars().count();
@@ -550,7 +551,8 @@ pub(super) fn lend(
     let references: Vec<_> = request
         .pieces
         .iter()
-        .filter(|r| scope.contains(&r.project_id) && seen.insert((&r.project_id, &r.piece_id)))
+        .filter(|r| scope.shows(&r.project_id, &r.piece_id))
+        .filter(|r| seen.insert((&r.project_id, &r.piece_id)))
         .collect();
     if references.is_empty() {
         return Ok(LendResponse::default());
