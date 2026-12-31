@@ -429,7 +429,8 @@ fn a_full_second_call_drops_excerpts_and_keeps_every_piece() {
     });
 }
 
-/// 조각이 없으면 두 번째에 보내는 자료가 #4567 에서 잰 때와 같다. 값은 조각을 다시 주기 전의 `0253551b5` 에서 잰 것이다.
+/// 조각이 없으면 두 번째에 보내는 자료는 #4567 에서 잰 때의 것 뒤에 열린 프로젝트의 토막만 더한 것이다. 값은 조각을
+/// 다시 주기 전의 `0253551b5` 에서 잰 것이다.
 #[test]
 fn without_pieces_the_second_call_is_the_measured_one() {
     setup(|db, bot| {
@@ -448,10 +449,16 @@ fn without_pieces_the_second_call_is_the_measured_one() {
         *bot.outputs.lock().unwrap() = vec![unknown(&[1], &["승화", "각인"]), talk(&[1])];
         hear_real(&db, &bot, past.clone()).unwrap();
         let inputs = bot.inputs.lock().unwrap();
-        let excerpts = inputs[1]["records"]["excerpts"].as_array().unwrap();
-        assert!(excerpts.len() > 10, "{}", excerpts.len());
+        let mut second = inputs[1].clone();
+        let projects = second["records"]["projects"].as_array().unwrap();
+        let here = projects.iter().find(|it| it["now"] == true).unwrap()["id"].clone();
+        let excerpts = second["records"]["excerpts"].as_array_mut().unwrap();
+        // 열린 프로젝트의 말은 열셋이고, 앞의 스무 개에 열이 이미 있다.
+        let added = excerpts.split_off(20);
+        assert_eq!(added.len(), 3);
+        assert!(added.iter().all(|it| it["project"] == here));
         assert_eq!(
-            format!("{:x}", Sha256::digest(inputs[1].to_string())),
+            format!("{:x}", Sha256::digest(second.to_string())),
             "ae6fb856306711fd8b25db5b47acbac6f6b7cf9dd20e027cfac1c600292c90bb"
         );
         drop((inputs, past));

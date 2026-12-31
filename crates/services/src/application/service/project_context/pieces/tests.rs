@@ -1228,8 +1228,9 @@ fn the_meaning_is_the_one_of_the_words_that_were_said() {
         let data = f.0.lock().unwrap();
         // 뜻은 물을 때마다 한 번만 만든다.
         assert_eq!(data.embedded, ["돈은 언제 돌려주지?"; 2]);
-        // 다시 들을 때는 처음의 찾기에 두 번을 더 찾고, 모두 같은 뜻으로 찾는다.
-        assert_eq!(data.searches.len(), once * 2 + 2);
+        // 다시 들을 때는 처음의 찾기에 세 번을 더 찾고, 모두 같은 뜻으로 찾는다. 마지막은 열린 프로젝트 안에서만 찾는다.
+        assert_eq!(data.searches.len(), once * 2 + 3);
+        assert_eq!(data.searches.last().unwrap().allowed_projects, ["a"]);
         assert!(data.searches.iter().all(|it| it.terms == ["환불"]));
         let first = data.searches[0].meaning.clone();
         assert!(data.searches.iter().all(|it| it.meaning == first));
