@@ -366,13 +366,13 @@ fn strength(piece: &Piece) -> Strength {
 }
 
 /// 글이 같은 조각이 이미 있을 때 그 자리에 둘 조각이다. 새 글을 쓴 봇이 더 본 프로젝트를 표시에 더한다. 바꿀 것이 없으면 없다.
-/// 표시가 없는 사람의 글과 대화의 인용은 누가 되풀이해도 그대로 보인다.
+/// 표시가 없는 사람의 글, 사람이 고정한 글, 대화의 인용은 누가 되풀이해도 그대로 보인다.
 pub fn seen_together(current: &Piece, proposed: &Piece) -> Option<Piece> {
     let seen = |piece: &Piece| -> BTreeSet<String> {
         seen_by_writer(&piece.id).map(str::to_owned).collect()
     };
     let stays = |piece: &Piece| {
-        let person = matches!(piece.author, PieceAuthor::Person {});
+        let person = piece.pinned || matches!(piece.author, PieceAuthor::Person {});
         (person || piece.source_kind == SourceKind::Talk) && seen(piece).is_empty()
     };
     if stays(current) {

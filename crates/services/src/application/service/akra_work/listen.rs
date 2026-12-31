@@ -899,7 +899,12 @@ impl ListenService {
     ) {
         let mut notice = String::new();
         if let (Some(port), Some(records)) = (&context.past, &batch.records) {
-            let kept = (self.records).keep(port, wait, records, turn, &batch.saw(), at);
+            let mut saw = batch.saw();
+            // 일의 카드는 지금 프로젝트의 글이다.
+            if !batch.cards.is_empty() {
+                saw.extend(records.now.clone());
+            }
+            let kept = (self.records).keep(port, wait, records, turn, &saw, at);
             said.read_pieces = kept.read;
             notice = kept.notice;
         }

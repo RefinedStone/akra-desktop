@@ -1823,6 +1823,28 @@ fn the_mark_of_a_piece_goes_on_to_what_the_next_bot_keeps() {
     }
 }
 
+/// 일의 카드는 지금 프로젝트의 글이다. 그것을 본 봇이 다른 프로젝트에 남긴 글은 지금 프로젝트를 잠그면 가려진다 (#4705).
+#[test]
+fn what_a_bot_keeps_in_another_project_after_a_card_has_the_mark_of_the_current_project() {
+    for (card, mark) in [(true, "/saw/p-here"), (false, "")] {
+        setup(|db, bot| {
+            if card {
+                db.save(&mut asking(1), WorkChange::default()).unwrap();
+            }
+            let given = piece("piece-1", KEYCAP, "키캡은 황동이다");
+            let past = knows(found(&[KEYCAP], vec![given], vec![]));
+            say(&db, "키캡 각인은 전처럼 해 줘");
+            let keep = kept("decision", "각인 방식은", "염료 승화로 한다", "1", "");
+            *bot.outputs.lock().unwrap() = vec![json!([told(&[1], "talk", &[], "p1", keep)])];
+            hear(&db, &bot, past.clone()).unwrap();
+            let state = past.state.lock().unwrap();
+            let put = &state.puts[0].piece;
+            assert_eq!(put.project_id, KEYCAP);
+            assert_eq!(&put.id["piece-".len() + 32..], mark);
+        });
+    }
+}
+
 /// 지금 프로젝트는 잠겨 있어도 듣는 봇이 본다. 그 봇의 글은 적자마자 가려져 같은 물음을 되풀이하게 하므로 보기나 사람의 말을
 /// 적는다. 무엇을 정했는지 모르는 말이면 하나도 적지 않고 되묻는다.
 #[test]

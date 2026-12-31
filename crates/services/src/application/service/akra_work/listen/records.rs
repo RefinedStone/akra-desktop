@@ -247,7 +247,7 @@ pub(super) struct Records {
     #[serde(skip)]
     questions: Vec<(Question, Vec<ProjectCandidate>)>,
     #[serde(skip)]
-    now: Option<String>,
+    pub(super) now: Option<String>,
     #[serde(skip)]
     generations: Vec<(String, u64)>,
 }
