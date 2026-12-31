@@ -392,6 +392,10 @@ impl ProjectContext {
         self.announce(1, answer)
     }
 
+    pub(super) fn lock_changes(&self) -> u64 {
+        *self.changes.borrow()
+    }
+
     fn announce<T>(&self, locks: u64, answer: ContextResult<T>) -> ContextResult<T> {
         if matches!(answer, Ok(_) | Err(ProjectContextError::Storage(_))) {
             self.changes.send_modify(|changed| *changed += locks);

@@ -1,4 +1,6 @@
 //! dot 에게 던지는 일의 호스트를 조립한다 (plan 65, #4446). dots 가 켜졌을 때만 Gateway 가 부른다.
+mod projects;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -179,10 +181,24 @@ fn open_host(
             kernel: pulls.kernel,
         }),
     );
+    let projects = if many {
+        let context = context
+            .as_ref()
+            .context("akra_many_projects_not_connected")?;
+        Some(Arc::new(projects::Projects {
+            context: context.clone(),
+            home: home.to_path_buf(),
+        })
+            as Arc<
+                dyn crate::application::port::outbound::akra_work_project_port::AkraWorkProjectPort,
+            >)
+    } else {
+        None
+    };
     if let Some(context) = context {
         let _ = host.connect_project_context(context);
     }
-    host.connect_many_projects(many, None)?;
+    host.connect_many_projects(many, projects)?;
     Ok(host)
 }
 
@@ -195,6 +211,13 @@ fn read_repository(home: &Path, workspace: &str) -> Result<(String, WorkReposito
     let project = GithubReviewPollerAdapter::review_repository(Path::new(&root))
         .map_err(|_| RepositoryIssue::NotGitHub)?;
     let github = repository::read_repository(home, &project).map_err(repository_issue)?;
+    Ok(work_repository(root, github)?)
+}
+
+fn work_repository(
+    root: String,
+    github: repository::GithubRepository,
+) -> Result<(String, WorkRepository), RepositoryIssue> {
     // 사람이 개발 브랜치를 정하지 않았으면 GitHub 의 기본 브랜치이다.
     let config = current_process_config_for_workspace(Path::new(&root))
         .map_err(|_| RepositoryIssue::BranchUnreadable)?;
