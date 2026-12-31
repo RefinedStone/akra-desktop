@@ -77,7 +77,7 @@ pub(crate) fn build_host(
                         .context("akra_repository_missing")?;
                     Ok(Arc::new(
                         GithubPullRequestAdapter::from_local_github_credentials(Path::new(
-                            &repo.workspace,
+                            &repo.workspace.0,
                         ))?,
                     ))
                 }),
@@ -182,9 +182,9 @@ fn read_repository(home: &Path, workspace: &str) -> Result<(String, WorkReposito
         .and_then(chosen_branch)
         .unwrap_or(github.default_branch);
     let repository = WorkRepository {
-        id: github.id,
-        workspace: root,
-        base_branch,
+        id: github.id.into(),
+        workspace: root.into(),
+        base_branch: base_branch.into(),
     };
     Ok((github.full_name, repository))
 }

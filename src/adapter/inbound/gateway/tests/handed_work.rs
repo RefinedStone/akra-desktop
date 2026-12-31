@@ -107,7 +107,7 @@ async fn one_attempt_stays_one_task_through_lost_replies_and_restarts() {
     }
     let repository = WorkRepository {
         id: "R_1".into(),
-        workspace: workspace.clone(),
+        workspace: workspace.clone().into(),
         base_branch: "dev".into(),
     };
     let (gateway, adapter) = start(&workspace);

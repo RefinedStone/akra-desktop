@@ -177,7 +177,7 @@ fn worktrees_and_subfolders_are_one_project_and_nothing_is_written() {
     assert_eq!(
         with_identity[0].project.places,
         [ProjectPlace::Repository {
-            repository_id: identity,
+            repository_id: identity.into(),
             workspace: shown(&main),
         }]
     );
@@ -377,7 +377,7 @@ fn only_a_repository_with_a_checkout_gets_an_identity() {
     let repository_id = identify(&main);
     let workspace = shown(&main);
     let expected = ProjectPlace::Repository {
-        repository_id,
+        repository_id: repository_id.into(),
         workspace,
     };
     assert_eq!(place, expected);

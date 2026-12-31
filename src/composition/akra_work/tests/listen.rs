@@ -504,9 +504,9 @@ pub(super) fn read_fixture_repository(
     Ok((
         repo.full_name,
         WorkRepository {
-            id: repo.id,
+            id: repo.id.into(),
             workspace: workspace.into(),
-            base_branch: repo.default_branch,
+            base_branch: repo.default_branch.into(),
         },
     ))
 }

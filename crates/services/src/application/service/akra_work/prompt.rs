@@ -133,7 +133,7 @@ pub(super) fn prepare(
                     && work
                         .repository
                         .as_ref()
-                        .is_some_and(|repo| repo.id == pull.repository_id),
+                        .is_some_and(|repo| repo.id.0 == pull.repository_id),
                 "akra_pull_changed"
             );
             let kept: Vec<_> = decisions

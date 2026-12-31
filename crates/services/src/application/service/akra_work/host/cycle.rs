@@ -205,7 +205,7 @@ impl AkraWorkHost {
         // 합칠 브랜치는 일을 시작할 때 사람의 설정에서 정한 것이다. PR 이나 봇의 말에서 읽지 않는다.
         let policy = ReviewPolicy {
             enabled: true,
-            development_branch: work.repository.as_ref().map(|it| it.base_branch.clone()),
+            development_branch: work.repository.as_ref().map(|it| it.base_branch.0.clone()),
             integration_branch: None,
         };
         let service = CycleService {
@@ -262,7 +262,7 @@ impl AkraWorkHost {
         let Some(repository) = &work.repository else {
             return Ok(false);
         };
-        let (project, found) = (self.repository)(&repository.workspace)?;
+        let (project, found) = (self.repository)(&repository.workspace.0)?;
         // GitHub 을 읽는 동안 사람이 그만두거나 계정을 바꿀 수 있다.
         let latest = self.store.work(&work.id)?.context("akra_work_missing")?;
         let account = self.look.account();

@@ -484,6 +484,7 @@ fn work() -> Work {
     Work {
         id: "w-1".into(),
         version: 0,
+        project_id: None,
         project: "sample-booking".into(),
         repository: Some(WorkRepository {
             id: "repo-sample-1".into(),

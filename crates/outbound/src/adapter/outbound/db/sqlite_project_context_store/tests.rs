@@ -63,7 +63,7 @@ fn project(id: &str) -> Project {
         aliases: vec![format!("별명-{id}")],
         places: vec![
             ProjectPlace::Repository {
-                repository_id: format!("저장소-{id}"),
+                repository_id: format!("저장소-{id}").into(),
                 workspace: format!("/지어낸/작업/{id}"),
             },
             ProjectPlace::Folder {

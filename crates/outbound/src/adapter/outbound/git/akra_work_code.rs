@@ -59,8 +59,11 @@ impl Source {
 
     /// 사람이 다른 브랜치를 보고 있어도 만들 곳은 개발 브랜치이다. 받아 둔 것이 없을 때만 지금 커밋을 읽는다.
     fn open(repository: &WorkRepository) -> Result<Self> {
-        let workspace = checked_workspace(&repository.workspace)?;
-        let branch = format!("refs/remotes/origin/{}^{{commit}}", repository.base_branch);
+        let workspace = checked_workspace(&repository.workspace.0)?;
+        let branch = format!(
+            "refs/remotes/origin/{}^{{commit}}",
+            repository.base_branch.0
+        );
         let commit = git(
             &workspace,
             &["rev-parse", "--verify", "--quiet", &branch],

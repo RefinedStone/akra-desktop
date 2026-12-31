@@ -230,6 +230,7 @@ impl AkraWorkHost {
         Ok(Work {
             id: id.clone(),
             version: 0,
+            project_id: None,
             project,
             repository: Some(repository),
             goal: title.clone(),

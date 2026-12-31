@@ -5,6 +5,23 @@ pub mod repository_address;
 pub mod rules;
 use serde::{Deserialize, Serialize};
 
+/// 이 PC 의 git 공용 폴더에 붙인 표지이다. GitHub 에서 온 값과 비교하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LocalRepositoryId(pub String);
+
+impl From<String> for LocalRepositoryId {
+    fn from(id: String) -> Self {
+        Self(id)
+    }
+}
+
+impl From<&str> for LocalRepositoryId {
+    fn from(id: &str) -> Self {
+        Self(id.to_owned())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Project {
@@ -26,7 +43,7 @@ pub struct Project {
 )]
 pub enum ProjectPlace {
     Repository {
-        repository_id: String,
+        repository_id: LocalRepositoryId,
         workspace: String,
     },
     Folder {

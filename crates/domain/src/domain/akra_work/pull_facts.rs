@@ -143,9 +143,9 @@ pub(super) fn validate_context<'a>(
     let repository = work
         .repository
         .as_ref()
-        .filter(|repository| has_text(&repository.id))
+        .filter(|repository| has_text(&repository.id.0))
         .ok_or(Reject::RepositoryUnknown)?;
-    if repository.id != pull.pull.repository_id {
+    if repository.id.0 != pull.pull.repository_id {
         return Err(Reject::RepositoryMismatch);
     }
     let base = pull
@@ -153,10 +153,10 @@ pub(super) fn validate_context<'a>(
         .as_deref()
         .filter(|base| has_text(base))
         .ok_or(Reject::BaseUnknown)?;
-    if !has_text(&repository.base_branch) {
+    if !has_text(&repository.base_branch.0) {
         return Err(Reject::BaseUnknown);
     }
-    if repository.base_branch != base {
+    if repository.base_branch.0 != base {
         return Err(Reject::BaseMismatch);
     }
     let opened_at = pull.opened_at.ok_or(Reject::OpenedAtUnknown)?;
@@ -168,7 +168,7 @@ pub(super) fn validate_context<'a>(
         .as_deref()
         .filter(|id| has_text(id))
         .ok_or(Reject::HeadRepositoryUnknown)?;
-    if head_repository != repository.id {
+    if head_repository != repository.id.0 {
         return Err(Reject::ForkNotSupported);
     }
     match pull.state {

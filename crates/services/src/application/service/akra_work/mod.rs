@@ -339,7 +339,7 @@ impl<'a> PastContext<'a> {
         // 같은 workspace에 정확히 하나만 대응할 때만 현재 프로젝트의 로컬 사용을 허용한다.
         let repository = work.repository.as_ref();
         let current = repository
-            .and_then(|it| project_at(&projects, &[&it.workspace]))
+            .and_then(|it| project_at(&projects, &[&it.workspace.0]))
             // 잠긴 프로젝트의 결정은 그 프로젝트의 기획에도 주지 않는다.
             .filter(|project| !project.locked)
             .map(|project| project.id.clone());

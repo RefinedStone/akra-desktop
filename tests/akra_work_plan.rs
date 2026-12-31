@@ -130,6 +130,7 @@ impl World {
         let mut work = Work {
             id: "said-1".into(),
             version: 0,
+            project_id: None,
             project: "sample".into(),
             repository: Some(WorkRepository {
                 id: "R_1".into(),
@@ -1921,7 +1922,7 @@ fn heard_as(world: &World, speech: &str, answer: Option<(&str, &str)>) -> String
         text: speech.into(),
         at: NOW,
         work_id: None,
-        workspace: Some(repository.workspace.clone()),
+        workspace: Some(repository.workspace.0.clone()),
         answers: vec![],
     })
     .unwrap();
@@ -1930,7 +1931,7 @@ fn heard_as(world: &World, speech: &str, answer: Option<(&str, &str)>) -> String
     let past = world.context.clone();
     let context = ListenContext {
         project: "sample".into(),
-        workspace: Some(repository.workspace.clone()),
+        workspace: Some(repository.workspace.0.clone()),
         repository: Ok(repository),
         budget,
         past: past.map(|context| context as Arc<dyn ProjectContextPort>),

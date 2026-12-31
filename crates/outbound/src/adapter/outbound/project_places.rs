@@ -268,7 +268,7 @@ fn repository_place(repository_id: Option<String>, checkout: &Path) -> ProjectPl
     let path = text(checkout);
     match repository_id {
         Some(repository_id) => ProjectPlace::Repository {
-            repository_id,
+            repository_id: repository_id.into(),
             workspace: path,
         },
         None => ProjectPlace::Folder { path },

@@ -58,7 +58,7 @@ impl World {
         context.state.lock().unwrap().listed.projects[0]
             .project
             .places = places;
-        self.edit(|work| work.repository.as_mut().unwrap().workspace = root);
+        self.edit(|work| work.repository.as_mut().unwrap().workspace = root.into());
         folder
     }
 }

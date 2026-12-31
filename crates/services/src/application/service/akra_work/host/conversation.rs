@@ -108,7 +108,7 @@ impl AkraWorkHost {
             workspace: work
                 .repository
                 .as_ref()
-                .map(|repository| repository.workspace.clone()),
+                .map(|repository| repository.workspace.0.clone()),
             answers: Vec::new(),
         };
         let attempts = match question.decision_id.as_deref() {

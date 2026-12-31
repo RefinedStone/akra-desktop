@@ -32,6 +32,7 @@ impl Fixture {
                 id: "work-a".into(),
                 version: 2,
                 project: "Akra".into(),
+                project_id: None,
                 repository: Some(WorkRepository {
                     id: "repo-node".into(),
                     workspace: "fixture".into(),

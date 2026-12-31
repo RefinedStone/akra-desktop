@@ -159,7 +159,7 @@ impl AkraWorkStorePort for SqliteAkraWorkStore {
         if said.work_id.as_deref() != Some(work.id.as_str())
             || said.who != Speaker::Me
             || !said.answers.is_empty()
-            || said.workspace.as_ref() != work.repository.as_ref().map(|repo| &repo.workspace)
+            || said.workspace.as_ref() != work.repository.as_ref().map(|repo| &repo.workspace.0)
         {
             return Err(AkraWorkStoreError::Storage(anyhow!(
                 "speech belongs to another work or scope"
