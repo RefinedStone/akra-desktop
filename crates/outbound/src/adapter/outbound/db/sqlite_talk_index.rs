@@ -172,6 +172,46 @@ impl SqliteTalkIndex {
         run().map_err(|error: anyhow::Error| error.downcast().unwrap_or_else(StoreError::Storage))
     }
 
+    /// False: this forget was already finished.
+    fn delete_forgotten(&self, forgotten: &ForgottenProject) -> StoreResult<bool> {
+        self.transact(TransactionBehavior::Immediate, |tx| {
+            check_metadata(&forgotten.project_id)?;
+            let current = generation(tx, &forgotten.project_id)?;
+            ensure!(current.is_none_or(|value| forgotten.generation >= value), StoreError::Stale);
+            let applied: Option<u64> = tx.query_row(
+                "SELECT forgotten_generation FROM generations WHERE project_id=?1",
+                [&forgotten.project_id], |row| row.get(0),
+            ).optional()?.flatten();
+            // A retried forget must not delete talks collected after that event.
+            if applied == Some(forgotten.generation) { return Ok(false); }
+            tx.execute(
+                "INSERT OR IGNORE INTO forgotten_sources
+                 SELECT provider || ':' || source_id FROM talks WHERE project_id=?1 AND generation<?2
+                 UNION SELECT provider || ':' || source_id FROM checkpoints
+                 WHERE project_id=?1 AND generation<?2",
+                params![forgotten.project_id, forgotten.generation],
+            )?;
+            for source in &forgotten.source_ids {
+                check_metadata(source)?;
+                tx.execute("INSERT OR IGNORE INTO forgotten_sources VALUES (?1)", [source])?;
+            }
+            tx.execute(
+                "INSERT INTO generations(project_id,generation) VALUES (?1,?2)
+                 ON CONFLICT(project_id) DO UPDATE SET generation=excluded.generation",
+                params![forgotten.project_id, forgotten.generation],
+            )?;
+            // A replay after rebuilding may follow a fresh current-generation page. Preserve it,
+            // but remove explicitly forgotten sources even if they were associated elsewhere.
+            for table in ["talks", "checkpoints"] {
+                tx.execute(&format!(
+                    "DELETE FROM {table} WHERE (project_id=?1 AND generation<?2)
+                     OR provider || ':' || source_id IN (SELECT source_id FROM forgotten_sources)"
+                ), params![forgotten.project_id, forgotten.generation])?;
+            }
+            Ok(true)
+        })
+    }
+
     /// A deleted text leaves two traces, even with both ways of `secure-delete`. The word list keeps the first letters of
     /// a word that was the border between two of its pages; `optimize` does nothing to a list in one piece, so the list is
     /// made again. And a page that was divided or joined can keep old bytes in its empty part, so the file is copied.
@@ -353,43 +393,7 @@ impl TalkIndexPort for SqliteTalkIndex {
     }
 
     fn forget(&self, forgotten: &ForgottenProject) -> StoreResult<()> {
-        let deleted = self.transact(TransactionBehavior::Immediate, |tx| {
-            check_metadata(&forgotten.project_id)?;
-            let current = generation(tx, &forgotten.project_id)?;
-            ensure!(current.is_none_or(|value| forgotten.generation >= value), StoreError::Stale);
-            let applied: Option<u64> = tx.query_row(
-                "SELECT forgotten_generation FROM generations WHERE project_id=?1",
-                [&forgotten.project_id], |row| row.get(0),
-            ).optional()?.flatten();
-            // A retried forget must not delete talks collected after that event.
-            if applied == Some(forgotten.generation) { return Ok(false); }
-            tx.execute(
-                "INSERT OR IGNORE INTO forgotten_sources
-                 SELECT provider || ':' || source_id FROM talks WHERE project_id=?1 AND generation<?2
-                 UNION SELECT provider || ':' || source_id FROM checkpoints
-                 WHERE project_id=?1 AND generation<?2",
-                params![forgotten.project_id, forgotten.generation],
-            )?;
-            for source in &forgotten.source_ids {
-                check_metadata(source)?;
-                tx.execute("INSERT OR IGNORE INTO forgotten_sources VALUES (?1)", [source])?;
-            }
-            tx.execute(
-                "INSERT INTO generations(project_id,generation) VALUES (?1,?2)
-                 ON CONFLICT(project_id) DO UPDATE SET generation=excluded.generation",
-                params![forgotten.project_id, forgotten.generation],
-            )?;
-            // A replay after rebuilding may follow a fresh current-generation page. Preserve it,
-            // but remove explicitly forgotten sources even if they were associated elsewhere.
-            for table in ["talks", "checkpoints"] {
-                tx.execute(&format!(
-                    "DELETE FROM {table} WHERE (project_id=?1 AND generation<?2)
-                     OR provider || ':' || source_id IN (SELECT source_id FROM forgotten_sources)"
-                ), params![forgotten.project_id, forgotten.generation])?;
-            }
-            Ok(true)
-        })?;
-        if !deleted {
+        if !self.delete_forgotten(forgotten)? {
             return Ok(());
         }
         self.rewrite()?;
