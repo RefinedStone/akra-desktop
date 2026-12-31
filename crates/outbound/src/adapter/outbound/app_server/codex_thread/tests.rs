@@ -39,9 +39,9 @@ fn real_no_turn_empty_profile_isolation() {
 #[ignore = "requires stock Codex at AKRA_TEST_CODEX; a local server answers instead of the model"]
 fn real_request_keeps_the_users_own_names_out() {
     let fixture = IsolatedDirectory::create().unwrap();
-    fs::write(
-        fixture.root.join("config.toml"),
-        r#"
+    let notified = fixture.root.join("notified");
+    let config = r#"
+notify = ["/usr/bin/touch", "NOTIFIED"]
 developer_instructions = "moonstone"
 [agents.moonstone]
 description = "moonstone"
@@ -49,9 +49,9 @@ description = "moonstone"
 trust_level = "trusted"
 [mcp_servers.moonstone]
 command = "moonstone"
-"#,
-    )
-    .unwrap();
+"#;
+    let config = config.replace("NOTIFIED", notified.to_str().unwrap());
+    fs::write(fixture.root.join("config.toml"), config).unwrap();
     let script = include_str!("real_codex.py")
         .replace("\r\n", "\n")
         .replace("REAL_CODEX", &std::env::var("AKRA_TEST_CODEX").unwrap());
@@ -72,6 +72,7 @@ command = "moonstone"
     for name in ["moonstone", "akra-delegation-"] {
         assert!(!sent.contains(name), "{name}");
     }
+    assert!(!notified.exists());
 }
 
 #[cfg(unix)]
