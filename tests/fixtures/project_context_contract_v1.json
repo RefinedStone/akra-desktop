@@ -423,7 +423,9 @@
   },
   "changed": {
     "method": "akra/project/changed",
-    "params": {}
+    "params": {
+      "lockChanges": 1
+    }
   },
   "disabled": {
     "allowedMethods": [

@@ -1026,8 +1026,14 @@ fn change_notices(
     let work = services.akra_work.as_ref();
     let context = services.project_context.as_ref().filter(|_| is_local);
     [
-        work.map(|work| start(work.changes(), WORK_CHANGED_NOTIFICATION)),
-        context.map(|context| start(context.changes(), PROJECT_CHANGED_NOTIFICATION)),
+        work.map(|work| {
+            let changes = work.changes().map(|()| json!({}));
+            start(changes.boxed(), WORK_CHANGED_NOTIFICATION)
+        }),
+        context.map(|context| {
+            let changes = context.changes().map(|changed| json!(changed));
+            start(changes.boxed(), PROJECT_CHANGED_NOTIFICATION)
+        }),
     ]
 }
 

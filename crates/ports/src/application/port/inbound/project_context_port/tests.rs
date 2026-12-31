@@ -104,6 +104,13 @@ fn methods_round_trip_and_reject_unknown_fields_and_values() {
 }
 
 #[test]
+fn the_notification_round_trips() {
+    let fixture = contract();
+    assert_eq!(fixture["changed"]["method"], PROJECT_CHANGED_NOTIFICATION);
+    closed::<ProjectChanged>(&fixture["changed"]["params"]);
+}
+
+#[test]
 fn disabled_is_not_unsupported_and_never_defaults_on() {
     let fixture = contract();
     assert_eq!(

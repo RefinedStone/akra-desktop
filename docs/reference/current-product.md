@@ -1951,8 +1951,10 @@ the Claude Code conversations of this computer after the user agrees to that. Co
 - Only text of a locked project, 8 characters or more, stops a hand-over (in the task) or a review (in the change).
   A review also stops when a piece of a locked project was given and its record cannot be checked.
 - `akra/project/changed` tells each local connection that the settings, the pieces, or the reading state changed. It
-  has no content: the client reads the status and the list again. While conversations are read, it comes at most once
-  every five seconds.
+  does not say what changed: the client reads the status and the list again. While conversations are read, it comes at
+  most once every five seconds. `lockChanges` counts how often a lock, a forgotten project, or the switch changed since
+  this connection started. When it is larger than before, or an older Gateway does not send it, Desktop hides the
+  project names of the works until it has read the list again.
 - `akra/project/forget` deletes the pieces and the index of a project. Its conversations are not collected again,
   also after the switch is turned off and on. The conversation with Akra stays, with the text that each answer read.
 - Limits: a ledger or index that cannot be read is an error (`project storage error`), not "off" or an empty list;

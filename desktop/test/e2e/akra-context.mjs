@@ -101,7 +101,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.APP
     return { result: { data: turns.slice(from, next), nextCursor: next < turns.length ? String(next) : null, backwardsCursor: null } };
   },
 });
-const changed = (name) => gateway.sendAppServerNotification(`akra/${name}/changed`, {});
+const changed = (name, params = {}) => gateway.sendAppServerNotification(`akra/${name}/changed`, params);
 const env = { ...process.env, AKRA_GATEWAY_ENDPOINT: gateway.endpoint, AKRA_DESKTOP_HIDDEN: "1", AKRA_DESKTOP_USER_DATA: profile, AKRA_HOME: profile };
 delete env.ELECTRON_RUN_AS_NODE;
 let app;
@@ -446,25 +446,51 @@ try {
     assert.ok(asked.slice(before).some((each) => each.method === "akra/project/list"));
     return answer;
   };
-  const answerOld = await holdList(back);
-  projects[1].project.locked = true;
-  changed("project");
-  await named("프로젝트 확인 중");
+  // 옛 Gateway 의 알림은 무엇이 바뀌었는지 말하지 않는다. 지금의 Gateway 는 잠금이 바뀐 수를 말한다.
+  for (const [locked, unlocked] of [[{}, {}], [{ lockChanges: 1 }, { lockChanges: 2 }]]) {
+    const answerOld = await holdList(back);
+    projects[1].project.locked = true;
+    changed("project", locked);
+    await named("프로젝트 확인 중");
+    await page.evaluate(() => {
+      globalThis.namedAgain = 0;
+      globalThis.watching = new MutationObserver(() => { if (document.documentElement.outerHTML.includes("sample/mallang")) globalThis.namedAgain += 1; });
+      globalThis.watching.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    const answerNew = await holdList(answerOld);
+    changed("project", locked);
+    await page.waitForTimeout(200);
+    await named("프로젝트 확인 중");
+    listAfter = undefined;
+    answerNew();
+    await named("잠긴 프로젝트");
+    assert.equal(await page.evaluate(() => { globalThis.watching.disconnect(); return globalThis.namedAgain; }), 0, "the late answer never names the work again");
+    projects[1].project.locked = false;
+    changed("project", unlocked);
+    await named("sample/mallang");
+  }
+  // 지난 대화를 모으는 동안에는 알림이 이어 온다. 이름도 물음의 단추도 한 번도 사라지지 않는다.
+  const asking = structuredClone(planned);
+  asking.work.questions = [{ id: "q-past", decisionId: decided.decisionId, text: "후기를 어디에 보일까요?", options: [{ id: "below", label: "체험 소개 바로 아래" }] }];
+  works = [asking];
+  changed("work");
+  await at("akra-pick-below").waitFor();
   await page.evaluate(() => {
-    globalThis.namedAgain = 0;
-    new MutationObserver(() => { if (document.documentElement.outerHTML.includes("sample/mallang")) globalThis.namedAgain += 1; })
-      .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    globalThis.gone = 0;
+    globalThis.watching = new MutationObserver(() => {
+      if (!document.querySelector("[data-testid=akra-pick-below]") || !document.querySelector("[data-testid=akra-sheet]").textContent.includes("sample/mallang")) globalThis.gone += 1;
+    });
+    globalThis.watching.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
-  const answerNew = await holdList(answerOld);
-  await page.waitForTimeout(200);
-  await named("프로젝트 확인 중");
-  listAfter = undefined;
-  answerNew();
-  await named("잠긴 프로젝트");
-  assert.equal(await page.evaluate(() => globalThis.namedAgain), 0, "the late answer never names the work again");
-  projects[1].project.locked = false;
-  changed("project");
-  await named("sample/mallang");
+  const lists = () => asked.filter((each) => each.method === "akra/project/list").length;
+  const readBefore = lists();
+  pieces = [...pieces, piece("m-new", "mallang", "fact", "모으는 동안 새로 온 맥락", "said", "1", day(1, 9))];
+  for (let notice = 0; notice < 10; notice += 1) { changed("project", { lockChanges: 2 }); await page.waitForTimeout(40); }
+  await row("모으는 동안 새로 온 맥락").waitFor();
+  assert.ok(lists() - readBefore > 1, "the list is read again behind the screen");
+  assert.equal(await page.evaluate(() => { globalThis.watching.disconnect(); return globalThis.gone; }), 0, "nothing disappears while conversations are read");
+  works = [planned];
+  changed("work");
   enabled = false;
   await late();
   await named("sample/mallang");

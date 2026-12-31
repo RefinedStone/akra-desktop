@@ -19,7 +19,7 @@ pub const PROJECT_PIECE_DELETE_METHOD: &str = "akra/project/piece/delete";
 pub const PROJECT_LOCK_METHOD: &str = "akra/project/lock";
 pub const PROJECT_FORGET_METHOD: &str = "akra/project/forget";
 pub const PROJECT_CLEAR_INDEX_METHOD: &str = "akra/project/index/clear";
-/// 알림이다. params 는 `{}` 이다. 설정, 목록, 읽은 만큼이 바뀌었으므로 다시 읽는다. 로컬 접속에만 보낸다.
+/// 알림이다. params 는 `ProjectChanged` 이다. 설정, 목록, 읽은 만큼이 바뀌었으므로 다시 읽는다. 로컬 접속에만 보낸다.
 pub const PROJECT_CHANGED_NOTIFICATION: &str = "akra/project/changed";
 pub const PROJECT_DISABLED_CODE: &str = "project_context_disabled";
 /// 대화의 목록을 주는 쪽이 답하지 않아서 바꾸지 않았다. 장부와 색인의 오류가 아니다.
@@ -124,10 +124,18 @@ pub trait ProjectContextPort: Send + Sync {
     fn forget(&self, request: ForgetRequest) -> ContextResult<ForgottenProject>;
     /// 지운 뒤에는 `Stopped` 이다. 지운 말을 저절로 다시 읽지 않는다. 전체 수는 그대로 둔다.
     fn clear_index(&self, request: ClearIndexRequest) -> ContextResult<ContextStatus>;
-    /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 내용은 없다. 조립한 맥락만 알린다.
-    fn changes(&self) -> BoxStream<'static, ()> {
+    /// 이 호출 뒤에 바뀔 때마다 하나가 온다. 조립한 맥락만 알린다.
+    fn changes(&self) -> BoxStream<'static, ProjectChanged> {
         stream::pending().boxed()
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectChanged {
+    /// 이 접속이 듣기 시작한 뒤에 잠금, 잊기, 켜고 끄기가 바뀐 수이다. 앞의 알림과 같으면 모으기가 나아갔거나 조각이 바뀐
+    /// 것이고, 화면은 보이던 이름을 가리지 않고 다시 읽는다. 여러 알림이 하나로 합쳐져도 수는 남는다.
+    pub lock_changes: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

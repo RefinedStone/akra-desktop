@@ -549,7 +549,7 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
     context.list().unwrap();
     quiet(&mut changes).await;
     world.turn_on();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 1);
     world.collected(3);
     settled(&mut changes).await;
 
@@ -557,7 +557,7 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
     let source = talk_item("talk-refund", 1);
     let request = piece(&booking, SourceKind::Talk, &source, REFUND);
     let kept = context.put_piece(request).unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 1);
     let reference = PieceRef {
         piece_id: kept.id,
         project_id: booking.id.clone(),
@@ -571,7 +571,7 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
         })
     };
     pin(expected_generation).unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 1);
     // 거절된 요청과 읽기만 하는 요청이다.
     pin(expected_generation + 1).unwrap_err();
     context.status().unwrap();
@@ -597,7 +597,7 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
             expected_generation,
         };
         context.delete_piece(deleted).unwrap();
-        changed(&mut changes).await;
+        assert_eq!(changed(&mut changes).await, 1);
     }
     let project_id = booking.id;
     context
@@ -607,26 +607,29 @@ async fn every_change_is_announced_and_reading_the_list_is_not() {
             expected_generation,
         })
         .unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 2);
     context
         .forget(ForgetRequest {
             project_id,
             expected_generation,
         })
         .unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 3);
     for reading in [false, true] {
         context.set_reading(reading).unwrap();
-        changed(&mut changes).await;
+        assert_eq!(changed(&mut changes).await, 3);
         settled(&mut changes).await;
     }
     let project_id = None;
     context
         .clear_index(ClearIndexRequest { project_id })
         .unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 3);
+    // 나중에 접속한 화면은 그때부터 센다.
+    let mut late = context.changes();
     context.configure(configure(false)).unwrap();
-    changed(&mut changes).await;
+    assert_eq!(changed(&mut changes).await, 4);
+    assert_eq!(changed(&mut late).await, 1);
 }
 
 /// 새 말을 읽은 것도 알린다. 여러 쪽을 이어 읽는 동안에는 쪽마다 알리지 않는다.
@@ -748,18 +751,20 @@ fn the_wider_search_of_the_product_gives_more_and_keeps_the_lock() {
     assert!(more.candidates.iter().all(|it| it.project_id != memo.id));
 }
 
-async fn changed(changes: &mut BoxStream<'static, ()>) {
+/// 듣기 시작한 뒤에 잠금, 잊기, 켜고 끄기가 바뀐 수를 돌려준다.
+async fn changed(changes: &mut BoxStream<'static, ProjectChanged>) -> u64 {
     let change = tokio::time::timeout(LONG, changes.next());
-    change.await.expect("a change is announced").unwrap();
+    let changed = change.await.expect("a change is announced").unwrap();
+    changed.lock_changes
 }
 
 /// 모으기가 뒤따라 알리는 것까지 받는다.
-async fn settled(changes: &mut BoxStream<'static, ()>) {
+async fn settled(changes: &mut BoxStream<'static, ProjectChanged>) {
     let gap = Duration::from_millis(300);
     while tokio::time::timeout(gap, changes.next()).await.is_ok() {}
 }
 
-async fn quiet(changes: &mut BoxStream<'static, ()>) {
+async fn quiet(changes: &mut BoxStream<'static, ProjectChanged>) {
     let gap = Duration::from_millis(300);
     let change = tokio::time::timeout(gap, changes.next()).await;
     assert!(change.is_err(), "nothing changed");
