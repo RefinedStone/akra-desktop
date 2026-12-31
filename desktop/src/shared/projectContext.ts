@@ -127,6 +127,8 @@ export interface ListContextResult {
   readonly pieces: readonly ListedPiece[];
   /** 일의 폴더 가운데 목록의 저장소도 잊은 저장소도 아니라고 Gateway 가 확인한 것이다. 하나도 없거나 옛 Gateway 이면 없다. */
   readonly newFolders?: readonly string[];
+  /** 잊은 프로젝트라서 대화를 모으지 않는 폴더 가운데 지금 있는 것이다. 하나도 없거나 옛 Gateway 이면 없다. */
+  readonly forgottenFolders?: readonly string[];
 }
 export interface FindContextParams {
   readonly query: string;

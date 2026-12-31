@@ -59,6 +59,8 @@ struct Inventory {
     /// Talks that were left out because a person forgot their folder, by the marker that tells it. The folder can be moved
     /// again. Then nothing tells its identity, so the marker has to keep the talks themselves.
     left_out: BTreeMap<String, Vec<String>>,
+    /// The places of the projects that a person forgot. Some may be gone from the disk.
+    forgotten_folders: BTreeSet<String>,
 }
 
 impl Entry {
@@ -83,6 +85,8 @@ struct State {
     baseline: Option<ReadProgress>,
     /// Claude 의 대화마다 앞에서 본 `updated_at` 과 그것을 본 때이다. 둘 다 초이다. 목록이 실패해도 남는다.
     claude_seen: BTreeMap<String, (i64, i64)>,
+    /// 마지막 목록에서 잊은 것이라 뺀 프로젝트의 자리이다.
+    forgotten_folders: BTreeSet<String>,
 }
 
 /// One step reads at most one bounded page. Control calls never wait for a source read.
@@ -136,6 +140,7 @@ impl ProjectContextCollectService {
             if state.epoch != epoch {
                 return Err(ProjectContextError::Stale);
             }
+            state.forgotten_folders = inventory.forgotten_folders.clone();
             let status = self.store.status().map_err(storage)?;
             self.hydrate(&mut state, &inventory.entries, status.progress);
             if asked.enabled && status.enabled && !state.shutdown && !state.configuring {
@@ -192,6 +197,11 @@ impl ProjectContextCollectService {
             }
         }
         Ok(listed)
+    }
+
+    /// What the last list left out because a person forgot it.
+    pub fn forgotten_folders(&self) -> ContextResult<Vec<String>> {
+        Ok(self.state()?.forgotten_folders.iter().cloned().collect())
     }
 
     /// Those of `folders` that surely start a repository which is neither known nor forgotten. A linked worktree counts as
@@ -786,6 +796,11 @@ impl ProjectContextCollectService {
             (it, project)
         });
         let own: Vec<_> = found.collect();
+        let gone = own
+            .iter()
+            .filter(|(it, own)| own.is_err() && !has_secret(&it.project));
+        let gone = gone.flat_map(|(it, _)| &it.project.places);
+        let forgotten_folders = gone.map(|it| place_path(it).to_owned()).collect();
         let found = own.iter().map(|it| (&it.0, owner(&saved, &own, it)));
         let found: Vec<_> = found.collect();
         let checkpoints = self.index.checkpoints().map_err(storage)?;
@@ -849,7 +864,11 @@ impl ProjectContextCollectService {
                 entry.project.locked |= !known.contains(&entry.project.id);
             }
         }
-        Ok(Inventory { entries, left_out })
+        Ok(Inventory {
+            entries,
+            left_out,
+            forgotten_folders,
+        })
     }
 
     /// Caller holds the control gate after checking its snapshot epoch and enabled state.
@@ -857,6 +876,7 @@ impl ProjectContextCollectService {
         let Inventory {
             mut entries,
             left_out,
+            ..
         } = inventory;
         for (marker, talks) in &left_out {
             match self.store.forget_talks(marker, talks) {

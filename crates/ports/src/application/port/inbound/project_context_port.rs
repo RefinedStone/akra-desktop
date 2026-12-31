@@ -187,6 +187,10 @@ pub struct ListResponse {
     /// 저장소의 worktree 일 수 있다. 꺼져 있거나 옛 Gateway 이면 없다.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub new_folders: Vec<String>,
+    /// 잊은 프로젝트라서 대화를 모으지 않는 폴더 가운데 지금 있는 것이다 (#4714). 설정이 그 까닭을 보인다. 표식에는 경로가 없으므로
+    /// 원본 대화의 폴더에서 온다. 하나도 없거나 옛 Gateway 이면 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_folders: Vec<String>,
 }
 
 impl ListResponse {

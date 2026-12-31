@@ -292,6 +292,13 @@ impl ProjectContext {
         })
     }
 
+    /// 목록을 만든 뒤에 부른다. 지운 폴더에는 까닭을 보일 것이 없다.
+    fn forgotten_folders(&self) -> Vec<String> {
+        let mut folders = self.collect.forgotten_folders().unwrap_or_default();
+        folders.retain(|folder| std::path::Path::new(folder).is_dir());
+        folders
+    }
+
     /// Gateway 가 이미 보는 턴의 기록을 그대로 넘기고, 그 끝으로 모으기를 깨운다.
     pub(crate) fn observe_turns(
         &self,
@@ -443,6 +450,7 @@ impl ProjectContextPort for ProjectContext {
         self.wait_for_codex();
         let answer = service.list().map(|listed| ListResponse {
             new_folders: self.new_folders(service),
+            forgotten_folders: self.forgotten_folders(),
             ..listed
         });
         self.then_collect(Event::Listed, answer)

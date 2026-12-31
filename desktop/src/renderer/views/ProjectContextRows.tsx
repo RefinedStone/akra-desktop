@@ -183,7 +183,7 @@ function Reading({ source, view: { status, doing } }: { source: ContextSettings;
 const searchable = (name: string) => name.normalize().replace(/\s/g, "").toLowerCase();
 const pathOf = ({ places: [place] }: Project) => place?.kind === "folder" ? place.path : place?.workspace ?? "";
 
-function Projects({ source, view: { projects: read, picks, status: { enabled }, doing, unread } }: { source: ContextSettings; view: ContextView }) {
+function Projects({ source, view: { projects: read, forgotten, picks, status: { enabled }, doing, unread } }: { source: ContextSettings; view: ContextView }) {
   const [query, setQuery] = useState("");
   const [onlyLocked, setOnlyLocked] = useState(false);
   if (!read && unread) return null;
@@ -192,6 +192,7 @@ function Projects({ source, view: { projects: read, picks, status: { enabled }, 
   const isLocked = ({ project }: ListedProject) => project.locked || !!picks?.has(project.id);
   const matches = projects.filter(({ project }) => searchable(project.name).includes(searchable(query)));
   const rows = onlyLocked ? matches.filter(isLocked) : matches;
+  const folders = onlyLocked ? [] : forgotten.map((path) => ({ path, name: path.split(/[\\/]/).at(-1) || path })).filter(({ name }) => searchable(name).includes(searchable(query)));
   const names = new Map<string, number>();
   for (const { project } of projects) names.set(project.name, (names.get(project.name) ?? 0) + 1);
   /** 이름은 폴더의 이름이라 겹칠 수 있다. 겹치면 폴더도 보인다: 다른 프로젝트를 잠그거나 잊지 않게 한다. */
@@ -213,13 +214,13 @@ function Projects({ source, view: { projects: read, picks, status: { enabled }, 
     </div>
     {!read && <p role="status">{t("projectContext.loading")}</p>}
     {read && <div className="context-bar context-caption">
-      <strong>{query ? t("projectContext.found", { count: rows.length }) : t("projectContext.projects", { count: rows.length })}</strong>
+      <strong>{query ? t("projectContext.found", { count: rows.length + folders.length }) : t("projectContext.projects", { count: rows.length })}</strong>
       {!enabled && open.length > 0 && <button type="button" className="context-link" aria-disabled={busy} onClick={() => source.pick(open, !allPicked)} data-testid="context-pick-all">
         {allPicked ? t("projectContext.unlockAll", { count: open.length }) : t("projectContext.lockAll", { count: open.length })}
       </button>}
     </div>}
     {read && <ul key={query + String(onlyLocked)} aria-label={t("projectContext.list")}>
-      {rows.length === 0 && <li className="empty-row">{query ? t("projectContext.noMatch") : t("projectContext.none")}</li>}
+      {rows.length + folders.length === 0 && <li className="empty-row">{query ? t("projectContext.noMatch") : t("projectContext.none")}</li>}
       {rows.map((each) => {
         const { project, talks, repositoryUnclear } = each, locked = isLocked(each), name = nameOf(project);
         const text = <span className="context-name">{project.name}<small>{t("projectContext.talks", { count: talks })}{pathShown(project) && ` · ${pathShown(project)}`}</small>{project.locked && repositoryUnclear && <small>{t("projectContext.repositoryUnclear")}</small>}</span>;
@@ -237,6 +238,10 @@ function Projects({ source, view: { projects: read, picks, status: { enabled }, 
           </label>}
         </li>;
       })}
+      {folders.map(({ path, name }) => <li key={path} data-testid="context-forgotten">
+        <Icon name="folder" />
+        <span className="context-name">{name}<small>{path}</small><small>{t("projectContext.forgottenFolder")}</small></span>
+      </li>)}
     </ul>}
   </div>;
 }

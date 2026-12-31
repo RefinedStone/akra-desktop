@@ -29,7 +29,7 @@ const sampleProjects = (language) => [
 const totalOf = (projects) => projects.reduce((sum, each) => sum + each.talks, 0);
 
 /** `support`: 맥락을 모르는 Gateway, 답하지 않는 Gateway, 아는 Gateway 이다. */
-let support = "unknown", enabled = false, projects = [], progress, refuse, hold;
+let support = "unknown", enabled = false, projects = [], forgotten = [], progress, refuse, hold;
 /** Claude Code 를 읽어도 된다는 답이다. 없으면 그 대화를 모르는 Gateway 이다. */
 let claude;
 const hosts = [];
@@ -54,7 +54,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
     const replyAfter = name === "status" || name === "list" ? undefined : hold;
     const answer = () => {
       if (name === "status") return { result: status() };
-      if (name === "list") return { result: { projects, pieces: [] } };
+      if (name === "list") return { result: { projects, pieces: [], ...(forgotten.length > 0 && { forgottenFolders: forgotten }) } };
       if (refuse) { const error = refuse; refuse = undefined; return error; }
       if (name === "configure") {
         if (!params.lockedProjects.every((id) => projects.some((each) => each.project.id === id))) return stale;
@@ -82,6 +82,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
       if (name === "lock") { found.project = { ...found.project, locked: params.locked }; return { result: found.project }; }
       assert.equal(name, "forget");
       projects = projects.filter((each) => each !== found);
+      forgotten = [...forgotten, found.project.places[0].path];
       progress = { ...progress, readTalks: progress.readTalks - found.talks, totalTalks: totalOf(projects) };
       return { result: { projectId: params.projectId, generation: params.expectedGeneration + 1, sourceIds: [] } };
     };
@@ -89,7 +90,7 @@ const gateway = await fake.startFakeGateway(fake.uniqueTestEndpoint(), [fake.BAS
   },
 });
 const reset = (language) => {
-  support = "ok"; enabled = false; projects = sampleProjects(language); refuse = hold = claude = undefined; asked = [];
+  support = "ok"; enabled = false; projects = sampleProjects(language); forgotten = []; refuse = hold = claude = undefined; asked = [];
   progress = { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 };
 };
 const sent = (name) => asked.filter((each) => each.name === name).map((each) => each.params);
@@ -314,6 +315,22 @@ try {
   assert.deepEqual(sent("forget"), [{ projectId: "p-1", expectedGeneration: 1 }]);
   await focused("context-lock-p-2");
   passed("forgetting is sent only after the person saw what is deleted and what stays");
+
+  // 잊은 폴더는 목록의 끝에 까닭과 함께 남는다 (#4714). 찾을 수 있고, 잠긴 것만 볼 때는 없다.
+  const left = at("context-forgotten").filter({ hasText: "이 폴더는 잊은 프로젝트라서 지난 대화를 모으지 않습니다." });
+  await left.getByText("/fixture/p-1", { exact: true }).waitFor();
+  assert.equal(await left.locator("button").count(), 0);
+  await at("context-search").fill("p-1");
+  await place().getByText("검색 결과 1개").waitFor();
+  assert.equal(await left.count(), 1);
+  await shot("ko-wide-light-6-forgotten-folder");
+  await at("context-locked").click();
+  await place().getByText("일치하는 프로젝트가 없습니다.").waitFor();
+  assert.equal(await left.count(), 0);
+  await at("context-all").click();
+  await at("context-search").fill("");
+  await at("context-lock-p-2").waitFor();
+  passed("a forgotten folder stays in the list with the reason");
 
   // 검색용 사본만 지운다.
   await at("context-clear").click();
