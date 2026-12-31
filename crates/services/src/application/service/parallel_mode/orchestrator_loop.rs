@@ -348,29 +348,28 @@ pub struct ParallelModeDispatchExecutionContext<'a> {
 }
 
 /// A blocked dispatch does not wake again by itself. When handed work was refused for good and nothing started, the work
-/// behind it takes the free slots now. Such a round ends at least one candidate, so the candidates bound the rounds.
+/// behind it takes the free slots now. Every new round needs a task that was not refused before, so the queue bounds them.
 pub fn dispatch_parallel_queue_pool(
     service: &ParallelModeService,
     context: ParallelModeDispatchExecutionContext<'_>,
 ) -> ParallelModeDispatchOutcome {
-    let (first, mut refused_for_good) = dispatch_round(service, &context);
-    for _ in &first.candidate_task_ids {
-        if !refused_for_good {
-            break;
-        }
-        let (next, refused_again) = dispatch_round(service, &context);
+    let (first, mut refused) = dispatch_round(service, &context);
+    let mut known = BTreeSet::new();
+    while refused.into_iter().any(|task_id| known.insert(task_id)) {
+        let (next, refused_next) = dispatch_round(service, &context);
         if !next.launched_task_ids.is_empty() {
             return next;
         }
-        refused_for_good = refused_again;
+        refused = refused_next;
     }
     first
 }
 
+/// The second value is the handed work that was refused for good, when nothing started.
 fn dispatch_round(
     service: &ParallelModeService,
     context: &ParallelModeDispatchExecutionContext<'_>,
-) -> (ParallelModeDispatchOutcome, bool) {
+) -> (ParallelModeDispatchOutcome, Vec<String>) {
     /*
      * Dispatch is the handoff bridge from planning queue to parallel worker.
      * The service chooses candidates, leases slots, assembles handoffs, and starts
@@ -389,7 +388,7 @@ fn dispatch_round(
         outcome.blocked_reason =
             Some("parallel automation epoch closed before dispatch".to_string());
         outcome.status_copy_input = outcome.status_detail();
-        return (outcome, false);
+        return (outcome, Vec::new());
     }
 
     let dispatch_plan = match service.build_dispatch_plan(
@@ -409,7 +408,7 @@ fn dispatch_round(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return (outcome, false);
+            return (outcome, Vec::new());
         }
     };
     outcome.idle_slot_count = dispatch_plan.idle_slot_count;
@@ -441,7 +440,7 @@ fn dispatch_round(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return (outcome, false);
+        return (outcome, Vec::new());
     }
     if dispatch_plan.candidates.is_empty() {
         let reason = if dispatch_plan.excluded_task_ids.is_empty() {
@@ -464,12 +463,12 @@ fn dispatch_round(
                 "blocked_reason": outcome.blocked_reason,
             })
         });
-        return (outcome, false);
+        return (outcome, Vec::new());
     }
 
     let mut launched_titles = Vec::new();
     let mut blocked_details = Vec::new();
-    let mut refused_for_good = false;
+    let mut refused_for_good = Vec::new();
     let agent_profiles = match service.load_dispatch_agent_profiles(workspace_directory) {
         Ok(config) => config,
         Err(error) => {
@@ -485,7 +484,7 @@ fn dispatch_round(
                     "blocked_reason": outcome.blocked_reason,
                 })
             });
-            return (outcome, false);
+            return (outcome, Vec::new());
         }
     };
     let mut used_agent_ids = active_parallel_agent_ids(service, workspace_directory);
@@ -604,7 +603,9 @@ fn dispatch_round(
                 let error =
                     service.settle_refused_start_commit(workspace_directory, task_id, error);
                 blocked_details.push(format!("{task_id}: {error}"));
-                refused_for_good |= service.handed_work_ended(workspace_directory, task_id);
+                if service.handed_work_ended(workspace_directory, task_id) {
+                    refused_for_good.push(task_id.clone());
+                }
             }
         }
     }
@@ -646,7 +647,7 @@ fn dispatch_round(
             "launched_count": outcome.launched_task_ids.len(),
         })
     });
-    (outcome, false)
+    (outcome, Vec::new())
 }
 
 fn active_parallel_agent_ids(

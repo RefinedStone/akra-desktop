@@ -150,13 +150,14 @@ fn a_granted_project_may_be_locked_but_not_forgotten() {
 #[test]
 fn work_behind_the_refused_ones_starts_at_once() {
     let (mut kernel, locks) = waiting("handed-behind", SEEN);
-    for number in 2..8 {
+    // 빈 자리 셋을 다섯 번 채우고 남는다.
+    for number in 2..17 {
         kernel
             .hand_over(&format!("attempt-{number}"), None)
             .unwrap();
     }
     kernel.seen.clear();
-    kernel.hand_over("attempt-8", None).unwrap();
+    kernel.hand_over("attempt-17", None).unwrap();
     lock(&*locks);
     assert!(sent(&kernel).is_some());
     assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
