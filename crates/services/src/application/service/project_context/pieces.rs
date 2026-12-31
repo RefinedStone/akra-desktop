@@ -23,6 +23,7 @@ pub struct Source {
 }
 
 type ProjectSources = dyn Fn(&Project) -> ContextResult<Vec<String>> + Send + Sync;
+type ListProjects = dyn Fn(ContextStatus) -> ContextResult<Vec<ListedProject>> + Send + Sync;
 type ReadSource = dyn Fn(&str, SourceKind, &str) -> ContextResult<Option<Source>> + Send + Sync;
 
 /// M18이 원본 확인, 모으기와 연결한다. 원본 주소를 해석하거나 진행 수를 쓰지 않는다.
@@ -34,7 +35,7 @@ pub struct ContextInputs {
     pub source_ids: Box<ProjectSources>,
     pub reading: Box<dyn Fn(ReadingChange) -> ContextResult<ReadProgress> + Send + Sync>,
     /// M16의 목록. 꺼져 있으면 작업 폴더만 보고 조각과 대화 본문은 읽지 않는다.
-    pub list_projects: Box<dyn Fn(bool) -> ContextResult<Vec<ListedProject>> + Send + Sync>,
+    pub list_projects: Box<ListProjects>,
 }
 
 pub struct ProjectContextService {
@@ -111,6 +112,11 @@ impl ProjectContextService {
             .ok_or(ProjectContextError::Stale)
     }
 
+    fn listed(&self, status: ContextStatus) -> ContextResult<Vec<Project>> {
+        let listed = (self.inputs.list_projects)(status)?;
+        Ok(listed.into_iter().map(|it| it.project).collect())
+    }
+
     pub(super) fn active(&self, reference: &PieceRef) -> ContextResult<Piece> {
         self.store
             .piece(reference)
@@ -179,10 +185,7 @@ impl ProjectContextPort for ProjectContextService {
     fn configure(&self, request: ConfigureRequest) -> ContextResult<ContextStatus> {
         let mut state = self.state()?;
         if request.enabled {
-            let projects: Vec<_> = (self.inputs.list_projects)(state.enabled)?
-                .into_iter()
-                .map(|p| p.project)
-                .collect();
+            let projects = self.listed(*state)?;
             // 목록을 본 뒤 사라진 ID를 버리면 사람이 잠갔다고 생각한 채 켜진다.
             if request
                 .locked_projects
@@ -196,9 +199,34 @@ impl ProjectContextPort for ProjectContextService {
         if request.enabled || state.enabled {
             *state = self
                 .store
-                .configure(request.enabled, &request.locked_projects)
+                .configure(
+                    request.enabled,
+                    &request.locked_projects,
+                    state.claude_talks,
+                )
                 .map_err(storage)?;
         }
+        // 켜지 않고 그만둔 답도 남기지 않는다.
+        state.claude_talks &= request.enabled;
+        Ok(*state)
+    }
+
+    fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
+        let mut state = self.state()?;
+        if !state.enabled {
+            // 켜기 전에는 파일을 만들지 않는다. 켤 때 장부에 적는다.
+            state.claude_talks = read;
+            return Ok(*state);
+        }
+        if read {
+            let asked = ContextStatus {
+                claude_talks: true,
+                ..*state
+            };
+            let projects = self.listed(asked)?;
+            self.store.add_projects(&projects).map_err(storage)?;
+        }
+        *state = self.store.configure(true, &[], read).map_err(storage)?;
         Ok(*state)
     }
 
@@ -210,7 +238,7 @@ impl ProjectContextPort for ProjectContextService {
 
     fn list(&self) -> ContextResult<ListResponse> {
         let state = self.shared()?;
-        let projects = (self.inputs.list_projects)(state.enabled)?;
+        let projects = (self.inputs.list_projects)(*state)?;
         if !state.enabled {
             return Ok(ListResponse {
                 projects,

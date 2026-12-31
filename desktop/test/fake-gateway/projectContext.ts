@@ -23,7 +23,12 @@ export function projectContextReplies(first: ContextStatus = fixture.methods.sta
       const known = listed.projects.map(entry => entry.project.id);
       if (!params.lockedProjects.every(id => known.includes(id))) return { error: structuredClone(fixture.stale.error) };
       setLocked(params.lockedProjects, true);
-      status = { ...status, enabled: params.enabled };
+      status = { ...status, enabled: params.enabled, claudeTalks: status.claudeTalks && params.enabled };
+      return { result: structuredClone(status) };
+    }
+    if (method === PROJECT_METHODS.setClaude) {
+      if (typeof params.read !== "boolean") return { error: { code: -32602, message: "invalid fixture answer" } };
+      status = { ...status, claudeTalks: params.read };
       return { result: structuredClone(status) };
     }
     if (method === PROJECT_METHODS.list) return { result: structuredClone(status.enabled ? listed : { ...listed, pieces: [] }) };

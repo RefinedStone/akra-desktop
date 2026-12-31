@@ -93,7 +93,12 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
         self.read(read_status)
     }
 
-    fn configure(&self, enabled: bool, locked_projects: &[String]) -> StoreResult<ContextStatus> {
+    fn configure(
+        &self,
+        enabled: bool,
+        locked_projects: &[String],
+        claude_talks: bool,
+    ) -> StoreResult<ContextStatus> {
         self.write(|tx| {
             for id in locked_projects {
                 // 모르는 id 를 버리면 잠근 줄 아는 프로젝트가 열린다.
@@ -106,6 +111,7 @@ impl ProjectContextStorePort for SqliteProjectContextStore {
             }
             let status = ContextStatus {
                 enabled,
+                claude_talks: enabled && claude_talks,
                 ..read_status(tx)?
             };
             write_status(tx, &status)?;
@@ -295,9 +301,16 @@ fn read_status(tx: &Transaction<'_>) -> Result<ContextStatus> {
 }
 
 fn write_status(tx: &Transaction<'_>, status: &ContextStatus) -> Result<()> {
+    let mut status = serde_json::to_value(status)?;
+    // 앞 판의 Gateway 는 모르는 칸이 있는 장부를 읽지 않는다. 동의한 사람의 장부에만 적는다.
+    if let Some(fields) = status.as_object_mut()
+        && fields.get("claudeTalks") == Some(&Value::Bool(false))
+    {
+        fields.remove("claudeTalks");
+    }
     tx.execute(
         "INSERT OR REPLACE INTO status(id,payload) VALUES(1,?1)",
-        [payload(status)?],
+        [payload(&status)?],
     )?;
     Ok(())
 }

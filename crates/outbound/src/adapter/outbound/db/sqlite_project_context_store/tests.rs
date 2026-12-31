@@ -27,7 +27,7 @@ impl Home {
     fn enabled(&self) -> SqliteProjectContextStore {
         let store = self.open();
         store.add_projects(&[project("a"), project("b")]).unwrap();
-        store.configure(true, &[]).unwrap();
+        store.configure(true, &[], false).unwrap();
         store
     }
 
@@ -222,7 +222,7 @@ fn only_the_user_reads_the_ledger() {
 
     fs::set_permissions(home.ledger(), fs::Permissions::from_mode(0o644)).unwrap();
     assert_storage(home.open().status());
-    assert_storage(home.open().configure(true, &[]));
+    assert_storage(home.open().configure(true, &[], false));
 }
 
 #[test]
@@ -232,20 +232,20 @@ fn turning_on_only_adds_locks_and_refuses_an_unknown_project() {
     store.add_projects(&[project("a"), project("b")]).unwrap();
     let before = everything(&store);
     // 아는 id 를 먼저 잠근 뒤에 거절해도 그 잠금이 남지 않는다.
-    assert_stale(store.configure(true, &ids(&["a", "없음"])));
+    assert_stale(store.configure(true, &ids(&["a", "없음"]), false));
     assert_eq!(everything(&home.open()), before);
 
-    assert!(store.configure(true, &ids(&["a"])).unwrap().enabled);
+    assert!(store.configure(true, &ids(&["a"]), false).unwrap().enabled);
     let locked = |store: &SqliteProjectContextStore| -> Vec<bool> {
         let projects = store.projects().unwrap();
         projects.iter().map(|project| project.locked).collect()
     };
     assert_eq!(locked(&store), [true, false]);
     // 목록에 없는 잠금은 끄거나 다시 켜도 풀리지 않는다.
-    assert!(!store.configure(false, &[]).unwrap().enabled);
-    assert!(store.configure(true, &ids(&["b"])).unwrap().enabled);
+    assert!(!store.configure(false, &[], false).unwrap().enabled);
+    assert!(store.configure(true, &ids(&["b"]), false).unwrap().enabled);
     assert_eq!(locked(&home.open()), [true, true]);
-    assert_stale(store.configure(false, &ids(&["없음"])));
+    assert_stale(store.configure(false, &ids(&["없음"]), false));
     assert!(home.open().status().unwrap().enabled);
 }
 
@@ -260,12 +260,39 @@ fn progress_never_changes_whether_it_is_on() {
         total_talks: 9,
     };
     store.save_progress(&progress).unwrap();
-    let status = |enabled| ContextStatus { enabled, progress };
+    let status = |enabled| ContextStatus {
+        enabled,
+        progress,
+        claude_talks: false,
+    };
     assert_eq!(home.open().status().unwrap(), status(true));
     // 켜고 끄기는 읽은 만큼을 바꾸지 않고, 끈 뒤의 늦은 쓰기는 다시 켜지 않는다.
-    assert_eq!(store.configure(false, &[]).unwrap(), status(false));
+    assert_eq!(store.configure(false, &[], false).unwrap(), status(false));
     store.save_progress(&progress).unwrap();
     assert_eq!(home.open().status().unwrap(), status(false));
+}
+
+/// 앞 판의 Gateway 가 쓴 장부에는 이 칸이 없고, 앞 판은 모르는 칸이 있는 장부를 읽지 않는다.
+#[test]
+fn only_a_ledger_with_consent_has_the_claude_field() {
+    let home = Home::new();
+    let store = home.enabled();
+    let written = || -> Value {
+        let ledger = rusqlite::Connection::open(home.ledger()).unwrap();
+        let read = ledger.query_row("SELECT payload FROM status", [], |row| {
+            row.get::<_, String>(0)
+        });
+        serde_json::from_str(&read.unwrap()).unwrap()
+    };
+    assert!(written().get("claudeTalks").is_none());
+    assert!(!home.open().status().unwrap().claude_talks);
+    assert!(store.configure(true, &[], true).unwrap().claude_talks);
+    store.save_progress(&ReadProgress::default()).unwrap();
+    assert_eq!(written()["claudeTalks"], true);
+    assert!(home.open().status().unwrap().claude_talks);
+    // 끄면서 남기지 않는다.
+    assert!(!store.configure(false, &[], true).unwrap().claude_talks);
+    assert!(written().get("claudeTalks").is_none());
 }
 
 #[test]
@@ -499,7 +526,7 @@ fn a_forgotten_project_does_not_come_back() {
         assert_stale(store.delete_piece(&reference(&piece), late));
         assert_stale(store.forget("a", late, &[]));
     }
-    assert_stale(store.configure(true, &ids(&["a"])));
+    assert_stale(store.configure(true, &ids(&["a"]), false));
     assert_eq!(everything(&home.open()), after);
     for text in texts {
         assert!(!home.holds(text), "{text}");
@@ -707,7 +734,7 @@ fn two_connections_end_the_same_whichever_writes_first() {
         );
         race(
             || {
-                person.configure(false, &ids(&["b"])).unwrap();
+                person.configure(false, &ids(&["b"]), false).unwrap();
             },
             || {
                 worker.save_progress(&progress).unwrap();
@@ -719,7 +746,8 @@ fn two_connections_end_the_same_whichever_writes_first() {
             Everything {
                 status: ContextStatus {
                     enabled: false,
-                    progress
+                    progress,
+                    claude_talks: false
                 },
                 projects: vec![
                     Project {
@@ -752,7 +780,7 @@ fn assert_closed_to_us(home: &Home) {
     assert_storage(store.status());
     assert_storage(store.projects());
     assert_storage(store.pieces(&ids(&["a"])));
-    assert_storage(store.configure(true, &[]));
+    assert_storage(store.configure(true, &[], false));
     assert_storage(store.add_projects(&[project("c")]));
     assert_storage(store.save_piece(&decision("a", "1", "글"), None, 0));
     assert_eq!(fs::read(home.ledger()).unwrap(), bytes);

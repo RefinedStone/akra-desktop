@@ -1,5 +1,5 @@
-//! 꽂은 것이 함께 움직이는지 본다. 장부, 색인, 폴더, 턴의 기록은 진짜이고 Codex 의 대화만 지어낸 것이다. 모델을 부르지
-//! 않는다.
+//! 꽂은 것이 함께 움직이는지 본다. 장부, 색인, 폴더, 턴의 기록, Claude 의 기록을 읽는 것은 진짜이고 대화만 지어낸
+//! 것이다. 모델을 부르지 않는다.
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -12,6 +12,7 @@ use crate::application::port::outbound::thread_transcript_port::{
     Talk, TalkPage, ThreadTextFragment,
 };
 
+mod claude;
 mod ranking;
 mod sources;
 
@@ -130,6 +131,7 @@ impl TalkSourcePort for Codex {
 pub(crate) struct World {
     context: Option<Arc<ProjectContext>>,
     pub(crate) codex: Arc<Codex>,
+    claude: Arc<claude::Claude>,
     turns: Arc<TurnActivityRegistry>,
     home: Home,
 }
@@ -143,6 +145,7 @@ impl World {
         let mut world = Self {
             context: None,
             codex: Arc::default(),
+            claude: Arc::new(claude::Claude::new(&home.0)),
             turns: Arc::default(),
             home,
         };
@@ -195,6 +198,7 @@ impl World {
         self.context = Some(ProjectContext::new(
             &self.home.0,
             self.codex.clone(),
+            Some(self.claude.clone()),
             self.codex.readiness.subscribe(),
             Box::new(move || turns.running_folders().is_empty()),
         ));

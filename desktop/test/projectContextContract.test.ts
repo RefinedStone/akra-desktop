@@ -8,7 +8,7 @@ import { contractTypeErrors } from "./fixtures/contractTypes";
 const contract = JSON.parse(readFileSync(new URL("../../tests/fixtures/project_context_contract_v1.json", import.meta.url), "utf8"));
 const types: Record<keyof typeof PROJECT_METHODS, readonly [string, string]> = {
   status: ["EmptyContext", "ContextStatus"], configure: ["ConfigureParams", "ContextStatus"],
-  setReading: ["SetReadingParams", "ContextStatus"], lends: ["LendsParams", "LendResult"],
+  setReading: ["SetReadingParams", "ContextStatus"], setClaude: ["SetClaudeParams", "ContextStatus"], lends: ["LendsParams", "LendResult"],
   list: ["EmptyContext", "ListContextResult"], find: ["FindContextParams", "FindContextResult"],
   lend: ["LendParams", "LendResult"], putPiece: ["PutPieceParams", "Piece"],
   editPiece: ["EditPieceParams", "Piece"], pinPiece: ["PinPieceParams", "Piece"],
@@ -55,7 +55,7 @@ it("names every method, closed value and OFF response from the common fixture", 
   expect(Object.fromEntries(Object.entries(contract.methods).map(([name, value]) => [name, (value as { method: string }).method]))).toEqual(PROJECT_METHODS);
   expect(contract.changed).toEqual({ method: PROJECT_CHANGED, params: {} });
   expect(contract.values).toEqual({ pieceKind: PIECE_KINDS, pieceStatus: PIECE_STATUSES, sourceKind: SOURCE_KINDS, recipient: CONTEXT_RECIPIENTS, provider: TALK_PROVIDERS, speaker: TALK_SPEAKERS, readState: READ_STATES });
-  expect(contract.methods.status.result).toEqual({ enabled: false, progress: { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 } });
+  expect(contract.methods.status.result).toEqual({ enabled: false, progress: { state: "reading", readTalks: 0, failedTalks: 0, totalTalks: 0 }, claudeTalks: false });
 });
 
 async function withGateway(projectContext: boolean | ContextStatus, run: (request: (method: string, params?: object) => Promise<Record<string, unknown>>) => Promise<void>, host?: string) {

@@ -103,6 +103,7 @@ fn dispatch(port: &dyn ProjectContextPort, method: &str, text: &str) -> Result<V
         PROJECT_READING_METHOD => {
             answer(port.set_reading(params::<SetReadingRequest>(text)?.reading))
         }
+        PROJECT_CLAUDE_METHOD => answer(port.set_claude(params::<SetClaudeRequest>(text)?.read)),
         PROJECT_LIST_METHOD => {
             params::<Empty>(text)?;
             let enabled = port.status().map_err(port_error)?.enabled;

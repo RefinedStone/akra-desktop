@@ -10,7 +10,8 @@
           "readTalks": 0,
           "failedTalks": 0,
           "totalTalks": 0
-        }
+        },
+        "claudeTalks": false
       }
     },
     "configure": {
@@ -26,7 +27,8 @@
           "readTalks": 0,
           "failedTalks": 0,
           "totalTalks": 0
-        }
+        },
+        "claudeTalks": false
       }
     },
     "setReading": {
@@ -41,7 +43,24 @@
           "readTalks": 0,
           "failedTalks": 0,
           "totalTalks": 0
-        }
+        },
+        "claudeTalks": false
+      }
+    },
+    "setClaude": {
+      "method": "akra/project/claude",
+      "params": {
+        "read": true
+      },
+      "result": {
+        "enabled": true,
+        "progress": {
+          "state": "stopped",
+          "readTalks": 0,
+          "failedTalks": 0,
+          "totalTalks": 0
+        },
+        "claudeTalks": true
       }
     },
     "list": {
@@ -397,7 +416,8 @@
           "readTalks": 0,
           "failedTalks": 0,
           "totalTalks": 0
-        }
+        },
+        "claudeTalks": true
       }
     }
   },
@@ -409,6 +429,7 @@
     "allowedMethods": [
       "akra/project/status",
       "akra/project/configure",
+      "akra/project/claude",
       "akra/project/list"
     ],
     "error": {

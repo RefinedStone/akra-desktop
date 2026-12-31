@@ -6,7 +6,7 @@ fn same_instance_configuration_cycle_catches_up_without_a_turn_event() {
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     finish(&s);
     s.with_configuration_change(|| {
-        f.configure(false, &[]).map_err(storage)?;
+        f.configure(false, &[], false).map_err(storage)?;
         Ok(())
     })
     .unwrap();
@@ -21,7 +21,7 @@ fn same_instance_configuration_cycle_catches_up_without_a_turn_event() {
     assert_eq!(s.step().unwrap(), CollectionStep::Waiting);
     assert_eq!(f.data.lock().unwrap().writes, before);
     s.with_configuration_change(|| {
-        f.configure(true, &[]).map_err(storage)?;
+        f.configure(true, &[], false).map_err(storage)?;
         Ok(())
     })
     .unwrap();
@@ -38,9 +38,9 @@ fn configuration_callback_blocks_collection_but_can_reenter_metadata_preview() {
     add_talk(&f, TalkProvider::Codex, "one", "/fixture/garden", 1);
     s.with_configuration_change(|| {
         assert_eq!(s.step()?, CollectionStep::Waiting);
-        assert_eq!(s.list_projects(true)?[0].talks, 1);
+        assert_eq!(s.list_projects(asked(true))?[0].talks, 1);
         assert!(f.data.lock().unwrap().adds.is_empty());
-        f.configure(false, &[]).map_err(storage)?;
+        f.configure(false, &[], false).map_err(storage)?;
         assert_eq!(s.step()?, CollectionStep::Waiting);
         Ok(())
     })
@@ -49,7 +49,7 @@ fn configuration_callback_blocks_collection_but_can_reenter_metadata_preview() {
     let denied = s.with_configuration_change(|| Err::<(), _>(ProjectContextError::Stale));
     assert_eq!(denied, Err(ProjectContextError::Stale));
     s.with_configuration_change(|| {
-        f.configure(true, &[]).map_err(storage)?;
+        f.configure(true, &[], false).map_err(storage)?;
         Ok(())
     })
     .unwrap();
@@ -83,7 +83,7 @@ fn metadata_discovery_that_crosses_off_does_not_publish_projects() {
         weak.upgrade()
             .unwrap()
             .with_configuration_change(|| {
-                fake.configure(false, &[]).map_err(storage)?;
+                fake.configure(false, &[], false).map_err(storage)?;
                 Ok(())
             })
             .unwrap();

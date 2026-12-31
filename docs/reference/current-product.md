@@ -1888,12 +1888,12 @@ The Gateway records the external documents that a thread mentions, without a mod
 
 The Gateway can keep and search what past Codex conversations decided, for each project on this computer
 ([plan 65 D1](../plan/65-d1-context-store.md)). It is off by default. In Desktop, **설정 → 대화와 AI → 프로젝트 맥락**
-turns it on and off, pauses the reading, locks and forgets a project, and deletes the searchable copy.
-Collection and search do not call a model.
+turns it on and off, pauses the reading, locks and forgets a project, and deletes the searchable copy. It also reads
+the Claude Code conversations of this computer after the user agrees to that. Collection and search do not call a model.
 
 - Switch: `akra/project/configure { enabled, lockedProjects }` on a local connection is the only switch. While it
-  is off, `akra/project/status` and `akra/project/list` answer, the other `akra/project/*` requests return
-  `project_context_disabled`, no conversation text is read, and `$AKRA_HOME/context/` is not created. The list
+  is off, `akra/project/status`, `akra/project/list`, and `akra/project/claude` answer, the other `akra/project/*`
+  requests return `project_context_disabled`, no conversation text is read, and `$AKRA_HOME/context/` is not created. The list
   shows the projects (from the folders of the conversations) so that a user can lock some before the first start.
 - Files: `$AKRA_HOME/context/context.sqlite` holds the projects, pieces, locks, and forgotten projects.
   `talk-index.sqlite` holds the searchable copy of the conversations. Text that looks like a secret is not
@@ -1901,8 +1901,22 @@ Collection and search do not call a model.
   start reads the conversations again.
 - Collection reads one page at a time in the background and only while no Codex turn that a client of this Gateway
   watches is running. It continues when a turn ends, when the Codex server becomes ready, and after a request that
-  changes or lists projects; it does not poll. A Gateway stop does not wait for a read. Claude conversations are
-  not read.
+  changes or lists projects; it does not poll. A Gateway stop does not wait for a read.
+- Claude Code: `akra/project/claude { read }` records the answer of the user, and `claudeTalks` in the status shows it.
+  A user who turned context on before this answer existed has not agreed. Without the answer, no file under
+  `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`) is opened for the context. Desktop asks only while
+  **Claude Code 대화** is on, and says that matching text also goes to the Codex that writes the answer.
+  - Before the first start, the answer stays in memory. The list then also shows projects used only in Claude Code, with
+    their number of conversations, so that the user can lock them. The first start records the answer.
+  - When context is already on, the answer adds projects used only in Claude Code as locked.
+  - If the Claude Code list cannot be read at that time, the answer is refused, or context does not start: a project
+    that the user did not see is not added.
+  - Read: the text of the user and of Claude, from conversations of a person (the terminal and Desktop). Not read:
+    tool input and output, reasoning, system text, compaction summaries, subagent files, and `claude -p` runs.
+  - `read: false`, turning context off, and turning **Claude Code 대화** off in Desktop take the answer back. The
+    reading stops. Text that was read stays searchable, and its project stays in the list, until the user forgets the
+    project or deletes the searchable copy.
+  - A failure of the Claude Code list or of a read does not stop the Codex conversations.
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
 - When it is on, Akra also uses the search to answer what the user says to it, and keeps decisions with their source.
@@ -1928,7 +1942,8 @@ Collection and search do not call a model.
   the Gateway and conversations continue. Archived conversations and `codex exec` runs are not in the list.
   A conversation that the Codex server cannot page (`thread/items/list`) is counted as failed.
   Text that another app, or a turn after its last client left, adds to a conversation that was already read is
-  collected when a client opens that conversation again or when the Gateway starts again.
+  collected when a client opens that conversation again or when the Gateway starts again. Claude Code does not tell the
+  Gateway about new text: it is collected at the next reading after a list, a Codex turn, or a start.
 
 ## Recovery and Limits
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub const PROJECT_STATUS_METHOD: &str = "akra/project/status";
 pub const PROJECT_CONFIGURE_METHOD: &str = "akra/project/configure";
 pub const PROJECT_READING_METHOD: &str = "akra/project/reading";
+pub const PROJECT_CLAUDE_METHOD: &str = "akra/project/claude";
 pub const PROJECT_LIST_METHOD: &str = "akra/project/list";
 pub const PROJECT_FIND_METHOD: &str = "akra/project/find";
 pub const PROJECT_LEND_METHOD: &str = "akra/project/lend";
@@ -26,6 +27,7 @@ pub const PROJECT_METHODS: &[&str] = &[
     PROJECT_STATUS_METHOD,
     PROJECT_CONFIGURE_METHOD,
     PROJECT_READING_METHOD,
+    PROJECT_CLAUDE_METHOD,
     PROJECT_LIST_METHOD,
     PROJECT_FIND_METHOD,
     PROJECT_LEND_METHOD,
@@ -47,7 +49,10 @@ pub fn is_project_method(method: &str) -> bool {
 pub fn available_when_disabled(method: &str) -> bool {
     matches!(
         method,
-        PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD | PROJECT_LIST_METHOD
+        PROJECT_STATUS_METHOD
+            | PROJECT_CONFIGURE_METHOD
+            | PROJECT_CLAUDE_METHOD
+            | PROJECT_LIST_METHOD
     )
 }
 
@@ -82,6 +87,11 @@ pub trait ProjectContextPort: Send + Sync {
     /// 거짓이면 멈춘다. 참이면 읽지 않은 대화와 읽지 못한 대화만 읽는다. 그래서 이어 읽기, 읽지 못한 것만 다시
     /// 시도하기, 색인을 지운 뒤의 다시 읽기가 모두 이 요청이다.
     fn set_reading(&self, reading: bool) -> ContextResult<ContextStatus>;
+    /// 이 PC 의 Claude Code 대화도 읽을지이다. 켜기 전에 답하면 목록에 그 프로젝트도 나오고, 글은 켠 뒤에 읽는다. 켠 뒤에
+    /// 답하면 Claude Code 에서만 온 프로젝트를 잠근 채로 더한다. 그만 읽어도 이미 읽은 것은 남는다.
+    fn set_claude(&self, _read: bool) -> ContextResult<ContextStatus> {
+        Err(ProjectContextError::Refused("claude_talks".into()))
+    }
     /// 프로젝트는 M16 이 만들고 M7 은 전한다. 꺼져 있으면 폴더만 읽어 만들고 저장하지 않으며, 조각은 비운다. 사람이 켜기
     /// 전에 잠글 프로젝트를 고른다.
     fn list(&self) -> ContextResult<ListResponse>;
@@ -127,6 +137,12 @@ pub struct ConfigureRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetReadingRequest {
     pub reading: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetClaudeRequest {
+    pub read: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

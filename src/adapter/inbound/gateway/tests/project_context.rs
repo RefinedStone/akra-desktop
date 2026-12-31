@@ -86,6 +86,10 @@ impl ProjectContextPort for Probe {
         self.call("setReading", SetReadingRequest { reading })
     }
 
+    fn set_claude(&self, read: bool) -> ContextResult<ContextStatus> {
+        self.call("setClaude", SetClaudeRequest { read })
+    }
+
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse> {
         self.call("lends", json!({"attemptIds":attempt_ids}))
     }
@@ -136,7 +140,7 @@ async fn disabled_lists_only_folders_and_refuses_all_other_work() {
         let method = example["method"].as_str().unwrap();
         let reply = kernel_request(&mut socket, key, method, example["params"].clone()).await;
         match method {
-            PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD => {
+            PROJECT_STATUS_METHOD | PROJECT_CONFIGURE_METHOD | PROJECT_CLAUDE_METHOD => {
                 assert_eq!(reply["result"], example["result"])
             }
             PROJECT_LIST_METHOD => {
@@ -153,7 +157,7 @@ async fn disabled_lists_only_folders_and_refuses_all_other_work() {
             .lock()
             .unwrap()
             .iter()
-            .all(|(key, _)| matches!(*key, "status" | "configure" | "list"))
+            .all(|(key, _)| matches!(*key, "status" | "configure" | "setClaude" | "list"))
     );
 }
 

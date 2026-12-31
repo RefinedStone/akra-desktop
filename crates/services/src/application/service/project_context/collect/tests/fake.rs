@@ -24,6 +24,7 @@ pub(super) struct Data {
     pub reads: Vec<(String, Option<String>)>,
     pub places_input: Vec<Talk>,
     pub lists: usize,
+    pub listed: Vec<TalkProvider>,
     pub writes: usize,
     pub adds: Vec<String>,
     pub reject: BTreeSet<String>,
@@ -48,6 +49,7 @@ impl TalkSourcePort for Reader {
         let listed = {
             let mut d = self.fake.data.lock().unwrap();
             d.lists += 1;
+            d.listed.push(self.provider);
             d.talks
                 .iter()
                 .filter(|(p, _)| *p == self.provider)
@@ -58,6 +60,8 @@ impl TalkSourcePort for Reader {
         if let Some(hook) = hook {
             hook();
         }
+        let failed = &self.fake.data.lock().unwrap().errors;
+        anyhow::ensure!(!failed.contains(&source_key(self.provider, "")), "no list");
         Ok(listed)
     }
 
@@ -99,7 +103,12 @@ impl ProjectContextStorePort for Fake {
     fn status(&self) -> StoreResult<ContextStatus> {
         Ok(self.data.lock().unwrap().status)
     }
-    fn configure(&self, enabled: bool, locked: &[String]) -> StoreResult<ContextStatus> {
+    fn configure(
+        &self,
+        enabled: bool,
+        locked: &[String],
+        claude: bool,
+    ) -> StoreResult<ContextStatus> {
         let mut d = self.data.lock().unwrap();
         if locked
             .iter()
@@ -111,6 +120,7 @@ impl ProjectContextStorePort for Fake {
             p.locked |= locked.contains(&p.id);
         }
         d.status.enabled = enabled;
+        d.status.claude_talks = enabled && claude;
         d.writes += 1;
         Ok(d.status)
     }
@@ -356,6 +366,14 @@ pub(super) fn fixture(enabled: bool) -> (Arc<ProjectContextCollectService>, Arc<
         });
     }
     (collector(&fake), fake)
+}
+
+/// 켰는지만 정한 물음이다. Claude 의 대화는 읽지 않는다.
+pub(super) fn asked(enabled: bool) -> ContextStatus {
+    ContextStatus {
+        enabled,
+        ..ContextStatus::default()
+    }
 }
 
 pub(super) fn finish(service: &ProjectContextCollectService) {

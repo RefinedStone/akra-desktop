@@ -695,8 +695,10 @@ pub(crate) fn build_gateway_backend(
             crate::composition::pr_creation_offer::ObservedCommandRecorder::new(kernels.clone()),
         )),
     );
+    let claude = crate::composition::claude_host::build_host();
     let project_context = super::project_context::build(
         upstream.clone(),
+        claude.as_ref().map(|claude| claude.talks.clone()),
         turn_activity.clone(),
         work_context.clone(),
         versions,
@@ -726,7 +728,7 @@ pub(crate) fn build_gateway_backend(
     let chatgpt =
         crate::composition::chatgpt_shim::build_host(delegations.desktop.clone(), chats.clone());
     let mut other_hosts = build_other_hosts()?;
-    other_hosts.extend(crate::composition::claude_host::build_host());
+    other_hosts.extend(claude.map(|claude| claude.host));
     if let Some(host) = chatgpt.host.as_ref() {
         other_hosts.push((
             crate::composition::chatgpt_shim::CHATGPT_SHIM_HOST_ID.into(),
