@@ -1942,8 +1942,9 @@ the Claude Code conversations of this computer after the user agrees to that. Co
     (`akra/project/model { use: false }`), and then deletes them. After a restart it continues. The Gateway deletes what
     it made with the model before it answers.
   - With the model, the Gateway prepares the read messages for this search, the newest first. It does this only while
-    context is on, no conversation remains to be read now, and Codex runs no turn, and it stops when a turn starts. Until
-    nine of ten messages are prepared, and without a usable model, the search uses the words only.
+    context is on, the user has not stopped the reading, no conversation remains to be read now, and Codex runs no turn.
+    It stops when a turn starts. Until nine of ten messages are prepared, and without a usable model, the search uses
+    the words only.
   - `akra/project/model {}` tells the state (`absent`, `making`, `ready`, `broken`) and how many messages are prepared.
     `akra/project/changed` announces only a change of the state; Desktop asks for the number every five seconds while the
     settings show it. A change of the state does not change `lockChanges`.

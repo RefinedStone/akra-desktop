@@ -177,7 +177,10 @@ impl ProjectContext {
             index.clone(),
             embedder,
             Box::new(move || quiet()),
-            Box::new(move || Ok(ledger.status()?.enabled)),
+            Box::new(move || {
+                let status = ledger.status()?;
+                Ok(status.enabled && status.progress.state != ReadState::Stopped)
+            }),
         ));
         let collect = Arc::new(ProjectContextCollectService::new(
             store.clone(),
