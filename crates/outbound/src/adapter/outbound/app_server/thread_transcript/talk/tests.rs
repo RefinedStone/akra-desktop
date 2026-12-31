@@ -445,7 +445,7 @@ fn every_page_of_talks_is_listed_with_the_latest_change_first() {
         "sha": null, "branch": "main", "originUrl": "https://made-up-user:made-up-password@code.example.invalid/team/sample.git"
     });
     history.lock().unwrap().talk_pages[0]["data"][0]["gitInfo"] = json!({ "originUrl": null });
-    let talks = source.talks().unwrap();
+    let talks = source.talks(&|| true).unwrap();
     let ids: Vec<_> = talks.iter().map(|talk| talk.id.as_str()).collect();
     assert_eq!(ids, ["b", "a", "c"]);
     assert_eq!(talks[0].cwd, "/work/b");
@@ -463,5 +463,5 @@ fn every_page_of_talks_is_listed_with_the_latest_change_first() {
     );
 
     history.lock().unwrap().talk_pages[2]["nextCursor"] = json!("1");
-    assert!(source.talks().is_err());
+    assert!(source.talks(&|| true).is_err());
 }

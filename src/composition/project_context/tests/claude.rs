@@ -15,6 +15,9 @@ pub(super) struct Claude {
     records: PathBuf,
     talks: ClaudeTalks,
     lists: AtomicUsize,
+    /// 앞부분을 읽으려고 연 기록 파일의 수이다.
+    opened: AtomicUsize,
+    opening: Gate,
     reads: AtomicUsize,
 }
 
@@ -28,6 +31,8 @@ impl Claude {
             records,
             talks: host.talks(),
             lists: AtomicUsize::default(),
+            opened: AtomicUsize::default(),
+            opening: Gate::default(),
             reads: AtomicUsize::default(),
         }
     }
@@ -58,9 +63,16 @@ impl Claude {
 }
 
 impl TalkSourcePort for Claude {
-    fn talks(&self) -> Result<Vec<Talk>> {
+    fn talks(&self, go_on: &dyn Fn() -> bool) -> Result<Vec<Talk>> {
         self.lists.fetch_add(1, Ordering::SeqCst);
-        self.talks.talks()
+        self.talks.talks(&|| {
+            let opens = go_on();
+            if opens {
+                self.opened.fetch_add(1, Ordering::SeqCst);
+                pass(&self.opening);
+            }
+            opens
+        })
     }
 
     fn talk_after(&self, talk_id: &str, position: Option<&str>) -> Result<TalkPage> {
@@ -327,4 +339,28 @@ fn two_lists_at_once_both_lock_a_new_claude_only_project() {
     let kilns = listed(&world).into_iter().filter(|it| it.0 == new.0);
     assert_eq!(kilns.collect::<Vec<_>>(), [new]);
     assert!(world.texts("가마").is_empty());
+}
+
+/// 거두기는 모으는 스레드의 목록을 기다리지 않는다. 거두었다고 답한 뒤에는 여는 중이던 파일 하나 말고는 열지 않는다.
+#[test]
+fn the_collectors_list_opens_no_other_record_after_the_withdrawal_is_answered() {
+    let world = world();
+    world.turn_on();
+    world.context().set_claude(true).unwrap();
+    world.collected(5);
+    for number in 0..5 {
+        let (session, folder) = (format!("kiln-{number}"), world.folder("sample-kiln"));
+        world
+            .claude
+            .wrote(&session, &folder, "가마는 목요일에 엽니다");
+    }
+    let opened = || world.claude.opened.load(Ordering::SeqCst);
+    let before = opened();
+    let (held, release) = hold(&world.claude.opening);
+    world.context().set_reading(true).unwrap();
+    held.recv_timeout(LONG).unwrap();
+    assert!(!world.context().set_claude(false).unwrap().claude_talks);
+    drop(release);
+    world.collected(3);
+    assert_eq!(opened() - before, 1);
 }

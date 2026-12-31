@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -89,7 +89,7 @@ impl ClaudeTalks {
 
 impl TalkSourcePort for ClaudeTalks {
     /// 파일의 앞에서 폴더만 읽는다. 말은 읽지 않는다.
-    fn talks(&self) -> Result<Vec<Talk>> {
+    fn talks(&self, go_on: &dyn Fn() -> bool) -> Result<Vec<Talk>> {
         let ours = self.host.state().sessions();
         let mut heads = lock(&self.heads);
         let mut talks = Vec::new();
@@ -103,6 +103,7 @@ impl TalkSourcePort for ClaudeTalks {
                 Some((_, head)) => head.clone(),
                 // 지금 열지 못한 파일은 기억하지 않는다. 다음 목록에서 다시 연다.
                 None => {
+                    ensure!(go_on(), "the list of the Claude talks was stopped");
                     let Ok(head) = read_head(&path) else {
                         continue;
                     };

@@ -73,7 +73,9 @@ pub struct TalkPage {
 /// 대화의 원본에서 사람과 AI 의 말만 읽는다 (plan 65-D1 §5). 원본마다 구현이 하나이다. 읽기만 하고 모델을 부르지 않는다.
 pub trait TalkSourcePort: Send + Sync {
     /// 최근에 바뀐 대화부터 모두 준다. 보관한 대화와 AI 가 다른 AI 에게 시킨 대화는 없다.
-    fn talks(&self) -> Result<Vec<Talk>>;
+    ///
+    /// 이 PC 의 기록 파일을 여는 구현은 하나를 열기 전마다 `go_on` 을 본다. 거짓이면 더 열지 않고 오류로 끝낸다.
+    fn talks(&self, go_on: &dyn Fn() -> bool) -> Result<Vec<Talk>>;
 
     /// `position` 뒤의 말을 오래된 것부터 읽는다. `None` 이면 처음부터이다. 한 번에 읽는 양에는 상한이 있다. `more` 가
     /// 거짓이 될 때까지 이어서 부른다. 끝까지 읽은 뒤에 같은 자리로 부르면 그 뒤에 생긴 말만 온다.
