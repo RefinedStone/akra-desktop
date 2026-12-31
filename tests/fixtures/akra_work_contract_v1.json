@@ -71,6 +71,9 @@
         "working": 1
       },
       "lockChanges": 5,
+      "deliveryProofs": {
+        "1": "2ab7028ea90f1dd96817f6b8eec9d83df726866f20e6c30c8768cb649b33f70c"
+      },
       "parts": [
         {
           "id": {
