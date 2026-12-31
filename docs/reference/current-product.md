@@ -1925,6 +1925,13 @@ the Claude Code conversations of this computer after the user agrees to that. Co
   - A failure of the Claude Code list or of a read does not stop the Codex conversations.
 - Search: `akra project find --query <text> --json` or `akra/project/find`. A locked project is not searched
   unless it is the current project or the request grants it.
+  - Text of other projects can say the name or the folder of a locked project. The answer of a search, the text that goes
+    to a bot, and the quotes on the screen show `(잠긴 프로젝트)` in its place. The ledger and the index keep the original
+    text, so unlocking brings it back. An edit of a quote keeps the hidden name when the marks stay. A name is a whole
+    word: `-`, `_`, `/`, and `.` end a word, and a Korean particle can follow it. A name that is a common word hides that
+    word everywhere.
+  - Not hidden: words that the user says, text that a bot wrote in a work before the lock, a path in another encoding
+    (`%20`), and the name of a forgotten project. Akra does not keep that name, so it cannot find it.
 - Search model: Desktop can download one model (`multilingual-e5-small`, 135 MB) for a search by meaning. It asks
   for this apart from the other answers, and shows the size, the source (Hugging Face, which sees the IP address), and
   that no conversation text is sent there. It offers this only when the Gateway answers `akra/project/model`, which is

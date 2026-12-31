@@ -1,6 +1,7 @@
 use super::*;
 use crate::application::port::outbound::talk_index_port::TalkMatch;
 mod fake;
+mod locked_names;
 use fake::*;
 use std::sync::{Mutex, mpsc::channel};
 use std::time::Duration;

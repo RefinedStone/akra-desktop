@@ -5,7 +5,7 @@ use crate::application::port::outbound::project_context_store_port::ProjectGener
 use crate::application::port::outbound::talk_index_port::{
     TalkKey, TalkMatch, TalkSearch, TalkTerm,
 };
-use crate::domain::project_context::{rules, *};
+use crate::domain::project_context::{locked_names::LockedNames, rules, *};
 use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
@@ -36,8 +36,16 @@ pub(super) fn find(
     search(service, &request, &meaning)?.response(service)
 }
 
-/// 글자 수를 세기 전에 고른 것이다.
+/// 글자 수를 세기 전에 고른 것이다. 고를 때는 원문을 보고, 고른 뒤에 가린다.
 fn search(
+    service: &ProjectContextService,
+    request: &FindRequest,
+    meaning: &LazyCell<Option<Vec<f32>>, impl FnOnce() -> Option<Vec<f32>>>,
+) -> ContextResult<Selection> {
+    Ok(select(service, request, meaning)?.hidden())
+}
+
+fn select(
     service: &ProjectContextService,
     request: &FindRequest,
     meaning: &LazyCell<Option<Vec<f32>>, impl FnOnce() -> Option<Vec<f32>>>,
@@ -51,9 +59,8 @@ fn search(
     );
     let ids = scope.ids();
     let initial = rules::rank(&scope, &request.query, &[]);
-    let chosen = |ranked, pieces, weights: &Weights| {
-        Selection::new(ranked, pieces, weights, scope.has_locked)
-    };
+    let chosen =
+        |ranked, pieces, weights: &Weights| Selection::new(ranked, pieces, weights, &scope);
     if ids.is_empty() {
         return Ok(chosen(initial, Vec::new(), &Weights(Vec::new())));
     }
@@ -166,6 +173,7 @@ pub(super) fn find_more(
         let mut new: Vec<_> = hits.into_iter().map(|hit| hit.excerpt).collect();
         new.retain(|it| !found.iter().any(|old| same(old, it)));
         new.truncate(rules::MAX_EXCERPTS);
+        hide(&mut new, &scope.locked_names);
         found.append(&mut new);
     }
     let mut used = 0;
@@ -216,7 +224,7 @@ fn add_pieces(
             |it: &ReadPiece| (&it.project_id, &it.piece_id) == (&piece.project_id, &piece.id);
         response.pieces.push(match given.iter().position(same) {
             Some(at) => given.remove(at),
-            None => snapshot(service, piece, now)?,
+            None => snapshot(service, piece, now, &before.names)?,
         });
     }
     response.pieces.append(&mut given);
@@ -373,6 +381,17 @@ fn ranked_excerpts(mut hits: Vec<TalkMatch>, ranked: &rules::RankedProjects) -> 
     hits.into_iter().map(|hit| hit.excerpt).collect()
 }
 
+/// 색인은 원문으로 찾는다. 줄 때만 가린다.
+fn hide(excerpts: &mut [TalkExcerpt], names: &LockedNames) {
+    for excerpt in excerpts {
+        // 상한만큼 긴 토막은 앞뒤가 잘렸을 수 있다.
+        excerpt.text = match excerpt.text.chars().count() {
+            EXCERPT_CHARS.. => names.mask_cut(&excerpt.text),
+            _ => names.mask(&excerpt.text),
+        };
+    }
+}
+
 fn card(candidate: &ProjectCandidate, pieces: &[&Piece]) -> String {
     let mut text: String = candidate.name.chars().take(CARD_CHARS).collect();
     let mut remaining = CARD_CHARS - text.chars().count();
@@ -401,6 +420,7 @@ struct Selection {
     cards: Vec<ProjectCard>,
     excerpts: Vec<TalkExcerpt>,
     has_locked: bool,
+    names: LockedNames,
 }
 
 impl Selection {
@@ -408,7 +428,7 @@ impl Selection {
         ranked: rules::RankedProjects,
         mut pieces: Vec<Piece>,
         weights: &Weights,
-        has_locked: bool,
+        scope: &rules::AllowedProjects<'_>,
     ) -> Self {
         // 물음에 가까운 조각이 먼저이고, 같으면 후보의 순서를 지킨다.
         pieces.sort_by_key(|piece| {
@@ -419,22 +439,26 @@ impl Selection {
         });
         let held = |piece: &Piece| weights.held_by(&words(piece));
         pieces.sort_by(|a, b| held(b).total_cmp(&held(a)));
-        let order = rules::rank_pieces(&ranked, &pieces);
-        let cards = ranked
-            .candidates()
-            .iter()
-            .map(|candidate| ProjectCard {
-                project_id: candidate.project_id.clone(),
-                text: card(candidate, &order),
-            })
-            .collect();
+        let cards = cards(&ranked, &pieces);
         Self {
             ranked,
             pieces,
             cards,
             excerpts: Vec::new(),
-            has_locked,
+            has_locked: scope.has_locked,
+            names: scope.locked_names.clone(),
         }
+    }
+
+    /// 글자 수는 가린 뒤의 글로 센다. 출처의 주소는 확인한 뒤에 `snapshot` 이 가린다.
+    fn hidden(mut self) -> Self {
+        for piece in &mut self.pieces {
+            piece.ask = piece.ask.as_ref().map(|ask| self.names.mask(ask));
+            piece.text = self.names.mask(&piece.text);
+        }
+        self.cards = cards(&self.ranked, &self.pieces);
+        hide(&mut self.excerpts, &self.names);
+        self
     }
 
     fn ranked_pieces(&self) -> Vec<&Piece> {
@@ -465,7 +489,7 @@ impl Selection {
         let now = (service.inputs.now_ms)();
         let mut read = Vec::new();
         for piece in limited.pieces {
-            read.push(snapshot(service, piece, now)?);
+            read.push(snapshot(service, piece, now, &self.names)?);
         }
         let cards = limited
             .cards
@@ -486,11 +510,29 @@ impl Selection {
     }
 }
 
-fn snapshot(service: &ProjectContextService, piece: &Piece, now: i64) -> ContextResult<ReadPiece> {
-    Ok(ReadPiece {
+fn cards(ranked: &rules::RankedProjects, pieces: &[Piece]) -> Vec<ProjectCard> {
+    let order = rules::rank_pieces(ranked, pieces);
+    let candidates = ranked.candidates().iter();
+    let cards = candidates.map(|candidate| ProjectCard {
+        project_id: candidate.project_id.clone(),
+        text: card(candidate, &order),
+    });
+    cards.collect()
+}
+
+/// 출처의 주소도 가리므로, 출처를 확인한 뒤에 가린다.
+fn snapshot(
+    service: &ProjectContextService,
+    piece: &Piece,
+    now: i64,
+    names: &LockedNames,
+) -> ContextResult<ReadPiece> {
+    let mut read = ReadPiece {
         status: service.freshness(piece, now)?,
         ..ReadPiece::from(piece)
-    })
+    };
+    names.hide(&mut read);
+    Ok(read)
 }
 
 pub(super) fn lend(
@@ -525,18 +567,20 @@ pub(super) fn lend(
     let mut lends = Vec::new();
     let mut fresh = Vec::new();
     for reference in references {
-        // 같은 시도의 재전송은 그때 적은 글을 돌려준다. 수정한 뒤의 글과 섞지 않는다.
+        // 같은 시도의 재전송은 그때 적은 글을 돌려준다. 수정한 뒤의 글과 섞지 않는다. 그 뒤에 잠근 이름은 가린다.
         if let Some(prior) = saved.iter().find(|l| {
             l.piece.project_id == reference.project_id && l.piece.piece_id == reference.piece_id
         }) {
-            lends.push(prior.clone());
+            let mut prior = prior.clone();
+            scope.locked_names.hide(&mut prior.piece);
+            lends.push(prior);
             continue;
         }
         let piece = service.active(reference)?;
         let lend = Lend {
             work_id: request.work_id.clone(),
             attempt_id: request.attempt_id.clone(),
-            piece: snapshot(service, &piece, now)?,
+            piece: snapshot(service, &piece, now, &scope.locked_names)?,
             at: now,
         };
         fresh.push(lend.clone());

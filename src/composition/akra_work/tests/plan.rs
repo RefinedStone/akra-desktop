@@ -1249,6 +1249,77 @@ async fn corrected_m10_plan_codex_with_the_real_context_store() {
     corrected_real_context_plan_sent_to(Engine::Codex).await;
 }
 
+/// 빌린 답이 잠긴 다른 프로젝트를 말해도 기획과 맡기기는 그대로 가고, 그 이름만 나가지 않는다 (#4692).
+#[tokio::test]
+async fn a_borrowed_answer_is_sent_without_the_name_of_a_locked_project() {
+    use crate::application::port::inbound::project_context_port::{
+        LockRequest, ProjectContextPort,
+    };
+    use crate::composition::project_context::tests::{World as ContextWorld, piece, talk_item};
+    use crate::domain::project_context::SourceKind;
+    const HIDDEN: &str = "환불 문구는 (잠긴 프로젝트)의 것을 그대로 씁니다";
+    for (engine, locks_first) in [
+        (Engine::Dot, true),
+        (Engine::Dot, false),
+        (Engine::Codex, true),
+        (Engine::Codex, false),
+    ] {
+        let source = ContextWorld::new();
+        let said = HIDDEN.replace("(잠긴 프로젝트)", "sample-memo");
+        source.say("talk-words", "sample-booking", &[&said]);
+        source.turn_on();
+        source.collected(4);
+        let context = source.context();
+        let lock = || {
+            let memo = source.project("sample-memo");
+            let request = LockRequest {
+                project_id: memo.id,
+                locked: true,
+                expected_generation: memo.generation,
+            };
+            context.lock(request).unwrap();
+        };
+        let seen = if locks_first { HIDDEN } else { &said };
+        if locks_first {
+            lock();
+        }
+        let booking = source.project("sample-booking");
+        // 듣는 봇이 받은 글 그대로 인용했다.
+        let quote = piece(
+            &booking,
+            SourceKind::Talk,
+            &talk_item("talk-words", 0),
+            seen,
+        );
+        assert_eq!(context.put_piece(quote).unwrap().text, seen);
+        let mut world = World::cycling(vec![]);
+        world.cycle_on = false;
+        world.stop().await;
+        world.context = Some(context.clone());
+        world.restart();
+        let bot = Arc::new(Bot {
+            past_context: true,
+            context_topic: Some(("환불 문구", "환불 문구를 화면에 보인다")),
+            ..Default::default()
+        });
+        bot.will_hear(["plan", "", "", ""]);
+        open(&world, &bot);
+        let folder = source.folder("sample-booking");
+        say_in_folder(&world, "환불 문구를 화면에 보여 주세요", &folder).await;
+        soon(|| planned(&world).is_some_and(|work| work.stage == WorkStage::Doing)).await;
+        world.stop().await;
+        let work = planned(&world).unwrap();
+        assert_eq!(work.decisions[0].answer.as_deref(), Some(seen));
+        if !locks_first {
+            lock();
+        }
+        let sent = send_corrected_plan(&world, context.clone(), &work, engine);
+        assert!(sent.contains("자료 1번의 결정을 지킨다."), "{sent}");
+        assert!(sent.contains(HIDDEN), "{sent}");
+        assert!(!sent.contains("sample-memo"), "{sent}");
+    }
+}
+
 /// Root 는 layer crate 를 직접 이름 짓지 않는다. 서비스 시험은 M1 가짜 port 를 쓰고, 이 입구 시험은
 /// 같은 계약 본보기의 읽기/빌리기만 제공한다. 쓰기와 실제 원본 읽기는 의도적으로 연결하지 않는다.
 mod fixture_context {

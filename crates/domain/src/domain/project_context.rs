@@ -1,5 +1,6 @@
 //! V2 맥락의 값만 정의한다 (#4560). 저장, 순위, 잠금 판단과 원본 읽기는 후속 이슈이다.
 //! id 와 source_ref 는 불투명한 주소이다. 시각은 epoch 밀리초이다.
+pub mod locked_names;
 pub mod repository_address;
 pub mod rules;
 use serde::{Deserialize, Serialize};

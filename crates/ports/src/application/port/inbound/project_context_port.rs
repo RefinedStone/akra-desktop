@@ -1,6 +1,6 @@
 //! V2 공통 입구와 Gateway wire 계약 (#4560). M17 이 로컬 요청에 연결한다.
 //! 꺼짐은 미지원과 다르다. 상태, 켜기, 프로젝트 목록은 꺼져 있어도 받아야 한다.
-use crate::domain::project_context::*;
+use crate::domain::project_context::{locked_names::LockedNames, *};
 use futures_util::stream::{self, BoxStream, StreamExt};
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +105,7 @@ pub trait ProjectContextPort: Send + Sync {
     fn known(&self) -> ContextResult<Vec<Project>>;
     /// 잠금은 M7 이 M4 의 규칙으로 여기와 `lend` 에서만 계산한다. 부르는 쪽은 허용 목록을 만들지 않고 사람이 이번에
     /// 허락한 것만 전한다. 잠기지 않은 프로젝트와 `current_project` 는 허락이 없어도 찾는다.
+    /// 찾지 못하는 잠긴 프로젝트의 이름과 폴더는 다른 프로젝트의 글에서도 가려서 준다 (#4692). `find_more` 와 `lend` 도 같다.
     fn find(&self, request: FindRequest) -> ContextResult<FindResponse>;
     /// 다시 들을 때이다. `find` 의 답에 토막을 많아야 20개 더한다. 앞의 열은 프로젝트를 줄이지 않은 순위이고 뒤의 열은 처음에
     /// 찾은 대화 안의 순위이다. 잠금은 `find` 와 같다. 토막의 글은 합쳐 12,000자까지이다. 더한 토막의 프로젝트는 `candidates`
@@ -118,7 +119,7 @@ pub trait ProjectContextPort: Send + Sync {
     /// 이미 적은 빌림을 읽기만 한다. 구조 보기가 `WorkView::bots` 의 시도로 묻는다.
     fn lends(&self, attempt_ids: &[String]) -> ContextResult<LendResponse>;
     /// 그 프로젝트의 지금 조각에 종류, 물음, 글이 모두 같은 것이 있으면 넣지 않고 있던 조각을 돌려준다. 오류가 아니다. 하나라도
-    /// 다르면 새 조각이다 (`rules::same_piece`).
+    /// 다르면 새 조각이다 (`rules::same_piece`). 지난 대화의 인용은 `find` 가 가린 글이어도 원문으로 적고, 답에서는 다시 가린다.
     fn put_piece(&self, request: PutPieceRequest) -> ContextResult<Piece>;
     fn edit_piece(&self, request: EditPieceRequest) -> ContextResult<Piece>;
     fn pin_piece(&self, request: PinPieceRequest) -> ContextResult<Piece>;
@@ -175,6 +176,14 @@ pub struct SetClaudeRequest {
 pub struct ListResponse {
     pub projects: Vec<ListedProject>,
     pub pieces: Vec<ListedPiece>,
+}
+
+impl ListResponse {
+    /// 목록의 글은 원문이다. `find` 와 `lend` 가 준 글과 견주기 전에 같은 이름을 가린다.
+    pub fn locked_names(&self, current: Option<&str>, granted: &[String]) -> LockedNames {
+        let projects = self.projects.iter().map(|it| &it.project);
+        LockedNames::new(projects, current, granted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

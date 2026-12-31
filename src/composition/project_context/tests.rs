@@ -171,7 +171,7 @@ impl World {
     }
 
     /// 사람과 AI 가 번갈아 말한다.
-    fn say(&self, talk_id: &str, project: &str, texts: &[&str]) {
+    pub(crate) fn say(&self, talk_id: &str, project: &str, texts: &[&str]) {
         let cwd = self.folder(project);
         let mut talks = self.codex.talks.lock().unwrap();
         let updated_at = talks.len() as i64;

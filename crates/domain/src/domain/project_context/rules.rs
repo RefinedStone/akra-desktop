@@ -1,5 +1,6 @@
 //! D1 §6–§8. M7은 먼저 `may_lend`의 ID로 장부와 색인을 제한하고, 그 결과를
 //! `rank`와 `limit_context`에 넘긴다. 허용되지 않은 프로젝트는 뺀 수에도 들어가지 않는다.
+use super::locked_names::LockedNames;
 use super::{
     Piece, PieceAuthor, PieceKind, PieceStatus, Project, ProjectCandidate, ProjectPlace,
     TalkExcerpt,
@@ -36,6 +37,8 @@ pub struct AllowedProjects<'a> {
     projects: BTreeMap<&'a str, &'a Project>,
     current: Option<&'a str>,
     pub has_locked: bool,
+    /// 허용한 프로젝트의 글에서도 가릴 이름이다.
+    pub locked_names: LockedNames,
 }
 
 impl AllowedProjects<'_> {
@@ -70,6 +73,10 @@ pub fn project_at<'a>(
     projects.next().is_none().then_some(project)
 }
 
+pub(super) fn is_denied(project: &Project, current: Option<&str>, granted: &[String]) -> bool {
+    project.locked && Some(project.id.as_str()) != current && !granted.contains(&project.id)
+}
+
 /// `granted`는 이번에 추가로 허락한 ID다. 비어도 잠기지 않은 프로젝트는 포함한다.
 /// 외부 조사처럼 같은 프로젝트에도 허락이 필요하면 `current`에 None을 준다.
 pub fn may_lend<'a>(
@@ -77,14 +84,13 @@ pub fn may_lend<'a>(
     current: Option<&str>,
     granted: &[String],
 ) -> AllowedProjects<'a> {
-    let grants: BTreeSet<_> = granted.iter().map(String::as_str).collect();
     // 같은 ID의 잠금 값이 엇갈려도 열린 쪽을 통해 그 ID의 글이 나오지 않게 한다.
     let denied: BTreeSet<_> = projects
         .iter()
-        .filter(|project| project.locked)
+        .filter(|project| is_denied(project, current, granted))
         .map(|project| project.id.as_str())
-        .filter(|id| Some(*id) != current && !grants.contains(id))
         .collect();
+    let locked_names = LockedNames::new(projects, current, granted);
     let projects: BTreeMap<_, _> = projects
         .iter()
         .filter(|project| !denied.contains(project.id.as_str()))
@@ -97,6 +103,7 @@ pub fn may_lend<'a>(
         projects,
         current,
         has_locked: !denied.is_empty(),
+        locked_names,
     }
 }
 
@@ -177,34 +184,35 @@ fn named_projects<'a>(allowed: &AllowedProjects<'a>, query: &str) -> Vec<&'a str
     ids
 }
 
+pub(super) const PARTICLES: &[&str] = &[
+    "은",
+    "는",
+    "이",
+    "가",
+    "을",
+    "를",
+    "의",
+    "에",
+    "에서",
+    "에는",
+    "에서는",
+    "로",
+    "으로",
+    "와",
+    "과",
+    "랑",
+    "이랑",
+    "도",
+    "만",
+    "부터",
+    "까지",
+    "보다",
+    "처럼",
+];
+
 /// 다른 낱말 안에 든 이름은 건너뛴다. 이름 바로 뒤에 붙은 조사는
 /// 그 뒤에서 낱말이 끝날 때만 인정한다.
 fn is_mention(before: &str, name: &str, after: &str) -> bool {
-    const PARTICLES: &[&str] = &[
-        "은",
-        "는",
-        "이",
-        "가",
-        "을",
-        "를",
-        "의",
-        "에",
-        "에서",
-        "에는",
-        "에서는",
-        "로",
-        "으로",
-        "와",
-        "과",
-        "랑",
-        "이랑",
-        "도",
-        "만",
-        "부터",
-        "까지",
-        "보다",
-        "처럼",
-    ];
     let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     if name.starts_with(word) && before.ends_with(word) {
         return false;

@@ -8,6 +8,7 @@ use crate::application::port::inbound::akra_work_host_port::{
     AkraWorkRequestError, AnswerRequest, CalledBot, DotRoom, ReadRequest, ReadResponse, SayRequest,
     SayResponse, StopRequest, StopResponse, WorkView,
 };
+use crate::application::port::inbound::project_context_port::ProjectContextError;
 use crate::application::port::outbound::akra_work_store_port::{AkraWorkStoreError, WorkChange};
 use crate::application::service::akra_work::answer::plan::show_past;
 use crate::application::service::akra_work::cycle::{MORE, dropped, thrown_by_person};
@@ -17,6 +18,7 @@ use crate::application::service::akra_work::unclean::Origins;
 use crate::domain::akra_work::attempt::AttemptState;
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::{ChunkState, Said, Speaker, WorkStage};
+use crate::domain::project_context::locked_names::LockedNames;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -194,6 +196,32 @@ impl AkraWorkHost {
         Ok(response)
     }
 
+    /// 지난 기록으로 한 답과 그 출처는 그때의 글이다. 그 뒤에 잠근 프로젝트의 이름을 가린다.
+    fn hide_locked_names(&self, said: &mut [Said]) {
+        let mut sourced: Vec<_> = said
+            .iter_mut()
+            .filter(|it| !it.read_pieces.is_empty())
+            .collect();
+        let Some(port) = self.project_context().filter(|_| !sourced.is_empty()) else {
+            return;
+        };
+        let projects = match port.known() {
+            Ok(projects) => projects,
+            // 꺼져 있으면 화면이 출처를 보이지 않는다.
+            Err(ProjectContextError::Disabled) => return,
+            Err(_) => {
+                tracing::warn!("the locked projects are not known; the sources are left out");
+                sourced.iter_mut().for_each(|it| it.read_pieces.clear());
+                return;
+            }
+        };
+        let names = LockedNames::new(&projects, None, &[]);
+        for said in sourced {
+            said.text = names.mask(&said.text);
+            said.read_pieces.iter_mut().for_each(|it| names.hide(it));
+        }
+    }
+
     pub(super) fn read(&self, request: ReadRequest) -> Result<ReadResponse, AkraWorkRequestError> {
         if request.after > MAX_CURSOR {
             return Err(invalid("akra_cursor_invalid"));
@@ -201,7 +229,8 @@ impl AkraWorkHost {
         let listening = self.listening();
         // Read speech first: a concurrent answer can leave a newer work in
         // this response, never newer speech paired with an older question.
-        let said = self.store.said(request.after).map_err(store_error)?;
+        let mut said = self.store.said(request.after).map_err(store_error)?;
+        self.hide_locked_names(&mut said);
         let works = self.store.works().map_err(store_error)?;
         let attempts = self.store.attempts(None).map_err(store_error)?;
         let works = works

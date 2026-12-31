@@ -29,6 +29,7 @@ use crate::domain::akra_work::{
 };
 use crate::domain::issue_masking::IssueTextField;
 use crate::domain::issue_secret_spans::secret_spans;
+use crate::domain::project_context::locked_names::LockedNames;
 use crate::domain::project_context::rules::project_at;
 use crate::domain::project_context::{Lend, PieceRef, ReadPiece};
 
@@ -159,6 +160,16 @@ impl From<ProjectContextError> for BorrowError {
 pub(super) struct Materials {
     request: Option<LendRequest>,
     pieces: Vec<ReadPiece>,
+    names: LockedNames,
+}
+
+/// `lend` 가 이 요청의 답에서 가리는 이름이다.
+fn locked_names(listed: &ListResponse, request: &LendRequest) -> LockedNames {
+    let current = match request.recipient {
+        ContextRecipient::Local => request.current_project.as_deref(),
+        ContextRecipient::Dot => None,
+    };
+    listed.locked_names(current, &request.granted_projects)
 }
 
 pub(super) fn reference(piece: &ReadPiece) -> PieceRef {
@@ -263,7 +274,9 @@ impl Materials {
         let granted = self.granted_projects().unwrap_or_default();
         let lent = past_piece(decision).and_then(|past| {
             let locked = decision.locked || granted.contains(&past.project_id);
-            let same = |it: &ReadPiece| locked || decision.answer.as_ref() == Some(&it.text);
+            // 기획한 뒤에 잠근 이름이 답에 있을 수 있다.
+            let answer = decision.answer.as_ref().map(|it| self.names.mask(it));
+            let same = |it: &ReadPiece| locked || answer.as_ref() == Some(&it.text);
             let mut pieces = self.pieces.iter();
             pieces.position(|it| reference(it) == *past && same(it))
         });
@@ -355,15 +368,17 @@ impl DotThrowService {
         }
         let listed = port.list()?;
         let current_project = current_project(work, &listed);
-        // 잠기지 않은 결정은 조각이 지워졌거나 글이 바뀌었어도 막지 않는다. 일이 정한 답을 보낸다.
+        // 잠기지 않은 결정은 조각이 지워졌거나 글이 바뀌었어도 막지 않는다. 일이 정한 답을 보낸다. 이름을 가린 것은 바뀐 것이 아니다.
+        let names = listed.locked_names(None, &[]);
         let lendable = |decision: &Decision, past: &PieceRef| {
+            let answer = decision.answer.as_ref().map(|it| names.mask(it));
             let mut pieces = listed.pieces.iter().map(|entry| &entry.piece);
             decision.locked
                 || is_locked(&listed, &past.project_id)
                 || pieces.any(|it| {
                     it.id == past.piece_id
                         && it.project_id == past.project_id
-                        && decision.answer.as_ref() == Some(&it.text)
+                        && answer.as_ref() == Some(&names.mask(&it.text))
                 })
         };
         let required: Vec<_> = kept
@@ -468,6 +483,7 @@ impl DotThrowService {
         }
         let pieces = lends.into_iter().map(|l| l.piece).collect();
         Ok(Materials {
+            names: locked_names(&listed, &request),
             request: Some(request),
             pieces,
         })
@@ -526,7 +542,8 @@ struct Permission<'a> {
 impl Permission<'_> {
     // 재전송 때에는 현재 목록보다 그 시도에 이미 적힌 스냅샷이 앞선다.
     fn expected(&self, r: &PieceRef) -> Option<ReadPiece> {
-        self.prior
+        let mut piece = self
+            .prior
             .iter()
             .find(|l| reference(&l.piece) == *r)
             .map(|l| l.piece.clone())
@@ -537,7 +554,9 @@ impl Permission<'_> {
                     .map(|entry| &entry.piece)
                     .find(|p| p.id == r.piece_id && p.project_id == r.project_id)
                     .map(ReadPiece::from)
-            })
+            })?;
+        locked_names(self.listed, &self.request).hide(&mut piece);
+        Some(piece)
     }
 
     fn record(

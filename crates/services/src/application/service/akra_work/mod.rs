@@ -482,14 +482,18 @@ impl<'a> PastContext<'a> {
                 "akra_past_changed"
             );
         }
+        let names = listed.locked_names(None, &[]);
         for answer in self.questions.iter().flat_map(|question| &question.answers) {
             let piece = &answer.piece;
             ensure!(
                 listed.pieces.iter().any(|listed| {
-                    let current = &listed.piece;
-                    current.id == piece.piece_id
-                        && current.project_id == piece.project_id
-                        && current.covered_by.is_none()
+                    if listed.piece.id != piece.piece_id {
+                        return false;
+                    }
+                    let mut current = ReadPiece::from(&listed.piece);
+                    names.hide(&mut current);
+                    current.project_id == piece.project_id
+                        && listed.piece.covered_by.is_none()
                         && listed.status == PieceStatus::Current
                         && current.ask == piece.ask
                         && current.text == piece.text
