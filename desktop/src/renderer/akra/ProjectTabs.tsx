@@ -46,8 +46,11 @@ export function ProjectTabs({ snapshot, busy, editing, stage, children }: {
   const view = jobs.find(v => v.work.id === choice.work) ?? jobs[0];
   const latest = spokenWorks(snapshot, recent)[0]?.work.id;
   const current = tabKey(selected);
-  const stay = () => busy() || !!editing || !!panel.current?.contains(document.activeElement)
-    || !!panel.current?.querySelector(".akra-scroll")?.scrollTop;
+  const stay = () => {
+    const node = panel.current;
+    return busy() || !!editing || node?.contains(document.activeElement) || !!node?.scrollTop ||
+      Array.from(node?.querySelectorAll(".akra-scroll, .akra-table-scroll") ?? []).some(el => el.scrollTop || el.scrollLeft);
+  };
   // 새 말의 소속이 정해질 때만 따라간다. 다른 일의 완료·봇의 답은 선택을 바꾸지 않는다.
   useLayoutEffect(() => {
     if (!tabs.length || (choice.pinned && matching >= 0)) return;

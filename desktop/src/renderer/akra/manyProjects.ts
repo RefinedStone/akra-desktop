@@ -18,23 +18,32 @@ export function label(project: (Pick<ProjectView, "name"> & Partial<Pick<Project
   return project.name ?? t("akra.context.locked");
 }
 
-/** 같은 이름이 두 번 보이면 ID 순으로 번호만 붙인다. 탭 순서가 바뀌어도 구별할 수 있다. */
+/** 탭과 모든 후보가 한 이름표를 쓴다. 같은 이름은 순서나 후보 수와 관계없이 키로 구별한다. */
 export function displayProjects(read: ReadResult): ReadResult {
   if (!read.projects) return read;
-  const ids = new Map<string, string[]>();
-  for (const p of read.projects) {
-    if (!p.name) continue;
-    const list = ids.get(p.name) ?? [];
-    list.push(projectKey(p));
-    ids.set(p.name, list);
+  const labels = new Map<string, string | null>();
+  for (const part of read.parts ?? []) {
+    for (const c of part.candidates ?? []) labels.set(projectKey(c.project), c.name);
   }
-  for (const group of ids.values()) group.sort();
-  const projects = read.projects.map(p => {
-    const group = p.name && ids.get(p.name);
-    if (!group || group.length < 2) return p;
-    return { ...p, name: p.name + " · " + (group.indexOf(projectKey(p)) + 1) };
-  });
-  return { ...read, projects };
+  for (const p of read.projects) labels.set(projectKey(p), p.name);
+  const groups = new Map<string, string[]>();
+  for (const [id, name] of labels) {
+    if (!name) continue;
+    const keys = groups.get(name) ?? [];
+    keys.push(id);
+    groups.set(name, keys);
+  }
+  for (const [name, keys] of groups) {
+    if (keys.length < 2) continue;
+    keys.sort((a, b) => a.localeCompare(b, "en"));
+    keys.forEach((id, i) => labels.set(id, name + " · " + (i + 1)));
+  }
+  const display = (key: ProjectKey, name: string | null) => name === null ? null : labels.get(projectKey(key)) ?? null;
+  const projects = read.projects.map(p => ({ ...p, name: display(p, p.name) }));
+  const parts = read.parts?.map(part => ({
+    ...part, candidates: part.candidates?.map(c => ({ ...c, name: display(c.project, c.name) })),
+  }));
+  return { ...read, projects, parts };
 }
 
 export function projectContext(context: KnownContext, projects: readonly ProjectView[]): KnownContext {

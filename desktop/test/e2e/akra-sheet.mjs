@@ -710,6 +710,64 @@ try {
     assert.doesNotMatch(await page.getByTestId("akra-workspace").evaluate(node => node.outerHTML), /별빛 서점|목록의 다른 이름|옛 이름/);
     passed("V3 follows a person's project, keeps its map aligned, and retires locked or forgotten display names");
 
+    await many(7);
+    const changedProject = () => page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.projects.unshift(data.projects.splice(2, 1)[0]);
+      data.said.push({ ...data.said[0], number: 6, text: "별빛 서점도.", workId: "job-2" });
+      f.publish(data);
+    });
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      const candidates = [0, 6, 5].map(index => {
+        const { id, generation, name } = data.projects[index];
+        return { project: { id, generation }, name };
+      });
+      data.parts.push({ id: { number: 1, order: 8 }, occurrence: 1, version: 1, text: "알림도.",
+        project: null, state: "asking", workId: null, candidates });
+      f.publish(data);
+    });
+    await parts.first().waitFor();
+    assert.deepEqual(await parts.first().getByRole("button").allTextContents(), ["키캡", "메모 · 2", "메모 · 1"]);
+    assert.match(await tabs.nth(5).innerText(), /메모 · 1/);
+    await parts.first().getByText("메모 · 1").click();
+    assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls[0].params.assignment.project.id), "project-5");
+    await page.getByTestId("akra-correct").locator("summary").click();
+    await page.getByTestId("akra-correct").getByText("메모 · 2").click();
+    assert.equal(await page.evaluate(() => window.__akraSheetFixture.calls[1].params.assignment.project.id), "project-6");
+    passed("V3 duplicate labels point to the same projects in tabs, reversed candidates, and corrections");
+
+    await many();
+    await page.evaluate(() => {
+      const f = window.__akraSheetFixture, data = structuredClone(f.source.getSnapshot());
+      data.works[0].bots = Array.from({ length: 25 }, (_, n) => ({
+        attemptId: "a-" + n, chunkId: null, role: "plan", engine: "codex", state: "thrown",
+      }));
+      f.publish(data);
+    });
+    await page.getByTestId("akra-map-toggle").click();
+    const columns = page.getByTestId("akra-map").locator(".akra-scroll");
+    await columns.last().evaluate(node => { node.scrollTop = 134; });
+    assert.equal(await columns.first().evaluate(node => node.scrollTop), 0);
+    await changedProject();
+    await page.getByTestId("akra-follow").waitFor();
+    assert.equal(await columns.last().evaluate(node => node.scrollTop), 134);
+    assert.match(await page.getByTestId("akra-map").innerText(), /키캡/);
+    passed("V3 reading the second map column holds the project and bot scroll independently of the first column");
+
+    await many();
+    await hidden.window.evaluate(window => window.setSize(945, 530));
+    await page.evaluate(() => window.__akraSheetFixture.zoom(1.5));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".main-view")).zoom === "1.5");
+    const panel = page.getByRole("tabpanel");
+    const offset = await panel.evaluate(node => { node.scrollTop = 6; return node.scrollTop; });
+    assert.ok(offset > 0, "the narrow panel itself scrolls");
+    await changedProject();
+    await page.getByTestId("akra-follow").waitFor();
+    assert.equal(await panel.evaluate(node => node.scrollTop), offset);
+    assert.match(await page.getByTestId("akra-sheet").innerText(), /환불/);
+    passed("V3 reading a narrow panel also keeps the current sheet");
+
     await many(12);
     assert.match(await tabs.nth(5).innerText(), /메모 · 1/);
     assert.match(await tabs.nth(6).innerText(), /메모 · 2/);
