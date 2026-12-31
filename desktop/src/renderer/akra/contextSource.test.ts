@@ -73,7 +73,7 @@ it("keeps the list after a failed read but says that a lock could have changed, 
   expect(changed).toHaveBeenCalledTimes(5);
 });
 
-it("hides the name of a new repository as soon as it is locked or forgotten", async () => {
+it.each([0, 7])("hides a new repository after the first lock on a connection that saw %i earlier changes", async (prior) => {
   const folder = listed.newFolders![0]!, project = listed.projects[0]!;
   const work = { project: "sample/new", repository: { id: "R_1", workspace: folder, baseBranch: "main" } } as Work;
   // 첫 대화가 생겨 목록에 들어온 뒤에 잠그거나 잊는다. 그 사이에 화면이 목록을 다시 읽지 못했을 수도 있다.
@@ -81,6 +81,7 @@ it("hides the name of a new repository as soon as it is locked or forgotten", as
   const locked: ListContextResult = { projects: [{ ...known, project: { ...known.project, locked: true } }], pieces: [] };
   for (const [after, name] of [[locked, "잠긴 프로젝트"], [{ projects: [], pieces: [] }, "알 수 없는 프로젝트"]] as const) {
     const g = setup();
+    g.source.observeLocks(prior);
     const seen: string[] = [];
     g.source.subscribe(() => seen.push(workProjectName(g.source.getSnapshot(), work)));
     await g.source.refresh();

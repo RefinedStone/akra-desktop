@@ -105,7 +105,8 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
   let snapshot: ReadResult = { said: [], works: [] };
   let disposed = false, reading = false, dirty = false;
   // 잠그거나 풀면 앞의 답에서 가리는 이름이 바뀐다. 그때는 처음부터 다시 읽는다.
-  let lockChanges = 0, whole = false;
+  // work/read의 누적값과 다른 창이 이미 바꾼 뒤에 구독한 알림의 수는 비교하지 않는다.
+  let lockChanges = 0, notifiedLocks = 0, whole = false;
   let uninstall: (() => void) | undefined;
   const listeners = new Set<() => void>();
   const sending = new Set<string>();
@@ -210,12 +211,12 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         if (isCurrent() && Object.keys(useAkraSurface.getState().resends).length) useAkraSurface.setState({ resends: {} });
         const all = whole;
         const cursor = all ? 0 : after();
-        const started = lockChanges;
+        const started = notifiedLocks;
         whole = false;
         const delta = await client.requestBounded<ReadResult>(methods.read, { after: cursor }, waitMs)
           .catch((error: unknown) => { whole ||= all; throw error; });
         if (disposed) return;
-        if (started !== lockChanges) continue;
+        if (started !== notifiedLocks) continue;
         if (delta.lockChanges !== undefined && delta.lockChanges < lockChanges) {
           whole = true;
           throw new Error("Stale project snapshot");
@@ -231,13 +232,12 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
         }
         const next = combine(cursor ? snapshot : { works: [], said: [] }, delta);
         lockChanges = next.lockChanges ?? lockChanges;
-        const accepted = lockChanges;
         await reconcile(next);
         if (disposed) return;
-        if (accepted !== lockChanges) continue;
+        if (started !== notifiedLocks) continue;
         const offers = await resendOffers(dirty ? [] : before, next);
         if (disposed) return;
-        if (accepted !== lockChanges) continue;
+        if (started !== notifiedLocks) continue;
         snapshot = next;
         retries = 0;
         // 목록을 다시 읽으면 이전 답의 가림도 바뀐다. 자동 재시도는 두 번만 한다.
@@ -389,9 +389,10 @@ export function connectAkra(client: Client, open: (room: Room) => Promise<void>,
     },
   };
   const unsubscribe = client.onNotification((method, params) => {
-    const seen = method === PROJECT_CHANGED ? (params as Partial<ProjectChanged> | undefined)?.lockChanges ?? lockChanges : lockChanges;
-    if (Number.isSafeInteger(seen) && seen > lockChanges) {
-      invalidate(seen);
+    const seen = method === PROJECT_CHANGED ? (params as Partial<ProjectChanged> | undefined)?.lockChanges : undefined;
+    if (seen !== undefined && Number.isSafeInteger(seen) && seen > notifiedLocks) {
+      notifiedLocks = seen;
+      invalidate(lockChanges);
       void refresh();
     } else if (method === AKRA_WORK_CHANGED) void refresh();
   });

@@ -524,6 +524,29 @@ it("invalidates names immediately, ignores a late read, and never rolls back the
   expect(JSON.stringify(seen)).not.toContain("민트 서점");
 });
 
+it("hides a late window's tabs and rejects an older reply on its first local lock notification", async () => {
+  const g = setup();
+  const visible = { ...multiple(0), lockChanges: 7 };
+  g.api.read = async () => visible;
+  g.start();
+  await vi.waitFor(() => expect(state().source?.getSnapshot()).toEqual(visible));
+  const source = state().source!;
+  const seen: ReadResult[] = [];
+  source.subscribe(() => seen.push(source.getSnapshot()));
+  let release!: (value: ReadResult) => void;
+  g.api.read = () => new Promise(resolve => { release = resolve; });
+  g.change();
+  g.lockChanged(1);
+  expect(source.getSnapshot().projects).toEqual([]);
+  expect(source.getSnapshot().said.map(s => s.text)).toEqual(["사람이 한 말"]);
+  g.api.read = async () => multiple(8);
+  release(visible);
+  await vi.waitFor(() => expect(source.getSnapshot()).toEqual(multiple(8)));
+  g.lockChanged(1);
+  expect(g.reads).toEqual([0, 2, 0]);
+  expect(JSON.stringify(seen)).not.toContain("민트 서점");
+});
+
 it("replaces old lines if a newer lock arrives in a delta before its notification", async () => {
   const g = setup();
   g.api.read = async () => multiple(0);
