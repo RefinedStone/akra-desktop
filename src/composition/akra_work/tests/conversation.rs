@@ -539,7 +539,7 @@ async fn stopping_keeps_the_already_merged_chunk_and_unmerged_pull_reference() {
 mod many {
     use super::*;
     use crate::application::port::inbound::akra_work_host_port::{
-        OtherProjects, ProjectState, WaitReason,
+        OtherProjects, ProjectState, WaitReason, delivery_proof,
     };
     use crate::application::port::outbound::akra_work_project_port::{
         AkraWorkProjectPort, RepositoryIssue,
@@ -586,7 +586,7 @@ mod many {
                 .map(|i| ListedProject {
                     project: Project {
                         id: key(i).id,
-                        generation: 1,
+                        generation: 0,
                         name: if i < 3 {
                             "같은 이름".into()
                         } else {
@@ -613,7 +613,7 @@ mod many {
     fn key(i: usize) -> ProjectKey {
         ProjectKey {
             id: format!("p{i}"),
-            generation: 1,
+            generation: 0,
         }
     }
 
@@ -840,11 +840,14 @@ mod many {
     fn hidden(r: &ReadResponse) {
         let payload = serde_json::to_string(r).unwrap();
         assert!(!payload.contains("예시3"), "{payload}");
+        assert_eq!(r.said[1].workspace, None);
+        assert_eq!(r.delivery_proofs.len(), 1);
         assert_eq!(
-            r.works[0].work.decisions[0].answer.as_deref(),
-            Some("오전 9시입니다.")
+            r.delivery_proofs[&2],
+            delivery_proof("어느 쪽을 쓸까요?", "/work/예시3")
         );
-        assert_eq!(r.works[0].work.goal, "3번의 검색을 고쳐 줘.");
+        assert_eq!(r.said[0].text, "3번의 검색을 고쳐 줘.");
+        assert_eq!(r.parts.as_ref().unwrap()[0].text, r.said[0].text);
         assert_eq!(r.parts.as_ref().unwrap()[1].state, PartState::Asking);
         assert!(r.works[0].work.repository.is_none());
     }
@@ -854,6 +857,8 @@ mod many {
         let world = World::new();
         let (port, policy) = with_names(&world);
         let before = read(&world, 0).await;
+        assert!(before.delivery_proofs.is_empty());
+        assert_eq!(before.said[1].workspace.as_deref(), Some("/work/예시3"));
         assert_eq!(before.projects.unwrap().len(), 1);
         assert_eq!(
             before.parts.unwrap()[1].candidates[1].name.as_deref(),
@@ -863,6 +868,20 @@ mod many {
         policy.number.store(1, Ordering::SeqCst);
         let locked = read(&world, 0).await;
         hidden(&locked);
+        assert_eq!(
+            locked.works[0].work.decisions[0].answer.as_deref(),
+            Some("오전 9시입니다.")
+        );
+        assert_eq!(locked.works[0].work.goal, "3번의 검색을 고쳐 줘.");
+        assert_eq!(
+            locked.works[0].work.questions[0].text,
+            "(잠긴 프로젝트)의 위치는?"
+        );
+        assert!(read(&world, 2).await.delivery_proofs.is_empty());
+        assert_eq!(
+            read(&world, 1).await.delivery_proofs,
+            locked.delivery_proofs
+        );
         assert_eq!(locked.lock_changes, Some(1));
         assert_eq!(locked.projects.unwrap()[0].name, None);
         assert!(locked.parts.unwrap()[1].candidates[0].name.is_none());
@@ -913,6 +932,112 @@ mod many {
         assert_eq!(late.said.len(), 3);
     }
 
+    // p3에는 일도 후보도 없다. p1의 표시 글만으로는 가릴 이름을 찾을 수 없다.
+    fn other_name() -> Work {
+        use crate::domain::akra_work::sheet::{SheetBody, SheetPart};
+        let mut w = task(1);
+        w.questions = deciding().questions;
+        w.questions[0].text = "예시3의 시간은?".into();
+        w.questions[0].options[0].label = "예시3과 같이".into();
+        w.decisions = deciding().decisions;
+        w.decisions[0].answer = Some("예시3과 같은 오전".into());
+        w.chunks[0].note = Some("예시3 표시".into());
+        w.check = Some("예시3 확인".into());
+        w.sheet = vec![SheetPart {
+            id: "summary".into(),
+            title: Some("예시3 표제".into()),
+            folded: false,
+            body: SheetBody::Text {
+                text: "예시3에 맞춤".into(),
+            },
+        }];
+        w
+    }
+
+    fn only_original_and_status(r: &ReadResponse) {
+        assert!(!serde_json::to_string(r).unwrap().contains("예시3"));
+        assert_eq!(r.said[0].text, "1번의 검색을 고쳐 줘.");
+        assert_eq!(r.parts.as_ref().unwrap()[0].text, r.said[0].text);
+        let w = &r.works[0].work;
+        assert_eq!(w.id, "w-1");
+        assert_eq!(w.questions[0].id, deciding().questions[0].id);
+        assert!(w.questions[0].options.is_empty());
+        assert!(w.sheet.is_empty() && w.decisions.is_empty());
+        assert_eq!(tabs(r)[0].1, ProjectState::Deciding);
+    }
+
+    #[tokio::test]
+    async fn failed_catalog_cannot_expose_a_name_only_in_another_works_display() {
+        let world = World::new();
+        let (port, policy) = connect(&world, 3);
+        record(&ledger(&world), vec![other_name()]);
+        let before = read(&world, 0).await;
+        assert!(serde_json::to_string(&before).unwrap().contains("예시3"));
+        for op in ["known", "status"] {
+            port.state.lock().unwrap().fails = Some(op);
+            only_original_and_status(&read(&world, 0).await);
+        }
+        port.state.lock().unwrap().fails = None;
+        policy.lock_during_read.store(true, Ordering::SeqCst);
+        only_original_and_status(&read(&world, 0).await);
+        port.state.lock().unwrap().listed.projects[2].project.locked = true;
+        let locked = read(&world, 0).await;
+        assert!(!serde_json::to_string(&locked).unwrap().contains("예시3"));
+        assert_eq!(
+            locked.works[0].work.questions[0].options.len(),
+            before.works[0].work.questions[0].options.len()
+        );
+        port.state.lock().unwrap().listed.projects[2].project.locked = false;
+        assert_eq!(read(&world, 0).await.works, before.works);
+    }
+
+    #[tokio::test]
+    async fn forgotten_or_reused_piece_sources_cannot_release_old_answers_or_display_text() {
+        use crate::domain::project_context::{
+            PieceKind, PieceRef, PieceStatus, ReadPiece, SourceKind,
+        };
+        let world = World::new();
+        let (port, _) = connect(&world, 3);
+        let db = ledger(&world);
+        let mut w = other_name();
+        w.decisions[0].borrowed = Some(PieceRef {
+            project_id: key(3).id,
+            piece_id: "old".into(),
+        });
+        record(&db, vec![w]);
+        let mut s = say("예시3에서 본 답");
+        s.who = Speaker::Akra;
+        s.read_pieces = vec![ReadPiece {
+            kind: PieceKind::Fact,
+            status: PieceStatus::Unchecked,
+            piece_id: "old".into(),
+            project_id: key(3).id,
+            ask: None,
+            text: "예시3에서 읽음".into(),
+            source_kind: SourceKind::Said,
+            source_ref: "3".into(),
+            source_version: None,
+            seen_at: START,
+            said_at: None,
+        }];
+        db.say(&s).unwrap();
+        let mut reply = say("예시3과 관련된 일");
+        reply.who = Speaker::Akra;
+        reply.work_id = Some("w-1".into());
+        db.say(&reply).unwrap();
+        let before = read(&world, 0).await;
+        assert_eq!(before.said[1].read_pieces, s.read_pieces);
+        let mut gone = port.state.lock().unwrap().listed.projects.remove(2);
+        only_original_and_status(&read(&world, 0).await);
+        gone.project.generation += 1;
+        gone.project.name = "다시 연 이름".into();
+        port.state.lock().unwrap().listed.projects.push(gone);
+        let reused = read(&world, 0).await;
+        only_original_and_status(&reused);
+        assert!(reused.said[1].read_pieces.is_empty());
+        assert_eq!(reused.said[1].text, reused.said[2].text);
+    }
+
     #[tokio::test]
     async fn a_deferred_call_is_not_running_and_masking_a_title_keeps_the_original_speech() {
         use crate::domain::akra_work::attempt::Role;
@@ -950,8 +1075,34 @@ mod many {
             "(잠긴 프로젝트)의 검색을 고쳐 줘."
         );
         assert!(masked.works[0].bots.is_empty());
+        assert_eq!(tabs(&masked), [("p3", ProjectState::Working, None)]);
         port.state.lock().unwrap().listed.projects[2].project.locked = false;
         assert_eq!(read(&world, 0).await.works[0].work.goal, w.goal);
+    }
+
+    #[tokio::test]
+    async fn off_keeps_the_existing_nonempty_response() {
+        let world = World::new();
+        let db = ledger(&world);
+        record(&db, vec![task(1)]);
+        let mut message = say("지금 하는 말");
+        message.workspace = Some("/work/예시3".into());
+        db.say(&message).unwrap();
+        let old = read(&world, 0).await;
+        let (port, _) = connect(&world, 3);
+        port.state.lock().unwrap().status.enabled = false;
+        let off = read(&world, 0).await;
+        assert_eq!(off, old);
+        let json = serde_json::to_value(off).unwrap();
+        for key in [
+            "projects",
+            "parts",
+            "lockChanges",
+            "others",
+            "deliveryProofs",
+        ] {
+            assert!(json.get(key).is_none());
+        }
     }
 
     #[tokio::test]
@@ -1079,6 +1230,6 @@ mod many {
         println!(
             "300 projects / 20 works / 1000 attempts / 3000 messages / RPC through JSON bytes (us) {times:?}"
         );
-        assert!(times[4] < 100_000, "{times:?}");
+        assert!(times[9] < 100_000, "{times:?}");
     }
 }

@@ -2,7 +2,7 @@
 //! resolves a repository over the network, or grants an engine permission.
 //! The listener reads the recorded speech on its own thread.
 use crate::application::port::inbound::akra_work_host_port::{
-    Listening, OtherProjects, ProjectState, ProjectView, WaitReason,
+    Listening, OtherProjects, ProjectState, ProjectView, WaitReason, delivery_proof,
 };
 use crate::application::port::inbound::project_context_port::ProjectContextPort;
 use crate::application::port::outbound::akra_work_store_port::WorkSnapshot;
@@ -14,8 +14,9 @@ use crate::domain::akra_work::{
 use crate::domain::project_context::{
     Project, ProjectPlace,
     locked_names::{LOCKED_NAME, LockedNames},
+    rules::{is_project, seen_by_writer},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -377,6 +378,7 @@ impl AkraWorkHost {
             })
             .collect();
         ReadResponse {
+            delivery_proofs: Default::default(),
             projects: None,
             others: None,
             lock_changes: None,
@@ -427,6 +429,7 @@ impl AkraWorkHost {
         view.said.retain(|s| s.number > after);
         let mut response = self.response(view, listening);
         let now = (self.now)();
+        let mut unverified = BTreeSet::new();
         for w in &mut response.works {
             if let Some(key) = &w.work.project_id {
                 let tab = tabs.entry(key.clone()).or_default();
@@ -434,10 +437,24 @@ impl AkraWorkHost {
                 let (state, reason) = self.status_of(w, now);
                 tab.raise(state, reason);
             }
+            if !names.checked
+                || w.past_projects
+                    .values()
+                    .flatten()
+                    .any(|id| !names.source(id))
+                || w.work
+                    .project_id
+                    .as_ref()
+                    .is_some_and(|k| !names.present(k))
+            {
+                unverified.insert(w.work.id.clone());
+                hide_derived(&mut w.work);
+            }
             names.hide_work(&mut w.work);
         }
         for s in &mut response.said {
-            names.hide_said(s);
+            let stale = s.work_id.as_ref().is_some_and(|id| unverified.contains(id));
+            names.hide_said(s, stale, &mut response.delivery_proofs);
         }
         for part in &mut parts {
             part.candidates.retain_mut(|candidate| {
@@ -659,23 +676,43 @@ impl<'a> Names<'a> {
             .map(|p| self.hidden.mask(&p.name))
     }
 
-    fn hide_said(&self, s: &mut Said) {
-        s.workspace = s
-            .workspace
-            .take()
-            .filter(|path| self.checked && self.hidden.mask(path) == *path);
-        if s.who == Speaker::Me {
-            return;
-        }
-        if !self.checked
-            || s.read_pieces
-                .iter()
-                .any(|p| !self.projects.contains_key(p.project_id.as_str()))
+    // 조각의 출처에는 세대가 없다. 잊은 뒤 같은 id가 다시 생겨도 옛 글을 새 출처로 보지 않는다.
+    fn source(&self, id: &str) -> bool {
+        let mut matching = self
+            .projects
+            .values()
+            .filter(|p| is_project(id, &p.id))
+            .peekable();
+        matching.peek().is_some() && matching.all(|p| p.generation == 0)
+    }
+
+    fn hide_said(&self, s: &mut Said, stale: bool, proofs: &mut BTreeMap<u64, String>) {
+        if let Some(path) = &s.workspace
+            && (!self.checked || self.hidden.mask(path) != *path)
         {
-            s.text = UNCHECKED.into();
+            if s.who == Speaker::Me {
+                proofs.insert(s.number, delivery_proof(&s.text, path));
+            }
+            s.workspace = None;
+        }
+        let unknown = !self.checked
+            || stale
+            || s.read_pieces.iter().any(|p| {
+                !self.source(&p.project_id)
+                    || seen_by_writer(&p.piece_id).any(|id| !self.source(id))
+            })
+            || s.project_candidates
+                .iter()
+                .any(|c| !self.source(&c.project_id));
+        if unknown {
+            if s.who != Speaker::Me {
+                s.text = UNCHECKED.into();
+            }
             s.read_pieces.clear();
         } else {
-            self.mask(&mut s.text);
+            if s.who != Speaker::Me {
+                self.mask(&mut s.text);
+            }
             for piece in &mut s.read_pieces {
                 self.hidden.hide(piece);
                 self.optional(&mut piece.source_version);
@@ -685,6 +722,9 @@ impl<'a> Names<'a> {
             let Some(p) = self.projects.get(c.project_id.as_str()) else {
                 return false;
             };
+            if p.generation != 0 {
+                return false;
+            }
             c.name = if p.locked {
                 LOCKED_NAME.into()
             } else {
@@ -775,6 +815,20 @@ impl<'a> Names<'a> {
             }
         }
     }
+}
+
+// 다른 프로젝트의 이름은 그 프로젝트의 일이나 후보 없이도 질문과 한 장에만 있을 수 있다.
+// 원본 장부는 건드리지 않고 읽기 결과에서 상태와 물음의 id를 남긴다.
+fn hide_derived(work: &mut Work) {
+    work.goal = UNCHECKED.into();
+    work.check = None;
+    for q in &mut work.questions {
+        q.text = UNCHECKED.into();
+        q.options.clear();
+    }
+    work.decisions.clear();
+    work.chunks.clear();
+    work.sheet.clear();
 }
 
 pub(super) fn parse<T: DeserializeOwned>(params: Value) -> Result<T, AkraWorkRequestError> {
