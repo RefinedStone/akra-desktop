@@ -2236,6 +2236,104 @@ fn questions_that_are_asked_again_fit_on_the_card_and_are_answered_by_speech() {
     }
 }
 
+/// 듣는 봇이 지난 기록을 보고 적은 답은 그 기록의 프로젝트와 함께 가려진다. 사람의 말에 그대로 있는 답은 사람의 것이다 (#4637).
+#[test]
+fn an_answer_that_the_listening_bot_took_from_the_past_goes_with_its_project() {
+    let ask = "저장 위치";
+    for (speech, own) in [
+        ("지난번 샘플처럼 해 줘", false),
+        ("샘플은 로컬에 둔다. 그렇게 해 줘", true),
+    ] {
+        for forgotten in [false, true] {
+            let world = with_context(plan("person", json!([person(ask, &["서버"])])));
+            let context = world.context.clone().unwrap();
+            context.state.lock().unwrap().status.enabled = false;
+            world.step().unwrap();
+            context.state.lock().unwrap().status.enabled = true;
+            let id = world.work().decisions[0].id.clone();
+            assert!(heard_as(&world, speech, Some((&id, BORROWED))).contains(BORROWED));
+            let decision = world.work().decisions[0].clone();
+            assert_eq!(decision.answer.as_deref(), Some(BORROWED));
+            let ids = [decision.id.as_str()];
+            let copy = "내 컴퓨터에만 남긴다";
+            world.then(split(&[
+                (copy, &ids),
+                (copy, &[]),
+                (copy, &[]),
+                (copy, &[]),
+            ]));
+            while world.calls().len() < 2 {
+                world.step().unwrap();
+            }
+            // 풀려 있는 동안에는 간다.
+            assert!(world.outbound.lock().unwrap()[1].contains(BORROWED));
+            hide(&world, forgotten);
+            let card = heard(&world);
+            assert_eq!(card.contains(copy), own, "{speech}: {card}");
+            if own {
+                world.then(review(&[]));
+                world.run();
+                assert!(world.outbound.lock().unwrap()[2].contains(BORROWED));
+                assert_eq!(world.work().stage, WorkStage::Doing);
+                continue;
+            }
+            world.then(plan("person", json!([person(ask, &["서버"])])));
+            world.run();
+            let work = world.work();
+            assert_eq!(work.decisions.len(), 1);
+            assert_eq!(
+                (&work.decisions[0].answer, work.questions.len()),
+                (&None, 1)
+            );
+            let sheet = serde_json::to_string(&work.sheet).unwrap();
+            assert!(sheet.contains(BORROWED), "{sheet}");
+            // 이번에는 자기 말로 답한다. 앞의 답은 어디로도 가지 않는다.
+            let ids = [work.decisions[0].id.as_str()];
+            heard_as(&world, "서버에 두자", Some((ids[0], "서버")));
+            world.then(split(&[
+                ("하나", &ids),
+                ("둘", &[]),
+                ("셋", &[]),
+                ("넷", &[]),
+            ]));
+            world.then(review(&[]));
+            world.run();
+            assert_eq!(world.work().stage, WorkStage::Doing);
+            let later = world.outbound.lock().unwrap()[2..].to_vec();
+            assert_eq!(later.len(), 3);
+            for sent in &later {
+                assert!(!sent.contains("로컬") && !sent.contains(copy), "{sent}");
+            }
+            assert!(later[1..].iter().all(|it| it.contains("서버")));
+        }
+    }
+}
+
+/// 말로 고른 보기는 물은 봇의 글이다. 듣는 봇의 표시 없이도 그 봇이 본 프로젝트와 함께 가려진다.
+#[test]
+fn an_option_chosen_by_speech_is_hidden_with_the_question() {
+    let world = with_context(contextual(
+        "person",
+        json!([person(PAST_ASK, &[BORROWED, "새로"])]),
+        json!([coverage(0, "", "이번 일이 아니다")]),
+    ));
+    world.run();
+    let id = world.work().decisions[0].id.clone();
+    heard_as(&world, "응, 그걸로", Some((&id, BORROWED)));
+    assert_eq!(world.work().decisions[0].answer.as_deref(), Some(BORROWED));
+    let attempts = world.db.attempts(None).unwrap();
+    assert!(attempts.iter().all(|it| !it.id.starts_with("heard/")));
+    hide(&world, false);
+    world.then(plan("person", json!([person("누가", &["모두"])])));
+    world.run();
+    let sent = world.outbound.lock().unwrap()[1..].to_vec();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        !sent[0].contains("로컬") && !sent[0].contains(PAST_ASK),
+        "{sent:?}"
+    );
+}
+
 /// 가려진 물음에는 사람이 답할 수 없다. 답을 기다리지 않고 그 글 없이 다시 기획한다. 보기 전에 물은 것은 그대로 기다린다.
 #[test]
 fn an_open_question_that_is_hidden_now_is_planned_again_and_the_others_wait() {
@@ -2351,6 +2449,42 @@ fn chunks_that_were_started_stay_and_only_their_texts_are_kept_from_the_bots() {
     );
     assert!(calls[3]["owed"].as_array().unwrap().is_empty());
     assert!(!heard(&world).contains("하루 전"));
+}
+
+/// 다시 시작한 기획을 부르기 전에 잠금을 풀면 그 봇은 앞의 글을 다시 받는다. 다시 잠그면 그 봇의 물음도 보내지 않는다 (#4637).
+#[test]
+fn a_restarted_plan_that_got_the_texts_after_an_unlock_is_hidden_by_the_next_lock() {
+    for unlocked in [false, true] {
+        let copy = "하루 전에 알린다";
+        let world = divided_with_copies("하루 전", copy, "하루 전에 알릴까요?");
+        let lock = |locked| {
+            let mut state = world.context.as_ref().unwrap().state.lock().unwrap();
+            state.listed.projects[0].project.locked = locked;
+        };
+        let mut work = world.work();
+        work.chunks[0].state = ChunkState::Merged;
+        say_plan(&world.db, &mut work, "plan-2");
+        hide(&world, false);
+        world.step().unwrap();
+        assert_eq!(world.calls().len(), 2);
+        lock(!unlocked);
+        let ask = "전날 말할까요?";
+        world.then(plan("person", json!([person(ask, &["예"])])));
+        while world.calls().len() < 3 {
+            world.step().unwrap();
+        }
+        assert_eq!(world.outbound.lock().unwrap()[2].contains(copy), unlocked);
+        lock(true);
+        assert_eq!(heard(&world).contains(ask), !unlocked);
+        world.then(plan("person", json!([person("언제", &["아침"])])));
+        world.run();
+        let sent = world.outbound.lock().unwrap()[3..].to_vec();
+        assert_eq!(sent.len(), usize::from(unlocked));
+        assert!(
+            sent.iter()
+                .all(|it| !it.contains(ask) && !it.contains(copy))
+        );
+    }
 }
 
 #[test]

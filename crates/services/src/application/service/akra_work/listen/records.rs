@@ -474,6 +474,16 @@ impl Records {
         })
     }
 
+    /// 봇이 본 프로젝트이다. 지금 프로젝트의 이름은 이 일의 봇이 모두 알므로, 이름만 주었으면 본 것이 없다.
+    pub(super) fn project_ids(&self) -> impl Iterator<Item = String> {
+        let texts = self.pieces.iter().map(|it| &it.project);
+        let texts: Vec<_> = (texts.chain(self.excerpts.iter().map(|it| &it.project))).collect();
+        let seen =
+            move |it: &&GivenProject| !it.now || !it.card.is_empty() || texts.contains(&&it.id);
+        let seen = self.projects.iter().filter(seen);
+        seen.map(|it| it.project_id.clone())
+    }
+
     pub(super) fn gave(&self, id: &str) -> bool {
         self.pieces.iter().any(|it| it.id == id) || self.excerpts.iter().any(|it| it.id == id)
     }

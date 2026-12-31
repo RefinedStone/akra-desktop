@@ -1408,6 +1408,124 @@ fn a_question_does_not_wait_for_a_list_that_is_being_read() {
     });
 }
 
+/// 사람의 말에 없는 답에만 그 봇이 본 프로젝트를 모두 남긴다. 인용했는지는 묻지 않는다 (#4637). 지금 프로젝트의 이름만 받았으면
+/// 본 것이 아니다.
+#[test]
+fn an_answer_that_is_not_in_the_words_of_the_person_keeps_what_the_bot_saw() {
+    let answer = "각인은 염료 승화로 한다";
+    for (speech, past, locked, marked) in [
+        ("키캡처럼 해 줘", true, None, true),
+        ("키캡처럼 해 줘", true, Some(SECRET), true),
+        ("키캡처럼 해 줘", true, Some(HERE), true),
+        ("각인은 염료 승화로 한다", true, None, false),
+        ("키캡처럼 해 줘", false, None, false),
+    ] {
+        setup(|db, bot| {
+            let mut w = asking(1);
+            db.save(&mut w, WorkChange::default()).unwrap();
+            say(&db, speech);
+            let id = w.questions[0].decision_id.clone().unwrap();
+            let mut turn = if past {
+                told(&[1], "decide", &[], "", json!([]))
+            } else {
+                turn(&[1], "decide")
+            };
+            turn["workId"] = json!(w.id);
+            turn["answers"] = json!([{"decisionId": id, "answer": answer}]);
+            *bot.outputs.lock().unwrap() = vec![json!([turn])];
+            if past {
+                let read = piece("piece-1", KEYCAP, answer);
+                let context = knows(found(&[HERE, KEYCAP], vec![read], vec![]));
+                for listed in &mut context.state.lock().unwrap().listed.projects {
+                    listed.project.locked = Some(listed.project.id.as_str()) == locked;
+                }
+                hear(&db, &bot, context).unwrap();
+            } else {
+                run(&db, &bot).unwrap();
+            }
+            let after = db.work(&w.id).unwrap().unwrap();
+            let decision = after.decisions.iter().find(|it| it.id == id).unwrap();
+            assert_eq!(decision.answer.as_deref(), Some(answer));
+            let attempts = db.attempts(None).unwrap();
+            assert_eq!(attempts.len(), usize::from(marked), "{speech} {locked:?}");
+            let Some(mark) = attempts.first() else {
+                return;
+            };
+            assert_eq!((mark.role, mark.state), (Role::Read, AttemptState::Passed));
+            assert_eq!(mark.revision, decision.revision);
+            let sources: Vec<_> = mark.findings.iter().map(|it| it.source.as_str()).collect();
+            assert_eq!(sources[1..], [id.as_str()]);
+            assert!(sources[0].contains(KEYCAP) && !sources[0].contains(HERE));
+            // 지난 글은 표시에 옮기지 않는다.
+            assert!(!json!(mark.findings).to_string().contains("염료"));
+        });
+    }
+}
+
+/// 지금 프로젝트는 잠겨 있어도 듣는 봇이 본다. 그 봇의 글은 적자마자 가려져 같은 물음을 되풀이하게 하므로 보기나 사람의 말을
+/// 적는다. 무엇을 정했는지 모르는 말이면 하나도 적지 않고 되묻는다.
+#[test]
+fn an_answer_that_a_bot_took_from_the_locked_current_project_is_an_option_or_the_words_of_the_person()
+ {
+    const DYE: &str = "각인은 염료 승화로 한다";
+    const BOX: &str = "포장은 종이 상자로 한다";
+    let both = "각인은 염료로 하고 포장은 종이로 해";
+    for (speech, answers, written) in [
+        ("응, 그걸로", vec!["레이저"], Some("레이저")),
+        ("염료 승화", vec!["염료 승화"], Some("염료 승화")),
+        ("염료로 해 줘", vec![DYE], Some("염료로 해 줘")),
+        (both, vec![DYE, BOX], Some(both)),
+        ("응, 그걸로", vec![DYE], None),
+        ("지난번 각인처럼 해 줘", vec![DYE], None),
+        ("각인은 염료로 하고 포장은 그걸로", vec![DYE, BOX], None),
+    ] {
+        setup(|db, bot| {
+            let mut w = asking(answers.len());
+            w.questions[0].options[0].label = "레이저".into();
+            let asks = ["각인은 어떻게 하나", "포장은 어떻게 하나"];
+            for (question, ask) in w.questions.iter_mut().zip(asks) {
+                let mut decisions = w.decisions.iter_mut();
+                let decision = decisions.find(|it| Some(&it.id) == question.decision_id.as_ref());
+                decision.unwrap().ask = ask.into();
+                question.text = ask.into();
+            }
+            db.save(&mut w, WorkChange::default()).unwrap();
+            say(&db, speech);
+            let ids: Vec<_> = w.questions.iter().map(|it| &it.decision_id).collect();
+            let mut turn = told(&[1], "decide", &[], "", json!([]));
+            turn["workId"] = json!(w.id);
+            let given = ids.iter().zip(&answers);
+            let given = given.map(|(id, answer)| json!({"decisionId": id, "answer": answer}));
+            turn["answers"] = given.collect();
+            *bot.outputs.lock().unwrap() = vec![json!([turn])];
+            let context = knows(found(&[HERE], vec![piece("piece-1", HERE, DYE)], vec![]));
+            context.state.lock().unwrap().listed.projects[0]
+                .project
+                .locked = true;
+            hear(&db, &bot, context).unwrap();
+            // 봇은 잠긴 글을 받았다.
+            assert!(bot.requests.lock().unwrap()[0].contains(DYE));
+            let after = db.work(&w.id).unwrap().unwrap();
+            let kept = after
+                .decisions
+                .iter()
+                .filter(|it| ids.contains(&&Some(it.id.clone())));
+            for decision in kept {
+                assert_eq!(decision.answer.as_deref(), written, "{speech}");
+            }
+            let left = if written.is_some() { 0 } else { ids.len() };
+            assert_eq!(after.questions.len(), left, "{speech}");
+            // 가릴 글이 없으므로 표시도 없다.
+            assert!(db.attempts(None).unwrap().is_empty());
+            let told = &akra(&db).0[0].text;
+            let quoted = written == Some(speech) && !answers.contains(&speech);
+            assert_eq!(told.contains("하신 말씀을 그대로"), quoted, "{told}");
+            assert_eq!(told.contains("화면에서 골라 주세요"), written.is_none());
+            assert!(!told.contains("승화"), "{told}");
+        });
+    }
+}
+
 /// 잠긴 프로젝트의 지난 답을 본 봇이 쓴 물음 하나가 가려져도, 같은 일의 다른 물음에는 말로 답한다. 가려진 것을 바꾸라는
 /// 말이 섞이면 보이는 것만 고치고 그렇게 말한다.
 #[test]

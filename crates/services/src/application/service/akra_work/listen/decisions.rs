@@ -7,7 +7,7 @@ use crate::application::port::outbound::akra_work_store_port::{
 };
 use crate::domain::akra_work::attempt::Attempt;
 use crate::domain::akra_work::sheet::SheetBody;
-use crate::domain::akra_work::{DecidedBy, Decision, Said, Work};
+use crate::domain::akra_work::{DecidedBy, Decision, Question, Said, Work};
 use anyhow::{Context, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -17,7 +17,23 @@ use std::collections::HashSet;
 pub(in super::super) const DELEGATED: &str =
     "기존 설정과 권한, 예산 한도를 지키며 만드는 봇이 정합니다.";
 
-#[derive(Deserialize, JsonSchema)]
+/// 다른 글을 가리키는 말이다.
+const POINTERS: [&str; 9] = [
+    "지난",
+    "저번",
+    "그때",
+    "그걸",
+    "그거",
+    "그것",
+    "그대로",
+    "처럼",
+    "똑같",
+];
+pub(super) const UNCLEAR: &str = "잠긴 프로젝트의 기록을 보아야 알 수 있는 답이라 적지 않았습니다. 정하실 것을 풀어서 말씀하시거나 화면에서 골라 주세요.";
+pub(super) const AS_SAID: &str =
+    "\n잠긴 프로젝트의 기록도 보고 답했으므로, 정한 것에는 하신 말씀을 그대로 적었습니다.";
+
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Choice {
     pub decision_id: String,
@@ -94,6 +110,49 @@ pub(super) fn complete(
         (!named(text, d) || answers.contains(&d.id))
             && (!open(work, d) || card.decisions.iter().any(|(id, _, _)| id == &d.id))
     })
+}
+
+/// 물음에 보인 보기를 고른 답이다. 듣는 봇의 글이 아니라 보기를 쓴 봇의 글이다.
+pub(in super::super) fn is_option(work: &Work, id: &str, answer: &str) -> bool {
+    let asked = |it: &&Question| it.decision_id.as_deref() == Some(id);
+    let mut options = (work.questions.iter().filter(asked)).flat_map(|it| &it.options);
+    options.any(|it| it.label.trim() == answer.trim())
+}
+
+/// 사람의 말에 없는 글을 그 말로 바꾼다. 바꾼 것이 있는지 답한다. 말만 읽어서는 무엇을 정했는지 모르면 없다.
+pub(super) fn as_said(work: &Work, answers: &mut [Choice], speech: &str) -> Option<bool> {
+    let mut changed = false;
+    for it in answers {
+        if is_option(work, &it.decision_id, &it.answer) {
+            continue;
+        }
+        let decision = work.decisions.iter().find(|d| d.id == it.decision_id)?;
+        if !clear(&decision.ask, &it.answer, speech) {
+            return None;
+        }
+        if !speech.contains(it.answer.trim()) {
+            it.answer = speech.trim().into();
+            changed = true;
+        }
+    }
+    Some(changed)
+}
+
+/// 말에 답의 낱말이 있다. "응, 그걸로" 와 "지난번 샘플처럼" 은 다른 글을 가리킬 뿐이다: 가리키는 말과, 물음에 이미 있는 낱말은 세지
+/// 않는다. 어미가 달라도 같은 낱말이도록 앞의 두 글자만 견준다.
+fn clear(ask: &str, answer: &str, speech: &str) -> bool {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        words.filter(|it| it.chars().nth(1).is_some())
+    }
+    let points = |word: &str| POINTERS.iter().any(|it| word.contains(it));
+    let within =
+        |text, word: &str| words(text).any(|it| it.chars().take(2).eq(word.chars().take(2)));
+    let elsewhere = words(speech).any(points);
+    let short = words(answer).next().is_none() && speech.contains(answer.trim());
+    short
+        || words(answer)
+            .any(|word| !points(word) && within(speech, word) && !(elsewhere && within(ask, word)))
 }
 
 /// 봇은 가려진 결정이 있는지 모르므로, 그것을 바꾸라는 말이 섞였어도 말하지 못한다. 코드가 알린다.

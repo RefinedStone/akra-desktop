@@ -211,6 +211,51 @@ fn a_new_chunk_does_not_take_a_decision_of_a_bot_that_saw_the_hidden_answer() {
     }
 }
 
+/// 듣는 봇이 지난 기록에서 옮긴 답도 허락 없이는 가지 않는다. 사람이 다시 답하면 앞의 글은 결정에 없으므로 간다 (#4637).
+#[test]
+fn an_answer_that_the_listening_bot_took_from_the_past_is_sent_to_no_builder_after_the_lock() {
+    for engine in [Engine::Dot, Engine::Codex] {
+        for (locked, again) in [(false, false), (true, false), (true, true)] {
+            let (answer, copy, _) = COPIES[0];
+            let (world, context) = World::planned(engine, answer, copy);
+            world.edit(|work| {
+                work.revision += 1;
+                work.decisions[0].answer = Some(answer.into());
+                work.decisions[0].revision = work.revision;
+                let chunk = &mut work.chunks[0];
+                chunk.id = "plan-0/chunk/0".into();
+                chunk.title = "알림".into();
+                chunk.task = "알림을 만든다".into();
+            });
+            let mut work = world.work();
+            let piece = work.decisions.iter().find_map(|it| it.borrowed.clone());
+            let mut heard = planner(&work, "heard/7", Some(&piece.unwrap()));
+            heard.role = Role::Read;
+            heard.findings.push(Finding {
+                id: format!("heard/7/wrote/{WHO}"),
+                text: String::new(),
+                source: WHO.into(),
+            });
+            if again {
+                work.revision += 1;
+                work.decisions[0].revision = work.revision;
+            }
+            let change = WorkChange {
+                attempts: &[heard],
+                ..WorkChange::default()
+            };
+            world.ledger.db.save(&mut work, change).unwrap();
+            if locked {
+                hide(&context, false);
+            }
+            let sent = !locked || again;
+            let name = format!("{engine:?} {locked} {again}");
+            assert_eq!(world.run() == Step::AskPerson, !sent, "{name}");
+            assert_eq!(world.sent_by(engine).len(), usize::from(sent), "{name}");
+        }
+    }
+}
+
 /// 조각은 맥락을 보기 전에 나눴지만, 검토하는 봇은 지난 답을 보고 쓴 확인 방법을 받고 걸린 까닭을 적었다.
 #[test]
 fn the_reason_of_a_review_that_got_the_hidden_answer_does_not_follow_the_chunk() {
