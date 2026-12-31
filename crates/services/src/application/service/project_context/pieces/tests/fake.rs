@@ -283,7 +283,7 @@ impl TalkIndexPort for Fake {
             .cloned()
             .collect())
     }
-    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<TalkTerm>> {
+    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<Vec<TalkTerm>>> {
         // 색인을 읽지 못해도 조각은 답이 된다. 낱말을 그대로 같은 무게로 본다.
         Err(ProjectContextStoreError::Stale)
     }

@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 const CARD_CHARS: usize = 500;
 const EXCERPT_CHARS: usize = 400;
-/// 대화에 있는 물음의 낱말 가운데 조각들이 이만큼의 무게를 담으면 원본의 토막을 찾지 않는다.
-const ANSWERS: f64 = 0.5;
+/// 조각들에 없는 낱말이 맞은 낱말의 이만큼보다 드물면, 말투가 아니라 답하지 않은 다른 주제이다.
+const TOPIC: f64 = 0.5;
 
 fn allowed<'a>(
     projects: &'a [Project],
@@ -153,43 +153,64 @@ fn search_terms(
     terms
 }
 
-/// 물음의 낱말마다의 무게이다. 토막의 점수와 같은 무게이므로, 흔한 말투만 같은 조각은 거의 0이고 조사가 달라도 맞는다.
-struct Weights(Vec<TalkTerm>);
+/// 물음의 낱말마다, 그것을 나눈 색인의 낱말과 무게이다. 토막의 점수와 같은 기준이므로, 흔한 말투만 같은 조각은 가볍고 조사가
+/// 달라도 맞는다.
+struct Weights(Vec<Vec<TalkTerm>>);
 
 impl Weights {
     fn new(service: &ProjectContextService, allowed: &[String], terms: &[String]) -> Self {
         if terms.is_empty() {
             return Self(Vec::new());
         }
+        // 조각은 색인이 없어도 답이 된다. 색인의 실패는 토막을 찾을 때 알린다.
         let mut weighed = service.index.weigh(allowed, terms).unwrap_or_default();
-        if weighed.is_empty() {
-            // 색인이 없거나 읽지 못했거나 한 글자뿐인 말이다. 쓴 그대로 같은 무게로 본다. 조각은 색인이 없어도 답이 되고,
-            // 색인의 실패는 토막을 찾을 때 알린다.
-            let whole = |term: &String| TalkTerm {
-                text: term.clone(),
-                weight: 1.0,
-                in_talks: true,
-            };
-            weighed.extend(terms.iter().map(whole));
+        weighed.resize(terms.len(), Vec::new());
+        for (term, parts) in std::iter::zip(terms, &mut weighed) {
+            if parts.is_empty() {
+                // 색인이 없거나, 한 글자처럼 색인에 담지 않는 낱말이다. 쓴 그대로 견준다.
+                parts.push(TalkTerm {
+                    text: term.clone(),
+                    weight: 1.0,
+                    in_talks: false,
+                });
+            }
         }
         Self(weighed)
     }
 
-    /// 이 글이 담은 무게의 몫이다. 찾는 말이 없으면 모든 글이 1이다.
+    /// 이 글이 담은 무게이다. 찾는 말이 없으면 모든 글이 같다.
     fn held_by(&self, words: &str) -> f64 {
-        let all: f64 = self.0.iter().map(|term| term.weight).sum();
-        if all == 0.0 {
+        if self.0.is_empty() {
             return 1.0;
         }
-        let held = self.0.iter().filter(|term| words.contains(&term.text));
-        held.map(|term| term.weight).sum::<f64>() / all
+        self.0.iter().map(|word| mean(word, words).1).sum()
     }
 
-    /// 대화에서 더 찾을 것이 적다. 대화에 없는 낱말은 찾아도 나오지 않으므로 세지 않는다.
+    /// 대화에서 더 찾을 것이 없다. 대화에 없는 낱말은 찾아도 나오지 않으므로 보지 않는다.
     fn answered_by(&self, words: &str) -> bool {
-        let known = self.0.iter().filter(|term| term.in_talks).cloned();
-        Self(known.collect()).held_by(words) >= ANSWERS
+        let (mut met, mut missing) = (0.0_f64, 0.0_f64);
+        for word in &self.0 {
+            let known: Vec<_> = word.iter().filter(|it| it.in_talks).cloned().collect();
+            let (all, held) = mean(&known, words);
+            if held * 2.0 >= all {
+                met = met.max(all);
+            } else {
+                missing = missing.max(all);
+            }
+        }
+        self.held_by(words) > 0.0 && missing <= met * TOPIC
     }
+}
+
+/// 한 낱말의 무게와, 그 가운데 이 글이 담은 무게이다. 나눈 것이 많다고 무거워지지 않는다.
+fn mean(word: &[TalkTerm], words: &str) -> (f64, f64) {
+    let held = word.iter().filter(|it| words.contains(&it.text));
+    let sums = [
+        word.iter().map(|it| it.weight).sum::<f64>(),
+        held.map(|it| it.weight).sum(),
+    ];
+    let [all, held] = sums.map(|sum| sum / word.len().max(1) as f64);
+    (all, held)
 }
 
 fn words(piece: &Piece) -> String {

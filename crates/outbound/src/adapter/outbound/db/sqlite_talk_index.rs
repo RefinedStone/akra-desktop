@@ -238,25 +238,31 @@ impl TalkIndexPort for SqliteTalkIndex {
         })
     }
 
-    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>> {
-        let shares = shares(terms);
-        self.scoped(allowed_projects, &shares, |_, corpus| {
+    fn weigh(
+        &self,
+        allowed_projects: &[String],
+        terms: &[String],
+    ) -> StoreResult<Vec<Vec<TalkTerm>>> {
+        self.scoped(allowed_projects, &shares(terms), |_, corpus| {
             let mut documents = corpus
                 .connection
                 .prepare("SELECT rowid FROM scoped_fts WHERE scoped_fts MATCH ?1")?;
-            let mut weighed = Vec::new();
-            for (term, share) in &shares {
+            let mut weigh = |token: Token| -> Result<TalkTerm> {
                 let found: Vec<usize> = documents
-                    .query_map([phrase(term)], |row| row.get(0))?
+                    .query_map([phrase(&token.text)], |row| row.get(0))?
                     .collect::<rusqlite::Result<_>>()?;
-                let weight = share
-                    * rarity(corpus.talks_of(found.iter().copied()), corpus.talks)
-                    * rarity(found.len(), corpus.documents.len());
-                weighed.push(TalkTerm {
-                    text: term.clone(),
-                    weight,
+                let talks = corpus.talks_of(found.iter().copied());
+                Ok(TalkTerm {
+                    text: token.text,
+                    weight: rarity(talks, corpus.talks)
+                        * rarity(found.len(), corpus.documents.len()),
                     in_talks: !found.is_empty(),
-                });
+                })
+            };
+            let mut weighed = Vec::new();
+            for term in terms {
+                let tokens = tokens(term).into_iter();
+                weighed.push(tokens.map(&mut weigh).collect::<Result<_>>()?);
             }
             Ok(weighed)
         })
