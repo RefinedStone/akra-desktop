@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::super::super::new_uuid;
 use super::super::ClaudeGatewayUpstream;
-use super::super::store::{StoreRecord, ThreadRecord};
+use super::super::store::{StoreRecord, ThreadRecord, TurnStatus};
 use super::*;
 
 const AT: &str = "2026-01-01T00:00:00Z";
@@ -30,6 +30,35 @@ impl Pc {
     fn file(&self, session: &str) -> PathBuf {
         let directory = self.0.join("claude/projects/-work-booking");
         directory.join(format!("{session}.jsonl"))
+    }
+
+    /// Desktop 에서 시작한 대화와 그 턴이다. 턴은 시작과 끝의 초이다.
+    fn host_has(&self, thread_id: &str, session_id: &str, turns: &[(i64, Option<i64>)]) {
+        drop(self.talks());
+        let thread = StoreRecord::Thread(ThreadRecord {
+            id: thread_id.into(),
+            session_id: session_id.into(),
+            session_started: true,
+            created_at: 0,
+            updated_at: 0,
+            cwd: "/work/booking".into(),
+            preview: String::new(),
+            chosen_model: None,
+            chosen_effort: None,
+        });
+        let turn = |(index, (start, end)): (usize, &(i64, Option<i64>))| {
+            StoreRecord::Turn(TurnRecord {
+                id: format!("host-{index}"),
+                thread_id: thread_id.into(),
+                status: TurnStatus::Completed,
+                started_at_ms: AT_MS + start * 1000,
+                completed_at_ms: end.map(|end| AT_MS + end * 1000),
+                error: None,
+            })
+        };
+        let records = std::iter::once(thread).chain(turns.iter().enumerate().map(turn));
+        let store: Vec<_> = records.map(|record| json!(record)).collect();
+        std::fs::write(self.0.join("host/store.jsonl"), text(&store)).unwrap();
     }
 
     fn write(&self, session: &str, lines: &[Value]) {
@@ -196,6 +225,71 @@ fn only_what_a_person_and_claude_said_is_read() {
     // 두 번 읽어도 같다.
     let again = talks.talk_after("claude-talk", None).unwrap();
     assert_eq!(again.fragments, page.fragments);
+}
+
+/// 화면은 이 id 의 턴을 연다. 압축 요약과 안내는 화면에서 턴을 시작하지 않는다.
+#[test]
+fn words_after_a_hidden_line_stay_in_the_turn_of_the_screen() {
+    let pc = Pc::new();
+    pc.write(
+        "talk",
+        &[
+            user("u1", "", "물음"),
+            json!({ "type": "system", "subtype": "compact_boundary", "uuid": "c1", "parentUuid": null, "logicalParentUuid": "u1" }),
+            with(user("c2", "c1", "압축 요약"), "isCompactSummary", json!(true)),
+            answer("a1", "c2", "요약 뒤의 답"),
+            with(user("m1", "a1", "안내"), "isMeta", json!(true)),
+            answer("a2", "m1", "안내 뒤의 답"),
+        ],
+    );
+    let page = pc.talks().talk_after("claude-talk", None).unwrap();
+    let ids: Vec<_> = page.fragments.iter().map(|it| &*it.item_id).collect();
+    assert_eq!(ids, [r#"["u1","u1"]"#, r#"["u1","a1"]"#, r#"["u1","a2"]"#]);
+}
+
+/// Desktop 에서 보낸 턴의 id 는 host 가 만든다. 같은 대화를 터미널에서 이은 턴은 기록의 id 이다.
+#[test]
+fn words_of_a_desktop_turn_open_the_turn_that_the_host_shows() {
+    let pc = Pc::new();
+    let at = |line: Value, seconds: i64| {
+        let time = chrono::DateTime::from_timestamp(AT_MS / 1000 + seconds, 0).unwrap();
+        with(line, "timestamp", json!(time.to_rfc3339()))
+    };
+    let desktop = |line: Value| with(line, "entrypoint", json!("sdk-cli"));
+    pc.write(
+        "session",
+        &[
+            desktop(at(user("u1", "", "첫 물음"), 1)),
+            desktop(at(answer("a1", "u1", "첫 답"), 2)),
+            at(user("u2", "a1", "터미널의 물음"), 20),
+            at(answer("a2", "u2", "터미널의 답"), 21),
+            desktop(at(user("u3", "a2", "둘째 물음"), 31)),
+        ],
+    );
+    pc.host_has("claude-first", "session", &[(0, Some(10)), (30, None)]);
+    let page = pc.talks().talk_after("claude-first", None).unwrap();
+    let turns: Vec<_> = page
+        .fragments
+        .iter()
+        .map(|it| serde_json::from_str::<[String; 2]>(&it.item_id).unwrap()[0].clone())
+        .collect();
+    assert_eq!(turns, ["host-0", "host-0", "u2", "u2", "host-1"]);
+
+    // 화면이 읽는 대화에 그 턴이 모두 있다.
+    let config = pc.0.join("claude");
+    let host = ClaudeGatewayUpstream::open(&pc.0.join("host"), config, false).unwrap();
+    let (outbox, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let read = json!({
+        "id": 1, "method": "thread/read",
+        "params": { "threadId": "claude-first", "includeTurns": true },
+    });
+    let mut state = host.host.state();
+    let connection = state.connect(outbox);
+    state.handle_text(connection, &read.to_string());
+    let reply: Value = serde_json::from_str(&replies.try_recv().unwrap()).unwrap();
+    let shown = reply["result"]["thread"]["turns"].as_array().unwrap();
+    let shown: Vec<_> = shown.iter().map(|turn| turn["id"].as_str()).collect();
+    assert_eq!(shown, [Some("host-0"), Some("u2"), Some("host-1")]);
 }
 
 #[test]
@@ -367,20 +461,7 @@ fn the_list_has_the_folders_of_what_a_person_talked_about() {
     )
     .unwrap();
 
-    drop(pc.talks());
-    let first = StoreRecord::Thread(ThreadRecord {
-        id: "claude-first".into(),
-        session_id: "desktop".into(),
-        session_started: true,
-        created_at: 0,
-        updated_at: 0,
-        cwd: "/work/booking".into(),
-        preview: String::new(),
-        chosen_model: None,
-        chosen_effort: None,
-    });
-    let store = json!(first).to_string();
-    std::fs::write(pc.0.join("host/store.jsonl"), store).unwrap();
+    pc.host_has("claude-first", "desktop", &[]);
     let talks = pc.talks();
     let listed = talks.talks().unwrap();
     let shown: Vec<_> = listed[..3]
