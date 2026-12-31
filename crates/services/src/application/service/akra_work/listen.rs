@@ -25,7 +25,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::output_schema::output_schema;
 use super::unclean::{Locks, Projects, heard, may_show, reviewed, said_again};
@@ -103,20 +103,14 @@ struct Turn {
 
 /// 기록을 함께 주었으면 답의 모양도 다르다. 다시 찾을 수 있으면 검색어도 받는다. 앞의 말을 주었으면 거기에 이어지는지도 받는다.
 pub(super) fn answer_schema(with_records: bool, may_search: bool, with_before: bool) -> Value {
-    let mut schema = if may_search {
+    let schema = if may_search {
         output_schema::<search::Answer>()
     } else if with_records {
         output_schema::<records::Answer>()
     } else {
         output_schema::<Answer>()
     };
-    if with_before {
-        let turn = &mut schema["$defs"]["Turn"];
-        turn["properties"]["continues"] = json!({"type": "boolean"});
-        let required = turn["required"].as_array_mut();
-        required.unwrap().push("continues".into());
-    }
-    schema
+    before::schema(schema, with_before)
 }
 
 fn read_turn(value: Value, with_records: bool) -> Option<Turn> {
@@ -808,7 +802,7 @@ impl ListenService {
         let words = messages().map(Message::speech).collect::<Vec<_>>();
         let words = words.join("\n");
         let before = batch.before.as_ref().filter(|_| turn.continues);
-        let speech = before.map_or_else(|| words.clone(), |it| format!("{}\n{words}", it.speech));
+        let speech = before.map_or_else(|| words.clone(), |it| before::join(&it.speech, &words));
         let mut said = reply(context, turn.heard.clone(), turn.reply.clone(), at);
         if !turn.work_id.is_empty() {
             said.work_id = Some(turn.work_id.clone());
