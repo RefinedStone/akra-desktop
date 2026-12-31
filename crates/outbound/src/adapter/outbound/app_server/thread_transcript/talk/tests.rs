@@ -366,6 +366,39 @@ fn a_talk_of_handed_work_gives_no_words() {
     assert!(read_on(&source, &mut None, || {}).is_empty());
 }
 
+/// 사람이 자신의 대화에 작업자의 글을 그대로 붙여 넣어도 그 대화는 사람의 것이다. 같은 쪽이든, 다음 쪽이든, 저장한 자리에서
+/// 이어 읽든, 그 자리가 거절되어 처음부터 읽든 같다.
+#[test]
+fn a_talk_of_a_person_that_pastes_handed_work_later_is_read() {
+    let task = format!("{HANDED_WORK_MARK}\n\n# 할 일");
+    let first = json!({ "type": "userMessage", "id": "i0", "content": [
+        { "type": "text", "text": "이 글을 설명해 주세요" },
+        { "type": "text", "text": task }
+    ] });
+    let mut entries = vec![json!({ "turnId": "turn", "item": first })];
+    entries.push(user("i1", &task));
+    entries.extend((2..150).map(entry));
+    entries.push(user("i150", &task));
+    let (source, history) = source(History {
+        entries,
+        ..Default::default()
+    });
+    let mut position = None;
+    let mut all = read_on(&source, &mut position, || {});
+    for id in ["i0", "i1", "i150"] {
+        assert!(all.contains(&id_in("turn", id)), "{id}");
+    }
+    for (id, cursors_die) in [("i151", false), ("i152", true)] {
+        let mut history = history.lock().unwrap();
+        history.entries.push(user(id, &task));
+        history.cursor_generation += u32::from(cursors_die);
+        drop(history);
+        assert_eq!(read_on(&source, &mut position, || {}), [id_in("turn", id)]);
+        all.push(id_in("turn", id));
+    }
+    assert_eq!(read_on(&source, &mut None, || {}), all);
+}
+
 /// 표지를 인용한 사람의 대화와, Akra 의 다른 작업자의 대화는 그대로 모은다.
 #[test]
 fn a_talk_that_only_quotes_the_mark_of_handed_work_is_read() {
