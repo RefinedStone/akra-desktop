@@ -3017,9 +3017,9 @@ fn correct(work: &mut Work) {
     decision.answer = Some("샘플은 서버에 둔다.".into());
 }
 
-/// 허락을 기다리는 사이에 이 조각이 지키지 않는 결정을 사람이 고쳤다. 먼저 빌려 둔 예전 답도 보내지 않는다.
+/// 허락을 기다리는 사이에 이 조각이 지키지 않는 결정을 사람이 고쳤다. 받았는지 몰라 다시 보낼 때도 예전 답은 없다.
 #[tokio::test]
-async fn an_answer_corrected_while_asking_is_not_sent_even_if_it_was_already_lent() {
+async fn an_answer_corrected_while_asking_is_never_sent_even_when_sent_again() {
     for engine in [Engine::Dot, Engine::Codex] {
         let mut world = World::one();
         world.build_with(engine);
@@ -3042,13 +3042,66 @@ async fn an_answer_corrected_while_asking_is_not_sent_even_if_it_was_already_len
             work.chunks[0].keeps.clear();
         });
         assert_eq!(world.step(), Step::AskPerson);
-        assert_eq!(context.state.lock().unwrap().lends[0].piece.text, previous);
+        // 묻는 동안에는 아무것도 빌려 적지 않는다.
+        assert!(context.state.lock().unwrap().lends.is_empty());
         world.edit(correct);
         assert_eq!(world.step(), Step::AskPerson);
         world.choose(&host, true).await;
+        if engine == Engine::Codex {
+            world.kernel.unknown.store(true, SeqCst);
+            world.step();
+            assert!(world.jobs().is_empty());
+            assert_eq!(world.builder("c-1").state, AttemptState::Sending);
+            for _ in 0..4 {
+                if world.step() == Step::AskPerson {
+                    break;
+                }
+            }
+            world.choose(&host, true).await;
+        }
         world.run();
+        let sent = world.sent_by(engine);
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains(&other) && !sent[0].contains(&previous),
+            "{sent:?}"
+        );
+    }
+}
+
+/// 빌림을 적은 뒤 시도를 적지 못한 사이에 사람이 고쳤다. 같은 시도로 처음 보낼 때 그 빌림을 따라가지 않는다.
+#[test]
+fn a_corrected_answer_lent_before_the_attempt_was_saved_is_not_sent() {
+    for (engine, attempt) in [
+        (Engine::Dot, "c-1/1/dot"),
+        (Engine::Codex, "c-1/1/codex-lent"),
+    ] {
+        let mut world = World::one();
+        world.build_with(engine);
+        let (context, _) = world.context(false);
+        let previous = {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = false;
+            state.listed.pieces[0].piece.text.clone()
+        };
+        world.edit(|work| {
+            fill_from_past(work, &previous);
+            work.chunks[0].keeps.clear();
+        });
+        let request = LendRequest {
+            work_id: "w-1".into(),
+            attempt_id: attempt.into(),
+            current_project: None,
+            recipient: ContextRecipient::Local,
+            pieces: vec![world.work().decisions[0].borrowed.clone().unwrap()],
+            granted_projects: vec![],
+        };
+        assert_eq!(context.lend(request).unwrap().lends[0].piece.text, previous);
+        world.edit(correct);
+        world.run();
+        assert!(world.attempts().iter().any(|it| it.id == attempt));
         let sent = world.sent_by(engine).remove(0);
-        assert!(sent.contains(&other) && !sent.contains(&previous), "{sent}");
+        assert!(!sent.contains(&previous), "{sent}");
     }
 }
 
