@@ -2,12 +2,14 @@
 use super::*;
 use crate::application::port::inbound::stored_command_port::StoredCommandRejection;
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::application::service::handed_work::HandedWorkService;
 use crate::domain::handed_work::{
     HANDED_WORK_MARK, HandedWorkFailure, HandedWorkRequest, HandedWorkState, HandedWorkTerms,
 };
 use crate::domain::kernel_spec::ReasonCode;
 
+mod locks;
 mod slot;
 
 const ATTEMPT: &str = "attempt-1";
@@ -17,6 +19,9 @@ struct Kernel {
     repo: TempGitRepo,
     workspace: String,
     github: FakeGithubAutomationPort,
+    /// 맡긴 일의 글을 쓴 봇이 본 프로젝트와, 그 잠금의 장부이다.
+    seen: Vec<String>,
+    locks: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
 impl Kernel {
@@ -30,6 +35,8 @@ impl Kernel {
             workspace,
             // 이 저장소는 승인 없이 합치는 배달도 허락한다. 그래도 맡긴 일의 PR 은 열린 채로 남아야 한다.
             github: FakeGithubAutomationPort::ready(),
+            seen: Vec::new(),
+            locks: None,
         }
     }
 
@@ -48,6 +55,7 @@ impl Kernel {
                 terms: HandedWorkTerms {
                     base_branch: POOL_BASELINE_BRANCH.into(),
                     start_commit_sha: start.map(Into::into),
+                    seen_projects: self.seen.clone(),
                 },
             },
         )
@@ -62,6 +70,7 @@ impl Kernel {
             .with_parallel_agent_profile_service(
                 crate::test_utils::kernel_services::workspace_agent_profiles(),
             )
+            .with_project_context(self.locks.clone())
     }
 
     /// 저장된 배정 명령 하나로 풀을 한 번 깨운다.

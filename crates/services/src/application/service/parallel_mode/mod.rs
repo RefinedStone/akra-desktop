@@ -14,6 +14,7 @@ use crate::application::port::outbound::parallel_mode_runtime_port::ParallelMode
 use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityPort, PlanningAuthorityRuntimeProjectionSnapshot,
 };
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::application::service::parallel_agent_profile::ParallelAgentProfileService;
 use crate::application::service::planning::{
     PlanningApplicationProjection, PlanningRuntimeProjection,
@@ -304,6 +305,7 @@ pub struct ParallelModeService {
     task_verification: crate::application::service::task_verification::TaskVerificationHandle,
     pub issue_binding: Option<binding_action::IssueBindingActionConfiguration>,
     work_context: Option<Arc<dyn WorkContextPort>>,
+    project_context: Option<Arc<dyn ProjectContextStorePort>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,7 +369,14 @@ impl ParallelModeService {
             task_verification: Default::default(),
             issue_binding: None,
             work_context: None,
+            project_context: None,
         }
+    }
+
+    /// Akra 가 맡긴 일의 잠금을 읽는다. 없으면 다른 프로젝트를 본 일은 시작하지 않는다.
+    pub fn with_project_context(mut self, store: Option<Arc<dyn ProjectContextStorePort>>) -> Self {
+        self.project_context = store;
+        self
     }
 
     pub fn with_pr_validation_observation(

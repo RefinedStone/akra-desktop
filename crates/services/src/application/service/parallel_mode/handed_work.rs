@@ -2,6 +2,7 @@
 use super::ParallelModeService;
 use crate::domain::handed_work::HandedWorkFailure;
 use crate::domain::parallel_mode::ParallelModeSlotLeaseRequest;
+use crate::domain::project_context::rules::is_open;
 
 /// `pool::start_commit` 의 거절은 모두 이 말로 시작한다. slot 을 잡기 전이라 다른 것은 바뀌지 않았다.
 const START_COMMIT_REFUSED: &str = "start commit ";
@@ -33,10 +34,49 @@ impl ParallelModeService {
                 work.terms.base_branch
             ));
         }
+        self.refuse_locked_work(workspace, &request.task_id, &work.terms.seen_projects)?;
         Ok(match work.terms.start_commit_sha {
             Some(start) => request.with_start_commit_sha(start),
             None => request,
         })
+    }
+
+    /// slot 을 만들고 봇을 띄우는 사이에도 잠글 수 있다. 할 일을 보내기 바로 앞에서 다시 본다.
+    pub(super) fn validate_handed_work_start(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        let work = self
+            .planning_authority
+            .handed_work_for_task(workspace, task_id)?;
+        let seen = work.map(|work| work.terms.seen_projects);
+        self.refuse_locked_work(workspace, task_id, &seen.unwrap_or_default())
+            .map_err(anyhow::Error::msg)
+    }
+
+    /// 할 일의 글이 나온 프로젝트가 잠겼으면 그 시도를 끝낸다. 맡긴 쪽이 새 시도로 다시 준비한다. 잠금을 읽지 못한 때도 같다:
+    /// 막힌 배정은 스스로 다시 깨지 않으므로, 기다리게 두면 까닭도 없이 멈춘다. 본 프로젝트가 없으면 읽지 않는다 (#4704).
+    fn refuse_locked_work(
+        &self,
+        workspace: &str,
+        task_id: &str,
+        seen: &[String],
+    ) -> Result<(), String> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let known = self.project_context.as_ref().map(|store| store.projects());
+        let reason = match known {
+            Some(Ok(known)) if seen.iter().all(|project| is_open(&known, project)) => {
+                return Ok(());
+            }
+            Some(Ok(_)) => "a project that its text came from is locked".to_owned(),
+            Some(Err(error)) => format!("the project locks are unavailable: {error}"),
+            None => "the project locks are unavailable".to_owned(),
+        };
+        self.fail_handed_work(workspace, task_id, HandedWorkFailure::ProjectLocked)?;
+        Err(format!("handed work was refused: {reason}"))
     }
 
     /// 시작 커밋을 쓰지 못한 배정은 같은 까닭으로 늘 실패한다. 그 시도를 끝내고 다시 배정하지 않는다. slot 이

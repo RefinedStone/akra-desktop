@@ -19,6 +19,7 @@ use crate::adapter::outbound::app_server::{
 };
 use crate::adapter::outbound::claude_cli::ClaudeCliWorkerAdapter;
 use crate::adapter::outbound::db::sqlite_planning_authority_adapter::PlanningLegacyNamespaceAdapter;
+use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::adapter::outbound::db::sqlite_work_context_store::SqliteWorkContextStore;
 use crate::adapter::outbound::db::{
     SqlitePlanningAuthorityAdapter, SqliteTelegramGlobalRunnerLeaseAdapter,
@@ -88,6 +89,7 @@ use crate::application::port::outbound::planning_work_order_repository_port::Pla
 use crate::application::port::outbound::planning_worker_port::PlanningWorkerPort;
 use crate::application::port::outbound::planning_workspace_port::PlanningWorkspacePort;
 use crate::application::port::outbound::pr_validation_rollout_evidence_store_port::PrValidationRolloutEvidenceStorePort;
+use crate::application::port::outbound::project_context_store_port::ProjectContextStorePort;
 use crate::application::port::outbound::repository_state_port::RepositoryStatePort;
 use crate::application::port::outbound::review_center_repository_port::ReviewCenterRepositoryPort;
 use crate::application::port::outbound::telegram_bot_port::TelegramBotPort;
@@ -1806,6 +1808,10 @@ fn parallel_mode_service_from_parts(
 ) -> ParallelModeService {
     let delivery_evidence =
         task_delivery_evidence_for_workspace(workspace_dir, planning_authority_port.as_ref());
+    // 맡긴 일이 시작할 때 Gateway 와 같은 장부에서 잠금만 읽는다.
+    let project_locks = crate::configuration::akra_home_dir().ok().map(|home| {
+        Arc::new(SqliteProjectContextStore::new(&home)) as Arc<dyn ProjectContextStorePort>
+    });
     ParallelModeService::new(
         planning_authority_port,
         github_automation_port(),
@@ -1818,6 +1824,7 @@ fn parallel_mode_service_from_parts(
     )
     .with_delivery_evidence(delivery_evidence)
     .with_parallel_agent_profile_service(parallel_agent_profile_service)
+    .with_project_context(project_locks)
 }
 
 fn parallel_mode_control_plane_from_service(

@@ -481,6 +481,15 @@ impl ParallelModeTurnService {
         )
     }
 
+    pub(super) fn validate_handed_work_start(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> anyhow::Result<()> {
+        self.parallel_mode_service
+            .validate_handed_work_start(workspace, task_id)
+    }
+
     pub(super) fn validate_claimed_worker_launch(
         &self,
         workspace: &str,

@@ -281,7 +281,7 @@ impl World {
             kernel: self.outside.as_ref(),
             dots: &self.service().0,
         };
-        service.look("w-1", "c-write")
+        service.look("w-1", "c-write", self.clock.load(SeqCst))
     }
 
     fn host(&self, codex: bool) -> Arc<AkraWorkHost> {
@@ -548,6 +548,27 @@ fn a_run_without_a_pull_request_waits_or_ends() {
     assert_eq!(world.look(LookWake::Person).unwrap(), None);
     assert_eq!(world.receipts(), [receipt]);
     assert_eq!(world.outside.pull_reads.load(SeqCst), 0);
+}
+
+/// 기다리는 사이에 잠겨 kernel 이 시작하지 않은 일은 실패가 아니다 (#4704). 보는 것은 적지 않고, 순환이 새 시도로 다시 맡긴다.
+#[test]
+fn only_the_cycle_prepares_work_again_that_was_locked_while_it_waited() {
+    let world = World::new();
+    let refused = KernelWork::Failed(HandedWorkFailure::ProjectLocked);
+    *world.outside.kernel.lock().unwrap() = Some(refused);
+    assert_eq!(world.look(LookWake::Person).unwrap(), None);
+    assert_eq!(world.look(LookWake::Deadline).unwrap(), None);
+    assert_eq!(world.receipts(), []);
+    assert_eq!(world.attempt().state, AttemptState::Thrown);
+    assert_eq!(world.outside.hand_overs.load(SeqCst), 0);
+
+    let Ok(HandOver::Going(again)) = world.cycle_looks() else {
+        panic!("the cycle hands the work over again");
+    };
+    assert_ne!(again.id, ATTEMPT);
+    assert_eq!(world.attempt().state, AttemptState::Moved);
+    assert_eq!(world.outside.hand_overs.load(SeqCst), 1);
+    assert_eq!(world.receipts(), []);
 }
 
 /// kernel 이 모르는 시도이다. 보는 것은 보내지 않는다. 순환이 부르는 `look` 만 같은 id 로 다시 보낸다.

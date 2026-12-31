@@ -69,6 +69,8 @@ struct Crash {
     /// 읽기를 부르기 바로 앞에 다른 곳이 같은 일을 적는다.
     raced: AtomicBool,
     race_build: AtomicBool,
+    /// 만드는 봇의 시도를 적은 바로 뒤에 잠근다. 보낼 글은 이미 만들었다.
+    locks: Mutex<Option<Arc<FakeProjectContext>>>,
 }
 
 impl Crash {
@@ -122,7 +124,14 @@ impl AkraWorkStorePort for Ledger {
             let mut other = self.db.work(&work.id)?.unwrap();
             self.db.save(&mut other, WorkChange::default())?;
         }
-        self.crash.around(|| self.db.save(work, change))
+        self.crash.around(|| self.db.save(work, change))?;
+        if change.attempts.iter().any(|a| a.role == Role::Build)
+            && let Some(context) = self.crash.locks.lock().unwrap().take()
+        {
+            let mut state = context.state.lock().unwrap();
+            state.listed.projects[0].project.locked = true;
+        }
+        Ok(())
     }
     fn save_and_say(
         &self,
@@ -217,6 +226,8 @@ struct Kernel {
     crash: Arc<Crash>,
     /// 부른 것마다 하나이다: 시도 id, 할 일, 시작 커밋. 같은 id 로 다시 불러도 센다.
     jobs: Mutex<Vec<(String, String, Option<String>)>>,
+    /// `jobs` 와 같은 차례이다. 할 일의 글을 쓴 봇이 본 프로젝트이다.
+    seen: Mutex<Vec<Vec<String>>>,
     work: Mutex<KernelWork>,
     /// 다음 한 번은 받지 못하고, 부른 쪽은 그것을 모른다.
     unknown: AtomicBool,
@@ -235,6 +246,10 @@ impl AkraWorkKernelPort for Kernel {
                 request.start_commit_sha.map(str::to_owned),
             );
             self.jobs.lock().unwrap().push(job);
+            self.seen
+                .lock()
+                .unwrap()
+                .push(request.seen_projects.to_vec());
         });
         HandOverOutcome::Accepted
     }
@@ -493,6 +508,7 @@ impl World {
             kernel: Kernel {
                 crash: crash.clone(),
                 jobs: Mutex::default(),
+                seen: Mutex::default(),
                 work: Mutex::new(KernelWork::Running),
                 unknown: AtomicBool::new(false),
             },
