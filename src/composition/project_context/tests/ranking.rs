@@ -370,6 +370,59 @@ fn the_kept_piece_that_answers_comes_first() {
     }
 }
 
+/// 두 가지를 물었는데 조각이 하나에만 답하면, 나머지는 대화에서 찾는다.
+#[test]
+fn a_piece_that_answers_half_of_the_question_does_not_end_the_search() {
+    let mut talks = decided();
+    talks.extend((0..30).map(unrelated));
+    let kept = |project, ask: &str, text: &str| (project, ask.to_owned(), text.to_owned());
+    let refund = kept(1, "환불 규정은 어떻게 하나", "사흘 전까지 전액 환불한다");
+    let records = Records::new(&talks, std::slice::from_ref(&refund));
+    for question in [
+        "환불 규정과 쿠폰은?",
+        "환불 쿠폰",
+        "쿠폰은? 환불 규정은 어떻게 하기로 했지?",
+    ] {
+        let found = records.service.find(find(question)).unwrap();
+        assert_eq!(found.pieces[0].text, refund.2, "{question}");
+        let coupon = DECIDED[12].2;
+        assert!(
+            found.excerpts.iter().any(|it| it.text == coupon),
+            "{question}"
+        );
+    }
+    // 둘 다 적어 두었으면 더 찾지 않는다.
+    let coupon = kept(1, "쿠폰은 몇 장 쓰나", "쿠폰은 한 번에 한 장만 쓴다");
+    let records = Records::new(&talks, &[refund, coupon]);
+    let found = records.service.find(find("환불 규정과 쿠폰은?")).unwrap();
+    assert_eq!((found.pieces.len(), found.excerpts.len()), (2, 0));
+}
+
+/// 색인은 한 글자 낱말을 담지 않는다. 다른 낱말이 색인에 있어도 그 낱말만 맞는 조각을 잃지 않는다.
+#[test]
+fn a_word_that_the_index_does_not_hold_still_finds_its_piece() {
+    let kept = [
+        (
+            0,
+            "앱은 무엇으로 만드나".into(),
+            "앱은 웹으로 만든다".into(),
+        ),
+        (
+            0,
+            "펌웨어는 무엇으로 쓰나".into(),
+            "펌웨어는 C 로 쓴다".into(),
+        ),
+    ];
+    let records = Records::new(&decided(), &kept);
+    for (question, piece) in [("앱 결제", 0), ("c 결제", 1)] {
+        let found = records.service.find(find(question)).unwrap();
+        let texts: Vec<_> = found.pieces.iter().map(|it| &it.text).collect();
+        assert_eq!(texts, [&kept[piece].2], "{question}");
+        // 결제는 조각에 없으므로 대화에서 찾는다.
+        assert!(!found.excerpts.is_empty(), "{question}");
+    }
+}
+
 /// 잠긴 프로젝트의 글은 순위와 무게에도 들어가지 않는다. 있어도 없어도 같은 답이다.
 #[test]
 fn a_locked_project_does_not_change_what_is_found() {

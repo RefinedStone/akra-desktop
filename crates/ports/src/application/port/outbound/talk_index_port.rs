@@ -12,9 +12,13 @@ pub trait TalkIndexPort: Send + Sync {
     ) -> StoreResult<Option<TalkCheckpoint>>;
     /// 허용 목록을 질의 조건에 적용한다. 목록 밖의 글은 점수 계산에도 들어가지 않는다.
     fn find(&self, request: &TalkSearch) -> StoreResult<Vec<TalkMatch>>;
-    /// 검색어를 색인의 낱말로 나누고, 같은 범위에서 드문 만큼 무게를 준다. 조각을 토막과 같은 무게로 견줄 때 쓴다.
-    /// 목록 밖의 글은 무게에도 들어가지 않는다.
-    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>>;
+    /// 검색어마다 색인의 낱말로 나누고, 같은 범위에서 드문 만큼 무게를 준다. 조각을 토막과 같은 기준으로 견줄 때 쓴다.
+    /// 목록 밖의 글은 무게에도 들어가지 않는다. 답의 순서는 `terms` 와 같고, 색인에 담지 않는 낱말의 자리는 비어 있다.
+    fn weigh(
+        &self,
+        allowed_projects: &[String],
+        terms: &[String],
+    ) -> StoreResult<Vec<Vec<TalkTerm>>>;
     fn source_ids(&self, project_id: &str) -> StoreResult<Vec<String>>;
     /// 잊기를 반영하고 이전 세대의 늦은 put 도 거절한다.
     fn forget(&self, forgotten: &ForgottenProject) -> StoreResult<()>;

@@ -491,7 +491,11 @@ impl TalkIndexPort for TalkIndex {
         self.if_exists(|index| index.find(request))
     }
 
-    fn weigh(&self, allowed_projects: &[String], terms: &[String]) -> StoreResult<Vec<TalkTerm>> {
+    fn weigh(
+        &self,
+        allowed_projects: &[String],
+        terms: &[String],
+    ) -> StoreResult<Vec<Vec<TalkTerm>>> {
         self.if_exists(|index| index.weigh(allowed_projects, terms))
     }
 

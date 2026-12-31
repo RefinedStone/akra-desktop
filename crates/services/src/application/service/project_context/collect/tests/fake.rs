@@ -232,7 +232,7 @@ impl TalkIndexPort for Fake {
     fn find(&self, _: &TalkSearch) -> StoreResult<Vec<TalkMatch>> {
         Ok(vec![])
     }
-    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<TalkTerm>> {
+    fn weigh(&self, _: &[String], _: &[String]) -> StoreResult<Vec<Vec<TalkTerm>>> {
         unreachable!("M16 does not weigh terms")
     }
     fn source_ids(&self, id: &str) -> StoreResult<Vec<String>> {

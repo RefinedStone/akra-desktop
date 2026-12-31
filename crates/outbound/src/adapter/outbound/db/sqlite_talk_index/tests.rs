@@ -212,10 +212,12 @@ fn a_long_or_repeated_word_counts_once_and_a_manner_of_speech_is_light() {
         talk.source_id = format!("source-{source}");
         put(&index, &talk);
     }
-    let terms = ["각인".into(), "어떻게".into()];
+    let terms = ["각인".into(), "앱".into(), "어떻게".into(), "없는말".into()];
     let weights = index.weigh(&["orchard".into()], &terms).unwrap();
-    let of = |text: &str| weights.iter().find(|it| it.text == text).unwrap().weight;
-    assert!(of("각인") > of("어떻") + of("떻게"), "{weights:?}");
+    let counts: Vec<_> = weights.iter().map(Vec::len).collect();
+    assert_eq!(counts, [1, 0, 2, 2], "{weights:?}");
+    assert!(weights[2].iter().all(|it| it.weight < weights[0][0].weight));
+    assert!(weights[3].iter().all(|it| !it.in_talks) && weights[0][0].in_talks);
 }
 
 #[test]
