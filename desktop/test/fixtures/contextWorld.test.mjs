@@ -1,11 +1,16 @@
 // 실제 Gateway 의 화면 시험(`akra-context-gateway.mjs`)이 사용자의 홈을 열지 않는지 본다. 그 시험은 손으로 돌리므로 이 검사만 여기서 돈다.
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { connect } from "node:net";
 import { homedir, userInfo } from "node:os";
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
 import { test } from "node:test";
 
-import { assertThrowaway, throwawayRoot } from "../e2e/fixtures/contextWorld.mjs";
+import WebSocket, { WebSocketServer } from "ws";
+
+import { assertThrowaway, relay, throwawayRoot } from "../e2e/fixtures/contextWorld.mjs";
 
 test("the world opens only folders below its throwaway root, never the user's home", (t) => {
   const root = throwawayRoot(), { HOME, USERPROFILE } = process.env;
@@ -32,4 +37,27 @@ test("the world opens only folders below its throwaway root, never the user's ho
   // 대소문자를 구분하지 않는 디스크에서는 같은 폴더이다. 구분하는 디스크의 다른 폴더도 거절한다.
   refused(folder("USER", "AKRA"));
   assertThrowaway("AKRA_HOME", folder("user-2"), root);
+});
+
+test("the request that opens the user's own extensions never reaches the Gateway", async (t) => {
+  const root = throwawayRoot(), at = (name) => process.platform === "win32" ? `\\\\.\\pipe\\${basename(root)}-${name}` : join(root, name);
+  const gateway = createServer().listen(at("gateway")), reached = [];
+  new WebSocketServer({ server: gateway }).on("connection", (from) => from.on("message", (data) => {
+    const { id, method } = JSON.parse(data);
+    reached.push(method);
+    from.send(JSON.stringify({ id, result: method }));
+  }));
+  const between = relay(at("app"), at("gateway"));
+  t.after(() => { between.close(); gateway.close(); gateway.closeAllConnections(); rmSync(root, { recursive: true, force: true }); });
+  const app = new WebSocket("ws://localhost/", { createConnection: () => connect(at("app")) });
+  await once(app, "open");
+  const ask = async (id, method) => { app.send(JSON.stringify({ id, method })); return JSON.parse((await once(app, "message"))[0]); };
+
+  assert.equal((await ask(1, "akra/kernel/extensions/attach")).error.code, -32601);
+  assert.deepEqual(await ask(2, "akra/project/status"), { id: 2, result: "akra/project/status" });
+  assert.deepEqual(reached, ["akra/project/status"]);
+  assert.equal(between.withheld(), 1);
+
+  between.disconnect();
+  await once(app, "close");
 });

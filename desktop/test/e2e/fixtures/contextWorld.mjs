@@ -1,17 +1,20 @@
 // 버리는 홈에서 실제 Gateway, 실제 장부, 실제 Codex 의 기록 읽기를 띄운다. 대화는 모두 지어낸 것이고 봇은 가짜이다 (contextCodex.cjs).
-// 사용자의 `$AKRA_HOME`, `$CODEX_HOME`, `~/.claude` 를 읽지 않는다.
+// 사용자의 `$AKRA_HOME`, `$CODEX_HOME`, `~/.claude` 를 읽지 않는다. 로컬 확장의 장부도 열지 않는다 (`REAL_FOLDER`).
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { connect, createServer } from "node:net";
+import { createServer } from "node:http";
+import { connect } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 
-import WebSocket from "ws";
+import WebSocket, { WebSocketServer } from "ws";
 
 const DAY = 86_400_000;
 const WINDOWS = process.platform === "win32";
+/** Gateway 가 환경 변수를 보지 않고 운영체제가 아는 홈의 폴더를 여는 요청이다. 앱은 붙을 때마다 부르므로 Gateway 에 보내지 않는다 (#4629). */
+const REAL_FOLDER = "akra/kernel/extensions/attach";
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const inside = (folder, path) => {
@@ -33,6 +36,30 @@ const SHIM = ["@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b"
 
 /** 소켓의 경로는 100자를 넘을 수 없다. 그래서 `/tmp` 아래의 짧은 폴더이다. Windows 의 임시 폴더는 사용자의 홈 안이므로 `ProgramData` 아래에 만든다. */
 export const throwawayRoot = () => realpathSync.native(mkdtempSync(WINDOWS ? join(process.env.ProgramData, "akc.") : "/tmp/akc."));
+
+/** 앱과 Gateway 사이의 연결이다. 시험이 이것만 끊을 수 있다. `REAL_FOLDER` 는 여기서 거절하고 넘기지 않는다. */
+export function relay(endpoint, socket) {
+  const links = new Set(), accept = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  let withheld = 0;
+  const server = createServer().on("upgrade", (request, link, head) => {
+    links.add(link);
+    // Gateway 가 없으면 앱도 붙지 못한다: 앱의 연결은 Gateway 에 닿은 뒤에 연다.
+    const upstream = new WebSocket(`ws://localhost${request.url}`, { createConnection: () => connect(socket), perMessageDeflate: false });
+    link.on("error", () => link.destroy()).on("close", () => { links.delete(link); upstream.terminate(); });
+    upstream.on("error", () => link.destroy()).on("close", () => link.destroy());
+    upstream.once("open", () => accept.handleUpgrade(request, link, head, (app) => {
+      upstream.on("message", (data, binary) => app.send(data, { binary }));
+      app.on("error", () => link.destroy()).on("message", (data, binary) => {
+        const { id, method } = JSON.parse(data);
+        if (method !== REAL_FOLDER) return upstream.send(data, { binary });
+        withheld += 1;
+        app.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not in this test" } }));
+      });
+    }));
+  }).listen(endpoint);
+  const disconnect = () => { for (const link of links) link.destroy(); };
+  return { withheld: () => withheld, disconnect, close() { server.close(); disconnect(); } };
+}
 
 export function createWorld({ gateway, codex }) {
   assert.ok(gateway && existsSync(gateway), "Set AKRA_GATEWAY_BIN to a built akra-gateway.");
@@ -76,21 +103,10 @@ export function createWorld({ gateway, codex }) {
   // Windows 의 이름은 사용자와 `AKRA_HOME` 에서 나온다. 만드는 법은 Gateway 만 안다.
   const socket = WINDOWS ? run(gateway, ["--print-endpoint"]).trim() : at("akra", "run", "gateway.sock");
   const endpoint = WINDOWS ? `\\\\.\\pipe\\${basename(root)}` : at("app.sock");
-  /** 앱과 Gateway 사이의 연결이다. 시험이 이것만 끊을 수 있다. */
-  const links = new Set();
-  const proxy = createServer((app) => {
-    const upstream = connect(socket);
-    links.add(app);
-    for (const [from, to] of [[app, upstream], [upstream, app]]) {
-      from.pipe(to);
-      from.on("error", () => to.destroy());
-      from.on("close", () => to.destroy());
-    }
-    app.on("close", () => links.delete(app));
-  }).listen(endpoint);
+  const app = relay(endpoint, socket);
 
   const world = {
-    root, env, at, endpoint, log: () => log,
+    root, env, at, endpoint, log: () => log, withheld: app.withheld,
     /** 사람과 AI 가 번갈아 한 말이다. 턴의 이름은 `turn-<순서>` 이고, 파일은 옛 모양으로 쓴 뒤 `migrate` 가 지금 모양으로 바꾼다. */
     talk(folder, texts, daysAgo) {
       const id = randomUUID(), timestamp = new Date(Date.now() - daysAgo * DAY).toISOString();
@@ -149,7 +165,7 @@ export function createWorld({ gateway, codex }) {
       await exited;
       clearTimeout(force);
     },
-    disconnect() { for (const link of links) link.destroy(); },
+    disconnect: app.disconnect,
     /** 앱과 따로 있는 두 번째 로컬 접속이다. 맥락이 바뀌었다는 알림이 온 때를 `notices` 에 적는다. */
     async second() {
       const socketOf = new WebSocket("ws://localhost/", { createConnection: () => connect(socket), perMessageDeflate: false });
@@ -190,8 +206,7 @@ export function createWorld({ gateway, codex }) {
     /** 이 글이 맥락의 파일에 있는가. */
     stored: (text) => readdirSync(at("akra", "context")).some((name) => readFileSync(at("akra", "context", name)).includes(text)),
     async close() {
-      proxy.close();
-      world.disconnect();
+      app.close();
       await world.stop();
       // Windows 는 막 끝난 프로세스가 있던 폴더를 바로 지우지 못한다.
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

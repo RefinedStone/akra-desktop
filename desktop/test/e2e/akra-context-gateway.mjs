@@ -143,6 +143,7 @@ try {
   assert.equal(world.migrate(), MANY + 4);
   await world.start();
   await launch();
+  await until(() => world.withheld() > 0, "the app's request for the user's own folder stops before the Gateway");
 
   // 꺼져 있으면 맥락이 없던 때의 화면이고, 파일도 봇이 받는 기록도 없다.
   const off = await ask("각인 방식은 어떻게 하기로 했지?");
