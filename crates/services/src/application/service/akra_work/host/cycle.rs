@@ -14,15 +14,17 @@ use super::observe::wait_for;
 use super::plan::StopOnDrop;
 use crate::application::port::outbound::akra_work_bot_port::AkraWorkBotPort;
 use crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort;
+use crate::application::port::outbound::akra_work_store_port::AkraWorkStoreError;
 use crate::application::port::outbound::akra_work_store_port::EngineSettingsPort;
 use crate::application::service::akra_work::SpecialistService;
 use crate::application::service::akra_work::cycle::{
-    CycleService, Step, close_rest, needs_step, tell_failure,
+    CycleService, Step, admission::Admission, close_rest, needs_step, tell_failure,
 };
 use crate::application::service::akra_work::hand_over::HandOverService;
 use crate::application::service::akra_work::look::{LookWake, next_deadline};
 use crate::application::service::akra_work::review::{ReviewPolicy, ReviewService};
 use crate::domain::akra_work::attempt::{Attempt, AttemptState};
+use crate::domain::akra_work::share::Limits;
 use crate::domain::akra_work::{Work, WorkStage};
 
 /// 이만큼 쉬지 않고 이어지면 잘못된 되풀이로 본다. 한 번에 이어지는 일은 조각 하나에 열 번이 안 된다.
@@ -43,6 +45,7 @@ pub struct CycleConnection {
 /// 일의 id 마다 도는 것 하나이다.
 #[derive(Default)]
 pub(super) struct Cycles {
+    admission: Arc<Admission>,
     running: Mutex<BTreeMap<String, Cycle>>,
     /// 켜진 뒤에 아직 장부에서 일을 찾지 못했다.
     finding: AtomicBool,
@@ -85,6 +88,19 @@ impl Cycles {
         Some(woken)
     }
 
+    fn wake_waiters(&self, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut cycles = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        for id in ids {
+            if let Some(cycle) = cycles.get_mut(&id) {
+                cycle.busy = true;
+                cycle.wake.send_replace(());
+            }
+        }
+    }
+
     /// 설정을 읽기 전에 부른다. 그 뒤에 바뀐 설정은 이 표시로 온다.
     fn begin(&self, work_id: &str) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         let execution = Arc::<AtomicBool>::default();
@@ -124,6 +140,16 @@ impl Cycles {
 }
 
 impl AkraWorkHost {
+    /// 이미 나간 것은 상한을 낮춰도 중단하지 않는다. 다음 배정부터 새 값을 쓴다.
+    pub fn set_work_limits(&self, limits: Limits) {
+        let waiting = self.cycles.admission.set_limits(limits);
+        self.cycles.wake_waiters(waiting);
+    }
+
+    pub fn waiting_for_place(&self, id: &str) -> bool {
+        self.cycles.admission.waiting(id)
+    }
+
     /// 켜졌을 때 한 번 모든 일을 찾는다. 장부를 읽지 못하면 다시 읽는다: 아직 시도가 없는 일은 보는 쪽도 깨우지 않는다.
     pub(super) fn find_cycles(self: &Arc<Self>) {
         if !self.has_steps() {
@@ -138,7 +164,18 @@ impl AkraWorkHost {
         if !self.has_steps() {
             return true;
         }
-        let read = || Ok::<_, anyhow::Error>((self.store.works()?, self.store.attempts(None)?));
+        let read = || -> Result<_> {
+            if self.many_projects().is_some()
+                && let Some(store) = self.store.many()
+            {
+                let view = store.snapshot(0)?;
+                if self.planner.get().is_some() {
+                    self.cycles.admission.first_plans(&view, (self.now)());
+                }
+                return Ok((view.works, view.attempts));
+            }
+            Ok((self.store.works()?, self.store.attempts(None)?))
+        };
         match read() {
             Ok((works, attempts)) => {
                 for work in works.iter().filter(|work| self.has_step(work, &attempts)) {
@@ -170,8 +207,87 @@ impl AkraWorkHost {
     fn has_step(&self, work: &Work, attempts: &[Attempt]) -> bool {
         match work.stage {
             WorkStage::Deciding => self.planner.get().is_some(),
+            WorkStage::Done | WorkStage::Stopped if work.project_id.is_some() => {
+                needs_step(work, attempts)
+            }
             _ => self.cycle.is_some() && needs_step(work, attempts),
         }
+    }
+
+    /// 자리가 없으면 오류나 실패가 아니다. 장부에 적지 않고 마감과 자리 반환을 기다린다.
+    fn scheduled(
+        &self,
+        id: &str,
+        cancel: &AtomicBool,
+        execution: &AtomicBool,
+    ) -> Result<(Step, Option<i64>)> {
+        let queue = &self.cycles.admission;
+        if self.throws.projects.get().is_none() {
+            return self.step(id, cancel, execution);
+        }
+        let waited = queue.waiting(id);
+        let run = || self.step(id, cancel, execution);
+        let result = if self.many_projects().is_some() {
+            queue.run(run)
+        } else {
+            run()
+        };
+        let blocked = matches!(&result, Err(e) if matches!(e.downcast_ref::<AkraWorkStoreError>(), Some(AkraWorkStoreError::Full(_))));
+        let ready = queue.finish(self.store.as_ref(), id, blocked)?;
+        self.cycles.wake_waiters(ready);
+        if waited != blocked {
+            self.changes.send_replace(());
+        }
+        if blocked {
+            let work = self.store.work(id)?.context("akra_work_missing")?;
+            let now = (self.now)();
+            let warning = work.budget.until.saturating_sub(5 * MINUTE_MS);
+            if now < warning {
+                return Ok((Step::Idle, Some(warning)));
+            }
+            if work.budget.can_send(now)
+                && !matches!(work.stage, WorkStage::Done | WorkStage::Stopped)
+            {
+                self.tell_wait(&work, warning, now)?;
+            }
+            return Ok((Step::Idle, Some(work.budget.until)));
+        }
+        result
+    }
+
+    /// 기다리는 동안 마감이 가까워졌다. 재시작해도 같은 마감의 알림을 거듭 적지 않는다.
+    fn tell_wait(&self, work: &Work, warning: i64, now: i64) -> Result<()> {
+        use crate::application::port::outbound::akra_work_store_port::WorkChange;
+        use crate::domain::akra_work::{Said, Speaker};
+        let text = "다른 프로젝트의 일이 끝나기를 기다리고 있습니다. 남은 시간이 5분 이내입니다.";
+        if self.store.said(0)?.iter().any(|s| {
+            s.who == Speaker::Akra
+                && s.text == text
+                && s.at >= warning
+                && s.work_id.as_ref() == Some(&work.id)
+        }) {
+            return Ok(());
+        }
+        let said = Said {
+            who: Speaker::Akra,
+            number: 0,
+            text: text.into(),
+            at: now,
+            work_id: Some(work.id.clone()),
+            answers: vec![],
+            read_pieces: vec![],
+            project_candidates: vec![],
+            project_id: None,
+            question_number: None,
+            workspace: None,
+        };
+        let change = WorkChange {
+            said: Some(&said),
+            ..Default::default()
+        };
+        self.store.save(&mut work.clone(), change)?;
+        self.changes.send_replace(());
+        Ok(())
     }
 
     /// 다음 하나를 하고, 예산이 끝나는 시각도 준다. 네트워크와 모델을 기다린다.
@@ -187,6 +303,21 @@ impl AkraWorkHost {
         if !self.has_step(&before, &attempts) {
             return Ok((Step::Idle, None));
         }
+        if matches!(before.stage, WorkStage::Done | WorkStage::Stopped) {
+            // 한 일은 호출이 돌아온 뒤에야 이 길에 들어온다. kernel은 같은 id로 끝을 따로 확인한다.
+            let kernel = self.cycle.as_ref().map(|c| c.kernel.as_ref());
+            let closed = close_rest(
+                self.store.as_ref(),
+                &before,
+                &attempts,
+                kernel,
+                (self.now)(),
+            )?;
+            if closed == Step::Moved {
+                self.changes.send_replace(());
+            }
+            return Ok((closed, None));
+        }
         if let Some(step) = self.check_project_before_step(&before)? {
             return Ok((step, None));
         }
@@ -194,11 +325,6 @@ impl AkraWorkHost {
             return Ok((self.plan(&before, cancel)?, None));
         }
         let connection = self.cycle.as_ref().context("akra_cycle_off")?;
-        if matches!(before.stage, WorkStage::Done | WorkStage::Stopped) {
-            let closed = close_rest(self.store.as_ref(), &before, &attempts)?;
-            self.changes.send_replace(());
-            return Ok((closed, None));
-        }
         if self.waits_for_codex(connection.bot.as_ref(), connection.settings.as_ref()) {
             return Ok((Step::Idle, None));
         }
@@ -325,8 +451,9 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
         let (worker, id) = (owner.clone(), work_id.clone());
         let (cancel, execution) = owner.cycles.begin(&work_id);
         let stop = (StopOnDrop(cancel.clone()), StopOnDrop(execution.clone()));
+        let began = (owner.now)();
         let stepped = tokio::task::spawn_blocking(move || {
-            let stepped = worker.step(&id, &cancel, &execution);
+            let stepped = worker.scheduled(&id, &cancel, &execution);
             match &stepped {
                 Ok(_) => failures = 0,
                 Err(error) => {
@@ -365,7 +492,9 @@ async fn run(host: Weak<AkraWorkHost>, work_id: String, mut woken: watch::Receiv
         drop(owner);
         let wait = [
             again.map(|at| (at - now).max(MIN_WAIT_MS)),
-            ends.map(|at| at - now).filter(|left| *left > 0),
+            // step 안에서 마감을 넘겼으면 한 번 더 읽는다. 이미 지난 마감으로 다시 깨우지는 않는다.
+            ends.filter(|at| *at > began)
+                .map(|at| at.saturating_sub(now).max(0)),
         ];
         let wait = wait.into_iter().flatten().min();
         tokio::select! {

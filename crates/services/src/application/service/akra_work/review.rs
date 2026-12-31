@@ -385,7 +385,8 @@ impl ReviewService<'_> {
             observation: None,
             findings: vec![],
         };
-        self.specialist.ledger.save(
+        super::cycle::admission::save(
+            self.specialist.ledger,
             &mut current.work,
             WorkChange {
                 attempts: std::slice::from_ref(&attempt),

@@ -1,6 +1,7 @@
 //! Akra 의 순환이다 (plan 65 §4.2, D2 §6, C4, #4449): 장부를 읽고 다음 하나만 한다. 순서를 모델에게 묻지 않는다.
 //! `ReviewPolicy::enabled` 일 때만 돈다. 한 일은 장부의 시도와 영수증으로만 안다: 중간에 꺼져도 다음 호출이 그 자리에서
 //! 잇는다. 네트워크와 모델을 기다린다: async 안에서는 `spawn_blocking` 으로 부른다.
+pub(crate) mod admission;
 mod question;
 mod whole;
 
@@ -280,9 +281,13 @@ impl CycleService<'_> {
         REVIEW_CONTEXT.sync_scope(context, || match now.work.stage {
             // `PlanService` 가 한다.
             WorkStage::Deciding => Ok(Step::Idle),
-            WorkStage::Done | WorkStage::Stopped => {
-                close_rest(self.ledger(), &now.work, &now.attempts)
-            }
+            WorkStage::Done | WorkStage::Stopped => close_rest(
+                self.ledger(),
+                &now.work,
+                &now.attempts,
+                Some(self.codex.kernel),
+                (self.now)(),
+            ),
             WorkStage::Checking => {
                 let act = self.check_whole(&now, cancel)?;
                 self.answer(work_id, WHOLE, act, cancel)
@@ -1047,15 +1052,53 @@ pub(super) fn needs_step(work: &Work, attempts: &[Attempt]) -> bool {
         }
 }
 
-/// 사람이 그만둔 일이다. 열린 던지기로 세지 않게 남은 시도를 닫는다. 장부만 쓴다: GitHub 이 없어도 자리를 돌려준다.
+/// 사람에게는 이미 끝난 일이다. kernel의 실행은 같은 id가 끝났다는 답이 올 때만 닫는다.
+/// NotKnown은 앞의 요청이 가는 중일 수 있다. 보내지 않고 기존 kernel 관찰 간격에 다시 본다.
 pub(super) fn close_rest(
     ledger: &dyn AkraWorkStorePort,
     work: &Work,
     attempts: &[Attempt],
+    kernel: Option<
+        &dyn crate::application::port::outbound::akra_work_kernel_port::AkraWorkKernelPort,
+    >,
+    now: i64,
 ) -> Result<Step> {
-    let rest = dropped(attempts);
+    use crate::application::port::outbound::akra_work_kernel_port::KernelWork;
+    use crate::domain::akra_work::share::{Execution, Place, stop_change};
+    let mut pending = false;
+    let mut rest = vec![];
+    for a in attempts
+        .iter()
+        .filter(|a| is_open(a.state) && a.work_id == work.id)
+    {
+        let kernel_job = work.project_id.is_some() && Place::held_by(a) == Some(Place::Kernel);
+        if kernel_job && a.state == AttemptState::Sending {
+            rest.extend(stop_change(a, Execution::NotSent));
+            continue;
+        }
+        let confirmed = !kernel_job
+            || kernel
+                .zip(work.repository.as_ref())
+                .is_some_and(|(port, repo)| {
+                    matches!(
+                        port.look(repo, &a.id),
+                        Ok(KernelWork::Failed(_) | KernelWork::Pull(_))
+                    )
+                });
+        if confirmed {
+            rest.extend(stop_change(a, Execution::Finished));
+        } else {
+            pending = true;
+        }
+    }
     if rest.is_empty() {
-        return Ok(Step::Idle);
+        return Ok(if pending && kernel.is_some() {
+            Step::Again {
+                at: now.saturating_add(RECHECK_MS),
+            }
+        } else {
+            Step::Idle
+        });
     }
     let change = WorkChange {
         attempts: &rest,
@@ -1153,7 +1196,7 @@ pub(super) fn save(
     work: &mut Work,
     change: WorkChange<'_>,
 ) -> Result<bool> {
-    match ledger.save(work, change) {
+    match admission::save(ledger, work, change) {
         Ok(()) => Ok(true),
         Err(AkraWorkStoreError::Stale) => Ok(false),
         Err(error) => Err(error.into()),

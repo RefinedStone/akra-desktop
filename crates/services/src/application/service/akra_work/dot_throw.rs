@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use sha2::{Digest, Sha256};
 
-use super::look::deadlines;
+use super::cycle::admission;
 use super::unclean::{
     Locks, Origins, Projects, builders, full_ids, given, marks, may_hold, quotes_change, shown_by,
 };
@@ -26,6 +26,7 @@ use crate::domain::akra_work::attempt::{
 };
 use crate::domain::akra_work::engine::Engine;
 use crate::domain::akra_work::pull_link::work_branch;
+use crate::domain::akra_work::share::Place;
 use crate::domain::akra_work::{
     Budget, Chunk, ChunkState, DecidedBy, Decision, Question, QuestionOption, Work, WorkStage,
 };
@@ -929,11 +930,12 @@ impl DotThrowService {
             return self.look_for(&attempts, known.clone());
         }
         let dot_id = self.chosen_dot()?;
-        if attempts
-            .iter()
-            .filter(|attempt| takes_place(attempt))
-            .count()
-            >= MAX_OPEN_THROWS
+        if !admission::active()
+            && attempts
+                .iter()
+                .filter(|attempt| takes_place(attempt))
+                .count()
+                >= MAX_OPEN_THROWS
         {
             return Err(DotThrowError::TooManyOpen);
         }
@@ -1426,7 +1428,7 @@ impl DotThrowService {
             attempts: std::slice::from_ref(attempt),
             ..WorkChange::default()
         };
-        Ok(self.store.save(work, change)?)
+        Ok(admission::save(self.store.as_ref(), work, change)?)
     }
 
     fn work(&self, id: &str) -> Result<Work, DotThrowError> {
@@ -1516,12 +1518,7 @@ fn add_recovered(found: &mut Vec<DotMessage>, message: DotMessage) -> anyhow::Re
 
 /// 마감을 다 보고도 잇지 못한 던지기는 열려 있어도 자리를 차지하지 않는다. 닫을 길이 없으면 자리가 영원히 막힌다.
 pub(super) fn takes_place(attempt: &Attempt) -> bool {
-    attempt.throw.is_some()
-        && !attempt.state.is_closed()
-        && attempt.state != AttemptState::Passed
-        && (attempt.linked.is_some()
-            || attempt.state == AttemptState::Again
-            || deadlines(attempt).next().is_some())
+    Place::held_by(attempt) == Some(Place::Dot)
 }
 
 fn sent_messages(messages: &[ThrowMessage]) -> impl DoubleEndedIterator<Item = &SentMessage> {

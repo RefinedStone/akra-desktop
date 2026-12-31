@@ -64,8 +64,12 @@ impl PlanService<'_> {
         if now.work.stage != WorkStage::Deciding || !codex_on || cancelled(cancel) {
             return Ok(Step::Idle);
         }
-        // 부른 적이 없는 일은 기획을 켜기 전에 적어만 둔 것이다. 사람이 다시 말할 때 시작한다.
         let Some(last) = now.attempts.iter().rev().find(|it| plans(work_id, it)) else {
+            // 여러 프로젝트에서는 듣기가 자리와 예산을 쓰지 않고 일만 적는다.
+            // 조각이 없던 이전 판의 일은 사람이 다시 말할 때 시작한다.
+            if now.work.project_id.is_some() && super::cycle::admission::active() {
+                return self.reserve(&now, None, Role::Plan);
+            }
             return Ok(Step::Idle);
         };
         match last.state {
@@ -503,7 +507,29 @@ impl PlanService<'_> {
         let model = matches!(role, Role::Plan | Role::Explore)
             .then(|| self.settings.load().plan)
             .flatten();
-        attempts.push(reserved(&work, now, role, model, at));
+        let mut next = reserved(&work, now, role, model, at);
+        if work.project_id.is_some()
+            && role == Role::Plan
+            && !now.attempts.iter().any(|a| plans(&work.id, a))
+        {
+            let view = self
+                .ledger()
+                .many()
+                .context("akra_many_projects_not_connected")?
+                .snapshot(u64::MAX)?;
+            let part = view
+                .parts
+                .iter()
+                .find(|p| {
+                    p.work_id.as_ref() == Some(&work.id)
+                        && p.project == work.project_id
+                        && p.id.work_id(p.version) == work.id
+                        && p.state == crate::domain::akra_work::speech::PartState::Assigned
+                })
+                .context("akra_assigned_part_missing")?;
+            next.id = part.id.plan_id(part.version);
+        }
+        attempts.push(next);
         self.save(&mut work, &attempts)
     }
 
