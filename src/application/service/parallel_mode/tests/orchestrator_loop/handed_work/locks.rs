@@ -2,8 +2,13 @@
 use super::*;
 use crate::adapter::outbound::db::sqlite_project_context_store::SqliteProjectContextStore;
 use crate::application::port::conversation_stream::ConversationStreamSender;
+use crate::application::port::inbound::planning_task_tool_port::PlanningTaskToolPort;
 use crate::application::port::outbound::parallel_agent_worker_port::{
     ParallelAgentWorkerStartAuthorization, ParallelAgentWorkerStreamRequest,
+};
+use crate::application::service::planning::{
+    PlanningPostTurnAutoFollowDecision, PlanningPostTurnAutoFollowRequest,
+    PlanningPostTurnAutoFollowSkipReason,
 };
 use crate::domain::project_context::Project;
 use crate::domain::turn_terminal::ConversationTurnTerminalReceipt;
@@ -63,6 +68,55 @@ fn work_that_waited_until_its_project_was_locked_never_starts() {
         assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
         assert!(kernel.runtime().slot_leases.is_empty());
         kernel.assert_never_runs_again();
+    }
+}
+
+/// 거절된 일도 kernel 의 대기열에 남는다. 그래도 본 대화와 계획 작업자는 그 글을 받지 않는다 (#4713).
+#[test]
+fn work_that_was_refused_for_a_lock_goes_to_no_other_bot() {
+    let (kernel, locks) = waiting("handed-locked-follow", SEEN);
+    lock(&*locks);
+    assert_eq!(sent(&kernel), None);
+    assert_eq!(kernel.look(), failed(HandedWorkFailure::ProjectLocked));
+
+    let planning = planning();
+    let projection = || {
+        let runtime = &planning.runtime;
+        runtime.load_runtime_projection_or_invalid(&kernel.workspace)
+    };
+    let follow = || {
+        let request = PlanningPostTurnAutoFollowRequest {
+            continuation_paused: false,
+            can_queue_next: true,
+            latest_agent_message: Some("completed"),
+            stop_keyword: "stop",
+            stop_keyword_matched: false,
+            no_file_changes_stop_matched: false,
+            workspace_directory: &kernel.workspace,
+            runtime_projection: &projection(),
+        };
+        planning.runtime.decide_post_turn_auto_follow(request)
+    };
+    let handed = projection().queue_head().unwrap().task_title.clone();
+    assert_eq!(handed, "Add the export button");
+    assert_eq!(
+        follow(),
+        PlanningPostTurnAutoFollowDecision::Skip(
+            PlanningPostTurnAutoFollowSkipReason::PlanningQueueHeadRequired
+        )
+    );
+
+    commit_ready_queue_task(&planning, &kernel.workspace);
+    let PlanningPostTurnAutoFollowDecision::QueuePrompt(prompt) = follow() else {
+        panic!("the ordinary task should follow");
+    };
+    assert!(prompt.prompt.contains("Only one loop should claim"));
+    let list = serde_json::from_str(r#"{"version":1,"op":"list_tasks"}"#).unwrap();
+    let listed = planning.task_tool.run(&kernel.workspace, list).unwrap();
+    assert_eq!(listed.tasks.len(), 1);
+    for text in [prompt.prompt, serde_json::to_string(&listed).unwrap()] {
+        assert!(!text.contains(&handed), "{text}");
+        assert!(!text.contains("saves the list as CSV"), "{text}");
     }
 }
 

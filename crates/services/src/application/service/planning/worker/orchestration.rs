@@ -14,7 +14,8 @@ use crate::application::port::outbound::planning_authority_port::{
     PlanningAuthorityOfficialRefreshClaimStatus, PlanningAuthorityPort,
 };
 use crate::application::port::outbound::planning_task_repository_port::{
-    PlanningTaskRepositoryPort, load_consistent_planning_authority_snapshots,
+    PlanningDirectionAuthoritySnapshot, PlanningTaskAuthoritySnapshot, PlanningTaskRepositoryPort,
+    load_consistent_planning_authority_snapshots,
 };
 
 use crate::application::port::outbound::planning_worker_port::{
@@ -28,16 +29,17 @@ use crate::application::service::planning::runtime::facade::{
     PlanningRuntimeFacadeService, PlanningTaskHandoff,
 };
 use crate::application::service::planning::runtime::prompt::PlanningRuntimeProjection;
+use crate::application::service::planning::shared::handed_work::remove_handed_work;
 use crate::application::service::planning::shared::prompt_sections::PlanningWorkerAuthorityPromptContext;
 use crate::application::service::planning::task_mutation::{
     PlanningTaskCommandExtraction, PlanningTaskCreateInput, PlanningTaskMutationCommand,
     PlanningTaskMutationRequest, PlanningTaskMutationService, PlanningTaskMutationSource,
-    extract_planning_task_commands,
+    PlanningTaskUpdateInput, extract_planning_task_commands,
 };
 use crate::diagnostics::event_log;
 use crate::domain::planning::{
     OriginSessionKind, PlanningOfficialCompletionRefreshContract, PostTurnContinuationPermit,
-    TaskMutationProvenance,
+    PriorityQueueTask, TaskMutationProvenance, TaskStatus,
 };
 use anyhow::Result;
 use serde_json::json;
@@ -361,6 +363,17 @@ impl PlanningWorkerOrchestrationService {
         )
     }
 
+    pub fn main_session_task<'a>(
+        &self,
+        workspace_directory: &str,
+        projection: &'a PlanningRuntimeProjection,
+    ) -> Option<&'a PriorityQueueTask> {
+        self.runtime_facade
+            .main_session_task(workspace_directory, projection)
+            .ok()
+            .flatten()
+    }
+
     pub fn load_runtime_projection_or_invalid(
         &self,
         workspace_directory: &str,
@@ -393,7 +406,14 @@ impl PlanningWorkerOrchestrationService {
         request: PlanningOfficialCompletionRefreshRequest<'_>,
         continuation_permit: Option<&PostTurnContinuationPermit>,
     ) -> Result<PlanningWorkerRunOutcome> {
-        let prompt = self.render_official_completion_refresh_prompt(&request);
+        // 맡긴 일이면 글을 만들지 않는다. 맡긴 일인지 읽지 못한 오류는 순번을 넘긴 뒤에 돌려준다.
+        let prompt = self
+            .planning_task_repository_port
+            .handed_task_ids(request.workspace_directory)
+            .map(|handed| {
+                (!handed.contains(&request.contract.completion.task_id))
+                    .then(|| self.render_official_completion_refresh_prompt(&request))
+            });
         // permit은 worker/reconcile sequence 전체 동안 유지된다. 이 refresh가 진행 중일 때 다른 client가 같은 official
         // completion order로 task를 다시 derive하지 못하게 한다.
         let permit = self.acquire_official_refresh_permit(
@@ -401,25 +421,29 @@ impl PlanningWorkerOrchestrationService {
             request.contract.refresh_order,
             continuation_permit,
         )?;
-        let worker_result = self.run_worker_and_reconcile(
-            request.workspace_directory,
-            &format!(
-                "planning-worker-refresh-{}",
-                request.contract.completed_turn_id
-            ),
-            PlanningWorkerOperation::RefreshQueue,
-            prompt,
-            WorkerRunContext {
-                previous_handoff: request.previous_handoff_task,
-                parent_provenance: WorkerParentProvenance {
-                    thread_id: request.parent_thread_id,
-                    turn_id: Some(request.contract.completed_turn_id.as_str()),
+        let worker_result = match prompt {
+            Err(error) => Err(error),
+            Ok(None) => self.finish_handed_work(&request, continuation_permit, &permit),
+            Ok(Some(prompt)) => self.run_worker_and_reconcile(
+                request.workspace_directory,
+                &format!(
+                    "planning-worker-refresh-{}",
+                    request.contract.completed_turn_id
+                ),
+                PlanningWorkerOperation::RefreshQueue,
+                prompt,
+                WorkerRunContext {
+                    previous_handoff: request.previous_handoff_task,
+                    parent_provenance: WorkerParentProvenance {
+                        thread_id: request.parent_thread_id,
+                        turn_id: Some(request.contract.completed_turn_id.as_str()),
+                    },
+                    command_policy: WorkerTaskCommandPolicy::IgnoreDeliveryOnlyFollowUps,
+                    continuation_permit,
+                    official_refresh_permit: Some(&permit),
                 },
-                command_policy: WorkerTaskCommandPolicy::IgnoreDeliveryOnlyFollowUps,
-                continuation_permit,
-                official_refresh_permit: Some(&permit),
-            },
-        );
+            ),
+        };
         match worker_result {
             Ok(outcome) => {
                 permit.complete().map_err(|error| {
@@ -447,6 +471,86 @@ impl PlanningWorkerOrchestrationService {
             }
         }
     }
+    /// 맡긴 일이 끝나도 계획 작업자를 부르지 않는다 (#4713). 답에는 다른 프로젝트에서 빌린 글이 있을 수 있고, 다음에 할 일은
+    /// Gateway 가 정하므로 새 작업을 만들 까닭이 없다. 공식 완료는 턴이 끝나고, 커밋이 있고, 호스트의 검증을 지난 실행만
+    /// 여기까지 오므로 kernel 이 스스로 끝났다고 적는다. 사람이 닫거나 지운 작업은 그대로 둔다.
+    fn finish_handed_work(
+        &self,
+        request: &PlanningOfficialCompletionRefreshRequest<'_>,
+        continuation_permit: Option<&PostTurnContinuationPermit>,
+        refresh_permit: &OfficialCompletionRefreshPermit,
+    ) -> Result<PlanningWorkerRunOutcome> {
+        refresh_permit.renew_and_verify()?;
+        let task_id = &request.contract.completion.task_id;
+        let finish = || {
+            let open = self
+                .planning_task_repository_port
+                .load_task_authority_snapshot(request.workspace_directory)?
+                .is_some_and(|snapshot| {
+                    let mut tasks = snapshot.task_authority.tasks.iter();
+                    tasks.any(|task| task.id == *task_id && !task.status.is_terminal())
+                });
+            let commands = open.then(|| {
+                PlanningTaskMutationCommand::UpdateTask(PlanningTaskUpdateInput {
+                    task_id: task_id.clone(),
+                    status: Some(TaskStatus::Done),
+                    ..Default::default()
+                })
+            });
+            let task_authority_changed = open
+                && self
+                    .task_mutation_service
+                    .apply_commands(PlanningTaskMutationRequest {
+                        workspace_directory: request.workspace_directory.to_string(),
+                        source: PlanningTaskMutationSource::System,
+                        legacy_source_turn_id: None,
+                        provenance: TaskMutationProvenance::new(OriginSessionKind::System)
+                            .with_parent(
+                                request.parent_thread_id.map(str::to_string),
+                                Some(request.contract.completed_turn_id.clone()),
+                            ),
+                        commands: commands.into_iter().collect(),
+                    })?
+                    .task_authority_changed;
+            Ok(PlanningWorkerRunOutcome {
+                runtime_projection: self
+                    .runtime_facade
+                    .load_runtime_projection_or_invalid(request.workspace_directory),
+                notices: Vec::new(),
+                repair_request: None,
+                worker_summary: None,
+                worker_response: None,
+                rejected_summary: None,
+                task_authority_changed,
+            })
+        };
+        match continuation_permit {
+            Some(permit) => permit.with_current(finish).unwrap_or_else(|| {
+                Err(anyhow::anyhow!(
+                    "post-turn continuation was superseded before handed work was finished"
+                ))
+            }),
+            None => finish(),
+        }
+    }
+
+    /// 계획 작업자에게 주는 장부이다. 맡긴 일은 없다. 끝났다고 적을 일도 없으므로 (`finish_handed_work`) 줄째로 뺀다.
+    fn load_authority_for_worker(
+        &self,
+        workspace_directory: &str,
+    ) -> Result<(
+        Option<PlanningDirectionAuthoritySnapshot>,
+        Option<PlanningTaskAuthoritySnapshot>,
+    )> {
+        let repository = self.planning_task_repository_port.as_ref();
+        let (directions, mut tasks) =
+            load_consistent_planning_authority_snapshots(repository, workspace_directory)?;
+        if let Some(snapshot) = &mut tasks {
+            remove_handed_work(repository, workspace_directory, snapshot)?;
+        }
+        Ok((directions, tasks))
+    }
+
     #[tracing::instrument(level = "trace", skip(self, request))]
     pub fn repair_task_authority(
         &self,
@@ -939,10 +1043,7 @@ impl PlanningWorkerOrchestrationService {
     ) -> PlanningWorkerAuthorityPromptContext {
         // prompt authority context는 read-only이고 best-effort다. 두 DB snapshot이 모두 있으면 worker는 정확한 accepted
         // authority와 queue projection을 받고, 아니면 명시적인 load status를 받는다.
-        match load_consistent_planning_authority_snapshots(
-            self.planning_task_repository_port.as_ref(),
-            workspace_directory,
-        ) {
+        match self.load_authority_for_worker(workspace_directory) {
             Ok((Some(direction_snapshot), Some(task_snapshot))) => PlanningWorkerAuthorityPromptContext {
                 status_lines: vec![
                     "source_of_truth=accepted DB direction authority, accepted DB task authority, and DB queue projection below".to_string(),
@@ -997,10 +1098,8 @@ impl PlanningWorkerOrchestrationService {
         };
         // repair 품질은 현재 accepted authority에 의존하므로 이 load는 실패 가능성을 그대로 전파한다.
         // misleading empty context로 repair prompt를 만드는 것보다 명확하다.
-        let (direction_snapshot, task_snapshot) = load_consistent_planning_authority_snapshots(
-            self.planning_task_repository_port.as_ref(),
-            workspace_directory,
-        )?;
+        let (direction_snapshot, task_snapshot) =
+            self.load_authority_for_worker(workspace_directory)?;
         let direction_authority_json = direction_snapshot
             .as_ref()
             .map(|snapshot| serde_json::to_string_pretty(&snapshot.directions))
@@ -1890,6 +1989,185 @@ mod tests {
                 .prompt
                 .contains("Akra distributor owns that after official completion")
         );
+    }
+
+    /// 맡긴 일 하나와 보통 작업 하나가 있는 장부이다. 계획 작업자는 부를 때마다 새 작업을 만든다.
+    struct HandedLedger {
+        workspace: String,
+        repo: Arc<NoopPlanningTaskRepositoryPort>,
+        worker: Arc<RecordingPlanningWorkerPort>,
+        service: PlanningWorkerOrchestrationService,
+        handed: String,
+        ordinary: String,
+    }
+
+    impl HandedLedger {
+        fn new(label: &str) -> Self {
+            let workspace = workspace(label);
+            let repo = Arc::new(NoopPlanningTaskRepositoryPort);
+            seed_authority(repo.as_ref(), &workspace);
+            let message = r#"Recorded.
+
+```json
+{"planning_task_commands":{"version":1,"commands":[{"op":"create_task","title":"Follow up","description":"Use the borrowed text.","direction_relation_note":"follow-up","status":"ready"}]}}
+```"#;
+            let worker = Arc::new(RecordingPlanningWorkerPort::new(PlanningWorkerResponse {
+                operation: PlanningWorkerOperation::RefreshQueue,
+                thread_id: Some("worker-thread".to_string()),
+                turn_id: Some("worker-turn".to_string()),
+                runtime_envelope: Some(test_planning_worker_runtime_envelope()),
+                final_agent_message: Some(message.to_string()),
+                changed_planning_file_paths: Vec::new(),
+            }));
+            let files = Arc::new(RecordingPlanningWorkspacePort::new("# Result Output"));
+            let service = orchestration_service(worker.clone(), files, repo.clone());
+            let create = |title, text| {
+                PlanningTaskMutationCommand::CreateTask(create_task_input(title, text))
+            };
+            let mut ledger = Self {
+                workspace,
+                repo,
+                worker,
+                service,
+                handed: String::new(),
+                ordinary: String::new(),
+            };
+            let ids = ledger.mutate(vec![
+                create("Handed title", "borrowed text"),
+                create("Ordinary title", "ordinary text"),
+            ]);
+            [ledger.handed, ledger.ordinary] = ids.try_into().unwrap();
+            ledger
+                .repo
+                .set_handed_task_ids(&ledger.workspace, Some(&[&ledger.handed]));
+            ledger
+        }
+
+        fn mutate(&self, commands: Vec<PlanningTaskMutationCommand>) -> Vec<String> {
+            self.service
+                .task_mutation_service
+                .apply_commands(PlanningTaskMutationRequest {
+                    workspace_directory: self.workspace.clone(),
+                    source: PlanningTaskMutationSource::System,
+                    legacy_source_turn_id: None,
+                    provenance: TaskMutationProvenance::new(OriginSessionKind::System),
+                    commands,
+                })
+                .unwrap()
+                .committed_task_ids
+        }
+
+        fn complete(&self, task_id: &str) -> Result<PlanningWorkerRunOutcome> {
+            let mut contract = official_completion_contract();
+            contract.completion.task_id = task_id.to_string();
+            self.service.refresh_queue_from_official_completion(
+                PlanningOfficialCompletionRefreshRequest {
+                    workspace_directory: &self.workspace,
+                    parent_thread_id: None,
+                    latest_user_message: None,
+                    latest_main_reply: "The answer repeats the borrowed text.",
+                    previous_handoff_task: None,
+                    contract: &contract,
+                },
+            )
+        }
+
+        fn statuses(&self) -> Vec<TaskStatus> {
+            let stored = self.repo.load_task_authority_snapshot(&self.workspace);
+            let tasks = stored.unwrap().unwrap().task_authority.tasks;
+            tasks.into_iter().map(|task| task.status).collect()
+        }
+
+        fn refresh_prompt(&self) -> String {
+            self.service
+                .render_refresh_queue_prompt(&PlanningQueueRefreshRequest {
+                    workspace_directory: &self.workspace,
+                    parent_thread_id: None,
+                    completed_turn_id: "turn",
+                    latest_user_message: None,
+                    latest_main_reply: "done",
+                    previous_handoff_task: None,
+                    mode: PlanningQueueRefreshMode::FromLatestMainReply,
+                })
+        }
+
+        fn repair(&self) -> Result<PlanningRepairRequest> {
+            let rejected =
+                self.service
+                    .build_rejected_command_result(&self.workspace, "rejected", None)?;
+            Ok(rejected.repair_request.unwrap())
+        }
+    }
+
+    /// 맡긴 일의 답은 계획 작업자에게 가지 않고, 새 작업도 생기지 않는다 (#4713). 보통 작업은 전과 같다.
+    #[test]
+    fn handed_work_ends_without_the_planning_worker() {
+        let ledger = HandedLedger::new("handed-completion");
+
+        let outcome = ledger.complete(&ledger.handed).unwrap();
+        assert!(outcome.task_authority_changed);
+        assert!(outcome.repair_request.is_none());
+        assert!(ledger.worker.requests().is_empty());
+        assert_eq!(ledger.statuses(), [TaskStatus::Done, TaskStatus::Ready]);
+
+        ledger.complete(&ledger.ordinary).unwrap();
+        let requests = ledger.worker.requests();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].prompt.contains("The answer repeats"));
+        assert_eq!(ledger.statuses().len(), 3);
+    }
+
+    #[test]
+    fn handed_work_that_a_person_closed_stays_closed() {
+        let ledger = HandedLedger::new("handed-closed");
+        ledger.mutate(vec![PlanningTaskMutationCommand::UpdateTask(
+            PlanningTaskUpdateInput {
+                task_id: ledger.handed.clone(),
+                status: Some(TaskStatus::Cancelled),
+                ..Default::default()
+            },
+        )]);
+
+        for task_id in [ledger.handed.as_str(), "removed-task"] {
+            ledger
+                .repo
+                .set_handed_task_ids(&ledger.workspace, Some(&[task_id]));
+            assert!(!ledger.complete(task_id).unwrap().task_authority_changed);
+        }
+        assert_eq!(
+            ledger.statuses(),
+            [TaskStatus::Cancelled, TaskStatus::Ready]
+        );
+        assert!(ledger.worker.requests().is_empty());
+    }
+
+    /// 다른 작업의 갱신과 고침에서도 같다. 제목도 다른 프로젝트를 본 봇이 쓴 글이다.
+    #[test]
+    fn the_planning_worker_reads_no_text_of_handed_work() {
+        let ledger = HandedLedger::new("handed-ledger");
+        let repair = ledger.repair().unwrap();
+        let repair = repair.accepted_task_authority_json + &repair.accepted_queue_projection_json;
+        for text in [ledger.refresh_prompt(), repair] {
+            assert!(text.contains("ordinary text"), "{text}");
+            assert!(text.contains(r#""task_title": "Ordinary title""#), "{text}");
+            for withheld in ["borrowed text", "Handed title", ledger.handed.as_str()] {
+                assert!(!text.contains(withheld), "{withheld}: {text}");
+            }
+        }
+    }
+
+    /// 맡긴 일인지 모르면 맡긴 일로 본다. 빌린 글도, 답도 나가지 않는다.
+    #[test]
+    fn nothing_goes_to_the_planning_worker_when_handed_work_is_unknown() {
+        let ledger = HandedLedger::new("handed-unknown");
+        ledger.repo.set_handed_task_ids(&ledger.workspace, None);
+
+        assert!(ledger.complete(&ledger.ordinary).is_err());
+        assert!(ledger.worker.requests().is_empty());
+        assert_eq!(ledger.statuses(), [TaskStatus::Ready, TaskStatus::Ready]);
+        assert!(ledger.repair().is_err());
+        let prompt = ledger.refresh_prompt();
+        assert!(!prompt.contains("borrowed text"), "{prompt}");
     }
 
     #[test]

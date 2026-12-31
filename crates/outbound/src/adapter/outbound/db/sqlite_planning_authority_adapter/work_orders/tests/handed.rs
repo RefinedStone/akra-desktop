@@ -1,4 +1,5 @@
 use crate::application::port::outbound::planning_authority_port::PlanningAuthorityPort;
+use crate::application::port::outbound::planning_task_repository_port::PlanningTaskRepositoryPort;
 use crate::application::port::outbound::planning_work_order_repository_port::{
     PlanningWorkOrderRepositoryPort, PlanningWorkPermitBlockReason, PlanningWorkPermitDecision,
     PlanningWorkPermitRepositoryPort, PlanningWorkPermitStage,
@@ -151,6 +152,28 @@ fn the_first_failure_stays_and_an_open_pull_request_wins() {
         &failed(HandedWorkFailure::StartupFailed),
     );
     assert_eq!(outcome(&workspace), Some(pull));
+}
+
+/// 보통 작업과 다른 곳에서 온 일은 들지 않는다.
+#[test]
+fn only_the_tasks_of_handed_work_are_handed_tasks() {
+    let workspace = handed_over("handed-task-ids");
+    let before = snapshot(&workspace);
+    register_document(
+        &workspace,
+        "issue-1",
+        "issue",
+        "issue-task",
+        before.planning_revision,
+        &candidate(&before, "issue-task"),
+    )
+    .unwrap();
+
+    let handed = PlanningTaskRepositoryPort::handed_task_ids(
+        &SqlitePlanningAuthorityAdapter::new(),
+        &workspace,
+    );
+    assert_eq!(handed.unwrap(), ["handed-task".to_string()].into());
 }
 
 #[test]

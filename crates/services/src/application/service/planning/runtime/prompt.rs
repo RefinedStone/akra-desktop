@@ -24,6 +24,7 @@ use crate::domain::planning::{
     TaskAuthorityDocument, TaskDefinition,
 };
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -120,6 +121,11 @@ impl PlanningPromptService {
         self.authority_seed_service
             .ensure_default_authority_with_workspace(workspace_dir, &mut workspace_record)?;
         self.build_runtime_projection(workspace_dir, workspace_record)
+    }
+
+    pub fn handed_task_ids(&self, workspace_dir: &str) -> Result<BTreeSet<String>> {
+        self.planning_task_repository_port
+            .handed_task_ids(workspace_dir)
     }
 
     /// queue projection은 짧은 제목만 가진다. 실행 prompt에 넣을 전체 요청은 여기서 읽는다.

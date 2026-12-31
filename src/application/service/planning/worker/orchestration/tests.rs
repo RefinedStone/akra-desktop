@@ -121,9 +121,19 @@ fn official_refresh_permit_waits_for_earlier_claim_then_cancels_on_drop() {
 
 #[test]
 fn a_failed_official_refresh_lets_the_next_order_continue() {
-    let workspace = workspace("official-completion-failed-head");
+    next_order_continues_after_a_failure("official-completion-failed-head", Some(&[]));
+}
+
+#[test]
+fn a_refresh_that_cannot_read_handed_work_lets_the_next_order_continue() {
+    next_order_continues_after_a_failure("official-completion-handed-unknown", None);
+}
+
+fn next_order_continues_after_a_failure(label: &str, handed_task_ids: Option<&[&str]>) {
+    let workspace = workspace(label);
     let repo = Arc::new(NoopPlanningTaskRepositoryPort);
     seed_authority(repo.as_ref(), &workspace);
+    repo.set_handed_task_ids(&workspace, handed_task_ids);
     let workspace_port = Arc::new(RecordingPlanningWorkspacePort::new(
         "# Result Output\n- Summarize completed work.",
     ));

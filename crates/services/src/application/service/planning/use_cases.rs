@@ -1210,6 +1210,8 @@ impl PlanningWorkerUseCases {
             request.previous_handoff_task,
             request.previous_runtime_projection,
             &runtime_projection,
+            self.worker_orchestration
+                .main_session_task(request.workspace_directory, &runtime_projection),
         ) {
             runtime_projection = runtime_projection.with_auto_follow_pause_reason(detail.clone());
             events.push(
@@ -1326,6 +1328,8 @@ impl PlanningWorkerUseCases {
             request.previous_handoff_task,
             request.previous_runtime_projection,
             &runtime_projection,
+            self.worker_orchestration
+                .main_session_task(request.planning_workspace_directory, &runtime_projection),
         );
         if let Some(detail) = repeated_queue_head_detail.as_ref() {
             runtime_projection = runtime_projection.with_auto_follow_pause_reason(detail.clone());
@@ -1517,13 +1521,15 @@ fn official_completion_failure_projection(
     current_projection.with_auto_follow_pause_reason(detail.to_string())
 }
 
+/// `queue_head` 는 본 대화가 이어서 할 작업이다. 맡긴 일이 앞에 있으면 `projection` 의 맨 앞과 다르다.
 fn repeated_queue_head_detail(
     previous_handoff: Option<&PlanningTaskHandoff>,
     previous_projection: &PlanningRuntimeProjection,
     projection: &PlanningRuntimeProjection,
+    queue_head: Option<&PriorityQueueTask>,
 ) -> Option<String> {
     let previous_handoff = previous_handoff?;
-    let queue_head = projection.queue_head()?;
+    let queue_head = queue_head?;
     if queue_head.task_id.trim() != previous_handoff.task_id.trim() {
         return None;
     }
@@ -1583,8 +1589,8 @@ mod tests {
     use crate::domain::planning::RESULT_OUTPUT_FILE_PATH;
     use crate::domain::planning::{
         DirectionCatalogDocument, DirectionDefinition, DirectionState, OriginSessionKind,
-        PriorityQueueService, PriorityQueueTask, QueueIdleConfig, TaskActor, TaskAuthorityDocument,
-        TaskDefinition, TaskMutationProvenance, TaskStatus,
+        PriorityQueueProjection, PriorityQueueService, PriorityQueueTask, QueueIdleConfig,
+        TaskActor, TaskAuthorityDocument, TaskDefinition, TaskMutationProvenance, TaskStatus,
     };
 
     #[derive(Default)]
@@ -2661,6 +2667,123 @@ mod tests {
             .expect("task authority should commit");
     }
 
+    /// 맡긴 일의 글은 그 일을 맡은 작업자만 받는다 (#4713). 본 대화는 그다음 작업을 하고, 그 작업이 그대로이면 되풀이하지 않는다.
+    #[test]
+    fn the_main_talk_goes_on_with_the_task_after_handed_work() {
+        let planning =
+            planning_services(Arc::new(ScriptedPlanningWorkspacePort::with_result_output(
+                "# Result Output\n- Keep completion copy.",
+            )));
+        let workspace = TempPlanningWorkspace::new("planning-auto-follow-handed");
+        let repository = NoopPlanningTaskRepositoryPort;
+        let head = sample_queue_head();
+        let next = PriorityQueueTask {
+            rank: 2,
+            task_id: "task-2".to_string(),
+            ..head.clone()
+        };
+        seed_runtime_authority(&repository, workspace.path_str(), &head);
+        let stored = repository
+            .load_task_authority_snapshot(workspace.path_str())
+            .unwrap();
+        let mut stored = stored.unwrap();
+        let mut task = stored.task_authority.tasks[0].clone();
+        task.id = next.task_id.clone();
+        task.description = "Ordinary request".to_string();
+        stored.task_authority.tasks.push(task);
+        repository
+            .commit_task_authority_snapshot(
+                workspace.path_str(),
+                PlanningTaskAuthorityCommit {
+                    observed_planning_revision: None,
+                    task_authority: &stored.task_authority,
+                    queue_projection: &stored.queue_projection,
+                },
+            )
+            .unwrap();
+        let projection = |active_tasks: &[&PriorityQueueTask]| {
+            let active_tasks: Vec<_> = active_tasks.iter().copied().cloned().collect();
+            let queue = PriorityQueueProjection {
+                next_task: active_tasks.first().cloned(),
+                active_tasks,
+                proposed_tasks: Vec::new(),
+                skipped_tasks: Vec::new(),
+            };
+            PlanningRuntimeProjection::ready_with_queue_projection(
+                "prompt".to_string(),
+                "summary".to_string(),
+                None,
+                queue.next_task.clone(),
+                queue,
+            )
+        };
+        let decide = |runtime_projection: &PlanningRuntimeProjection| {
+            planning
+                .runtime
+                .decide_post_turn_auto_follow(PlanningPostTurnAutoFollowRequest {
+                    continuation_paused: false,
+                    can_queue_next: true,
+                    latest_agent_message: Some("completed"),
+                    stop_keyword: "stop",
+                    stop_keyword_matched: false,
+                    no_file_changes_stop_matched: false,
+                    workspace_directory: workspace.path_str(),
+                    runtime_projection,
+                })
+        };
+        let repeats = |runtime_projection: &PlanningRuntimeProjection| {
+            let previous = PlanningTaskHandoff {
+                task_id: next.task_id.clone(),
+                ..sample_handoff()
+            };
+            planning
+                .worker
+                .finalize_post_turn_queue_refresh(PlanningPostTurnQueueRefreshFinalizationRequest {
+                    workspace_directory: workspace.path_str(),
+                    parent_thread_id: None,
+                    completed_turn_id: "turn",
+                    previous_handoff_task: Some(&previous),
+                    previous_runtime_projection: runtime_projection,
+                    refreshed_runtime_projection: runtime_projection,
+                    queue_idle_derivation: false,
+                })
+                .runtime_projection
+                .auto_follow_pause_reason()
+                .is_some()
+        };
+        let both = projection(&[&head, &next]);
+
+        let PlanningPostTurnAutoFollowDecision::QueuePrompt(prompt) = decide(&both) else {
+            panic!("an ordinary queue head should build a prompt");
+        };
+        assert!(prompt.prompt.contains("[description]\nQueue head task"));
+        assert!(!repeats(&both));
+
+        repository.set_handed_task_ids(workspace.path_str(), Some(&["task-1"]));
+        let PlanningPostTurnAutoFollowDecision::QueuePrompt(prompt) = decide(&both) else {
+            panic!("the task after handed work should build a prompt");
+        };
+        assert!(prompt.prompt.contains("[description]\nOrdinary request"));
+        assert!(!prompt.prompt.contains("Queue head task"));
+        assert_eq!(prompt.handoff_task.unwrap().task_id, "task-2");
+        assert!(repeats(&both));
+        assert_eq!(
+            decide(&projection(&[&head])),
+            PlanningPostTurnAutoFollowDecision::Skip(
+                PlanningPostTurnAutoFollowSkipReason::PlanningQueueHeadRequired
+            )
+        );
+
+        // 맡긴 일인지 모르면 이번에는 이어 가지 않는다.
+        repository.set_handed_task_ids(workspace.path_str(), None);
+        assert_eq!(
+            decide(&both),
+            PlanningPostTurnAutoFollowDecision::Skip(
+                PlanningPostTurnAutoFollowSkipReason::PlanningBlocked
+            )
+        );
+    }
+
     #[test]
     fn a_worker_handoff_carries_the_full_request_and_its_acceptance_criteria() {
         let planning =
@@ -2746,10 +2869,12 @@ mod tests {
 
     #[test]
     fn post_turn_repeated_queue_head_treats_missing_and_present_signatures_as_changed() {
+        let refreshed = projection_with_signature(Some(7));
         let detail = repeated_queue_head_detail(
             Some(&sample_handoff()),
             &projection_with_signature(None),
-            &projection_with_signature(Some(7)),
+            &refreshed,
+            refreshed.queue_head(),
         );
 
         assert!(detail.is_none());
@@ -2757,10 +2882,12 @@ mod tests {
 
     #[test]
     fn post_turn_repeated_queue_head_accepts_both_missing_signatures_as_unchanged() {
+        let refreshed = projection_with_signature(None);
         let detail = repeated_queue_head_detail(
             Some(&sample_handoff()),
             &projection_with_signature(None),
-            &projection_with_signature(None),
+            &refreshed,
+            refreshed.queue_head(),
         );
 
         assert!(detail.is_some());

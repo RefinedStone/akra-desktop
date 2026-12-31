@@ -138,8 +138,23 @@ impl Kernel {
     }
 }
 
+/// 맡긴 일은 계획 작업자를 부르지 않는다 (#4713). 부르면 끝난 일이 실패로 적힌다.
 fn planning() -> PlanningServices {
-    build_test_planning_services(Arc::new(SqlitePlanningAuthorityAdapter::new()))
+    build_test_planning_services_with_worker(
+        Arc::new(SqlitePlanningAuthorityAdapter::new()),
+        Arc::new(FailingPlanningWorkerPort),
+    )
+}
+
+fn task_status(workspace: &str, task_id: &str) -> TaskStatus {
+    let tasks = SqlitePlanningAuthorityAdapter::new()
+        .load_task_authority_snapshot(workspace)
+        .unwrap()
+        .unwrap()
+        .task_authority
+        .tasks;
+    let mut found = tasks.into_iter().filter(|task| task.id == task_id);
+    found.next().unwrap().status
 }
 
 fn finished(events: &mpsc::Receiver<ParallelModeOrchestratorLoopEvent>) {
@@ -259,6 +274,10 @@ fn finished_work_leaves_a_new_pull_request_open() {
         kernel.dispatch(Arc::new(CompletingParallelAgentWorkerPort::default()));
     assert_eq!(launched.len(), 1);
     finished(&events);
+    assert_eq!(
+        task_status(&kernel.workspace, &launched[0]),
+        TaskStatus::Done
+    );
     kernel
         .service()
         .process_distributor_queue(&kernel.workspace)
@@ -352,6 +371,7 @@ fn a_worker_that_does_not_start_is_not_tried_again() {
     assert_eq!(launched.len(), 1);
     finished(&events);
 
+    assert!(!task_status(&kernel.workspace, &launched[0]).is_terminal());
     assert_eq!(kernel.look(), failed(HandedWorkFailure::StartupFailed));
     SqlitePlanningAuthorityAdapter::new()
         .clear_parallel_runtime_projections(&kernel.workspace, "handed work test")

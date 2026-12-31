@@ -22,7 +22,11 @@ const TASK_TOOL_CONTRACT_JSON: &str = concat!(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlanningTaskToolRequest {
+    /// 봇의 요청이다. 맡긴 일은 주지 않는다 (#4713).
     ListTasks(PlanningTaskToolListRequest),
+    /// 화면에 보일 장부이다. 봇이 JSON 으로 만들 수 없다.
+    #[serde(skip)]
+    ListTasksForPerson,
     CreateTask(PlanningTaskToolCreateRequest),
     UpdateTask(PlanningTaskToolUpdateRequest),
 }
@@ -36,7 +40,7 @@ impl PlanningTaskToolRequest {
         let parent_thread_id = normalized_host_identifier(parent_thread_id);
         let parent_turn_id = normalized_host_identifier(parent_turn_id);
         match self {
-            Self::ListTasks(_) => {}
+            Self::ListTasks(_) | Self::ListTasksForPerson => {}
             Self::CreateTask(request) => {
                 request.legacy_source_turn_id = None;
                 request.origin_session_kind = Some(OriginSessionKind::Planner);

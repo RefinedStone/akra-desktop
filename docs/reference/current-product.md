@@ -815,6 +815,11 @@ Desktop or Gateway host sends it yet; that is #4449.
   that the head of the pull request is the delivered commit, or when the slot has changes that are not in a
   commit. The kernel tries again in each 5-minute window. Files that Git ignores are an exception: the return
   deletes them, as it does for a slot whose work is merged.
+- Only the worker of this work reads the request, because the request can contain text from another project.
+  Auto-follow in the main conversation uses the next task that is not handed work, also after an attempt that
+  failed. The planning worker does not see this work in its prompt or in `akra planning-tool`. When the work
+  ends, the kernel records `done` itself: it does not call the planning worker, so the answer creates no new
+  task. If the kernel cannot read which tasks are handed work, neither of them gets a task at that time.
 - `handed_work` answers from the stored records: `not_known`, `waiting`, `running`, `pull` (number and head
   commit), or `failed` with a reason. `pull` is the state when the pull request opened; it does not say
   whether the pull request is merged or closed later. The caller reads that from GitHub. A blocked delivery

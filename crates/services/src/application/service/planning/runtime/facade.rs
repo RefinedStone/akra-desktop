@@ -147,10 +147,31 @@ impl PlanningRuntimeFacadeService {
         workspace_directory: &str,
         projection: &PlanningRuntimeProjection,
     ) -> Result<Option<PlanningMainSessionHandoff>> {
-        projection
-            .queue_head()
-            .map(|queue_head| self.build_main_session_task_handoff(workspace_directory, queue_head))
+        self.main_session_task(workspace_directory, projection)?
+            .map(|task| self.build_main_session_task_handoff(workspace_directory, task))
             .transpose()
+    }
+
+    /// 본 대화가 이어서 할 작업이다. 맡긴 일의 글은 그 일을 맡은 작업자만 받으므로 (#4713), 본 대화는 그다음 작업을 한다.
+    /// 맡긴 일인지 읽지 못하면 오류이다. 그때 본 대화는 이번에 이어 가지 않는다.
+    pub fn main_session_task<'a>(
+        &self,
+        workspace_directory: &str,
+        projection: &'a PlanningRuntimeProjection,
+    ) -> Result<Option<&'a PriorityQueueTask>> {
+        let Some(queue_head) = projection.queue_head() else {
+            return Ok(None);
+        };
+        let handed = self
+            .planning_prompt_service
+            .handed_task_ids(workspace_directory)?;
+        if !handed.contains(&queue_head.task_id) {
+            return Ok(Some(queue_head));
+        }
+        Ok(projection.queue_projection().and_then(|queue| {
+            let mut active = queue.active_tasks.iter();
+            active.find(|task| !handed.contains(&task.task_id))
+        }))
     }
 
     // 이미 task를 가진 caller가 planning fragment 없이 main-session handoff만 만들 때 쓰는 public helper다.
